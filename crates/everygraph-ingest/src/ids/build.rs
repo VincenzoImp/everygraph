@@ -24,6 +24,7 @@ use super::hash::{FINE, FINE_BITS, KeyHash, index, top_bits};
 use super::kind::{
     ColumnType, Detector, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
 };
+use super::lengths::KeyLengths;
 use super::mphf::{Mphf, Part, PartError, build_part, part_bits_for};
 use super::scratch::{
     Buf, Reservation, Scatter, Scratch, Spill, WRITE_BUFFER, buf, filled, in_rounds, read_all,
@@ -42,15 +43,16 @@ const FLUSH_BYTES: u64 = (2 * WRITE_BUFFER + (FINE + 1) * 8 + MAX_KEY_BYTES + 64
 /// Runs are read through a window of this size (at least one record), so that the
 /// memory a reader holds does not depend on how the keys were spread over runs.
 const READ_WINDOW: usize = 256 << 10;
-/// Memory each worker holds for the whole pass, reserved when the collector is made:
-/// with it a worker can always spill and go on, however the rest of the budget is
-/// shared out.
+/// Memory each worker holds for the whole pass, reserved as the worker is made: with it
+/// a worker can always spill and go on, however the rest of the budget is shared out.
 const WORKER_BASE: u64 = TABLE_BASE + FLUSH_BYTES;
 /// What a phase-C bucket holds beside its write buffer, at most: its spill writer, its
 /// source, its splitter and its counts in the vectors of the passes.
 const BUCKET_SMALL: usize = 512;
 /// Most workers a collector makes.
 const MAX_WORKERS: u64 = 1024;
+/// What the distinct-key pass and its units reserve.
+const DISTINCT_KEYS: &str = "id dictionary distinct keys";
 
 /// How many workers a collector makes when `available` bytes of the budget are left:
 /// one per 32 bases, 1 to 1,024. A function of the budget alone, not of the threads.
@@ -58,7 +60,7 @@ pub(crate) fn worker_cap(available: u64) -> u64 {
     (available / (32 * WORKER_BASE)).clamp(1, MAX_WORKERS)
 }
 /// What [`build_dictionary`] needs at the least, beside the blocks it reads
-/// ([`working_least`]).
+/// ([`bitmap_least`], [`hashed_least`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Working {
     /// While the blocks are read: one worker's base, or the bitmap.
@@ -71,22 +73,12 @@ pub(crate) struct Working {
 /// A count of keys that follows their hashes (the sample, a part, a unit, a bucket
 /// between two keys of the sample), whose mean is `mean`: four standard deviations above
 /// it, and below it.
-fn above(mean: u64) -> u64 {
+pub(super) fn above(mean: u64) -> u64 {
     mean + 4 * mean.isqrt() + 4
 }
 
 fn below(mean: u64) -> u64 {
     mean.saturating_sub(4 * mean.isqrt() + 4)
-}
-
-/// The form of a dictionary, for [`working_least`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Form {
-    /// A bitmap of integer keys from 0, the largest this.
-    Dense(u32),
-    /// A hash function in `2^bits` parts, when it is built; before, the parts its sample
-    /// gives.
-    Hashed(Option<u32>),
 }
 
 /// The parts the sample of `keys` keys gives a hash function, as part bits: at the least
@@ -107,22 +99,23 @@ pub(crate) fn hashed_resident(keys: u64, bits: Option<u32>) -> u64 {
     Part::bytes_for(u32::try_from(keys).unwrap_or(u32::MAX)) + parts * (Part::bytes_for(1) + 4)
 }
 
-/// What [`build_dictionary`] needs at the least for `keys` distinct keys of `key_bytes`
-/// bytes each on average, in the `form` given, by the sizes its passes take; counts that
-/// follow the keys' hashes are taken four standard deviations above their mean.
-pub(crate) fn working_least(keys: u64, key_bytes: u64, form: Form) -> Working {
-    let bits = match form {
-        Form::Dense(largest) => {
-            let held = DenseBits::bytes_through(largest);
-            return Working {
-                collecting: held + WORKER_BASE,
-                building: held + RankBitmap::bytes(DenseBits::words_through(largest)),
-            };
-        }
-        Form::Hashed(bits) => bits,
-    };
-    let fits = |room| hashed_needs(keys, key_bytes, room, bits) <= room;
-    let mut high = hashed_needs(keys, key_bytes, 0, bits).max(1);
+/// What [`build_dictionary`] needs at the least for integer keys from 0 kept in a bitmap,
+/// the largest `largest`.
+pub(crate) fn bitmap_least(largest: u32) -> Working {
+    let held = DenseBits::bytes_through(largest);
+    Working {
+        collecting: held + WORKER_BASE,
+        building: held + RankBitmap::bytes(DenseBits::words_through(largest)),
+    }
+}
+
+/// What [`build_dictionary`] needs at the least for the hashed form of keys of `lengths`,
+/// in `2^bits` parts or in as many as its sample may give, by the sizes its passes take;
+/// counts that follow the keys' hashes are taken four standard deviations above their
+/// mean.
+pub(crate) fn hashed_least(lengths: &KeyLengths, bits: Option<u32>) -> Working {
+    let fits = |room| hashed_needs(lengths, room, bits) <= room;
+    let mut high = hashed_needs(lengths, 0, bits).max(1);
     while !fits(high) {
         high = high.saturating_mul(2);
     }
@@ -141,17 +134,18 @@ pub(crate) fn working_least(keys: u64, key_bytes: u64, form: Form) -> Working {
     }
 }
 
-/// The most the hashed form of `keys` keys of `key_bytes` bytes each holds, pass by
-/// pass, once the keys are collected, when it starts with `room` bytes free, in `2^bits`
-/// parts or in as many as its sample may give: the sizes [`Collector::finish`] and
-/// [`Distinct::build`] take.
-fn hashed_needs(keys: u64, key_bytes: u64, room: u64, bits: Option<u32>) -> u64 {
-    let sampled = above(keys >> SAMPLE_BITS);
-    let sample = sample_bytes(index(sampled), index(sampled * key_bytes));
-    let finish = WORKER_BASE
-        + widen(READ_WINDOW)
-        + Table::bytes_for(sampled, sampled * key_bytes).1
-        + sample;
+/// The most the hashed form of keys of `lengths` holds, pass by pass, once the keys are
+/// collected, when it starts with `room` bytes free, in `2^bits` parts or in as many as
+/// its sample may give: the sizes [`Collector::finish`] and [`Distinct::build`] take.
+/// The sample, a unit and a range of slots take keys by their hashes, a share of the
+/// bytes ([`KeyLengths::share`]); a phase-C bucket takes keys in their order, which may
+/// put the longest together: at most the bytes of its count of longest keys.
+fn hashed_needs(lengths: &KeyLengths, room: u64, bits: Option<u32>) -> u64 {
+    let (keys, key_bytes) = (lengths.keys(), lengths.mean());
+    let (sampled, sampled_bytes) = lengths.share(1 << SAMPLE_BITS);
+    let sample = sample_bytes(index(sampled), index(sampled_bytes));
+    let finish =
+        WORKER_BASE + widen(READ_WINDOW) + Table::bytes_for(sampled, sampled_bytes).1 + sample;
     // Phase B: the parts of each unit solved, the keys sent to their buckets. The
     // fewer parts a smaller sample gives make the larger units.
     let estimate = sampled << SAMPLE_BITS;
@@ -165,30 +159,33 @@ fn hashed_needs(keys: u64, key_bytes: u64, room: u64, bits: Option<u32>) -> u64 
         .clamp(1, sampled + 1);
     let part_keys = above(keys / parts).min(keys);
     let held = sample + buckets * widen(WRITE_BUFFER + BUCKET_SMALL) + hashed_resident(keys, bits);
-    let unit_keys = above(keys / units).min(keys);
+    let (unit_keys, unit_bytes) = lengths.share(units);
     let part_keys = u32::try_from(part_keys).unwrap_or(u32::MAX);
     let header = widen(located_header(IdOrder::FirstAppearance, None));
-    let (table, growing) = Table::bytes_for(unit_keys, unit_keys * key_bytes);
+    let (table, growing) = Table::bytes_for(unit_keys, unit_bytes);
     let solved = unit_keys * 16
         + per_unit * 24
         + Part::solver_bytes(part_keys)
         + per_unit * Part::bytes_for(part_keys)
-        + unit_keys * (header + key_bytes)
+        + unit_keys * header
+        + unit_bytes
         + (buckets + 1) * 32
         + per_unit * 12;
     let unit = (widen(READ_WINDOW) + growing).max(table + solved);
-    // Phase C: each bucket sorted, its ids given, its records sent to phase D's ranges.
+    // Phase C: each bucket sorted, its ids given, its records sent to phase D's ranges;
+    // its keys are read, and written once more.
     let per_range = (task_bytes / 3 / (8 + key_bytes)).max(1 << 12);
     let ranges = keys.div_ceil(per_range).max(1);
     let writers = (ranges + 4) * widen(WRITE_BUFFER);
     let bucket_keys = (above(sampled / buckets) << SAMPLE_BITS).min(keys);
-    let bucket = bucket_keys
-        * (header + key_bytes + widen(size_of::<Located<'_>>()) + key_bytes + 16)
+    let bucket = bucket_keys * (header + widen(size_of::<Located<'_>>()) + 16)
+        + 2 * lengths.longest(bucket_keys)
         + ranges * 32
         + widen(MAX_KEY_BYTES)
         + (1 << 12);
     // Phase D: each range of records loaded and placed.
-    let range = above(keys / ranges) * (8 + key_bytes) * 3 + (1 << 16);
+    let (range_keys, range_bytes) = lengths.share(ranges);
+    let range = (range_keys * 8 + range_bytes) * 3 + (1 << 16);
     finish
         .max(held + unit)
         .max(held + writers + bucket.max(range))
@@ -521,8 +518,8 @@ struct WorkerState<'a> {
 struct Pool<'a> {
     idle: Vec<WorkerState<'a>>,
     created: u64,
-    /// The bases of the workers not yet made.
-    bases: Reservation<'a>,
+    /// The first worker's base, until that worker is made.
+    first: Option<Reservation<'a>>,
 }
 
 /// The distinct-key pass: gathers the keys of one input from any number of threads,
@@ -530,9 +527,11 @@ struct Pool<'a> {
 /// budget.
 ///
 /// At most `available budget / (32 × 312 KiB)` workers exist — one per 9.75 MiB, 1 to
-/// 1,024 — their bases reserved when the collector is made, so whether a build fits a budget does not depend on the number
-/// of threads: a thread that finds every worker in use waits for one (a native
-/// thread pool only; without threads there is one worker and no wait).
+/// 1,024. The first one's base is reserved when the collector is made, the others' are
+/// asked of the budget as threads need them, so a build fits a budget with one worker
+/// whatever the number of threads: a thread that finds every worker in use and no room
+/// for another waits for one (a native thread pool only; without threads there is one
+/// worker and no wait).
 pub struct Collector<'a, Sc: Scratch> {
     column: ColumnType,
     kind: KeyKind,
@@ -686,7 +685,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
     ///
     /// # Errors
     ///
-    /// [`DictionaryError::Budget`] if the workers' bases do not fit the budget.
+    /// [`DictionaryError::Budget`] if the first worker's base does not fit the budget.
     pub fn new(
         column: ColumnType,
         kind: KeyKind,
@@ -695,16 +694,14 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         scratch: &'a Sc,
     ) -> Result<Self, DictionaryError> {
         let order = options.order.resolve(kind);
-        let dense_limit = options
-            .max_keys
-            .map_or(u64::MAX, |keys| keys.saturating_mul(DENSE_BITS_PER_KEY));
+        let dense_limit = bitmap_limit(options.max_keys);
         let dense = if options.dense && kind == KeyKind::Integers && order == IdOrder::SortedKey {
             Some(DenseBits::new(accountant, dense_limit)?)
         } else {
             None
         };
         let cap = worker_cap(accountant.available());
-        let bases = Reservation::new(accountant, "id dictionary distinct keys", cap * WORKER_BASE)?;
+        let first = Reservation::new(accountant, DISTINCT_KEYS, WORKER_BASE)?;
         Ok(Self {
             column,
             kind,
@@ -718,7 +715,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             pool: Mutex::new(Pool {
                 idle: Vec::new(),
                 created: 0,
-                bases,
+                first: Some(first),
             }),
             returned: Condvar::new(),
             cap,
@@ -727,16 +724,16 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         })
     }
 
-    /// A worker for the calling thread: an idle one, a new one while fewer than the
-    /// collector's limit exist, or else the next one returned (this waits). A thread
-    /// that already holds one of this collector's workers never waits — its own worker
-    /// could only come back through it — but gets one more, with a base asked of the
-    /// budget.
+    /// A worker for the calling thread: an idle one, the first one, a new one while
+    /// fewer than the collector's limit exist and the budget has room for its base, or
+    /// else the next one returned (this waits). A thread that already holds one of this
+    /// collector's workers never waits — its own worker could only come back through it
+    /// — but gets one more, with a base asked of the budget.
     ///
     /// # Errors
     ///
     /// [`DictionaryError::Budget`] only in that nested case, when the budget cannot
-    /// give the extra base; otherwise every worker's memory was reserved by
+    /// give the extra base; the first worker's base was reserved by
     /// [`Collector::new`].
     pub fn worker(&self) -> Result<Worker<'_, 'a, Sc>, DictionaryError> {
         let me = std::ptr::from_ref(self).addr();
@@ -747,17 +744,19 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
                 drop(pool);
                 return Ok(self.lend(state));
             }
-            if pool.created < self.cap {
+            if let Some(first) = pool.first.take() {
                 pool.created += 1;
-                break pool.bases.split_off(WORKER_BASE);
+                break first;
+            }
+            if pool.created < self.cap
+                && let Ok(base) = Reservation::new(self.accountant, DISTINCT_KEYS, WORKER_BASE)
+            {
+                pool.created += 1;
+                break base;
             }
             if nested {
                 drop(pool);
-                break Reservation::new(
-                    self.accountant,
-                    "id dictionary distinct keys",
-                    WORKER_BASE,
-                )?;
+                break Reservation::new(self.accountant, DISTINCT_KEYS, WORKER_BASE)?;
             }
             pool = self
                 .returned
@@ -791,7 +790,9 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         st.table.group_entries_by(FINE, |e| e.hash.fine());
         let mut spill = Spill::new(self.scratch, "id dictionary run")?;
         let mut starts = vec![0_u64; FINE + 1];
-        let mut record = Vec::with_capacity(32 + MAX_FIXED_WIDTH);
+        // The record of the longest key, made once: grown as keys come, it would double
+        // past what `FLUSH_BYTES` holds for it.
+        let mut record = Vec::with_capacity(28 + MAX_KEY_BYTES);
         let mut sample = Spill::new(self.scratch, "id dictionary sample")?;
         let mut fine = 0;
         for e in st.table.entries() {
@@ -1011,7 +1012,7 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
             return Ok(());
         }
         Err(DictionaryError::Budget(InsufficientBudget::new(
-            "id dictionary distinct keys",
+            DISTINCT_KEYS,
             widen(norm.len()) + TABLE_BASE,
             c.accountant.available(),
         )))
@@ -1057,6 +1058,13 @@ struct Located<'r> {
 /// key), the unit, the local slot, and the key length for variable-width keys.
 fn located_header(order: IdOrder, width: Option<usize>) -> usize {
     usize::from(order != IdOrder::SortedKey) * 8 + 8 + usize::from(width.is_none()) * 4
+}
+
+/// The keys at or above which the bitmap of integer keys ends, for an input of at most
+/// `max_keys` distinct keys ([`BuildOptions::max_keys`]): such a key can only end in the
+/// hashed form.
+pub(crate) fn bitmap_limit(max_keys: Option<u64>) -> u64 {
+    max_keys.map_or(u64::MAX, |keys| keys.saturating_mul(DENSE_BITS_PER_KEY))
 }
 
 /// The dense rule: a bitmap of `max + 1` bits for `n` keys is kept only when it takes
@@ -1153,7 +1161,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         }
         in_rounds(
             self.accountant,
-            "id dictionary distinct keys",
+            DISTINCT_KEYS,
             &unit_tasks,
             // A guess, the task reserves what it really needs as it goes: the unit's
             // share of the sampled keys, at the memory per key the task needs, and no
@@ -1570,7 +1578,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
 
 fn refused(accountant: &dyn MemoryAccountant) -> DictionaryError {
     DictionaryError::Budget(InsufficientBudget::new(
-        "id dictionary distinct keys",
+        DISTINCT_KEYS,
         1 << 16,
         accountant.available(),
     ))
@@ -1631,19 +1639,23 @@ fn parse_located(
     Ok(items)
 }
 
-/// Reads `source` in pieces of `record` bytes (a few thousand at a time, at most 1 MiB)
-/// and calls `f` with each piece's first record index and bytes: from the source's own
-/// memory when it holds its bytes there, else through a buffer of one piece, reserved
-/// against `accountant` while it reads.
+/// Bytes a piece of [`for_each_record_chunk`] holds at most, but for one record.
+pub(crate) const READ_PIECE: usize = 1 << 20;
+
+/// Reads `source` in pieces of records of `record` bytes (as many as `most` bytes hold,
+/// at least one) and calls `f` with each piece's first record index and bytes: from the
+/// source's own memory when it holds its bytes there, else through a buffer of one
+/// piece, reserved against `accountant` while it reads.
 pub(crate) fn for_each_record_chunk(
     source: &dyn ByteSource,
     record: usize,
+    most: usize,
     accountant: &dyn MemoryAccountant,
     mut f: impl FnMut(u64, &[u8]) -> Result<(), DictionaryError>,
 ) -> Result<(), DictionaryError> {
     let record = record.max(1);
     let total = source.len() / widen(record);
-    let per_read = index(total.min(widen(((1 << 20) / record).max(1))));
+    let per_read = index(total.min(widen((most / record).max(1))));
     let held = source.as_slice();
     let buffer = if held.is_some() { 0 } else { per_read * record };
     let _buffer = Reservation::new(accountant, "id dictionary read buffer", widen(buffer))?;

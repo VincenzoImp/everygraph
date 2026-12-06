@@ -173,6 +173,7 @@ mod dense;
 mod dict;
 mod hash;
 mod kind;
+mod lengths;
 mod mphf;
 mod prefix;
 mod scratch;
@@ -183,14 +184,15 @@ use std::fmt;
 
 use everygraph_core::{InsufficientBudget, NodeId, ReadError};
 
-pub(crate) use build::Working;
 pub use build::{
     Added, BuildOptions, Built, Collector, Distinct, InvalidKey, InvalidKeys, KeySource, Worker,
     build_dictionary,
 };
+pub(crate) use build::{Working, bitmap_limit};
 pub use dict::{Dictionary, SECTION_NAMES};
-pub(crate) use dict::{resident_least, working_for};
+pub(crate) use dict::{bitmap_tried, resident_least, working_for};
 pub use kind::{ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
+pub(crate) use lengths::KeyLengths;
 pub(crate) use scratch::{Buf, buf};
 pub use scratch::{MemoryScratch, Scratch};
 

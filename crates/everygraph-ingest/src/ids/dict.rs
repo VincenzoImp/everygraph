@@ -8,12 +8,15 @@ use std::sync::OnceLock;
 use everygraph_core::le::{array, u32_at, u64_at};
 use everygraph_core::{ByteSource, MemoryAccountant, NodeId, ReadError, widen};
 
-use super::build::{Form, Working, for_each_record_chunk, hashed_resident, working_least};
+use super::build::{
+    READ_PIECE, Working, bitmap_least, for_each_record_chunk, hashed_least, hashed_resident,
+};
 use super::dense::{DenseBits, RankBitmap};
 use super::hash::{KeyHash, index};
 use super::kind::{
     ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
 };
+use super::lengths::KeyLengths;
 use super::mphf::{Mphf, Part, PartRow, part_shape};
 use super::prefix::PrefixIndex;
 use super::scratch::{Reservation, Scatter, Scratch, Spill, WRITE_BUFFER, buf, filled, read_range};
@@ -45,6 +48,10 @@ pub(crate) struct Header {
 const MAGIC: &[u8; 8] = b"EGIDDICT";
 const VERSION: u32 = 1;
 const HEADER_BYTES: usize = 64;
+/// Bytes of the keys' offsets read at once when a build plans again at its cut
+/// ([`Dictionary::lengths`]): a write buffer, of which building the dictionary held at
+/// least one beside its resident part, so that the build has it free there.
+const LENGTHS_PIECE: usize = WRITE_BUFFER;
 // The header codes of the order, the layout and the representation (module
 // documentation, "Sections"). Decoding searches the values for the code, so each code
 // is written once. The order of a built dictionary is never `Natural`.
@@ -423,18 +430,33 @@ pub(crate) fn resident_least(keys: u64, largest: Option<u64>, all: bool) -> u64 
     }
 }
 
-/// What building a dictionary of `keys` keys of `key_bytes` bytes each needs at the
-/// least ([`working_least`]), the largest of them `largest` if they are integers from 0,
+/// Bytes the bitmap of integer keys holds while the largest key set is `largest`: its
+/// table, and the segments up to that key.
+pub(crate) fn bitmap_tried(largest: Option<u32>) -> u64 {
+    largest.map_or(DenseBits::table_bytes(), DenseBits::bytes_through)
+}
+
+/// What building a dictionary needs at the least ([`bitmap_least`], [`hashed_least`]),
+/// for keys of `lengths`, the largest `largest` if they are integers the bitmap holds,
 /// and no other keys if `all`. Integer keys are collected in a bitmap first: the dense
 /// form, where the dense rule keeps it; else the hashed form, built while the bitmap is
-/// still held.
-pub(crate) fn working_for(keys: u64, key_bytes: u64, largest: Option<u64>, all: bool) -> Working {
-    let hashed = working_least(keys, key_bytes, Form::Hashed(None));
+/// still held. When a key the bitmap cannot hold ends it, having held `tried` bytes, it
+/// is given back before the hashed form is collected.
+pub(crate) fn working_for(
+    lengths: &KeyLengths,
+    largest: Option<u64>,
+    tried: u64,
+    all: bool,
+) -> Working {
+    let hashed = hashed_least(lengths, None);
     let Some(max) = largest.and_then(|m| u32::try_from(m).ok()) else {
-        return hashed;
+        return Working {
+            collecting: hashed.collecting + tried,
+            ..hashed
+        };
     };
-    let dense = working_least(keys, key_bytes, Form::Dense(max));
-    if all && super::build::dense_enough(keys, Some(max)) {
+    let dense = bitmap_least(max);
+    if all && super::build::dense_enough(lengths.keys(), Some(max)) {
         return dense;
     }
     Working {
@@ -583,7 +605,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                     RankBitmap::bytes(words_len),
                 )?;
                 let mut words = Vec::with_capacity(words_len);
-                for_each_record_chunk(source, 8, accountant, |_, bytes| {
+                for_each_record_chunk(source, 8, READ_PIECE, accountant, |_, bytes| {
                     words.extend(bytes.chunks_exact(8).map(|c| u64_at(c, 0)));
                     Ok(())
                 })?;
@@ -888,21 +910,25 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         })
     }
 
-    /// What building this dictionary needed at the least ([`working_least`]). Integer
-    /// keys in sorted order were collected in a bitmap first, held while a hash function
-    /// was built; read errors leave the bitmap at its most.
-    pub(crate) fn working(&self) -> Working {
+    /// What building this dictionary needed at the least ([`bitmap_least`],
+    /// [`hashed_least`]). Integer keys in sorted order were collected in a bitmap first,
+    /// held while a hash function was built; read errors leave the bitmap at its most.
+    ///
+    /// # Errors
+    ///
+    /// The lengths of the keys could not be read ([`Dictionary::lengths`]).
+    pub(crate) fn working(&self) -> Result<Working, DictionaryError> {
         let n = self.header.n;
-        let key_bytes = self.key_bytes().div_ceil(n.max(1));
         if let Some(d) = &self.dense {
-            let largest = d.select(d.len().saturating_sub(1)).unwrap_or(0);
-            return working_least(n, key_bytes, Form::Dense(largest));
+            return Ok(bitmap_least(
+                d.select(d.len().saturating_sub(1)).unwrap_or(0),
+            ));
         }
-        let hashed = working_least(n, key_bytes, Form::Hashed(Some(self.header.part_bits)));
+        let hashed = hashed_least(&self.lengths()?, Some(self.header.part_bits));
         let sorted =
             self.header.kind == KeyKind::Integers && self.header.order == IdOrder::SortedKey;
         if !sorted || n == 0 {
-            return hashed;
+            return Ok(hashed);
         }
         let mut last = Vec::new();
         let largest = self
@@ -914,10 +940,41 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
             .and_then(|()| dense_index(self.header.column, &last))
             .unwrap_or(u32::MAX);
         let bits = DenseBits::bytes_through(largest);
-        Working {
+        Ok(Working {
             collecting: hashed.collecting + bits,
             building: hashed.building + bits,
-        }
+        })
+    }
+
+    /// The lengths of the normalized keys. Keys of variable length are read from their
+    /// offsets, through a buffer of at most [`LENGTHS_PIECE`] reserved while it reads.
+    ///
+    /// # Errors
+    ///
+    /// Read errors; [`DictionaryError::Corrupt`] when the offsets decrease.
+    fn lengths(&self) -> Result<KeyLengths, DictionaryError> {
+        let n = self.header.n;
+        let (offsets, id) = match (self.header.kind.width(), self.header.layout) {
+            (Some(w), _) => return Ok(KeyLengths::uniform(n, widen(w))),
+            (None, Layout::Split) => (self.need(Sec::KeyOffsets)?, 0),
+            (None, Layout::SlotOrdered) => (self.need(Sec::RecordOffsets)?, 4),
+        };
+        let mut lengths = KeyLengths::default();
+        let mut start = None;
+        for_each_record_chunk(offsets, 8, LENGTHS_PIECE, self.accountant, |_, bytes| {
+            for c in bytes.chunks_exact(8) {
+                let end = u64_at(c, 0);
+                if let Some(start) = start {
+                    let len = end
+                        .checked_sub(start + id)
+                        .ok_or(DictionaryError::Corrupt("an offset is out of its section"))?;
+                    lengths.add(len);
+                }
+                start = Some(end);
+            }
+            Ok(())
+        })?;
+        Ok(lengths)
     }
 
     /// The bytes of every normalized key together, as the sections give them.
@@ -1112,7 +1169,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         let mut sections: [Option<Sc::Source>; 14] = Default::default();
         let copy = |src: &S| -> Result<Sc::Source, DictionaryError> {
             let mut s = Spill::new(scratch, "id dictionary section")?;
-            for_each_record_chunk(src, 1, accountant, |_, b| Ok(s.write(b)?))?;
+            for_each_record_chunk(src, 1, READ_PIECE, accountant, |_, b| Ok(s.write(b)?))?;
             Ok(s.seal(scratch)?)
         };
         // Old id -> u32 value, scattered to new ids: graph positions, ranks, slots.
@@ -1142,12 +1199,14 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 Ok(())
             };
             match source {
-                Some(src) => for_each_record_chunk(src, 4, accountant, |first, bytes| {
-                    for (i, raw) in bytes.chunks_exact(4).enumerate() {
-                        emit(first + widen(i), raw)?;
-                    }
-                    Ok(())
-                })?,
+                Some(src) => {
+                    for_each_record_chunk(src, 4, READ_PIECE, accountant, |first, bytes| {
+                        for (i, raw) in bytes.chunks_exact(4).enumerate() {
+                            emit(first + widen(i), raw)?;
+                        }
+                        Ok(())
+                    })?;
+                }
                 None => {
                     for old in 0..n {
                         emit(old, &[])?;
@@ -1166,7 +1225,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         // old id -> new id, applied to a stream of ids.
         let map_ids = |src: &S| -> Result<Sc::Source, DictionaryError> {
             let mut s = Spill::new(scratch, "id dictionary section")?;
-            for_each_record_chunk(src, 4, accountant, |_, bytes| {
+            for_each_record_chunk(src, 4, READ_PIECE, accountant, |_, bytes| {
                 let mut mapped = buf(accountant.pages(), bytes.len())?;
                 for c in bytes.chunks_exact(4) {
                     let old = self.checked_id(u32_at(c, 0))?;
@@ -1276,17 +1335,23 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                         let mut s = Spill::new(scratch, "id dictionary section")?;
                         match width {
                             Some(w) => {
-                                for_each_record_chunk(records, w + 4, accountant, |_, bytes| {
-                                    let mut chunk = buf(accountant.pages(), bytes.len())?;
-                                    chunk.extend_from_slice(bytes);
-                                    for rec in chunk.chunks_exact_mut(w + 4) {
-                                        let old = self.checked_id(u32_at(rec, w))?;
-                                        rec[w..].copy_from_slice(
-                                            &permutation[index(u64::from(old))].to_le_bytes(),
-                                        );
-                                    }
-                                    Ok(s.write(&chunk)?)
-                                })?;
+                                for_each_record_chunk(
+                                    records,
+                                    w + 4,
+                                    READ_PIECE,
+                                    accountant,
+                                    |_, bytes| {
+                                        let mut chunk = buf(accountant.pages(), bytes.len())?;
+                                        chunk.extend_from_slice(bytes);
+                                        for rec in chunk.chunks_exact_mut(w + 4) {
+                                            let old = self.checked_id(u32_at(rec, w))?;
+                                            rec[w..].copy_from_slice(
+                                                &permutation[index(u64::from(old))].to_le_bytes(),
+                                            );
+                                        }
+                                        Ok(s.write(&chunk)?)
+                                    },
+                                )?;
                             }
                             None => {
                                 let offsets = self.need(Sec::RecordOffsets)?;

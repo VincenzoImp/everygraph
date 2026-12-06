@@ -10,11 +10,14 @@ use everygraph_core::{ByteSource, Rounding, widen};
 
 use super::columns::{FromRow, Tagged};
 use super::fill::SPILL_BUFFER;
+use super::keys_at_most;
 use super::layout::{Costs, Holders, Layout, Work};
 use super::lists::{INDEX_BYTES, batch_bytes, list_buffers};
 use super::rows::{ItemCounts, cache_bytes_per_row, keeps_rows};
 use super::{BuildOptions, SLACK_SHIFT, TUNING, Tuning};
-use crate::ids::{KeyKind, Working, resident_least, working_for};
+use crate::ids::{
+    KeyKind, KeyLengths, Working, bitmap_limit, bitmap_tried, resident_least, working_for,
+};
 use crate::text::{Ids, TextError, TextReader};
 
 /// The input as sampled before the build.
@@ -37,11 +40,17 @@ pub struct Sample {
     /// sampled are the whole input, else an estimate from how often they are seen in
     /// them (Chao's estimate of the identifiers they are drawn from).
     pub nodes: u64,
-    /// The largest identifier sampled, when every one is an integer of at least 0.
+    /// The largest identifier sampled, when every one is an integer that the build's
+    /// bitmap of integer identifiers holds: from 0, below 2^32 and below 64 per
+    /// identifier the input's text can hold.
     pub largest: Option<u64>,
-    /// Bytes of an identifier as text, on average over the rows sampled; for integers,
-    /// those of the largest.
-    pub key_bytes: u64,
+    /// Bytes the build's bitmap of integer identifiers holds while it reads the ones
+    /// sampled, until one it cannot hold ends it: its table and the segments up to the
+    /// largest it holds. 0 for text identifiers.
+    pub bitmap: u64,
+    /// The lengths of the input's distinct identifiers, normalized (integers 8 bytes), as
+    /// those of the rows sampled give them for [`nodes`](Self::nodes).
+    pub(crate) lengths: KeyLengths,
 }
 
 impl Sample {
@@ -58,7 +67,8 @@ impl Sample {
             distinct: 0,
             nodes: 0,
             largest: None,
-            key_bytes: 0,
+            bitmap: 0,
+            lengths: KeyLengths::default(),
         }
     }
 
@@ -79,50 +89,62 @@ impl Sample {
         let (mut batch, _) = reader.read_block(0)?;
         let rows = widen(batch.len());
         // The block's own columns are sorted in place; text identifiers are counted by a
-        // hash each, as many bytes as the column's own ends, and a collision only lowers
-        // the counts. Nothing else is allocated beside the block.
-        let digits = |m: Option<u64>| m.map_or(1, |m| m.checked_ilog10().map_or(1, |l| l + 1));
-        let (distinct, largest, key_bytes) = match (&mut batch.source, &mut batch.target) {
+        // hash each with their length in its low bits, as many bytes as the column's own
+        // ends, and a collision only lowers the counts.
+        let limit = bitmap_limit(Some(keys_at_most(reader.source().len()))).min(1 << 32);
+        let bitmap = |held: Option<u64>| bitmap_tried(held.and_then(|m| u32::try_from(m).ok()));
+        let integers = |distinct: Frequencies| KeyLengths::uniform(distinct.distinct, 8);
+        let (distinct, largest, bitmap, lengths) = match (&mut batch.source, &mut batch.target) {
             (Ids::Integer(s), Ids::Integer(t)) => {
-                let distinct = frequencies(s, t);
-                let largest = s.last().max(t.last()).copied();
-                (distinct, largest, u64::from(digits(largest)))
+                let distinct = frequencies(s, t, |_| {});
+                let held = |v: &[u64]| v[..v.partition_point(|&k| k < limit)].last().copied();
+                let largest = s.last().max(t.last()).copied().filter(|&m| m < limit);
+                let bitmap = bitmap(held(s).max(held(t)));
+                (distinct, largest, bitmap, integers(distinct))
             }
             (Ids::Signed(s), Ids::Signed(t)) => {
-                let distinct = frequencies(s, t);
+                let distinct = frequencies(s, t, |_| {});
+                let below = i64::try_from(limit).unwrap_or(i64::MAX);
+                let held = |v: &[i64]| {
+                    let end = v.partition_point(|&k| k < below);
+                    v[..end].last().and_then(|&k| u64::try_from(k).ok())
+                };
                 let least = s.first().min(t.first()).copied().unwrap_or(0);
-                let most = s.first().min(t.first()).map(|m| m.unsigned_abs());
                 let largest = s.last().max(t.last()).and_then(|&m| u64::try_from(m).ok());
-                let bytes = 1 + u64::from(digits(most.max(largest)));
-                (distinct, largest.filter(|_| least >= 0), bytes)
+                let largest = largest.filter(|&m| least >= 0 && m < limit);
+                let bitmap = bitmap(held(s).max(held(t)));
+                (distinct, largest, bitmap, integers(distinct))
             }
             (Ids::String(s), Ids::String(t)) => {
-                let bytes: usize = s.iter().chain(t.iter()).map(<[u8]>::len).sum();
-                let key_bytes = widen(bytes).div_ceil(widen(s.len() + t.len()).max(1));
+                const LENGTH: u64 = (1 << 17) - 1;
                 let hasher = BuildHasherDefault::<DefaultHasher>::default();
                 let mut hashes: Vec<u64> = s
                     .iter()
                     .chain(t.iter())
-                    .map(|k| hasher.hash_one(k))
+                    .map(|k| hasher.hash_one(k) & !LENGTH | widen(k.len()).min(LENGTH))
                     .collect();
-                (frequencies(&mut hashes, &mut []), None, key_bytes)
+                let mut lengths = KeyLengths::default();
+                let distinct = frequencies(&mut hashes, &mut [], |&h| lengths.add(h & LENGTH));
+                (distinct, None, 0, lengths)
             }
-            _ => (Frequencies::default(), None, 0),
+            _ => (Frequencies::default(), None, 0, KeyLengths::default()),
         };
         let blocks = widen(blocks);
+        let nodes = estimate(2 * rows, 2 * rows * blocks, distinct);
         Ok(Some(Self {
             distinct: distinct.distinct,
-            nodes: estimate(2 * rows, 2 * rows * blocks, distinct),
+            nodes,
             largest,
-            key_bytes,
+            bitmap,
+            lengths: lengths.scaled(nodes),
             ..Self::new(reader, rows.saturating_mul(blocks), blocks)
         }))
     }
 }
 
 /// How often the values of `a` and `b` together are seen: the distinct values, those seen
-/// once and those seen twice. Sorts both.
-fn frequencies<T: Ord>(a: &mut [T], b: &mut [T]) -> Frequencies {
+/// once and those seen twice; `each` is called with every distinct value. Sorts both.
+fn frequencies<T: Ord>(a: &mut [T], b: &mut [T], mut each: impl FnMut(&T)) -> Frequencies {
     a.sort_unstable();
     b.sort_unstable();
     let (a, b) = (&*a, &*b);
@@ -140,6 +162,7 @@ fn frequencies<T: Ord>(a: &mut [T], b: &mut [T]) -> Frequencies {
             j += 1;
         }
         seen.distinct += 1;
+        each(value);
         match i + j - start {
             1 => seen.once += 1,
             2 => seen.twice += 1,
@@ -379,9 +402,15 @@ pub fn needs(sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds
     let beside = digests + resident + shape.reading(threads, sizes) + counts;
     let mapped = shape.mapped(sizes, ledger.saturating_sub(beside));
     let read = shape.sets(threads).saturating_mul(shape.set(0));
-    // An integer key is 8 bytes once normalized; a text key at most its text.
-    let key_bytes = sample.key_bytes.max(if integers { 8 } else { 1 });
-    let built = working_for(nodes, key_bytes, largest, sample.blocks <= 1);
+    // Text identifiers may be found to be integers, of 8 bytes once normalized; only
+    // those are first collected in a bitmap.
+    let lengths = if integers {
+        sample.lengths.at_least(8)
+    } else {
+        sample.lengths
+    };
+    let tried = if integers { sample.bitmap } else { 0 };
+    let built = working_for(&lengths, largest, tried, sample.blocks <= 1);
     let working = BuildNeed {
         name: RESIDENT,
         least: built.collecting.max(built.building.saturating_sub(read)),

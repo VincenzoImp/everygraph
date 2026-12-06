@@ -15,7 +15,7 @@ use everygraph_engine::run::Call;
 use everygraph_format::container::{Container, Provenance, compact};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
-    BuildError, BuildOptions, GraphOptions, OUT_DATA, OUT_INDEX, Sample, Silent,
+    BuildError, BuildOptions, GraphOptions, OUT_DATA, OUT_INDEX, Progress, Sample, Silent,
 };
 use everygraph_ingest::graph::{Graph, OpenError};
 use everygraph_ingest::ids::{ColumnType, DictionaryError, Key, KeySource, build_dictionary};
@@ -190,6 +190,16 @@ fn ingest_into<S: ByteSource + Sync>(
         ..GraphOptions::default()
     };
     let options = BuildOptions::new(graph, threads);
+    // Decided at its cut as the command line decides it: planned in the budget whose
+    // ledger `memory` is.
+    let ledger = memory.available();
+    let budget = ledger.saturating_add(everygraph_core::reserve(threads.get(), 0, ledger));
+    let plan =
+        ingest_plan(&reader, (threads, directed), Some(budget)).filter(|_| ledger < u64::MAX);
+    let checkpoint = plan
+        .as_ref()
+        .map(|plan| planner::Checkpoint::new(plan, memory, &Silent));
+    let progress: &dyn Progress = checkpoint.as_ref().map_or(&Silent, |c| c);
     let spec = Spec {
         operation: "memtest",
         output: out.display().to_string(),
@@ -208,13 +218,46 @@ fn ingest_into<S: ByteSource + Sync>(
         &job,
         Output::File(out),
         provenance,
-        &Silent,
+        progress,
         &|| true,
     ) {
         Ok(_) => Ok(()),
         Err(WriteError::Build(e)) => Err(Failure::of(build_refused(&e), e)),
         Err(e) => Err(other(e)),
     }
+}
+
+/// The plan of an ingest of `reader` on `threads` threads, of a directed graph or not, as
+/// the command line makes it on a machine whose memory is not known: in a budget of
+/// `budget` bytes, or in the least it admits. `None` for an input with no sample.
+fn ingest_plan<S: ByteSource + Sync>(
+    reader: &TextReader<S>,
+    (threads, directed): (NonZeroUsize, bool),
+    budget: Option<u64>,
+) -> Option<planner::BuildPlan> {
+    let sample = Sample::of(reader).expect("a sample")?;
+    let graph = GraphOptions {
+        directed,
+        ..GraphOptions::default()
+    };
+    let input = planner::BuildInput {
+        sample,
+        options: BuildOptions::new(graph, threads),
+        python: String::new(),
+    };
+    let request = planner::Request {
+        threads: Some((threads, planner::Origin::Argument)),
+        memory: budget.map(|b| (b, planner::Origin::Argument)),
+        ..planner::Request::default()
+    };
+    let unknown = planner::Machine {
+        cores: threads,
+        hardware_threads: threads,
+        memory: None,
+        storage: None,
+        pages: everygraph_io::PAGES.rounding(),
+    };
+    planner::build(&input, &unknown, &request).ok()
 }
 
 /// Why an operation did not complete.
@@ -523,31 +566,8 @@ impl Op {
         match self {
             Self::Ingest { threads, directed } => {
                 let reader = TextReader::open(&input.text, &text_options()).expect("the edge list");
-                let sample = Sample::of(&reader).expect("a sample")?;
-                let graph = GraphOptions {
-                    directed,
-                    ..GraphOptions::default()
-                };
-                let input = planner::BuildInput {
-                    sample,
-                    options: BuildOptions::new(graph, threads),
-                    python: String::new(),
-                };
-                let request = planner::Request {
-                    threads: Some((threads, planner::Origin::Argument)),
-                    ..planner::Request::default()
-                };
-                let unknown = planner::Machine {
-                    cores: threads,
-                    hardware_threads: threads,
-                    memory: None,
-                    storage: None,
-                    pages: everygraph_io::PAGES.rounding(),
-                };
                 // The least of the plan, in the ledger: its budget less the reserve.
-                let least = planner::build(&input, &unknown, &request)
-                    .ok()?
-                    .peak_bytes();
+                let least = ingest_plan(&reader, (threads, directed), None)?.peak_bytes();
                 Some(everygraph_core::ledger_within(least, threads.get(), 0))
             }
             Self::Kernel(kernel, Regime::Mapped) => kernel.planned_minimum(input),

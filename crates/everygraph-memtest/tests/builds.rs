@@ -9,16 +9,19 @@
 
 #![allow(clippy::print_stderr, reason = "the sweep prints what each input does")]
 
+use std::collections::HashSet;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use everygraph_core::{
-    Budget, InsufficientBudget, Memory, MemoryAccountant, MemorySource, Pages, Rounding, par,
+    Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryKind, MemorySource, Pages,
+    Rounding, par,
 };
 use everygraph_engine::planner::{self, BuildInput, Force, Machine, Origin, Request};
 use everygraph_format::container::Provenance;
 use everygraph_ingest::build::{
-    BuildOptions, Cut, GraphOptions, MappedRows, Progress, Sample, Silent, build,
+    BuildOptions, Cut, GraphOptions, MappedRows, Progress, Sample, Silent, build, check,
 };
 use everygraph_ingest::hooks::open_with_chunk;
 use everygraph_ingest::ids::{KeyKind, MemoryScratch};
@@ -48,8 +51,26 @@ fn request(memory: u64) -> Request {
     }
 }
 
-/// An input: `rows` random rows over `nodes` identifiers, read in blocks of `block`
-/// bytes, named by integers or, with `text`, by text.
+/// How the identifiers of an input are named.
+#[derive(Clone, Copy, Debug)]
+enum Names {
+    /// Integers from `from`: from 0, far from it, or at or above 2^32.
+    Integers { from: u64 },
+    /// Integers from 0, and a last row whose source is 5,000,000,000: the bitmap of
+    /// integer identifiers is tried, then given up for the hashed form.
+    Tail,
+    /// Text, `n<i>`; with `long` above 0, the first `long` rows name their ends
+    /// `l<pad><i>`, `pad` bytes longer, which come first in the identifiers' order.
+    Text { long: u64, pad: usize },
+}
+
+impl Names {
+    const INTEGERS: Self = Self::Integers { from: 0 };
+    const TEXT: Self = Self::Text { long: 0, pad: 0 };
+}
+
+/// An input: `rows` random rows over `nodes` identifiers named as `names` says, read in
+/// blocks of `block` bytes.
 #[derive(Clone, Copy, Debug)]
 struct Case {
     rows: u64,
@@ -57,14 +78,13 @@ struct Case {
     block: usize,
     directed: bool,
     in_adjacency: bool,
-    text: bool,
+    names: Names,
     cores: usize,
 }
 
 impl Case {
     /// The text and the input the planner reads.
     fn input(&self) -> (Vec<u8>, BuildInput) {
-        let prefix = if self.text { "n" } else { "" };
         let mut state = self.rows ^ self.nodes;
         let mut next = || {
             state = state
@@ -72,9 +92,23 @@ impl Case {
                 .wrapping_add(1);
             (state >> 33) % self.nodes
         };
-        let text: Vec<u8> = (0..self.rows)
-            .flat_map(|_| format!("{prefix}{} {prefix}{}\n", next(), next()).into_bytes())
-            .collect();
+        let mut text = Vec::new();
+        for row in 0..self.rows {
+            let (s, t) = (next(), next());
+            let line = match self.names {
+                Names::Integers { from } => format!("{} {}\n", from + s, from + t),
+                Names::Tail => format!("{s} {t}\n"),
+                Names::Text { long, pad } if row < long => {
+                    let pad = "x".repeat(pad);
+                    format!("l{pad}{s} l{pad}{t}\n")
+                }
+                Names::Text { .. } => format!("n{s} n{t}\n"),
+            };
+            text.extend_from_slice(line.as_bytes());
+        }
+        if matches!(self.names, Names::Tail) {
+            text.extend_from_slice(b"5000000000 1\n");
+        }
         let reader = open_with_chunk(
             MemorySource::new(&text[..]),
             &TextOptions::default(),
@@ -88,7 +122,7 @@ impl Case {
         };
         let mut options = BuildOptions::new(graph, threads(1));
         options.in_adjacency = self.in_adjacency;
-        if self.text {
+        if matches!(self.names, Names::Text { .. }) {
             options.ids = options.ids.with_kind(KeyKind::Bytes);
         }
         let input = BuildInput {
@@ -98,6 +132,15 @@ impl Case {
         };
         (text, input)
     }
+}
+
+/// The distinct identifiers of `text`.
+fn distinct(text: &[u8]) -> u64 {
+    let names: HashSet<&[u8]> = text
+        .split(|&b| b == b'\n' || b == b' ')
+        .filter(|name| !name.is_empty())
+        .collect();
+    u64::try_from(names.len()).unwrap()
 }
 
 /// How a build ends.
@@ -114,9 +157,50 @@ enum Built {
         exact: bool,
         one: Option<u64>,
     },
-    /// A reservation was refused with the build's own message, before its cut or past
-    /// it.
-    Failed { past_cut: bool, why: String },
+    /// A reservation was refused with the build's own message: before its cut, past
+    /// it, or once the transposition had begun.
+    Failed {
+        past_cut: bool,
+        transposing: bool,
+        why: String,
+    },
+}
+
+/// The claim of a build, which notes when the transposition begins: it reserves the
+/// out-adjacency it reads.
+struct Noted {
+    claim: Arc<Budget>,
+    transposing: AtomicBool,
+}
+
+impl MemoryAccountant for Noted {
+    fn try_reserve(
+        &self,
+        purpose: &'static str,
+        kind: MemoryKind,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget> {
+        if purpose == "out-adjacency" {
+            self.transposing.store(true, Ordering::Relaxed);
+        }
+        self.claim.try_reserve(purpose, kind, bytes)
+    }
+
+    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
+        self.claim.release(purpose, kind, bytes);
+    }
+
+    fn available(&self) -> u64 {
+        self.claim.available()
+    }
+
+    fn pages(&self) -> Pages {
+        self.claim.pages()
+    }
+
+    fn trim_claim(&self, bytes: u64) {
+        self.claim.trim_claim(bytes);
+    }
 }
 
 /// The progress of a build that, once its claim is lowered at its cut, gives all the
@@ -137,7 +221,8 @@ impl Progress for Rival<'_> {
     }
 }
 
-/// The build of `text` as `input` on `cores` threads within `budget`.
+/// The build of `text` as `input` on `cores` threads within `budget`, committed and
+/// checked in its claim (`build::check`) as the command line does.
 fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u64) -> Built {
     let plan = planner::build(input, &machine(cores), &request(budget)).unwrap();
     if !plan.fits() {
@@ -145,7 +230,11 @@ fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u6
     }
     let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
     let (plan, claim) = plan.admit(&root).unwrap();
-    let memory = Memory::from(claim);
+    let noted = Arc::new(Noted {
+        claim,
+        transposing: AtomicBool::new(false),
+    });
+    let memory = Memory::new(noted.clone());
     let reader = open_with_chunk(MemorySource::new(text), &TextOptions::default(), block).unwrap();
     let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
     let rival = Rival {
@@ -164,6 +253,10 @@ fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u6
         )
         .and_then(|unfinished| unfinished.commit(Provenance::default()))
         .map(|(sink, _)| sink.into_inner())
+        .and_then(|bytes| {
+            check(MemorySource::new(&bytes[..]), &memory, &rival)?;
+            Ok(bytes)
+        })
     })
     .unwrap();
     match (built, checkpoint.refusal()) {
@@ -179,6 +272,7 @@ fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u6
         }
         (Err(e), None) => Built::Failed {
             past_cut: rival.other.get().is_some(),
+            transposing: noted.transposing.load(Ordering::Relaxed),
             why: e.to_string(),
         },
         (Ok(_), Some(refusal)) => panic!("a build that completed was refused: {refusal:?}"),
@@ -212,49 +306,72 @@ fn cases(default: u32) -> u32 {
         .unwrap_or(default)
 }
 
-/// Random inputs: up to 300,000 rows over up to 300,000 identifiers, integers or text,
-/// in one block or many, directed with and without the in-adjacency, on 1 to 8 threads.
+/// How the identifiers of a random input are named: integers from 0, from far above it
+/// or from at or above 2^32, with a last one at 5,000,000,000; text, with long names
+/// first.
+fn names() -> impl Strategy<Value = Names> {
+    prop_oneof![
+        3 => Just(Names::INTEGERS),
+        1 => (1_u64 << 30..1 << 40).prop_map(|from| Names::Integers { from }),
+        1 => Just(Names::Tail),
+        3 => Just(Names::TEXT),
+        1 => (1_u64..5_000, 50_usize..600).prop_map(|(long, pad)| Names::Text { long, pad }),
+    ]
+}
+
+/// Random inputs: up to 300,000 rows in blocks of up to 4 MiB, or up to 2,500,000 rows
+/// in blocks of 4 to 24 MiB, which a few threads read 20 MiB or more at once; over up to
+/// 300,000 identifiers named as [`names`] says, directed with and without the
+/// in-adjacency, on 1 to 8 threads.
 fn inputs() -> impl Strategy<Value = Case> {
     (
-        prop_oneof![3 => 1_u64..20_000, 1 => 40_000_u64..300_000],
+        prop_oneof![
+            6 => (1_u64..20_000, 4_096_usize..65_536),
+            2 => (40_000_u64..300_000, 65_536_usize..(4 << 20)),
+            1 => (1_000_000_u64..2_500_000, (4_usize << 20)..(24 << 20)),
+        ],
         1_u64..300_000,
-        prop_oneof![3 => 4_096_usize..65_536, 1 => 65_536_usize..(4 << 20)],
-        (any::<bool>(), any::<bool>(), any::<bool>()),
+        (any::<bool>(), any::<bool>()),
+        names(),
         1_usize..9,
     )
         .prop_map(
-            |(rows, nodes, block, (directed, in_adjacency, text), cores)| Case {
+            |((rows, block), nodes, (directed, in_adjacency), names, cores)| Case {
                 rows,
                 nodes,
                 block,
                 directed,
                 in_adjacency,
-                text,
+                names,
                 cores,
             },
         )
 }
 
-/// Checks that `built`, the build of `case` read in `blocks` blocks at `budget`,
+/// Checks that `built`, the build of `case` (`text`, sampled as `sample`) at `budget`,
 /// completed or was refused at its cut. Two refusals are left, each a box of #711: with
-/// an in-adjacency to follow, one past the first cut, in the transposition, whose own cut
-/// is not planned; and in several blocks, one of a holder that the input's distinct
-/// identifiers size (the dictionary, the item counts, the blocks the counting pass reads
-/// beside them): before the read, the plan estimates them from the first block.
+/// an in-adjacency to follow, one once the transposition has begun, whose own cut is not
+/// planned; and in several blocks, before the cut, one of a holder that the input's
+/// distinct identifiers size (the dictionary, the item counts, the blocks the counting
+/// pass reads beside them) when the first block estimates fewer than there are.
 fn reaches_its_cut(
     case: &Case,
-    blocks: u64,
+    (text, sample): (&[u8], &Sample),
     budget: u64,
     built: &Built,
 ) -> Result<(), TestCaseError> {
     let follows = case.directed && case.in_adjacency;
     match built {
         Built::Done(_) | Built::AtCut { .. } => Ok(()),
-        Built::Failed { past_cut: true, .. } if follows => Ok(()),
+        Built::Failed {
+            transposing: true, ..
+        } if follows => Ok(()),
         Built::Failed {
             past_cut: false,
             why,
-        } if blocks > 1
+            ..
+        } if sample.blocks > 1
+            && sample.nodes < distinct(text)
             && ["id dictionary", "item counts", "text blocks in flight"]
                 .iter()
                 .any(|h| why.contains(h)) =>
@@ -277,8 +394,8 @@ proptest! {
     /// budget, and any larger one, completes with the bytes of a build with no limit, and
     /// so does the budget named on one thread; a byte below it, the cut refuses it again
     /// and names the same budget. With an in-adjacency to follow, the budget named is the
-    /// out-adjacency's least, not called exact; past it the transposition, whose own cut
-    /// is not planned, may still be refused.
+    /// out-adjacency's least, not called exact; once the transposition, whose own cut is
+    /// not planned, has begun, it may still be refused.
     #[test]
     fn every_budget_a_build_admits_or_names_completes(
         case in inputs(),
@@ -290,7 +407,8 @@ proptest! {
         let least = admitted_least(&input, cores);
         prop_assert_eq!(gated(&text, block, &input, cores, least - 1), Built::Before);
         let at = gated(&text, block, &input, cores, least);
-        reaches_its_cut(&case, input.sample.blocks, least, &at)?;
+        let sampled = (&text[..], &input.sample);
+        reaches_its_cut(&case, sampled, least, &at)?;
         let Built::AtCut { needs, exact, one } = at else {
             return Ok(());
         };
@@ -299,7 +417,7 @@ proptest! {
         for budget in [needs, needs + above] {
             let built = gated(&text, block, &input, cores, budget);
             if follows {
-                reaches_its_cut(&case, input.sample.blocks, budget, &built)?;
+                reaches_its_cut(&case, sampled, budget, &built)?;
                 prop_assert!(!matches!(built, Built::AtCut { .. }), "{:?} at {}: {:?}", case, budget, built);
             } else if let Built::Done(bytes) = built {
                 made.get_or_insert(bytes);
@@ -336,26 +454,36 @@ proptest! {
 /// dictionary binds: its passes (integers in one block; text identifiers in one block
 /// and in many; integers too sparse for the bitmap, whose table is held while the hashed
 /// form is built), the bitmap's table, and the hash function's parts beside the item
-/// counts (text identifiers in one block).
+/// counts (text identifiers in one block); where the blocks read at once take 20 MiB or
+/// more, beside one worker of the dictionary (several blocks of 4 MiB on 4 and 8
+/// threads, one block of 24 MiB); and where the bitmap of integer identifiers is tried,
+/// then given up at an identifier of 5,000,000,000 (one block, on 1 and 3 threads).
 #[test]
 fn builds_reach_their_cut_at_the_least_they_are_admitted_in() {
-    let case = |rows, nodes, block, (directed, in_adjacency, text), cores| Case {
+    let case = |rows, nodes, block, (directed, in_adjacency), names, cores| Case {
         rows,
         nodes,
         block,
         directed,
         in_adjacency,
-        text,
+        names,
         cores,
     };
+    let (integers, text) = (Names::INTEGERS, Names::TEXT);
     for c in [
-        case(687, 218_545, 8_931, (false, false, false), 1),
-        case(19_575, 280_269, 35_956, (false, false, true), 4),
-        case(9_947, 91_532, 5_155, (true, false, true), 3),
-        case(2_832, 97_598, 42_835, (true, true, true), 2),
-        case(897, 146_775, 39_619, (true, false, false), 4),
-        case(301, 201_986, 4_288, (true, false, false), 5),
-        case(199_946, 295_661, 3_855_049, (true, true, true), 1),
+        case(687, 218_545, 8_931, (false, false), integers, 1),
+        case(19_575, 280_269, 35_956, (false, false), text, 4),
+        case(9_947, 91_532, 5_155, (true, false), text, 3),
+        case(2_832, 97_598, 42_835, (true, true), text, 2),
+        case(897, 146_775, 39_619, (true, false), integers, 4),
+        case(301, 201_986, 4_288, (true, false), integers, 5),
+        case(199_946, 295_661, 3_855_049, (true, true), text, 1),
+        case(2_000_000, 1_000, 4 << 20, (false, false), integers, 4),
+        case(2_000_000, 1_000, 4 << 20, (false, false), integers, 8),
+        case(2_000_000, 1_000, 24 << 20, (false, false), integers, 1),
+        case(5_000, 50_000, 1 << 20, (false, false), Names::Tail, 1),
+        case(5_000, 50_000, 1 << 20, (false, false), Names::Tail, 3),
+        case(3_000, 50_000, 1 << 20, (false, false), Names::Tail, 1),
     ] {
         let (text, input) = c.input();
         let least = admitted_least(&input, c.cores);
@@ -365,6 +493,31 @@ fn builds_reach_their_cut_at_the_least_they_are_admitted_in() {
             "{c:?} at {least}: {at:?}"
         );
     }
+}
+
+/// Integer identifiers far above the keys the input can hold end the bitmap at once: the
+/// plan counts its table, not the segments up to them (1,000 rows over identifiers from
+/// 1,000,000,000, which a budget of 6 MB holds, were admitted in 278 MB), and it counts
+/// the same with identifiers from 2^32, which the bitmap never holds.
+#[test]
+fn far_integers_are_planned_as_the_hashed_form() {
+    let least = |from| {
+        let c = Case {
+            rows: 1_000,
+            nodes: 100_000,
+            block: 1 << 20,
+            directed: false,
+            in_adjacency: false,
+            names: Names::Integers { from },
+            cores: 1,
+        };
+        let (text, input) = c.input();
+        let least = admitted_least(&input, 1);
+        let at = gated(&text, c.block, &input, 1, least);
+        assert!(matches!(at, Built::Done(_)), "{c:?} at {least}: {at:?}");
+        least
+    };
+    assert_eq!(least(1_000_000_000), least(1 << 32));
 }
 
 /// A random input of the sweep, from `seed`.
@@ -392,7 +545,11 @@ fn case(seed: u64) -> Case {
         block,
         directed: draw(2) == 0,
         in_adjacency: draw(2) == 0,
-        text: draw(2) == 0,
+        names: if draw(2) == 0 {
+            Names::TEXT
+        } else {
+            Names::INTEGERS
+        },
         cores: 1 + usize::try_from(draw(8)).unwrap(),
     }
 }

@@ -37,11 +37,6 @@ impl std::fmt::Debug for DenseBits<'_> {
     }
 }
 
-/// Bytes of the table of segments itself (65,536 entries).
-fn table_bytes() -> u64 {
-    widen(SEGMENTS * std::mem::size_of::<OnceLock<Box<[AtomicU64]>>>())
-}
-
 /// A refusal for want of budget, of which `available` was left.
 fn budget_error(available: u64) -> DictionaryError {
     DictionaryError::Budget(everygraph_core::InsufficientBudget::new(
@@ -56,7 +51,7 @@ impl<'a> DenseBits<'a> {
         accountant: &'a dyn MemoryAccountant,
         limit: u64,
     ) -> Result<Self, DictionaryError> {
-        let table = table_bytes();
+        let table = Self::table_bytes();
         let segments = limit.min(1 << 32).div_ceil(1 << SEGMENT_BITS);
         let bound = table + segments * widen(SEGMENT_WORDS * 8);
         let reservation =
@@ -124,10 +119,15 @@ impl<'a> DenseBits<'a> {
             .available()
     }
 
+    /// Bytes of the table of segments itself (65,536 entries).
+    pub(crate) fn table_bytes() -> u64 {
+        widen(SEGMENTS * std::mem::size_of::<OnceLock<Box<[AtomicU64]>>>())
+    }
+
     /// The most the bitmap holds while keys up to `max` are set: its table and every
     /// segment below `max`.
     pub(crate) fn bytes_through(max: u32) -> u64 {
-        table_bytes() + widen(Self::words_through(max) * 8)
+        Self::table_bytes() + widen(Self::words_through(max) * 8)
     }
 
     /// The words of the segments up to the one of `max`: [`word_len`](Self::word_len)
@@ -312,7 +312,7 @@ mod tests {
                 }
             },
         );
-        let table = table_bytes();
+        let table = DenseBits::table_bytes();
         let reserved = budget.limit() - budget.available() - table;
         assert_eq!(reserved % widen(SEGMENT_WORDS * 8), 0);
         let rb = RankBitmap::new(bits.into_words()).unwrap();
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn a_bitmap_that_does_not_fit_the_budget_is_refused() {
-        let table = table_bytes();
+        let table = DenseBits::table_bytes();
         assert!(DenseBits::new(&Budget::new(table - 1), 1 << 32).is_err());
         let budget = Budget::new(table + 1000);
         // The refusal names the whole bound: the table and the segments below the
