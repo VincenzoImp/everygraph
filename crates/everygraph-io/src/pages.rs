@@ -155,15 +155,15 @@ impl Shelf {
             .min_by_key(|(_, b)| b.len)?;
         let block = blocks.swap_remove(at);
         drop(blocks);
-        self.bytes
-            .fetch_sub(everygraph_core::widen(block.len), Ordering::Relaxed);
         if block.len > len {
             // SAFETY: `len` and `block.len` are whole pages, so the tail is the end of
             // the block's map, page-aligned, and nothing refers to it.
             unsafe { sys::unmap_tail(block.start, block.len, len) };
-        } else {
-            allocated();
         }
+        // After the unmap (`maps_in_use`).
+        self.bytes
+            .fetch_sub(everygraph_core::widen(block.len), Ordering::Release);
+        allocated();
         Some(block.start)
     }
 
@@ -193,10 +193,11 @@ impl Shelf {
                 blocks.swap_remove(at)
             };
             let len = everygraph_core::widen(block.len);
-            self.bytes.fetch_sub(len, Ordering::Relaxed);
             // SAFETY: the shelf owned the block, a whole map of `block.len` bytes that
             // `sys::map` made; nothing refers to it.
             unsafe { sys::unmap_block(block.start, block.len) };
+            // After the unmap (`maps_in_use`).
+            self.bytes.fetch_sub(len, Ordering::Release);
             given += len;
         }
         given
@@ -230,7 +231,7 @@ impl Kept for Shelf {
 /// Bytes of the kept blocks alone: anonymous memory, unlike the written bytes that
 /// [`PAGES`] counts with them.
 pub(crate) fn kept_blocks() -> u64 {
-    SHELF.bytes.load(Ordering::Relaxed)
+    SHELF.bytes.load(Ordering::Acquire)
 }
 
 /// Unmaps every kept block, and returns their bytes. The written bytes stay: a
@@ -344,9 +345,21 @@ static MAPPED: AtomicU64 = AtomicU64::new(0);
 /// Records that the maps of this module grew by `grown` bytes and shrank by `shrunk`.
 #[cfg(unix)]
 fn remapped(grown: usize, shrunk: usize) {
-    MAPPED.fetch_add(everygraph_core::widen(grown), Ordering::Relaxed);
-    MAPPED.fetch_sub(everygraph_core::widen(shrunk), Ordering::Relaxed);
+    // One change, so that no reader sees both sizes counted.
+    if grown >= shrunk {
+        MAPPED.fetch_add(everygraph_core::widen(grown - shrunk), Ordering::Relaxed);
+    } else {
+        MAPPED.fetch_sub(everygraph_core::widen(shrunk - grown), Ordering::Relaxed);
+    }
     allocated();
+}
+
+/// Bytes of the maps in use: every map less the kept blocks. A kept block leaves the
+/// shelf's count only after its unmap has left [`MAPPED`] (`Release`), and the count is
+/// read first (`Acquire`), so during an unmap the figure can read low but never high.
+fn maps_in_use() -> u64 {
+    let kept = SHELF.bytes.load(Ordering::Acquire);
+    MAPPED.load(Ordering::Relaxed).saturating_sub(kept)
 }
 
 /// Tells the ledgers of the process what it has allocated (`everygraph_core::untracked`),
@@ -354,9 +367,7 @@ fn remapped(grown: usize, shrunk: usize) {
 /// maps in use, but not the kept blocks, which a root ledger counts as held itself.
 pub(crate) fn allocated() {
     if let Some(small) = crate::heap::small() {
-        let maps = MAPPED.load(Ordering::Relaxed);
-        let kept = SHELF.bytes.load(Ordering::Relaxed);
-        everygraph_core::untracked::allocated(small.saturating_add(maps.saturating_sub(kept)));
+        everygraph_core::untracked::allocated(small.saturating_add(maps_in_use()));
     }
 }
 
@@ -542,6 +553,8 @@ pub(crate) mod sys {
     /// and the process is at `vm.max_map_count`. The pages then stay mapped, and are
     /// lost to the process. No panic: this runs inside the global allocator.
     unsafe fn unmap(start: *mut u8, len: usize) -> bool {
+        #[cfg(test)]
+        super::tests::unmapping();
         // SAFETY: the caller's guarantee.
         unsafe { libc::munmap(start.cast(), len) == 0 }
     }
@@ -577,6 +590,77 @@ pub(crate) mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    /// Held by each test that maps blocks, so that the counts move only with its own.
+    static ALONE: Mutex<()> = Mutex::new(());
+
+    fn alone() -> MutexGuard<'static, ()> {
+        ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    static WATCHING: AtomicBool = AtomicBool::new(false);
+    static HIGHEST: AtomicU64 = AtomicU64::new(0);
+
+    /// Called by `sys::unmap` before each `munmap`: what an allocation on another thread
+    /// would count at that moment.
+    pub(super) fn unmapping() {
+        if WATCHING.load(Ordering::Relaxed) {
+            HIGHEST.fetch_max(maps_in_use(), Ordering::Relaxed);
+        }
+    }
+
+    /// The highest count of maps in use seen while `run` unmaps.
+    fn highest_while(run: impl FnOnce()) -> u64 {
+        HIGHEST.store(0, Ordering::Relaxed);
+        WATCHING.store(true, Ordering::Relaxed);
+        run();
+        WATCHING.store(false, Ordering::Relaxed);
+        HIGHEST.load(Ordering::Relaxed)
+    }
+
+    /// While a kept block is unmapped, given back or cut to a request, the maps in use
+    /// never count more than before or after: the block's bytes leave the kept count
+    /// only once they have left the maps. The source of truth is the count when no unmap
+    /// runs. With the kept count lowered first, as in run 47673675906 of the no-OOM
+    /// job, the figure rose by the block's size.
+    #[test]
+    #[cfg(unix)]
+    fn an_unmap_never_raises_the_maps_in_use() {
+        let _alone = alone();
+        let pages = PAGES.allocator();
+        let size = 4 << 20;
+        let block = pages
+            .allocate(Layout::from_size_align(size, 8).unwrap())
+            .unwrap();
+        // SAFETY: allocated above with this layout, not used again.
+        unsafe { pages.deallocate(block.cast(), Layout::from_size_align(size, 8).unwrap()) };
+        let before = maps_in_use();
+        let during = highest_while(|| {
+            give_back_blocks();
+        });
+        assert!(during <= before, "{during} > {before} while given back");
+        assert_eq!(maps_in_use(), before);
+
+        // Miri unmaps only whole regions, so it never cuts a kept block.
+        if cfg!(miri) {
+            return;
+        }
+        let block = pages
+            .allocate(Layout::from_size_align(size, 8).unwrap())
+            .unwrap();
+        // SAFETY: as above.
+        unsafe { pages.deallocate(block.cast(), Layout::from_size_align(size, 8).unwrap()) };
+        let cut = Layout::from_size_align(LARGE_BLOCK, 8).unwrap();
+        let mut taken = None;
+        let during = highest_while(|| taken = Some(pages.allocate(cut).unwrap()));
+        let after = maps_in_use();
+        assert_eq!(after, before + LARGE_BLOCK as u64);
+        assert!(during <= after, "{during} > {after} while cut");
+        // SAFETY: allocated above with `cut`, not used again.
+        unsafe { pages.deallocate(taken.unwrap().cast(), cut) };
+        give_back_blocks();
+    }
 
     /// Maps of 2 MiB or more start on a 2 MiB boundary, where huge pages can back them;
     /// a block aligned to more than a page is not mapped and still aligned.
@@ -584,6 +668,7 @@ mod tests {
     #[cfg(unix)]
     #[cfg_attr(miri, ignore = "Miri's maps are page-aligned only")]
     fn large_maps_are_aligned_for_huge_pages() {
+        let _alone = alone();
         let pages = || PAGES.allocator();
         use sys::HUGE_PAGE;
         for size in [HUGE_PAGE, 5 << 20] {
@@ -606,6 +691,7 @@ mod tests {
     #[cfg(unix)]
     #[cfg_attr(miri, ignore = "Miri's maps are page-aligned only")]
     fn the_core_containers_allocate_from_the_budget_s_pages() {
+        let _alone = alone();
         use everygraph_core::{Budget, Memory, NodeArray, ScratchPool};
         use std::sync::Arc;
         use sys::HUGE_PAGE;
@@ -661,6 +747,7 @@ mod tests {
     /// room for the elements but not for their pages refuses the array.
     #[test]
     fn the_ledger_counts_whole_pages() {
+        let _alone = alone();
         use everygraph_core::{Budget, Memory, MemoryError, NodeArray};
         use std::sync::Arc;
         use std::sync::atomic::Ordering::Relaxed;
