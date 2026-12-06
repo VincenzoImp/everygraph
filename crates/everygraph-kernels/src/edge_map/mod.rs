@@ -166,17 +166,37 @@ use everygraph_format::adjacency::{DecodeError, FormatError};
 
 pub use buckets::Buckets;
 pub use compressed::{Compressed, CompressedReader};
+pub(crate) use frontier::traversal_tasks;
 pub use frontier::{Frontier, Traversal};
 pub use node::{Node, NodeCells, NodeList, NodeSet, PerNode, ids};
 pub use source::{Raw, Source};
 pub use view::{View, ViewReader};
 
-use node::{Brand, as_nodes, node_range};
+use node::{Brand, Taker, as_nodes, node_range};
 
 /// Nodes of a frontier per group of [`Plan::frontier`]: a group is cut into runs by
 /// entries, and the frontier's partial reductions are taken over its runs.
 pub const FRONTIER_GRAIN: usize = GRAIN.get();
 const GRAIN: NonZeroUsize = NonZeroUsize::new(256).expect("non-zero");
+
+/// Marked words of a node set per task of [`Plan::frontier_set`]. A road graph's
+/// frontier holds a few nodes a word, so a task reads a few hundred lists at most. A
+/// task holds a start, a value and its pieces, reserved, so fewer words a task hold more
+/// memory ([`frontier_set_bytes`]). The value is provisional: one round of BFS on roadNet-CA at
+/// 16 threads on a loaded host (PR #697: 16 and 32 close, 8 and 64 slower). #525
+/// validates it on the matrix (road, social and web graphs at 1 and 16 threads;
+/// instructions and cycles per level).
+const SET_WORDS: NonZeroUsize = NonZeroUsize::new(32).expect("non-zero");
+
+/// The most that [`Plan::frontier_set`] reserves for its tasks over a set of the `nodes`
+/// nodes of a graph, with a sum of type `A`.
+pub(crate) fn frontier_set_bytes<A>(nodes: u32) -> u64 {
+    NodeSet::task_bytes(nodes, SET_WORDS, size_of::<Result<A, Error>>())
+}
+
+/// The group of [`Plan::frontier_set`] over a set of at most this many nodes: no larger,
+/// so that a level of a few nodes fills a buffer of a few nodes.
+const SMALL_GROUP: usize = 16;
 
 /// Entries of a frontier run, about: a run of [`Plan::frontier`] ends before the node
 /// that would take it past this many entries (a node counts its degree plus one). A run
@@ -1313,6 +1333,77 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         F: Flow,
     {
         self.drive(frontier, Mode::Parallel, init, body)
+    }
+
+    /// As [`frontier`](Self::frontier), over the nodes of `set`, which it empties; the set
+    /// holds at most `most` nodes. The set is cut into tasks by its marked words
+    /// ([`NodeSet::drain_tasks`]); a task takes the nodes of its words, in increasing
+    /// order, and reads their lists in groups of [`FRONTIER_GRAIN`], as `frontier` does.
+    /// So no pass lists the set before the lists are read: a level of a traversal is one
+    /// fork-join, and its listing is spread over the workers.
+    ///
+    /// # Errors
+    ///
+    /// As [`scan_with`](Self::scan_with): the set is then empty. Or the tasks do not fit
+    /// in the budget ([`frontier_set_bytes`] at most): the set is then unchanged.
+    pub(crate) fn frontier_set<A, F>(
+        &self,
+        set: &mut NodeSet<'g>,
+        most: u64,
+        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, ()>) -> F + Sync,
+    ) -> Result<A, Error>
+    where
+        A: Reduce,
+        F: Flow,
+    {
+        let sum = set.drain_tasks(
+            &self.memory,
+            SET_WORDS,
+            most,
+            |task| {
+                // A group no longer than the set: a frontier of a few nodes fills no
+                // buffer of `FRONTIER_GRAIN`.
+                if most <= SMALL_GROUP as u64 {
+                    self.task_lists::<SMALL_GROUP, _, _>(task, &body)
+                } else {
+                    self.task_lists::<FRONTIER_GRAIN, _, _>(task, &body)
+                }
+            },
+            |a, b| Ok(a?.add(b?)),
+        )?;
+        sum.unwrap_or(Ok(A::ZERO))
+    }
+
+    /// Reads the lists of the nodes of `task`, in groups of `N`
+    /// ([`frontier_set`](Self::frontier_set)). A body's error stops its task's reading,
+    /// not the taking: the task's words end empty. The other tasks still read all their
+    /// lists, and `frontier_set` returns the first error in task order.
+    fn task_lists<const N: usize, A, F>(
+        &self,
+        task: Taker<'_, 'g>,
+        body: &(impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, ()>) -> F + Sync),
+    ) -> Result<A, Error>
+    where
+        A: Reduce,
+        F: Flow,
+    {
+        let lists = |sum: Result<A, Error>, group: &[Node<'g>]| {
+            sum.and_then(|s| Ok(s.add(self.drive(group, Mode::Parallel, || (), body)?)))
+        };
+        let (mut group, mut len, mut sum) = (None, 0, Ok(A::ZERO));
+        task.for_each(|v| {
+            let g = group.get_or_insert([v; N]);
+            g[len] = v;
+            len += 1;
+            if len == N {
+                sum = lists(std::mem::replace(&mut sum, Ok(A::ZERO)), &g[..]);
+                len = 0;
+            }
+        });
+        match &group {
+            Some(g) if len > 0 => lists(sum, &g[..len]),
+            _ => sum,
+        }
     }
 
     /// As [`frontier_with`](Self::frontier_with), with the same value, but every run on

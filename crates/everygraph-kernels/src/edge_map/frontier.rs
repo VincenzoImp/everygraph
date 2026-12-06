@@ -5,18 +5,17 @@
 //! those of the next, and [`Traversal`], whose steps go in the direction that the
 //! frontier's size favours.
 //!
-//! A round's nodes are in increasing order, whatever order the round before found them
-//! in. So the frontier drivers read consecutive lists together, and a round's cuts
+//! A round's nodes are read in increasing order, whatever order the round before found
+//! them in. So the frontier drivers read consecutive lists together, and a round's cuts
 //! (module `edge_map`, "Frontiers") depend on the graph and the kernel alone.
 
 #![forbid(unsafe_code)]
 
-use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 
-use everygraph_core::{Memory, par};
+use everygraph_core::Memory;
 
-use super::{Error, Node, NodeList, NodeSet, Plan, Source};
+use super::{Error, Node, NodeList, NodeSet, Plan, Source, frontier_set_bytes};
 
 /// The nodes of one round of a frontier kernel, and the set that collects the next
 /// round's. Made by [`Frontier::new`], empty. A round holds each node at most once, so
@@ -112,15 +111,21 @@ impl<'g> Frontier<'g> {
     }
 }
 
-/// Frontier nodes per task when a frontier becomes a set.
-const GRAIN: NonZeroUsize = NonZeroUsize::new(4096).expect("non-zero");
-
 /// Beamer's switch to pulling: when the frontier's out-entries exceed the entries of the
 /// nodes not reached over `ALPHA` (GAP's and the lab's 15, FINDINGS § B1).
 const ALPHA: u64 = 15;
 /// Back to pushing when a shrinking frontier holds at most `n / BETA` nodes (GAP's and
 /// the lab's 18).
 const BETA: u64 = 18;
+
+/// The sum of a push step: the out-entries of the nodes it claims, and their number.
+type Push = (u64, u64);
+
+/// The most that a step of a [`Traversal`] reserves besides its two sets, on a graph of
+/// `nodes` nodes: the tasks of a push step (`Plan::frontier_set`).
+pub(crate) fn traversal_tasks(nodes: u32) -> u64 {
+    frontier_set_bytes::<Push>(nodes)
+}
 
 /// A traversal by rounds whose steps go in the direction the frontier favours (Beamer,
 /// Asanović and Patterson, SC'12, with the thresholds of the GAP Benchmark Suite):
@@ -140,13 +145,19 @@ const BETA: u64 = 18;
 /// `inn` holds the in-lists of `out`'s graph: those of a directed graph, or `out` itself
 /// on an undirected one. Without `inn` every step pushes. The two plans share their
 /// brand ([`Plan::with_pair`]).
+///
+/// The frontier is a node set, and so is the next one: a push step reads the frontier
+/// straight from its set (`Plan::frontier_set`), and a pull step asks it whether a node
+/// is in it. So no step lists the set's nodes on the calling thread; the task cut of a
+/// push step walks the marks there, and so does a pull step's `clear` of a sparse set.
 #[derive(Debug)]
 pub struct Traversal<'p, 'g, S: Source> {
     out: &'p Plan<'p, 'g, S>,
     inn: Option<&'p Plan<'p, 'g, S>>,
-    frontier: Frontier<'g>,
-    /// This round's nodes as a set while the steps pull; with `inn` only.
-    pulled: Option<NodeSet<'g>>,
+    /// This round's nodes, and the next round's, which are empty between steps; in the
+    /// other order when `flip`. A step flips them instead of moving sets.
+    sets: [NodeSet<'g>; 2],
+    flip: bool,
     pulling: bool,
     /// The number of this round's nodes.
     len: u64,
@@ -173,8 +184,8 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
         Ok(Self {
             out,
             inn,
-            frontier: Frontier::new(out, memory)?,
-            pulled: inn.map(|_| out.node_set(memory)).transpose()?,
+            sets: [out.node_set(memory)?, out.node_set(memory)?],
+            flip: false,
             pulling: false,
             len: 0,
             scout: 0,
@@ -182,20 +193,17 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
         })
     }
 
-    /// Makes `nodes` the frontier. The kernel has claimed them.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Memory`] if they do not fit in the budget.
-    pub fn start(&mut self, nodes: &[Node<'g>]) -> Result<(), Error> {
-        if let (true, Some(pulled)) = (self.pulling, &mut self.pulled) {
-            pulled.clear();
-        }
+    /// Makes `nodes` the frontier, and empties the next round's set, which a step that
+    /// failed may have left part full. The kernel has claimed them.
+    pub fn start(&mut self, nodes: &[Node<'g>]) {
         self.pulling = false;
-        self.frontier.start(nodes)?;
+        self.sets.iter_mut().for_each(NodeSet::clear);
+        let now = &self.sets[usize::from(self.flip)];
+        for &v in nodes {
+            now.insert(v);
+        }
         self.len = nodes.len() as u64;
         self.scout = nodes.iter().map(|&v| u64::from(self.out.degree(v))).sum();
-        Ok(())
     }
 
     /// The number of nodes of the frontier.
@@ -220,61 +228,56 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
     ///
     /// # Errors
     ///
-    /// From the plans' sources, or the next frontier does not fit in the budget.
+    /// From the plans' sources, or a push step's tasks do not fit in the budget.
     pub fn step(
         &mut self,
         open: impl Fn(Node<'g>) -> bool + Sync,
         claim: impl Fn(Node<'g>, Node<'g>) -> bool + Sync,
     ) -> Result<(), Error> {
-        match (self.inn, self.pulled.as_mut()) {
-            (Some(inn), Some(pulled)) if self.pulling || self.scout > self.unexplored / ALPHA => {
-                if !self.pulling {
-                    let nodes = self.frontier.nodes()?;
-                    par::for_each_range(nodes.len(), GRAIN, |r| {
-                        for &u in &nodes[r] {
-                            pulled.insert(u);
-                        }
-                    });
-                    self.pulling = true;
-                }
-                let next = &self.frontier.next;
-                let front = &*pulled;
+        let (out, len) = (self.out, self.len);
+        let pull = self.pulling || self.scout > self.unexplored / ALPHA;
+        let [a, b] = &mut self.sets;
+        let (now, next) = if self.flip { (b, a) } else { (a, b) };
+        match self.inn {
+            Some(inn) if pull => {
+                self.pulling = true;
+                let front = &*now;
+                let next = &*next;
                 let found = inn.scan_until((), &open, |found: &mut u64, (), _, row| {
                     let Some(&u) = row.list.iter().find(|&&u| front.contains(u)) else {
                         return ControlFlow::Continue(());
                     };
-                    if claim(row.node, u) {
-                        next.insert(row.node);
+                    if claim(row.node, u) && next.insert(row.node) {
                         *found += 1;
                     }
                     ControlFlow::Break(())
                 })?;
-                std::mem::swap(pulled, &mut self.frontier.next);
-                self.frontier.next.clear();
-                let shrunk = found < self.len && found <= u64::from(self.out.nodes()) / BETA;
+                now.clear();
+                self.flip = !self.flip;
+                let shrunk = found < len && found <= u64::from(out.nodes()) / BETA;
                 self.len = found;
                 if found == 0 || shrunk {
                     // As GAP's BFS: the next step pushes, and the entries of the steps
                     // that pulled are not taken from the unexplored ones.
-                    pulled.drain_into(&mut self.frontier.now)?;
                     self.pulling = false;
                     self.scout = 1;
                 }
             }
             _ => {
-                let out = self.out;
-                self.unexplored = self.unexplored.saturating_sub(self.scout);
-                let next = &self.frontier.next;
-                self.scout = out.frontier(self.frontier.nodes()?, |scout: &mut u64, row, _| {
-                    for &v in row.list {
-                        if open(v) && claim(v, row.node) {
-                            next.insert(v);
-                            *scout += u64::from(out.degree(v));
+                let next = &*next;
+                let (scout, found) =
+                    out.frontier_set(now, len, |(scout, found): &mut Push, row, _| {
+                        for &v in row.list {
+                            if open(v) && claim(v, row.node) && next.insert(v) {
+                                *scout += u64::from(out.degree(v));
+                                *found += 1;
+                            }
                         }
-                    }
-                })?;
-                self.frontier.advance()?;
-                self.len = self.frontier.len() as u64;
+                    })?;
+                self.flip = !self.flip;
+                self.unexplored = self.unexplored.saturating_sub(self.scout);
+                self.scout = scout;
+                self.len = found;
             }
         }
         Ok(())

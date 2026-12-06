@@ -420,19 +420,39 @@ impl Reduce for Seq {
     }
 }
 
-/// The sum of `push_with`, or of `frontier_with` if `whole`, over `frontier` on
-/// `threads` threads.
-fn pushed<S: Source>(source: &S, frontier: &[u32], threads: usize, whole: bool) -> Seq {
+/// A frontier driver.
+#[derive(Clone, Copy, Debug)]
+enum Driver {
+    /// `push_with`.
+    Parts,
+    /// `frontier_with`.
+    Whole,
+    /// `frontier_set`, over a set of the frontier's nodes; it checks that the set ends
+    /// empty.
+    Set,
+}
+
+/// The sum of `driver` over `frontier` on `threads` threads.
+fn pushed<S: Source>(source: &S, frontier: &[u32], threads: usize, driver: Driver) -> Seq {
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-        Plan::with(source, &Memory::unlimited(), Settings::default(), |plan| {
+        let memory = Memory::unlimited();
+        Plan::with(source, &memory, Settings::default(), |plan| {
             let f: Vec<Node<'_>> = frontier.iter().filter_map(|&v| plan.node(v)).collect();
             let body = |acc: &mut Seq, row: Row<'_, '_>, _: &mut Worker<'_, '_, S, ()>| {
                 *acc = acc.add(Seq::of(value(row.first_entry, ids(row.list))));
             };
-            if whole {
-                plan.frontier_with(&f, || (), body)
-            } else {
-                plan.push_with(&f, || (), body)
+            match driver {
+                Driver::Parts => plan.push_with(&f, || (), body),
+                Driver::Whole => plan.frontier_with(&f, || (), body),
+                Driver::Set => {
+                    let mut set = plan.node_set(&memory).unwrap();
+                    f.iter().for_each(|&v| _ = set.insert(v));
+                    let sum = plan.frontier_set(&mut set, f.len() as u64, |acc, row, w| {
+                        body(acc, row, w);
+                    });
+                    assert!(f.iter().all(|&v| !set.contains(v)), "the set ends empty");
+                    sum
+                }
             }
             .unwrap()
         })
@@ -441,7 +461,9 @@ fn pushed<S: Source>(source: &S, frontier: &[u32], threads: usize, whole: bool) 
 }
 
 /// The values of `frontier_with` add in frontier order, also in a group of more than
-/// one run, whatever the threads and the source.
+/// one run, whatever the threads and the source; so do those of `frontier_set` over a
+/// set of the same nodes: in many tasks, in one task of a set of more nodes than words a
+/// task (a dense run of 24 words, cut by a walk), and in one task of few nodes.
 #[test]
 #[cfg_attr(
     miri,
@@ -454,25 +476,54 @@ fn frontier_adds_runs_in_order() {
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let list = |v: usize| &targets[ix(offsets[v])..ix(offsets[v + 1])];
-    let frontier: Vec<u32> = (0..n).filter(|v| v % 3 != 1).collect();
-    let want = frontier.iter().fold(Seq::ZERO, |sum, &v| {
-        let v = ix(v.into());
-        sum.add(Seq::of(value(offsets[v], list(v))))
-    });
     let csr = Raw::new(&offsets, &targets).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    for threads in [1, 3, 8] {
-        assert_eq!(
-            pushed(&csr, &frontier, threads, true),
-            want,
-            "csr, {threads}"
-        );
-        assert_eq!(
-            pushed(&heap, &frontier, threads, true),
-            want,
-            "compressed, {threads}"
-        );
+    let many: Vec<u32> = (0..n).filter(|v| v % 3 != 1).collect();
+    let run: Vec<u32> = (6400..6400 + 24 * 64).collect();
+    let few: Vec<u32> = many.iter().copied().filter(|v| v % 9_000 == 0).collect();
+    for (name, frontier) in [("many", &many), ("run", &run), ("few", &few)] {
+        let want = frontier.iter().fold(Seq::ZERO, |sum, &v| {
+            let v = ix(v.into());
+            sum.add(Seq::of(value(offsets[v], list(v))))
+        });
+        for threads in [1, 3, 8] {
+            for driver in [Driver::Whole, Driver::Set] {
+                let case = format!("{name}, {threads}, {driver:?}");
+                assert_eq!(pushed(&csr, frontier, threads, driver), want, "csr, {case}");
+                assert_eq!(
+                    pushed(&heap, frontier, threads, driver),
+                    want,
+                    "compressed, {case}"
+                );
+            }
+        }
     }
+}
+
+/// A body's error stops `frontier_set`, and the set still ends empty.
+#[test]
+fn frontier_set_ends_empty_after_an_error() {
+    let (offsets, targets) = lists(5000, None);
+    let csr = Raw::new(&offsets, &targets).unwrap();
+    let memory = Memory::unlimited();
+    Plan::with(&csr, &memory, Settings::default(), |plan| {
+        let mut set = plan.node_set(&memory).unwrap();
+        for v in plan.all_nodes().step_by(2) {
+            set.insert(v);
+        }
+        let got = plan.frontier_set(&mut set, 2500, |_: &mut u64, row, _| {
+            if row.node.get() == 2222 {
+                ControlFlow::Break(Error::Invalid("stop"))
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        assert!(matches!(got, Err(Error::Invalid("stop"))), "{got:?}");
+        assert!(
+            plan.all_nodes().all(|v| !set.contains(v)),
+            "the set ends empty"
+        );
+    });
 }
 
 /// The values of `push_with` add in frontier order, a long list's parts in order,
@@ -505,12 +556,12 @@ fn push_with_adds_parts_in_order() {
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
     for threads in [1, 3, 8] {
         assert_eq!(
-            pushed(&csr, &frontier, threads, false),
+            pushed(&csr, &frontier, threads, Driver::Parts),
             want,
             "csr, {threads}"
         );
         assert_eq!(
-            pushed(&heap, &frontier, threads, false),
+            pushed(&heap, &frontier, threads, Driver::Parts),
             want,
             "compressed, {threads}"
         );
