@@ -20,22 +20,22 @@ labels: type:feature, area:cli, P0, risk:low, size:L
 The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows and `--out` read it, the summary and `meta` are its facts, and `meta.run` its run facts. Today the table prints the domain `nodes` only and `--out` refuses a `bool` column (the table writer has no `bool` type); the derived CLI prints every domain and type, and takes the run facts the planner fills (`f1-07-planner-v2`) after a planned run.
 
 **Acceptance criteria**
-- [ ] `everygraph ingest --json` reports its actual figures as the schema requires (`peak_memory_bytes` and the run facts, `untracked_peak_bytes` included); today it reports none, so the counted allocator's figure reaches ingest only through Python (found with PR #594).
+- [x] `everygraph ingest --json` reports its actual figures as the schema requires (`peak_memory_bytes` and the run facts, `untracked_peak_bytes` included); today it reports none, so the counted allocator's figure reaches ingest only through Python (found with PR #594).
 - [x] `everygraph run` plans every call through the engine's planner, and a plan it admits is never refused during its run: before, `run components` on usa-road-d-ny at `--memory 4MB` was accepted and then failed while opening the graph, while the engine's plan names 26,102,501 bytes and runs there (moved from {{#f1-07-planner-v2}}, PR #578; review of PR #551); a test runs every registry call through the CLI at the smallest budget its plan names (PR #654: `cli/tests/commands.rs`, `every_call_runs_at_the_smallest_budget_its_plan_names`).
 - `everygraph ingest --threads N` uses at most N threads: moved to {{#f1-39-ingest-holds-what-it-plans}} (2026-12-06)
 - [ ] The `degrees` entry declares a row selection by nodes, so the `rows=` argument of `Graph.run` goes (left by PR #568). Its `weight` half: moved to {{#f2-07-expose-kernels}} (2026-12-06)
 - [x] `everygraph run communities GRAPH` runs Leiden from its registry entry ({{#f3-01-leiden-registry}}, PR #562), with the entry's parameters and facts, and no code for it in `crates/everygraph-cli` (PR #654: no Leiden code in `cli/src`).
 - [x] `rg 'Compressed::mapped|Operation::' crates/everygraph-cli/src` finds nothing; the CLI has no code per operation (PR #654)
 - [x] A toy operation registered in a test appears in `everygraph run --help` and the JSON usage with no CLI code (PR #654: `operations::tests::a_new_entry_is_a_new_subcommand`). The completions moved to {{#m8-12-cli-rest}} (2026-12-06)
-- [ ] `everygraph --json-usage` (or the name `docs/api-sketch.md` § 5 fixes) prints every operation with its parameters; `docs/tools/check_api_sketch.py` checks `docs/api-sketch.md` § 6 against it
-- [ ] For each operation, CLI and Python give the same result bits and the same plan on the same file and budget (a test over the registry)
+- [x] `everygraph --json-usage` (or the name `docs/api-sketch.md` § 5 fixes) prints every operation with its parameters; `docs/tools/check_api_sketch.py` checks `docs/api-sketch.md` § 6 against it
+- [x] For each operation, CLI and Python give the same result bits and the same plan on the same file and budget (a test over the registry)
 - [x] D-16: `run pagerank`, `run kcore` and `run bfs --direction in` and `both` work on a directed file with in-lists (CLI tests; PR #654: `a_directed_file_runs_what_reads_its_in_lists`)
 - D-17 (`run pagerank` uses the weight column, `--no-weight`, `degrees`' `weighted` column): moved to {{#f2-07-expose-kernels}}, which reads `Rep::Property` (2026-12-06)
 - The refusal of a weight column with negative, NaN or infinite values: moved to {{#f2-07-expose-kernels}} (2026-12-06)
-- [ ] An input whose `NAME.eg` is up to date is opened, not refused or rebuilt: `everygraph ingest` prints the notice of `docs/ux-contract.md` § 6.3 (`transfers.eg is up to date with transfers.parquet: opened, not rebuilt.`) and exits 0, as Python's `eg.read` does (`docs/api-sketch.md` § 2.7); `--overwrite` rebuilds
+- [x] An input whose `NAME.eg` is up to date is opened, not refused or rebuilt: `everygraph ingest` prints the notice of `docs/ux-contract.md` § 6.3 (`transfers.eg is up to date with transfers.parquet: opened, not rebuilt.`) and exits 0, as Python's `eg.read` does (`docs/api-sketch.md` § 2.7); `--overwrite` rebuilds
 - [x] `--dry-run` and `explain` print the plan of {{#f1-34-explain}} (PR #654; the golden transcripts of PRs #673 and #674)
 - [x] Admission lives in the engine: `Plan::admit(root) -> Grant` is the only claim arithmetic; Python, the bench and the command line call it (`rg budget_of` finds no copy; PR #654). The point queries' own claim arithmetic (`everygraph-query/src/graph.rs`, `admit`) is a box of {{#f2-07-expose-kernels}}.
-- [ ] The command line reads `EVERYGRAPH_MEMORY` as the budget's origin, and `docs/ux-contract.md` § 3.4 lists only origins the engine's `Origin` has (`(eg.config)` has none; found preparing PR #728)
+- [x] The command line reads `EVERYGRAPH_MEMORY` as the budget's origin, and `docs/ux-contract.md` § 3.4 lists only origins the engine's `Origin` has (`(eg.config)` has none; found preparing PR #728)
 
 **Design reference.** `docs/api-sketch.md` § 2.4, § 5.1–5.4; `docs/ux-contract.md` § 2 (generated help), § 3 and § 6; `design/preview/cli.md`; `design/preview/choices.md` (threads). Names and option spellings stay as approved. The JSON usage command is a new user-visible element, recorded in `design/DECISIONS.md`.
 

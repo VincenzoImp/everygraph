@@ -47,7 +47,7 @@ g.eg · 119 kB · created <date> from g.txt
   computed so far
     components  5.4 kB · 3 components · <time> · <date> · <age>
     kcore       5.3 kB · largest core 2 · <time> · <date> · <age>
-    pagerank    5.6 kB · 76 iterations · <time> · <date> · <age>
+    pagerank    5.5 kB · 76 iterations · <time> · <date> · <age>
 ```
 
 ```console

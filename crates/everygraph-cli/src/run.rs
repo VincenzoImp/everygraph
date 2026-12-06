@@ -29,7 +29,7 @@ use everygraph_ingest::graph::OpenError;
 use everygraph_ingest::ids::{DictionaryError, Key};
 use everygraph_io::{CallClock, MmapSource};
 use everygraph_kernels::edge_map::Error;
-use everygraph_kernels::operation::{ArgError, Rep, Value as Arg};
+use everygraph_kernels::operation::{ArgError, Rep, Type, Value as Arg};
 use everygraph_kernels::result::ColumnType;
 use serde_json::{Value, json};
 
@@ -120,6 +120,13 @@ macro_rules! verb_args {
 verb_args!(RunArgs, Verb::Run);
 verb_args!(ExplainArgs, Verb::Explain);
 
+impl Args {
+    /// The options shared by the commands that compute.
+    pub(crate) fn common_mut(&mut self) -> &mut Common {
+        &mut self.common
+    }
+}
+
 /// Runs the command; returns the exit status.
 pub(crate) fn main(args: &Args) -> u8 {
     execute(args).unwrap_or_else(|failure| failure.report(args.common.json))
@@ -150,14 +157,15 @@ fn execute(args: &Args) -> Result<u8, Failure> {
             return Err(failure::output_exists(out, is_graph(out)));
         }
     }
-    let machine = everygraph_host::machine(args.graph.parent());
+    let dir = args.graph.parent().filter(|d| !d.as_os_str().is_empty());
+    let machine = everygraph_host::machine(Some(dir.unwrap_or(Path::new("."))));
     // The process's ledger: the budget asked for, or the default now, or none where the
     // system reports no memory figure (P-11).
     let cores = common.threads.unwrap_or(machine.cores).get();
     let process = common
         .memory
         .as_ref()
-        .map(|(bytes, _)| *bytes)
+        .map(|given| given.bytes)
         .or_else(|| machine.memory.map(|m| m.default_budget(cores)))
         .unwrap_or(everygraph_host::NO_LIMIT);
     let total = machine.memory.map(|m| m.total());
@@ -193,10 +201,7 @@ fn execute(args: &Args) -> Result<u8, Failure> {
         .map_err(|e| parts_failure(e, &args.graph, process))?
         .one_call(&budget, printing);
     let request = Request {
-        memory: common
-            .memory
-            .as_ref()
-            .map(|(bytes, _)| (*bytes, Origin::Argument)),
+        memory: common.memory.as_ref().map(|g| (g.bytes, g.origin)),
         threads: common.threads.map(|t| (t, Origin::Argument)),
         ..Request::default()
     };
@@ -327,12 +332,10 @@ fn call<S: ByteSource>(
                 "every connected pair counts 1".into(),
             )]));
         }
-        let pairs = if *weight == Weight::Pairs {
-            "pairs"
-        } else {
-            "edges"
-        };
-        given.push(("weight", Arg::Choice(pairs)));
+        // On a graph with no repeated pair a pair counts 1 either way: the call reads no
+        // events, as Python's does.
+        let pairs = *weight == Weight::Pairs || !file.graph().index().has_events();
+        given.push(("weight", Arg::Choice(if pairs { "pairs" } else { "edges" })));
     }
     everygraph_engine::call(asked.name, given).map_err(|e| match e {
         CallError::Args(ArgError::Range { name, value, range }) => {
@@ -530,12 +533,13 @@ struct Done<'a> {
 
 impl Done<'_> {
     /// The parameters as the user gave them, with their types (§ 5.3): a node as typed,
-    /// and the weight of § 2.4 as `true` or `false`.
+    /// a node set as whether it was given, the weight of § 2.4 as `true` or `false`, and
+    /// each flag of the name, as Python records them.
     fn parameters(&self) -> Value {
         let mut parameters = serde_json::Map::new();
         for (p, value) in self.op.args().iter() {
             let value = match value {
-                _ if operations::is_weight(p) => json!(*value == Arg::Choice("edges")),
+                _ if operations::is_weight(p) => json!(self.asked.weight != Some(Weight::Pairs)),
                 Arg::Node(_) => json!(
                     self.asked
                         .nodes
@@ -549,9 +553,14 @@ impl Done<'_> {
                 Arg::Bool(b) => json!(b),
                 Arg::Choice(c) => json!(c),
                 Arg::Text(t) => json!(t),
-                Arg::Nodes(_) | Arg::Unset => Value::Null,
+                Arg::Nodes(_) => json!(true),
+                Arg::Unset if p.ty == Type::Nodes => json!(false),
+                Arg::Unset => Value::Null,
             };
             parameters.insert(p.name.to_owned(), value);
+        }
+        for &(flag, on) in &self.asked.flags {
+            parameters.insert(flag.to_owned(), json!(on));
         }
         Value::Object(parameters)
     }
@@ -568,9 +577,9 @@ impl Done<'_> {
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
         let args_of = self.op.args();
-        let weight = match args_of.value("weight") {
-            Some(Arg::Choice("edges")) => json!("edges"),
-            _ => Value::Null,
+        let weight = match &self.asked.weight {
+            Some(Weight::Pairs) | None => Value::Null,
+            Some(_) => json!("edges"),
         };
         let projection = self
             .op

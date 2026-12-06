@@ -53,7 +53,11 @@ pub(crate) fn main(args: &Args) -> u8 {
 }
 
 fn run(path: &Path, json: bool) -> Result<u8, Failure> {
-    let budget = Machine::probe().budget(&Common::default())?;
+    let common = Common {
+        memory: crate::args::environment()?,
+        ..Common::default()
+    };
+    let budget = Machine::probe().budget(&common)?;
     let memory = machine::memory(budget, NonZeroUsize::MIN, machine::file_bytes(path));
     let graph = graph::open(path, &memory, budget)?;
     let record = graph

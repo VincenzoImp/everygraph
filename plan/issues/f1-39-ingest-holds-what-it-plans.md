@@ -45,6 +45,7 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - [ ] Tier-2 review (memory accounting)
 - [ ] memtest's timing waits: `tests/monitor.rs`'s `until` gets a deadline that only catches a hang (120 s; the "within two steps" check counts steps, not time), and the `probe.rs` warm-up goes from 1 s to 60 s (PR #729 left them because memtest was held)
 - [ ] The ingest's sample before any reservation (`Sample::of` parsing block 0, about 15 MiB at 2^20 sparse text ids since PR #715) is reserved or freed before the build, or named in memtest's `Known::untracked` with this issue; the `INGEST_BOUND` comment ("about 1 MiB before any reservation") corrected (diagnosis of run 47673675906)
+- [ ] `native::held` ("this file is the graph of this input, up to date") compares the build's parameters both ways, not only the given ones as a subset: today `ingest w.csv --weight value` then plain `ingest w.csv` says "up to date: opened" and keeps the weight column the user did not ask for (and the `--json` job id hashes the new parameters); Python's `eg.read` does the same; a `touch` with the same bytes is refused as another graph, which the contract should say (review of PR #743)
 - The disk checks of P-5 for the build: moved to {{#f2-06-ingest-product}} (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}

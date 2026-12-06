@@ -10,7 +10,7 @@ use std::sync::Arc;
 use everygraph_core::{Budget, Memory, MemoryProbe, SystemMemory};
 use everygraph_io::SystemMemoryProbe;
 
-use crate::args::Common;
+use crate::args::{Common, Given};
 use crate::failure::{self, Failure};
 
 /// The budget when the system reports no memory figure, for the commands that do not
@@ -69,19 +69,19 @@ impl Machine {
         self.memory.map(|m| m.total())
     }
 
-    /// The budget of `common`: `--memory`, or the default on the command's threads
-    /// (P-11, `SystemMemory::default_budget`).
+    /// The budget of `common`: `--memory` or `EVERYGRAPH_MEMORY`, else the default on
+    /// the command's threads (P-11, `SystemMemory::default_budget`).
     ///
     /// # Errors
     ///
-    /// A `--memory` above the machine's memory in all is a usage error (P-16).
+    /// A budget above the machine's memory in all is a usage error (P-16).
     pub(crate) fn budget(&self, common: &Common) -> Result<u64, Failure> {
         let threads = self.threads(common).get();
         match (&common.memory, self.memory) {
-            (Some((bytes, text)), Some(memory)) if *bytes > memory.total() => {
-                Err(too_much(*bytes, text, &memory, threads))
+            (Some(given), Some(memory)) if given.bytes > memory.total() => {
+                Err(too_much(given, &memory, threads))
             }
-            (Some((bytes, _)), _) => Ok(*bytes),
+            (Some(given), _) => Ok(given.bytes),
             (None, memory) => Ok(memory.map_or(UNKNOWN_FREE_BUDGET, |m| m.default_budget(threads))),
         }
     }
@@ -96,10 +96,10 @@ impl Machine {
 }
 
 /// A budget larger than the machine (P-16): a usage error before any plan.
-fn too_much(bytes: u64, text: &str, memory: &SystemMemory, threads: usize) -> Failure {
+fn too_much(given: &Given, memory: &SystemMemory, threads: usize) -> Failure {
     let message = everygraph_host::message::budget_above_machine(
-        &format!("--memory {text}"),
-        bytes,
+        &given.typed(),
+        given.bytes,
         memory.total(),
         memory.available(),
         memory.default_budget(threads),
@@ -149,7 +149,11 @@ mod tests {
         };
         assert_eq!(machine.budget(&one).unwrap(), memory.default_budget(1));
         let given = |bytes: u64| Common {
-            memory: Some((bytes, "x".to_owned())),
+            memory: Some(crate::args::Given {
+                bytes,
+                text: "x".to_owned(),
+                origin: everygraph_engine::planner::Origin::Argument,
+            }),
             ..Common::default()
         };
         assert_eq!(machine.budget(&given(30 << 30)).unwrap(), 30 << 30);

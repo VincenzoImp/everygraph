@@ -4,7 +4,8 @@
 # The Python package (crates/everygraph-py, issue #81): builds the abi3 extension with
 # maturin into a fresh virtual environment, and runs its tests with pytest (NetworkX as
 # the oracle, and the user stories the package covers), after checking the stubs of the
-# methods made from the registry. The versions are pinned, as every tool of CI is.
+# methods made from the registry, and beside the command (tests/test_surfaces.py). The
+# versions are pinned, as every tool of CI is.
 #
 #   tools/check_python_package.sh        (needs uv; run under a hard memory limit locally)
 set -euo pipefail
@@ -27,4 +28,7 @@ fi
 "$venv/bin/maturin" develop --uv -q -m crates/everygraph-py/Cargo.toml
 # The stubs of the methods made from the registry are those the registry gives now.
 "$venv/bin/python" tools/python_stubs.py --check
+# The command, which tests/test_surfaces.py runs beside Python on the same files.
+cargo build -q -p everygraph-cli --locked
+export EVERYGRAPH_CLI=${CARGO_TARGET_DIR:-$PWD/target}/debug/everygraph
 RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-8} "$venv/bin/python" -m pytest -q crates/everygraph-py/tests

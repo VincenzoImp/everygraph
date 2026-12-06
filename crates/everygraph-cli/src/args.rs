@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use clap::error::{ContextKind, ErrorKind};
 use clap::{Parser, Subcommand, ValueEnum};
+use everygraph_engine::planner::Origin;
 
 use crate::failure::{Failure, usage};
 use crate::render::parse_size;
@@ -51,6 +52,64 @@ pub(crate) enum Command {
     Compact(compact::Args),
 }
 
+impl Command {
+    /// The options it shares with the other commands that compute, if it has them.
+    fn common_mut(&mut self) -> Option<&mut Common> {
+        match self {
+            Self::Ingest(a) => Some(&mut a.common),
+            Self::Run(a) => Some(a.0.common_mut()),
+            Self::Explain(a) => Some(a.0.common_mut()),
+            Self::Export(a) => Some(&mut a.common),
+            Self::Info(_) | Self::Verify(_) | Self::Compact(_) => None,
+        }
+    }
+}
+
+/// A memory budget the user gave: its bytes, the text as typed, and where it came from:
+/// `--memory`, or `EVERYGRAPH_MEMORY` when no `--memory` is given (`docs/api-sketch.md`
+/// § 2.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Given {
+    pub(crate) bytes: u64,
+    pub(crate) text: String,
+    pub(crate) origin: Origin,
+}
+
+impl Given {
+    /// The budget as the user wrote it: `--memory 8GB` or `EVERYGRAPH_MEMORY=8GB`.
+    pub(crate) fn typed(&self) -> String {
+        match self.origin {
+            Origin::Environment => format!("{MEMORY_VARIABLE}={}", self.text),
+            _ => format!("--memory {}", self.text),
+        }
+    }
+}
+
+/// The variable that gives the process's budget.
+const MEMORY_VARIABLE: &str = "EVERYGRAPH_MEMORY";
+
+/// The budget `EVERYGRAPH_MEMORY` gives, when it is set.
+///
+/// # Errors
+///
+/// A usage error for a value that is not a size.
+pub(crate) fn environment() -> Result<Option<Given>, Failure> {
+    let Some(value) = std::env::var_os(MEMORY_VARIABLE) else {
+        return Ok(None);
+    };
+    let text = value.to_string_lossy().into_owned();
+    match memory(&text) {
+        Ok(given) => Ok(Some(Given {
+            origin: Origin::Environment,
+            ..given
+        })),
+        Err(reason) => Err(usage(
+            format!("{MEMORY_VARIABLE}={text} is not {reason}."),
+            "",
+        )),
+    }
+}
+
 /// How progress is shown (S-10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Progress {
@@ -64,9 +123,9 @@ pub(crate) enum Progress {
 /// The options shared by the commands that compute (`docs/api-sketch.md` § 5.2).
 #[derive(Clone, Debug, Default, clap::Args)]
 pub(crate) struct Common {
-    /// The memory budget: the bytes, and the text as typed.
+    /// The memory budget: `--memory`, else `EVERYGRAPH_MEMORY`.
     #[arg(long, short = 'm', value_name = "SIZE", value_parser = memory)]
-    pub(crate) memory: Option<(u64, String)>,
+    pub(crate) memory: Option<Given>,
     #[arg(long, short = 't', value_name = "N", value_parser = threads)]
     pub(crate) threads: Option<NonZeroUsize>,
     #[arg(long)]
@@ -84,7 +143,7 @@ pub(crate) struct Common {
 #[derive(Clone, Debug, clap::Args)]
 pub(crate) struct Planned {
     #[arg(long, short = 'm', value_name = "SIZE", value_parser = memory)]
-    memory: Option<(u64, String)>,
+    memory: Option<Given>,
     #[arg(long, short = 't', value_name = "N", value_parser = threads)]
     threads: Option<NonZeroUsize>,
     #[arg(long)]
@@ -109,9 +168,13 @@ impl Common {
     }
 }
 
-fn memory(text: &str) -> Result<(u64, String), String> {
+fn memory(text: &str) -> Result<Given, String> {
     parse_size(text)
-        .map(|bytes| (bytes, text.to_owned()))
+        .map(|bytes| Given {
+            bytes,
+            text: text.to_owned(),
+            origin: Origin::Argument,
+        })
         .ok_or_else(|| "a size, such as 8GB".to_owned())
 }
 
@@ -161,10 +224,15 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Result<Command, u8>, Failure> {
             let _ = writeln!(std::io::stdout(), "{usage}");
             Ok(Err(0))
         }
-        Ok(cli) => cli
-            .command
-            .map(Ok)
-            .ok_or_else(|| usage("everygraph needs a COMMAND.".into(), "")),
+        Ok(cli) => {
+            let mut command = cli
+                .command
+                .ok_or_else(|| usage("everygraph needs a COMMAND.".into(), ""))?;
+            if let Some(common) = command.common_mut().filter(|c| c.memory.is_none()) {
+                common.memory = environment()?;
+            }
+            Ok(Ok(command))
+        }
         Err(e) => match e.kind() {
             ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
                 print!("{}", crate::render::stdout().symbols(&e.to_string()));
@@ -349,7 +417,7 @@ mod tests {
             panic!("ingest parses");
         };
         assert_eq!(ingest.common.out, Some(PathBuf::from("b.eg")));
-        assert_eq!(ingest.common.memory.map(|m| m.0), Some(2_000_000_000));
+        assert_eq!(ingest.common.memory.map(|m| m.bytes), Some(2_000_000_000));
         assert_eq!(ingest.common.threads.map(NonZeroUsize::get), Some(3));
     }
 }

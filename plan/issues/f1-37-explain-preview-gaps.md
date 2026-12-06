@@ -22,5 +22,6 @@ labels: type:decision, area:engine, P1, risk:low, size:S
 - [ ] No line of `explain` passes 80 columns in the golden transcripts, or the contract says which may
 - [ ] The `plan` line's reason of a build says its cause: "build on disk — the graph is 0.3× the memory budget" is printed when the items go to disk because the other holders take the budget (review of PR #712)
 - [ ] The headline of `explain` shows the source as typed, not the node's number in the graph (`everygraph explain bfs ny.eg 1` prints `source 0`; found preparing PR #728)
+- [ ] The forms PR #743 left: the usage error for a bad `EVERYGRAPH_MEMORY` (a contract row); the P-16 ways forward when the budget came from the variable (today `--memory`, which still works); the `fits` line of `explain` with the origin `(EVERYGRAPH_MEMORY)` (E8 of § 10, an engine change in `planner/document.rs`); the stale note of preview § 10.1 about `(eg.config)`
 
 **Depends on** {{#f1-34-explain}}, {{#f1-25-cli-python-shared-pieces}}

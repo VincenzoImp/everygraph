@@ -65,7 +65,7 @@ impl Plan {
         };
         let asked = args.common.memory.as_ref();
         let memory = match (asked, machine.memory) {
-            (Some((bytes, _)), _) => Some((*bytes, Origin::Argument)),
+            (Some(given), _) => Some((given.bytes, given.origin)),
             // Where the system reports no memory figure, the least of a build is not a
             // budget it is known to work in before its cut: the command line keeps its
             // own default there (`f1-08-cli-planner`).

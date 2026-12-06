@@ -34,6 +34,7 @@ labels: type:feature, area:python, P0, risk:medium, size:M, later
 - [ ] The rest of the 0.1 Python surface of `docs/api-sketch.md` § 3 (2026-12-06): `Table.write(path)` (§ 3.4: `.parquet`, `.csv`, `.tsv`, `.arrow`, planned when long, an existing file as § 2.7 says); `g.info()`, `g.columns` and `g.edges()` (§ 3.2); `eg.read(..., dry_run=True)` returning the plan; `g.save(path)` for any graph or view, planned like any operation; `Selection.nodes()` and `Selection.save(name)` on a selection made with `m.select(...)`; `ResourceBusy` raised when another process holds the file, naming it (§ 2.9). Each with a test.
 - [ ] Tests for the `eg.Graph(...)` message and three "did you mean" cases (method, parameter, column).
 - [ ] `explain()` output validates against the plan schema of `docs/ux-contract.md` and has no field in seconds.
+- [ ] `eg.config` adds `Origin::Config`, its `(eg.config)` label on the `budget` line (ux-contract § 3.4) and `config` in the `origin` enum (§ 3.6), which PR #743 removed until `eg.config` exists
 
 **Depends on** {{#f1-14-python-from-registry}}, {{#f1-07-planner-v2}}, {{#m2-13-preflight-resume}}
 

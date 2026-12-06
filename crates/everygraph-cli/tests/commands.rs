@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
-use support::{dir, document, run, schema, stderr, stdout};
+use support::{dir, document, run, run_with, schema, stderr, stdout};
 
 /// An undirected graph: the triangle a b c with i hanging from c, the path d e f, and
 /// h, whose only row is a loop (dropped, so h has no edge).
@@ -630,6 +630,79 @@ fn the_schemas_of_the_docs_are_closed_to_a_misspelt_key() {
         let mut bad = doc.clone();
         bad["rwos"] = 1.into();
         assert!(schema::check(name, &bad).is_err(), "{name}");
+    }
+}
+
+/// `docs/api-sketch.md` § 6 names every operation of `everygraph --json-usage`, and
+/// each of its parameters and flags by its Python name and its options
+/// (`docs/tools/check_api_sketch.py --usage`). Where there is no `python3`, it says so.
+#[test]
+fn the_api_sketch_names_every_operation_and_option_of_the_json_usage() {
+    let dir = dir("commands", "usage");
+    let out = run(&dir, &["--json-usage"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    std::fs::write(dir.join("usage.json"), &out.stdout).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let checked = Command::new("python3")
+        .current_dir(&root)
+        .arg("docs/tools/check_api_sketch.py")
+        .arg("--usage")
+        .arg(dir.join("usage.json"))
+        .output();
+    match checked {
+        Ok(out) => assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out)),
+        Err(e) => eprintln!("no python3 here ({e}): docs/api-sketch.md § 6 was not checked"),
+    }
+}
+
+/// The budget is `--memory`, else `EVERYGRAPH_MEMORY`, else the default, and the plan
+/// says which (`docs/api-sketch.md` § 2.4, `docs/ux-contract.md` § 3.4); a variable that
+/// is not a size is a usage error.
+#[test]
+fn the_budget_comes_from_memory_then_the_environment() {
+    let dir = graph("commands", "environment");
+    let plan = |args: &[&str], env: &[(&str, &str)]| {
+        let out = run_with(&dir, args, env);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        document(&out)["budget"].clone()
+    };
+    let explain = ["explain", "components", "g.eg", "--json"];
+    let env = [("EVERYGRAPH_MEMORY", "1GB")];
+    let budget = plan(&explain, &env);
+    assert_eq!(budget["memory_bytes"], 1_000_000_000_u64, "{budget}");
+    assert_eq!(budget["memory_from"], "environment", "{budget}");
+    let given = [&explain[..], &["--memory", "2GB"]].concat();
+    let budget = plan(&given, &env);
+    assert_eq!(budget["memory_bytes"], 2_000_000_000_u64, "{budget}");
+    assert_eq!(budget["memory_from"], "argument", "{budget}");
+    assert_eq!(plan(&explain, &[])["memory_from"], "default");
+    std::fs::write(dir.join("e.txt"), EDGES).unwrap();
+    let out = run_with(&dir, &["ingest", "e.txt", "--dry-run"], &env);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).contains("  budget    1.0 GB memory (EVERYGRAPH_MEMORY)\n"),
+        "{}",
+        stdout(&out)
+    );
+    // Below the smallest budget of a run, the run is refused before any work.
+    let out = run_with(
+        &dir,
+        &["run", "pagerank", "g.eg"],
+        &[("EVERYGRAPH_MEMORY", "1MB")],
+    );
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    for args in [
+        &explain[..],
+        &["info", "g.eg", "--json"],
+        &["verify", "g.eg", "--json"],
+    ] {
+        let out = run_with(&dir, args, &[("EVERYGRAPH_MEMORY", "lots")]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+        let doc = document(&out);
+        assert_eq!(
+            doc["message"],
+            "EVERYGRAPH_MEMORY=lots is not a size, such as 8GB."
+        );
     }
 }
 

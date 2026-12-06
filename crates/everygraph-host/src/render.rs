@@ -332,7 +332,6 @@ fn plan_text(
         ("argument", Surface::Python) => "memory=",
         ("environment", _) => "EVERYGRAPH_MEMORY",
         ("graph", _) => "set when the graph was opened",
-        ("config", _) => "eg.config",
         _ => "default",
     };
     let memory = bytes(&budget["memory_bytes"]);

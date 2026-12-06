@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+"""The command line and Python on the same graph file, budget and threads: for every
+operation of the registry, the same plan and the same result, bit for bit
+(`f1-08-cli-planner`). The command is the one `EVERYGRAPH_CLI` names, which
+`tools/check_python_package.sh` builds.
+
+The plans are compared net of what only the command holds: it opens the graph for the
+one call, so its plan has a stage `opening`, and its `graph indexes` also count the
+dictionary's resident part and the rows it prints after the run, which a Python call
+does not hold (`docs/api-sketch.md` § 5.3). The reserve beside the ledger follows
+those, so it is left out too."""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import random
+import shutil
+import subprocess
+
+import pyarrow as pa
+import pyarrow.ipc
+import pytest
+
+import everygraph as eg
+
+CLI = os.environ.get("EVERYGRAPH_CLI")
+pytestmark = pytest.mark.skipif(not CLI, reason="EVERYGRAPH_CLI names no built command")
+
+BUDGET, THREADS = "1GB", 2
+# A triangle with a tail, a separate path and a node with a loop: more than one
+# component; with its pairs repeated, a weight of `edges` differs from `pairs`.
+EDGES = "a b\nb c\nc a\nc i\nd e\ne f\nh h\n"
+REPEATED = EDGES + "b a\na b\nf e\n"
+ONLY_THE_COMMAND = {"graph indexes", "memory outside the ledger"}
+
+
+def command(cwd: pathlib.Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("EVERYGRAPH_")}
+    return subprocess.run([CLI, *args], cwd=cwd, env=env, capture_output=True, check=False)
+
+
+def net(plan: dict) -> dict:
+    """The plan without what only the command holds, the paths, which name each
+    surface's copy, and the free memory and disk, which change from one moment to the
+    next."""
+
+    def strip(value):
+        if isinstance(value, dict):
+            varies = ("path", "free_bytes", "memory_free_bytes")
+            return {k: None if k in varies else strip(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+
+    plan = strip(plan)
+    # The peak is the most the holders of a stage add up to: the holders are compared one
+    # by one, those that only the command holds left out.
+    plan["estimate"].pop("peak_memory_bytes")
+    plan["holders"] = [h for h in plan["holders"]
+                       if h["stage"] != "opening" and h["name"] not in ONLY_THE_COMMAND]
+    # A refusal for memory counts what only the command holds in what it needs and in
+    # the budgets it offers: its class and its step are compared.
+    if plan["refusal"] and plan["refusal"]["error"] == "InsufficientBudget":
+        plan["refusal"] = {k: plan["refusal"][k] for k in ("error", "step")}
+    return plan
+
+
+def calls(usage: dict):
+    """Each call of each operation: its name, the words of the command after the graph,
+    and the keywords of the Python method."""
+    for op in usage["operations"]:
+        flags = [(None, None)] + [(flag, form["option"]) for flag, form in op["flags"]]
+        for flag, option in flags:
+            words, keywords = [], {}
+            for p in op["params"]:
+                if "argument" in p:
+                    words.append("a")
+                    keywords[p["name"]] = "a"
+            if flag is not None:
+                words.append(option)
+                keywords[flag] = True
+            yield op["name"], words, keywords
+
+
+def big(directed: bool) -> str:
+    """20,000 nodes and 200,000 random pairs, the node `a` among them: large enough that
+    the planner takes 2 threads, and that a small budget leaves the edges out of memory."""
+    rng = random.Random(7)
+    name = lambda i: "a" if i == 0 else f"n{i}"
+    return "".join(f"{name(rng.randrange(20_000))} {name(rng.randrange(20_000))}\n"
+                   for _ in range(200_000))
+
+
+# What the run facts of `meta` hold that changes from one run to the next, or with
+# what only the command holds.
+MEASURED = {"reserved_bytes", "estimate_bytes", "peak_memory_bytes", "untracked_peak_bytes",
+            "estimate_error", "fixed_ns", "wall_ns", "cpu_ns", "process_peak_bytes",
+            "process_peak_kind"}
+# What `meta` holds on both surfaces: each also has keys of its own (§ 5.3, § 2.6).
+SHARED = {"operation", "parameters", "deterministic", "weight", "direction", "cached", "run"}
+
+
+def net_meta(meta: dict) -> dict:
+    """The `meta` of a result net of what is measured: the keys both surfaces hold,
+    the facts of the kernel among them, and the run facts that describe the plan."""
+    assert SHARED <= meta.keys(), meta.keys()
+    facts = meta.keys() - SHARED - {"plan", "plan_text", "graph", "view", "engine", "seed",
+                                    "precision", "took_seconds", "peak_memory_bytes",
+                                    "truncated", "version"}
+    meta = {k: meta[k] for k in SHARED | facts}
+    meta["run"] = {k: v for k, v in meta["run"].items() if k not in MEASURED}
+    return meta
+
+
+def both_surfaces(tmp_path: pathlib.Path, edges: str, directed: bool, budget: str) -> list[dict]:
+    """Every call of every operation on both surfaces: the same plan, and for each
+    admitted call the same result, bit for bit, and the same `meta`. Returns the plans."""
+    (tmp_path / "g.txt").write_text(edges)
+    built = command(tmp_path, "ingest", "g.txt", "--directed" if directed else "--undirected")
+    assert built.returncode == 0, built.stderr.decode()
+    # Each surface computes in its own copy: neither serves the other's kept result.
+    shutil.copy(tmp_path / "g.eg", tmp_path / "py.eg")
+    g = eg.open(tmp_path / "py.eg")
+    usage = json.loads(command(tmp_path, "--json-usage").stdout)
+    settings = ["--memory", budget, "--threads", str(THREADS)]
+    run = {"memory": budget, "threads": THREADS, "progress": False}
+    # Every plan first, while neither file keeps a result: a kept result changes the size
+    # of the file the plan reads. A call the graph cannot take has a refused plan.
+    plans, admitted = [], []
+    for name, words, keywords in calls(usage):
+        what = f"{name} {words}"
+        explained = command(tmp_path, "explain", name, "g.eg", *words, *settings, "--json")
+        by_command = json.loads(explained.stdout)
+        refusal = by_command["refusal"]
+        status = 0 if refusal is None else 4 if refusal["error"] == "InsufficientBudget" else 2
+        assert explained.returncode == status, f"{what}: {explained.stderr.decode()}"
+        by_python = getattr(g, name)(**keywords, **run, dry_run=True).to_dict()
+        assert net(by_command) == net(by_python), what
+        plans.append(by_command)
+        if by_command["refusal"] is None:
+            admitted.append((name, words, keywords))
+
+    for i, (name, words, keywords) in enumerate(admitted):
+        what, out = f"{name} {words}", f"{i}.arrow"
+        ran = command(tmp_path, "run", name, "g.eg", *words, *settings, "--out", out, "--json")
+        assert ran.returncode == 0, f"{what}: {ran.stderr.decode()}"
+        with pa.ipc.open_file(tmp_path / out) as reader:
+            by_command = reader.read_all()
+        result = getattr(g, name)(**keywords, **run)
+        by_python = result.to_arrow()
+        assert by_command.column_names == by_python.column_names, what
+        for column in by_command.column_names:
+            assert by_command[column].combine_chunks().equals(by_python[column].combine_chunks()), \
+                f"{what}: {column}"
+        meta = json.loads(ran.stdout)["meta"]
+        # The weight, the parameters, the regime and the threads the run took, among others.
+        assert net_meta(meta) == net_meta(dict(result.meta)), what
+    return plans
+
+
+@pytest.mark.parametrize("edges", [EDGES, REPEATED], ids=["pairs", "repeated"])
+@pytest.mark.parametrize("directed", [False, True], ids=["undirected", "directed"])
+def test_every_operation_gives_the_same_plan_and_bits_on_both_surfaces(tmp_path, directed, edges):
+    plans = both_surfaces(tmp_path, edges, directed, BUDGET)
+    usage = json.loads(command(tmp_path, "--json-usage").stdout)
+    admitted = [p for p in plans if p["refusal"] is None]
+    assert len(admitted) >= len(usage["operations"]), admitted
+
+
+@pytest.mark.parametrize("directed", [False, True], ids=["undirected", "directed"])
+def test_a_larger_graph_plans_the_same_threads_and_regime_on_both_surfaces(tmp_path, directed):
+    """On 200,000 edges the plans take the 2 threads given, which the 8 nodes above do
+    not: a surface that hands the planner other threads than its own is caught."""
+    plans = both_surfaces(tmp_path, big(directed), directed, BUDGET)
+    admitted = [p for p in plans if p["refusal"] is None]
+    assert admitted and all(p["budget"]["threads"] == THREADS for p in admitted)
+
+
+@pytest.mark.parametrize("directed", [False, True], ids=["undirected", "directed"])
+def test_a_small_budget_plans_the_same_regime_on_both_surfaces(tmp_path, directed):
+    """A budget below what every call needs on either surface: the plans read the edges
+    from the file's map, not in memory, on the 2 threads given, the same on both. Where
+    the system has more memory free than the graph, a plan that fits is always in
+    memory, so a plan out of memory is a refused one; between this budget and the
+    least that fits, the command's own holders make the two surfaces differ."""
+    plans = both_surfaces(tmp_path, big(directed), directed, "18MB")
+    assert all(p["refusal"] is not None for p in plans)
+    budget = [p for p in plans if p["refusal"]["error"] == "InsufficientBudget"]
+    assert budget and all(p["regime"]["name"] != "in_memory" for p in budget), \
+        [(p["operation"], p["regime"]["name"]) for p in plans]
+    assert all(p["budget"]["threads"] == THREADS for p in budget)

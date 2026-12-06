@@ -442,7 +442,7 @@ Rules for the lines:
 | `edges` | direction · repeated edges · self-loops | repeated edges `duplicates kept as events`, `duplicates collapsed` or `duplicates summed`, for the options `duplicates="events"`, `"collapse"`, `"sum"` (#36); `self-loops dropped` or `self-loops kept`; `directed (from the column names)` or `undirected (the column names give no direction)` when the caller did not say; a second line, aligned with the first value, when one does not fit |
 | `columns` | each used column `name → role` · `ignored:` the rest | `a → source · b → target` first when they were detected rather than given; more than three ignored columns are counted: `ignored: 12 columns` |
 | `machine` | physical cores · memory installed (free) · free disk where scratch and output go | `(8.0 GB allowed by the container)` in place of the free figure when a limit is lower; a figure the platform does not report is left out, never shown as 0 |
-| `budget` | size `memory` (where it came from) | `(default)`, `(--memory)`, `(memory=)`, `(EVERYGRAPH_MEMORY)`, `(set when the graph was opened)` for a default given to `eg.read` or `eg.open` (origin `graph`), `(eg.config)` for the process-wide default (origin `config`); when the budget is more than is free now (P-17), a second line aligned with the value: `more than the 16 GB free now: the system may swap`; at the default of a system that reports no memory figure (P-11), the second line `the smallest that fits: the system reports no memory figure`; at a default of 0 because less than the process's reserve is free (P-11), the second line `the 30 MB free now is less than the process's reserve` |
+| `budget` | size `memory` (where it came from) | `(default)`, `(--memory)`, `(memory=)`, `(EVERYGRAPH_MEMORY)`, `(set when the graph was opened)` for a default given to `eg.read` or `eg.open` (origin `graph`); when the budget is more than is free now (P-17), a second line aligned with the value: `more than the 16 GB free now: the system may swap`; at the default of a system that reports no memory figure (P-11), the second line `the smallest that fits: the system reports no memory figure`; at a default of 0 because less than the process's reserve is free (P-11), the second line `the 30 MB free now is less than the process's reserve` |
 | `plan` | regime `—` reason | § 3.2 |
 | `needs` | `peak` memory · scratch, and `in` its root when that is not the default (`61 GB scratch in /data/tmp`) · `result` size; never a time (P-19) | `no scratch` when none; `result 1.7 GB in transfers.eg` when the result is stored inside the graph file |
 
@@ -928,7 +928,7 @@ result document of `docs/api-sketch.md` § 5.3:
   "$defs": {
     "count": {"type": "integer", "minimum": 0},
     "origin": {
-      "enum": ["argument", "graph", "config", "environment", "default"]
+      "enum": ["argument", "graph", "environment", "default"]
     },
     "estimate": {
       "type": "object",
@@ -1921,6 +1921,7 @@ The continued ingest of § 5.4, with `--json`:
     },
     "kept": {"type": "array", "items": {"type": "string"}},
     "elapsed_seconds": {"type": "number", "minimum": 0},
+    "run": {"type": "object"},
     "written": {
       "type": "object",
       "additionalProperties": false,
@@ -1959,7 +1960,11 @@ build wrote and how fast, as measured when each phase ran: the bytes in all (the
 each phase keeps, the dictionary and the graph, and what it spilled), the bytes per
 stored edge, and for each phase that wrote, its bytes, its seconds and its write rate,
 the one over the other (null when no time was measured). Nothing is kept between runs:
-the next ingest measures again.
+the next ingest measures again. `run`, for an `ingest` that built the graph, holds what
+was measured of this run with the keys of a result's `meta.run` (`docs/api-sketch.md`
+§ 5.3): `threads`, `peak_memory_bytes` (the most the build's budget held),
+`untracked_peak_bytes`, `reserved_bytes` and `wall_ns`, each absent when it was not
+measured.
 
 ---
 
