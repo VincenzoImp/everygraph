@@ -23,3 +23,5 @@ labels: type:infra, area:bench, P0, risk:medium, size:L
 - [ ] Each real dataset is fetched and verified (`everygraph-bench verify`); each `.eg` passes `verify --deep`
 - [ ] A table in `datasets/README.md`: family, dataset, nodes, edges, directed, weighted, components, `.eg` size
 - [ ] Each family-specific defect found while ingesting is filed as an issue
+
+Not met when this issue closed: the families still missing from the matrix (a weighted OSM extract, the WDC host graph, OpenAlex, uk-2005 in crawl order) are a box of {{#f2-18-matrix-extensions}} (2026-12-06).

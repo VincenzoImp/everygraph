@@ -43,6 +43,8 @@ labels: type:feature, area:viewer, P0, risk:medium, size:L, later
 - [ ] The tasks "find a node", "describe its community", "find what connects two regions" are run by 5 agent sessions under the protocol above; each failure is filed as an issue; no success rate is published.
 - [ ] The seeded-defect calibration is recorded: defects found and missed.
 - [ ] axe-core and the probes of {{#m5-11-perf-accessibility}} run on every state the tasks reach.
+- [ ] "More like this" (`docs/api-sketch.md` § 3.8): from a selected node, each step replaces the `point` clause with one on the next larger region, up to the top, and the panel captions the resolved clause in words, never only the step (Playwright) (2026-12-06)
+- [ ] "Copy as code" writes `m.select(...)` with one argument per clause, a region as `m.region("5")` (§ 3.8, the `point` row), and the copied code runs against the same map in Python (test with {{#f5-01-python-core}}'s selection API) (2026-12-06)
 
 **Depends on** {{#m5-05-viewer-core}}, {{#f4-01-egmap-freeze}}, {{#m5-04-search-index}}
 

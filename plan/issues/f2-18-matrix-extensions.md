@@ -16,5 +16,7 @@ The default-budget cells and the two thread rules of the planner moved to {{#f2-
 - [ ] A sweep varies each fixed constant through a bench-only override and reports whether the result is flat across the validation subset.
 - [ ] The slow-drive shape throttles mapped reads too (or evicts the file before each mapped run), and the report says which.
 - [ ] `TASK_WORDS` (and `SPARSE_WORDS`, `crates/everygraph-kernels/src/edge_map/node.rs`) measured on the matrix: BFS (`Plan::frontier_set`) on road (roadNet-CA, europe-osm), social (orkut) and web graphs at 1 and 16 threads, `TASK_WORDS` in {8, 16, 32, 64}, instructions and cycles per level, interleaved; the value kept only where the result is flat (provisional on one round on roadNet-CA on a loaded host, PR #697).
+- [ ] Every registry operation is a matrix operation: `bench/matrix.toml` runs only pagerank, wcc, kcore and degrees, while the exit of F2 and REPORT § 8.2 need every 0.1 operation in every cell. BFS, SSSP, strong components, triangles and LCC, CDLP and Leiden are added; from now on, each pull request that exposes an operation adds its matrix operation (2026-12-06, plan coverage audit).
+- [ ] The graph families REPORT § 8.1 names and the matrix lacks: a weighted OSM extract (so SSSP has cells), the WDC host graph, OpenAlex, and uk-2005 in crawl order (ingested by {{#f2-45-bvgraph-import}}). Each registered with its licence, built under a budget and passing `verify --deep`; {{#m1-10-graph-families}} closed with "every family" not met.
 
-**Depends on** {{#f1-09-validation-matrix}}
+**Depends on** {{#f1-09-validation-matrix}}, {{#f2-45-bvgraph-import}}

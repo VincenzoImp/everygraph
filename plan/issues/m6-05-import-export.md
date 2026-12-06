@@ -23,6 +23,7 @@ labels: type:feature, area:interop, P1, risk:low, size:M, later
 **Acceptance criteria**
 - [ ] Round-trip tests for each format and converter on the oracle graphs: ids, properties and kept loops survive (hash of the re-read graph).
 - [ ] `from_networkx(to_networkx(g))` equals `g` on the oracle graphs, multigraphs and loops included.
+- [ ] `to_networkx()` gives each node its `community` and its map position `x`, `y` when those are computed (`docs/api-sketch.md` § 3.2), and nothing when they are not (test) (2026-12-06)
 - [ ] The size guard refuses above its limit with the way forward (test).
 - [ ] A Neo4j CSV export imports through the ingest under a budget, and gives the same graph identity as the same edges in one CSV (test on a generated export).
 

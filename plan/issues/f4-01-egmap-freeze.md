@@ -34,6 +34,7 @@ labels: type:spec, area:map, P0, risk:medium, size:M, later
 
 **Acceptance criteria**
 - [ ] F6 (from {{#m5-03-tile-builder}}'s measurement), F10 (the colour rule), F14 and the weak flag of F3 are in the spec and built in both readers; m5-17's result is in the spec
+- [ ] The weak flag is per split, as `design/DECISIONS.md` decides ("Weak splits on the map"): the region arrays carry, for each region with children, the `weak` flag and the description length in bits with and without its split ({{#f3-04-level-strength}}), beside F3's per-level values; the viewer's panel and caption read them from there (2026-12-06)
 - [ ] Each row above is in `docs/spec/egmap.md` with its decision, and the spec header says 1.0 frozen.
 - [ ] Fixture files cover every reserved name and the unknown-code case; the Rust reader, `tools/egmap.py` and the official PMTiles JS and Python clients open them (`tools/check_egmap_readers.py`).
 - [ ] A 1.0 reader opens a file written with an array of an unknown element type and a layer family it does not know.

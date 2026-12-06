@@ -32,5 +32,6 @@ Gate: a deterministic result is pinned per graph and seed (hash and Q). CI fails
 - [ ] Small graphs run in a scheduled GitHub-hosted workflow within the free quota; Friendster and the large families run in the coordinator's window.
 - [ ] The pinned-result gate fails on a seeded change of one Leiden decision (mutation test) and passes when the values and the FINDINGS line are updated.
 - [ ] The w-karate gap and every other recorded gap name a cause or an open issue.
+- [ ] "No relabelling at ingest" (FINDINGS § M1-14: block order on input ids against a BP and a random stored order, measured on lj and orkut only) is checked on the web, road and weighted families: Q per stored order with the seed spread; a family where a locality order wins beyond the spread is recorded with an issue (2026-12-06)
 
 **Depends on** {{#f3-01-leiden-registry}}, {{#m1-10-graph-families}}

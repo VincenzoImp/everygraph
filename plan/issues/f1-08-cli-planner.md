@@ -31,6 +31,8 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 - [ ] For each operation, CLI and Python give the same result bits and the same plan on the same file and budget (a test over the registry)
 - [x] D-16: `run pagerank`, `run kcore` and `run bfs --direction in` and `both` work on a directed file with in-lists (CLI tests; PR #654: `a_directed_file_runs_what_reads_its_in_lists`)
 - [ ] D-17: on a graph with a weight column, `run pagerank` uses it, `--no-weight` ignores it, and `run degrees` reports the `weighted` column (CLI tests)
+- [ ] A weight column with negative, NaN or infinite values where an operation needs weights is refused before any work with `InvalidInput`, exit status 3, and the text of `docs/ux-contract.md` § 6.1: `Cannot use COLUMN as a weight: it has negative values.` (or `NaN values`, `infinite values`), decided from the column statistics (moved from {{#m3-04-pagerank}}, closed without it; 2026-12-06)
+- [ ] An input whose `NAME.eg` is up to date is opened, not refused or rebuilt: `everygraph ingest` prints the notice of `docs/ux-contract.md` § 6.3 (`transfers.eg is up to date with transfers.parquet: opened, not rebuilt.`) and exits 0, as Python's `eg.read` does (`docs/api-sketch.md` § 2.7); `--overwrite` rebuilds
 - [x] `--dry-run` and `explain` print the plan of {{#f1-34-explain}} (PR #654; the golden transcripts of PRs #673 and #674)
 - [x] Admission lives in the engine: `Plan::admit(root) -> Grant` is the only claim arithmetic; Python, the bench and the command line call it (`rg budget_of` finds no copy; PR #654). The point queries' own claim arithmetic (`everygraph-query/src/graph.rs`, `admit`) is a box of {{#f2-07-expose-kernels}}.
 
@@ -46,12 +48,12 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 - Criterion 8, `docs/tools/check_api_sketch.py` against `--json-usage`: the docs check would need the built command.
 - Criterion 9, the same bits and plan from the CLI and Python on each operation. The CLI's plan counts what the command holds beside the graph for the whole call (the dictionary's resident part, the rows it prints after the run), which a Python call does not count: the test compares the plans net of these, or Python counts its dictionary too.
 - Criterion 11, D-17: `pagerank` reading the weight column and `degrees`' `weighted` column need the operations to read weight columns; until then a weight column, declared or named, is `Unsupported` with the way forward `--no-weight`, as in Python.
-- `--personalize FILE` (a set of nodes from a file, `docs/api-sketch.md` § 5.2) is not on the command line.
+- `--personalize FILE` (a set of nodes from a file, `docs/api-sketch.md` § 5.2) is not on the command line: a box of {{#f2-07-expose-kernels}} (2026-12-06).
 - `run communities --use-direction` (approved in `docs/api-sketch.md` § 5.2) is not on the command line: the `communities` entry does not declare it, and the CLI spells only what an entry declares (`design/DECISIONS.md`, row of 2026-12-01).
 - The 8 GB fallback where the system reports no memory figure (`machine::UNKNOWN_FREE_BUDGET`) still applies to `info`, `export` and `verify`, beside `ingest`: they plan through the engine once each has a plan. `export` is Python's `g.save`, "planned" in `docs/api-sketch.md` § 2.4.
 - The Design's "the derived CLI prints every domain and type": the table, `printing_bytes` and `rows_total` assume one row per node, and `--out` still refuses a `bool` column (the table writer has no `bool` type).
 - The rows the command prints are counted in the plan as held for the whole call, though they are allocated after the run has freed its working memory: the right figure is what the graph holds plus the larger of the run's peak and its result with the rows. The planner has no stage after the run; it gets one, and the host counts the rows there. Until then the smallest budget is higher than it needs to be by up to the rows' bytes (8 B per node with `--top`, plus a batch), never lower.
 - On a terminal, `--top N` holds the text of all `N` rows to align them, outside the ledger; the plan counts one batch. A terminal shows few rows, so this is small unless `N` is large; the aligned form gets a bound on `N` or counts it.
-- The plan block before a long run (P-3), and `explain`'s text without parentheses, come with the text form of {{#f1-34-explain}}.
+- The plan block before a long run (P-3): {{#f2-44-progress-and-stop-checks}} (2026-12-06; {{#f1-34-explain}} closed without it). `explain`'s text without parentheses came with the text form of {{#f1-34-explain}}.
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-34-explain}}, {{#f1-18-registry-shape}}, {{#f1-35-ingest-planner}}

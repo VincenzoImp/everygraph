@@ -23,5 +23,7 @@ labels: type:feature, area:algorithms, P1, risk:low, size:S
 - [ ] One hash at 1, 4 and 16 threads, in memory and streamed, at two budgets (determinism grid).
 - [ ] Refusal below the smallest feasible budget names it; that budget runs (no-OOM suite).
 - [ ] Time compared like for like with the best published Graphalytics CDLP driver we can run on this host (same dataset, threads and iterations), the gap recorded.
+- [ ] The oracle holds a certificate or metamorphic relation for CDLP (each node's label is the most frequent label of its neighbours in the previous round, ties to the smallest; checked in one pass over the result of the last two rounds), as the quality gates of ADR 0032 require of a `stable` entry
+- [ ] The label count per node uses one deterministic group-by primitive of the kernels crate (sorted run counts, or a per-thread table whose result does not depend on its iteration order), shared with any later kernel that counts labels, not a copy inside CDLP
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-03-node-array}}, {{#f2-02-directed-streams}}, {{#m1-20-ldbc-graphalytics}}
