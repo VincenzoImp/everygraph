@@ -25,19 +25,20 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` is at 5f4494b7. The nightly no-OOM job (#657): the failures of 2026-12-03 to
-  2026-12-05 ran on an old commit; the next scheduled run is the first on a current one.
-- Slice 7 of the planner (#668): parts 1 and 2 merged (#689, #704). Left: part 3 (the
-  documents) and the boxes the reviews of #704 added (reservations before the cut from
-  the read, the transposition's cut as a second checkpoint).
-- #706 `f2-40-frontier-per-level-cost` (next slice of #670): review fixes in; a check of
-  them runs. Accepted trade-off: 0.76x at 16 threads, 1.05-1.08x at 1 thread (a box).
+- `main` is at 69232620 (#704). The nightly no-OOM job (#657): the failures of
+  2026-12-03 to 2026-12-05 ran on an old commit; the next scheduled run is the first on a
+  current one.
+- `f1-35-ingest-planner` (part 3 of slice 7: the plan documents from the engine, the
+  closed schemas): in development. Parts 1 and 2 merged (#689, #704).
+- `f1-39-ingest-holds-what-it-plans` (#711: an admitted ingest never fails before or
+  after its cut; the boxes of the reviews of #704 and #707): in development.
+- `f2-20-scan-tasks-by-entries` (#531): in development.
 - `tools/merge.sh` adds the oracle job when a batch changes a crate (#708).
 - Left for the coordinator's window: the Friendster map run of #182, and the monitor's
   replay of the tracer's Leiden-16G case (#566; the permission check refused it to a
   worker; the owner decides).
-- Next, by chain: part 3 of slice 7 and its boxes, then f1-36; the streams chain from
-  f2-16; f2-07 (registry entries for built kernels).
+- Next, by chain: f1-36 after part 3; the streams chain from f2-16; f2-07 (registry
+  entries for built kernels); the one-thread box of #670.
 
 ## Waiting on the owner's hands
 
