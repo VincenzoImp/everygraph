@@ -13,7 +13,8 @@
 # In order: tools/promote.sh; fetch, and record the tip of origin/dev; only open pull
 # requests of this repository by the repository's owner (the gate runs their code on this
 # host); in the worktree, reset to the tip, then `git merge --squash` and one commit per
-# pull request (one that does not apply is left out); the gate on the result. Green and
+# pull request (one that does not apply is left out); the gate on the result, unless
+# tools/green_tree.sh has that tree green with the flags it needs. Green and
 # origin/dev still at the tip: `gh pr merge --squash --match-head-commit` in the same
 # order, with the squash rule of docs/STATE.md (the title and the number; a body with only
 # the pull request's own closing keywords), and tools/start.sh --release of each branch, then the tree of origin/dev must be the
@@ -158,9 +159,20 @@ run_gate() {
   last_log=$logs/gate-$runs.log
   # The oracle job checks every kernel's peak against its declaration; the default gate
   # adds it when the batch changes a crate (about 8 minutes).
-  local cmd=("${gate[@]}")
-  if [ -z "${EVERYGRAPH_MERGE_GATE:-}" ] && git -C "$wt" diff --name-only "$tip" HEAD | grep -q '^crates/'; then
-    cmd+=(--oracle)
+  local cmd=("${gate[@]}") need=full tree
+  [[ " ${cmd[*]} " != *" --miri "* ]] || need+=+miri
+  if git -C "$wt" diff --name-only "$tip" HEAD | grep -q '^crates/'; then
+    need+=+oracle
+    [ -n "${EVERYGRAPH_MERGE_GATE:-}" ] || cmd+=(--oracle)
+  elif [[ " ${cmd[*]} " == *" --oracle "* ]]; then
+    need+=+oracle
+  fi
+  # A tree that already passed the gate with these flags (tools/green_tree.sh): most often
+  # a fixer's branch merged with this same tip.
+  tree=$(git -C "$wt" rev-parse "HEAD^{tree}")
+  if (cd "$wt" && "$root/tools/green_tree.sh" has "$tree" "$need"); then
+    say "gate: reused green of tree $tree ($need) on ${applied[*]:-the tip}"
+    return 0
   fi
   say "gate $runs on ${applied[*]:-the tip}: ${cmd[*]} (log $last_log)"
   (cd "$wt" && EVERYGRAPH_MERGE_LOCKED=1 EVERYGRAPH_GATE_LOG=$last_log \

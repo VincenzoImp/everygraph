@@ -18,6 +18,9 @@
 #
 #   systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 tools/gate.sh full
 #
+# A green `full` run on a work tree with no change against HEAD records its tree with
+# tools/green_tree.sh; tools/merge.sh then skips the gate on that tree.
+#
 # The log is $EVERYGRAPH_GATE_LOG, or a new file under $TMPDIR. The last line is
 #   gate: green|red MODE COMMIT [failed=A,B] [skipped=C] log=PATH
 set -euo pipefail
@@ -40,6 +43,9 @@ i686_libc() {
 msrv_differs() { [ "$(rustc +1.100 -V)" != "$(rustc -V)" ]; }
 
 pass=0 failed=() skipped=()
+# A green `full` run on a clean work tree is recorded for tools/merge.sh.
+tree=""
+[ "$mode" != full ] || tree=$(tools/green_tree.sh tree)
 if [ "$mode" != list ]; then
   log=${EVERYGRAPH_GATE_LOG:-$(mktemp "${TMPDIR:-/tmp}/gate.XXXXXX")}
   mkdir -p "$(dirname "$log")"; : >"$log"
@@ -164,5 +170,9 @@ s oracle oracle oracle oracle/run-ci.sh
 list() { local IFS=,; echo "$*"; }
 verdict=green; [ ${#failed[@]} = 0 ] || verdict=red
 echo "[gate] $mode: $pass passed, ${#failed[@]} failed, ${#skipped[@]} skipped" >&2
+if [ $verdict = green ] && [ -n "$tree" ]; then
+  flags=full; [ $miri = 0 ] || flags+=+miri; [ $oracle = 0 ] || flags+=+oracle
+  tools/green_tree.sh record "$tree" "$flags"
+fi
 echo "gate: $verdict $mode $(git rev-parse --short HEAD)${failed[0]:+ failed=$(list "${failed[@]}")}${skipped[0]:+ skipped=$(list "${skipped[@]}")} log=$log"
 [ $verdict = green ]
