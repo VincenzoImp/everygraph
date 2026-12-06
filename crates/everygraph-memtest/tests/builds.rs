@@ -20,12 +20,12 @@ use everygraph_core::{
 use everygraph_engine::planner::{self, BuildInput, Force, Machine, Origin, Request};
 use everygraph_format::container::Provenance;
 use everygraph_ingest::build::{
-    BuildOptions, Cut, GraphOptions, MappedRows, Progress, Sample, Silent, Transposition, build,
-    check,
+    BuildOptions, Cut, Duplicates, GraphOptions, MappedRows, Progress, Sample, Silent,
+    Transposition, build, check,
 };
 use everygraph_ingest::hooks::open_with_chunk;
 use everygraph_ingest::ids::{KeyKind, MemoryScratch};
-use everygraph_ingest::text::TextOptions;
+use everygraph_ingest::text::{Header, TextOptions};
 use proptest::prelude::*;
 
 fn threads(n: usize) -> NonZeroUsize {
@@ -69,8 +69,56 @@ impl Names {
     const TEXT: Self = Self::Text { long: 0, pad: 0 };
 }
 
-/// An input: `rows` random rows over `nodes` identifiers named as `names` says, read in
-/// blocks of `block` bytes.
+/// What an input stores beside its pairs, and how its rows fall.
+#[derive(Clone, Copy, Debug)]
+struct Shape {
+    /// A weight and a time column, named in a header.
+    weight: bool,
+    time: bool,
+    duplicates: Duplicates,
+    /// The rows start at one of 8 identifiers, whose out-lists are long; or end at one,
+    /// whose in-list is long.
+    hubs: Option<Hubs>,
+}
+
+/// Which lists of the hubs of an input are long.
+#[derive(Clone, Copy, Debug)]
+enum Hubs {
+    Out,
+    In,
+}
+
+impl Shape {
+    /// Pairs alone, from random rows.
+    const PLAIN: Self = Self {
+        weight: false,
+        time: false,
+        duplicates: Duplicates::Events,
+        hubs: None,
+    };
+}
+
+/// How the text of an input is read: a header, when it starts with one, names the
+/// weight and time columns read.
+fn text_options(text: &[u8]) -> TextOptions {
+    let header = text.split(|&b| b == b'\n').next().unwrap_or_default();
+    if !header.starts_with(b"source ") {
+        return TextOptions::default();
+    }
+    let named = |name: &str| {
+        let mut fields = header.split(|&b| b == b' ');
+        fields.any(|f| f == name.as_bytes()).then(|| name.into())
+    };
+    TextOptions {
+        header: Header::Present,
+        weight: named("weight"),
+        time: named("time"),
+        ..TextOptions::default()
+    }
+}
+
+/// An input: `rows` random rows over `nodes` identifiers named as `names` says, as
+/// `shape` says, read in blocks of `block` bytes.
 #[derive(Clone, Copy, Debug)]
 struct Case {
     rows: u64,
@@ -79,12 +127,14 @@ struct Case {
     directed: bool,
     in_adjacency: bool,
     names: Names,
+    shape: Shape,
     cores: usize,
 }
 
 impl Case {
     /// The text and the input the planner reads.
     fn input(&self) -> (Vec<u8>, BuildInput) {
+        let shape = self.shape;
         let mut state = self.rows ^ self.nodes;
         let mut next = || {
             state = state
@@ -92,32 +142,60 @@ impl Case {
                 .wrapping_add(1);
             (state >> 33) % self.nodes
         };
+        // The weight and the time of row `row`, and the end of its line.
+        let columns = |row: u64| {
+            let mut line = String::new();
+            if shape.weight {
+                line += &format!(" {}", f64::from(u32::try_from(row % 64).unwrap()) / 16.0);
+            }
+            if shape.time {
+                line += &format!(" {}", row % 1_000);
+            }
+            line + "\n"
+        };
         let mut text = Vec::new();
+        if shape.weight || shape.time {
+            text.extend_from_slice(b"source target");
+            if shape.weight {
+                text.extend_from_slice(b" weight");
+            }
+            if shape.time {
+                text.extend_from_slice(b" time");
+            }
+            text.push(b'\n');
+        }
         for row in 0..self.rows {
-            let (s, t) = (next(), next());
-            let line = match self.names {
-                Names::Integers { from } => format!("{} {}\n", from + s, from + t),
-                Names::Tail => format!("{s} {t}\n"),
+            let (s, t) = match (next(), next(), shape.hubs) {
+                (s, t, Some(Hubs::Out)) => (s % 8, t),
+                (s, _, Some(Hubs::In)) => (s, 0),
+                (s, t, None) => (s, t),
+            };
+            let mut line = match self.names {
+                Names::Integers { from } => format!("{} {}", from + s, from + t),
+                Names::Tail => format!("{s} {t}"),
                 Names::Text { long, pad } if row < long => {
                     let pad = "x".repeat(pad);
-                    format!("l{pad}{s} l{pad}{t}\n")
+                    format!("l{pad}{s} l{pad}{t}")
                 }
-                Names::Text { .. } => format!("n{s} n{t}\n"),
+                Names::Text { .. } => format!("n{s} n{t}"),
             };
+            line += &columns(row);
             text.extend_from_slice(line.as_bytes());
         }
         if matches!(self.names, Names::Tail) {
-            text.extend_from_slice(b"5000000000 1\n");
+            let line = format!("5000000000 1{}", columns(self.rows));
+            text.extend_from_slice(line.as_bytes());
         }
         let reader = open_with_chunk(
             MemorySource::new(&text[..]),
-            &TextOptions::default(),
+            &text_options(&text),
             self.block,
         )
         .unwrap();
         let sample = Sample::of(&reader).unwrap().unwrap();
         let graph = GraphOptions {
             directed: self.directed,
+            duplicates: shape.duplicates,
             ..GraphOptions::default()
         };
         let mut options = BuildOptions::new(graph, threads(1));
@@ -134,10 +212,12 @@ impl Case {
     }
 }
 
-/// The distinct identifiers of `text`.
+/// The distinct identifiers of `text`: the first two fields of each row, past a header.
 fn distinct(text: &[u8]) -> u64 {
-    let names: HashSet<&[u8]> = text
-        .split(|&b| b == b'\n' || b == b' ')
+    let rows = text.split(|&b| b == b'\n');
+    let names: HashSet<&[u8]> = rows
+        .filter(|row| !row.starts_with(b"source "))
+        .flat_map(|row| row.split(|&b| b == b' ').take(2))
         .filter(|name| !name.is_empty())
         .collect();
     u64::try_from(names.len()).unwrap()
@@ -203,7 +283,7 @@ fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u6
     let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
     let (plan, claim) = plan.admit(&root).unwrap();
     let memory = Memory::from(claim);
-    let reader = open_with_chunk(MemorySource::new(text), &TextOptions::default(), block).unwrap();
+    let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block).unwrap();
     let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
     let rival = Rival {
         checkpoint: &checkpoint,
@@ -248,7 +328,7 @@ fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u6
 
 /// The bytes of the graph of `text` as `input` built on `cores` threads with no limit.
 fn unlimited(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> Vec<u8> {
-    let reader = open_with_chunk(MemorySource::new(text), &TextOptions::default(), block).unwrap();
+    let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block).unwrap();
     let mut options = input.options;
     options.threads = threads(cores);
     par::with_threads(threads(cores), || {
@@ -307,10 +387,30 @@ fn names() -> impl Strategy<Value = Names> {
     ]
 }
 
+/// The shapes of random inputs: no column, a weight, a time or both, under each
+/// `duplicates` option; rows from 8 hubs one time in three, and into one one time in
+/// three.
+fn shapes() -> impl Strategy<Value = Shape> {
+    let duplicates = prop_oneof![
+        Just(Duplicates::Events),
+        Just(Duplicates::Sum),
+        Just(Duplicates::Collapse)
+    ];
+    let hubs = prop_oneof![Just(None), Just(Some(Hubs::Out)), Just(Some(Hubs::In))];
+    (any::<(bool, bool)>(), duplicates, hubs).prop_map(|((weight, time), duplicates, hubs)| Shape {
+        weight,
+        time,
+        duplicates,
+        hubs,
+    })
+}
+
 /// Random inputs: up to 300,000 rows in blocks of up to 4 MiB, or up to 2,500,000 rows
 /// in blocks of 4 to 24 MiB, which a few threads read 20 MiB or more at once; over up to
-/// 300,000 identifiers named as [`names`] says, directed with and without the
-/// in-adjacency, on 1 to 8 threads.
+/// 300,000 identifiers named as [`names`] says, shaped as [`shapes`] says, directed with
+/// and without the in-adjacency, on 1 to 8 threads. Rows into one identifier come by the
+/// 100,000 at least, with the in-adjacency that holds them: the transposition's cut
+/// binds.
 fn inputs() -> impl Strategy<Value = Case> {
     (
         prop_oneof![
@@ -321,17 +421,25 @@ fn inputs() -> impl Strategy<Value = Case> {
         1_u64..300_000,
         (any::<bool>(), any::<bool>()),
         names(),
+        shapes(),
         1_usize..9,
     )
         .prop_map(
-            |((rows, block), nodes, (directed, in_adjacency), names, cores)| Case {
-                rows,
-                nodes,
-                block,
-                directed,
-                in_adjacency,
-                names,
-                cores,
+            |((rows, block), nodes, (directed, in_adjacency), names, shape, cores)| {
+                let (rows, directed, in_adjacency) = match shape.hubs {
+                    Some(Hubs::In) => (rows.max(100_000 + rows % 200_000), true, true),
+                    _ => (rows, directed, in_adjacency),
+                };
+                Case {
+                    rows,
+                    nodes,
+                    block,
+                    directed,
+                    in_adjacency,
+                    names,
+                    shape,
+                    cores,
+                }
             },
         )
 }
@@ -460,6 +568,7 @@ fn builds_reach_their_cut_at_the_least_they_are_admitted_in() {
         directed,
         in_adjacency,
         names,
+        shape: Shape::PLAIN,
         cores,
     };
     let (integers, text) = (Names::INTEGERS, Names::TEXT);
@@ -502,6 +611,7 @@ fn far_integers_are_planned_as_the_hashed_form() {
             directed: false,
             in_adjacency: false,
             names: Names::Integers { from },
+            shape: Shape::PLAIN,
             cores: 1,
         };
         let (text, input) = c.input();
@@ -543,6 +653,7 @@ fn case(seed: u64) -> Case {
         } else {
             Names::INTEGERS
         },
+        shape: Shape::PLAIN,
         cores: 1 + usize::try_from(draw(8)).unwrap(),
     }
 }

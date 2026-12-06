@@ -8,6 +8,133 @@ fn build_input(rows: u64, nodes: u64, block: usize, directed: bool) -> (Vec<u8>,
     build_keys(rows, nodes, block, directed, "")
 }
 
+/// What an input stores beside its pairs, and how its rows fall.
+#[derive(Clone, Copy, Debug)]
+struct InputShape {
+    weight: bool,
+    time: bool,
+    duplicates: everygraph_ingest::build::Duplicates,
+    /// The rows start at one of 8 nodes, whose out-lists are long; or end at node 0,
+    /// whose in-list is long.
+    hubs: Option<Hubs>,
+}
+
+/// Which lists of the 8 hubs of an input are long.
+#[derive(Clone, Copy, Debug)]
+enum Hubs {
+    Out,
+    In,
+}
+
+/// How the text of an input is read: a header, when it starts with one, names the
+/// weight and time columns read.
+fn text_options(text: &[u8]) -> everygraph_ingest::text::TextOptions {
+    use everygraph_ingest::text::{Header, TextOptions};
+    let header = text.split(|&b| b == b'\n').next().unwrap_or_default();
+    if !header.starts_with(b"source ") {
+        return TextOptions::default();
+    }
+    let named = |name: &str| {
+        let mut fields = header.split(|&b| b == b' ');
+        fields.any(|f| f == name.as_bytes()).then(|| name.into())
+    };
+    TextOptions {
+        header: Header::Present,
+        weight: named("weight"),
+        time: named("time"),
+        ..TextOptions::default()
+    }
+}
+
+/// The input of a build of `rows` rows of `nodes` identifiers, text ones (`n<i>`) or
+/// integers, read in blocks of `block` bytes, as `shape` says, and its text: a weight
+/// and a time column, named in a header, and rows from 8 nodes or into one.
+fn build_shaped(
+    rows: u64,
+    nodes: u64,
+    block: usize,
+    (directed, text_keys): (bool, bool),
+    shape: InputShape,
+) -> (Vec<u8>, BuildInput) {
+    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::KeyKind;
+    let prefix = if text_keys { "n" } else { "" };
+    let mut state = rows ^ nodes;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) % nodes
+    };
+    let mut text = Vec::new();
+    if shape.weight || shape.time {
+        text.extend_from_slice(b"source target");
+        if shape.weight {
+            text.extend_from_slice(b" weight");
+        }
+        if shape.time {
+            text.extend_from_slice(b" time");
+        }
+        text.push(b'\n');
+    }
+    for row in 0..rows {
+        let (s, t) = match (next(), next(), shape.hubs) {
+            (s, t, Some(Hubs::Out)) => (s % 8, t),
+            (s, _, Some(Hubs::In)) => (s, 0),
+            (s, t, None) => (s, t),
+        };
+        let mut line = format!("{prefix}{s} {prefix}{t}");
+        if shape.weight {
+            line += &format!(" {}", (row % 64) as f64 / 16.0);
+        }
+        if shape.time {
+            line += &format!(" {}", row % 1_000);
+        }
+        line.push('\n');
+        text.extend_from_slice(line.as_bytes());
+    }
+    let reader =
+        open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block).unwrap();
+    let sample = Sample::of(&reader).unwrap().unwrap();
+    let graph = GraphOptions {
+        directed,
+        duplicates: shape.duplicates,
+        ..GraphOptions::default()
+    };
+    let mut options = BuildOptions::new(graph, threads(1));
+    if text_keys {
+        options.ids = options.ids.with_kind(KeyKind::Bytes);
+    }
+    let input = BuildInput {
+        sample,
+        options,
+        python: "eg.read(\"e.txt\", ".to_owned(),
+    };
+    (text, input)
+}
+
+/// The shapes of the inputs of the build properties: no column, a weight, a time or
+/// both, under each `duplicates` option; rows from 8 hubs one time in three, and into
+/// one one time in three.
+fn shapes() -> impl Strategy<Value = InputShape> {
+    use everygraph_ingest::build::Duplicates;
+    let duplicates = prop_oneof![
+        Just(Duplicates::Events),
+        Just(Duplicates::Sum),
+        Just(Duplicates::Collapse)
+    ];
+    let hubs = prop_oneof![Just(None), Just(Some(Hubs::Out)), Just(Some(Hubs::In))];
+    (any::<(bool, bool)>(), duplicates, hubs).prop_map(|((weight, time), duplicates, hubs)| {
+        InputShape {
+            weight,
+            time,
+            duplicates,
+            hubs,
+        }
+    })
+}
+
 /// How a build ends, run as the command line runs it: planned, admitted into a process
 /// ledger of its budget, and decided at its checkpoints.
 #[derive(Debug, PartialEq, Eq)]
@@ -94,7 +221,6 @@ fn gated_with(
     use everygraph_ingest::build::{Silent, build};
     use everygraph_ingest::hooks::open_with_chunk;
     use everygraph_ingest::ids::MemoryScratch;
-    use everygraph_ingest::text::TextOptions;
     let m = Machine {
         cores: threads(cores),
         ..machine()
@@ -106,7 +232,7 @@ fn gated_with(
     let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
     let (plan, claim) = plan.admit(&root).unwrap();
     let memory = Memory::from(claim);
-    let reader = open_with_chunk(MemorySource::new(text), &TextOptions::default(), block);
+    let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block);
     let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
     let rival = Rival {
         checkpoint: &checkpoint,
@@ -154,8 +280,7 @@ fn unlimited(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> Vec
     use everygraph_ingest::build::{Silent, build};
     use everygraph_ingest::hooks::open_with_chunk;
     use everygraph_ingest::ids::MemoryScratch;
-    use everygraph_ingest::text::TextOptions;
-    let reader = open_with_chunk(MemorySource::new(text), &TextOptions::default(), block);
+    let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block);
     let mut options = input.options;
     options.threads = threads(cores);
     par::with_threads(threads(cores), || {
@@ -174,10 +299,12 @@ fn unlimited(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> Vec
     .unwrap()
 }
 
-/// The distinct identifiers of `text`.
+/// The distinct identifiers of `text`: the first two fields of each row, past a header.
 fn distinct(text: &[u8]) -> u64 {
-    let names: std::collections::HashSet<&[u8]> = text
-        .split(|&b| b == b'\n' || b == b' ')
+    let rows = text.split(|&b| b == b'\n');
+    let names: std::collections::HashSet<&[u8]> = rows
+        .filter(|row| !row.starts_with(b"source "))
+        .flat_map(|row| row.split(|&b| b == b' ').take(2))
         .filter(|name| !name.is_empty())
         .collect();
     u64::try_from(names.len()).unwrap()
@@ -376,10 +503,17 @@ proptest! {
         block in prop_oneof![3 => 4_096_usize..65_536, 1 => 65_536_usize..(4 << 20)],
         (directed, in_adjacency) in (any::<bool>(), any::<bool>()),
         text_keys: bool,
+        shape in shapes(),
         cores in 1_usize..9,
         (between, above) in (0_u64..1_000, 0_u64..(4 << 20)),
     ) {
-        let (text, mut input) = build_keys(rows, nodes, block, directed, if text_keys { "n" } else { "" });
+        // Rows into one node come by the 100,000, with the in-adjacency that holds them:
+        // the transposition's cut binds.
+        let (rows, directed, in_adjacency) = match shape.hubs {
+            Some(Hubs::In) => (100_000 + rows % 200_000, true, true),
+            _ => (rows, directed, in_adjacency),
+        };
+        let (text, mut input) = build_shaped(rows, nodes, block, (directed, text_keys), shape);
         input.options.in_adjacency = in_adjacency;
         let follows = directed && in_adjacency;
         let m = Machine { cores: threads(cores), ..machine() };
@@ -822,75 +956,108 @@ fn builds_complete_at_every_budget_from_their_least() {
     }
 }
 
-/// A directed build with its in-adjacency, the default, whose in-lists are far longer
-/// than its out-lists (2,000,000 rows from 1,000 nodes to node 0), is decided at the transposition's cut,
-/// its second checkpoint: refused at its first cut, it names the least the out-adjacency
-/// needs and does not call it exact; there the transposition's cut refuses it with an
-/// exact smallest budget S, also one byte below S, and S completes, on one thread and on
-/// several, with the bytes of a build with no limit. At S the claim is lowered to the
-/// plan of what the transposition counted.
+/// A directed build with its in-adjacency, the default, is decided at the transposition's
+/// cut, its second checkpoint: refused at its first cut, it names the least the
+/// out-adjacency needs and does not call it exact; there the transposition's cut refuses
+/// it with an exact smallest budget S, also one byte below S, and S completes, on one
+/// thread and on several, with the bytes of a build with no limit. At S the claim is
+/// lowered to the plan of what the transposition counted, which holds the graph
+/// identity's pass over the out-adjacency, as the format counts it. The inputs: in-lists
+/// far longer than the out-lists (2,000,000 rows from 1,000 nodes to node 0), on 1 and 4
+/// threads; and out-lists far longer than the in-lists (800,000 rows from 8 nodes), on 8
+/// threads, whose plan before any work holds the transposition already.
 #[test]
 fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
     use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample, Silent, build};
     use everygraph_ingest::hooks::open_with_chunk;
     use everygraph_ingest::ids::MemoryScratch;
-    use everygraph_ingest::text::TextOptions;
-    let text: Vec<u8> = (0..2_000_000_u64)
+    let block = 1 << 20;
+    let in_hub: Vec<u8> = (0..2_000_000_u64)
         .flat_map(|i| format!("{} 0\n", 1 + i % 1_000).into_bytes())
         .collect();
-    let block = 1 << 20;
-    let reader =
-        open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), block).unwrap();
-    let sample = Sample::of(&reader).unwrap().unwrap();
+    let sample = {
+        let reader = open_with_chunk(
+            MemorySource::new(&in_hub[..]),
+            &text_options(&in_hub),
+            block,
+        );
+        Sample::of(&reader.unwrap()).unwrap().unwrap()
+    };
     let graph = GraphOptions {
         directed: true,
         ..GraphOptions::default()
     };
-    for cores in [1, 4] {
-        let input = BuildInput {
-            sample,
-            options: BuildOptions::new(graph, threads(1)),
-            python: "eg.read(\"e.txt\", ".to_owned(),
-        };
-        let (named, least) = first_cut(&text, block, &input, cores);
-        let then = match named {
-            Some(n) if !n.exact => gated(&text, block, &input, cores, n.needs),
-            _ => gated(&text, block, &input, cores, least),
-        };
-        let Built::AtCut(then) = then else {
-            let done = matches!(then, Built::Done(..));
-            panic!(
-                "{cores} threads: not refused at the transposition's cut: {named:?}, done {done}"
-            );
-        };
-        assert!(then.exact, "{cores} threads: {then:?}");
-        let below = gated(&text, block, &input, cores, then.needs - 1);
-        assert!(
-            matches!(below, Built::AtCut(n) if n.needs == then.needs && n.exact),
-            "{cores} threads: {below:?}"
+    let input = BuildInput {
+        sample,
+        options: BuildOptions::new(graph, threads(1)),
+        python: "eg.read(\"e.txt\", ".to_owned(),
+    };
+    let in_hub = (in_hub, input);
+    let out_hubs: Vec<u8> = (0..800_000_u64)
+        .flat_map(|i| format!("{} {}\n", i % 8, 8 + i / 8).into_bytes())
+        .collect();
+    let sample = {
+        let reader = open_with_chunk(
+            MemorySource::new(&out_hubs[..]),
+            &text_options(&out_hubs),
+            block,
         );
-        let bytes = match gated(&text, block, &input, cores, then.needs) {
+        Sample::of(&reader.unwrap()).unwrap().unwrap()
+    };
+    let input = BuildInput {
+        sample,
+        options: BuildOptions::new(graph, threads(1)),
+        python: "eg.read(\"e.txt\", ".to_owned(),
+    };
+    let out_hubs = (out_hubs, input);
+    // Each input, whether its in-lists are the long ones, and the threads.
+    for ((text, input), in_lists, cores) in [
+        (&in_hub, true, 1),
+        (&in_hub, true, 4),
+        (&out_hubs, false, 8),
+    ] {
+        let reader =
+            open_with_chunk(MemorySource::new(&text[..]), &text_options(text), block).unwrap();
+        let (named, least) = first_cut(text, block, input, cores);
+        let budget = match named {
+            Some(n) if !n.exact => n.needs,
+            _ => least,
+        };
+        let s = match gated(text, block, input, cores, budget) {
+            Built::AtCut(then) => {
+                assert!(then.exact, "{cores} threads: {then:?}");
+                let below = gated(text, block, input, cores, then.needs - 1);
+                assert!(
+                    matches!(below, Built::AtCut(n) if n.needs == then.needs && n.exact),
+                    "{cores} threads: {below:?}"
+                );
+                if let Some(one) = then.one {
+                    let alone = gated(text, block, input, 1, one);
+                    assert!(
+                        matches!(alone, Built::Done(..)),
+                        "1 thread at {one}: {alone:?}"
+                    );
+                }
+                then.needs
+            }
+            Built::Done(..) if !in_lists => budget,
+            other => panic!("{cores} threads: not refused at the transposition's cut: {other:?}"),
+        };
+        let bytes = match gated(text, block, input, cores, s) {
             Built::Done(bytes) => bytes,
-            other => panic!("{cores} threads at {}: {other:?}", then.needs),
+            other => panic!("{cores} threads at {s}: {other:?}"),
         };
         assert!(
-            bytes == unlimited(&text, block, &input, cores),
+            bytes == unlimited(text, block, input, cores),
             "{cores} threads"
         );
-        if let Some(one) = then.one {
-            let alone = gated(&text, block, &input, 1, one);
-            assert!(
-                matches!(alone, Built::Done(..)),
-                "1 thread at {one}: {alone:?}"
-            );
-        }
         // The claim, from the transposition's cut on.
         let m = Machine {
             cores: threads(cores),
             ..machine()
         };
-        let plan = planner::build(&input, &m, &request(then.needs, Force::default())).unwrap();
-        let root = planner::process_ledger(then.needs, Pages::HEAP).unwrap();
+        let plan = planner::build(input, &m, &request(s, Force::default())).unwrap();
+        let root = planner::process_ledger(s, Pages::HEAP).unwrap();
         let (plan, claim) = plan.admit(&root).unwrap();
         let memory = Memory::from(claim);
         let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
@@ -909,5 +1076,40 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
         let transposed = checkpoint.transposed().expect("the transposition's cut");
         assert!(transposed.fits() && transposed.ahead_bytes() <= plan.budget());
         assert_eq!(root.used(), transposed.ahead_bytes(), "{cores} threads");
+        // The graph identity's pass over the out-adjacency written, as the format
+        // counts it, is held once the lists are written.
+        let file = Container::open(MemorySource::new(&bytes[..])).unwrap();
+        let section = |name| file.section(name).unwrap().as_slice().unwrap().to_vec();
+        let out = AdjacencyIndex::parse(&section("adjacency.out.index")).unwrap();
+        let events = file.get("adjacency.out.events").map(|_| {
+            let bytes = section("adjacency.out.events");
+            AdjacencyEvents::parse(&bytes, &out).unwrap().events()
+        });
+        let mut longest: Vec<u64> = out.degrees(0..out.nodes()).map(u64::from).collect();
+        longest.sort_unstable_by(|a, b| b.cmp(a));
+        longest.truncate(cores);
+        let pass = identity::pass_bytes(
+            u64::from(out.nodes()),
+            out.entries(),
+            out.data_bytes(),
+            events,
+            &longest,
+            Rounding::NONE,
+        );
+        let sealing = transposed
+            .stages()
+            .iter()
+            .find(|s| s.name == "sealing")
+            .unwrap();
+        let held: u64 = sealing
+            .holders
+            .iter()
+            .filter(|h| h.name == "graph identity")
+            .map(|h| h.least)
+            .sum();
+        assert!(
+            held >= pass,
+            "{cores} threads: {held} held for a pass of {pass}"
+        );
     }
 }

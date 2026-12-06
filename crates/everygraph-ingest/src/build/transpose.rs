@@ -672,8 +672,8 @@ const DIGEST_ROWS: u64 = 8192;
 /// Passes 2 to 4 of the in-adjacency, with items `T`, from the out-adjacency `out` that
 /// `writer` holds, whose read `held` holds. The items are counted with the blocks of
 /// out-lists the budget holds in flight; then, at the cut, the build's second checkpoint
-/// ([`Progress::transposition`]) decides it, the columns are opened, and the blocks in
-/// flight are as many as the cut leaves room for.
+/// ([`Progress::transposition`]) decides it, the blocks in flight become as many as the
+/// cut leaves room for, the counts are given back, and the columns are opened.
 fn write_in<T, K, Sc>(
     out: &Source<'_>,
     writer: &mut Writer<K>,
@@ -738,6 +738,12 @@ where
         // A cut fails on counts alone, before the checkpoint, never on a budget.
         let (sets, layout) = cut.filling(cx.threads, out.ledger)?;
         cx.progress.transposition(&cut)?;
+        let planned = cut.reading.1 + cut.columns.1;
+        // The columns are opened beside what the items' pass holds (the filling stage),
+        // not beside the counting pass's blocks and the counts.
+        lists.keep(sets);
+        let layout = layout.checked()?;
+        drop(counts);
         let shape = (entries, out.events.map_or(entries, AdjacencyEvents::events));
         lists.columns = columns
             .iter()
@@ -745,12 +751,9 @@ where
             .collect::<Result<Vec<_>, _>>()?;
         debug_assert_eq!(
             held.bytes(),
-            cut.reading.1 + cut.columns.1,
+            planned,
             "the columns hold what the transposition's checkpoint planned"
         );
-        lists.keep(sets);
-        let layout = layout.checked()?;
-        drop(counts);
         fill_cut::<T, _, _>(&lists, layout, nodes, (pass, 0), cx)?
     };
     let transposed = Transposed {
@@ -818,12 +821,6 @@ const LISTS: &str = "list buffers";
 const SEALING: &str = "graph identity";
 
 impl Transposition<'_> {
-    /// The nodes of the graph.
-    #[must_use]
-    pub fn nodes(&self) -> u32 {
-        self.nodes
-    }
-
     /// Bytes free in the build's ledger at the cut.
     #[must_use]
     pub fn available(&self) -> u64 {
@@ -858,6 +855,7 @@ impl Transposition<'_> {
             batches: widen(threads) * self.batch,
             lists: list_buffers(self.columns.0),
             transposition: None,
+            identity: false,
             rounding: self.rounding,
         };
         let values = self
@@ -908,7 +906,9 @@ impl Transposition<'_> {
     /// What the transposition holds on `threads` threads within a ledger of `ledger`
     /// bytes, stage by stage, beside what the build held: the out-adjacency read, its
     /// items counted, sent to their buckets and their lists finished, then the steps
-    /// that seal the graph. Every holder is exact.
+    /// that seal the graph. Every holder is exact, but what the build held in the
+    /// sealing stage: it still counts the out-adjacency's statistics, which are written
+    /// by then, so it is a bound there.
     #[must_use]
     pub fn needs(&self, threads: usize, ledger: u64) -> BuildNeeds {
         let (sets, cut) = self.holders(threads, ledger);

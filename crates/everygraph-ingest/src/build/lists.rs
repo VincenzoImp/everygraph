@@ -196,6 +196,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
             batches: batch_bytes::<T>(cx.threads, tuning),
             lists: list_buffers(columns),
             transposition,
+            identity: true,
             rounding: memory.pages().rounding(),
         };
         let values = counts

@@ -71,6 +71,9 @@ pub(super) struct Work {
     pub(super) lists: u64,
     /// The columns the transposition reads, when the in-adjacency follows.
     pub(super) transposition: Option<u64>,
+    /// Whether the graph identity is computed from these lists: the out-adjacency's, not
+    /// the in-adjacency's.
+    pub(super) identity: bool,
     /// How the budget's pages round a buffer.
     pub(super) rounding: Rounding,
 }
@@ -212,14 +215,18 @@ impl Layout {
         };
         // The graph identity, computed from the lists written (`identity::compute`).
         let longest: Vec<u64> = longest.into_iter().map(|Reverse(l)| l).collect();
-        let identity = identity::pass_bytes(
-            u64::from(nodes),
-            items,
-            record_bound(items) + u64::from(nodes),
-            events.then_some(items),
-            &longest,
-            rounding,
-        );
+        let identity = if work.identity {
+            identity::pass_bytes(
+                u64::from(nodes),
+                items,
+                record_bound(items) + u64::from(nodes),
+                events.then_some(items),
+                &longest,
+                rounding,
+            )
+        } else {
+            0
+        };
         // The identity pass reads each part of the index and the whole `.events` section
         // into one buffer when the sink is not mapped: only wasm32 limits one.
         if index > identity::MAX_READ || events_section / 2 > identity::MAX_READ {

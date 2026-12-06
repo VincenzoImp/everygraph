@@ -700,6 +700,7 @@ impl Cut<'_> {
             batches: widen(threads) * sizes.batch,
             lists: list_buffers(sizes.columns),
             transposition: self.transposition,
+            identity: true,
             rounding: shape.rounding,
         };
         Layout::cut(
