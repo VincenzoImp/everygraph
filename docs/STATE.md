@@ -3,158 +3,67 @@
 Read this first. It says where the project is now; it is not a journal: what was merged
 is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
-## Where we are (2026-12-05)
+## Where we are (2026-12-06)
 
-- **The repository** is public (`VincenzoImp/everygraph`). The board is
-  `users/VincenzoImp/projects/7`. CI runs on GitHub-hosted runners only.
-- **The direction** is the review of 2026-12 (`docs/research/review-2026-12/REPORT.md`),
-  which the owner approved on 2026-11-30: every graph and every machine (the validation
-  matrix, ADR 0030); a planner that follows production practice (ADR 0031); no numeric
-  targets; existing code reworked to the new design first (F0); production systems first,
-  papers second. CLAUDE.md states these as rules.
-- **The plan** is `plan/issues/*.md` in the milestones F0 rework, F1 foundations, F2 engine
-  on every machine, F3 communities, F4 map, F5 packages and 0.1 launch, G Graphalytics
-  (beside 0.1), 0.2, the 0.x threads and Research. The order of work is in
-  `docs/ROADMAP.md`; `python3 plan/next.py` lists what is ready. An issue file that starts
-  with "Closed by the review of 2026-12" is closed; its GitHub issue closes when the plan
-  is published.
-- **The product** so far: the `.eg` container, the compressed adjacency and the property
-  columns; the I/O layer and the memory accountant; ingest with the identifier dictionary;
-  the edge-map framework with PageRank, BFS, SSSP, weak and strong components, core numbers
-  and degrees; the planner; Leiden and the map hierarchy; the `.egmap` file; point queries
-  and filtered views; the command line (without the planner) and a first slice of the
-  Python package. Nothing is released. Known defects are in
-  `docs/research/review-2026-12/audit/` and the F0 and F1 issues.
-- **Decisions in force** are in `docs/DESIGN.md` and `docs/adr/`; user-facing choices in
-  `design/DECISIONS.md`.
+- **Repository** `VincenzoImp/everygraph` (public). `dev` is the fast default branch:
+  every product merge goes through `tools/merge.sh N…` (the heads squashed on the tip of
+  `dev`, `tools/gate.sh full` on the result, then the merges). Hosted CI runs every job on
+  pushes to `dev`, one run at a time, nothing cancelled. `main` is the verified branch:
+  `tools/promote.sh` moves it to the newest `dev` commit with a green run. A red job opens
+  an issue "CI: <job> failed"; its fix says `Closes #N`.
+- **Process:** `docs/research/process-review-2026-12/directive.md` (the owner's review of
+  2026-12-05). Done: parts A, B, C, G and the plan items of E. Left: D (`tools/start.sh`
+  with crate and lock records; splits of the hot files), F (one test binary per crate,
+  test tiers, one fixture crate), the generalisation register (E), H (`plan/status.py`;
+  the coordinator restarts inside the repository).
+- **Plan** in waves: `python3 plan/next.py` lists the ready issues of F1, F2 and the chain
+  heads; issues labelled `later` are frozen until their milestone's close; ideas go to
+  `plan/LATER.md`.
+- **Rules:** `CLAUDE.md` (coordinator), `docs/WORKER.md` (what a brief cites),
+  `CONTRIBUTING.md`, `.claude/agents/`. Models: Opus medium or high by task; Fable for
+  critical reviews and design, sparingly.
 
 ## In flight
 
-F0 is closed (epic #405). F1 is under way; the owner asked for speed: merge on
-`tools/gate.sh full` and the review, without waiting for GitHub; fix `dev` forward; CI on
-`dev` checks only the newest commit (#628); at most about 6 agents compile at once on
-this host; a mutant run on GitHub takes at most 6 shards.
-
-- Planner v2 (#424): slices 1–5 merged (#647 admission: one atomic grant, three bands;
-  ADR 0031 amended again: the lower band edge is what the run holds until its
-  checkpoint). Post-merge reviews: slice 3's fixes in a follow-up PR, slice 5's review
-  running. Slice 6 (explain): the preview for the owner is being prepared. Slice 7
-  (ingest through the same planner): part 1 in review (#689);
-- #425 `f1-08-cli-planner` (the CLI from the registry, through plan and admit): in
-  development;
-- #645 `f1-32-releases-after-frees` (early releases the counting allocator found in
-  ingest, kernels, community): in development;
-- follow-ups of post-merge reviews in development: Parquet (#643's three must-fixes);
-- F2 beside F1: f2-04 + f2-05 (BFS parents, kernel gaps), f2-25 (buckets at 16 threads).
-
-**The owner's process review (2026-12-05) is the plan of the process work:**
-`docs/research/process-review-2026-12/directive.md`. Done (its § 4 "today"): `tools/gate.sh`,
-`tools/merge.sh`, `tools/promote.sh` and the versioned hooks (#655; `core.hooksPath` is
-`tools/hooks`); hosted CI on pushes to `dev` only, nothing cancelled, the paired gate on
-the push batch, mutants nightly, the 5-minute fuzz campaigns gone (#665); the owner
-renamed the branches on 2026-12-05 (`main` to `dev`, the fast branch; `stable` to `main`,
-the verified branch); `main` at 804ee04a, the last commit with a green full push run
-(2026-12-05 14:51 UTC): `tools/promote.sh` (called first by `merge.sh`) moves it to the
-newest green push run of `dev`.
-Every product merge goes through `tools/merge.sh N…`; direct commits to `dev` use
-`tools/merge.sh --lock -- git push origin dev`. The plan is in waves (#664): `later`
-issues are frozen, `plan/LATER.md` takes ideas. Next, beside the feature work: C, D, F,
-G of the directive. Subagents: Opus medium or high by task; Fable for critical reviews and design, sparingly (the owner, 2026-12-06). The branches were renamed on GitHub after #671: `dev` is the default branch, `main` the verified one.
-
-The sweep of 2026-12-05 is merged (#653).
-
-Red on `dev` now, each with its owner: the planner test
-`a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_edges`
-on macOS and Windows since #625 (the follow-up of slice 5 fixes it); the nightly no-OOM
-job (two tests: `f1-33-nightly-no-oom-green`). Review findings that live only in a pull
-request until their follow-up merges: #647's (M1, S1–S4, N1–N6: branch
-`f1-07-planner-v2-s5-review`). Waiting to merge as one batch: #651 (Parquet review
-fixes), #652 (f1-32).
-
-Next: f1-25,
-f1-27, f1-30 (mutants at night), f1-31, m2-18, m3-34. Check the first complete GitHub run
-of the new CI layout (#622) and the first nightly with the issue reporter (#634).
-
-Also ready: the ledger reclaim (`f1-13`). Delete `$EVERYGRAPH_DATA/csr/` except `uk-2005`
-once the planner tests read `export/` (`f1-07`).
+- `main` is at 804ee04a; it moves at the first green `dev` run. Red on `dev`: the explain
+  golden transcripts on macOS and Windows (#688, #682; fixer at work). The nightly no-OOM
+  job (#657) waits for its first green night.
+- #689 `f1-35-ingest-planner` (part 1 of 3 of the planner's slice 7): review fixes at work.
+- #690 `f2-12-dictionary-untracked-heap`: approved; merges once its nightly-sizes run
+  (47586336659) is green.
+- #687 `m4-10-per-region-jobs`: review fixes at work.
+- `f2-40-frontier-per-level-cost`: in development.
+- Next, by chain: the rest of slice 7 (f1-35 parts 2 and 3), then f1-36; the streams
+  chain from f2-16; the map chain after m4-10; f2-07 (registry entries for built kernels).
 
 ## Waiting on the owner's hands
 
-- **Accounts with 2FA** on PyPI, crates.io and npm, and trusted publishers, at the first
-  release. The names are reserved as 0.0.0 placeholders.
-- **Domains, a GitHub organization and the npm scope** `@everygraph` (#122).
-- **A trademark and patent professional** (#122): advisable before the first release, not
-  a blocker.
-- **REPORT § 10:** renting multi-socket servers for a day (NUMA, many cores); a run script
-  on the owner's laptop; a slow drive on this host; the colour rule of the map (preview
-  first); branch protection; RAPL access; a second release-rights holder (D-20).
+- Accounts with 2FA on PyPI, crates.io and npm, and trusted publishers, at the first
+  release (the names are reserved as 0.0.0 placeholders).
+- Domains, a GitHub organization, the npm scope `@everygraph`, a trademark professional
+  (#122).
+- REPORT § 10: multi-socket servers for a day, a run script on the owner's laptop, a slow
+  drive, the colour rule of the map (preview first), RAPL access, a second release-rights
+  holder (D-20).
 
 ## Lessons that still change behaviour
 
-- Review after merge finds real defects every time (nine in four reviews on
-  2026-12-05): each finding gets a follow-up pull request or an issue the same hour, and
-  a pull request that changes the bytes of a file on disk is reviewed before it merges.
-
-- A red scheduled run is a defect, never the normal state: the nightly no-OOM job was red
-  four nights and its fix sat on a local branch for three days while other pull requests
-  merged (F0 retrospective, finding 1). Work that fixes a red `dev` or nightly opens a
-  draft pull request the same day; f1-26 makes failures open issues.
-- A planner bound that drops must be checked against the run's reservation, stage by
-  stage, on a graph larger than the block slack: #616's smaller plan was refused by the
-  run it planned.
-
-- Windows-only failures reached `dev` twice (#524 → #542, #549): on pull requests the platforms job tested only core, io, format and ingest, not the CLI. It now covers the CLI too; check that every platform job ran on the head commit before merging.
-- Removing a worktree before its pull request merges forces a re-creation when the PR then conflicts; remove worktrees only after the merge.
-- Issue bodies cite items by name, not by line number, because lines move.
-- A window script that runs official suites back to back is refused from the second suite
-  on: the first suite's own load trips the idle gate. Wait for the 1-minute load to fall
-  between suites, and take `rc=$?` before any `$(…)` in the log line.
-- Resume after a usage limit in two waves: the critical path and reviews first, then
-  experiments and long research.
-- Send the findings of both reviews of a pull request to its author in one message.
-- A subagent names a proposed issue file `<prefix>-xx-<slug>.md`; the coordinator gives it
-  its number before the merge (parallel authors picked the same number three times).
-- Before merging a pull request that removes or renames a public item, grep the other open
-  pull requests for it (two green pull requests broke `dev` together).
-- A squash merge lists every commit of the branch, so an old `Closes #N` closes the issue.
-  Merge with an explicit body (`gh pr merge --squash --body …`) that names only the pull
-  request's own closing keyword, and after a `Part of` merge check the issue is still open.
-- Never wait on `pgrep -f`: its own command line matches the pattern. Each self-check
-  lists our `sleep` loops and stops, by PID, those whose agent has finished.
-- Screen trademark registers (USPTO through TSDR, TMview) before proposing any name.
-- Measure palettes and contrast, and typeset user-facing text before calling it done.
-- Measure the configuration that ships.
-- The OpenAlex budget without a key is shared by IP; use the owner's key in
-  `~/.config/openalex/key`, never printed.
-- Speed is lost in correction rounds, not in writing code: most memory and format pull
-  requests needed a second round for a must-fix on correctness (out-of-range reads,
-  reservations not given back). Slice `risk:high` memory and format work into one
-  mechanism per pull request, and ask authors for property tests over every offset and
-  every release path before review (the common brief says so).
-- Agents edit no plan file; changes to plan files come back in the report and the
-  coordinator commits them to `dev` (shared plan files caused conflicts).
-- Before starting an agent, compare the files it will touch with `gh pr diff --name-only`
-  of the open pull requests.
-- Effort trial of 2026-12-01: `risk:medium` work at Opus medium needed more review
-  rounds (f1-14: 3 must-fixes) than at high (f3-01: 1; f1-03 and f2-22: 0). Keep Opus high
-  for `risk:medium` and `risk:high` implementation, as CLAUDE.md § 6 says.
-
-- From the sweep of 2026-12-01 (PR #571): a review starts only when the PR's CI is green;
-  an author merges `dev` once, after the last review, not after every merge; owners of
-  a shared type (`Pages`, the planner tests) are sequenced. A new check starts in warn
-  mode or is announced to the open PRs first (#554's rules turned two open PRs red). Plan
-  commits to `dev` pass the local pre-commit hook (`.git/hooks/pre-commit`: publish
-  dry-run, `check_adrs.py`, `check_drift.py`); an unknown label reached `dev` once.
-- Escalation (CLAUDE.md § 6), 2026-12-01: PR #576 (`f1-20`) failed review twice on
-  correctness (directed ingest killed by glibc retention; then a cut that charges one
-  block with the whole graph's events, refusing at 700 MB what `dev` runs). Its fix goes
-  to Fable at high effort; the design question is pages for every large buffer versus a
-  process-wide `mallopt` pin, which the CLI alone can apply.
-- Decision of 2026-12-01 (ADR 0031 amended, PR #580, from the planner's design review by
-  Fable, `docs/research/planner-review-2026-12/review.md`): admission in three bands with a
-  checkpoint refusal; the ledger at allocation is the guarantee against OOM; holders by
-  stage with `{least, most, elastic}`; one counted allocator in the CLI and Python
-  (`f1-22`) instead of a `mallopt` pin; tight bounds (`f2-29`) moved into F1.
-- ADR 0032 amended by PR #587 (planner slice 1b): a registry holder is `{least, most, elastic}`; `Bound` and the spillable kind are gone.
-- Two PRs that both change what the CLI prints or what a run stores (golden transcripts, result sizes) can break `dev` together though their texts merge cleanly (#594 + #596 changed a stored result by 0.1 kB). Re-run the CLI tests after merging `dev` into the second one before merging it.
-A lesson that becomes a rule moves to CLAUDE.md and leaves this list.
+- Review after merge finds real defects every time: each finding gets a follow-up pull
+  request or an issue the same hour.
+- A red scheduled or `dev` run is a defect, never the normal state: its fix starts the
+  same hour.
+- A planner bound that drops is checked against the run's reservation, stage by stage, on
+  a graph larger than the block slack.
+- A golden transcript or a test text written on Linux can hold figures of the platform
+  (read mode, page size, thread count, the system's error texts): write it from inputs
+  that do not depend on the platform.
+- Remove a worktree only after its pull request is merged and the merge verified.
+- Cite items in issues by name, not by line number.
+- A squash merge's body names only the pull request's own closing keyword.
+- A subagent names a proposed issue file `<prefix>-xx-<slug>.md`; the coordinator gives
+  it its number. Agents edit no plan file.
+- Resume after a usage limit in two waves: the critical path and reviews first.
+- A window script of official suites waits for the load to fall between suites.
+- Screen trademark registers before proposing a name; measure palettes and contrast and
+  the configuration that ships; use the owner's OpenAlex key from
+  `~/.config/openalex/key`.
