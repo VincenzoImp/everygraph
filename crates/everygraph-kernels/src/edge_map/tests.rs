@@ -577,9 +577,9 @@ fn push_set_adds_parts_in_order() {
 }
 
 /// `push_set` holds no more reader slots than there are workers: its peak stays within
-/// a slot (two readers, each with its usual batch and a buffer of the longest list) per
-/// thread, the list of the long lists and the copies of one wave of them, and the
-/// results of the set's tasks and of their runs.
+/// the set, a slot (two readers, each with its usual batch and a buffer of the longest
+/// list) per thread, the list of the long lists and the copies of one wave of them, the
+/// results of the runs, and the set's tasks, which stay within `set_tasks_bytes`.
 #[test]
 #[cfg_attr(
     miri,
@@ -601,7 +601,7 @@ fn push_set_holds_a_reader_slot_per_worker() {
         let memory = Memory::from(budget.clone());
         let peak = par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
             Plan::with(&heap, &memory, Settings::default(), |plan| {
-                let mut set = plan.node_set(&Memory::unlimited()).unwrap();
+                let mut set = plan.node_set(&memory).unwrap();
                 for v in frontier.iter().filter_map(|&v| plan.node(v)) {
                     set.insert(v);
                 }
@@ -629,8 +629,18 @@ fn push_set_holds_a_reader_slot_per_worker() {
         let results = runs * (size_of::<Option<(u64, Work)>>() + size_of::<Range<usize>>())
             + frontier.len().div_ceil(FRONTIER_GRAIN) * size_of::<Vec<Range<usize>>>()
             + parts * size_of::<Option<(u64, Work)>>();
+        let held = |purpose: &str| -> u64 {
+            let report = budget.report();
+            let used = report.purposes.iter().filter(|u| u.purpose == purpose);
+            used.map(|u| u.peak).sum()
+        };
         let tasks = set_tasks_bytes::<u64>(n, 1);
-        let bound = (threads * 2 * reader + copies + 4 * hubs.len() + results) as u64 + tasks;
+        let (set, held_tasks) = (held("node set"), held("node set tasks"));
+        assert!(
+            0 < held_tasks && held_tasks <= tasks,
+            "{threads} threads: tasks {held_tasks}, bound {tasks}"
+        );
+        let bound = (threads * 2 * reader + copies + 4 * hubs.len() + results) as u64 + set + tasks;
         assert!(
             peak <= bound,
             "{threads} threads: peak {peak}, bound {bound}"

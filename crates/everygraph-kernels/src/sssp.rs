@@ -127,7 +127,10 @@ pub fn delta<S: Source>(plan: &Plan<'_, '_, S>, costs: &[f64]) -> f64 {
 /// From the plan's source, or the state does not fit in the budget: 8 bytes per node,
 /// the frontier's two node sets and the [`Buckets`]' 34, all made before the search. A
 /// worker's fusion queue ([`FUSE`] ids) is reserved too, and left out when it does not
-/// fit; a round's tasks and its list of long lists are reserved as they run;
+/// fit. A node set keeps the list of its tasks once a pass cuts it, and any of the 36
+/// may (`edge_map::set_tasks_bytes::<()>(n, 36)`, which also counts the values of a
+/// round's tasks); a round's list of long lists is reserved as it runs
+/// (`Counts::long_lists`);
 /// [`Error::Weight`] for a negative, NaN or infinite cost; [`Error::Argument`] if
 /// `source` is not a node.
 pub fn sssp<'g, S: Source>(

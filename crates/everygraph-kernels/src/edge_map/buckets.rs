@@ -86,15 +86,20 @@ impl<'g> Buckets<'g> {
     /// # Errors
     ///
     /// [`Error::Memory`] if the node sets do not fit in the budget.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the sets are taken once none failed"
+    )]
     pub fn new<S: Source>(plan: &Plan<'_, 'g, S>, memory: &Memory) -> Result<Self, Error> {
-        let open: Vec<NodeSet<'g>> = (0..BUCKETS)
-            .map(|_| plan.node_set(memory))
-            .collect::<Result<_, _>>()?;
+        // Made in place: a vector collected on the heap, which the budget does not count,
+        // would hold up to three times their size while it doubles.
+        let open = [(); BUCKETS].map(|()| plan.node_set(memory));
+        if open.iter().any(Result::is_err) {
+            return Err(open.into_iter().find_map(Result::err).expect("an error"));
+        }
         Ok(Self {
             base: 0,
-            open: open
-                .try_into()
-                .map_err(|_| Error::Invalid("buckets: a set per bucket"))?,
+            open: open.map(|set| set.expect("no error")),
             filled: [const { AtomicBool::new(false) }; BUCKETS],
             moved: plan.node_set(memory)?,
             marked: AtomicBool::new(false),

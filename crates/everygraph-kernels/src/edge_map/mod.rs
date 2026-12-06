@@ -181,10 +181,12 @@ use node::{Brand, Taker, as_nodes, node_range};
 pub const FRONTIER_GRAIN: usize = GRAIN.get();
 const GRAIN: NonZeroUsize = NonZeroUsize::new(256).expect("non-zero");
 
-/// The most that the tasks of the parallel passes over `sets` node sets of the `nodes`
-/// nodes of a graph hold: the list each set keeps, and the values of one call of
-/// [`Plan::frontier_set`] or [`Plan::push_set`] with a sum of type `A`.
-pub(crate) fn set_tasks_bytes<A>(nodes: u32, sets: u64) -> u64 {
+/// The most that the tasks of the passes over `sets` node sets of the `nodes` nodes of a
+/// graph hold, under "node set tasks": the list of tasks each set keeps (a start and a
+/// sum per `TASK_WORDS` words of the set, and one more), and the values of the tasks of
+/// one call of `Plan::frontier_set` or `Plan::push_set` with a sum of type `A`.
+#[must_use]
+pub fn set_tasks_bytes<A>(nodes: u32, sets: u64) -> u64 {
     sets * NodeSet::task_list_bytes(nodes)
         + NodeSet::task_bytes(nodes, size_of::<(Result<A, Error>, u64)>())
 }

@@ -45,7 +45,9 @@ use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode, merge};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
-use everygraph_kernels::edge_map::{Buckets, Compressed, Plan, Raw, Settings, Source, View};
+use everygraph_kernels::edge_map::{
+    Buckets, Compressed, Plan, Raw, Settings, Source, View, set_tasks_bytes,
+};
 use everygraph_kernels::kcore::kcore;
 use everygraph_kernels::operation::Counts;
 use everygraph_kernels::pagerank::{self, Eigenvector, Graph, PageRank};
@@ -332,24 +334,27 @@ fn run_kernel<S: Source>(
             Kernel::Sssp { source } => {
                 let costs = &stored.0.lists.cost;
                 // What SSSP reserves stays within what it declares (`sssp::sssp`): 8
-                // bytes a node, the frontier's two node sets, the buckets, and a fusion
-                // queue per worker. The corpus's rounds are one task each, with no list
-                // longer than a part.
+                // bytes a node, the frontier's two node sets, the buckets, a fusion queue
+                // per worker, the tasks of the 36 node sets, and a round's long lists.
                 let budget = Arc::new(Budget::unlimited());
                 let held = Memory::from(Arc::clone(&budget));
                 let d = sssp(&po, costs, *source, &Sssp::default(), &held).map_err(e)?;
                 let counts = Counts {
                     nodes: p.n,
                     entries: po.source().entries(),
-                    max_degree: 0,
+                    max_degree: (0..p.n).map(|v| po.source().degree(v)).max().unwrap_or(0),
                     directed,
                     in_lists: false,
                     repeats: false,
                     workers: config.threads as u64,
                 };
                 let queues = counts.workers * (FUSE.next_power_of_two() * 4) as u64;
-                let declared =
-                    8 * u64::from(p.n) + (Buckets::NODE_SETS + 2) * counts.node_set() + queues;
+                let sets = Buckets::NODE_SETS + 2;
+                let declared = 8 * u64::from(p.n)
+                    + sets * counts.node_set()
+                    + queues
+                    + set_tasks_bytes::<()>(p.n, sets)
+                    + counts.long_lists();
                 if budget.peak() > declared {
                     return Err(format!(
                         "sssp reserved {} B, declared {declared} B",
