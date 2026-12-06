@@ -2,7 +2,7 @@
 
 Area: human factors of graph analysis and exploration. Review of 2026-12, pass 1 and part
 of pass 2, 2026-11-30. This file is the area's answer; every claim points to a card under
-`cards/`, and each card says how much of the source was read. It is not a decision
+`cards.md`, and each card says how much of the source was read. It is not a decision
 document (PROTOCOL.md, "Rules").
 
 ## 1. What was read
@@ -30,7 +30,7 @@ blythe-1996-layout were read in full from the owner's downloads; both confirm ex
 of § 3 and change no takeaway. The CMV survey (Roberts 2007) was read in full under
 r4-maps, which owns coordinated views.
 
-The exact list is `queue.md` (accepted rows) and `references.bib`. Counts are taken from the cards' `read:` field. "Partial" means the main text was read and
+The exact list is the area's cards. Counts are taken from the cards' `read:` field. "Partial" means the main text was read and
 some sections or appendices were not; each card names them.
 
 **What could not be done.** The OpenAlex citation-graph pass (`citegraph/seeds.txt`, 28
@@ -124,7 +124,7 @@ These findings feed m5-12 (owned by r4-maps) and the approved visual rules.
 | Finding | Evidence | Size and conditions | Proposal |
 |---|---|---|---|
 | Same hue reads as related | fabrikant-2006-regions, Exp. 2 classed trials, Fig. 5 | equal distance, same-hue region rated 6.8 on a 9-point scale (5 neutral), t(47) = 8.51; still preferred when the other point was closer (5.7) | **M1.** The approved "five reused region colours" rule invites a false reading. Either give colour no meaning (state it in the legend) or give each top-level ancestor its own hue and show depth by lightness. Test first: a triad-rating test with agents is *not* valid evidence (§ 7); this needs people or must be decided on principle. |
-| Shared borders are not read as related | fabrikant-2006-regions Exp. 1 subset 6 | 5.2, not significant, **two trials only** | **M2.** The V2 rationale against Cells is unsupported; better reasons exist (area of Cells is approximate; hogrefer-2020-maplike: map-like views invite map-reading rules). Record the corrected reason in DECISIONS. |
+| Shared borders are not read as related | fabrikant-2006-regions Exp. 1 subset 6 | 5.2, not significant, **two trials only** | **M2.** The V2 rationale against Cells is unsupported; better reasons exist (area of Cells is approximate; hograefer-2020-maplike: map-like views invite map-reading rules). Record the corrected reason in DECISIONS. |
 | Near means related, by default | montello-2003-firstlaw §2.2–3.2 | distance–similarity r = .43 to .70 untrained; grouping overrides distance (6.4–6.7 inside a cluster) | **M3.** m5-12's caption must say what distance means in the bubble layout (D17 measures layout-to-hop-distance agreement of 0.03 on lj). |
 | With links drawn, readers follow link length and width | fabrikant-2004-network Tables 1–3 | path length r = .49; straight-line .14; width overrides (r = .05) | **M4.** The "strongest links" ribbons drive the reading; set their width by coupling, not raw count (on lj raw-count ribbons mostly touch the largest region; DECISIONS "Connections with nothing selected"). |
 | Structure strength is hard to see | soni-2018-perception Table 2; alnaami-2024-saliency Fig. 8; venturini-2021-networks | clustering differences of about 0.25–0.38 needed to be told apart; cluster counting 67–80% median accuracy | **M5.** Show a weak level as weak on the map itself (outline style or caption at that level), not only in "About this map". |

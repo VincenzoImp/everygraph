@@ -34,7 +34,8 @@ this order are in `docs/research/review-2026-12/REPORT.md` (§ 6 the target arch
   validation matrix (graph families × sizes × budgets × machine shapes, REPORT § 8.1, § 8.3)
   gates every default.
 - **Production systems first, papers second,** as the source of design ideas.
-- **Existing code meets the new design first** (F0), before new features build on it.
+- **Existing code meets the design first,** before new features build on it. When the
+  design changes, old code is reworked, merged or deleted.
 - **Every milestone ends with** a dogfood pass, a cleanup and simplification pass, one
   official measurement window and a report in `docs/reports/` (CLAUDE.md § 6, § 10).
 
@@ -42,7 +43,6 @@ this order are in `docs/research/review-2026-12/REPORT.md` (§ 6 the target arch
 
 | Milestone | What it delivers | Accepted when |
 |---|---|---|
-| **F0 · Rework to the new design** | Existing code reworked, merged or deleted against the target architecture: sources, per-node arrays, frontier primitive, operation wiring, planner time model, the unwired block cache, ingest ids, Leiden variants, `lab/`, tests (REPORT § 6.13) | every item done; no unused or duplicated code |
 | **F1 · Foundations** | Engine crate and operation registry; result model; one per-node array type with the segment lift; sealed Source with read modes; graph statistics in the file; planner v2 (declared memory, the obvious choice, the default budget); one memory ledger per process, the reserve and the allocators; the CLI and Python derived from the registry; the audit's defects; every `.eg` byte decision (a logical identity, how results are stored); the validation-matrix harness | the guarantees hold on the matrix subset, with the operating system's peaks recorded on Linux, macOS and Windows |
 | **F2 · Engine on every machine** | Adaptation at pass boundaries and the resident share; the ledger's reclaimable kind; pass-count fixes; frontier kernels out of core by active-list reads; BFS parents in the traversal; in-list and projection streams; streamed k-core; thrash refusal; no-OOM and determinism on the product sources; oracle certificates; triangles, LCC, label propagation; every existing kernel exposed; product ingest on Friendster; the wheels; **an unfrozen pre-release** of the engine, the CLI and Python (no map, no out-of-core Leiden) | every 0.1 kernel on the matrix with recorded comparisons; the pre-release published |
 | **F3 · Communities and hierarchy** | Leiden through the registry; its schedule chosen by experiment; out-of-core Leiden; the hierarchy and map hierarchy; quality checks on six graph families; communities in Python | deterministic communities on Friendster under a budget smaller than in RAM, quality compared with the best references |
@@ -56,9 +56,6 @@ this order are in `docs/research/review-2026-12/REPORT.md` (§ 6 the target arch
 | **0.x · Analytics** | generators, spanning forest and biconnectivity, centrality, colouring, matching, DAG and cliques, diameter and neighbourhood function, similarity, max-flow, statistical rigor (REPORT § 9.6) | each family with counted work, an oracle relation and a certificate |
 | **0.x · Project** | funding and governance, domain integrations, the paper | a second maintainer with release rights |
 | **Research** | tracks that may end with "not worth it" (REPORT § 9.5) | each track has a written go/no-go |
-
-M0 and M1 are closed. M2–M9 are history: their open issues moved to the milestones above,
-and each issue file keeps its name.
 
 ### Exit criteria of 0.1
 
@@ -74,31 +71,37 @@ and each issue file keeps its name.
   benchmark changes.
 - Every kernel has an official like-for-like comparison with the best known
   implementation, and every gap is recorded with its cause and an issue.
-- F0 is closed, and the last simplification pass found no unused or duplicated code.
+- The last simplification pass found no unused or duplicated code.
 
 ## Order between milestones
 
 ```
-F0 ─► F1 ─► F2 ─┬─► F3 ─┐
-                │       ├─► F5 ─► 0.1 ─► 0.2 ─► 0.x threads
-                └─► F4 ─┘
-               F2 ─► pre-release (unfrozen: engine, CLI, Python; no map)
-         F1, F2 ─► G (beside F3–F5, not a gate; starts when its dependencies close:
-                     f2-06 ingest, the segment lift, CDLP, LCC)
-         Research tracks start when their inputs exist
+F1 ─► F2 ─┬─► F3 ─┐
+          │       ├─► F5 ─► 0.1 ─► 0.2 ─► 0.x threads
+          └─► F4 ─┘
+         F2 ─► pre-release (unfrozen: engine, CLI, Python; no map)
+   F1, F2 ─► G (beside F3–F5, not a gate; starts when its dependencies close:
+               f2-06 ingest, CDLP)
+   Research tracks start when their inputs exist
 ```
 
-- F0 and F1 overlap where their files do not. `f0-01-sources` and `f0-02-one-node-array`
-  both touch `edge_map/`: `f0-01` runs first, beside `f0-03-planner-time-model`.
-- The first ready set: `f0-01-sources`, `f0-03-planner-time-model`, `f0-07-ingest-ids`
-  (time-boxed, not a gate of the F0 close), `f0-09-lab`, `f1-05-graph-stats`,
-  `f1-10-defects`, `f1-11-plan-hygiene`, `f1-15-eg-identity-and-results`,
-  `m1-10-graph-families`, `m1-17-chunked-hub-records`, and the oracle's certificates
-  (`m3-16-metamorphic-oracle`), so that every rework is checked by an oracle that
-  catches wrong answers.
-- F2 ends with the pre-release (`f2-98-pre-release`); the `.eg` freeze
-  (`m2-36-format-freeze`) waits for it and for the measured product ingest
-  (`f2-06-ingest-product`), and is an act of F5.
+- F1 runs in lanes, so that two pull requests do not change the same files:
+  - the engine lane, one at a time: the first box of `f1-36-planner-v2-leftovers` (the
+    engine tests split from other crates' figures), then the parts of
+    `f1-39-ingest-holds-what-it-plans` that change a planned figure, then the rest of
+    `f1-36`;
+  - beside it, with no engine change: the rest of `f1-39`, then
+    `f1-33-nightly-no-oom-green`;
+  - the CLI lane, one at a time: `f1-25-cli-python-shared-pieces` ─►
+    `f1-38-size-rounding` ─► `f1-08-cli-planner` ─► `f1-37-explain-preview-gaps`;
+  - beside everything: `f2-28-macos-small-budgets` (F1's exit needs the macOS cells);
+  - the close: `m3-34-test-compile-weight` ─► `m2-18-portability-lint-shared` ─►
+    `f1-12-close`.
+- F2 issues start where F1 does not touch their files. `docs/STATE.md` has the current
+  lanes and what is in flight.
+- The pre-release chain: `f1-39-ingest-holds-what-it-plans` ─► `m2-06-parquet-reader` ─►
+  `f2-06-ingest-product` ─► `f2-98-pre-release`. F2 ends with the pre-release; the `.eg`
+  freeze (`m2-36-format-freeze`) waits for it and is an act of F5.
 - F3 and F4 run side by side: the map hierarchy and the layout do not wait for
   out-of-core Leiden; the showcase and the 0.1 acceptance do.
 - The 0.x threads are independent of each other, except that Scale's node state on disk
@@ -106,48 +109,40 @@ F0 ─► F1 ─► F2 ─┬─► F3 ─┐
 
 ## Critical path to 0.1
 
-The longest chain of issues that each wait for the one before (16 issues; several chains
-of that length run through the map):
+The longest chain of open issues that each wait for the one before. It starts after the
+planner's open F1 work (`f1-08-cli-planner`, `f1-36-planner-v2-leftovers`):
 
 ```
-f0-01-sources ─► f0-02-one-node-array ─► f0-05-frontier-primitive ─► f0-06-block-cache
-  ─► f0-08-leiden-variants ─► m4-10-per-region-jobs ─► m4-07-map-hierarchy
-  ─► m5-01-layout ─► m5-03-tile-builder ─► f4-01-egmap-freeze ─► m5-15-summary-export
-  ─► m5-09-static-export ─► m8-12-cli-rest ─► m8-02-docs-site ─► f5-05-close
-  ─► m8-08-release
+f1-07-planner-v2 ─► f2-30-representations-by-declaration
+  ─► f2-39-one-declaration-per-operation ─► f2-26-architecture-review
+  ─► f4-01-egmap-freeze ─► m5-15-summary-export ─► m5-09-static-export
+  ─► f4-04-map-entry-points ─► f4-99-close ─► f5-04-v01-acceptance
+  ─► f5-05-close ─► m8-08-release
 ```
-
-The planner is off it: `f1-07-planner-v2` waits only for the registry and the sealed
-source, and adaptation at pass boundaries is F2's (`f2-14-planner-adaptation`). The
-layout waits for the read modes, not for the resident share.
 
 Beside it, and needed before the release:
 
-- the engine and the pre-release: `f1-01-engine-registry` ─► `f1-02-result-model` ─►
-  `f2-16-result-hints` ─► `f2-11-pass-counts` ─► `f2-01-read-mode-residency` ─►
-  `m3-10-no-oom-ci` ─► `m3-28-ingest-first-pass` ─► `f2-06-ingest-product` ─►
-  `f2-98-pre-release` ─► `m2-36-format-freeze` (`.eg`);
-- frontier kernels out of core: `f0-05-frontier-primitive`, `f1-07-planner-v2`,
-  `f2-04-bfs-parents` ─► `f2-15-frontier-out-of-core` ─► `f2-03-streamed-kcore`;
-- communities: `f3-01-leiden-registry`, `f3-02-leiden-schedule` (waits for the r3 E1
-  experiment, `rs-06-review-batch-c`) ─► `m4-04-ooc-leiden` ─► `f5-04-v01-acceptance`;
-- the `.egmap` freeze: `f4-03-egmap-code-to-spec` ─► `f4-01-egmap-freeze`;
-- the milestone closes: `f0-11`, `f1-12`, `f2-99`, `f3-99`, `f4-99` ─► `f5-04-v01-acceptance` and `m8-08-release`;
-- the matrix: `f1-09-validation-matrix` ─► `f5-04-v01-acceptance`;
-- the packages and docs: `m6-02-wheels` (in F2), `f5-01-python-core`, `m8-12-cli-rest`,
-  `m8-02-docs-site`, `m8-03-public-benchmarks`.
+- the pre-release: `f2-39-one-declaration-per-operation` ─► `f2-07-expose-kernels` ─►
+  `f2-98-pre-release` ─► `m2-36-format-freeze` (`.eg`), with the ingest chain above;
+- the map: `f4-03-egmap-code-to-spec` ─► `m5-01-layout` ─► `m5-03-tile-builder`;
+- communities: `f1-07-planner-v2` ─► `f2-01-read-mode-residency` ─► `m4-04-ooc-leiden`,
+  and `f2-07-expose-kernels` ─► `m6-10-communities-python` ─► `f3-99-close`;
+- the command line and the docs: `f4-04-map-entry-points` ─► `m8-12-cli-rest` ─►
+  `m8-02-docs-site`;
+- the milestone closes: `f1-12-close`, `f2-99-close`, `f3-99-close`, `f4-99-close` ─►
+  `f5-04-v01-acceptance`;
+- the packages: `m6-02-wheels` (in F2), `f5-01-python-core`, `m8-03-public-benchmarks`.
 
-To Graphalytics (`m8-11-graphalytics-eligibility`): `f1-03-node-array` (the segment lift),
-`m2-32-large-sections`, `f2-02-directed-streams`, `f2-15-frontier-out-of-core`, `m3-08-triangles` (LCC),
-`m4-09-label-propagation` (CDLP), and the track's own `g-01` to `g-03`.
+To Graphalytics (`m8-11-graphalytics-eligibility`): `m2-32-large-sections`,
+`f2-02-directed-streams`, `f2-15-frontier-out-of-core`, `m4-09-label-propagation` (CDLP),
+and the track's own `g-01` to `g-03`.
 
 No item on these paths waits for people or hardware this host does not have, except the
 registry credentials of the pre-release and the release, which need the owner's logins
-(CLAUDE.md § 8). Agent
-sessions are formative checks; studies with people and runs on other hardware are
-advisable after 0.1, never a gate (`design/DECISIONS.md`, "Usability, accessibility and
-hardware checks"). Machine shapes beyond this host come from free GitHub runners; the
-owner's laptop and rented servers are optional (REPORT § 8.3, § 10).
+(CLAUDE.md § 8). Agent sessions are formative checks; studies with people and runs on
+other hardware are advisable after 0.1, never a gate (`design/DECISIONS.md`, "Usability,
+accessibility and hardware checks"). Machine shapes beyond this host come from free
+GitHub runners; the owner's laptop and rented servers are optional (REPORT § 8.3, § 10).
 
 ## The risks that decide the plan
 
@@ -169,9 +164,3 @@ owner's laptop and rented servers are optional (REPORT § 8.3, § 10).
    the GitHub runners, is the answer.
 6. **One maintainer.** Answered by scope discipline and by the funding and governance
    work of `m9-08-sustainability`.
-
-## Effort
-
-Not estimated. The estimate this document held before the review of 2026-12 was not
-re-checked against the new plan (REPORT § 11 item 14). The project is built by parallel
-agents; the milestones above give an order, not a schedule.

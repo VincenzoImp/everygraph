@@ -10,9 +10,10 @@ unless the report names one of our result files.
 
 **The review of 2026-12** is the evidence base of the plan:
 [review-2026-12/REPORT.md](review-2026-12/REPORT.md), with its audit, twelve area reviews
-(each a `synthesis.md`, one card per source in `cards/`, and the experiments that checked
-the decisive claims) and its method in [PROTOCOL.md](review-2026-12/PROTOCOL.md). Where it
-and a report below disagree, the review of 2026-12 and the ADRs win.
+(each a `synthesis.md`, one card per source in `cards.md`, and the experiments that checked
+the decisive claims). Where it and a report below disagree, the review of 2026-12 and the
+ADRs win. Its working files (method, questions, search logs, queues, plan diff) are in git
+history: `git show 02ef002c:docs/research/review-2026-12/PROTOCOL.md`.
 
 **The reports of 2026-11** hold the literature behind rules that ADRs, specifications,
 issues and code cite:
@@ -40,7 +41,7 @@ Documents and code cite the findings below by label (A1, B2, N1, H7, …), so th
 are stable. The labels are this file's own, not DESIGN's D-numbers. Each item names a
 finding of the reports of 2026-11 and the rule, issue or text that holds it. Many of the
 issues named are closed: the rule then lives in the code, the specification or the ADR.
-The plan has no numeric targets (CLAUDE.md § 3): where an item names a reference value,
+The plan has no numeric targets (`docs/WORKER.md` § 1): where an item names a reference value,
 it is the like-for-like comparison to record, not a bar.
 
 ### A. Corrections (text only)

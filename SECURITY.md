@@ -3,8 +3,8 @@
 ## Supported versions
 
 None yet. Everygraph has had no release, and no package is published. The command line
-and the Python package build from source, and reports about them are welcome. This section will list the supported versions from the first
-release (0.1) on.
+and the Python package build from source, and reports about them are welcome. This
+section will list the supported versions from the first release on.
 
 ## Reporting a vulnerability
 

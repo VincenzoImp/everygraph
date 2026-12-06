@@ -3,7 +3,7 @@
 Area: storage, compression, orderings, ingest, interop formats. This synthesis builds on
 `docs/research/sota-storage.md`, `docs/research/sota-ingest-query.md` and
 `/home/tux/graphlab/sota-2026-11-26/compression.md` (called "the earlier reports"), and
-does not repeat them. Every source has a card in `cards/`. Every query is in
+does not repeat them. Every source has a card in `cards.md`. Every query is in
 `search-log.md`; sources that stayed closed are in `missing.md`.
 
 **Evidence labels.** *Paper*: the authors' number on their machine. *Code*: read in a

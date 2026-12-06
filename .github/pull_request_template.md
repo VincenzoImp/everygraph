@@ -23,4 +23,4 @@ Where to look first, and what was hardest to get right.
 State graph, threads, memory limit, precision, storage format, warm/cold, and whether the
 machine was idle. Link the result files. Numbers are exploratory unless they come from an
 official run. There are no numeric targets: a gap to the best known implementation is
-recorded with its cause in an issue (CLAUDE.md § 3).
+recorded with its cause in an issue (`docs/WORKER.md` § 1).

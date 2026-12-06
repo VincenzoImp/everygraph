@@ -1024,7 +1024,8 @@ on lj (map-shaped Louvain, 8 threads), not on Friendster.
   The whole store of the run (three CSR variants, two hierarchies, two layouts, one tile
   file) was 100.3 GB.
 - **The viewer reads well** (screenshots at zoom 1.9 / 4.52 / 7.14 / 9.37 / 11.6 and after a
-  search, `lab/m1-01-tracer/results/viewer/`; the experimenter's visual judgment):
+  search, in git history at `02ef002c:lab/m1-01-tracer/results/viewer/`; the experimenter's visual
+  judgment):
   continents of 1–18 M nodes with exact counts, node-level edges inside 64-node
   communities. Fly-to steps cost 0.93–1.47 MB; a pan at node level 0 B. Frames 16.67 ms
   mean, none over 33 ms: vsync-capped, so this shows no dropped frames, not headroom
@@ -1251,7 +1252,7 @@ weights, level 0 in the D4 compressed store). Spec `79446ebc88b2:bench/specs/hie
   memory are not quotable): `lab/m1-05-hierarchy-shaping/results/harness/exploratory-quality-capfix-stability.jsonl`
   (36 rows, spec groups `quality`, `capfix` and `stability`), `results/dev/*.json`,
   `results/dev/*.stab.jsonl`, `results/independence.jsonl`, `results/stopfix.jsonl`,
-  `results/determinism.jsonl`. Screenshots in `results/screens/`.
+  `results/determinism.jsonl`. Screenshots: git history, `02ef002c:lab/m1-05-hierarchy-shaping/results/screens/`.
 
 Paths below without a directory are under `lab/m1-05-hierarchy-shaping/results/`.
 
@@ -1499,7 +1500,7 @@ and subdivisions or layout-derived groups (dashed, labelled). Every drawn artifi
 carries a label. An artificial region under 10 px is not drawn (its communities are), and
 the head-up display counts those. Tiles are format `GMT1` (48-byte region records).
 Screenshots of `rec` and the baselines on lj, orkut, web-google, roadnet-ca and Friendster
-are in `screens/`.
+are in git history (`02ef002c:lab/m1-05-hierarchy-shaping/results/screens/`).
 
 **Prior art.** Recursive sub-clustering is not new: ASK-GraphView (2006), hierarchical
 Infomap, graspologic's `hierarchical_leiden` (`docs/research/sota-communities.md`). This

@@ -1,8 +1,8 @@
 # Review of 2026-12: coherence pass (second reader)
 
-This file is the second reading that PROTOCOL.md's coverage criterion 3 asks for, for all
+This file is the second reading that the review protocol's coverage criterion 3 asks for, for all
 twelve areas at once. It was written on 2026-11-30 from `origin/main` at 8c2e8cdd by one
-reader who wrote none of the areas. Nothing here is a decision (PROTOCOL.md, "Not a
+reader who wrote none of the areas. Nothing here is a decision (the review protocol, "Not a
 decision document").
 
 **What "checked" means here.** For each takeaway I read the card or the synthesis row,

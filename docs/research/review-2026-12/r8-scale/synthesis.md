@@ -5,7 +5,7 @@ above 2^32, extreme public graphs, checkpoint and resume, and the map pipeline a
 scale (m9-07, m9-13, m9-14, m9-18, m2-13, m3-15).
 
 Code read at origin/main `2c861d69`; the code lines of L1 and L10 re-checked at
-`53feb9ff` (no change under `crates/` since). Cards: 44 in `cards/`. Read depth: 21 full,
+`53feb9ff` (no change under `crates/` since). Cards: 44 in `cards.md`. Read depth: 21 full,
 12 partial, 2 code, 2 secondary, 7 abstract. Full reads went from 8 (checkpoint 1) to 18
 in this round, to 19 with Daly and to 21 with Young and Pregel (late papers, 2026-11-30); Seraph's §1–4.3 (r1-ooc's card) were also read in full for § 2. This
 follows the coordinator's target of 15–25 full reads per area (2026-11-30), not
