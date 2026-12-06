@@ -1378,8 +1378,10 @@ nodes): 63 in the union, 58 alone. Before this fix, the reviewer measured 72 in 
 and 1,045 alone. The partitions still differ: ARI 0.69–0.99. The same region alone under
 another visiting order gives 0.80–1.0 on web-google and 0.64–0.97 on lj. lj's 589,084-node
 giant: 0.34 against 0.64. The regions of a round share Leiden's visiting order and its
-global stopping rules. Solving each region as its own job makes the partition identical
-by construction: follow-up #181 (m4-10).
+global stopping rules. The product solves each region as its own job: a region alone
+then gives the same subtree as in the whole map, on the five largest split communities
+of lj, web-google and roadnet-ca (exploratory-deterministic, the pull request that
+closes #181).
 
 **A defect in the stopping test of the lab Leiden** (exploratory-deterministic;
 `stopfix.jsonl`).
