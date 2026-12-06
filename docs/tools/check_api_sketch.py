@@ -141,9 +141,9 @@ def usage_problems(usage, names):
 
 def main(doc, usage=None):
     text = open(doc, encoding="utf-8").read()
-    published = json.load(open("plan/published.json"))
+    published = json.load(open("plan/published.json", encoding="utf-8"))
     short = {m["title"]: m["title"].split(" · ")[0]
-             for m in json.load(open("plan/milestones.json"))}
+             for m in json.load(open("plan/milestones.json", encoding="utf-8"))}
     milestone, by_slug = {}, {}
     for path in glob.glob("plan/issues/*.md"):
         key = path.split("/")[-1][:-3]
