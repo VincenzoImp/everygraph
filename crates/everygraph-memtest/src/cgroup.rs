@@ -357,7 +357,7 @@ pub fn child() -> bool {
     let memory = Memory::from(Arc::clone(&ledger));
     // The process's own anonymous memory (`RssAnon`), not the group's `memory.stat`:
     // the kernel flushes the group's counters lazily, so they lag by up to a few MiB and
-    // read an allocation of 2 MiB as no growth for up to 2 s (review of PR #546). The
+    // read an allocation of 2 MiB as no growth for up to 2 s. The
     // child is alone in its scope.
     let anon_before = rss_anon();
     let peak = AtomicU64::new(anon_before);

@@ -64,7 +64,9 @@ use everygraph_core::{
 };
 use everygraph_format::adjacency::{AdjacencyEvents, AdjacencyIndex, EncodeError, FormatError};
 use everygraph_format::columns::ColumnError;
-use everygraph_format::container::{Container, ContainerError, Entry, Kind, Provenance, Writer};
+use everygraph_format::container::{
+    Container, ContainerError, Entry, HASH_CHUNK, Kind, Provenance, Writer,
+};
 use everygraph_format::identity::{self, DigestError};
 
 use crate::ids::{
@@ -770,13 +772,14 @@ where
     // has left, and given back at its end.
     let in_flight = InFlight::new(reader, memory, options.threads.get(), blocks, 0);
     let keys = TextKeys::new(&in_flight, &fingerprints, progress);
-    // A row is at least `0 0` and a line end, so the text holds at most `bytes / 2 + 1`
-    // keys: integer keys far above that can only take the hashed form, at any budget.
+    // Integer keys far above the keys the text can hold can only take the hashed form,
+    // at any budget; the plan's sample counts the bitmap up to there.
     let mut ids_options = options.ids;
     if reader.layout().ids_mixed_sign {
         ids_options.kind = ids_options.kind.or(Some(KeyKind::Bytes));
     }
-    ids_options.max_keys = ids_options.max_keys.or(Some(reader.source().len() / 2 + 1));
+    let most = keys_at_most(reader.source().len());
+    ids_options.max_keys = Some(ids_options.max_keys.map_or(most, |keys| keys.min(most)));
     let built = build_dictionary(&keys, &ids_options, memory.accountant(), scratch)?;
     if blocks == 0 {
         progress.end(Phase::Reading, 0);
@@ -800,6 +803,12 @@ where
             invalid_rows: summary.invalid_rows,
         },
     })
+}
+
+/// The most distinct keys a text of `bytes` bytes holds: a row is at least `0 0` and a
+/// line end.
+fn keys_at_most(bytes: u64) -> u64 {
+    bytes / 2 + 1
 }
 
 /// The phase `building`: the lists of `reader`, whose identifiers are `keys`, written
@@ -1090,6 +1099,7 @@ where
         dictionary,
         ledger: memory.available() + digests + dictionary,
         in_adjacency,
+        working: input.dictionary.working()?,
     };
     let nodes = input.dictionary.len();
     let directed = cx.graph.directed;
@@ -1242,7 +1252,10 @@ pub fn check<S: ByteSource>(
 
 fn check_all<S: ByteSource>(source: S, memory: &Memory) -> Result<Checked, BuildError> {
     let file = Container::open(source)?;
-    file.verify_all()?;
+    {
+        let _buffer = memory.reserve("checking", MemoryKind::Anonymous, widen(HASH_CHUNK))?;
+        file.verify_all()?;
+    }
     let stray = file.entries().iter().any(|e| {
         (e.kind == Kind::ADJACENCY_EVENTS) != (&*e.name == OUT_EVENTS || &*e.name == IN_EVENTS)
     });

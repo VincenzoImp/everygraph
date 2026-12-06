@@ -145,6 +145,18 @@ impl Table {
         }
     }
 
+    /// Bytes a table holds once it has `keys` keys of `key_bytes` bytes in all, as
+    /// [`insert`](Self::insert) grows it, and the most it holds while it grows to them:
+    /// the old entries and arena beside the new ones at the last growth.
+    pub(crate) fn bytes_for(keys: u64, key_bytes: u64) -> (u64, u64) {
+        let entries = keys.max(1 << 10).next_power_of_two();
+        let arena = key_bytes.max(1 << 14).next_power_of_two();
+        let slots = (2 * entries).next_power_of_two();
+        let entry = widen(size_of::<Entry>());
+        let held = entries * entry + arena + slots * widen(size_of::<u32>());
+        (held, held + entries / 2 * entry + arena / 2)
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
