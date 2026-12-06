@@ -1,31 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Every budget the plan of a build admits or names completes (P-15, P-22): a build
-//! admitted before any work completes, or reaches its cut and is refused there with a
-//! budget that completes. Builds run as the command line runs them: planned
+//! admitted before any work completes, or reaches a checkpoint and is refused there with
+//! a budget that completes. Builds run as the command line runs them: planned
 //! (`planner::build`), admitted into a process ledger of their budget, and decided at
-//! their cut through `planner::Checkpoint`, with another call taking what the ledger has
-//! left once the claim is lowered there.
+//! their checkpoints through `planner::Checkpoint` (the cut, and the transposition's cut
+//! when the in-adjacency follows), with another call taking what the ledger has left
+//! each time the claim is lowered there.
 
 #![allow(clippy::print_stderr, reason = "the sweep prints what each input does")]
 
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use everygraph_core::{
-    Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryKind, MemorySource, Pages,
-    Rounding, par,
+    Budget, InsufficientBudget, Memory, MemoryAccountant, MemorySource, Pages, Rounding, par,
 };
 use everygraph_engine::planner::{self, BuildInput, Force, Machine, Origin, Request};
 use everygraph_format::container::Provenance;
 use everygraph_ingest::build::{
-    BuildOptions, Cut, GraphOptions, MappedRows, Progress, Sample, Silent, build, check,
+    BuildOptions, Cut, Duplicates, GraphOptions, MappedRows, Progress, Sample, Silent,
+    Transposition, build, check,
 };
 use everygraph_ingest::hooks::open_with_chunk;
 use everygraph_ingest::ids::{KeyKind, MemoryScratch};
-use everygraph_ingest::text::TextOptions;
+use everygraph_ingest::text::{Header, TextOptions};
 use proptest::prelude::*;
 
 fn threads(n: usize) -> NonZeroUsize {
@@ -69,8 +69,56 @@ impl Names {
     const TEXT: Self = Self::Text { long: 0, pad: 0 };
 }
 
-/// An input: `rows` random rows over `nodes` identifiers named as `names` says, read in
-/// blocks of `block` bytes.
+/// What an input stores beside its pairs, and how its rows fall.
+#[derive(Clone, Copy, Debug)]
+struct Shape {
+    /// A weight and a time column, named in a header.
+    weight: bool,
+    time: bool,
+    duplicates: Duplicates,
+    /// The rows start at one of 8 identifiers, whose out-lists are long; or end at one,
+    /// whose in-list is long.
+    hubs: Option<Hubs>,
+}
+
+/// Which lists of the hubs of an input are long.
+#[derive(Clone, Copy, Debug)]
+enum Hubs {
+    Out,
+    In,
+}
+
+impl Shape {
+    /// Pairs alone, from random rows.
+    const PLAIN: Self = Self {
+        weight: false,
+        time: false,
+        duplicates: Duplicates::Events,
+        hubs: None,
+    };
+}
+
+/// How the text of an input is read: a header, when it starts with one, names the
+/// weight and time columns read.
+fn text_options(text: &[u8]) -> TextOptions {
+    let header = text.split(|&b| b == b'\n').next().unwrap_or_default();
+    if !header.starts_with(b"source ") {
+        return TextOptions::default();
+    }
+    let named = |name: &str| {
+        let mut fields = header.split(|&b| b == b' ');
+        fields.any(|f| f == name.as_bytes()).then(|| name.into())
+    };
+    TextOptions {
+        header: Header::Present,
+        weight: named("weight"),
+        time: named("time"),
+        ..TextOptions::default()
+    }
+}
+
+/// An input: `rows` random rows over `nodes` identifiers named as `names` says, as
+/// `shape` says, read in blocks of `block` bytes.
 #[derive(Clone, Copy, Debug)]
 struct Case {
     rows: u64,
@@ -79,12 +127,14 @@ struct Case {
     directed: bool,
     in_adjacency: bool,
     names: Names,
+    shape: Shape,
     cores: usize,
 }
 
 impl Case {
     /// The text and the input the planner reads.
     fn input(&self) -> (Vec<u8>, BuildInput) {
+        let shape = self.shape;
         let mut state = self.rows ^ self.nodes;
         let mut next = || {
             state = state
@@ -92,32 +142,60 @@ impl Case {
                 .wrapping_add(1);
             (state >> 33) % self.nodes
         };
+        // The weight and the time of row `row`, and the end of its line.
+        let columns = |row: u64| {
+            let mut line = String::new();
+            if shape.weight {
+                line += &format!(" {}", f64::from(u32::try_from(row % 64).unwrap()) / 16.0);
+            }
+            if shape.time {
+                line += &format!(" {}", row % 1_000);
+            }
+            line + "\n"
+        };
         let mut text = Vec::new();
+        if shape.weight || shape.time {
+            text.extend_from_slice(b"source target");
+            if shape.weight {
+                text.extend_from_slice(b" weight");
+            }
+            if shape.time {
+                text.extend_from_slice(b" time");
+            }
+            text.push(b'\n');
+        }
         for row in 0..self.rows {
-            let (s, t) = (next(), next());
-            let line = match self.names {
-                Names::Integers { from } => format!("{} {}\n", from + s, from + t),
-                Names::Tail => format!("{s} {t}\n"),
+            let (s, t) = match (next(), next(), shape.hubs) {
+                (s, t, Some(Hubs::Out)) => (s % 8, t),
+                (s, _, Some(Hubs::In)) => (s, 0),
+                (s, t, None) => (s, t),
+            };
+            let mut line = match self.names {
+                Names::Integers { from } => format!("{} {}", from + s, from + t),
+                Names::Tail => format!("{s} {t}"),
                 Names::Text { long, pad } if row < long => {
                     let pad = "x".repeat(pad);
-                    format!("l{pad}{s} l{pad}{t}\n")
+                    format!("l{pad}{s} l{pad}{t}")
                 }
-                Names::Text { .. } => format!("n{s} n{t}\n"),
+                Names::Text { .. } => format!("n{s} n{t}"),
             };
+            line += &columns(row);
             text.extend_from_slice(line.as_bytes());
         }
         if matches!(self.names, Names::Tail) {
-            text.extend_from_slice(b"5000000000 1\n");
+            let line = format!("5000000000 1{}", columns(self.rows));
+            text.extend_from_slice(line.as_bytes());
         }
         let reader = open_with_chunk(
             MemorySource::new(&text[..]),
-            &TextOptions::default(),
+            &text_options(&text),
             self.block,
         )
         .unwrap();
         let sample = Sample::of(&reader).unwrap().unwrap();
         let graph = GraphOptions {
             directed: self.directed,
+            duplicates: shape.duplicates,
             ..GraphOptions::default()
         };
         let mut options = BuildOptions::new(graph, threads(1));
@@ -134,10 +212,12 @@ impl Case {
     }
 }
 
-/// The distinct identifiers of `text`.
+/// The distinct identifiers of `text`: the first two fields of each row, past a header.
 fn distinct(text: &[u8]) -> u64 {
-    let names: HashSet<&[u8]> = text
-        .split(|&b| b == b'\n' || b == b' ')
+    let rows = text.split(|&b| b == b'\n');
+    let names: HashSet<&[u8]> = rows
+        .filter(|row| !row.starts_with(b"source "))
+        .flat_map(|row| row.split(|&b| b == b' ').take(2))
         .filter(|name| !name.is_empty())
         .collect();
     u64::try_from(names.len()).unwrap()
@@ -150,74 +230,46 @@ enum Built {
     Done(Vec<u8>),
     /// Refused before any work.
     Before,
-    /// Refused at its cut, naming this budget on its threads, called exact or not, and
-    /// this one on one thread when it names one apart.
+    /// Refused at a checkpoint, naming this budget on its threads, called exact or not,
+    /// and this one on one thread when it names one apart.
     AtCut {
         needs: u64,
         exact: bool,
         one: Option<u64>,
     },
-    /// A reservation was refused with the build's own message: before its cut, past
-    /// it, or once the transposition had begun.
-    Failed {
-        past_cut: bool,
-        transposing: bool,
-        why: String,
-    },
+    /// A reservation was refused with the build's own message, before its cut or past
+    /// it.
+    Failed { past_cut: bool, why: String },
 }
 
-/// The claim of a build, which notes when the transposition begins: it reserves the
-/// out-adjacency it reads.
-struct Noted {
-    claim: Arc<Budget>,
-    transposing: AtomicBool,
-}
-
-impl MemoryAccountant for Noted {
-    fn try_reserve(
-        &self,
-        purpose: &'static str,
-        kind: MemoryKind,
-        bytes: u64,
-    ) -> Result<(), InsufficientBudget> {
-        if purpose == "out-adjacency" {
-            self.transposing.store(true, Ordering::Relaxed);
-        }
-        self.claim.try_reserve(purpose, kind, bytes)
-    }
-
-    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
-        self.claim.release(purpose, kind, bytes);
-    }
-
-    fn available(&self) -> u64 {
-        self.claim.available()
-    }
-
-    fn pages(&self) -> Pages {
-        self.claim.pages()
-    }
-
-    fn trim_claim(&self, bytes: u64) {
-        self.claim.trim_claim(bytes);
-    }
-}
-
-/// The progress of a build that, once its claim is lowered at its cut, gives all the
-/// process's ledger has left to another call.
+/// The progress of a build that, each time its claim is lowered at a checkpoint, gives
+/// all the process's ledger has left to another call.
 struct Rival<'a> {
     checkpoint: &'a planner::Checkpoint<'a>,
     root: &'a Arc<Budget>,
-    other: OnceLock<Budget>,
+    others: [OnceLock<Budget>; 2],
+}
+
+impl Rival<'_> {
+    /// Another call takes what the ledger has left after checkpoint `at`.
+    fn take(&self, at: usize) {
+        let left = self.root.available();
+        let other = Budget::within(self.root, left, left).expect("what the ledger has left");
+        assert!(self.others[at].set(other).is_ok(), "one checkpoint {at}");
+    }
 }
 
 impl Progress for Rival<'_> {
     fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
         let rows = self.checkpoint.checkpoint(cut)?;
-        let left = self.root.available();
-        let other = Budget::within(self.root, left, left).expect("what the ledger has left");
-        assert!(self.other.set(other).is_ok(), "one cut");
+        self.take(0);
         Ok(rows)
+    }
+
+    fn transposition(&self, cut: &Transposition<'_>) -> Result<(), InsufficientBudget> {
+        self.checkpoint.transposition(cut)?;
+        self.take(1);
+        Ok(())
     }
 }
 
@@ -230,17 +282,13 @@ fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u6
     }
     let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
     let (plan, claim) = plan.admit(&root).unwrap();
-    let noted = Arc::new(Noted {
-        claim,
-        transposing: AtomicBool::new(false),
-    });
-    let memory = Memory::new(noted.clone());
-    let reader = open_with_chunk(MemorySource::new(text), &TextOptions::default(), block).unwrap();
+    let memory = Memory::from(claim);
+    let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block).unwrap();
     let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
     let rival = Rival {
         checkpoint: &checkpoint,
         root: &root,
-        other: OnceLock::new(),
+        others: [OnceLock::new(), OnceLock::new()],
     };
     let built = par::with_threads(threads(cores), || {
         build(
@@ -271,12 +319,32 @@ fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u6
             }
         }
         (Err(e), None) => Built::Failed {
-            past_cut: rival.other.get().is_some(),
-            transposing: noted.transposing.load(Ordering::Relaxed),
+            past_cut: rival.others[0].get().is_some(),
             why: e.to_string(),
         },
         (Ok(_), Some(refusal)) => panic!("a build that completed was refused: {refusal:?}"),
     }
+}
+
+/// The bytes of the graph of `text` as `input` built on `cores` threads with no limit.
+fn unlimited(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> Vec<u8> {
+    let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block).unwrap();
+    let mut options = input.options;
+    options.threads = threads(cores);
+    par::with_threads(threads(cores), || {
+        build(
+            &reader,
+            &options,
+            &Memory::unlimited(),
+            &MemoryScratch,
+            MemorySource::new(Vec::new()),
+            &Silent,
+        )
+        .and_then(|u| u.commit(Provenance::default()))
+        .map(|(sink, _)| sink.into_inner())
+    })
+    .unwrap()
+    .unwrap()
 }
 
 /// The smallest budget a build of `input` on `cores` threads is admitted in.
@@ -319,10 +387,30 @@ fn names() -> impl Strategy<Value = Names> {
     ]
 }
 
+/// The shapes of random inputs: no column, a weight, a time or both, under each
+/// `duplicates` option; rows from 8 hubs one time in three, and into one one time in
+/// three.
+fn shapes() -> impl Strategy<Value = Shape> {
+    let duplicates = prop_oneof![
+        Just(Duplicates::Events),
+        Just(Duplicates::Sum),
+        Just(Duplicates::Collapse)
+    ];
+    let hubs = prop_oneof![Just(None), Just(Some(Hubs::Out)), Just(Some(Hubs::In))];
+    (any::<(bool, bool)>(), duplicates, hubs).prop_map(|((weight, time), duplicates, hubs)| Shape {
+        weight,
+        time,
+        duplicates,
+        hubs,
+    })
+}
+
 /// Random inputs: up to 300,000 rows in blocks of up to 4 MiB, or up to 2,500,000 rows
 /// in blocks of 4 to 24 MiB, which a few threads read 20 MiB or more at once; over up to
-/// 300,000 identifiers named as [`names`] says, directed with and without the
-/// in-adjacency, on 1 to 8 threads.
+/// 300,000 identifiers named as [`names`] says, shaped as [`shapes`] says, directed with
+/// and without the in-adjacency, on 1 to 8 threads. Rows into one identifier come by the
+/// 100,000 at least, with the in-adjacency that holds them: the transposition's cut
+/// binds.
 fn inputs() -> impl Strategy<Value = Case> {
     (
         prop_oneof![
@@ -333,51 +421,70 @@ fn inputs() -> impl Strategy<Value = Case> {
         1_u64..300_000,
         (any::<bool>(), any::<bool>()),
         names(),
+        shapes(),
         1_usize..9,
     )
         .prop_map(
-            |((rows, block), nodes, (directed, in_adjacency), names, cores)| Case {
-                rows,
-                nodes,
-                block,
-                directed,
-                in_adjacency,
-                names,
-                cores,
+            |((rows, block), nodes, (directed, in_adjacency), names, shape, cores)| {
+                let (rows, directed, in_adjacency) = match shape.hubs {
+                    Some(Hubs::In) => (rows.max(100_000 + rows % 200_000), true, true),
+                    _ => (rows, directed, in_adjacency),
+                };
+                Case {
+                    rows,
+                    nodes,
+                    block,
+                    directed,
+                    in_adjacency,
+                    names,
+                    shape,
+                    cores,
+                }
             },
         )
 }
 
+/// The holders a build sizes before its cut by the input's distinct identifiers: the
+/// dictionary's, the item counts, and the blocks the counting pass reads beside them.
+const PER_NODE: [&str; 8] = [
+    "id dictionary distinct keys",
+    "id dictionary write buffers",
+    "id dictionary hash function",
+    "id dictionary order bucket",
+    "id dictionary renumbering",
+    "id dictionary dense bitmap",
+    "item counts",
+    "text blocks in flight",
+];
+
+/// Whether `why` is the ledger's refusal of one of [`PER_NODE`].
+fn per_node(why: &str) -> bool {
+    let Some((needed, rest)) = why.split_once(" bytes needed for ") else {
+        return false;
+    };
+    let Some((purpose, _)) = rest.split_once(" but only ") else {
+        return false;
+    };
+    needed.parse::<u64>().is_ok() && PER_NODE.contains(&purpose)
+}
+
 /// Checks that `built`, the build of `case` (`text`, sampled as `sample`) at `budget`,
-/// completed or was refused at its cut. Two refusals are left, each a box of #711: with
-/// an in-adjacency to follow, one once the transposition has begun, whose own cut is not
-/// planned; and in several blocks, before the cut, one of a holder that the input's
-/// distinct identifiers size (the dictionary, the item counts, the blocks the counting
-/// pass reads beside them) when the first block estimates fewer than there are.
+/// completed or was refused at a checkpoint. One refusal is left, a box of #711: in
+/// several blocks, before the cut, the ledger's refusal of a holder that the input's
+/// distinct identifiers size ([`PER_NODE`]) when the first block estimates fewer than
+/// there are.
 fn reaches_its_cut(
     case: &Case,
     (text, sample): (&[u8], &Sample),
     budget: u64,
     built: &Built,
 ) -> Result<(), TestCaseError> {
-    let follows = case.directed && case.in_adjacency;
     match built {
         Built::Done(_) | Built::AtCut { .. } => Ok(()),
         Built::Failed {
-            transposing: true, ..
-        } if follows => Ok(()),
-        Built::Failed {
             past_cut: false,
             why,
-            ..
-        } if sample.blocks > 1
-            && sample.nodes < distinct(text)
-            && ["id dictionary", "item counts", "text blocks in flight"]
-                .iter()
-                .any(|h| why.contains(h)) =>
-        {
-            Ok(())
-        }
+        } if sample.blocks > 1 && sample.nodes < distinct(text) && per_node(why) => Ok(()),
         other => Err(TestCaseError::fail(format!(
             "{case:?} at {budget}: {other:?}"
         ))),
@@ -389,13 +496,13 @@ proptest! {
 
     /// Every budget the plan of a build admits or names completes (P-15, P-22). One byte
     /// below the least it admits, it is refused before any work; at that least it does
-    /// not fail before its cut ([`reaches_its_cut`]): it completes, or its cut refuses it
-    /// and names a budget. That
-    /// budget, and any larger one, completes with the bytes of a build with no limit, and
-    /// so does the budget named on one thread; a byte below it, the cut refuses it again
-    /// and names the same budget. With an in-adjacency to follow, the budget named is the
-    /// out-adjacency's least, not called exact; once the transposition, whose own cut is
-    /// not planned, has begun, it may still be refused.
+    /// not fail before its cut ([`reaches_its_cut`]): it completes, or a checkpoint
+    /// refuses it and names a budget. With an in-adjacency to follow, the first cut names
+    /// the out-adjacency's least, not called exact: there the build completes or the
+    /// transposition's cut refuses it with an exact budget. The exact budget, and any
+    /// larger one, completes, and so does the budget named on one thread; a byte below
+    /// it, the same checkpoint refuses it again and names the same budget. Every build
+    /// that completes makes the bytes of a build with no limit.
     #[test]
     fn every_budget_a_build_admits_or_names_completes(
         case in inputs(),
@@ -406,46 +513,40 @@ proptest! {
         let follows = case.directed && case.in_adjacency;
         let least = admitted_least(&input, cores);
         prop_assert_eq!(gated(&text, block, &input, cores, least - 1), Built::Before);
-        let at = gated(&text, block, &input, cores, least);
         let sampled = (&text[..], &input.sample);
-        reaches_its_cut(&case, sampled, least, &at)?;
-        let Built::AtCut { needs, exact, one } = at else {
-            return Ok(());
+        let unlimited = unlimited(&text, block, &input, cores);
+        let done = |budget: u64, built: Built| match built {
+            Built::Done(bytes) => {
+                prop_assert!(bytes == unlimited, "{:?} at {}: the graph differs from the one built with no limit", case, budget);
+                Ok(())
+            }
+            other => Err(TestCaseError::fail(format!("{case:?} at {budget}: {other:?}"))),
         };
-        prop_assert_eq!(exact, !follows, "{:?}", case);
-        let mut made = None;
+        let at = gated(&text, block, &input, cores, least);
+        reaches_its_cut(&case, sampled, least, &at)?;
+        let (needs, one) = match at {
+            Built::AtCut { needs, exact: false, .. } => {
+                prop_assert!(follows, "{:?} at {}: not exact", case, least);
+                match gated(&text, block, &input, cores, needs) {
+                    Built::AtCut { needs: then, exact: true, one } => (then, one),
+                    built => return done(needs, built),
+                }
+            }
+            Built::AtCut { needs, exact: true, one } => (needs, one),
+            Built::Done(_) => return done(least, at),
+            Built::Failed { .. } | Built::Before => return Ok(()),
+        };
         for budget in [needs, needs + above] {
-            let built = gated(&text, block, &input, cores, budget);
-            if follows {
-                reaches_its_cut(&case, sampled, budget, &built)?;
-                prop_assert!(!matches!(built, Built::AtCut { .. }), "{:?} at {}: {:?}", case, budget, built);
-            } else if let Built::Done(bytes) = built {
-                made.get_or_insert(bytes);
-            } else {
-                prop_assert!(false, "{:?} at {}: {:?}", case, budget, built);
-            }
+            done(budget, gated(&text, block, &input, cores, budget))?;
         }
-        if let Some(bytes) = made {
-            let below = gated(&text, block, &input, cores, needs - 1);
-            prop_assert!(
-                matches!(below, Built::AtCut { needs: n, .. } if n == needs),
-                "{:?} at {}: {:?}", case, needs - 1, below
-            );
-            if let Some(one) = one {
-                let alone = gated(&text, block, &input, 1, one);
-                prop_assert!(matches!(alone, Built::Done(_)), "{:?} on 1 thread at {}: {:?}", case, one, alone);
-            }
-            let reader = open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), block).unwrap();
-            let mut options = input.options;
-            options.threads = threads(cores);
-            let unlimited = par::with_threads(threads(cores), || {
-                build(&reader, &options, &Memory::unlimited(), &MemoryScratch, MemorySource::new(Vec::new()), &Silent)
-                    .and_then(|u| u.commit(Provenance::default()))
-                    .map(|(sink, _)| sink.into_inner())
-            })
-            .unwrap()
-            .unwrap();
-            prop_assert!(bytes == unlimited, "{:?}: the graph differs from the one built with no limit", case);
+        let below = gated(&text, block, &input, cores, needs - 1);
+        prop_assert!(
+            matches!(below, Built::AtCut { needs: n, exact: true, .. } if n == needs),
+            "{:?} at {}: {:?}", case, needs - 1, below
+        );
+        if let Some(one) = one {
+            let alone = gated(&text, block, &input, 1, one);
+            prop_assert!(matches!(alone, Built::Done(_)), "{:?} on 1 thread at {}: {:?}", case, one, alone);
         }
     }
 }
@@ -467,6 +568,7 @@ fn builds_reach_their_cut_at_the_least_they_are_admitted_in() {
         directed,
         in_adjacency,
         names,
+        shape: Shape::PLAIN,
         cores,
     };
     let (integers, text) = (Names::INTEGERS, Names::TEXT);
@@ -509,6 +611,7 @@ fn far_integers_are_planned_as_the_hashed_form() {
             directed: false,
             in_adjacency: false,
             names: Names::Integers { from },
+            shape: Shape::PLAIN,
             cores: 1,
         };
         let (text, input) = c.input();
@@ -550,11 +653,13 @@ fn case(seed: u64) -> Case {
         } else {
             Names::INTEGERS
         },
+        shape: Shape::PLAIN,
         cores: 1 + usize::try_from(draw(8)).unwrap(),
     }
 }
 
-/// What builds at their admitted least do, input by input (`SWEEP=n` inputs).
+/// What builds at their admitted least do, input by input (`SWEEP=n` inputs): each
+/// budget a checkpoint names is built in turn, until one completes or fails.
 #[test]
 #[ignore = "a sweep that prints, for the record of a pull request"]
 fn sweep_at_the_admitted_least() {
@@ -562,31 +667,43 @@ fn sweep_at_the_admitted_least() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(40);
-    let mut failed = 0;
+    let (mut before, mut after) = (0, 0);
     for seed in 0..n {
         let c = case(seed);
         let (text, input) = c.input();
         let least = admitted_least(&input, c.cores);
-        let at = gated(&text, c.block, &input, c.cores, least);
-        let what = match &at {
-            Built::Done(_) => "done".to_owned(),
-            Built::AtCut { needs, exact, one } => {
-                let then = gated(&text, c.block, &input, c.cores, *needs);
-                let then = match then {
-                    Built::Done(_) => "done".to_owned(),
-                    other => format!("{other:?}"),
-                };
-                format!("at cut {needs} exact {exact} one {one:?}: then {then}")
+        let mut budget = least;
+        let mut what = String::new();
+        for _ in 0..3 {
+            match gated(&text, c.block, &input, c.cores, budget) {
+                Built::Done(_) => {
+                    what.push_str("done");
+                    break;
+                }
+                Built::AtCut { needs, exact, one } => {
+                    what.push_str(&format!("at cut {needs} exact {exact} one {one:?}; "));
+                    budget = needs;
+                }
+                Built::Failed { past_cut, why } => {
+                    if past_cut {
+                        after += 1;
+                    } else {
+                        before += 1;
+                    }
+                    what.push_str(&format!("FAILED past cut {past_cut} at {budget}: {why}"));
+                    break;
+                }
+                Built::Before => {
+                    what.push_str(&format!("FAILED: refused before any work at {budget}"));
+                    after += 1;
+                    break;
+                }
             }
-            other => format!("{other:?}"),
-        };
-        if matches!(at, Built::Failed { .. }) || what.contains("Failed") {
-            failed += 1;
         }
         eprintln!(
             "{seed:>4} {c:?} blocks {} least {least}: {what}",
             input.sample.blocks
         );
     }
-    eprintln!("{failed} of {n} failed");
+    eprintln!("{n} inputs: {before} failed before the cut, {after} after it");
 }
