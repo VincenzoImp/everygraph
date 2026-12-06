@@ -2,22 +2,21 @@
 
 //! The plan of an ingest (`docs/ux-contract.md` § 3): what was understood of the input,
 //! the machine, the budget, the regime and the estimates, as text (§ 3.4) and as the
-//! plan document (§ 3.6). The estimates come from `everygraph_ingest::build::estimate`,
-//! the rules the build applies.
+//! plan document (§ 3.6). The figures come from the engine's plan of the build
+//! (`everygraph_engine::planner::build`), through the build's own holders.
 
-use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_core::ByteSource;
-use everygraph_ingest::build::{self, DirectedFrom, Duplicates, Estimate, Regime, SelfLoops};
-use everygraph_ingest::text::{Compression, IdType, Ids, TextError, TextReader};
-use everygraph_io::FileSource;
+use everygraph_engine::planner::{self, BuildInput, BuildPlan, Origin, Request};
+use everygraph_ingest::build::{self, DirectedFrom, Duplicates, SelfLoops};
+use everygraph_ingest::text::{Compression, IdType, TextError, TextReader};
 
 use crate::failure::{self, Failure};
 use crate::ingest::Args;
-use crate::machine::{Disk, Machine, disk};
+use crate::machine::{Disk, Machine, UNKNOWN_FREE_BUDGET, disk};
 use crate::render::{Style, count, json_string, rough_count, rough_size, size, to_f64};
 
 /// A compressed edge list holds about this many times its size in text, in lines of
@@ -34,42 +33,25 @@ const LONG_BYTES: u64 = 1_000_000_000;
 struct Sample {
     build: build::Sample,
     exact: bool,
-    /// Distinct identifiers in the first block.
-    distinct: u64,
 }
 
-fn sample(reader: &TextReader<FileSource>) -> Result<Sample, TextError> {
+fn sample<S: ByteSource + Sync>(reader: &TextReader<S>) -> Result<Sample, TextError> {
     let bytes = reader.source().len();
     let block_bytes = u64::try_from(reader.block_bytes()).unwrap_or(u64::MAX);
-    let Some(blocks) = reader.blocks()? else {
-        let rows = bytes * MODEL_COMPRESSION_RATIO / MODEL_LINE_BYTES;
-        let blocks = (bytes * MODEL_COMPRESSION_RATIO).div_ceil(block_bytes);
-        return Ok(Sample {
-            build: build::Sample::new(reader, rows, blocks),
-            exact: false,
-            distinct: 0,
-        });
-    };
-    if blocks == 0 {
-        return Ok(Sample {
-            build: build::Sample::new(reader, 0, 0),
-            exact: true,
-            distinct: 0,
-        });
+    match build::Sample::of(reader)? {
+        Some(sample) => Ok(Sample {
+            exact: sample.blocks <= 1,
+            build: sample,
+        }),
+        None => {
+            let rows = bytes * MODEL_COMPRESSION_RATIO / MODEL_LINE_BYTES;
+            let blocks = (bytes * MODEL_COMPRESSION_RATIO).div_ceil(block_bytes);
+            Ok(Sample {
+                build: build::Sample::new(reader, rows, blocks),
+                exact: false,
+            })
+        }
     }
-    let (batch, _) = reader.read_block(0)?;
-    let rows = u64::try_from(batch.len()).unwrap_or(u64::MAX);
-    let distinct = match (&batch.source, &batch.target) {
-        (Ids::Integer(s), Ids::Integer(t)) => s.iter().chain(t).collect::<HashSet<_>>().len(),
-        (Ids::String(s), Ids::String(t)) => s.iter().chain(t.iter()).collect::<HashSet<_>>().len(),
-        _ => 0,
-    };
-    let blocks = u64::try_from(blocks).unwrap_or(u64::MAX);
-    Ok(Sample {
-        build: build::Sample::new(reader, rows * blocks, blocks),
-        exact: blocks == 1,
-        distinct: u64::try_from(distinct).unwrap_or(u64::MAX),
-    })
 }
 
 /// Where an argument came from (`origin` of § 3.6).
@@ -79,9 +61,7 @@ fn origin(given: bool) -> &'static str {
 
 /// The plan of one ingest.
 pub(crate) struct Plan {
-    pub(crate) budget: u64,
-    pub(crate) threads: NonZeroUsize,
-    pub(crate) estimate: Estimate,
+    pub(crate) build: BuildPlan,
     machine: Machine,
     sample: Sample,
     /// Bytes of text the build reads: the counted work of P-3.
@@ -94,39 +74,50 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    /// The plan of `args` on `reader`, writing `output`, with scratch in `scratch_root`.
-    pub(crate) fn new(
+    /// The plan of `args` on `reader` on `machine`, writing `output`, with scratch in
+    /// `scratch_root`.
+    pub(crate) fn new<S: ByteSource + Sync>(
         args: &Args,
-        reader: &TextReader<FileSource>,
+        reader: &TextReader<S>,
+        machine: &planner::Machine,
         directed: (bool, DirectedFrom),
-        output: &Path,
-        scratch_root: &Path,
+        (output, scratch_root): (&Path, &Path),
     ) -> Result<Self, Failure> {
-        let machine = Machine::probe();
-        let budget = machine.budget(&args.common)?;
-        let threads = machine.threads(&args.common);
         let sample = sample(reader).map_err(|e| failure::text(&args.input, e))?;
         let graph = build::GraphOptions {
             directed: directed.0,
             ..build::GraphOptions::default()
         };
-        let options = build::BuildOptions::new(graph, threads);
-        // The build plans in the ledger: the budget less the reserve (P-21), which the
-        // smallest budget shown adds back.
-        let ledger = everygraph_core::ledger_within(budget, threads.get(), 0);
-        let mut estimate = build::estimate(&sample.build, &options, ledger);
-        let smallest = estimate.smallest_budget;
-        estimate.smallest_budget =
-            smallest.saturating_add(everygraph_core::reserve(threads.get(), 0, smallest));
+        let input = BuildInput {
+            sample: sample.build,
+            options: build::BuildOptions::new(graph, NonZeroUsize::MIN),
+            python: format!(
+                "{}, ",
+                crate::ingest::call(args).python.trim_end_matches(')')
+            ),
+        };
+        let asked = args.common.memory.as_ref();
+        let memory = match (asked, machine.memory) {
+            (Some((bytes, _)), _) => Some((*bytes, Origin::Argument)),
+            // Where the system reports no memory figure, the least of a build is not a
+            // budget it is known to work in before its cut: the command line keeps its
+            // own default there (`f1-08-cli-planner`).
+            (None, None) => Some((UNKNOWN_FREE_BUDGET, Origin::Default)),
+            (None, Some(_)) => None,
+        };
+        let request = Request {
+            memory,
+            threads: args.common.threads.map(|t| (t, Origin::Argument)),
+            ..Request::default()
+        };
+        let build = planner::build(&input, machine, &request).map_err(|r| failure::refused(&r))?;
         let text_bytes = match reader.layout().compression {
             Compression::None => reader.source().len(),
             _ => reader.source().len() * MODEL_COMPRESSION_RATIO,
         };
         Ok(Self {
-            budget,
-            threads,
-            estimate,
-            machine,
+            build,
+            machine: Machine::from(machine),
             sample,
             text_bytes,
             directed,
@@ -145,7 +136,12 @@ impl Plan {
 
     /// Whether the budget holds what the build needs before it can know the nodes.
     pub(crate) fn fits(&self) -> bool {
-        self.budget >= self.estimate.smallest_budget
+        self.build.fits()
+    }
+
+    /// The memory budget.
+    pub(crate) fn budget(&self) -> u64 {
+        self.build.budget()
     }
 
     /// Whether the plan block is printed without being asked (P-3).
@@ -158,25 +154,21 @@ impl Plan {
         self.machine.total()
     }
 
-    /// The refusal of a budget below the smallest.
+    /// The refusal of a budget below the least the build needs.
     pub(crate) fn refusal(&self) -> Failure {
-        failure::refusal(
-            self.estimate.smallest_budget,
-            self.budget,
-            self.machine_memory(),
-            self.threads.get(),
-        )
+        failure::refused(self.build.refusal().expect("a plan that does not fit"))
     }
 
     fn ratio(&self) -> f64 {
-        to_f64(self.estimate.working_bytes) / to_f64(self.budget.max(1))
+        to_f64(self.build.working_bytes()) / to_f64(self.budget().max(1))
     }
 
     fn reason(&self, times: &str) -> String {
         let ratio = self.ratio();
-        match self.estimate.regime {
-            Regime::InMemory => format!("the graph fits the memory budget ({ratio:.1}{times})"),
-            Regime::OnDisk => format!("the graph is {ratio:.1}{times} the memory budget"),
+        if self.build.in_memory() {
+            format!("the graph fits the memory budget ({ratio:.1}{times})")
+        } else {
+            format!("the graph is {ratio:.1}{times} the memory budget")
         }
     }
 
@@ -184,7 +176,7 @@ impl Plan {
     pub(crate) fn text(
         &self,
         args: &Args,
-        reader: &TextReader<FileSource>,
+        reader: &TextReader<impl ByteSource + Sync>,
         style: Style,
         block: bool,
     ) -> String {
@@ -272,16 +264,16 @@ impl Plan {
             out,
             "  {}    {} memory ({from})",
             style.dim("budget"),
-            size(self.budget)
+            size(self.budget())
         );
         if let Some(free) = self.machine.memory.map(|m| m.available()) {
-            if self.budget > free {
+            if self.budget() > free {
                 let _ = writeln!(
                     out,
                     "            more than the {} free now: the system may swap",
                     rough_size(free)
                 );
-            } else if self.budget == 0 && args.common.memory.is_none() {
+            } else if self.budget() == 0 && args.common.memory.is_none() {
                 // P-11: the default is 0 when less than the process's reserve is free.
                 let _ = writeln!(
                     out,
@@ -290,9 +282,10 @@ impl Plan {
                 );
             }
         }
-        let regime = match self.estimate.regime {
-            Regime::InMemory => "build in memory",
-            Regime::OnDisk => "build on disk",
+        let regime = if self.build.in_memory() {
+            "build in memory"
+        } else {
+            "build on disk"
         };
         let _ = writeln!(
             out,
@@ -301,7 +294,7 @@ impl Plan {
             style.dash(),
             self.reason(style.times())
         );
-        let scratch = match self.estimate.scratch_bytes {
+        let scratch = match self.build.scratch_bytes() {
             0 => "no scratch".to_owned(),
             bytes => format!("{} scratch", rough_size(bytes)),
         };
@@ -309,8 +302,8 @@ impl Plan {
             out,
             "  {}     peak {}{dot}{scratch}{dot}result {}",
             style.dim("needs"),
-            rough_size(self.estimate.peak_bytes),
-            rough_size(self.estimate.output_bytes)
+            rough_size(self.build.reach_bytes()),
+            rough_size(self.build.output_bytes())
         );
         out
     }
@@ -319,13 +312,14 @@ impl Plan {
     pub(crate) fn document(
         &self,
         args: &Args,
-        reader: &TextReader<FileSource>,
+        reader: &TextReader<impl ByteSource + Sync>,
         refusal: Option<&Failure>,
     ) -> String {
         let layout = reader.layout();
-        let regime = match self.estimate.regime {
-            Regime::InMemory => "in_memory",
-            Regime::OnDisk => "on_disk",
+        let regime = if self.build.in_memory() {
+            "in_memory"
+        } else {
+            "on_disk"
         };
         let rows = self.sample.build.rows;
         let rows = if self.sample.exact {
@@ -342,7 +336,7 @@ impl Plan {
             Compression::Zstd => "zstd",
         };
         let distinct = {
-            let low = to_f64(self.sample.distinct);
+            let low = to_f64(self.sample.build.distinct);
             let high = to_f64(self.sample.build.rows.saturating_mul(2)).max(low);
             let value = (low * to_f64(self.sample.build.blocks)).clamp(low, high);
             format!("{{\"value\":{value},\"low\":{low},\"high\":{high},\"basis\":\"sampled\"}}")
@@ -422,18 +416,18 @@ impl Plan {
             dup_text = duplicates_text(args),
             loop_text = loops_text(args),
             machine = machine_json(&self.machine),
-            budget = self.budget,
+            budget = self.budget(),
             memory_from = origin(args.common.memory.is_some()),
-            above = memory.is_some_and(|m| self.budget > m.available()),
-            threads = self.threads,
+            above = memory.is_some_and(|m| self.budget() > m.available()),
+            threads = self.build.threads(),
             threads_from = origin(args.common.threads.is_some()),
             reason = json_string(&self.reason("×")),
-            working = self.estimate.working_bytes,
+            working = self.build.working_bytes(),
             ratio = self.ratio(),
             phases = phases.join(","),
-            peak = estimate_json(to_f64(self.estimate.peak_bytes), "model"),
-            scratch = estimate_json(to_f64(self.estimate.scratch_bytes), "model"),
-            output_bytes = estimate_json(to_f64(self.estimate.output_bytes), "model"),
+            peak = estimate_json(to_f64(self.build.reach_bytes()), "model"),
+            scratch = estimate_json(to_f64(self.build.scratch_bytes()), "model"),
+            output_bytes = output_json(self.build.output_bytes(), self.build.entries()),
             scratch_free = free_bytes(self.scratch),
             output_free = free_bytes(self.output_disk),
             scratch_path = json_string(&self.scratch_root.display().to_string()),
@@ -497,6 +491,14 @@ fn estimate_json(value: f64, basis: &str) -> String {
     format!("{{\"value\":{value},\"low\":{low},\"high\":{high},\"basis\":\"{basis}\"}}")
 }
 
+/// The `output_bytes` estimate of the plan document: at most the bound of the records of
+/// `entries` entries, the sample's (`record_bound`), and at least their control bytes and
+/// a byte each.
+fn output_json(bound: u64, entries: u64) -> String {
+    let low = entries.saturating_add(entries.div_ceil(4)).min(bound);
+    format!("{{\"value\":{bound},\"low\":{low},\"high\":{bound},\"basis\":\"sampled\"}}")
+}
+
 #[cfg(test)]
 mod tests {
     use everygraph_core::SystemMemory;
@@ -504,6 +506,46 @@ mod tests {
 
     use super::{free_bytes, machine_json};
     use crate::machine::{Disk, Machine};
+
+    /// Where the system reports no memory figure, `ingest` takes the command line's own
+    /// default, as `info`, `export` and `verify` do, until its cut decides the build
+    /// (`f1-08-cli-planner`): the least of its plan is not a budget it is known to work in
+    /// (review of #689, M1). With a figure, the default is the machine's.
+    #[test]
+    fn with_no_memory_figure_ingest_takes_the_command_lines_default() {
+        use std::ffi::OsString;
+        use std::path::Path;
+
+        use everygraph_core::MemorySource;
+        use everygraph_ingest::build::DirectedFrom;
+        use everygraph_ingest::text::{TextOptions, TextReader};
+
+        use super::Plan;
+        use crate::args::{Command, parse};
+        use crate::machine::UNKNOWN_FREE_BUDGET;
+
+        let text: Vec<u8> = (0..3_000_u64)
+            .flat_map(|i| format!("{i} {}\n", i + 1).into_bytes())
+            .collect();
+        let reader = TextReader::open(MemorySource::new(text), &TextOptions::default()).unwrap();
+        let words: Vec<OsString> = ["ingest", "e.txt"].iter().map(OsString::from).collect();
+        let Ok(Ok(Command::Ingest(args))) = parse(&words) else {
+            panic!("ingest parses");
+        };
+        let mut machine = everygraph_host::machine(None);
+        let plan = |machine: &_| {
+            let to = (Path::new("e.eg"), Path::new("."));
+            Plan::new(&args, &reader, machine, (false, DirectedFrom::Default), to).unwrap()
+        };
+        machine.memory = None;
+        let unknown = plan(&machine);
+        assert_eq!(unknown.budget(), UNKNOWN_FREE_BUDGET);
+        assert!(unknown.fits());
+        let memory = SystemMemory::new(64 << 30, 32 << 30, None, None);
+        machine.memory = Some(memory);
+        let known = plan(&machine);
+        assert_eq!(known.budget(), memory.default_budget(machine.cores.get()));
+    }
 
     #[test]
     fn a_value_the_platform_does_not_report_is_absent() {

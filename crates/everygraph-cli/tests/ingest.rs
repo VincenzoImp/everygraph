@@ -207,6 +207,55 @@ fn a_budget_that_cannot_hold_the_build_is_refused_before_any_work() {
     only(&dir, &["edges.txt"]);
 }
 
+/// P-14: a build refused on its threads names the least on one thread too, and a budget
+/// that holds that least but not the one of all its threads offers `--threads 1`, which
+/// completes (review of #689, M2: 250,000 rows `i i+1000000` at 50 MB on 8 threads).
+#[test]
+fn a_refused_build_offers_one_thread_and_that_way_completes() {
+    let dir = dir("one-thread");
+    let text: String = (0..250_000_u64)
+        .map(|i| format!("{i} {}\n", i + 1_000_000))
+        .collect();
+    std::fs::write(dir.join("a.txt"), text).unwrap();
+    let ingest = |memory: &str, threads: &str| {
+        let args = [
+            "ingest",
+            "a.txt",
+            "--memory",
+            memory,
+            "--threads",
+            threads,
+            "--json",
+        ];
+        let out = run(&dir, &args);
+        let document = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+        (out, document)
+    };
+    let (out, document) = ingest("1MB", "8");
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    let ways = document["ways_forward"].as_array().unwrap();
+    let needs = |w: &serde_json::Value| w["needs_bytes"].as_u64().unwrap();
+    assert_eq!(ways.len(), 2, "{document}");
+    assert!(
+        ways[0]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("--threads 1"),
+        "{document}"
+    );
+    let (one, all) = (needs(&ways[0]), needs(&ways[1]));
+    assert!(one < all, "{document}");
+    let between = format!("{}B", (one + all) / 2);
+    let (out, document) = ingest(&between, "8");
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    let way = &document["ways_forward"][0];
+    assert_eq!(way["command"], "--threads 1", "{document}");
+    assert_eq!(needs(way), one, "{document}");
+    let (out, _) = ingest(&between, "1");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    only(&dir, &["a.txt", "a.eg"]);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_budget_above_the_machine_is_a_usage_error() {

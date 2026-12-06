@@ -449,23 +449,29 @@ impl Shared {
         let plan = grant.plan();
         let budget = grant.budget();
         let last = plan.phases().last().map_or(op.name(), |p| p.name);
-        let out = run(py, NonZeroUsize::MIN, budget, on_event, |events| {
-            if plan.kept() {
-                events.send(Event::Kept(last));
-            }
-            let out = kernels::execute(
-                self,
-                plan,
-                &parts,
-                &mut session,
-                (budget, &grant.memory()),
-                (events, &clock),
-            );
-            if out.is_ok() && !plan.kept() {
-                events.send(Event::End(last, 0));
-            }
-            out
-        });
+        let out = run(
+            py,
+            NonZeroUsize::MIN,
+            || budget.peak(),
+            on_event,
+            |events| {
+                if plan.kept() {
+                    events.send(Event::Kept(last));
+                }
+                let out = kernels::execute(
+                    self,
+                    plan,
+                    &parts,
+                    &mut session,
+                    (budget, &grant.memory()),
+                    (events, &clock),
+                );
+                if out.is_ok() && !plan.kept() {
+                    events.send(Event::End(last, 0));
+                }
+                out
+            },
+        );
         let (peak, kept) = (grant.peak(), plan.kept());
         drop(grant);
         drop(session);
