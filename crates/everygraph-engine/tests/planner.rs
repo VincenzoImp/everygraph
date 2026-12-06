@@ -5702,10 +5702,11 @@ fn a_build_is_admitted_in_one_reservation_and_gives_it_back() {
 
 /// A build of one block, whose sample is its whole input, completes in a budget of
 /// exactly the least its plan names, on one thread and on several (P-15: the way forward
-/// works), and that least refuses no budget at which the build completes, but for the
-/// write buffers of the spill files: the plan counts the eight the cut keeps back
-/// (`Work::reading`), the run as many as it spills rounds, which only the cut knows. The
-/// first input is the reviewer's of #689: 250,000 rows `i i+1000000`, 500,000 nodes.
+/// works), and that least is at most seven spill write buffers above the smallest budget
+/// at which the build completes, on any thread count: the plan counts the eight the cut
+/// keeps back (`Work::reading`), the run as many as it spills rounds, which only the cut
+/// knows (the gap goes when the cut is a checkpoint). The first input is the reviewer's
+/// of #689: 250,000 rows `i i+1000000`, 500,000 nodes.
 #[test]
 fn a_single_block_build_completes_at_its_least_and_no_lower() {
     use everygraph_ingest::build::{Silent, build};
