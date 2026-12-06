@@ -9,6 +9,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use everygraph_core::InsufficientBudget;
+use everygraph_engine::planner::Refusal;
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::text::TextError;
 use serde_json::{Map, Value, json};
@@ -449,40 +450,28 @@ pub(crate) fn memory(
     .ways(vec![way])
 }
 
-/// The refusal before any work of a budget below the build's smallest.
-pub(crate) fn refusal(smallest: u64, budget: u64, machine: Option<u64>, threads: usize) -> Failure {
-    let refused = InsufficientBudget::new("the blocks read at once", smallest, budget);
-    let fits_machine = machine.is_none_or(|m| smallest <= m);
-    let mut failure = memory("The build", budget, machine, &refused)
-        .key(
-            "smallest_budget_bytes",
-            if fits_machine {
-                json!(smallest)
-            } else {
-                Value::Null
-            },
-        )
-        .why(vec![format!(
-            "{} read blocks at once; they need about {} and the budget is {}.",
-            counted(
-                u64::try_from(threads).unwrap_or(u64::MAX),
-                "thread",
-                "threads"
-            ),
-            rough_size(smallest),
-            size(budget)
-        )]);
-    if fits_machine {
-        failure.0.ways = vec![(
-            format!("--memory {}", typed(smallest)),
-            "a budget that holds this step".into(),
-        )];
-    }
-    if threads > 1 {
-        failure.0.ways.push((
-            "--threads 1".into(),
-            "fewer blocks in flight need less memory".into(),
-        ));
+/// The failure of an engine's refusal: its error document, with the exit status of its
+/// error. A refusal of a call on a graph file says so with [`Failure::on_existing_file`].
+pub(crate) fn refused(r: &Refusal) -> Failure {
+    let status = match r.error {
+        "InsufficientBudget" => NO_MEMORY,
+        "UsageError" | "Unsupported" => USAGE,
+        _ => FAILED,
+    };
+    let mut failure = Failure::new(r.error, r.message.clone(), status)
+        .why(vec![r.why.clone()])
+        .ways(
+            r.ways_forward
+                .iter()
+                .map(|w| (w.command.clone(), w.note.clone()))
+                .collect(),
+        );
+    if let Ok(Value::Object(document)) = serde_json::from_str::<Value>(&r.to_json()) {
+        for (key, value) in document {
+            if !matches!(key.as_str(), "schema" | "error" | "message" | "why") {
+                failure = failure.key(&key, value);
+            }
+        }
     }
     failure
 }

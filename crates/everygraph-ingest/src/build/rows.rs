@@ -299,6 +299,12 @@ type Mapped<T> = Buf<(u64, <T as FromRow>::Payload)>;
 /// The mapped rows of a block, piece by piece.
 type MappedBlock<T> = Vec<Mapped<T>>;
 
+/// Whether the mapped rows, `cache_bytes` of them, are kept for the passes after the
+/// first when `available` bytes are left: when they take at most an eighth of it.
+pub(super) fn keeps_rows(cache_bytes: u64, available: u64) -> bool {
+    cache_bytes <= available / 8
+}
+
 /// Bytes the cache of [`Rows`] holds per row.
 pub(super) fn cache_bytes_per_row<T: FromRow>() -> u64 {
     widen(size_of::<(u64, T::Payload)>())

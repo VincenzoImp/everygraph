@@ -166,13 +166,14 @@ def held_elsewhere(fields: Mapping[str, Any]) -> str | None:
             f"of its budget of {_text.size(fields['process_budget_bytes'])}.")
 
 
-def from_plan(fields: Mapping[str, Any], operation: str, where: str) -> EverygraphError:
+def from_plan(fields: Mapping[str, Any], operation: str, where: str, *, written: bool = False) -> EverygraphError:
     """The exception of a plan's refusal, from the engine's `fields`: its error document
     and, for a budget, what it needs in words. `InsufficientBudget` in the words of
-    story 8, or `Unsupported`; `where` names the graph."""
+    story 8, or `Unsupported`; `where` names the graph, and `written` says that the call
+    would have written a file."""
     document = json.loads(fields["document"])
     machine = document.get("machine_memory_bytes")
-    common = {"ways_forward": _ways(document), "machine_memory_bytes": machine}
+    common = {"ways_forward": _ways(document), "machine_memory_bytes": machine, "written": written}
     if document["error"] == "InsufficientBudget":
         arithmetic = document["arithmetic"]
         # At a checkpoint the run has counted what it needs (P-22).

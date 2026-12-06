@@ -865,12 +865,27 @@ fn direction_is_inferred_from_the_column_names() {
     );
 }
 
-/// The plan's estimate follows the build's rules: more threads need a larger smallest
-/// budget, and a budget at which the estimate spills half the items does spill, no less
-/// than it says, undirected and directed, with events and with pairs collapsed. The
-/// in-adjacency doubles the output, and only when it is written.
+/// What a build of `sample` holds by its needs within a ledger of `budget` bytes: the
+/// least of its largest stage, the items it sorts, and those it spills, as the engine's
+/// plan of a build counts them (`everygraph_engine::planner::BuildPlan`).
+fn planned(sample: &Sample, options: &BuildOptions, budget: u64) -> (u64, u64, u64) {
+    let needs = needs(sample, options, budget);
+    let least = |stage: &BuildStage| stage.needs.iter().map(|n| n.least).sum::<u64>();
+    let smallest = needs.stages.iter().map(least).max().unwrap();
+    let sorting = |s: &&BuildStage| s.needs.iter().any(|n| n.name == ITEMS);
+    let filling = needs.stages.iter().find(sorting).unwrap();
+    let others = filling.needs.iter().filter(|n| n.name != ITEMS);
+    let room = budget.saturating_sub(others.map(|n| n.least).sum());
+    let scratch = needs.working_bytes.saturating_sub(resident_bytes(room));
+    (smallest, needs.working_bytes, scratch)
+}
+
+/// The needs follow the build's rules: more threads need a larger least, and a budget
+/// at which the needs spill half the items does spill, no less than they say,
+/// undirected and directed, with events and with pairs collapsed. The in-adjacency
+/// doubles the entries written, and only when it is written.
 #[test]
-fn the_estimate_spills_no_sooner_than_the_build() {
+fn the_needs_spill_no_sooner_than_the_build() {
     let block = 1 << 16;
     // A directed graph has one item per row: it takes twice the rows to spill as much.
     let input = |n: u64| {
@@ -885,11 +900,10 @@ fn the_estimate_spills_no_sooner_than_the_build() {
     let (text, sample) = input(400_000);
     let options = |graph, n| BuildOptions::new(graph, NonZeroUsize::new(n).unwrap());
     let undirected = GraphOptions::default();
-    let one = estimate(&sample, &options(undirected, 1), 1 << 30);
-    let eight = estimate(&sample, &options(undirected, 8), 1 << 30);
-    assert!(eight.smallest_budget > one.smallest_budget);
-    assert_eq!(one.regime, Regime::InMemory);
-    assert_eq!(one.scratch_bytes, 0);
+    let one = planned(&sample, &options(undirected, 1), 1 << 30);
+    let eight = planned(&sample, &options(undirected, 8), 1 << 30);
+    assert!(eight.0 > one.0);
+    assert_eq!(one.2, 0, "in memory");
     let directed = |duplicates| GraphOptions {
         directed: true,
         duplicates,
@@ -897,11 +911,8 @@ fn the_estimate_spills_no_sooner_than_the_build() {
     };
     let mut without = options(directed(Duplicates::Events), 1);
     without.in_adjacency = false;
-    let with = estimate(&sample, &options(directed(Duplicates::Events), 1), 1 << 30);
-    assert_eq!(
-        with.output_bytes,
-        2 * estimate(&sample, &without, 1 << 30).output_bytes
-    );
+    let with = needs(&sample, &options(directed(Duplicates::Events), 1), 1 << 30);
+    assert_eq!(with.entries, 2 * needs(&sample, &without, 1 << 30).entries);
     let twice = input(800_000);
     let graphs = [
         undirected,
@@ -920,9 +931,8 @@ fn the_estimate_spills_no_sooner_than_the_build() {
                 };
                 let mut checked = 0;
                 for budget in (12..128).map(|k| k << 18) {
-                    let planned = estimate(sample, &options(graph, 1), budget);
-                    let clear = planned.scratch_bytes * 2 >= planned.working_bytes;
-                    if !clear || budget < planned.smallest_budget {
+                    let (smallest, working, scratch) = planned(sample, &options(graph, 1), budget);
+                    if scratch * 2 < working || budget < smallest {
                         continue;
                     }
                     let run = Run {
@@ -936,10 +946,9 @@ fn the_estimate_spills_no_sooner_than_the_build() {
                         Ok((_, report)) => {
                             assert_eq!(report.regime, Regime::OnDisk, "{graph:?}, budget {budget}");
                             assert!(
-                                report.spilled_bytes >= planned.scratch_bytes,
-                                "{graph:?}, budget {budget}: {} < {}",
+                                report.spilled_bytes >= scratch,
+                                "{graph:?}, budget {budget}: {} < {scratch}",
                                 report.spilled_bytes,
-                                planned.scratch_bytes
                             );
                             checked += 1;
                         }

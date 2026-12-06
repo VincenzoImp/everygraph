@@ -101,6 +101,7 @@
 //! the plan document of § 3.6 ([`Plan::to_json`]).
 
 mod admit;
+mod build;
 mod cost;
 mod document;
 mod measured;
@@ -121,6 +122,7 @@ use everygraph_kernels::operation::{
 use everygraph_kernels::result::RunFacts;
 
 pub use admit::{Grant, process_ledger};
+pub use build::{BuildInput, BuildPlan, build};
 use cost::Supplies;
 pub use cost::advice;
 pub(crate) use document::count;
@@ -815,7 +817,14 @@ pub fn plan(
     let budget = match request.memory {
         Some((bytes, _)) => {
             if let Some(m) = memory.filter(|m| bytes > m.total()) {
-                return Err(Box::new(document::too_much(call, bytes, &m, first.get())));
+                let prefix = document::python(call);
+                return Err(Box::new(document::too_much(
+                    call.name(),
+                    &prefix,
+                    bytes,
+                    &m,
+                    first.get(),
+                )));
             }
             bytes
         }
