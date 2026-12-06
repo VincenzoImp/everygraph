@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Sizes keep the rules of `docs/ux-contract.md` § 2.6 at every boundary: the figure is
+//! the value rounded half up to its last digit, in the smallest unit where that figure
+//! stays below 1000; exact sizes have one decimal below 100, estimates below 10; a
+//! larger value never prints smaller. The source of truth is the printed text read back
+//! as an exact number of bytes, compared with the input in integers.
+
+use everygraph_host::text::{rough_size, size};
+
+const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
+
+/// The bytes of a printed size, the bytes of one step of its last digit, and its unit.
+fn read(text: &str) -> (u128, u128, usize) {
+    let (figure, unit) = text.split_once(' ').unwrap_or_else(|| panic!("{text:?}"));
+    let unit = UNITS
+        .iter()
+        .position(|u| *u == unit)
+        .unwrap_or_else(|| panic!("{text:?}"));
+    let scale = 1000_u128.pow(u32::try_from(unit).unwrap());
+    let (digits, decimals) = match figure.split_once('.') {
+        Some((whole, tenth)) => {
+            assert_eq!(tenth.len(), 1, "{text:?}");
+            (format!("{whole}{tenth}"), 1)
+        }
+        None => (figure.to_owned(), 0),
+    };
+    let n: u128 = digits.parse().unwrap_or_else(|_| panic!("{text:?}"));
+    let step = scale / 10_u128.pow(decimals);
+    (n * step, step, unit)
+}
+
+/// `bytes` rounded half up to a multiple of `step`.
+fn round(bytes: u128, step: u128) -> u128 {
+    (bytes + step / 2) / step * step
+}
+
+/// Checks the text of `bytes` for a size with one decimal below `decimal_below`, and
+/// returns the bytes it prints.
+fn check(bytes: u64, text: &str, decimal_below: u128) -> u128 {
+    let (printed, step, unit) = read(text);
+    let bytes = u128::from(bytes);
+    let scale = 1000_u128.pow(u32::try_from(unit).unwrap());
+    // The figure is the value rounded half up to its last digit.
+    assert_eq!(printed, round(bytes, step), "{bytes} as {text:?}");
+    // The unit is the smallest where the rounded figure stays below 1000.
+    if unit < UNITS.len() - 1 {
+        assert!(round(bytes, scale) < 1000 * scale, "{bytes} as {text:?}");
+    }
+    if unit > 0 {
+        assert!(
+            round(bytes, scale / 1000) >= 1000 * scale / 1000,
+            "{bytes} as {text:?}"
+        );
+    }
+    // One decimal exactly while the rounded figure stays below `decimal_below`; bytes
+    // are whole.
+    let decimal = unit > 0 && round(bytes * 10, scale) < decimal_below * 10 * scale;
+    assert_eq!(step * 10 == scale, decimal, "{bytes} as {text:?}");
+    printed
+}
+
+/// Every half-up boundary of every step from 1 byte to 10^19 bytes, for figures up to
+/// 1000 steps, one byte below, at and above it; and the ends of `u64`.
+fn boundaries() -> Vec<u64> {
+    let mut values = vec![0, 1, u64::MAX - 1, u64::MAX];
+    for e in 0..=19 {
+        let p = 10_u128.pow(e);
+        for m in 1..=1000 {
+            for centre in [m * p, m * p - p / 2] {
+                for v in [centre.saturating_sub(1), centre, centre + 1] {
+                    if let Ok(v) = u64::try_from(v) {
+                        values.push(v);
+                    }
+                }
+            }
+        }
+    }
+    values
+}
+
+/// A dense sweep: log-uniform values from a fixed seed (splitmix64).
+fn sweep() -> Vec<u64> {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    (0..1_000_000)
+        .map(|_| {
+            let x = next();
+            x >> (x % 64)
+        })
+        .collect()
+}
+
+#[test]
+fn sizes_keep_the_contract_at_every_boundary() {
+    let mut values = boundaries();
+    values.extend(sweep());
+    values.sort_unstable();
+    values.dedup();
+    for (format, decimal_below) in [(size as fn(u64) -> String, 100), (rough_size, 10)] {
+        let mut last = 0;
+        for &bytes in &values {
+            let printed = check(bytes, &format(bytes), decimal_below);
+            assert!(
+                printed >= last,
+                "{bytes} prints {} below a smaller value",
+                format(bytes)
+            );
+            last = printed;
+        }
+    }
+}
+
+#[test]
+fn sizes_never_round_into_the_next_units_digits() {
+    for (bytes, exact, rough) in [
+        (999, "999 B", "999 B"),
+        (999_600_000, "1.0 GB", "1.0 GB"),
+        (99_960_000, "100 MB", "100 MB"),
+        (99_940_000, "99.9 MB", "100 MB"),
+        (9_960_000, "10.0 MB", "10 MB"),
+        (9_940_000, "9.9 MB", "9.9 MB"),
+        (999_500, "1.0 MB", "1.0 MB"),
+        (999_499, "999 kB", "999 kB"),
+        (1_050_000, "1.1 MB", "1.1 MB"),
+        (u64::MAX, "18446744 TB", "18446744 TB"),
+    ] {
+        assert_eq!(
+            (size(bytes), rough_size(bytes)),
+            (exact.to_owned(), rough.to_owned())
+        );
+    }
+}
