@@ -112,6 +112,25 @@ class Drift(unittest.TestCase):
         self.repo.write("lab/p/src/main.rs", "#![allow(unsafe_code)]\n")
         self.assertEqual(self.repo.errors(), [])
 
+    def test_a_cited_card_id_names_a_card(self):
+        # Built from parts, so that this file cites no card itself.
+        review = "docs/research/review-2026-12"
+        card, absent = "zheng-2015-" "flashgraph", "liu-2017-" "graphene"
+        link = lambda target: "[card](" + target + ")"
+        self.repo.write(f"{review}/r1/cards.md", f"# r1\n\n## {card}\n\nA note.\n")
+        self.repo.write(f"{review}/r1/synthesis.md",
+                        f"FlashGraph ({card}, {link('cards.md#' + card)}) on sk-2005-sym; "
+                        f"`{absent}.pdf`; review-2026-12.\n")
+        self.repo.write("plan/issues/b-open.md", f"As {card} shows.\n")
+        self.assertEqual(self.repo.errors(), [])
+        self.repo.write("plan/issues/b-open.md", f"As {absent} shows.\n")
+        self.assertFails(f"plan/issues/b-open.md:1: cites '{absent}', which is no card")
+        self.repo.write("plan/issues/b-open.md", "Open work.\n")
+        self.repo.write(f"{review}/r2/synthesis.md", link("../r1/cards.md#" + card) + "\n")
+        self.assertEqual(self.repo.errors(), [])
+        self.repo.write(f"{review}/r2/synthesis.md", link("../r1/cards.md#" + absent) + "\n")
+        self.assertFails(f"links ../r1/cards.md#{absent}, which is no heading of "
+                         f"{review}/r1/cards.md")
 
 if __name__ == "__main__":
     unittest.main()

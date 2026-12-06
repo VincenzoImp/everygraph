@@ -32,7 +32,8 @@ compare with the planner's estimate, which is in seconds. Raw outputs: `e4b/`.
   the call (`e4b/case.sh`); the process's `read_bytes`. Time = the Python call, which
   includes opening the data part and reading it.
 - Load: 4.54 at the start (the end of our ingest), 9–13 during the sweep (our threads),
-  11.5 at the end (`raw/rounds.log`). 48 calls, all exited 0.
+  11.5 at the end (`raw/rounds.log`, in git history:
+  `02ef002c:docs/research/review-2026-12/r11-architecture/experiments/e4b/raw.tar.xz`). 48 calls, all exited 0.
 - Same result: every PageRank call gives hash `82b3f033a4c8934d`, every WCC call
   `c5f8c32f176b945f`, in both regimes and at every budget.
 

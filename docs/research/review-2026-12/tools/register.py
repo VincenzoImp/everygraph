@@ -3,8 +3,9 @@
 
 Usage: python3 -I tools/register.py [REVIEW_DIR] > register.md
 
-A rough tool. It reads every `<area>/cards/*.md`, takes id, year, read depth and area
-from the front matter, takes the role from the card's "Decision proposed" paragraph,
+A rough tool. It reads every card of every `<area>/cards.md` (a `## <id>` section with a
+YAML block), takes year and read depth from the block, takes the role from the card's
+"Decision proposed" paragraph,
 and finds the takeaways a card supports by searching every takeaway row of every
 `<area>/synthesis.md` (and the rows of coherence.md) for the card's id.
 """
@@ -17,16 +18,18 @@ ROLES = ("adopt", "experiment", "defer", "reject", "monitor")
 ROW_ID = re.compile(r"^\|\s*\**([A-Z]{1,2}\d+[a-z]?(?:\s*[–-]\s*[A-Z]{0,2}\d+)?|\d{1,2})\**\s*\|")
 
 
-def front_matter(text):
-    parts = text.split("---", 2)
-    if len(parts) < 3:
-        return {}
-    out = {}
-    for line in parts[1].splitlines():
-        m = re.match(r"^([a-z_]+):\s*(.*)$", line)
-        if m:
-            out[m.group(1)] = m.group(2).strip()
-    return out
+CARD = re.compile(r"^## (\S+)\n\n```yaml\n(.*?)\n```\n(.*?)(?=^## |\Z)", re.S | re.M)
+
+
+def cards_of(text):
+    """(id, fields, text) for each card of a cards.md."""
+    for m in CARD.finditer(text):
+        fields = {}
+        for line in m.group(2).splitlines():
+            f = re.match(r"^([a-z_]+):\s*(.*)$", line)
+            if f:
+                fields[f.group(1)] = f.group(2).strip()
+        yield m.group(1), fields, m.group(3)
 
 
 def role_of(text):
@@ -64,15 +67,10 @@ def main():
     review = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cards = []
     for area in sorted(os.listdir(review)):
-        cdir = os.path.join(review, area, "cards")
-        if not os.path.isdir(cdir):
+        path = os.path.join(review, area, "cards.md")
+        if not os.path.isfile(path):
             continue
-        for name in sorted(os.listdir(cdir)):
-            if not name.endswith(".md"):
-                continue
-            text = open(os.path.join(cdir, name), encoding="utf-8").read()
-            fm = front_matter(text)
-            key = fm.get("id", name[:-3]).strip('"')
+        for key, fm, text in cards_of(open(path, encoding="utf-8").read()):
             read = (fm.get("read", "?").split() or ["?"])[0].strip(",;")
             year = fm.get("year", "?").strip('"')
             cards.append((area, key, year, read, role_of(text)))
