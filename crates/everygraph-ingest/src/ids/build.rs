@@ -2182,18 +2182,25 @@ mod tests {
 
     use super::*;
 
-    /// The lengths of a few groups of keys of one length each: 1 to 3,000,000 keys of 1
-    /// to 65,536 bytes.
-    fn lengths() -> impl Strategy<Value = KeyLengths> {
+    /// A few groups of keys of one length each: 1 to 3,000,000 keys of 1 to 65,536
+    /// bytes.
+    fn groups() -> impl Strategy<Value = Vec<(u64, u64)>> {
         let keys = prop_oneof![1_u64..300, 300_u64..100_000, 100_000_u64..3_000_000];
         let len = prop_oneof![1_u64..16, 16_u64..1_000, 1_000_u64..=65_536];
-        proptest::collection::vec((keys, len), 1..5).prop_map(|groups| {
-            let mut lengths = KeyLengths::default();
-            for (keys, len) in groups {
-                lengths.merge(&KeyLengths::uniform(keys, len));
-            }
-            lengths
-        })
+        proptest::collection::vec((keys, len), 1..5)
+    }
+
+    fn grouped(groups: &[(u64, u64)]) -> KeyLengths {
+        let mut lengths = KeyLengths::default();
+        for &(keys, len) in groups {
+            lengths.merge(&KeyLengths::uniform(keys, len));
+        }
+        lengths
+    }
+
+    /// The lengths of a few groups of keys of one length each ([`groups`]).
+    fn lengths() -> impl Strategy<Value = KeyLengths> {
+        groups().prop_map(|groups| grouped(&groups))
     }
 
     /// A sample of up to 4,000 keys of up to 3,000 bytes each: one the keys' hashes may
@@ -2268,8 +2275,8 @@ mod tests {
 
         /// The passes fit in every room from their least, and not a byte below it: the
         /// least itself, rooms any distance above it, and the rooms where the tasks grow
-        /// enough for phase C to take one bucket fewer, on both sides. A least found by
-        /// bisection fails it: the passes may fit a room and not a larger one.
+        /// enough for phase C to take one bucket fewer, on both sides: the passes may fit
+        /// a room and not a larger one.
         #[test]
         fn the_passes_fit_in_every_room_from_their_least(
             lengths in lengths(),
@@ -2299,26 +2306,83 @@ mod tests {
 
         /// More keys, and longer ones, never need less, the sample given: in every room,
         /// and at the least. A plan from bounds of the keys is then no lower than the
-        /// plan from the keys themselves.
+        /// plan from the keys themselves. Some keys of each group are made longer, by a
+        /// byte to 65,535, and more keys are added.
         #[test]
         fn more_keys_need_no_less_with_the_same_sample(
-            lengths in lengths(),
+            groups in groups(),
             more in lengths(),
             sample in sample(),
             layout in layouts(),
             anywhere in any::<bool>(),
             rooms in proptest::collection::vec((20_u32..37, any::<u64>()), 16),
+            longer in proptest::collection::vec(
+                (any::<u64>(), prop_oneof![1_u64..16, 16_u64..1_000, 1_000_u64..65_536]),
+                4,
+            ),
         ) {
-            let mut larger = lengths;
+            let mut larger = KeyLengths::default();
+            for (&(keys, len), &(some, by)) in groups.iter().zip(&longer) {
+                let made = some % (keys + 1);
+                larger.merge(&KeyLengths::uniform(keys - made, len));
+                larger.merge(&KeyLengths::uniform(made, (len + by).min(1 << 16)));
+            }
+            for &(keys, len) in groups.iter().skip(longer.len()) {
+                larger.merge(&KeyLengths::uniform(keys, len));
+            }
             larger.merge(&more);
-            let (few, many) = (
-                Passes::new(&lengths, sample, layout, anywhere),
-                Passes::new(&larger, sample, layout, anywhere),
-            );
-            prop_assert!(few.least() <= many.least(), "{} {}", few.least(), many.least());
-            for (bits, room) in rooms {
-                let room = room & ((1 << bits) - 1);
-                prop_assert!(few.needs(room) <= many.needs(room), "in {}", room);
+            needs_no_less(&grouped(&groups), &larger, sample, layout, anywhere, &rooms)?;
+        }
+    }
+
+    /// `many`, the keys of `few` with more keys or longer ones, needs no less in any of
+    /// `rooms` (each its bits and a value), nor at its least.
+    fn needs_no_less(
+        few: &KeyLengths,
+        many: &KeyLengths,
+        sample: Sampled,
+        layout: Layout,
+        anywhere: bool,
+        rooms: &[(u32, u64)],
+    ) -> Result<(), TestCaseError> {
+        let (few, many) = (
+            Passes::new(few, sample, layout, anywhere),
+            Passes::new(many, sample, layout, anywhere),
+        );
+        prop_assert!(
+            few.least() <= many.least(),
+            "{} {}",
+            few.least(),
+            many.least()
+        );
+        for &(bits, room) in rooms {
+            let room = room & ((1 << bits) - 1);
+            prop_assert!(few.needs(room) <= many.needs(room), "in {}", room);
+        }
+        Ok(())
+    }
+
+    /// A key made longer by a byte moves to the next bin of lengths, and the bin it
+    /// leaves holds shorter keys: the passes still need no less.
+    #[test]
+    fn a_key_made_longer_by_a_byte_needs_no_less() {
+        let lengths = |last| grouped(&[(100_000, 32_768), (1, last)]);
+        let sample = Sampled::Keys {
+            keys: 98,
+            bytes: 98 * 32_768,
+        };
+        let rooms: Vec<_> = (20..37).map(|bits| (bits, u64::MAX)).collect();
+        for layout in [Layout::Split, Layout::SlotOrdered] {
+            for anywhere in [false, true] {
+                needs_no_less(
+                    &lengths(65_535),
+                    &lengths(65_536),
+                    sample,
+                    layout,
+                    anywhere,
+                    &rooms,
+                )
+                .unwrap();
             }
         }
     }

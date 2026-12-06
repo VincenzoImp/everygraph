@@ -11,12 +11,12 @@
 //! which its elastic holders (the dictionary, the items) use. Once it has read its input
 //! and collected its distinct identifiers, before it builds their dictionary, it is
 //! planned again with what the read found ([`BuildPlan::identified`]): it goes on with its
-//! claim whole, or it is refused there with the least that reaches its cut. That plan
+//! claim whole, or it is refused there with a budget that reaches its cut. That plan
 //! rests on the identifiers' hashes: their count may be a sketch's likelihood bound, and
 //! the dictionary's passes take them where their hashes likely put them. Identifiers
 //! chosen against the hash can break it: when the dictionary then fails on its budget,
 //! the build is planned again with what holds whatever the identifiers, every one read
-//! wherever it falls, and refused with that least. Its cut
+//! wherever it falls, and refused with a budget for that. Its cut
 //! is its checkpoint (P-22): there it has counted the input's distinct identifiers and
 //! the items of each node, and it is planned again with them ([`BuildPlan::counted`]): it
 //! goes on, its claim lowered to the plan of what it counted, or it is refused there with
@@ -382,8 +382,9 @@ enum Named {
     /// The least the out-adjacency needs, at the first cut of a build whose
     /// transposition makes a cut of its own once the out-adjacency is written.
     OutAdjacency,
-    /// The least that reaches the cut, once the input's identifiers are collected: the
-    /// items of each node are counted there.
+    /// A budget that reaches the cut, once the input's identifiers are collected: the
+    /// items of each node are counted there. It rests on bounds of the identifiers'
+    /// count and lengths, so it is not a least.
     Identifiers,
 }
 
@@ -391,8 +392,8 @@ enum Named {
 /// fit its budget. `all` is the smallest budget at which it does, and `one` the same on
 /// one thread, or a budget that works on one thread where `one_smallest` says it is not
 /// the smallest. The ways forward follow those of a refusal before any work, with the
-/// words of a checkpoint (P-14). Budgets that are not [`Named::Exact`] are a least: the
-/// refusal does not call them exact, and names no smallest budget.
+/// words of a checkpoint (P-14). Only a [`Named::Exact`] budget is called the smallest,
+/// and only that refusal names a smallest budget.
 fn refused_at_cut(
     plan: &BuildPlan,
     all: &BuildPlan,
@@ -405,9 +406,12 @@ fn refused_at_cut(
     let prefix = &plan.input.python;
     let works = "the smallest budget that works for this graph";
     let exact = named == Named::Exact;
-    let note = match named {
-        Named::Identifiers => "the items of each node are counted next",
-        _ => "the in-adjacency is counted once the out-adjacency is written",
+    let noted = |words: String| match named {
+        Named::Exact => words,
+        Named::OutAdjacency => {
+            format!("{words}; the in-adjacency is counted once the out-adjacency is written")
+        }
+        Named::Identifiers => format!("{words}; the items of each node are counted next"),
     };
     let threads = in_threads(plan.threads.get());
     let mut ways = Vec::new();
@@ -420,19 +424,21 @@ fn refused_at_cut(
             needs_bytes: Some(least),
         });
     } else if one.threads == plan.threads || typed(least) == typed(smallest) {
-        let words = if exact {
-            works.to_owned()
-        } else {
-            format!("the least it needs ({threads}); {note}")
+        let words = match named {
+            Named::Exact => works.to_owned(),
+            Named::OutAdjacency => noted(format!("the least it needs ({threads})")),
+            Named::Identifiers => noted(format!("a budget that works for this graph ({threads})")),
         };
         ways.push(budget_way(prefix, smallest, &words));
     } else {
         let room = !one_smallest;
         ways.push(if least <= plan.budget {
-            let words = match (exact, room) {
-                (false, _) => format!("the least it needs on 1 thread is {}; {note}", size(least)),
-                (true, false) => format!("{works} on 1 thread is {}", size(least)),
-                (true, true) => format!("on 1 thread it works in {}", size(least)),
+            let words = match named {
+                Named::OutAdjacency => {
+                    noted(format!("the least it needs on 1 thread is {}", size(least)))
+                }
+                Named::Exact if !room => format!("{works} on 1 thread is {}", size(least)),
+                _ => noted(format!("on 1 thread it works in {}", size(least))),
             };
             Way {
                 command: "--threads 1".to_owned(),
@@ -442,10 +448,10 @@ fn refused_at_cut(
             }
         } else {
             let typed = typed(least);
-            let words = match (exact, room) {
-                (false, _) => format!("the least it needs (1 thread); {note}"),
-                (true, false) => format!("{works} (1 thread)"),
-                (true, true) => "a budget that works for this graph (1 thread)".to_owned(),
+            let words = match named {
+                Named::OutAdjacency => noted("the least it needs (1 thread)".to_owned()),
+                Named::Exact if !room => format!("{works} (1 thread)"),
+                _ => noted("a budget that works for this graph (1 thread)".to_owned()),
             };
             Way {
                 command: format!("--memory {typed} --threads 1"),
@@ -455,10 +461,10 @@ fn refused_at_cut(
             }
         });
         if fits_machine(smallest) {
-            let words = if exact {
-                format!("the budget for all {threads}")
-            } else {
+            let words = if named == Named::OutAdjacency {
                 format!("the least for all {threads}")
+            } else {
+                format!("the budget for all {threads}")
             };
             ways.push(budget_way(prefix, smallest, &words));
         }
@@ -469,9 +475,7 @@ fn refused_at_cut(
         Named::OutAdjacency => {
             format!("needs at least {needs} for its out-adjacency, now counted exactly")
         }
-        Named::Identifiers => {
-            format!("needs at least {needs}, now its identifiers are read")
-        }
+        Named::Identifiers => format!("works in {needs}, now its identifiers are read"),
     };
     let mut why = format!("{INGEST} {words}.");
     match named {
@@ -621,8 +625,9 @@ impl<'a> Checkpoint<'a> {
     }
 
     /// Whether the build was planned again with what holds whatever its identifiers,
-    /// its dictionary having failed on its budget: only identifiers chosen against the
-    /// hash bring a build here.
+    /// its dictionary having failed on its budget: identifiers chosen against the hash
+    /// bring a build here, and others only where they fall beyond one of the plan's
+    /// bounds, each four standard deviations above.
     #[must_use]
     pub fn replanned(&self) -> bool {
         self.replanned.get().is_some()

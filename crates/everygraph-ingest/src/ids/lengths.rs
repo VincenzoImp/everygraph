@@ -82,11 +82,26 @@ impl KeyLengths {
         self.bytes().div_ceil(self.keys().max(1))
     }
 
-    /// The most bytes `m` of the keys hold: those of the `m` longest.
+    /// The most bytes a key of bin `i` is taken to hold where the bin is not taken
+    /// whole: the longest key read when the bin holds it, else the most of the bin. A
+    /// bound that only grows as keys are added or made longer, as a key that leaves the
+    /// bin for a longer one does not lower it.
+    fn most(&self, i: usize) -> u64 {
+        let top = self.bins.iter().map(|b| b.longest).max().unwrap_or(0);
+        if i == BINS - 1 {
+            top
+        } else {
+            top.min((1 << i) - 1)
+        }
+    }
+
+    /// The most bytes `m` of the keys hold: those of the `m` longest. A bin taken in part
+    /// gives at most [`most`](Self::most) a key, and its keys left hold at least its
+    /// lowest length each. More keys, or longer ones, never give less.
     pub(crate) fn longest(&self, m: u64) -> u64 {
         let mut left = m;
         let mut bytes = 0;
-        for b in self.bins.iter().rev() {
+        for (i, b) in self.bins.iter().enumerate().rev() {
             if left == 0 {
                 break;
             }
@@ -94,7 +109,9 @@ impl KeyLengths {
             bytes += if taken == b.keys {
                 b.bytes
             } else {
-                (taken * b.longest).min(b.bytes)
+                let lowest = (1_u64 << i) >> 1;
+                let rest = b.bytes.saturating_sub((b.keys - taken) * lowest);
+                (taken * self.most(i)).min(rest.max(taken * lowest))
             };
             left -= taken;
         }
@@ -139,7 +156,8 @@ impl KeyLengths {
     /// The keys and the bytes of a share of the keys, each in it with probability
     /// `1 / d` (by its hash), four standard deviations above their mean: the bytes have
     /// a variance of at most `Σ len² (1/d) (1 − 1/d)`, and at most the longest keys of
-    /// that count.
+    /// that count. The keys of a bin between its lowest length `l` and `c`, its
+    /// [`most`](Self::most), hold at most `Σ len² ≤ c (bytes − keys l) + l bytes`.
     pub(crate) fn share(&self, d: u64) -> (u64, u64) {
         let (n, total) = (self.keys(), self.bytes());
         if d <= 1 {
@@ -149,7 +167,13 @@ impl KeyLengths {
         let squares: u128 = self
             .bins
             .iter()
-            .map(|b| u128::from(b.bytes) * u128::from(b.longest))
+            .enumerate()
+            .map(|(i, b)| {
+                let lowest = (1_u64 << i) >> 1;
+                let above = b.bytes.saturating_sub(b.keys * lowest);
+                u128::from(self.most(i)) * u128::from(above)
+                    + u128::from(lowest) * u128::from(b.bytes)
+            })
             .sum();
         let deviation = u64::try_from((squares * u128::from(d - 1)).isqrt() / u128::from(d) + 1)
             .unwrap_or(u64::MAX);
@@ -368,12 +392,17 @@ impl KeySketch {
         {
             return false;
         }
-        lengths.bins.iter().zip(&sampled.bins).all(|(b, s)| {
-            let mut one = KeyLengths::default();
-            one.bins[0] = *b;
-            let (keys, bytes) = one.share(d);
-            s.keys <= keys && s.bytes <= bytes
-        })
+        lengths
+            .bins
+            .iter()
+            .zip(&sampled.bins)
+            .enumerate()
+            .all(|(i, (b, s))| {
+                let mut one = KeyLengths::default();
+                one.bins[i] = *b;
+                let (keys, bytes) = one.share(d);
+                s.keys <= keys && s.bytes <= bytes
+            })
     }
 }
 

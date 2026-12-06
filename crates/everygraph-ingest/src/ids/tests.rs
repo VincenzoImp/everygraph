@@ -1623,7 +1623,12 @@ fn a_build_whose_sample_does_not_fit_is_told_the_keys_read() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(12))]
+    // The same cases in every run, after those of `proptest-regressions`.
+    #![proptest_config(ProptestConfig {
+        cases: 12,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0),
+        ..ProptestConfig::default()
+    })]
     /// A dictionary builds in the least its model names (`build::hashed_least`,
     /// `build::bitmap_least`): text keys of 1 to 15 bytes, the first `long` of them 200
     /// bytes longer, and sparse integers (hashed), up to 200,000 keys, in both layouts,

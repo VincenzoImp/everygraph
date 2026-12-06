@@ -234,10 +234,11 @@ enum Built {
 /// The checkpoint that refused a build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum At {
-    /// Once its identifiers are read: it names the least that reaches its cut.
+    /// Once its identifiers are read: it names a budget that reaches its cut.
     Identifiers,
     /// Once its dictionary failed on its budget, the identifiers read: planned again with
-    /// what holds whatever they are. Only identifiers chosen against the hash end here.
+    /// what holds whatever they are. Identifiers chosen against the hash end here, and
+    /// others only where they fall beyond a bound of the plan.
     Replanned,
     /// Its cut, or the transposition's.
     Cut,
@@ -543,7 +544,7 @@ proptest! {
     /// Every budget the plan of a build admits or names completes (P-15, P-22). One byte
     /// below the least it admits, it is refused before any work; at that least no
     /// reservation fails ([`reaches_its_cut`]): it completes, or a checkpoint refuses it
-    /// and names a budget. A refusal once the identifiers are read names the least that
+    /// and names a budget. A refusal once the identifiers are read names a budget that
     /// reaches the cut, and with an in-adjacency to follow the first cut names the
     /// out-adjacency's least, neither called exact: there the build completes or a later
     /// checkpoint refuses it ([`follow`]), up to an exact budget. The exact budget, and
