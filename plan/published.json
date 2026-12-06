@@ -94,6 +94,8 @@
  "f2-39-one-declaration-per-operation": 641,
  "f2-40-frontier-per-level-cost": 670,
  "f2-41-dictionary-leftovers": 702,
+ "f2-42-planner-evidence": 713,
+ "f2-43-parquet-arrow-rest": 714,
  "f2-98-pre-release": 450,
  "f2-99-close": 451,
  "f3-00-epic": 452,

@@ -7,10 +7,10 @@ labels: type:feature, area:engine, P0, risk:low, size:S, lab-evidence
 
 **Context**
 - Measured pass counts with direct reads, so bytes are exact (r11 E3; r11 G1, `docs/research/review-2026-12/r11-architecture/experiments/g1-generality.md` § 3, exploratory; seven graphs: web, road, Kronecker, a synthetic forest with no giant component):
-  - PageRank: iterations + 1 on every graph with more than a few windows (21.00–21.01 data parts for 20 iterations). The cost model counts iterations + 2 (`crates/everygraph-engine/src/planner/cost.rs`).
+  - PageRank: iterations + 1 on every graph with more than a few windows (21.00–21.01 data parts for 20 iterations). The counted work is now in the registry entry: `pagerank/entry.rs` counts the `strengths`, `loops` and `iterations` passes; whether that is iterations + 1 in each case is to be measured again.
   - Sampled components: 1.00–2.00 parts, set by the share of 4 MiB windows that hold a node outside the largest sampled component (sk-2005 1.036, kron25 1.45, forest26 and web-google 2.00). The cost model counts 2.
-  - Streamed k-core: 12.5 (sk-2005) to 195 (roadNet-CA) parts, one per peeling round. Streamed BFS: 3–4 parts on low-diameter graphs, 78 on roadNet-CA, more than 708 on europe-osm (stopped unfinished after 120 s). The cost model counts 1 for both.
-- Components form. Streamed components always sample today (`crates/everygraph-engine/src/run.rs`, `sample: true`). One pass reads 1.000 part and the sampled form up to 2.001.
+  - Streamed k-core: 12.5 (sk-2005) to 195 (roadNet-CA) parts, one per peeling round. Streamed BFS: 3–4 parts on low-diameter graphs, 78 on roadNet-CA, more than 708 on europe-osm (stopped unfinished after 120 s). BFS's entry declares `Times::Open("a level at a time")`; k-core's entry still declares `Times::exactly(1)` for its peeling.
+- Components form. Streamed components sample when `entries ≥ 3 · nodes` (`components/entry.rs`, `Times::Between(1, 1 + sampled)`). One pass reads 1.000 part and the sampled form up to 2.001.
   - Directed out-lists: one pass wins (r2 C17 on twitter-2010; G1 § 4 on sk-2005: 0.51× of sampled with direct reads, 0.62× in RAM).
   - Symmetric lists with no giant component: one pass wins everywhere (forest26: 0.50–0.57×).
   - Symmetric lists with a giant component: sampling wins on twitter-sym (2.1×, C17) and is a near tie on sk-2005 (one pass 0.94×).

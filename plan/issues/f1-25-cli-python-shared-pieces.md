@@ -5,8 +5,8 @@ labels: type:feature, area:cli, P1, risk:low, size:S
 ---
 **Goal.** The command line and Python use one copy of what both need, and the provenance a file records is true.
 
-**Context.** F0's close ({{#f0-11-close}}) found one copy each, in the CLI and in Python, of `now_ns`, the job id, the "made" document and the call text; the two interfaces share no formatters; Python's `top` re-implements the kernels' top-k on a heap the ledger does not count. And a bug: the CLI sets `Provenance.finished` before the write runs.
+**Context.** F0's close ({{#f0-11-close}}) found one copy each, in the CLI and in Python, of `now_ns`, the job id, the "made" document and the call text; the two interfaces share no formatters; Python's `top` re-implements the kernels' top-k on a heap the ledger does not count. And a bug: the CLI sets `Provenance.finished` before the write runs (`crates/everygraph-cli/src/ingest.rs` sets `finished: now_ns()` before `native::write`).
 
 **Acceptance criteria**
 - [ ] `Provenance.finished` is taken after the write; a test checks it is not before the last byte's write.
-- [ ] One copy of each shared piece, in the engine, used by both; Python's `top` uses the kernels' top-k under the ledger.
+- [ ] One copy of each shared piece, in `everygraph-host`, used by both (PR #654 moved `now_ns` and `Machine` there); left: the ingest job's own `now_ns` (`crates/everygraph-ingest/src/native/job.rs`), and Python's `Table.top` (`crates/everygraph-py/src/table.rs`, a `BinaryHeap`), which uses the kernels' top-k under the ledger.

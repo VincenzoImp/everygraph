@@ -27,4 +27,4 @@ The read-mode rule came with PR #575 ({{#f1-04-source-seal}}).
 - [x] `ProcMemoryProbe` is renamed `SystemMemoryProbe` (Linux, macOS, Windows), with its callers (PR #639).
 - [x] The in-lists a directed file lacks are planned from the graph statistics ({{#f1-05-graph-stats}}): the builder's bound (`crates/everygraph-engine/src/represent.rs`, `in_lists_bound`) takes the longest in-list and the in-data size from them, in place of `min(nodes, entries)` and `record_bound`, which size the in-lists' readers far above what they hold on a large graph; ingest writes those two counts into `.stats` (PR #616: `planner::Graph::in_size` from the version-2 record, `represent::in_lists_bound` falls back to the bound only without it)
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}, {{#f1-34-explain}}, {{#f1-35-ingest-planner}}, {{#f1-36-planner-v2-leftovers}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}, {{#f1-34-explain}}, {{#f1-35-ingest-planner}}, {{#f1-36-planner-v2-leftovers}}, {{#f1-08-cli-planner}}, {{#f1-39-ingest-holds-what-it-plans}}

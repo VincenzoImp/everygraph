@@ -6,7 +6,7 @@ labels: type:feature, area:engine, P0, risk:low, size:M
 **Goal.** Every algorithm that exists in the kernels and query crates is callable from the command line and Python, with plans, budgets and refusals, by one registry entry each.
 
 **Context**
-- 11 algorithms exist; 5 reach the command line and Python (REPORT § 1 item 4, § 7). Not wired: SSSP (`crates/everygraph-kernels/src/sssp.rs`), eigenvector centrality (`pagerank.rs`), multi-source BFS and k-hop (`traversal.rs`); strong components reach Python but the command line hard-codes `strong: false` (`crates/everygraph-cli/src/run.rs`).
+- Registry entries exist for bfs, components (and `--strong`, `scc/entry.rs`), degrees, kcore, pagerank, triangles and leiden. Not wired: SSSP (`crates/everygraph-kernels/src/sssp.rs`), eigenvector centrality (`pagerank.rs`), multi-source BFS and k-hop (`traversal.rs`).
 - Point queries (`crates/everygraph-query`, PR #307) and views (`ViewSpec`, `edge_map::View`, PR #315) are library only (audit rows of m7-01 and m7-04). The command-line and Python view syntax is in `docs/api-sketch.md` § 3.3 (`g.filter`, `g.window`, `g.subgraph`, `&`, `--edges`, `--nodes`, `InvalidExpression`).
 - After {{#f1-01-engine-registry}}, an operation is one registry entry; the command-line options, help, completions and JSON usage ({{#f1-08-cli-planner}}) and the Python method ({{#f1-14-python-from-registry}}) are derived from it (REPORT § 6.3, § 7). This issue writes the entries and adds only what the registry does not derive: the view syntax of the command line and Python, and point queries on a view.
 - `everygraph-query` depends on `everygraph-engine` today, for one function: `Filtered::hold` asks the planner for the form of a view (`planner::view_form`, {{#f0-04-engine-crate}}). Registry entries for point queries and views need the engine above the query crate, so the planner chooses the form and passes it to `Filtered` (ADR 0010), and the query crate stops depending on the engine.
@@ -14,11 +14,12 @@ labels: type:feature, area:engine, P0, risk:low, size:M
 **Design.** One registry entry per operation, beside its kernel, as DataFusion and DuckDB register functions. The entry gives parameters, result schema ({{#f1-02-result-model}}), capability sheet and counted work. No per-operation code in the command line or Python.
 
 **Scope**
-- [ ] Registry entries: SSSP (distances; parents come with 0.2's shortest paths), eigenvector centrality, multi-source BFS, k-hop, strong components (with SCC's bound from {{#m3-32-kernel-memory-bounds}}).
+- [ ] Registry entries: SSSP (distances; parents come with 0.2's shortest paths), eigenvector centrality, multi-source BFS, k-hop.
 - [ ] Point queries as operations: `degrees`, `neighbors`, `has_edge`, `common_neighbors`, `edges_between`, `khop`, and their batch forms, with `limit` and `timeout`.
 - [ ] Views from the command line and Python, with counts on first access; every kernel and point query accepts a view; event offsets and columns read from a graph file.
 - [ ] Edge properties read from a graph file: the engine fills the lanes' weights of a call that reads `Rep::Property` with the edge column its parameter names (SSSP's weights); until then the planner refuses such a call ({{#f1-18-registry-shape}}).
 - [ ] Point queries on a view tested (no test runs them on one today).
+- [ ] Point queries admit through `Plan::admit`: `admit` in `crates/everygraph-query/src/graph.rs` is a second claim arithmetic beside the engine's, and goes (found in the plan sweep of 2026-12-06, from {{#f1-08-cli-planner}}).
 
 **Acceptance criteria**
 - [ ] `everygraph run --help` and Python `help()` list every operation above from the registry, with no per-operation code outside the kernel modules.

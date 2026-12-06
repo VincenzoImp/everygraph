@@ -15,7 +15,7 @@ For the other entries, find which holder is far above its use (the counting allo
 - [x] BFS and k-core keep their frontiers in one array of n node ids filled by count-then-fill; their holders are exact (PRs #592, #595; `exact_holders_equal_what_runs_reserve`).
 - [x] Per entry and family, named smallest budget over ledger peak, before and after, in the PR (exploratory): every entry on six graphs at 1 and 16 threads, in the components slice's pull request.
 - [x] No call refused or killed at its named budget on the oracle corpus and the real graphs of the review of PR #578: `bfs`, `kcore`, `components`, `pagerank` and `degrees` on its 11 graphs and rmat-20-a570, at 1 and 16 threads, each under `MemoryMax` equal to its named budget: 120 of 120 ran (exploratory, the components slice).
-- [ ] Triangles on a directed graph (the projection and `use_direction=True`): the bound charges 4 or 5 bytes per out-entry, but the forward entries are pairs, so on a fully reciprocal graph it is up to 2× the use (review of PR #638, NIT 7). Tighten it from a count known before the run, or state it in the entry's doc.
+- Moved to {{#m3-32-kernel-memory-bounds}} (2026-12-06): triangles on a directed graph (the projection and `use_direction=True`): the bound charges 4 or 5 bytes per out-entry, but the forward entries are pairs, so on a fully reciprocal graph it is up to 2× the use (review of PR #638, NIT 7). Tighten it from a count known before the run, or state it in the entry's doc.
 
 **Done** (PRs #592, #595 and the components slice): the holders of `bfs`, `kcore` (its state) and `components` are exact; their named budget over the true smallest ledger is in the pull requests.
 
