@@ -321,20 +321,19 @@ impl<'g> NodeCells<'g> {
 /// words: on the calling thread while few words are marked, else in parallel tasks of
 /// `TASK_WORDS` marked words each. A pass of more than one task makes the list of the
 /// tasks, which takes 12 bytes per `TASK_WORDS` words of the set, from the set's budget
-/// under "node set tasks" ([`task_list_bytes`](Self::task_list_bytes)); the set keeps
-/// it for its later passes. Any set of more than `TASK_WORDS` words may hold one: the
-/// light passes cut a set of more than `SPARSE_WORDS` marked words, and
-/// [`drain_tasks`](Self::drain_tasks) one of more than `TASK_WORDS` marked words. A
-/// light pass whose list does not fit runs on the calling thread; `drain_tasks` then
-/// fails. So a set of few nodes costs no pass over `n / 64` words, one of few words no
-/// fork-join, and a pass makes no task without a marked word.
+/// under "node set tasks" (`task_list_bytes`); the set keeps it for its later passes.
+/// Any set of more than `TASK_WORDS` words may hold one: the light passes cut a set of
+/// more than `SPARSE_WORDS` marked words, and `drain_tasks` one of more than
+/// `TASK_WORDS` marked words. A light pass whose list does not fit runs on the calling
+/// thread; `drain_tasks` then fails. So a set of few nodes costs no pass over `n / 64`
+/// words, one of few words no fork-join, and a pass makes no task without a marked word.
 pub struct NodeSet<'g> {
     /// One bit per node, in one segment (`empty`); bits from the node count up are
     /// never set.
     words: NodeArray<AtomicU64>,
     /// The words that may hold a node. A word with a node is always marked.
     marks: Marks,
-    /// The budget of the set, which also holds the tasks of its parallel passes.
+    /// The budget of the set, which also holds the tasks of its passes.
     memory: Memory,
     /// The tasks of its last pass of more than one task: the first word of each, then
     /// the number of words; and a value per task and one more. Made on the first such
