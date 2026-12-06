@@ -246,7 +246,7 @@ const BLOCKS: u32 = 4096;
 /// average degree. Higher ends fewer blocks early: each block costs offset reads, a seek
 /// of the source and a partial value. 4 keeps a block of hubs short on the graphs
 /// measured (#531).
-const HUB_BLOCKS: u64 = 4;
+const HUB_BLOCKS: u32 = 4;
 
 /// Entries of the long lists that `Plan::push_set` holds copied out at a time, if the
 /// longest list of the frontier is shorter: 256 KiB of nodes.
@@ -779,7 +779,7 @@ pub fn block_nodes(n: u32) -> u32 {
 #[must_use]
 pub fn blocks(n: u32) -> u32 {
     let b = block_nodes(n);
-    (n.div_ceil(b) + n.div_ceil(HUB_BLOCKS as u32 * b)).saturating_sub(1)
+    (n.div_ceil(b) + n.div_ceil(HUB_BLOCKS * b)).saturating_sub(1)
 }
 
 /// The most entries of a reduction block of `source` before its last list: those of
