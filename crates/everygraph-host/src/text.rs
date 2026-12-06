@@ -186,33 +186,38 @@ pub fn rough_count(n: u64) -> String {
 
 const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
 
-fn scaled(bytes: u64) -> (f64, &'static str) {
-    let mut value = to_f64(bytes);
-    let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    (value, UNITS[unit])
-}
-
-/// An exact size or a budget: powers of 10, one decimal below 100 (§ 2.6).
-pub fn size(bytes: u64) -> String {
+/// `bytes` in the smallest unit whose figure, rounded half up, stays below 1000, with one
+/// decimal while it stays below `decimal_below`. The figure is rounded before its unit
+/// is chosen, so 999.96 MB prints `1.0 GB`, not `1000 MB`.
+fn scaled(bytes: u64, decimal_below: u128) -> String {
+    let bytes = u128::from(bytes);
     if bytes < 1000 {
         return format!("{bytes} B");
     }
-    match scaled(bytes) {
-        (v, unit) if v < 100.0 => format!("{v:.1} {unit}"),
-        (v, unit) => format!("{v:.0} {unit}"),
+    let (mut scale, mut unit) = (1000, 1);
+    while unit < UNITS.len() - 1 && (bytes + scale / 2) / scale >= 1000 {
+        scale *= 1000;
+        unit += 1;
+    }
+    let tenths = (bytes * 10 + scale / 2) / scale;
+    if tenths < decimal_below * 10 {
+        format!("{}.{} {}", tenths / 10, tenths % 10, UNITS[unit])
+    } else {
+        format!("{} {}", (bytes + scale / 2) / scale, UNITS[unit])
     }
 }
 
-/// An estimate or what the machine reports: two significant digits.
+/// An exact size or a budget: powers of 10, one decimal below 100 (§ 2.6).
+#[must_use]
+pub fn size(bytes: u64) -> String {
+    scaled(bytes, 100)
+}
+
+/// An estimate or what the machine reports: two significant digits, a whole number from
+/// 10 (§ 2.6).
+#[must_use]
 pub fn rough_size(bytes: u64) -> String {
-    match scaled(bytes) {
-        (v, unit) if v < 10.0 && unit != "B" => format!("{v:.1} {unit}"),
-        (v, unit) => format!("{v:.0} {unit}"),
-    }
+    scaled(bytes, 10)
 }
 
 /// A duration: `ms` below 1 s, whole seconds below 1 min, then `M min S s`, `H h M min`.
@@ -333,13 +338,24 @@ pub fn printable(text: &str) -> String {
 }
 
 /// `text` broken at spaces into lines of at most `width` columns (W-1), the first
-/// starting after `first`, the others indented by `indent` spaces.
+/// starting after `first`, the others indented by `indent` spaces. A figure keeps its
+/// unit on its line: `8.5 MB` is never broken.
 #[must_use]
 pub fn wrap(first: &str, indent: usize, text: &str, width: usize) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match words.last_mut() {
+            Some(figure) if figure.ends_with(|c: char| c.is_ascii_digit()) && is_unit(word) => {
+                figure.push(' ');
+                figure.push_str(word);
+            }
+            _ => words.push(word.to_owned()),
+        }
+    }
     let mut out = first.to_owned();
     let mut column = first.chars().count();
     let mut words_on_line = false;
-    for word in text.split(' ') {
+    for word in &words {
         let len = word.chars().count();
         if words_on_line && column + 1 + len > width {
             out.push('\n');
@@ -356,6 +372,14 @@ pub fn wrap(first: &str, indent: usize, text: &str, width: usize) -> String {
         words_on_line = true;
     }
     out
+}
+
+/// Whether `word` is a unit of § 2.6 (`MB`, `GB/s`, `min`, `M`), maybe followed by
+/// punctuation.
+fn is_unit(word: &str) -> bool {
+    let word = word.trim_end_matches(|c: char| c.is_ascii_punctuation() && c != '/');
+    let word = word.strip_suffix("/s").unwrap_or(word);
+    UNITS.contains(&word) || ["k", "M", "ms", "s", "min", "h"].contains(&word)
 }
 
 #[cfg(test)]
@@ -429,6 +453,13 @@ mod tests {
                 .skip(1)
                 .all(|l| l.starts_with("            word"))
         );
+        let refusal = "it needs 8.5 MB, 1.9 GB/s and 1 min 41 s.";
+        for width in 1..=refusal.len() + 2 {
+            let wrapped = wrap("", 0, refusal, width);
+            for unit in ["8.5 MB,", "1.9 GB/s", "1 min", "41 s."] {
+                assert!(wrapped.contains(unit), "{wrapped:?} at {width}");
+            }
+        }
     }
 
     #[test]
