@@ -8,9 +8,12 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
-use everygraph_core::{Budget, ByteSink, ByteSource, Memory, MemorySource, par, widen};
+use everygraph_core::{
+    Budget, ByteSink, ByteSource, InsufficientBudget, Memory, MemorySource, par, widen,
+};
 use everygraph_format::columns::{Column, ColumnLayout, ColumnStats, SectionNames};
 use everygraph_format::container::{Container, Provenance};
 use everygraph_format::verify::{Depth, verify};
@@ -633,4 +636,252 @@ fn the_in_adjacency_added_later_has_the_columns_the_build_writes() {
             assert!(verified.problems.is_empty(), "{:?}", verified.problems);
         }
     }
+}
+
+/// The bytes a stage of `needs` holds: its holders, each exact.
+fn stage_peak(needs: &BuildNeeds) -> u64 {
+    needs
+        .stages
+        .iter()
+        .map(|s| s.needs.iter().map(|n| n.least).sum::<u64>())
+        .max()
+        .unwrap_or(0)
+}
+
+/// The progress of an addition of the in-adjacency within a ledger of `ledger` bytes on
+/// `threads` threads, decided at the transposition's cut by the plan of what it counted
+/// ([`Transposition::needs`]): refused there where a stage does not fit the ledger. With
+/// a `top`, it keeps the smallest ledger the plan fits, and the ledgers above it, up to
+/// `top`, where the blocks of out-lists in flight of a stage change.
+struct Planned {
+    ledger: u64,
+    threads: usize,
+    top: Option<u64>,
+    refused: AtomicBool,
+    found: OnceLock<(u64, Vec<u64>)>,
+}
+
+impl Progress for Planned {
+    fn transposition(&self, cut: &Transposition<'_>) -> Result<(), InsufficientBudget> {
+        let needs = |ledger| cut.needs(self.threads, ledger);
+        if let Some(top) = self.top {
+            let _ = self.found.set(planned_least(&needs, top));
+        }
+        let peak = stage_peak(&needs(self.ledger));
+        if peak > self.ledger {
+            self.refused.store(true, Ordering::Relaxed);
+            return Err(InsufficientBudget::new("ingest", peak, self.ledger));
+        }
+        Ok(())
+    }
+}
+
+/// The smallest ledger at which the stages of `needs` fit, and the ledgers above it, up
+/// to `top`, where the blocks of out-lists in flight of a stage change.
+fn planned_least(needs: &dyn Fn(u64) -> BuildNeeds, top: u64) -> (u64, Vec<u64>) {
+    let fits = |ledger| stage_peak(&needs(ledger)) <= ledger;
+    let (mut below, mut above) = (0, top);
+    assert!(fits(above), "the plan fits no ledger up to {above}");
+    while above - below > 1 {
+        let mid = below.midpoint(above);
+        if fits(mid) {
+            above = mid;
+        } else {
+            below = mid;
+        }
+    }
+    let in_flight = |ledger| -> Vec<u64> {
+        let needs = needs(ledger);
+        let stages = needs.stages.iter().flat_map(|s| &s.needs);
+        let blocks = stages.filter(|n| n.name == "out-lists in flight");
+        blocks.map(|n| n.least).collect()
+    };
+    // The blocks in flight never fall as the ledger grows: a change between two
+    // ledgers is found by halving.
+    let mut switches = Vec::new();
+    let mut spans = vec![(above, top)];
+    while let Some((lo, hi)) = spans.pop() {
+        if in_flight(lo) == in_flight(hi) {
+            continue;
+        }
+        if hi - lo == 1 {
+            switches.push(hi);
+        } else {
+            let mid = lo.midpoint(hi);
+            spans.extend([(lo, mid), (mid, hi)]);
+        }
+    }
+    switches.sort_unstable();
+    (above, switches)
+}
+
+/// How an addition of the in-adjacency ends.
+#[derive(Debug, PartialEq, Eq)]
+enum Added {
+    /// It completed, with the file's bytes.
+    Done(Vec<u8>),
+    /// Refused at the transposition's cut.
+    AtCut,
+    /// A reservation was refused with this message.
+    Failed(String),
+}
+
+/// A graph file built from `text` without its in-adjacency (the weight in column 2 and
+/// the time in column 3, as `weight` and `time` say), and the in-adjacency added to it
+/// on `threads` threads within ledgers its own plan derives ([`Planned`]): one byte
+/// below the smallest ledger that plan fits it is refused at the cut; at that ledger,
+/// and a byte below, at and a byte above each ledger above it where the blocks in
+/// flight change, it completes, with the bytes of an addition with no limit,
+/// on a sink held in memory and on one that is not (whose blocks in flight hold their
+/// records too). Returns that smallest ledger on the sink in memory, and the file
+/// without the in-adjacency.
+fn added_at_its_planned_least(
+    text: &[u8],
+    (weight, time): (bool, bool),
+    threads: usize,
+) -> (u64, Vec<u8>) {
+    let options = TextOptions {
+        delimiter: Delimiter::Byte(b'\t'),
+        header: Header::Absent,
+        weight: weight.then(|| 2.into()),
+        time: time.then(|| 3.into()),
+        ..TextOptions::default()
+    };
+    let reader = open_with_chunk(MemorySource::new(text), &options, 1 << 22).unwrap();
+    let graph = GraphOptions {
+        directed: true,
+        ..GraphOptions::default()
+    };
+    let mut build = BuildOptions::new(graph, NonZeroUsize::new(threads).unwrap());
+    build.in_adjacency = false;
+    let pool = NonZeroUsize::new(threads).unwrap();
+    let without = par::with_threads(pool, || {
+        build_tuned(
+            &reader,
+            &build,
+            &Memory::unlimited(),
+            &MemoryScratch,
+            MemorySource::new(Vec::new()),
+            &Silent,
+            &BUILD_TUNING,
+        )
+        .and_then(|u| u.commit(Provenance::default()))
+    })
+    .unwrap()
+    .unwrap()
+    .0
+    .into_inner();
+    let add = |ledger: u64, mapped: bool, top: Option<u64>| {
+        let memory = Memory::from(Arc::new(Budget::new(ledger)));
+        let planned = Planned {
+            ledger,
+            threads,
+            top,
+            refused: AtomicBool::new(false),
+            found: OnceLock::new(),
+        };
+        let added = par::with_threads(pool, || {
+            if mapped {
+                let sink = MemorySource::new(without.clone());
+                add_in_adjacency(sink, &memory, &MemoryScratch, pool, &planned)
+                    .map(|(sink, _)| sink.into_inner())
+            } else {
+                let sink = FailingSink {
+                    inner: MemorySource::new(without.clone()),
+                    ok: u64::MAX,
+                    written: 0,
+                };
+                add_in_adjacency(sink, &memory, &MemoryScratch, pool, &planned)
+                    .map(|(sink, _)| sink.inner.into_inner())
+            }
+        })
+        .unwrap();
+        let ended = match added {
+            Ok(bytes) => Added::Done(bytes),
+            Err(_) if planned.refused.load(Ordering::Relaxed) => Added::AtCut,
+            Err(e) => Added::Failed(e.to_string()),
+        };
+        (ended, planned.found.into_inner())
+    };
+    let (mut least_mapped, mut reference) = (0, None);
+    for mapped in [true, false] {
+        let (unlimited, found) = add(1 << 40, mapped, Some(1 << 40));
+        let Added::Done(unlimited) = unlimited else {
+            panic!("mapped {mapped}: {unlimited:?} with no limit");
+        };
+        let reference = reference.get_or_insert(unlimited.clone());
+        assert!(unlimited == *reference, "mapped {mapped}: other bytes");
+        let (least, switches) = found.expect("the transposition's cut");
+        let (below, _) = add(least - 1, mapped, None);
+        assert_eq!(below, Added::AtCut, "mapped {mapped} at {}", least - 1);
+        let mut ledgers = vec![least];
+        ledgers.extend(switches.iter().flat_map(|&s| [s - 1, s, s + 1]));
+        ledgers.retain(|&l| l >= least);
+        ledgers.sort_unstable();
+        ledgers.dedup();
+        for ledger in ledgers {
+            match add(ledger, mapped, None).0 {
+                Added::Done(bytes) => assert!(
+                    bytes == unlimited,
+                    "mapped {mapped} at {ledger}: not the bytes of an addition with no limit"
+                ),
+                other => panic!("mapped {mapped} at {ledger} (least {least}): {other:?}"),
+            }
+        }
+        if mapped {
+            least_mapped = least;
+        }
+    }
+    (least_mapped, without)
+}
+
+/// The transposition, added alone, completes at the smallest ledger the plan of its cut
+/// fits and at every switch of its blocks in flight above it
+/// ([`added_at_its_planned_least`]):
+/// - 2,400,000 rows `8+s h` (`h` below 8, `s` below 300,000), no column: eight in-lists
+///   of 300,000 nodes. The graph identity is computed from the out-adjacency alone, so
+///   the in-lists do not size it: the least is the same on 1 and 8 threads (pinned; an
+///   identity step over the in-lists made it 25,476,812 on 8 threads and 10,441,740 on
+///   1), and one byte below it the transposition without its checkpoint is refused for its
+///   largest bucket of lists;
+/// - a node with 1,000,000 targets, and 2,000,000 rows among them, one weight column, 8
+///   threads: the counting pass reads 8 blocks of out-lists at once from 38,108,064 on,
+///   where the items' pass reads fewer. The columns are opened beside the blocks the
+///   items' pass reads, not beside the counting pass's blocks and the counts (it failed
+///   past its cut there).
+#[test]
+fn the_transposition_completes_at_the_least_its_cut_plans() {
+    let rows = |n: u64, f: &dyn Fn(u64) -> (u64, u64)| -> Vec<u8> {
+        (0..n)
+            .flat_map(|i| {
+                let (u, v) = f(i);
+                format!("{u}\t{v}\t{}\t{}\n", i % 64, i % 6).into_bytes()
+            })
+            .collect()
+    };
+    let in_hubs = rows(2_400_000, &|i| (8 + i / 8, i % 8));
+    let none = (false, false);
+    let (one, _) = added_at_its_planned_least(&in_hubs, none, 1);
+    let (eight, without) = added_at_its_planned_least(&in_hubs, none, 8);
+    assert_eq!((one, eight), (9_896_363, 9_896_363));
+    let memory = Memory::from(Arc::new(Budget::new(eight - 1)));
+    let pool = NonZeroUsize::new(8).unwrap();
+    let sink = MemorySource::new(without);
+    let refused = par::with_threads(pool, || {
+        add_in_adjacency(sink, &memory, &MemoryScratch, pool, &Silent).map(|_| ())
+    })
+    .unwrap()
+    .unwrap_err();
+    assert!(
+        refused.to_string().contains("the largest bucket of lists"),
+        "{refused}"
+    );
+    let out_hub = rows(3_000_000, &|i| match i {
+        0..1_000_000 => (0, 1 + i),
+        _ => (
+            1 + i % 1_000_000,
+            1 + (i * 7_919 + i / 1_000_000) % 1_000_000,
+        ),
+    });
+    added_at_its_planned_least(&out_hub, (true, false), 8);
 }

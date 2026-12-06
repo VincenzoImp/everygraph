@@ -21,6 +21,8 @@
 //! [`add_in_adjacency`] adds it to a graph file built without it; [`build`](super::build)
 //! makes it for every directed graph unless told not to.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -31,14 +33,19 @@ use everygraph_format::adjacency::{
 };
 use everygraph_format::columns::{ColumnLayout, SectionNames};
 use everygraph_format::container::{Container, ContainerError, Entry, Writer};
+use everygraph_format::identity;
 
 use super::columns::{Copied, Item, Out, outputs_of};
-use super::lists::{Context, Names, fill_lists, fixed_bytes, write_lists};
-use super::rows::{BlockCounts, Items};
+use super::layout::{Costs, Holders, Layout, Work};
+use super::lists::{
+    Context, INDEX_BYTES, Names, batch_bytes, count, fill_cut, list_buffers, tuned, write_lists,
+};
+use super::needs::{BuildNeed, BuildNeeds, BuildStage};
+use super::rows::{BlockCounts, ItemCounts, Items};
 use super::{
-    BuildError, Duplicates, GraphOptions, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS, OUT_DATA,
-    OUT_EVENTS, OUT_INDEX, PROVENANCE, Phase, Progress, SelfLoops, TUNING, Tuning, buffer,
-    read_section, widen,
+    BuildError, DICTIONARY_COPY, Duplicates, GraphOptions, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS,
+    ITEMS, OUT_DATA, OUT_EVENTS, OUT_INDEX, PROVENANCE, Phase, Progress, SelfLoops, TUNING, Tuning,
+    buffer, read_section, widen,
 };
 use crate::ids::Scratch;
 
@@ -71,32 +78,21 @@ const DECODE_LISTS: u32 = 1 << 12;
 /// Bytes the transposition holds for one block of out-lists in flight. It reads them one
 /// block of the index at a time: `entries` entries and `lists` lists at most, whose
 /// records take `read` bytes when the data section is not in memory, and each of
-/// `columns` columns through a piece. Returns the bytes in all, and those in buffers
-/// with pages of their own, which go back to the system when the reads end.
+/// `columns` columns through a piece.
 pub(super) fn block_bytes(
     entries: u64,
     lists: u64,
     read: u64,
     columns: u64,
     rounding: Rounding,
-) -> (u64, u64) {
+) -> u64 {
     let targets = widen(Batch::entries_for(to_usize(entries)) * size_of::<u32>());
     let ends = widen(Batch::bytes_for(
         0,
         to_usize(lists.min(DECODE_LISTS.into())),
     ));
     let pieces = columns * widen(PIECE_ROWS * 8);
-    let own = |bytes: u64| {
-        if bytes >= rounding.from {
-            rounding.block(bytes)
-        } else {
-            0
-        }
-    };
-    (
-        rounding.block(targets) + rounding.block(read) + ends + pieces,
-        own(targets) + own(read),
-    )
+    rounding.block(targets) + rounding.block(read) + ends + pieces
 }
 
 /// A column of the out-adjacency, as the transposition reads it: 8-byte values without
@@ -236,8 +232,8 @@ struct Reversed<'a, R> {
     runs: Vec<usize>,
     /// The buffers of the blocks in flight.
     buffers: Reservation,
-    /// Of [`buffers`](Self::buffers), the bytes in buffers with pages of their own.
-    pages: u64,
+    /// What one block in flight holds ([`block_bytes`]).
+    most: u64,
     /// Blocks that may still be read at once: as many as the reservation holds.
     idle: Mutex<usize>,
     returned: Condvar,
@@ -258,30 +254,35 @@ fn largest(index: &AdjacencyIndex, blocks: Range<usize>) -> (u64, u64, u64) {
     })
 }
 
+/// The blocks of out-lists read at once on `threads` threads, of `blocks` blocks, when
+/// `room` bytes are free for those that take `most` bytes each: as many as the threads, if
+/// the room holds them, else fewer, and one at least.
+fn sets(threads: usize, blocks: usize, room: u64, most: u64) -> usize {
+    let fit = usize::try_from(room / most.max(1)).unwrap_or(usize::MAX);
+    threads.min(blocks).min(fit).max(1)
+}
+
 impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
-    #[expect(clippy::too_many_arguments, reason = "the parts of the out-adjacency")]
+    /// The out-lists of `index` (its `.events` section `events`, its data section `data`
+    /// in `source`), read in blocks of at least `block_entries` entries, as many at once
+    /// as `threads` threads read when `left` bytes are kept free beside them
+    /// ([`sets`]). Each block holds pieces of `columns` columns, which are opened later.
     fn new(
         index: &'a AdjacencyIndex,
         events: Option<&'a AdjacencyEvents<'a>>,
         source: &'a R,
         data: &Entry,
-        columns: Vec<OutColumn>,
         memory: &Memory,
-        (threads, left): (usize, u64),
+        (threads, columns, left): (usize, u64, u64),
         block_entries: u64,
     ) -> Result<Self, BuildError> {
         let runs = block_runs(index, block_entries);
         let mapped = source.slice(data.offset..data.offset + data.len);
         let (entries, lists, records) = largest(index, 0..index.blocks());
         let read = if mapped.is_some() { 0 } else { records };
-        let rounding = memory.pages().rounding();
-        let (most, most_pages) = block_bytes(entries, lists, read, widen(columns.len()), rounding);
-        // As many blocks at once as the threads, if the budget holds them beside `left`,
-        // else fewer: one at least.
-        let blocks = runs.len() - 1;
+        let most = block_bytes(entries, lists, read, columns, memory.pages().rounding());
         let room = memory.available().saturating_sub(left);
-        let fit = usize::try_from(room / most.max(1)).unwrap_or(usize::MAX);
-        let sets = threads.min(blocks).min(fit).max(1);
+        let sets = sets(threads, runs.len() - 1, room, most);
         let buffers = memory.reserve(
             IN_FLIGHT,
             MemoryKind::Anonymous,
@@ -293,13 +294,22 @@ impl<'a, R: ByteSource + Sync> Reversed<'a, R> {
             source,
             data_at: data.offset,
             mapped,
-            columns,
+            columns: Vec::new(),
             runs,
             buffers,
-            pages: most_pages.saturating_mul(widen(sets)),
+            most,
             idle: Mutex::new(sets),
             returned: Condvar::new(),
         })
+    }
+
+    /// Keeps room for at most `sets` blocks in flight, and gives back the rest. Called
+    /// between passes, when no block is in flight.
+    fn keep(&mut self, sets: usize) {
+        let idle = self.idle.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let fewer = idle.saturating_sub(sets);
+        *idle -= fewer;
+        self.buffers.shrink(self.most * widen(fewer));
     }
 
     /// Waits for room for one more block in flight; the room is given back when the
@@ -441,7 +451,7 @@ impl<R: ByteSource + Sync> Items<u32> for Reversed<'_, R> {
     }
 
     fn held(&self) -> u64 {
-        self.pages
+        self.buffers.bytes()
     }
 }
 
@@ -451,7 +461,7 @@ impl<R: ByteSource + Sync, const N: usize> Items<Copied<N>> for Reversed<'_, R> 
     }
 
     fn held(&self) -> u64 {
-        self.pages
+        self.buffers.bytes()
     }
 
     fn items(
@@ -525,9 +535,8 @@ pub(super) fn count_in_lists<K: ByteSink + Sync, Sc: Scratch>(
         None,
         writer.sink(),
         &data,
-        Vec::new(),
         memory,
-        (1, 0),
+        (1, 0, 0),
         cx.tuning.transpose_block,
     )?;
     for block in 0..Items::<u32>::blocks(&lists) {
@@ -538,14 +547,18 @@ pub(super) fn count_in_lists<K: ByteSink + Sync, Sc: Scratch>(
 
 /// Writes the in-adjacency of the directed graph whose out-adjacency `writer` holds
 /// into `writer`, with the columns `columns` the out-adjacency stores, without
-/// committing. Returns what the transposition wrote, and the size of the in-lists.
+/// committing, in a build whose ledger is `ledger` bytes in all. Returns what the
+/// transposition wrote, and the size of the in-lists.
 pub(super) fn transpose_into<K: ByteSink + Sync, Sc: Scratch>(
     writer: &mut Writer<K>,
     columns: &[Out],
     cx: &Context<'_, Sc>,
+    ledger: u64,
 ) -> Result<(Transposed, InLists), BuildError> {
     let memory = cx.memory;
     let mut held = Reservation::empty(memory, "out-adjacency", MemoryKind::Anonymous);
+    // The index is parsed from its bytes read whole (`read_section`).
+    let parsing = writer.get(OUT_INDEX).map_or(0, |e| e.len.saturating_mul(3));
     let (index, data) = out_adjacency(writer, &mut held)?;
     let events_bytes = if index.has_events() {
         Some(read_section(
@@ -577,29 +590,20 @@ pub(super) fn transpose_into<K: ByteSink + Sync, Sc: Scratch>(
         },
         ..*cx
     };
-    let shape = (
-        index.entries(),
-        events
-            .as_ref()
-            .map_or(index.entries(), AdjacencyEvents::events),
-    );
-    let read = columns
-        .iter()
-        .map(|c| OutColumn::open(writer, c, shape, &mut held))
-        .collect::<Result<Vec<_>, _>>()?;
     let out = Source {
         index: &index,
         events: events.as_ref(),
         data: &data,
-        columns: read,
+        reading: (parsing.max(held.bytes()), held.bytes()),
+        ledger,
     };
     // An item carries as many values as there are columns (at most four, § 6).
     let (transposed, written) = match columns.len() {
-        0 => write_in::<u32, _, _>(out, writer, columns, &cx)?,
-        1 => write_in::<Copied<1>, _, _>(out, writer, columns, &cx)?,
-        2 => write_in::<Copied<2>, _, _>(out, writer, columns, &cx)?,
-        3 => write_in::<Copied<3>, _, _>(out, writer, columns, &cx)?,
-        4 => write_in::<Copied<4>, _, _>(out, writer, columns, &cx)?,
+        0 => write_in::<u32, _, _>(&out, writer, columns, &mut held, &cx)?,
+        1 => write_in::<Copied<1>, _, _>(&out, writer, columns, &mut held, &cx)?,
+        2 => write_in::<Copied<2>, _, _>(&out, writer, columns, &mut held, &cx)?,
+        3 => write_in::<Copied<3>, _, _>(&out, writer, columns, &mut held, &cx)?,
+        4 => write_in::<Copied<4>, _, _>(&out, writer, columns, &mut held, &cx)?,
         _ => return Err(FormatError::Invalid("more columns than an item carries").into()),
     };
     let out_events = events
@@ -621,53 +625,136 @@ pub(super) fn transpose_into<K: ByteSink + Sync, Sc: Scratch>(
     Ok((transposed, in_size))
 }
 
-/// What the transposition reads of the out-adjacency.
+/// What the transposition reads of the out-adjacency, and what reading it held: while
+/// the index was parsed, and after; and the build's ledger in all.
 struct Source<'a> {
     index: &'a AdjacencyIndex,
     events: Option<&'a AdjacencyEvents<'a>>,
     data: &'a Entry,
-    columns: Vec<OutColumn>,
+    reading: (u64, u64),
+    ledger: u64,
 }
 
+/// The bytes of the layout section of each of `columns`, stored beside the
+/// out-adjacency in `writer`.
+fn layouts<K: ByteSink>(writer: &Writer<K>, columns: &[Out]) -> impl Iterator<Item = u64> {
+    columns.iter().map(|column| {
+        let scope = if column.per_event() {
+            "adjacency.out.event"
+        } else {
+            "adjacency.out.pair"
+        };
+        let names = SectionNames::new(scope, &column.name);
+        writer.get(&names.layout).map_or(0, |e| e.len)
+    })
+}
+
+/// The `n` largest of `lengths`, largest first.
+fn longest(lengths: impl Iterator<Item = u64>, n: usize) -> Vec<u64> {
+    let mut heap = BinaryHeap::with_capacity(n + 1);
+    for length in lengths {
+        heap.push(Reverse(length));
+        if heap.len() > n {
+            heap.pop();
+        }
+    }
+    heap.into_sorted_vec()
+        .into_iter()
+        .map(|Reverse(l)| l)
+        .collect()
+}
+
+/// Rows of a column a digest reads at a time (`everygraph_format::columns`, the check of
+/// its values): their values and validity bits, and 16 bytes for the smallest blocks of
+/// those buffers.
+const DIGEST_ROWS: u64 = 8192;
+
 /// Passes 2 to 4 of the in-adjacency, with items `T`, from the out-adjacency `out` that
-/// `writer` holds.
+/// `writer` holds, whose read `held` holds. The items are counted with the blocks of
+/// out-lists the budget holds in flight; then, at the cut, the build's second checkpoint
+/// ([`Progress::transposition`]) decides it, the blocks in flight become as many as the
+/// cut leaves room for, the counts are given back, and the columns are opened.
 fn write_in<T, K, Sc>(
-    out: Source<'_>,
+    out: &Source<'_>,
     writer: &mut Writer<K>,
     columns: &[Out],
+    held: &mut Reservation,
     cx: &Context<'_, Sc>,
 ) -> Result<(Transposed, super::lists::Written), BuildError>
 where
     T: Item,
     K: ByteSink + Sync,
     Sc: Scratch,
-    for<'x> Reversed<'x, K>: Items<T>,
+    for<'x> Reversed<'x, K>: Items<T> + Items<u32>,
 {
+    let (index, memory) = (out.index, cx.memory);
+    let nodes = index.nodes();
+    let events = cx.graph.duplicates == Duplicates::Events;
+    let tuning = tuned::<T>(cx.tuning);
     let filled = {
-        // What the passes need beside the blocks in flight (`fill_lists`): the item
-        // counts, the index builder and the fixed buffers.
-        let nodes = u64::from(out.index.nodes());
-        let left = nodes * (4 + 4 + 8)
-            + cx.memory.pages().rounding().most(3)
-            + fixed_bytes::<T>(cx.threads, cx.tuning, columns.len());
-        let mut items = Reversed::new(
-            out.index,
+        let left = ItemCounts::bytes_for(u64::from(nodes), false);
+        let width = widen(columns.len());
+        let mut lists = Reversed::new(
+            index,
             out.events,
             writer.sink(),
             out.data,
-            out.columns,
-            cx.memory,
-            (cx.threads, left),
+            memory,
+            (cx.threads, width, left),
             cx.tuning.transpose_block,
         )?;
-        fill_lists(
-            &mut items,
-            out.index.nodes(),
-            false,
-            (columns.len(), None),
-            None,
-            cx,
-        )?
+        let (counts, pass) = count::<u32, _>(&lists, nodes, false, memory)?;
+        let longest = longest(index.degrees(0..nodes).map(u64::from), cx.threads);
+        let layouts: Vec<u64> = layouts(writer, columns).collect();
+        let entries = index.entries();
+        let digest = layouts
+            .iter()
+            .map(|&layout| 2 * layout + DIGEST_ROWS * 8 + DIGEST_ROWS / 8 + 16)
+            .max()
+            .unwrap_or(0);
+        let own = held.bytes() + Items::<u32>::held(&lists) + counts.bytes();
+        let cut = Transposition {
+            counts: &counts,
+            nodes,
+            blocks: Items::<u32>::blocks(&lists),
+            block: lists.most,
+            reading: out.reading,
+            columns: (columns.len(), 3 * layouts.iter().sum::<u64>()),
+            events,
+            costs: Costs::of::<T>(events, columns.len()),
+            batch: batch_bytes::<T>(1, &tuning),
+            tuning,
+            rounding: memory.pages().rounding(),
+            identity: (
+                entries,
+                index.data_bytes(),
+                out.events.map(AdjacencyEvents::events),
+            ),
+            longest,
+            digest,
+            held: out.ledger.saturating_sub(memory.available() + own),
+            available: memory.available(),
+        };
+        // A cut fails on counts alone, before the checkpoint, never on a budget.
+        let (sets, layout) = cut.filling(cx.threads, out.ledger)?;
+        cx.progress.transposition(&cut)?;
+        let planned = cut.reading.1 + cut.columns.1;
+        // The columns are opened beside what the items' pass holds (the filling stage),
+        // not beside the counting pass's blocks and the counts.
+        lists.keep(sets);
+        let layout = layout.checked()?;
+        drop(counts);
+        let shape = (entries, out.events.map_or(entries, AdjacencyEvents::events));
+        lists.columns = columns
+            .iter()
+            .map(|c| OutColumn::open(writer, c, shape, held))
+            .collect::<Result<Vec<_>, _>>()?;
+        debug_assert_eq!(
+            held.bytes(),
+            planned,
+            "the columns hold what the transposition's checkpoint planned"
+        );
+        fill_cut::<T, _, _>(&lists, layout, nodes, (pass, 0), cx)?
     };
     let transposed = Transposed {
         spilled_bytes: filled.spilled_bytes,
@@ -676,6 +763,233 @@ where
     };
     let written = write_lists(filled, writer, IN, columns, cx)?;
     Ok((transposed, written))
+}
+
+/// What the transposition that writes the in-adjacency counted at its cut, the build's
+/// second checkpoint (`docs/ux-contract.md` P-22): the items of each node of the
+/// in-adjacency, read from the out-adjacency, and what the build held then. From these
+/// its holders are known exactly, as its own rules give them for any budget
+/// ([`needs`](Self::needs)).
+pub struct Transposition<'a> {
+    counts: &'a ItemCounts,
+    nodes: u32,
+    /// Blocks of out-lists, and what one in flight holds.
+    blocks: usize,
+    block: u64,
+    /// What the read of the out-adjacency holds while its index is parsed, and after.
+    reading: (u64, u64),
+    /// The columns stored beside the lists, and what they hold once opened.
+    columns: (usize, u64),
+    events: bool,
+    costs: Costs,
+    /// One thread's batch of spilled items.
+    batch: u64,
+    tuning: Tuning,
+    rounding: Rounding,
+    /// The out-adjacency's entries, record bytes and stored events, for the pass of the
+    /// graph identity over it (`identity::pass_bytes`), and its longest lists, longest
+    /// first, one per thread of the build.
+    identity: (u64, u64, Option<u64>),
+    longest: Vec<u64>,
+    /// The most a column digest holds: the column's layout read and parsed, and the
+    /// values of [`DIGEST_ROWS`] rows.
+    digest: u64,
+    /// What the build's ledger held beside the transposition (the digests, the
+    /// dictionary's resident part, the out-adjacency's statistics), and what was free.
+    held: u64,
+    available: u64,
+}
+
+impl std::fmt::Debug for Transposition<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Transposition")
+            .field("nodes", &self.nodes)
+            .field("blocks", &self.blocks)
+            .field("held", &self.held)
+            .field("available", &self.available)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The holders of a transposition's plan.
+const OUT: &str = "out-adjacency";
+const HELD: &str = "held from the out-adjacency";
+const COUNTS: &str = "item counts";
+const INDEX: &str = "index";
+const SPILLS: &str = "spill buffers";
+const LISTS: &str = "list buffers";
+const SEALING: &str = "graph identity";
+
+impl Transposition<'_> {
+    /// Bytes free in the build's ledger at the cut.
+    #[must_use]
+    pub fn available(&self) -> u64 {
+        self.available
+    }
+
+    /// The blocks of out-lists the counting pass reads at once on `threads` threads within
+    /// a ledger of `ledger` bytes, beside the item counts ([`Reversed::new`]).
+    fn counting(&self, threads: usize, ledger: u64) -> usize {
+        let counts = ItemCounts::bytes_for(u64::from(self.nodes), false);
+        let room = ledger.saturating_sub(self.held + self.reading.1 + counts);
+        sets(threads, self.blocks, room, self.block)
+    }
+
+    /// What the ledger of `ledger` bytes has free for the items once the counts are given
+    /// back, with the columns open and `sets` blocks of out-lists in flight.
+    fn room(&self, ledger: u64, sets: usize) -> u64 {
+        let held = self.held + self.reading.1 + self.columns.1;
+        ledger.saturating_sub(held + self.block * widen(sets))
+    }
+
+    /// The cut of the items on `threads` threads within a ledger of `ledger` bytes, with
+    /// `sets` blocks of out-lists in flight.
+    fn layout(&self, threads: usize, ledger: u64, sets: usize) -> Result<Layout, BuildError> {
+        let reading = self
+            .room(ledger, sets)
+            .saturating_sub(INDEX_BYTES * u64::from(self.nodes));
+        let work = Work {
+            reading,
+            // The blocks in flight are given back before the lists are finished.
+            after: reading + self.block * widen(sets),
+            batches: widen(threads) * self.batch,
+            lists: list_buffers(self.columns.0),
+            transposition: None,
+            identity: false,
+            rounding: self.rounding,
+        };
+        let values = self
+            .counts
+            .values()
+            .ok_or(BuildError::TooLarge("a node with 2^32 items or more"))?;
+        Layout::cut(
+            values,
+            self.nodes,
+            self.blocks,
+            work,
+            (self.events, self.costs),
+            &self.tuning,
+            threads,
+        )
+    }
+
+    /// The blocks of out-lists in flight while the items are sent to their buckets on
+    /// `threads` threads within a ledger of `ledger` bytes, and the cut of the items: as
+    /// many as the counting pass read, or fewer where the cut fits only with fewer, and
+    /// one at least. A larger ledger has as many or more blocks for the counting, and room
+    /// for every cut a smaller one fits.
+    ///
+    /// # Errors
+    ///
+    /// Those of a cut that fail on the counts alone, whatever the ledger.
+    fn filling(&self, threads: usize, ledger: u64) -> Result<(usize, Layout), BuildError> {
+        let mut sets = self.counting(threads, ledger);
+        loop {
+            let layout = self.layout(threads, ledger, sets)?;
+            if layout.fits() || sets == 1 {
+                return Ok((sets, layout));
+            }
+            sets -= 1;
+        }
+    }
+
+    /// The blocks in flight and the holders of [`filling`](Self::filling)'s cut, which
+    /// the build made before its checkpoint: a cut fails only on counts, never on a
+    /// budget.
+    fn holders(&self, threads: usize, ledger: u64) -> (usize, Holders) {
+        let (sets, layout) = self
+            .filling(threads, ledger)
+            .expect("the build made a cut of these counts");
+        (sets, layout.holders())
+    }
+
+    /// What the transposition holds on `threads` threads within a ledger of `ledger`
+    /// bytes, stage by stage, beside what the build held: the out-adjacency read, its
+    /// items counted, sent to their buckets and their lists finished, then the steps
+    /// that seal the graph. Every holder is exact, but what the build held in the
+    /// sealing stage: it still counts the out-adjacency's statistics, which are written
+    /// by then, so it is a bound there.
+    #[must_use]
+    pub fn needs(&self, threads: usize, ledger: u64) -> BuildNeeds {
+        let (sets, cut) = self.holders(threads, ledger);
+        let held = BuildNeed::exact(HELD, self.held);
+        let read = self.reading.1 + self.columns.1;
+        let index = BuildNeed::exact(INDEX, INDEX_BYTES * u64::from(self.nodes));
+        let in_flight = |sets: usize| BuildNeed::exact(IN_FLIGHT, self.block * widen(sets));
+        let (entries, data_bytes, events) = self.identity;
+        let longest = &self.longest[..threads.min(self.longest.len())];
+        let identity = identity::pass_bytes(
+            u64::from(self.nodes),
+            entries,
+            data_bytes,
+            events,
+            longest,
+            self.rounding,
+        );
+        // The steps after the lists, one at a time.
+        let sealing = identity.max(self.digest).max(widen(DICTIONARY_COPY));
+        let stage = |name, needs, arrays| BuildStage {
+            name,
+            needs,
+            arrays,
+        };
+        let items = self.counts_total();
+        BuildNeeds {
+            stages: vec![
+                stage(
+                    "reading",
+                    vec![held, BuildNeed::exact(OUT, self.reading.0)],
+                    0,
+                ),
+                stage(
+                    "counting",
+                    vec![
+                        held,
+                        BuildNeed::exact(OUT, self.reading.1),
+                        in_flight(self.counting(threads, ledger)),
+                        BuildNeed::exact(COUNTS, self.counts.bytes()),
+                    ],
+                    0,
+                ),
+                stage(
+                    "filling",
+                    vec![
+                        held,
+                        BuildNeed::exact(OUT, read),
+                        in_flight(sets),
+                        index,
+                        BuildNeed::exact(SPILLS, cut.spill),
+                        BuildNeed::exact(ITEMS, cut.items),
+                    ],
+                    2 + widen(threads),
+                ),
+                stage(
+                    "writing",
+                    vec![
+                        held,
+                        BuildNeed::exact(OUT, read),
+                        index,
+                        BuildNeed::exact(LISTS, cut.lists),
+                        BuildNeed::exact("lists being finished", cut.finishing),
+                    ],
+                    3,
+                ),
+                stage("sealing", vec![held, BuildNeed::exact(SEALING, sealing)], 0),
+            ],
+            working_bytes: items.saturating_mul(self.costs.item),
+            entries: items,
+        }
+    }
+
+    /// The items of every node together.
+    fn counts_total(&self) -> u64 {
+        self.counts
+            .values()
+            .into_iter()
+            .flatten()
+            .map(u64::from)
+            .sum()
+    }
 }
 
 /// Adds the in-adjacency to the directed graph in `sink`, a graph file that
@@ -749,7 +1063,8 @@ where
         progress,
     };
     progress.begin(Phase::Building, None);
-    let (transposed, _) = transpose_into(&mut writer, &columns, &cx)?;
+    let ledger = memory.available();
+    let (transposed, _) = transpose_into(&mut writer, &columns, &cx, ledger)?;
     progress.end(Phase::Building, widen(transposed.buckets));
     let added: Vec<String> = writer
         .entries()

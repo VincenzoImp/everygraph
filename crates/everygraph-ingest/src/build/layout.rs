@@ -71,6 +71,9 @@ pub(super) struct Work {
     pub(super) lists: u64,
     /// The columns the transposition reads, when the in-adjacency follows.
     pub(super) transposition: Option<u64>,
+    /// Whether the graph identity is computed from these lists: the out-adjacency's, not
+    /// the in-adjacency's.
+    pub(super) identity: bool,
     /// How the budget's pages round a buffer.
     pub(super) rounding: Rounding,
 }
@@ -212,14 +215,18 @@ impl Layout {
         };
         // The graph identity, computed from the lists written (`identity::compute`).
         let longest: Vec<u64> = longest.into_iter().map(|Reverse(l)| l).collect();
-        let identity = identity::pass_bytes(
-            u64::from(nodes),
-            items,
-            record_bound(items) + u64::from(nodes),
-            events.then_some(items),
-            &longest,
-            rounding,
-        );
+        let identity = if work.identity {
+            identity::pass_bytes(
+                u64::from(nodes),
+                items,
+                record_bound(items) + u64::from(nodes),
+                events.then_some(items),
+                &longest,
+                rounding,
+            )
+        } else {
+            0
+        };
         // The identity pass reads each part of the index and the whole `.events` section
         // into one buffer when the sink is not mapped: only wasm32 limits one.
         if index > identity::MAX_READ || events_section / 2 > identity::MAX_READ {
@@ -227,18 +234,19 @@ impl Layout {
                 "an index or .events section larger than one buffer of this target",
             ));
         }
-        // The transposition parses the index and the `.events` section whole (three times
-        // each, `read_section`) and holds one block of out-lists in flight at least. That
-        // is one block of the index: at most `BLOCK_ENTRIES` entries, or one list, in at
-        // most `BLOCK_NODES` lists, whose records take at most a byte per list beyond
-        // their bound.
+        // Until its own cut, its checkpoint, the transposition parses the index and the
+        // `.events` section whole (three times each, `read_section`) and counts its items
+        // (4 bytes a node) with one block of out-lists in flight at least. That is one
+        // block of the index: at most `BLOCK_ENTRIES` entries, or one list, in at most
+        // `BLOCK_NODES` lists, whose records take at most a byte per list beyond their
+        // bound.
         let transposition = transposition.map_or(0, |columns| {
             let list = longest.iter().max().map_or(0, |&l| l.min(u64::from(nodes)));
             let entries = items.min(BLOCK_ENTRIES.max(list));
             let lists = u64::from(nodes).min(widen(BLOCK_NODES));
             let read = record_bound(entries) + lists;
-            let (block, _) = block_bytes(entries, lists, read, columns, rounding);
-            block + 3 * index + events_section / 2 * 3
+            let block = block_bytes(entries, lists, read, columns, rounding);
+            block + 3 * index + events_section / 2 * 3 + 4 * u64::from(nodes)
         });
         // A bucket spilled is loaded and finished after the reads, with nothing resident.
         let spilled_cost = |b: usize| {
@@ -251,7 +259,7 @@ impl Layout {
             ("the adjacency index", index),
             ("the .events section", events_section),
             ("the graph identity", identity),
-            ("out-lists in flight", transposition),
+            ("the in-lists counted", transposition),
         ];
         let mut refused = steps
             .iter()
@@ -372,6 +380,11 @@ impl Layout {
             windows,
             costs,
         })
+    }
+
+    /// Whether it found no step too large for its memory.
+    pub(super) fn fits(&self) -> bool {
+        self.refused.is_none()
     }
 
     /// This cut, unless it found a step too large for its memory.

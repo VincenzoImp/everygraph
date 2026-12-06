@@ -222,7 +222,7 @@ pub struct BuildNeed {
 }
 
 impl BuildNeed {
-    fn exact(name: &'static str, bytes: u64) -> Self {
+    pub(super) fn exact(name: &'static str, bytes: u64) -> Self {
         Self {
             name,
             least: bytes,
@@ -254,9 +254,6 @@ pub struct BuildStage {
     /// The arrays its holders make, at most, that a page backend rounds up to its pages
     /// beyond what they reserve.
     pub arrays: u64,
-    /// Whether the build holds it before its cut, the checkpoint where it has counted the
-    /// input's distinct identifiers and the items of each node.
-    pub before_cut: bool,
 }
 
 /// What a build of a sampled input holds.
@@ -492,11 +489,10 @@ fn before(shape: &Shape, sizes: Sizes, threads: usize, through: Through) -> [Bui
             0
         }
     };
-    let stage = |name, needs, arrays, before_cut| BuildStage {
+    let stage = |name, needs, arrays| BuildStage {
         name,
         needs,
         arrays,
-        before_cut,
     };
     let [counted, filled] = mapped;
     [
@@ -504,7 +500,6 @@ fn before(shape: &Shape, sizes: Sizes, threads: usize, through: Through) -> [Bui
             "identifiers",
             vec![BuildNeed::exact(READING, read), digests, working],
             sets + 1,
-            true,
         ),
         stage(
             "counting",
@@ -515,7 +510,6 @@ fn before(shape: &Shape, sizes: Sizes, threads: usize, through: Through) -> [Bui
                 BuildNeed::exact(MAPPED, counted),
             ],
             sets + maps(counted) + 3,
-            true,
         ),
         stage(
             "filling",
@@ -526,9 +520,8 @@ fn before(shape: &Shape, sizes: Sizes, threads: usize, through: Through) -> [Bui
                 BuildNeed::exact(MAPPED, filled),
             ],
             sets + maps(filled) + 1,
-            false,
         ),
-        stage("writing", vec![digests, dictionary], 1, false),
+        stage("writing", vec![digests, dictionary], 1),
     ]
 }
 
@@ -707,6 +700,7 @@ impl Cut<'_> {
             batches: widen(threads) * sizes.batch,
             lists: list_buffers(sizes.columns),
             transposition: self.transposition,
+            identity: true,
             rounding: shape.rounding,
         };
         Layout::cut(
