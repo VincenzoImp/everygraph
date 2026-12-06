@@ -10,3 +10,4 @@ labels: type:feature, area:cli, P1, risk:low, size:S
 **Acceptance criteria**
 - [ ] `Provenance.finished` is taken after the write; a test checks it is not before the last byte's write.
 - [ ] One copy of each shared piece, in `everygraph-host`, used by both (PR #654 moved `now_ns` and `Machine` there); left: the ingest job's own `now_ns` (`crates/everygraph-ingest/src/native/job.rs`), and Python's `Table.top` (`crates/everygraph-py/src/table.rs`, a `BinaryHeap`), which uses the kernels' top-k under the ledger.
+- [ ] `everygraph_io::storage()` reports the free space of the drive on macOS too: the CLI plan lost it there when PR #712 deleted the CLI's own copy of `disk()`

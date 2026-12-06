@@ -29,5 +29,7 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - [ ] A build's plan counts the column-digest phase of `seal` before any work: at most `2 × layout + 8192 × width + 1040` bytes per column (PR #644; from f2-38)
 - [ ] A compressed input is sampled before its plain copy (`Sample::of`), so its plan has `sampled` figures and `MODEL_COMPRESSION_RATIO` / `MODEL_LINE_BYTES` go (`crates/everygraph-cli/src/plan.rs`; review of PR #712); `Sample` says explicitly when it is a model's guess
 - [ ] Tier-2 review (memory accounting)
+- [ ] `verify` inside `Graph::open` runs on the call's thread pool, not rayon's global registry of one thread per core (about 267 kB outside the ledger in the CLI test `the_smallest_budget_holds_the_open_graph_and_the_printed_rows`; found by PR #715), so box 2's commit can land without a larger slack
+- [ ] `BuildStage::before_cut` has no reader since PR #712: deleted; `Sample` says explicitly when its figures are a model's guess
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}

@@ -18,9 +18,9 @@ Left to this slice by slice 3 (a sentence of {{#f1-07-planner-v2}} 3b, verbatim;
 8. **Ingest** plans through the same stages and holders, with basis `sampled`, and its cut (where it has counted the input's distinct identifiers) is its checkpoint.
 
 **Acceptance criteria**
-- [ ] Ingest plans through the same stages and holders, basis `sampled`, with the cut as its checkpoint (`build/estimate.rs` went with PR #689); `crates/everygraph-cli/src/plan.rs`'s own planner, `Regime`, hand-written JSON, `OUTPUT_BYTES_PER_ENTRY` and `MODEL_COMPRESSION_RATIO` are deleted.
-- [ ] The plan, refusal and event documents validate against the schemas of docs/ux-contract.md: `plans_and_refusals_are_valid_against_the_closed_schemas` (crates/everygraph-engine/tests/planner.rs) runs and the Python tests check plans and events (both already true), and `AHEAD_OF_CODE` in crates/everygraph-cli/tests/support/schema.rs is empty (PR #712 removes it).
-- [ ] Tier-2 review, and a second review by Fable at medium effort (risk:high)
+- [x] Ingest plans through the same stages and holders, basis `sampled`, with the cut as its checkpoint (`build/estimate.rs` went with PR #689); `crates/everygraph-cli/src/plan.rs`'s own planner, `Regime`, hand-written JSON, `OUTPUT_BYTES_PER_ENTRY` and `MODEL_COMPRESSION_RATIO` are deleted. (PRs #689, #704, #712; `MODEL_COMPRESSION_RATIO` and `MODEL_LINE_BYTES` stay only for a compressed input before its copy, until {{#f1-39-ingest-holds-what-it-plans}} samples it)
+- [x] The plan, refusal and event documents validate against the schemas of docs/ux-contract.md: `plans_and_refusals_are_valid_against_the_closed_schemas` (crates/everygraph-engine/tests/planner.rs) runs and the Python tests check plans and events (both already true), and `AHEAD_OF_CODE` in crates/everygraph-cli/tests/support/schema.rs is empty (PR #712 removes it). (PR #712)
+- [x] Tier-2 review, and a second review by Fable at medium effort (risk:high) (PR #704: Opus and Fable, then a second Fable round; PRs #689 and #712: Opus)
 
 The build's own reservations that the reviews of PRs #704 and #707 found are {{#f1-39-ingest-holds-what-it-plans}}.
 
