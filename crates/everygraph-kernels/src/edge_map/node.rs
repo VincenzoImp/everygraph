@@ -847,7 +847,7 @@ impl<'g> NodeSet<'g> {
     /// keeps the list of the tasks, [`task_list_bytes`](Self::task_list_bytes)), and
     /// more than one task run in parallel; their values are then reserved under "node
     /// set tasks" ([`task_bytes`](Self::task_bytes) at most). The kept nodes stay in the
-    /// set.
+    /// set, and only their words stay marked.
     ///
     /// # Errors
     ///
@@ -877,6 +877,8 @@ impl<'g> NodeSet<'g> {
             .expect("more than one task");
         if kept == 0 {
             cut.unmark();
+        } else {
+            cut.unmark_empty();
         }
         Ok(Some((value, kept)))
     }
@@ -987,6 +989,13 @@ impl<'a, 'g> Cut<'a, 'g> {
     /// Removes every mark, once the tasks have taken every node.
     pub(crate) fn unmark(self) {
         self.marks.clear();
+    }
+
+    /// Removes the marks of the words that the tasks emptied, once they have run: one
+    /// walk on the calling thread, so that the passes after see only the words left.
+    fn unmark_empty(self) {
+        let words = self.words;
+        self.marks.retain(|w| words[w].load(Ordering::Relaxed) != 0);
     }
 }
 
@@ -1335,7 +1344,7 @@ mod tests {
     /// that start inside words of level 0); a full set reaches it, and a full set of
     /// `TASK_WORDS` words, one task, holds nothing. Each task takes its nodes, and they
     /// add up to the set. Tasks that keep some nodes leave them, and only them, in the
-    /// set.
+    /// set, and only their words marked.
     #[test]
     #[cfg_attr(miri, ignore = "sets of thousands of words")]
     fn tasks_reserve_at_most_their_bound() {
@@ -1385,6 +1394,15 @@ mod tests {
                 let kept = set.drain_tasks(most, keep, |(), ()| ()).unwrap();
                 let left: Vec<Node<'_>> = nodes.iter().copied().filter(|&v| odd(v)).collect();
                 assert_eq!(kept, Some(((), left.len() as u64)), "{case}");
+                // Only the words of the kept nodes stay marked.
+                let mut marked = Vec::new();
+                set.marks.retain(|w| {
+                    marked.push(w);
+                    true
+                });
+                let mut words: Vec<usize> = left.iter().map(|v| v.index() / 64).collect();
+                words.dedup();
+                assert_eq!(marked, words, "{case}");
                 let mut list = NodeList::new(&memory);
                 set.drain_into(&mut list).unwrap();
                 assert_eq!(list.as_slice().unwrap(), left, "{case}");

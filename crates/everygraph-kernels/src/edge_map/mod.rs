@@ -1502,9 +1502,22 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
             sum.and_then(|s| Ok(s.add(self.drive(group, Mode::Parallel, scratch, init, body)?)))
         };
         let (mut group, mut len, mut sum) = (None, 0, Ok(A::ZERO));
+        // Whether the lists of the 64 nodes of the last word seen hold at most
+        // `PART_ENTRIES` entries in all: then none of them is long, and their degrees are
+        // not read one by one.
+        let (mut word, n) = ((usize::MAX, false), self.nodes());
+        let entries = |v: u32| self.source.entry_offset(v);
         let kept = task.for_each(|v| {
-            if take == Take::Short && ix(self.degree(v).into()) > PART_ENTRIES {
-                return false;
+            if take == Take::Short {
+                let w = v.index() / 64;
+                if word.0 != w {
+                    let first = v.get() & !63;
+                    let end = first.saturating_add(64).min(n);
+                    word = (w, entries(end) - entries(first) <= PART_ENTRIES as u64);
+                }
+                if !word.1 && entries(v.get() + 1) - entries(v.get()) > PART_ENTRIES as u64 {
+                    return false;
+                }
             }
             let g = group.get_or_insert([v; N]);
             g[len] = v;
