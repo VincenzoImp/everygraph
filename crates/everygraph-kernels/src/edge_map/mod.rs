@@ -757,8 +757,8 @@ impl<S: Source> fmt::Debug for Plan<'_, '_, S> {
     }
 }
 
-/// The most nodes in a reduction block of a graph of `n` nodes: about [`BLOCKS`] blocks
-/// of that many, a power of two between [`MIN_BLOCK`] and [`MAX_BLOCK`].
+/// The most nodes in a reduction block of a graph of `n` nodes: about 4096 blocks of
+/// that many, a power of two between 64 and 4096.
 #[must_use]
 pub fn block_nodes(n: u32) -> u32 {
     n.div_ceil(BLOCKS)
@@ -766,13 +766,13 @@ pub fn block_nodes(n: u32) -> u32 {
         .clamp(MIN_BLOCK, MAX_BLOCK)
 }
 
-/// The most reduction blocks of a graph of `n` nodes. A block other than the last ends
-/// after `b` nodes ([`block_nodes`]), at most `⌊(n − 1) / b⌋` such blocks, or past
-/// `b · m / n` of the `m` entries, fewer than `n / b` such blocks. A driver call holds
-/// one partial value per block.
+/// The most reduction blocks of a graph of `n` nodes, `2 · ⌈n / b⌉ − 1` for blocks of at
+/// most `b` nodes ([`block_nodes`]). Besides the last, a block ends after `b` nodes, at
+/// most `⌊(n − 1) / b⌋` such blocks, or past `b · m / n` of the `m` entries, fewer than
+/// `n / b` such blocks. A driver call holds one partial value per block.
 #[must_use]
 pub fn blocks(n: u32) -> u32 {
-    (2 * n.div_ceil(block_nodes(n))).min(n)
+    (2 * n.div_ceil(block_nodes(n))).saturating_sub(1)
 }
 
 /// The most entries of a reduction block of `source` before its last list: those of
