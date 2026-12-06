@@ -472,18 +472,21 @@ fn a_build_is_admitted_in_one_reservation_and_gives_it_back() {
     // Without the in-adjacency, whose transposition takes what the budget leaves.
     input.options.in_adjacency = false;
     let m = machine();
-    let root = planner::process_ledger(512 << 20, Pages::HEAP).unwrap();
-    let plan = planner::build(&input, &m, &request(384 << 20, Force::default())).unwrap();
+    // Budgets in multiples of the least the build is admitted in, whatever it counts.
+    let least = admitted_least(&input, m.cores.get());
+    let root = planner::process_ledger(5 * least, Pages::HEAP).unwrap();
+    let plan = planner::build(&input, &m, &request(3 * least, Force::default())).unwrap();
     let (admitted, budget) = plan.admit(&root).unwrap();
-    assert_eq!(root.used(), 384 << 20);
+    assert_eq!(root.used(), 3 * least);
     // Another build: what is left is less than its budget.
     let (second, small) = plan.admit(&root).unwrap();
     assert!(second.budget() < plan.budget() && second.fits());
-    assert_eq!(root.used(), (384 << 20) + second.budget() - PROCESS_RESERVE);
+    assert_eq!(root.used(), 3 * least + second.budget() - PROCESS_RESERVE);
     drop(small);
-    let tight = planner::process_ledger(48 << 20, Pages::HEAP).unwrap();
-    let busy = Budget::within(&tight, 1 << 30, (47 << 20) - PROCESS_RESERVE).unwrap();
-    let within = planner::build(&input, &m, &request(48 << 20, Force::default())).unwrap();
+    // A ledger that another call leaves half the least: refused before any work.
+    let tight = planner::process_ledger(2 * least, Pages::HEAP).unwrap();
+    let busy = Budget::within(&tight, 1 << 30, 2 * least - least / 2 - PROCESS_RESERVE).unwrap();
+    let within = planner::build(&input, &m, &request(2 * least, Force::default())).unwrap();
     assert!(within.admit(&tight).unwrap_err().refusal().is_some());
     drop(busy);
     let made = |memory: &Memory, progress: &dyn everygraph_ingest::build::Progress| {
@@ -620,11 +623,13 @@ fn first_cut(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> (Op
     }
 }
 
-/// Builds complete at every budget from their smallest, where a rule of the cut binds:
+/// Builds complete at the least they name and at every budget above it, where a rule of
+/// the cut binds (the inputs of the review of #704; each budget is counted from the
+/// least, so the test holds whatever the ingest's plan counts):
 /// - a larger budget never refuses what a smaller one completes: the rows the counting
 ///   pass keeps mapped are kept past the cut only where the plan fits with them (text
-///   identifiers, directed, 4 threads, from 35,806,374 up; integers on 8 threads, from
-///   the least they reach their cut in up to past `--memory 51MB`);
+///   identifiers, directed, 4 threads, up to 2 MiB above the least; integers on 8
+///   threads, up to past the budget the refusal types, rounded up);
 /// - the budget named on one thread completes on one thread: the dictionary's working
 ///   set at the cut is the room it was built in (text identifiers on 4 threads);
 /// - past its cut a build has room for the largest round it loads from its spill files,
@@ -642,24 +647,25 @@ fn builds_complete_at_every_budget_from_their_least() {
     let block = 2_860_849;
     let (text, mut input) = build_keys(165_279, 263_232, block, true, "n");
     input.options.in_adjacency = false;
-    for budget in [35_806_374, 35_830_000, 36_500_000, 37_131_188, 37_131_189] {
-        done(&text, block, &input, 4, budget);
+    let (named, reach) = first_cut(&text, block, &input, 4);
+    let least = named.map_or(reach, |n| n.needs);
+    for above in [0, 1, 1 << 14, 1 << 19, 1 << 20, 1 << 21] {
+        done(&text, block, &input, 4, least + above);
     }
     let block = 1 << 20;
     let (text, input) = build_keys(270_000, 540_000, block, false, "");
     let (named, reach) = first_cut(&text, block, &input, 8);
     let least = named.map_or(reach, |n| n.needs);
+    // The budget a refusal types is rounded up to two digits (P-14): past it.
+    let typed = least.next_multiple_of(10_u64.pow(least.ilog10() - 1));
     for budget in [
         least,
         least + 1,
-        51_000_000,
-        51_500_000,
-        52_905_148,
-        53_000_000,
+        least.midpoint(typed),
+        typed,
+        typed + (2 << 20),
     ] {
-        if budget >= least {
-            done(&text, block, &input, 8, budget);
-        }
+        done(&text, block, &input, 8, budget);
     }
 
     let block = 4096;
