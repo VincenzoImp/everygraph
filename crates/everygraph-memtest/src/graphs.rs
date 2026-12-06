@@ -169,6 +169,18 @@ pub const FAMILIES: [Recipe; 8] = [
     },
 ];
 
+/// A path whose identifiers are spread out, `v × 2^20 + 1`. From 2^9 to 2^11 nodes its
+/// 1,022 to 4,094 identifiers are fewer than the dictionary looks at to choose their kind
+/// (`everygraph_ingest::ids::SAMPLE_SIZE`), so a copy of them grows with the graph: the
+/// nightly search found 38.7 B/node of it (issue #445).
+pub const SPARSE_PATH: Recipe = Recipe {
+    name: "sparse path",
+    degree16: 0,
+    chain_share: 1024,
+    stride: 1 << 20,
+    ..BASE
+};
+
 /// The `SplitMix64` step.
 pub(crate) fn splitmix(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);

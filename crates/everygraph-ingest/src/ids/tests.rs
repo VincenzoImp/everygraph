@@ -1233,6 +1233,57 @@ proptest! {
         check(&dict, column, &keys, order);
     }
 
+    /// Keys of 0 to 1,600 bytes from two letters, so that many share long prefixes, in
+    /// both layouts: every key is found; a key changed in one byte (around the
+    /// 512-byte reads of a comparison too), one byte longer or one shorter is found only
+    /// if it is a key; a prefix search gives what a scan of the sorted keys gives.
+    #[test]
+    fn long_keys_near_misses_and_prefixes_match_a_scan(
+        raw in proptest::collection::vec((0_usize..1600, any::<u64>()), 1..40),
+        slot_ordered in any::<bool>(),
+        changes in proptest::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8),
+        cuts in proptest::collection::vec((any::<prop::sample::Index>(), any::<prop::sample::Index>(), 0_usize..6), 1..8),
+    ) {
+        let make = |&(len, bits): &(usize, u64)| -> Vec<u8> {
+            (0..len).map(|i| b"ab"[usize::from(bits >> (i % 64) & 1 == 1 && i >= len / 2)]).collect()
+        };
+        let keys: Vec<In> = raw.iter().map(|r| In::Bytes(make(r))).collect();
+        let layout = if slot_ordered { Layout::SlotOrdered } else { Layout::Split };
+        let budget = Budget::new(1 << 28);
+        let column = ColumnType::Binary;
+        let dict = build(column, &keys, BuildOptions::default().with_layout(layout), &budget, &MemoryScratch);
+        check(&dict, column, &keys, IdOrder::Natural);
+        let expected = reference(KeyKind::Bytes, column, &keys, IdOrder::Natural);
+        let id_of = |k: &[u8]| expected.get(k).map(|&id| NodeId::new(id));
+        let mut near = Vec::new();
+        for (key, (at, byte)) in expected.keys().zip(changes.iter().cycle()) {
+            for pos in [at.index(key.len().max(1)), 511, 512, 513, key.len().saturating_sub(1)] {
+                if pos < key.len() {
+                    let mut k = key.clone();
+                    k[pos] = *byte;
+                    near.push(k);
+                }
+            }
+            near.push([key.as_slice(), b"a"].concat());
+            near.push(key[..key.len().saturating_sub(1)].to_vec());
+        }
+        for k in &near {
+            prop_assert_eq!(dict.lookup(Key::Bytes(k)).unwrap(), id_of(k));
+        }
+        let sorted: Vec<&Vec<u8>> = expected.keys().collect();
+        for (key, cut, limit) in cuts {
+            let key = sorted[key.index(sorted.len())];
+            let prefix = &key[..cut.index(key.len() + 1)];
+            let scan: Vec<NodeId> = sorted
+                .iter()
+                .filter(|k| k.starts_with(prefix))
+                .take(limit)
+                .map(|k| id_of(k).unwrap())
+                .collect();
+            prop_assert_eq!(dict.prefix_search(prefix, limit).unwrap(), scan);
+        }
+    }
+
     /// A cheap fuzz target: random bytes changed anywhere in the sections of small
     /// dictionaries of every layout. Opening and every look-up end in a value or an
     /// error — no panic, no abort — and an id found is always below `len`.

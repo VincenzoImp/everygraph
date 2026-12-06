@@ -423,9 +423,6 @@ pub(crate) fn resident_least(keys: u64, largest: Option<u64>, all: bool) -> u64 
     }
 }
 
-/// A buffer for one key read back.
-type KeyBuf = Vec<u8>;
-
 impl<'a, S: ByteSource> Dictionary<'a, S> {
     fn assemble(
         header: Header,
@@ -788,32 +785,39 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
             };
             return self.rank_to_id(rank).map(Some);
         }
-        let slot = self.mphf.eval(KeyHash::of(norm, self.header.hash_seed));
-        let width = self.header.kind.width();
-        let mut key = KeyBuf::new();
-        let id = match self.header.layout {
-            Layout::Split => {
-                let id = self.checked_id(read_u32(
-                    self.sec(Sec::SlotToId).expect("validated"),
-                    u64::from(slot),
-                )?)?;
+        let slot = u64::from(self.mphf.eval(KeyHash::of(norm, self.header.hash_seed)));
+        let found = match (self.header.layout, self.header.kind.width()) {
+            (Layout::Split, _) => {
+                let id =
+                    self.checked_id(read_u32(self.sec(Sec::SlotToId).expect("validated"), slot)?)?;
                 if verify {
-                    self.read_key_split(id, width, &mut key)?;
-                    if key != norm {
-                        return Ok(None);
-                    }
+                    let (keys, at, len) = self.key_place(id)?;
+                    (len == norm.len() && head_and_equal(keys, at, 0, norm)?.1).then_some(id)
+                } else {
+                    Some(id)
                 }
-                id
             }
-            Layout::SlotOrdered => {
-                let id = self.checked_id(self.read_record(slot, width, &mut key)?)?;
-                if key != norm {
-                    return Ok(None);
-                }
-                id
+            (Layout::SlotOrdered, Some(w)) => {
+                let mut record = [0_u8; MAX_FIXED_WIDTH + 4];
+                let record = &mut record[..w + 4];
+                self.sec(Sec::Records)
+                    .expect("validated")
+                    .read_at(slot * widen(w + 4), record)?;
+                let id = self.checked_id(u32_at(record, w))?;
+                (&record[..w] == norm).then_some(id)
+            }
+            (Layout::SlotOrdered, None) => {
+                let records = self.sec(Sec::Records).expect("validated");
+                let offsets = self.sec(Sec::RecordOffsets).expect("validated");
+                let (a, b) = read_offsets(offsets, slot, records.len(), 4)?;
+                // A key of another length is not compared, but the id is still checked.
+                let same = index(b - a - 4) == norm.len();
+                let (head, equal) = head_and_equal(records, a, 4, if same { norm } else { &[] })?;
+                let id = self.checked_id(u32::from_le_bytes(head))?;
+                (same && equal).then_some(id)
             }
         };
-        Ok(Some(NodeId::new(id)))
+        Ok(found.map(NodeId::new))
     }
 
     fn rank_to_id(&self, rank: u32) -> Result<NodeId, DictionaryError> {
@@ -825,58 +829,55 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         }
     }
 
-    /// Key of `id` in the split layout, normalized.
-    fn read_key_split(
-        &self,
-        id: u32,
-        width: Option<usize>,
-        out: &mut KeyBuf,
-    ) -> Result<(), DictionaryError> {
-        let keys = self.sec(Sec::Keys).expect("validated");
-        match width {
-            Some(w) => {
-                out.resize(w, 0);
-                keys.read_at(u64::from(id) * widen(w), out)?;
+    /// Where the normalized key of `id` is stored, in a hashed dictionary: the section,
+    /// the offset and the length.
+    pub(crate) fn key_place(&self, id: u32) -> Result<(&S, u64, usize), DictionaryError> {
+        let id = u64::from(id);
+        let width = self.header.kind.width();
+        Ok(match self.header.layout {
+            Layout::Split => {
+                let keys = self.need(Sec::Keys)?;
+                match width {
+                    Some(w) => (keys, id * widen(w), w),
+                    None => {
+                        let offsets = self.need(Sec::KeyOffsets)?;
+                        let (a, b) = read_offsets(offsets, id, keys.len(), 0)?;
+                        (keys, a, index(b - a))
+                    }
+                }
             }
-            None => {
-                let offsets = self.sec(Sec::KeyOffsets).expect("validated");
-                let (a, b) = read_offsets(offsets, u64::from(id), keys.len(), 0)?;
-                out.resize(index(b - a), 0);
-                keys.read_at(a, out)?;
+            Layout::SlotOrdered => {
+                let records = self.need(Sec::Records)?;
+                let slot = u64::from(self.checked_id(read_u32(self.need(Sec::IdToSlot)?, id)?)?);
+                match width {
+                    Some(w) => (records, slot * widen(w + 4), w),
+                    None => {
+                        let offsets = self.need(Sec::RecordOffsets)?;
+                        let (a, b) = read_offsets(offsets, slot, records.len(), 4)?;
+                        (records, a + 4, index(b - a - 4))
+                    }
+                }
             }
-        }
-        Ok(())
+        })
     }
 
-    /// Record of `slot` in the slot-ordered layout: its key into `out`, its id returned.
-    fn read_record(
-        &self,
-        slot: u32,
-        width: Option<usize>,
-        out: &mut KeyBuf,
-    ) -> Result<u32, DictionaryError> {
-        let records = self.sec(Sec::Records).expect("validated");
-        match width {
-            Some(w) => {
-                out.resize(w + 4, 0);
-                records.read_at(u64::from(slot) * widen(w + 4), out)?;
-                let id = u32_at(out, w);
-                out.truncate(w);
-                Ok(id)
-            }
-            None => {
-                let offsets = self.sec(Sec::RecordOffsets).expect("validated");
-                let (a, b) = read_offsets(offsets, u64::from(slot), records.len(), 4)?;
-                out.resize(index(b - a), 0);
-                records.read_at(a, out)?;
-                if out.len() < 4 {
-                    return Err(DictionaryError::Corrupt("a record shorter than its id"));
-                }
-                let id = u32_at(out, 0);
-                out.drain(..4);
-                Ok(id)
-            }
+    /// The bytes of every normalized key together, as the sections give them.
+    pub(crate) fn key_bytes(&self) -> u64 {
+        let n = self.header.n;
+        match (self.header.kind.width(), self.header.layout) {
+            (Some(w), _) => n * widen(w),
+            (None, Layout::Split) => self.sec(Sec::Keys).map_or(0, ByteSource::len),
+            (None, Layout::SlotOrdered) => self
+                .sec(Sec::Records)
+                .map_or(0, |r| r.len().saturating_sub(4 * n)),
         }
+    }
+
+    /// Key of `id` in the split layout, normalized.
+    fn read_key_split(&self, id: u32, out: &mut Vec<u8>) -> Result<(), DictionaryError> {
+        let (keys, at, len) = self.key_place(id)?;
+        out.resize(len, 0);
+        Ok(keys.read_at(at, out)?)
     }
 
     /// The normalized bytes of the key of `id` (8 big-endian bytes for integers, the
@@ -890,6 +891,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         if u64::from(id.get()) >= self.header.n {
             return Err(DictionaryError::UnknownId(id));
         }
+        out.clear();
         if let Some(d) = &self.dense {
             let rank = if self.header.renumbered {
                 self.checked_id(read_u32(self.need(Sec::IdToRank)?, u64::from(id.get()))?)?
@@ -900,20 +902,12 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 .select(rank)
                 .ok_or(DictionaryError::Corrupt("rank out of the bitmap"))?;
             let code = dense_base(self.header.column) + u64::from(bit);
-            out.clear();
             out.extend_from_slice(&code.to_be_bytes());
             return Ok(());
         }
-        let width = self.header.kind.width();
-        match self.header.layout {
-            Layout::Split => self.read_key_split(id.get(), width, out)?,
-            Layout::SlotOrdered => {
-                let slot =
-                    self.checked_id(read_u32(self.need(Sec::IdToSlot)?, u64::from(id.get()))?)?;
-                self.read_record(slot, width, out)?;
-            }
-        }
-        Ok(())
+        let (source, at, len) = self.key_place(id.get())?;
+        out.resize(len, 0);
+        Ok(source.read_at(at, out)?)
     }
 
     /// The key of `id`, in the type of the input column: hexadecimal and UUIDs as
@@ -943,7 +937,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
     {
         const GRAIN: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1 << 14).expect("> 0");
         let chunks = everygraph_core::par::map_ranges(index(self.header.n), GRAIN, |ids| {
-            let mut key = KeyBuf::new();
+            let mut key = Vec::new();
             for id in ids {
                 // `n` is below 2^32 (checked when the header was decoded).
                 let id = NodeId::new(u32::try_from(id).unwrap_or(u32::MAX));
@@ -1188,7 +1182,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                         let mut key = Vec::new();
                         for old in 0..n {
                             let id = NodeId::new(u32::try_from(old).expect("below 2^32"));
-                            self.read_key_split(id.get(), width, &mut key)?;
+                            self.read_key_split(id.get(), &mut key)?;
                             let new = permutation[index(old)];
                             let r = scatter.range_of(new);
                             Scatter::<'_, Sc>::encode(width, new, &key, &mut ranges[r]);
@@ -1293,6 +1287,39 @@ fn read_u64(source: &dyn ByteSource, i: u64) -> Result<u64, ReadError> {
     let mut b = [0_u8; 8];
     source.read_at(i * 8, &mut b)?;
     Ok(u64::from_le_bytes(b))
+}
+
+/// Bytes of a stored key compared per read, on the stack.
+const COMPARE_CHUNK: usize = 512;
+
+/// Reads the `head` bytes (at most 4) at `at` of `source` and compares the bytes after
+/// them with `key`, [`COMPARE_CHUNK`] bytes at a time: returns the head and whether they
+/// are `key`. The first read takes the head with the start of the key.
+fn head_and_equal(
+    source: &dyn ByteSource,
+    at: u64,
+    head: usize,
+    key: &[u8],
+) -> Result<([u8; 4], bool), DictionaryError> {
+    let mut chunk = [0_u8; COMPARE_CHUNK];
+    let first = (head + key.len()).min(COMPARE_CHUNK);
+    source.read_at(at, &mut chunk[..first])?;
+    let mut h = [0_u8; 4];
+    h[..head].copy_from_slice(&chunk[..head]);
+    let (start, rest) = key.split_at(first - head);
+    if chunk[head..first] != *start {
+        return Ok((h, false));
+    }
+    let mut next = at + widen(first);
+    for part in rest.chunks(COMPARE_CHUNK) {
+        let got = &mut chunk[..part.len()];
+        source.read_at(next, got)?;
+        if got != part {
+            return Ok((h, false));
+        }
+        next += widen(part.len());
+    }
+    Ok((h, true))
 }
 
 /// Offsets `i` and `i + 1` of an offsets section, checked before anything is

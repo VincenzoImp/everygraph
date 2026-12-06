@@ -22,7 +22,7 @@ use super::dense::{DenseBits, RankBitmap};
 use super::dict::{Dictionary, Header, Repr, SectionWriters};
 use super::hash::{FINE, FINE_BITS, KeyHash, index, top_bits};
 use super::kind::{
-    ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
+    ColumnType, Detector, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
 };
 use super::mphf::{Mphf, Part, PartError, build_part, part_bits_for};
 use super::scratch::{
@@ -308,44 +308,32 @@ pub fn build_dictionary<'a, Sc: Scratch>(
 }
 
 /// The kind of the column, from its first keys, and whether those keys allow the
-/// bitmap (integers in `0..2^32`).
+/// bitmap (integers in `0..2^32`). The keys are looked at as they are read, not kept.
 fn detect_from(source: &dyn KeySource) -> Result<(KeyKind, bool), DictionaryError> {
     let column = source.column();
-    let mut texts: Vec<Vec<u8>> = Vec::new();
-    let mut ints: Vec<Key<'static>> = Vec::new();
-    let done = AtomicBool::new(false);
+    let mut detector = Detector::new(column);
+    // Whether every key that is an integer is in `0..2^32`.
+    let mut dense = true;
     for chunk in 0..source.chunks() {
         let r = source.read_chunk(chunk, &mut |_, key| {
-            if texts.len() + ints.len() >= super::SAMPLE_SIZE {
-                done.store(true, Ordering::Relaxed);
+            if detector.is_full() {
                 return Err(DictionaryError::NotDense);
             }
-            match key {
-                Key::Int(v) => ints.push(Key::Int(v)),
-                Key::UInt(v) => ints.push(Key::UInt(v)),
-                Key::Bytes(b) => texts.push(b[..b.len().min(MAX_KEY_BYTES + 1)].to_vec()),
-            }
+            detector.add(key);
+            let mut buf = [0_u8; MAX_FIXED_WIDTH];
+            dense &= KeyKind::Integers
+                .normalize(column, key, &mut buf)
+                .is_none_or(|n| dense_index(column, n).is_some());
             Ok(())
         });
         match r {
             Ok(()) => {}
-            Err(DictionaryError::NotDense) if done.load(Ordering::Relaxed) => break,
+            Err(DictionaryError::NotDense) if detector.is_full() => break,
             Err(e) => return Err(e),
         }
     }
-    let sample = || {
-        ints.iter()
-            .copied()
-            .chain(texts.iter().map(|b| Key::Bytes(b)))
-    };
-    let kind = KeyKind::detect(column, sample());
-    let dense = kind == KeyKind::Integers
-        && sample().all(|k| {
-            let mut buf = [0_u8; MAX_FIXED_WIDTH];
-            kind.normalize(column, k, &mut buf)
-                .is_none_or(|n| dense_index(column, n).is_some())
-        });
-    Ok((kind, dense))
+    let kind = detector.kind();
+    Ok((kind, dense && kind == KeyKind::Integers))
 }
 
 fn collect<Sc: Scratch>(
@@ -354,23 +342,26 @@ fn collect<Sc: Scratch>(
 ) -> Result<(), DictionaryError> {
     source.begin()?;
     let stop = AtomicBool::new(false);
-    let one = NonZeroUsize::MIN;
-    let results = par::map_ranges(source.chunks(), one, |r| -> Result<(), DictionaryError> {
+    // The error of the first chunk that failed: one slot, however many chunks there are.
+    let failed: Mutex<Option<(usize, DictionaryError)>> = Mutex::new(None);
+    par::for_each_range(source.chunks(), NonZeroUsize::MIN, |r| {
         if stop.load(Ordering::Relaxed) {
-            return Ok(());
+            return;
         }
-        let mut worker = collector.worker()?;
-        let result = source.read_chunk(r.start, &mut |pos, key| worker.add(pos, key).map(|_| ()));
-        if result.is_err() {
+        let result = collector.worker().and_then(|mut worker| {
+            source.read_chunk(r.start, &mut |pos, key| worker.add(pos, key).map(|_| ()))
+        });
+        if let Err(e) = result {
             stop.store(true, Ordering::Relaxed);
+            let mut failed = lock(&failed);
+            if failed.as_ref().is_none_or(|(chunk, _)| r.start < *chunk) {
+                *failed = Some((r.start, e));
+            }
         }
-        result
     });
     source.end();
-    results
-        .into_iter()
-        .find_map(Result::err)
-        .map_or(Ok(()), Err)
+    let failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
+    failed.map_or(Ok(()), |(_, e)| Err(e))
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -461,6 +452,40 @@ impl<S: ByteSource> Run<S> {
 struct Sample {
     items: Buf<(KeyHash, u64, usize, usize)>,
     arena: Buf<u8>,
+}
+
+impl Sample {
+    fn key(&self, item: &(KeyHash, u64, usize, usize)) -> &[u8] {
+        &self.arena[item.2..item.2 + item.3]
+    }
+
+    /// Sorts the items by the order value: the key, or the position then the key.
+    fn sort(&mut self, order: IdOrder) {
+        let arena = &self.arena;
+        let key = |item: &(KeyHash, u64, usize, usize)| &arena[item.2..item.2 + item.3];
+        match order {
+            IdOrder::SortedKey => self.items.sort_unstable_by(|a, b| key(a).cmp(key(b))),
+            _ => self
+                .items
+                .sort_unstable_by(|a, b| (a.1, key(a)).cmp(&(b.1, key(b)))),
+        }
+    }
+
+    /// `buckets - 1` order values that cut the sample, sorted, into `buckets` equal
+    /// ranges.
+    fn splitters(&self, buckets: usize) -> Vec<Splitter<'_>> {
+        let mut out: Vec<Splitter<'_>> = (1..buckets)
+            .map(|b| {
+                let item = &self.items[b * self.items.len() / buckets];
+                Splitter {
+                    pos: item.1,
+                    key: self.key(item),
+                }
+            })
+            .collect();
+        out.dedup_by(|b, a| a.pos == b.pos && a.key == b.key);
+        out
+    }
 }
 
 /// Bytes a sample of `items` entries and `arena` key bytes holds.
@@ -923,7 +948,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         }
     }
 
-    fn build_hashed(self) -> Result<Dictionary<'a, Sc::Source>, DictionaryError> {
+    fn build_hashed(mut self) -> Result<Dictionary<'a, Sc::Source>, DictionaryError> {
         let width = self.kind.width();
         let sampled = widen(self.sample.items.len());
         let estimate = sampled << SAMPLE_BITS;
@@ -943,7 +968,19 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         let buckets = (estimate * record_c * 3)
             .div_ceil(task_bytes)
             .clamp(1, widen(self.sample.items.len()) + 1);
-        let splitters = self.splitters(index(buckets));
+        // Each bucket's write buffer, and its entries in the vectors of the phases.
+        let per_bucket = WRITE_BUFFER
+            + size_of::<Spill<Sc::Writer>>()
+            + size_of::<Sc::Source>()
+            + size_of::<Splitter<'_>>()
+            + 3 * 8;
+        let _bucket_buffers = Reservation::new(
+            self.accountant,
+            "id dictionary write buffers",
+            buckets * widen(per_bucket),
+        )?;
+        self.sample.sort(self.order);
+        let splitters = self.sample.splitters(index(buckets));
         let bucket_count = splitters.len() + 1;
 
         // Phase B: per unit, dedupe across runs, solve the unit's parts, and send each
@@ -965,11 +1002,6 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         )?);
         let mut unit_base: Vec<u32> = Vec::with_capacity(units + 1);
         let mut total = 0_u64;
-        let _bucket_buffers = Reservation::new(
-            self.accountant,
-            "id dictionary write buffers",
-            widen(bucket_count * WRITE_BUFFER),
-        )?;
         let mut bucket_spills = (0..bucket_count)
             .map(|_| Spill::new(self.scratch, "id dictionary order bucket"))
             .collect::<std::io::Result<Vec<_>>>()?;
@@ -1175,35 +1207,10 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         )
     }
 
-    /// `buckets - 1` order values that cut the sample into `buckets` equal ranges.
-    fn splitters(&self, buckets: usize) -> Vec<Splitter> {
-        let items = &self.sample.items;
-        let key = |i: usize| {
-            let (_, _, off, len) = items[i];
-            self.sample.arena[off..off + len].to_vec()
-        };
-        let mut order: Vec<usize> = (0..items.len()).collect();
-        match self.order {
-            IdOrder::SortedKey => order.sort_unstable_by_key(|&i| key(i)),
-            _ => order.sort_unstable_by_key(|&i| (items[i].1, key(i))),
-        }
-        let mut out: Vec<Splitter> = (1..buckets)
-            .map(|b| {
-                let i = order[b * order.len() / buckets];
-                Splitter {
-                    pos: items[i].1,
-                    key: key(i),
-                }
-            })
-            .collect();
-        out.dedup_by(|b, a| a.pos == b.pos && a.key == b.key);
-        out
-    }
-
-    fn bucket_of(splitters: &[Splitter], order: IdOrder, pos: u64, key: &[u8]) -> usize {
+    fn bucket_of(splitters: &[Splitter<'_>], order: IdOrder, pos: u64, key: &[u8]) -> usize {
         match order {
-            IdOrder::SortedKey => splitters.partition_point(|s| s.key.as_slice() <= key),
-            _ => splitters.partition_point(|s| (s.pos, s.key.as_slice()) <= (pos, key)),
+            IdOrder::SortedKey => splitters.partition_point(|s| s.key <= key),
+            _ => splitters.partition_point(|s| (s.pos, s.key) <= (pos, key)),
         }
     }
 
@@ -1213,7 +1220,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         fine_per_unit: usize,
         part_bits: u32,
         unit_bits: u32,
-        splitters: &[Splitter],
+        splitters: &[Splitter<'_>],
         grant: Reservation<'a>,
     ) -> Result<(UnitOut<'a>, Reservation<'a>), DictionaryError> {
         let fixed = self.kind.width();
@@ -1425,9 +1432,10 @@ fn refused(accountant: &dyn MemoryAccountant) -> DictionaryError {
     ))
 }
 
-struct Splitter {
+/// A boundary between two phase-C buckets: a key of the sample and its position.
+struct Splitter<'s> {
     pos: u64,
-    key: Vec<u8>,
+    key: &'s [u8],
 }
 
 struct UnitOut<'a> {

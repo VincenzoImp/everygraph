@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use everygraph_core::par;
 
 use everygraph_memtest::counting::Counting;
-use everygraph_memtest::graphs::{FAMILIES, Recipe};
+use everygraph_memtest::graphs::{FAMILIES, Recipe, SPARSE_PATH};
 use everygraph_memtest::ops::{Input, Kernel, OPS, Op, Regime, known};
 use everygraph_memtest::probe::{
     Boundary, Declared, Outcome, Run, alone, measure, refuse_each, top_slope, warm_up,
@@ -45,8 +45,8 @@ const SIZES: [u32; 3] = [1 << 12, 1 << 14, 1 << 16];
 /// O(n / 256) buffers).
 const SLOPE_LIMIT: f64 = 1.0;
 
-/// Most untracked bytes of any run: the dictionary's key sample (about 250 KB, before
-/// its first reservation) is the largest.
+/// Most untracked bytes of any run: an ingest's, outside its known phases, is the
+/// largest (up to about 370 KB on `sparse text ids` at 2^12 nodes, the PR of #445).
 const UNTRACKED_LIMIT: u64 = 512 << 10;
 
 /// Most heap a refusal below the declared minimum may allocate: a refusal before any
@@ -141,6 +141,30 @@ fn untracked_heap_does_not_grow_with_the_graph() {
     alone(|| {
         let dir = Dir::new("slope");
         let failures = slopes(&OPS, &FAMILIES, &SIZES, &dir.0);
+        assert!(failures.is_empty(), "{failures:#?}");
+    });
+}
+
+/// The dictionary looks at the first 4,096 identifiers to choose their kind. Below that
+/// many, a copy of them grew with the graph before any reservation (issue #445): the
+/// slope test fails on a graph with fewer identifiers at each of its sizes.
+#[test]
+fn the_dictionary_holds_no_untracked_heap_while_it_chooses_the_kind() {
+    alone(|| {
+        let dir = Dir::new("kind");
+        let failures = slopes(
+            &[Op::Dictionary],
+            &[
+                SPARSE_PATH,
+                Recipe {
+                    name: "sparse text path",
+                    text: true,
+                    ..SPARSE_PATH
+                },
+            ],
+            &[1 << 9, 1 << 10, 1 << 11],
+            &dir.0,
+        );
         assert!(failures.is_empty(), "{failures:#?}");
     });
 }
