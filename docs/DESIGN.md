@@ -156,8 +156,8 @@ The map's super-level rule is our heuristic; no prior art was found for it.
 ```
 
 **The rule that holds it together:** every physical choice changes time and bytes, never
-bits (D14). It holds because reduction blocks are cut by node count, lists are whole, and
-every source hands out the same lists.
+bits (D14). It holds because reduction blocks are cut by the graph's offsets alone (node
+count and entries), lists are whole, and every source hands out the same lists.
 
 - **The operation registry** (D28, [ADR 0032](adr/0032-operation-registry.md)): one entry
   per operation, beside its kernel, collected by the `everygraph-engine` crate above
