@@ -51,11 +51,11 @@ own.
 
 ### Fuzzing
 
-Code that parses bytes has a fuzz target (`docs/WORKER.md` § 3, issue #191) in a `fuzz/`
+Code that parses bytes has a fuzz target (`docs/WORKER.md` § 3) in a `fuzz/`
 package of its crate, with its corpus committed under `fuzz/corpus/TARGET`. A crash leaves
 its input under `fuzz/artifacts/TARGET`; the fix commits it to the corpus. Code that
 writes has a fault-injection sweep (`everygraph_io::faults`). The commands, the bounds of
-each run and the checks around the targets moved to `docs/checks.md`, "Fuzzing".
+each run and the checks around the targets are in `docs/checks.md`, "Fuzzing".
 
 ### Mutation testing
 
@@ -67,7 +67,7 @@ missed mutants per crate, each killed by a new test or explained. Capacity arith
 mutated: a survivor that makes a reservation smaller than what it covers is a test gap.
 Arid code is excluded by a pattern with its reason in `.cargo/mutants.toml`, never by
 `#[mutants::skip]` in product code. The commands (`tools/mutants.sh`), the pinned version
-and the details moved to `docs/checks.md`, "Mutation testing".
+and the details are in `docs/checks.md`, "Mutation testing".
 
 ## CI
 
@@ -96,7 +96,7 @@ a push to a pull request starts only `docs.yml`. The workflows follow these rule
 A failed scheduled run opens an issue; close it with the fix. Third-party actions are
 pinned to a commit, with the version in a comment; workflows get `contents: read` and
 nothing else unless a job needs more. The `issue` job, the caches, the permissions, the
-checks of the checks and the wasm32 builds moved to `docs/checks.md`, "CI".
+checks of the checks and the wasm32 builds are in `docs/checks.md`, "CI".
 
 ## Clean code and honest numbers
 
@@ -109,11 +109,10 @@ and the other unused-code warnings are errors under `-D warnings`. Every `allow`
 its reason in a comment beside it.
 
 **Nothing unused, nothing duplicated.** A pull request leaves behind no unused dependency
-(`cargo machete` reports nothing for the product crates; run it yourself, CI does not
-yet), no public item
-whose only caller is a test, no second copy of a helper (move it to the crate both
-callers depend on), no old implementation beside its replacement, and no branch, scratch
-directory or prototype once the product has the feature. There is no line limit: the
+(`cargo machete` reports nothing; `tools/gate.sh` and the `lint` job of CI run it), no
+public item whose only caller is a test, no second copy of a helper (move it to the crate
+both callers depend on), no old implementation beside its replacement, and no branch,
+scratch directory or prototype once the product has the feature. There is no line limit: the
 question is whether each piece serves a needed feature in its simplest form.
 
 **Tests.** A test earns its place by the faults it would catch (`docs/WORKER.md` § 5).
@@ -237,7 +236,7 @@ To add one, in a single pull request:
    The pull request gets the independent review that CLAUDE.md § 4 requires.
 
 `everygraph-core` stays free of `unsafe`; disjoint parallel writes go through the safe
-`par::scatter` (#189). The Python bindings forbid `unsafe` in their own code (PyO3 generates the
+`par::scatter`. The Python bindings forbid `unsafe` in their own code (PyO3 generates the
 glue); the browser bindings (#108) are where it is expected next.
 
 ## Comments and documents
@@ -279,8 +278,8 @@ the other crates nothing checks it yet.
 
 ### What dependencies do at build time
 
-Moved to [docs/dependencies.md](docs/dependencies.md): the audit of every build script
-and procedural macro in `Cargo.lock`. A pull request that adds a crate with a build
+[docs/dependencies.md](docs/dependencies.md) holds the audit of every build script and
+procedural macro in `Cargo.lock`. A pull request that adds a crate with a build
 script or a macro, or a `cargo update` that changes what one does, updates its row there.
 
 ## Licensing and review

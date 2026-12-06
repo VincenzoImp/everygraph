@@ -43,8 +43,11 @@ follow [CONTRIBUTING.md](CONTRIBUTING.md).
   date in [design/DECISIONS.md](design/DECISIONS.md).
 - **The work** is the set of issue files under `plan/issues/`, published as GitHub
   issues. New ideas become issue files before they become code.
-- **Changes** reach `main` through pull requests, one per issue, merged when the checks
-  pass and the review required by [CLAUDE.md § 4](CLAUDE.md) has no open findings.
+- **Changes** reach the `dev` branch through pull requests, one per issue. The
+  coordinator merges them with `tools/merge.sh` when the review required by
+  [CLAUDE.md § 4](CLAUDE.md) has no open findings and the checks pass on the merged
+  result. `tools/promote.sh` then moves `main` to the newest `dev` commit whose CI run is
+  green.
   Rules for contributors are in [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Conduct** follows [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Its "community leaders"
   are, today, the owner.
@@ -88,7 +91,7 @@ None of this applies yet; it is the plan for when people join.
   takes part in decisions.
 - **Release rights** — the credentials to publish to crates.io, PyPI and npm and to tag a
   release — are held by **at least two people before 0.1** is released, so that the
-  project can ship a fix if one of them is unavailable.
+  project can ship a fix if one of them is unavailable (issue #115).
 - **Decisions** among maintainers are by consensus in the pull request or issue concerned.
   Where there is none, the owner decides until the project has a neutral home.
 - A maintainer who has been inactive for a year becomes emeritus, and their access is
