@@ -6,7 +6,7 @@ labels: type:feature, area:map, P0, risk:medium, size:M, later
 **Why.** `reveal=` is required when a map is written for sharing, with `"full"` or `"summary"` (`design/DECISIONS.md`, "What a shared map reveals"). The decision is right, but "summary" is not specified, and as the tile format stands it is not safe (`docs/research/sota-human-factors.md` § 3):
 - tiles hold individual nodes (id, degree, tree path) and per-node adjacency ({{#m5-02-tile-format}}); without ids that is still a naively anonymized topology, and naive anonymization fails — Narayanan and Shmatikov re-identified 30.8% of the mapped users of an anonymized Twitter graph from Flickr data, at 12.1% error (S&P'09);
 - exact counts with exact parent totals reveal any single hidden child by subtraction;
-- provenance (path as given, modification time, input digest, fine inside a local `.eg`) becomes a leak if "About this map" copies it into a shared `.egmap`; m5-13's attribute summaries and time slider add channels.
+- provenance (path as given, modification time, input digest, fine inside a local `.eg`) becomes a leak if "About this map" copies it into a shared `.egmap`; attribute layers ({{#m5-03-tile-builder}}) add a channel, and the time slider of {{#m5-13-attribute-overlays}} will add one in 0.2.
 
 Decided 2026-11-25, in v0.1, before the tile format freezes (`docs/research/README.md` H1).
 
@@ -14,7 +14,7 @@ Decided 2026-11-25, in v0.1, before the tile format freezes (`docs/research/READ
 - [x] What a summary map holds, written into `docs/spec/egmap.md` § 7 ({{#m5-02-tile-format}}): no node-level entities, no per-node adjacency, no search index, no node attributes; the reader and the writer refuse nodes and node-level arrays when the section table's `summary k` is set
 - [ ] Regions with fewer than k nodes merged into the existing `aggregate` region kind — merging, not hiding a number, so "parent = sum of shown children" stays exact and nothing is left to subtract
 - [ ] Inter-region edge aggregates below k merged into "other", with totals that stay consistent
-- [ ] Provenance reduced to a label; attribute summaries and the time slider off unless asked for ({{#m5-13-attribute-overlays}})
+- [ ] Provenance reduced to a label; attribute layers off unless asked for; the rule is written so that 0.2's time slider ({{#m5-13-attribute-overlays}}) follows it with no format change
 - [ ] k written in the file's metadata and in the caption ("groups under k hidden"); its default and its name chosen here, recorded in `design/DECISIONS.md`
 - [ ] The export path of {{#m5-09-static-export}} (`--reveal summary`, `reveal="summary"`) writes exactly this
 - [ ] Secondary suppression (r10 P1; hundepool-2026-sdchandbook § 5.3): every merged group itself holds ≥ k nodes and ≥ 2 members, else it is recoverable by subtraction. Detect blocks of density 0 or 1 (every pair known) and hubs that dominate a small region's volume (dominance check, § 4.2.1; liu-2008-identity), and merge them too

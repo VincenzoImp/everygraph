@@ -58,6 +58,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [ ] The measured peak of a run record and the plan's peak count the same memory (P-9): today the measured peak (`run_on.peak()`) counts only the ledger while the plan's peak includes the memory outside the ledger, so `estimate_error` is about -150% on every small read and call (review of PR #712)
 - [ ] Every read sends `plan` first and ends with `error` or `result`: a compressed input sends `phase reading` before its plan, and a read served from the cache sends no events (review of PR #712)
 - [ ] Tier-2 review, and a second review by Fable at medium effort (risk:high)
+- [ ] Calls that write (a stored result, `export`, `save`, `compact`, a materialized view) check P-5's disk checks before any work: their scratch and output upper bounds against the free space of the directories they write, refused with `InsufficientDisk` (exit status 4) naming the directory and the bytes; the plan shows the scratch and output it counts (P-5, P-18; the ingest's own checks are {{#f1-39-ingest-holds-what-it-plans}}'s; 2026-12-06)
 - [ ] `docs/ux-contract.md` G-16 says that an operation that fails before it has a plan (an argument, the output in the way, rows that do not parse) emits only its `error` event, as calls and `eg.read` do (PR #712)
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6, P-11 (the default budget) and P-22 (the checkpoint refusal); ADR 0031 and ADR 0011; `docs/research/planner-review-2026-12/review.md` § 4 (how to know the planner is right).

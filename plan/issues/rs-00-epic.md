@@ -21,6 +21,7 @@ Tracking issue for the research tracks (REPORT § 9.5).
 - {{#rs-06-review-batch-c}}: the last experiments of the review of 2026-12 (generality, r3 E1, Icebug); it decides {{#f3-02-leiden-schedule}}.
 - {{#rs-07-direct-reads-macos-windows}}: direct reads on macOS and Windows, only with a measured gain.
 - {{#rs-08-ego-and-alluvial-views}}: a local ego view and an alluvial comparison of partitions, only with evidence of value.
+- {{#rs-09-past-1e10-edges}}: routes past 10^10 edges for frontier kernels, Leiden and the map (ROADMAP goal 3).
 - Also here: {{#m9-05-gpu-layout}}, {{#m7-07-distance-index}}, {{#m1-16-codec-0124}}, {{#m2-20-archival-codec}}.
 
 **Exit criteria**

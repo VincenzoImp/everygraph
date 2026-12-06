@@ -41,3 +41,5 @@ labels: type:feature, area:engine, P0, risk:medium, size:L, lab-evidence
 **Depends on** {{#m2-04-arrays-accountant}}, {{#m3-01-edge-map}}
 
 **Design reference (decided 2026-11-25, `design/DECISIONS.md`).** Approved defaults (`design/preview/choices.md` A5, `cli.md` Choice 4): all physical cores and half of free memory unless told otherwise; the plan is always shown before a long operation, in the form typeset in `design/preview/style/terminal.html` ("From a file to a map") and `notebook.html` (the plan card).
+
+Not met when this issue closed: the disk checks of P-5 (`InsufficientDisk`) are boxes of {{#f1-39-ingest-holds-what-it-plans}} (ingest) and {{#f1-36-planner-v2-leftovers}} (calls that write) (2026-12-06).

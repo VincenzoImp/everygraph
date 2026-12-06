@@ -27,6 +27,8 @@ labels: type:feature, area:community, P1, risk:medium, size:L, later
 **Acceptance criteria**
 - [ ] The phase profile is in FINDINGS with its result file.
 - [ ] Each step above is closed by an interleaved A/B (ratio and graphs stated) or written down with its cause and a follow-up issue.
+- [ ] The official table of deterministic against fast Leiden that FINDINGS § M1-04 assigns to this issue (`79446ebc88b2:bench/specs/det-leiden.toml`, never run): det ÷ fast at 1, 4 and 16 threads on lj, orkut, twitter-sym and Friendster, idle machine, result file (2026-12-06)
+- [ ] The heavy-vertex rule of the fast mode (FINDINGS § M1-03: vertices with k_u > θ·2m visited by one thread after the parallel sweep, θ = 0.001), shipped with no measured cost and no ADR: its cost measured on lj, orkut and Friendster, θ at 0.01 and 0.001, and on a non-social graph; the rule and θ written into the ADR that defines the modes (2026-12-06)
 - [ ] The official window ({{#f3-99-close}}) records production Leiden against GVE-Leiden, NetworKit ParallelLeiden and PLM like for like (threads, precision, iterations), and every gap is in the F3 report with its cause.
 
 **Depends on** {{#f3-02-leiden-schedule}}, {{#m4-05-quality-gates}}

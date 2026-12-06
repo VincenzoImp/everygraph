@@ -24,6 +24,7 @@ labels: type:feature, area:map, P0, risk:medium, size:M
 - [ ] Fixture files cover every reserved name, the second-level table and the unknown-code case; the Rust reader, `tools/egmap.py` and the official PMTiles JS and Python clients open them (`tools/check_egmap_readers.py`)
 - [ ] A file with more arrays than the 16 KiB head can list writes and reads through second-level tables (a test that failed before: C24)
 - [ ] `order.map` and `order.inverse` are inverse permutations in every written file; `verify` checks it
+- [ ] The reader exposes `source.graph` and a function that compares it with an open `.eg`'s graph identity (`eg-container.md` § 6); a test shows that a map built from one graph does not match another and still matches its graph after the graph file is re-encoded. Nothing reads the digest today; the refusal is {{#m5-08-live-mode}}'s (2026-12-06)
 - [ ] The container fuzz target of the payload and the section table covers the new parts ({{#m2-30-fuzz-ci}})
 - [ ] The spec header no longer says the code implements an older version, except for the items {{#f4-01-egmap-freeze}} still holds
 - [ ] Tier-2 review (on-disk format)

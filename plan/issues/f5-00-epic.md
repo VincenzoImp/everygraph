@@ -13,7 +13,8 @@ Tracking issue for milestone F5.
 - Python: {{#f5-01-python-core}}, {{#m6-03-arrow-interop}}, {{#m6-04-in-memory-constructors}}, {{#m6-05-import-export}}, {{#m6-09-api-gaps}}, {{#m2-37-columns-by-position}}
 - Packages and the public API: {{#f5-02-api-stability}} (the wheels are built in F2, {{#m6-02-wheels}})
 - The `.eg` freeze: {{#m2-36-format-freeze}} (its decisions were taken in F1)
-- Command line: {{#m8-12-cli-rest}} (`map`, `open`, `doctor`, stopping, completions)
+- Command line: {{#m8-12-cli-rest}} (`doctor`, stopping, completions; `map` and `open` are F4's, {{#f4-04-map-entry-points}})
+- Rust: {{#f5-06-rust-embedding-api}} (the embedding API of `docs/api-sketch.md` § 4 over the registry)
 - Map out of the engine: {{#f5-03-map-export-gephi}}
 - Documentation (quickstart included): {{#m8-02-docs-site}}, {{#m8-16-previews-follow-contract}}, {{#m8-14-brand-files}}
 - Evidence: {{#m8-03-public-benchmarks}}, {{#m8-04-showcase-wikipedia}}, {{#f5-04-v01-acceptance}}

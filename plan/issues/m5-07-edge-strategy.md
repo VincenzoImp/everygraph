@@ -11,12 +11,12 @@ labels: type:feature, area:viewer, P0, risk:high, size:L, lab-evidence, later
 - [ ] On-demand ego edges for the selected node or region from the per-node adjacency section (static) or the engine (live)
 - [ ] Hub handling: degree-capped drawing with an explicit "+k more"
 - [ ] Shown vs omitted weight displayed for every view
-- [ ] The "strongest links" ribbons take their width from coupling (weight relative to the two regions' volumes), not raw count: with links drawn, readers follow link length and width (fabrikant-2004-network: width overrides distance, r = .05), and on lj raw-count ribbons mostly touch the largest region (r10 M4; `design/DECISIONS.md` "Connections with nothing selected"). A visible change: preview first
-- [ ] The overview without selection, as decided (`design/DECISIONS.md`, "Connections with nothing selected"; `design/preview/style/overview.html`): the Connections panel (edges inside against between, the most tightly coupled pairs), a per-region external-weight glyph, the key of an unnamed region, and "showing X% of inter-region weight" on the strongest-links layer. The matrix of the current parent's children comes after 0.1: {{#x-ui-02-coupling-matrix-icicle}}
+- [ ] The "strongest links" ribbons as decided (`design/DECISIONS.md`, "Connections with nothing selected"; `design/preview/style/overview.html`): each total between two regions is a filled ribbon with no outline, never a stroked line, its width from that total, in ink at 37 % (dark) and 50 % (light). A width from coupling (weight relative to the two regions' volumes; r10 M4, fabrikant-2004-network) is not the decision: it is a visible change that needs a preview and a new row first (2026-12-06)
+- [ ] The overview without selection, as decided (`design/DECISIONS.md`, "Connections with nothing selected"; `design/preview/style/overview.html`): the Connections panel (edges inside against between, the most tightly coupled pairs), a per-region external-weight glyph, the key of an unnamed region, and "showing X% of the edges between regions" on the strongest-links layer. The matrix of the current parent's children comes after 0.1: {{#x-ui-02-coupling-matrix-icicle}}
 
 **Acceptance**
 - The evaluation tasks from {{#m1-06-edge-rendering}} ("which regions does X bridge", "what are the strongest ties of this community", "is this node a hub", "which regions are most tightly coupled") run on lj and orkut in agent sessions under the protocol of {{#m5-06-viewer-ux}}; failures filed as issues; no success rate claimed. A session with people is advisable after 0.1, not a gate
-- No frame draws more edges than the cap the adaptive control set for it (test), and the shown and omitted weights in the caption equal the file's values exactly (test)
+- No frame draws more edges than the cap in force (on a software renderer the decided 600; `design/DECISIONS.md`, "The viewer without a usable GPU") (test), and the shown and omitted weights in the caption equal the file's values exactly (test)
 - Selection-to-edges latency from a static file recorded by {{#m5-11-perf-accessibility}}
 
 **Depends on** {{#m1-06-edge-rendering}}, {{#m5-05-viewer-core}}

@@ -39,5 +39,7 @@ labels: type:docs, area:bench, P0, risk:medium, size:L, lab-evidence, later
 - [ ] The matrix tables of {{#f5-04-v01-acceptance}} are in the report.
 - [ ] A one-command kit with dataset fetchers reproduces the tables. A run of the kit on a GitHub runner gives the same rankings and ratios within their published intervals; absolute times are not compared.
 - [ ] No number in the README or the launch post is absent from the report.
+- [ ] Every official result file carries the machine fingerprint r7 § 5.2 lists: energy-performance preference, scaling driver, effective frequency, temperatures, THP fallbacks, drive firmware, SMT state and boost setting, beside the drive state of {{#m1-21-drive-state}}; the report refuses a row without it (2026-12-06)
+- [ ] A steady-state check once per case (barrett-2017-warmup, traini-2023-steadystate): the per-iteration times of each published case are tested for a trend before the warm-up is cut, and a case that never reaches a steady state is reported as such (2026-12-06)
 
 **Depends on** {{#m3-12-perf-tracking}}, {{#f1-09-validation-matrix}}, {{#m4-04-ooc-leiden}}, {{#m5-03-tile-builder}}

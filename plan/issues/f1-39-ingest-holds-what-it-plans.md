@@ -31,5 +31,6 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - [ ] Tier-2 review (memory accounting)
 - [ ] `verify` inside `Graph::open` runs on the call's thread pool, not rayon's global registry of one thread per core (about 267 kB outside the ledger in the CLI test `the_smallest_budget_holds_the_open_graph_and_the_printed_rows`; found by PR #715), so box 2's commit can land without a larger slack
 - [ ] `BuildStage::before_cut` has no reader since PR #712: deleted; `Sample` says explicitly when its figures are a model's guess
+- [ ] The disk checks of P-5 (`docs/ux-contract.md` § 3.1): before any work, the build checks the upper bound of its scratch estimate against the free space of the scratch directory and the upper bound of its output against the output directory, and refuses the first that fails with `InsufficientDisk`, exit status 4, naming the directory and the bytes; a disk that fills during the run is `InsufficientDisk` too. Python has the class and no Rust code raises it; {{#m3-02-planner}} closed without it. Tests: the fault injection of § 8 ("each of the three checks of P-5 fails in turn") with a small scratch quota (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}
