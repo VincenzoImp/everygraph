@@ -146,11 +146,3 @@ ingest = ["--duplicates", "collapse"]
 #   budgets_up_to  the largest budget it covers
 #   issue, cause   the issue that holds the cause, and the cause
 
-[[known]]
-guarantee = "the process within its budget"
-os = "darwin"
-graphs = ["com-youtube", "web-google", "roadnet-ca"]
-ops = ["pagerank", "wcc"]
-budgets_up_to = "128M"
-issue = "#573"
-cause = "the peak resident size on macOS, measured and not enforced, is 0-18 MiB over budgets of 31-81 MiB: 19 or 20 cells on every run since 2026-12-01 (f2-28-macos-small-budgets)"

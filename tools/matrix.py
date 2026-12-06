@@ -11,7 +11,8 @@ where the budgets are, then runs each cell in a process of its own with
 peak is the operating system's: on Linux, where `systemd-run --user` works, the cgroup's
 `memory.peak` and its anonymous part under `MemoryMax` = the budget (through
 `everygraph-bench measure`, as the harness runs it); elsewhere the peak resident memory
-of the child (`wait4`) on macOS and Linux, and its peak commit charge on Windows
+of the child (`wait4`) on macOS and Linux, on macOS with its footprint
+(`proc_pid_rusage`), and its peak commit charge on Windows
 (`GetProcessMemoryInfo`), where the child runs in a job object whose limit on the commit
 of all its processes is the budget. Each cell also writes the peak it read of itself beside its ledger's
 peak (`cell.process`). At the end it prints `everygraph-bench matrix report`.
