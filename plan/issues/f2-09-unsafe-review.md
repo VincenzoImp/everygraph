@@ -17,3 +17,5 @@ labels: type:infra, area:engine, P2, risk:medium, size:S
 - [ ] Miri runs the tests of the modules with `unsafe` nightly.
 
 **Depends on** {{#m0-02-ci}}, {{#f0-11-close}}
+
+Found by PR #684 (the `unsafe` list from the code): the Miri test of `crates/everygraph-io/src/heap.rs` (`cargo +nightly miri test -p everygraph-io --lib heap::`) is named by its module header but no job of `ci.yml` and no `tools/gate.sh --miri` step runs it.
