@@ -54,14 +54,15 @@ if part planner; then
     cargo test --release --locked --no-run -p everygraph-oracle --test seeded_bugs
     cargo test --release --locked --no-run -p everygraph-engine --test planner
 fi
-ORACLE="$ROOT/target/release/everygraph-oracle"
+RELEASE="${CARGO_TARGET_DIR:-$ROOT/target}/release"
+ORACLE="$RELEASE/everygraph-oracle"
 
 step "Corpus: CI tier"
 rm -rf "$WORK/ci"
 "$ORACLE" corpus --tier ci --out "$WORK/ci"
 
 step "Generated tier-1 datasets of the registry (no network)"
-"$ROOT/target/release/everygraph-bench" fetch --data "$WORK/data" \
+"$RELEASE/everygraph-bench" fetch --data "$WORK/data" \
     synth-weighted-gnm-1000-5000 synth-bipartite-300x200 synth-path-100 synth-cycle-100 \
     synth-star-100 synth-complete-20 synth-grid-30x30 synth-barbell-10 synth-gnm-1000-5000 \
     > "$WORK/fetch.log" 2>&1 || { cat "$WORK/fetch.log"; exit 1; }
@@ -95,7 +96,7 @@ if part corpus; then
     "$ORACLE" golden --dir "$ROOT/oracle/golden" --data-root "$WORK/data"
 
     step "LDBC Graphalytics test graphs against their reference outputs (downloads 10 kB)"
-    ldbc_unpack "$ROOT/target/release/everygraph-bench" "$WORK/data" "$WORK/ldbc" ldbc-test
+    ldbc_unpack "$RELEASE/everygraph-bench" "$WORK/data" "$WORK/ldbc" ldbc-test
     "$ORACLE" ldbc --graphs "$WORK/ldbc" --expect "$ROOT/oracle/ldbc-expected.json"
     EVERYGRAPH_LDBC_GRAPHS="$WORK/ldbc" cargo test -p everygraph-kernels --release --locked \
         --test ldbc -- --nocapture
