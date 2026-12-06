@@ -1,7 +1,8 @@
 # Golden transcripts of the command
 
 Written by `tests/commands.rs` (`EVERYGRAPH_BLESS=1` writes them again); checked by
-`docs/tools/check_transcripts.py`. Times, dates and ages are masked.
+`docs/tools/check_transcripts.py`. Times, dates, ages and the sizes of kept
+results (page rounding) are masked.
 On a terminal under `TERM=dumb`: no colour.
 
 ```console
@@ -55,13 +56,13 @@ Plan for components() on g.eg
   fits     peak 18.9 MB of 1.0 GB budget (--memory)
   plan     in memory — the graph fits the memory budget
 
-  1  read the kept result             memory             8.2 kB
+  1  read the kept result             memory            <paged>
 
   stages
     opening                                                    18.9 MB
     components, at its peak                                    18.9 MB
       graph indexes                                             2.3 kB
-      kept result                                             ≤ 8.2 kB
+      kept result                                            ≤ <paged>
       outside the ledger         reserve                       18.9 MB
 
   why      8 nodes × 16 bytes = 128 B of state
