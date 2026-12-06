@@ -107,8 +107,9 @@ The **map tree** of a partition (DESIGN D16, ADR 0016) is a tree of regions: the
 the graph, and the regions without children, the leaves, partition its nodes. It is
 the result `results/map/<key>` (operation `map`, version 1). Its key holds the options
 of the Leiden run that found the partition (as in § 1), and `fan_out` (the most children
-of a region), `leaf` (the most nodes of a region that is not split) and `super` (`auto`,
-`always` or `never`). A rebuild with the same options replaces the map; whether the
+of a region), `leaf` (the most nodes of a region that is not split), `region_objective`
+(`modularity` or `cpm`: what Leiden maximizes when it splits a region) and `super`
+(`auto`, `always` or `never`). A rebuild with the same options replaces the map; whether the
 map it replaces had a super level is an input of the rebuild, not part of the key.
 
 **Numbering.** Region 0 is the root. The regions are numbered breadth first: every

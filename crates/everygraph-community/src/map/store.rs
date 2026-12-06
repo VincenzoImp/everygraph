@@ -51,6 +51,7 @@ pub fn key(graph: GraphIdentity, options: &MapOptions) -> Result<ResultKey, Cont
     leiden_key(graph, OPERATION, VERSION, &options.leiden)?
         .with("fan_out", &options.fan_out.end().to_string())?
         .with("leaf", &options.leaf.to_string())?
+        .with("region_objective", options.region_objective.name())?
         .with("super", upper)
 }
 
