@@ -236,8 +236,9 @@ documents, nothing run):
 - **The guarantee, per platform.**
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
     budget runs without an OOM kill (the no-OOM suite, #53).
-  - *macOS:* measured. The validation matrix records the process's peak resident memory
-    beside the ledger's peak in every cell.
+  - *macOS:* measured. The validation matrix records the process's peak footprint, the
+    memory the budget covers, and its peak resident memory beside the ledger's peak in
+    every cell (ADR 0030, "What the budget bounds").
   - *Windows:* measured, and safe from a refused commit because the budget is clamped to
     the commit charge available. The matrix records the peak commit charge beside the
     ledger's peak.

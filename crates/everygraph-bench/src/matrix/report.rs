@@ -7,7 +7,8 @@
 //!   (no other exit status, no signal); a refusal names a smallest budget, and that
 //!   budget then runs; one result hash per graph and operation across budgets, thread
 //!   counts, regimes, read modes and machines; the estimates of a sweep monotone in the
-//!   budget; the process's peak, as the operating system counts it, not above the budget.
+//!   budget; the process's peak, as the operating system counts it, not above the budget
+//!   (the part the budget covers: anonymous on Linux, the footprint on macOS).
 //!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
 //!   the report.
 //! - **Comparisons**, recorded and never judged: the regret of the chosen plan (its
@@ -53,7 +54,7 @@ pub struct Known {
     pub ops: Vec<String>,
     /// The largest budget it covers, in bytes.
     pub budgets_up_to: u64,
-    /// The issue that holds the cause (`#573`).
+    /// The issue that holds the cause (`#N`).
     pub issue: String,
 }
 
@@ -146,12 +147,17 @@ fn killed(r: &Value) -> bool {
         || r["process"]["oom_kills"].as_u64().unwrap_or(0) > 0
 }
 
-/// The process's peak that the budget bounds, and what it counts: the anonymous peak of
-/// its control group where it was measured (a mapped graph's pages are the file's), else
-/// the peak its parent measured, else the peak the process wrote in its own record.
+/// The process's peak that the budget bounds, and what it counts. The budget covers the
+/// engine's memory, not the clean pages of a mapped graph, which are the file's and which
+/// the system can drop (ADR 0030): so the anonymous peak of its control group on Linux
+/// and the peak of its footprint on macOS, where they were measured; else the peak its
+/// parent measured, else the peak the process wrote in its own record.
 fn process_peak(r: &Value) -> (&str, Option<u64>) {
     if let Some(anon) = r["process"]["anon_peak_bytes"].as_u64() {
         return ("anonymous peak", Some(anon));
+    }
+    if let Some(footprint) = r["process"]["footprint_peak_bytes"].as_u64() {
+        return ("peak footprint", Some(footprint));
     }
     let measured = [&r["process"], &r["cell"]["process"]]
         .into_iter()
@@ -538,6 +544,7 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     for r in &cells {
         let c = &r["cell"];
         let state = if killed(r) { "oom" } else { status(r) };
+        let (peak_kind, peak) = process_peak(r);
         let _ = writeln!(
             out,
             "| {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} {} | {} |",
@@ -549,8 +556,8 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
             opt_size(&c["estimated_peak_bytes"]),
             opt_size(&c["ledger_peak_bytes"]),
             estimate_error(c),
-            r["process"]["peak_kind"].as_str().unwrap_or(""),
-            opt_size(&r["process"]["peak_bytes"]),
+            peak_kind,
+            peak.map_or_else(|| "-".into(), human_size),
             opt_size(&c["read"]["bytes"]),
         );
     }
