@@ -138,7 +138,7 @@ const BETA: u64 = 18;
 /// brand ([`Plan::with_pair`]).
 ///
 /// The frontier is a node set, and so is the next one: a push step reads the frontier
-/// straight from its set ([`Plan::frontier_set`]), and a pull step asks it whether a node
+/// straight from its set (`Plan::frontier_set`), and a pull step asks it whether a node
 /// is in it. So no step lists a set on the calling thread.
 #[derive(Debug)]
 pub struct Traversal<'p, 'g, S: Source> {
@@ -255,10 +255,8 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
             }
             _ => {
                 let next = &*next;
-                let (scout, found) = out.frontier_set(
-                    now,
-                    len,
-                    |(scout, found): &mut (u64, u64), row, _| {
+                let (scout, found) =
+                    out.frontier_set(now, len, |(scout, found): &mut (u64, u64), row, _| {
                         for &v in row.list {
                             if open(v) && claim(v, row.node) {
                                 next.insert(v);
@@ -266,8 +264,7 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                                 *found += 1;
                             }
                         }
-                    },
-                )?;
+                    })?;
                 self.flip = !self.flip;
                 self.unexplored = self.unexplored.saturating_sub(self.scout);
                 self.scout = scout;

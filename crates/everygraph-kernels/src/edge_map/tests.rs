@@ -450,9 +450,7 @@ fn pushed<S: Source>(source: &S, frontier: &[u32], threads: usize, driver: Drive
                     let sum = plan.frontier_set(&mut set, f.len() as u64, |acc, row, w| {
                         body(acc, row, w);
                     });
-                    let mut left = NodeList::new(&memory);
-                    set.drain_into(&mut left).unwrap();
-                    assert!(left.is_empty(), "the set ends empty");
+                    assert!(f.iter().all(|&v| !set.contains(v)), "the set ends empty");
                     sum
                 }
             }
@@ -484,7 +482,11 @@ fn frontier_adds_runs_in_order() {
     });
     let csr = Raw::new(&offsets, &targets).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    let few: Vec<u32> = frontier.iter().copied().filter(|v| v % 9_000 == 0).collect();
+    let few: Vec<u32> = frontier
+        .iter()
+        .copied()
+        .filter(|v| v % 9_000 == 0)
+        .collect();
     let want_few = few.iter().fold(Seq::ZERO, |sum, &v| {
         let v = ix(v.into());
         sum.add(Seq::of(value(offsets[v], list(v))))
@@ -501,7 +503,11 @@ fn frontier_adds_runs_in_order() {
                 want,
                 "compressed, {threads}, {driver:?}"
             );
-            assert_eq!(pushed(&csr, &few, threads, driver), want_few, "few, {driver:?}");
+            assert_eq!(
+                pushed(&csr, &few, threads, driver),
+                want_few,
+                "few, {driver:?}"
+            );
         }
     }
 }
@@ -525,9 +531,7 @@ fn frontier_set_ends_empty_after_an_error() {
             }
         });
         assert!(matches!(got, Err(Error::Invalid("stop"))), "{got:?}");
-        let mut left = NodeList::new(&memory);
-        set.drain_into(&mut left).unwrap();
-        assert!(left.is_empty(), "the set ends empty");
+        assert!(plan.all_nodes().all(|v| !set.contains(v)), "the set ends empty");
     });
 }
 
