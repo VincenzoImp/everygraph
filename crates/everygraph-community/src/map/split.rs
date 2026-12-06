@@ -406,13 +406,20 @@ mod tests {
         let memory = Memory::unlimited();
         for k in leaf_max + 1..=leaf_max * fan_out * fan_out + 1 {
             let mut tree = Tree::new(&memory, k).unwrap();
-            let mut leaf = vec![0; k as usize];
+            let mut leaf = array(&memory, "test", k as usize, |_| 0_u32).unwrap();
             let run: Vec<u32> = (0..k).collect();
-            bin(&mut tree, &mut leaf, 0, &run, |i| i, (leaf_max, fan_out)).unwrap();
+            bin(
+                &mut tree,
+                leaf.whole_mut(),
+                0,
+                &run,
+                |i| i,
+                (leaf_max, fan_out),
+            )
+            .unwrap();
             let r = tree.len() as usize;
-            let mut children = vec![0_u32; r];
-            let mut below = vec![0_u32; r];
-            let mut depth = vec![0_u32; r];
+            let zeros = || array(&memory, "test", r, |_| 0_u32).unwrap();
+            let (mut children, mut below, mut depth) = (zeros(), zeros(), zeros());
             for x in 1..r {
                 let p = tree.parent[x] as usize;
                 children[p] += 1;
@@ -430,7 +437,7 @@ mod tests {
                     assert_eq!(below[x], tree.nodes[x], "k {k}: region {x}");
                 }
             }
-            for &l in &leaf {
+            for &l in leaf.iter() {
                 assert_eq!(children[l as usize], 0, "k {k}: a node in region {l}");
             }
         }
