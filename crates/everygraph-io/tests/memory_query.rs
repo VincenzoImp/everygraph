@@ -123,8 +123,9 @@ fn a_platform_without_a_memory_query_reports_no_figure() {
 /// physical memory. `vm_stat` prints the same sum of pages (free without the
 /// speculative ones, of files, purgeable), read a moment apart: so it lies between the
 /// probes taken before and after it, within 32 MiB for what `vm_stat` itself moves. A
-/// probe that kept the speculative pages or added the inactive ones would be off by
-/// more on a runner.
+/// busy runner can move more than that meanwhile, so the test reads up to 10 times and
+/// needs one quiet reading. A probe that kept the speculative pages, added the inactive
+/// ones or left out those of files is off by more on every reading.
 #[test]
 #[cfg(target_os = "macos")]
 fn the_macos_figures_are_those_of_sysctl_and_vm_stat() {
@@ -137,34 +138,36 @@ fn the_macos_figures_are_those_of_sysctl_and_vm_stat() {
         String::from_utf8(out.stdout).unwrap()
     };
     let probe = || SystemMemoryProbe::new().probe().unwrap();
-    let before = probe();
+    let memory = probe();
     let total: u64 = run("sysctl", &["-n", "hw.memsize"]).trim().parse().unwrap();
-    assert_eq!(before.machine_total, total);
-    assert_eq!((before.limit, before.limit_available), (None, None));
+    assert_eq!(memory.machine_total, total);
+    assert_eq!((memory.limit, memory.limit_available), (None, None));
 
-    let text = run("vm_stat", &[]);
-    let after = probe();
     let number = |line: &str| -> u64 {
         let digits: String = line.chars().filter(char::is_ascii_digit).collect();
         digits.parse().unwrap()
     };
-    let page = number(text.lines().next().unwrap());
-    let pages = |name: &str| {
-        let line = text.lines().find(|l| l.starts_with(name));
-        number(line.unwrap_or_else(|| panic!("no {name:?} line in {text}")))
-    };
-    // `vm_stat` prints the free pages without the speculative ones.
-    let shown =
-        (pages("Pages free:") + pages("File-backed pages:") + pages("Pages purgeable:")) * page;
-    let (low, high) = (
-        before.machine_available.min(after.machine_available),
-        before.machine_available.max(after.machine_available),
-    );
     let slack = 32 << 20;
-    assert!(
-        low.saturating_sub(slack) <= shown && shown <= high + slack,
-        "vm_stat shows {shown} available, the probe {low} to {high}:\n{text}"
-    );
+    let mut readings = Vec::new();
+    for _ in 0..10 {
+        let before = probe().machine_available;
+        let text = run("vm_stat", &[]);
+        let after = probe().machine_available;
+        let page = number(text.lines().next().unwrap());
+        let pages = |name: &str| {
+            let line = text.lines().find(|l| l.starts_with(name));
+            number(line.unwrap_or_else(|| panic!("no {name:?} line in {text}")))
+        };
+        // `vm_stat` prints the free pages without the speculative ones.
+        let shown =
+            (pages("Pages free:") + pages("File-backed pages:") + pages("Pages purgeable:")) * page;
+        let (low, high) = (before.min(after), before.max(after));
+        if low.saturating_sub(slack) <= shown && shown <= high + slack {
+            return;
+        }
+        readings.push(format!("vm_stat {shown}, probe {low} to {high}"));
+    }
+    panic!("vm_stat never within the probes:\n{}", readings.join("\n"));
 }
 
 /// Windows: the figures are those of `GlobalMemoryStatusEx`, field by field (the
