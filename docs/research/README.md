@@ -11,8 +11,9 @@ unless the report names one of our result files.
 **The review of 2026-12** is the evidence base of the plan:
 [review-2026-12/REPORT.md](review-2026-12/REPORT.md), with its audit, twelve area reviews
 (each a `synthesis.md`, one card per source in `cards/`, and the experiments that checked
-the decisive claims) and its method in [PROTOCOL.md](review-2026-12/PROTOCOL.md). Where it
-and a report below disagree, the review of 2026-12 and the ADRs win.
+the decisive claims). Where it and a report below disagree, the review of 2026-12 and the
+ADRs win. Its working files (method, questions, search logs, queues, plan diff) are in git
+history: `git show 02ef002c:docs/research/review-2026-12/PROTOCOL.md`.
 
 **The reports of 2026-11** hold the literature behind rules that ADRs, specifications,
 issues and code cite:
