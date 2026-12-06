@@ -104,9 +104,8 @@ pub fn growth(ops: &[Op], recipe: &Recipe, sizes: &[u32], dir: &Path) -> Vec<Gro
 /// nodes of the graph, and a recipe whose parts leave nodes out (no random edges, a
 /// short chain) has fewer than its size: it is made again at the size that gives `n`.
 /// Else the two largest sizes of a chain of 1/16 of the nodes are 3,072 nodes apart, and
-/// the few KB that a run holds more or less from one run to the next, or a sample that
-/// fills up between them (the dictionary's first 4,096 keys), read as more than 1 B/node
-/// (issue #666).
+/// the few KB that a run holds more or less from one run to the next read as more than
+/// 1 B/node (issue #666).
 fn sized(recipe: &Recipe, n: u32, dir: &Path) -> Input {
     let input = Input::prepare(&recipe.at(n), dir);
     if input.nodes >= n {
