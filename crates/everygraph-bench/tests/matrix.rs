@@ -360,6 +360,14 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         broken(&|r| r[3]["process"]["peak_bytes"] = json!(201)),
         ["the process within its budget"]
     );
+    // Where the parent measured no peak, the peak the process wrote in its record.
+    assert_eq!(
+        broken(&|r| {
+            r[3]["process"]["peak_bytes"] = Value::Null;
+            r[3]["cell"]["process"] = json!({"peak_kind": "peak commit", "peak_bytes": 201});
+        }),
+        ["the process within its budget"]
+    );
     assert_eq!(
         broken(&|r| r[3]["matrix"]["budget_bound"] = json!(false)),
         Vec::<&str>::new()

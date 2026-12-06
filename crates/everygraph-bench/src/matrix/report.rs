@@ -146,6 +146,24 @@ fn killed(r: &Value) -> bool {
         || r["process"]["oom_kills"].as_u64().unwrap_or(0) > 0
 }
 
+/// The process's peak that the budget bounds, and what it counts: the anonymous peak of
+/// its control group where it was measured (a mapped graph's pages are the file's), else
+/// the peak its parent measured, else the peak the process wrote in its own record.
+fn process_peak(r: &Value) -> (&str, Option<u64>) {
+    if let Some(anon) = r["process"]["anon_peak_bytes"].as_u64() {
+        return ("anonymous peak", Some(anon));
+    }
+    let measured = [&r["process"], &r["cell"]["process"]]
+        .into_iter()
+        .find(|p| p["peak_bytes"].is_u64());
+    measured.map_or(("process peak", None), |p| {
+        (
+            p["peak_kind"].as_str().unwrap_or("process peak"),
+            p["peak_bytes"].as_u64(),
+        )
+    })
+}
+
 fn seconds(r: &Value) -> Option<f64> {
     let all: Vec<f64> = r["cell"]["seconds_all"]
         .as_array()?
@@ -236,14 +254,7 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
                 .or_insert_with(|| key.clone());
         }
         let budget = r["cell"]["budget_bytes"].as_u64();
-        // The budget bounds anonymous memory; a mapped graph's pages are the file's.
-        let (kind, peak) = match r["process"]["anon_peak_bytes"].as_u64() {
-            Some(anon) => ("anonymous peak", Some(anon)),
-            None => (
-                r["process"]["peak_kind"].as_str().unwrap_or("process peak"),
-                r["process"]["peak_bytes"].as_u64(),
-            ),
-        };
+        let (kind, peak) = process_peak(r);
         if let (Some(b), Some(p), Some(true)) =
             (budget, peak, r["matrix"]["budget_bound"].as_bool())
         {

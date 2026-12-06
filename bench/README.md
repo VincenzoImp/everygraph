@@ -144,7 +144,11 @@ systemd-run --user --scope -p MemoryMax=<limit + 64 MiB> -p MemorySwapMax=0 \
 ```
 
 (`OOMPolicy=continue`: otherwise systemd stops the whole scope when the OOM killer
-ends one of its processes, and the OOM would go unrecorded.) A run shorter than 1 s
+ends one of its processes, and the OOM would go unrecorded.) `measure --readings FILE`
+also writes, at each sample, what the product's memory monitor reads of the command's
+cgroup (`everygraph_io::Reading`: `memory.current`, the anonymous, page-table, kernel and
+shared memory, the refaults of file pages, the major faults and the time stalled on
+memory), one JSON line each. A run shorter than 1 s
 gets a second settle window just after it, since nothing can be measured during it.
 
 **Every run is under a hard memory limit**: a spec whose benchmark has no
@@ -521,10 +525,16 @@ together). The free runners are machine shapes of their own (`.github/workflows/
 `systemd-run --user` works, each process runs under `MemoryMax` = its budget (plus
 `--slack`, 0 by default) through `everygraph-bench measure`, as the harness runs a
 repetition: the row has the cgroup's `memory.peak`, its anonymous and file parts, and its
-OOM kills; the cell adds the process's `VmHWM` and page tables (`VmPTE`) at its end.
-Elsewhere the run measures the child itself: its peak resident memory (`wait4`) on macOS,
-its peak commit charge (`GetProcessMemoryInfo`) on Windows. The cell adds the ledger's
-peak and the plan's estimate.
+OOM kills. Elsewhere the run measures the child itself: its peak resident memory
+(`wait4`) on macOS, its peak commit charge (`GetProcessMemoryInfo`) on Windows. On
+Windows each process runs in a job object whose limit on its commit charge
+(`JOB_OBJECT_LIMIT_PROCESS_MEMORY`) is its budget plus `--slack`: the system refuses an
+allocation beyond it, as the kernel does beyond `MemoryMax`, and such a cell exits with an
+error, a broken guarantee. The cell adds the ledger's peak, the plan's estimate and, in
+`cell.process`, the peak it read of itself at its end (`everygraph_io::process_peak`:
+`VmHWM` on Linux, `task_info` on macOS, `PeakPagefileUsage` on Windows) and on Linux its
+page tables (`VmPTE`). The report checks the parent's peak against the budget, and the
+cell's own where the parent measured none.
 
 **Rows.** One JSON object per line, in `exploratory/matrix/` unless `--out` says
 otherwise: `kind` (`sweep`, `cell`, `absent`), `machine` (an id hashed from the host

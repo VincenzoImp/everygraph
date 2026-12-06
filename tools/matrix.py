@@ -12,7 +12,9 @@ peak is the operating system's: on Linux, where `systemd-run --user` works, the 
 `memory.peak` and its anonymous part under `MemoryMax` = the budget (through
 `everygraph-bench measure`, as the harness runs it); elsewhere the peak resident memory
 of the child (`wait4`) on macOS and Linux, and its peak commit charge on Windows
-(`GetProcessMemoryInfo`). At the end it prints `everygraph-bench matrix report`.
+(`GetProcessMemoryInfo`), where the child runs in a job object whose limit on its commit
+is the budget. Each cell also writes the peak it read of itself beside its ledger's
+peak (`cell.process`). At the end it prints `everygraph-bench matrix report`.
 
 Standard library only, Python 3.11 or later: it runs on the free GitHub-hosted runners
 and on the owner's laptop as it is. Everything it writes goes under --work.
@@ -112,15 +114,21 @@ def scopes_work() -> bool:
 
 # --------------------------------------------------------------------- one process
 
-def run_direct(argv: list[str], timeout: float, work: Path) -> dict:
-    """Runs `argv` as a child and measures its peak as the operating system counts it."""
+def run_direct(argv: list[str], timeout: float, work: Path, limit: int | None = None) -> dict:
+    """Runs `argv` as a child and measures its peak as the operating system counts it.
+    On Windows, with `limit`, the child runs in a job object that limits its commit
+    charge to `limit`, as `MemoryMax` limits a scope on Linux."""
     started = time.monotonic()
     with open(work / "out", "w+b") as out, open(work / "err", "w+b") as err:
         child = subprocess.Popen(argv, stdout=out, stderr=err)
         if os.name == "nt":
+            job = windows_job(child, limit) if limit is not None else None
             child.wait(timeout=timeout)
             record = {"peak_kind": "peak commit", "peak_bytes": windows_peak_commit(child),
                       "exit_code": child.returncode}
+            if job is not None:
+                record.update(limit_bytes=limit, limit_kind="job object")
+                job.close()
         else:
             # wait4 reaps the child and returns its own resource usage, not its siblings'.
             _, status, usage = os.wait4(child.pid, 0)
@@ -136,6 +144,58 @@ def run_direct(argv: list[str], timeout: float, work: Path) -> dict:
         out.seek(0)
         err.seek(0)
         return finish(record, out.read(), err.read())
+
+
+class WindowsJob:
+    """A job object, closed once its process has ended."""
+
+    def __init__(self, handle: int):
+        self.handle = handle
+
+    def close(self) -> None:
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(self.handle)
+
+
+def windows_job(child: subprocess.Popen, limit: int) -> WindowsJob:
+    """Puts `child` in a new job object whose limit on each process's commit charge is
+    `limit` (`JOB_OBJECT_LIMIT_PROCESS_MEMORY`): an allocation beyond it fails, as the
+    kernel refuses a page beyond `MemoryMax`. The processes the child starts join the job.
+    The child runs a moment before it joins; what it committed then counts all the same,
+    since the limit bounds the process's whole commit charge."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Basic(ctypes.Structure):  # JOBOBJECT_BASIC_LIMIT_INFORMATION
+        _fields_ = [("per_process_user_time", ctypes.c_int64), ("per_job_user_time", ctypes.c_int64),
+                    ("flags", wintypes.DWORD), ("min_working_set", ctypes.c_size_t),
+                    ("max_working_set", ctypes.c_size_t), ("active_processes", wintypes.DWORD),
+                    ("affinity", ctypes.c_size_t), ("priority_class", wintypes.DWORD),
+                    ("scheduling_class", wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("basic", Basic), ("io", ctypes.c_uint64 * 6), ("process_memory_limit", ctypes.c_size_t),
+                    ("job_memory_limit", ctypes.c_size_t), ("peak_process_memory", ctypes.c_size_t),
+                    ("peak_job_memory", ctypes.c_size_t)]
+
+    job_object_limit_process_memory, job_object_extended_limit_information = 0x100, 9
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    info = Extended()
+    info.basic.flags = job_object_limit_process_memory
+    info.process_memory_limit = limit
+    if not kernel32.SetInformationJobObject(job, job_object_extended_limit_information, ctypes.byref(info),
+                                            ctypes.sizeof(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not kernel32.AssignProcessToJobObject(job, int(child._handle)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return WindowsJob(job)
 
 
 def windows_peak_commit(child: subprocess.Popen) -> int | None:
@@ -347,7 +407,7 @@ class Runner:
         timeout = self.args.timeout
         if self.scoped:
             return run_scoped(argv, limit + self.args.slack, timeout, self.work, shape.get("cpu_quota"))
-        return run_direct(argv, timeout, self.work)
+        return run_direct(argv, timeout, self.work, limit + self.args.slack)
 
 
 def strip(p: dict) -> dict:
