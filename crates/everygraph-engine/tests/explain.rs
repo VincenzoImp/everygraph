@@ -146,7 +146,7 @@ Plan for pagerank() on com-orkut.eg — damping 0.85, max_iter 100, precision fu
       strengths                  3,072,441 × 8 bytes           24.6 MB
       ranks                      3,072,441 × 24 bytes          73.7 MB
       node sets                                                 390 kB
-      partial values                                         ≤ 30.0 kB
+      partial values                                         ≤ 45.0 kB
       read buffers               16 × 215 kB                  ≤ 3.4 MB
       page rounding                                           ≤ 152 kB
       outside the ledger         reserve                       51.6 MB
@@ -183,7 +183,7 @@ Plan for pagerank() on com-orkut.eg — damping 0.85, max_iter 100, precision fu
       strengths                  3,072,441 × 8 bytes           24.6 MB
       ranks                      3,072,441 × 24 bytes          73.7 MB
       node sets                                                 390 kB
-      partial values                                         ≤ 30.0 kB
+      partial values                                         ≤ 45.0 kB
       read buffers               16 × 7.3 MB                  ≤ 117 MB
       page rounding                                           ≤ 152 kB
       outside the ledger         reserve                       51.8 MB
@@ -225,7 +225,7 @@ Plan for pagerank() on twitter-2010.eg — damping 0.85, max_iter 100, precision
       graph indexes                                             250 MB
       strengths                  41,652,230 × 8 bytes           333 MB
       ranks                      41,652,230 × 24 bytes         1000 MB
-      partial values                                          ≤ 102 kB
+      partial values                                          ≤ 203 kB
       read buffers               16 × 179 MB                  ≤ 2.9 GB
       edges turned around                                     ≤ 6.8 GB
       page rounding                                           ≤ 131 kB

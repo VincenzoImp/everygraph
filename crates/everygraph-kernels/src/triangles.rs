@@ -197,17 +197,7 @@ fn orient<'s, 'g, S: Source>(
     let mut neighbours = NodeArray::try_from_fn(memory, "triangle neighbours", n, |_| 0_u32)?;
     let mut offsets = NodeArray::try_from_fn(memory, "forward offsets", n + 1, |_| 0_u64)?;
     // The chunks are the reduction blocks: their first nodes and the end.
-    let mut chunks = NodeArray::try_from_fn(
-        memory,
-        "triangle chunks",
-        ix(out.block_count().into()) + 1,
-        |_| out.nodes(),
-    )?;
-    let cuts = one_segment_mut(&mut chunks)?;
-    for (cut, b) in cuts.iter_mut().zip(out.blocks(0..out.nodes())) {
-        *cut = b.start;
-    }
-    let cuts = &*cuts;
+    let cuts = out.block_starts()?;
     let read = Read {
         out,
         inn,

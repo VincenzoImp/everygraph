@@ -45,9 +45,9 @@ g.eg · 119 kB · created <date> from g.txt
   file      generation 1 · 23 sections
 
   computed so far
-    components  5.3 kB · 3 components · <time> · <date> · <age>
+    components  5.4 kB · 3 components · <time> · <date> · <age>
     kcore       5.3 kB · largest core 2 · <time> · <date> · <age>
-    pagerank    5.5 kB · 76 iterations · <time> · <date> · <age>
+    pagerank    5.6 kB · 76 iterations · <time> · <date> · <age>
 ```
 
 ```console
@@ -65,7 +65,7 @@ Plan for components() on g.eg
       kept result                                            ≤ <paged>
       outside the ledger         reserve                       18.9 MB
 
-  why      8 nodes × 16 bytes = 128 B of state
+  why      8 nodes × 17 bytes = 136 B of state
            the edges (19 B) fit the memory budget
   reads    mapped · in place, through the graph file's memory map
   threads  1 · reads: components warmed ahead

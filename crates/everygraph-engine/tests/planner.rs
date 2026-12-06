@@ -2383,9 +2383,9 @@ fn a_refusal_states_its_arithmetic() {
     let doc = json(&plan.refusal().unwrap().to_json());
     assert_eq!(doc["error"], "InsufficientBudget");
     assert_eq!(doc["arithmetic"]["count"], 7);
-    // 7 × 12 bytes, the roots' offsets (24) and one partial value (8): 116 bytes, 16 a
-    // node.
-    assert_eq!(doc["arithmetic"]["bytes_each"], 16);
+    // 7 × 12 bytes, the roots' offsets (24), one partial value (8) and the start and end
+    // of the one reduction block (8): 124 bytes, 17 a node.
+    assert_eq!(doc["arithmetic"]["bytes_each"], 17);
     assert_eq!(doc["smallest_budget_bytes"], plan.peak_bytes());
     assert_eq!(doc["changed"], Value::Bool(false));
 }
@@ -2416,7 +2416,7 @@ Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, t
   fits     peak 18.9 MB of 1.1 GB budget (--memory)
   plan     in memory — the graph fits the memory budget
 
-  1  keep per-node state              memory              248 B
+  1  keep per-node state              memory              256 B
   2  compute ranks                    memory            12.4 kB   at most 101 passes
   3  write the result                 disk                    —
 
@@ -2426,11 +2426,11 @@ Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, t
       strengths                  7 × 8 bytes                      56 B
       ranks                      7 × 24 bytes                    168 B
       node sets                                                   16 B
-      partial values                                             ≤ 8 B
+      partial values                                            ≤ 16 B
       read buffers               1 × 12.4 kB                 ≤ 12.4 kB
       outside the ledger         reserve                       18.9 MB
 
-  why      7 nodes × 35 bytes = 248 B of state
+  why      7 nodes × 36 bytes = 256 B of state
            the edges (20 B) fit the memory budget
   reads    mapped · in place, through the graph file's memory map
   threads  1 · reads: pagerank warmed ahead"
@@ -2441,7 +2441,7 @@ Plan for pagerank() on test.eg — damping 0.85, max_iter 100, precision full, t
 Plan for components() on test.eg
   fits     no — needs 18.9 MB, the budget is 100 B
 
-  1  keep per-node state              memory              116 B
+  1  keep per-node state              memory              124 B
   2  join components                  edges from disk   12.4 kB   1 pass
   3  write the result                 disk                    —
 
@@ -2449,11 +2449,11 @@ Plan for components() on test.eg
     components, at its peak                                    18.9 MB
       graph indexes                                              136 B
       labels, sizes and numbers                                  108 B
-      partial values                                             ≤ 8 B
+      partial values                                            ≤ 16 B
       read buffers               1 × 12.4 kB                 ≤ 12.4 kB
       outside the ledger         reserve                       18.9 MB
 
-  why      7 nodes × 16 bytes = 116 B of state
+  why      7 nodes × 17 bytes = 124 B of state
            the edges (20 B) stay on disk and are read as needed
   reads    mapped · in place, through the graph file's memory map
   threads  1 · reads: components default read-ahead
@@ -2488,21 +2488,21 @@ Plan for components() on test.eg
                     "elastic":false,"reclaimable":false},
                 {"name":"node sets","stage":"pagerank","least_bytes":16,"most_bytes":16,
                     "elastic":false,"reclaimable":false},
-                {"name":"partial values","stage":"pagerank","least_bytes":0,"most_bytes":8,
+                {"name":"partial values","stage":"pagerank","least_bytes":0,"most_bytes":16,
                     "elastic":false,"reclaimable":false},
                 {"name":"read buffers","stage":"pagerank","least_bytes":0,"most_bytes":12424,
                     "elastic":false,"reclaimable":false},
                 {"name":"memory outside the ledger","stage":"pagerank","least_bytes":18874369,
                     "most_bytes":18874394,"elastic":false,"reclaimable":false}],
             "steps":[
-                {"step":"keep per-node state","where":"memory","memory_bytes":248,"work":null},
+                {"step":"keep per-node state","where":"memory","memory_bytes":256,"work":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,
                     "work":"at most 101 passes"},
                 {"step":"write the result","where":"disk","memory_bytes":null,"work":null}],
             "phases":[{"name":"pagerank","kept":false,"regime":"in_memory",
                 "bytes_read":{"value":2020,"low":40,"high":2020,"basis":"model"}}],
             "estimate":{
-                "peak_memory_bytes":{"value":18887202,"low":18874745,"high":18887202,"basis":"model"},
+                "peak_memory_bytes":{"value":18887210,"low":18874745,"high":18887210,"basis":"model"},
                 "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},
                 "output_bytes":{"value":56,"low":56,"high":56,"basis":"model"}},
             "scratch":{"path":"graphs","from":"default","memory_backed":false,
