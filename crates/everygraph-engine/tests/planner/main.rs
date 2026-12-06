@@ -1,0 +1,1352 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The planner (#45) through `run::execute`, on the oracle's CI corpus:
+//!
+//! - every choice it can make — tier, regime, threads, read mode, advice — gives the
+//!   bits of the in-memory run on raw arrays (DESIGN D14), the mapped regime reading a
+//!   memory map of a file and the streamed regime the file in its plan's read mode; a directed graph's operations read its in-lists as a graph file stores
+//!   them, and its undirected projection, merged in memory;
+//! - a plan's peak bounds what the run reserves, and at a budget of exactly the
+//!   smallest budget it names the run fits, while one byte less is refused before any
+//!   work; the smallest budget is the one of the fewest threads;
+//! - a session builds the raw copy only when a plan forces it, reads it in later
+//!   searches, counts it in every later plan, drops it when it does not fit or belongs
+//!   to another graph, and serves a kept result by the lookup the plan was made with;
+//! - plan and error documents are valid against the closed schemas of
+//!   `docs/ux-contract.md`, and neither form of a plan predicts a time (P-19);
+//! - on synthetic counts up to 2^32 − 1 nodes and 2^40 entries, with no graph, a plan is
+//!   monotone in the budget, names a smallest budget S that fits while S − 1 does not,
+//!   adds up its stages from their holders, and saturates no figure.
+
+#![forbid(unsafe_code)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::print_stderr,
+    reason = "test code: small graphs; files for the mapped source and the schemas; the runs on real graphs print what they measured"
+)]
+
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use everygraph_core::{
+    AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
+    MemorySource, NoDirect, PROCESS_RESERVE, Pages, ReadMode, Rounding, Storage, SystemMemory, par,
+    reserve,
+};
+use everygraph_engine::planner::{
+    self, BuildInput, Force, Graph, InLists, Machine, Origin, Plan, Refusal, Regime, Request,
+    Stage, Tier, advice,
+};
+use everygraph_engine::run::{
+    self, Call, Column, Lists, Output, RunError, Session, Table, execute,
+};
+use everygraph_format::adjacency::{
+    AdjacencyEvents, AdjacencyIndex, DegreeProfile, Encoded, IndexBuilder, append_record, encode,
+    encode_events, merge,
+};
+use everygraph_format::container::{Container, Kind, Provenance, Writer};
+use everygraph_format::identity;
+use everygraph_io::{FileRange, MmapSource};
+use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
+use everygraph_kernels::operation::{Fact, Rep, Shape, Use, Value as Arg};
+use everygraph_oracle::corpus::{Tier as Corpus, entries};
+use everygraph_oracle::projection::Projection;
+use proptest::prelude::*;
+use serde_json::Value;
+
+#[path = "../../../everygraph-kernels/tests/support/mod.rs"]
+mod support;
+
+#[path = "../schema/mod.rs"]
+mod schema;
+use schema::{check_schema, schema_errors};
+
+mod admission;
+mod bits;
+mod builds;
+mod checkpoints;
+mod choices;
+mod documents;
+mod properties;
+mod read_mode;
+mod real_graphs;
+mod registry;
+mod representations;
+mod sessions;
+
+fn threads(n: usize) -> NonZeroUsize {
+    NonZeroUsize::new(n).unwrap()
+}
+
+/// A machine of 16 cores whose memory is not known, so that no budget is above it.
+fn machine() -> Machine {
+    Machine {
+        cores: threads(16),
+        hardware_threads: threads(32),
+        memory: None,
+        storage: Some(Storage {
+            memory_backed: false,
+            free_bytes: 1 << 40,
+        }),
+        pages: Rounding::NONE,
+    }
+}
+
+type File = Container<MemorySource<Vec<u8>>>;
+
+/// A graph file in memory whose graph is the adjacency `side`, with the identity the
+/// build records, keeping the result `kept` of an operation.
+fn graph_file(side: &Side, kept: Option<(&Call, &Table)>) -> File {
+    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+    let data = side.data.as_slice().unwrap();
+    w.add_section(
+        "adjacency.out.index",
+        Kind::ADJACENCY_INDEX,
+        &side.index_bytes,
+        None,
+    )
+    .unwrap();
+    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, data, None)
+        .unwrap();
+    // The identity, by which a session and a kept result know their graph. The events
+    // of a multigraph are kept beside the file, so its file records none.
+    if !side.index.has_events() {
+        let record = Provenance::default();
+        let memory = Memory::unlimited();
+        identity::seal(&mut w, "provenance/ingest", record, true, &memory).unwrap();
+    }
+    if let Some((op, out)) = kept {
+        let graph = w.graph_identity().unwrap();
+        let memory = Memory::unlimited();
+        run::store(
+            &mut w,
+            op,
+            (graph, false),
+            &Provenance::default(),
+            out,
+            &memory,
+        )
+        .unwrap();
+    }
+    w.commit().unwrap();
+    Container::open(w.into_sink()).unwrap()
+}
+
+/// One adjacency of a test graph, encoded as a graph file holds it: its lists, its
+/// index, and its data part in the heap and memory-mapped from a file.
+struct Side {
+    offsets: Vec<u64>,
+    targets: Vec<u32>,
+    index_bytes: Vec<u8>,
+    index: AdjacencyIndex,
+    data: MemorySource<Vec<u8>>,
+    map: MmapSource,
+    /// The data part as a file range, which a streamed plan reads in its read mode.
+    part: FileRange,
+    path: PathBuf,
+}
+
+impl Drop for Side {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl Side {
+    fn new(offsets: Vec<u64>, targets: Vec<u32>) -> Self {
+        Self::of(offsets, targets, encode)
+    }
+
+    /// The in-adjacency of the out-lists `out`, built as the ingest builds it.
+    fn inn(out: &Self) -> Self {
+        let (offsets, targets) = support::in_lists(&out.offsets, &out.targets);
+        Self::of(offsets, targets, |_, _| {
+            let encoded = encode(&out.offsets, &out.targets)?;
+            Ok::<_, everygraph_format::adjacency::EncodeError>(support::in_adjacency(&encoded))
+        })
+    }
+
+    fn of<E: std::fmt::Debug>(
+        offsets: Vec<u64>,
+        targets: Vec<u32>,
+        encoder: impl FnOnce(&[u64], &[u32]) -> Result<everygraph_format::adjacency::Encoded, E>,
+    ) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let encoded = encoder(&offsets, &targets).unwrap();
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kernels-planner");
+        std::fs::create_dir_all(&dir).unwrap();
+        let k = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("{}-{k}.data", std::process::id()));
+        std::fs::write(&path, &encoded.data).unwrap();
+        Self {
+            index: AdjacencyIndex::parse(&encoded.index).unwrap(),
+            index_bytes: encoded.index,
+            data: MemorySource::new(encoded.data),
+            map: MmapSource::open(&path).unwrap(),
+            part: FileRange::new(
+                &std::fs::File::open(&path).unwrap(),
+                0..std::fs::metadata(&path).unwrap().len(),
+            )
+            .unwrap(),
+            path,
+            offsets,
+            targets,
+        }
+    }
+
+    fn data(&self, mapped: bool) -> &(dyn ByteSource + Sync) {
+        if mapped { &self.map } else { &self.data }
+    }
+
+    fn csr(&self) -> Raw<'_> {
+        Raw::new(&self.offsets, &self.targets).unwrap()
+    }
+}
+
+/// The lists of `offsets` and `targets`, encoded with the flag of an adjacency that
+/// has a `.events` section, and that section, of `counts` events an entry.
+fn counted(offsets: &[u64], targets: &[u32], counts: &[u64]) -> (Encoded, &'static [u8]) {
+    let nodes = (offsets.len() - 1) as u32;
+    let mut builder = IndexBuilder::new(&Memory::unlimited(), nodes).unwrap();
+    let mut data = Vec::new();
+    for v in 0..nodes as usize {
+        let before = data.len();
+        let list = targets[offsets[v] as usize..offsets[v + 1] as usize]
+            .iter()
+            .copied();
+        let degree = append_record(v as u32, list, &mut data).unwrap();
+        builder.push(degree, (data.len() - before) as u64).unwrap();
+    }
+    let index = builder.finish(true).unwrap().to_vec();
+    let total = counts.iter().sum();
+    let events = encode_events(targets.len() as u64, total, counts.iter().copied()).unwrap();
+    (
+        Encoded { index, data },
+        Box::leak(events.into_boxed_slice()),
+    )
+}
+
+/// The events of an adjacency: the section, parsed, and its counts as weights.
+struct Events {
+    bytes: &'static [u8],
+    parsed: AdjacencyEvents<'static>,
+    weights: everygraph_core::NodeArray<f64>,
+}
+
+impl Events {
+    fn of(bytes: &'static [u8], index: &AdjacencyIndex, counts: &[u64]) -> Self {
+        let weights = everygraph_core::NodeArray::try_from_fn(
+            &Memory::unlimited(),
+            "weights",
+            counts.len(),
+            |i| counts[i] as f64,
+        )
+        .unwrap();
+        Self {
+            bytes,
+            parsed: AdjacencyEvents::parse(bytes, index).unwrap(),
+            weights,
+        }
+    }
+}
+
+/// A test graph as a graph file holds it: its out-adjacency and, for a directed graph,
+/// its in-adjacency and the size of its in-lists, which the statistics keep when the
+/// in-adjacency is left out; with the events of each when some pair repeats.
+struct Stored {
+    out: Side,
+    inn: Option<Side>,
+    in_size: Option<InLists>,
+    events: [Option<Events>; 2],
+    file: File,
+    directed: bool,
+}
+
+/// The size of the lists of `side`: the in-lists of their transpose.
+fn size(side: &Side) -> InLists {
+    InLists {
+        data_bytes: side.index.data_bytes(),
+        max_degree: DegreeProfile::of(&side.index).max_degree(),
+    }
+}
+
+impl Stored {
+    fn new(offsets: Vec<u64>, targets: Vec<u32>, directed: bool) -> Self {
+        let out = Side::new(offsets, targets);
+        let inn = directed.then(|| Side::inn(&out));
+        Self {
+            file: graph_file(&out, None),
+            in_size: inn.as_ref().map(size),
+            inn,
+            events: [None, None],
+            out,
+            directed,
+        }
+    }
+
+    /// The graph whose lists are `lists`, each entry with its number of edges (some
+    /// above 1), and, for a directed graph, its in-lists with the same counts.
+    fn with_counts(lists: &[Vec<(u32, u64)>], directed: bool) -> Self {
+        let csr = |lists: &[Vec<(u32, u64)>]| {
+            let mut offsets = vec![0];
+            let (mut targets, mut counts) = (Vec::new(), Vec::new());
+            for list in lists {
+                for &(t, c) in list {
+                    targets.push(t);
+                    counts.push(c);
+                }
+                offsets.push(targets.len() as u64);
+            }
+            (offsets, targets, counts)
+        };
+        let side = |lists: &[Vec<(u32, u64)>]| {
+            let (offsets, targets, counts) = csr(lists);
+            let (encoded, bytes) = counted(&offsets, &targets, &counts);
+            let side = Side::of(offsets, targets, |_, _| {
+                Ok::<_, std::convert::Infallible>(encoded)
+            });
+            let events = Events::of(bytes, &side.index, &counts);
+            (side, events)
+        };
+        let (out, out_events) = side(lists);
+        let (inn, in_events) = if directed {
+            let mut back = vec![Vec::new(); lists.len()];
+            for (u, list) in lists.iter().enumerate() {
+                for &(v, c) in list {
+                    back[v as usize].push((u as u32, c));
+                }
+            }
+            let (side, events) = side(&back);
+            (Some(side), Some(events))
+        } else {
+            (None, None)
+        };
+        Self {
+            file: graph_file(&out, None),
+            in_size: inn.as_ref().map(size),
+            inn,
+            events: [Some(out_events), in_events],
+            out,
+            directed,
+        }
+    }
+
+    fn of(p: &Projection) -> Self {
+        let adj = if p.directed { &p.out } else { &p.undirected };
+        let l = support::with_loops(adj, p);
+        assert_eq!(
+            (l.weight.len(), l.cost.len()),
+            (l.targets.len(), l.targets.len())
+        );
+        Self::new(l.offsets, l.targets, p.directed)
+    }
+
+    fn nodes(&self) -> u32 {
+        self.out.index.nodes()
+    }
+
+    /// The lists, their data parts in the heap or `mapped` from the files.
+    fn lists(&self, mapped: bool) -> Lists<'_, MemorySource<Vec<u8>>> {
+        Lists {
+            file: &self.file,
+            index: &self.out.index,
+            data: self.out.data(mapped),
+            stream: Some(&self.out.part),
+            inn: self.inn.as_ref().map(|i| (&i.index, i.data(mapped))),
+            events: [0, 1].map(|i| self.events[i].as_ref().map(|e| &e.parsed)),
+            directed: self.directed,
+        }
+    }
+
+    fn graph(&self) -> Graph {
+        let bytes = self.out.index.data_bytes();
+        let graph = Graph {
+            directed: self.directed,
+            in_size: self.in_size,
+            ..Graph::of(
+                &self.out.index,
+                &DegreeProfile::of(&self.out.index),
+                Some("graphs/test.eg".into()),
+                bytes,
+                self.out.index.entries(),
+            )
+        };
+        let mut graph = match &self.inn {
+            Some(inn) => graph.with_in(&inn.index, &DegreeProfile::of(&inn.index)),
+            None => graph,
+        };
+        // The plan sees the data part cold, whatever the page cache holds of the test's
+        // file, so that it does not depend on the state of the machine.
+        graph.stored = Some(planner::Stored {
+            cached: Some(0),
+            ..planner::Stored::of(&self.out.part)
+        });
+        // A caller opens the events in the graph's budget, twice their section.
+        graph.held += self
+            .events
+            .iter()
+            .flatten()
+            .map(|e| 2 * e.bytes.len() as u64)
+            .sum::<u64>();
+        graph
+    }
+
+    /// The weights of the entries of each adjacency, for `op` if it counts edges.
+    fn weights(&self, op: &Call) -> [Option<&everygraph_core::NodeArray<f64>>; 2] {
+        let counts = op.needs(self.directed).is_ok_and(|n| n.reads(Rep::Events));
+        [0, 1].map(|i| {
+            self.events[i]
+                .as_ref()
+                .filter(|_| counts)
+                .map(|e| &e.weights)
+        })
+    }
+
+    /// The undirected projection of a directed graph: the sorted union of each node's
+    /// two lists.
+    fn projection(&self, inn: &Side) -> Side {
+        let mut offsets = vec![0];
+        let mut targets = Vec::new();
+        for v in 0..self.nodes() as usize {
+            let list =
+                |s: &Side| s.targets[s.offsets[v] as usize..s.offsets[v + 1] as usize].to_vec();
+            let mut union = list(&self.out);
+            union.extend(list(inn));
+            union.sort_unstable();
+            union.dedup();
+            targets.extend(union);
+            offsets.push(targets.len() as u64);
+        }
+        Side::new(offsets, targets)
+    }
+
+    /// `op` on raw arrays in the heap, 1 thread, no budget: the reference. A directed
+    /// graph's projection is merged here by sorting, its degrees counted on it.
+    fn in_memory(&self, op: &Call) -> Result<Output, RunError> {
+        let memory = Memory::unlimited();
+        let alone = |side: &Side, op: &Call, directed, weights| {
+            let csr = side.csr();
+            Lanes::with(&csr, &memory, Settings::default(), |p| {
+                let lanes = run::Lanes::out(&p, directed).weighted([weights, None]);
+                run::run(op, &lanes, &memory)
+            })
+        };
+        let weights = self.weights(op);
+        par::with_threads(threads(1), || {
+            let Some(inn) = self.inn.as_ref() else {
+                return alone(&self.out, op, self.directed, weights[0]);
+            };
+            let needs = op
+                .needs(true)
+                .map_err(|u| RunError::Unsupported(u.reason))?;
+            if needs.reads(Rep::Projection) {
+                return alone(&self.projection(inn), op, false, None);
+            }
+            let (out, back) = (self.out.csr(), inn.csr());
+            let mut output = Lanes::with_pair(&out, &back, &memory, Settings::default(), |o, i| {
+                let lanes = run::Lanes {
+                    inn: Some(&i),
+                    ..run::Lanes::out(&o, true).weighted(weights)
+                };
+                run::run(op, &lanes, &memory)
+            })
+            .unwrap()?;
+            if needs.reads(Rep::Degrees) {
+                let mut both = alone(&self.projection(inn), &degrees(), false, None)?;
+                output.columns.push((Rep::DEGREE, both.columns.remove(0).1));
+            }
+            Ok(output)
+        })
+        .unwrap()
+    }
+}
+
+/// A result as the tests compare them: its columns and its facts.
+trait Bits {
+    fn fact(&self, name: &str) -> Option<Fact>;
+    fn values(&self) -> Vec<&Column>;
+}
+
+impl Bits for Output {
+    fn fact(&self, name: &str) -> Option<Fact> {
+        self.facts.iter().find(|(n, _)| *n == name).map(|(_, f)| *f)
+    }
+    fn values(&self) -> Vec<&Column> {
+        self.columns.iter().map(|(_, c)| c).collect()
+    }
+}
+
+impl Bits for Table {
+    fn fact(&self, name: &str) -> Option<Fact> {
+        Table::fact(self, name)
+    }
+    fn values(&self) -> Vec<&Column> {
+        self.columns().map(|(_, c, _)| c).collect()
+    }
+}
+
+/// Every value of every column, as bits, and the iteration facts.
+fn bits(o: &impl Bits) -> Vec<u64> {
+    let mut out = vec![
+        match o.fact("iterations") {
+            Some(Fact::Count(i)) => i,
+            _ => u64::from(u32::MAX),
+        },
+        u64::from(o.fact("converged") == Some(Fact::Bool(true))),
+    ];
+    for column in o.values() {
+        match column {
+            Column::Node(values) | Column::U32(values) => {
+                out.extend(values.segments().flatten().map(|&x| u64::from(x)));
+            }
+            Column::U64(values) => out.extend(values.segments().flatten().copied()),
+            Column::I64(values) => {
+                out.extend(values.segments().flatten().map(|x| x.cast_unsigned()));
+            }
+            Column::F64(values) => out.extend(values.segments().flatten().map(|x| x.to_bits())),
+            Column::F32(values) => {
+                out.extend(values.segments().flatten().map(|x| u64::from(x.to_bits())));
+            }
+            Column::Bool(values) => out.extend(values.segments().flatten().map(|&x| u64::from(x))),
+        }
+    }
+    out
+}
+
+/// The call of `name` with `given`.
+fn call(name: &str, given: Vec<(&str, Arg)>) -> Call {
+    everygraph_engine::call(name, given).unwrap()
+}
+
+fn pagerank(precision: &'static str) -> Call {
+    call("pagerank", vec![("precision", Arg::Choice(precision))])
+}
+
+fn search(source: u32, max_hops: Option<u32>, direction: &'static str) -> Call {
+    let hops = max_hops.map_or(Arg::Unset, Arg::Count);
+    call(
+        "bfs",
+        vec![
+            ("source", Arg::Node(source)),
+            ("max_hops", hops),
+            ("direction", Arg::Choice(direction)),
+        ],
+    )
+}
+
+fn wcc() -> Call {
+    call("components", Vec::new())
+}
+
+fn strong() -> Call {
+    call("components", vec![("strong", Arg::Bool(true))])
+}
+
+fn kcore() -> Call {
+    call("kcore", Vec::new())
+}
+
+fn degrees() -> Call {
+    call("degrees", Vec::new())
+}
+
+/// Every call of every entry of the registry ([`Entry::variants`]), a search from the
+/// middle node; none of a node on a graph without nodes.
+///
+/// [`Entry::variants`]: everygraph_kernels::operation::Entry::variants
+fn operations(nodes: u32) -> Vec<Call> {
+    everygraph_engine::operations()
+        .into_iter()
+        .flat_map(|e| e.variants(nodes / 2))
+        .filter(|c| nodes > 0 || c.entry().params.iter().all(|p| p.default.is_some()))
+        .collect()
+}
+
+fn request(memory: u64, force: Force) -> Request {
+    Request {
+        memory: Some((memory, Origin::Argument)),
+        force,
+        ..Request::default()
+    }
+}
+
+/// Plans `op` under `budget` with `force` for `session`, and runs it in `memory`; the
+/// mapped regime reads the memory maps. Each phase that begins is named to `begin`.
+fn planned_with(
+    s: &Stored,
+    op: &Call,
+    budget: u64,
+    force: Force,
+    session: &mut Session,
+    memory: &Memory,
+    begin: &(dyn Fn(&'static str) + Sync),
+) -> (Plan, Result<Vec<u64>, RunError>) {
+    let heap = s.lists(false);
+    let plan = planner::plan(
+        op,
+        &s.graph(),
+        &machine(),
+        &session.request(&heap, request(budget, force)),
+    )
+    .unwrap();
+    let lists = s.lists(plan.regime() == Regime::Mapped);
+    let out = execute(&plan, &lists, memory, session, &|p| begin(p.name), None).map(|o| {
+        // A run reads in the read mode of its plan.
+        if !plan.kept() {
+            assert_eq!(o.run.read_mode, Some(plan.read_mode()), "{}", op.name());
+        }
+        bits(&o)
+    });
+    (plan, out)
+}
+
+/// As [`planned_with`], checking that the phases began in the plan's order.
+fn planned_in(
+    s: &Stored,
+    op: &Call,
+    budget: u64,
+    force: Force,
+    session: &mut Session,
+    memory: &Memory,
+) -> (Plan, Result<Vec<u64>, RunError>) {
+    planned_in_with(s, op, budget, force, session, memory, &|_| {})
+}
+
+/// As [`planned_in`], naming each phase that begins to `begin` too.
+fn planned_in_with(
+    s: &Stored,
+    op: &Call,
+    budget: u64,
+    force: Force,
+    session: &mut Session,
+    memory: &Memory,
+    begin: &(dyn Fn(&'static str) + Sync),
+) -> (Plan, Result<Vec<u64>, RunError>) {
+    let began = Mutex::new(Vec::new());
+    let begin = |name| {
+        began.lock().unwrap().push(name);
+        begin(name);
+    };
+    let (plan, out) = planned_with(s, op, budget, force, session, memory, &begin);
+    if out.is_ok() && !plan.kept() {
+        let names: Vec<&str> = plan.phases().iter().map(|p| p.name).collect();
+        assert_eq!(began.into_inner().unwrap(), names, "{}", op.name());
+    }
+    (plan, out)
+}
+
+/// As [`planned_in`], in a budget of `budget` bytes of its own; with the budget's peak.
+fn planned(
+    s: &Stored,
+    op: &Call,
+    budget: u64,
+    force: Force,
+    session: &mut Session,
+) -> (Plan, Result<Vec<u64>, RunError>, u64) {
+    let (plan, out, accountant) = planned_budget(s, op, budget, force, session);
+    (plan, out, accountant.budget.peak())
+}
+
+/// As [`planned`], with the run's own budget, which keeps the peak of each stage. The
+/// reservations of a holder the plan has no bound for are kept apart from it
+/// ([`Apart`]): its peak is the one the plan bounds.
+fn planned_budget(
+    s: &Stored,
+    op: &Call,
+    budget: u64,
+    force: Force,
+    session: &mut Session,
+) -> (Plan, Result<Vec<u64>, RunError>, Arc<Apart>) {
+    let unbounded = planner::plan(op, &s.graph(), &machine(), &request(budget, force))
+        .unwrap()
+        .unbounded();
+    // As Python does, the run's own budget leaves out what the plan counts of the open
+    // graph (`held`), which the graph holds in its own.
+    let accountant = Arc::new(Apart::new(
+        Budget::new(budget.saturating_sub(s.graph().held)),
+        unbounded.map_or(&[][..], |(_, purposes)| purposes),
+    ));
+    let memory = Memory::from(Arc::clone(&accountant));
+    let begin = |name| accountant.begin(name);
+    let (plan, out) = planned_in_with(s, op, budget, force, session, &memory, &begin);
+    (plan, out, accountant)
+}
+
+/// An accountant that keeps the reservations made under the purposes `aside` apart from
+/// `budget`, so that the budget's peak is the peak of the others, and keeps that peak for
+/// each stage of the run ([`Apart::begin`]).
+#[derive(Debug)]
+struct Apart {
+    budget: Budget,
+    aside: &'static [&'static str],
+    apart: Budget,
+    stages: Mutex<Stages>,
+}
+
+/// The peak of the budget in each stage that has ended, and in the one that runs.
+#[derive(Debug, Default)]
+struct Stages {
+    ended: Vec<(&'static str, u64)>,
+    running: Option<&'static str>,
+    peak: u64,
+}
+
+impl Apart {
+    fn new(budget: Budget, aside: &'static [&'static str]) -> Self {
+        Self {
+            budget,
+            aside,
+            apart: Budget::unlimited(),
+            stages: Mutex::new(Stages::default()),
+        }
+    }
+
+    fn of(&self, purpose: &str) -> &Budget {
+        if self.aside.contains(&purpose) {
+            &self.apart
+        } else {
+            &self.budget
+        }
+    }
+
+    /// Ends the stage that runs, and starts `name`. What was reserved before the first
+    /// stage counts in it.
+    fn begin(&self, name: &'static str) {
+        let mut stages = self.stages.lock().unwrap();
+        if let Some(running) = stages.running {
+            let peak = stages.peak;
+            stages.ended.push((running, peak));
+            stages.peak = self.budget.used();
+        }
+        stages.running = Some(name);
+    }
+
+    /// The budget's peak in each stage, in order.
+    fn stage_peaks(&self) -> Vec<(&'static str, u64)> {
+        let stages = self.stages.lock().unwrap();
+        let mut peaks = stages.ended.clone();
+        peaks.extend(stages.running.map(|name| (name, stages.peak)));
+        peaks
+    }
+}
+
+impl MemoryAccountant for Apart {
+    fn try_reserve(
+        &self,
+        purpose: &'static str,
+        kind: MemoryKind,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget> {
+        // One reservation at a time, so that each stage's peak is exact.
+        let mut stages = self.stages.lock().unwrap();
+        self.of(purpose).try_reserve(purpose, kind, bytes)?;
+        stages.peak = stages.peak.max(self.budget.used());
+        Ok(())
+    }
+
+    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
+        let _one = self.stages.lock().unwrap();
+        self.of(purpose).release(purpose, kind, bytes);
+    }
+
+    fn available(&self) -> u64 {
+        self.budget.available()
+    }
+
+    fn pages(&self) -> Pages {
+        self.budget.pages()
+    }
+}
+
+/// Each stage a run went through, as `accountant` measured it, held no more than the plan
+/// counts for it in the ledger, with `held` bytes of the open graph beside it; and the run
+/// went through every stage of the plan after the opening.
+fn check_stages(plan: &Plan, accountant: &Apart, held: u64, what: &str) {
+    let peaks = accountant.stage_peaks();
+    let ran: Vec<&str> = peaks.iter().map(|(name, _)| *name).collect();
+    let planned: Vec<&str> = plan
+        .stages()
+        .iter()
+        .map(|s| s.name)
+        .filter(|name| *name != "opening")
+        .collect();
+    assert_eq!(ran, planned, "{what}");
+    for ((name, peak), stage) in peaks
+        .iter()
+        .zip(plan.stages().iter().filter(|s| s.name != "opening"))
+    {
+        let (_, ledger) = stage.holders.split_last().unwrap();
+        let counted: u64 = ledger.iter().map(planner::Holder::planned).sum();
+        assert!(
+            peak + held <= counted,
+            "{what}: stage {name} reserved {peak} beside {held}, planned {counted}"
+        );
+    }
+}
+
+const PLENTY: u64 = 1 << 40;
+
+/// Checks one graph: every forced choice against the reference, the plan's peak, and
+/// the smallest budget. A raw copy holds the out-lists only, so an operation that reads
+/// the in-lists is refused on it; strong components have no bound to check.
+fn check(name: &str, s: &Stored) -> usize {
+    check_against(name, s, s)
+}
+
+/// As [`check`], with the bits of the same graph held as `full`, a file with its in-lists
+/// where `s` lacks them; a call that gives more with in-lists is checked against `s`.
+fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
+    let mut checked = 0;
+    for op in operations(s.nodes()) {
+        let gives_more = op
+            .needs(s.directed)
+            .is_ok_and(|n| n.get(Rep::InLists) == Use::Reads);
+        let reference = if gives_more {
+            s.in_memory(&op)
+        } else {
+            full.in_memory(&op)
+        };
+        if let Err(RunError::Unsupported(_)) = reference {
+            let plan = planner::plan(
+                &op,
+                &s.graph(),
+                &machine(),
+                &request(PLENTY, Force::default()),
+            )
+            .unwrap();
+            assert_eq!(
+                plan.refusal().map(|r| r.error),
+                Some("Unsupported"),
+                "{name}"
+            );
+            continue;
+        }
+        let reference = bits(&reference.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name())));
+        let needs = op.needs(s.directed).unwrap();
+        // In-lists the file lacks are built, in memory: neither a raw copy nor a stream
+        // can read them.
+        let builds = s.directed && s.inn.is_none() && needs.requires_in();
+        let no_raw = (s.inn.is_some() && needs.reads_in()) || builds;
+        let no_stream = (s.inn.is_some()
+            && (needs.reads(Rep::Projection) || needs.reads(Rep::InLists)))
+            || builds;
+        for tier in [Tier::Compressed, Tier::Raw] {
+            for regime in [Regime::InMemory, Regime::Mapped, Regime::Streamed] {
+                // A stream reads buffered on one thread and direct on three.
+                for (t, read_mode) in [(1, ReadMode::Buffered), (3, ReadMode::Direct)] {
+                    let force = Force {
+                        tier: Some(tier),
+                        regime: Some(regime),
+                        threads: Some(threads(t)),
+                        read_mode: Some(read_mode),
+                        ..Force::default()
+                    };
+                    let (plan, got, accountant) =
+                        planned_budget(s, &op, PLENTY, force, &mut Session::new());
+                    let peak = accountant.budget.peak();
+                    let refused = (tier, regime) == (Tier::Raw, Regime::Streamed)
+                        || (tier == Tier::Raw && no_raw)
+                        || (regime == Regime::Streamed && no_stream);
+                    if refused {
+                        let r = plan.refusal().map(|r| r.error);
+                        assert_eq!(r, Some("Unsupported"), "{name} {}", op.name());
+                        assert!(matches!(got, Err(RunError::Refused(_))) && peak == 0);
+                        continue;
+                    }
+                    let got = got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
+                    assert!(
+                        got == reference || !op.deterministic(),
+                        "{name} {} {tier:?} {regime:?} {t}",
+                        op.name()
+                    );
+                    // A holder without a bound (strong components' pairs) is kept apart;
+                    // the rest must stay within the plan's ledger, stage by stage.
+                    let what = format!("{name} {} {tier:?} {regime:?} {t} threads", op.name());
+                    let ledger = plan.peak_bytes() - plan.reserve();
+                    assert!(
+                        peak + s.graph().held <= ledger,
+                        "{what}: reserved {peak}, planned {ledger}"
+                    );
+                    check_stages(&plan, &accountant, s.graph().held, &what);
+                }
+            }
+        }
+        // The smallest budget is the one of a single thread: it runs; a byte less is
+        // refused before any reservation, naming it.
+        let one = Force {
+            threads: Some(threads(1)),
+            ..Force::default()
+        };
+        let smallest = planned(s, &op, PLENTY, one, &mut Session::new())
+            .0
+            .peak_bytes();
+        let (plan, got, _) = planned(s, &op, smallest, Force::default(), &mut Session::new());
+        assert!(plan.fits(), "{name} {}", op.name());
+        assert!(
+            !plan.bounded()
+                || got
+                    .as_ref()
+                    .is_ok_and(|g| *g == reference || !op.deterministic()),
+            "{name} {} at its smallest budget {smallest}: {:?}",
+            op.name(),
+            got.err()
+        );
+        if smallest > 0 {
+            let (plan, got, peak) =
+                planned(s, &op, smallest - 1, Force::default(), &mut Session::new());
+            let r = plan.refusal().expect("refused");
+            let named = plan.bounded().then_some(smallest);
+            assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, named);
+            assert!(
+                matches!(got, Err(RunError::Refused(_))) && peak == 0,
+                "{name}"
+            );
+        }
+        checked += 1;
+    }
+    checked
+}
+
+/// A directed graph of `n` nodes with `m` seeded arcs, a kept loop, and every arc
+/// sorted into its list.
+fn directed(n: u32, m: usize, seed: u64) -> Stored {
+    let mut x = seed;
+    let mut next = || {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (x >> 33) as u32 % n
+    };
+    let mut lists = vec![Vec::new(); n as usize];
+    for _ in 0..m {
+        let (u, v) = (next(), next());
+        lists[u as usize].push(v);
+    }
+    lists[1].push(1);
+    let mut offsets = vec![0];
+    let mut targets = Vec::new();
+    for mut l in lists {
+        l.sort_unstable();
+        l.dedup();
+        targets.extend(l);
+        offsets.push(targets.len() as u64);
+    }
+    Stored::new(offsets, targets, true)
+}
+
+/// A directed band of `n` nodes, each `v` listing `v + 1 … v + 5`, in a file without its
+/// in-adjacency: its in-lists, as the statistics count them, take far fewer bytes than
+/// their bound.
+fn band(n: u32) -> Stored {
+    let mut offsets = vec![0];
+    let mut targets = Vec::new();
+    for v in 0..n {
+        targets.extend((v + 1..=v.saturating_add(5)).take_while(|&t| t < n));
+        offsets.push(targets.len() as u64);
+    }
+    let mut s = Stored::new(offsets, targets, true);
+    s.inn = None;
+    s
+}
+
+/// The edge list `text` built into a graph file by the ingest, with its in-adjacency or
+/// not; and the same file without its `.stats` sections.
+fn built(text: &str, directed: bool, in_adjacency: bool) -> [Vec<u8>; 2] {
+    use everygraph_ingest::build::{self, BuildOptions, GraphOptions, IN_STATS, OUT_STATS};
+    let reader = everygraph_ingest::text::TextReader::open(
+        MemorySource::new(text.as_bytes()),
+        &everygraph_ingest::text::TextOptions::default(),
+    )
+    .unwrap();
+    let graph = GraphOptions {
+        directed,
+        ..GraphOptions::default()
+    };
+    let mut options = BuildOptions::new(graph, threads(1));
+    options.in_adjacency = in_adjacency;
+    let memory = Memory::unlimited();
+    let sink = MemorySource::new(Vec::new());
+    let scratch = everygraph_ingest::ids::MemoryScratch;
+    let with = build::build(&reader, &options, &memory, &scratch, sink, &build::Silent)
+        .unwrap()
+        .commit(Provenance::default())
+        .unwrap()
+        .0
+        .into_inner();
+    let mut w = Writer::update(MemorySource::new(with.clone())).unwrap();
+    for name in [OUT_STATS, IN_STATS] {
+        if w.get(name).is_some() {
+            w.remove(name).unwrap();
+        }
+    }
+    w.commit().unwrap();
+    [with, w.into_sink().into_inner()]
+}
+
+/// The planner's view of the open graph file `file` of `bytes` bytes, as Python opens
+/// it: its indexes and the statistics of its adjacencies.
+fn view<S: ByteSource + Sync>(file: &everygraph_ingest::graph::Graph<S>, bytes: u64) -> Graph {
+    let memory = Memory::unlimited();
+    let stats = file.stats(&memory).unwrap();
+    let mut graph = Graph {
+        directed: file.directed(),
+        in_size: stats.in_lists,
+        ..Graph::of(
+            file.index(),
+            &stats.profile,
+            Some("graphs/built.eg".into()),
+            bytes,
+            file.edges(),
+        )
+    };
+    if let (Some(index), Some(inn)) = (file.in_index(), file.in_stats(&memory).unwrap()) {
+        graph = graph.with_in(index, &inn.profile);
+    }
+    graph
+}
+
+/// A star of `n` nodes: node 0 lists every other node.
+fn star(n: u32) -> Stored {
+    let mut offsets = vec![0_u64];
+    let mut targets = Vec::new();
+    for v in 0..n {
+        if v == 0 {
+            targets.extend(1..n);
+        } else {
+            targets.push(0);
+        }
+        offsets.push(targets.len() as u64);
+    }
+    Stored::new(offsets, targets, false)
+}
+
+/// A path of `n` nodes.
+fn path(n: u32) -> Stored {
+    let mut offsets = vec![0_u64];
+    let mut targets = Vec::new();
+    for v in 0..n {
+        if v > 0 {
+            targets.push(v - 1);
+        }
+        if v + 1 < n {
+            targets.push(v + 1);
+        }
+        offsets.push(targets.len() as u64);
+    }
+    Stored::new(offsets, targets, false)
+}
+
+fn small() -> Stored {
+    // Two triangles joined by an edge, and an isolated node.
+    let lists: [&[u32]; 7] = [
+        &[1, 2],
+        &[0, 2],
+        &[0, 1, 3],
+        &[2, 4, 5],
+        &[3, 5],
+        &[3, 4],
+        &[],
+    ];
+    let mut offsets = vec![0];
+    let mut targets = Vec::new();
+    for l in lists {
+        targets.extend_from_slice(l);
+        offsets.push(targets.len() as u64);
+    }
+    Stored::new(offsets, targets, false)
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+/// Lists of `n` nodes from `m` seeded arcs (both ways when not `directed`), each pair
+/// with the number of its arcs, a loop at node 1 among them.
+fn multigraph(n: u32, m: usize, seed: u64, directed: bool) -> Vec<Vec<(u32, u64)>> {
+    let mut x = seed;
+    let mut next = || {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (x >> 33) as u32 % n
+    };
+    let mut pairs = BTreeMap::new();
+    let mut add = |u: u32, v: u32| {
+        *pairs.entry((u, v)).or_insert(0_u64) += 1;
+        if !directed && u != v {
+            *pairs.entry((v, u)).or_insert(0) += 1;
+        }
+    };
+    for _ in 0..m {
+        let (u, v) = (next(), next());
+        add(u, v);
+        // A pair in three of every four arcs repeats.
+        if next() % 4 != 0 {
+            add(u, v);
+        }
+    }
+    add(1, 1);
+    let mut lists = vec![Vec::new(); n as usize];
+    for ((u, v), c) in pairs {
+        lists[u as usize].push((v, c));
+    }
+    lists
+}
+
+/// A graph of these counts, as a file's index gives them; nothing is read. Its data part
+/// takes 2 bytes an entry and 1 a node, its index 1 byte a node.
+fn counted_graph(
+    nodes: u32,
+    entries: u64,
+    max_degree: u32,
+    directed: bool,
+    in_lists: bool,
+) -> Graph {
+    let n = u64::from(nodes);
+    let data_bytes = entries.saturating_mul(2).saturating_add(n);
+    let in_lists = (directed && in_lists).then_some(planner::InLists {
+        data_bytes,
+        max_degree,
+    });
+    Graph {
+        path: Some("graphs/counts.eg".into()),
+        bytes: data_bytes.saturating_mul(2).saturating_add(n),
+        nodes,
+        edges: entries,
+        entries,
+        data_bytes,
+        max_degree,
+        directed,
+        repeats: false,
+        kept: false,
+        held: n * (1 + u64::from(in_lists.is_some())),
+        opened: 0,
+        inn: in_lists,
+        in_size: None,
+        hints: everygraph_engine::hints::Hints::default(),
+        stored: None,
+    }
+}
+
+/// Graphs of up to 2^32 − 1 nodes and 2^40 entries, with a longest list between the
+/// average and every node, and a file that holds its in-lists or not.
+fn counts() -> impl Strategy<Value = Graph> {
+    let nodes = prop_oneof![1..200_u32, 1..=u32::MAX];
+    (
+        nodes,
+        0..=1_u64 << 40,
+        0..=1024_u64,
+        any::<bool>(),
+        any::<bool>(),
+        any::<bool>(),
+    )
+        .prop_map(|(nodes, entries, longest, directed, in_lists, repeats)| {
+            let n = u64::from(nodes);
+            let entries = entries % (n.saturating_mul(n).min(1 << 40) + 1);
+            let average = entries.div_ceil(n);
+            let most = entries.min(n);
+            let max_degree = average + (most - average) * longest / 1024;
+            Graph {
+                repeats,
+                ..counted_graph(nodes, entries, max_degree as u32, directed, in_lists)
+            }
+        })
+}
+
+/// Two operations whose kernel counts first, declared as a crate of algorithms declares
+/// one: it counts the entries it keeps (all, those of an even target, or those of target
+/// 0), says so at its checkpoint (or, `unsaid`, keeps all and says nothing of them), and
+/// only then holds 8 bytes for each and for each node.
+/// `counting` bounds them by 8 bytes an entry and a node, which keeping all reaches, and
+/// from below by 8 bytes a node; `gathering` declares no bound for them. After the
+/// checkpoint the kernel also holds 64 bytes a node that it does not count there: an
+/// upper bound to the end. On a directed graph both need the in-lists, and read the
+/// out-lists.
+mod counting {
+    use everygraph_core::{Memory, NodeArray};
+    use everygraph_kernels::edge_map::{Error, Source, all, one_segment_mut};
+    use everygraph_kernels::operation::{
+        Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel,
+        Lanes, Needs, Output, Param, Pass, Rep, Returns, Schema, Times, Use, Work, kind,
+    };
+
+    static PARAMS: [Param; 1] = [Param::choice(
+        "keep",
+        &["all", "even", "first", "unsaid"],
+        "all",
+        "the entries it keeps, by their target",
+    )];
+
+    const KEEP: Arg<kind::Choice> = Arg::new(&PARAMS, "keep");
+
+    /// The kept entries, 8 bytes each and 8 bytes a node: a name too long for its column.
+    pub(super) const KEPT: &str = "kept entries, 8 bytes each and a node";
+
+    static COLUMNS: [ColumnSpec; 1] =
+        [ColumnSpec::new("kept", ColumnType::U64, "the entries kept")];
+
+    /// The entry `name` whose work is `work`.
+    const fn entry(name: &'static str, work: fn(&Args, &Counts) -> Work) -> Entry {
+        Entry::new(
+            name,
+            Category::Structure,
+            "the entries of each node that it keeps",
+            Returns::Fixed(Schema::nodes(&COLUMNS)),
+            work,
+            &Counting,
+        )
+        .params(&PARAMS)
+        .needs(|_, directed| {
+            Ok(if directed {
+                Needs::OUT.with(Rep::InLists, Use::Needs)
+            } else {
+                Needs::OUT
+            })
+        })
+        .checkpoint("the entries it keeps")
+    }
+
+    /// The work of a run that holds `kept` for the entries it keeps.
+    fn work(kept: Holder) -> Work {
+        Work {
+            step: "count and keep",
+            holders: vec![
+                Holder::exact("counts", Bytes::nodes(8), &["counts"]),
+                kept,
+                Holder::upper("spare", Bytes::nodes(64)),
+            ],
+            readers: 1,
+            passes: vec![Pass::scan("entries", Times::exactly(1))],
+        }
+    }
+
+    pub(super) static COUNTING: Entry = entry("counting", |_, _| {
+        work(Holder::upper(KEPT, Bytes::nodes(8).and_entries(8)).at_least(Bytes::nodes(8)))
+    });
+
+    /// As [`COUNTING`], with a table of 16 MiB for each thread: its budget for all the
+    /// threads is well above the one for one thread.
+    pub(super) static TALLYING: Entry = entry("tallying", |_, _| {
+        let kept = Holder::upper(KEPT, Bytes::nodes(8).and_entries(8)).at_least(Bytes::nodes(8));
+        let mut work = work(kept);
+        let tables = Holder::upper("tables", Bytes::ZERO.and_workers(1 << 24));
+        work.holders.push(tables);
+        work
+    });
+
+    pub(super) static GATHERING: Entry =
+        entry("gathering", |_, _| work(Holder::unknown(KEPT, &[KEPT])));
+
+    struct Counting;
+
+    impl Kernel for Counting {
+        fn run<S: Source>(
+            &self,
+            args: &Args,
+            lanes: &Lanes<'_, '_, '_, S>,
+            memory: &Memory,
+        ) -> Result<Output, Error> {
+            let n = lanes.out.nodes() as usize;
+            let keep = args.get(KEEP);
+            let mut counts = NodeArray::try_from_fn(memory, "counts", n, |_| 0_u64)?;
+            lanes.out.scan(
+                one_segment_mut(&mut counts)?,
+                all,
+                |(): &mut (), o, i, row, _| {
+                    let kept = row.list.iter().filter(|v| match keep {
+                        "all" | "unsaid" => true,
+                        "even" => v.index() % 2 == 0,
+                        _ => v.index() == 0,
+                    });
+                    o[i] = kept.count() as u64;
+                },
+            )?;
+            let kept = counts.iter().sum::<u64>() as usize + n;
+            let said = [(KEPT, 8 * kept as u64)];
+            lanes
+                .checkpoint
+                .reached(if keep == "unsaid" { &[] } else { &said })
+                .map_err(|e| Error::Memory(e.into()))?;
+            let _entries = NodeArray::try_from_fn(memory, KEPT, kept, |i| i)?;
+            let _spare = NodeArray::try_from_fn(memory, "spare", 8 * n, |i| i)?;
+            Ok(Output::column("kept", Column::U64(counts)))
+        }
+    }
+}
+
+/// The ledger of a process that holds its own part of the reserve and `held` bytes for an
+/// open graph, as Python's does.
+fn process(limit: u64, held: u64) -> Arc<Budget> {
+    let root = Arc::new(Budget::new(limit));
+    for (purpose, bytes) in [("the process itself", PROCESS_RESERVE), ("a graph", held)] {
+        root.try_reserve(purpose, MemoryKind::Anonymous, bytes)
+            .unwrap();
+    }
+    root
+}
+
+/// The raw tier, forced: the run decodes the copy first.
+fn raw_tier() -> Force {
+    Force {
+        tier: Some(Tier::Raw),
+        ..Force::default()
+    }
+}
+
+/// The representations a session keeps that `plan` counts beside its run.
+fn beside(plan: &Plan) -> Vec<&'static str> {
+    let kept = |h: &&planner::Holder| h.reclaimable && !h.elastic;
+    let phase = plan.stages().last().into_iter();
+    phase
+        .flat_map(|s| s.holders.iter().filter(kept).map(|h| h.name))
+        .collect()
+}
+
+/// [`build_input`] with each identifier after `prefix`: text identifiers when it is not
+/// empty.
+fn build_keys(
+    rows: u64,
+    nodes: u64,
+    block: usize,
+    directed: bool,
+    prefix: &str,
+) -> (Vec<u8>, BuildInput) {
+    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::KeyKind;
+    use everygraph_ingest::text::TextOptions;
+    let mut state = rows ^ nodes;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) % nodes
+    };
+    let text: Vec<u8> = (0..rows)
+        .flat_map(|_| format!("{prefix}{} {prefix}{}\n", next(), next()).into_bytes())
+        .collect();
+    let reader =
+        open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), block).unwrap();
+    let sample = Sample::of(&reader).unwrap().unwrap();
+    let graph = GraphOptions {
+        directed,
+        ..GraphOptions::default()
+    };
+    let mut options = BuildOptions::new(graph, threads(1));
+    if !prefix.is_empty() {
+        options.ids = options.ids.with_kind(KeyKind::Bytes);
+    }
+    let input = BuildInput {
+        sample,
+        options,
+        python: "eg.read(\"e.txt\", ".to_owned(),
+    };
+    (text, input)
+}
