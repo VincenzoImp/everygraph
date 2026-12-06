@@ -4,7 +4,14 @@
 //! (`docs/ux-contract.md` P-11). CI runs it on Linux, macOS and Windows runners; the
 //! Windows job objects with a memory limit are in `tests/commit_limit.rs` and
 //! `tests/job_memory_limit.rs`. On Windows the test reads the system's own figures
-//! with `unsafe` calls (CONTRIBUTING.md, "`unsafe`").
+//! with `unsafe` calls.
+//!
+//! Why safe code is not enough: the oracle of the probe's Windows figures is
+//! `GlobalMemoryStatusEx` itself, a foreign call; the function `status` reads it into a
+//! local structure of the size it states.
+//!
+//! Miri test: none possible. Miri cannot run foreign calls; the Windows runner of
+//! `ci.yml`'s platforms job runs the test.
 
 use everygraph_core::MemoryProbe;
 use everygraph_io::SystemMemoryProbe;

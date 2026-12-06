@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! A Windows job object with a memory limit, for this process and the processes it
-//! starts. Safe code cannot make one, hence the module's `unsafe` (CONTRIBUTING.md,
-//! "`unsafe`"). Shared by `tests/commit_limit.rs` and `tests/job_memory_limit.rs`
-//! (included with `#[path]`).
+//! starts. Shared by `tests/commit_limit.rs` and `tests/job_memory_limit.rs` (included
+//! with `#[path]`): they check that the ledger refuses an array beyond the commit
+//! charge before Windows would, and that the probe counts the job's other processes.
+//!
+//! Why safe code is not enough: safe code cannot make a job object. The `unsafe` blocks
+//! are `CreateJobObjectW`, `SetInformationJobObject` and `AssignProcessToJobObject`,
+//! with a local structure of the size it states, and `GetCurrentProcess`.
+//!
+//! Miri test: none possible. Miri cannot run foreign calls; the Windows runner of
+//! `ci.yml`'s platforms job runs the tests.
 
 #![allow(unsafe_code)]
 

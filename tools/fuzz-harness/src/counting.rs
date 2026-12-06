@@ -4,8 +4,12 @@
 //! bytes requested: the bytes in use and their peak.
 //!
 //! `everygraph-memtest` has a richer one, but depending on it turns on the core's
-//! `parallel` feature, which the fuzz builds leave off (one thread per input). Safe code
-//! cannot replace the global allocator, hence the `unsafe` (CONTRIBUTING.md, "`unsafe`").
+//! `parallel` feature, which the fuzz builds leave off (one thread per input).
+//!
+//! Why safe code is not enough: safe code cannot replace the global allocator. Each
+//! `unsafe` block is one call to `System`.
+//!
+//! Miri test: `tools/fuzz.sh miri adjacency` (the replay installs it).
 
 #![allow(unsafe_code)]
 
