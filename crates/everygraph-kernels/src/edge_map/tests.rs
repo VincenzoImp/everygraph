@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The drivers over every source built in memory, for Miri; and the parts of
-//! [`Plan::push_with`].
+//! [`Plan::push_set`].
 
 use std::sync::Arc;
 
@@ -125,8 +125,11 @@ fn drive<S: Source>(source: &S, offsets: &[u64]) -> Result<[u64; 5], Error> {
         let degrees: u64 = plan.vertices((), |acc: &mut u64, (), _, v, d| {
             *acc += per[v] * u64::from(d);
         })?;
-        let parts: u64 = plan.push_with(
-            &frontier,
+        let mut set = plan.node_set(&memory)?;
+        frontier.iter().for_each(|&v| _ = set.insert(v));
+        let parts: u64 = plan.push_set(
+            &mut set,
+            frontier.len() as u64,
             || (),
             |acc: &mut u64, row, w| {
                 *acc += row.list.iter().map(|&u| per[u]).sum::<u64>() + row.first_entry;
@@ -423,7 +426,7 @@ impl Reduce for Seq {
 /// A frontier driver.
 #[derive(Clone, Copy, Debug)]
 enum Driver {
-    /// `push_with`.
+    /// `push_set`, over a set of the frontier's nodes.
     Parts,
     /// `frontier_with`.
     Whole,
@@ -442,15 +445,18 @@ fn pushed<S: Source>(source: &S, frontier: &[u32], threads: usize, driver: Drive
                 *acc = acc.add(Seq::of(value(row.first_entry, ids(row.list))));
             };
             match driver {
-                Driver::Parts => plan.push_with(&f, || (), body),
                 Driver::Whole => plan.frontier_with(&f, || (), body),
-                Driver::Set => {
+                Driver::Parts | Driver::Set => {
                     let mut set = plan.node_set(&memory).unwrap();
                     f.iter().for_each(|&v| _ = set.insert(v));
-                    let sum = plan.frontier_set(&mut set, f.len() as u64, |acc, row, w| {
-                        body(acc, row, w);
-                    });
+                    let most = f.len() as u64;
+                    let sum = if matches!(driver, Driver::Parts) {
+                        plan.push_set(&mut set, most, || (), body)
+                    } else {
+                        plan.frontier_set(&mut set, most, |acc, row, w| body(acc, row, w))
+                    };
                     assert!(f.iter().all(|&v| !set.contains(v)), "the set ends empty");
+                    assert!(set.is_empty(), "no mark is left");
                     sum
                 }
             }
@@ -526,14 +532,14 @@ fn frontier_set_ends_empty_after_an_error() {
     });
 }
 
-/// The values of `push_with` add in frontier order, a long list's parts in order,
-/// whatever the threads and the source.
+/// The values of `push_set` add in node order, the long lists last and their parts in
+/// order, whatever the threads and the source.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "the drivers' unsafe code is reached by the tests above"
 )]
-fn push_with_adds_parts_in_order() {
+fn push_set_adds_parts_in_order() {
     let n = 6000;
     // 41 lists of 2,500 entries: more than one wave of 2^16 entries.
     let hubs: Vec<u32> = (0..41).map(|i| 99 * i + 3).collect();
@@ -542,8 +548,10 @@ fn push_with_adds_parts_in_order() {
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let list = |v: usize| &targets[ix(offsets[v])..ix(offsets[v + 1])];
     let frontier: Vec<u32> = (0..n).filter(|v| v % 3 != 1).collect();
+    let long = |v: &u32| list(ix((*v).into())).len() > PART_ENTRIES;
+    let (hubs, short): (Vec<u32>, Vec<u32>) = frontier.iter().partition(|v| long(v));
     let mut want = Seq::ZERO;
-    for &v in &frontier {
+    for &v in short.iter().chain(&hubs) {
         let v = ix(v.into());
         for (k, part) in list(v).chunks(PART_ENTRIES).enumerate() {
             want = want.add(Seq::of(value(offsets[v] + (k * PART_ENTRIES) as u64, part)));
@@ -568,15 +576,16 @@ fn push_with_adds_parts_in_order() {
     }
 }
 
-/// `push_with` holds no more reader slots than there are workers: its peak stays within
-/// a slot (two readers, each with its usual batch and a buffer of the longest list) per
-/// thread, the copies of one wave of long lists, and the tasks' results.
+/// `push_set` holds no more reader slots than there are workers: its peak stays within
+/// the set, a slot (two readers, each with its usual batch and a buffer of the longest
+/// list) per thread, the list of the long lists and the copies of one wave of them, the
+/// results of the runs, and the set's tasks, which stay within `set_tasks_bytes`.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "the drivers' unsafe code is reached by the tests above"
 )]
-fn push_with_holds_a_reader_slot_per_worker() {
+fn push_set_holds_a_reader_slot_per_worker() {
     use everygraph_core::Budget;
     use everygraph_format::adjacency::Batch;
     use std::sync::Arc;
@@ -592,10 +601,14 @@ fn push_with_holds_a_reader_slot_per_worker() {
         let memory = Memory::from(budget.clone());
         let peak = par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
             Plan::with(&heap, &memory, Settings::default(), |plan| {
-                let f: Vec<Node<'_>> = frontier.iter().filter_map(|&v| plan.node(v)).collect();
+                let mut set = plan.node_set(&memory).unwrap();
+                for v in frontier.iter().filter_map(|&v| plan.node(v)) {
+                    set.insert(v);
+                }
                 let hub = plan.node(hubs[5]).unwrap();
-                plan.push_with(
-                    &f,
+                plan.push_set(
+                    &mut set,
+                    frontier.len() as u64,
                     || (),
                     |acc: &mut u64, row, w| {
                         *acc += w.lists.get(hub).unwrap().list.len() as u64 + row.list.len() as u64;
@@ -616,7 +629,18 @@ fn push_with_holds_a_reader_slot_per_worker() {
         let results = runs * (size_of::<Option<(u64, Work)>>() + size_of::<Range<usize>>())
             + frontier.len().div_ceil(FRONTIER_GRAIN) * size_of::<Vec<Range<usize>>>()
             + parts * size_of::<Option<(u64, Work)>>();
-        let bound = (threads * 2 * reader + copies + results) as u64;
+        let held = |purpose: &str| -> u64 {
+            let report = budget.report();
+            let used = report.purposes.iter().filter(|u| u.purpose == purpose);
+            used.map(|u| u.peak).sum()
+        };
+        let tasks = set_tasks_bytes::<u64>(n, 1);
+        let (set, held_tasks) = (held("node set"), held("node set tasks"));
+        assert!(
+            0 < held_tasks && held_tasks <= tasks,
+            "{threads} threads: tasks {held_tasks}, bound {tasks}"
+        );
+        let bound = (threads * 2 * reader + copies + 4 * hubs.len() + results) as u64 + set + tasks;
         assert!(
             peak <= bound,
             "{threads} threads: peak {peak}, bound {bound}"

@@ -125,9 +125,12 @@ pub fn delta<S: Source>(plan: &Plan<'_, '_, S>, costs: &[f64]) -> f64 {
 /// # Errors
 ///
 /// From the plan's source, or the state does not fit in the budget: 8 bytes per node,
-/// the frontier's list with room for every node (4) and its node set, and the
-/// [`Buckets`]' 34 node sets, all made before the search. A worker's fusion queue
-/// ([`FUSE`] ids) is reserved too, and left out when it does not fit;
+/// the frontier's two node sets and the [`Buckets`]' 34, all made before the search. A
+/// worker's fusion queue ([`FUSE`] ids) is reserved too, and left out when it does not
+/// fit. A node set keeps the list of its tasks once a pass cuts it, and any of the 36
+/// may (`edge_map::set_tasks_bytes::<()>(n, 36)`, which also counts the values of a
+/// round's tasks); a round's list of long lists is reserved as it runs
+/// (`Counts::long_lists`);
 /// [`Error::Weight`] for a negative, NaN or infinite cost; [`Error::Argument`] if
 /// `source` is not a node.
 pub fn sssp<'g, S: Source>(
@@ -164,10 +167,13 @@ pub fn sssp<'g, S: Source>(
         done.is_none_or(|d| k > d).then_some(k)
     };
     while let Some(k) = buckets.pop(|v| key(v, done), &mut frontier)? {
-        frontier.rounds(|nodes, next| {
+        frontier.rounds(|now, next| {
             // Fusion pays where rounds are small (high diameter); in a large round it
-            // only repeats relaxations that the round itself is about to do.
-            let fuse = nodes.len() <= FUSE;
+            // only repeats relaxations that the round itself is about to do. A round of
+            // more than 1,024 marked words, which `small_len` does not count, has more
+            // than `FUSE` nodes.
+            let small = now.small_len();
+            let fuse = small.is_some_and(|len| len <= FUSE as u64);
             let step = Step {
                 plan: out,
                 dist,
@@ -178,8 +184,9 @@ pub fn sssp<'g, S: Source>(
                 buckets: &buckets,
             };
             // `fetch_min` commutes, so a hub's list may be cut into parts.
-            out.push_with(
-                nodes,
+            out.push_set(
+                now,
+                small.unwrap_or(n.into()),
                 || Queue::new(fuse, memory),
                 |(): &mut (), row, w| {
                     step.relax(row, w.scratch);

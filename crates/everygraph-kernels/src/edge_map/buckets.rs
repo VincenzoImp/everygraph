@@ -30,8 +30,9 @@
 //! node sets with the set of marks, about 4.3 bytes a node, whatever the keys and the
 //! copies. Reading a bucket visits only the words that hold its nodes.
 //!
-//! **Determinism.** [`pop`](Buckets::pop) returns the nodes of the smallest key in
-//! increasing order, each once, whatever the order of the marks and the thread count.
+//! **Determinism.** [`pop`](Buckets::pop) gives the nodes of the smallest key, each
+//! once, in a node set, which lists them in increasing order, whatever the order of the
+//! marks and the thread count.
 
 #![forbid(unsafe_code)]
 
@@ -85,15 +86,20 @@ impl<'g> Buckets<'g> {
     /// # Errors
     ///
     /// [`Error::Memory`] if the node sets do not fit in the budget.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the sets are taken once none failed"
+    )]
     pub fn new<S: Source>(plan: &Plan<'_, 'g, S>, memory: &Memory) -> Result<Self, Error> {
-        let open: Vec<NodeSet<'g>> = (0..BUCKETS)
-            .map(|_| plan.node_set(memory))
-            .collect::<Result<_, _>>()?;
+        // Made in place: a vector collected on the heap, which the budget does not count,
+        // would hold up to three times their size while it doubles.
+        let open = [(); BUCKETS].map(|()| plan.node_set(memory));
+        if open.iter().any(Result::is_err) {
+            return Err(open.into_iter().find_map(Result::err).expect("an error"));
+        }
         Ok(Self {
             base: 0,
-            open: open
-                .try_into()
-                .map_err(|_| Error::Invalid("buckets: a set per bucket"))?,
+            open: open.map(|set| set.expect("no error")),
             filled: [const { AtomicBool::new(false) }; BUCKETS],
             moved: plan.node_set(memory)?,
             marked: AtomicBool::new(false),
@@ -214,25 +220,25 @@ impl<'g> Buckets<'g> {
         }
     }
 
-    /// The nodes of the smallest key become the nodes of `into`'s round, in increasing
-    /// order, each once; returns that key, or `None` if no node is held. They are no
-    /// longer held. As [`peek`](Self::peek) otherwise, which it does not repeat if
-    /// nothing changed since.
+    /// The nodes of the smallest key become the nodes of `into`'s round; returns that
+    /// key, or `None` if no node is held. They are no longer held: bucket 0 and the
+    /// round's set, emptied, swap. As [`peek`](Self::peek) otherwise, which it does not
+    /// repeat if nothing changed since.
     ///
     /// # Errors
     ///
-    /// As [`peek`](Self::peek), and [`Error::Invalid`] if the nodes are in more than one
-    /// segment (on wasm32, more than 2^28 nodes).
+    /// As [`peek`](Self::peek).
     pub fn pop(
         &mut self,
         key: impl Fn(Node<'g>) -> Option<u32> + Sync,
         into: &mut Frontier<'g>,
     ) -> Result<Option<u32>, Error> {
+        let now = into.now();
+        now.clear();
         let Some(k) = self.peek(key)? else {
-            into.now.clear();
             return Ok(None);
         };
-        self.open[0].drain_into(&mut into.now)?;
+        std::mem::swap(now, &mut self.open[0]);
         self.filled[0].store(false, Relaxed);
         self.ready = false;
         Ok(Some(k))
@@ -245,8 +251,15 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
     use super::*;
-    use crate::edge_map::{Raw, Settings};
+    use crate::edge_map::{NodeList, Raw, Settings};
     use everygraph_core::rng::{Purpose, below, draw};
+
+    /// The nodes of `out`'s round, which it empties.
+    fn listed(out: &mut Frontier<'_>) -> Vec<u32> {
+        let mut list = NodeList::new(&Memory::unlimited());
+        out.now().drain_into(&mut list).unwrap();
+        list.as_slice().unwrap().iter().map(|v| v.get()).collect()
+    }
 
     #[test]
     fn buckets_follow_the_hierarchy_of_liu_et_al() {
@@ -321,7 +334,7 @@ mod tests {
                     last = k;
                     let expect: Vec<u32> =
                         want.iter().take_while(|e| e.0 == k).map(|e| e.1).collect();
-                    let got: Vec<u32> = out.nodes().unwrap().iter().map(|v| v.get()).collect();
+                    let got = listed(&mut out);
                     assert_eq!(got, expect, "seed {seed}, key {k}");
                     for &v in &expect {
                         want.remove(&(k, v));
@@ -374,12 +387,12 @@ mod tests {
             live.fetch_and(!1, Relaxed);
             b.insert(plan.node(3).unwrap());
             assert_eq!(b.pop(key, &mut out).unwrap(), Some(9));
-            assert_eq!(out.len(), 2);
+            assert_eq!(listed(&mut out), [1, 2]);
             live.fetch_and(!0b110, Relaxed);
             assert_eq!(b.pop(key, &mut out).unwrap(), Some(40));
             live.store(0, Relaxed);
             assert_eq!(b.pop(key, &mut out).unwrap(), None);
-            assert!(out.is_empty());
+            assert!(out.now().is_empty());
         });
     }
 

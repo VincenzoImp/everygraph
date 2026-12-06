@@ -87,7 +87,7 @@ fn needs(args: &Args, _: bool) -> Result<Needs, Unsupported> {
 /// Distances and parents (8), and the node sets of the frontier and of the next nodes:
 /// all made before the search, of these sizes whatever the graph's shape. The result
 /// columns are the distances and the parents. A top-down step holds its tasks besides,
-/// a few bytes for each task of `SET_WORDS` marked words (`traversal_tasks`). A
+/// a few bytes for each task of `TASK_WORDS` marked words (`traversal_tasks`). A
 /// bottom-up step's later pieces of a list are read by a second reader
 /// (`Plan::scan_until`).
 fn work(_: &Args, c: &Counts) -> Work {

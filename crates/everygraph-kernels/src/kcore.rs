@@ -10,7 +10,7 @@
 //!   in the same subround, the neighbours whose degree that drops to `k`, through a
 //!   queue that takes up to 128 nodes. What does not fit waits for the next subround, as
 //!   does a node of more than 16 × [`PART_ENTRIES`] entries: there its list is cut into
-//!   parts that run in parallel (`Plan::push_with`).
+//!   parts that run in parallel (`Plan::push_set`).
 //! - **Sampled hubs** (§ 4.1). A node of high degree does not count its peeled
 //!   neighbours one by one, which would make every worker update one counter. Each
 //!   peeled neighbour adds to a sample counter with a small probability, drawn by a
@@ -105,9 +105,9 @@ impl Sampler {
 /// least `k` neighbours in it.
 ///
 /// The state has a size that the node count sets, made before the peel: degrees and core
-/// numbers (4 bytes a node each), a frontier with room for every node (4) and 36 node
-/// sets, among them the [`Buckets`]. A graph with hubs to sample adds 8 bytes a node and
-/// four lists with room for the hubs.
+/// numbers (4 bytes a node each) and 37 node sets: the [`Buckets`]', the frontier's two
+/// and the hubs to count again. A graph with hubs to sample adds 8 bytes a node and four
+/// lists with room for the hubs.
 ///
 /// # Errors
 ///
@@ -240,12 +240,12 @@ impl<'g, S: Source> Peel<'_, '_, 'g, S> {
         })
     }
 
-    /// Peels `frontier` in round `k`, each task with its local queue; what the queues
-    /// do not take goes to the next subround, `next`.
+    /// Peels the nodes of `frontier` in round `k`, each task with its local queue, and
+    /// empties it; what the queues do not take goes to the next subround, `next`.
     fn subround(
         &self,
         buckets: &Buckets<'g>,
-        frontier: &[Node<'g>],
+        frontier: &mut NodeSet<'g>,
         next: &NodeSet<'g>,
         k: u32,
     ) -> Result<(), Error> {
@@ -280,8 +280,9 @@ impl<'g, S: Source> Peel<'_, '_, 'g, S> {
             }
         };
         // `fetch_sub` commutes, so a hub's list may be cut into parts.
+        let most = frontier.small_len().unwrap_or(self.plan.nodes().into());
         self.plan
-            .push_with(frontier, Vec::new, |(): &mut (), row, w| {
+            .push_set(frontier, most, Vec::new, |(): &mut (), row, w| {
                 // A FIFO that takes at most `QUEUE` nodes in all, so that one task's
                 // work stays bounded (Liu et al.'s `rear < local_queue_size`).
                 w.scratch.clear();
@@ -399,8 +400,8 @@ fn peel<'g, S: Source>(
         };
         buckets.pop(|v| p.key(v), &mut frontier)?;
         loop {
-            frontier.rounds(|nodes, next| {
-                p.subround(&buckets, nodes, next, k)?;
+            frontier.rounds(|now, next| {
+                p.subround(&buckets, now, next, k)?;
                 p.recount.drain_into(&mut counted)?;
                 p.exact(&buckets, counted.as_slice()?, next, k, k, true)?;
                 // A missed node stays in sample mode, so the round would not end.
@@ -424,7 +425,7 @@ fn peel<'g, S: Source>(
             }
             std::mem::swap(&mut sampled, &mut safe);
             sampled.extend_from_slice(late.as_slice()?)?;
-            frontier.advance()?;
+            frontier.advance();
         }
         floor = k + 1;
     }

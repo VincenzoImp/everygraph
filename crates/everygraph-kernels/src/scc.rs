@@ -35,8 +35,8 @@ use everygraph_core::rng::{Purpose, below, draw};
 use everygraph_core::{Memory, MemoryError, MemoryKind, NodeArray, par, usize_of};
 
 use crate::edge_map::{
-    Error, FRONTIER_GRAIN, Frontier, Node, NodeCells, NodeSet, Plan, Reduce, Source, ix,
-    one_segment, one_segment_mut,
+    Error, Frontier, Node, NodeCells, NodeSet, Plan, Reduce, Row, Source, ix, one_segment,
+    one_segment_mut,
 };
 use crate::traversal::{self, Bfs, UNREACHED};
 
@@ -45,9 +45,6 @@ pub(crate) use entry::ENTRY;
 
 /// Items per task of the passes outside the drivers.
 const GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 14).expect("non-zero");
-
-/// Frontier nodes per bound on the pairs that a step adds.
-const RUN: NonZeroUsize = NonZeroUsize::new(FRONTIER_GRAIN).expect("non-zero");
 
 /// The seed of the order of sources. Labels do not depend on it.
 const SEED: u64 = 0;
@@ -392,78 +389,78 @@ fn reach<'g, S: Source>(
     });
     pairs.len = sources.len() as u64;
     let mut frontier = Frontier::new(plan, memory)?;
-    frontier.start(sources)?;
+    frontier.start(sources);
     let mut step = 0;
-    frontier.rounds(|nodes, next| {
-        let (now, then) = (mark(step), mark(step + 1));
+    frontier.rounds(|now, next| {
+        let (old, new) = (mark(step), mark(step + 1));
         let home = |v: Node<'g>| state.part[v.index()].load(Relaxed);
         let open = |v: Node<'g>, u: Node<'g>| !state.done.contains(u) && home(u) == home(v);
         // New sources times degree bound what the step adds, from the index alone. The
         // set grows by that bound while it is at most the nodes or the pairs already
         // held, so it stays a small multiple of the per-node state and the pairs found.
-        // Past that, each run of the frontier gets the tighter bound of new sources times
-        // the targets in the same part, which reads its lists, and a call of the driver
-        // takes as many runs as there is room for.
-        let fresh = |v: Node<'g>| pairs.sources(v.get(), now).count() as u64;
-        let by_degree = par::map_ranges(nodes.len(), RUN, |r| {
-            nodes[r].iter().fold(0_u64, |b, &v| {
-                b.saturating_add(fresh(v).saturating_mul(plan.degree(v).into()))
-            })
-        });
-        let total = by_degree.into_iter().fold(0, u64::saturating_add);
-        let _held;
+        // Past that, each task of the frontier gets the tighter bound of new sources
+        // times the targets in the same part, which reads its lists, and a call takes as
+        // many tasks as there is room for.
+        let fresh = |v: Node<'g>| pairs.sources(v.get(), old).count() as u64;
+        let total = now.sum(|v| fresh(v).saturating_mul(plan.degree(v).into()));
         let cheap = pairs.room().max(pairs.len).max(plan.nodes().into());
-        let (bounds, run) = if total <= cheap {
-            (vec![total], nodes.len())
+        let push = |set: &Pairs, added: &mut u64, row: Row<'_, 'g>| {
+            let v = row.node;
+            for &u in row.list {
+                if !open(v, u) {
+                    continue;
+                }
+                for s in set.sources(v.get(), old) {
+                    if set.insert(u.get(), s, new) {
+                        *added += 1;
+                        next.insert(u);
+                    }
+                }
+            }
+            set.age(v.get(), old);
+        };
+        if total <= cheap {
+            pairs.make_room(total, memory)?;
+            let (set, most) = (&pairs, now.small_len().unwrap_or(plan.nodes().into()));
+            pairs.len += plan.frontier_set(now, most, |added, row, _| push(set, added, row))?;
         } else {
-            let runs = nodes.len().div_ceil(RUN.get()) as u64;
-            _held = memory.reserve(
+            let cut = now.cut()?;
+            let tasks = cut.len();
+            // A bound per task, and the value of each task of a call.
+            let _held = memory.reserve(
                 "strong components: bounds",
                 MemoryKind::Anonymous,
-                runs.saturating_mul(size_of::<Result<u64, Error>>() as u64),
+                (2 * tasks as u64).saturating_mul(size_of::<Result<u64, Error>>() as u64),
             )?;
-            // One call of the driver per run, so one bound per run.
-            let bounds = par::map_ranges(nodes.len(), RUN, |r| {
-                plan.frontier(&nodes[r], |sum: &mut u64, row, _| {
+            let bounds = par::map_ranges(tasks, NonZeroUsize::MIN, |r| {
+                plan.frontier_task(cut.task(r.start), false, |sum: &mut u64, row, _| {
                     let open = row.list.iter().filter(|&&u| open(row.node, u)).count() as u64;
                     *sum = sum.saturating_add(fresh(row.node).saturating_mul(open));
                 })
             });
             let bounds = bounds.into_iter().collect::<Result<Vec<u64>, Error>>()?;
-            (bounds, RUN.get())
-        };
-        let mut at = 0;
-        while at < bounds.len() {
-            pairs.make_room(bounds[at], memory)?;
-            let (mut end, mut need) = (at + 1, bounds[at]);
-            while end < bounds.len() && need.saturating_add(bounds[end]) <= pairs.room() {
-                need += bounds[end];
-                end += 1;
-            }
-            let piece = &nodes[at * run..nodes.len().min(end * run)];
-            let set = &pairs;
-            let added = plan.frontier(piece, |added: &mut u64, row, _| {
-                let v = row.node;
-                for &u in row.list {
-                    if !open(v, u) {
-                        continue;
-                    }
-                    for s in set.sources(v.get(), now) {
-                        if set.insert(u.get(), s, then) {
-                            *added += 1;
-                            next.insert(u);
-                        }
-                    }
+            let mut at = 0;
+            while at < tasks {
+                pairs.make_room(bounds[at], memory)?;
+                let (mut end, mut need) = (at + 1, bounds[at]);
+                while end < tasks && need.saturating_add(bounds[end]) <= pairs.room() {
+                    need += bounds[end];
+                    end += 1;
                 }
-                set.age(v.get(), now);
-            })?;
-            pairs.len += added;
-            debug_assert!(
-                pairs.len <= pairs.slots.len() as u64 / 2,
-                "load above one half"
-            );
-            at = end;
+                let set = &pairs;
+                let added = par::map_ranges(end - at, NonZeroUsize::MIN, |r| {
+                    let task = cut.task(at + r.start);
+                    plan.frontier_task(task, true, |added, row, _| push(set, added, row))
+                });
+                pairs.len += added.into_iter().sum::<Result<u64, Error>>()?;
+                at = end;
+            }
+            cut.unmark();
         }
+        debug_assert!(
+            pairs.len <= pairs.slots.len() as u64 / 2,
+            "load above one half"
+        );
         step += 1;
         Ok(ControlFlow::Continue(()))
     })?;

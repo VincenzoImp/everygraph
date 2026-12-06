@@ -21,9 +21,10 @@
 //! - [`Plan::frontier`] calls it for the nodes of a frontier, with their lists, by random
 //!   access (push, traversal-shaped). Consecutive nodes are decoded together. If
 //!   [`Settings::prefetch`] is set, the frontier's byte ranges are advised first.
-//!   `Plan::push_with` may also cut a long list into parts that run in parallel, for
-//!   bodies whose updates commute; [`Plan::frontier_serial_with`] runs on the calling
-//!   thread.
+//!   [`Plan::frontier_serial_with`] runs on the calling thread. `Plan::frontier_set`
+//!   reads the frontier straight from a [`NodeSet`], in tasks cut by its marked words;
+//!   `Plan::push_set` may also cut a long list into parts that run in parallel, for
+//!   bodies whose updates commute.
 //!
 //! The body of a scan receives a [`Row`]: the node, its list, and the list's first entry,
 //! which indexes per-entry columns (weights) with [`Row::entries`]. It receives a
@@ -40,9 +41,9 @@
 //!
 //! Above the drivers, the frontier layer holds the loops of the frontier kernels:
 //!
-//! - a [`Frontier`] holds the nodes of a round and collects those of the next;
-//!   [`Frontier::rounds`] runs a round, lists the next one and clears its set, while
-//!   the rounds have nodes;
+//! - a [`Frontier`] holds the nodes of a round in a node set and collects those of the
+//!   next in another; [`Frontier::rounds`] runs a round and swaps the two, while the
+//!   rounds have nodes;
 //! - a [`Traversal`] takes steps that push along out-lists or pull along in-lists, as
 //!   the frontier's size favours, for kernels whose answer is the same either way;
 //! - [`Buckets`] order nodes by an integer key that goes down (peeling, bucketed
@@ -72,13 +73,14 @@
 //!   thread.
 //! - **Frontiers.** [`Plan::frontier`] cuts the frontier into groups of
 //!   [`FRONTIER_GRAIN`] nodes, and each group into runs of about [`RUN_ENTRIES`] entries
-//!   by the degrees of its nodes. `Plan::push_with` also makes a list of more than
-//!   [`PART_ENTRIES`] entries a run of its own, cut into parts at multiples of
-//!   [`PART_ENTRIES`]. The cuts depend
-//!   on the frontier and the degrees alone; the values of parts, runs and groups add in
-//!   frontier order.
+//!   by the degrees of its nodes. `Plan::frontier_set` cuts a set into tasks of
+//!   `TASK_WORDS` marked words, each a frontier of its own. `Plan::push_set` also makes
+//!   a list of more than [`PART_ENTRIES`] entries a run of its own, read after the
+//!   tasks, cut into parts at multiples of [`PART_ENTRIES`]. The cuts depend on the
+//!   frontier and the degrees alone; the values of parts, runs, groups and tasks add in
+//!   frontier order, the long lists of `Plan::push_set` last.
 //! - **Outputs.** The one task that owns a node writes its outputs.
-//! - **Lists are whole**, except in the parts of `Plan::push_with` and the pieces of
+//! - **Lists are whole**, except in the parts of `Plan::push_set` and the pieces of
 //!   [`Plan::scan_until`]. A batch, a read buffer or a task never cuts a list. So a
 //!   node's own sum over its list runs in one call of the body.
 //! - **Floats.** A body's own sums start from `+0.0`; `Iterator::sum` starts from
@@ -136,10 +138,10 @@
 //! Miri test: `MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri
 //! test -p everygraph-kernels --lib edge_map::`, and `everygraph-memtest`'s `--test
 //! readers` (the readers' heap against their reservations, on threads). The unit tests
-//! drive `scan`, `scan_until`, `frontier`, `push_with`, `vertices` and random access
-//! over `Raw` (borrowed, and owned in parts), `Compressed` (in memory, and streamed in
-//! windows) and `View` (as a mask, and materialized) built in memory, with a corrupt
-//! list. The brand's `compile_fail` doc tests run on nightly (`cargo +nightly test -p
+//! drive `scan`, `scan_until`, `frontier`, `frontier_set`, `push_set`, `vertices` and
+//! random access over `Raw` (borrowed, and owned in parts), `Compressed` (in memory,
+//! and streamed in windows) and `View` (as a mask, and materialized) built in memory,
+//! with a corrupt list. The brand's `compile_fail` doc tests run on nightly (`cargo +nightly test -p
 //! everygraph-kernels --doc`), which checks their error code.
 
 #![allow(unsafe_code)]
@@ -179,24 +181,31 @@ use node::{Brand, Taker, as_nodes, node_range};
 pub const FRONTIER_GRAIN: usize = GRAIN.get();
 const GRAIN: NonZeroUsize = NonZeroUsize::new(256).expect("non-zero");
 
-/// Marked words of a node set per task of [`Plan::frontier_set`]. A road graph's
-/// frontier holds a few nodes a word, so a task reads a few hundred lists at most. A
-/// task holds a start, a value and its pieces, reserved, so fewer words a task hold more
-/// memory ([`frontier_set_bytes`]). The value is provisional: one round of BFS on roadNet-CA at
-/// 16 threads on a loaded host (PR #697: 16 and 32 close, 8 and 64 slower). #525
-/// validates it on the matrix (road, social and web graphs at 1 and 16 threads;
-/// instructions and cycles per level).
-const SET_WORDS: NonZeroUsize = NonZeroUsize::new(32).expect("non-zero");
-
-/// The most that [`Plan::frontier_set`] reserves for its tasks over a set of the `nodes`
-/// nodes of a graph, with a sum of type `A`.
-pub(crate) fn frontier_set_bytes<A>(nodes: u32) -> u64 {
-    NodeSet::task_bytes(nodes, SET_WORDS, size_of::<Result<A, Error>>())
+/// The most that the tasks of the passes over `sets` node sets of the `nodes` nodes of a
+/// graph hold, under "node set tasks": the list of tasks each set keeps (a start and a
+/// sum per `TASK_WORDS` words of the set, and one more), and the values of the tasks of
+/// one call of `Plan::frontier_set` or `Plan::push_set` with a sum of type `A`.
+#[must_use]
+pub fn set_tasks_bytes<A>(nodes: u32, sets: u64) -> u64 {
+    sets * NodeSet::task_list_bytes(nodes)
+        + NodeSet::task_bytes(nodes, size_of::<(Result<A, Error>, u64)>())
 }
 
 /// The group of [`Plan::frontier_set`] over a set of at most this many nodes: no larger,
 /// so that a level of a few nodes fills a buffer of a few nodes.
 const SMALL_GROUP: usize = 16;
+
+/// Which nodes a task over a node set reads, and takes out of the set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Take {
+    /// Reads every node, and takes it.
+    All,
+    /// Reads the nodes of at most [`PART_ENTRIES`] entries, and takes them; leaves the
+    /// others ([`Plan::push_set`]).
+    Short,
+    /// Reads every node, and takes none.
+    Nothing,
+}
 
 /// Entries of a frontier run, about: a run of [`Plan::frontier`] ends before the node
 /// that would take it past this many entries (a node counts its degree plus one). A run
@@ -205,7 +214,7 @@ const SMALL_GROUP: usize = 16;
 /// (`frontier` on orkut, 300 nodes per call: PR #291).
 pub const RUN_ENTRIES: usize = 1 << 15;
 
-/// Entries of a part of a long list: `Plan::push_with` cuts a list of more entries into
+/// Entries of a part of a long list: `Plan::push_set` cuts a list of more entries into
 /// parts at multiples of it. `PASGAL` cuts lists at 1,024 entries, Parallel-KCore at 128
 /// (`docs/research/sota-review-2026-11.md`, S3). Under Miri 64, so that a test graph
 /// small enough to interpret still has lists of several parts.
@@ -232,7 +241,7 @@ const MAX_BLOCK: u32 = 4096;
 /// About this many blocks per graph, between the two bounds.
 const BLOCKS: u32 = 4096;
 
-/// Entries of the long lists that `Plan::push_with` holds copied out at a time, if the
+/// Entries of the long lists that `Plan::push_set` holds copied out at a time, if the
 /// longest list of the frontier is shorter: 256 KiB of nodes.
 pub const WAVE: usize = 1 << 16;
 
@@ -1332,20 +1341,26 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         W: Send,
         F: Flow,
     {
-        self.drive(frontier, Mode::Parallel, init, body)
+        self.drive(
+            frontier,
+            Mode::Parallel,
+            &Mutex::new(Vec::new()),
+            init,
+            body,
+        )
     }
 
     /// As [`frontier`](Self::frontier), over the nodes of `set`, which it empties; the set
-    /// holds at most `most` nodes. The set is cut into tasks by its marked words
-    /// ([`NodeSet::drain_tasks`]); a task takes the nodes of its words, in increasing
-    /// order, and reads their lists in groups of [`FRONTIER_GRAIN`], as `frontier` does.
-    /// So no pass lists the set before the lists are read: a level of a traversal is one
-    /// fork-join, and its listing is spread over the workers.
+    /// holds at most `most` nodes. The set is cut into tasks of `TASK_WORDS` marked
+    /// words ([`NodeSet::drain_tasks`]); a task takes the nodes of its words, in
+    /// increasing order, and reads their lists in groups of [`FRONTIER_GRAIN`], as
+    /// `frontier` does. So no pass lists the set before the lists are read: a level of a
+    /// traversal is one fork-join, and its listing is spread over the workers.
     ///
     /// # Errors
     ///
     /// As [`scan_with`](Self::scan_with): the set is then empty. Or the tasks do not fit
-    /// in the budget ([`frontier_set_bytes`] at most): the set is then unchanged.
+    /// in the budget ([`set_tasks_bytes`] at most): the set is then unchanged.
     pub(crate) fn frontier_set<A, F>(
         &self,
         set: &mut NodeSet<'g>,
@@ -1356,42 +1371,141 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         A: Reduce,
         F: Flow,
     {
-        let sum = set.drain_tasks(
-            &self.memory,
-            SET_WORDS,
-            most,
-            |task| {
-                // A group no longer than the set: a frontier of a few nodes fills no
-                // buffer of `FRONTIER_GRAIN`.
-                if most <= SMALL_GROUP as u64 {
-                    self.task_lists::<SMALL_GROUP, _, _>(task, &body)
-                } else {
-                    self.task_lists::<FRONTIER_GRAIN, _, _>(task, &body)
-                }
-            },
-            |a, b| Ok(a?.add(b?)),
-        )?;
-        sum.unwrap_or(Ok(A::ZERO))
+        self.drive_set(set, most, Take::All, || (), body)
     }
 
-    /// Reads the lists of the nodes of `task`, in groups of `N`
-    /// ([`frontier_set`](Self::frontier_set)). A body's error stops its task's reading,
-    /// not the taking: the task's words end empty. The other tasks still read all their
-    /// lists, and `frontier_set` returns the first error in task order.
-    fn task_lists<const N: usize, A, F>(
+    /// As [`frontier_set`](Self::frontier_set), with scratch, but a list of more than
+    /// [`PART_ENTRIES`] entries is cut into parts at multiples of [`PART_ENTRIES`], and
+    /// the parts run in parallel: so that a round of a few hubs runs on every thread. The
+    /// tasks leave the nodes of such lists in the set; once they are done, those nodes
+    /// are listed and read as one frontier, each list a run of its own, its parts a wave
+    /// at a time (`drive`, [`Mode::Parts`]). Their values add after the tasks'. `body` is
+    /// called once per part, with the part as `row.list` and the part's first entry as
+    /// `row.first_entry`, and with scratch and random access of its own.
+    ///
+    /// A body may not assume that it is called once per node, that `row.list` is the
+    /// whole list or its length the degree, or that its scratch holds what an earlier
+    /// part of the same node left there. Its updates must commute (an atomic minimum,
+    /// an atomic decrement), a write it makes once per node must give the same value
+    /// from every part, and a value that another part of the same node changes may be
+    /// read stale. k-core's peel and SSSP's relaxation are such bodies.
+    ///
+    /// # Errors
+    ///
+    /// As [`frontier_set`](Self::frontier_set), or the list of the long lists does not fit
+    /// in the budget: the set is then empty.
+    pub(crate) fn push_set<A, W, F>(
+        &self,
+        set: &mut NodeSet<'g>,
+        most: u64,
+        init: impl Fn() -> W + Sync,
+        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
+    ) -> Result<A, Error>
+    where
+        A: Reduce,
+        W: Send,
+        F: Flow,
+    {
+        self.drive_set(set, most, Take::Short, init, body)
+    }
+
+    /// The sum of `body` over the nodes of `task`, a task of a cut set
+    /// ([`NodeSet::cut`]), read as [`frontier_set`](Self::frontier_set) reads them; with
+    /// `take`, the task takes them out of the set.
+    ///
+    /// # Errors
+    ///
+    /// As [`scan_with`](Self::scan_with); the task still takes all its nodes.
+    pub(crate) fn frontier_task<A, F>(
         &self,
         task: Taker<'_, 'g>,
-        body: &(impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, ()>) -> F + Sync),
+        take: bool,
+        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, ()>) -> F + Sync,
     ) -> Result<A, Error>
     where
         A: Reduce,
         F: Flow,
     {
+        let take = if take { Take::All } else { Take::Nothing };
+        let scratch = Mutex::new(Vec::new());
+        self.task_lists::<FRONTIER_GRAIN, _, _, _>(task, take, &scratch, &|| (), &body)
+            .0
+    }
+
+    /// [`frontier_set`](Self::frontier_set) and [`push_set`](Self::push_set). Every
+    /// group of every task takes its scratch from one pool, so no more scratch exists at
+    /// once than there are workers.
+    fn drive_set<A, W, F>(
+        &self,
+        set: &mut NodeSet<'g>,
+        most: u64,
+        take: Take,
+        init: impl Fn() -> W + Sync,
+        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
+    ) -> Result<A, Error>
+    where
+        A: Reduce,
+        W: Send,
+        F: Flow,
+    {
+        let scratch = Mutex::new(Vec::new());
+        let tasks = set.drain_tasks(
+            most,
+            |task| {
+                // A group no longer than the set: a frontier of a few nodes fills no
+                // buffer of `FRONTIER_GRAIN`.
+                if most <= SMALL_GROUP as u64 {
+                    self.task_lists::<SMALL_GROUP, _, _, _>(task, take, &scratch, &init, &body)
+                } else {
+                    self.task_lists::<FRONTIER_GRAIN, _, _, _>(task, take, &scratch, &init, &body)
+                }
+            },
+            |a, b| Ok(a?.add(b?)),
+        )?;
+        let Some((sum, kept)) = tasks else {
+            return Ok(A::ZERO);
+        };
+        let sum = sum.and_then(|sum| {
+            if kept == 0 {
+                return Ok(sum);
+            }
+            let mut long = NodeList::with_room(&self.memory, "edge-map long lists", 0)?;
+            set.drain_into(&mut long)?;
+            let long = self.drive(long.as_slice()?, Mode::Parts, &scratch, &init, &body)?;
+            Ok(sum.add(long))
+        });
+        if sum.is_err() {
+            set.clear();
+        }
+        sum
+    }
+
+    /// Reads the lists of the nodes of `task` that `take` reads, in groups of `N`
+    /// ([`drive_set`](Self::drive_set)); returns their sum and the number of nodes left
+    /// in the set. A body's error stops its task's reading, not the taking: the task's
+    /// words end as `take` says. The other tasks still read all their lists, and the
+    /// first error in task order is returned.
+    fn task_lists<const N: usize, A, W, F>(
+        &self,
+        task: Taker<'_, 'g>,
+        take: Take,
+        scratch: &Mutex<Vec<W>>,
+        init: &(impl Fn() -> W + Sync),
+        body: &(impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync),
+    ) -> (Result<A, Error>, u64)
+    where
+        A: Reduce,
+        W: Send,
+        F: Flow,
+    {
         let lists = |sum: Result<A, Error>, group: &[Node<'g>]| {
-            sum.and_then(|s| Ok(s.add(self.drive(group, Mode::Parallel, || (), body)?)))
+            sum.and_then(|s| Ok(s.add(self.drive(group, Mode::Parallel, scratch, init, body)?)))
         };
         let (mut group, mut len, mut sum) = (None, 0, Ok(A::ZERO));
-        task.for_each(|v| {
+        let kept = task.for_each(|v| {
+            if take == Take::Short && ix(self.degree(v).into()) > PART_ENTRIES {
+                return false;
+            }
             let g = group.get_or_insert([v; N]);
             g[len] = v;
             len += 1;
@@ -1399,11 +1513,13 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                 sum = lists(std::mem::replace(&mut sum, Ok(A::ZERO)), &g[..]);
                 len = 0;
             }
+            take != Take::Nothing
         });
-        match &group {
+        let sum = match &group {
             Some(g) if len > 0 => lists(sum, &g[..len]),
             _ => sum,
-        }
+        };
+        (sum, kept)
     }
 
     /// As [`frontier_with`](Self::frontier_with), with the same value, but every run on
@@ -1424,38 +1540,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         W: Send,
         F: Flow,
     {
-        self.drive(frontier, Mode::Serial, init, body)
-    }
-
-    /// As [`frontier_with`](Self::frontier_with), but a list of more than
-    /// [`PART_ENTRIES`] entries is a run of its own, cut into parts at multiples of
-    /// [`PART_ENTRIES`], and the
-    /// parts run in parallel: `body` is called once per part, with the part as
-    /// `row.list` and the part's first entry as `row.first_entry`, and with scratch and
-    /// random access of its own. So that a frontier of a few hubs runs on every thread.
-    ///
-    /// A body may not assume that it is called once per node, that `row.list` is the
-    /// whole list or its length the degree, or that its scratch holds what an earlier
-    /// part of the same node left there. Its updates must commute (an atomic minimum,
-    /// an atomic decrement), a write it makes once per node must give the same value
-    /// from every part, and a value that another part of the same node changes may be
-    /// read stale. k-core's peel and SSSP's relaxation are such bodies.
-    ///
-    /// # Errors
-    ///
-    /// As [`scan_with`](Self::scan_with).
-    pub(crate) fn push_with<A, W, F>(
-        &self,
-        frontier: &[Node<'g>],
-        init: impl Fn() -> W + Sync,
-        body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
-    ) -> Result<A, Error>
-    where
-        A: Reduce,
-        W: Send,
-        F: Flow,
-    {
-        self.drive(frontier, Mode::Parts, init, body)
+        self.drive(frontier, Mode::Serial, &Mutex::new(Vec::new()), init, body)
     }
 
     /// The frontier drivers (module documentation, "Frontiers"). The drivers' own tasks
@@ -1474,6 +1559,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         &self,
         frontier: &[Node<'g>],
         mode: Mode,
+        scratch: &Mutex<Vec<W>>,
         init: impl Fn() -> W + Sync,
         body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, W>) -> F + Sync,
     ) -> Result<A, Error>
@@ -1483,7 +1569,6 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         F: Flow,
     {
         let frontier = ids(frontier);
-        let scratch = Mutex::new(Vec::new());
         let stop = Stop::default();
         // One call of the body with a worker's scratch and a slot's side reader, unless
         // a body broke; returns what the body read through `Lists::get`, and keeps its
@@ -1510,7 +1595,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         };
         // A run: lists read by one reader, each handed to the body whole.
         let run = |nodes: &[u32]| {
-            let mut w = take(&scratch, &init);
+            let mut w = take(scratch, &init);
             let result = self.with_slot(|Slot { reader, side }| {
                 if self.prefetch {
                     self.source.prefetch(nodes);
@@ -1536,12 +1621,12 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                 })?;
                 failed.map_or(Ok((acc, work)), Err)
             });
-            give(&scratch, w);
+            give(scratch, w);
             result
         };
         // One part of a list that was copied out.
         let part = |node: Node<'g>, first_entry: u64, list: &[Node<'g>]| {
-            let mut w = take(&scratch, &init);
+            let mut w = take(scratch, &init);
             let result = self.with_slot(|Slot { side, .. }| {
                 let (mut acc, mut failed) = (A::ZERO, None);
                 let row = Row {
@@ -1552,7 +1637,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                 let work = call(&mut acc, row, &mut w, side, &mut failed);
                 failed.map_or(Ok((acc, work)), Err)
             });
-            give(&scratch, w);
+            give(scratch, w);
             result
         };
         let degree = |i: usize| ix(self.source.degree(frontier[i]).into());
