@@ -25,17 +25,16 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` is at f767a1cd (promoted). The nightly no-OOM job (#657) waits for its first
-  green night.
-- #695 + #697 `f2-40-frontier-per-level-cost`: review fixes at work; they merge after
-  their no-OOM run (47595849439).
-- #699 `m4-11-labelled-binning`: in review. Left on #182 for the coordinator's window:
-  the Friendster hash and layout groups.
+- `main` is at 8afc09f1 (#695); it moves at the next green `dev` run. The nightly no-OOM job
+  (#657) waits for its first green night.
 - `f1-35-ingest-planner` (part 2 of 3 of slice 7: the cut as the checkpoint): in
   development. Part 1 merged as #689.
-- `f2-21` (cgroup monitor): in development.
+- Left for the coordinator's window: the Friendster map run of #182 (hash at 1, 4 and 16
+  threads, `largest_leaf` 64, layout `"virtual": 0`), and the monitor's replay of the
+  tracer's Leiden-16G case (#566): the permission check refused it to a worker; the
+  owner decides.
 - Next, by chain: part 3 of slice 7, then f1-36; the streams chain from f2-16; the map
-  chain after m4-11; f2-07 (registry entries for built kernels).
+  chain after m4-11; f2-07 (registry entries for built kernels); the next slice of #670.
 
 ## Waiting on the owner's hands
 
@@ -58,6 +57,8 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 - A golden transcript or a test text written on Linux can hold figures of the platform
   (read mode, page size, thread count, the system's error texts): write it from inputs
   that do not depend on the platform.
+- Two stacked pull requests do not merge in one batch: merge the first, merge `dev` into
+  the second, then merge it.
 - Remove a worktree only after its pull request is merged and the merge verified.
 - Cite items in issues by name, not by line number.
 - A squash merge's body names only the pull request's own closing keyword.
