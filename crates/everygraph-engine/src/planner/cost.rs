@@ -25,6 +25,7 @@ use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, Rounding};
 use everygraph_format::adjacency::Batch;
 use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Work as Done,
+    block_nodes, blocks,
 };
 use everygraph_kernels::operation::{Access, Call, Counts, Needs, Rep, Shape, Times};
 
@@ -256,9 +257,11 @@ impl Cost {
         } else {
             0
         };
-        // Each driver call holds one partial value per reduction block, a count at most.
+        // Each driver call holds one partial value per reduction block; the planner counts
+        // 8 bytes per block, a count or a float sum. SCC's accumulator is 16 bytes, so its
+        // partial values are counted at half their size.
         // `PageRank` keeps its exact sums per worker (`Plan::scan_keep`).
-        let mut partials = n.div_ceil(u64::from(block_nodes(graph.nodes))) * 8;
+        let mut partials = u64::from(blocks(graph.nodes)) * 8;
         // A frontier driver holds, per group, its result, and for a group that waits for
         // the waves its index, its count of runs and where its runs start; per run, its
         // range, its end while it is cut and the index of a long list (`Plan::drive`,
@@ -415,11 +418,6 @@ fn reader_bytes(graph: &Graph, max_degree: u32) -> u64 {
     let longest = usual.max((max_degree as usize).min(entries) + SLACK);
     let lists = (block_nodes(graph.nodes) as usize).max(FRONTIER_GRAIN);
     (Batch::bytes_for(usual, lists) + Batch::bytes_for(longest, lists)) as u64
-}
-
-/// Nodes per reduction block, as the framework cuts them (`edge_map::block_nodes`).
-fn block_nodes(n: u32) -> u32 {
-    n.div_ceil(4096).next_power_of_two().clamp(64, 4096)
 }
 
 /// Whether the state a call that `needs` what it says holds on `graph` is in one
