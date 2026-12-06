@@ -17,14 +17,21 @@ name: CI
 on:
   push:
     branches: [dev]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "plan/**"
-      - "design/**"
-      - "lab/**"
-      - "bench/results/**"
-      - "LICENSE*"
+    # Documents start no run, except the Markdown files that tests read (a later pattern
+    # wins over an earlier one).
+    paths:
+      - "**"
+      - "!**.md"
+      - "!docs/**"
+      - "!plan/**"
+      - "!design/**"
+      - "!lab/**"
+      - "!bench/results/**"
+      - "!LICENSE*"
+      - "crates/*/tests/golden/**"
+      - "docs/ux-contract.md"
+      - "docs/api-sketch.md"
+      - "datasets/README.md"
   schedule:
     # 03:41 UTC (off the hour, when scheduled runs are less often delayed).
     - cron: "41 3 * * *"

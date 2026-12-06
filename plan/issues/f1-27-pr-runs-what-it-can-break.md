@@ -13,7 +13,9 @@ labels: type:infra, area:foundations, P1, risk:low, size:S
 **Design.** A test whose verdict depends on timing leaves the required set: it is fixed to be deterministic, or it moves to a nextest group that runs nightly and reports through {{#f1-26-scheduled-failures-seen}}, with an open issue (CONTRIBUTING.md "CI", rule 8). The `paths-ignore` of `ci.yml` keeps ignoring documents, but not Markdown files that tests read.
 
 **Acceptance criteria**
-- [ ] A push to `dev` that changes only test inputs written as Markdown (the CLI's `tests/golden/*.md`) runs the CI workflow (moved from {{#f2-27-pr-ci-under-15-minutes}}).
+- [x] A push to `dev` that changes only test inputs written as Markdown (the CLI's `tests/golden/*.md`) runs the CI workflow (moved from {{#f2-27-pr-ci-under-15-minutes}}).
 - [ ] No timing-dependent test is in the required set or in `tools/gate.sh full`: a search of the tests for wall-clock margins and sleeps, each one made deterministic or quarantined with its issue.
+- [ ] Gates on one host do not oversubscribe it: `tools/gate.sh full` takes a host-wide lock for its test steps (nextest, the oracle), or bounds their threads, so that three gates at once queue instead of driving the load average to 150 (seen 2026-12-06: the merge gate and two workers' gates at once, each nextest on every core)
+- [x] `tools/merge.sh` does not run the full gate again on a tree that a full gate already found green with the flags it needs (`tools/green_tree.sh`, PR #716)
 
 **Depends on** {{#f2-27-pr-ci-under-15-minutes}}
