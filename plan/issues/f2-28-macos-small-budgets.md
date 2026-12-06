@@ -1,6 +1,6 @@
 ---
 title: PageRank on macOS stays inside small budgets
-milestone: F2 · Engine on every machine
+milestone: F1 · Foundations
 labels: type:feature, area:engine, P1, risk:medium, size:S
 ---
 **Goal.** The validation matrix's macOS cells keep the guarantee at small budgets, or each failure has a cause and an issue (ADR 0030).

@@ -22,4 +22,4 @@ labels: type:decision, area:engine, P1, risk:low, size:S
 - [ ] No line of `explain` passes 80 columns in the golden transcripts, or the contract says which may
 - [ ] The `plan` line's reason of a build says its cause: "build on disk — the graph is 0.3× the memory budget" is printed when the items go to disk because the other holders take the budget (review of PR #712)
 
-**Depends on** {{#f1-34-explain}}
+**Depends on** {{#f1-34-explain}}, {{#f1-25-cli-python-shared-pieces}}

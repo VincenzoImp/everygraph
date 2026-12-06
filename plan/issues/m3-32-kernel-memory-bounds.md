@@ -24,6 +24,9 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 - [ ] A counting-allocator check that each run's heap stays within its plan's peak plus a fixed slack, on the corpus.
 
 **Acceptance criteria**
+- [ ] **Tightness as a count:** per registry entry, graph family and thread count, a binary search finds the true smallest ledger limit B* and the PR records named / B*; exact holders give 1. The ratio is load-independent, so CI keeps it as a ratchet. (moved from {{#f1-36-planner-v2-leftovers}}, 2026-12-06)
+- [ ] **A witness per upper holder:** each `most` that is not exact has an adversarial graph (star, path, clique, a bipartite hub on the in-side, many components) on which the use reaches the bound; a bound with no witness is listed as not known to be tight. (moved from {{#f1-36-planner-v2-leftovers}}, 2026-12-06)
+- [ ] **Mutation audit** of `cost.rs` and each entry's `work`: a mutant that drops a term dies on the tightness count or on a witness. (moved from {{#f1-36-planner-v2-leftovers}}, 2026-12-06)
 - [x] k-core's entry counts its buckets as `Buckets::NODE_SETS` node sets (PR #662).
 - [ ] SSSP's entry, when {{#f2-07-expose-kernels}} adds it, declares the same bound, so a tight budget refuses before the work.
 - [ ] Every run of the corpus holds at most its plan's peak plus the fixed slack (counting allocator).

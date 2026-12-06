@@ -1,6 +1,6 @@
 ---
 title: Mutation audit of the identifier dictionary
-milestone: F1 · Foundations
+milestone: F2 · Engine on every machine
 labels: type:infra, area:ingest, P1, risk:low, size:M
 ---
 **Goal.** Every mutant of `crates/everygraph-ingest/src/ids/` is caught by a test or explained.
@@ -17,4 +17,4 @@ labels: type:infra, area:ingest, P1, risk:low, size:M
 - [ ] The survivors of ingest outside `ids/` (a new run) are killed or explained in the pull request
 - [ ] `ids/tests.rs` keeps only tests of private helpers; tests of public behaviour move to the crate's `tests/`
 
-**Depends on** {{#f0-07-ingest-ids}}
+**Depends on** {{#f0-07-ingest-ids}}, {{#f1-39-ingest-holds-what-it-plans}}, {{#f2-41-dictionary-leftovers}}, {{#f2-23-dictionary-read-errors}}
