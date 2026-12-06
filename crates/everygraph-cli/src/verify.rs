@@ -18,12 +18,13 @@ use everygraph_core::{InsufficientBudget, Memory, MemoryProbe, ReadError};
 use everygraph_format::container::Container;
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use everygraph_ingest::ids::{Dictionary, DictionaryError};
+use everygraph_host::message::Way;
 use everygraph_io::{MmapSource, SystemMemoryProbe};
 use serde_json::{Value, json};
 
 use crate::failure::{self, Failure};
 use crate::machine;
-use crate::render::{Style, count, printable, wrap};
+use crate::render::{Style, WIDTH, count, printable, wrap};
 
 const HELP: &str = "\
 Check that a graph file (.eg) is intact.
@@ -110,17 +111,14 @@ fn run(path: &Path, options: &Args) -> u8 {
                 "The file reads as generation {generation}, which is whole. Generation {lost} \
                  is damaged, or its commit was cut short."
             ),
-            &[(
-                "restore a copy of the file to get it back".into(),
-                String::new(),
-            )],
+            &[Way::phrase("restore a copy of the file to get it back", "")],
             "Nothing was changed.",
         );
     }
     if options.json {
         println!("{}", document(&shown, options.deep, &report));
     } else {
-        print!("{}", text(&shown, options.deep, &report, Style::stdout()));
+        print!("{}", text(&shown, options.deep, &report, crate::render::stdout()));
     }
     let lost = options.strict && report.lost_generation.is_some();
     if report.is_intact() && !lost {
@@ -238,7 +236,7 @@ fn text(path: &str, deep: bool, report: &Report, style: Style) -> String {
         let _ = writeln!(
             t,
             "{}",
-            wrap(&format!("  {}", label("checked")), 12, &checked)
+            wrap(&format!("  {}", label("checked")), 12, &checked, WIDTH)
         );
         let _ = writeln!(
             t,
@@ -253,14 +251,14 @@ fn text(path: &str, deep: bool, report: &Report, style: Style) -> String {
             let _ = writeln!(
                 t,
                 "{}",
-                wrap(&format!("  {}", label("unchecked")), 12, &printable(what))
+                wrap(&format!("  {}", label("unchecked")), 12, &printable(what), WIDTH)
             );
         }
         for note in &report.notes {
             let _ = writeln!(
                 t,
                 "{}",
-                wrap(&format!("  {}", label("note")), 12, &line(note))
+                wrap(&format!("  {}", label("note")), 12, &line(note), WIDTH)
             );
         }
         return t;
@@ -270,7 +268,7 @@ fn text(path: &str, deep: bool, report: &Report, style: Style) -> String {
         let headline = format!("{path} is not an Everygraph graph file.");
         let _ = write!(t, "{} {}\n\n", style.error(), style.bold(&headline));
         for p in &report.problems {
-            let _ = writeln!(t, "{}", wrap("  ", 4, &line(p)));
+            let _ = writeln!(t, "{}", wrap("  ", 4, &line(p), WIDTH));
         }
         t.push_str("\nNothing was changed.\n");
         return t;
@@ -283,10 +281,10 @@ fn text(path: &str, deep: bool, report: &Report, style: Style) -> String {
     );
     let _ = write!(t, "{} {}\n\n", style.error(), style.bold(&headline));
     for p in &report.problems {
-        let _ = writeln!(t, "{}", wrap("  ", 4, &line(p)));
+        let _ = writeln!(t, "{}", wrap("  ", 4, &line(p), WIDTH));
     }
     for note in &report.notes {
-        let _ = writeln!(t, "{}", wrap("  note: ", 4, &line(note)));
+        let _ = writeln!(t, "{}", wrap("  note: ", 4, &line(note), WIDTH));
     }
     let _ = write!(
         t,

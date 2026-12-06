@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The one text renderer of the command line and Python (`docs/ux-contract.md` H-0,
+//! § 9 item 4): [`render`] turns the events of an operation into the text a person
+//! reads, for a surface, in a rendering, within a width. It is a pure function: the
+//! times and figures it prints are in its events, and it reads no clock and probes
+//! nothing.
+
+use std::fmt::Write as _;
+
+use serde_json::Value;
+
+use crate::message::{Left, Way};
+use crate::text::{Style, count, counted, duration, rough_count, rough_size, size, wrap};
+
+/// Where the text is shown: what a way forward and a next step are written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// The command line: options and commands.
+    Command,
+    /// Python: calls.
+    Python,
+}
+
+/// What a read understood of its input before any work (§ 3.4, the headline and the
+/// summary).
+#[derive(Clone, Debug)]
+pub struct Input {
+    /// The file's name.
+    pub name: String,
+    /// Its size.
+    pub bytes: u64,
+    /// Its rows, and whether the count is exact (N-1).
+    pub rows: (u64, bool),
+    /// The kind of its identifiers, with what made it so when that is not plain.
+    pub ids: String,
+    /// `directed`, with where the direction came from when the caller did not say.
+    pub direction: &'static str,
+    /// What happens to repeated edges: `kept as events`, `collapsed`, `summed`.
+    pub duplicates: &'static str,
+    /// What happens to self-loops: `dropped`, `kept`.
+    pub self_loops: &'static str,
+    /// Each column used, and its role.
+    pub columns: Vec<(String, &'static str)>,
+}
+
+/// One event of an operation, as the renderer reads it (§ 4.6).
+#[derive(Clone, Copy, Debug)]
+pub enum Event<'a> {
+    /// What a read understood of its input.
+    Input(&'a Input),
+    /// A plan document (§ 3.6): for an operation on a graph its headline, and with
+    /// `long` the plan block (P-3).
+    Plan {
+        /// The plan document.
+        document: &'a Value,
+        /// The operation is long: its plan block is shown.
+        long: bool,
+    },
+    /// A phase that ended (§ 4.2): done in `seconds`, or kept when `None` (G-3).
+    Phase {
+        /// The phase.
+        name: &'a str,
+        /// What it made.
+        detail: &'a str,
+        /// How long it took; `None` for a phase whose result already exists.
+        seconds: Option<f64>,
+    },
+    /// A stop (§ 5.4): the `stopped` object of the stop event, and what was written.
+    Stopped {
+        /// The `stopped` object (§ 4.6).
+        stopped: &'a Value,
+        /// The `written` line: what the files in the way hold now.
+        written: &'a str,
+    },
+    /// An error (§ 6.1): its document, and the state it left things in (M-1).
+    Error {
+        /// The error document.
+        document: &'a Value,
+        /// The last line.
+        left: &'a Left,
+    },
+    /// A warning (§ 6.2): what, its consequence, the ways to avoid it, and what happens
+    /// now.
+    Warning {
+        /// What happened.
+        message: &'a str,
+        /// Its consequence, or why.
+        why: &'a str,
+        /// The ways to avoid it.
+        ways: &'a [Way],
+        /// What happens now.
+        continuing: &'a str,
+    },
+    /// What an operation made (G-11): `✓`, the name, its facts and its time, then what
+    /// was dropped or merged, and what comes next.
+    Made(&'a Made),
+}
+
+/// What an operation made (G-11 to G-13).
+#[derive(Clone, Debug, Default)]
+pub struct Made {
+    /// The name of what was made.
+    pub name: String,
+    /// Its facts, after the name: its size, its counts.
+    pub facts: Vec<String>,
+    /// How long it took.
+    pub seconds: f64,
+    /// What was dropped, each with its count.
+    pub dropped: Vec<String>,
+    /// Duplicates summed into their pairs.
+    pub merged: u64,
+    /// The graph file made, which the next line names.
+    pub file: Option<String>,
+}
+
+/// The text of `events` on `surface` in `style`, in lines of at most `width` columns
+/// where the text can be broken.
+#[must_use]
+pub fn render(events: &[Event<'_>], surface: Surface, style: Style, width: usize) -> String {
+    let mut out = String::new();
+    for event in events {
+        match *event {
+            Event::Input(input) => input_text(&mut out, input, style),
+            Event::Plan { document, long } => plan_text(&mut out, document, long, surface, style),
+            Event::Phase {
+                name,
+                detail,
+                seconds,
+            } => {
+                let line = match seconds {
+                    Some(s) => style.phase_done(name, detail, s),
+                    None => style.phase_kept(name, detail),
+                };
+                let _ = writeln!(out, "{line}");
+            }
+            Event::Stopped { stopped, written } => {
+                stop_text(&mut out, stopped, written, surface, style);
+            }
+            Event::Error { document, left } => {
+                error_text(&mut out, document, left, surface, style, width);
+            }
+            Event::Warning {
+                message,
+                why,
+                ways,
+                continuing,
+            } => {
+                let text = Warning {
+                    message,
+                    why,
+                    ways,
+                    continuing,
+                };
+                warning_text(&mut out, &text, surface, style, width);
+            }
+            Event::Made(made) => made_text(&mut out, made, surface, style),
+        }
+    }
+    out
+}
+
+/// The headline and the summary of an input (§ 3.4).
+fn input_text(out: &mut String, input: &Input, style: Style) {
+    let dot = style.dot();
+    let rows = match input.rows {
+        (n, true) => format!("{} rows", count(n)),
+        (n, false) => format!("~{} rows", rough_count(n)),
+    };
+    let _ = write!(
+        out,
+        "{}{dot}{}{dot}{rows}\n\n",
+        style.bold(&input.name),
+        size(input.bytes)
+    );
+    let _ = writeln!(out, "  {}       {}", style.dim("ids"), input.ids);
+    let (duplicates, loops) = (input.duplicates, input.self_loops);
+    let value = format!(
+        "{}{dot}duplicates {duplicates}{dot}self-loops {loops}",
+        input.direction
+    );
+    if 12 + value.chars().count() <= 80 {
+        let _ = writeln!(out, "  {}     {value}", style.dim("edges"));
+    } else {
+        // A second line, aligned with the first value, when one does not fit.
+        let _ = writeln!(out, "  {}     {}", style.dim("edges"), input.direction);
+        let _ = writeln!(
+            out,
+            "            duplicates {duplicates}{dot}self-loops {loops}"
+        );
+    }
+    let arrow = style.arrow();
+    let columns: Vec<String> = input
+        .columns
+        .iter()
+        .map(|(name, role)| format!("{name} {arrow} {role}"))
+        .collect();
+    let _ = writeln!(out, "  {}   {}", style.dim("columns"), columns.join(dot));
+}
+
+/// The headline of an operation on a graph and, when it is long, the plan block
+/// (§ 3.4): `machine`, `budget`, `plan`, `needs`.
+fn plan_text(out: &mut String, doc: &Value, long: bool, surface: Surface, style: Style) {
+    let dot = style.dot();
+    let bytes = |v: &Value| v.as_u64().unwrap_or(0);
+    let graph = &doc["graph"];
+    let output = &doc["output"];
+    let name = match graph["path"].as_str().or(output["path"].as_str()) {
+        Some(path) => base_name(path).to_owned(),
+        None => "the graph".to_owned(),
+    };
+    if !graph.is_null() {
+        let _ = writeln!(
+            out,
+            "{}{dot}{}{dot}{} nodes{dot}{} edges",
+            style.bold(&name),
+            size(bytes(&graph["bytes"])),
+            count(bytes(&graph["nodes"])),
+            count(bytes(&graph["edges"]))
+        );
+    }
+    if !long {
+        return;
+    }
+    out.push('\n');
+    let machine = &doc["machine"];
+    let mut line = format!("{} cores", bytes(&machine["cores"]));
+    if let (Some(total), Some(free)) = (
+        machine["memory_bytes"].as_u64(),
+        machine["memory_free_bytes"].as_u64(),
+    ) {
+        let _ = write!(
+            line,
+            "{dot}{} RAM ({} free)",
+            rough_size(total),
+            rough_size(free)
+        );
+    }
+    let disk = doc["scratch"]["free_bytes"]
+        .as_u64()
+        .or(output["free_bytes"].as_u64());
+    if let Some(disk) = disk {
+        let _ = write!(line, "{dot}{} free on disk", rough_size(disk));
+    }
+    let _ = writeln!(out, "  {}   {line}", style.dim("machine"));
+    let budget = &doc["budget"];
+    let from = budget["memory_from"].as_str().unwrap_or_default();
+    let origin = match (from, surface) {
+        ("argument", Surface::Command) => "--memory",
+        ("argument", Surface::Python) => "memory=",
+        ("environment", _) => "EVERYGRAPH_MEMORY",
+        ("graph", _) => "set when the graph was opened",
+        ("config", _) => "eg.config",
+        _ => "default",
+    };
+    let memory = bytes(&budget["memory_bytes"]);
+    let _ = writeln!(
+        out,
+        "  {}    {} memory ({origin})",
+        style.dim("budget"),
+        size(memory)
+    );
+    let free = machine["memory_free_bytes"].as_u64();
+    let note = match free {
+        _ if budget["above_free"].as_bool() == Some(true) => free.map(|f| {
+            format!(
+                "more than the {} free now: the system may swap",
+                rough_size(f)
+            )
+        }),
+        // P-11: the default is 0 when less than the process's reserve is free.
+        Some(f) if memory == 0 && from == "default" => Some(format!(
+            "the {} free now is less than the process's reserve",
+            rough_size(f)
+        )),
+        None if from == "default" => {
+            Some("the smallest that fits: the system reports no memory figure".to_owned())
+        }
+        _ => None,
+    };
+    if let Some(note) = note {
+        let _ = writeln!(out, "            {note}");
+    }
+    let regime = &doc["regime"];
+    let words = match (doc["operation"].as_str(), regime["name"].as_str()) {
+        (Some("ingest"), Some("in_memory")) => "build in memory",
+        (Some("ingest"), _) => "build on disk",
+        (_, Some("in_memory")) => "in memory",
+        (_, Some("mapped")) => "edges on disk, read as needed",
+        _ => "edges on disk, read in passes",
+    };
+    let reason = regime["reason"].as_str().unwrap_or_default();
+    let plan = style.symbols(&format!("{words} — {reason}"));
+    let _ = writeln!(out, "  {}      {plan}", style.dim("plan"));
+    let estimate = |key: &str| bytes(&doc["estimate"][key]["value"]);
+    let scratch = match estimate("scratch_bytes") {
+        0 => "no scratch".to_owned(),
+        b => format!("{} scratch", rough_size(b)),
+    };
+    let mut needs = format!(
+        "peak {}{dot}{scratch}",
+        rough_size(estimate("peak_memory_bytes"))
+    );
+    let result = estimate("output_bytes");
+    if result > 0 {
+        let _ = write!(needs, "{dot}result {}", rough_size(result));
+        if output["kind"].as_str() == Some("result") {
+            let _ = write!(needs, " in {name}");
+        }
+    }
+    let _ = writeln!(out, "  {}     {needs}", style.dim("needs"));
+}
+
+/// The last part of a path, whatever its separators.
+fn base_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// The stop block (§ 5.4).
+fn stop_text(out: &mut String, stopped: &Value, written: &str, surface: Surface, style: Style) {
+    let during = stopped["during"].as_str().unwrap_or_default();
+    let first = match stopped["reason"].as_str() {
+        Some("interrupt") => "Stopped at your request",
+        Some("terminate") => "Stopped by a signal",
+        _ => "Stopped by an exception",
+    };
+    let names = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .collect()
+    };
+    let kept = names(&stopped["kept"]);
+    let mut kept_line = if kept.is_empty() {
+        "nothing".to_owned()
+    } else {
+        kept.join(", ")
+    };
+    let scratch = &stopped["scratch"];
+    if let Some(dir) = scratch["path"].as_str() {
+        let bytes = scratch["bytes"].as_u64().unwrap_or(0);
+        let _ = write!(
+            kept_line,
+            "{}{} of scratch in {dir}",
+            style.dot(),
+            size(bytes)
+        );
+    }
+    let at = stopped["fraction"]
+        .as_f64()
+        .map_or_else(String::new, |f| format!(" at {}%", (f * 100.0).floor()));
+    let again = match surface {
+        Surface::Command => "run the same command again",
+        Surface::Python => "run the same call again",
+    };
+    let mut text = format!(
+        "{first}, during {during}.\n\n  kept      {kept_line}\n  dropped   {during}{at} — that \
+         phase starts again from its beginning\n  written   {written}\n\n  continue:  {again}\n"
+    );
+    let discard = names(&stopped["discard"]);
+    let what = match discard.as_slice() {
+        [] => None,
+        [dir, partial] => Some(format!("the directory {dir} and {partial}")),
+        [one] if !scratch.is_null() => Some(format!("the directory {one}")),
+        [one, ..] => Some(one.clone()),
+    };
+    if let Some(what) = what {
+        let _ = writeln!(text, "  discard:   delete {what}");
+    }
+    out.push_str(&style.symbols(&text));
+}
+
+/// An error (§ 6.1): on the command line, `✗` and the headline in bold, why indented,
+/// and each way forward an option or a command (M-1, M-2); in Python, the text of the
+/// exception, whose class stands for the headline, with each way forward a call (M-3).
+fn error_text(
+    out: &mut String,
+    doc: &Value,
+    left: &Left,
+    surface: Surface,
+    style: Style,
+    width: usize,
+) {
+    let message = doc["message"].as_str().unwrap_or_default();
+    let why = doc["why"].as_str().filter(|w| !w.is_empty());
+    let key = match surface {
+        Surface::Command => "command",
+        Surface::Python => "python",
+    };
+    let ways: Vec<(&str, &str)> = doc["ways_forward"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|w| {
+            (
+                w[key].as_str().unwrap_or_default(),
+                w["note"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    let mut text = String::new();
+    match surface {
+        Surface::Command => {
+            let _ = writeln!(text, "{} {}", style.error(), style.bold(message));
+            if let Some(why) = why {
+                text.push('\n');
+                for line in why.lines() {
+                    let _ = writeln!(text, "{}", wrap("  ", 2, line, width));
+                }
+            }
+        }
+        Surface::Python => {
+            let _ = writeln!(text, "{}", wrap("", 0, message, width));
+            for line in why.into_iter().flat_map(str::lines) {
+                let body = line.trim_start_matches(' ');
+                let indent = line.len() - body.len();
+                let _ = writeln!(
+                    text,
+                    "{}",
+                    wrap(&" ".repeat(indent), indent, body, width)
+                );
+            }
+        }
+    }
+    text.push_str(&ways_text(&ways, surface, style));
+    let left = match left {
+        Left::Written => "Nothing was written.",
+        Left::Changed => "Nothing was changed.",
+        Left::Kept(line) => line,
+    };
+    let _ = writeln!(text, "\n{left}");
+    out.push_str(&style.symbols(&text));
+}
+
+/// `Ways forward:` and the ways (M-2): on the command line the note starts at column
+/// 29; in Python, after a call of up to 32 columns (M-3).
+fn ways_text(ways: &[(&str, &str)], surface: Surface, style: Style) -> String {
+    let mut text = String::new();
+    if ways.is_empty() {
+        return text;
+    }
+    text.push_str("\n  Ways forward:\n");
+    for &(way, note) in ways {
+        if note.is_empty() {
+            let _ = writeln!(text, "    {}", style.bold(way));
+            continue;
+        }
+        let pad = match surface {
+            Surface::Command => 24_usize.saturating_sub(way.chars().count()).max(2),
+            Surface::Python => 34_usize.saturating_sub(way.chars().count()).max(2),
+        };
+        let _ = writeln!(text, "    {}{}{note}", style.bold(way), " ".repeat(pad));
+    }
+    text
+}
+
+/// A warning's parts.
+struct Warning<'a> {
+    message: &'a str,
+    why: &'a str,
+    ways: &'a [Way],
+    continuing: &'a str,
+}
+
+/// A warning (M-8): on the command line, `!` and what in bold, its consequence, the
+/// ways to avoid it, and what happens now; in Python, the text of the warning, on one
+/// line.
+fn warning_text(out: &mut String, w: &Warning<'_>, surface: Surface, style: Style, width: usize) {
+    match surface {
+        Surface::Command => {
+            let mut text = format!("{} {}\n", style.warning(), style.bold(w.message));
+            if !w.why.is_empty() {
+                let _ = write!(text, "\n{}\n", wrap("  ", 2, w.why, width));
+            }
+            let ways: Vec<(&str, &str)> = w
+                .ways
+                .iter()
+                .map(|w| (w.command.as_str(), w.note.as_str()))
+                .collect();
+            text.push_str(&ways_text(&ways, surface, style));
+            let _ = write!(text, "\n  {}\n", w.continuing);
+            out.push_str(&style.symbols(&text));
+        }
+        Surface::Python => {
+            let _ = writeln!(out, "{} {}", w.message, w.continuing);
+        }
+    }
+}
+
+/// What an operation made (G-11 to G-13).
+fn made_text(out: &mut String, made: &Made, surface: Surface, style: Style) {
+    let dot = style.dot();
+    let _ = write!(out, "{} {}", style.ok(), style.bold(&made.name));
+    for fact in made.facts.iter().chain([&duration(made.seconds)]) {
+        let _ = write!(out, "{dot}{fact}");
+    }
+    out.push('\n');
+    if !made.dropped.is_empty() {
+        let _ = writeln!(out, "  dropped: {}", made.dropped.join(dot));
+    }
+    if made.merged > 0 {
+        let merged = counted(made.merged, "duplicate", "duplicates");
+        let _ = writeln!(out, "  merged: {merged}, summed into their pairs");
+    }
+    if let Some(file) = &made.file {
+        let _ = match surface {
+            Surface::Command => writeln!(
+                out,
+                "  next: {}",
+                style.bold(&format!("everygraph map {file}"))
+            ),
+            Surface::Python => writeln!(
+                out,
+                "  reopen later: eg.open({})",
+                serde_json::to_string(file).unwrap_or_default()
+            ),
+        };
+    }
+}

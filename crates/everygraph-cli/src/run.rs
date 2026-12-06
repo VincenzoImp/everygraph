@@ -38,7 +38,7 @@ use crate::graph;
 use crate::ingest::is_graph;
 use crate::operations::{self, Asked, Verb, Weight};
 use crate::progress::{self, Lines};
-use crate::render::{Style, count, counted, size};
+use crate::render::{count, counted, size};
 use crate::table::{self, Nodes, Rows, SHOWN, Shown};
 
 /// What was asked of `run` or `explain`.
@@ -125,7 +125,7 @@ pub(crate) fn main(args: &Args) -> u8 {
 
 /// The detail of the line of a phase that made `output`.
 fn phase_detail(output: &Table) -> String {
-    run::phase_detail(output.facts(), Style::stderr().dot())
+    run::phase_detail(output.facts(), crate::render::stderr().dot())
 }
 
 fn unsupported(what: String, why: &str) -> Failure {
@@ -214,7 +214,7 @@ fn execute(args: &Args) -> Result<u8, Failure> {
         .admit(&root, &mut session)
         .map_err(|p| refused(p.refusal().expect("a plan that was not admitted")))?;
     let plan = grant.plan();
-    let lines = Lines::new(Style::stderr().progress(common.plain()));
+    let lines = Lines::new(crate::render::stderr().progress(common.plain()));
     let name = op.name();
     lines.start(name);
     let mut output = run::execute(
@@ -257,7 +257,7 @@ fn execute(args: &Args) -> Result<u8, Failure> {
             progress::made(out, &[size(bytes), rows], started.elapsed().as_secs_f64());
         }
     }
-    let stdout = Style::stdout();
+    let stdout = crate::render::stdout();
     if common.json {
         let done = Done {
             op: &op,
@@ -393,9 +393,9 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
         Verb::Explain => "the same command with run in place of explain",
     };
     let style = if args.common.json {
-        Style::stderr()
+        crate::render::stderr()
     } else {
-        Style::stdout()
+        crate::render::stdout()
     };
     let shown = plan.shown(planner::Surface::Command);
     // The figures of the stages are aligned with the symbols the stream shows.
@@ -471,7 +471,7 @@ fn kernel_failure(
 /// Python's `top` (`docs/api-sketch.md` § 2.12).
 fn shown<'o>(output: &'o Table, args: &Args, memory: &Memory) -> Result<Shown<'o>, Failure> {
     let rows = output.rows();
-    let piped = !Style::stdout().terminal && !args.common.json;
+    let piped = !crate::render::stdout().terminal && !args.common.json;
     let n = args.top.unwrap_or(if piped { rows } else { SHOWN });
     let by = output
         .columns()
@@ -496,7 +496,7 @@ fn shown<'o>(output: &'o Table, args: &Args, memory: &Memory) -> Result<Shown<'o
 
 /// The dim lines under a table on a terminal, on standard error (M-10, § 6.3).
 fn footer(graph: &Path, name: &str, shown: &Shown<'_>, nodes: u32, cached: bool, stored: bool) {
-    let style = Style::stderr();
+    let style = crate::render::stderr();
     let dot = style.dot();
     let mut text = format!(
         "\n{} of {} shown",

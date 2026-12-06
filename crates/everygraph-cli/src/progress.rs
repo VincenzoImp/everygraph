@@ -22,7 +22,7 @@ pub(crate) const LONG_SECONDS: f64 = 5.0;
 /// The first line of the result block (G-11), on standard error: `✓`, the name of the
 /// file made, `facts`, and the time.
 pub(crate) fn made(path: &Path, facts: &[String], seconds: f64) {
-    let style = Style::stderr();
+    let style = crate::render::stderr();
     let name = path
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());

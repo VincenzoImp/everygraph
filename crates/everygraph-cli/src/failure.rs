@@ -4,17 +4,18 @@
 //! with `--json` the error document on standard output, and the exit status (§ 6.4);
 //! and the failures built from what went wrong in the library crates.
 
-use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::Path;
 
 use everygraph_core::InsufficientBudget;
 use everygraph_engine::planner::Refusal;
+use everygraph_host::message::{Left, Message, Way};
+use everygraph_host::render::{Event, Surface, render};
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::text::TextError;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::render::{Style, count, counted, rough_size, size, typed, wrap};
+use crate::render::{WIDTH, count, counted, rough_size, size, typed};
 
 /// Exit status 1: failed for a reason not listed below (§ 6.4).
 pub(crate) const FAILED: u8 = 1;
@@ -29,39 +30,32 @@ pub(crate) const DAMAGED: u8 = 5;
 /// Exit status 6: no such node.
 pub(crate) const UNKNOWN_NODE: u8 = 6;
 
-/// An error, with its class (§ 6.1), its text, the further keys of its document and its
-/// exit status.
+/// An error, with its message (§ 6.1), the state it leaves things in and its exit
+/// status.
 #[derive(Debug)]
 pub(crate) struct Failure(Box<Inner>);
 
 #[derive(Debug)]
 struct Inner {
-    class: &'static str,
-    headline: String,
-    why: Vec<String>,
-    ways: Vec<(String, String)>,
+    message: Message,
     status: u8,
-    keys: Map<String, Value>,
-    /// The last line: `Nothing was written.` when a new file was to be made, `Nothing
-    /// was changed.` when an existing one was involved (M-1).
-    changed_file: bool,
-    /// A last line that says what was kept instead (C-8).
-    left: Option<String>,
+    /// The last line (M-1, C-8).
+    left: Left,
     /// A clean stop: its block is printed already, and it is not an error (§ 5.4).
     stopped: bool,
 }
 
 impl Failure {
     pub(crate) fn new(class: &'static str, headline: String, status: u8) -> Self {
+        Self::of(Message::new(class, headline), status)
+    }
+
+    /// The failure of `message`, with exit status `status`.
+    pub(crate) fn of(message: Message, status: u8) -> Self {
         Self(Box::new(Inner {
-            class,
-            headline,
-            why: Vec::new(),
-            ways: Vec::new(),
+            message,
             status,
-            keys: Map::new(),
-            changed_file: false,
-            left: None,
+            left: Left::Written,
             stopped: false,
         }))
     }
@@ -76,31 +70,36 @@ impl Failure {
 
     /// The last line says what was kept, instead of `Nothing was written.` (C-8).
     pub(crate) fn left(mut self, line: String) -> Self {
-        self.0.left = Some(line);
+        self.0.left = Left::Kept(line);
         self
     }
 
     /// The lines that say why.
     pub(crate) fn why(mut self, why: Vec<String>) -> Self {
-        self.0.why = why;
+        self.0.message.why = why;
         self
     }
 
     /// The ways forward: what can be typed, and what it does.
     pub(crate) fn ways(mut self, ways: Vec<(String, String)>) -> Self {
-        self.0.ways = ways;
+        self.0.message.ways = ways
+            .into_iter()
+            .map(|(command, note)| Way::new(&command, "", &note))
+            .collect();
         self
     }
 
     /// A further key of the document (`path`, `holds`, `needs_bytes`, …).
     pub(crate) fn key(mut self, name: &str, value: impl Into<Value>) -> Self {
-        self.0.keys.insert(name.to_owned(), value.into());
+        self.0.message.keys.insert(name.to_owned(), value.into());
         self
     }
 
     /// The operation was on an existing file: the last line is `Nothing was changed.`
     pub(crate) fn on_existing_file(mut self) -> Self {
-        self.0.changed_file = true;
+        if self.0.left == Left::Written {
+            self.0.left = Left::Changed;
+        }
         self
     }
 
@@ -123,76 +122,32 @@ impl Failure {
 
     /// Prints the text form on standard error (M-1, M-2).
     pub(crate) fn print_text(&self) {
-        let style = Style::stderr();
-        let mut text = format!("{} {}\n", style.error(), style.bold(&self.0.headline));
-        if !self.0.why.is_empty() {
-            text.push('\n');
-            for line in &self.0.why {
-                let _ = writeln!(text, "{}", wrap("  ", 2, line));
-            }
-        }
-        text.push_str(&ways_text(style, &self.0.ways));
-        let left = match &self.0.left {
-            Some(left) => left.as_str(),
-            None if self.0.changed_file => "Nothing was changed.",
-            None => "Nothing was written.",
+        let document = self.document();
+        let event = Event::Error {
+            document: &document,
+            left: &self.0.left,
         };
-        let _ = writeln!(text, "\n{left}");
-        let _ = io::stderr().write_all(style.symbols(&text).as_bytes());
+        let text = render(&[event], Surface::Command, crate::render::stderr(), WIDTH);
+        let _ = io::stderr().write_all(text.as_bytes());
     }
 
     /// The error document (M-5).
     pub(crate) fn document(&self) -> Value {
-        let ways: Vec<Value> = self
-            .0
-            .ways
-            .iter()
-            .map(|(command, note)| json!({"command": command, "python": "", "note": note}))
-            .collect();
-        let mut doc = json!({
-            "schema": 1,
-            "error": self.0.class,
-            "message": self.0.headline,
-        });
-        let map = doc.as_object_mut().expect("an object");
-        if !self.0.why.is_empty() {
-            map.insert("why".into(), self.0.why.join("\n").into());
-        }
-        map.extend(self.0.keys.clone());
-        // A refusal of the engine brings its own, with the Python form of each.
-        map.entry("ways_forward").or_insert(ways.into());
-        map.insert("changed".into(), false.into());
-        doc
+        self.0.message.document()
     }
-}
-
-fn ways_text(style: Style, ways: &[(String, String)]) -> String {
-    let mut text = String::new();
-    if !ways.is_empty() {
-        text.push_str("\n  Ways forward:\n");
-        for (command, note) in ways {
-            if note.is_empty() {
-                let _ = writeln!(text, "    {}", style.bold(command));
-            } else {
-                let pad = 24_usize.saturating_sub(command.chars().count()).max(2);
-                let _ = writeln!(text, "    {}{}{note}", style.bold(command), " ".repeat(pad));
-            }
-        }
-    }
-    text
 }
 
 /// A warning in the shape of M-8, on standard error: what, its consequence, the ways to
 /// avoid it, and what happens now.
-pub(crate) fn warning(what: &str, why: &str, ways: &[(String, String)], now: &str) {
-    let style = Style::stderr();
-    let mut text = format!("{} {}\n", style.warning(), style.bold(what));
-    if !why.is_empty() {
-        let _ = write!(text, "\n{}\n", wrap("  ", 2, why));
-    }
-    text.push_str(&ways_text(style, ways));
-    let _ = write!(text, "\n  {now}\n");
-    let _ = io::stderr().write_all(style.symbols(&text).as_bytes());
+pub(crate) fn warning(message: &str, why: &str, ways: &[Way], continuing: &str) {
+    let event = Event::Warning {
+        message,
+        why,
+        ways,
+        continuing,
+    };
+    let text = render(&[event], Surface::Command, crate::render::stderr(), WIDTH);
+    let _ = io::stderr().write_all(text.as_bytes());
 }
 
 /// A usage error, with the help of `command` as the way forward.

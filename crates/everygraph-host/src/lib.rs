@@ -15,8 +15,15 @@
 //! - [`machine`]: what the machine has (P-2), probed when a call is planned.
 //! - [`keep`]: a result committed to its file, under the identity of the graph it was
 //!   computed on.
+//! - [`text`], [`message`] and [`render`]: the text both surfaces print, from one
+//!   renderer (`docs/ux-contract.md` H-0): numbers, sizes and symbols, errors and their
+//!   ways forward, plans, progress lines, stops and what was made.
 
 #![forbid(unsafe_code)]
+
+pub mod message;
+pub mod render;
+pub mod text;
 
 use std::fs::File;
 use std::io;

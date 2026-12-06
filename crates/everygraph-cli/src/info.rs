@@ -76,7 +76,7 @@ fn run(path: &Path, json: bool) -> Result<u8, Failure> {
     if json {
         println!("{}", info.document());
     } else {
-        print!("{}", info.text(Style::stdout()));
+        print!("{}", info.text(crate::render::stdout()));
     }
     Ok(0)
 }

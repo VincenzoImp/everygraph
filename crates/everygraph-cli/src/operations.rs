@@ -19,7 +19,7 @@ use everygraph_kernels::operation::{Literal, Param, Type, Value};
 use serde_json::{Value as Json, json};
 
 use crate::args;
-use crate::render::wrap;
+use crate::render::{WIDTH, wrap};
 
 /// The commands that take an operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -397,9 +397,9 @@ pub(crate) fn help(listing: &[Listed], verb: Verb) -> String {
 fn line(what: &str, doc: &str) -> String {
     let lead = format!("  {what}");
     if lead.chars().count() > 22 {
-        format!("{lead}\n{}\n", wrap(&" ".repeat(24), 24, doc))
+        format!("{lead}\n{}\n", wrap(&" ".repeat(24), 24, doc, WIDTH))
     } else {
-        format!("{}\n", wrap(&format!("{lead:<24}"), 24, doc))
+        format!("{}\n", wrap(&format!("{lead:<24}"), 24, doc, WIDTH))
     }
 }
 

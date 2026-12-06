@@ -35,7 +35,7 @@ use crate::args::Common;
 use crate::failure::{self, Failure};
 use crate::plan::Plan;
 use crate::progress::Lines;
-use crate::render::{Style, age, counted, duration, size, wrap};
+use crate::render::{Style, WIDTH, age, counted, duration, size, wrap};
 use crate::stop::{self, Reason};
 
 /// What was asked.
@@ -154,7 +154,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
     if args.dry_run {
         return Ok(dry_run(args, &reader, &plan, &output));
     }
-    let err = Style::stderr();
+    let err = crate::render::stderr();
     if !plan.fits() {
         let _ = writeln!(
             io::stderr(),
@@ -226,7 +226,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
         // The kept work that cannot be used, then a full run's summary and plan.
         let mut lines = String::new();
         for restart in &found.restarts {
-            lines.push_str(&wrap("  ", 2, &restart_line(*restart, since)));
+            lines.push_str(&wrap("  ", 2, &restart_line(*restart, since), WIDTH));
             lines.push('\n');
         }
         let rest = text.split_once('\n').map_or("", |(_, rest)| rest);
@@ -238,7 +238,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
             "Continuing the run stopped {}: the file has not changed since.",
             age(since)
         );
-        let _ = writeln!(io::stderr(), "{headline}\n{}\n", wrap("  ", 2, &line));
+        let _ = writeln!(io::stderr(), "{headline}\n{}\n", wrap("  ", 2, &line, WIDTH));
     }
 
     let run = Run {
@@ -373,7 +373,7 @@ fn kept_detail(job: &Job, phase: Phase) -> String {
 /// The `old-scratch` warning (R-10, § 6.2) for each scratch directory of `root` that no
 /// live run holds, other than `ours`, on standard error.
 fn old_scratch(root: &Path, ours: &Path) {
-    let style = Style::stderr();
+    let style = crate::render::stderr();
     let text = old_scratch_text(&native::others(root, ours), style);
     let _ = io::stderr().write_all(style.symbols(&text).as_bytes());
 }
@@ -395,7 +395,7 @@ fn old_scratch_text(others: &[Other], style: Style) -> String {
         let why = match &other.call {
             Some(call) => format!(
                 "{}\n\n{}",
-                wrap("  ", 2, &format!("It is {name}, from: {}", call.command)),
+                wrap("  ", 2, &format!("It is {name}, from: {}", call.command), WIDTH),
                 wrap(
                     "  ",
                     2,
@@ -403,13 +403,15 @@ fn old_scratch_text(others: &[Other], style: Style) -> String {
                         "Running that command again continues it; to free the space \
                          instead, delete the directory {name}"
                     ),
+                    WIDTH,
                 )
             ),
             None => wrap(
                 "  ",
                 2,
                 &format!("It is {name}. To free the space, delete the directory {name}"),
-            ),
+                    WIDTH,
+                ),
         };
         text.push_str(&format!("{why}\n\n  Continuing with this run.\n\n"));
     }
@@ -445,9 +447,9 @@ pub(crate) fn is_graph(path: &Path) -> bool {
 /// the text on standard error).
 fn dry_run(args: &Args, reader: &TextReader<FileSource>, plan: &Plan, output: &Path) -> u8 {
     let style = if args.common.json {
-        Style::stderr()
+        crate::render::stderr()
     } else {
-        Style::stdout()
+        crate::render::stdout()
     };
     let mut text = plan.text(args, reader, style, true);
     let arrow = style.arrow();

@@ -23,7 +23,7 @@ use crate::graph;
 use crate::ingest::is_graph;
 use crate::machine::{self, Machine};
 use crate::progress::{self, Lines};
-use crate::render::{Style, counted, size};
+use crate::render::{counted, size};
 use crate::table::{self, Nodes};
 use everygraph_ingest::native;
 
@@ -101,7 +101,7 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
     let bytes = everygraph_core::ByteSource::as_slice(&data)
         .ok_or_else(|| failure::internal("The adjacency data is not in memory."))?;
     let adjacency = Adjacency::new(graph.index(), bytes).map_err(|e| failure::corrupt(path, &e))?;
-    let lines = Lines::new(Style::stderr().progress(common.plain()));
+    let lines = Lines::new(crate::render::stderr().progress(common.plain()));
     lines.start("writing");
     let mut rows = 0_u64;
     let schema = [
