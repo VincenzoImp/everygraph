@@ -14,20 +14,22 @@
 //! of contents again, by positional reads of the file the graph holds open, since a
 //! result committed after the graph was opened lies beyond the range it maps.
 
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
 use arrow_array::types::{Float32Type, Float64Type, Int64Type, UInt32Type, UInt64Type};
-use everygraph_core::{Budget, Memory, MemoryError, untracked};
-use everygraph_engine::planner::{self, Origin, Request};
+use everygraph_core::{AccessHint, Budget, Memory, MemoryError, ReadMode, untracked};
+use everygraph_engine::planner::{self, Force, Origin, Request, Tier};
 use everygraph_engine::run::{self, Call, Column, RunError, Session, Table};
 use everygraph_format::container::Container;
 use everygraph_host::{Parts, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
 use everygraph_io::CallClock;
 use everygraph_kernels::edge_map::Error as KernelError;
-use everygraph_kernels::result::{Domain, Fact, is_valid};
+use everygraph_kernels::operation::REGIMES;
+use everygraph_kernels::result::{Domain, Fact, is_valid, regime_name};
 
 use crate::error::{self, Failure};
 use crate::graph::{self, Shared};
@@ -47,11 +49,57 @@ pub(crate) struct Computed {
 }
 
 /// How a call was asked to run (`docs/api-sketch.md` § 2.4): the budget and the most
-/// threads, each with where it came from.
+/// threads, each with where it came from, and the choices a test forces.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Asked {
     pub(crate) memory: Option<(u64, Origin)>,
     pub(crate) threads: Option<(NonZeroUsize, Origin)>,
+    pub(crate) force: Force,
+}
+
+/// The choices of `fields`, each a field of the engine's `Force` with its value by its
+/// name in the plan: the private `_force=` of a call, for tests (E13 of
+/// `design/preview/explain.md`).
+///
+/// # Errors
+///
+/// What is wrong with a field or its value.
+pub(crate) fn force(fields: &HashMap<String, String>) -> Result<Force, String> {
+    let mut force = Force::default();
+    for (field, value) in fields {
+        let v = value.as_str();
+        let bad = || format!("_force: {field}={v:?} is not a value it can take");
+        match field.as_str() {
+            "regime" => {
+                let found = REGIMES.iter().copied().find(|&r| regime_name(r) == v);
+                force.regime = Some(found.ok_or_else(bad)?);
+            }
+            "tier" => {
+                force.tier = Some(match v {
+                    "compressed" => Tier::Compressed,
+                    "raw" => Tier::Raw,
+                    _ => return Err(bad()),
+                });
+            }
+            "advice" => {
+                force.advice = Some(match v {
+                    "normal" => AccessHint::Normal,
+                    "sequential" => AccessHint::Sequential,
+                    "random" => AccessHint::Random,
+                    "willneed" => AccessHint::WillNeed,
+                    _ => return Err(bad()),
+                });
+            }
+            "threads" => force.threads = Some(v.parse().map_err(|_| bad())?),
+            "read_mode" => force.read_mode = Some(ReadMode::from_name(v).ok_or_else(bad)?),
+            _ => {
+                return Err(format!(
+                    "_force: {field} is not a choice (regime, tier, advice, threads, read_mode)"
+                ));
+            }
+        }
+    }
+    Ok(force)
 }
 
 /// Where a setting came from, as the package names it.
@@ -98,6 +146,7 @@ pub(crate) fn plan(
     let request = Request {
         memory: asked.memory,
         threads: asked.threads,
+        force: asked.force,
         ..Request::default()
     };
     let own = g.held() + session.held_bytes();

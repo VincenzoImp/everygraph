@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use clap::error::{ContextKind, ErrorKind};
 use clap::{Parser, Subcommand, ValueEnum};
 use everygraph_engine::planner::Origin;
+use everygraph_host::message::MEMORY_VARIABLE;
 
 use crate::failure::{Failure, usage};
 use crate::render::parse_size;
@@ -84,9 +85,6 @@ impl Given {
         }
     }
 }
-
-/// The variable that gives the process's budget.
-const MEMORY_VARIABLE: &str = "EVERYGRAPH_MEMORY";
 
 /// The budget `EVERYGRAPH_MEMORY` gives, when it is set.
 ///

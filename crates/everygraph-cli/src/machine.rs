@@ -77,13 +77,11 @@ impl Machine {
     /// A budget above the machine's memory in all is a usage error (P-16).
     pub(crate) fn budget(&self, common: &Common) -> Result<u64, Failure> {
         let threads = self.threads(common).get();
-        match (&common.memory, self.memory) {
-            (Some(given), Some(memory)) if given.bytes > memory.total() => {
-                Err(too_much(given, &memory, threads))
-            }
-            (Some(given), _) => Ok(given.bytes),
-            (None, memory) => Ok(memory.map_or(UNKNOWN_FREE_BUDGET, |m| m.default_budget(threads))),
-        }
+        within(common.memory.as_ref(), self.memory.as_ref(), threads)?;
+        Ok(match (&common.memory, self.memory) {
+            (Some(given), _) => given.bytes,
+            (None, memory) => memory.map_or(UNKNOWN_FREE_BUDGET, |m| m.default_budget(threads)),
+        })
     }
 
     /// The threads of `common`: `--threads`, or one per physical core (A5 of
@@ -95,16 +93,31 @@ impl Machine {
     }
 }
 
-/// A budget larger than the machine (P-16): a usage error before any plan.
-fn too_much(given: &Given, memory: &SystemMemory, threads: usize) -> Failure {
-    let message = everygraph_host::message::budget_above_machine(
-        &given.typed(),
-        given.bytes,
-        memory.total(),
-        memory.available(),
-        memory.default_budget(threads),
-    );
-    Failure::of(message, failure::USAGE)
+/// A budget `given` larger than the machine, which states `memory`, is a usage error
+/// before any plan (P-16), with the default on `threads` threads among its ways.
+///
+/// # Errors
+///
+/// That usage error.
+pub(crate) fn within(
+    given: Option<&Given>,
+    memory: Option<&SystemMemory>,
+    threads: usize,
+) -> Result<(), Failure> {
+    match (given, memory) {
+        (Some(given), Some(memory)) if given.bytes > memory.total() => {
+            let message = everygraph_host::message::budget_above_machine(
+                &given.typed(),
+                given.origin,
+                given.bytes,
+                memory.total(),
+                memory.available(),
+                memory.default_budget(threads),
+            );
+            Err(Failure::of(message, failure::USAGE))
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

@@ -5,6 +5,8 @@
 //! renderings (S-6 – S-9, W-1), and the two surfaces say the same error with the same
 //! facts, each in its own form (M-1 – M-3).
 
+use everygraph_core::SystemMemory;
+use everygraph_engine::planner::Origin;
 use everygraph_host::message::{self, Call, Left, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, Input, Made, Surface, render};
 use everygraph_host::text::Style;
@@ -42,6 +44,7 @@ fn messages() -> Vec<message::Message> {
         scratch_in_memory,
         held_elsewhere: Some((2_000_000_000, 8_000_000_000)),
         when: Some("checkpoint"),
+        default: None,
     };
     let problem = Problem {
         line: 48_211_907,
@@ -65,6 +68,15 @@ fn messages() -> Vec<message::Message> {
     out.extend([
         message::budget_above_machine(
             "--memory 80GB",
+            Origin::Argument,
+            80_000_000_000,
+            61_000_000_000,
+            16_000_000_000,
+            8_000_000_000,
+        ),
+        message::budget_above_machine(
+            "EVERYGRAPH_MEMORY=80GB",
+            Origin::Environment,
             80_000_000_000,
             61_000_000_000,
             16_000_000_000,
@@ -267,5 +279,215 @@ fn an_output_in_the_way_says_what_the_contract_says() {
             ],
             "changed": false
         })
+    );
+}
+
+/// The text of `message` on `surface`, plain, at `width`, ending `Nothing was changed.`
+fn plain(message: &message::Message, surface: Surface, width: usize) -> String {
+    let document = message.document();
+    let event = Event::Error {
+        document: &document,
+        left: &Left::Changed,
+    };
+    render(&[event], surface, Style::PLAIN, width)
+}
+
+/// E18 of `design/preview/explain.md`: a note too long for its line breaks at a clause
+/// and goes on under itself, on both surfaces, at the two widths of the golden files
+/// (W-1); where a clause is longer than the room, it breaks between words.
+#[test]
+fn a_long_way_forward_breaks_at_a_clause_under_its_note() {
+    let message = message::Message::new("InsufficientBudget", "Not enough memory for this step.")
+        .ways(vec![
+            Way::new("--memory 62MB", "g.pagerank(memory=\"62MB\")", "the smallest budget that works (1 thread)"),
+            Way::new(
+                "--precision low",
+                "g.pagerank(precision=\"low\")",
+                "32-bit state: about half the memory, slightly less exact",
+            ),
+            Way::new(
+                "--threads 1",
+                "g.pagerank(threads=1)",
+                "the least it needs on 1 thread is 26.8 MB; the per-node state needs more, by the input",
+            ),
+        ]);
+    let ways =
+        |text: &str| text[text.find("  Ways").unwrap()..text.find("\nNothing").unwrap()].to_owned();
+    assert_eq!(
+        ways(&plain(&message, Surface::Command, 80)),
+        "  Ways forward:
+    --memory 62MB           the smallest budget that works (1 thread)
+    --precision low         32-bit state: about half the memory,
+                            slightly less exact
+    --threads 1             the least it needs on 1 thread is 26.8 MB;
+                            the per-node state needs more, by the input
+"
+    );
+    assert_eq!(
+        ways(&plain(&message, Surface::Python, 80)),
+        "  Ways forward:
+    g.pagerank(memory=\"62MB\")         the smallest budget that works (1 thread)
+    g.pagerank(precision=\"low\")       32-bit state: about half the memory,
+                                      slightly less exact
+    g.pagerank(threads=1)             the least it needs on 1 thread is 26.8 MB;
+                                      the per-node state needs more,
+                                      by the input
+"
+    );
+    assert_eq!(
+        ways(&plain(&message, Surface::Command, 60)),
+        "  Ways forward:
+    --memory 62MB           the smallest budget that works
+                            (1 thread)
+    --precision low         32-bit state: about half the
+                            memory, slightly less exact
+    --threads 1             the least it needs on 1 thread
+                            is 26.8 MB; the per-node state
+                            needs more, by the input
+"
+    );
+}
+
+/// E17 of `design/preview/explain.md`: a `plan` line too long for its reason breaks at
+/// its clause and goes on under the value; at a width that holds it, it is one line.
+#[test]
+fn a_long_plan_line_breaks_at_its_clause() {
+    let plan = json!({
+        "operation": "ingest",
+        "machine": {"cores": 16, "memory_bytes": 61_000_000_000_u64, "memory_free_bytes": 16_000_000_000_u64},
+        "budget": {"memory_bytes": 150_000_000_u64, "memory_from": "argument"},
+        "regime": {"name": "streamed", "reason": "the graph is 0.2× the memory budget, and the rest of the build leaves 23.9 MB of it"},
+        "estimate": {"peak_memory_bytes": {"value": 150_000_000}, "scratch_bytes": {"value": 17_000_000},
+                     "output_bytes": {"value": 24_000_000}},
+        "output": {"path": "com-youtube.eg", "kind": "graph"},
+    });
+    let event = Event::Plan {
+        document: &plan,
+        long: true,
+    };
+    let plan_lines = |width: usize| {
+        let text = render(&[event], Surface::Command, Style::PLAIN, width);
+        let at = text.find("  plan").unwrap();
+        text[at..text.find("  needs").unwrap()].to_owned()
+    };
+    assert_eq!(
+        plan_lines(80),
+        "  plan      build on disk — the graph is 0.2× the memory budget,
+            and the rest of the build leaves 23.9 MB of it
+"
+    );
+    assert_eq!(
+        plan_lines(60),
+        "  plan      build on disk — the graph is 0.2× the memory
+            budget, and the rest of the build leaves 23.9 MB
+            of it
+"
+    );
+    assert_eq!(
+        plan_lines(120),
+        "  plan      build on disk — the graph is 0.2× the memory budget, and the rest of the build leaves 23.9 MB of it
+"
+    );
+}
+
+/// E11 of `design/preview/explain.md`: a default budget of 0 says why in the refusal's
+/// sentence, with the figures of P-11's rule (`SystemMemory::default_budget`); its way
+/// forward is never a budget above the machine, a usage error (P-16).
+#[test]
+fn a_default_of_0_says_why_in_its_refusal() {
+    let mib = 1 << 20;
+    // A container of 19 MiB with 18 MiB of it free: less than the reserve of 16 threads.
+    let memory = SystemMemory::new(64 << 30, 40 << 30, Some(19 * mib), Some(18 * mib));
+    assert_eq!(memory.default_budget(16), 0);
+    let why = message::default_zero(&memory, 16).unwrap();
+    let shortfall = Shortfall {
+        subject: "Everygraph",
+        step: "the process itself",
+        needs: everygraph_core::PROCESS_RESERVE,
+        available: 0,
+        budget: 0,
+        machine: Some(memory.total()),
+        scratch_in_memory: false,
+        held_elsewhere: None,
+        when: None,
+        default: Some(&why),
+    };
+    let text = plain(
+        &message::budget(Surface::Command, &shortfall, &Call::default()),
+        Surface::Command,
+        80,
+    );
+    assert_eq!(
+        text,
+        "✗ Not enough memory for this step.
+
+  Everygraph needs 16.8 MB for the process itself. The default budget is 0 B:
+  the 19 MB free now is less than the process's reserve on 16 threads, 50.3 MB.
+
+  Ways forward:
+    a machine with at least 100 MB of memory
+
+Nothing was changed.
+"
+    );
+    let some = SystemMemory::new(64 << 30, 40 << 30, None, None);
+    assert_eq!(message::default_zero(&some, 16), None);
+    // A machine that holds the budget as typed gets it as its way.
+    let within = Shortfall {
+        machine: Some(100_000_000),
+        default: None,
+        ..shortfall
+    };
+    let text = plain(
+        &message::budget(Surface::Command, &within, &Call::default()),
+        Surface::Command,
+        80,
+    );
+    assert!(text.contains("--memory 100MB "), "{text}");
+}
+
+/// P-16 for a budget from `EVERYGRAPH_MEMORY`: its ways change the variable, the same
+/// on both surfaces; one from `--memory` or `memory=` changes the argument.
+#[test]
+fn a_budget_above_the_machine_is_changed_where_it_was_given() {
+    let above = |given, from| {
+        message::budget_above_machine(
+            given,
+            from,
+            80_000_000_000,
+            61_000_000_000,
+            16_000_000_000,
+            8_000_000_000,
+        )
+    };
+    let variable = above("EVERYGRAPH_MEMORY=80GB", Origin::Environment);
+    let command = plain(&variable, Surface::Command, 80);
+    assert_eq!(
+        command,
+        "✗ The memory budget is more than this machine has.
+
+  EVERYGRAPH_MEMORY=80GB asks for 80.0 GB; this machine has 61 GB of memory in
+  all.
+
+  Ways forward:
+    EVERYGRAPH_MEMORY=16GB  what is free now
+    unset EVERYGRAPH_MEMORY  the default: 8.0 GB now
+
+Nothing was changed.
+"
+    );
+    let python = plain(&variable, Surface::Python, 80);
+    assert!(
+        python.contains("    EVERYGRAPH_MEMORY=16GB            what is free now"),
+        "{python}"
+    );
+    let argument = plain(
+        &above("--memory 80GB", Origin::Argument),
+        Surface::Command,
+        80,
+    );
+    assert!(
+        argument.contains("    leave out --memory      the default: 8.0 GB now"),
+        "{argument}"
     );
 }

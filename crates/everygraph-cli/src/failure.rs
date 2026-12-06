@@ -285,6 +285,27 @@ pub(crate) fn memory(
     machine: Option<u64>,
     refused: &InsufficientBudget,
 ) -> Failure {
+    shortfall(what, budget, machine, refused, None)
+}
+
+/// The process's own reserve that `budget` cannot hold (P-21); `default` says why the
+/// budget, the default, is 0 (P-11, E11 of `design/preview/explain.md`).
+pub(crate) fn process(
+    budget: u64,
+    machine: Option<u64>,
+    refused: &InsufficientBudget,
+    default: Option<&str>,
+) -> Failure {
+    shortfall("Everygraph", budget, machine, refused, default)
+}
+
+fn shortfall(
+    what: &str,
+    budget: u64,
+    machine: Option<u64>,
+    refused: &InsufficientBudget,
+    default: Option<&str>,
+) -> Failure {
     let shortfall = Shortfall {
         subject: what,
         step: refused.purpose,
@@ -295,6 +316,7 @@ pub(crate) fn memory(
         scratch_in_memory: false,
         held_elsewhere: None,
         when: None,
+        default,
     };
     let message = message::budget(Surface::Command, &shortfall, &Call::default());
     Failure::of(message, NO_MEMORY)

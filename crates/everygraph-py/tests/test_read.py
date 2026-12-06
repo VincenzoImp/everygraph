@@ -217,14 +217,21 @@ def test_system_errors_stay_python_errors(tmp_path):
         eg.open(tmp_path / "missing.eg")
 
 
-def test_wrong_arguments_are_type_and_value_errors(tmp_path):
+def test_wrong_arguments_are_type_and_value_errors(tmp_path, monkeypatch):
     path = write_edges(tmp_path / "e.csv", [(1, 2)])
     with pytest.raises(ValueError, match="duplicates"):
         eg.read(path, duplicates="many", progress=False)
     with pytest.raises(ValueError, match="not a size"):
         eg.read(path, memory="lots", progress=False)
-    with pytest.raises(ValueError, match="more than this machine"):
+    with pytest.raises(ValueError, match="more than this machine") as above:
         eg.read(path, memory="1000TB", progress=False)
+    assert "memory='1000TB' asks for" in str(above.value) and "leave out memory=" in str(above.value)
+    # A budget from the variable is changed there (P-16).
+    monkeypatch.setenv("EVERYGRAPH_MEMORY", "1000TB")
+    with pytest.raises(ValueError, match="more than this machine") as above:
+        eg.read(path, progress=False)
+    assert "EVERYGRAPH_MEMORY=1000TB asks for" in str(above.value) and "unset EVERYGRAPH_MEMORY" in str(above.value)
+    monkeypatch.delenv("EVERYGRAPH_MEMORY")
     with pytest.raises(ValueError, match="threads"):
         eg.read(path, threads=0, progress=False)
     with pytest.raises(TypeError):

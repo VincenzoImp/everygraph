@@ -170,6 +170,7 @@ pub(crate) fn message(
                 scratch_in_memory: !f["temp_dir"].is_null(),
                 held_elsewhere: held,
                 when: f["when"].as_str(),
+                default: None,
             };
             catalogue::budget(Surface::Python, &shortfall, &call)
         }
@@ -220,17 +221,20 @@ pub(crate) fn unkept(file: &str, why: &str) -> (String, &'static str) {
     catalogue::unkept(Surface::Python, file, why)
 }
 
-/// The error document of a budget of `bytes`, given as `given`, above the machine's
-/// `total` (P-16), with what is `free` now and the `default` budget.
+/// The error document of a budget of `bytes`, given as `given` from `origin`
+/// (`argument`, `environment`), above the machine's `total` (P-16), with what is
+/// `free` now and the `default` budget.
 #[pyfunction]
 pub(crate) fn budget_above_machine(
     given: &str,
+    origin: &str,
     bytes: u64,
     total: u64,
     free: u64,
     default: u64,
 ) -> String {
-    catalogue::budget_above_machine(given, bytes, total, free, default)
+    let from = crate::kernels::origin(origin);
+    catalogue::budget_above_machine(given, from, bytes, total, free, default)
         .document()
         .to_string()
 }

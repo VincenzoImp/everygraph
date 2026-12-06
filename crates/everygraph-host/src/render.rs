@@ -13,7 +13,9 @@ use everygraph_ingest::text::{IdType, Layout};
 use serde_json::Value;
 
 use crate::message::{Left, Way};
-use crate::text::{Style, count, counted, duration, rough_count, rough_size, size, wrap};
+use crate::text::{
+    Style, count, counted, duration, rough_count, rough_size, size, wrap, wrap_clauses,
+};
 
 /// Where the text is shown: what a way forward and a next step are written as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,8 +375,9 @@ fn plan_text(
     };
     let reason = regime["reason"].as_str().unwrap_or_default();
     let plan = style.symbols(&format!("{words} — {reason}"));
-    // Broken under its value (W-1); the label is coloured after the width is counted.
-    let lines = wrap("  plan      ", 12, &plan, width);
+    // Broken at a clause, under its value (W-1, E17 of `design/preview/explain.md`);
+    // the label is coloured after the width is counted.
+    let lines = wrap_clauses("  plan      ", 12, &plan, width);
     let _ = writeln!(out, "  {}{}", style.dim("plan"), &lines[6..]);
     let estimate = |key: &str| bytes(&doc["estimate"][key]["value"]);
     let scratch = match estimate("scratch_bytes") {
@@ -503,7 +506,7 @@ fn error_text(
             }
         }
     }
-    text.push_str(&ways_text(&ways, surface, style));
+    text.push_str(&ways_text(&ways, surface, style, width));
     let left = match left {
         Left::Written => "Nothing was written.",
         Left::Changed => "Nothing was changed.",
@@ -514,8 +517,9 @@ fn error_text(
 }
 
 /// `Ways forward:` and the ways (M-2): on the command line the note starts at column
-/// 29; in Python, after a call of up to 32 columns (M-3).
-fn ways_text(ways: &[(&str, &str)], surface: Surface, style: Style) -> String {
+/// 29; in Python, after a call of up to 32 columns (M-3). A note too long for its line
+/// is broken at a clause and goes on under itself (E18 of `design/preview/explain.md`).
+fn ways_text(ways: &[(&str, &str)], surface: Surface, style: Style, width: usize) -> String {
     let mut text = String::new();
     if ways.is_empty() {
         return text;
@@ -530,7 +534,10 @@ fn ways_text(ways: &[(&str, &str)], surface: Surface, style: Style) -> String {
             Surface::Command => 24_usize.saturating_sub(way.chars().count()).max(2),
             Surface::Python => 34_usize.saturating_sub(way.chars().count()).max(2),
         };
-        let _ = writeln!(text, "    {}{}{note}", style.bold(way), " ".repeat(pad));
+        // Wrapped after the columns the way takes; the way is styled after.
+        let lead = 4 + way.chars().count();
+        let note = wrap_clauses(&" ".repeat(lead + pad), lead + pad, note, width);
+        let _ = writeln!(text, "    {}{}", style.bold(way), &note[lead..]);
     }
     text
 }
@@ -558,7 +565,7 @@ fn warning_text(out: &mut String, w: &Warning<'_>, surface: Surface, style: Styl
                 .iter()
                 .map(|w| (w.command.as_str(), w.note.as_str()))
                 .collect();
-            text.push_str(&ways_text(&ways, surface, style));
+            text.push_str(&ways_text(&ways, surface, style, width));
             let _ = write!(text, "\n  {}\n", w.continuing);
             out.push_str(&style.symbols(&text));
         }

@@ -342,6 +342,29 @@ pub fn printable(text: &str) -> String {
 /// unit on its line: `8.5 MB` is never broken.
 #[must_use]
 pub fn wrap(first: &str, indent: usize, text: &str, width: usize) -> String {
+    pack(first, indent, &words(text), width)
+}
+
+/// [`wrap`], broken between clauses, after a `,` or a `;`, when each clause fits a
+/// line, so that a line ends where a reader pauses (E16 to E19 of
+/// `design/preview/explain.md`); otherwise broken between words, as [`wrap`].
+#[must_use]
+pub fn wrap_clauses(first: &str, indent: usize, text: &str, width: usize) -> String {
+    let words = words(text);
+    let clauses: Vec<String> = words
+        .split_inclusive(|w| w.ends_with([',', ';']))
+        .map(|clause| clause.join(" "))
+        .collect();
+    let room = width.saturating_sub(indent.max(first.chars().count()));
+    if clauses.iter().all(|c| c.chars().count() <= room) {
+        pack(first, indent, &clauses, width)
+    } else {
+        pack(first, indent, &words, width)
+    }
+}
+
+/// The words of `text`, a figure with its unit as one word.
+fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for word in text.split(' ') {
         match words.last_mut() {
@@ -352,24 +375,30 @@ pub fn wrap(first: &str, indent: usize, text: &str, width: usize) -> String {
             _ => words.push(word.to_owned()),
         }
     }
+    words
+}
+
+/// `parts` joined by spaces in lines of at most `width` columns, as [`wrap`] says; a
+/// part longer than a line has a line of its own.
+fn pack(first: &str, indent: usize, parts: &[String], width: usize) -> String {
     let mut out = first.to_owned();
     let mut column = first.chars().count();
-    let mut words_on_line = false;
-    for word in &words {
-        let len = word.chars().count();
-        if words_on_line && column + 1 + len > width {
+    let mut on_line = false;
+    for part in parts {
+        let len = part.chars().count();
+        if on_line && column + 1 + len > width {
             out.push('\n');
             out.push_str(&" ".repeat(indent));
             column = indent;
-            words_on_line = false;
+            on_line = false;
         }
-        if words_on_line {
+        if on_line {
             out.push(' ');
             column += 1;
         }
-        out.push_str(word);
+        out.push_str(part);
         column += len;
-        words_on_line = true;
+        on_line = true;
     }
     out
 }
