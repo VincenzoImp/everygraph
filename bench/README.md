@@ -468,7 +468,9 @@ working tree, through `everygraph-bench matrix cell` (the product's planner and
 `run::execute`), on 4 graphs (social, web, road, R-MAT) × PageRank, components and core
 numbers, 4 threads, 4 code layouts of each build × 5 rounds. The `gate` workflow runs it
 on each push to `dev` against `main`, on one free runner, with the two builds made in
-parallel jobs.
+parallel jobs. The downloads of the graphs come from an Actions cache keyed by
+`datasets/datasets.toml` and the spec; the graph files are made in each run. When a
+download fails, the gate is not run and says why; it does not fail.
 Only its verdicts are results; its times are not (REPORT § 8.3). With
 `EVERYGRAPH_GATE_BASE=HEAD` both builds are of one source: an A/A run.
 

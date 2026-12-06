@@ -25,16 +25,20 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` is at 8afc09f1 (#695); it moves at the next green `dev` run. The nightly no-OOM job
-  (#657) waits for its first green night.
-- `f1-35-ingest-planner` (part 2 of 3 of slice 7: the cut as the checkpoint): in
-  development. Part 1 merged as #689.
+- `main` is at 216cf03b (#705). The nightly no-OOM job (#657) has failed three nights:
+  `f1-33-nightly-no-oom-green` (#666) is in development.
+- #704 `f1-35-ingest-planner` (part 2 of 3 of slice 7: the cut as the checkpoint): two
+  reviews (Opus, Fable) found four must-fixes (the budget predicate is not monotone; the
+  one-thread way on text ids; the claim trimmed below the finishing rounds; S named with
+  in-adjacency); a fixer is at work.
+- #706 `f2-40-frontier-per-level-cost` (next slice of #670: node-set passes by marked
+  words, `Frontier` on two sets): in review.
 - Left for the coordinator's window: the Friendster map run of #182 (hash at 1, 4 and 16
   threads, `largest_leaf` 64, layout `"virtual": 0`), and the monitor's replay of the
   tracer's Leiden-16G case (#566): the permission check refused it to a worker; the
   owner decides.
-- Next, by chain: part 3 of slice 7, then f1-36; the streams chain from f2-16; the map
-  chain after m4-11; f2-07 (registry entries for built kernels); the next slice of #670.
+- Next, by chain: part 3 of slice 7, then f1-36; the streams chain from f2-16; f2-07
+  (registry entries for built kernels).
 
 ## Waiting on the owner's hands
 
