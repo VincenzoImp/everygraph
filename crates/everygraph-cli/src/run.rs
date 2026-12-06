@@ -29,7 +29,7 @@ use everygraph_ingest::graph::OpenError;
 use everygraph_ingest::ids::{DictionaryError, Key};
 use everygraph_io::{CallClock, MmapSource};
 use everygraph_kernels::edge_map::Error;
-use everygraph_kernels::operation::{ArgError, Rep, Value as Arg};
+use everygraph_kernels::operation::{ArgError, Rep, Type, Value as Arg};
 use everygraph_kernels::result::ColumnType;
 use serde_json::{Value, json};
 
@@ -533,7 +533,8 @@ struct Done<'a> {
 
 impl Done<'_> {
     /// The parameters as the user gave them, with their types (§ 5.3): a node as typed,
-    /// and the weight of § 2.4 as `true` or `false`.
+    /// a node set as whether it was given, the weight of § 2.4 as `true` or `false`, and
+    /// each flag of the name, as Python records them.
     fn parameters(&self) -> Value {
         let mut parameters = serde_json::Map::new();
         for (p, value) in self.op.args().iter() {
@@ -552,9 +553,14 @@ impl Done<'_> {
                 Arg::Bool(b) => json!(b),
                 Arg::Choice(c) => json!(c),
                 Arg::Text(t) => json!(t),
-                Arg::Nodes(_) | Arg::Unset => Value::Null,
+                Arg::Nodes(_) => json!(true),
+                Arg::Unset if p.ty == Type::Nodes => json!(false),
+                Arg::Unset => Value::Null,
             };
             parameters.insert(p.name.to_owned(), value);
+        }
+        for &(flag, on) in &self.asked.flags {
+            parameters.insert(flag.to_owned(), json!(on));
         }
         Value::Object(parameters)
     }

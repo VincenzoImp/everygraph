@@ -14,16 +14,17 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_community::hierarchy;
-use everygraph_core::{InsufficientBudget, Memory, MemoryProbe, ReadError};
+use everygraph_core::{InsufficientBudget, Memory, ReadError};
 use everygraph_format::container::Container;
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use everygraph_host::message::Way;
 use everygraph_ingest::ids::{Dictionary, DictionaryError};
-use everygraph_io::{MmapSource, SystemMemoryProbe};
+use everygraph_io::MmapSource;
 use serde_json::{Value, json};
 
+use crate::args::Common;
 use crate::failure::{self, Failure};
-use crate::machine;
+use crate::machine::{self, Machine};
 use crate::render::{Style, WIDTH, count, printable, wrap};
 
 const HELP: &str = "\
@@ -41,8 +42,8 @@ Options
   -h, --help            this text
   --                    what follows is the file, even if it starts with -
 
-Exit status: 0 intact, 5 damaged, 1 the file cannot be read, 4 not enough
-memory.
+Exit status: 0 intact, 5 damaged, 1 the file cannot be read, 2 a usage
+error, 4 not enough memory.
 ";
 
 /// What the command was asked.
@@ -72,20 +73,20 @@ pub(crate) fn main(args: &Args) -> u8 {
 
 fn run(path: &Path, options: &Args) -> u8 {
     let shown = path.display().to_string();
-    // The structural check and the dictionary share the budget of the process:
-    // `EVERYGRAPH_MEMORY`, else the default (P-11).
-    let given = match crate::args::environment() {
-        Ok(given) => given,
+    // The structural check and the dictionary share the budget of the process, on one
+    // thread: `EVERYGRAPH_MEMORY`, else the default (P-11); one above the machine is a
+    // usage error (P-16), as for the other commands.
+    let common = Common {
+        threads: Some(NonZeroUsize::MIN),
+        json: options.json,
+        ..Common::default()
+    };
+    let free = match crate::args::environment()
+        .and_then(|memory| Machine::probe().budget(&Common { memory, ..common }))
+    {
+        Ok(budget) => budget,
         Err(failure) => return failure.report(options.json),
     };
-    let free = given.map_or_else(
-        || {
-            SystemMemoryProbe::new()
-                .probe()
-                .map_or(machine::UNKNOWN_FREE_BUDGET, |m| m.default_budget(1))
-        },
-        |g| g.bytes,
-    );
     let memory = machine::memory(free, NonZeroUsize::MIN, machine::file_bytes(path));
     let outcome = if path.is_dir() {
         Err(Stop::Io("it is a directory".to_owned()))

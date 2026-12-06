@@ -383,12 +383,14 @@ class Graph(Operations):
             >>> g.degrees().top(3, by="degree")
         """
         # `nodes` and `weight` are not in the registry's entry yet: it has no parameter
-        # that selects rows, and no weight column (`f1-08-cli-planner`).
+        # that selects rows, and no weight column (`f1-08-cli-planner`). A weight changes
+        # nothing of a count of distinct neighbors, so `meta` records none, as the
+        # command's does.
         self._no_weight(weight)
         ids = None if nodes is None else self._native.lookup(_keys(nodes, "degrees"))
         unknown = {} if ids is None else {"unknown": sum(i is None for i in ids)}
         return self._operation(LISTING["degrees"], {}, (memory, threads, dry_run, progress), rows=ids,
-                               public={"weight": weight}, **unknown)
+                               **unknown)
 
     def top(self, by: str, n: int = 10, **run: Any) -> Table:
         """The `n` nodes with the highest value of a per-node measure (`"degree"`,
