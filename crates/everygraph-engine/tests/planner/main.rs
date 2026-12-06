@@ -64,6 +64,9 @@ use serde_json::Value;
 #[path = "../../../everygraph-kernels/tests/support/mod.rs"]
 mod support;
 
+#[path = "../declared/mod.rs"]
+mod declared;
+
 #[path = "../schema/mod.rs"]
 mod schema;
 use schema::{check_schema, schema_errors};
