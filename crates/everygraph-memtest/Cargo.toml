@@ -35,5 +35,9 @@ harness = false
 name = "ledger"
 harness = false
 
+[[test]]
+name = "reserve"
+harness = false
+
 [lints]
 workspace = true
