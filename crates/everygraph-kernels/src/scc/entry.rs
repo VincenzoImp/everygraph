@@ -8,7 +8,7 @@ use everygraph_core::Memory;
 use super::{PAIRS, scc};
 use crate::components::entry::{FACTS, numbered, numbering};
 use crate::components::number;
-use crate::edge_map::{Error, Source};
+use crate::edge_map::{Error, Source, frontier_set_bytes};
 use crate::operation::{
     Args, Bytes, Category, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Lanes, Literal,
     Needs, Output, Pass, Rep, Returns, Schema, Sheet, Times, Unsupported, Use, Work,
@@ -49,14 +49,15 @@ pub(crate) static ENTRY: Entry = Entry::new(
 
 /// The parts (8), the parent cells (4) and the batch of each node (1), and a node set of
 /// the nodes done, at the least. The two searches of the first round, one after the
-/// other: the distances of both (8), and the frontier of one with its two node sets
-/// (`traversal::bfs`). Later rounds hold less: the sources of a batch and a frontier,
-/// with room for every node (8), and two node sets. Then the numbering
+/// other: the distances of both (8), and the two node sets of one (`traversal::bfs`).
+/// Later rounds hold less per node: the sources of a batch, with room for every node
+/// (4), and three node sets, the batch's and the frontier's two. Then the numbering
 /// ([`numbering`]): the rounds' state is freed by then but the parent cells, which are
-/// its labels, so its 12 bytes a node fit in the rounds' 25 and only its fixed bytes are
-/// added. The set of pairs the searches find grows with the graph's structure.
+/// its labels, so its 12 bytes a node fit in the rounds' 21 and only its fixed bytes are
+/// added. The set of pairs the searches find grows with the graph's structure. A step's
+/// tasks over its frontier hold a few bytes each (`frontier_set_bytes`).
 fn work(_: &Args, c: &Counts) -> Work {
-    let rounds = Bytes::nodes(25).and(3 * c.node_set());
+    let rounds = Bytes::nodes(21).and(4 * c.node_set());
     let most = Bytes {
         fixed: rounds.fixed + numbering(c).fixed,
         ..rounds
@@ -66,6 +67,10 @@ fn work(_: &Args, c: &Counts) -> Work {
         holders: vec![
             Holder::upper("per-node state", most).at_least(Bytes::nodes(13).and(c.node_set())),
             Holder::unknown("pairs found", &[PAIRS]),
+            Holder::upper(
+                "node set tasks",
+                Bytes::fixed(frontier_set_bytes::<u64>(c.nodes)),
+            ),
         ],
         readers: 1,
         passes: vec![Pass::mixed("rounds", Times::Open("rounds that double"))],

@@ -6,8 +6,9 @@
 //! frontier's size favours.
 //!
 //! A round's nodes are read in increasing order, whatever order the round before found
-//! them in. So the frontier drivers read consecutive lists together, and a round's cuts
-//! (module `edge_map`, "Frontiers") depend on the graph and the kernel alone.
+//! them in: both layers hold them in node sets. So the frontier drivers read consecutive
+//! lists together, and a round's cuts (module `edge_map`, "Frontiers") depend on the
+//! graph and the kernel alone.
 
 #![forbid(unsafe_code)]
 
@@ -15,18 +16,18 @@ use std::ops::ControlFlow;
 
 use everygraph_core::Memory;
 
-use super::{Error, Node, NodeList, NodeSet, Plan, Source, frontier_set_bytes};
+use super::{Error, Node, NodeSet, Plan, Source, frontier_set_bytes};
 
-/// The nodes of one round of a frontier kernel, and the set that collects the next
-/// round's. Made by [`Frontier::new`], empty. A round holds each node at most once, so
-/// its list has room for every node from the start and never grows: the frontier holds
-/// 4 bytes a node and a node set, whatever the rounds.
+/// The nodes of one round of a frontier kernel, and those of the next, in two node
+/// sets. Made by [`Frontier::new`], empty. A round reads its nodes straight from its set,
+/// through a driver that empties it (`Plan::frontier_set`, `Plan::push_set`), so no pass
+/// lists them on the calling thread; then the two sets swap. The frontier holds two
+/// node sets, whatever the rounds.
 #[derive(Debug)]
 pub struct Frontier<'g> {
-    /// This round's nodes; [`Buckets::pop`](super::Buckets::pop) writes them too.
-    pub(super) now: NodeList<'g>,
-    /// The next round's nodes.
-    next: NodeSet<'g>,
+    /// This round's nodes, and the next round's; in the other order when `flip`.
+    sets: [NodeSet<'g>; 2],
+    flip: bool,
 }
 
 impl<'g> Frontier<'g> {
@@ -34,80 +35,66 @@ impl<'g> Frontier<'g> {
     ///
     /// # Errors
     ///
-    /// [`Error::Memory`] if its list and its set do not fit in the budget.
+    /// [`Error::Memory`] if its sets do not fit in the budget.
     pub fn new<S: Source>(plan: &Plan<'_, 'g, S>, memory: &Memory) -> Result<Self, Error> {
         Ok(Self {
-            now: plan.node_list(memory)?,
-            next: plan.node_set(memory)?,
+            sets: [plan.node_set(memory)?, plan.node_set(memory)?],
+            flip: false,
         })
     }
 
-    /// This round's nodes.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Invalid`] if they are in more than one segment (on wasm32, more than
-    /// 2^28 nodes).
-    pub fn nodes(&self) -> Result<&[Node<'g>], Error> {
-        self.now.as_slice()
+    /// This round's nodes, and the set that collects the next round's.
+    fn sets(&mut self) -> (&mut NodeSet<'g>, &mut NodeSet<'g>) {
+        let [a, b] = &mut self.sets;
+        if self.flip { (b, a) } else { (a, b) }
     }
 
-    /// The number of this round's nodes.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.now.len()
-    }
-
-    /// Whether this round has no nodes.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.now.is_empty()
+    /// This round's nodes; [`Buckets::pop`](super::Buckets::pop) swaps a bucket in.
+    pub(super) fn now(&mut self) -> &mut NodeSet<'g> {
+        self.sets().0
     }
 
     /// The set that collects the next round's nodes; workers add to it at once.
     #[must_use]
     pub fn next(&self) -> &NodeSet<'g> {
-        &self.next
+        &self.sets[usize::from(!self.flip)]
     }
 
-    /// Makes `nodes` this round's nodes.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Memory`] if they do not fit in the budget.
-    pub fn start(&mut self, nodes: &[Node<'g>]) -> Result<(), Error> {
-        self.now.clear();
-        self.now.extend_from_slice(nodes)
+    /// Makes `nodes` this round's nodes, and the next round's set empty.
+    pub fn start(&mut self, nodes: &[Node<'g>]) {
+        self.sets.iter_mut().for_each(NodeSet::clear);
+        let now = self.now();
+        for &v in nodes {
+            now.insert(v);
+        }
     }
 
     /// The next round starts: the nodes collected in [`next`](Self::next) become this
-    /// round's, in increasing order, and the set is empty again.
-    ///
-    /// # Errors
-    ///
-    /// As [`NodeSet::drain_into`].
-    pub fn advance(&mut self) -> Result<(), Error> {
-        self.next.drain_into(&mut self.now)
+    /// round's, and the next round's set is empty: what this round left in its set is
+    /// removed.
+    pub fn advance(&mut self) {
+        self.now().clear();
+        self.flip = !self.flip;
     }
 
-    /// Calls `round(nodes, next)` with this round's nodes and the set that collects the
+    /// Calls `round(now, next)` with this round's nodes and the set that collects the
     /// next round's, then [`advance`](Self::advance)s, while the round has nodes and
-    /// `round` continues. A round that breaks leaves its `next` as it is.
+    /// `round` continues. A round that breaks leaves its sets as they are.
     ///
     /// # Errors
     ///
-    /// The first error of `round` or of [`advance`](Self::advance).
+    /// The first error of `round`.
     pub fn rounds(
         &mut self,
-        mut round: impl FnMut(&[Node<'g>], &NodeSet<'g>) -> Result<ControlFlow<()>, Error>,
+        mut round: impl FnMut(&mut NodeSet<'g>, &NodeSet<'g>) -> Result<ControlFlow<()>, Error>,
     ) -> Result<(), Error> {
-        while !self.now.is_empty() {
-            if round(self.now.as_slice()?, &self.next)?.is_break() {
+        loop {
+            let (now, next) = self.sets();
+            if now.is_empty() || round(now, next)?.is_break() {
                 return Ok(());
             }
-            self.advance()?;
+            self.advance();
         }
-        Ok(())
     }
 }
 
@@ -146,7 +133,7 @@ pub(crate) fn traversal_tasks(nodes: u32) -> u64 {
 /// on an undirected one. Without `inn` every step pushes. The two plans share their
 /// brand ([`Plan::with_pair`]).
 ///
-/// The frontier is a node set, and so is the next one: a push step reads the frontier
+/// The frontier is a [`Frontier`]'s two node sets: a push step reads the frontier
 /// straight from its set (`Plan::frontier_set`), and a pull step asks it whether a node
 /// is in it. So no step lists the set's nodes on the calling thread; the task cut of a
 /// push step walks the marks there, and so does a pull step's `clear` of a sparse set.
@@ -154,10 +141,8 @@ pub(crate) fn traversal_tasks(nodes: u32) -> u64 {
 pub struct Traversal<'p, 'g, S: Source> {
     out: &'p Plan<'p, 'g, S>,
     inn: Option<&'p Plan<'p, 'g, S>>,
-    /// This round's nodes, and the next round's, which are empty between steps; in the
-    /// other order when `flip`. A step flips them instead of moving sets.
-    sets: [NodeSet<'g>; 2],
-    flip: bool,
+    /// This round's nodes, and the next round's, which is empty between steps.
+    frontier: Frontier<'g>,
     pulling: bool,
     /// The number of this round's nodes.
     len: u64,
@@ -184,8 +169,7 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
         Ok(Self {
             out,
             inn,
-            sets: [out.node_set(memory)?, out.node_set(memory)?],
-            flip: false,
+            frontier: Frontier::new(out, memory)?,
             pulling: false,
             len: 0,
             scout: 0,
@@ -197,11 +181,7 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
     /// failed may have left part full. The kernel has claimed them.
     pub fn start(&mut self, nodes: &[Node<'g>]) {
         self.pulling = false;
-        self.sets.iter_mut().for_each(NodeSet::clear);
-        let now = &self.sets[usize::from(self.flip)];
-        for &v in nodes {
-            now.insert(v);
-        }
+        self.frontier.start(nodes);
         self.len = nodes.len() as u64;
         self.scout = nodes.iter().map(|&v| u64::from(self.out.degree(v))).sum();
     }
@@ -236,8 +216,7 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
     ) -> Result<(), Error> {
         let (out, len) = (self.out, self.len);
         let pull = self.pulling || self.scout > self.unexplored / ALPHA;
-        let [a, b] = &mut self.sets;
-        let (now, next) = if self.flip { (b, a) } else { (a, b) };
+        let (now, next) = self.frontier.sets();
         match self.inn {
             Some(inn) if pull => {
                 self.pulling = true;
@@ -247,13 +226,13 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                     let Some(&u) = row.list.iter().find(|&&u| front.contains(u)) else {
                         return ControlFlow::Continue(());
                     };
-                    if claim(row.node, u) && next.insert(row.node) {
+                    if claim(row.node, u) {
+                        next.add(row.node);
                         *found += 1;
                     }
                     ControlFlow::Break(())
                 })?;
-                now.clear();
-                self.flip = !self.flip;
+                self.frontier.advance();
                 let shrunk = found < len && found <= u64::from(out.nodes()) / BETA;
                 self.len = found;
                 if found == 0 || shrunk {
@@ -268,13 +247,14 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
                 let (scout, found) =
                     out.frontier_set(now, len, |(scout, found): &mut Push, row, _| {
                         for &v in row.list {
-                            if open(v) && claim(v, row.node) && next.insert(v) {
+                            if open(v) && claim(v, row.node) {
+                                next.add(v);
                                 *scout += u64::from(out.degree(v));
                                 *found += 1;
                             }
                         }
                     })?;
-                self.flip = !self.flip;
+                self.frontier.advance();
                 self.unexplored = self.unexplored.saturating_sub(self.scout);
                 self.scout = scout;
                 self.len = found;

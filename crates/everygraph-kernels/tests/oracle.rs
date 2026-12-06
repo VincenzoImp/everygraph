@@ -332,8 +332,9 @@ fn run_kernel<S: Source>(
             Kernel::Sssp { source } => {
                 let costs = &stored.0.lists.cost;
                 // What SSSP reserves stays within what it declares (`sssp::sssp`): 8
-                // bytes a node, a frontier list (4) and set, the buckets, and a fusion
-                // queue per worker.
+                // bytes a node, the frontier's two node sets, the buckets, and a fusion
+                // queue per worker. The corpus's rounds are one task each, with no list
+                // longer than a part.
                 let budget = Arc::new(Budget::unlimited());
                 let held = Memory::from(Arc::clone(&budget));
                 let d = sssp(&po, costs, *source, &Sssp::default(), &held).map_err(e)?;
@@ -348,7 +349,7 @@ fn run_kernel<S: Source>(
                 };
                 let queues = counts.workers * (FUSE.next_power_of_two() * 4) as u64;
                 let declared =
-                    12 * u64::from(p.n) + (Buckets::NODE_SETS + 1) * counts.node_set() + queues;
+                    8 * u64::from(p.n) + (Buckets::NODE_SETS + 2) * counts.node_set() + queues;
                 if budget.peak() > declared {
                     return Err(format!(
                         "sssp reserved {} B, declared {declared} B",

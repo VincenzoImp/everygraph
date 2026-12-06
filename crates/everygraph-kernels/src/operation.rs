@@ -893,14 +893,16 @@ impl Counts {
         }
     }
 
-    /// What `Plan::push_with` holds for the long lists of one wave: their copy (no more
-    /// entries than the longest list, or `WAVE`), and a range and a result per part.
+    /// What `Plan::push_set` holds for the long lists of a round: their list, a node for
+    /// each list of more than `PART_ENTRIES` entries; and for one wave, their copy (no
+    /// more entries than the longest list, or `WAVE`), and a range and a result per part.
     #[must_use]
     pub fn long_lists(&self) -> u64 {
+        let lists = (self.entries / (PART_ENTRIES as u64 + 1)).min(self.nodes.into());
         let entries = u64::from(self.max_degree).max(WAVE as u64);
         let parts = 2 * entries / PART_ENTRIES as u64 + 1;
         let part = size_of::<(usize, Span<usize>)>() + size_of::<Option<(u64, Done)>>();
-        4 * entries + parts * part as u64
+        4 * lists + 4 * entries + parts * part as u64
     }
 }
 
