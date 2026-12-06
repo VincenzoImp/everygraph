@@ -110,6 +110,16 @@ pub enum Objective {
     Cpm,
 }
 
+impl Objective {
+    /// Its name in a result's key.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Modularity => "modularity",
+            Self::Cpm => "cpm",
+        }
+    }
+}
+
 /// When disconnected communities are split into their components.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(not(feature = "arms"), allow(dead_code))]

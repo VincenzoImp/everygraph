@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Tests of tools/start.sh and its release by tools/merge.sh, in a scratch repository with
+# a local origin and a stub `gh`: no network, no GitHub. The stub's open pull requests are
+# the lines `N BRANCH` of $STUB/prs; the diff of N is $STUB/names-N and $STUB/patch-N.
+#
+#   tools/test_start.sh
+set -euo pipefail
+unset EVERYGRAPH_MERGE_LOCKED
+src=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-start.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+fails=0
+expect() {  # expect NAME WANTED ACTUAL
+  if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1: wanted [$2], got [$3]"; fails=$((fails + 1)); fi
+}
+
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org
+git init -q --bare -b dev "$tmp/origin.git"
+git clone -q "$tmp/origin.git" "$tmp/repo" 2>/dev/null
+cd "$tmp/repo"
+git config user.name test; git config user.email test@example.org
+mkdir -p tools plan crates/a crates/b crates/c
+cp "$src/tools/start.sh" "$src/tools/locks.txt" "$src/tools/merge.sh" "$src/tools/promote.sh" tools/
+echo '{"i-one": 101, "i-two": 102}' >plan/published.json
+for c in a b c; do echo "$c" >"crates/$c/lib.rs"; done
+git add -A; git commit -q -m base; git push -q origin dev
+
+export STUB=$tmp/stub
+mkdir -p "$STUB" "$tmp/bin"
+: >"$STUB/prs"
+cat >"$tmp/bin/gh" <<'EOF'
+#!/bin/sh
+case "$1 $2" in
+  "pr list") cat "$STUB/prs" ;;
+  "pr diff") if [ "${4:-}" = --name-only ]; then cat "$STUB/names-$3"; else cat "$STUB/patch-$3"; fi ;;
+  "repo view") echo test ;;
+  "pr view") printf '{"author":{"login":"test"},"headRepositoryOwner":{"login":"test"},"isCrossRepository":false,"state":"OPEN","baseRefName":"dev","headRefName":"%s","title":"t","body":""}' \
+    "$(awk -v n="$3" '$1 == n { print $2 }' "$STUB/prs")" ;;
+  "pr merge") git -C "$EVERYGRAPH_MERGE_WT" push -q origin HEAD:dev ;;
+esac
+EOF
+chmod +x "$tmp/bin/gh"
+export PATH=$tmp/bin:$PATH
+
+expect "a free start makes the worktree on a branch named after the issue file" \
+  "start: i-one at $tmp/w1 i-one" \
+  "$(tools/start.sh 101 --crates a --locks planner --worktree "$tmp/w1") $(git -C "$tmp/w1" branch --show-current)"
+expect "a second start on a held crate is refused" "start: refused: 1 held (tools/start.sh --list)" \
+  "$(tools/start.sh 102 --crates a,b --worktree "$tmp/w2" 2>/dev/null || true)"
+expect "the refused start makes no worktree" no "$([ -e "$tmp/w2" ] && echo yes || echo no)"
+expect "the same issue is not started twice" "start: refused: i-one is already started" \
+  "$(tools/start.sh 101 --crates c 2>/dev/null || true)"
+
+# An open pull request not started with start.sh: its locks come from the paths of its diff.
+pr=7 issue=101  # in variables: docs/tools/check_drift.py reads a literal number sign as an issue
+echo "7 other" >"$STUB/prs"
+printf 'crates/b/lib.rs\nCargo.lock\nCargo.toml\n' >"$STUB/names-7"
+printf 'diff --git a/Cargo.toml b/Cargo.toml\n--- a/Cargo.toml\n+++ b/Cargo.toml\n-rust-version = "1.99"\n+rust-version = "1.100"\n' >"$STUB/patch-7"
+expect "a lock held by an open pull request is refused" "held: lock cargo-lock by PR #$pr other" \
+  "$(tools/start.sh 102 --crates c --locks cargo-lock 2>&1 >/dev/null || true)"
+expect "--list names each holder" \
+  "PR #$pr other: crates b; locks cargo-lock toolchain|#$issue i-one (started): crates a; locks planner" \
+  "$(tools/start.sh --list | tr '\n' '|' | sed 's/|$//')"
+printf 'diff --git a/Cargo.toml b/Cargo.toml\n--- a/Cargo.toml\n+++ b/Cargo.toml\n-version = "1"\n+version = "2"\n' >"$STUB/patch-7"
+expect "Cargo.toml without a rust-version line holds no toolchain lock" "PR #$pr other: crates b; locks cargo-lock" \
+  "$(tools/start.sh --list | head -n 1)"
+
+# The worker's pull request is merged: merge.sh releases its record.
+echo change >"$tmp/w1/crates/a/lib.rs"; git -C "$tmp/w1" commit -q -am "change a"
+git -C "$tmp/w1" push -q origin "HEAD:refs/pull/9/head"
+echo "9 i-one" >"$STUB/prs"
+: >"$STUB/names-9"
+export EVERYGRAPH_MERGE_WT=$tmp/mwt EVERYGRAPH_MERGE_GATE=true
+expect "merge.sh merges" "merge: merged 9" "$(tools/merge.sh 9 2>/dev/null | tail -n 1)"
+: >"$STUB/prs"
+expect "a merge releases" "" "$(tools/start.sh --list)"
+expect "the crate is free again" "start: i-two at $tmp/w2" "$(tools/start.sh 102 --crates a --worktree "$tmp/w2")"
+
+echo "test_start: $fails failed"
+[ $fails = 0 ]

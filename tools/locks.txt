@@ -1,0 +1,12 @@
+# The locks of tools/start.sh: one owner at a time for each. One line per lock: the name,
+# then the paths that a pull request holds it by. A path ending in / is a directory; `*`
+# is a glob; FILE:WORD is FILE with a changed line that holds WORD.
+edge-map crates/everygraph-kernels/src/edge_map/
+planner crates/everygraph-engine/src/planner/
+pages crates/everygraph-core/src/memory.rs crates/everygraph-core/src/node_array.rs
+memtest-ops crates/everygraph-memtest/src/ops.rs
+cli-output crates/everygraph-cli/src/render* crates/everygraph-cli/tests/golden/
+eg-format crates/everygraph-format/ docs/spec/eg-*
+cargo-lock Cargo.lock
+toolchain rust-toolchain* Cargo.toml:rust-version
+ci-yml .github/workflows/ci.yml

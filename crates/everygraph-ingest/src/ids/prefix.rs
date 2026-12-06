@@ -107,33 +107,30 @@ impl<'a> PrefixIndex<'a> {
             )
         };
         let spans_bytes = u64::from(n) * 16;
-        if spans_bytes > limit {
+        let key_bytes = dict.key_bytes();
+        if spans_bytes > limit || key_bytes > limit {
             return Err(too_large());
         }
-        // Everything is reserved before it is allocated: the spans; the key arena, whose
-        // old and new blocks coexist while it grows; then what stays, at exact sizes.
-        let mut memory = Reservation::new(accountant, "id dictionary prefix index", spans_bytes)?;
-        let mut arena: Vec<u8> = Vec::new();
+        // Everything is reserved before it is allocated: the spans and the keys, at their
+        // exact sizes; then what stays.
+        let mut memory = Reservation::new(
+            accountant,
+            "id dictionary prefix index",
+            spans_bytes + key_bytes,
+        )?;
+        let mut arena: Vec<u8> = Vec::with_capacity(index(key_bytes));
         let mut spans: Vec<(u64, u32, u32)> = Vec::with_capacity(index(u64::from(n)));
-        let mut key = Vec::new();
         for id in 0..n {
-            dict.normalized_key(NodeId::new(id), &mut key)?;
-            if arena.len() + key.len() > arena.capacity() {
-                let old_cap = arena.capacity();
-                let new_cap = (2 * old_cap).max(arena.len() + key.len()).max(1 << 16);
-                if widen(new_cap) > limit {
-                    return Err(too_large());
-                }
-                memory.grow(widen(new_cap))?;
-                arena.reserve_exact(new_cap - arena.len());
-                memory.shrink_to(memory.bytes() - widen(old_cap));
+            let (source, at, len) = dict.key_place(id)?;
+            let start = arena.len();
+            if len > arena.capacity() - start {
+                return Err(DictionaryError::Corrupt(
+                    "the keys are longer than their sections",
+                ));
             }
-            spans.push((
-                widen(arena.len()),
-                u32::try_from(key.len()).expect("short key"),
-                id,
-            ));
-            arena.extend_from_slice(&key);
+            arena.resize(start + len, 0);
+            source.read_at(at, &mut arena[start..])?;
+            spans.push((widen(start), u32::try_from(len).expect("short key"), id));
         }
         let k = |s: &(u64, u32, u32)| &arena[index(s.0)..index(s.0) + index(u64::from(s.1))];
         spans.sort_unstable_by(|a, b| k(a).cmp(k(b)));
@@ -171,59 +168,58 @@ impl<'a> PrefixIndex<'a> {
         &self.data[at..at + len]
     }
 
-    /// Calls `f(id, key)` for keys in sorted order from the first that is `>= start`,
-    /// until it returns false.
-    fn scan(&self, start: &[u8], mut f: impl FnMut(u32, &[u8]) -> bool) {
-        if self.blocks.is_empty() {
-            return;
+    /// Ids of the keys that start with `prefix`, in key order, at most `limit`. The keys
+    /// are not decoded: for each key in turn it knows how long a prefix the key shares
+    /// with `prefix` and whether the key sorts before it, from the bytes the key shares
+    /// with the one before and the rest.
+    pub(crate) fn prefix(&self, prefix: &[u8], limit: usize) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        if limit == 0 || self.blocks.is_empty() {
+            return out;
         }
-        // The last block whose head is <= start (or the first block).
+        // The last block whose head is <= prefix (or the first block).
         let (mut lo, mut hi) = (0, self.blocks.len());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            if self.head(mid) <= start {
+            if self.head(mid) <= prefix {
                 lo = mid + 1;
             } else {
                 hi = mid;
             }
         }
-        let mut b = lo.saturating_sub(1);
-        let mut key = Vec::new();
-        while b < self.blocks.len() {
+        let common = |a: &[u8], b: &[u8]| a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        // The bytes the key shares with `prefix`, and whether the key sorts before it.
+        let (mut matched, mut before) = (0, true);
+        for b in lo.saturating_sub(1)..self.blocks.len() {
             let mut at = index(self.blocks[b]);
             for r in b * BLOCK..((b + 1) * BLOCK).min(self.ids.len()) {
-                if r % BLOCK == 0 {
-                    let len = get_var(&self.data, &mut at);
-                    key.clear();
-                    key.extend_from_slice(&self.data[at..at + len]);
-                    at += len;
+                let shared = if r % BLOCK == 0 {
+                    0
                 } else {
-                    let shared = get_var(&self.data, &mut at);
-                    let rest = get_var(&self.data, &mut at);
-                    key.truncate(shared);
-                    key.extend_from_slice(&self.data[at..at + rest]);
-                    at += rest;
+                    get_var(&self.data, &mut at)
+                };
+                let len = get_var(&self.data, &mut at);
+                let rest = &self.data[at..at + len];
+                at += len;
+                // Sharing more than `matched` bytes with the key before, it compares with
+                // `prefix` as that key did.
+                if shared <= matched {
+                    matched = shared + common(rest, &prefix[shared..]);
+                    before = matched < prefix.len()
+                        && rest
+                            .get(matched - shared)
+                            .is_none_or(|&c| c < prefix[matched]);
                 }
-                if key.as_slice() >= start && !f(self.ids[r], &key) {
-                    return;
+                if matched == prefix.len() {
+                    out.push(NodeId::new(self.ids[r]));
+                    if out.len() == limit {
+                        return out;
+                    }
+                } else if !before {
+                    return out;
                 }
             }
-            b += 1;
         }
-    }
-
-    pub(crate) fn prefix(&self, prefix: &[u8], limit: usize) -> Vec<NodeId> {
-        let mut out = Vec::new();
-        if limit == 0 {
-            return out;
-        }
-        self.scan(prefix, |id, key| {
-            if !key.starts_with(prefix) {
-                return false;
-            }
-            out.push(NodeId::new(id));
-            out.len() < limit
-        });
         out
     }
 }

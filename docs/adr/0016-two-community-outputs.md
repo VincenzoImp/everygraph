@@ -75,10 +75,12 @@ exploratory-deterministic (shared machine, deterministic metrics) under
     on the social graphs.
   - They are less stable than T. Under six 1% edge drops, ARI at T / T+1 / T+2 is
     lj 0.754 / 0.437 / 0.329 and orkut 0.831 / 0.554 / 0.376. NMI is 0.80–0.87 below T.
-  - A round solves all its regions in one Leiden run, so they share the visiting order and
-    the global stopping rules. A region solved alone gives ARI 0.69–0.99 against the same
-    region in the union of its round (0.34 on lj's 589,084-node giant). Follow-up #181
-    (m4-10) solves each region as its own job.
+  - In the lab, a round solved all its regions in one Leiden run, so they shared the
+    visiting order and the global stopping rules. A region solved alone gave ARI
+    0.69–0.99 against the same region in the union of its round (0.34 on lj's
+    589,084-node giant). In production each region is its own job: the five largest
+    split communities of lj, web-google and roadnet-ca give the same subtree alone as in
+    the whole map, with either objective below (#181).
 - **The super level switches on discontinuously** at its threshold. Margins measured: lj 14
   below, orkut 53 below, Friendster 57 below, web-google 28 above, roadnet-ca 256 above.
   - The decision did not change under 12 perturbed graphs, once Leiden's stopping test
@@ -104,9 +106,10 @@ exploratory-deterministic (shared machine, deterministic metrics) under
   "nested aggregate, not drawn" flag. It does not store per-level parent maps.
 - The production Leiden (#57) leaves vertices of strength 0 out of its pass-stopping test.
 - In production, each region is solved by Leiden on its own induced subgraph; the lab
-  builds a cut graph per round, which streams the whole store every round.
-- Follow-ups: #181 (m4-10, each oversized region solved as its own job), #182 (m4-11,
-  labelled binning for leaves that cannot be split).
+  builds a cut graph per round, which streams the whole store every round. Leiden
+  maximizes modularity on that subgraph, or, as an option, the Constant Potts Model at
+  the region's edge density (#181).
+- Follow-up: #182 (m4-11, labelled binning for leaves that cannot be split).
 - **Weak and forced splits are kept and labelled** (amended 2026-11-30, by the review of
   2026-12; r3 T8, read in full: maps are descriptive). A region below T that is a weak
   partition, or a split forced by the fan-out bound, stays on the map; the map's levels
@@ -117,9 +120,10 @@ exploratory-deterministic (shared machine, deterministic metrics) under
 
 ## What would change our mind
 
-- Per-region jobs (#181) still leave the levels below T less stable than the alternatives
-  at the same fan-out. Then the map needs another objective below T (CPM, or a coarser
-  null model).
+- The levels below T stay less stable than the alternatives at the same fan-out with
+  per-region jobs (PR 687 of #181; FINDINGS § M1-05). Then the map takes another
+  objective below T by default: the Constant Potts Model, an option since #181, or a
+  coarser null model.
 - A graph where recursive sub-clustering cannot reach fan-out 4–64 for most parents.
 
 ## Original decision and evidence (2026-11-25)
