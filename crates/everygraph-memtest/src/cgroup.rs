@@ -71,7 +71,9 @@ pub struct Record {
     pub unsynced_peak: u64,
     /// The most, sampled at the same moments, by which those bytes passed the process's
     /// own count of them (`everygraph_io::unsynced`), which the root budget holds within
-    /// the room beside its ledger.
+    /// the room beside its ledger. The count is read on both sides of `memory.stat` and
+    /// the larger taken: it grows just after a write and falls just after a writeback, so
+    /// a write that ends during the read is in the second and a writeback in the first.
     pub uncounted_peak: u64,
 }
 
@@ -363,9 +365,9 @@ pub fn child() -> bool {
     let peak = AtomicU64::new(anon_before);
     let (unsynced_peak, uncounted_peak) = (AtomicU64::new(0), AtomicU64::new(0));
     let sample_unsynced = || {
-        // The count first: it grows just after a write, and falls just after a writeback.
-        let counted = everygraph_io::unsynced();
+        let before = everygraph_io::unsynced();
         let unsynced = unsynced(&group);
+        let counted = before.max(everygraph_io::unsynced());
         unsynced_peak.fetch_max(unsynced, Relaxed);
         uncounted_peak.fetch_max(unsynced.saturating_sub(counted), Relaxed);
     };

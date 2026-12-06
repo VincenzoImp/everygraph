@@ -12,7 +12,7 @@
 //! (`Plan::node_list`), so it never grows.
 //! The readers' buffers are the edge-map framework's decode batches, one per worker. The
 //! bound is checked against `Budget::peak` on the oracle corpus for every entry
-//! (`tests/planner.rs`).
+//! (`tests/planner/bits.rs`).
 //!
 //! The memory is a list of holders ([`Holder`]) for the kernel's phase
 //! ([`Cost::holders`]), and one for each build before it ([`Build::holds`]): the planner
