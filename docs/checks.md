@@ -1,0 +1,256 @@
+# How the checks work
+
+`CONTRIBUTING.md` states the coding rules and the rules of CI. This page says how each
+one is checked. `tools/gate.sh list` is the list of the local checks, each with its CI job.
+
+## The local gate
+
+The four clippy runs of the core are not redundant: the core is linted once for each
+configuration its code can be compiled under (with and without `parallel`, 64-bit and
+32-bit). The i686 runs also do what `cargo check --target i686-unknown-linux-gnu` would.
+The native i686 tests need the 32-bit C runtime (`gcc-multilib` on Debian and Ubuntu);
+without it the gate lists them as skipped, and the Miri run on i686 (`--miri`) is the
+local substitute. The MSRV tests (`cargo +1.100`) run only while 1.100 is not the
+current stable.
+
+Miri is the way to *run* tests with a 32-bit `usize` on a machine without the 32-bit C
+runtime, and the required check for any module that contains `unsafe`. It runs only the
+tests that reach `unsafe` code (`CONTRIBUTING.md`, "`unsafe`"): the other tests of the codec's
+crate and of the kernels are safe code, which the native runs check. The adjacency
+codec's tests run on the scalar decoder, then on the SSSE3 one (compiled in, so that
+run-time detection finds it under Miri), on a sample (`cfg!(miri)`): the full corpus takes
+about 15 minutes there. The core's runs skip the tests named `*full_size` (the numerics
+golden vectors and the exact sum over chunks of 65,536), which take minutes under Miri;
+the native test runs on every target cover them.
+
+The runs on rayon's thread pool need `-Zmiri-tree-borrows -Zmiri-ignore-leaks` because of
+rayon's dependencies, not because of this code: `crossbeam-epoch` keeps an intrusive list
+that Miri's default aliasing model (Stacked Borrows) rejects, and rayon's global pool is
+still alive when the test process ends. The other runs check our own code under the
+default, stricter settings.
+
+The gate and CI run Miri on the nightly named in `tools/nightly-toolchain` (with the
+`miri` and `rust-src` components), not on whatever `nightly` is today, so that a Miri
+regression upstream does not turn every run red. Moving the pin is a pull
+request of its own.
+
+## Fuzzing
+
+Code that parses bytes has a fuzz target (`docs/WORKER.md` § 3, issue #191), in a `fuzz/`
+package of its crate that is not part of the workspace: `everygraph-format` has
+`adjacency`, `container`, `columns`, `hierarchy` and `egmap` (the map file of
+`everygraph-map`), `everygraph-ingest` has `text`. A target is a module of the package's
+`src/`, with its libFuzzer binary in `fuzz_targets/`; each target's corpus is committed
+under `fuzz/corpus/TARGET`. With `cargo-fuzz` and the pinned nightly:
+
+```sh
+tools/fuzz.sh replay                 # every corpus, once: what every CI run runs
+tools/fuzz.sh run container 300      # fuzz one target for 300 seconds
+tools/fuzz.sh merge container        # then keep only the new inputs that add coverage
+tools/fuzz.sh compare                # every corpus in a release and a checked build
+```
+
+Every run refuses one allocation above 64 MiB, so that a size an input declares (a zstd
+window) cannot become memory, and an input that runs for more than 10 seconds. Around
+every target, `tools/fuzz-harness` checks two more bounds on each input: the units of
+work the target counts (values decoded, lines read) and the heap bytes held (counted
+by a global allocator) stay under `a × input length + b`, with `a` and
+`b` set per target from its format. It also digests what the target saw: `tools/fuzz.sh
+compare` replays each corpus in a release build, which has no overflow checks, and in a
+build that has them, and requires the same digest for every input. Each package's
+`examples/replay.rs` runs a corpus outside libFuzzer on any toolchain; Miri runs the
+`adjacency` corpus through it (`tools/fuzz.sh miri adjacency`), and
+`tools/check_fuzz_readers.py` gives the files the `container` and `egmap` corpora reach
+to the Rust and the Python readers, which must agree. A build with `--cfg
+everygraph_canary` plants an off-by-one in the adjacency encoder; `tools/fuzz.sh canary
+SECONDS` must find it from an empty corpus. A crash leaves its input under
+`fuzz/artifacts/TARGET`; the fix commits it to the corpus, so that the replay keeps it
+fixed. Code that writes
+has a fault-injection sweep: `everygraph_io::faults` (feature `faults`) fails the k-th
+operation of any source or sink, and a test runs the work for every k
+(`crates/everygraph-format/tests/faults.rs`).
+
+## Mutation testing
+
+cargo-mutants changes the code one small step at a time (a `+` becomes a `-`, a function
+returns a default) and runs the tests: a mutant that no test fails on is a test gap. It is
+pinned to version 27.1.0 (`cargo install cargo-mutants --version 27.1.0 --locked`), with
+cargo-nextest as the test runner. `.cargo/mutants.toml` holds the options every run
+shares; `tools/mutants.sh` runs what CI runs:
+
+```sh
+tools/mutants.sh diff origin/dev      # the product-code diff of your branch, and its mutant count
+tools/mutants.sh pr 0/1                # test those mutants (k/n: one shard of n)
+tools/mutants.sh crate everygraph-format  # every mutant of a crate: the milestone audit
+tools/mutants.sh report                # the last run as Markdown
+```
+
+Run them under a hard memory limit, like the tests. The results are in
+`target/mutants/mutants.out/` (`missed.txt`, `caught.txt`, a log per mutant).
+
+**A mutation score is never presented as a correctness argument.** It measures how
+strongly the tests react to small changes. Most real faults are coupled to some mutant,
+but about one in six is coupled to none, mostly changed algorithms and numerical overflow
+or NaN (Just et al., FSE'14; `docs/research/sota-testing.md`, challenge 8). Those are the
+kernel bugs that the oracle and its metamorphic relations exist to catch.
+
+What is mutated:
+
+- **Nightly** (`mutants.yml`), the lines `dev` changed since the last nightly run in
+  the product code of `tools/mutants.sh` (`everygraph-kernels`, `-engine`, `-format`,
+  `-ingest`, `-community`, `-query`, and the core's `memory` module). Diff-only mutants
+  keep a run to the changed code, most of them useful (Petrović et al., TSE'21).
+- **At each milestone cleanup**, every mutant of each product crate (`docs/WORKER.md` § 3), on
+  the lab machine or with `gh workflow run mutants.yml -f package=CRATE -f shards=16`.
+  The cleanup report lists the missed mutants per crate, each killed by a new test or
+  explained. A whole run is thousands of mutants, too many for a nightly job in the
+  shared queue.
+- **Capacity arithmetic is kept.** cargo-mutants skips the arguments of `with_capacity`
+  by default, as Google treats capacity arithmetic as arid. Here a wrong capacity breaks
+  the memory promise, so `skip_calls_defaults = false`. Only a test that compares the
+  budget's ledger with what a counting allocator saw can kill them: the format's
+  `tests/heap.rs` and ingest's `tests/heap_peak.rs` hold such tests for every sizing
+  rule of these crates, since a mutant of a crate does not run the no-OOM suite of
+  `everygraph-memtest`. A survivor that only makes a reservation larger, or a plan more
+  careful, is explained as such in the audit; one that makes a reservation smaller than
+  what it covers is a test gap.
+- **Arid code is not mutated**: `Display` and `Debug` implementations (message text) and
+  the build's progress output (`exclude_re` in `.cargo/mutants.toml`). Add a pattern
+  there, with its reason, rather than `#[mutants::skip]` in product code.
+- Each mutant runs only the tests of its own crate, so the oracle's seeded-bug suite
+  (about 90 s) never runs per mutant. nextest does not run doc tests: a mutant that only a
+  doc test would catch is reported as missed.
+
+## CI
+
+Each workflow says in its header comment when it runs and what its jobs do; each job's
+`name:` says its concern. `tools/gate.sh list` names the CI job of each local step.
+
+**A failed scheduled run opens an issue.** The workflows that run on a schedule or by
+hand (`ci.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`, `mutants.yml`) end with a
+job `issue`, which runs only when another job of the run failed and the run was
+scheduled, started by hand on `dev`, or (`ci.yml`) a push (never on a pull request or a
+branch). It calls `.github/actions/report-failure`: for each failed job, the open issue
+titled "WORKFLOW: JOB failed" gets a comment with the run, the commit and the failing
+input; when none is open, a new one is opened with the same. The failing input is the
+commits since `main` and the failed no-OOM records (`ci.yml`), the inputs that crashed
+(`fuzz.yml`), the missed mutants (`mutants.yml`), or the matrix cells broken outside the
+known list (`matrix.yml`). Close the issue with the fix; the next failure opens a new
+one. Only the `issue` job gets `issues: write`.
+
+Every run of `ci.yml` runs every job: a merged commit gets every job in the first run that
+starts after it. A nightly run of a commit whose push run passed runs only lint (new advisories, a new
+stable toolchain). Every job waits for lint to pass: a lint error fails one cheap job, not
+every job of every platform.
+
+The caches (`Swatinem/rust-cache`, sccache's entries in the GitHub Actions cache
+(`SCCACHE_GHA_RW_MODE`), and `astral-sh/setup-uv`'s cache of the oracle's Python
+packages) are written by runs on `dev` and read by every branch. Third-party actions
+are pinned to a commit, with the version in a comment; workflows get `contents: read` and nothing
+else (the lint job and the mutants plan read Actions runs; each `issue` job reads
+Actions runs and writes issues; the docs check reads issues; the fuzz `corpus` job
+pushes its branch).
+
+What the checks of the checks in `tools/gate.sh` are for:
+
+- **`tools/check_portability_canary.py`** breaks the portability rule on purpose. Each
+  file under `tools/canary/portability/` is a probe (direct `std::fs`, file access
+  through `Path`, clock reads, a DNS lookup, a thread, an inner `allow`, a
+  `cfg(not(clippy))` block, a platform `cfg`, `std::os`, an I/O dependency); the
+  script adds it to a scratch copy of the core under `target/portability-canary/`,
+  runs the check the probe names, and fails unless that check fails with the message
+  the probe expects. A check that has quietly stopped checking — `clippy.toml` moved,
+  a list entry deleted, an allow-list widened — is caught this way. A new way around the
+  rule gets a probe in the pull request that closes it. The probes under
+  `tools/canary/allocation/` do the same for the allocation rule (below; `CONTRIBUTING.md`, "The allocation rule") in each kernel
+  crate.
+- **`tools/check_wasm_toy.py`** runs a toy kernel (degrees of a generated graph,
+  through `ByteSource`, `NodeId` and `par`; `tools/wasm-toy/`) and the edge-map
+  framework's kernels (PageRank, the proof WCC, BFS over the raw and the compressed source)
+  natively with rayon and as wasm32 in Node, and compares the hashes. The determinism
+  CI (m3-11) replaces it.
+- **`tools/check_wasm_codec.py`** applies the wasm toy's pattern to the adjacency codec:
+  the `simd128` decoder in Node must agree with the scalar one.
+- **`tools/check_container_python.py`** has `everygraph-io`'s example `container_sample`
+  write a container. `tools/eg_container.py`, a reader in Python written from
+  `docs/spec/eg-container.md` alone, must then agree with the Rust reader, on the sample
+  and on files patched to exercise the reading rules (fallback past a damaged or
+  rule-breaking table, the tie between header blocks, required features of the older
+  block). It must also verify the hashes and report a damaged section.
+- **`tools/check_columns_python.py`** has the example `columns_sample` write property
+  columns of every type (`docs/spec/eg-columns.md`). pyarrow, on a slice of a memory map
+  of the file, must read the values given to the writer, with every buffer in the map at
+  a multiple of 4096 where the layout section says; the statistics must equal those it
+  recomputes exactly (`fractions.Fraction`); Polars must read the same values; and the
+  sections pinned by the golden test of `crates/everygraph-format/tests/columns.rs` must
+  be among those read. Then the same reading of every column of three graphs built by
+  `everygraph ingest --weight --time` (one per `duplicates` option), which must also
+  agree with the input as the script reads it. `--big` runs the 2^27-row check of the
+  research decision B17
+  (about 3 GB of memory, two minutes).
+- **`tools/check_tsan.py`** runs the core's tests with default features (rayon) under
+  ThreadSanitizer on the pinned nightly (`-Zsanitizer=thread -Zbuild-std`), and then
+  `tools/canary/tsan/`, a toy kernel on `par` with a deliberate data race, which must be
+  reported. Parallel kernels join it by having tests in their crate; the script then
+  needs their package added next to the core's.
+
+Not in CI yet: the threaded wasm32 build (issue #108, which describes the job).
+
+For wasm32, CI builds the core, `everygraph-ingest` and the empty
+`everygraph-wasm` for wasm32, and builds and lints `everygraph-format`, `everygraph-kernels`,
+`everygraph-engine`, `everygraph-community`, `everygraph-map` and `everygraph-query` for it.
+
+## The portability rule
+
+No single tool can check the portability rule, so it is checked in pieces. Each piece covers what
+is written next to it and nothing more:
+
+| What is checked | By | What it does not cover |
+|---|---|---|
+| Named items of `std` that reach the file system (`std::fs`, the querying methods of `Path`), threads, the clock (`now` and `elapsed`), the environment, the process, the network (sockets, name resolution) and the standard streams (including `println!` and friends) | `crates/everygraph-core/clippy.toml`, through `disallowed_types`, `disallowed_methods` and `disallowed_macros` | An item that is not on the list. Clippy cannot disallow a module, so the list is kept by hand |
+| That those lints cannot be switched off | `#![forbid(…)]` at the crate root: an inner `#[allow]` or `#[expect]`, also of a group such as `clippy::all`, is error E0453 under clippy | Removing the `forbid` line — next row |
+| That the `forbid` line is present in every crate root of the core, that every entry of `clippy.toml` names something (clippy only warns about an entry it cannot resolve, and `-D warnings` does not make that an error), that code is compiled only under conditions the lint runs cover (`test`, `feature = "parallel"`, `target_pointer_width`), and that every dependency, direct or transitive, normal or build, is on an allow-list | `tools/check_core_portability.py` | Code pulled in from outside the crate directory with `include!` or `#[path]` |
+| Anything under `std::os`, and dependencies that do not compile for the target | `cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features` | Everything that compiles for wasm32 and fails when called: all of the rows above |
+| System calls and foreign functions declared in the crate itself | `#![deny(unsafe_code)]` at the crate root (an `unsafe extern` block is rejected too); `tools/check_core_portability.py` checks that the line stays, that only `src/node_array/fill.rs` allows `unsafe` (`CONTRIBUTING.md`, "`unsafe`") and that no file declares or exports a foreign function | A foreign declaration the script's pattern does not match |
+
+The rule is enforced in full for `everygraph-core` only. Clippy reads the `clippy.toml`
+nearest to the crate it checks, so the core's lists apply to no other crate.
+`everygraph-format` keeps a copy of them in its own `clippy.toml` and forbids the lints
+at its root; the script and the canary do not check that copy, and its dependencies are
+checked only by the wasm32 builds and by review. The lists do not apply to `everygraph-io`
+(`CONTRIBUTING.md`, "Crates").
+
+## The allocation rule
+
+Every large buffer is reserved against the user's memory budget before it is allocated
+(DESIGN D11; issue #31). Code that allocates takes a `Memory` handle and holds memory
+through the types of `everygraph-core` that own both the buffer and its reservation:
+`NodeArray` for an array of fixed length (per node, per community, per entry; one
+segment on 64-bit targets, segments of at most 1 GiB on wasm32), `SegVec` for a vector
+that grows (growth reserves first; segments of at most 1 GiB), `ScratchPool` for per-thread scratch (one buffer per chunk that can run at once, the
+plan's thread count), and a `Reservation` kept next to anything else (a hash table) —
+sized by the caller, so it is the last resort. A refusal is a typed error
+(`MemoryError::Budget` carrying `InsufficientBudget { needed, available }`), never an
+abort. A plan adds up the sizes first (`NodeArray::<T>::bytes_for` and `SegVec::<T>::bytes_for`, in `u64`) so that a
+kernel is refused before it allocates anything.
+
+In the kernel crates (`everygraph-kernels`, `everygraph-engine`, `everygraph-community`,
+`everygraph-map`, `everygraph-query`) a `clippy.toml` disallows the ways of sizing a buffer directly —
+`Vec::with_capacity`, `reserve`, `resize`, `vec![x; n]`, `HashMap::with_capacity` and
+the like — and each crate root forbids the lint, so it cannot be allowed locally. The
+five lists are identical; `tools/check_portability_canary.py` checks that each still
+catches every entry. What no lint sees: growth through `push`, `extend`, `collect` and
+`clone`. Small vectors use those; a large one is a review finding, and what catches it
+is a counting global allocator in the kernel tests that asserts heap bytes ≤
+`Budget::used()` plus a fixed slack (#53). `everygraph-ingest` and `everygraph-format` have
+code but not yet this `clippy.toml`; the shared lint configuration (#166) adds it.
+
+## The numerics rule
+
+| What is checked | By |
+|---|---|
+| No std transcendental (`sin`, `exp`, `ln`, `powf`, `powi`, … on `f64` and `f32`), no `libm::pow`, and no `rand`, `getrandom` or `fastrand` generator in a crate that produces results; use `everygraph_core::math` and `everygraph_core::rng` | The same list in the `clippy.toml` of the core, the format and the four kernel crates, and in the root `clippy.toml`, which every other crate without a `clippy.toml` of its own reads. `tools/numerics_lint.py` writes the seven copies, and its `--check` (in the lint job) fails if one differs. The canary probes every product crate. The harness has its own empty `clippy.toml`: its statistics are not results |
+| No `rand` except through proptest, no `getrandom` except through `rand_core` and TLS, no `fastrand` | `deny.toml` |
+| No float reduced by the edge-map framework's blocks: no `impl Reduce for` a type that holds `f32` or `f64` in a product crate; a float total goes through `ExactSum` | `tools/numerics_lint.py --check`, by a scan of the sources (the rule is in `everygraph_kernels::edge_map`, "Determinism") |
+| A result does not depend on the thread count, chunking, source or repetition; the edge-map reduction and `par::map_ranges` add in their specified order | `crates/everygraph-determinism` (weighted graphs with weights over 2^-20 to 2^21; order probes, R15b), sampled on every pull request, in full in `determinism.yml` |
+| The pinned functions, `sqrt`, `mul_add`, `ExactSum` and the generator give the same bits on x86-64, i686, aarch64, macOS, Windows and wasm32 | `crates/everygraph-core/tests/numerics_golden.rs` in every test run of the core, and in Node through `tools/check_wasm_toy.py` |
