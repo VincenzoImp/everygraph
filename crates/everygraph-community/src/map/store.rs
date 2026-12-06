@@ -25,7 +25,7 @@ use crate::table::Tables;
 /// The operation of the result (`results/map/<key>`).
 pub const OPERATION: &str = "map";
 /// The version of the layout and of the algorithm that fills it, in the key.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 pub(super) const PARENT: &str = "parent";
 pub(super) const KIND: &str = "kind";
