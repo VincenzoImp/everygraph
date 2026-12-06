@@ -16,9 +16,10 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 
 **Acceptance criteria** (the record of a run the kernel kills moved to {{#f1-26-scheduled-failures-seen}})
 - [ ] The monitor replayed on the tracer's Leiden-16G case (`bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` row 9, killed at 460.5 s), logging only: time to detection against time to kill
-- [ ] A test in a scope: a process that allocates outside its ledger beyond the reserve is seen by the monitor within 200 ms, and its kept blocks are given back
-- [ ] On Windows, the run sits in a job object with a memory limit equal to the budget (`JOBOBJECT_EXTENDED_LIMIT_INFORMATION`, `JOB_OBJECT_LIMIT_PROCESS_MEMORY`), in every matrix cell: this turns the Windows guarantee from "measured" into "enforced" there, as `MemoryMax` does on Linux (design review of the planner, `docs/research/planner-review-2026-12/review.md` § 4.5). A cell where the system refuses a commit is a finding with an issue.
+- [x] A test in a scope: a process that allocates outside its ledger beyond the reserve is seen by the monitor within 200 ms, and its kept blocks are given back
+- [ ] On Windows, the run sits in a job object with a memory limit equal to the budget (`JOBOBJECT_EXTENDED_LIMIT_INFORMATION`, `JOB_OBJECT_LIMIT_PROCESS_MEMORY`), in every matrix cell: this turns the Windows guarantee from "measured" into "enforced" there, as `MemoryMax` does on Linux (design review of the planner, `docs/research/planner-review-2026-12/review.md` § 4.5). A cell where the system refuses a commit is a finding with an issue. (Built in PR #703 with `JOB_OBJECT_LIMIT_JOB_MEMORY`, so a default cell's holder counts as in one Linux scope; the box closes on a green matrix run.)
 - [ ] The macOS and Windows runners record the process's peak beside the ledger's peak for the same runs (a CI job); a peak above the budget by more than the reserve is a finding with an issue
-- [ ] Tier-2 review (`unsafe` FFI, shared state)
+- [x] Tier-2 review (`unsafe` FFI, shared state)
+- [ ] `everygraph ingest` starts the monitor too, as `everygraph run` does (PR #703)
 
 **Depends on** {{#m2-19-allocator-policy}}
