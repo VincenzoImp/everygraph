@@ -1336,10 +1336,12 @@ fn progress_is_plain_in_a_terminal_under_term_dumb_and_with_progress_plain() {
     }
 }
 
-/// `text` with what changes from run to run masked: times, dates and ages.
+/// `text` with what changes from run to run masked: times, dates and ages; and the
+/// size of a kept result, which changes from platform to platform (`paged`).
 fn masked(text: &str) -> String {
     let mut out = String::new();
     for line in text.lines() {
+        let line = &paged(line);
         let mut words: Vec<String> = Vec::new();
         let tokens: Vec<&str> = line.split(' ').collect();
         let mut i = 0;
@@ -1372,6 +1374,27 @@ fn masked(text: &str) -> String {
     out
 }
 
+/// `line` with the size of a kept result masked, the figure right-aligned as before.
+/// The plan counts the most that the pages of the result's arrays hold beyond their
+/// bytes (one page less one byte per array): 4 KiB pages on Linux x86-64, 16 KiB on
+/// macOS arm64, none on Windows, where the heap's rounding is not counted.
+fn paged(line: &str) -> String {
+    let mut parts = line.rsplitn(3, ' ');
+    let (Some(unit), Some(figure), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
+        return line.to_owned();
+    };
+    if !line.contains("kept result")
+        || !["B", "kB", "MB", "GB"].contains(&unit)
+        || figure.parse::<f64>().is_err()
+    {
+        return line.to_owned();
+    }
+    let rest = rest.trim_end();
+    let mask = "<paged>";
+    let pad = (line.chars().count() - rest.chars().count()).max(mask.len() + 1);
+    format!("{rest}{mask:>pad$}")
+}
+
 /// Compares `md` with the stored transcripts `name`, which `EVERYGRAPH_BLESS=1`
 /// writes again, and checks them against the terminal rules.
 fn golden(name: &str, md: &str) {
@@ -1399,7 +1422,8 @@ fn golden(name: &str, md: &str) {
 
 const PREAMBLE: &str = "# Golden transcripts of the command\n\nWritten by `tests/commands.rs` \
      (`EVERYGRAPH_BLESS=1` writes them again); checked by\n\
-     `docs/tools/check_transcripts.py`. Times, dates and ages are masked.\n";
+     `docs/tools/check_transcripts.py`. Times, dates, ages and the sizes of kept\n\
+     results (page rounding) are masked.\n";
 
 #[test]
 fn golden_transcripts() {
