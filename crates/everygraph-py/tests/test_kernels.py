@@ -4,6 +4,7 @@ promise: one row per node in graph order, types, ties, zero copy."""
 
 from __future__ import annotations
 
+import inspect
 import json
 import random
 import re
@@ -674,6 +675,31 @@ def test_edges_beyond_the_budget_are_read_from_the_page_cache(tmp_path):
     assert run.meta["peak_memory_bytes"] <= plan["estimate"]["peak_memory_bytes"]["value"] <= budget
     reference = eg.read(path, progress=False).pagerank(progress=False)
     assert pa.table(run).equals(pa.table(reference))
+
+
+def test_a_forced_stream_reads_the_file_and_gives_the_same_bits(tmp_path):
+    # The streamed path end to end (`Shared::stream`, the claim of a streamed plan, the
+    # facts `read_mode` and `bytes_read`), which no budget reaches on a test machine: a
+    # test forces it with the private `_force`, in no signature (E13 of
+    # `design/preview/explain.md`). The run gives the bits of the run in memory.
+    n = 200_000
+    path = write_edges(tmp_path / "path.csv", [(i, i + 1) for i in range(n - 1)])
+    reference = eg.read(path, out=tmp_path / "reference.eg", progress=False).pagerank(progress=False)
+    g = eg.read(path, out=tmp_path / "path.eg", progress=False)
+    plan = g.explain("pagerank", _force={"regime": "streamed", "threads": 2}).to_dict()
+    assert (plan["regime"]["name"], plan["budget"]["threads"]) == ("streamed", 2), plan["regime"]
+    run = g.pagerank(_force={"regime": "streamed", "read_mode": "buffered"}, progress=False)
+    assert run.meta["plan"]["regime"]["name"] == "streamed"
+    facts = run.meta["run"]
+    assert facts["read_mode"] == "buffered" and facts["bytes_read"] >= plan["regime"]["working_bytes"], facts
+    assert pa.table(run).equals(pa.table(reference))
+    assert "_force" not in str(inspect.signature(g.pagerank)) and "_force" not in g.pagerank.__doc__
+    with pytest.raises(ValueError, match='_force: regime="fast" is not a value it can take'):
+        g.explain("pagerank", _force={"regime": "fast"})
+    with pytest.raises(ValueError, match="_force: colour is not a choice"):
+        g.explain("pagerank", _force={"colour": "red"})
+    with pytest.raises(TypeError, match="_force must be a dict"):
+        g.explain("pagerank", _force="streamed")
 
 
 def test_an_error_during_a_run_closes_its_phase(small, validate):

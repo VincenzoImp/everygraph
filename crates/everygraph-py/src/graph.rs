@@ -8,6 +8,7 @@
 //! opened with, a call within the budget of its plan, which it claims from the root
 //! before any work. Results stay in their call's budget until Python lets go of them.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,7 @@ use everygraph_ingest::graph::Graph as Opened;
 use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
 use everygraph_kernels::operation::Rep;
 use everygraph_kernels::result::Fact;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -384,9 +386,17 @@ impl Drop for Lent<'_> {
 }
 
 /// How the package asks a call to run: the budget and its origin, the most threads and
-/// their origin (`argument`, `graph`, `environment`, `default`), and whether only to plan.
+/// their origin (`argument`, `graph`, `environment`, `default`), whether only to plan,
+/// and the choices a test forces ([`kernels::force`]).
 #[derive(FromPyObject)]
-pub(crate) struct Run(Option<u64>, String, Option<NonZeroUsize>, String, bool);
+pub(crate) struct Run(
+    Option<u64>,
+    String,
+    Option<NonZeroUsize>,
+    String,
+    bool,
+    Option<HashMap<String, String>>,
+);
 
 impl Shared {
     /// Plans `op` as `run` asks and, unless only to plan, takes its memory from the
@@ -406,10 +416,15 @@ impl Shared {
         run_as: &Run,
         on_event: &Bound<'py, PyAny>,
     ) -> PyResult<(Option<Table>, Bound<'py, PyDict>)> {
-        let Run(memory, memory_from, threads, threads_from, dry_run) = run_as;
+        let Run(memory, memory_from, threads, threads_from, dry_run, force) = run_as;
+        let force = match force {
+            Some(fields) => kernels::force(fields).map_err(PyValueError::new_err)?,
+            None => planner::Force::default(),
+        };
         let asked = Asked {
             memory: memory.map(|m| (m, kernels::origin(memory_from))),
             threads: threads.map(|t| (t, kernels::origin(threads_from))),
+            force,
         };
         // The call's time starts once no other call holds the graph: the wait is not its
         // own (P-20).

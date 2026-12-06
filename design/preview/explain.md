@@ -604,8 +604,9 @@ Plan for pagerank() on com-youtube.eg
   budget   set when the graph was opened: eg.open(..., memory="4GB")
 ```
 
-- `docs/ux-contract.md` § 3.4 also lists `(eg.config)`, the process-wide default. The
-  engine's `Origin` has no such value yet: with A it is `(eg.config)`.
+- `docs/ux-contract.md` § 3.4 lists only the engine's origins. `(eg.config)`, the
+  process-wide default, comes back with `eg.config` (`f5-01-python-core`; row of
+  2026-12-06, PR 743).
 
 ### 10.2 A plan without a bound
 

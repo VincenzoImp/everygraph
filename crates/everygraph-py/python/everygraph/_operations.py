@@ -118,12 +118,14 @@ def method(op: Op) -> Callable[..., Any]:
     sig = signature(op)
 
     def call(self: Any, /, *args: Any, **kwargs: Any) -> Any:
+        # `_force` is for tests, in no signature (E13 of `design/preview/explain.md`).
+        force = kwargs.pop("_force", None)
         bound = sig.bind(self, *args, **kwargs)
         bound.apply_defaults()
         values = dict(bound.arguments)
         del values["self"]
         run = tuple(values.pop(name) for name, _, _ in RUN)
-        return self._operation(op, values, run)
+        return self._operation(op, values, run, force=force)
 
     call.__name__ = op["name"]
     call.__qualname__ = f"Graph.{op['name']}"
