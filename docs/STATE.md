@@ -25,22 +25,17 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` follows the newest green `dev` run. The nightly no-OOM job (#657) waits for its
-  first night on a current commit.
-- The plan was audited on 2026-12-06 (staleness of F1/F2; coverage of every promise; a
-  Fable review of the order). F1's order, from that review:
-  - Engine lane, serial (engine, lock planner): E0 the engine tests split and decoupled
-    from other crates' figures (first box of #669) → E1 #711 slice 2 (every box that
-    changes a planned figure) → E2 #669 in three PRs (Fable review on the first).
-  - Beside it, no engine: #711 slice 3 → #666 (green nightly, closes #657).
-  - CLI lane, serial (cli, lock cli-output): #607 → #701 → #425 → #700's forms.
-  - Close window: #332 → #166 → #429.
-- Merged since the audits: #740 (#711 slice 2a), #739 (closes #573: macOS judged by its
-  footprint; the Windows job race fixed), #741, #742 (a false peak in the page count).
-  In development: #711 slice 2b (identifiers checkpoint, the sample, the bitmap across
-  blocks, `--threads N`) and #425 (the CLI from the registry). Then #669 in three PRs.
-- Next in F2, only where F1 does not touch: #721, #566's matrix boxes, #54 boxes 1, 4, 7,
-  8, #82 in a gap of the py crate, f2-40's boxes after #717 and E0.
+- `main` is at d10ffe84; `dev` green, no reporter issue open.
+- F1, engine lane: #744 (#711 slice 2b: the identifiers checkpoint with a k-minimum-values
+  sketch; three review rounds, the last two by Fable; approved, last wording fixes at
+  work) → E0b (the engine writes no text; the host draws `explain`, f1-36) → #669 in
+  three PRs (the first written by Fable, reviewed by another Fable instance) → #711
+  slice 3 → #666.
+- F1, CLI lane: merged #743 (#425 except `degrees` rows), #746 and #749 (#700's host forms,
+  #607's catalogue). Left there: the forms that wait for E0b, #607's last boxes, #701's
+  engine half.
+- Close window after both lanes: #332 → #166 → #429.
+- F2 follow-ups opened today: #752 (the identifiers sketch per length bin).
 
 ## Waiting on the owner's hands
 
