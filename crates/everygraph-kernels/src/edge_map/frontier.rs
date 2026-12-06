@@ -16,7 +16,7 @@ use std::ops::ControlFlow;
 
 use everygraph_core::Memory;
 
-use super::{Error, Node, NodeSet, Plan, Source, frontier_set_bytes};
+use super::{Error, Node, NodeSet, Plan, Source, set_tasks_bytes};
 
 /// The nodes of one round of a frontier kernel, and those of the next, in two node
 /// sets. Made by [`Frontier::new`], empty. A round reads its nodes straight from its set,
@@ -108,10 +108,10 @@ const BETA: u64 = 18;
 /// The sum of a push step: the out-entries of the nodes it claims, and their number.
 type Push = (u64, u64);
 
-/// The most that a step of a [`Traversal`] reserves besides its two sets, on a graph of
-/// `nodes` nodes: the tasks of a push step (`Plan::frontier_set`).
+/// The most that a [`Traversal`] holds besides its two sets, on a graph of `nodes`
+/// nodes: the tasks of its sets' passes and of a push step (`Plan::frontier_set`).
 pub(crate) fn traversal_tasks(nodes: u32) -> u64 {
-    frontier_set_bytes::<Push>(nodes)
+    set_tasks_bytes::<Push>(nodes, 2)
 }
 
 /// A traversal by rounds whose steps go in the direction the frontier favours (Beamer,

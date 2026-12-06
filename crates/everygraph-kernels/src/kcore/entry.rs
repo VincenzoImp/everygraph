@@ -5,7 +5,7 @@
 use everygraph_core::Memory;
 
 use super::{Sampler, kcore};
-use crate::edge_map::{Buckets, Error, Source, frontier_set_bytes};
+use crate::edge_map::{Buckets, Error, Source, set_tasks_bytes};
 use crate::operation::{
     Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec, FactType,
     Holder, Kernel, Lanes, Needs, Output, Pass, Rep, Returns, Schema, Sheet, Times, Use, Work,
@@ -40,7 +40,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
 /// and of the hubs to count again: all made before the peel, whatever the graph's shape.
 /// The core numbers are the result. A list long enough to sample adds the sample
 /// counters (8) and four lists of the hubs, each of at least `min_degree` entries. A
-/// subround's tasks hold a few bytes each (`frontier_set_bytes`); its long lists are
+/// set's tasks hold a few bytes each (`set_tasks_bytes`); a subround's long lists are
 /// listed, and those of a wave copied to be cut in parts.
 fn work(_: &Args, c: &Counts) -> Work {
     let mut holders = vec![
@@ -52,7 +52,7 @@ fn work(_: &Args, c: &Counts) -> Work {
         Holder::upper("long lists", Bytes::fixed(c.long_lists())),
         Holder::upper(
             "node set tasks",
-            Bytes::fixed(frontier_set_bytes::<()>(c.nodes)),
+            Bytes::fixed(set_tasks_bytes::<()>(c.nodes, Buckets::NODE_SETS + 3)),
         ),
     ];
     let min_degree = Sampler::for_nodes(c.nodes).min_degree;

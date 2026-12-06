@@ -8,7 +8,7 @@ use everygraph_core::Memory;
 use super::{PAIRS, scc};
 use crate::components::entry::{FACTS, numbered, numbering};
 use crate::components::number;
-use crate::edge_map::{Error, Source, frontier_set_bytes};
+use crate::edge_map::{Error, Source, set_tasks_bytes};
 use crate::operation::{
     Args, Bytes, Category, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Lanes, Literal,
     Needs, Output, Pass, Rep, Returns, Schema, Sheet, Times, Unsupported, Use, Work,
@@ -55,7 +55,8 @@ pub(crate) static ENTRY: Entry = Entry::new(
 /// ([`numbering`]): the rounds' state is freed by then but the parent cells, which are
 /// its labels, so its 12 bytes a node fit in the rounds' 21 and only its fixed bytes are
 /// added. The set of pairs the searches find grows with the graph's structure. A step's
-/// tasks over its frontier hold a few bytes each (`frontier_set_bytes`).
+/// tasks over the batch's and the frontier's node sets hold a few bytes each
+/// (`set_tasks_bytes`).
 fn work(_: &Args, c: &Counts) -> Work {
     let rounds = Bytes::nodes(21).and(4 * c.node_set());
     let most = Bytes {
@@ -69,7 +70,7 @@ fn work(_: &Args, c: &Counts) -> Work {
             Holder::unknown("pairs found", &[PAIRS]),
             Holder::upper(
                 "node set tasks",
-                Bytes::fixed(frontier_set_bytes::<u64>(c.nodes)),
+                Bytes::fixed(set_tasks_bytes::<u64>(c.nodes, 3)),
             ),
         ],
         readers: 1,

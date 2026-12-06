@@ -181,10 +181,12 @@ use node::{Brand, Taker, as_nodes, node_range};
 pub const FRONTIER_GRAIN: usize = GRAIN.get();
 const GRAIN: NonZeroUsize = NonZeroUsize::new(256).expect("non-zero");
 
-/// The most that [`Plan::frontier_set`] and [`Plan::push_set`] reserve for their tasks
-/// over a set of the `nodes` nodes of a graph, with a sum of type `A`.
-pub(crate) fn frontier_set_bytes<A>(nodes: u32) -> u64 {
-    NodeSet::task_bytes(nodes, size_of::<(Result<A, Error>, u64)>())
+/// The most that the tasks of the parallel passes over `sets` node sets of the `nodes`
+/// nodes of a graph hold: the list each set keeps, and the values of one call of
+/// [`Plan::frontier_set`] or [`Plan::push_set`] with a sum of type `A`.
+pub(crate) fn set_tasks_bytes<A>(nodes: u32, sets: u64) -> u64 {
+    sets * NodeSet::task_list_bytes(nodes)
+        + NodeSet::task_bytes(nodes, size_of::<(Result<A, Error>, u64)>())
 }
 
 /// The group of [`Plan::frontier_set`] over a set of at most this many nodes: no larger,
@@ -1356,7 +1358,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     /// # Errors
     ///
     /// As [`scan_with`](Self::scan_with): the set is then empty. Or the tasks do not fit
-    /// in the budget ([`frontier_set_bytes`] at most): the set is then unchanged.
+    /// in the budget ([`set_tasks_bytes`] at most): the set is then unchanged.
     pub(crate) fn frontier_set<A, F>(
         &self,
         set: &mut NodeSet<'g>,

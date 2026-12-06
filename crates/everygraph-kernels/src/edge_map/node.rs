@@ -319,8 +319,9 @@ impl<'g> NodeCells<'g> {
 /// The set has a bit per node, and marks that say which words of those bits may hold a
 /// node. Listing, clearing and the other passes visit only the marks and the marked
 /// words: on the calling thread while few words are marked, else in parallel tasks of
-/// `TASK_WORDS` marked words each, whose list a pass reserves against the set's budget
-/// ("node set tasks"; a pass that does not fit runs on the calling thread). So a set of
+/// `TASK_WORDS` marked words each. The list of the tasks takes 12 bytes per
+/// `TASK_WORDS` words of the set, from the set's budget under "node set tasks", on the
+/// first parallel pass; a pass that does not fit runs on the calling thread. So a set of
 /// few nodes costs no pass over `n / 64` words, one of few words no fork-join, and a
 /// pass makes no task without a marked word.
 pub struct NodeSet<'g> {
@@ -331,6 +332,12 @@ pub struct NodeSet<'g> {
     marks: Marks,
     /// The budget of the set, which also holds the tasks of its parallel passes.
     memory: Memory,
+    /// The tasks of its last parallel pass: the first word of each, then the number of
+    /// words; and a value per task and one more. Made on the first such pass with room
+    /// for a task per [`TASK_WORDS`] words and one more, under "node set tasks", and
+    /// kept, so a pass allocates nothing.
+    starts: SegVec<u32>,
+    sums: SegVec<u64>,
     brand: Brand<'g>,
 }
 
@@ -603,6 +610,8 @@ impl<'g> NodeSet<'g> {
             words,
             marks: Marks::new(memory, len)?,
             memory: memory.clone(),
+            starts: SegVec::new(memory, "node set tasks"),
+            sums: SegVec::new(memory, "node set tasks"),
             brand: PhantomData,
         })
     }
@@ -699,45 +708,48 @@ impl<'g> NodeSet<'g> {
     }
 
     /// Cuts the set into tasks of [`TASK_WORDS`] of its marked words, the last of the
-    /// rest, on the calling thread from the marks alone: two walks, one that counts the
-    /// tasks, and one that lists where each starts, reserved against the set's budget
-    /// under "node set tasks".
+    /// rest, on the calling thread from the marks alone, in one walk.
     ///
     /// # Errors
     ///
-    /// [`Error::Memory`] if the list does not fit.
+    /// [`Error::Memory`] if the list of the tasks does not fit.
     pub(crate) fn cut(&mut self) -> Result<Cut<'_, 'g>, Error> {
+        Ok(self.cut_with_sums()?.0)
+    }
+
+    /// [`cut`](Self::cut), and a value per task and one more, zero.
+    fn cut_with_sums(&mut self) -> Result<(Cut<'_, 'g>, &mut [u64]), Error> {
         let words = self.words.as_slice().unwrap_or_default();
-        let mut tasks = 0;
-        self.marks.cut(TASK_WORDS, |_| tasks += 1);
-        let mut starts = SegVec::new(&self.memory, "node set tasks");
-        starts.try_reserve(tasks + 1)?;
-        self.marks
-            .cut(TASK_WORDS, |w| starts.try_push(w).expect("reserved"));
+        let room = words.len().div_ceil(TASK_WORDS) + 1;
+        let (starts, sums) = (&mut self.starts, &mut self.sums);
+        starts.clear();
+        sums.clear();
+        starts.try_reserve(room)?;
+        sums.try_reserve(room)?;
+        self.marks.cut(TASK_WORDS, |w| {
+            starts.try_push(w).expect("room for every task");
+        });
         let end = u32::try_from(words.len()).expect("at most 2^26 words");
-        starts.try_push(end).expect("reserved");
-        starts.as_slice().ok_or(SEGMENTS)?;
-        Ok(Cut {
+        starts.try_push(end).expect("room for every task");
+        sums.try_resize(starts.len(), 0)?;
+        let cut = Cut {
             words,
             marks: &self.marks,
             memory: &self.memory,
-            starts,
+            starts: starts.as_slice().ok_or(SEGMENTS)?,
             brand: PhantomData,
-        })
+        };
+        Ok((cut, sums.as_mut_slice().ok_or(SEGMENTS)?))
     }
 
-    /// The tasks of a pass that writes a value per task and one more, if more than
-    /// [`SPARSE_WORDS`] words are marked and they fit in the budget; else the pass runs
-    /// on the calling thread.
-    fn tasks(&mut self) -> Option<(Cut<'_, 'g>, SegVec<u64>)> {
+    /// The tasks of a parallel pass and its values, if more than [`SPARSE_WORDS`] words
+    /// are marked and the tasks fit in the budget; else the pass runs on the calling
+    /// thread.
+    fn tasks(&mut self) -> Option<(Cut<'_, 'g>, &mut [u64])> {
         if self.sparse() {
             return None;
         }
-        let cut = self.cut().ok()?;
-        let mut sums = SegVec::new(cut.memory, "node set tasks");
-        sums.try_resize(cut.len() + 1, 0).ok()?;
-        sums.as_slice()?;
-        Some((cut, sums))
+        self.cut_with_sums().ok()
     }
 
     /// Removes every node.
@@ -776,8 +788,7 @@ impl<'g> NodeSet<'g> {
             });
             sum
         };
-        if let Some((cut, mut sums)) = self.tasks() {
-            let sums = sums.as_mut_slice().unwrap_or_default();
+        if let Some((cut, sums)) = self.tasks() {
             par::for_each_chunk_mut(sums, PASS_TASKS, |first, out| {
                 for (k, sum) in (first..cut.len()).zip(out) {
                     *sum = add(cut.task(k));
@@ -788,14 +799,22 @@ impl<'g> NodeSet<'g> {
         add(self.reading())
     }
 
-    /// The most that a parallel pass over a set of `nodes` nodes reserves under "node set
-    /// tasks", with values of at most `value` bytes: the `ceil(nodes / 64)` words make at
-    /// most `t = ceil(words / TASK_WORDS)` tasks, and a pass holds `t + 1` starts (4
-    /// bytes) and values ([`drain_tasks`](Self::drain_tasks): one per task; the other
-    /// passes: a `u64` per task and one more).
+    /// The most tasks of a set of `nodes` nodes: one per [`TASK_WORDS`] of its
+    /// `ceil(nodes / 64)` words.
+    fn most_tasks(nodes: u32) -> u64 {
+        u64::from(nodes).div_ceil(64).div_ceil(TASK_WORDS as u64)
+    }
+
+    /// What a set of `nodes` nodes keeps under "node set tasks" once it has run a
+    /// parallel pass: a start (4 bytes) and a sum (8) per task and one more.
+    pub(crate) fn task_list_bytes(nodes: u32) -> u64 {
+        12 * (Self::most_tasks(nodes) + 1)
+    }
+
+    /// The most that [`drain_tasks`](Self::drain_tasks) reserves besides the list of the
+    /// tasks, with values of `value` bytes: one per task.
     pub(crate) fn task_bytes(nodes: u32, value: usize) -> u64 {
-        let tasks = u64::from(nodes).div_ceil(64).div_ceil(TASK_WORDS as u64);
-        (tasks + 1) * (4 + value.max(size_of::<u64>())) as u64
+        Self::most_tasks(nodes) * value as u64
     }
 
     /// Takes the nodes in tasks of [`TASK_WORDS`] marked words, the last of the rest, and
@@ -804,7 +823,7 @@ impl<'g> NodeSet<'g> {
     /// returns its value and the number of nodes it kept. The set holds at most `most`
     /// nodes. When `most` is at most [`TASK_WORDS`], one task runs on the calling thread,
     /// without a walk that cuts the set. Else the set is cut, and more than one task run
-    /// in parallel; their starts and values are then reserved under "node set tasks"
+    /// in parallel; their values are then reserved under "node set tasks"
     /// ([`task_bytes`](Self::task_bytes) at most). The kept nodes stay in the set.
     ///
     /// # Errors
@@ -843,10 +862,9 @@ impl<'g> NodeSet<'g> {
     /// it kept. `keep` sees each node once, from many workers at once, and may add nodes
     /// to other sets.
     pub fn retain(&mut self, keep: impl Fn(Node<'g>) -> bool + Sync) -> u64 {
-        let Some((cut, mut sums)) = self.tasks() else {
+        let Some((cut, sums)) = self.tasks() else {
             return self.whole().for_each(|v| !keep(v));
         };
-        let sums = sums.as_mut_slice().unwrap_or_default();
         par::for_each_chunk_mut(sums, PASS_TASKS, |first, out| {
             for (k, sum) in (first..cut.len()).zip(out) {
                 *sum = cut.task(k).for_each(|v| !keep(v));
@@ -878,8 +896,8 @@ impl<'g> NodeSet<'g> {
                 true
             });
         };
-        if let Some((cut, mut sums)) = self.tasks() {
-            let (sums, tasks) = (sums.as_mut_slice().unwrap_or_default(), cut.len());
+        if let Some((cut, sums)) = self.tasks() {
+            let tasks = cut.len();
             // The nodes of each task, then where each task's nodes start in `out`.
             par::for_each_chunk_mut(&mut sums[1..], PASS_TASKS, |first, out| {
                 for (k, sum) in (first..).zip(out) {
@@ -910,8 +928,7 @@ pub(crate) struct Cut<'a, 'g> {
     words: &'a [AtomicU64],
     marks: &'a Marks,
     memory: &'a Memory,
-    /// In one segment (`NodeSet::cut`).
-    starts: SegVec<u32>,
+    starts: &'a [u32],
     brand: Brand<'g>,
 }
 
@@ -923,8 +940,7 @@ impl<'a, 'g> Cut<'a, 'g> {
 
     /// The nodes of task `k`. The marks stay as they are.
     pub(crate) fn task(&self, k: usize) -> Taker<'a, 'g> {
-        let starts = self.starts.as_slice().unwrap_or_default();
-        let at = |i: usize| ix(starts[i].into());
+        let at = |i: usize| ix(self.starts[i].into());
         Taker {
             words: self.words,
             marks: self.marks,
@@ -1291,9 +1307,9 @@ mod tests {
         assert_eq!(marks.sparse(|_| 1), Some(0));
     }
 
-    /// What `drain_tasks` reserves is at most `task_bytes`: on sets of every node (the
-    /// most tasks), of every other word, and of nodes 451 apart (tasks that start inside
-    /// words of level 0); a full set reaches it but for one value. Each task takes its
+    /// What `drain_tasks` holds is at most `task_list_bytes` and `task_bytes`: on sets of
+    /// every node (the most tasks), of every other word, and of nodes 451 apart (tasks
+    /// that start inside words of level 0); a full set reaches it. Each task takes its
     /// nodes, and they add up to the set. Tasks that keep some nodes leave them, and only
     /// them, in the set.
     #[test]
@@ -1329,12 +1345,11 @@ mod tests {
                     .filter(|u| u.purpose == "node set tasks")
                     .map(|u| u.peak)
                     .sum();
-                let bound = NodeSet::task_bytes(n, size_of::<(u64, u64)>());
+                let bound = NodeSet::task_list_bytes(n) + NodeSet::task_bytes(n, 16);
                 let case = format!("{n} nodes, step {step}");
                 assert!(peak <= bound, "{case}: {peak} > {bound}");
                 if (n, step) == (1 << 18, 1) {
-                    // But for the value one more that the passes with sums hold.
-                    assert_eq!(peak + size_of::<(u64, u64)>() as u64, bound, "{case}");
+                    assert_eq!(peak, bound, "{case}");
                 }
                 nodes.iter().for_each(|&v| _ = set.insert(v));
                 let odd = |v: Node<'_>| v.get() % 1000 == 999;

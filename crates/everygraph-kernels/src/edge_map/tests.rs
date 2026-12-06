@@ -629,7 +629,7 @@ fn push_set_holds_a_reader_slot_per_worker() {
         let results = runs * (size_of::<Option<(u64, Work)>>() + size_of::<Range<usize>>())
             + frontier.len().div_ceil(FRONTIER_GRAIN) * size_of::<Vec<Range<usize>>>()
             + parts * size_of::<Option<(u64, Work)>>();
-        let tasks = NodeSet::task_bytes(n, size_of::<(Result<u64, Error>, u64)>());
+        let tasks = set_tasks_bytes::<u64>(n, 1);
         let bound = (threads * 2 * reader + copies + 4 * hubs.len() + results) as u64 + tasks;
         assert!(
             peak <= bound,
