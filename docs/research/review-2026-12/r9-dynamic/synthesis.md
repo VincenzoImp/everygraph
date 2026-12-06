@@ -10,7 +10,7 @@ paper's, on that paper's machine; nothing was built, run or measured here.
 
 ## 1. What was covered, and how deeply
 
-- **82 cards** (`cards/`). Read depth, honestly: **20 read in full** (3 before the
+- **82 cards** (`cards.md`). Read depth, honestly: **20 read in full** (3 before the
   continuation round of 2026-11-30, 12 in it, 5 late papers from the owner's downloads:
   LLAMA, the 2025 landscape survey, the 2026 TKDE survey, Bubble and Sallinen et al.'s
   real-time PageRank), 62 read in part (Bw-Graph, Spruce and MBFGraph are among them:

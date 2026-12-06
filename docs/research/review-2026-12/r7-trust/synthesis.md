@@ -1,7 +1,7 @@
 # r7-trust: synthesis
 
 Area: numerics and determinism at least cost, testing a graph engine, security of readers
-and decoders, and honest measurement. Written 2026-11-30 from the cards in `cards/`. Every
+and decoders, and honest measurement. Written 2026-11-30 from the cards in `cards.md`. Every
 claim below names its card; a card names its primary source (page, table or file and line).
 Nothing was built, run or measured for this synthesis except the reads of our own code
 that the cards cite.

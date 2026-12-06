@@ -2,7 +2,7 @@
 
 This report closes the review that the owner asked for on 2026-11-30. The review had five parts: an audit, the state of the art for the whole product, like-for-like experiments, an architecture review where nothing is fixed, and a rewritten plan with 0.1 and the releases after it. It describes the plan the owner approved on 2026-11-30, with the principles below. The issues, ADRs, documents, README and board follow it.
 
-Companion files: [matrix.md](matrix.md) (competitors × algorithms × resources); [register.md](register.md) (one row per card, made by [tools/register.py](tools/register.py)); [coherence.md](coherence.md) (the second reading); `audit/`; per area `synthesis.md`, `experiments/`, `cards/`, `missing.md`.
+Companion files: [matrix.md](matrix.md) (competitors × algorithms × resources); [register.md](register.md) (one row per card, made by [tools/register.py](tools/register.py)); [coherence.md](coherence.md) (the second reading); `audit/`; per area `synthesis.md`, `experiments/` and `cards.md` (one section per source, headed by the id the syntheses cite); [missing.md](missing.md) (the sources not obtained, all areas). The protocol, the areas, the questions and the plan diff, which the syntheses cite, are in git history: `git show 02ef002c:docs/research/review-2026-12/PROTOCOL.md` (also `AREAS.md`, `QUESTIONS.md`, `plan-diff.md`).
 
 **Labels.** Every number names its source. *Official* means an idle run through the harness, with a file under `bench/results/`. *Exploratory* means an interleaved A/B ratio, a load-independent count or a memory peak, from the named write-up. *Arithmetic*, *estimate* and *extrapolation* are said each time. "This host" is the Ryzen 9 7950X: 16 cores, one socket, 64 MB L3, 61 GB, one NVMe, Linux.
 
