@@ -271,6 +271,7 @@ pub fn to_f64(x: u64) -> f64 {
 /// `8GB`, `512MB`, `1.5GB`, `6G`, `256MiB`, or bytes: powers of 10 for `kB`, `MB`,
 /// `GB`, `TB` (§ 2.6) and of 2 for the `i` forms.
 pub fn parse_size(text: &str) -> Option<u64> {
+    let text = text.trim();
     let at = text
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(text.len());
@@ -285,6 +286,7 @@ pub fn parse_size(text: &str) -> Option<u64> {
         "kib" => 1024.0,
         "mib" => 1024.0 * 1024.0,
         "gib" => 1024.0 * 1024.0 * 1024.0,
+        "tib" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
         _ => return None,
     };
     let bytes = (number * scale).round();
@@ -400,6 +402,7 @@ mod tests {
         assert_eq!(parse_size("256MiB"), Some(256 << 20));
         assert_eq!(parse_size("6G"), Some(6_000_000_000));
         assert_eq!(parse_size("100"), Some(100));
+        assert_eq!(parse_size(" 2 TiB "), Some(2 << 40));
         assert_eq!(parse_size("GB"), None);
         assert_eq!(parse_size("8 parsecs"), None);
     }

@@ -123,7 +123,7 @@ def _needs(module: str, method: str) -> types.ModuleType:
         message = _errors.text(f"{method}() needs {module}, which is not installed.",
                                f"{module} is not a dependency of everygraph.",
                                [_errors.Way(way, way, f"then call {method}() again")],
-                               "Nothing was changed.")
+                               False)
         raise ModuleNotFoundError(message, name=module) from e
 
 

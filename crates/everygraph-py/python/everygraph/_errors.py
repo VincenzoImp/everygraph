@@ -7,11 +7,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import textwrap
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from . import _text
+from . import _native
 
 
 @dataclasses.dataclass(frozen=True)
@@ -63,8 +62,7 @@ class EverygraphError(Exception):
         super().__init__(self._text())
 
     def _text(self) -> str:
-        return text(self.message, self.why, self.ways_forward,
-                    "Nothing was written." if self._written else "Nothing was changed.")
+        return text(self.message, self.why, self.ways_forward, self._written)
 
     def __str__(self) -> str:
         return self._text()
@@ -129,21 +127,12 @@ class TruncatedWarning(UserWarning):
     § 2.5)."""
 
 
-def text(message: str, why: str | None, ways: list[Way], state: str) -> str:
-    """The message of `docs/ux-contract.md` § 6.1 as Python shows it (story 8): what, then
-    why on the next line, each wrapped at 80 columns; the ways forward as calls; and the
-    state things were left in."""
-    # A path or an identifier is never cut, so that it can be copied.
-    wrap = {"width": 80, "break_long_words": False, "break_on_hyphens": False}
-    lines = textwrap.wrap(message, **wrap) or [message]
-    for paragraph in (why or "").splitlines():
-        indent = paragraph[: len(paragraph) - len(paragraph.lstrip())]
-        lines += textwrap.wrap(paragraph, subsequent_indent=indent, **wrap) or [""]
-    if ways:
-        lines += ["", "  Ways forward:"]
-        for way in ways:
-            lines.append(f"    {way.python:<32}  {way.note}".rstrip() if way.note else f"    {way.python}")
-    return "\n".join([*lines, "", state])
+def text(message: str, why: str | None, ways: list[Way], written: bool) -> str:
+    """The message of `docs/ux-contract.md` § 6.1 as Python shows it (M-3): what, then
+    why, each wrapped at 80 columns; the ways forward as calls; and whether nothing was
+    written or nothing changed."""
+    document = {"message": message, "why": why or "", "ways_forward": [w.to_dict() for w in ways]}
+    return _native.error_text(json.dumps(document), written)
 
 
 def _ways(document: Mapping[str, Any]) -> list[Way]:
@@ -162,8 +151,8 @@ def held_elsewhere(fields: Mapping[str, Any]) -> str | None:
     held = fields.get("held_elsewhere_bytes", 0)
     if not held:
         return None
-    return (f"Other graphs and calls of this process hold {_text.size(held)} "
-            f"of its budget of {_text.size(fields['process_budget_bytes'])}.")
+    return (f"Other graphs and calls of this process hold {_native.size(held)} "
+            f"of its budget of {_native.size(fields['process_budget_bytes'])}.")
 
 
 def from_plan(fields: Mapping[str, Any], operation: str, where: str, *, written: bool = False) -> EverygraphError:
@@ -179,10 +168,10 @@ def from_plan(fields: Mapping[str, Any], operation: str, where: str, *, written:
         # At a checkpoint the run has counted what it needs (P-22).
         counted = document.get("when") == "checkpoint"
         lead = f"{operation}() cannot go on: it" if counted else f"{operation}()"
-        message = f"{lead} {fields['needs']}; the budget is {_text.size(document['budget_bytes'])}."
+        message = f"{lead} {fields['needs']}; the budget is {_native.size(document['budget_bytes'])}."
         after = []
         if machine is not None and fields["beyond_machine"]:
-            after.append(f"This machine has {_text.size(machine)} of memory in all, so no budget on it is enough.")
+            after.append(f"This machine has {_native.size(machine)} of memory in all, so no budget on it is enough.")
         if fields["on_disk"] and not counted:
             after.append("The edges stay on disk either way.")
         if elsewhere := held_elsewhere(fields):
@@ -210,7 +199,7 @@ def from_plan(fields: Mapping[str, Any], operation: str, where: str, *, written:
 
 def usage(document: Mapping[str, Any]) -> ValueError:
     """The `ValueError` of a budget above the machine (P-16), with its ways forward."""
-    return ValueError(text(document["message"], document["why"], _ways(document), "Nothing was changed."))
+    return ValueError(text(document["message"], document["why"], _ways(document), False))
 
 
 def raise_native(
@@ -237,18 +226,18 @@ def raise_native(
         if "temp_dir" in f:
             ways.append(Way("--temp-dir DIR", call('temp_dir="DIR"'), "scratch on a disk, not in memory"))
         if machine_memory is None or step <= machine_memory:
-            kw = f'memory="{_text.typed(step)}"'
-            ways.append(Way(f"--memory {_text.typed(step)}", call(kw), "a budget that holds this step", step))
+            kw = f'memory="{_native.typed(step)}"'
+            ways.append(Way(f"--memory {_native.typed(step)}", call(kw), "a budget that holds this step", step))
         else:
-            phrase = f"a machine with at least {_text.size(step)} of memory"
+            phrase = f"a machine with at least {_native.size(step)} of memory"
             ways.append(Way(phrase, phrase))
         if f.get("threads", 1) > 1:
             ways.append(Way("--threads 1", call("threads=1"), "fewer blocks in flight need less memory"))
         raise InsufficientBudget(
-            f"{operation}() needs {_text.size(f['needs_bytes'])} for {f['step']}; "
-            f"the budget is {_text.size(budget)}.",
+            f"{operation}() needs {_native.size(f['needs_bytes'])} for {f['step']}; "
+            f"the budget is {_native.size(budget)}.",
             why=" ".join(filter(None, [
-                f"{_text.size(f['available_bytes'])} of the budget was left when it was asked for.",
+                f"{_native.size(f['available_bytes'])} of the budget was left when it was asked for.",
                 held_elsewhere(f),
             ])),
             ways_forward=ways,
@@ -263,9 +252,9 @@ def raise_native(
         problems = f.get("problems", [])
         if problems:
             n = f["invalid_rows"]
-            what = f"{_text.counted(n, 'line is', 'lines are')} not valid rows"
+            what = f"{_native.counted(n, 'line is', 'lines are')} not valid rows"
             why = "\n".join(f"{p['file']}:{p['line']}: {p['problem']}\n  {p['excerpt']}" for p in problems)
-            fix = "correct that line" if n == 1 else f"correct those {_text.count(n)} lines"
+            fix = "correct that line" if n == 1 else f"correct those {_native.counted(n, 'line', 'lines')}"
             ways = [Way(f"{fix}, then run the same command again", f"{fix}, then run the same call again")]
             extra = {"problems": problems, "invalid_rows": n, "rows_checked": f["rows_checked"]}
         elif "column" in f:

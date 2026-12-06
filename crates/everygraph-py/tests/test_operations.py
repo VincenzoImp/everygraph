@@ -265,7 +265,10 @@ def test_a_toy_operation_of_the_registry_becomes_a_method_with_no_code(small):
 # What the native module and `Graph` have besides the operations: a method named after
 # an operation, however its source is written, adds a name here.
 NATIVE = {"NativeError", "Graph", "Table", "open", "operations", "process_budget", "read", "inspect",
-          "machine_memory", "default_threads", "job_id"}
+          "machine_memory", "default_threads", "job_id",
+          # The text of the renderer the command line shares.
+          "plan_text", "phase_line", "stop_text", "error_text", "warning_text", "made_text", "counted", "size",
+          "typed", "duration", "parse_size"}
 NATIVE_GRAPH = {"num_nodes", "num_edges", "directed", "weight_column", "file", "pages", "bytes", "nodes", "lookup",
                 "run", "repeats"}
 # `degrees` adds the `nodes` and `weight` that its entry does not hold yet (f1-08-cli-planner).

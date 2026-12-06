@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use everygraph_core::{Budget, ByteSource, Memory, MemoryKind};
 use everygraph_engine::planner::{self, BuildInput, Origin, Request};
 use everygraph_format::container::{Input, Provenance};
+use everygraph_host::render;
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::build::{
     self, BuildOptions, DirectedFrom, Duplicates, GraphOptions, Phase, Report, Sample, SelfLoops,
@@ -203,16 +204,14 @@ fn open_input(ask: &Ask) -> Result<Opened, Fail> {
     })
 }
 
-/// What the first lines of the text edge list at `path` say, before any work (the
-/// summary of `docs/ux-contract.md` § 3.4): size, compression, header, the columns of
-/// the source, the target, the weight and the time, the kind of identifier and the note
-/// that explains it, the direction and why, and the job's fingerprint.
+/// What the first lines of the text edge list at `path` say, before any work: the job's
+/// fingerprint, and the headline and summary of `docs/ux-contract.md` § 3.4 as text.
 #[pyfunction]
 #[pyo3(signature = (path, *, out, source, target, weight, time, directed, self_loops, duplicates,
                     ids))]
 #[expect(clippy::too_many_arguments, reason = "the keywords of eg.read")]
-pub(crate) fn inspect<'py>(
-    py: Python<'py>,
+pub(crate) fn inspect(
+    py: Python<'_>,
     path: PathBuf,
     out: Option<PathBuf>,
     source: Option<&str>,
@@ -223,38 +222,32 @@ pub(crate) fn inspect<'py>(
     self_loops: &str,
     duplicates: &str,
     ids: &str,
-) -> PyResult<Bound<'py, PyDict>> {
+) -> PyResult<(String, String)> {
     let columns = [source, target, weight, time];
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let ask = Ask::new(path, out, columns, directed, [self_loops, duplicates, ids]);
     let opened = open_input(&ask).map_err(|e| e.into_err(py))?;
-    let layout = opened.reader.layout();
-    let info = PyDict::new(py);
-    info.set_item("bytes", opened.identity.bytes)?;
-    info.set_item("compression", layout.compression.to_string())?;
-    info.set_item("header", layout.header.clone())?;
-    for key in ["source", "target", "ids"] {
-        info.set_item(key, &opened.parameters[key])?;
-    }
-    for key in ["weight", "time"] {
-        info.set_item(key, opened.parameters.get(key))?;
-    }
-    info.set_item("ids_note", layout.ids_note())?;
-    info.set_item("directed", opened.graph.directed)?;
-    let from = match opened.from {
-        DirectedFrom::Caller => "caller",
-        DirectedFrom::ColumnNames => "column names",
-        DirectedFrom::Default => "default",
-    };
-    info.set_item("directed_from", from)?;
-    info.set_item("job", opened.job)?;
-    Ok(info)
+    let reader = &opened.reader;
+    let (sample, exact) =
+        everygraph_host::sample(reader).map_err(|e| error::text(&ask.path, e).into_err(py))?;
+    let input = render::Input::of(
+        name,
+        opened.identity.bytes,
+        reader.layout(),
+        (sample.rows, exact),
+        &opened.graph,
+        opened.from,
+    );
+    Ok((opened.job, crate::text::python(&[render::Event::Input(&input)])))
 }
 
 /// Reads the text edge list at `path`; the arguments are those of the package's
 /// `everygraph.read`, already checked by it. Returns the graph and what was read.
 #[pyfunction]
 #[pyo3(signature = (path, *, out, source, target, weight, time, directed, self_loops, duplicates,
-                    ids, memory, threads, temp_dir, temp_from, overwrite, on_event))]
+                    ids, memory, memory_from, threads, temp_dir, temp_from, overwrite, on_event))]
 #[expect(clippy::too_many_arguments, reason = "the keywords of eg.read")]
 pub(crate) fn read<'py>(
     py: Python<'py>,
@@ -269,6 +262,7 @@ pub(crate) fn read<'py>(
     duplicates: &str,
     ids: &str,
     memory: u64,
+    memory_from: &str,
     threads: NonZeroUsize,
     temp_dir: Option<PathBuf>,
     temp_from: &str,
@@ -280,7 +274,7 @@ pub(crate) fn read<'py>(
     // The build's ledger leaves out the reserve, which no ledger counts (P-21).
     let budget = graph::budget(everygraph_core::ledger_within(memory, threads.get(), 0));
     let run_on = Run {
-        memory,
+        memory: (memory, crate::kernels::origin(memory_from)),
         budget: Arc::clone(&budget),
         build: BuildPeak::default(),
         threads,
@@ -357,8 +351,9 @@ fn failed(py: Python<'_>, e: Fail, on_event: &Bound<'_, PyAny>) -> PyErr {
 
 /// How the build runs: these never change the graph.
 struct Run {
-    /// The budget asked for; the read's ledger is `budget`, this less the reserve.
-    memory: u64,
+    /// The budget asked for, and where it came from; the read's ledger is `budget`,
+    /// this less the reserve.
+    memory: (u64, Origin),
     /// What the read holds beside the build: the plain copy of a compressed input in
     /// scratch held in memory, and the graph it opens.
     budget: Arc<Budget>,
@@ -444,7 +439,7 @@ fn make(
     left: &Mutex<Option<Left>>,
 ) -> Result<(Shared, Option<(Report, String)>), Fail> {
     let input = &ask.path;
-    let limit = run.memory;
+    let limit = run.memory.0;
     let opened = open_input(ask)?;
     if events.stopped() {
         return Err(stopped());
@@ -627,7 +622,7 @@ impl Build<'_> {
             python: format!("{}, ", self.ask.call.python.trim_end_matches(')')),
         };
         let request = Request {
-            memory: Some((run.memory, Origin::Argument)),
+            memory: Some(run.memory),
             threads: Some((run.threads, Origin::Argument)),
             ..Request::default()
         };
@@ -760,7 +755,7 @@ impl Build<'_> {
             e => {
                 // A full disk keeps the finished phases for the same call (C-8).
                 let _ = job.fail(native::disk_full(&e));
-                error::write(&self.ask.path, self.run.memory, e)
+                error::write(&self.ask.path, self.run.memory.0, e)
             }
         }
     }

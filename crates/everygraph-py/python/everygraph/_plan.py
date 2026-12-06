@@ -10,13 +10,6 @@ import types
 from collections.abc import Mapping
 from typing import Any
 
-from . import _text
-
-_REGIMES = {"in_memory": "in memory", "mapped": "edges on disk, read as needed",
-            "streamed": "edges on disk, read in passes"}
-_ORIGINS = {"argument": "memory=", "graph": "set when the graph was opened",
-            "environment": "EVERYGRAPH_MEMORY", "default": "default"}
-
 
 class Plan:
     """What `g.explain(...)` and `dry_run=True` return. A value: making it ran nothing
@@ -73,36 +66,4 @@ class Plan:
 
     def __str__(self) -> str:
         return self._text
-
-
-def block(doc: Mapping[str, Any]) -> str:
-    """The headline and the plan block printed before a long operation on a graph
-    (`docs/ux-contract.md` § 3.4): `machine`, `budget`, `plan`, `needs`."""
-    g, m, b, r, e = doc["graph"], doc["machine"], doc["budget"], doc["regime"], doc["estimate"]
-    name = g["path"].replace("\\", "/").rsplit("/", 1)[-1] if g["path"] else "the graph"
-    head = f"{name} · {_text.size(g['bytes'])} · {g['nodes']:,} nodes · {g['edges']:,} edges"
-    machine = f"{m['cores']} cores"
-    if m.get("memory_bytes"):
-        free = m["memory_free_bytes"]
-        limit = m["memory_limit_bytes"]
-        room = (f"{_text.size(limit)} allowed by the container" if limit is not None and limit < m["memory_bytes"]
-                else f"{_text.size(free)} free")
-        machine += f" · {_text.size(m['memory_bytes'])} RAM ({room})"
-    disk = doc["scratch"].get("free_bytes")
-    if disk:
-        machine += f" · {_text.size(disk)} free on disk"
-    lines = [head, "", f"  machine   {machine}",
-             f"  budget    {_text.size(b['memory_bytes'])} memory ({_ORIGINS[b['memory_from']]})"]
-    if b["above_free"]:
-        lines.append(f"            more than the {_text.size(m['memory_free_bytes'])} free now: the system may swap")
-    if b["memory_from"] == "default" and "memory_bytes" not in m:
-        lines.append("            the smallest that fits: the system reports no memory figure")
-    lines.append(f"  plan      {_REGIMES[r['name']]} — {r['reason']}")
-    peak = e["peak_memory_bytes"]["value"]
-    output = e["output_bytes"]["value"]
-    needs = f"peak {_text.size(peak)} · no scratch"
-    if output:
-        needs += f" · result {_text.size(output)} in {name}"
-    lines.append(f"  needs     {needs}")
-    return "\n".join(lines) + "\n"
 

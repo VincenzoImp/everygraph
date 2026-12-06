@@ -14,7 +14,7 @@ import warnings
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Literal
 
-from . import _errors, _native, _text
+from . import _errors, _native
 from ._operations import LISTING, Op, Operations, is_weight
 from ._plan import Plan
 from ._progress import T_PLAN, Progress
@@ -59,19 +59,37 @@ def _threads(value: int | None) -> int:
     return _thread_count(value)
 
 
+def _parse_size(value: str | int, name: str = "memory") -> int:
+    """Bytes of a size (`docs/api-sketch.md` § 2.3): an `int` is bytes; text is a number
+    and a unit of `kB MB GB TB` (powers of 10) or `KiB MiB GiB TiB` (powers of 2), in
+    any case."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise TypeError(f"{name} must be a size such as \"8GB\" or a number of bytes")
+    if isinstance(value, int):
+        if value < 1:
+            raise ValueError(f"{name}={value}: a size is at least 1 byte")
+        return value
+    size = _native.parse_size(value)
+    if size is None:
+        raise ValueError(f"{name}={value!r} is not a size, such as \"8GB\"")
+    if size < 1:
+        raise ValueError(f"{name}={value!r}: a size is at least 1 byte")
+    return size
+
+
 def _process() -> None:
     """Sets the budget of the process the first time a graph or a call needs it:
     `EVERYGRAPH_MEMORY`, else the default. Every graph and call of the process shares it;
     a larger budget given to one raises it (ADR 0031, "Promise 2")."""
     value = os.environ.get("EVERYGRAPH_MEMORY")
     try:
-        _native.process_budget(_text.parse_size(value) if value else None)
+        _native.process_budget(_parse_size(value) if value else None)
     except _native.NativeError as e:
         f = dict(e.args[1])
         smallest, budget = f["needs_bytes"], f["budget_bytes"]
-        typed = _text.typed(smallest)
+        typed = _native.typed(smallest)
         raise _errors.InsufficientBudget(
-            f"The process budget is {_text.size(budget)}, less than the {_text.size(smallest)} "
+            f"The process budget is {_native.size(budget)}, less than the {_native.size(smallest)} "
             "that the process itself holds.",
             why="The engine keeps this much for its own runtime, once, beside every call (P-21).",
             ways_forward=[_errors.Way(f"EVERYGRAPH_MEMORY={typed}", f"EVERYGRAPH_MEMORY={typed}",
@@ -95,15 +113,15 @@ def _memory(value: Size | None, given: str = "memory=") -> tuple[int | None, str
         value, origin = os.environ.get("EVERYGRAPH_MEMORY"), "EVERYGRAPH_MEMORY"
     if value is None:
         return (machine[2] if machine else None), "default"
-    budget = _text.parse_size(value)
+    budget = _parse_size(value)
     if machine is not None and budget > machine[0]:
         total, free, default = machine
         raise ValueError(_errors.text(
             "The memory budget is more than this machine has.",
-            f"{given}{value!r} asks for {_text.size(budget)}; this machine has {_text.size(total)} of memory in all.",
-            [_errors.Way(f"--memory {_text.typed(free)}", f'memory="{_text.typed(free)}"', "what is free now"),
-             _errors.Way("leave out --memory", "leave out memory=", f"the default: {_text.size(default)} now")],
-            "Nothing was changed.",
+            f"{given}{value!r} asks for {_native.size(budget)}; this machine has {_native.size(total)} of memory in all.",
+            [_errors.Way(f"--memory {_native.typed(free)}", f'memory="{_native.typed(free)}"', "what is free now"),
+             _errors.Way("leave out --memory", "leave out memory=", f"the default: {_native.size(default)} now")],
+            False,
         ))
     return budget, origin
 
@@ -119,7 +137,7 @@ def _build_memory(value: Size | None) -> tuple[int, str]:
             "This machine reports no memory figure, so the read has no default budget.",
             [_errors.Way("--memory SIZE", 'memory="SIZE"', "the budget of this read, for example 4GB"),
              _errors.Way("EVERYGRAPH_MEMORY=SIZE", "EVERYGRAPH_MEMORY=SIZE", "the budget of the process")],
-            "Nothing was changed.",
+            False,
         ))
     return budget, origin
 
@@ -197,16 +215,17 @@ def read(
     # A read that fails before its input is understood has no job, and sends no event.
     events: Progress | None = None
     try:
-        seen = _native.inspect(str(path), **asked)
-        events = Progress("ingest", _READ_PHASES, seen["job"], progress)
+        job, summary = _native.inspect(str(path), **asked)
+        events = Progress("ingest", _READ_PHASES, job, progress)
         if progress is True:
-            print(_understood(path, seen, asked, budget, origin), file=sys.stderr)
+            print(summary, file=sys.stderr)
         began = _clock()
         with _stopping(events, "run the same call again", "nothing: no graph was made"):
             native, info = _native.read(
                 str(path),
                 **asked,
                 memory=budget,
+                memory_from={"memory=": "argument", "EVERYGRAPH_MEMORY": "environment"}.get(origin, "default"),
                 threads=pool,
                 temp_dir=None if temp is None else str(temp),
                 temp_from=temp_from,
@@ -259,42 +278,6 @@ def _stopping(events: Progress, resume: str, written: str) -> Iterator[None]:
     except Exception:
         events.stopped("exception", resume, written)
         raise
-
-
-_ID_KINDS = {"integer": "integers", "hex": "hexadecimal integers", "string": "text"}
-
-
-def _understood(path: pathlib.Path, seen: dict[str, Any], asked: dict[str, Any], budget: int, origin: str) -> str:
-    """What `eg.read` understood of its input, before any work (`docs/ux-contract.md`
-    § 3.4): the headline, `ids`, `edges`, `columns` and `budget` lines."""
-    direction = "directed" if seen["directed"] else "undirected"
-    if seen["directed_from"] == "column names":
-        direction += " (from the column names)"
-    elif seen["directed_from"] == "default":
-        direction += " (the column names give no direction)"
-    repeated = {"events": "duplicates kept as events", "collapse": "duplicates collapsed",
-                "sum": "duplicates summed"}[asked["duplicates"]]
-    loops = "self-loops dropped" if asked["self_loops"] == "drop" else "self-loops kept"
-    roles = [(seen[role], role) for role in ("source", "target", "weight", "time") if seen[role] is not None]
-    used = {name for name, _ in roles}
-    ignored = [c for c in seen["header"] or [] if c not in used]
-    columns = " · ".join(f"{name} → {role}" for name, role in roles)
-    if ignored:
-        columns += f" · ignored: {', '.join(ignored)}" if len(ignored) <= 3 else f" · ignored: {len(ignored)} columns"
-    compression = "" if seen["compression"] == "plain text" else f" · {seen['compression']}"
-    ids = _ID_KINDS.get(seen["ids"], seen["ids"])
-    if seen["ids_note"]:
-        ids += f" ({seen['ids_note']})"
-    return "\n".join([
-        f"{path.name} · {_text.size(seen['bytes'])}{compression}",
-        "",
-        f"  ids       {ids}",
-        f"  edges     {direction}",
-        f"            {repeated} · {loops}",
-        f"  columns   {columns}",
-        f"  budget    {_text.size(budget)} memory ({origin})",
-        "",
-    ])
 
 
 def _clock() -> float:
@@ -480,7 +463,7 @@ class Graph(Operations):
             return None, "default"
 
         _process()
-        budget = pick(memory, self._memory, "EVERYGRAPH_MEMORY", _text.parse_size)
+        budget = pick(memory, self._memory, "EVERYGRAPH_MEMORY", _parse_size)
         pool = pick(threads, self._threads, "EVERYGRAPH_THREADS", _thread_count)
         return (*budget, *pool, dry_run)
 
@@ -636,37 +619,34 @@ class Graph(Operations):
             message = f"The result could not be kept in {where}: {unkept}."
             continuing = "It is returned, and is computed again next time."
             events.warning("read-only", message, unkept, continuing)
-            warnings.warn(f"{message} {continuing}", RuntimeWarning, stacklevel=3)
+            warnings.warn(_native.warning_text(message, unkept, continuing), RuntimeWarning, stacklevel=3)
         meta = self._meta(operation, parameters, took, peak, cached=cached, plan=plan.to_dict(), **info, **more)
         kept = self.file is not None and unkept is None and plan.to_dict()["output"]["kind"] == "result"
         output = {"path": str(self.file), "kind": "result", "bytes": plan.estimate["output_bytes"]["value"]} if kept \
             else {"path": None, "kind": "none", "bytes": None}
         events.result(output, {"nodes": self.num_nodes, "rows": table.num_rows}, took, peak)
         if progress is True and (events.shown or took >= T_PLAN or cached):
-            state = "kept" if cached else _text.duration(took)
-            print(f"  {operation:<13}{'█' * 16}  {detail:<32}  {state:>11}", file=sys.stderr)
+            print(_native.phase_line(operation, detail, None if cached else took), end="", file=sys.stderr)
         return Table(table, meta, order)
 
     def _read_summary(self, path: pathlib.Path, took: float) -> str:
-        where = f"{self.file.name} · {_text.size(self._native.bytes)}" if self.file else f"{path.name} · in memory"
+        file = str(self.file) if self.file else None
         if self._info.get("cached"):
-            return f"{self.file.name} is up to date with {path.name}: opened, not rebuilt.\n  reopen later: eg.open({json.dumps(str(self.file))})"
-        lines = [f"✓ {where} · {self.num_nodes:,} nodes · {self.num_edges:,} edges · {_text.duration(took)}"]
+            return f"{self.file.name} is up to date with {path.name}: opened, not rebuilt.\n  reopen later: eg.open({json.dumps(file)})"
+        where = _native.size(self._native.bytes) if self.file else "in memory"
+        facts = [where, _native.counted(self.num_nodes, "node", "nodes"), _native.counted(self.num_edges, "edge", "edges")]
         dropped = [
-            _text.counted(self._info.get(key, 0), one, many)
+            _native.counted(self._info[key], one, many)
             for key, one, many in (("dropped_self_loops", "self-loop", "self-loops"),
                                    ("dropped_duplicates", "duplicate", "duplicates"))
             if self._info.get(key)
         ]
-        if dropped:
-            lines.append(f"  dropped: {' · '.join(dropped)}")
-        if self.file:
-            lines.append(f"  reopen later: eg.open({json.dumps(str(self.file))})")
-        return "\n".join(lines)
+        name = self.file.name if self.file else path.name
+        return _native.made_text(name, facts, took, dropped, self._info.get("merged", 0), file).rstrip("\n")
 
     def __repr__(self) -> str:
         kind = "directed" if self.directed else "undirected"
         if self.file is None:
             return f"Graph in memory · {self.num_nodes:,} nodes · {self.num_edges:,} edges\n  edges     {kind}"
-        size = _text.size(self._native.bytes)
+        size = _native.size(self._native.bytes)
         return f"{self.file.name} · {size} · {self.num_nodes:,} nodes · {self.num_edges:,} edges\n  edges     {kind}"
