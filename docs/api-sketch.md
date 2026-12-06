@@ -1697,7 +1697,7 @@ class Map:
                reveal: Literal["full", "summary"],
                overwrite: bool = False,
                **run: Unpack[Run]) -> pathlib.Path: ...
-    def show(self) -> None: ...                          # ‡ m8-12-cli-rest
+    def show(self) -> None: ...                          # ‡ f4-04-map-entry-points
     def highlight(self, nodes: Nodes | None) -> None: ...
     def select(self, *clauses: Clause | Nodes) -> Selection: ...
     # one constructor for each clause kind but `list` (a node set is a list clause)
@@ -1727,7 +1727,7 @@ class Selection:
 |---|---|---|
 | `g.map()` | § 3.2. The working map is `NAME.egmap` beside the graph, and it is full: every identifier, for this computer (a view or a graph in memory keeps it in scratch until exported). Calling it again returns the same map without rebuilding. | #63, #67, #69 |
 | displaying `m` | In a notebook: the interactive map, the same viewer as `everygraph open`, with its caption strip. At a prompt: the text form of story 5. The notebook widget moved to 0.2 (`m5-10-jupyter-widget`); in 0.1 a notebook shows the text form and `m.show()` opens the viewer. `m.highlight` and `m.selection` need the widget and come with it. | #76, #71, #78 |
-| `m.show()` ‡ | Opens the map in the browser, from this computer only, as `everygraph open` does; returns once the page is served. The 0.1 way to look at a map from Python. | `m8-12-cli-rest` |
+| `m.show()` ‡ | Opens the map in the browser, from this computer only, as `everygraph open` does; returns once the page is served. The 0.1 way to look at a map from Python. | `f4-04-map-entry-points` |
 | `m.export(path, reveal=…)` | Writes a map file for sharing, with `viewer.html` beside it: one static file to host anywhere. **`reveal` is required and has no default** (`design/DECISIONS.md`, "What a shared map reveals"): `"full"`, every node identifier and the links shown; `"summary"`, regions and counts only, no individual identifiers (`choices.md` C3). A map never contains more than it shows. Leaving `reveal` out raises a `TypeError` whose message gives the two ways forward (below). | #75 |
 | `m.highlight(nodes)` | Marks these nodes on the displayed map; `None` or an empty set clears. It reads only the `node` column of a table: a result column is shown as a layer (colour by the result, `layers.*`) or selected as an `interval` clause, never as a highlight (the model below). | #76 |
 | `m.selection` | What is selected on the displayed map right now. `clauses` is empty before anything is clicked. | #76 |
@@ -2977,7 +2977,7 @@ qualified (`g.top()`, `Table.top()`), so that each row names one thing.
 | `Map`, displaying it | #76, #71, #78 | 5 |
 | `m.export()` | #75 | 5 |
 | `m.highlight()` (0.2) | #76 | 5 |
-| `m.show()` ‡ | `m8-12-cli-rest` | — |
+| `m.show()` ‡ | `f4-04-map-entry-points` | — |
 | `m.selection`, `Selection.clauses`, `Selection.nodes()`, `Selection.save()`, `Clause` | #76 | 5 |
 | `m.select()`, `m.region()`, `m.interval()` with `start=` and `end=`, `m.match()`, `m.where()`, `m.saved()` | `f5-01-python-core`, #76 | 5 |
 | `m.hierarchy`, `m.file`, `m.levels` | #63, #69 | — |
@@ -3297,7 +3297,7 @@ approved preview says so, with its reason.
 | Name | From | Kept because |
 |---|---|---|
 | `eg.from_edges`, `eg.from_scipy`, `g.save` | #84 | Story 10 needs the first; the names are already in the plan. |
-| `m.show` | `f5-00-epic`, `m8-12-cli-rest` | The owner's contract for 0.1 ends in `g.map().show()`; the widget is 0.2. |
+| `m.show` | `f5-00-epic`, `f4-04-map-entry-points` | The owner's contract for 0.1 ends in `g.map().show()`; the widget is 0.2. |
 | `eg.config` | `f5-01-python-core` | The one place to set a budget for a whole session, as DuckDB's `SET memory_limit` and Polars' `pl.Config` do. |
 | `g.has_edge`, `g.common_neighbors`, `g.edges_between` | #90 | Named in the plan; they follow the short-name rule. |
 | `g.to_networkx`, `g.to_igraph`, `g.to_scipy` | #85 | Story 7 needs the first. |
