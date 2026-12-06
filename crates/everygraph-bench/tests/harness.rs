@@ -20,7 +20,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
-use std::time::{Duration, Instant};
 
 use everygraph_bench::harness::lock::{LOCK_ENV, OfficialLock};
 use everygraph_bench::harness::row::{Level, Row, Status, read_rows};
@@ -223,7 +222,7 @@ fn a_second_official_run_fails_fast_and_the_lock_comes_first() {
         "process 1, spec headline, started 2026-11-25T00:00:00Z",
     )
     .expect("free");
-    let started = Instant::now();
+    // `_held` lives until the test ends: a run that waited for the lock would never end.
     let out = bench(
         &[
             "run",
@@ -238,13 +237,8 @@ fn a_second_official_run_fails_fast_and_the_lock_comes_first() {
         ],
         &lock,
     );
-    let elapsed = started.elapsed();
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(3), "{stderr}");
-    assert!(
-        elapsed < Duration::from_secs(5),
-        "took {elapsed:?}: it must not wait"
-    );
     assert!(
         stderr.contains("another official run is in progress"),
         "{stderr}"

@@ -10,7 +10,7 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 **Design.** Cut scan tasks by entries from the index (counts only, no constant from one graph); split a list longer than the grain across tasks with a deterministic combine, so the bits do not change (D14).
 
 **Acceptance criteria**
-- [ ] The largest task's entries are within a small factor of the per-thread share on twitter-sym, sk-2005 and Friendster.
-- [ ] Same result hashes at 1, 4 and 16 threads; interleaved A/B on social, web and road graphs recorded.
+- [x] The largest task's entries are within a small factor of the per-thread share on twitter-sym, sk-2005 and Friendster.
+- [x] Same result hashes at 1, 4 and 16 threads; interleaved A/B on social, web and road graphs recorded.
 
 **Depends on** {{#f0-05-frontier-primitive}}

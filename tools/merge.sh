@@ -26,7 +26,8 @@
 #                          with --oracle when the batch changes a file under crates/)
 # EVERYGRAPH_LOCK_WAIT     seconds that --lock waits for the lock (default 3600)
 #
-# The gate runs under systemd-run with MemoryMax=16G. Logs go to
+# The gate runs under systemd-run with MemoryMax=16G, and its test steps take the host's
+# test lock of tools/gate.sh, as every other gate of the host does. Logs go to
 # <common git dir>/everygraph-merge-logs/. The last line is one of
 #   merge: merged N... | merge: tested N... (dry run)    then any of
 #   red N log=PATH | conflict N... | refused N...

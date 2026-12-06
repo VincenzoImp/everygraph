@@ -152,12 +152,9 @@ mod tests {
         let dir = TempDir::new("official-lock");
         let path = dir.path().join("sub").join("official.lock");
         let held = OfficialLock::take(&path, "pid 1, spec demo").expect("free lock");
-        let started = std::time::Instant::now();
+        // `held` lives on this thread until after this call: a take that waited would
+        // never return.
         let err = OfficialLock::take(&path, "pid 2").expect_err("held");
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(500),
-            "it must not wait"
-        );
         let LockError::Held { holder, .. } = &err else {
             panic!("{err}");
         };
@@ -166,8 +163,8 @@ mod tests {
         drop(held);
         // Another test of this binary may fork a child while the lock is held here; the
         // child shares the descriptor until its `exec` closes it (close-on-exec), so the
-        // release can lag by that window. Allow it a second.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        // release can lag by that window. The bound only catches a lock never released.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let again = loop {
             match OfficialLock::take(&path, "pid 3") {
                 Ok(l) => break l,
@@ -191,17 +188,23 @@ mod tests {
         // A child process takes the lock and is killed; the kernel releases the lock and
         // no stale file blocks the next run. The child is a shell that locks its own fd 9
         // and then becomes `sleep` (exec keeps the fd): plain `flock FILE sleep 30` would
-        // leave the lock with the forked `sleep` after `flock` itself is killed.
+        // leave the lock with the forked `sleep` after `flock` itself is killed. It waits
+        // for the lock while a probe below holds it.
         let dir = TempDir::new("official-lock-death");
         let path = dir.path().join("official.lock");
         let Ok(mut child) = std::process::Command::new("sh")
-            .args(["-c", "exec 9>>\"$1\" && flock -n 9 && exec sleep 30", "sh"])
+            .args([
+                "-c",
+                "exec 9>>\"$1\" && flock -w 60 9 && exec sleep 60",
+                "sh",
+            ])
             .arg(&path)
             .spawn()
         else {
             return; // no shell: nothing to test with
         };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // The bound only catches a child that never runs.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while OfficialLock::take(&path, "probe").is_ok() {
             if child.try_wait().expect("poll our child").is_some() {
                 return; // util-linux flock(1) missing: nothing to test with

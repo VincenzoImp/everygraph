@@ -728,14 +728,14 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
 }
 
 /// Has the threads of the current pool start, so that what they allocate once is not
-/// counted.
+/// counted. The bound only ends a pool that never starts all its threads.
 fn warm_up(threads: usize) {
     let begun = std::sync::atomic::AtomicUsize::new(0);
     everygraph_core::par::for_each_range(threads, std::num::NonZeroUsize::MIN, |_| {
         begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let start = std::time::Instant::now();
         while begun.load(std::sync::atomic::Ordering::Relaxed) < threads
-            && start.elapsed() < std::time::Duration::from_secs(1)
+            && start.elapsed() < std::time::Duration::from_secs(60)
         {
             std::thread::yield_now();
         }

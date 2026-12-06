@@ -28,5 +28,6 @@ labels: type:experiment, area:algorithms, P1, risk:medium, size:L, lab-evidence
 - [ ] Each arm above has a lab README with the interleaved A/B (ratio with interval, graphs, threads, precision, storage) and a decision: landed, or dropped with the cause.
 - [ ] Each landed arm keeps result hashes identical on the determinism grid ({{#m3-11-determinism-ci}}).
 - [ ] The official window of {{#f2-99-close}} records the final comparison per kernel; each remaining gap has its cause and an issue.
+- [ ] Split one hub list across scan tasks when a graph's largest list nears m / threads, with a combine that keeps the bits (D14: the block cut stays graph-only, never thread-dependent); and the plan's creation cost (about 100 K offset reads per plan on twitter after PR #717) measured against one scan
 
 **Depends on** {{#f1-03-node-array}}, {{#m3-12-perf-tracking}}

@@ -43,6 +43,7 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 
 *Each slice*
 - [ ] Tier-2 review (memory accounting)
+- [ ] memtest's timing waits: `tests/monitor.rs`'s `until` gets a deadline that only catches a hang (120 s; the "within two steps" check counts steps, not time), and the `probe.rs` warm-up goes from 1 s to 60 s (PR #729 left them because memtest was held)
 - The disk checks of P-5 for the build: moved to {{#f2-06-ingest-product}} (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}
