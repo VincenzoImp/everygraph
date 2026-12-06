@@ -369,22 +369,17 @@ pub struct Known {
     pub why: &'static str,
 }
 
-/// The phases of an ingest that hold fixed buffers outside the ledger. The first pass is
-/// the dictionary's read of the text: its phases, the time before its first reservation,
-/// and the blocks' digests, which are reserved just before it (`build/rows.rs`,
-/// `Fingerprints`). The dictionary alone is checked as `Op::Dictionary`. And the rounds
-/// read back from spill files, at a budget that spills.
-const INGEST_PHASES: &[&str] = &[
-    "(before any reservation)",
-    "block digests",
-    "id dictionary",
-    "spill reader",
-];
+/// The phases of an ingest that hold fixed buffers outside the ledger: the time before
+/// its first reservation (the reader's buffer for the sample of the text), and the
+/// dictionary's phases, where `for_each_record_chunk` (`ids/build.rs`) reads a section
+/// through 1 MiB from the pages that no reservation covers. The dictionary alone is
+/// checked as `Op::Dictionary`.
+const INGEST_PHASES: &[&str] = &["(before any reservation)", "id dictionary"];
 
 /// The blocks being read are reserved (`build/rows.rs`, `InFlight`); what the counting
-/// allocator still finds in the ingest's phases is about 1 MiB in each of three: before
-/// any reservation (the reader's buffer for the sample of the text), in the dictionary,
-/// and in the spill read-back (2^16 to 2^20 nodes; exploratory, the PR of issue #565).
+/// allocator still finds in the ingest's phases is about 1 MiB in each of two: before
+/// any reservation and in the dictionary ([`INGEST_PHASES`]; 2^12 to 2^18 nodes,
+/// exploratory, the PR of issue #666).
 /// The same buffers are anonymous memory beyond the ledger's peak and heap the counting
 /// allocator finds beyond the ledger, so they bound both figures: at most 2.9 MiB beyond
 /// `reserve(4, 0, 0)` on `random` at 2^22 nodes in three nightly runs (CI runs
@@ -399,9 +394,8 @@ const INGEST_BOUND: u64 = 4 << 20;
 const WIDE_INGEST_UNTRACKED: u64 = 64 << 20;
 
 const INGEST_WHY: &str = "the build holds fixed buffers outside the ledger before its first \
-    reservation and in the dictionary, and while it reads spilled rounds back; a budget \
-    below the build's own estimate is refused only after the first pass \
-    (plan/issues/m3-28-ingest-first-pass.md)";
+    reservation and in the dictionary; a budget below the build's own estimate is refused \
+    only after the first pass (plan/issues/m3-28-ingest-first-pass.md)";
 
 const WIDE_INGEST_WHY: &str = "as every ingest (plan/issues/m3-28-ingest-first-pass.md), and \
     on 16 threads heap that grows with the threads and that no reservation counts \

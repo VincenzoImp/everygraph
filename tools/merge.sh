@@ -21,7 +21,8 @@
 # tested again as halves, so that only the failing pull requests stay out.
 #
 # EVERYGRAPH_MERGE_WT      the kept worktree (default /home/tux/graphlab/merge-wt)
-# EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh full)
+# EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh full,
+#                          with --oracle when the batch changes a file under crates/)
 # EVERYGRAPH_LOCK_WAIT     seconds that --lock waits for the lock (default 3600)
 #
 # The gate runs under systemd-run with MemoryMax=16G. Logs go to
@@ -155,9 +156,15 @@ runs=0 last_log="" tested_tree=""
 run_gate() {
   runs=$((runs + 1))
   last_log=$logs/gate-$runs.log
-  say "gate $runs on ${applied[*]:-the tip} (log $last_log)"
+  # The oracle job checks every kernel's peak against its declaration; the default gate
+  # adds it when the batch changes a crate (about 8 minutes).
+  local cmd=("${gate[@]}")
+  if [ -z "${EVERYGRAPH_MERGE_GATE:-}" ] && git -C "$wt" diff --name-only "$tip" HEAD | grep -q '^crates/'; then
+    cmd+=(--oracle)
+  fi
+  say "gate $runs on ${applied[*]:-the tip}: ${cmd[*]} (log $last_log)"
   (cd "$wt" && EVERYGRAPH_MERGE_LOCKED=1 EVERYGRAPH_GATE_LOG=$last_log \
-    "${scope[@]}" "${gate[@]}") 9>&- </dev/null >"$last_log.out" 2>&1
+    "${scope[@]}" "${cmd[@]}") 9>&- </dev/null >"$last_log.out" 2>&1
 }
 
 # Add to `accepted` (green together, in order) as many of $@ as pass the gate with it.
