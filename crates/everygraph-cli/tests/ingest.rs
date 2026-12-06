@@ -248,7 +248,8 @@ fn a_refused_build_offers_one_thread_and_that_way_completes() {
     );
     let (one, all) = (needs(&ways[0]), needs(&ways[1]));
     assert!(one < all, "{document}");
-    let between = format!("{}B", (one + all) / 2);
+    // Above the least before the cut on all the threads, and below the smallest budget.
+    let between = format!("{}B", one + (all - one) * 3 / 4);
     let (out, document) = ingest(&between, "8");
     assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
     schema::check("error", &document).unwrap_or_else(|e| panic!("{e}: {document}"));

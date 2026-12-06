@@ -1063,17 +1063,19 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
 }
 
 /// A build at the least its cut names holds no heap beyond its ledger: the plan of what
-/// it counted (`everygraph_ingest::build::Cut::needs`) is the least ledger in which each
-/// of its stages holds no more, and at that ledger the heap the build holds beyond what it
-/// reserved stays within the [`UNRESERVED`] bytes of
-/// [`every_reservation_of_a_build_covers_its_heap`] in every phase, while one byte less is
-/// refused at the cut. Directed builds leave out the in-adjacency, whose transposition
-/// makes a cut of its own.
+/// it counted (`everygraph_ingest::build::Cut::needs`, with the mapped rows kept where they
+/// fit) is the least ledger in which each of its stages from the counting on holds no
+/// more, and at that ledger the heap the build holds beyond what it reserved stays within
+/// the [`UNRESERVED`] bytes of [`every_reservation_of_a_build_covers_its_heap`] in every
+/// phase, while one byte less is refused at the cut. Where the build needs more before
+/// its cut (the dictionary, whose stage is the room it was built in), the ledger is the
+/// smallest from there that reaches the cut. Directed builds leave out the in-adjacency,
+/// whose transposition makes a cut of its own.
 #[test]
 fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
     use everygraph_core::{InsufficientBudget, Memory, MemorySource, Pages};
     use everygraph_format::container::Provenance;
-    use everygraph_ingest::build::{BuildOptions, Cut, GraphOptions, Progress, build};
+    use everygraph_ingest::build::{BuildOptions, Cut, GraphOptions, MappedRows, Progress, build};
     use everygraph_ingest::ids::KeyKind;
     use everygraph_ingest::text::{TextOptions, TextReader};
 
@@ -1085,29 +1087,29 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
     }
 
     impl Progress for Least {
-        fn checkpoint(&self, cut: &Cut<'_>) -> Result<(), InsufficientBudget> {
-            let fits = |ledger: u64| {
-                let needs = cut.needs(self.threads, ledger);
-                needs
-                    .stages
+        fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
+            let with = |ledger: u64, rows| {
+                let needs = cut.needs(self.threads, ledger, rows);
+                needs.stages[1..]
                     .iter()
                     .all(|s| s.needs.iter().map(|n| n.least).sum::<u64>() <= ledger)
+            };
+            let rows = |ledger| {
+                [MappedRows::Keep, MappedRows::GiveBack]
+                    .into_iter()
+                    .find(|&rows| with(ledger, rows))
             };
             let (mut low, mut high) = (0_u64, 1_u64 << 40);
             while high - low > 1 {
                 let mid = low + (high - low) / 2;
-                if fits(mid) {
+                if rows(mid).is_some() {
                     high = mid;
                 } else {
                     low = mid;
                 }
             }
             let _ = self.least.set(high);
-            if fits(self.ledger) {
-                Ok(())
-            } else {
-                Err(InsufficientBudget::new("ingest", high, self.ledger))
-            }
+            rows(self.ledger).ok_or(InsufficientBudget::new("ingest", high, self.ledger))
         }
     }
 
@@ -1162,7 +1164,7 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
                 let built = build(&reader, &options, &memory, &scratch, sink, &least)
                     .and_then(|u| u.commit(Provenance::default()));
                 (
-                    built.is_ok(),
+                    built.map(|_| ()).map_err(|e| e.to_string()),
                     counting::untracked_by_phase(),
                     least.least.get().copied(),
                 )
@@ -1171,10 +1173,17 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
         };
         let (_, _, least) = run(None);
         let least = least.expect("the build reached its cut");
-        let (done, phases, _) = run(Some(least));
+        // The smallest ledger from there that holds what the build holds before its cut.
+        let mut ledger = least;
+        let (done, phases) = loop {
+            match run(Some(ledger)) {
+                (done, phases, Some(_)) => break (done, phases),
+                (_, _, None) => ledger += 1 << 16,
+            }
+        };
         assert!(
-            done,
-            "{text_keys} {directed} {threads}: not done at the least {least}"
+            done.is_ok(),
+            "{text_keys} {directed} {threads}: not done at {ledger}, least {least}: {done:?}"
         );
         for (phase, beyond) in phases {
             assert!(
@@ -1182,10 +1191,12 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
                 "{text_keys} {directed} {threads}: {beyond} B beyond the ledger in {phase}"
             );
         }
-        let (refused, _, _) = run(Some(least - 1));
-        assert!(
-            !refused,
-            "{text_keys} {directed} {threads}: done below the least {least}"
-        );
+        if ledger == least {
+            let (refused, _, _) = run(Some(least - 1));
+            assert!(
+                refused.is_err(),
+                "{text_keys} {directed} {threads}: done below the least {least}"
+            );
+        }
     }
 }

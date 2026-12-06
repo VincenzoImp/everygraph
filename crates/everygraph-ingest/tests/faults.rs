@@ -315,13 +315,13 @@ fn a_failed_scratch_read_is_a_scratch_error() {
 #[test]
 fn a_build_refused_at_its_cut_leaves_no_trace() {
     use everygraph_core::{Budget, InsufficientBudget};
-    use everygraph_ingest::build::{Cut, Progress};
+    use everygraph_ingest::build::{Cut, MappedRows, Progress};
 
     /// Refuses the build at its cut, once it has counted.
     struct Refuse(std::sync::atomic::AtomicU32);
 
     impl Progress for Refuse {
-        fn checkpoint(&self, cut: &Cut<'_>) -> Result<(), InsufficientBudget> {
+        fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
             self.0
                 .store(cut.nodes(), std::sync::atomic::Ordering::Relaxed);
             Err(InsufficientBudget::new(

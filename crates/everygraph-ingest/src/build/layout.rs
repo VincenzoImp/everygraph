@@ -87,8 +87,8 @@ pub(super) struct Holders {
     /// After the reads: the buffers of the lists.
     pub(super) lists: u64,
     /// After the reads: the most of the resident items with a round being finished, and
-    /// of the steps checked against [`Work::after`] with what the cut keeps free of
-    /// them, beyond the list buffers.
+    /// of the steps checked against [`Work::after`] (a spilled round loaded and finished
+    /// among them) with what the cut keeps free of them, beyond the list buffers.
     pub(super) finishing: u64,
 }
 
@@ -105,9 +105,10 @@ pub(super) struct Layout {
     pub(super) resident_rounds: usize,
     /// Text blocks per block of the scatter.
     pub(super) group: usize,
-    /// The memory the steps after the reads are checked against: [`Work::after`] less
-    /// what is kept free and the list buffers.
-    pub(super) after: u64,
+    /// The most of the steps after the reads, a spilled round loaded and finished among
+    /// them: what is free for them once the reads are given back, beside the list
+    /// buffers.
+    pub(super) largest_step: u64,
     /// What [`fill`](super::fill) reserves for the spill files and the batches.
     pub(super) spill_bytes: u64,
     /// What the cut holds, and what it found too large for its memory.
@@ -288,7 +289,8 @@ impl Layout {
         }
 
         let mut rounds = vec![0];
-        let (mut in_round, mut round_start, mut resident_round) = (0_u64, 0, 0);
+        let (mut in_round, mut round_start) = (0_u64, 0);
+        let (mut resident_round, mut spilled_round) = (0, 0);
         for b in 0..buckets {
             let (items, nodes) = size(b);
             let spilled = b >= resident;
@@ -308,7 +310,10 @@ impl Layout {
                 (round_start, in_round) = (b, 0);
             }
             in_round += cost;
-            if !spilled {
+            // A spilled round is loaded whole, and its buckets are finished together.
+            if spilled {
+                spilled_round = spilled_round.max(in_round);
+            } else {
                 resident_round = resident_round.max(in_round);
             }
         }
@@ -336,6 +341,7 @@ impl Layout {
             )));
         }
         let step = steps.iter().map(|&(_, needed)| needed).max().unwrap_or(0);
+        let step = step.max(spilled_round);
         let holders = Holders {
             spill: spill_bytes,
             items: items_bytes,
@@ -355,7 +361,7 @@ impl Layout {
             .collect();
         Ok(Self {
             group: scatter_table(blocks, resident).0,
-            after,
+            largest_step: step,
             spill_bytes,
             holders,
             refused,

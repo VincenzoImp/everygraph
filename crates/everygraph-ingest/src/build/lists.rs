@@ -18,7 +18,7 @@ use super::columns::{self, Item, Out, Stored};
 use super::fill::{self, Resident};
 use super::finish::{Finish, Multiplicities, Output, PairCounts, finish_round, multiplicities};
 use super::layout::{Costs, Layout, Work};
-use super::needs::{Cut, Held, Shape, Sizes};
+use super::needs::{Cut, Held, MappedRows, Shape, Sizes};
 use super::rows::{BlockCounts, ItemCounts, Items, each_block};
 use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, Tuning, widen};
 use crate::ids::Scratch;
@@ -142,6 +142,8 @@ pub(super) struct BeforeCut {
     /// The digests and the dictionary's resident part.
     pub(super) digests: u64,
     pub(super) dictionary: u64,
+    /// The build's ledger in all.
+    pub(super) ledger: u64,
     pub(super) in_adjacency: bool,
 }
 
@@ -149,9 +151,10 @@ pub(super) struct BeforeCut {
 /// the budget, and sent to them. With `ends`, the nodes items end at are marked too, for
 /// the isolates of a directed graph. `columns` is the number of columns stored beside
 /// the lists. With `before`, the cut is the build's checkpoint: what it counted goes to
-/// [`Progress::checkpoint`], which may refuse it before it holds anything more.
+/// [`Progress::checkpoint`], which may refuse it before it holds anything more, or have
+/// it give back the rows the counting pass kept.
 pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
-    items: &I,
+    items: &mut I,
     nodes: u32,
     ends: bool,
     (columns, transposition): (usize, Option<u64>),
@@ -161,42 +164,48 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     let (graph, memory) = (cx.graph, cx.memory);
     let tuning = &tuned::<T>(cx.tuning);
     let counts = ItemCounts::new(memory, nodes, ends)?;
-    let pass = each_block(items.blocks(), |block| {
-        items.items(block, |u, v: T| {
-            counts.add(u);
-            if ends {
-                counts.target(v.target());
-            }
-        })
-    })?;
+    let pass = {
+        let items = &*items;
+        each_block(items.blocks(), |block| {
+            items.items(block, |u, v: T| {
+                counts.add(u);
+                if ends {
+                    counts.target(v.target());
+                }
+            })
+        })?
+    };
     let isolates = counts.isolates();
 
     // The index is made once the counts are given back, after the cut.
     let index_bytes = INDEX_BYTES * u64::from(nodes);
     let events = graph.duplicates == Duplicates::Events;
-    let reading = (memory.available() + counts.bytes()).saturating_sub(index_bytes);
-    let work = Work {
-        reading,
-        // What the reads hold is given back before the lists are finished.
-        after: reading.saturating_add(items.held()),
-        batches: batch_bytes::<T>(cx.threads, tuning),
-        lists: list_buffers(columns),
-        transposition,
-        rounding: memory.pages().rounding(),
-    };
-    let values = counts
-        .values()
-        .ok_or(BuildError::TooLarge("a node with 2^32 items or more"))?;
     let costs = Costs::of::<T>(events, columns);
-    let layout = Layout::cut(
-        values,
-        nodes,
-        items.blocks(),
-        work,
-        (events, costs),
-        tuning,
-        cx.threads,
-    )?;
+    let cut_now = |items: &I| {
+        let reading = (memory.available() + counts.bytes()).saturating_sub(index_bytes);
+        let work = Work {
+            reading,
+            // What the reads hold is given back before the lists are finished.
+            after: reading.saturating_add(items.held()),
+            batches: batch_bytes::<T>(cx.threads, tuning),
+            lists: list_buffers(columns),
+            transposition,
+            rounding: memory.pages().rounding(),
+        };
+        let values = counts
+            .values()
+            .ok_or(BuildError::TooLarge("a node with 2^32 items or more"))?;
+        Layout::cut(
+            values,
+            nodes,
+            items.blocks(),
+            work,
+            (events, costs),
+            tuning,
+            cx.threads,
+        )
+    };
+    let mut layout = cut_now(items)?;
     if let Some(before) = before {
         let cut = Cut {
             counts: &counts,
@@ -215,13 +224,17 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
             transposition,
             tuning: *tuning,
             held: Held {
+                ledger: before.ledger,
                 digests: before.digests,
                 dictionary: before.dictionary,
                 counts: counts.bytes(),
                 available: memory.available(),
             },
         };
-        cx.progress.checkpoint(&cut)?;
+        if cx.progress.checkpoint(&cut)? == MappedRows::GiveBack {
+            items.give_back_kept();
+            layout = cut_now(items)?;
+        }
     }
     let layout = layout.checked()?;
     drop(counts);
@@ -286,13 +299,13 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
         cx.progress.advance(Phase::Building, 1);
     }
     drop(resident);
-    // What `Layout::new` checked the steps after the reads against is there: the reads,
-    // the resident buckets and the spill writers are given back.
+    // The largest step after the reads, a spilled round among them, has its room: the
+    // reads, the resident buckets and the spill writers are given back.
     debug_assert!(
-        memory.available() >= layout.after,
+        memory.available() >= layout.largest_step,
         "{} available, {} expected",
         memory.available(),
-        layout.after
+        layout.largest_step
     );
     for (round, spill) in (layout.resident_rounds..layout.round_count()).zip(&spills) {
         super::go_on(cx.progress)?;

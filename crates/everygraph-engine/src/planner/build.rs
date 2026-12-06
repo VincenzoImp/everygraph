@@ -18,10 +18,12 @@ use std::sync::{Arc, OnceLock};
 use everygraph_core::{Budget, InsufficientBudget, Memory, PROCESS_RESERVE};
 use everygraph_format::adjacency::record_bound;
 use everygraph_ingest::build::{
-    self, BuildNeed, BuildNeeds, BuildOptions, Cut, Phase, Progress, Sample,
+    self, BuildNeed, BuildNeeds, BuildOptions, Cut, MappedRows, Phase, Progress, Sample,
 };
 
-use super::document::{budget_way, largest_parts, size, threads as in_threads, too_much, typed};
+use super::document::{
+    budget_way, largest_parts, size, threads as in_threads, to_f64, too_much, typed,
+};
 use super::{Holder, Machine, Origin, Refusal, Request, Shortfall, Stage, Way, When, total};
 
 /// The name of a build: its plan's `operation` and its refusal's `step`.
@@ -54,6 +56,8 @@ pub struct BuildPlan {
     to_cut: u64,
     working: u64,
     entries: u64,
+    /// What the build does at its cut with the rows it kept mapped.
+    rows: MappedRows,
     refusal: Option<Refusal>,
 }
 
@@ -121,6 +125,27 @@ fn least(
     BuildPlan { budget, ..plan }
 }
 
+/// The smallest budget in which `input` on `threads` threads is admitted before any work:
+/// where what it holds until its cut fits.
+fn admitted(
+    input: &BuildInput,
+    machine: &Machine,
+    request: &Request,
+    threads: NonZeroUsize,
+) -> u64 {
+    let fits = |budget| choose(input, machine, request, budget, threads).to_cut <= budget;
+    let (mut low, mut high) = (0, least(input, machine, request, threads).budget);
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        if fits(mid) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    high
+}
+
 /// The plan of `input` on `threads` threads within `budget`, before the refusal.
 fn choose(
     input: &BuildInput,
@@ -179,6 +204,7 @@ fn planned(
         to_cut,
         working: needs.working_bytes,
         entries: needs.entries,
+        rows: MappedRows::Keep,
         refusal: None,
     }
 }
@@ -294,8 +320,9 @@ fn refusal(plan: &BuildPlan, full: &BuildPlan, one: &BuildPlan) -> Refusal {
 }
 
 /// The smallest budget, above `refused`, at which `plan_at` gives a plan that fits: its
-/// stages at that budget hold no more. The cut of a larger budget spills fewer rounds, so
-/// that once a budget fits every larger one does.
+/// stages at that budget hold no more. About two times log2 of the range cuts. The cut
+/// of a larger budget spills fewer rounds, and the rows the counting pass keeps are kept
+/// only where they fit, so that once a budget fits every larger one does.
 fn smallest(refused: u64, plan_at: &dyn Fn(u64) -> BuildPlan) -> BuildPlan {
     let fits = |plan: &BuildPlan| plan.peak_bytes() <= plan.budget;
     let mut high = plan_at(refused.saturating_add(1));
@@ -317,13 +344,19 @@ fn smallest(refused: u64, plan_at: &dyn Fn(u64) -> BuildPlan) -> BuildPlan {
 /// P-22: `plan`, the build with what it counted at its cut on its threads, does not fit
 /// its budget. `all` is the smallest budget at which it does, and `one` the same on one
 /// thread. The ways forward follow those of a refusal before any work, with the words of
-/// a checkpoint (P-14).
-fn refused_at_cut(plan: &BuildPlan, all: &BuildPlan, one: &BuildPlan) -> Refusal {
+/// a checkpoint (P-14). The least on one thread is a budget that works but not the
+/// smallest where it rests on the room the dictionary was built in. With an in-adjacency
+/// to follow, whose transposition makes a cut of its own once the out-adjacency is
+/// written, these are the least the out-adjacency needs: the refusal does not call them
+/// exact, and names no smallest budget.
+fn refused_at_cut(plan: &BuildPlan, all: &BuildPlan, one: &BuildPlan, exact: bool) -> Refusal {
     let machine = plan.machine.memory.map(|m| m.total());
     let fits_machine = |bytes| machine.is_none_or(|m| bytes <= m);
     let (smallest, least) = (all.budget, one.budget);
     let prefix = &plan.input.python;
     let works = "the smallest budget that works for this graph";
+    let note = "the in-adjacency is counted once the out-adjacency is written";
+    let threads = in_threads(plan.threads.get());
     let mut ways = Vec::new();
     if !fits_machine(least) {
         let at_least = format!("a machine with at least {} of memory", typed(least));
@@ -334,44 +367,71 @@ fn refused_at_cut(plan: &BuildPlan, all: &BuildPlan, one: &BuildPlan) -> Refusal
             needs_bytes: Some(least),
         });
     } else if one.threads == plan.threads || typed(least) == typed(smallest) {
-        ways.push(budget_way(prefix, smallest, works));
+        let words = if exact {
+            works.to_owned()
+        } else {
+            format!("the least it needs ({threads}); {note}")
+        };
+        ways.push(budget_way(prefix, smallest, &words));
     } else {
+        // The dictionary's working set is known only in the room it was built in: where
+        // the least on one thread rests on it, that least is a budget that works, not
+        // the smallest.
+        let first = one.stages.first().map_or(0, |s| s.bytes);
+        let room = first == least && one.stages.iter().skip(1).all(|s| s.bytes < least);
         ways.push(if least <= plan.budget {
+            let words = match (exact, room) {
+                (false, _) => format!("the least it needs on 1 thread is {}; {note}", size(least)),
+                (true, false) => format!("{works} on 1 thread is {}", size(least)),
+                (true, true) => format!("on 1 thread it works in {}", size(least)),
+            };
             Way {
                 command: "--threads 1".to_owned(),
                 python: format!("{prefix}threads=1)"),
-                note: format!("{works} on 1 thread is {}", size(least)),
+                note: words,
                 needs_bytes: Some(least),
             }
         } else {
             let typed = typed(least);
+            let words = match (exact, room) {
+                (false, _) => format!("the least it needs (1 thread); {note}"),
+                (true, false) => format!("{works} (1 thread)"),
+                (true, true) => "a budget that works for this graph (1 thread)".to_owned(),
+            };
             Way {
                 command: format!("--memory {typed} --threads 1"),
                 python: format!("{prefix}memory=\"{typed}\", threads=1)"),
-                note: format!("{works} (1 thread)"),
+                note: words,
                 needs_bytes: Some(least),
             }
         });
         if fits_machine(smallest) {
-            let threads = in_threads(plan.threads.get());
-            ways.push(budget_way(
-                prefix,
-                smallest,
-                &format!("the budget for all {threads}"),
-            ));
+            let words = if exact {
+                format!("the budget for all {threads}")
+            } else {
+                format!("the least for all {threads}")
+            };
+            ways.push(budget_way(prefix, smallest, &words));
         }
     }
-    let words = format!("needs {}, now counted exactly", size(smallest));
+    let (needs, budget) = apart(smallest, plan.budget);
+    let words = if exact {
+        format!("needs {needs}, now counted exactly")
+    } else {
+        format!("needs at least {needs} for its out-adjacency, now counted exactly")
+    };
     let mut why = format!("{INGEST} {words}.");
+    if !exact {
+        why.push_str(" The in-adjacency is counted once that is written.");
+    }
     let beyond_machine = !fits_machine(least);
     match machine {
         Some(m) if beyond_machine => why.push_str(&format!(
-            " The budget is {}, and this machine has {} of memory in all, so no budget \
-             on it is enough.",
-            size(plan.budget),
+            " The budget is {budget}, and this machine has {} of memory in all, so no \
+             budget on it is enough.",
             size(m)
         )),
-        _ => why.push_str(&format!(" The budget is {}.", size(plan.budget))),
+        _ => why.push_str(&format!(" The budget is {budget}.")),
     }
     Refusal {
         error: "InsufficientBudget",
@@ -383,7 +443,7 @@ fn refused_at_cut(plan: &BuildPlan, all: &BuildPlan, one: &BuildPlan) -> Refusal
             needs: words,
             on_disk: false,
             budget_bytes: plan.budget,
-            smallest_budget_bytes: Some(smallest),
+            smallest_budget_bytes: exact.then_some(smallest),
             beyond_machine,
             nodes: 0,
             bytes_each: 0,
@@ -392,6 +452,30 @@ fn refused_at_cut(plan: &BuildPlan, all: &BuildPlan, one: &BuildPlan) -> Refusal
         ways_forward: ways,
         when: When::Checkpoint,
     }
+}
+
+/// `a` and `b` as sizes (§ 2.6), with as many more decimals as they need to read apart.
+fn apart(a: u64, b: u64) -> (String, String) {
+    let (mut x, mut y) = (size(a), size(b));
+    let unit = [
+        (1_000_000_000_000, "TB"),
+        (1_000_000_000, "GB"),
+        (1_000_000, "MB"),
+        (1000, "kB"),
+    ]
+    .into_iter()
+    .find(|&(scale, _)| a.max(b) >= scale);
+    if let Some((scale, unit)) = unit {
+        for decimals in 1..=scale.ilog10() {
+            if x != y {
+                break;
+            }
+            let decimals = usize::try_from(decimals).unwrap_or(0);
+            let at = |n: u64| format!("{:.decimals$} {unit}", to_f64(n) / to_f64(scale));
+            (x, y) = (at(a), at(b));
+        }
+    }
+    (x, y)
 }
 
 /// A build's progress through its checkpoint (P-22): the events of the caller's
@@ -461,16 +545,29 @@ impl Progress for Checkpoint<'_> {
         self.progress.settle();
     }
 
-    fn checkpoint(&self, cut: &Cut<'_>) -> Result<(), InsufficientBudget> {
+    fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
         let counted = self.counted.get_or_init(|| self.plan.counted(cut));
+        debug_assert_eq!(
+            everygraph_core::ledger_within(self.plan.budget, self.plan.threads.get(), 0)
+                .checked_sub(cut.available()),
+            counted.stages.get(1).map(|s| total(
+                s.holders
+                    .split_last()
+                    .map_or(&[][..], |(_, ledger)| ledger)
+                    .iter()
+                    .filter(|h| h.name != "page rounding")
+                    .map(|h| h.least)
+            )),
+            "the counting stage is what the ledger held at the cut"
+        );
         if counted.fits() {
             // The transposition that writes an in-adjacency cuts its items in what the
             // budget leaves: its claim stays whole.
             if !cut.in_adjacency() {
-                let claim = counted.peak_bytes().saturating_sub(PROCESS_RESERVE);
+                let claim = counted.ahead_bytes().saturating_sub(PROCESS_RESERVE);
                 self.memory.accountant().trim_claim(claim);
             }
-            return Ok(());
+            return Ok(counted.rows);
         }
         let available = self.memory.available();
         let short = counted.peak_bytes().saturating_sub(counted.budget);
@@ -530,6 +627,18 @@ impl BuildPlan {
     #[must_use]
     pub fn peak_bytes(&self) -> u64 {
         self.stages.iter().map(|s| s.bytes).max().unwrap_or(0)
+    }
+
+    /// The most of the stages from the counting pass on: what the build holds from its
+    /// cut.
+    #[must_use]
+    pub fn ahead_bytes(&self) -> u64 {
+        self.stages
+            .iter()
+            .skip(1)
+            .map(|s| s.bytes)
+            .max()
+            .unwrap_or(0)
     }
 
     /// Whether the build has a bound before its input is read: never, since its
@@ -605,38 +714,41 @@ impl BuildPlan {
 
     /// The same build at its cut, where it has counted what `cut` gives: planned again on
     /// its threads within its budget, with every holder exact and the cut of the items
-    /// the build makes there. It fits, or it is the refusal at the checkpoint, with the
-    /// exact smallest budget on its threads and on one thread.
+    /// the build makes there. The rows its counting pass kept mapped are kept only when
+    /// the plan fits with them, else given back. It fits, or it is
+    /// the refusal at the checkpoint, with the smallest budget on its threads and on one
+    /// thread.
     #[must_use]
     pub fn counted(&self, cut: &Cut<'_>) -> Self {
-        let needs = |options: &BuildOptions, ledger| cut.needs(options.threads.get(), ledger);
         let (input, machine, request) = (&self.input, &self.machine, &self.request);
-        let plan_at = |threads, budget| {
-            let mut plan = planned(input, machine, request, budget, threads, &needs);
-            plan.to_cut = plan.peak_bytes();
-            plan
+        let plan_at = |threads: NonZeroUsize, budget| {
+            let with = |rows| {
+                let needs =
+                    |options: &BuildOptions, ledger| cut.needs(options.threads.get(), ledger, rows);
+                let mut plan = planned(input, machine, request, budget, threads, &needs);
+                plan.to_cut = plan.peak_bytes();
+                plan.rows = rows;
+                plan
+            };
+            let kept = with(MappedRows::Keep);
+            if kept.peak_bytes() <= budget {
+                kept
+            } else {
+                with(MappedRows::GiveBack)
+            }
         };
         let mut plan = plan_at(self.threads, self.budget);
-        debug_assert_eq!(
-            everygraph_core::ledger_within(self.budget, self.threads.get(), 0)
-                .checked_sub(cut.available()),
-            plan.stages.get(1).map(|s| total(
-                s.holders
-                    .split_last()
-                    .map_or(&[][..], |(_, ledger)| ledger)
-                    .iter()
-                    .filter(|h| h.name != "page rounding")
-                    .map(|h| h.least)
-            )),
-            "the counting stage is what the ledger held at the cut"
-        );
         if plan.peak_bytes() > self.budget {
             let all = smallest(self.budget, &|b| plan_at(self.threads, b));
+            // A way forward is admitted before any work too.
             let one = match self.threads {
                 NonZeroUsize::MIN => all.clone(),
-                _ => smallest(0, &|b| plan_at(NonZeroUsize::MIN, b)),
+                _ => {
+                    let first = admitted(input, machine, request, NonZeroUsize::MIN);
+                    smallest(first.saturating_sub(1), &|b| plan_at(NonZeroUsize::MIN, b))
+                }
             };
-            plan.refusal = Some(refused_at_cut(&plan, &all, &one));
+            plan.refusal = Some(refused_at_cut(&plan, &all, &one, !cut.in_adjacency()));
         }
         plan
     }

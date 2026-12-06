@@ -650,7 +650,7 @@ where
         let left = nodes * (4 + 4 + 8)
             + cx.memory.pages().rounding().most(3)
             + fixed_bytes::<T>(cx.threads, cx.tuning, columns.len());
-        let items = Reversed::new(
+        let mut items = Reversed::new(
             out.index,
             out.events,
             writer.sink(),
@@ -661,7 +661,7 @@ where
             cx.tuning.transpose_block,
         )?;
         fill_lists(
-            &items,
+            &mut items,
             out.index.nodes(),
             false,
             (columns.len(), None),

@@ -256,8 +256,15 @@ impl Shape {
         self.block_memory + pieces + self.rounding.most(2)
     }
 
-    /// The mapped rows of `sizes`, and whether the build keeps them when `left` bytes of
-    /// its ledger are free beside the dictionary (`rows::keeps_rows`).
+    /// The blocks the counting pass reads at once on `threads` threads, with the rows
+    /// their pieces map to.
+    fn reading(&self, threads: usize, sizes: Sizes) -> u64 {
+        self.sets(threads)
+            .saturating_mul(self.set(self.piece_rows * sizes.row))
+    }
+
+    /// The mapped rows of `sizes` that the counting pass keeps, when `left` bytes of the
+    /// ledger are free beside its other holders (`rows::keeps_rows`).
     fn mapped(&self, sizes: Sizes, left: u64) -> u64 {
         let cache = self.rows.saturating_mul(sizes.row);
         if self.cache_rows && keeps_rows(cache, left) {
@@ -312,12 +319,28 @@ pub fn needs(sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds
     let resident = resident_least(nodes, largest, sample.blocks <= 1);
     let dictionary = BuildNeed::per_node(RESIDENT, resident);
     let digests = sample.blocks.saturating_mul(8);
-    // A count (`rows::ItemCounts`), and on a directed graph a bit for the isolates.
-    let counts = nodes.saturating_mul(4) + if directed { nodes.div_ceil(64) * 8 } else { 0 };
+    let counts = ItemCounts::bytes_for(nodes, directed);
     let index = BuildNeed::per_node(INDEX, nodes.saturating_mul(INDEX_BYTES));
-    let mapped = shape.mapped(sizes, ledger.saturating_sub(digests + resident));
-    let [identifiers, mut counting, mut filling, mut writing] =
-        before(&shape, sizes, threads, (digests, dictionary, mapped));
+    let beside = digests + resident + shape.reading(threads, sizes) + counts;
+    let mapped = shape.mapped(sizes, ledger.saturating_sub(beside));
+    let working = BuildNeed {
+        name: RESIDENT,
+        least: DICTIONARY_BYTES,
+        most: None,
+        elastic: true,
+    };
+    let [identifiers, mut counting, mut filling, mut writing] = before(
+        &shape,
+        sizes,
+        threads,
+        Through {
+            digests,
+            read: shape.sets(threads).saturating_mul(shape.set(0)),
+            working,
+            dictionary,
+            mapped: [mapped; 2],
+        },
+    );
     counting.needs.push(BuildNeed::per_node(COUNTS, counts));
     counting.arrays += 2;
     let items = sample.rows.saturating_mul(if directed { 1 } else { 2 });
@@ -348,26 +371,38 @@ pub fn needs(sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds
     }
 }
 
-/// The stages of a build of `shape` on `threads` threads with what it holds through
-/// them: the digests, the dictionary's resident part and the mapped rows; each of the
-/// last three to be completed with the holders of the items.
-fn before(
-    shape: &Shape,
-    sizes: Sizes,
-    threads: usize,
-    (digests, dictionary, mapped): (u64, BuildNeed, u64),
-) -> [BuildStage; 4] {
+/// What a build holds through its first stages: the digests, the blocks the dictionary
+/// reads, its working set while it is built and its resident part once it is, and the
+/// mapped rows while the items are counted and while they are sent to their buckets.
+struct Through {
+    digests: u64,
+    read: u64,
+    working: BuildNeed,
+    dictionary: BuildNeed,
+    mapped: [u64; 2],
+}
+
+/// The stages of a build of `shape` on `threads` threads with what it holds `through`
+/// them; each of the last three to be completed with the holders of the items.
+fn before(shape: &Shape, sizes: Sizes, threads: usize, through: Through) -> [BuildStage; 4] {
+    let Through {
+        digests,
+        read,
+        working,
+        dictionary,
+        mapped,
+    } = through;
     let sets = shape.sets(threads);
-    let in_flight = |pieces| sets.saturating_mul(shape.set(pieces));
     let digests = BuildNeed::exact(DIGESTS, digests);
-    let reading = BuildNeed::exact(READING, in_flight(shape.piece_rows * sizes.row));
-    let mapped = BuildNeed::exact(MAPPED, mapped);
+    let reading = BuildNeed::exact(READING, shape.reading(threads, sizes));
     // A block of mapped rows for each piece and each block (`Rows::new`), and the
     // digests and the dictionary: the arrays a page backend rounds.
-    let maps = if mapped.least > 0 {
-        shape.rows.div_ceil(shape.piece_rows.max(1)) + shape.blocks
-    } else {
-        0
+    let maps = |mapped| {
+        if mapped > 0 {
+            shape.rows.div_ceil(shape.piece_rows.max(1)) + shape.blocks
+        } else {
+            0
+        }
     };
     let stage = |name, needs, arrays, before_cut| BuildStage {
         name,
@@ -375,32 +410,34 @@ fn before(
         arrays,
         before_cut,
     };
+    let [counted, filled] = mapped;
     [
         stage(
             "identifiers",
-            vec![
-                BuildNeed::exact(READING, in_flight(0)),
-                digests,
-                BuildNeed {
-                    name: RESIDENT,
-                    least: DICTIONARY_BYTES,
-                    most: None,
-                    elastic: true,
-                },
-            ],
+            vec![BuildNeed::exact(READING, read), digests, working],
             sets + 1,
             true,
         ),
         stage(
             "counting",
-            vec![reading, digests, dictionary, mapped],
-            sets + maps + 3,
+            vec![
+                reading,
+                digests,
+                dictionary,
+                BuildNeed::exact(MAPPED, counted),
+            ],
+            sets + maps(counted) + 3,
             true,
         ),
         stage(
             "filling",
-            vec![reading, digests, dictionary, mapped],
-            sets + maps + 1,
+            vec![
+                reading,
+                digests,
+                dictionary,
+                BuildNeed::exact(MAPPED, filled),
+            ],
+            sets + maps(filled) + 1,
             false,
         ),
         stage("writing", vec![digests, dictionary], 1, false),
@@ -424,14 +461,27 @@ pub struct Cut<'a> {
     pub(super) transposition: Option<u64>,
     pub(super) tuning: Tuning,
     /// What the ledger held at the cut for the digests, the dictionary's resident part
-    /// and the item counts; and what was free.
+    /// and the item counts; what was free; and the ledger in all.
     pub(super) held: Held,
 }
 
+/// What a build does at its cut with the rows its counting pass mapped and kept
+/// ([`Progress::checkpoint`](super::Progress::checkpoint)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MappedRows {
+    /// It keeps them, if it kept them, for the pass that sends the items to their
+    /// buckets.
+    Keep,
+    /// It gives them back: that pass reads the text again, and the room goes to the
+    /// items.
+    GiveBack,
+}
+
 /// What a build's ledger holds at its cut that does not depend on its budget or its
-/// threads, and what was free.
+/// threads, what was free, and the ledger in all.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Held {
+    pub(super) ledger: u64,
     pub(super) digests: u64,
     pub(super) dictionary: u64,
     pub(super) counts: u64,
@@ -469,23 +519,48 @@ impl Cut<'_> {
     }
 
     /// What the build of this input holds on `threads` threads within a ledger of
-    /// `ledger` bytes, stage by stage, as [`needs`](crate::build::needs()) but from what was counted:
-    /// every holder is exact, and the cut of the items is the one the build makes in
-    /// that ledger, with the spill buffers it reserves.
+    /// `ledger` bytes, stage by stage, as [`needs`](crate::build::needs()) but from what
+    /// was counted: every holder is exact, and the cut of the items is the one the build
+    /// makes in that ledger, with the spill buffers it reserves, once it has done with
+    /// the mapped rows what `rows` says. The dictionary's working set is the room it was
+    /// built in, the ledger less the digests: it splits its work by what that room
+    /// leaves, so it is known to work in it, also on fewer threads, but not in less.
+    ///
+    /// # Panics
+    ///
+    /// Never: the build made its own cut of these counts before it gave them, and a cut
+    /// fails only on counts, never on a budget.
     #[must_use]
-    pub fn needs(&self, threads: usize, ledger: u64) -> BuildNeeds {
+    pub fn needs(&self, threads: usize, ledger: u64, rows: MappedRows) -> BuildNeeds {
         let (shape, sizes, held) = (&self.shape, self.sizes, self.held);
-        let mapped = shape.mapped(sizes, ledger.saturating_sub(held.digests + held.dictionary));
-        let dictionary = BuildNeed::exact(RESIDENT, held.dictionary);
-        let [identifiers, mut counting, mut filling, mut writing] =
-            before(shape, sizes, threads, (held.digests, dictionary, mapped));
+        let counts = ItemCounts::bytes_for(u64::from(self.nodes), self.directed);
+        let beside = held.digests + held.dictionary + shape.reading(threads, sizes) + counts;
+        let counted = shape.mapped(sizes, ledger.saturating_sub(beside));
+        let mapped = match rows {
+            MappedRows::Keep => counted,
+            MappedRows::GiveBack => 0,
+        };
+        // The blocks the dictionary reads are given back before it builds its parts.
+        let working = held.ledger.saturating_sub(held.digests);
+        let [identifiers, mut counting, mut filling, mut writing] = before(
+            shape,
+            sizes,
+            threads,
+            Through {
+                digests: held.digests,
+                read: 0,
+                working: BuildNeed::exact(RESIDENT, working),
+                dictionary: BuildNeed::exact(RESIDENT, held.dictionary),
+                mapped: [counted, mapped],
+            },
+        );
         let index = BuildNeed::exact(INDEX, INDEX_BYTES * u64::from(self.nodes));
         counting.needs.push(BuildNeed::exact(COUNTS, held.counts));
         // The cut, in what the ledger has left once the item counts are given back.
         let sets = shape.sets(threads);
         let pieces = shape.piece_rows * sizes.row;
         let reading = ledger.saturating_sub(
-            held.digests + held.dictionary + index.least + mapped + sets * shape.set(pieces),
+            held.digests + held.dictionary + index.least + mapped + shape.reading(threads, sizes),
         );
         let pages = self.text_bytes + pieces + shape.rounding.most(2);
         let work = Work {
@@ -496,7 +571,7 @@ impl Cut<'_> {
             transposition: self.transposition,
             rounding: shape.rounding,
         };
-        let layout = Layout::cut(
+        let cut = Layout::cut(
             self.counts.values().into_iter().flatten(),
             self.nodes,
             usize::try_from(shape.blocks).unwrap_or(usize::MAX),
@@ -504,27 +579,27 @@ impl Cut<'_> {
             (self.events, sizes.costs),
             &self.tuning,
             threads,
-        );
-        // The build that counted these made this cut in its own ledger: it does not fail.
-        let cut = layout.map(|l| l.holders()).ok();
-        let exact = |name, bytes: Option<u64>| BuildNeed::exact(name, bytes.unwrap_or(u64::MAX));
+        )
+        .expect("the build made a cut of these counts")
+        .holders();
         filling.needs.extend([
             index,
-            exact(SPILLS, cut.map(|c| c.spill)),
-            exact(ITEMS, cut.map(|c| c.items)),
+            BuildNeed::exact(SPILLS, cut.spill),
+            BuildNeed::exact(ITEMS, cut.items),
         ]);
         writing.needs.extend([
             index,
             // The heap of the blocks' rows, which the cut does not count as given back.
             BuildNeed::exact(READING, sets * (shape.set(pieces) - pages)),
-            exact(LISTS, cut.map(|c| c.lists)),
-            exact("lists being finished", cut.map(|c| c.finishing)),
+            BuildNeed::exact(LISTS, cut.lists),
+            BuildNeed::exact("lists being finished", cut.finishing),
         ]);
-        // What the ledger held at the cut, the blocks in flight and the mapped rows have
-        // their pages already: the arrays left are the dictionary's working set, the
-        // resident items, each thread's batch, and the reader of a spill file.
+        // The dictionary's room is a part of the ledger, and what the ledger held at the
+        // cut, the blocks in flight and the mapped rows have their pages already: the
+        // arrays left are the resident items, each thread's batch, and the reader of a
+        // spill file.
         let mut stages = [identifiers, counting, filling, writing];
-        for (stage, arrays) in stages.iter_mut().zip([1, 0, 2 + widen(threads), 3]) {
+        for (stage, arrays) in stages.iter_mut().zip([0, 0, 2 + widen(threads), 3]) {
             stage.arrays = arrays;
         }
         let items = self.counts_total();
@@ -551,7 +626,7 @@ impl Cut<'_> {
 }
 
 /// The items a build holds in memory when `room` bytes of its ledger are left beside
-/// the other holders of `filling`, as `Layout::new` cuts them: a sixteenth is kept free
+/// the other holders of `filling`, as `Layout::cut` cuts them: a sixteenth is kept free
 /// of every plan, a quarter of the rest finishes a round, and the rest holds items.
 #[must_use]
 pub fn resident_bytes(room: u64) -> u64 {
