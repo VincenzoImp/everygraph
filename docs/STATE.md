@@ -34,10 +34,11 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
     changes a planned figure) → E2 #669 in three PRs (Fable review on the first).
   - Beside it, no engine: #711 slice 3 → #666 (green nightly, closes #657).
   - CLI lane, serial (cli, lock cli-output): #607 → #701 → #425 → #700's forms.
-  - Beside everything: #609 (gate lock, timing tests), #573 (macOS cells, F1's exit).
+  - Beside everything: #573 (macOS cells, F1's exit).
   - Close window: #332 → #166 → #429.
-- Open: #717 (f2-20, review fixes and a k = 4 experiment); #715 merging (#711 slice 1);
-  #607, #609 and #700 (the preview for the owner) in development.
+- Open: #736 (closes #731, the block starts kept once; in review); E1 = #711 slice 2 and
+  #573 in development. Merged today after the audits: #715, #717, #729, #730, #732, #733,
+  #734, #735 (README true today), #737 (research working files merged or removed).
 - Next in F2, only where F1 does not touch: #721, #566's matrix boxes, #54 boxes 1, 4, 7,
   8, #82 in a gap of the py crate, f2-40's boxes after #717 and E0.
 

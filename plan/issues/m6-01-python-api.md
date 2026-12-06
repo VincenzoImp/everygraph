@@ -7,7 +7,7 @@ labels: type:feature, area:python, P1, risk:low, size:M, later
 
 **Context**
 - This issue was the whole Python API. PR #229 built the first slice (`crates/everygraph-py`: `eg.read`, `eg.open`, `Graph`, Arrow-backed tables, exceptions, progress events) and PR #305 put every whole-graph call through the planner, with `explain()`, `dry_run` and results kept in the graph file. Each description lists its evidence.
-- The review split the rest (plan-diff § 1, M6):
+- The review split the rest (plan-diff in git `02ef002c`, § 1, M6):
   - the 0.1 surface, derived from the registry, with cancellation from another thread and "did you mean": {{#f5-01-python-core}};
   - point queries, k-hop and views in Python: the registry entries of {{#f2-07-expose-kernels}};
   - communities and their levels: {{#m6-10-communities-python}};
