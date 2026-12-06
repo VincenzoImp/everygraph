@@ -26,7 +26,7 @@ fn block_nodes_follow_the_node_count_only() {
 }
 
 /// Each block ends after the most nodes of a block, or after the node whose list takes
-/// it past the entries of that many nodes of average degree, and not before; there are
+/// it past the entries of four times that many nodes of average degree, and not before; there are
 /// at most `blocks(n)`. Tasks are whole blocks, in order, covering every node, whatever
 /// the chunk size; a task of more than one block ends at the first block past its
 /// chunk. On lists of every length, hubs in a row among them, and without entries.
@@ -57,7 +57,7 @@ fn tasks_are_whole_blocks_cut_by_entries() {
             blocks
         });
         let b = ix(block_nodes(n).into());
-        let most = (offsets[ix(n.into())] * b as u64).div_ceil(u64::from(n.max(1)));
+        let most = (offsets[ix(n.into())] * 4 * b as u64).div_ceil(u64::from(n.max(1)));
         let entries = |v: u32| offsets[ix(v.into())];
         assert!(
             expected.len() - 1 <= ix(blocks(n).into()),

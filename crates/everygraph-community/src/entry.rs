@@ -179,7 +179,7 @@ const SCATTER_BLOCK: u64 = 1024 * 24 + 64;
 ///   a level ends (`m4-04-ooc-leiden`);
 /// - the peak of one level ([`node_state`]), at most the nodes of level 0; with the
 ///   buckets of [`SCATTER_BLOCK`] and the framework's partial values of 16 bytes a block,
-///   at most two blocks per 64 nodes (`edge_map::blocks`), at most 1 byte a node more;
+///   at most 1.25 blocks per 64 nodes (`edge_map::blocks`), at most 1 byte a node more;
 /// - a table per worker (`table::Tables`), as large as the most keys a row brings: a
 ///   list of level 0, or a row of a quotient graph, at most the nodes and the entries
 ///   (`m4-19-leiden-thread-budget` makes it independent of the workers);

@@ -289,8 +289,8 @@ fn runs<'a>(s: &Stored, group: &'a [u32]) -> Vec<&'a [u32]> {
 fn reference(s: &Stored, block: u32) -> (u64, u64, u64) {
     let n = (s.offsets.len() - 1) as u32;
     // A reduction block ends after `block` nodes, or after the node whose list takes it
-    // past the entries of `block` nodes of average degree.
-    let most = (s.offsets[n as usize] * u64::from(block)).div_ceil(u64::from(n.max(1)));
+    // past the entries of four times `block` nodes of average degree.
+    let most = (s.offsets[n as usize] * 4 * u64::from(block)).div_ceil(u64::from(n.max(1)));
     let mut scanned = 0.0;
     let mut b = 0;
     while b < n {

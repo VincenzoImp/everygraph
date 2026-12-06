@@ -66,8 +66,8 @@
 //! size or the source (DESIGN D14):
 //!
 //! - **Reduction blocks.** The nodes are cut into fixed blocks of at most
-//!   [`Plan::block_nodes`] nodes, which end early past the entries of that many nodes of
-//!   average degree: a function of the graph's offsets alone, the same for every source.
+//!   [`Plan::block_nodes`] nodes, which end early past the entries of four times that
+//!   many nodes of average degree: a function of the graph's offsets alone, the same for every source.
 //!   One worker adds the values of one block in node order, from [`Reduce::ZERO`]. The
 //!   calling thread then adds the blocks' values in block order. A parallel task holds
 //!   whole blocks (about [`Settings::chunk_entries`] entries). So no reduction follows a
@@ -242,6 +242,11 @@ const MIN_BLOCK: u32 = 64;
 const MAX_BLOCK: u32 = 4096;
 /// About this many full blocks per graph, between the two bounds.
 const BLOCKS: u32 = 4096;
+/// A reduction block ends early past the entries of this many full blocks of nodes of
+/// average degree. Higher ends fewer blocks early: each block costs offset reads, a seek
+/// of the source and a partial value. 4 keeps a block of hubs short on the graphs
+/// measured (#531).
+const HUB_BLOCKS: u64 = 4;
 
 /// Entries of the long lists that `Plan::push_set` holds copied out at a time, if the
 /// longest list of the frontier is shorter: 256 KiB of nodes.
@@ -766,20 +771,23 @@ pub fn block_nodes(n: u32) -> u32 {
         .clamp(MIN_BLOCK, MAX_BLOCK)
 }
 
-/// The most reduction blocks of a graph of `n` nodes, `2 · ⌈n / b⌉ − 1` for blocks of at
-/// most `b` nodes ([`block_nodes`]). Besides the last, a block ends after `b` nodes, at
-/// most `⌊(n − 1) / b⌋` such blocks, or past `b · m / n` of the `m` entries, fewer than
-/// `n / b` such blocks. A driver call holds one partial value per block.
+/// The most reduction blocks of a graph of `n` nodes, `⌈n / b⌉ + ⌈n / 4b⌉ − 1` for blocks
+/// of at most `b` nodes ([`block_nodes`]), so at most `1.25 · ⌈n / b⌉`. Besides the last,
+/// a block ends after `b` nodes, at most `⌊(n − 1) / b⌋` such blocks, or past
+/// `4 · b · m / n` of the `m` entries, fewer than `n / 4b` such blocks. A driver call
+/// holds one partial value per block.
 #[must_use]
 pub fn blocks(n: u32) -> u32 {
-    (2 * n.div_ceil(block_nodes(n))).saturating_sub(1)
+    let b = block_nodes(n);
+    (n.div_ceil(b) + n.div_ceil(HUB_BLOCKS as u32 * b)).saturating_sub(1)
 }
 
 /// The most entries of a reduction block of `source` before its last list: those of
-/// [`block_nodes`] nodes of average degree.
+/// [`HUB_BLOCKS`] times [`block_nodes`] nodes of average degree.
 fn block_entries(source: &impl Source) -> u64 {
     let n = source.nodes();
-    let entries = u128::from(source.entries()) * u128::from(block_nodes(n));
+    let entries =
+        u128::from(source.entries()) * u128::from(block_nodes(n)) * u128::from(HUB_BLOCKS);
     u64::try_from(entries.div_ceil(u128::from(n.max(1)))).unwrap_or(u64::MAX)
 }
 
@@ -1170,8 +1178,8 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         A: Reduce,
     {
         let blocks = ix(self.block_count().into());
-        // An accumulator can be large (two `ExactSum`s are 1.2 KB), and below 2^18
-        // nodes a block is 64 of them.
+        // An accumulator can be large (two `ExactSum`s are 1.2 KB), and a block holds at
+        // most 64 nodes below 2^18 nodes, with at most `blocks(n)` blocks.
         let _held = self.memory.reserve(
             "edge-map partial values",
             MemoryKind::Anonymous,
