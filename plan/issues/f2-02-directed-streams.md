@@ -23,4 +23,4 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - [ ] The no-OOM suite runs each of these kernels streamed on directed generated graphs ({{#m3-10-no-oom-ci}}).
 - [ ] Bytes read per pass recorded for twitter-2010 (directed) streamed under a budget below its edges: each stream read once per pass.
 
-**Depends on** {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}, {{#f2-01-read-mode-residency}}
+**Depends on** {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}, {{#f2-01-read-mode-residency}}, {{#f2-30-representations-by-declaration}}

@@ -3,7 +3,7 @@ title: F1 close: dogfood, simplification pass, mutation audit, report
 milestone: F1 · Foundations
 labels: type:infra, area:foundations, P0, risk:low, size:M
 ---
-**Goal.** F1 ends as every milestone does (CLAUDE.md § 6, § 10): the validation-matrix run that F1's exit criteria name, a dogfood pass, a cleanup and simplification pass, a mutation audit of the code F1 changed, the official window if a number is published, and the report.
+**Goal.** F1 ends as every milestone does (`docs/WORKER.md` § 3, CLAUDE.md § 10): the validation-matrix run that F1's exit criteria name, a dogfood pass, a cleanup and simplification pass, a mutation audit of the code F1 changed, the official window if a number is published, and the report.
 
 **Context**
 - REPORT § 9.1: each milestone ends with the dogfood pass, a cleanup and simplification pass (§ 6.13), the official window and the report.
@@ -14,17 +14,16 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - **Matrix run for the exit:** the validation subset of {{#f1-09-validation-matrix}}, on this host restricted and on the free GitHub runners, on the commit that closes F1. Its result files are the evidence of the exit criteria of {{#f1-00-epic}} (guarantees per cell; regret, steps and gaps recorded). Each failed guarantee is fixed before the close; each large regret or step is an open issue.
 - **Dogfood:** an agent uses the CLI and Python as a user would, on real datasets of the validation subset and the stories of `docs/api-sketch.md` that F1 makes possible (Stories 2 and 8 at least), and files each problem as an issue.
 - **Cleanup and simplification:** `cargo machete`; public items with no caller; duplicated helpers; for each module F1 added or changed, one line: can it be smaller, with fewer types or variants? Each "yes" fixed here or filed.
-- **Mutation audit** of the crates F1 changed or rewrote (the engine, kernels, community, format, cli, py), in the way {{#f0-10-tests}} audits core, io, format and ingest, with format's real gaps as {{#f1-29-verifier-and-resume-checks-tested}} leaves them: each surviving mutant killed or explained, tests that no mutant makes fail rewritten or removed, tests moved to where CLAUDE.md § 6 says.
-- **Official window:** only for numbers that go where CLAUDE.md § 3 requires an official run. F1's exit is on guarantees and in-job ratios, so the window may be empty; the report says so.
+- **Mutation audit** of the crates F1 changed or rewrote (the engine, kernels, community, format, cli, py), in the way {{#f0-10-tests}} audits core, io, format and ingest, with format's real gaps as {{#f1-29-verifier-and-resume-checks-tested}} leaves them: each surviving mutant killed or explained, tests that no mutant makes fail rewritten or removed, tests moved to where `docs/WORKER.md` § 3 says.
+- **Official window:** only for numbers that go where `docs/WORKER.md` § 1 requires an official run. F1's exit is on guarantees and in-job ratios, so the window may be empty; the report says so.
 - **Report** `docs/reports/F1.md`: each exit criterion of {{#f1-00-epic}} with its evidence; what slipped and why; decisions changed; source and test lines per crate.
 
 **Acceptance criteria**
 - [ ] A retrospective by Fable at high effort over F1 (design, code and process: what was built badly or could be done better); each finding fixed or filed as an issue.
-- [ ] An exploratory refresh of the per-kernel comparison (`bench/results/README.md`) through the product path (the CLI and Python with the planner's choices) on a graph of each family (social, web in crawl order, road, R-MAT, many components), interleaved A/B with intervals: it feeds {{#f2-26-architecture-review}} and the order of {{#f2-05-kernel-gaps}}'s arms. The official numbers stay in {{#f2-99-close}}'s window.
 - [ ] The matrix result files under `bench/results/matrix/`, cited by the report for each exit criterion
 - [ ] The dogfood issues filed, linked from the report
 - [ ] `cargo machete` and the unused-public-item check report nothing for product crates
 - [ ] The `missed.txt` of each audited crate, each mutant killed or explained
 - [ ] `docs/reports/F1.md` merged
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-03-node-array}}, {{#f1-04-source-seal}}, {{#f1-05-graph-stats}}, {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}}, {{#f1-34-explain}}, {{#f1-35-ingest-planner}}, {{#f1-36-planner-v2-leftovers}}, {{#f1-08-cli-planner}}, {{#f1-09-validation-matrix}}, {{#f1-10-defects}}, {{#f1-11-plan-hygiene}}, {{#m1-10-graph-families}}, {{#m1-17-chunked-hub-records}}, {{#m2-18-portability-lint-shared}}, {{#m2-33-signed-integer-ids}}, {{#m2-19-allocator-policy}}, {{#m3-34-test-compile-weight}}, {{#f1-14-python-from-registry}}, {{#f1-15-eg-identity-and-results}}, {{#f2-29-tight-registry-bounds}}, {{#f1-26-scheduled-failures-seen}}, {{#f1-29-verifier-and-resume-checks-tested}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-03-node-array}}, {{#f1-04-source-seal}}, {{#f1-05-graph-stats}}, {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}}, {{#f1-34-explain}}, {{#f1-35-ingest-planner}}, {{#f1-39-ingest-holds-what-it-plans}}, {{#f1-36-planner-v2-leftovers}}, {{#f1-08-cli-planner}}, {{#f1-09-validation-matrix}}, {{#f1-10-defects}}, {{#f1-11-plan-hygiene}}, {{#m1-10-graph-families}}, {{#m1-17-chunked-hub-records}}, {{#m2-18-portability-lint-shared}}, {{#m2-33-signed-integer-ids}}, {{#m2-19-allocator-policy}}, {{#m3-34-test-compile-weight}}, {{#f1-14-python-from-registry}}, {{#f1-15-eg-identity-and-results}}, {{#f2-29-tight-registry-bounds}}, {{#f1-26-scheduled-failures-seen}}, {{#f1-29-verifier-and-resume-checks-tested}}, {{#f1-33-nightly-no-oom-green}}, {{#f1-25-cli-python-shared-pieces}}, {{#f1-30-ids-mutation-audit}}, {{#f1-37-explain-preview-gaps}}, {{#f1-38-size-rounding}}, {{#f1-27-pr-runs-what-it-can-break}}

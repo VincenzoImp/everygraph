@@ -81,11 +81,6 @@ impl Style {
         self.pick("—", "-")
     }
 
-    /// `×`.
-    pub(crate) fn times(self) -> &'static str {
-        self.pick("×", "x")
-    }
-
     /// `…`.
     pub(crate) fn ellipsis(self) -> &'static str {
         self.pick("…", "...")
@@ -333,11 +328,6 @@ pub(crate) fn typed(bytes: u64) -> String {
     }
 }
 
-/// `text` as a JSON string.
-pub(crate) fn json_string(text: &str) -> String {
-    serde_json::Value::from(text).to_string()
-}
-
 /// `text` with control characters escaped, so that a name read from a file cannot
 /// move the cursor or change the colours of the terminal.
 pub(crate) fn printable(text: &str) -> String {
@@ -437,7 +427,6 @@ mod tests {
 
     #[test]
     fn text_is_escaped_and_wrapped() {
-        assert_eq!(json_string("a\"b\\c\n\u{1}é"), r#""a\"b\\c\n\u0001é""#);
         assert_eq!(printable("a\u{1b}[31mb\u{9b}é"), "a\\u{1b}[31mb\\u{9b}é");
         let long = "word ".repeat(30);
         let wrapped = wrap("  label     ", 12, long.trim());

@@ -13,10 +13,10 @@ labels: type:feature, area:format, P2, risk:low, size:S, lab-evidence
 
 **Design**
 - Measure `verify --deep` on Friendster: `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 /usr/bin/time -v target/release/everygraph verify --deep friendster.eg`. Compare with a plain sequential read of the same file on the same drive (the drive bound, like for like), and record bytes read, peak memory and the ratio (exploratory).
-- The damage rule in `docs/spec/eg-container.md` § 7 (reading): a failed check in a section of the newest commit is reported as damage of that section, with the stored results that read it; the reader never falls back silently to an older commit. Tests flip several bits per section kind, and in pairs of sections.
+- Tests flip several bits per section kind, and in pairs of sections. The damage rule is in `docs/spec/eg-container.md` § 7 ("Falling back", "Length and padding"): the reader says when it fell back, and `verify` names the lost generation (`lost_generation`, tested in `crates/everygraph-format/tests/verify.rs` and `crates/everygraph-cli/tests/verify.rs`).
 
 **Acceptance criteria**
 - [ ] The Friendster measurement (time against a sequential read, bytes read, peak) in the pull request, exploratory; a gap to the read bound is recorded with its cause
-- [ ] The damage rule in the specification; tests per section kind with several flips and with pairs of damaged sections check that `verify --json` reports damage, never older data
+- [ ] Tests per section kind, with several flips and with pairs of damaged sections, check that `verify --json` reports damage of the section, and that a fallback always carries `lost_generation`
 
 **Pointers.** `glab verify` and `glc checksym` in the lab prototypes.

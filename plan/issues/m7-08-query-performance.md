@@ -22,4 +22,4 @@ labels: type:feature, area:query, P2, risk:medium, size:M, lab-evidence
 - [ ] An interleaved comparison at the source level and at the query level (Python call), stated in each row, compressed with each tier against raw arrays, on orkut, twitter-sym, twitter-2010, Friendster, a web graph and a road graph of the matrix, 1 and 16 threads: neighbours, common neighbours, 3-hop with a limit; recorded in a result file.
 - [ ] ADR 0004's trigger evaluated at its stated level in the official window of {{#f2-99-close}}; if it fires, a new ADR (CLAUDE.md § 5).
 
-**Depends on** {{#f1-03-node-array}}, {{#f1-05-graph-stats}}, {{#f2-07-expose-kernels}}
+**Depends on** {{#f1-03-node-array}}, {{#f1-05-graph-stats}}, {{#f2-07-expose-kernels}}, {{#f2-30-representations-by-declaration}}

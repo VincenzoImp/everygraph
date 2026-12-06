@@ -1,24 +1,20 @@
 ---
-title: Compile weight of the tests: one A/B per remedy on the CI runners
+title: Tests build and run faster with the same coverage: one binary per crate, one size switch, one fixture crate
 milestone: F1 · Foundations
 labels: type:infra, area:foundations, P1, risk:low, size:M
 ---
-**Goal.** The pull-request CI stays within CLAUDE.md § 6's budget by removing compile weight, each remedy kept only on a measured gain.
+**Goal.** Tests cost less to build and run, with the same coverage: one test binary per crate, one size switch, one fixture crate, no duplicate tests. Each change is kept on a measured gain in the time of `tools/gate.sh full` and of the CI jobs (directive § F, `docs/research/process-review-2026-12/directive.md`).
 
-**Context.** The CI build job takes 11–14 minutes and is bound by the CPU: 3,331 s of CPU in 847 s of wall time on four cores (the CI audit of 2026-11-27, GitHub-hosted runners). A few units take most of it: the `everygraph-memtest` library 330 s, the determinism suite's test 293 s, the Leiden test of `everygraph-community` 230 s, the examples 565 s in all. The pull-request CI must stay under 15 minutes (CLAUDE.md § 6), and the build is the part every job waits for.
+**Context.** Build and test cost now sets the speed of the local gate: every merge runs `tools/gate.sh full` on the merge result, and the hosted CI runs every job on pushes to `dev` (CLAUDE.md § 2 and § 4). The CI audit of 2026-11-27 found the build bound by the CPU: 3,331 s of CPU in 847 s of wall time on four cores, with a few units taking most of it (the `everygraph-memtest` library 330 s, the determinism suite's test 293 s, the Leiden test of `everygraph-community` 230 s, the examples 565 s in all). `sccache` is already in `ci.yml`. The 37 tests over 10 s take 77% of test CPU, and the corpus, the stored-graph fixture and the generator have 42 test-side copies.
 
-**Design.** Production Rust projects (rustc, Bevy, Zed) gather integration tests into one binary per crate and cache builds. Method: Each remedy is one interleaved A/B on GitHub's free runners (no paid runners, no self-hosted runner): the same commit with and without it, at least three runs each, `cargo build --timings` for the CPU per unit and the job's wall time.
-- [ ] One test binary per crate (`tests/*.rs` gathered into one `tests/all/main.rs` with modules), for the crates with the most test binaries
-- [ ] Per-crate `opt-level` in the dev and test profiles: 0 for crates whose tests do not need speed, a higher level only where a test needs it
-- [ ] `sccache` with the GitHub Actions cache backend, inside the free cache quota
-- [ ] The heaviest units: what makes them heavy (generic instantiations, large `proptest` strategies, macros), from `--timings` and `cargo llvm-lines`; fewer monomorphizations where a test instantiates a kernel over many types for no added coverage
-- [ ] The examples: built only by the jobs that run them
+**Design.** Production Rust projects (rustc, Bevy, Zed) gather integration tests into one binary per crate. Each change is measured before and after on `tools/gate.sh full` (wall time, on this machine, exploratory) and on the CI job times of a push to `dev`.
+- [ ] One integration-test binary per crate (`tests/all/main.rs` with modules), first for `io`, `format`, `ingest`, `kernels` and `core`. A file keeps its own binary when it sets `#[global_allocator]` or is selected by name in `ci.yml`, `tools/` or `.config/nextest.toml`. Check: the same test count in `cargo nextest list`
+- [ ] One switch `EVERYGRAPH_TIER=pr|nightly|release` in place of today's size switches: the tests over 10 s run at small size in the local gate and at full size on the `dev` batch, before `main` moves
+- [ ] One fixture crate for the corpus, the stored-graph fixture and the generator, in place of the test-side copies
+- [ ] Duplicate tests removed: the same-bits property is tested at five levels; a duplicate goes only when a mutant or seeded bug that it kills is also killed by the test that stays
 
 **Acceptance criteria**
-- [ ] Each remedy is kept or dropped on its A/B, with the runs named in the PR
-- [ ] The build job's CPU time and wall time before and after are in the pull request.
-- [ ] CONTRIBUTING.md "CI" states what was kept.
-
-**Pointers.** CONTRIBUTING.md "CI", rules 3 and 4; `.github/workflows/ci.yml`; `Cargo.toml` profiles.
+- [ ] The time of `tools/gate.sh full` and the CI job times on `dev` before and after each change are in its pull request
+- [ ] `CONTRIBUTING.md` and `docs/WORKER.md` § 5 state the binary, tier and fixture rules that were kept
 
 **Depends on** {{#f0-04-engine-crate}}, {{#f0-10-tests}} (this issue touches the tests of every crate, so it runs after the F0 rework and test audit)

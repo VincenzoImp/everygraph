@@ -6,7 +6,7 @@ labels: type:feature, area:engine, P2, risk:medium, size:M
 **Goal.** `NodeArray` has one shape: one allocation. Its construction refuses a length above the target's limit, and every caller gets a slice without a check that can fail.
 
 **Context**
-- {{#f0-02-one-node-array}} made one per-node type with two shapes: one segment, or several. About 156 sites ask for `as_slice()` or `one_segment` and fail otherwise (F0 retrospective, finding 8). No kernel accepts more than one segment (`kernels/src/edge_map/mod.rs`, the `Segmented` trait), the planner refuses first, and only wasm32 above 1 GiB can make one: a tier planned at {{#m9-01-browser-tier}}.
+- {{#f0-02-one-node-array}} made one per-node type with two shapes: one segment, or several. About 119 sites ask for `as_slice()` or `one_segment` and fail otherwise (F0 retrospective, finding 8). No kernel accepts more than one segment (`kernels/src/edge_map/mod.rs`, the `Segmented` trait), the planner refuses first, and only wasm32 above 1 GiB can make one: a tier planned at {{#m9-01-browser-tier}}.
 - ADR 0002 records the measurements of segmented arrays (`SegVec` 0.97–1.02× of `Vec` with 1 GiB segments on PageRank; union–find 1.47–1.56× with segments).
 - One-variant `Placement` (ADR 0034) stays: 15 lines, kept on purpose.
 - An input of {{#f2-26-architecture-review}}: the per-node array is part of what that review checks before the formats freeze.
@@ -18,6 +18,6 @@ labels: type:feature, area:engine, P2, risk:medium, size:M
 - [ ] A test asks for a length above the target's limit (on wasm32 in the wasm job, and on 64-bit through a stated limit) and gets the refusal, not a panic.
 - [ ] The determinism grid gives the same hashes before and after.
 - [ ] ADR 0002 and `docs/DESIGN.md` amended.
-- [ ] `SegVec` reserves its segment table (40 B an entry, room for 4 at the first push: 160 B a kept `SegVec`, outside the ledger today; found in the check of PR #706: about 1 KB of k-core's heap above its budget), and the scratch pool `Mutex<Vec<W>>` of `edge_map` is reserved or bounded
+- The box on `SegVec`'s segment table and the scratch pool of `edge_map` moved to {{#m3-32-kernel-memory-bounds}} (2026-12-06): memory outside the ledger is a no-OOM finding.
 
 **Depends on** {{#f1-03-node-array}}

@@ -21,19 +21,18 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 
 **Acceptance criteria**
 - [ ] `everygraph ingest --json` reports its actual figures as the schema requires (`peak_memory_bytes` and the run facts, `untracked_peak_bytes` included); today it reports none, so the counted allocator's figure reaches ingest only through Python (found with PR #594).
-- [ ] `everygraph run` plans every call through the engine's planner, and a plan it admits is never refused during its run: today `run components` on usa-road-d-ny at `--memory 4MB` fails while opening the graph, while the engine's plan names 26,102,501 bytes and runs there (moved from {{#f1-07-planner-v2}}, PR #578); a test runs every registry call through the CLI at the smallest budget its plan names.
+- [x] `everygraph run` plans every call through the engine's planner, and a plan it admits is never refused during its run: before, `run components` on usa-road-d-ny at `--memory 4MB` was accepted and then failed while opening the graph, while the engine's plan names 26,102,501 bytes and runs there (moved from {{#f1-07-planner-v2}}, PR #578; review of PR #551); a test runs every registry call through the CLI at the smallest budget its plan names (PR #654: `cli/tests/commands.rs`, `every_call_runs_at_the_smallest_budget_its_plan_names`).
 - [ ] `everygraph ingest --threads N` uses at most N threads, as its help says: when the budget cannot hold one block in flight per thread, the plan chooses fewer threads instead of refusing and suggesting `--threads 1` (found in PR #576).
 - [ ] The `degrees` entry declares `weight` (with D-17) and a row selection by nodes, so Python's `degrees` override in `_graph.py` and the `rows=` argument of `Graph.run` go (left by PR #568).
-- [ ] `everygraph run communities GRAPH` runs Leiden from its registry entry ({{#f3-01-leiden-registry}}, PR #562), with the entry's parameters and facts, and no code for it in `crates/everygraph-cli`.
-- [ ] `rg 'Compressed::mapped|Operation::' crates/everygraph-cli/src` finds nothing; the CLI has no code per operation
-- [ ] A toy operation registered in a test appears in `everygraph run --help`, the completions and the JSON usage with no CLI code (a test)
+- [x] `everygraph run communities GRAPH` runs Leiden from its registry entry ({{#f3-01-leiden-registry}}, PR #562), with the entry's parameters and facts, and no code for it in `crates/everygraph-cli` (PR #654: no Leiden code in `cli/src`).
+- [x] `rg 'Compressed::mapped|Operation::' crates/everygraph-cli/src` finds nothing; the CLI has no code per operation (PR #654)
+- [x] A toy operation registered in a test appears in `everygraph run --help` and the JSON usage with no CLI code (PR #654: `operations::tests::a_new_entry_is_a_new_subcommand`). The completions moved to {{#m8-12-cli-rest}} (2026-12-06)
 - [ ] `everygraph --json-usage` (or the name `docs/api-sketch.md` § 5 fixes) prints every operation with its parameters; `docs/tools/check_api_sketch.py` checks `docs/api-sketch.md` § 6 against it
 - [ ] For each operation, CLI and Python give the same result bits and the same plan on the same file and budget (a test over the registry)
-- [ ] D-16: `run pagerank`, `run kcore` and `run bfs --direction in` and `both` work on a directed file with in-lists (CLI tests)
+- [x] D-16: `run pagerank`, `run kcore` and `run bfs --direction in` and `both` work on a directed file with in-lists (CLI tests; PR #654: `a_directed_file_runs_what_reads_its_in_lists`)
 - [ ] D-17: on a graph with a weight column, `run pagerank` uses it, `--no-weight` ignores it, and `run degrees` reports the `weighted` column (CLI tests)
-- [ ] `--dry-run` and `explain` print the plan of {{#f1-34-explain}}
-- [ ] A plan admitted by the command line is never refused during its run: today `everygraph run components` on usa-road-d-ny at `--memory 4MB` is accepted and then refused mid-run (found in the review of PR #551); a test runs every registry call at the smallest budget its plan names, through the CLI.
-- [ ] Admission lives in the engine: `Plan::admit(root) -> Grant` is the only claim arithmetic; Python, the bench and the command line call it (`rg budget_of` finds no copy).
+- [x] `--dry-run` and `explain` print the plan of {{#f1-34-explain}} (PR #654; the golden transcripts of PRs #673 and #674)
+- [x] Admission lives in the engine: `Plan::admit(root) -> Grant` is the only claim arithmetic; Python, the bench and the command line call it (`rg budget_of` finds no copy; PR #654). The point queries' own claim arithmetic (`everygraph-query/src/graph.rs`, `admit`) is a box of {{#f2-07-expose-kernels}}.
 
 **Design reference.** `docs/api-sketch.md` § 2.4, § 5.1–5.4; `docs/ux-contract.md` § 2 (generated help), § 3 and § 6; `design/preview/cli.md`; `design/preview/choices.md` (threads). Names and option spellings stay as approved. The JSON usage command is a new user-visible element, recorded in `design/DECISIONS.md`.
 
@@ -43,7 +42,7 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 *Left after slice 1:*
 - Criterion 1, `ingest --json` with its run facts, and criterion 3, `ingest --threads N`: the ingest plan of the CLI moves to the engine with {{#f1-35-ingest-planner}}.
 - Criterion 4, `degrees` with `weight` and a row selection: a change of the entry and of Python's `degrees`.
-- Criterion 7, the completions: no approved design says how they are asked for (a command, an option, a file installed); a preview or a row of `design/DECISIONS.md` comes first. The help and the JSON usage part is done (`operations::tests::a_new_entry_is_a_new_subcommand`).
+- Criterion 7, the completions: moved to {{#m8-12-cli-rest}}. No approved design says how they are asked for (a command, an option, a file installed); a preview or a row of `design/DECISIONS.md` comes first.
 - Criterion 8, `docs/tools/check_api_sketch.py` against `--json-usage`: the docs check would need the built command.
 - Criterion 9, the same bits and plan from the CLI and Python on each operation. The CLI's plan counts what the command holds beside the graph for the whole call (the dictionary's resident part, the rows it prints after the run), which a Python call does not count: the test compares the plans net of these, or Python counts its dictionary too.
 - Criterion 11, D-17: `pagerank` reading the weight column and `degrees`' `weighted` column need the operations to read weight columns; until then a weight column, declared or named, is `Unsupported` with the way forward `--no-weight`, as in Python.
@@ -55,4 +54,4 @@ The result type is {{#f1-02-result-model}}'s `Table`: the CLI's table, JSON rows
 - On a terminal, `--top N` holds the text of all `N` rows to align them, outside the ledger; the plan counts one batch. A terminal shows few rows, so this is small unless `N` is large; the aligned form gets a bound on `N` or counts it.
 - The plan block before a long run (P-3), and `explain`'s text without parentheses, come with the text form of {{#f1-34-explain}}.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-34-explain}}, {{#f1-18-registry-shape}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-34-explain}}, {{#f1-18-registry-shape}}, {{#f1-35-ingest-planner}}

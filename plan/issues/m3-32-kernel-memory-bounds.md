@@ -6,7 +6,7 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 **Goal.** Every byte a kernel holds that grows with the graph is reserved, and each registry entry's counted memory is a tight bound, so the planner neither lets a run exceed its budget nor refuses a budget that would work.
 
 **Context**
-- *Allocations outside the budget:* BFS's `levels` (8 B a level, O(n) on a path), the per-chunk root vectors in `components::number`, `decode_all`'s pieces, the edge-map task lists, and the stack of every thread `par::with_threads` starts.
+- *Allocations outside the budget:* BFS's `levels` (8 B a level, O(n) on a path), `decode_all`'s pieces, the edge-map task lists, and the stack of every thread `par::with_threads` starts.
 - *Loose bounds:* on lj and orkut at 16 threads, runs reserve 0.65–0.66 of the bound for components and 0.59–0.67 for k-core (PR #249 corpus). A budget between the need and the bound is refused.
 - *No bound:* strong components hold the (node, source) pairs their searches find, up to nodes × sources (`crates/everygraph-kernels/src/scc.rs`; cliff C14). Their plan says it is not a bound (`Plan::bounded`); the refusal names no smallest budget (PR #305).
 - After {{#f1-01-engine-registry}}, these bounds are the counted work of each registry entry (state bytes per node and per entry per holder).
@@ -15,13 +15,17 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 
 **Scope**
 - [ ] Reserve, or remove, each allocation above; a pool's thread stacks counted once per pool.
-- [ ] `components::number` in memory that does not grow with the component count.
-- [ ] k-core's buckets and frontiers bounded by what they hold together, not each by every node.
+- [x] `components::number` in memory that does not grow with the component count (PR #596: `components.rs::number` writes the roots and the size counts into the numbers' array; its holder is exact, `exact_holders_equal_what_runs_reserve`).
+- [x] k-core's buckets and frontiers bounded by what they hold together, not each by every node (PRs #595, #662 and #706: `kcore/entry.rs` has one exact holder, "degrees, cores, frontier and buckets", `8n + (Buckets::NODE_SETS + 3) · node_set`).
 - [ ] Strong components bounded: the pairs a round can hold, or a round cut to what the budget leaves, so their plan is bounded and the refusal names a smallest budget.
+- [ ] `SegVec` reserves its segment table (40 B an entry, room for 4 at the first push: 160 B a kept `SegVec`, outside the ledger today; found in the check of PR #706: about 1 KB of k-core's heap above its budget), and the scratch pool `Mutex<Vec<W>>` of `edge_map` is reserved or bounded
+- [ ] Triangles on a directed graph (the projection and `use_direction=True`): the bound charges 4 or 5 bytes per out-entry, but the forward entries are pairs, so on a fully reciprocal graph it is up to 2× the use (review of PR #638, NIT 7). Tighten it from a count known before the run, or state it in the entry's doc (moved from {{#f2-29-tight-registry-bounds}}, closed with this box open).
+- [ ] Triangles' oriented lists, k-core's long lists and strong components' pairs get a checkpoint in their registry entries, and the planner's own holders (`partial values`, `read buffers`, `page rounding`) get a `least` for `explain` ({{#f1-36-planner-v2-leftovers}}, leftover 5b; first given to {{#f2-29-tight-registry-bounds}}, closed)
 - [ ] A counting-allocator check that each run's heap stays within its plan's peak plus a fixed slack, on the corpus.
 
 **Acceptance criteria**
-- [ ] k-core's entry counts its bucket memory with the `Buckets` bound (at most one copy per bucket, 33 buckets: 132 B per node; PR #548), not one copy per node; SSSP's entry (when f2-07 adds it) declares the same bound, so a tight budget refuses before the work.
+- [x] k-core's entry counts its buckets as `Buckets::NODE_SETS` node sets (PR #662).
+- [ ] SSSP's entry, when {{#f2-07-expose-kernels}} adds it, declares the same bound, so a tight budget refuses before the work.
 - [ ] Every run of the corpus holds at most its plan's peak plus the fixed slack (counting allocator).
 - [ ] Reserved ÷ planned is recorded per kernel on lj, orkut and one graph of another family; each loose bound has its cause written in the registry entry.
 - [ ] Strong components refuse with a smallest budget, and that budget runs.

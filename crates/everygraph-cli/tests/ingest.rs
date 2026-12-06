@@ -208,11 +208,11 @@ fn a_budget_that_cannot_hold_the_build_is_refused_before_any_work() {
 }
 
 /// P-14: a build refused on its threads names the least on one thread too, and a budget
-/// that holds that least but not the one of all its threads offers `--threads 1`, which
-/// completes (review of #689, M2: 250,000 rows `i i+1000000` at 50 MB on 8 threads).
-/// That budget reaches the build's cut, and is refused there (P-22): with
-/// `when: "checkpoint"`, the exact smallest budget, at which the build completes, and
-/// nothing written.
+/// that holds that least but not the one of all its threads is refused before any work,
+/// with `--threads 1` first, which completes (review of #689, M2: 250,000 rows
+/// `i i+1000000` at 50 MB on 8 threads). The least of all its threads reaches the build's
+/// cut, and is refused there (P-22): with `when: "checkpoint"`, the exact smallest budget,
+/// at which the build completes, and nothing written.
 #[test]
 fn a_refused_build_offers_one_thread_and_that_way_completes() {
     let dir = dir("one-thread");
@@ -248,9 +248,15 @@ fn a_refused_build_offers_one_thread_and_that_way_completes() {
     );
     let (one, all) = (needs(&ways[0]), needs(&ways[1]));
     assert!(one < all, "{document}");
-    // Above the least before the cut on all the threads, and below the smallest budget.
+    // Between the two, what the build holds until its cut fits on all the threads, and
+    // what it holds after does not: its cut would refuse it (D27).
     let between = format!("{}B", one + (all - one) * 3 / 4);
     let (out, document) = ingest(&between, "8");
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert!(document.get("when").is_none(), "{document}");
+    assert_eq!(document["ways_forward"][0]["command"], "--threads 1");
+    assert!(stderr(&out).contains("Not enough memory for this step."));
+    let (out, document) = ingest(&format!("{all}B"), "8");
     assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
     schema::check("error", &document).unwrap_or_else(|e| panic!("{e}: {document}"));
     assert_eq!(document["when"], "checkpoint", "{document}");
@@ -363,7 +369,7 @@ fn a_dry_run_prints_the_plan_and_writes_nothing() {
     assert!(!plan.to_string().contains("seconds") && plan["machine"].get("storage").is_none());
     let mut misspelt = plan.clone();
     misspelt["machine"]["memroy_bytes"] = 1.into();
-    assert!(schema::AHEAD_OF_CODE.contains(&"plan") || schema::check("plan", &misspelt).is_err());
+    assert!(schema::check("plan", &misspelt).is_err());
     assert_eq!(plan["fits"], true);
     assert!(plan["refusal"].is_null());
     assert_eq!(plan["input"]["rows"]["value"], 100.0 + 6.0);
@@ -386,6 +392,50 @@ fn a_dry_run_prints_the_plan_and_writes_nothing() {
     schema::check("plan", &plan).unwrap_or_else(|e| panic!("{e}: {plan}"));
     assert_eq!(plan["fits"], false);
     assert_eq!(plan["refusal"]["error"], "InsufficientBudget");
+
+    // The least it names is the smallest budget admitted before any work; one byte less
+    // is refused. Admitted, the build is decided at its cut: until then it holds its
+    // budget, the peak's value and high end, and the text's `needs peak` (P-7, D27).
+    let dry = |budget: u64, json: bool| {
+        let memory = budget.to_string();
+        let mut args = vec!["ingest", "edges.txt", "--dry-run", "--threads", "1"];
+        args.extend(["--memory", &memory]);
+        if json {
+            args.push("--json");
+        }
+        run(&dir, &args)
+    };
+    let refused: serde_json::Value = serde_json::from_slice(&dry(1_000_000, true).stdout).unwrap();
+    let least = refused["refusal"]["needs_bytes"].as_u64().unwrap();
+    let refused = dry(least - 1, true);
+    assert_eq!(refused.status.code(), Some(4), "{}", stderr(&refused));
+    let plan: serde_json::Value = serde_json::from_slice(&dry(least, true).stdout).unwrap();
+    schema::check("plan", &plan).unwrap_or_else(|e| panic!("{e}: {plan}"));
+    assert_eq!(plan["fits"], true);
+    let peak = &plan["estimate"]["peak_memory_bytes"];
+    assert_eq!(
+        (&peak["value"], &peak["high"]),
+        (&least.into(), &least.into())
+    );
+    assert!(peak["low"].as_u64().unwrap() <= least, "{plan}");
+    let text = String::from_utf8_lossy(&dry(least, false).stdout).into_owned();
+    let figure = |label: &str| {
+        let line = text
+            .lines()
+            .find(|l| l.trim_start().starts_with(label))
+            .unwrap();
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let at = words.iter().position(|w| w.parse::<f64>().is_ok()).unwrap();
+        let scale = match words[at + 1] {
+            "kB" => 1e3,
+            "MB" => 1e6,
+            "GB" => 1e9,
+            unit => panic!("{unit} in {line}"),
+        };
+        words[at].parse::<f64>().unwrap() * scale
+    };
+    let (budget, needs) = (figure("budget"), figure("needs"));
+    assert!((needs - budget).abs() <= budget * 0.05, "{text}");
     only(&dir, &["edges.txt"]);
 }
 
@@ -397,6 +447,27 @@ fn a_compressed_input_gives_the_same_graph() {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     gz.write_all(text.as_bytes()).unwrap();
     std::fs::write(dir.join("packed.txt.gz"), gz.finish().unwrap()).unwrap();
+    // A compressed input is not sampled before its plain copy: its plan is a model's.
+    let out = run(&dir, &["ingest", "packed.txt.gz", "--dry-run", "--json"]);
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    schema::check("plan", &plan).unwrap_or_else(|e| panic!("{e}: {plan}"));
+    assert_eq!(plan["input"]["compression"], "gzip");
+    // What rests on the rows claims no range: a figure of the input not read is the
+    // model's, from 0 to no bound (P-7).
+    let open = |e: &serde_json::Value| {
+        assert_eq!(e["basis"], "model", "{plan}");
+        assert_eq!(e["low"].as_f64(), Some(0.0), "{plan}");
+        assert_eq!(e["high"].as_f64(), Some(u64::MAX as f64), "{plan}");
+    };
+    open(&plan["input"]["rows"]);
+    open(&plan["detected"]["ids"]["distinct"]);
+    open(&plan["estimate"]["scratch_bytes"]);
+    open(&plan["estimate"]["output_bytes"]);
+    let distinct = plan["detected"]["ids"]["distinct"]["value"]
+        .as_f64()
+        .unwrap();
+    assert!(distinct > 0.0, "{plan}");
+    assert_eq!(plan["estimate"]["peak_memory_bytes"]["basis"], "model");
     for input in ["edges.txt", "packed.txt.gz"] {
         let out = run(&dir, &["ingest", input]);
         assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
