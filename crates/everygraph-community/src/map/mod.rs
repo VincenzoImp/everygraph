@@ -11,9 +11,11 @@
 //!   smallest cover), each community of T in the group that holds most of its nodes.
 //! - **Below T**, every region of more than `leaf` nodes is split again by Leiden on
 //!   its own induced subgraph, with its own null model ([`MapOptions::region_objective`]),
-//!   until regions are that small or Leiden finds one community. Each region is solved
-//!   alone, with the run's seed, so its split depends only on its subgraph: not on the
-//!   rest of the graph, its id or the order of the work.
+//!   until regions are that small. A region where Leiden finds one community is cut
+//!   into bins of consecutive nodes in a breadth-first order of its subgraph, each a
+//!   subcommunity of at most `leaf` nodes. Each region is solved alone, with the run's
+//!   seed, so its split depends only on its subgraph: not on the rest of the graph, its
+//!   id or the order of the work.
 //! - **Tails:** a region with more than `F` children keeps its `F − 1` largest and one
 //!   aggregate of the others, "+N smaller communities". The communities without an
 //!   edge are one aggregate of their own under the root.
@@ -56,8 +58,9 @@ pub enum Kind {
     Super,
     /// A community of the partition.
     Community,
-    /// A part of a community, found by splitting it again for the map: a subdivision
-    /// made for readability, never a community of the partition.
+    /// A part of a community, found by splitting it again for the map, or a bin of a
+    /// region that Leiden cannot split: a subdivision made for readability, never a
+    /// community of the partition.
     Subcommunity,
     /// The smaller children of one parent shown as one region, "+N smaller
     /// communities". An aggregate inside an aggregate is not drawn.
@@ -97,7 +100,7 @@ pub struct MapOptions {
     /// The target fan-out: no region has more children than its end, and [`Shape`]
     /// reports the share of parents inside it. 8 to 64 by default.
     pub fan_out: RangeInclusive<u32>,
-    /// Regions of more nodes than this are split again; 64 by default.
+    /// The most nodes of a leaf: regions of more nodes are split again; 64 by default.
     pub leaf: u32,
     /// What Leiden maximizes when it splits a region: the Reichardt–Bornholdt form at
     /// resolution 1 with the region's own null model. [`Objective::Modularity`], the
@@ -160,8 +163,9 @@ pub struct Shape {
     pub super_resolution: Option<f64>,
     /// Rounds of splits below the partition.
     pub rounds: u32,
-    /// Leaves above the leaf size that Leiden could not split, and their nodes.
-    pub unsplit: (u32, u64),
+    /// Regions above the leaf size that Leiden could not split, so cut into bins, and
+    /// their nodes.
+    pub binned: (u32, u64),
     /// Nodes with an aggregate on their path from the root.
     pub under_aggregate: u64,
     /// The modularity of the top level as drawn: the root's children, each aggregate
@@ -405,12 +409,12 @@ pub fn build<S: Source>(
         use_direction: false,
         ..options.leiden
     };
-    let rounds = split::split(
+    let done = split::split(
         source,
         memory,
         settings,
         &sub,
-        options.leaf,
+        (options.leaf, fan_out),
         &mut tree,
         leaf.whole_mut(),
         first,
@@ -420,8 +424,9 @@ pub fn build<S: Source>(
         target: options.fan_out.clone(),
         cover,
         super_resolution: resolution,
-        rounds,
-        ..measure(source, memory, settings, &tree, leaf.whole(), options.leaf)?
+        rounds: done.rounds,
+        binned: done.binned,
+        ..measure(source, memory, settings, &tree, leaf.whole())?
     };
     Ok(MapTree {
         parent: tree.parent,
@@ -471,7 +476,6 @@ fn measure<S: Source>(
     settings: Settings,
     tree: &Tree,
     leaf: &[u32],
-    leaf_size: u32,
 ) -> Result<Shape, Error> {
     let r = tree.len() as usize;
     let kids = Children::new(memory, &tree.parent)?;
@@ -494,21 +498,15 @@ fn measure<S: Source>(
         }
     }
     let mut fan_out = SegVec::new(memory, "map fan-out");
-    let (mut unsplit, mut under_aggregate, mut depth) = ((0, 0), 0, 0);
+    let (mut under_aggregate, mut depth) = (0, 0);
     for x in 0..tree.len() {
         let children = kids.of(x).len();
         let (d, _, under) = at[x as usize];
         depth = depth.max(d);
         if children > 0 {
             fan_out.try_push(u32::try_from(children).expect("a fan-out"))?;
-        } else {
-            let nodes = u64::from(tree.nodes[x as usize]);
-            if nodes > u64::from(leaf_size) {
-                unsplit = (unsplit.0 + 1, unsplit.1 + nodes);
-            }
-            if under {
-                under_aggregate += nodes;
-            }
+        } else if under {
+            under_aggregate += u64::from(tree.nodes[x as usize]);
         }
     }
     if let Some(values) = fan_out.as_mut_slice() {
@@ -524,7 +522,7 @@ fn measure<S: Source>(
         cover: 0,
         super_resolution: None,
         rounds: 0,
-        unsplit,
+        binned: (0, 0),
         under_aggregate,
         top_modularity: modularity(source, memory, settings, top.whole(), 1.0)?,
     })

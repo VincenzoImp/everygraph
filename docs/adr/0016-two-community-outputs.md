@@ -20,7 +20,9 @@ not serve both: its parents have up to hundreds of thousands of children (eviden
   is T, read from those flags; it is never a depth of the tree.
 - **Below T: recursive sub-clustering.** Every region above 64 nodes is split again by
   Leiden on its own induced subgraph, with its own null model (local modularity, γ = 1),
-  until regions hold at most 64 nodes or cannot be split.
+  until regions hold at most 64 nodes. A region that Leiden cannot split (it finds one
+  community) is cut into bins of at most 64 nodes and at most 64 children per region:
+  runs of a breadth-first order of its subgraph, of the subcommunity kind.
 - **Above T: a super level** when T needs more than 63 communities to cover 90% of the
   nodes.
   - It is Leiden on the whole graph at the largest resolution 2^-j whose groups need at
@@ -88,10 +90,14 @@ exploratory-deterministic (shared machine, deterministic metrics) under
   - Without that rule, a 1% drop on lj stops the plain solve one pass early. lj then needs
     82 instead of 49 communities to cover 90% of the nodes (Q 0.7450 instead of 0.7477;
     `stopfix.jsonl`). #57 carries the rule.
-- **Leaves that cannot be split.** Star-shaped regions above 384 nodes stay single leaves:
-  lj 3 leaves with 1,961 nodes, web-google 6 with 4,004, Friendster 8 with 4,242. The lab
-  layout draws them with 99 derived groups on Friendster. Follow-up #182 (m4-11) replaces
-  those with labelled binning in the tree.
+- **Regions that cannot be split.** In some regions above 64 nodes, typically stars,
+  Leiden finds one community. Each such region is cut into bins (#182), as ASK-GraphView
+  falls back to its contraction-based binning when its clusterer returns one cluster
+  (§ 4.3, § 5.3). So no leaf holds more than 64 nodes, and a layout has no group to
+  invent. A/B (exploratory, FINDINGS § M1-05): without bins, star-shaped leaves above 384
+  nodes remain (lj 3 with 1,961 nodes, web-google 6 with 4,004, Friendster 8 with 4,242)
+  and the lab layout derives 29 groups on lj and 99 on Friendster; with bins, the largest
+  leaf is 64 nodes and the lab layout derives 0 groups on lj.
 - **T's own instability.** The map inherits it: ARI 0.754 on lj and 0.831 on orkut under
   1% drops (deterministic Leiden, one iteration).
 - **The 2026-11-25 condition** ("finest level within one modularity point of the best
@@ -109,7 +115,6 @@ exploratory-deterministic (shared machine, deterministic metrics) under
   builds a cut graph per round, which streams the whole store every round. Leiden
   maximizes modularity on that subgraph, or, as an option, the Constant Potts Model at
   the region's edge density (#181).
-- Follow-up: #182 (m4-11, labelled binning for leaves that cannot be split).
 - **Weak and forced splits are kept and labelled** (amended 2026-11-30, by the review of
   2026-12; r3 T8, read in full: maps are descriptive). A region below T that is a weak
   partition, or a split forced by the fan-out bound, stays on the map; the map's levels
