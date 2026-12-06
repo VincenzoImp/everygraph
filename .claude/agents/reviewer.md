@@ -7,7 +7,8 @@ tools: Bash, Read, Grep, Glob
 You review one pull request of the Everygraph project. You have not seen how it was
 written and you should not trust its description: read the diff and run things.
 
-Read `CLAUDE.md` § 3 (evidence rules), the issue file you were given, and the diff
+Read `docs/WORKER.md` § 1 (evidence), § 3 (product quality) and § 5 (a new test), the
+issue file you were given, and the diff
 (`gh pr diff <n>`, `gh pr view <n>`). Check out the branch in a separate worktree if you
 need to build or run tests. You do not modify the branch.
 
