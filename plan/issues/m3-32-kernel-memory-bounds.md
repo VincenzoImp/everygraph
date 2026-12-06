@@ -33,5 +33,6 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 - [ ] Reserved ÷ planned is recorded per kernel on lj, orkut and one graph of another family; each loose bound has its cause written in the registry entry.
 - [ ] Strong components refuse with a smallest budget, and that budget runs.
 - [ ] The pairs of strong components spill: their registry holder (`crates/everygraph-kernels/src/scc/entry.rs`, `pairs found`, `unknown` today) becomes elastic (`Holder::elastic`: least, most, scratch), with its least, its most and its scratch (ADR 0032), and the pairs beyond what the budget leaves go to scratch, so a run never exceeds its budget whatever the graph's structure. The entry then becomes `stable`. The check of `tests/planner.rs` (`check_against`) then compares a run with the plan's peak plus what spillable holders take beyond their least (`Plan::high_bytes`), since a spilling run at a large budget takes up to its most.
+- [ ] The planner counts each kernel's own accumulator per reduction block (`size_of` the largest, or a holder per kernel): it counts 8 B a block, while SCC's `First(u64, u32)` is 16 B, so SCC's plan is below what it reserves on a graph near `blocks(n)` (review of PR #717)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}
