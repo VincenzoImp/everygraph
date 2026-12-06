@@ -17,10 +17,10 @@ Left to this slice by slices 2, 3 and 5 (sentences of {{#f1-07-planner-v2}} 2b, 
 6. **Expert overrides** (`Force`: regime, read mode, threads, raw tier): off by default, always shown by `explain`.
 7. **`explain`** before a run: the stages and their holders with `least` and `most`, derived representations to build, regime, read mode and its reason, counted passes. After a run, the measured rates of {{#f1-06-measured-rates}} when they exist. No seconds. A refusal offers two budgets: the smallest (the plan at one thread) and the budget for the default thread count, because the smallest gives the slowest run.
 
-**Acceptance criteria**
-- [ ] `explain` lists each stage of a call and its holders with `least`, `most` and `elastic`, for Leiden too ({{#f3-01-leiden-registry}}).
-- [ ] A refusal offers two budgets: the smallest (one thread) and the budget for the default thread count, in text and JSON, to the approved preview (slice 6).
-- [ ] `explain` before a run shows stages, holders with `least` and `most`, derived representations, regime, read mode with its reason, counted passes; no seconds (a snapshot test of text and JSON forms, to the preview the owner approved)
+**Acceptance criteria** (met in #673 and #674; the cases the preview has no form for are {{#f1-37-explain-preview-gaps}})
+- [x] `explain` lists each stage of a call and its holders with `least`, `most` and `elastic`, for Leiden too ({{#f3-01-leiden-registry}}).
+- [x] A refusal offers two budgets: the smallest (one thread) and the budget for the default thread count, in text and JSON, to the approved preview (slice 6).
+- [x] `explain` before a run shows stages, holders with `least` and `most`, derived representations, regime, read mode with its reason, counted passes; no seconds (a snapshot test of text and JSON forms, to the preview the owner approved)
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6 (fields, text form, refusal, machine-readable form), P-11 (the default budget) and P-22 (the checkpoint refusal), `docs/api-sketch.md` § 3.9 (`Plan`) and Story 8 (an operation that does not fit), `design/preview/cli.md`. The plan gains holders, read mode and its reason, as the `design/DECISIONS.md` row of 2026-11-30 records; the PR updates the ux-contract and api-sketch sections to match. The text of stages, holders and the two-line refusal needs a preview first (slice 6).
 
