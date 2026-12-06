@@ -16,7 +16,7 @@
 # pull request (one that does not apply is left out); the gate on the result. Green and
 # origin/dev still at the tip: `gh pr merge --squash --match-head-commit` in the same
 # order, with the squash rule of docs/STATE.md (the title and the number; a body with only
-# the pull request's own closing keywords), then the tree of origin/dev must be the
+# the pull request's own closing keywords), and tools/start.sh --release of each branch, then the tree of origin/dev must be the
 # tested tree, or the script stops and runs the gate on origin/dev. Red: a batch is
 # tested again as halves, so that only the failing pull requests stay out.
 #
@@ -207,6 +207,7 @@ for l in "${accepted[@]}"; do
   done
   if [ $ok = 0 ]; then say "gh pr merge $l failed: $out"; rest+=" unmerged $l"; status=1; break; fi
   merged+=("$l")
+  tools/start.sh --release "${branch[$l]}" 9>&- >&2 || say "tools/start.sh --release ${branch[$l]} failed"
   for id in $(gh run list --branch "${branch[$l]}" -L 50 --json databaseId,status \
     -q '.[] | select(.status != "completed") | .databaseId'); do
     gh run cancel "$id" >/dev/null 2>&1 || true
