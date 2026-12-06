@@ -6,115 +6,47 @@
   Everygraph
 </h1>
 
-**Every graph, every size, every machine.** One engine to ingest, analyze, query and map
-graphs on a single computer, inside a memory budget it never exceeds.
+**Every graph, every size, every machine.**
 
 [![CI](https://github.com/VincenzoImp/everygraph/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/VincenzoImp/everygraph/actions/workflows/ci.yml?query=branch%3Adev)
 [![Licence: Apache-2.0 or MIT](https://img.shields.io/badge/licence-Apache--2.0%20or%20MIT-6b6258)](#licence)
 [![MSRV: Rust 1.100](https://img.shields.io/badge/MSRV-Rust%201.100-6b6258)](CONTRIBUTING.md#rust-version)
 [![Status: early development](https://img.shields.io/badge/status-early%20development-6b6258)](#what-works-today)
 
-> **Status: early development.** Nothing is released. The names are reserved on PyPI,
-> crates.io and npm by 0.0.0 placeholders; what works today builds from source.
+Everygraph is one engine that turns a file of edges into a graph, analyzes it and draws a
+map of it, on one computer, inside a memory budget it never exceeds. It is a Rust core and
+one open file format, with a command line, Python and a map viewer on top. It aims at
+graphs from thousands of edges to billions, with exact results, and with defaults that
+hold on every kind of graph and every machine. You configure nothing; a memory budget is
+optional.
 
-Graph work today means a choice: tools that are comfortable but do not scale, or tools
-that scale but are not comfortable. Then several of them are chained to prepare, analyze,
-query and look at one graph. Everygraph aims to be one embeddable engine for all four,
-from thousands of edges to billions: a Rust core and one open file format, with a
-command line, Python and a map viewer on top. The aim is the most efficient use of memory
-and compute that gives exact results, with defaults that hold on every kind of graph and
-on every machine, not on a few benchmarks.
-
-You work with it as with NetworkX or Polars, and configure nothing:
+> **Status: early development.** Nothing is released; everything on this page builds from
+> source.
 
 ```python
 import everygraph as eg
 
-g = eg.read("transfers.parquet")     # or eg.open("transfers.eg")
-g.pagerank().top(10)
-g.communities()
-g.map().show()
+g = eg.read("facebook_combined.txt.gz")   # runs today
+g.pagerank().top(10)                      # runs today
+g.communities()                           # runs today
+g.map().show()                            # not built yet (milestone F4)
 ```
-
-A memory budget is the one optional setting (`memory="8GB"`, or `eg.config(memory=...)`
-for the session); without one, the engine picks a default from the memory the process
-may use. In 0.1, `g.explain("communities")` shows the plan before a run: what holds
-memory and how much, whether the edges stay on disk and how they are read; after a run
-it also shows the rates it measured. It never predicts a time. `communities()`, `map()`
-and `config()` are the planned 0.1 surface, not built yet ("What works today").
 
 ## Three promises
 
-1. **Open anything.** A file of edges becomes a graph you can analyze. Before anything
-   long runs, the engine says what it read, what it will do and how much memory and disk
-   that needs.
-2. **Never run out of memory.** The engine plans first and stays inside the budget, or
-   refuses before it starts and names the smallest budget that would work.
-3. **See it and trust it.** Results are identical across threads, platforms, memory
-   budgets and storage tiers, in memory and out of core. A zoomable map of the whole
-   graph shows exact numbers at every level and is one static file you can share.
+1. **Open anything fast.** A file of edges becomes a graph you can analyze, and the
+   engine says what it read.
+2. **Never run out of memory.** The engine plans before it starts and stays inside the
+   budget. When no plan fits, it refuses and names the smallest budget that would work.
+3. **See it and trust it.** A zoomable map of the whole graph with exact numbers at every
+   level, bit-identical across runs and thread counts, shareable as one static file.
 
-[docs/DESIGN.md § 2](docs/DESIGN.md#2-the-product) says how each promise is checked.
+[docs/DESIGN.md § 2](docs/DESIGN.md#2-the-product) says how each promise is measured.
 
-**What is ours, and what is not.** Deterministic parallel Leiden in RAM exists
-elsewhere, and so do research systems that size a resident set from the memory budget.
-What Everygraph adds is the combination: graph analytics out of core, under a hard
-memory budget that is never exceeded, with results identical across threads,
-platforms, budgets and storage tiers, and a map built under the same budget.
-
-## What works today
-
-- **Command line:** `everygraph ingest`, `run` (pagerank, components, kcore, degrees,
-  bfs), `info`, `export`, `verify` and `compact`. The command does not use the planner
-  yet, and it refuses some cases with a wrong reason (directed files for `pagerank` and
-  `kcore`, graphs with a weight column).
-- **Python:** `eg.read`, `eg.open`, `g.explain`, and PageRank, components, core numbers,
-  degrees and BFS on a graph, with results as Arrow tables. It is built from source.
-- **Crates only, not yet in the command line or Python:** Leiden communities and the
-  map tree, SSSP, eigenvector centrality, multi-source BFS, k-hop, point queries and
-  filtered views; the `.eg` graph file with compressed adjacency and property columns;
-  the `.egmap` map file format. Each crate's docs (`src/lib.rs`) say what it owns.
-
-Measured results of these development builds, on one machine, are in the benchmark
-report, [bench/results/](bench/results/README.md), with the comparisons against GAP,
-Parallel-KCore and other reference tools. Measurements and their sources are in
-[docs/FINDINGS.md](docs/FINDINGS.md).
-
-## What is not solved yet
-
-- **Scale:** per-node state has no size limit on 64-bit machines but the budget, and
-  WCC and PageRank run in memory on graphs of 2^29 nodes (exploratory, the matrix's
-  `scale` subset). Node ids are 32-bit, so a graph has at most 4.29 G nodes (#114), and
-  the ingest of 10^10 edges and more is not built yet (`x-scale-01-ingest-at-scale`).
-- **Beyond RAM:** the product streams PageRank on Friendster under a budget smaller than
-  the graph, more slowly than in memory
-  ([result file](bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl)).
-  Kernels that re-read data each pass, such as components, lose more. Community
-  detection runs out of core in the lab only.
-- **No map yet.** The layout, the tiles and the viewer are not built. The picture below
-  is from the lab prototype.
-- **Generality:** almost every measurement so far comes from four social graphs and one
-  machine. A validation matrix of graph families, sizes, budgets and machines
-  (Linux, macOS and Windows) gates every default before 0.1.
-- **The headline, "1.8 B edges to a map on a 16 GB laptop", has not been run end to end.**
-
-**Where it goes.** First the existing code is reworked to one design, then the
-foundations (one operation registry for every surface, so that a new algorithm is one
-declaration; the planner; the lift past 2^27 nodes), then the engine on every machine,
-communities, the map, and the 0.1 packages.
-The aim beyond 0.1 is graphs of billions of nodes and hundreds of billions of edges on
-one workstation. [docs/ROADMAP.md](docs/ROADMAP.md) has the milestones and
-[docs/DESIGN.md § 5](docs/DESIGN.md#5-what-is-not-solved-yet) the open problems.
-
-![A map of com-Orkut, 3.1 M nodes and 117 M edges, drawn by the lab prototype](docs/img/map-overview-orkut.png)
-
-<sub>com-Orkut (3,072,441 nodes, 117,185,083 edges) in the lab prototype's viewer
-(`lab/e-map`). Each circle is a community. This is research code, not the product's map.</sub>
-
-## Quickstart
+## Try it
 
 You need Rust 1.100 or newer. This builds the command line, ingests a small public graph
-(SNAP's ego-Facebook, 4,039 nodes and 88,234 edges) and runs PageRank:
+(SNAP's ego-Facebook) and runs PageRank:
 
 ```sh
 git clone https://github.com/VincenzoImp/everygraph
@@ -126,9 +58,9 @@ target/release/everygraph run pagerank facebook_combined.eg --top 5
 target/release/everygraph info facebook_combined.eg
 ```
 
-`ingest` writes `facebook_combined.eg` beside the input. `run … --out pagerank.parquet`
-writes the whole result. The next step that `ingest` suggests, `everygraph map`, is not
-built yet.
+`ingest` writes `facebook_combined.eg` beside the input.
+`run pagerank facebook_combined.eg --out pagerank.parquet` writes the whole result.
+The next step that `ingest` suggests, `everygraph map`, is not built yet.
 
 Python 3.10 or newer, from the same checkout (with [uv](https://docs.astral.sh/uv/)):
 
@@ -138,29 +70,65 @@ uv run maturin develop --release -m crates/everygraph-py/Cargo.toml
 uv run python -c 'import everygraph as eg; print(eg.read("facebook_combined.txt.gz").pagerank().top(5))'
 ```
 
+## What works today
+
+Today the command line and Python build a graph from a file and run whole-graph
+operations. `everygraph run --help` lists them; this page does not, so it cannot go out
+of date.
+
+- **Command line:** `everygraph --help` lists the commands. They build a graph file
+  (`.eg`) from a file of edges, run an operation on it, and inspect, export, verify and
+  compact the file. A result prints as a table or goes to Parquet, Arrow, CSV or JSON.
+- **Python:** `eg.read` builds a graph from a file of edges, and `eg.open` opens a `.eg`
+  file. The operations are methods of the graph, and their results convert to Arrow and
+  pandas. The package builds from source, as above.
+- **The memory budget:** `--memory 8GB` on the command line, `memory="8GB"` in Python.
+  Without one, the engine takes a default from the memory the process may use.
+- **The plan:** every run is planned against the memory budget first;
+  `everygraph explain NAME GRAPH` and `g.explain(...)` show the plan: what holds memory
+  and how much, and how the edges are read. When no plan fits, the run is refused before
+  it starts, with the smallest budget that would work.
+
+This page quotes no measurement. Every measured number is quoted in
+[docs/DESIGN.md](docs/DESIGN.md) or [docs/FINDINGS.md](docs/FINDINGS.md) beside its
+result file under [bench/results/](bench/results/README.md).
+
+## Not built yet
+
+Not built yet: the map (milestone F4), communities on graphs larger than memory (F3),
+installable packages and a Rust API (F5). Graphs past 2^32 nodes and ingests of 10^11
+edges come after 0.1 (milestone 0.x · Scale). [docs/ROADMAP.md](docs/ROADMAP.md) has the
+order; [docs/STATE.md](docs/STATE.md) has the current work.
+
+![A map of com-Orkut, drawn by the lab prototype](docs/img/map-overview-orkut.png)
+
+<sub>com-Orkut (3,072,441 nodes, 117,185,083 edges) in the lab prototype's viewer
+(`lab/e-map`). Each circle is a community. This is research code, not the product's
+map.</sub>
+
+## Build and test
+
+```sh
+cargo build
+tools/gate.sh fast
+```
+
+`tools/gate.sh fast` runs the checks a push must pass. [CONTRIBUTING.md](CONTRIBUTING.md)
+has the other checks, the coding rules and what the project asks of a change. Issues and
+pull requests are welcome; there is no contributor licence agreement. The project is
+developed by AI agents for one maintainer: [GOVERNANCE.md](GOVERNANCE.md) says who
+decides and who answers for the work. Conduct follows the
+[code of conduct](CODE_OF_CONDUCT.md). Report a vulnerability privately, as
+[SECURITY.md](SECURITY.md) says.
+
 ## Where to look
 
 - [docs/DESIGN.md](docs/DESIGN.md): the product, the architecture and the decisions,
   each with its evidence and its record under [docs/adr/](docs/adr/README.md).
 - [docs/api-sketch.md](docs/api-sketch.md): the Python, Rust and command-line surface.
-  [design/](design/DECISIONS.md): what a user sees, as approved.
 - [docs/spec/](docs/spec/): the file formats and the graph semantics.
-- [docs/FINDINGS.md](docs/FINDINGS.md): what the lab measured, negative results included.
-- [docs/research/review-2026-12/REPORT.md](docs/research/review-2026-12/REPORT.md): the
-  review of 2026-12, the source of the current plan.
-- [docs/ROADMAP.md](docs/ROADMAP.md): the milestones and the critical path.
-  [docs/STATE.md](docs/STATE.md): where the work is now.
-- [bench/](bench/README.md), [oracle/](oracle/README.md), [datasets/](datasets/README.md)
-  and [lab/](lab/README.md): benchmarks, the correctness oracle, the dataset registry and
-  the research prototypes.
-
-## Contributing
-
-Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has what the
-project asks of a change, the checks and the coding rules. There is no contributor licence agreement. The project is developed by AI agents
-for one maintainer: [GOVERNANCE.md](GOVERNANCE.md) says who decides and who answers for
-the work. Conduct follows the [code of conduct](CODE_OF_CONDUCT.md). Report a
-vulnerability privately, as [SECURITY.md](SECURITY.md) says.
+- [docs/ROADMAP.md](docs/ROADMAP.md): the milestones, their order and the critical path.
+- [docs/STATE.md](docs/STATE.md): where the work is now.
 
 ## Licence
 
