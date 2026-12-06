@@ -84,20 +84,18 @@ fn needs(args: &Args, _: bool) -> Result<Needs, Unsupported> {
     })
 }
 
-/// Distances and parents (8), the frontier with room for every node (4), its set of the
-/// next nodes and, when a step may pull, the set of the nodes it pulls from: all made
-/// before the search, of these sizes whatever the graph's shape. The result columns are
-/// the distances and the parents. A bottom-up step's later pieces of a list are read by a
-/// second reader (`Plan::scan_until`).
+/// Distances and parents (8), and the node sets of the frontier and of the next nodes:
+/// all made before the search, of these sizes whatever the graph's shape. The result
+/// columns are the distances and the parents. A bottom-up step's later pieces of a list
+/// are read by a second reader (`Plan::scan_until`).
 fn work(_: &Args, c: &Counts) -> Work {
     let bottom_up = !c.directed || c.in_lists;
-    let sets = if bottom_up { 2 } else { 1 };
     Work {
         step: "search from the source",
         holders: vec![Holder::exact(
             "distances, parents and frontier",
-            Bytes::nodes(12).and(sets * c.node_set()),
-            &["bfs state", "node list", "node set"],
+            Bytes::nodes(8).and(2 * c.node_set()),
+            &["bfs state", "node set"],
         )],
         readers: if bottom_up { 2 } else { 1 },
         passes: vec![Pass::mixed("levels", Times::Open("a level at a time"))],

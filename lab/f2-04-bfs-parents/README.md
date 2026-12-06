@@ -25,7 +25,8 @@ rotating with the round: `found` (the product kernel with parents), `pass` (the
 traversal without parents, then the old third pass, verbatim from
 `2bff9311:crates/everygraph-kernels/src/traversal.rs`), `hops` (no parents). It panics if
 `found` and `pass` give other parents on any source, and prints the drivers' lists and
-entries (`Plan::work`). `ab.sh` alternates `f204` built at `2bff9311` (`base`) and on the
+entries (`Plan::work`) and the levels per source. `--arms found,hops` runs only those
+arms (the frontier-layer A/B of #670 uses it). `ab.sh` alternates `f204` built at `2bff9311` (`base`) and on the
 branch (`new`) with GAP's `bfs` (`OMP_NUM_THREADS=16`, 64 SourcePicker sources;
 europe-osm: 2 trials from its first source), raw CSR in the heap for both, kernel in
 process, generic build. `summary.py results orkut roadnet-ca europe-osm` prints the

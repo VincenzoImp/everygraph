@@ -812,7 +812,7 @@ fn a_traversal_claims_the_same_nodes_pushing_and_pulling() {
                     let mut walk = Traversal::new(&po, pull.then_some(&pi), &memory).unwrap();
                     let s = po.node(start).unwrap();
                     step[s.index()].store(0, Relaxed);
-                    walk.start(&[s]).unwrap();
+                    walk.start(&[s]);
                     let mut k = 0;
                     while !walk.is_empty() {
                         k += 1;
@@ -856,7 +856,7 @@ fn search<'g, S: Source>(
     let step: Vec<AtomicU32> = (0..out.nodes()).map(|_| AtomicU32::new(u32::MAX)).collect();
     let s = out.node(start).unwrap();
     step[s.index()].store(0, Relaxed);
-    walk.start(&[s]).unwrap();
+    walk.start(&[s]);
     let mut ways = Vec::new();
     for k in 1..=steps {
         if walk.is_empty() {

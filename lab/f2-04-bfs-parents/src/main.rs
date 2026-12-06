@@ -10,7 +10,7 @@
 //! - `hops`: the traversal without parents, the floor.
 //!
 //! ```text
-//! f204 --graph DIR --sources FILE --threads T [--rounds R]
+//! f204 --graph DIR --sources FILE --threads T [--rounds R] [--arms found,pass,hops]
 //! ```
 //!
 //! Per round and source the arms run in turn, the first arm rotating with the round.
@@ -95,6 +95,11 @@ fn main() {
     let memory = Memory::unlimited();
     let name = graph.file_name().unwrap().to_string_lossy();
     let arms = ["found", "pass", "hops"];
+    let run: Vec<usize> = a.get("arms").map_or(vec![0, 1, 2], |l| {
+        l.split(',')
+            .map(|x| arms.iter().position(|a| a == &x).expect("an arm"))
+            .collect()
+    });
     par::with_threads(threads, || {
         Plan::with(&csr, &memory, Settings::default(), |plan| {
             for round in 0..rounds {
@@ -102,10 +107,11 @@ fn main() {
                 let mut entries = [0_u64; 3];
                 let mut lists = [0_u64; 3];
                 let mut hash = [0xCBF2_9CE4_8422_2325_u64; 3];
+                let mut levels = 0_u64;
                 for &s in &sources {
                     let mut parents: [Option<Vec<u32>>; 3] = [None, None, None];
-                    for k in 0..3 {
-                        let arm = (round + k) % 3;
+                    for k in 0..run.len() {
+                        let arm = run[(round + k) % run.len()];
                         let before = plan.work();
                         let t = Instant::now();
                         let p = Bfs {
@@ -123,6 +129,10 @@ fn main() {
                             _ => None,
                         };
                         secs[arm] += t.elapsed().as_secs_f64();
+                        if k == 0 {
+                            let deepest = hops.distance.iter().filter(|&&d| d != UNREACHED).max();
+                            levels += u64::from(*deepest.unwrap()) + 1;
+                        }
                         let after = plan.work();
                         entries[arm] += after.entries - before.entries;
                         lists[arm] += after.lists - before.lists;
@@ -132,17 +142,23 @@ fn main() {
                         }
                         parents[arm] = got;
                     }
-                    assert!(parents[0] == parents[1], "source {s}: other parents");
+                    if run.contains(&0) && run.contains(&1) {
+                        assert!(parents[0] == parents[1], "source {s}: other parents");
+                    }
                 }
                 for (k, arm) in arms.iter().enumerate() {
+                    if !run.contains(&k) {
+                        continue;
+                    }
                     println!(
                         "{{\"graph\": \"{name}\", \"threads\": {threads}, \"round\": {round}, \
                          \"arm\": \"{arm}\", \"sources\": {}, \"seconds\": {}, \
-                         \"lists\": {}, \"entries\": {}, \"parents_hash\": \"{:016x}\"}}",
+                         \"lists\": {}, \"entries\": {}, \"levels\": {}, \"parents_hash\": \"{:016x}\"}}",
                         sources.len(),
                         secs[k] / sources.len() as f64,
                         lists[k] / sources.len() as u64,
                         entries[k] / sources.len() as u64,
+                        levels / sources.len() as u64,
                         hash[k]
                     );
                 }

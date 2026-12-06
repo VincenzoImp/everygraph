@@ -60,8 +60,8 @@ pub struct Hops {
 /// node of the in-list.
 ///
 /// The state has a size that the node count alone sets, made before the search: the
-/// distances and the parents (4 bytes a node each), a frontier with room for every node
-/// (4) and its node sets. The result is the distances and the parents themselves.
+/// distances and the parents (4 bytes a node each) and two node sets, the frontier and
+/// the next nodes. The result is the distances and the parents themselves.
 ///
 /// # Errors
 ///
@@ -100,7 +100,7 @@ pub fn bfs<'g, S: Source>(
     };
     at[source].store(0, Relaxed);
     let max_hops = p.max_hops.unwrap_or(u32::MAX - 1);
-    walk.start(&[source])?;
+    walk.start(&[source]);
     let mut level = 0;
     while !walk.is_empty() && level < max_hops {
         level += 1;

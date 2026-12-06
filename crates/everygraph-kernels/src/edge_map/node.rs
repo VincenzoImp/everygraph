@@ -34,7 +34,7 @@ use std::num::NonZeroUsize;
 use std::ops::{ControlFlow, Index, Range};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use everygraph_core::{Memory, NodeArray, SegVec, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
 use super::{Error, SEGMENTS, Split, ix};
 
@@ -495,6 +495,37 @@ impl Marks {
         .then_some(sum)
     }
 
+    /// Cuts the marked words, in increasing order, into tasks of `per_task` marked words,
+    /// the last of the rest: calls `piece(l, held, first)` with each word `l` of level 0
+    /// and the bits `held` of it that one task holds, `first` when the piece starts a
+    /// task. Reads the marks alone, not the words of the set.
+    fn cut(&self, per_task: usize, mut piece: impl FnMut(usize, u64, bool)) {
+        let (low, mut left) = (self.low(), 0);
+        let _ = self.for_each_low(false, |l| {
+            let mut x = low[l].load(Ordering::Relaxed);
+            while x != 0 {
+                let first = left == 0;
+                if first {
+                    left = per_task;
+                }
+                let mut held = x;
+                if x.count_ones() as usize > left {
+                    // The lowest `left` bits, fewer than 64.
+                    held = 0;
+                    let mut rest = x;
+                    for _ in 0..left {
+                        held |= rest.isolate_lowest_one();
+                        rest &= rest - 1;
+                    }
+                }
+                piece(l, held, first);
+                left -= held.count_ones() as usize;
+                x &= !held;
+            }
+            ControlFlow::Continue(())
+        });
+    }
+
     /// Removes every mark, visiting only the marked words of each level.
     fn clear(&mut self) {
         let low = self.low();
@@ -617,6 +648,71 @@ impl<'g> NodeSet<'g> {
         .fold(zero, &add)
     }
 
+    /// Empties the set in tasks, each of `per_task` of its marked words but the last, and
+    /// adds up their values in task order with `add`; `None` if the set is empty. The set
+    /// holds at most `most` nodes. `task` takes the nodes of one task, in increasing
+    /// order. One task runs on the calling thread, without a walk that cuts the set when
+    /// `most` is at most `per_task`; more run in parallel, and are then reserved against `memory`: a piece and
+    /// a value per task, and a piece per word of level 0 of the marks that a task holds.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Memory`] if the tasks do not fit; the set is then unchanged.
+    pub(crate) fn drain_tasks<T: Send>(
+        &mut self,
+        memory: &Memory,
+        per_task: NonZeroUsize,
+        most: u64,
+        task: impl Fn(Taker<'_, 'g>) -> T + Sync,
+        add: impl Fn(T, T) -> T,
+    ) -> Result<Option<T>, Error> {
+        let (mut pieces, mut tasks) = (0, usize::from(most > 0));
+        if most > per_task.get() as u64 {
+            tasks = 0;
+            self.marks.cut(per_task.get(), |_, _, first| {
+                pieces += 1;
+                tasks += usize::from(first);
+            });
+        }
+        if tasks <= 1 {
+            // The walk that takes the words also removes the marks.
+            return Ok((tasks == 1).then(|| {
+                task(Taker {
+                    set: self,
+                    pieces: None,
+                })
+            }));
+        }
+        let (mut cut, mut starts) = (
+            SegVec::new(memory, "node set tasks"),
+            SegVec::new(memory, "node set tasks"),
+        );
+        cut.try_reserve(pieces)?;
+        starts.try_reserve(tasks)?;
+        let values = (tasks * size_of::<T>()) as u64;
+        let _held = memory.reserve("node set tasks", MemoryKind::Anonymous, values)?;
+        self.marks.cut(per_task.get(), |l, held, first| {
+            if first {
+                starts.try_push(cut.len()).expect("reserved");
+            }
+            cut.try_push((l, held)).expect("reserved");
+        });
+        let (cut, starts) = (
+            cut.as_slice().ok_or(SEGMENTS)?,
+            starts.as_slice().ok_or(SEGMENTS)?,
+        );
+        let set = &*self;
+        let values = par::map_ranges(tasks, NonZeroUsize::MIN, |r| {
+            let end = starts.get(r.start + 1).copied().unwrap_or(cut.len());
+            task(Taker {
+                set,
+                pieces: Some(&cut[starts[r.start]..end]),
+            })
+        });
+        self.marks.clear();
+        Ok(values.into_iter().reduce(add))
+    }
+
     /// Keeps the nodes for which `keep` is true and removes the others; returns how many
     /// it kept. `keep` sees each node once, from many workers at once, and may add nodes
     /// to other sets.
@@ -719,6 +815,37 @@ impl<'g> NodeSet<'g> {
             self.marks.clear();
         }
         Ok(())
+    }
+}
+
+/// The nodes of one task of [`NodeSet::drain_tasks`].
+pub(crate) struct Taker<'a, 'g> {
+    set: &'a NodeSet<'g>,
+    /// Words of level 0 of the marks, and the bits of each that the task holds; `None`:
+    /// every marked word, and the marks with them.
+    pieces: Option<&'a [(usize, u64)]>,
+}
+
+impl<'g> Taker<'_, 'g> {
+    /// Calls `f` with each node of the task, in increasing order, and empties its words.
+    pub(crate) fn for_each(self, mut f: impl FnMut(Node<'g>)) {
+        let words = self.set.words.as_slice().unwrap_or_default();
+        // Each word is in one task, and no insert runs while the set drains.
+        let mut take = |w: usize| {
+            let x = words[w].load(Ordering::Relaxed);
+            if x != 0 {
+                words[w].store(0, Ordering::Relaxed);
+            }
+            NodeSet::nodes_of(w, x).for_each(&mut f);
+        };
+        match self.pieces {
+            Some(pieces) => {
+                for &(l, held) in pieces {
+                    bits(l * 64, held).for_each(&mut take);
+                }
+            }
+            None => self.set.marks.for_each_marked(true, take),
+        }
     }
 }
 
@@ -914,6 +1041,21 @@ mod tests {
             let mut listed = Vec::new();
             marks.for_each_marked(false, |w| listed.push(w));
             assert_eq!(listed, marked, "{words} words");
+            // Every task but the last holds `per_task` marked words; the pieces hold
+            // each marked word once, in order.
+            for per_task in [1, 2, 3, 64] {
+                let (mut held, mut tasks, mut in_task) = (Vec::new(), 0, 0);
+                marks.cut(per_task, |l, x, first| {
+                    if first {
+                        assert!(tasks == 0 || in_task == per_task, "{words} words");
+                        (tasks, in_task) = (tasks + 1, 0);
+                    }
+                    in_task += x.count_ones() as usize;
+                    held.extend(bits(l * 64, x));
+                });
+                assert_eq!(held, marked, "{words} words, {per_task}");
+                assert_eq!(tasks, marked.len().div_ceil(per_task));
+            }
             assert_eq!(marks.sparse(|_| 1), Some(marked.len()));
             marks.clear();
             let clean = |l: &NodeArray<AtomicU64>| l.iter().all(|w| w.load(Relaxed) == 0);
@@ -941,6 +1083,16 @@ mod tests {
             listed += 1;
         });
         assert_eq!(listed, (1_usize << 16).div_ceil(7));
+        let (mut tasks, mut in_task, mut held) = (0, 0, 0);
+        marks.cut(100, |_, x, first| {
+            if first {
+                assert!(tasks == 0 || in_task == 100);
+                (tasks, in_task) = (tasks + 1, 0);
+            }
+            in_task += x.count_ones() as usize;
+            held += x.count_ones() as usize;
+        });
+        assert_eq!((held, tasks), (listed, listed.div_ceil(100)));
         marks.clear();
         assert_eq!(marks.sparse(|_| 1), Some(0));
     }
