@@ -11,7 +11,8 @@ where the budgets are, then runs each cell in a process of its own with
 peak is the operating system's: on Linux, where `systemd-run --user` works, the cgroup's
 `memory.peak` and its anonymous part under `MemoryMax` = the budget (through
 `everygraph-bench measure`, as the harness runs it); elsewhere the peak resident memory
-of the child (`wait4`) on macOS and Linux, and its peak commit charge on Windows
+of the child (`wait4`) on macOS and Linux, on macOS with its footprint
+(`proc_pid_rusage`), and its peak commit charge on Windows
 (`GetProcessMemoryInfo`), where the child runs in a job object whose limit on the commit
 of all its processes is the budget. Each cell also writes the peak it read of itself beside its ledger's
 peak (`cell.process`). At the end it prints `everygraph-bench matrix report`.
@@ -121,13 +122,21 @@ def run_direct(argv: list[str], timeout: float, work: Path, limit: int | None = 
     charge of all its processes to `limit`, as `MemoryMax` limits a scope on Linux."""
     started = time.monotonic()
     with open(work / "out", "w+b") as out, open(work / "err", "w+b") as err:
-        child = subprocess.Popen(argv, stdout=out, stderr=err)
+        windows_limited = os.name == "nt" and limit is not None
+        # CREATE_SUSPENDED: the child runs no instruction before it is in its job.
+        child = subprocess.Popen(argv, stdout=out, stderr=err, creationflags=0x4 if windows_limited else 0)
         if os.name == "nt":
-            if limit is not None:
+            job = None
+            if windows_limited:
                 # Windows rounds a job's limit down to a page; rounding up keeps it at the
                 # budget, which the planner refuses to exceed (P-16), as on Linux.
                 limit = -(-limit // mmap.PAGESIZE) * mmap.PAGESIZE
-            job = windows_job(child, limit) if limit is not None else None
+                try:
+                    job = windows_job(child, limit)
+                except BaseException:
+                    child.kill()
+                    child.wait()
+                    raise
             child.wait(timeout=timeout)
             record = {"peak_kind": "peak commit", "peak_bytes": windows_peak_commit(child),
                       "exit_code": child.returncode}
@@ -135,11 +144,14 @@ def run_direct(argv: list[str], timeout: float, work: Path, limit: int | None = 
                 record.update(limit_bytes=limit, limit_kind="job object")
                 job.close()
         else:
+            footprint = mac_footprint(child.pid) if sys.platform == "darwin" else None
             # wait4 reaps the child and returns its own resource usage, not its siblings'.
             _, status, usage = os.wait4(child.pid, 0)
             child.returncode = os.waitstatus_to_exitcode(status)
             scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
             record = {"peak_kind": "peak resident", "peak_bytes": usage.ru_maxrss * scale}
+            if footprint is not None:
+                record.update(footprint)
             if child.returncode < 0:
                 record["signal"] = -child.returncode
                 record["oom"] = child.returncode == -9
@@ -149,6 +161,32 @@ def run_direct(argv: list[str], timeout: float, work: Path, limit: int | None = 
         out.seek(0)
         err.seek(0)
         return finish(record, out.read(), err.read())
+
+
+def mac_footprint(pid: int) -> dict:
+    """The lifetime peak of a macOS child's footprint (`phys_footprint`,
+    `ri_lifetime_max_phys_footprint` of `RUSAGE_INFO_V4` in `sys/resource.h`), read with
+    `proc_pid_rusage` from outside it. The footprint is what Apple counts as the process's
+    memory: anonymous pages, compressed or not, and no file-backed pages. This waits for
+    the child to end without reaping it: until wait4 the ended child is a zombie whose
+    counts can be read. Null where the wait or the read fails."""
+    import ctypes
+    import errno
+    import select
+
+    queue = select.kqueue()
+    try:
+        queue.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 1, None)
+    except OSError as e:
+        if e.errno != errno.ESRCH:  # ESRCH: it ended before the watch began
+            return {"footprint_peak_bytes": None}
+    finally:
+        queue.close()
+    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    words = (ctypes.c_uint64 * 64)()  # `rusage_info_v4` is 16 + 35 x 8 bytes
+    if libc.proc_pid_rusage(pid, 4, ctypes.byref(words)) != 0:
+        return {"footprint_peak_bytes": None}
+    return {"footprint_peak_bytes": words[2 + 28] or None}  # u64 28 after the 16-byte uuid
 
 
 class WindowsJob:
@@ -167,9 +205,9 @@ def windows_job(child: subprocess.Popen, limit: int) -> WindowsJob:
     processes together is `limit` (`JOB_OBJECT_LIMIT_JOB_MEMORY`): an allocation beyond
     it fails, as the kernel refuses a page beyond `MemoryMax` of a scope. The processes
     the child starts join the job, so in a default cell the holder's memory counts
-    against the cell's, as both count in one scope on Linux. The child runs a moment
-    before it joins; what it committed then counts all the same, since a process brings
-    its commit charge into the job it joins."""
+    against the cell's, as both count in one scope on Linux. The child was created
+    suspended (`CREATE_SUSPENDED`); its one thread resumes once it is in the job, so it
+    runs no instruction outside it."""
     import ctypes
     from ctypes import wintypes
 
@@ -191,6 +229,7 @@ def windows_job(child: subprocess.Popen, limit: int) -> WindowsJob:
     kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     job = kernel32.CreateJobObjectW(None, None)
     if not job:
         raise ctypes.WinError(ctypes.get_last_error())
@@ -201,8 +240,63 @@ def windows_job(child: subprocess.Popen, limit: int) -> WindowsJob:
                                             ctypes.sizeof(info)):
         raise ctypes.WinError(ctypes.get_last_error())
     if not kernel32.AssignProcessToJobObject(job, int(child._handle)):
-        raise ctypes.WinError(ctypes.get_last_error())
+        error = ctypes.WinError(ctypes.get_last_error())
+        kernel32.CloseHandle(job)
+        raise error
+    try:
+        windows_resume(kernel32, child.pid)
+    except BaseException:
+        kernel32.CloseHandle(job)
+        raise
     return WindowsJob(job)
+
+
+def windows_resume(kernel32, pid: int) -> None:
+    """Resumes the threads of the suspended process `pid`. Popen keeps no handle to its
+    main thread, so this finds the threads in a snapshot of the system's
+    (`CreateToolhelp32Snapshot`); a process just created suspended has one."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):  # THREADENTRY32
+        _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("thread_id", wintypes.DWORD),
+                    ("owner_process_id", wintypes.DWORD), ("base_priority", wintypes.LONG),
+                    ("delta_priority", wintypes.LONG), ("flags", wintypes.DWORD)]
+
+    th32cs_snapthread, thread_suspend_resume = 0x4, 0x2
+    invalid = wintypes.HANDLE(-1).value
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.Thread32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel32.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel32.OpenThread.restype = wintypes.HANDLE
+    kernel32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.ResumeThread.restype = wintypes.DWORD
+    kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
+    snapshot = kernel32.CreateToolhelp32Snapshot(th32cs_snapthread, 0)
+    if snapshot == invalid:
+        raise ctypes.WinError(ctypes.get_last_error())
+    resumed = 0
+    try:
+        entry = Entry()
+        entry.size = ctypes.sizeof(Entry)
+        more = kernel32.Thread32First(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.owner_process_id == pid:
+                thread = kernel32.OpenThread(thread_suspend_resume, False, entry.thread_id)
+                if not thread:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                try:
+                    if kernel32.ResumeThread(thread) == 0xFFFFFFFF:
+                        raise ctypes.WinError(ctypes.get_last_error())
+                finally:
+                    kernel32.CloseHandle(thread)
+                resumed += 1
+            more = kernel32.Thread32Next(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    if resumed == 0:
+        raise RuntimeError(f"no thread of process {pid} to resume")
 
 
 def windows_peak_commit(child: subprocess.Popen) -> int | None:

@@ -43,9 +43,21 @@ validation matrix.** The matrix has four axes:
 
 **What every cell records: the operating system's peaks.** The ledger's peak, and beside
 it the process's peak as the operating system counts it: the cgroup's `memory.peak` and
-the anonymous and page-table parts on Linux, the peak resident memory on macOS, the peak
-commit charge on Windows. On macOS and Windows these records are the guarantee of
-promise 2 (ADR 0031).
+the anonymous and page-table parts on Linux; the peak resident memory and the peak
+footprint on macOS; the peak commit charge on Windows. On macOS and Windows these records
+are the guarantee of promise 2 (ADR 0031).
+
+**What the budget bounds.** The budget covers the engine's memory (the owner's rule),
+not the clean pages of a mapped graph file: those are the file's, and the system drops
+them under pressure. So a cell is within its budget when the part of its peak that the
+budget covers is: the anonymous peak of its cgroup on Linux, the peak of its footprint
+(`phys_footprint`, Apple's figure for the memory of a process: anonymous pages,
+compressed or not, IOKit mappings, non-volatile purgeable memory and page tables, and no
+file-backed pages, clean or dirty) on macOS, the peak commit charge on Windows. A
+writable shared mapping of a spill file would not show in the footprint; the product's
+writable maps are anonymous today, and a future one backed by a file needs its own count.
+The peak resident memory stays in the record. On macOS it counts the mapped graph's pages,
+and at small budgets it is above the budget by about the size of the graph file (below).
 
 **What every cell records: comparisons, not bars.**
 - The chosen plan's time against the best measured alternative at the same budget (its
@@ -87,6 +99,42 @@ and the rates each run measured. Absolute times from a shared runner are never r
   paired-round gate stays at 0–2% per case. Comparisons in the matrix use paired rounds.
 - Audit (`docs/research/review-2026-12/audit/issues.md` § 2–3): fixed targets were missed
   and not recorded (D-08), and ADR triggers fired with no change (0004, 0011, 0014, 0029).
+
+- macOS footprint (#573, exploratory,
+  `bench/results/matrix/exploratory/20261206T152248Z-runner-footprint-macos-latest.jsonl.xz`;
+  run 47666549335 of `matrix.yml`, `macos-latest`, macOS 25.6, arm64, 16 KiB pages):
+  the `runner` subset on com-youtube, web-google and roadnet-ca, PageRank and WCC, 912
+  rows bound by a budget. `tools/matrix.py` reads the lifetime peak of the child's
+  footprint from outside it (`proc_pid_rusage`) once the child has ended; in this run it also
+  sampled the footprint every 2 ms (the `sampled` field of each row; the tool no longer
+  samples, since the judged figure is the lifetime peak). The peak resident memory is
+  above the budget in 22 cells (graph, operation, budget and threads; 175 rows); the peak
+  footprint is within the budget in all 912 rows (at most 0.89 of it). The resident
+  memory minus the footprint, at the sample of the largest resident memory, is constant
+  per graph, operation and regime, and close to the size of the graph file or the part
+  of it that the operation reads: the mapped graph's pages and the binary's code.
+
+  | graph (file) | op | regime | rows | budgets | peak resident | peak footprint | footprint / budget | resident − footprint |
+  |---|---|---|--:|--:|--:|--:|--:|--:|
+  | com-youtube (19.2 MiB) | PageRank | in-memory | 17 | 55.2–63.4 MiB | 60.0–66.8 MiB | 39.0–45.8 MiB | 0.69–0.72 | 21.0 MiB |
+  | com-youtube | PageRank | mapped | 6 | 55.2 MiB | 59.9–60.0 MiB | 38.9–39.0 MiB | 0.71 | 21.0 MiB |
+  | com-youtube | WCC | in-memory | 24 | 33.0–37.9 MiB | 37.7–40.0 MiB | 16.8–19.3 MiB | 0.45–0.51 | 20.8 MiB |
+  | com-youtube | WCC | mapped | 12 | 33.0–37.9 MiB | 37.7–40.9 MiB | 16.9–20.1 MiB | 0.48–0.53 | 20.8 MiB |
+  | web-google (31.9 MiB) | PageRank | in-memory | 36 | 48.1–63.5 MiB | 66.4–83.0 MiB | 31.8–48.5 MiB | 0.52–0.88 | 34.5 MiB |
+  | web-google | PageRank | mapped | 6 | 48.1 MiB | 52.7–52.9 MiB | 31.7–31.9 MiB | 0.66 | 20.9–21.0 MiB |
+  | web-google | WCC | in-memory | 24 | 31.0–35.6 MiB | 36.6–38.8 MiB | 14.8–17.0 MiB | 0.42–0.48 | 21.8–21.9 MiB |
+  | web-google | WCC | mapped | 12 | 31.0–35.6 MiB | 36.7–37.9 MiB | 14.8–16.0 MiB | 0.42–0.48 | 21.9 MiB |
+  | roadnet-ca (18.0 MiB) | PageRank | in-memory | 12 | 81.2 MiB | 81.3–81.4 MiB | 64.7–64.8 MiB | 0.80 | 16.6 MiB |
+  | roadnet-ca | PageRank | mapped | 6 | 81.2 MiB | 81.3–81.4 MiB | 64.7–64.8 MiB | 0.80 | 16.6 MiB |
+  | roadnet-ca | WCC | in-memory | 14 | 43.1–49.5 MiB | 43.3–50.0 MiB | 26.8–33.5 MiB | 0.62–0.68 | 16.5 MiB |
+  | roadnet-ca | WCC | mapped | 6 | 43.1 MiB | 43.3 MiB | 26.8 MiB | 0.62 | 16.5 MiB |
+
+  Each row groups the rows of that graph, operation and regime (the cell's `regime`)
+  whose peak resident memory is above their budget; every range is the least and largest
+  over them. File sizes are of this host's `.eg` files from the same registry entry. WCC
+  on the directed web-google reads its out-lists only, so fewer of the file's pages are
+  resident; PageRank on it holds about as few in the mapped regime (21.0 MiB, against
+  34.5 MiB in memory).
 
 Not yet measured: everything the matrix adds. No web graph in crawl order, road graph as
 a kernel input, graph without a giant component, slow drive or NUMA machine has run
