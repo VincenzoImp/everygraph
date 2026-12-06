@@ -6,7 +6,8 @@
 //!   is checked by code of its own: node counts, fan-out, kinds on every path, the
 //!   partition kept exactly, every split equal to Leiden run on the region's subgraph
 //!   built here (modularity, or the Constant Potts Model at a density counted here),
-//!   every leaf above the leaf size one Leiden cannot split, aggregates that
+//!   every region Leiden cannot split cut into the bins of a visiting order made here,
+//!   no leaf above the leaf size, aggregates that
 //!   keep the largest children, and the super level equal to Leiden at its resolution
 //!   with a majority vote done here, at the largest resolution that meets the cover.
 //! - Metamorphic: the subtree of a community equals the map of that community's
@@ -27,7 +28,7 @@
 
 mod support;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -159,6 +160,7 @@ fn rules(name: &str, lists: &Lists, partition: &[u32], t: &MapTree, o: &MapOptio
     let v = View::new(t);
     let f = *o.fan_out.end() as usize;
     let r = t.parent.len() as u32;
+    let mut binned = HashSet::new();
     assert_eq!(
         (t.kind[0], t.parent[0]),
         (Kind::Root, 0),
@@ -193,9 +195,13 @@ fn rules(name: &str, lists: &Lists, partition: &[u32], t: &MapTree, o: &MapOptio
         }
         if kids.is_empty() {
             assert_eq!(communities, 1, "{name}: leaf {x} under no community");
+            assert!(
+                members.len() <= o.leaf as usize,
+                "{name}: leaf {x} is large"
+            );
         }
-        // Splits: Leiden on the region's subgraph, built here.
-        if matches!(kind, Kind::Community | Kind::Subcommunity) {
+        // Splits: Leiden on the region's subgraph, built here; or bins.
+        if matches!(kind, Kind::Community | Kind::Subcommunity) && !binned.contains(&x) {
             let parts = v.resolved(x);
             if members.len() <= o.leaf as usize {
                 assert!(parts.is_empty(), "{name}: {x} is small and split");
@@ -207,14 +213,25 @@ fn rules(name: &str, lists: &Lists, partition: &[u32], t: &MapTree, o: &MapOptio
                     .iter()
                     .any(|&w| w != u && members.binary_search(&w).is_ok())
             };
-            if !members.iter().any(|&u| inside(u)) {
-                assert!(
-                    parts.is_empty(),
-                    "{name}: {x} has no edge inside and is split"
+            let alone = lists.induced(members);
+            let mut bins_of_x = || {
+                let mut got = subtree(t, x, |u| u);
+                got.retain(|(nodes, _, _)| nodes != members);
+                assert_eq!(
+                    got,
+                    bins(&alone, members, o.leaf as usize, f),
+                    "{name}: bins of {x}"
                 );
+                let mut stack = kids.clone();
+                while let Some(y) = stack.pop() {
+                    binned.insert(y);
+                    stack.extend(&v.kids[y as usize]);
+                }
+            };
+            if !members.iter().any(|&u| inside(u)) {
+                bins_of_x();
                 continue;
             }
-            let alone = lists.induced(members);
             let k = members.len() as f64;
             let pairs = (0..members.len() as u32)
                 .map(|i| {
@@ -242,10 +259,7 @@ fn rules(name: &str, lists: &Lists, partition: &[u32], t: &MapTree, o: &MapOptio
             got.sort();
             let want = sets(members, &found);
             if want.len() == 1 {
-                assert!(
-                    got.is_empty(),
-                    "{name}: {x} split where Leiden finds one community"
-                );
+                bins_of_x();
             } else {
                 assert_eq!(got, want, "{name}: the split of {x}");
                 for &c in &parts {
@@ -408,6 +422,72 @@ fn rules(name: &str, lists: &Lists, partition: &[u32], t: &MapTree, o: &MapOptio
     }
 }
 
+/// The bins of a region that Leiden cannot split, of `members` and their subgraph
+/// `alone`, in the form of [`subtree`]: its nodes in breadth-first order, each component
+/// from its node of least degree (the first on a tie), cut into runs.
+fn bins(
+    alone: &Lists,
+    members: &[u32],
+    leaf: usize,
+    f: usize,
+) -> Vec<(Vec<u32>, String, Vec<u32>)> {
+    let k = members.len();
+    let mut starts: Vec<usize> = (0..k).collect();
+    starts.sort_by_key(|&i| (alone.list(i as u32).len(), i));
+    let mut seen = vec![false; k];
+    let mut order = Vec::new();
+    for s in starts {
+        if std::mem::replace(&mut seen[s], true) {
+            continue;
+        }
+        let mut queue = VecDeque::from([s]);
+        while let Some(u) = queue.pop_front() {
+            order.push(members[u]);
+            for &w in alone.list(u as u32) {
+                if !std::mem::replace(&mut seen[w as usize], true) {
+                    queue.push_back(w as usize);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    cut(&order, leaf, f, &mut out);
+    out.sort();
+    out
+}
+
+/// Cuts `run` into the fewest runs of near-equal length that each fit a subtree of
+/// the least depth `d` with `leaf · f^d` nodes or more, and those above `leaf` again;
+/// pushes each run's entry and returns the smallest node of each.
+fn cut(
+    run: &[u32],
+    leaf: usize,
+    f: usize,
+    out: &mut Vec<(Vec<u32>, String, Vec<u32>)>,
+) -> Vec<u32> {
+    let depth = (0..).find(|&d| leaf * f.pow(d) >= run.len()).unwrap();
+    let most = leaf * f.pow(depth - 1);
+    let parts = run.len().div_ceil(most);
+    let mut firsts = Vec::new();
+    let mut rest = run;
+    for i in 0..parts {
+        let len = run.len() / parts + usize::from(i < run.len() % parts);
+        let (part, after) = rest.split_at(len);
+        rest = after;
+        let mut kids = if len > leaf {
+            cut(part, leaf, f, out)
+        } else {
+            Vec::new()
+        };
+        kids.sort_unstable();
+        let mut nodes = part.to_vec();
+        nodes.sort_unstable();
+        firsts.push(nodes[0]);
+        out.push((nodes, format!("{:?}", Kind::Subcommunity), kids));
+    }
+    firsts
+}
+
 /// The map tree of `lists` and its partition (Leiden's when `partition` is `None`).
 fn tree(lists: &Lists, partition: Option<&[u32]>, o: &MapOptions) -> (Vec<u32>, MapTree) {
     let memory = Memory::unlimited();
@@ -523,7 +603,7 @@ fn the_super_level_and_aggregates_appear_where_the_rules_say() {
     assert_eq!(t.nodes[aggregates[0]], 27 * 4);
     assert_eq!(t.shape.under_aggregate, 27 * 4);
     let (_, t) = tree(&star_and_clique(), None, &MapOptions::default());
-    assert_eq!(t.shape.unsplit, (1, 301));
+    assert_eq!(t.shape.binned, (1, 301));
 }
 
 #[test]
@@ -822,25 +902,36 @@ fn stored_siblings(m: &StoredMap<'_, MemorySource<&[u8]>>) -> BTreeMap<(u32, u32
 fn the_same_input_gives_the_same_bytes_at_any_thread_count() {
     // One community of 4.5 M entries: a region solved alone, then many solved together.
     let (n, pairs) = nested(&[500, 520], &[8, 1, 0], 11);
-    let lists = Lists::from_pairs(n, &pairs);
+    let nested = Lists::from_pairs(n, &pairs);
     let everything = vec![0; n as usize];
-    for region_objective in [Objective::Modularity, Objective::Cpm] {
-        let o = MapOptions {
-            region_objective,
-            ..MapOptions::default()
-        };
-        let bytes = |threads: usize| {
-            par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-                let (_, t) = tree(&lists, Some(&everything), &o);
-                assert!(t.shape.rounds > 1);
-                stored(&lists, &t, &o).0
-            })
-            .unwrap()
-        };
-        let one = bytes(1);
-        assert!(checked(&one).is_intact());
-        for t in [3, 8] {
-            assert!(bytes(t) == one, "{region_objective:?}, {t} threads");
+    // A star that Leiden cannot split: bins.
+    let star = star_and_clique();
+    for (name, lists, partition) in [
+        ("nested", &nested, Some(&everything[..])),
+        ("star and clique", &star, None),
+    ] {
+        for region_objective in [Objective::Modularity, Objective::Cpm] {
+            let o = MapOptions {
+                region_objective,
+                ..MapOptions::default()
+            };
+            let bytes = |threads: usize| {
+                par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
+                    let (_, t) = tree(lists, partition, &o);
+                    if partition.is_some() {
+                        assert!(t.shape.rounds > 1);
+                    } else if region_objective == Objective::Modularity {
+                        assert!(t.shape.binned.0 > 0);
+                    }
+                    stored(lists, &t, &o).0
+                })
+                .unwrap()
+            };
+            let one = bytes(1);
+            assert!(checked(&one).is_intact());
+            for t in [3, 8] {
+                assert!(bytes(t) == one, "{name}, {region_objective:?}, {t} threads");
+            }
         }
     }
 }
@@ -1041,6 +1132,38 @@ fn check_finds_a_stored_map_that_breaks_its_rules() {
         inside.internal[x as usize] += 1;
     }
     forged_whole.push((inside, "not those of the graph"));
+    // The tree under a record whose leaf size its leaves exceed.
+    let (small, _) = stored(
+        &lists,
+        &t,
+        &MapOptions {
+            leaf: 4,
+            ..o.clone()
+        },
+    );
+    let report = checked(&small);
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.what.contains("more nodes than the leaf size")),
+        "{:?}",
+        report.problems
+    );
+    // The same under a version-1 record: version 1 had no bound on a leaf.
+    let old = key
+        .parameters()
+        .iter()
+        .filter(|(name, _)| !["deterministic", "graph", "version"].contains(&name.as_str()))
+        .fold(
+            ResultKey::new(key.graph(), map::OPERATION, 1, true).unwrap(),
+            |k, (name, value)| {
+                k.with(name, if name == "leaf" { "4" } else { value })
+                    .unwrap()
+            },
+        );
+    assert_eq!(key.parameters()["deterministic"], "true");
+    assert!(checked(&whole.written(&bytes, &old)).is_intact());
     for (forged, what) in forged_whole {
         let report = checked(&forged.written(&bytes, &key));
         assert!(

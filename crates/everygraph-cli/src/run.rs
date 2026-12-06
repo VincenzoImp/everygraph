@@ -161,6 +161,9 @@ fn execute(args: &Args) -> Result<u8, Failure> {
     let total = machine.memory.map(|m| m.total());
     let root = planner::process_ledger(process, everygraph_io::PAGES)
         .map_err(|refused| failure::memory("Everygraph", process, total, &refused))?;
+    // The root holds the reserve itself: the process's part from the start, and each
+    // call's part in its claim (`Plan::claim`), so the monitor adds none.
+    let _monitor = everygraph_io::Monitor::start(Arc::clone(&root), 0, true);
     let budget = Arc::new(
         Budget::within(&root, root.limit(), 0)
             .expect("a budget that claims nothing is never refused"),
@@ -590,6 +593,14 @@ impl Done<'_> {
             meta[fact.name] = fact_json(value);
         }
         meta["run"] = run::run_json(&self.output.run);
+        if !self.cached {
+            // The process's peak as its system counts it, beside the ledger's
+            // (`peak_memory_bytes`): what the validation matrix compares with the budget.
+            if let Some(peak) = everygraph_io::process_peak() {
+                meta["run"]["process_peak_bytes"] = json!(peak.bytes);
+                meta["run"]["process_peak_kind"] = json!(peak.kind.name());
+            }
+        }
         let before = json!({
             "schema": 1,
             "result": self.op.name(),

@@ -51,7 +51,9 @@
 //! command line and of the Python module: it maps large blocks as `PAGES` does, and
 //! counts what the process holds beyond its ledger (`everygraph_core::untracked`).
 //! [`memory_backed`]: whether a directory is on a file system held in memory, where
-//! scratch counts as memory.
+//! scratch counts as memory. [`Monitor`]: on Linux, the process's anonymous memory
+//! against its root ledger every 100 ms, and the kept blocks given back on a drift;
+//! [`process_peak`]: the process's peak as its system counts it, for a run's record.
 //!
 //! **The rest of the machine:** [`physical_cores`], and [`storage`]: whether a directory
 //! is memory-backed and the bytes free there, as the planner reads them. [`CallClock`]:
@@ -79,6 +81,7 @@ mod heap;
 mod machine;
 mod memory_probe;
 mod mmap;
+mod monitor;
 mod pages;
 mod sys;
 mod written;
@@ -93,8 +96,9 @@ pub use file::FileSource;
 pub use file_range::FileRange;
 pub use heap::Heap;
 pub use machine::{physical_cores, storage};
-pub use memory_probe::{SystemMemoryProbe, memory_backed};
+pub use memory_probe::{PeakKind, ProcessPeak, SystemMemoryProbe, memory_backed, process_peak};
 pub use mmap::MmapSource;
+pub use monitor::{Monitor, Reading, Seen, own_anon, own_group};
 pub use pages::{KEPT_BLOCKS, LARGE_BLOCK, PAGES};
 pub use sink::{AppendSink, BlockWriter, FileSink, ScratchFile, SpillLogs, persist};
 pub use written::{WRITE_PIECE, unsynced};

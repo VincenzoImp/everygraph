@@ -1438,6 +1438,26 @@ edge density.
 - Exploratory reserved peaks (Leiden, then the map, one budget): lj 0.79–1.02 GB, orkut
   1.25–1.39 GB, about the same for both objectives.
 
+**Bins for the regions Leiden cannot split** (#182, whose pull request holds the output;
+exploratory: shared machine, 1-minute load 23–75; deterministic Leiden, so counts and
+hashes do not depend on the load). A region above the leaf size where Leiden finds one
+community is cut into bins: runs of a breadth-first order of its subgraph, at most 64
+nodes and 64 children each, of the subcommunity kind. Modularity inside regions,
+16 threads, `map_bench --graph G --threads 16`, under `MemoryMax=8G`; A/B without bins
+(f767a1cd) → with bins.
+- **Regions binned:** every unsplit leaf of the table above: lj 107 (14,064 nodes), orkut
+  101 (10,415), web-google 133 (17,451), roadnet-ca 0. The largest leaf with bins is 64
+  nodes on all four; without bins it is over 384 on lj.
+- **The lab layout** (`lab/e-map/gmap layout --hier DIR` on `map_bench --export DIR`)
+  derives 29 groups on lj without bins and 0 with bins.
+- **Cost:** lj 238,194 → 238,480 regions, orkut 159,629 → 159,858, web-google 56,636 →
+  56,993. Parents with 4–64 children fall a little, because a bin parent of 65–192 nodes
+  has 2 or 3 children: lj 98.39% → 98.06%, orkut 92.45% → 92.12%, web-google 94.10% →
+  92.33%. Q of the drawn top level is unchanged. Reserved peak: lj 888.8 → 892.2 MB,
+  orkut 1,349.8 → 1,363.4 MB, web-google the same.
+- **Hash** over parent, kind and leaf: the same at 1, 4 and 16 threads on lj (modularity)
+  and web-google (CPM, 5 regions binned).
+
 **A defect in the stopping test of the lab Leiden** (exploratory-deterministic;
 `stopfix.jsonl`).
 - Isolated vertices stay singletons at every level. The pass-stopping test counted them,
@@ -1492,7 +1512,6 @@ section records measurements only.
 - Fan-out targets other than 64.
 - Tiles and the viewer on Friendster: the lab tile builder does not fit 16 GiB, so the
   pictures are drawn from the layout.
-- Labelled binning for leaves that cannot be split: follow-up #182 (m4-11).
 
 ## M1-18 — our map layout against published large-graph layouts (#175; 2026-11-26, shared machine)
 

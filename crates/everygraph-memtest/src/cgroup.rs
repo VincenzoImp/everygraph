@@ -198,14 +198,9 @@ pub fn run(
         std::process::id(),
         RUNS.fetch_add(1, Relaxed)
     );
-    let out = Command::new("systemd-run")
-        .args(["--user", "--scope", "--quiet", "--collect"])
+    let out = scope(memory_max)
         .arg(format!("--slice={slice}"))
-        .arg("-p")
-        .arg(format!("MemoryMax={memory_max}"))
-        .args(["-p", "MemorySwapMax=0", "--"])
-        .arg(exe)
-        .args(["--exact", test, "--nocapture", "--test-threads", "1"])
+        .args(command(&exe, test))
         .env(OP, op.name())
         .env(INPUT, input)
         .env(SCRATCH, &scratch)
@@ -246,6 +241,41 @@ pub fn run(
             (record, Some(output))
         }
     }
+}
+
+/// `systemd-run`, ready to start a scope of `memory_max` bytes with no swap; the
+/// command to run in it comes after the options the caller adds ([`command`]).
+fn scope(memory_max: u64) -> Command {
+    let mut scope = Command::new("systemd-run");
+    scope
+        .args(["--user", "--scope", "--quiet", "--collect"])
+        .arg("-p")
+        .arg(format!("MemoryMax={memory_max}"))
+        .args(["-p", "MemorySwapMax=0"]);
+    scope
+}
+
+/// The end of a `systemd-run` command line: test `test` of the test binary `exe`, alone.
+fn command(exe: &Path, test: &str) -> Vec<std::ffi::OsString> {
+    let mut args = vec!["--".into(), exe.into()];
+    args.extend(["--exact", test, "--nocapture", "--test-threads", "1"].map(Into::into));
+    args
+}
+
+/// This test binary started again as test `test`, alone, inside a scope of `memory_max`
+/// bytes with no swap, with the variables `env`: a test that measures itself in a
+/// control group of its own. Returns the child's output.
+///
+/// # Panics
+///
+/// If `systemd-run` cannot be started: [`required`] checks that it works.
+pub fn scoped(test: &str, memory_max: u64, env: &[(&str, &str)]) -> std::process::Output {
+    let exe = std::env::current_exe().expect("the test binary");
+    scope(memory_max)
+        .args(command(&exe, test))
+        .envs(env.iter().copied())
+        .output()
+        .expect("systemd-run started")
 }
 
 /// `oom_kill` of the slice's `memory.events`, which counts the kills in the scope below
@@ -294,7 +324,7 @@ pub fn child() -> bool {
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).expect("the scratch directory");
     let input = Input::reopen(Path::new(&input));
-    let group = own_group();
+    let group = everygraph_io::own_group().expect("a cgroup v2 membership");
     // The scope is the child's own group, with the limit asked for (rounded down to a
     // whole page by the kernel), and its accounting.
     let asked: u64 = std::env::var(MEMORY_MAX)
@@ -395,30 +425,13 @@ fn unsynced(group: &Path) -> u64 {
     get("file_dirty") + get("file_writeback")
 }
 
-/// The control group of this process, from `/proc/self/cgroup` (cgroup v2).
-fn own_group() -> PathBuf {
-    let text = read(Path::new("/proc/self/cgroup"));
-    let path = text
-        .lines()
-        .find_map(|l| l.strip_prefix("0::"))
-        .expect("a cgroup v2 membership");
-    Path::new("/sys/fs/cgroup").join(path.trim_start_matches('/'))
-}
-
-/// `RssAnon` of `/proc/self/status`, in bytes.
+/// `RssAnon` of the process, in bytes.
 ///
 /// # Panics
 ///
 /// If it cannot be read: a run whose memory is not measured fails.
 fn rss_anon() -> u64 {
-    let status = std::fs::read_to_string("/proc/self/status").expect("/proc/self/status");
-    status
-        .lines()
-        .find_map(|l| l.strip_prefix("RssAnon:"))
-        .and_then(|v| v.trim().strip_suffix("kB"))
-        .and_then(|kib| kib.trim().parse::<u64>().ok())
-        .map(|kib| kib << 10)
-        .expect("RssAnon in /proc/self/status")
+    everygraph_io::own_anon().expect("RssAnon in /proc/self/status")
 }
 
 fn read(path: &Path) -> String {

@@ -423,6 +423,15 @@ fn shape<S: Source>(source: &S, o: &MapOptions, threads: NonZeroUsize) -> (Strin
     for &k in t.kind.iter() {
         kinds[code(k) as usize] += 1;
     }
+    let mut parent = vec![false; t.parent.len()];
+    for x in 1..t.parent.len() {
+        parent[t.parent[x] as usize] = true;
+    }
+    let largest_leaf = (0..t.parent.len())
+        .filter(|&x| !parent[x])
+        .map(|x| t.nodes[x])
+        .max()
+        .unwrap_or(0);
     let line = format!(
         "\"threads\": {threads}, \"leiden_seconds\": {leiden_s}, \
          \"map_seconds\": {map_s}, \"leiden_peak_reserved\": {leiden_peak}, \
@@ -431,7 +440,8 @@ fn shape<S: Source>(source: &S, o: &MapOptions, threads: NonZeroUsize) -> (Strin
          \"aggregate\": {}}}, \"parents\": {}, \"fan_out_median\": {}, \"fan_out_p95\": {}, \
          \"fan_out_max\": {}, \"share_4_64\": {}, \"share_target\": {}, \"share_2_3\": {}, \
          \"depth\": {}, \"cover\": {}, \"super_resolution\": {}, \"rounds\": {}, \
-         \"unsplit_leaves\": {}, \"unsplit_nodes\": {}, \"share_under_aggregate\": {}, \
+         \"binned_regions\": {}, \"binned_nodes\": {}, \"largest_leaf\": {}, \
+         \"share_under_aggregate\": {}, \
          \"q_partition\": {}, \"q_top\": {}, \"hash\": \"{:016x}\"",
         budget.peak(),
         c.count,
@@ -451,8 +461,9 @@ fn shape<S: Source>(source: &S, o: &MapOptions, threads: NonZeroUsize) -> (Strin
         s.cover,
         s.super_resolution.map_or("null".into(), |r| r.to_string()),
         s.rounds,
-        s.unsplit.0,
-        s.unsplit.1,
+        s.binned.0,
+        s.binned.1,
+        largest_leaf,
         s.under_aggregate as f64 / t.leaf.len() as f64,
         c.modularity,
         s.top_modularity,

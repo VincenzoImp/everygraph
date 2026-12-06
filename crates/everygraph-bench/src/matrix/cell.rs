@@ -234,13 +234,16 @@ fn hash(output: &Table) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The process's peak resident memory and its page tables now, as Linux counts them
-/// (`VmHWM`, `VmPTE`); `null` elsewhere, where the caller measures the process.
+/// The process's peak as its system counts it (`everygraph_io::process_peak`: resident
+/// memory on Linux and macOS, commit charge on Windows), beside the ledger's peak of the
+/// record; and on Linux its page tables now (`VmPTE`).
 fn process() -> Value {
+    let peak = everygraph_io::process_peak();
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let kv = crate::harness::procfs::parse_meminfo(&status);
     json!({
-        "peak_rss_bytes": kv.get("VmHWM"),
+        "peak_kind": peak.map(|p| p.kind.name()),
+        "peak_bytes": peak.map(|p| p.bytes),
         "page_tables_bytes": kv.get("VmPTE"),
     })
 }

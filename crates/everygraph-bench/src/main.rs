@@ -385,6 +385,10 @@ struct MeasureArgs {
     /// INT or TERM.
     #[arg(long, value_name = "SIGNAL", default_value = "INT")]
     interrupt_signal: String,
+    /// Write the monitor's reading of the command's cgroup here at each sample, one
+    /// JSON line each (`everygraph_io::Reading`).
+    #[arg(long, value_name = "FILE")]
+    readings: Option<PathBuf>,
     /// The command.
     #[arg(last = true, required = true, value_name = "COMMAND")]
     command: Vec<String>,
@@ -1108,6 +1112,7 @@ fn measure_command(args: &MeasureArgs) -> Result<ExitCode, String> {
         sample_interval: Duration::from_millis(args.sample_interval_ms.max(1)),
         timeout: Duration::from_millis(args.timeout_ms),
         interrupt,
+        readings: args.readings.clone(),
     };
     let m = measure(&Host::default(), &opts)?;
     let text = serde_json::to_string(&m).map_err(|e| e.to_string())?;

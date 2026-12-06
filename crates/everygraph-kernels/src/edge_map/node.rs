@@ -31,10 +31,10 @@
 use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
-use std::ops::{Index, Range};
+use std::ops::{ControlFlow, Index, Range};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use everygraph_core::{Memory, NodeArray, SegVec, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
 use super::{Error, SEGMENTS, Split, ix};
 
@@ -313,6 +313,9 @@ impl<'g> NodeCells<'g> {
 /// frontier, the nodes found in a step, a view's mask. Listing it gives its nodes in
 /// increasing order, whatever order they were added in.
 ///
+/// Workers add nodes through `&self`; every pass that lists, clears or keeps nodes takes
+/// `&mut self`, so it sees every insert that finished before it.
+///
 /// The set has a bit per node, and marks that say which words of those bits may hold a
 /// node. Listing, clearing and the other passes visit only the marks and the marked
 /// words: on the calling thread while few words are marked, else in parallel. So a set
@@ -420,16 +423,21 @@ impl Marks {
         }
     }
 
-    /// Calls `f` with each word of level 0 that holds a mark, in increasing order: a walk
-    /// down from the top word that visits only the words with a bit. With `take`, it
-    /// empties the words of the levels above as it visits them.
-    fn for_each_low(&self, take: bool, mut f: impl FnMut(usize)) {
+    /// Calls `f` with each word of level 0 that holds a mark, in increasing order, until
+    /// `f` breaks: a walk down from the top word that visits only the words with a bit.
+    /// With `take`, it empties the words of the levels above as it visits them; a walk
+    /// that takes runs to its end.
+    fn for_each_low(
+        &self,
+        take: bool,
+        mut f: impl FnMut(usize) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         fn down(
             levels: &[NodeArray<AtomicU64>],
             take: bool,
             word: usize,
-            f: &mut impl FnMut(usize),
-        ) {
+            f: &mut impl FnMut(usize) -> ControlFlow<()>,
+        ) -> ControlFlow<()> {
             let (level, below) = levels.split_last().expect("a level");
             let cell = &level.as_slice().unwrap_or_default()[word];
             let x = cell.load(Ordering::Relaxed);
@@ -438,18 +446,23 @@ impl Marks {
             }
             for w in bits(word * 64, x) {
                 if below.is_empty() {
-                    f(w);
+                    #[cfg(test)]
+                    tests::VISITED.set(tests::VISITED.get() + 1);
+                    f(w)?;
                 } else {
-                    down(below, take, w, f);
+                    down(below, take, w, f)?;
                 }
             }
+            ControlFlow::Continue(())
         }
         let levels = self.levels();
         if levels.len() > 1 {
-            down(&levels[1..], take, 0, &mut f);
+            down(&levels[1..], take, 0, &mut f)
         } else if self.low().len() == 1 {
             // One level: its one word, which no level above marks.
-            f(0);
+            f(0)
+        } else {
+            ControlFlow::Continue(())
         }
     }
 
@@ -457,33 +470,71 @@ impl Marks {
     /// removes every mark as it goes.
     fn for_each_marked(&self, take: bool, mut f: impl FnMut(usize)) {
         let low = self.low();
-        self.for_each_low(take, |l| {
+        let _ = self.for_each_low(take, |l| {
             let x = low[l].load(Ordering::Relaxed);
             if take {
                 low[l].store(0, Ordering::Relaxed);
             }
             bits(l * 64, x).for_each(&mut f);
+            ControlFlow::Continue(())
         });
     }
 
     /// The sum of `weight` over the marked words, if at most [`SPARSE_WORDS`] are
-    /// marked.
+    /// marked. The walk stops once more are.
     fn sparse(&self, weight: impl Fn(usize) -> usize) -> Option<usize> {
         let (low, mut marked, mut sum) = (self.low(), 0, 0);
         self.for_each_low(false, |l| {
             let x = low[l].load(Ordering::Relaxed);
             marked += x.count_ones() as usize;
-            if marked <= SPARSE_WORDS {
-                sum += bits(l * 64, x).map(&weight).sum::<usize>();
+            if marked > SPARSE_WORDS {
+                return ControlFlow::Break(());
             }
+            sum += bits(l * 64, x).map(&weight).sum::<usize>();
+            ControlFlow::Continue(())
+        })
+        .is_continue()
+        .then_some(sum)
+    }
+
+    /// Cuts the marked words, in increasing order, into tasks of `per_task` marked words,
+    /// the last of the rest: calls `piece(l, held, first)` with each word `l` of level 0
+    /// and the bits `held` of it that one task holds, `first` when the piece starts a
+    /// task. Reads the marks alone, not the words of the set.
+    fn cut(&self, per_task: usize, mut piece: impl FnMut(usize, u64, bool)) {
+        let (low, mut left) = (self.low(), 0);
+        let _ = self.for_each_low(false, |l| {
+            let mut x = low[l].load(Ordering::Relaxed);
+            while x != 0 {
+                let first = left == 0;
+                if first {
+                    left = per_task;
+                }
+                let mut held = x;
+                if x.count_ones() as usize > left {
+                    // The lowest `left` bits, fewer than 64.
+                    held = 0;
+                    let mut rest = x;
+                    for _ in 0..left {
+                        held |= rest.isolate_lowest_one();
+                        rest &= rest - 1;
+                    }
+                }
+                piece(l, held, first);
+                left -= held.count_ones() as usize;
+                x &= !held;
+            }
+            ControlFlow::Continue(())
         });
-        (marked <= SPARSE_WORDS).then_some(sum)
     }
 
     /// Removes every mark, visiting only the marked words of each level.
     fn clear(&mut self) {
         let low = self.low();
-        self.for_each_low(true, |l| low[l].store(0, Ordering::Relaxed));
+        let _ = self.for_each_low(true, |l| {
+            low[l].store(0, Ordering::Relaxed);
+            ControlFlow::Continue(())
+        });
     }
 }
 
@@ -546,8 +597,13 @@ impl<'g> NodeSet<'g> {
     /// Removes every node.
     pub fn clear(&mut self) {
         let words = &self.words;
-        self.fold_words((), |w| words[w].store(0, Ordering::Relaxed), |(), ()| ());
-        self.marks.clear();
+        if self.marks.sparse(|_| 0).is_some() {
+            self.marks
+                .for_each_marked(true, |w| words[w].store(0, Ordering::Relaxed));
+        } else {
+            self.dense_words((), |w| words[w].store(0, Ordering::Relaxed), |(), ()| ());
+            self.marks.clear();
+        }
     }
 
     /// The nodes of word `w`, whose bits are `x`.
@@ -577,11 +633,102 @@ impl<'g> NodeSet<'g> {
             self.marks.for_each_marked(false, |w| sum = add(sum, f(w)));
             return sum;
         }
+        self.dense_words(zero, f, add)
+    }
+
+    /// As [`fold_words`](Self::fold_words), in parallel.
+    fn dense_words<T: Copy + Send + Sync>(
+        &self,
+        zero: T,
+        f: impl Fn(usize) -> T + Sync,
+        add: impl Fn(T, T) -> T + Sync,
+    ) -> T {
         par::map_ranges(self.marks.low().len(), MARK_GRAIN, |r| {
             self.marks.marked(r).fold(zero, |a, w| add(a, f(w)))
         })
         .into_iter()
         .fold(zero, &add)
+    }
+
+    /// The most that [`drain_tasks`](Self::drain_tasks) reserves on a set of `nodes`
+    /// nodes, in tasks of `per_task` marked words, with values of `value` bytes. The
+    /// `w = ceil(nodes / 64)` words make at most `t = ceil(w / per_task)` tasks. A piece
+    /// starts at the first marked word, at each word of level 0 of the marks after it
+    /// (`ceil(w / 64)` words in all) and at each task after the first: `ceil(w / 64) +
+    /// t - 1` pieces at most.
+    pub(crate) fn task_bytes(nodes: u32, per_task: NonZeroUsize, value: usize) -> u64 {
+        let words = u64::from(nodes).div_ceil(64);
+        let tasks = words.div_ceil(per_task.get() as u64);
+        let pieces = (words.div_ceil(64) + tasks).saturating_sub(1);
+        let (piece, task) = (size_of::<(usize, u64)>(), size_of::<usize>() + value);
+        pieces * piece as u64 + tasks * task as u64
+    }
+
+    /// Empties the set in tasks, each of `per_task` of its marked words but the last, and
+    /// adds up their values in task order with `add`; `None` if the set is empty. The set
+    /// holds at most `most` nodes. `task` takes the nodes of one task, in increasing
+    /// order. One task runs on the calling thread, without a walk that cuts the set when
+    /// `most` is at most `per_task`. More run in parallel, and are then reserved against
+    /// `memory` under "node set tasks": a start and a value per task, and a piece per word
+    /// of level 0 of the marks and task that holds bits of it
+    /// ([`task_bytes`](Self::task_bytes) at most).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Memory`] if the tasks do not fit; the set is then unchanged.
+    pub(crate) fn drain_tasks<T: Send>(
+        &mut self,
+        memory: &Memory,
+        per_task: NonZeroUsize,
+        most: u64,
+        task: impl Fn(Taker<'_, 'g>) -> T + Sync,
+        add: impl Fn(T, T) -> T,
+    ) -> Result<Option<T>, Error> {
+        let (mut pieces, mut tasks) = (0, usize::from(most > 0));
+        if most > per_task.get() as u64 {
+            tasks = 0;
+            self.marks.cut(per_task.get(), |_, _, first| {
+                pieces += 1;
+                tasks += usize::from(first);
+            });
+        }
+        if tasks <= 1 {
+            // The walk that takes the words also removes the marks.
+            return Ok((tasks == 1).then(|| {
+                task(Taker {
+                    set: self,
+                    pieces: None,
+                })
+            }));
+        }
+        let (mut cut, mut starts) = (
+            SegVec::new(memory, "node set tasks"),
+            SegVec::new(memory, "node set tasks"),
+        );
+        cut.try_reserve(pieces)?;
+        starts.try_reserve(tasks)?;
+        let values = (tasks * size_of::<T>()) as u64;
+        let _held = memory.reserve("node set tasks", MemoryKind::Anonymous, values)?;
+        self.marks.cut(per_task.get(), |l, held, first| {
+            if first {
+                starts.try_push(cut.len()).expect("reserved");
+            }
+            cut.try_push((l, held)).expect("reserved");
+        });
+        let (cut, starts) = (
+            cut.as_slice().ok_or(SEGMENTS)?,
+            starts.as_slice().ok_or(SEGMENTS)?,
+        );
+        let set = &*self;
+        let values = par::map_ranges(tasks, NonZeroUsize::MIN, |r| {
+            let end = starts.get(r.start + 1).copied().unwrap_or(cut.len());
+            task(Taker {
+                set,
+                pieces: Some(&cut[starts[r.start]..end]),
+            })
+        });
+        self.marks.clear();
+        Ok(values.into_iter().reduce(add))
     }
 
     /// Keeps the nodes for which `keep` is true and removes the others; returns how many
@@ -683,9 +830,40 @@ impl<'g> NodeSet<'g> {
                     }
                 }
             });
+            self.marks.clear();
         }
-        self.marks.clear();
         Ok(())
+    }
+}
+
+/// The nodes of one task of [`NodeSet::drain_tasks`].
+pub(crate) struct Taker<'a, 'g> {
+    set: &'a NodeSet<'g>,
+    /// Words of level 0 of the marks, and the bits of each that the task holds; `None`:
+    /// every marked word, and the marks with them.
+    pieces: Option<&'a [(usize, u64)]>,
+}
+
+impl<'g> Taker<'_, 'g> {
+    /// Calls `f` with each node of the task, in increasing order, and empties its words.
+    pub(crate) fn for_each(self, mut f: impl FnMut(Node<'g>)) {
+        let words = self.set.words.as_slice().unwrap_or_default();
+        // Each word is in one task, and no insert runs while the set drains.
+        let mut take = |w: usize| {
+            let x = words[w].load(Ordering::Relaxed);
+            if x != 0 {
+                words[w].store(0, Ordering::Relaxed);
+            }
+            NodeSet::nodes_of(w, x).for_each(&mut f);
+        };
+        match self.pieces {
+            Some(pieces) => {
+                for &(l, held) in pieces {
+                    bits(l * 64, held).for_each(&mut take);
+                }
+            }
+            None => self.set.marks.for_each_marked(true, take),
+        }
     }
 }
 
@@ -778,9 +956,15 @@ impl<'g> NodeList<'g> {
 mod tests {
     //! Every `unsafe` block of the module, reached from safe code (and run under Miri).
 
+    use std::cell::Cell;
     use std::sync::atomic::Ordering::Relaxed;
 
     use super::*;
+
+    thread_local! {
+        /// The words of level 0 that `Marks::for_each_low` has visited on this thread.
+        pub(super) static VISITED: Cell<usize> = const { Cell::new(0) };
+    }
 
     #[test]
     fn nodes_index_state_of_their_plan() {
@@ -830,6 +1014,165 @@ mod tests {
         assert_eq!(set.retain(|v| v.get() != 2), 2);
         assert!(set.contains(list[0]) && set.contains(nodes[1]) && !set.contains(list[2]));
         assert_eq!(set.retain(|_| false), 0);
+    }
+
+    /// The marks alone, at every depth from 1 to 5: the length of each level, the bytes
+    /// that `Counts::node_set` declares, the marked words listed in order, and no mark
+    /// left on any level after `clear`.
+    #[test]
+    #[cfg_attr(miri, ignore = "levels of up to 2^20 words")]
+    fn marks_at_every_depth() {
+        let memory = Memory::unlimited();
+        for (words, lens) in [
+            (0, &[0][..]),
+            (1, &[1]),
+            (64, &[1]),
+            (65, &[2, 1]),
+            (4096, &[64, 1]),
+            (4097, &[65, 2, 1]),
+            (1 << 18, &[4096, 64, 1]),
+            ((1 << 18) + 1, &[4097, 65, 2, 1]),
+            (1 << 24, &[1 << 18, 4096, 64, 1]),
+            ((1 << 24) + 1, &[(1 << 18) + 1, 4097, 65, 2, 1]),
+            (1 << 26, &[1 << 20, 1 << 14, 256, 4, 1]),
+        ] {
+            let mut marks = Marks::new(&memory, words).unwrap();
+            let got: Vec<usize> = marks.levels().iter().map(NodeArray::len).collect();
+            assert_eq!(got, lens, "{words} words");
+            let counts = crate::operation::Counts {
+                nodes: u32::try_from(64 * words as u64).unwrap_or(u32::MAX),
+                entries: 0,
+                max_degree: 0,
+                directed: false,
+                in_lists: false,
+                repeats: false,
+                workers: 1,
+            };
+            let bytes = 8 * (words + lens.iter().sum::<usize>()) as u64;
+            assert_eq!(counts.node_set(), bytes, "{words} words");
+            let mut marked: Vec<usize> = if words == 0 {
+                Vec::new()
+            } else {
+                vec![0, words / 3, words / 2 + 1, words - 1]
+            };
+            marked.retain(|&w| w < words);
+            marked.sort_unstable();
+            marked.dedup();
+            for &w in marked.iter().rev() {
+                marks.mark(w);
+                marks.mark(w);
+            }
+            let mut listed = Vec::new();
+            marks.for_each_marked(false, |w| listed.push(w));
+            assert_eq!(listed, marked, "{words} words");
+            // Every task but the last holds `per_task` marked words; the pieces hold
+            // each marked word once, in order.
+            for per_task in [1, 2, 3, 64] {
+                let (mut held, mut tasks, mut in_task) = (Vec::new(), 0, 0);
+                marks.cut(per_task, |l, x, first| {
+                    if first {
+                        assert!(tasks == 0 || in_task == per_task, "{words} words");
+                        (tasks, in_task) = (tasks + 1, 0);
+                    }
+                    in_task += x.count_ones() as usize;
+                    held.extend(bits(l * 64, x));
+                });
+                assert_eq!(held, marked, "{words} words, {per_task}");
+                assert_eq!(tasks, marked.len().div_ceil(per_task));
+            }
+            assert_eq!(marks.sparse(|_| 1), Some(marked.len()));
+            marks.clear();
+            let clean = |l: &NodeArray<AtomicU64>| l.iter().all(|w| w.load(Relaxed) == 0);
+            assert!(marks.levels().iter().all(clean), "{words} words");
+            assert_eq!(marks.sparse(|_| 1), Some(0));
+        }
+    }
+
+    /// `sparse` counts up to `SPARSE_WORDS` marked words and stops at the word of level 0
+    /// that holds one more, and a set of more is still listed and cleared whole.
+    #[test]
+    #[cfg_attr(miri, ignore = "a walk of thousands of words")]
+    fn dense_marks_list_whole() {
+        let memory = Memory::unlimited();
+        // Marked words 0 to `k - 1`, 64 to a word of level 0, in a set of 1,024 such words.
+        for k in [SPARSE_WORDS, SPARSE_WORDS + 1, 1 << 16] {
+            let marks = Marks::new(&memory, 1 << 16).unwrap();
+            (0..k).for_each(|w| marks.mark(w));
+            VISITED.set(0);
+            let sum = marks.sparse(|_| 1);
+            assert_eq!(sum, (k <= SPARSE_WORDS).then_some(k), "{k} words");
+            let visited = k.min(SPARSE_WORDS + 1).div_ceil(64);
+            assert_eq!(VISITED.get(), visited, "the walk stops: {k} words");
+        }
+        let mut marks = Marks::new(&memory, 1 << 16).unwrap();
+        for w in (0..1 << 16).step_by(7) {
+            marks.mark(w);
+        }
+        assert_eq!(marks.sparse(|_| 1), None);
+        let mut listed = 0;
+        marks.for_each_marked(false, |w| {
+            assert_eq!(w % 7, 0);
+            listed += 1;
+        });
+        assert_eq!(listed, (1_usize << 16).div_ceil(7));
+        let (mut tasks, mut in_task, mut held) = (0, 0, 0);
+        marks.cut(100, |_, x, first| {
+            if first {
+                assert!(tasks == 0 || in_task == 100);
+                (tasks, in_task) = (tasks + 1, 0);
+            }
+            in_task += x.count_ones() as usize;
+            held += x.count_ones() as usize;
+        });
+        assert_eq!((held, tasks), (listed, listed.div_ceil(100)));
+        marks.clear();
+        assert_eq!(marks.sparse(|_| 1), Some(0));
+    }
+
+    /// What `drain_tasks` reserves is at most `task_bytes`, at 1, 4 and 32 words a task:
+    /// on sets of every node (the most tasks), of every other word, and of nodes 451
+    /// apart (task starts inside words of level 0). A full set of 64 words at one
+    /// word a task reaches it. Each task takes its nodes, and they add up to the set.
+    #[test]
+    #[cfg_attr(miri, ignore = "sets of thousands of words")]
+    fn tasks_reserve_at_most_their_bound() {
+        use std::sync::Arc;
+
+        use everygraph_core::Budget;
+
+        for n in [4096, 3 * 4096 + 100, 1 << 18] {
+            for per_task in [1, 4, 32].map(|k| NonZeroUsize::new(k).unwrap()) {
+                for step in [1, 128, 64 * 7 + 3] {
+                    let budget = Arc::new(Budget::new(u64::MAX));
+                    let memory = Memory::from(Arc::clone(&budget));
+                    let mut set = NodeSet::empty(&memory, n).unwrap();
+                    // SAFETY: ids below `n`.
+                    let nodes: Vec<Node<'_>> = unsafe { node_range(0..n) }.step_by(step).collect();
+                    let most = nodes.iter().map(|&v| u64::from(set.insert(v))).sum();
+                    let count = |t: Taker<'_, '_>| {
+                        let mut k = 0;
+                        t.for_each(|_| k += 1);
+                        k
+                    };
+                    let got = set.drain_tasks(&memory, per_task, most, count, |a, b| a + b);
+                    assert_eq!(got.unwrap(), Some(most));
+                    assert!(nodes.iter().all(|&v| !set.contains(v)));
+                    let peak: u64 = budget
+                        .report()
+                        .purposes
+                        .iter()
+                        .filter(|u| u.purpose == "node set tasks")
+                        .map(|u| u.peak)
+                        .sum();
+                    let bound = NodeSet::task_bytes(n, per_task, size_of::<u64>());
+                    let case = format!("{n} nodes, {per_task} a task, step {step}");
+                    assert!(peak <= bound, "{case}: {peak} > {bound}");
+                    if (n, per_task.get(), step) == (4096, 1, 1) {
+                        assert_eq!(peak, bound, "{case}");
+                    }
+                }
+            }
+        }
     }
 
     /// Draining and clearing leave no mark on any level, so a set refilled in every
