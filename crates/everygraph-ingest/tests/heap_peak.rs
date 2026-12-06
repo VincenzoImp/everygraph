@@ -1061,3 +1061,142 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
         assert_eq!(ledger.budget().used(), 0, "{name}");
     }
 }
+
+/// A build at the least its cut names holds no heap beyond its ledger: the plan of what
+/// it counted (`everygraph_ingest::build::Cut::needs`, with the mapped rows kept where they
+/// fit) is the least ledger in which each of its stages from the counting on holds no
+/// more, and at that ledger the heap the build holds beyond what it reserved stays within
+/// the [`UNRESERVED`] bytes of [`every_reservation_of_a_build_covers_its_heap`] in every
+/// phase, while one byte less is refused at the cut. Where the build needs more before
+/// its cut (the dictionary, whose stage is the room it was built in), the ledger is the
+/// smallest from there that reaches the cut. Directed builds leave out the in-adjacency,
+/// whose transposition makes a cut of its own.
+#[test]
+fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
+    use everygraph_core::{InsufficientBudget, Memory, MemorySource, Pages};
+    use everygraph_format::container::Provenance;
+    use everygraph_ingest::build::{BuildOptions, Cut, GraphOptions, MappedRows, Progress, build};
+    use everygraph_ingest::ids::KeyKind;
+    use everygraph_ingest::text::{TextOptions, TextReader};
+
+    /// The least ledger of the build at its cut, and whether that fits `ledger`.
+    struct Least {
+        ledger: u64,
+        threads: usize,
+        least: std::sync::OnceLock<u64>,
+    }
+
+    impl Progress for Least {
+        fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
+            let with = |ledger: u64, rows| {
+                let needs = cut.needs(self.threads, ledger, rows);
+                needs.stages[1..]
+                    .iter()
+                    .all(|s| s.needs.iter().map(|n| n.least).sum::<u64>() <= ledger)
+            };
+            let rows = |ledger| {
+                [MappedRows::Keep, MappedRows::GiveBack]
+                    .into_iter()
+                    .find(|&rows| with(ledger, rows))
+            };
+            let (mut low, mut high) = (0_u64, 1_u64 << 40);
+            while high - low > 1 {
+                let mid = low + (high - low) / 2;
+                if rows(mid).is_some() {
+                    high = mid;
+                } else {
+                    low = mid;
+                }
+            }
+            let _ = self.least.set(high);
+            rows(self.ledger).ok_or(InsufficientBudget::new("ingest", high, self.ledger))
+        }
+    }
+
+    const UNRESERVED: u64 = 32 << 10;
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    for (text_keys, directed, threads) in [(false, false, 1), (true, true, 4), (false, true, 2)] {
+        let build_case = Build {
+            text: text_keys,
+            hubs: true,
+            weight: false,
+            time: false,
+            directed,
+            duplicates: everygraph_ingest::build::Duplicates::Events,
+            threads,
+            resident_items: u64::MAX,
+            transpose_block: 1 << 18,
+            cache_rows: true,
+        };
+        let text = edge_list(&build_case);
+        let pool = std::num::NonZeroUsize::new(threads).unwrap();
+        let run = |ledger: Option<u64>| {
+            everygraph_core::par::with_threads(pool, || {
+                warm_up(threads);
+                let reader =
+                    TextReader::open(MemorySource::new(text.as_bytes()), &TextOptions::default())
+                        .unwrap();
+                let graph = GraphOptions {
+                    directed,
+                    ..GraphOptions::default()
+                };
+                let mut options = BuildOptions::new(graph, pool);
+                options.in_adjacency = false;
+                if text_keys {
+                    options.ids = options.ids.with_kind(KeyKind::Bytes);
+                }
+                let budget = std::sync::Arc::new(ledger::Ledger::new(ledger, Pages::HEAP, None));
+                let memory = Memory::from(budget);
+                let least = Least {
+                    ledger: ledger.unwrap_or(u64::MAX),
+                    threads,
+                    least: std::sync::OnceLock::new(),
+                };
+                let scratch = Files::new(
+                    std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+                        .join(format!("heap-{}-cut", std::process::id())),
+                );
+                let sink = MemorySource::new(Vec::with_capacity(32 << 20));
+                counting::start();
+                let built = build(&reader, &options, &memory, &scratch, sink, &least)
+                    .and_then(|u| u.commit(Provenance::default()));
+                (
+                    built.map(|_| ()).map_err(|e| e.to_string()),
+                    counting::untracked_by_phase(),
+                    least.least.get().copied(),
+                )
+            })
+            .unwrap()
+        };
+        let (_, _, least) = run(None);
+        let least = least.expect("the build reached its cut");
+        // The smallest ledger from there that holds what the build holds before its cut.
+        let mut ledger = least;
+        let (done, phases) = loop {
+            match run(Some(ledger)) {
+                (done, phases, Some(_)) => break (done, phases),
+                (_, _, None) => ledger += 1 << 16,
+            }
+        };
+        assert!(
+            done.is_ok(),
+            "{text_keys} {directed} {threads}: not done at {ledger}, least {least}: {done:?}"
+        );
+        for (phase, beyond) in phases {
+            assert!(
+                beyond <= UNRESERVED,
+                "{text_keys} {directed} {threads}: {beyond} B beyond the ledger in {phase}"
+            );
+        }
+        if ledger == least {
+            let (refused, _, _) = run(Some(least - 1));
+            assert!(
+                refused.is_err(),
+                "{text_keys} {directed} {threads}: done below the least {least}"
+            );
+        }
+    }
+}

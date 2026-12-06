@@ -187,6 +187,11 @@ impl Fingerprints {
         self.0.len()
     }
 
+    /// Bytes they reserve.
+    pub(super) fn reserved_bytes(&self) -> u64 {
+        self.0.reserved_bytes()
+    }
+
     /// The digests, 8 bytes each, little-endian.
     pub(super) fn to_le_bytes(&self) -> Vec<u8> {
         self.0
@@ -292,6 +297,14 @@ pub(super) struct Rows<'a, 'd, S, D, T: FromRow> {
     cache: Option<(Vec<OnceLock<MappedBlock<T>>>, Reservation)>,
 }
 
+/// The rows the counting pass may keep mapped, and the bytes of the counts it makes
+/// beside them ([`keeps_rows`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Cache {
+    pub(super) rows: u64,
+    pub(super) counts: u64,
+}
+
 /// The rows of a block whose two keys are in the dictionary: `source << 32 | target`,
 /// and what the row's items carry.
 type Mapped<T> = Buf<(u64, <T as FromRow>::Payload)>;
@@ -300,7 +313,9 @@ type Mapped<T> = Buf<(u64, <T as FromRow>::Payload)>;
 type MappedBlock<T> = Vec<Mapped<T>>;
 
 /// Whether the mapped rows, `cache_bytes` of them, are kept for the passes after the
-/// first when `available` bytes are left: when they take at most an eighth of it.
+/// first when `available` bytes are left beside the other holders of the counting pass:
+/// when they take at most an eighth of it. So the counting pass holds them in any budget
+/// that holds it without them.
 pub(super) fn keeps_rows(cache_bytes: u64, available: u64) -> bool {
     cache_bytes <= available / 8
 }
@@ -313,18 +328,6 @@ pub(super) fn cache_bytes_per_row<T: FromRow>() -> u64 {
 /// Bytes the mapped rows of a piece of `reader` hold.
 pub(super) fn piece_bytes<S: ByteSource + Sync, T: FromRow>(reader: &TextReader<S>) -> u64 {
     widen(reader.piece_rows()).saturating_mul(cache_bytes_per_row::<T>())
-}
-
-/// What the blocks a pass reads at once hold: on each of `threads` threads (fewer if the
-/// input has fewer blocks), the buffers a block is read in, of `block_memory` bytes
-/// (`TextReader::block_memory`), and `piece_bytes` for the rows a piece maps to.
-pub(super) fn in_flight_bytes(
-    threads: usize,
-    blocks: usize,
-    block_memory: u64,
-    piece_bytes: u64,
-) -> u64 {
-    widen(threads.min(blocks)).saturating_mul(block_memory.saturating_add(piece_bytes))
 }
 
 /// The blocks a pass reads at once, each in buffers of its own (`TextReader::block_buffers`),
@@ -503,7 +506,7 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
         progress: &'a dyn Progress,
         threads: usize,
         memory: &Memory,
-        cached_rows: Option<u64>,
+        cache: Option<Cache>,
     ) -> Result<Self, MemoryError> {
         let super::Input {
             reader,
@@ -514,6 +517,10 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
         let blocks = fingerprints.blocks();
         let in_flight = InFlight::new(reader, memory, threads, blocks, piece_bytes::<S, T>(reader));
         in_flight.fill()?;
+        let left = |c: &Cache| memory.available().saturating_sub(c.counts);
+        let cached_rows = cache
+            .filter(|c| keeps_rows(c.rows.saturating_mul(cache_bytes_per_row::<T>()), left(c)))
+            .map(|c| c.rows);
         let cache = match cached_rows {
             Some(rows) => {
                 // A map of its own per piece, in whole pages: a piece holds 32 Ki rows
@@ -583,6 +590,9 @@ pub(super) trait Items<T>: Sync {
 
     /// Bytes reserved for the reads, given back when the source is dropped.
     fn held(&self) -> u64;
+
+    /// Gives back what the first pass kept for the next ones, which read again.
+    fn give_back_kept(&mut self) {}
 }
 
 impl<S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Items<T> for Rows<'_, '_, S, D, T> {
@@ -593,6 +603,10 @@ impl<S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Items<T> for Rows<'
     fn held(&self) -> u64 {
         let cache = self.cache.as_ref().map_or(0, |(_, held)| held.bytes());
         self.in_flight.held() + cache
+    }
+
+    fn give_back_kept(&mut self) {
+        self.cache = None;
     }
 
     /// One item per loop row kept, one per other row on a directed graph, and one in
@@ -682,11 +696,18 @@ pub(super) struct ItemCounts {
 }
 
 impl ItemCounts {
+    /// Bytes of the counts of `nodes` nodes: a count each, and on a directed graph a bit
+    /// each for the targets.
+    pub(super) fn bytes_for(nodes: u64, directed: bool) -> u64 {
+        let words = if directed { nodes.div_ceil(64) } else { 0 };
+        nodes.saturating_mul(4) + words * 8
+    }
+
     pub(super) fn new(memory: &Memory, nodes: u32, directed: bool) -> Result<Self, MemoryError> {
         let n = usize::try_from(nodes).expect("usize has at least 32 bits");
         let words = if directed { n.div_ceil(64) } else { 0 };
         // Both arrays, checked before either is made: a refusal names their sum.
-        let bytes = u64::from(nodes) * 4 + widen(words) * 8;
+        let bytes = Self::bytes_for(u64::from(nodes), directed);
         let available = memory.available();
         if bytes > available {
             return Err(MemoryError::Budget(InsufficientBudget::new(

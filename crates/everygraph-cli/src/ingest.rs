@@ -12,6 +12,7 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use everygraph_core::{ByteSource, Memory, par};
@@ -243,7 +244,9 @@ fn run(args: &Args) -> Result<u8, Failure> {
     let run = Run {
         args,
         plan: &plan,
+        admitted: &admitted,
         memory: Memory::from(budget),
+        refused: OnceLock::new(),
         threads,
         output: &output,
         started,
@@ -490,8 +493,11 @@ fn in_pool(
 struct Run<'a> {
     args: &'a Args,
     plan: &'a Plan,
-    /// The admitted budget of the build, and its threads.
+    /// The plan admitted, the budget it was admitted in, and its threads.
+    admitted: &'a planner::BuildPlan,
     memory: Memory,
+    /// The refusal at the build's checkpoint, when it did not fit with what it counted.
+    refused: OnceLock<planner::Refusal>,
     threads: NonZeroUsize,
     output: &'a Path,
     started: Instant,
@@ -522,12 +528,15 @@ impl Run<'_> {
                 stop.block(reason, during, fraction, &left);
                 return Failure::stopped(reason.status());
             }
-            WriteError::Build(e) => failure::build(
-                &self.args.input,
-                self.plan.budget(),
-                self.plan.machine_memory(),
-                e,
-            ),
+            WriteError::Build(e) => match self.refused.get() {
+                Some(refusal) => failure::refused(refusal),
+                None => failure::build(
+                    &self.args.input,
+                    self.plan.budget(),
+                    self.plan.machine_memory(),
+                    e,
+                ),
+            },
             WriteError::Io { path, error } => failure::io("write", &path, &error),
         };
         let left = self.job.fail(full);
@@ -558,7 +567,8 @@ impl Run<'_> {
             inputs: vec![job.input()],
             ..Provenance::default()
         };
-        let (written, report, _) = native::write(
+        let checkpoint = planner::Checkpoint::new(self.admitted, &self.memory, &self.lines);
+        let written = native::write(
             reader,
             &options,
             &self.memory,
@@ -566,10 +576,14 @@ impl Run<'_> {
             job,
             native::Output::File(output),
             provenance,
-            &self.lines,
+            &checkpoint,
             // A signal that came before the graph takes its name stops the run (C-2).
             &|| stop::requested().is_none(),
-        )?;
+        );
+        if let Some(refusal) = checkpoint.refusal() {
+            let _ = self.refused.set(refusal.clone());
+        }
+        let (written, report, _) = written?;
         let bytes = match written {
             native::Written::File(_, bytes) => bytes,
             native::Written::Memory(b) => b.len() as u64,

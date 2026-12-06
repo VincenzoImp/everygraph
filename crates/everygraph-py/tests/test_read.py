@@ -272,15 +272,25 @@ def test_the_budget_refuses_before_any_work(tmp_path):
     assert e.value.smallest_budget_bytes is None
     assert not (tmp_path / "e.eg").exists()
     # The least on one thread first, then on all the threads when the two round apart
-    # (P-14); each way works.
+    # (P-14). Each way reaches the build's cut, where it completes, or is refused with
+    # the exact smallest budget (P-22), which works.
     *one, every = e.value.ways_forward
     for way in e.value.ways_forward:
         assert way.python.startswith("eg.read(") and "memory=" in way.python
         assert way.needs_bytes > 10**6
+
+    def works(memory, **threads):
+        try:
+            return eg.read(path, memory=memory, progress=False, **threads)
+        except eg.InsufficientBudget as at_cut:
+            assert at_cut.when == "checkpoint"
+            assert at_cut.smallest_budget_bytes > memory
+            return eg.read(path, memory=at_cut.smallest_budget_bytes, progress=False, **threads)
+
     for way in one:
         assert way.python.endswith("threads=1)")
-        assert eg.read(path, memory=way.needs_bytes, threads=1, progress=False).num_edges == 1000
-    assert eg.read(path, memory=every.needs_bytes, progress=False).num_edges == 1000
+        assert works(way.needs_bytes, threads=1).num_edges == 1000
+    assert works(every.needs_bytes).num_edges == 1000
 
 
 def test_a_read_reports_the_peak_of_its_build(tmp_path):

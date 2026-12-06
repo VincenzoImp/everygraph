@@ -74,8 +74,10 @@ use crate::ids::{
 use crate::text::{IdType, Layout as TextLayout, OnInvalid, TextError, TextReader};
 
 use columns::{FromRow, Out, Tagged};
-use lists::{Context, Names, Written, fill_lists, write_lists};
-pub use needs::{BuildNeed, BuildNeeds, BuildStage, ITEMS, Sample, needs, resident_bytes};
+use lists::{BeforeCut, Context, Names, Written, fill_lists, write_lists};
+pub use needs::{
+    BuildNeed, BuildNeeds, BuildStage, Cut, ITEMS, MappedRows, Sample, needs, resident_bytes,
+};
 use rows::{InFlight, Rows, TextKeys};
 pub use transpose::add_in_adjacency;
 pub(crate) use tuning::{TUNING, Tuning};
@@ -266,6 +268,20 @@ pub trait Progress: Sync {
     /// Asked before a phase ends, since what follows keeps the phase's result. A caller
     /// that takes each event as it is sent has nothing to do.
     fn settle(&self) {}
+
+    /// The build is at its cut, its checkpoint (`docs/ux-contract.md` P-22): it has
+    /// counted what `cut` gives, and holds nothing yet that depends on its budget beyond
+    /// what it held to count. Called once, during [`Phase::Building`]. The answer says
+    /// what the build does with the rows its counting pass kept mapped.
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the build does not fit its budget with what it
+    /// counted: it ends with [`BuildError::Budget`], having reserved nothing more.
+    fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
+        let _ = cut;
+        Ok(MappedRows::Keep)
+    }
 }
 
 /// A [`Progress`] that ignores everything.
@@ -1053,24 +1069,48 @@ where
     K: ByteSink,
 {
     let memory = cx.memory;
+    let reader = input.reader;
+    let row = rows::cache_bytes_per_row::<T>();
+    let (digests, dictionary) = (
+        input.fingerprints.reserved_bytes(),
+        input.dictionary.reserved_bytes(),
+    );
+    let before = BeforeCut {
+        shape: needs::Shape {
+            blocks: widen(input.fingerprints.blocks()),
+            block_memory: reader.block_memory(),
+            piece_rows: widen(reader.piece_rows()),
+            rows: input.rows,
+            rounding: memory.pages().rounding(),
+            cache_rows: cx.tuning.cache_rows,
+        },
+        row,
+        text_bytes: widen(reader.text_bytes()),
+        digests,
+        dictionary,
+        ledger: memory.available() + digests + dictionary,
+        in_adjacency,
+    };
+    let nodes = input.dictionary.len();
+    let directed = cx.graph.directed;
     // The mapped rows are kept for the next passes when they take at most an eighth of
     // what is left: they are freed before the lists are finished, but the buckets
     // filled in memory live beside them.
-    let cache_bytes = input.rows.saturating_mul(rows::cache_bytes_per_row::<T>());
-    let cached_rows = rows::keeps_rows(cache_bytes, memory.available()).then_some(input.rows);
-    let cached_rows = cached_rows.filter(|_| cx.tuning.cache_rows);
-    let rows: Rows<'_, '_, S, D, T> = Rows::new(
+    let cache = rows::Cache {
+        rows: input.rows,
+        counts: rows::ItemCounts::bytes_for(u64::from(nodes), directed),
+    };
+    let mut rows: Rows<'_, '_, S, D, T> = Rows::new(
         input,
         cx.graph,
         cx.progress,
         cx.threads,
         memory,
-        cached_rows,
+        cx.tuning.cache_rows.then_some(cache),
     )?;
-    let nodes = input.dictionary.len();
-    let directed = cx.graph.directed;
     let transposition = (directed && in_adjacency).then_some(widen(columns.len()));
-    let filled = fill_lists(&rows, nodes, directed, (columns.len(), transposition), cx)?;
+    let out = (columns.len(), transposition);
+    let filled = fill_lists(&mut rows, nodes, directed, out, Some(&before), cx)?;
     drop(rows);
     let (pass, isolates, spilled_bytes) = (filled.pass, filled.isolates, filled.spilled_bytes);
     let (regime, buckets) = (filled.layout().regime(), filled.layout().buckets());

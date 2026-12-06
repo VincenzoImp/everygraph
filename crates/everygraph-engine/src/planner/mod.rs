@@ -122,7 +122,7 @@ use everygraph_kernels::operation::{
 use everygraph_kernels::result::RunFacts;
 
 pub use admit::{Grant, process_ledger};
-pub use build::{BuildInput, BuildPlan, build};
+pub use build::{BuildInput, BuildPlan, Checkpoint, build};
 use cost::Supplies;
 pub use cost::advice;
 pub(crate) use document::count;
