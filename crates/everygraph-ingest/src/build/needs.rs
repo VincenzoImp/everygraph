@@ -34,7 +34,8 @@ pub struct Sample {
     /// Distinct identifiers in the rows sampled: no more than the input's.
     pub distinct: u64,
     /// The input's distinct identifiers: [`distinct`](Self::distinct) when the rows
-    /// sampled are the whole input, else an estimate from them ([`estimate`]).
+    /// sampled are the whole input, else an estimate from how often they are seen in
+    /// them (Chao's estimate of the identifiers they are drawn from).
     pub nodes: u64,
     /// The largest identifier sampled, when every one is an integer of at least 0.
     pub largest: Option<u64>,

@@ -384,7 +384,7 @@ const INGEST_PHASES: &[&str] = &["(before any reservation)"];
 const INGEST_BOUND: u64 = 4 << 20;
 
 /// What the 16-thread ingests hold beyond `reserve(16, 0, 0)`, as the counting allocator
-/// finds it, until `f1-20-ingest-many-threads-in-budget` (#574) finds and reserves it:
+/// finds it, until `f1-39-ingest-holds-what-it-plans` (#711) finds and reserves it:
 /// at most 44.8 MiB in three nightly runs on the GitHub runners (the directed ingest on
 /// `sparse text ids`, CI run 47529120248; 25.6 MiB undirected), and the figure moves with
 /// the load. The worst seen and half of it again, rounded up.
@@ -392,11 +392,10 @@ const WIDE_INGEST_UNTRACKED: u64 = 64 << 20;
 
 const INGEST_WHY: &str = "the build holds a fixed buffer outside the ledger before its first \
     reservation; a budget below the build's own estimate is refused \
-    only after the first pass (plan/issues/m3-28-ingest-first-pass.md)";
+    only after the first pass (plan/issues/f1-39-ingest-holds-what-it-plans.md)";
 
-const WIDE_INGEST_WHY: &str = "as every ingest (plan/issues/m3-28-ingest-first-pass.md), and \
-    on 16 threads heap that grows with the threads and that no reservation counts \
-    (#574, plan/issues/f1-20-ingest-many-threads-in-budget.md)";
+const WIDE_INGEST_WHY: &str = "as every ingest, and on 16 threads heap that grows with the \
+    threads and that no reservation counts (plan/issues/f1-39-ingest-holds-what-it-plans.md)";
 
 /// The known findings. The first entry covers every ingest that has no entry of its own.
 pub const KNOWN: [Known; 3] = [
