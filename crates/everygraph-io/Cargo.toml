@@ -48,10 +48,13 @@ windows-sys = { version = "0.61", features = [
 
 # The type of a file system (`statfs`), safely: is scratch held in memory, and what
 # device holds it? The affinity mask of the process, for its physical cores. Whether
-# the process owns or may write a file, before it asks which pages are cached. On macOS,
-# the free bytes of a directory's file system (`statvfs`).
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+# the process owns or may write a file, before it asks which pages are cached.
+[target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", default-features = false, features = ["std", "fs", "process", "thread"] }
+
+# The free bytes of a directory's file system (`statvfs`).
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 
 [dev-dependencies]
 # The crate itself with its optional modules, so that a crate-only run (`cargo test -p

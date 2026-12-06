@@ -238,3 +238,34 @@ fn a_way_forward_adds_its_argument_to_the_call() {
     );
     assert_eq!(Call::default().with("overwrite=True"), "");
 }
+
+/// The worked `OutputExists` document of `docs/ux-contract.md` (exit status 1), for a
+/// call with no other argument (the example's `…`).
+#[test]
+fn an_output_in_the_way_says_what_the_contract_says() {
+    let call = Call("eg.read(\"transfers.parquet\")".to_owned());
+    let document = message::output_exists("transfers.eg", true, &call).document();
+    assert_eq!(
+        document,
+        json!({
+            "schema": 1,
+            "error": "OutputExists",
+            "message": "transfers.eg exists and holds another graph.",
+            "path": "transfers.eg",
+            "holds": "other graph",
+            "ways_forward": [
+                {
+                    "command": "--out FILE",
+                    "python": "eg.read(\"transfers.parquet\", out=\"FILE\")",
+                    "note": "write the graph under another name"
+                },
+                {
+                    "command": "--overwrite",
+                    "python": "eg.read(\"transfers.parquet\", overwrite=True)",
+                    "note": "replace the other graph"
+                }
+            ],
+            "changed": false
+        })
+    );
+}

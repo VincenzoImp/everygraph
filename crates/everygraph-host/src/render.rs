@@ -63,7 +63,7 @@ impl Input {
     ) -> Self {
         let kind = match layout.ids {
             IdType::String => "text",
-            IdType::Hex => "hexadecimal integers",
+            IdType::Hex => "hex addresses",
             _ => "integers",
         };
         let ids = match layout.ids_note() {
@@ -188,7 +188,7 @@ pub fn render(events: &[Event<'_>], surface: Surface, style: Style, width: usize
     let mut out = String::new();
     for event in events {
         match *event {
-            Event::Input(input) => input_text(&mut out, input, style),
+            Event::Input(input) => input_text(&mut out, input, style, width),
             Event::Plan { document, long } => {
                 plan_text(&mut out, document, long, surface, style, width);
             }
@@ -230,7 +230,7 @@ pub fn render(events: &[Event<'_>], surface: Surface, style: Style, width: usize
 }
 
 /// The headline and the summary of an input (§ 3.4).
-fn input_text(out: &mut String, input: &Input, style: Style) {
+fn input_text(out: &mut String, input: &Input, style: Style, width: usize) {
     let dot = style.dot();
     let rows = match input.rows {
         (n, true) => format!("{} rows", count(n)),
@@ -248,7 +248,7 @@ fn input_text(out: &mut String, input: &Input, style: Style) {
         "{}{dot}duplicates {duplicates}{dot}self-loops {loops}",
         input.direction
     );
-    if 12 + value.chars().count() <= 80 {
+    if 12 + value.chars().count() <= width {
         let _ = writeln!(out, "  {}     {value}", style.dim("edges"));
     } else {
         // A second line, aligned with the first value, when one does not fit.
@@ -317,9 +317,10 @@ fn plan_text(
             rough_size(free)
         );
     }
-    let disk = doc["scratch"]["free_bytes"]
+    // The disk of the output; the disk of the scratch when there is no output.
+    let disk = output["free_bytes"]
         .as_u64()
-        .or(output["free_bytes"].as_u64());
+        .or(doc["scratch"]["free_bytes"].as_u64());
     if let Some(disk) = disk {
         let _ = write!(line, "{dot}{} free on disk", rough_size(disk));
     }

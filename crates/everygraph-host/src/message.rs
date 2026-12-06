@@ -312,21 +312,29 @@ pub fn budget_above_machine(
 /// A file in the way of an output (M-5): a graph file (`ours`), or another file.
 #[must_use]
 pub fn output_exists(path: &str, ours: bool, call: &Call) -> Message {
-    let (holds, key) = if ours {
-        ("holds another graph", "other graph")
+    let (holds, key, replace) = if ours {
+        (
+            "holds another graph",
+            "other graph",
+            "replace the other graph",
+        )
     } else {
-        ("was not written by Everygraph", "not ours")
+        (
+            "was not written by Everygraph",
+            "not ours",
+            "replace the file",
+        )
     };
     Message::new("OutputExists", format!("{path} exists and {holds}."))
         .key("path", path)
         .key("holds", key)
         .ways(vec![
             Way::new(
-                "--out NEW",
-                &call.with("out=\"NEW\""),
-                "write it under another name",
+                "--out FILE",
+                &call.with("out=\"FILE\""),
+                "write the graph under another name",
             ),
-            Way::new("--overwrite", &call.with("overwrite=True"), "replace it"),
+            Way::new("--overwrite", &call.with("overwrite=True"), replace),
         ])
 }
 

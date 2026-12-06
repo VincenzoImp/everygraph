@@ -205,10 +205,11 @@ fn open_input(ask: &Ask) -> Result<Opened, Fail> {
 }
 
 /// What the first lines of the text edge list at `path` say, before any work: the job's
-/// fingerprint, and the headline and summary of `docs/ux-contract.md` § 3.4 as text.
+/// fingerprint and, when `summary`, the headline and summary of `docs/ux-contract.md`
+/// § 3.4 as text. Without `summary` the input is not sampled: the read samples it.
 #[pyfunction]
 #[pyo3(signature = (path, *, out, source, target, weight, time, directed, self_loops, duplicates,
-                    ids))]
+                    ids, summary))]
 #[expect(clippy::too_many_arguments, reason = "the keywords of eg.read")]
 pub(crate) fn inspect(
     py: Python<'_>,
@@ -222,6 +223,7 @@ pub(crate) fn inspect(
     self_loops: &str,
     duplicates: &str,
     ids: &str,
+    summary: bool,
 ) -> PyResult<(String, String)> {
     let columns = [source, target, weight, time];
     let name = path
@@ -229,6 +231,9 @@ pub(crate) fn inspect(
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let ask = Ask::new(path, out, columns, directed, [self_loops, duplicates, ids]);
     let opened = open_input(&ask).map_err(|e| e.into_err(py))?;
+    if !summary {
+        return Ok((opened.job, String::new()));
+    }
     let reader = &opened.reader;
     let (sample, exact) =
         everygraph_host::sample(reader).map_err(|e| error::text(&ask.path, e).into_err(py))?;

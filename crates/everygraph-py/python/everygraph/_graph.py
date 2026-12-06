@@ -208,7 +208,7 @@ def read(
     # A read that fails before its input is understood has no job, and sends no event.
     events: Progress | None = None
     try:
-        job, summary = _native.inspect(str(path), **asked)
+        job, summary = _native.inspect(str(path), **asked, summary=progress is True)
         events = Progress("ingest", _READ_PHASES, job, progress)
         if progress is True:
             print(summary, file=sys.stderr)
