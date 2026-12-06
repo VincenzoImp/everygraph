@@ -22,11 +22,17 @@
 //! A release made before the free of what it covered puts bytes beyond the ledger with
 //! no allocation: it is recorded in the phase of the reservation released.
 //!
-//! Safe code cannot replace the global allocator, hence the module's `unsafe`
-//! (CONTRIBUTING.md, "`unsafe`").
+//! Why safe code is not enough: safe code cannot replace the global allocator. Each
+//! `unsafe` block is one call to `System`.
 //!
-//! The heap tests of other crates include this file and [`ledger`](crate::ledger) by
-//! `#[path]`: the two may use only `std`, `everygraph_core` and each other.
+//! Miri test: `MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri
+//! test -p everygraph-memtest --test counting --test readers`.
+//!
+//! The heap tests of other crates (`everygraph-format`'s `tests/heap.rs`,
+//! `everygraph-ingest`'s `tests/heap_peak.rs`) include this file and
+//! [`ledger`](crate::ledger) by `#[path]`, so that a mutant of those crates meets them;
+//! they have no `unsafe` of their own. The two may use only `std`, `everygraph_core` and
+//! each other.
 
 #![allow(unsafe_code)]
 

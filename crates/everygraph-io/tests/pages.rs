@@ -3,6 +3,11 @@
 //! The page backend keeps freed blocks for reuse, inside the ledger of a root budget
 //! (`everygraph_io::pages`). One test, so that no other test of the binary takes or
 //! keeps blocks meanwhile.
+//!
+//! Why safe code is not enough: the page backend is an `Allocator`, whose blocks are raw
+//! pointers; writing and reading them, and `deallocate`, are `unsafe`.
+//!
+//! Miri test: `cargo +nightly miri test -p everygraph-io --test pages`.
 
 #![cfg(unix)]
 #![allow(unsafe_code)]

@@ -14,31 +14,14 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import check_drift  # noqa: E402
 
-CONTRIBUTING = """# Contributing
-
-## CI
-
-| Workflow | When | Jobs |
-|---|---|---|
-| `ci.yml` | always | lint |
-| `docs.yml` | always | check |
-
-## Crates
-"""
-
-
 class Repo:
     """A tiny repository: issue 5 closed, issues 7 and 8 open (8 is `b-open.md`)."""
 
     def __init__(self, path):
         self.root = pathlib.Path(path)
         self.write("plan/published.json", json.dumps({"a-done": 5, "b-open": 8, "c-open": 7}))
-        self.write("plan/closed.json", json.dumps([5]))
         self.write("plan/issues/a-done.md", "Was in `x.rs` l. 3.\n")
         self.write("plan/issues/b-open.md", "Open work.\n")
-        self.write("CONTRIBUTING.md", CONTRIBUTING)
-        self.write(".github/workflows/ci.yml", "jobs:\n")
-        self.write(".github/workflows/docs.yml", "jobs:\n")
         self.write("crates/a/src/x.rs", 'fn f() { g("#1"); }\n')
 
     def write(self, rel, text):
@@ -49,7 +32,7 @@ class Repo:
     def errors(self, closes=""):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
-        return check_drift.check(self.root, closes, waiting={})[0]
+        return check_drift.check(self.root, closes, waiting={}, closed={5})[0]
 
 
 class Drift(unittest.TestCase):
@@ -88,6 +71,18 @@ class Drift(unittest.TestCase):
         self.assertEqual(self.repo.errors(), [])
         self.assertFails("#7 is closed", closes="Fixes a bug.\n\nCloses #7")
 
+    def test_without_gh_the_issue_checks_are_skipped(self):
+        self.repo.write("crates/a/src/y.rs", "// TODO(#5): grow the buffer\n")
+        self.assertFails("#5 is closed")
+        real, check_drift.check_adrs.closed_issues = (check_drift.check_adrs.closed_issues,
+                                                      lambda root: None)
+        try:
+            errors, summary = check_drift.check(self.repo.root, waiting={})
+        finally:
+            check_drift.check_adrs.closed_issues = real
+        self.assertEqual(errors, [])
+        self.assertIn("gh offline", summary)
+
     def test_line_number_in_an_open_issue(self):
         for text in ["The loop (`crates/a/src/x.rs` l. 12–14).",
                      "In `x.rs:12-14`, the loop.",
@@ -99,12 +94,23 @@ class Drift(unittest.TestCase):
         self.repo.write("plan/issues/b-open.md", "Ligra (`ligra.h` l. 236–271).\n")
         self.assertEqual(self.repo.errors(), [])
 
-    def test_ci_table_matches_the_workflows(self):
-        self.repo.write(".github/workflows/fuzz.yml", "jobs:\n")
-        self.assertFails("has 0 rows for .github/workflows/fuzz.yml")
-        (self.repo.root / ".github/workflows/fuzz.yml").unlink()
-        (self.repo.root / ".github/workflows/docs.yml").unlink()
-        self.assertFails("names docs.yml, which is not a file")
+    def test_an_unsafe_module_says_why_and_its_miri_test(self):
+        rel = "crates/a/src/raw.rs"
+        self.repo.write(rel, "//! Raw access.\n\n#![allow(unsafe_code)]\n")
+        self.assertFails(f"{rel}: allows `unsafe_code`; its module comment (//!) must say "
+                         f"why safe code is not enough")
+        self.assertFails("must say its Miri test")
+        self.repo.write(rel, "//! Raw access.\n//!\n//! Why safe code is not enough: speed.\n"
+                             "//!\n//! Miri test: `cargo miri test`.\n\n"
+                             "#![allow(unsafe_code)]\n")
+        self.assertEqual(self.repo.errors(), [])
+        self.assertEqual(check_drift.unsafe_modules(self.repo.root, [rel, "crates/a/src/x.rs"]),
+                         [rel])
+
+    def test_unsafe_named_in_a_comment_or_under_lab_is_not_a_module(self):
+        self.repo.write("crates/a/src/y.rs", "// no #![allow(unsafe_code)] here\n")
+        self.repo.write("lab/p/src/main.rs", "#![allow(unsafe_code)]\n")
+        self.assertEqual(self.repo.errors(), [])
 
 
 if __name__ == "__main__":

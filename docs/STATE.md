@@ -1,7 +1,7 @@
 # State of the project
 
-Read this first. It says where the project is now; it is not a journal. At the end of a
-session, replace what is no longer true.
+Read this first. It says where the project is now; it is not a journal: what was merged
+is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## Where we are (2026-12-05)
 
@@ -35,27 +35,17 @@ F0 is closed (epic #405). F1 is under way; the owner asked for speed: merge on
 `dev` checks only the newest commit (#628); at most about 6 agents compile at once on
 this host; a mutant run on GitHub takes at most 6 shards.
 
-Merged on 2026-12-05: #606, #614, #615, #616, #620 (#412: the dictionary stays, ADR 0008
-amended), #622 (PR CI split), #625 (planner slice 2; ADR 0031 step 2 amended), #627,
-#628, #629 (verifier and resume tests), #630 (int64 identifiers), #634 (a failed
-scheduled run opens an issue; matrix known list), #636 (a stopped read keeps what its
-stop names; the two flaky tests made deterministic), #637 (reservations checked against
-the counting allocator; four under-reservations of format fixed; reviewed after merge).
-
 - Planner v2 (#424): slices 1–5 merged (#647 admission: one atomic grant, three bands;
   ADR 0031 amended again: the lower band edge is what the run holds until its
   checkpoint). Post-merge reviews: slice 3's fixes in a follow-up PR, slice 5's review
   running. Slice 6 (explain): the preview for the owner is being prepared. Slice 7
-  (ingest through the same planner): next, Fable high;
+  (ingest through the same planner): part 1 in review (#689);
 - #425 `f1-08-cli-planner` (the CLI from the registry, through plan and admit): in
   development;
 - #645 `f1-32-releases-after-frees` (early releases the counting allocator found in
   ingest, kernels, community): in development;
 - follow-ups of post-merge reviews in development: Parquet (#643's three must-fixes);
 - F2 beside F1: f2-04 + f2-05 (BFS parents, kernel gaps), f2-25 (buckets at 16 threads).
-
-Merged since: #635 (measured rates), #638 + #646 (triangles; Friendster count equals
-SNAP's), #639, #642, #643 (Parquet reader, first slice), #644, #647.
 
 **The owner's process review (2026-12-05) is the plan of the process work:**
 `docs/research/process-review-2026-12/directive.md`. Done (its § 4 "today"): `tools/gate.sh`,
@@ -69,7 +59,7 @@ newest green push run of `dev`.
 Every product merge goes through `tools/merge.sh N…`; direct commits to `dev` use
 `tools/merge.sh --lock -- git push origin dev`. The plan is in waves (#664): `later`
 issues are frozen, `plan/LATER.md` takes ideas. Next, beside the feature work: C, D, F,
-G of the directive. Subagents use Opus only (no Fable: the owner, 2026-12-05). The branches were renamed on GitHub after #671: `dev` is the default branch, `main` the verified one.
+G of the directive. Subagents: Opus medium or high by task; Fable for critical reviews and design, sparingly (the owner, 2026-12-06). The branches were renamed on GitHub after #671: `dev` is the default branch, `main` the verified one.
 
 The sweep of 2026-12-05 is merged (#653).
 
@@ -84,21 +74,6 @@ fixes), #652 (f1-32).
 Next: f1-25,
 f1-27, f1-30 (mutants at night), f1-31, m2-18, m3-34. Check the first complete GitHub run
 of the new CI layout (#622) and the first nightly with the issue reporter (#634).
-
-Done since the plan was published (2026-12-01): the six sources became three (#406), one
-per-node array type (#407), the engine crate (#409) and the operation registry (#418),
-the registry's shape (#541), the planner without its time model (#408), the `.eg` logical
-identity and result lineage (#432), the result model (#419), header blocks that survive
-two crashes (#519), the graph statistics (#422), the frontier primitive (#410), resumable
-ingest (#40), the oracle's certificates and relations (#192), the validation matrix
-(#426) and its graphs (#24), the paired-round gate (#55), fault injection (#190), fuzzing
-in CI (#191), the supply-chain checks (#441), the Leiden schedule (#454), the selection
-model (#460), the chunked-hub no-go (#174), the lab cleanup (#414), the M1 records
-(#428), the drift checks (#552), the block cache deleted (#411), bench inputs from the
-product (#507), the first result hints (part of #449), the process-wide budget (#167),
-the audit defects (#427), the 2^27 lift (#420), Leiden in the registry (part of #453),
-SSSP's one-thread speed (#553), Python from the registry (#431), ingest's untracked
-memory (#565), the sealed source with read modes (#421) and the local CI rule (#577).
 
 Also ready: the ledger reclaim (`f1-13`). Delete `$EVERYGRAPH_DATA/csr/` except `uk-2005`
 once the planner tests read `export/` (`f1-07`).
@@ -130,7 +105,7 @@ once the planner tests read `export/` (`f1-07`).
 
 - Windows-only failures reached `dev` twice (#524 → #542, #549): on pull requests the platforms job tested only core, io, format and ingest, not the CLI. It now covers the CLI too; check that every platform job ran on the head commit before merging.
 - Removing a worktree before its pull request merges forces a re-creation when the PR then conflicts; remove worktrees only after the merge.
-- After a burst of merges, `board.py sync` was skipped, so `plan/closed.json` went stale and `check_adrs.py` passed when it should have failed (sweep of 2026-12-01). Run `board.py sync` and `docs/tools/check_adrs.py` after every merge, before the next one, and commit `closed.json` with it. Issue bodies cite items by name, not by line number, because lines move.
+- Issue bodies cite items by name, not by line number, because lines move.
 - A window script that runs official suites back to back is refused from the second suite
   on: the first suite's own load trips the idle gate. Wait for the 1-minute load to fall
   between suites, and take `rc=$?` before any `$(…)` in the log line.
@@ -156,8 +131,8 @@ once the planner tests read `export/` (`f1-07`).
   reservations not given back). Slice `risk:high` memory and format work into one
   mechanism per pull request, and ask authors for property tests over every offset and
   every release path before review (the common brief says so).
-- Agents edit only their own issue file; changes to other plan files come back in the
-  report and the coordinator commits them to `dev` (shared plan files caused conflicts).
+- Agents edit no plan file; changes to plan files come back in the report and the
+  coordinator commits them to `dev` (shared plan files caused conflicts).
 - Before starting an agent, compare the files it will touch with `gh pr diff --name-only`
   of the open pull requests.
 - Effort trial of 2026-12-01: `risk:medium` work at Opus medium needed more review

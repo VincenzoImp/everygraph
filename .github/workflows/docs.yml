@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # The document checks: ADR headers and index, the drift checks (closed issues named in
-# code, line numbers in open issues, the CI table of CONTRIBUTING.md), the API sketch,
-# graph semantics, the transcripts of the UX contract, the JSON Schemas of the UX contract
+# code, line numbers in open issues, the module comment of each `unsafe` module), the API
+# sketch, graph semantics, the transcripts of the UX contract, the JSON Schemas of the UX contract
 # and the API sketch, the plan (`publish.py --dry-run`, offline), and the design system
 # (generated files match `tokens.css`, contrast and palette measured, no literal colours
 # in product stylesheets).
@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  issues: read # check_adrs.py and check_drift.py list the closed issues with gh
 
 concurrency:
   group: docs-${{ github.ref }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
@@ -32,9 +33,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 docs/tools/check_adrs.py
+        env:
+          GH_TOKEN: ${{ github.token }}
       # A pull request's "Closes #N" issues count as closed, so it removes their mentions.
       - run: python3 docs/tools/check_drift.py --closes "$PR_BODY"
         env:
+          GH_TOKEN: ${{ github.token }}
           PR_BODY: ${{ github.event.pull_request.body }}
       - run: python3 docs/tools/test_check_drift.py
       - run: python3 docs/tools/check_api_sketch.py

@@ -46,7 +46,12 @@
 //! `unsafe impl`. Each `unsafe` block is one call: `mmap`, `mremap` or `munmap` of a
 //! region this module mapped, `sysconf`, a copy between two live blocks, zeroing a kept
 //! block, or the global allocator's `deallocate`, `grow` or `shrink` with the caller's
-//! pointer. Miri runs the tests below (CONTRIBUTING.md, "`unsafe`").
+//! pointer.
+//!
+//! Miri test: `cargo +nightly miri test -p everygraph-io --lib pages::`, and the
+//! crate's `--test pages` and `--test page_blocks`. Miri has `mmap` and `munmap` of
+//! whole regions; the 2 MiB trim and `mremap` are left out under Miri and reached by
+//! the native tests and by `everygraph-ingest`'s `tests/retention.rs`.
 
 #![allow(unsafe_code)]
 

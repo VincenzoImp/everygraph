@@ -29,6 +29,11 @@
 //! primitives of [`Lanes`]. The loop is `#[inline(always)]` and the primitives are small,
 //! so both are inlined into the feature-enabled batch loop (checked in the disassembly:
 //! no call per list).
+//!
+//! **Miri test.** `crates/everygraph-format/tests/adjacency.rs` under Miri, with the
+//! scalar decoder and then with SSSE3 compiled in (`ci.yml`'s sanitizers job). NEON
+//! runs natively on the arm64 runner of `ci.yml`'s platforms job, and `simd128` in Node
+//! by `tools/check_wasm_codec.py`.
 #![allow(unsafe_code)]
 
 use super::DecodeError;

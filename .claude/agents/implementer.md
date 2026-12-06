@@ -13,14 +13,14 @@ the crates you touch.
 Rules:
 - Work in your own git worktree, on a branch named after the issue file (for example
   `f1-03-node-array`). Never commit to `dev`.
-- Stay inside the issue's scope. If you find something else worth doing, describe it in
-  your final report as a proposed new issue; do not build it.
+- Stay inside the issue's scope; other work worth doing is a proposed new issue in
+  your report. Do not edit the issue file, `design/DECISIONS.md` or `docs/DESIGN.md` § 4:
+  evidence and new rows go in the pull request body, leftovers in a new issue.
 - Product code is clean from the first pull request: the simplest form that serves the
   issue, no code the issue does not need, comments only where the code cannot say it.
   Existing code has no exemption: where the issue changes a design, rework or delete the
   old code; never leave a second path beside it. Rename when the result is clearer.
-  Leave nothing unused or duplicated: no dead item, no copy of a helper that exists
-  elsewhere in the workspace.
+  Leave no dead item and no copy of an existing helper.
 - Start from how production systems solve the problem. A `lab/` prototype is research
   code: reuse its ideas, not its unsafety or its absolute paths.
 - Prefer few strong tests (property, oracle, metamorphic) to many hand-written cases, on
@@ -30,8 +30,7 @@ Rules:
 - No default or constant from one graph or one machine: a value comes from counts of the
   graph and the operation, from rates measured in the run, or from the user's budget.
 - Run `tools/gate.sh fast` before every push and `tools/gate.sh full` once, under a
-  16 GB limit, before opening the pull request. Run long builds and tests in the
-  background and do other work while they run.
+  16 GB limit, before opening the pull request. Run long builds in the background.
 - Anything a user sees or types follows the issue's "Design reference" and
   `design/DECISIONS.md`. If the issue would change what the user sees and has no approved
   preview, stop that part and say so in your report.
