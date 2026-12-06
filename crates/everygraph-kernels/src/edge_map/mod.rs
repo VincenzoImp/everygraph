@@ -759,7 +759,8 @@ impl<S: Source> fmt::Debug for Plan<'_, '_, S> {
 
 /// The most nodes in a reduction block of a graph of `n` nodes: about [`BLOCKS`] blocks
 /// of that many, a power of two between [`MIN_BLOCK`] and [`MAX_BLOCK`].
-fn block_nodes(n: u32) -> u32 {
+#[must_use]
+pub fn block_nodes(n: u32) -> u32 {
     n.div_ceil(BLOCKS)
         .next_power_of_two()
         .clamp(MIN_BLOCK, MAX_BLOCK)
@@ -767,8 +768,10 @@ fn block_nodes(n: u32) -> u32 {
 
 /// The most reduction blocks of a graph of `n` nodes. A block other than the last ends
 /// after `b` nodes ([`block_nodes`]), at most `⌊(n − 1) / b⌋` such blocks, or past
-/// `b · m / n` of the `m` entries, fewer than `n / b` such blocks.
-pub(crate) fn blocks(n: u32) -> u32 {
+/// `b · m / n` of the `m` entries, fewer than `n / b` such blocks. A driver call holds
+/// one partial value per block.
+#[must_use]
+pub fn blocks(n: u32) -> u32 {
     (2 * n.div_ceil(block_nodes(n))).min(n)
 }
 

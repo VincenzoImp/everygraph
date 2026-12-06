@@ -419,7 +419,7 @@ fn nothing_is_measured_without_a_run_or_a_clock() {
 /// records the new ones here.
 const BYTES_READ: [[u64; 2]; 3] = [
     [2_507_296, 75_616],
-    [2_732_226, 195_159],
+    [2_736_322, 199_255],
     [3_758_014, 63_682],
 ];
 
