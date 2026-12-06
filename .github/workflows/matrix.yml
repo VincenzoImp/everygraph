@@ -17,7 +17,8 @@
 # (.github/actions/report-failure).
 #
 # Weekly, and by hand: gh workflow run matrix.yml --ref <branch> (a change to the matrix
-# is checked this way before it merges).
+# is checked this way before it merges). By hand, `machines` and `graphs` run only some
+# cells: -f machines='["macos-latest"]' -f graphs="web-google roadnet-ca".
 
 name: Matrix
 
@@ -26,6 +27,13 @@ on:
     # Sundays 04:17 UTC, off the hour and away from the nightly runs.
     - cron: "17 4 * * 0"
   workflow_dispatch:
+    inputs:
+      machines:
+        description: Runner labels, a JSON list (empty, all four)
+        default: ""
+      graphs:
+        description: Graphs of the runner subset, separated by spaces (empty, all)
+        default: ""
 
 permissions:
   contents: read
@@ -42,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.machines || '["ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -67,9 +75,12 @@ jobs:
           path: data
           key: matrix-data-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('datasets/datasets.toml', 'bench/matrix.toml', 'crates/everygraph-format/src/**', 'crates/everygraph-ingest/src/**') }}
       - name: tools/matrix.py laptop
+        env:
+          GRAPHS: ${{ inputs.graphs }}
         run: |
           PY="$(command -v python3 || command -v python)"
-          "$PY" -I tools/matrix.py laptop --data data --out "matrix-${{ matrix.os }}.jsonl" --timeout 900
+          # shellcheck disable=SC2086 # one word per graph
+          "$PY" -I tools/matrix.py laptop --data data --out "matrix-${{ matrix.os }}.jsonl" --timeout 900 ${GRAPHS:+--only $GRAPHS}
       - name: Minutes
         if: always()
         run: |

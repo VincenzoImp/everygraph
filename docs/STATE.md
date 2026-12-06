@@ -34,13 +34,11 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
     changes a planned figure) → E2 #669 in three PRs (Fable review on the first).
   - Beside it, no engine: #711 slice 3 → #666 (green nightly, closes #657).
   - CLI lane, serial (cli, lock cli-output): #607 → #701 → #425 → #700's forms.
-  - Beside everything: #573 (macOS cells, F1's exit).
   - Close window: #332 → #166 → #429.
-- Open: #740 (#711 slice 2a: the transposition's cut as a second checkpoint; Fable review
-  approved with three fixes at work), #739 (#573: macOS cells judged by their footprint;
-  the Windows job race fixed and a green run on four machines before merge), #741 (closes
-  #738, a macOS test with too tight a window; merging). The rest of #711 slice 2 (the
-  identifiers checkpoint, the bitmap across blocks, `--threads N`) comes after #740.
+- Merged since the audits: #740 (#711 slice 2a), #739 (closes #573: macOS judged by its
+  footprint; the Windows job race fixed), #741, #742 (a false peak in the page count).
+  In development: #711 slice 2b (identifiers checkpoint, the sample, the bitmap across
+  blocks, `--threads N`) and #425 (the CLI from the registry). Then #669 in three PRs.
 - Next in F2, only where F1 does not touch: #721, #566's matrix boxes, #54 boxes 1, 4, 7,
   8, #82 in a gap of the py crate, f2-40's boxes after #717 and E0.
 
