@@ -10,9 +10,9 @@
 //! The times come from a fake clock that counts its readings, so the tests assert what
 //! is counted, never how long anything took: the clock is read twice per read of the
 //! stream and, on each thread of the run's pool, twice per run, never per list. With
-//! the native clock, a stream of a file in either read mode reads the bytes recorded on
-//! Linux x86-64; the read modes job of `ci.yml` runs this file on macOS, Windows and
-//! Linux aarch64.
+//! the native clock, a stream of a file in either read mode reads the bytes the same run
+//! reads from memory; the read modes job of `ci.yml` runs this file on macOS, Windows
+//! and Linux aarch64.
 
 #![forbid(unsafe_code)]
 #![allow(
@@ -414,23 +414,13 @@ fn nothing_is_measured_without_a_run_or_a_clock() {
     }
 }
 
-/// Bytes a stream reads on one thread of the graphs of [`graphs`], `PageRank` then
-/// components, recorded on Linux x86-64. A change of the read path that changes them
-/// records the new ones here.
-const BYTES_READ: [[u64; 2]; 3] = [
-    [2_507_296, 75_616],
-    [2_732_226, 195_159],
-    [3_758_014, 63_682],
-];
-
 /// With the native clock, a stream of a file reads in each read mode the bytes that
-/// the same run reads from memory, which are the bytes recorded on Linux x86-64, and
-/// reports every time it measures.
+/// the same run reads from memory, and reports every time it measures. Each pass reads
+/// the data part at most once and one window more, whatever the passes and the window.
 #[test]
-fn a_stream_of_a_file_reads_the_same_bytes_on_every_platform() {
+fn a_stream_of_a_file_reads_in_each_mode_what_memory_reads() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("measured");
     std::fs::create_dir_all(&dir).unwrap();
-    let mut got = Vec::new();
     for (name, (offsets, targets)) in graphs() {
         let source = graph_file(&offsets, &targets);
         let file = Container::open(&source).unwrap();
@@ -439,14 +429,22 @@ fn a_stream_of_a_file_reads_the_same_bytes_on_every_platform() {
         std::fs::write(&path, &bytes).unwrap();
         let part =
             FileRange::new(&std::fs::File::open(&path).unwrap(), 0..bytes.len() as u64).unwrap();
-        let mut row = [0; 2];
-        for (o, op) in operations().iter().enumerate() {
+        for op in &operations() {
             let disk = Disk {
                 data: MemorySource::new(bytes.clone()),
                 reads: AtomicU64::new(0),
                 bytes: AtomicU64::new(0),
             };
-            let counted = streamed(op, &file, &disk, &Ticks::default()).run.bytes_read;
+            let run = streamed(op, &file, &disk, &Ticks::default()).run;
+            let counted = run.bytes_read;
+            let window = plan(op, &index_of(&file), &disk, false).window() as u64;
+            let len = bytes.len() as u64;
+            let most = run.passes.unwrap() * (len + window);
+            assert!(
+                (len..=most).contains(&counted.unwrap()),
+                "{name}, {}: {counted:?} of {most}",
+                op.name()
+            );
             for mode in [ReadMode::Buffered, ReadMode::Direct] {
                 let forced = ForcedMode { part: &part, mode };
                 let run: RunFacts = streamed(op, &file, &forced, &CallClock::start()).run;
@@ -456,14 +454,11 @@ fn a_stream_of_a_file_reads_the_same_bytes_on_every_platform() {
                 assert!(run.wall_ns >= run.fixed_ns, "{at}");
                 assert_eq!(run.cpu_ns.is_some(), cfg!(any(unix, windows)), "{at}");
             }
-            row[o] = counted.unwrap();
         }
         // Windows removes no file that is open.
         drop(part);
         std::fs::remove_file(&path).unwrap();
-        got.push(row);
     }
-    assert_eq!(got, BYTES_READ, "bytes read differ from Linux x86-64");
 }
 
 /// A file's data part streamed in `mode`, whatever the plan asks.

@@ -94,7 +94,7 @@
 //!
 //! Every choice can be forced ([`Force`]). None changes a result: every source gives
 //! the same bits, for any thread count (DESIGN D14, the edge-map framework's rules),
-//! and `tests/planner.rs` runs every choice against the in-memory run.
+//! and `tests/planner/bits.rs` runs every choice against the in-memory run.
 //!
 //! [`run::execute`] carries a plan out. A plan is a value: making one reads nothing and
 //! writes nothing. It prints as the step table of `explain` (§ 3.4) and serializes to

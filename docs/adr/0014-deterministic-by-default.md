@@ -123,7 +123,7 @@ asynchronous prototype, not against production `fast` mode. The price of the def
   `lab/e-map/results/determinism_lj.json`, `lab/e-map/results/determinism_tiles_orkut.json`).
 - **Budgets and regimes.** The build is byte-identical in RAM and spilled; every kernel
   gives the in-memory bits over the streamed source, and the planner's streamed plan
-  gives the in-memory bits (`everygraph-engine/tests/planner.rs`); Leiden's results do
+  gives the in-memory bits (`everygraph-engine/tests/planner/bits.rs`); Leiden's results do
   not depend on the budget on small graphs (`everygraph-community/tests/leiden.rs`
   `results_do_not_depend_on_the_budget`); PageRank and WCC give one hash in every regime
   on five machines (runner probe). Not tested: Leiden across threads under a tight budget
@@ -184,7 +184,7 @@ memory budgets and storage tiers, out of core.
   forced regimes and two budgets.
 - Every whole-graph kernel, PageRank and components among them, in the same grid of #54.
   The planner's streamed plan gives the bits of the in-memory run
-  (`everygraph-engine/tests/planner.rs`
+  (`everygraph-engine/tests/planner/choices.rs`
   `edges_that_do_not_fit_are_streamed_within_the_planned_peak`).
 - Every kernel identical on a view as a mask or materialized (`views.rs`). Left to #93:
   a view after `save()`, which no view has yet.

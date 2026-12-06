@@ -1,0 +1,1008 @@
+use super::*;
+
+// ---- The registry -------------------------------------------------------------------
+
+/// Toy operations, declared as a crate of algorithms declares one: a kernel and an
+/// entry. Each node's weighted degree, by an edge property or 1 an entry, plus `add`.
+mod toy {
+    use everygraph_core::{Memory, NodeArray};
+    use everygraph_kernels::edge_map::{Error, Source, all, one_segment, one_segment_mut};
+    use everygraph_kernels::operation::{
+        Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel,
+        Lanes, Needs, Output, Param, Pass, Range, Rep, Returns, Schema, Sheet, Times, Use, Work,
+        kind,
+    };
+
+    /// Bytes the toy declares per worker.
+    pub(super) const PER_WORKER: u64 = 1 << 20;
+
+    static PARAMS: [Param; 2] = [
+        Param::property(
+            "weight",
+            "the edge property each entry weighs; 1 when unset",
+        ),
+        Param::int("add", 0, "what each node gains").range(Range::Whole(-10, 10)),
+    ];
+
+    const WEIGHT: Arg<kind::Property> = Arg::new(&PARAMS, "weight");
+    const ADD: Arg<kind::Int> = Arg::new(&PARAMS, "add");
+
+    pub(super) static TOY: Entry = Entry::new(
+        "toy",
+        Category::Structure,
+        "each node's weighted degree, plus a number",
+        Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
+            "toy",
+            ColumnType::F64,
+            "a toy",
+        )])),
+        work,
+        &Toy,
+    )
+    .params(&PARAMS)
+    .needs(|args, _| {
+        Ok(match args.get(WEIGHT) {
+            Some(_) => Needs::OUT.with(Rep::Property, Use::Needs),
+            None => Needs::OUT,
+        })
+    });
+
+    /// The toy, stable, with state of no bound: refused.
+    pub(super) static UNBOUNDED: Entry = Entry::new(
+        "unbounded",
+        Category::Structure,
+        "the toy, with state of no bound",
+        Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
+            "toy",
+            ColumnType::F64,
+            "a toy",
+        )])),
+        |_, _| Work {
+            holders: vec![Holder::unknown("anything", &["toy"])],
+            ..work_of(1)
+        },
+        &Toy,
+    )
+    .sheet(Sheet::STABLE);
+
+    /// The toy with an elastic holder: 4 bytes a node at least, 40 in memory at most,
+    /// 400 on scratch at most.
+    pub(super) static SPILLING: Entry = Entry::new(
+        "spilling",
+        Category::Structure,
+        "the toy, with an elastic holder",
+        Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
+            "toy",
+            ColumnType::F64,
+            "a toy",
+        )])),
+        |_, _| Work {
+            holders: vec![Holder::elastic(
+                "runs",
+                Bytes::nodes(4),
+                Bytes::nodes(40),
+                Bytes::nodes(400),
+                &["toy"],
+            )],
+            ..work_of(1)
+        },
+        &Toy,
+    );
+
+    fn work(_: &Args, c: &Counts) -> Work {
+        work_of(c.workers)
+    }
+
+    fn work_of(_workers: u64) -> Work {
+        Work {
+            step: "count",
+            holders: vec![
+                Holder::exact("column", Bytes::nodes(8), &["toy"]),
+                Holder::upper("sums", Bytes::ZERO.and_workers(PER_WORKER)),
+            ],
+            readers: 1,
+            passes: vec![Pass::scan("degrees", Times::exactly(1))],
+        }
+    }
+
+    struct Toy;
+
+    impl Kernel for Toy {
+        fn run<S: Source>(
+            &self,
+            args: &Args,
+            lanes: &Lanes<'_, '_, '_, S>,
+            memory: &Memory,
+        ) -> Result<Output, Error> {
+            let n = lanes.out.nodes() as usize;
+            let mut out = NodeArray::try_from_fn(memory, "toy", n, |_| 0.0_f64)?;
+            let add = args.get(ADD) as f64;
+            let weights = lanes.weights[0].map(one_segment).transpose()?;
+            lanes.out.scan(
+                one_segment_mut(&mut out)?,
+                all,
+                |(): &mut (), o, i, row, _| {
+                    let w =
+                        weights.map_or(row.list.len() as f64, |w| w[row.entries()].iter().sum());
+                    o[i] = w + add;
+                },
+            )?;
+            Ok(Output::column("toy", Column::F64(out)))
+        }
+    }
+}
+
+/// Adding an operation is its kernel, its entry and one line of a list: the listing
+/// shows it, the registry checks its values, the planner plans it with its per-worker
+/// state and the engine runs it, with no code of its own. One that reads an edge
+/// property gets it as its lanes' weights.
+#[test]
+fn a_toy_operation_is_listed_planned_and_run_from_its_entry() {
+    let mut all = everygraph_engine::operations();
+    all.push(&toy::TOY);
+    let listed = everygraph_engine::list(all);
+    let toy = listed.iter().find(|l| l.entry.name == "toy").unwrap();
+    assert_eq!(toy.entry.params[0].name, "weight");
+    assert_eq!(toy.undirected[0].name, "toy");
+    let err = toy::TOY.call([("add", Arg::Int(11))]).unwrap_err();
+    assert_eq!(err.to_string(), "add must be between -10 and 10, not 11");
+
+    let s = small();
+    let call = toy::TOY.call([("add", Arg::Int(-2))]).unwrap();
+    let at = |t| Force {
+        threads: Some(threads(t)),
+        ..Force::default()
+    };
+    let (plan, got, peak) = planned(&s, &call, PLENTY, at(1), &mut Session::new());
+    let degrees: Vec<f64> = s
+        .out
+        .offsets
+        .windows(2)
+        .map(|w| (w[1] - w[0]) as f64)
+        .collect();
+    let expected: Vec<u64> = degrees.iter().map(|d| (d - 2.0).to_bits()).collect();
+    assert_eq!(got.unwrap()[2..], expected[..]);
+    assert!(
+        plan.to_string()
+            .contains("Plan for toy() on test.eg — add -2"),
+        "{plan}"
+    );
+    assert!(peak + s.graph().held <= plan.peak_bytes());
+    let three = planner::plan(&call, &s.graph(), &machine(), &request(PLENTY, at(3))).unwrap();
+    assert!(three.peak_bytes() >= plan.peak_bytes() + 2 * toy::PER_WORKER);
+
+    // An edge property: the lanes carry its values; a graph file has none to give.
+    let weighed = toy::TOY
+        .call([("weight", Arg::Text("w".to_owned())), ("add", Arg::Int(1))])
+        .unwrap();
+    let plan = planner::plan(&weighed, &s.graph(), &machine(), &request(PLENTY, at(1))).unwrap();
+    assert_eq!(plan.refusal().map(|r| r.error), Some("Unsupported"));
+    let memory = Memory::unlimited();
+    let csr = s.out.csr();
+    let entries = s.out.targets.len();
+    let w = everygraph_core::NodeArray::try_from_fn(&memory, "w", entries, |e| {
+        if e == 0 { 4.0 } else { 0.5 }
+    })
+    .unwrap();
+    let run_with = |weights| {
+        par::with_threads(threads(1), || {
+            Lanes::with(&csr, &memory, Settings::default(), |p| {
+                let lanes = run::Lanes::out(&p, false).weighted([weights, None]);
+                run::run(&weighed, &lanes, &memory).map(|o| bits(&o))
+            })
+        })
+        .unwrap()
+    };
+    assert!(matches!(run_with(None), Err(RunError::Unsupported(_))));
+    let sums: Vec<u64> = s
+        .out
+        .offsets
+        .windows(2)
+        .map(|r| {
+            let range = r[0] as usize..r[1] as usize;
+            let total: f64 = range.map(|e| if e == 0 { 4.0 } else { 0.5 }).sum();
+            (total + 1.0).to_bits()
+        })
+        .collect();
+    assert_eq!(run_with(Some(&w)).unwrap()[2..], sums[..]);
+}
+
+/// A stable entry whose state has no bound is refused; an experimental one plans
+/// without a bound. Each holder is listed in its stage with its least and its most; an
+/// elastic holder plans with its least, reaches its most when the budget has room, and
+/// writes the rest to scratch.
+#[test]
+fn holders_plan_as_their_range_says() {
+    let s = small();
+    let g = s.graph();
+    let n = u64::from(g.nodes);
+    let plan = |entry: &'static everygraph_kernels::operation::Entry, budget| {
+        let call = entry.call([]).unwrap();
+        planner::plan(&call, &g, &machine(), &request(budget, Force::default())).unwrap()
+    };
+    let refused = plan(&toy::UNBOUNDED, PLENTY);
+    let r = refused.refusal().unwrap();
+    assert_eq!(r.error, "Unsupported");
+    assert!(r.why.contains("stable operation"), "{}", r.why);
+    let toy = plan(&toy::TOY, PLENTY);
+    let spilling = plan(&toy::SPILLING, PLENTY);
+    assert!(spilling.fits() && spilling.bounded());
+    // 4 bytes a node in place of the toy's 8 and its workers' sums.
+    let ledger = |p: &Plan| p.peak_bytes() - p.reserve();
+    let toy_state = ledger(&toy) - toy::PER_WORKER * toy.threads().get() as u64;
+    assert_eq!(ledger(&spilling) + 4 * n, toy_state);
+    assert_eq!(spilling.scratch_bytes(), 400 * n);
+    let holder = |p: &Plan, name| {
+        let stage = p.stages().last().unwrap();
+        *stage.holders.iter().find(|h| h.name == name).unwrap()
+    };
+    let runs = holder(&spilling, "runs");
+    assert_eq!((runs.least, runs.most), (4 * n, Some(40 * n)));
+    assert!(runs.elastic && runs.reclaimable);
+    let column = holder(&toy, "column");
+    assert_eq!((column.least, column.most), (8 * n, Some(8 * n)));
+    let sums = holder(&toy, "sums");
+    let workers = toy::PER_WORKER * toy.threads().get() as u64;
+    assert_eq!((sums.least, sums.most), (0, Some(workers)));
+    assert!(!column.elastic && !sums.elastic && !sums.reclaimable);
+    assert_eq!(
+        toy.stages()
+            .last()
+            .unwrap()
+            .holders
+            .last()
+            .map(|h| (h.name, h.most)),
+        Some(("memory outside the ledger", Some(toy.reserve())))
+    );
+    // At the high end the elastic holder takes its most, with the reserve for it.
+    let doc = json(&spilling.to_json());
+    assert_eq!(doc["estimate"]["scratch_bytes"]["high"], 400 * n);
+    let peak = &doc["estimate"]["peak_memory_bytes"];
+    assert_eq!(peak["value"], spilling.peak_bytes());
+    let high = spilling.high_bytes().unwrap();
+    assert!(high >= spilling.peak_bytes() + 36 * n, "{high}");
+    assert_eq!(peak["high"], high);
+    let runs = doc["holders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["name"] == "runs")
+        .unwrap();
+    assert_eq!(
+        runs,
+        &json(&format!(
+            r#"{{"name":"runs","stage":"spilling","least_bytes":{},"most_bytes":{},
+                "elastic":true,"reclaimable":true}}"#,
+            4 * n,
+            40 * n
+        ))
+    );
+    // In a budget of its least, it fits, and takes no more than the budget.
+    let tight = plan(&toy::SPILLING, spilling.peak_bytes());
+    let doc = json(&tight.to_json());
+    assert!(tight.fits());
+    assert_eq!(
+        doc["estimate"]["peak_memory_bytes"]["high"],
+        tight.peak_bytes()
+    );
+    // Without a bound, a holder has no most, and the run may take the whole budget.
+    let d = directed(40, 160, 3).graph();
+    let p = planner::plan(
+        &strong(),
+        &d,
+        &machine(),
+        &request(1 << 30, Force::default()),
+    )
+    .unwrap();
+    assert!(!p.bounded() && p.fits());
+    assert_eq!(p.high_bytes(), None);
+    let doc = json(&p.to_json());
+    let pairs: Vec<&Value> = doc["holders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|h| h["name"] == "pairs found")
+        .collect();
+    assert_eq!(pairs.len(), 1, "{doc}");
+    assert_eq!(pairs[0]["most_bytes"], Value::Null);
+    assert_eq!(doc["estimate"]["peak_memory_bytes"]["high"], 1_u64 << 30);
+}
+
+/// A run is a sequence of stages, and its peak is the largest: the opening of the graph
+/// file, the builds of the representations a file lacks, and the kernel's phase. The open
+/// file's indexes are held in every stage after the opening. A kept result runs no
+/// kernel, so its plan has a bound, and its refusal names its smallest budget.
+#[test]
+fn the_peak_is_the_largest_stage() {
+    let s = small();
+    let n = u64::from(s.graph().nodes);
+    let at = |g: &Graph, op: &Call, budget| {
+        planner::plan(op, g, &machine(), &request(budget, Force::default())).unwrap()
+    };
+    let names = |p: &Plan| p.stages().iter().map(|s| s.name).collect::<Vec<_>>();
+    let spilling = toy::SPILLING.call([]).unwrap();
+    let plain = at(&s.graph(), &spilling, PLENTY);
+    assert_eq!(names(&plain), ["spilling"]);
+    let least = plain.peak_bytes() - plain.reserve();
+    // The kernel's phase holds 4 bytes a node of runs at least, 40 at most.
+    for (opened, opening_wins) in [(least + 10 * n, false), (least + 100 * n, true)] {
+        let g = Graph {
+            opened,
+            ..s.graph()
+        };
+        let p = at(&g, &spilling, PLENTY);
+        assert_eq!(names(&p), ["opening", "spilling"]);
+        let [opening, phase] = p.stages() else {
+            unreachable!()
+        };
+        assert_eq!(opening.holders[0].name, "opening the graph file");
+        assert_eq!(
+            (p.peak_bytes(), opening.bytes - p.reserve()),
+            (opening.bytes, opened)
+        );
+        assert_eq!(phase.holders[0].name, "graph indexes");
+        assert_eq!(phase.bytes, plain.peak_bytes());
+        // The high end is the larger stage at its most: the elastic runs at 40 bytes a
+        // node pass the opening only in the first case.
+        let high = opening.most().max(phase.most());
+        assert_eq!(p.high_bytes(), high);
+        assert_eq!(high == opening.most(), opening_wins);
+    }
+    let d = directed(40, 160, 3);
+    let g = Graph {
+        opened: 1 << 24,
+        ..d.graph()
+    };
+    let p = at(&g, &strong(), 1 << 30);
+    assert_eq!(p.stages()[0].name, "opening");
+    assert!(!p.bounded() && p.fits());
+    let kept = Graph {
+        kept: true,
+        ..d.graph()
+    };
+    let refused = at(&kept, &strong(), 1);
+    assert!(refused.bounded());
+    let smallest = refused
+        .refusal()
+        .unwrap()
+        .shortfall
+        .as_ref()
+        .unwrap()
+        .smallest_budget_bytes;
+    assert_eq!(smallest, Some(refused.peak_bytes()));
+    assert!(at(&kept, &strong(), refused.peak_bytes()).fits());
+    // A file without its in-lists builds them, and the projection from them, each in a
+    // stage of its own.
+    let mut lacking = directed(300, 900, 6);
+    lacking.inn = None;
+    let g = lacking.graph();
+    let p = at(&g, &pagerank("full"), PLENTY);
+    assert_eq!(names(&p), ["transposing", "pagerank"]);
+    let p = at(&g, &kcore(), PLENTY);
+    assert_eq!(names(&p), ["transposing", "merging", "kcore"]);
+    let merging = &p.stages()[1];
+    let held: Vec<&str> = merging.holders.iter().map(|h| h.name).collect();
+    assert_eq!(
+        held,
+        [
+            "graph indexes",
+            "edges turned around",
+            "edges of both directions merged",
+            "memory outside the ledger"
+        ]
+    );
+    // The in-lists built first stay through the kernel's phase.
+    let holders = |p: &Plan| -> Vec<(&str, Vec<&str>)> {
+        p.stages()
+            .iter()
+            .map(|s| (s.name, s.holders.iter().map(|h| h.name).collect()))
+            .collect()
+    };
+    let p = at(&g, &pagerank("full"), PLENTY);
+    assert_eq!(
+        holders(&p),
+        [
+            (
+                "transposing",
+                vec![
+                    "graph indexes",
+                    "edges turned around",
+                    "memory outside the ledger"
+                ]
+            ),
+            (
+                "pagerank",
+                vec![
+                    "graph indexes",
+                    "strengths",
+                    "ranks",
+                    "partial values",
+                    "read buffers",
+                    "edges turned around",
+                    "memory outside the ledger"
+                ]
+            ),
+        ]
+    );
+    // A run on the raw copy builds only the copy: a forced raw tier, which cannot read
+    // the in-lists, plans no other build.
+    let raw = Force {
+        tier: Some(Tier::Raw),
+        ..Force::default()
+    };
+    for op in [pagerank("full"), kcore()] {
+        let r = planner::plan(&op, &g, &machine(), &request(PLENTY, raw)).unwrap();
+        assert_eq!(r.refusal().map(|r| r.error), Some("Unsupported"));
+        assert_eq!(names(&r), ["decoding", op.name()]);
+    }
+    // What the session keeps is checked against the largest stage: the build of the
+    // in-lists holds more than pagerank's phase, so a copy that fits beside the phase
+    // only is dropped, and the plan fits at its smallest budget.
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let p = planner::plan(&pagerank("full"), &g, &machine(), &request(PLENTY, one)).unwrap();
+    let ledger = |s: &Stage| -> u64 {
+        let (_, ledger) = s.holders.split_last().unwrap();
+        ledger.iter().map(planner::Holder::planned).sum()
+    };
+    let [transposing, phase] = p.stages() else {
+        unreachable!()
+    };
+    let (t, k) = (ledger(transposing), ledger(phase));
+    assert!(t > k, "{t} {k}");
+    let mut kept = request(p.peak_bytes(), one);
+    kept.held = vec![planner::Held {
+        rep: Rep::Raw,
+        bytes: (t - k) / 2,
+        usable: true,
+    }];
+    let p = planner::plan(&pagerank("full"), &g, &machine(), &kept).unwrap();
+    assert!(p.fits() && p.drops(Rep::Raw), "{p}");
+}
+
+/// What every entry declares: a unique name and flag, the name a phase name, parameters
+/// that bind at their defaults, at most one edge property, a bound kind for every
+/// holder, none without a bound in a stable entry, and a listing. The engine builds
+/// every representation it keeps, and no other.
+#[test]
+fn every_entry_declares_what_the_engine_reads() {
+    use everygraph_engine::represent::builder;
+    use everygraph_kernels::operation::{Counts, Stability, Type};
+    // A new representation fails to compile here until it is placed.
+    let place = |rep: Rep| match rep {
+        Rep::Raw => (0, true),
+        Rep::InLists => (1, true),
+        Rep::Projection => (2, true),
+        Rep::Degrees => (3, false),
+        Rep::Events => (4, false),
+        Rep::Property => (5, false),
+    };
+    assert_eq!(Rep::ALL.len(), 6);
+    for (i, rep) in Rep::ALL.into_iter().enumerate() {
+        let (at, kept) = place(rep);
+        assert_eq!(at, i);
+        assert_eq!(builder(rep).map(|b| b.rep), kept.then_some(rep));
+    }
+    let entries = everygraph_engine::operations();
+    let mut names: Vec<_> = entries.iter().map(|e| (e.name, e.flag)).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), entries.len());
+    assert!(names.contains(&("pagerank", None)) && names.contains(&("components", Some("strong"))));
+    // A flagged entry has a sibling without a flag, whose parameters do not take the
+    // flag's name; the listing shows the flag beside the sibling.
+    let listed = everygraph_engine::listing();
+    for e in entries.iter().filter(|e| e.flag.is_some()) {
+        let flag = e.flag.unwrap();
+        let sibling = entries
+            .iter()
+            .find(|s| s.name == e.name && s.flag.is_none());
+        let sibling = sibling.unwrap_or_else(|| panic!("{} has no entry without a flag", e.name));
+        assert!(
+            sibling.params.iter().all(|p| p.name != flag),
+            "{} {flag}",
+            e.name
+        );
+        assert!(e.params.iter().all(|p| p.name != flag), "{} {flag}", e.name);
+        let item = listed.iter().find(|l| l.entry.name == e.name).unwrap();
+        assert!(
+            item.flags
+                .iter()
+                .any(|(f, listed)| *f == flag && std::ptr::eq(listed.entry, *e))
+        );
+        // A result's key selects its entry again.
+        let found = everygraph_engine::operation(e.name, [(flag, "true")]).unwrap();
+        assert!(std::ptr::eq(found, *e));
+        let found = everygraph_engine::operation(e.name, [(flag, "false")]).unwrap();
+        assert!(std::ptr::eq(found, *sibling));
+    }
+    assert_eq!(
+        listed.len(),
+        entries.iter().filter(|e| e.flag.is_none()).count()
+    );
+    for e in &entries {
+        assert!(
+            (1..=11).contains(&e.name.len()) && e.name.bytes().all(|b| b.is_ascii_lowercase()),
+            "{}",
+            e.name
+        );
+        assert!(e.version >= 1 && !e.doc.is_empty());
+        let properties = e.params.iter().filter(|p| p.ty == Type::Property).count();
+        assert!(properties <= 1, "{}", e.name);
+        let variants = e.variants(0);
+        assert!(!variants.is_empty(), "{}", e.name);
+        for call in variants {
+            for (directed, in_lists) in [(false, false), (true, false), (true, true)] {
+                let counts = Counts {
+                    nodes: 10,
+                    entries: 30,
+                    max_degree: 5,
+                    directed,
+                    in_lists,
+                    repeats: false,
+                    workers: 2,
+                };
+                let work = call.work(&counts);
+                assert!(
+                    !work.holders.is_empty() && !work.step.is_empty(),
+                    "{}",
+                    e.name
+                );
+                for h in &work.holders {
+                    // An exact holder names the reservations it is checked against.
+                    assert!(
+                        h.most != Some(h.least) || !h.purposes.is_empty(),
+                        "{} {}",
+                        e.name,
+                        h.name
+                    );
+                    assert!(
+                        h.most.is_some() || e.sheet.stability == Stability::Experimental,
+                        "{} is stable, and {} has no bound",
+                        e.name,
+                        h.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Every exact holder of every entry whose state is counted equals the peak of the
+/// reservations it names, on the oracle's corpus and on directed graphs; the plan's peak
+/// bounds the run's (`check` does that for every choice).
+#[test]
+fn exact_holders_equal_what_runs_reserve() {
+    use everygraph_kernels::operation::Counts;
+    let mut graphs: Vec<(String, Stored)> = vec![
+        ("directed".into(), directed(300, 900, 7)),
+        (
+            "counted".into(),
+            Stored::with_counts(&multigraph(200, 700, 5, true), true),
+        ),
+        ("small".into(), small()),
+    ];
+    let step = if cfg!(debug_assertions) { 7 } else { 1 };
+    for entry in entries(Corpus::Ci).into_iter().step_by(step) {
+        let p = Projection::new(&entry.graph);
+        graphs.push((entry.graph.name.clone(), Stored::of(&p)));
+    }
+    let in_memory = Force {
+        tier: Some(Tier::Compressed),
+        regime: Some(Regime::InMemory),
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let mut checked = 0;
+    for (name, s) in &graphs {
+        for op in operations(s.nodes()) {
+            if op.needs(s.directed).is_err() {
+                continue;
+            }
+            let g = s.graph();
+            let budget = Arc::new(Budget::new(PLENTY));
+            let memory = Memory::from(Arc::clone(&budget));
+            let (plan, got) = planned_in(s, &op, PLENTY, in_memory, &mut Session::new(), &memory);
+            got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
+            if plan.projection().is_some() {
+                continue;
+            }
+            let counts = Counts {
+                nodes: g.nodes,
+                entries: g.entries,
+                max_degree: g.max_degree,
+                directed: g.directed,
+                in_lists: plan.in_lists().is_some(),
+                repeats: g.repeats && plan.needs().reads(Rep::Events),
+                workers: 1,
+            };
+            let report = budget.report();
+            for h in op
+                .work(&counts)
+                .holders
+                .iter()
+                .filter(|h| h.most == Some(h.least))
+            {
+                let reserved: u64 = report
+                    .purposes
+                    .iter()
+                    .filter(|u| h.purposes.contains(&u.purpose))
+                    .map(|u| u.peak)
+                    .sum();
+                assert_eq!(
+                    reserved,
+                    h.least(&counts),
+                    "{name} {} {:?}: {}",
+                    op.name(),
+                    op.parameters(),
+                    h.name
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 10, "{checked}");
+}
+
+/// The estimate is monotone in the budget (r7 E4a): as the budget rises, a plan that
+/// fits keeps fitting, its thread count never falls, and every refusal below the
+/// smallest budget names the same one.
+#[test]
+fn the_estimate_is_monotone_in_the_budget() {
+    for (name, s) in [
+        ("small", small()),
+        ("path", path(20_001)),
+        ("star", star(20_001)),
+        ("directed", directed(300, 900, 8)),
+    ] {
+        for op in operations(s.nodes()) {
+            if op.needs(s.directed).is_err() {
+                continue;
+            }
+            let plan = |b| {
+                planner::plan(&op, &s.graph(), &machine(), &request(b, Force::default())).unwrap()
+            };
+            let smallest = {
+                let one = Force {
+                    threads: Some(threads(1)),
+                    ..Force::default()
+                };
+                planner::plan(&op, &s.graph(), &machine(), &request(PLENTY, one))
+                    .unwrap()
+                    .peak_bytes()
+            };
+            let mut last: Option<Plan> = None;
+            for k in 1..=64 {
+                let budget = smallest / 2 + smallest * k / 16;
+                let p = plan(budget);
+                if let Some(before) = &last {
+                    let what = format!("{name} {} {:?} at {budget}", op.name(), op.parameters());
+                    assert!(!before.fits() || p.fits(), "{what}: fits, then not");
+                    assert!(
+                        p.threads() >= before.threads() || !before.fits(),
+                        "{what}: threads fall"
+                    );
+                }
+                if let Some(r) = p.refusal().and_then(|r| r.shortfall.as_ref()) {
+                    let named = p.bounded().then_some(smallest);
+                    assert_eq!(r.smallest_budget_bytes, named, "{name} {}", op.name());
+                }
+                assert!(!p.fits() || p.peak_bytes() <= budget);
+                last = Some(p);
+            }
+            assert!(last.unwrap().fits(), "{name} {}", op.name());
+        }
+    }
+}
+
+/// Planted communities: `blocks` blocks of `size` nodes, about `inside` seeded edges a
+/// node within its block and one to anywhere, both ways in sorted lists.
+fn planted(blocks: u32, size: u32, inside: u32, seed: u64) -> Stored {
+    let n = blocks * size;
+    let mut x = seed;
+    let mut next = |below: u32| {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (x >> 33) as u32 % below
+    };
+    let mut lists = vec![Vec::new(); n as usize];
+    for u in 0..n {
+        let block = u / size * size;
+        for _ in 0..inside / 2 {
+            let v = block + next(size);
+            lists[u as usize].push(v);
+            lists[v as usize].push(u);
+        }
+        let v = next(n);
+        lists[u as usize].push(v);
+        lists[v as usize].push(u);
+    }
+    let mut offsets = vec![0];
+    let mut targets = Vec::new();
+    for mut l in lists {
+        l.sort_unstable();
+        l.dedup();
+        targets.extend(l);
+        offsets.push(targets.len() as u64);
+    }
+    Stored::new(offsets, targets, false)
+}
+
+/// Leiden's plan counts the quotient graph of every level beyond 0: on planted
+/// communities and on a dense random graph, whose quotient graphs hold most of its
+/// state, three levels or more each build one; a run in a budget of its plan's peak,
+/// at one thread and at four, builds them and is not refused.
+#[test]
+fn leiden_plans_the_quotient_graph_of_every_level() {
+    for s in [planted(64, 40, 12, 3), planted(1, 3000, 60, 5)] {
+        leiden_within_its_plan(&s);
+    }
+}
+
+fn leiden_within_its_plan(s: &Stored) {
+    let side = Side::new(s.out.offsets.clone(), s.out.targets.clone());
+    let csr = side.csr();
+    let options = everygraph_community::Options::default();
+    let direct =
+        everygraph_community::leiden(&csr, &Memory::unlimited(), Settings::default(), &options)
+            .unwrap();
+    assert!(direct.levels.len() >= 3, "{} levels", direct.levels.len());
+    let communities = call("communities", Vec::new());
+    for t in [1, 4] {
+        let force = Force {
+            threads: Some(threads(t)),
+            ..Force::default()
+        };
+        let peak = planner::plan(
+            &communities,
+            &s.graph(),
+            &machine(),
+            &request(PLENTY, force),
+        )
+        .unwrap()
+        .peak_bytes();
+        let (plan, got, accountant) =
+            planned_budget(s, &communities, peak, force, &mut Session::new());
+        assert!(plan.fits(), "{plan}");
+        got.unwrap_or_else(|e| panic!("{t} threads, budget {peak}: {e}"));
+        let quotient = accountant
+            .budget
+            .report()
+            .purposes
+            .iter()
+            .filter(|u| u.purpose == "quotient weights")
+            .map(|u| u.peak)
+            .sum::<u64>();
+        assert!(quotient > 0, "{t} threads: no quotient graph built");
+    }
+}
+
+/// A view never needs more than its parent: no entry's counted work rises when the
+/// nodes, the entries or the longest list fall, or when no pair repeats.
+#[test]
+fn a_view_never_needs_more_than_its_parent() {
+    use everygraph_kernels::operation::Counts;
+    let parent = Counts {
+        nodes: 1 << 20,
+        entries: 1 << 24,
+        max_degree: 1 << 12,
+        directed: false,
+        in_lists: false,
+        repeats: true,
+        workers: 8,
+    };
+    let views = [
+        Counts {
+            nodes: 1 << 19,
+            ..parent
+        },
+        Counts {
+            entries: 1 << 20,
+            ..parent
+        },
+        Counts {
+            max_degree: 7,
+            ..parent
+        },
+        Counts {
+            repeats: false,
+            ..parent
+        },
+        Counts {
+            nodes: 3,
+            entries: 5,
+            max_degree: 2,
+            ..parent
+        },
+    ];
+    for e in everygraph_engine::operations() {
+        for call in e.variants(0) {
+            let most = |c: &Counts| -> u64 {
+                let work = call.work(c);
+                work.holders
+                    .iter()
+                    .map(|h| h.most(c).unwrap_or_else(|| h.least(c)))
+                    .sum()
+            };
+            for v in &views {
+                assert!(
+                    most(v) <= most(&parent),
+                    "{} {:?}: {v:?}",
+                    e.name,
+                    call.parameters()
+                );
+            }
+        }
+    }
+}
+
+/// Leiden runs through its entry as `PageRank` does: the engine's run gives the
+/// membership of the community crate's own call, on an undirected graph and on the
+/// projection of a directed one, within its plan also with three iterations.
+#[test]
+fn leiden_runs_through_its_entry() {
+    let communities = call("communities", Vec::new());
+    for s in [small(), directed(300, 900, 9)] {
+        let (plan, got, _) = planned(
+            &s,
+            &communities,
+            PLENTY,
+            Force::default(),
+            &mut Session::new(),
+        );
+        let got = got.unwrap();
+        let side = match &s.inn {
+            Some(inn) => s.projection(inn),
+            None => Side::new(s.out.offsets.clone(), s.out.targets.clone()),
+        };
+        let csr = side.csr();
+        let direct = everygraph_community::leiden(
+            &csr,
+            &Memory::unlimited(),
+            Settings::default(),
+            &everygraph_community::Options::default(),
+        )
+        .unwrap();
+        let membership: Vec<u64> = direct.membership.iter().map(|&c| u64::from(c)).collect();
+        assert_eq!(got[2..], membership[..], "{plan}");
+        assert!(plan.bounded(), "{plan}");
+        // A later iteration starts from the communities of the one before, which it
+        // holds beside its own.
+        let three = call("communities", vec![("iterations", Arg::Count(3))]);
+        let (plan, got, peak) = planned(&s, &three, PLENTY, Force::default(), &mut Session::new());
+        assert!(
+            got.is_ok() && peak + s.graph().held <= plan.peak_bytes(),
+            "{plan}"
+        );
+    }
+}
+
+/// Every refusal an entry gives for a graph declares a way forward, and the call it names
+/// runs on that graph (`docs/ux-contract.md` T-5).
+#[test]
+fn every_refusal_of_an_entry_has_a_way_forward_that_runs() {
+    let mut refused = 0;
+    for e in everygraph_engine::operations() {
+        for call in e.variants(0) {
+            for directed in [false, true] {
+                let Err(u) = call.needs(directed) else {
+                    continue;
+                };
+                refused += 1;
+                assert!(!u.instead.is_empty() && !u.gives.is_empty(), "{}", e.name);
+                let mut given: Vec<(&str, Arg)> = call
+                    .args()
+                    .iter()
+                    .map(|(p, v)| (p.name, v.clone()))
+                    .collect();
+                given.extend(e.flag.map(|f| (f, Arg::Bool(true))));
+                for (name, value) in u.instead {
+                    given.retain(|(n, _)| n != name);
+                    given.push((name, Arg::from(*value)));
+                }
+                let other = everygraph_engine::call(e.name, given).unwrap();
+                assert!(other.needs(directed).is_ok(), "{} {:?}", e.name, u.instead);
+            }
+        }
+    }
+    assert!(
+        refused > 0,
+        "components(strong=True) refuses an undirected graph"
+    );
+}
+
+/// The line of a finished phase, as the command line and Python print it, fits 80
+/// columns for every operation and any value of its facts (`docs/ux-contract.md` W-1),
+/// and says at least one fact of a run of up to 2^32 of anything.
+#[test]
+fn the_phase_line_of_every_operation_fits_80_columns() {
+    use everygraph_kernels::result::FactType;
+    for listed in everygraph_engine::listing() {
+        for big in [0, 1, 999, u64::from(u32::MAX), u64::MAX] {
+            let facts: Vec<Fact> = listed
+                .facts
+                .iter()
+                .map(|f| match f.ty {
+                    FactType::Count => Fact::Count(big),
+                    #[expect(clippy::cast_precision_loss, reason = "a large value")]
+                    FactType::Real => Fact::Real(big as f64 / 3.0),
+                    FactType::Bool => Fact::Bool(true),
+                })
+                .collect();
+            let detail =
+                everygraph_engine::run::phase_detail(listed.facts.iter().zip(facts), " · ");
+            let line = format!(
+                "  {:<13}{}  {detail:<32}  {:>11}",
+                listed.entry.name,
+                "█".repeat(16),
+                "59 min 59 s"
+            );
+            assert!(line.chars().count() <= 80, "{line}");
+            let phrased = listed.facts.iter().any(|f| f.phrase.is_some());
+            assert!(
+                !phrased || big > u64::from(u32::MAX) || !detail.is_empty(),
+                "{}",
+                listed.entry.name
+            );
+        }
+    }
+}
+
+/// Audit D-01: the default `PageRank` of Python, which counts the edges of each pair, on
+/// a multigraph of more than 2^27 entries runs within the budget its plan names. Its
+/// pair weights were one segment of at most 2^27 values, so the run failed after a plan
+/// that fit. The graph is the audit's: a ring lattice of 8.4 M nodes, each joined to
+/// the next eight, with the pair 0–1 twice; 134.4 M entries.
+#[test]
+#[ignore = "a graph of 134 M entries, about 6 GB: run with --release --ignored"]
+fn edge_counted_pagerank_runs_above_2_27_entries() {
+    const N: u32 = 8_400_000;
+    let mut offsets = Vec::with_capacity(N as usize + 1);
+    let mut targets = Vec::with_capacity(16 * N as usize);
+    let mut counts = Vec::with_capacity(16 * N as usize);
+    offsets.push(0);
+    for v in 0..N {
+        let mut list: Vec<u32> = (1..=8)
+            .flat_map(|k| [(v + k) % N, (v + N - k) % N])
+            .collect();
+        list.sort_unstable();
+        for t in list {
+            targets.push(t);
+            counts.push(if v.min(t) == 0 && v.max(t) == 1 { 2 } else { 1 });
+        }
+        offsets.push(targets.len() as u64);
+    }
+    assert!(targets.len() > 1 << 27);
+    let (encoded, bytes) = counted(&offsets, &targets, &counts);
+    let out = Side::of(offsets, targets, |_, _| {
+        Ok::<_, std::convert::Infallible>(encoded)
+    });
+    let events = Events::of(bytes, &out.index, &counts);
+    drop(counts);
+    let s = Stored {
+        file: graph_file(&out, None),
+        inn: None,
+        in_size: None,
+        events: [Some(events), None],
+        out,
+        directed: false,
+    };
+    let op = call("pagerank", vec![("weight", Arg::Choice("edges"))]);
+    let named = planner::plan(
+        &op,
+        &s.graph(),
+        &machine(),
+        &request(PLENTY, Force::default()),
+    )
+    .unwrap()
+    .peak_bytes();
+    let (plan, got, peak) = planned(&s, &op, named, Force::default(), &mut Session::new());
+    assert!(plan.fits(), "{plan}");
+    let ranks = got.unwrap();
+    assert!(peak <= named, "peak {peak} above the plan's {named}");
+    let sum: f64 = ranks[2..].iter().map(|&b| f64::from_bits(b)).sum();
+    assert!((sum - 1.0).abs() < 1e-9, "{sum}");
+}
