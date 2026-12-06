@@ -495,7 +495,6 @@ dependencies = [
  "flate2",
  "jsonschema",
  "parquet",
- "rustix",
  "serde_json",
  "signal-hook",
 ]

@@ -246,13 +246,25 @@ def test_a_missing_column_is_invalid_input(tmp_path, validate):
     validate(e.value.to_dict(), "urn:everygraph:schema:error:1")
 
 
-def test_system_errors_keep_their_class(tmp_path):
+def test_system_errors_keep_their_class(tmp_path, validate):
     import os
 
     path = write_edges(tmp_path / "e.csv", [(1, 2)])
     eg.read(path, out=tmp_path / "e.eg", progress=False)
     if os.geteuid() == 0:
         pytest.skip("root reads any file")
+    # A scratch directory that cannot be written fails the read once it is planned: the
+    # plan first, then the `error` event of the IoError document, not a stop (G-16).
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o500)
+    events = []
+    with pytest.raises(PermissionError):
+        eg.read(path, out=tmp_path / "other.eg", temp_dir=locked, progress=events.append)
+    for event in events:
+        validate(event, "urn:everygraph:schema:event:1")
+    assert [event["event"] for event in events] == ["plan", "error"]
+    assert events[1]["error"]["error"] == "IoError" and str(locked) in events[1]["error"]["path"]
+    locked.rmdir()
     for locked in (path, tmp_path / "e.eg"):
         locked.chmod(0)
     with pytest.raises(PermissionError):
@@ -522,6 +534,9 @@ def test_a_read_stopped_at_any_event_leaves_only_what_its_stop_names(tmp_path, v
         events.clear()
         eg.read(path, out=out, directed=True, overwrite=True, progress=events.append)
         assert [e["name"] for e in events if e.get("state") == "kept"] == kept, f"event {stops}"
+        # The plan the run is admitted with comes first, and names the phases it keeps
+        # (G-16, P-12).
+        assert [p["name"] for p in events[0]["plan"]["phases"] if p["kept"]] == kept, f"event {stops}"
         assert sorted(p.name for p in tmp_path.iterdir()) == ["e.csv", "e.eg"], f"event {stops}"
         out.write_bytes(before)
     assert stops >= 8, "a begin and an end of each phase"

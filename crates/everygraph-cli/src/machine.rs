@@ -7,16 +7,13 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
-use everygraph_core::{Budget, Memory, MemoryProbe, Storage, SystemMemory};
+use everygraph_core::{Budget, Memory, MemoryProbe, SystemMemory};
 use everygraph_io::SystemMemoryProbe;
 
 use crate::args::Common;
 use crate::failure::{self, Failure};
 use crate::render::{rough_size, size, typed};
 
-/// `statfs` types of file systems held in memory (Linux `magic.h`).
-#[cfg(target_os = "linux")]
-const MEMORY_FILE_SYSTEMS: [u64; 2] = [0x0102_1994, 0x8584_58f6];
 /// The budget when the system reports no memory figure, for the commands that do not
 /// plan through the engine yet, `info`, `export` and `verify`, and for `ingest`, whose
 /// least before its cut is not a budget it is known to work in (`f1-08-cli-planner`).
@@ -96,29 +93,6 @@ impl Machine {
         common
             .threads
             .unwrap_or(NonZeroUsize::new(self.cores).unwrap_or(NonZeroUsize::MIN))
-    }
-}
-
-/// The storage of `dir`: the free space of the file system that holds it, and whether
-/// that is held in memory; `None` where it cannot be known.
-pub(crate) fn disk(dir: &Path) -> Option<Storage> {
-    #[cfg(unix)]
-    {
-        let fs = rustix::fs::statvfs(dir).ok()?;
-        #[cfg(target_os = "linux")]
-        let memory_backed = rustix::fs::statfs(dir)
-            .is_ok_and(|s| MEMORY_FILE_SYSTEMS.contains(&u64::try_from(s.f_type).unwrap_or(0)));
-        #[cfg(not(target_os = "linux"))]
-        let memory_backed = false;
-        Some(Storage {
-            free_bytes: fs.f_bavail.saturating_mul(fs.f_frsize),
-            memory_backed,
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        None
     }
 }
 

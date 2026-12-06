@@ -15,7 +15,7 @@ use everygraph_engine::planner::{self, BuildInput, Origin, Request};
 use everygraph_format::container::{Input, Provenance};
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::build::{
-    self, BuildOptions, DirectedFrom, Duplicates, GraphOptions, Report, Sample, SelfLoops,
+    self, BuildOptions, DirectedFrom, Duplicates, GraphOptions, Phase, Report, Sample, SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
 use everygraph_ingest::native::{self, Call, Held, Left, Output, Spec, WriteError, Written};
@@ -306,7 +306,7 @@ pub(crate) fn read<'py>(
             let _ = on_event.call_method1("left", (kept, scratch, left.bytes, partial));
         }
     })?;
-    let (graph, report) = made.map_err(|e| e.into_err(py))?;
+    let (graph, report) = made.map_err(|e| failed(py, e, &on_event))?;
     let info = PyDict::new(py);
     info.set_item("cached", report.is_none())?;
     if let Some((r, written)) = report {
@@ -325,6 +325,34 @@ pub(crate) fn read<'py>(
     info.set_item("peak_memory_bytes", run_on.peak())?;
     info.set_item("untracked_peak_bytes", untracked.peak())?;
     Ok((Graph(Arc::new(graph)), info))
+}
+
+/// The exception of a read that failed. An error of the operating system stays Python's
+/// own `OSError`, which has no error document (`docs/api-sketch.md` § 2.7): the `error`
+/// event that ends the events (G-16) carries the `IoError` document, with the path and
+/// the exception's own text.
+fn failed(py: Python<'_>, e: Fail, on_event: &Bound<'_, PyAny>) -> PyErr {
+    let path = match &e {
+        Fail::Os(_, path) => Some(path.clone()),
+        Fail::Engine(_) => None,
+    };
+    let err = e.into_err(py);
+    if let Some(path) = path {
+        let send = || -> PyResult<()> {
+            let document = PyDict::new(py);
+            document.set_item("schema", 1)?;
+            document.set_item("error", "IoError")?;
+            document.set_item("message", err.value(py).to_string())?;
+            document.set_item("path", path)?;
+            document.set_item("ways_forward", pyo3::types::PyList::empty(py))?;
+            document.set_item("changed", false)?;
+            on_event.call_method1("error", (document,))?;
+            Ok(())
+        };
+        // The read raises its own exception, whatever the progress function does.
+        let _ = send();
+    }
+    err
 }
 
 /// How the build runs: these never change the graph.
@@ -473,26 +501,41 @@ fn make(
         left,
     };
     let reader = &opened.reader;
-    // A plain input is planned, and its plan sent, before any work (G-16). A compressed
-    // one is sampled once its plain copy is written, which is part of `reading`.
+    // A plain input is planned and admitted before any work, and its plan is sent once
+    // its job says which phases it keeps (G-16, P-12). A compressed one is sampled once
+    // its plain copy is written, which is part of `reading`.
     let sample = Sample::of(reader).map_err(|e| error::text(input, e))?;
     let admitted = match (&sample, &opened.target) {
-        (Some(sample), Target::File(out)) => Some(build.admit(sample, Output::File(out))?),
-        (Some(sample), _) => Some(build.admit(sample, Output::Memory)?),
+        (Some(sample), Target::File(out)) => Some(build.admit(sample, Output::File(out), &[])?),
+        (Some(sample), _) => Some(build.admit(sample, Output::Memory, &[])?),
         (None, _) => None,
     };
-    let job = native::Job::open(&root, &spec, events).map_err(|e| match e {
-        native::JobError::Busy(_) => Failure::new("EverygraphError")
-            .text("message", "Another run of this job is in progress.")
-            .into(),
-        native::JobError::Io { path, error } => Fail::Os(error, path.display().to_string()),
-        native::JobError::Stopped(kept) => {
-            *left.lock().unwrap_or_else(PoisonError::into_inner) = Some(kept);
-            stopped()
+    let job = match native::Job::open(&root, &spec, events) {
+        Ok(job) => job,
+        Err(e) => {
+            // The plan the run was admitted with comes first, also when its job cannot
+            // be opened (G-16).
+            if let Some((admitted, target)) = &admitted {
+                build.send(admitted, target, &[]);
+            }
+            return Err(match e {
+                native::JobError::Busy(_) => Failure::new("EverygraphError")
+                    .text("message", "Another run of this job is in progress.")
+                    .into(),
+                native::JobError::Io { path, error } => Fail::Os(error, path.display().to_string()),
+                native::JobError::Stopped(kept) => {
+                    *left.lock().unwrap_or_else(PoisonError::into_inner) = Some(kept);
+                    stopped()
+                }
+            });
         }
-    })?;
+    };
+    let kept = &job.found().kept;
+    if let Some((admitted, target)) = &admitted {
+        build.send(admitted, target, kept);
+    }
     // A run that continues a stopped one is served the phases it kept (G-17).
-    for phase in &job.found().kept {
+    for phase in kept {
         events.send(Event::Kept(phase.name()));
     }
     let (written, report) = match admitted {
@@ -531,7 +574,8 @@ fn make(
             let sample = Sample::of(&plain)
                 .map_err(|e| error::text(input, e))?
                 .unwrap_or_else(|| Sample::new(&plain, 0, 0));
-            let (admitted, target) = build.admit(&sample, target)?;
+            let (admitted, target) = build.admit(&sample, target, kept)?;
+            build.send(&admitted, &target, kept);
             build.write(&job, &plain, admitted, target)?
         }
     };
@@ -567,13 +611,14 @@ struct Admitted<'a> {
 
 impl Build<'_> {
     /// Plans the build of the plain text sampled as `sample` into `target`
-    /// (`planner::build`) and takes its budget from the process's ledger, then sends its
-    /// plan document: the plan admitted, or the plan refused before any work, which is
-    /// then the error (`docs/ux-contract.md` G-16).
+    /// (`planner::build`) and takes its budget from the process's ledger. A plan refused
+    /// before any work is sent, with the phases `kept`, and is the error
+    /// (`docs/ux-contract.md` G-16); the caller sends a plan admitted ([`Self::send`]).
     fn admit<'t>(
         &self,
         sample: &Sample,
         target: Output<'t>,
+        kept: &[Phase],
     ) -> Result<(Admitted<'_>, Output<'t>), Fail> {
         let run = self.run;
         let input = BuildInput {
@@ -595,16 +640,47 @@ impl Build<'_> {
         let elsewhere = graph::root()
             .used()
             .saturating_sub(everygraph_core::PROCESS_RESERVE + run.budget.used());
-        let output = match target {
+        let (plan, budget) = match plan.admit(graph::root()) {
+            Ok(admitted) => admitted,
+            Err(refused) => {
+                let site = self.site(&target, kept);
+                self.events.send(Event::Plan(refused.to_json(&site)));
+                let refusal = refused.refusal().expect("a plan that was not admitted");
+                return Err(crate::kernels::refused(refusal, elsewhere).into());
+            }
+        };
+        let peak = run.build.hold(&budget);
+        Ok((
+            Admitted {
+                plan,
+                budget,
+                _peak: peak,
+                elsewhere,
+            },
+            target,
+        ))
+    }
+
+    /// Sends the plan document of `admitted` into `target`, with the phases `kept`.
+    fn send(&self, admitted: &Admitted<'_>, target: &Output<'_>, kept: &[Phase]) {
+        let site = self.site(target, kept);
+        self.events.send(Event::Plan(admitted.plan.to_json(&site)));
+    }
+
+    /// What the plan document says of the input, the scratch and `target`
+    /// (`planner::BuildSite`), with the phases `kept`.
+    fn site<'s>(&'s self, target: &Output<'s>, kept: &'s [Phase]) -> planner::BuildSite<'s> {
+        let output = match *target {
             Output::File(out) => Some(out),
             Output::Memory => None,
         };
-        let site = planner::BuildSite {
+        planner::BuildSite {
             python: &self.ask.call.python,
             command: &self.ask.call.command,
             input: &self.ask.path,
             input_bytes: self.opened.identity.bytes,
             layout: self.opened.reader.layout(),
+            kept,
             directed_from: self.opened.from,
             scratch: self.root,
             scratch_from: if self.run.temp_dir.is_some() {
@@ -624,26 +700,7 @@ impl Build<'_> {
                     }
                 })
                 .and_then(everygraph_io::storage),
-        };
-        let (plan, budget) = match plan.admit(graph::root()) {
-            Ok(admitted) => admitted,
-            Err(refused) => {
-                self.events.send(Event::Plan(refused.to_json(&site)));
-                let refusal = refused.refusal().expect("a plan that was not admitted");
-                return Err(crate::kernels::refused(refusal, elsewhere).into());
-            }
-        };
-        self.events.send(Event::Plan(plan.to_json(&site)));
-        let peak = run.build.hold(&budget);
-        Ok((
-            Admitted {
-                plan,
-                budget,
-                _peak: peak,
-                elsewhere,
-            },
-            target,
-        ))
+        }
     }
 
     /// Builds the graph of the plain text `reader` into `target` as `admitted` plans it,

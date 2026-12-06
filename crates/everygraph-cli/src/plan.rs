@@ -16,7 +16,7 @@ use everygraph_ingest::text::{Compression, IdType, TextError, TextReader};
 
 use crate::failure::{self, Failure};
 use crate::ingest::Args;
-use crate::machine::{Machine, UNKNOWN_FREE_BUDGET, disk};
+use crate::machine::{Machine, UNKNOWN_FREE_BUDGET};
 use crate::render::{Style, count, rough_count, rough_size, size};
 
 /// A compressed edge list holds about this many times its size in text, in lines of
@@ -116,9 +116,9 @@ impl Plan {
             sample,
             text_bytes,
             directed,
-            scratch: disk(scratch_root),
+            scratch: everygraph_io::storage(scratch_root),
             scratch_root: scratch_root.to_path_buf(),
-            output_disk: disk(output_dir(output)),
+            output_disk: everygraph_io::storage(output_dir(output)),
             output: output.to_path_buf(),
         })
     }
@@ -300,6 +300,8 @@ impl Plan {
             input: &args.input,
             input_bytes: reader.source().len(),
             layout: reader.layout(),
+            // A dry run opens no job: what a stopped run kept is told when it runs.
+            kept: &[],
             directed_from: self.directed.1,
             scratch: &self.scratch_root,
             scratch_from: if args.temp_dir.is_some() {

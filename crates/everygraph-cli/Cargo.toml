@@ -32,10 +32,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # SIGINT and SIGTERM turned into a clean stop (`docs/ux-contract.md` C-5, C-7).
 signal-hook = { version = "0.3.18", default-features = false }
 
-# Free space and the file-system type of the output and scratch directories (the plan).
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
-
 [dev-dependencies]
 # The tests write a gzip input, read back the Parquet and Arrow files of `--out`, and
 # check every JSON document against the schemas of the docs.

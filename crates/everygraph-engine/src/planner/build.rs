@@ -5,12 +5,14 @@
 //! the build's own (`everygraph_ingest::build::needs`), from a sample of the input: their
 //! basis is `sampled`. The per-node state and the identifier dictionary have no bound
 //! before the input is read, so a build is never [bounded](BuildPlan::bounded) before
-//! it: it is refused before any work when what it holds until its cut does not fit, and
-//! an admitted build takes its whole budget, which its elastic holders (the dictionary,
-//! the items) use. Its cut is its checkpoint (P-22): there it has counted the input's
-//! distinct identifiers and the items of each node, and it is planned again with them
-//! ([`BuildPlan::counted`]): it goes on, its claim lowered to the plan of what it
-//! counted, or it is refused there with the exact smallest budget ([`Checkpoint`]).
+//! it. Their least is that of the sample's distinct identifiers, which are no more than
+//! the input's: a build is refused before any work when a stage at its least does not
+//! fit, since its cut would refuse it, and an admitted build takes its whole budget,
+//! which its elastic holders (the dictionary, the items) use. Its cut is its checkpoint
+//! (P-22): there it has counted the input's distinct identifiers and the items of each
+//! node, and it is planned again with them ([`BuildPlan::counted`]): it goes on, its
+//! claim lowered to the plan of what it counted, or it is refused there with the exact
+//! smallest budget ([`Checkpoint`]).
 //! Its plan document ([`BuildPlan::to_json`]) is the plan document of every call, with
 //! what [`BuildSite`] says of its input, its scratch and its output.
 
@@ -73,6 +75,9 @@ pub struct BuildSite<'a> {
     pub input_bytes: u64,
     /// What the first lines of the input say.
     pub layout: &'a Layout,
+    /// The phases the job kept from a stopped run, which this run does not do again
+    /// (P-12).
+    pub kept: &'a [Phase],
     /// Where the direction of the graph came from.
     pub directed_from: DirectedFrom,
     /// The scratch root.
@@ -98,8 +103,6 @@ pub struct BuildPlan {
     budget_from: Origin,
     threads: NonZeroUsize,
     stages: Vec<Stage>,
-    /// The most of the stages the build holds until its cut.
-    to_cut: u64,
     working: u64,
     entries: u64,
     /// What the build does at its cut with the rows it kept mapped.
@@ -108,8 +111,8 @@ pub struct BuildPlan {
 }
 
 /// Plans the build of `input` (module documentation) on the threads asked, or the
-/// physical cores. A plan whose stages until the cut do not fit at their least is
-/// refused, naming the least of the whole build and its least on one thread (P-14). It
+/// physical cores. A plan whose stages do not fit at their least is refused, naming the
+/// least of the whole build and its least on one thread (P-14). It
 /// keeps its threads: before its cut the least is not a budget that is known to work, so
 /// fewer threads are chosen only once the cut decides the build (`f1-08-cli-planner`);
 /// the refusal offers them.
@@ -141,7 +144,7 @@ pub fn build(
     };
     let budget = request.room.map_or(budget, |room| budget.min(room));
     let mut plan = choose(input, machine, request, budget, first);
-    if plan.to_cut > budget {
+    if plan.peak_bytes() > budget {
         let all = least(input, machine, request, first);
         let one = least(input, machine, request, NonZeroUsize::MIN);
         plan.refusal = Some(refusal(&plan, &all, &one));
@@ -149,50 +152,22 @@ pub fn build(
     Ok(plan)
 }
 
-/// The plan of `input` on `threads` threads at the least it needs: its holders at the
-/// least budget, at which those that the build takes from what the budget leaves (the
-/// mapped rows) are held only if that budget leaves room for them.
+/// The plan of `input` on `threads` threads at the least it needs, the smallest budget
+/// it is admitted in: its holders with no mapped rows, which no budget below it keeps.
 fn least(
     input: &BuildInput,
     machine: &Machine,
     request: &Request,
     threads: NonZeroUsize,
 ) -> BuildPlan {
-    let mut plan = choose(input, machine, request, 0, threads);
-    // A holder taken at one budget is taken at every larger one: two rounds settle.
-    for _ in 0..2 {
-        let again = choose(input, machine, request, plan.peak_bytes(), threads);
-        if again.peak_bytes() == plan.peak_bytes() {
-            break;
-        }
-        plan = again;
-    }
-    let budget = plan.peak_bytes();
-    BuildPlan { budget, ..plan }
+    let peak = choose(input, machine, request, 0, threads).peak_bytes();
+    choose(input, machine, request, peak, threads)
 }
 
-/// The smallest budget in which `input` on `threads` threads is admitted before any work:
-/// where what it holds until its cut fits.
-fn admitted(
-    input: &BuildInput,
-    machine: &Machine,
-    request: &Request,
-    threads: NonZeroUsize,
-) -> u64 {
-    let fits = |budget| choose(input, machine, request, budget, threads).to_cut <= budget;
-    let (mut low, mut high) = (0, least(input, machine, request, threads).budget);
-    while high - low > 1 {
-        let mid = low + (high - low) / 2;
-        if fits(mid) {
-            high = mid;
-        } else {
-            low = mid;
-        }
-    }
-    high
-}
-
-/// The plan of `input` on `threads` threads within `budget`, before the refusal.
+/// The plan of `input` on `threads` threads within `budget`, before the refusal. The
+/// rows the counting pass maps are kept past the cut only where the plan fits with them
+/// ([`MappedRows`]); else the plan gives them back, and in a ledger of 0 the build keeps
+/// none.
 fn choose(
     input: &BuildInput,
     machine: &Machine,
@@ -201,7 +176,12 @@ fn choose(
     threads: NonZeroUsize,
 ) -> BuildPlan {
     let needs = |options: &BuildOptions, ledger| build::needs(&input.sample, options, ledger);
-    planned(input, machine, request, budget, threads, &needs)
+    let kept = planned(input, machine, request, budget, threads, &needs);
+    if kept.peak_bytes() <= budget {
+        return kept;
+    }
+    let given_back = |options: &BuildOptions, _| build::needs(&input.sample, options, 0);
+    planned(input, machine, request, budget, threads, &given_back)
 }
 
 /// The plan of `input` on `threads` threads within `budget` with the holders `needs`
@@ -229,13 +209,6 @@ fn planned(
             Stage::new(s.name, holders, threads.get(), 0)
         })
         .collect();
-    let to_cut = stages
-        .iter()
-        .zip(&needs.stages)
-        .filter(|(_, s)| s.before_cut)
-        .map(|(stage, _)| stage.bytes)
-        .max()
-        .unwrap_or(0);
     BuildPlan {
         input: BuildInput {
             options,
@@ -247,7 +220,6 @@ fn planned(
         budget_from: request.memory.map_or(Origin::Default, |(_, from)| from),
         threads,
         stages,
-        to_cut,
         working: needs.working_bytes,
         entries: needs.entries,
         rows: MappedRows::Keep,
@@ -530,26 +502,35 @@ fn read(sample: &Sample) -> bool {
     sample.distinct > 0 || sample.rows == 0
 }
 
+/// The end of a range that nothing bounds: an estimate's `low` and `high` are numbers
+/// (§ 3.6), so a figure of an input that was not read claims no more than 0 and this.
+const NO_BOUND: u64 = u64::MAX;
+
 /// The rows of the input (P-7): exact when the sample is the whole input, else the
-/// sample's rows in every block, or a model's guess within a factor of two.
+/// sample's rows in every block; of an input not read, the model's figure with no range.
 fn rows(sample: &Sample) -> Value {
     let value = to_f64(sample.rows);
-    let (low, high, basis) = match (read(sample), sample.blocks <= 1) {
-        (true, true) => (value, value, "exact"),
-        (true, false) => (value * 0.7, value * 1.3, "sampled"),
-        (false, _) => (value / 2.0, value * 2.0, "model"),
-    };
-    json!({"value": value, "low": low, "high": high, "basis": basis})
+    match (read(sample), sample.blocks <= 1) {
+        (true, true) => json!({"value": value, "low": value, "high": value, "basis": "exact"}),
+        (true, false) => {
+            json!({"value": value, "low": value * 0.7, "high": value * 1.3, "basis": "sampled"})
+        }
+        (false, _) => json!({"value": value, "low": 0, "high": NO_BOUND, "basis": "model"}),
+    }
 }
 
 /// The distinct identifiers of the input (P-7): at least those of the sample, at most two
-/// a row, and as many in each block as in the sample.
+/// a row, and as many in each block as in the sample; of an input not read, one a row of
+/// the model's figure, with no range.
 fn distinct(sample: &Sample) -> Value {
+    if !read(sample) {
+        let value = to_f64(sample.rows);
+        return json!({"value": value, "low": 0, "high": NO_BOUND, "basis": "model"});
+    }
     let low = to_f64(sample.distinct);
     let high = to_f64(sample.rows.saturating_mul(2)).max(low);
     let value = (low * to_f64(sample.blocks)).clamp(low, high);
-    let basis = if read(sample) { "sampled" } else { "model" };
-    json!({"value": value, "low": low, "high": high, "basis": basis})
+    json!({"value": value, "low": low, "high": high, "basis": "sampled"})
 }
 
 /// A build's progress through its checkpoint (P-22): the events of the caller's
@@ -752,13 +733,6 @@ impl BuildPlan {
         self.working <= self.resident()
     }
 
-    /// The most the build reaches: its least, with the items it holds in memory, and at
-    /// most the budget.
-    fn reach_bytes(&self) -> u64 {
-        let held = self.working.min(self.resident());
-        self.peak_bytes().saturating_add(held).min(self.budget)
-    }
-
     /// The items it spills to scratch files.
     fn scratch_bytes(&self) -> u64 {
         self.working.saturating_sub(self.resident())
@@ -792,40 +766,45 @@ impl BuildPlan {
     }
 
     /// Peak memory, scratch and output, each from the sample, or from a model's guess
-    /// where the input was not sampled (P-7, § 3.6). The peak is
-    /// at least the largest stage at its least, and is what the build is expected to
-    /// hold: its least, with the items it keeps in memory, within the budget, which its
-    /// claim is until the cut. Its high end is the budget, or the peak above it: the
-    /// per-node state has no bound before the input is read. The scratch is at most every
-    /// item; the output is between the entries' control bytes and a byte each and their
-    /// records' bound.
+    /// where the input was not sampled (P-7, § 3.6). The peak is at least the largest
+    /// stage at its least. An admitted build is decided at its cut, as a call admitted to
+    /// its checkpoint: until then it holds its budget, which the ledger keeps it within,
+    /// so the budget is its value and its high end. A refused plan's value is the least it
+    /// needs, its high end that or the budget. The scratch is at most every item; the
+    /// output is between the entries' control bytes and a byte each and their records'
+    /// bound. Of an input not read, the scratch and the output claim no range.
     #[must_use]
     pub fn estimates(&self) -> [Estimate; 3] {
-        let basis = if read(&self.input.sample) {
-            "sampled"
-        } else {
-            "model"
-        };
+        let read = read(&self.input.sample);
+        let basis = if read { "sampled" } else { "model" };
         let low = self.stages.iter().map(Stage::least).max().unwrap_or(0);
-        let value = self.reach_bytes().max(low);
+        let (value, high) = if self.fits() {
+            (self.budget, self.budget)
+        } else {
+            (self.peak_bytes(), self.peak_bytes().max(self.budget))
+        };
         let peak = Estimate {
             value,
             low,
-            high: self.budget.max(value),
+            high,
             basis,
         };
         let scratch = Estimate {
             value: self.scratch_bytes(),
             low: 0,
-            high: self.working,
+            high: if read { self.working } else { NO_BOUND },
             basis,
         };
         let entries = self.entries;
         let bound = record_bound(entries);
         let output = Estimate {
             value: bound,
-            low: entries.saturating_add(entries.div_ceil(4)).min(bound),
-            high: bound,
+            low: if read {
+                entries.saturating_add(entries.div_ceil(4)).min(bound)
+            } else {
+                0
+            },
+            high: if read { bound } else { NO_BOUND },
             basis,
         };
         [peak, scratch, output]
@@ -865,7 +844,7 @@ impl BuildPlan {
         .collect();
         let phases: Vec<Value> = PHASES
             .iter()
-            .map(|p| json!({"name": p.name(), "kept": false, "regime": regime}))
+            .map(|p| json!({"name": p.name(), "kept": site.kept.contains(p), "regime": regime}))
             .collect();
         let [peak, scratch, output] = self.estimates();
         let memory = self.machine.memory;
@@ -978,7 +957,6 @@ impl BuildPlan {
                 let needs =
                     |options: &BuildOptions, ledger| cut.needs(options.threads.get(), ledger, rows);
                 let mut plan = planned(input, machine, request, budget, threads, &needs);
-                plan.to_cut = plan.peak_bytes();
                 plan.rows = rows;
                 plan
             };
@@ -996,7 +974,7 @@ impl BuildPlan {
             let one = match self.threads {
                 NonZeroUsize::MIN => all.clone(),
                 _ => {
-                    let first = admitted(input, machine, request, NonZeroUsize::MIN);
+                    let first = least(input, machine, request, NonZeroUsize::MIN).budget;
                     smallest(first.saturating_sub(1), &|b| plan_at(NonZeroUsize::MIN, b))
                 }
             };

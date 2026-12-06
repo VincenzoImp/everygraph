@@ -72,6 +72,9 @@ class Progress:
         self.kept: list[str] = []
         self.scratch: dict[str, Any] | None = None
         self.partial: str | None = None
+        # An `error` event ended the events: an exception that leaves the call after it
+        # is not a stop (G-16).
+        self.failed = False
 
     def _head(self, kind: str) -> dict[str, Any]:
         return {"event": kind, "schema": 1, "job": self.job, "operation": self.operation, "t": max(self.t, 0.0)}
@@ -170,6 +173,7 @@ class Progress:
     def error(self, document: dict[str, Any]) -> None:
         """The `error` event (G-16), with the error document of § 6.1, after the final
         state of a phase that was running (G-17)."""
+        self.failed = True
         if self.current is not None:
             self._send(self._event(self.current, "stopped", self.done.get(self.current, 0), None), quiet=True)
             self.current = None
@@ -200,6 +204,8 @@ class Progress:
     def stopped(self, reason: str, call: str, written: str) -> None:
         """The stop event (G-16, G-18) before what stopped the call propagates; with
         `progress=True`, the stop block of § 5.4, whose `written` line is `written`."""
+        if self.failed:
+            return
         during = self._during()
         if self.current is not None:
             self._send(self._event(self.current, "stopped", self.done.get(self.current, 0), None), quiet=True)
