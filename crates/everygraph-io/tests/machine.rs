@@ -31,7 +31,7 @@ fn physical_cores_follow_the_affinity_mask() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn the_storage_of_a_directory_says_whether_it_is_memory_and_its_free_bytes() {
     use everygraph_io::{memory_backed, storage};
     let dir = std::env::temp_dir();

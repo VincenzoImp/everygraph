@@ -15,8 +15,15 @@
 //! - [`machine`]: what the machine has (P-2), probed when a call is planned.
 //! - [`keep`]: a result committed to its file, under the identity of the graph it was
 //!   computed on.
+//! - [`text`], [`message`] and [`render`]: the text both surfaces print, from one
+//!   renderer (`docs/ux-contract.md` H-0): numbers, sizes and symbols, errors and their
+//!   ways forward, plans, progress lines, stops and what was made.
 
 #![forbid(unsafe_code)]
+
+pub mod message;
+pub mod render;
+pub mod text;
 
 use std::fs::File;
 use std::io;
@@ -26,7 +33,9 @@ use std::path::{Path, PathBuf};
 use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, ReadModes, Reservation};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, ContainerError, Provenance, Section, Writer};
+use everygraph_ingest::build;
 use everygraph_ingest::graph::{Graph, OpenError, Stats};
+use everygraph_ingest::text::{TextError, TextReader};
 use everygraph_io::{FileRange, FileSink, FileSource, MmapSource};
 use everygraph_kernels::operation::Rep;
 
@@ -84,6 +93,37 @@ pub fn machine(dir: Option<&Path>) -> Machine {
         storage: dir.and_then(everygraph_io::storage),
         pages: everygraph_io::PAGES.rounding(),
     }
+}
+
+/// A compressed edge list holds about this many times its size in text, in lines of
+/// about this many bytes: placeholders until a compressed input is sampled before it is
+/// decompressed, which is the ingest crate's (`f1-35-ingest-planner`).
+pub const MODEL_COMPRESSION_RATIO: u64 = 4;
+const MODEL_LINE_BYTES: u64 = 15;
+
+/// What the start of a text input says about its rows: the build's sample, and whether
+/// its count of rows is exact (`docs/ux-contract.md` N-1). A compressed input, which is
+/// not sampled, gets the model's guess.
+///
+/// # Errors
+///
+/// The start of the input cannot be read.
+pub fn sample<S: ByteSource + Sync>(
+    reader: &TextReader<S>,
+) -> Result<(build::Sample, bool), TextError> {
+    let bytes = reader.source().len();
+    let block_bytes = u64::try_from(reader.block_bytes()).unwrap_or(u64::MAX);
+    Ok(match build::Sample::of(reader)? {
+        Some(sample) => {
+            let exact = sample.blocks <= 1;
+            (sample, exact)
+        }
+        None => {
+            let rows = bytes * MODEL_COMPRESSION_RATIO / MODEL_LINE_BYTES;
+            let blocks = (bytes * MODEL_COMPRESSION_RATIO).div_ceil(block_bytes);
+            (build::Sample::new(reader, rows, blocks), false)
+        }
+    })
 }
 
 /// Nanoseconds since 1970-01-01 UTC, for provenance.

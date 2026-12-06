@@ -9,9 +9,10 @@
 //! `table`).
 //!
 //! The Python package (`python/everygraph`) owns the public API: names, arguments and
-//! their defaults, text forms, progress lines and exceptions (`docs/api-sketch.md` § 3).
-//! This module raises `NativeError` with the class name and the fields of an error
-//! document (`docs/ux-contract.md` § 6.1), which the package turns into its exception.
+//! their defaults, and exceptions (`docs/api-sketch.md` § 3). The text it prints comes
+//! from the renderer the command line shares (module `text`). This module raises
+//! `NativeError` with the class name and the fields of an error document
+//! (`docs/ux-contract.md` § 6.1), which the package turns into its exception.
 
 #![forbid(unsafe_code)]
 
@@ -23,6 +24,7 @@ mod read;
 mod run;
 mod source;
 mod table;
+mod text;
 
 use pyo3::prelude::*;
 
@@ -47,6 +49,20 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(machine_memory, m)?)?;
     m.add_function(wrap_pyfunction!(default_threads, m)?)?;
     m.add_function(wrap_pyfunction!(job_id, m)?)?;
+    m.add_function(wrap_pyfunction!(text::plan_text, m)?)?;
+    m.add_function(wrap_pyfunction!(text::phase_line, m)?)?;
+    m.add_function(wrap_pyfunction!(text::stop_text, m)?)?;
+    m.add_function(wrap_pyfunction!(text::error_text, m)?)?;
+    m.add_function(wrap_pyfunction!(text::warning_text, m)?)?;
+    m.add_function(wrap_pyfunction!(text::made_text, m)?)?;
+    m.add_function(wrap_pyfunction!(text::message, m)?)?;
+    m.add_function(wrap_pyfunction!(text::unkept, m)?)?;
+    m.add_function(wrap_pyfunction!(text::budget_above_machine, m)?)?;
+    m.add_function(wrap_pyfunction!(text::counted, m)?)?;
+    m.add_function(wrap_pyfunction!(text::size, m)?)?;
+    m.add_function(wrap_pyfunction!(text::typed, m)?)?;
+    m.add_function(wrap_pyfunction!(text::duration, m)?)?;
+    m.add_function(wrap_pyfunction!(text::parse_size, m)?)?;
     Ok(())
 }
 

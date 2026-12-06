@@ -24,7 +24,7 @@ use crate::failure::{self, Failure};
 use crate::graph;
 use crate::ingest::is_graph;
 use crate::progress::{self, Lines};
-use crate::render::{Style, counted, size};
+use crate::render::{counted, size};
 use crate::table::Partial;
 use everygraph_ingest::native;
 
@@ -112,7 +112,7 @@ fn run(path: &Path, common: &Common) -> Result<u8, Failure> {
     let partial = PathBuf::from(format!("{}.partial", destination.display()));
     let sink = FileSink::create(&partial).map_err(|e| failure::io("write", &partial, &e))?;
     let mut guard = Partial(Some(partial.clone()));
-    let lines = Lines::new(Style::stderr().progress(common.plain()));
+    let lines = Lines::new(crate::render::stderr().progress(common.plain()));
     lines.start("copying");
     let sink = compact(&file, sink).map_err(|e| match e {
         ContainerError::Write(e) => failure::io("write", &partial, &io::Error::other(e)),

@@ -12,7 +12,6 @@ use everygraph_io::SystemMemoryProbe;
 
 use crate::args::Common;
 use crate::failure::{self, Failure};
-use crate::render::{rough_size, size, typed};
 
 /// The budget when the system reports no memory figure, for the commands that do not
 /// plan through the engine yet, `info`, `export` and `verify`, and for `ingest`, whose
@@ -98,26 +97,14 @@ impl Machine {
 
 /// A budget larger than the machine (P-16): a usage error before any plan.
 fn too_much(bytes: u64, text: &str, memory: &SystemMemory, threads: usize) -> Failure {
-    Failure::new(
-        "UsageError",
-        "The memory budget is more than this machine has.".into(),
-        failure::USAGE,
-    )
-    .why(vec![format!(
-        "--memory {text} asks for {}; this machine has {} of memory in all.",
-        size(bytes),
-        rough_size(memory.total())
-    )])
-    .ways(vec![
-        (
-            format!("--memory {}", typed(memory.available())),
-            "what is free now".into(),
-        ),
-        (
-            "leave out --memory".into(),
-            format!("the default: {} now", size(memory.default_budget(threads))),
-        ),
-    ])
+    let message = everygraph_host::message::budget_above_machine(
+        &format!("--memory {text}"),
+        bytes,
+        memory.total(),
+        memory.available(),
+        memory.default_budget(threads),
+    );
+    Failure::of(message, failure::USAGE)
 }
 
 #[cfg(test)]

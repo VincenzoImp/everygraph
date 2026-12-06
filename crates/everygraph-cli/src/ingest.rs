@@ -18,6 +18,7 @@ use std::time::Instant;
 use everygraph_core::{ByteSource, Memory, par};
 use everygraph_engine::planner;
 use everygraph_format::container::{Container, Provenance};
+use everygraph_host::render::{Event, Made, Surface, render};
 use everygraph_ingest::build::{
     self, BuildError, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
 };
@@ -35,7 +36,7 @@ use crate::args::Common;
 use crate::failure::{self, Failure};
 use crate::plan::Plan;
 use crate::progress::Lines;
-use crate::render::{Style, age, counted, duration, size, wrap};
+use crate::render::{Style, WIDTH, age, counted, size, wrap};
 use crate::stop::{self, Reason};
 
 /// What was asked.
@@ -154,7 +155,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
     if args.dry_run {
         return Ok(dry_run(args, &reader, &plan, &output));
     }
-    let err = Style::stderr();
+    let err = crate::render::stderr();
     if !plan.fits() {
         let _ = writeln!(
             io::stderr(),
@@ -226,7 +227,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
         // The kept work that cannot be used, then a full run's summary and plan.
         let mut lines = String::new();
         for restart in &found.restarts {
-            lines.push_str(&wrap("  ", 2, &restart_line(*restart, since)));
+            lines.push_str(&wrap("  ", 2, &restart_line(*restart, since), WIDTH));
             lines.push('\n');
         }
         let rest = text.split_once('\n').map_or("", |(_, rest)| rest);
@@ -238,7 +239,11 @@ fn run(args: &Args) -> Result<u8, Failure> {
             "Continuing the run stopped {}: the file has not changed since.",
             age(since)
         );
-        let _ = writeln!(io::stderr(), "{headline}\n{}\n", wrap("  ", 2, &line));
+        let _ = writeln!(
+            io::stderr(),
+            "{headline}\n{}\n",
+            wrap("  ", 2, &line, WIDTH)
+        );
     }
 
     let run = Run {
@@ -373,7 +378,7 @@ fn kept_detail(job: &Job, phase: Phase) -> String {
 /// The `old-scratch` warning (R-10, § 6.2) for each scratch directory of `root` that no
 /// live run holds, other than `ours`, on standard error.
 fn old_scratch(root: &Path, ours: &Path) {
-    let style = Style::stderr();
+    let style = crate::render::stderr();
     let text = old_scratch_text(&native::others(root, ours), style);
     let _ = io::stderr().write_all(style.symbols(&text).as_bytes());
 }
@@ -395,7 +400,12 @@ fn old_scratch_text(others: &[Other], style: Style) -> String {
         let why = match &other.call {
             Some(call) => format!(
                 "{}\n\n{}",
-                wrap("  ", 2, &format!("It is {name}, from: {}", call.command)),
+                wrap(
+                    "  ",
+                    2,
+                    &format!("It is {name}, from: {}", call.command),
+                    WIDTH
+                ),
                 wrap(
                     "  ",
                     2,
@@ -403,12 +413,14 @@ fn old_scratch_text(others: &[Other], style: Style) -> String {
                         "Running that command again continues it; to free the space \
                          instead, delete the directory {name}"
                     ),
+                    WIDTH,
                 )
             ),
             None => wrap(
                 "  ",
                 2,
                 &format!("It is {name}. To free the space, delete the directory {name}"),
+                WIDTH,
             ),
         };
         text.push_str(&format!("{why}\n\n  Continuing with this run.\n\n"));
@@ -445,9 +457,9 @@ pub(crate) fn is_graph(path: &Path) -> bool {
 /// the text on standard error).
 fn dry_run(args: &Args, reader: &TextReader<FileSource>, plan: &Plan, output: &Path) -> u8 {
     let style = if args.common.json {
-        Style::stderr()
+        crate::render::stderr()
     } else {
-        Style::stdout()
+        crate::render::stdout()
     };
     let mut text = plan.text(args, reader, style, true);
     let arrow = style.arrow();
@@ -612,23 +624,7 @@ impl Stop<'_> {
     /// The stop block on standard error, and with `--json` the stop document on
     /// standard output (§ 5.4).
     fn block(&self, reason: Reason, during: &str, fraction: Option<f64>, left: &Left) {
-        let style = self.style;
-        let first = match reason {
-            Reason::Interrupt => format!("Stopped at your request, during {during}."),
-            Reason::Terminate => format!("Stopped by a signal, during {during}."),
-        };
         let kept: Vec<&str> = left.kept.iter().map(|p| p.name()).collect();
-        let kept_line = match &left.scratch {
-            Some(dir) => format!(
-                "{}{}{} of scratch in {}",
-                kept.join(", "),
-                style.dot(),
-                size(left.bytes),
-                shown(dir)
-            ),
-            None => "nothing".to_owned(),
-        };
-        let at = fraction.map_or_else(String::new, |f| format!(" at {}%", (f * 100.0).floor()));
         let name = self
             .output
             .file_name()
@@ -645,42 +641,33 @@ impl Stop<'_> {
         if let Some(partial) = &left.partial {
             discard.push(shown(partial));
         }
-        let mut text = format!(
-            "{first}\n\n  kept      {kept_line}\n  dropped   {during}{at} {} that phase starts \
-             again from its beginning\n  written   {written}\n\n  continue:  run the same \
-             command again\n",
-            style.dash()
-        );
-        if !discard.is_empty() {
-            let what = match discard.as_slice() {
-                [dir, partial] => format!("the directory {dir} and {partial}"),
-                [one] if left.scratch.is_some() => format!("the directory {one}"),
-                [one, ..] => one.clone(),
-                [] => String::new(),
-            };
-            text.push_str(&format!("  discard:   delete {what}\n"));
-        }
-        let _ = writeln!(io::stderr(), "{}", style.symbols(&text));
+        let call = call(self.args);
+        let stopped = json!({
+            "reason": reason.name(),
+            "during": during,
+            "fraction": fraction,
+            "kept": kept,
+            "dropped": [during],
+            "scratch": left.scratch.as_ref().map(|dir| json!({
+                "path": shown(dir), "bytes": left.bytes,
+            })),
+            "partial": left.partial.as_ref().map(|p| shown(p)),
+            "written": [],
+            "resume": {"python": call.python, "command": call.command},
+            "discard": discard,
+        });
+        let event = Event::Stopped {
+            stopped: &stopped,
+            written: &written,
+        };
+        let text = render(&[event], Surface::Command, self.style, WIDTH);
+        let _ = writeln!(io::stderr(), "{text}");
         if self.args.common.json {
-            let call = call(self.args);
             let document = json!({
                 "schema": 1,
                 "job": self.job,
                 "operation": "ingest",
-                "stopped": {
-                    "reason": reason.name(),
-                    "during": during,
-                    "fraction": fraction,
-                    "kept": kept,
-                    "dropped": [during],
-                    "scratch": left.scratch.as_ref().map(|dir| json!({
-                        "path": shown(dir), "bytes": left.bytes,
-                    })),
-                    "partial": left.partial.as_ref().map(|p| shown(p)),
-                    "written": [],
-                    "resume": {"python": call.python, "command": call.command},
-                    "discard": discard,
-                },
+                "stopped": stopped,
             });
             let _ = writeln!(io::stdout(), "{document}");
         }
@@ -689,47 +676,31 @@ impl Stop<'_> {
 
 /// The result block of a graph made (G-11 to G-13), on standard error.
 fn result_block(output: &Path, bytes: u64, report: &Report, seconds: f64, style: Style) {
-    let dot = style.dot();
-    let name = output
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let mut text = format!(
-        "\n{} {}{dot}{}{dot}{}{dot}{}{dot}{}\n",
-        style.ok(),
-        style.bold(&name),
-        size(bytes),
-        counted(report.nodes, "node", "nodes"),
-        counted(report.edges, "edge", "edges"),
-        duration(seconds)
-    );
-    let mut dropped = Vec::new();
-    if report.dropped_self_loops > 0 {
-        dropped.push(counted(
-            report.dropped_self_loops,
-            "self-loop",
-            "self-loops",
-        ));
-    }
-    if report.dropped_duplicates > 0 {
-        dropped.push(counted(
-            report.dropped_duplicates,
-            "duplicate",
-            "duplicates",
-        ));
-    }
-    if report.rejected > 0 {
-        dropped.push(counted(report.rejected, "rejected row", "rejected rows"));
-    }
-    if !dropped.is_empty() {
-        text.push_str(&format!("  dropped: {}\n", dropped.join(dot)));
-    }
-    if report.merged > 0 {
-        let merged = counted(report.merged, "duplicate", "duplicates");
-        text.push_str(&format!("  merged: {merged}, summed into their pairs\n"));
-    }
-    let next = format!("everygraph map {}", output.display());
-    text.push_str(&format!("  next: {}\n", style.bold(&next)));
-    let _ = io::stderr().write_all(text.as_bytes());
+    let dropped = [
+        (report.dropped_self_loops, "self-loop", "self-loops"),
+        (report.dropped_duplicates, "duplicate", "duplicates"),
+        (report.rejected, "rejected row", "rejected rows"),
+    ];
+    let made = Made {
+        name: output
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        facts: vec![
+            size(bytes),
+            counted(report.nodes, "node", "nodes"),
+            counted(report.edges, "edge", "edges"),
+        ],
+        seconds,
+        dropped: dropped
+            .iter()
+            .filter(|(n, ..)| *n > 0)
+            .map(|&(n, one, many)| counted(n, one, many))
+            .collect(),
+        merged: report.merged,
+        file: Some(output.display().to_string()),
+    };
+    let text = render(&[Event::Made(&made)], Surface::Command, style, WIDTH);
+    let _ = write!(io::stderr(), "\n{text}");
 }
 
 /// The file document of `docs/ux-contract.md` § 4.7.
