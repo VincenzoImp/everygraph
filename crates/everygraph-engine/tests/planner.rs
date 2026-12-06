@@ -32,7 +32,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use everygraph_core::{
@@ -5680,8 +5680,10 @@ enum Built {
     Before,
     /// Refused at its cut.
     AtCut(Named),
-    /// A reservation was refused before the cut, or after it.
+    /// A reservation was refused before the cut, or after it before the transposition.
     Failed(String),
+    /// A reservation was refused once the transposition had begun.
+    Transposing(String),
 }
 
 /// What a refusal at the cut names.
@@ -5693,6 +5695,43 @@ struct Named {
     exact: bool,
     /// The budget it names on one thread, when it names one apart.
     one: Option<u64>,
+}
+
+/// The claim of a build, which notes when the transposition begins: it reserves the
+/// out-adjacency it reads.
+struct Noted {
+    claim: Arc<Budget>,
+    transposing: AtomicBool,
+}
+
+impl MemoryAccountant for Noted {
+    fn try_reserve(
+        &self,
+        purpose: &'static str,
+        kind: MemoryKind,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget> {
+        if purpose == "out-adjacency" {
+            self.transposing.store(true, Ordering::Relaxed);
+        }
+        self.claim.try_reserve(purpose, kind, bytes)
+    }
+
+    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
+        self.claim.release(purpose, kind, bytes);
+    }
+
+    fn available(&self) -> u64 {
+        self.claim.available()
+    }
+
+    fn pages(&self) -> Pages {
+        self.claim.pages()
+    }
+
+    fn trim_claim(&self, bytes: u64) {
+        self.claim.trim_claim(bytes);
+    }
 }
 
 /// The progress of a build that, once the build's claim is lowered at its cut, gives
@@ -5748,7 +5787,11 @@ fn gated_with(
     }
     let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
     let (plan, claim) = plan.admit(&root).unwrap();
-    let memory = Memory::from(claim);
+    let noted = Arc::new(Noted {
+        claim,
+        transposing: AtomicBool::new(false),
+    });
+    let memory = Memory::new(noted.clone());
     let reader = open_with_chunk(MemorySource::new(text), &TextOptions::default(), block);
     let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
     let rival = Rival {
@@ -5785,6 +5828,9 @@ fn gated_with(
             let ways = &refusal.ways_forward;
             let one = (ways.len() == 2).then(|| ways[0].needs_bytes.unwrap());
             Built::AtCut(Named { needs, exact, one })
+        }
+        (Err(e), None) if noted.transposing.load(Ordering::Relaxed) => {
+            Built::Transposing(e.to_string())
         }
         (Err(e), None) => Built::Failed(e.to_string()),
         (Ok(_), Some(refusal)) => panic!("a build that completed was refused: {refusal:?}"),
@@ -5953,11 +5999,12 @@ proptest! {
     /// pass keeps mapped are kept at one budget and not at a smaller one (the larger
     /// inputs). Below the smallest budget that reaches the cut it is refused before any
     /// work, but where the sample has fewer identifiers than the input (several blocks, or
-    /// text identifiers whose dictionary the sample gives at its least), or where the
-    /// dictionary needs more than its estimate of 2 MiB, a reservation before the cut may
-    /// still be refused. With an in-adjacency to follow, whose
-    /// transposition makes a cut of its own, the refusal names the least the out-adjacency
-    /// needs and does not call it exact; at that least the build gets past the first cut.
+    /// text identifiers whose dictionary the sample gives at its least), or in the
+    /// dictionary, a reservation before the cut may still be refused. With an
+    /// in-adjacency to follow, whose transposition makes a cut of its own, the refusal
+    /// names the least the out-adjacency needs and does not call it exact; at that least
+    /// the build gets past the first cut, and may fail only once the transposition has
+    /// begun.
     #[test]
     fn a_build_is_decided_at_its_cut_with_the_exact_smallest_budget(
         rows in prop_oneof![3 => 1_u64..20_000, 1 => 40_000_u64..300_000],
@@ -6000,6 +6047,9 @@ proptest! {
             match gated_with(&text, block, &input, cores, reach, &sweep) {
                 Built::AtCut(named) => break Some(named),
                 Built::Done(..) => break None,
+                // Past the first cut, in the transposition, whose own cut is not planned.
+                Built::Transposing(..) if follows => break None,
+                Built::Transposing(e) => prop_assert!(false, "transposed without an in-adjacency: {}", e),
                 Built::Failed(e) => {
                     let dictionary = e.contains("id dictionary");
                     prop_assert!(undercounted || dictionary, "refused before the cut at {}: {}", reach, e);
@@ -6016,10 +6066,10 @@ proptest! {
         }
         if follows {
             // The out-adjacency's least, not called exact; the transposition's own cut is
-            // not planned yet, and may still be refused past the first.
+            // not planned yet, and may still be refused once it has begun.
             prop_assert!(named.is_none_or(|n| !n.exact), "{:?}", named);
             let at = gated(&text, block, &input, cores, least);
-            prop_assert!(matches!(at, Built::Done(..) | Built::Failed(..)), "at {}: {:?}", least, at);
+            prop_assert!(matches!(at, Built::Done(..) | Built::Transposing(..)), "at {}: {:?}", least, at);
             return Ok(());
         }
         prop_assert!(named.is_none_or(|n| n.exact), "{:?}", named);
@@ -6225,28 +6275,25 @@ fn first_cut(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> (Op
     loop {
         match gated(text, block, input, cores, reach) {
             Built::AtCut(named) => return (Some(named), reach),
-            Built::Done(..) => return (None, reach),
+            Built::Done(..) | Built::Transposing(..) => return (None, reach),
             Built::Failed(..) => reach += 1 << 16,
             Built::Before => panic!("{reach} admitted, then not"),
         }
     }
 }
 
-/// The budgets where builds of the review of #704 went wrong, each now a budget at which
-/// the build completes:
+/// Builds complete at every budget from their smallest, where a rule of the cut binds:
 /// - a larger budget never refuses what a smaller one completes: the rows the counting
 ///   pass keeps mapped are kept past the cut only where the plan fits with them (text
-///   identifiers, directed, 4 threads: refused at 35,830,000 to 37,131,188 after 35,806,374
-///   completed; integers on 8 threads: refused at 50,946,708 to 52,905,148, with
-///   `--memory 51MB` named, after 50,946,707 completed);
+///   identifiers, directed, 4 threads, from 35,806,374 up; integers on 8 threads, from
+///   the least they reach their cut in up to past `--memory 51MB`);
 /// - the budget named on one thread completes on one thread: the dictionary's working
-///   set at the cut is the room it was built in, not a 2 MiB estimate (text identifiers
-///   on 4 threads, whose one-thread least of 20,997,180 failed in the dictionary);
+///   set at the cut is the room it was built in (text identifiers on 4 threads);
 /// - past its cut a build has room for the largest round it loads from its spill files,
-///   while another call holds what the cut gave back (200,000 rows on one thread: the
-///   debug check of that room failed a few MB above the smallest budget).
+///   while another call holds what the cut gave back (200,000 rows on one thread, from
+///   its smallest budget to 32 MiB above it).
 #[test]
-fn the_reviewed_builds_complete_where_they_went_wrong() {
+fn builds_complete_at_every_budget_from_their_least() {
     let done = |text: &[u8], block, input: &BuildInput, cores, budget| {
         let at = gated(text, block, input, cores, budget);
         assert!(
@@ -6262,8 +6309,19 @@ fn the_reviewed_builds_complete_where_they_went_wrong() {
     }
     let block = 1 << 20;
     let (text, input) = build_keys(270_000, 540_000, block, false, "");
-    for budget in [50_740_930, 50_946_708, 51_000_000, 52_905_148] {
-        done(&text, block, &input, 8, budget);
+    let (named, reach) = first_cut(&text, block, &input, 8);
+    let least = named.map_or(reach, |n| n.needs);
+    for budget in [
+        least,
+        least + 1,
+        51_000_000,
+        51_500_000,
+        52_905_148,
+        53_000_000,
+    ] {
+        if budget >= least {
+            done(&text, block, &input, 8, budget);
+        }
     }
 
     let block = 4096;
@@ -6289,17 +6347,22 @@ fn the_reviewed_builds_complete_where_they_went_wrong() {
 
 /// A directed build with its in-adjacency, the default, refused at its out-adjacency's
 /// cut names the least that the out-adjacency needs and does not call it the smallest
-/// budget: the transposition makes a cut of its own once the out-adjacency is written
-/// (in the review of #704, 403 rows on 4 threads, refused at the cut with 27,365,105
-/// called exact, failed at that budget in the transposition's spill buffers). Its input
-/// has several blocks, so that its sample has fewer identifiers than the input and the
-/// cut refuses what was admitted.
+/// budget: the transposition makes a cut of its own once the out-adjacency is written,
+/// and may fail at that budget in its spill buffers. At that least the build gets past
+/// the first cut. Its input, text identifiers in several blocks, is one whose cut
+/// refuses what was admitted.
 #[test]
 fn a_build_with_its_in_adjacency_names_no_exact_smallest_budget_at_its_first_cut() {
     let block = 4096;
-    let (text, input) = build_keys(2000, 8000, block, true, "");
+    let (text, input) = build_keys(2000, 8000, block, true, "n");
     assert!(input.options.in_adjacency);
     let (named, _) = first_cut(&text, block, &input, 4);
     let named = named.expect("refused at its cut");
     assert!(!named.exact, "{named:?}");
+    let at = gated(&text, block, &input, 4, named.needs);
+    assert!(
+        matches!(at, Built::Done(..) | Built::Transposing(..)),
+        "at {}: {at:?}",
+        named.needs
+    );
 }

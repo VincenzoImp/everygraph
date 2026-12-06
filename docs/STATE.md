@@ -25,20 +25,21 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` is at 69232620 (#704). The nightly no-OOM job (#657): the failures of
-  2026-12-03 to 2026-12-05 ran on an old commit; the next scheduled run is the first on a
-  current one.
-- `f1-35-ingest-planner` (part 3 of slice 7: the plan documents from the engine, the
-  closed schemas): in development. Parts 1 and 2 merged (#689, #704).
-- `f1-39-ingest-holds-what-it-plans` (#711: an admitted ingest never fails before or
-  after its cut; the boxes of the reviews of #704 and #707): in development.
-- `f2-20-scan-tasks-by-entries` (#531): in development.
-- `tools/merge.sh` adds the oracle job when a batch changes a crate (#708).
-- Left for the coordinator's window: the Friendster map run of #182, and the monitor's
-  replay of the tracer's Leiden-16G case (#566; the permission check refused it to a
-  worker; the owner decides).
-- Next, by chain: f1-36 after part 3; the streams chain from f2-16; f2-07 (registry
-  entries for built kernels); the one-thread box of #670.
+- `main` follows the newest green `dev` run. The nightly no-OOM job (#657) waits for its
+  first night on a current commit.
+- The plan was audited on 2026-12-06 (staleness of F1/F2; coverage of every promise; a
+  Fable review of the order). F1's order, from that review:
+  - Engine lane, serial (engine, lock planner): E0 the engine tests split and decoupled
+    from other crates' figures (first box of #669) → E1 #711 slice 2 (every box that
+    changes a planned figure) → E2 #669 in three PRs (Fable review on the first).
+  - Beside it, no engine: #711 slice 3 → #666 (green nightly, closes #657).
+  - CLI lane, serial (cli, lock cli-output): #607 → #701 → #425 → #700's forms.
+  - Beside everything: #609 (gate lock, timing tests), #573 (macOS cells, F1's exit).
+  - Close window: #332 → #166 → #429.
+- Open: #717 (f2-20, review fixes and a k = 4 experiment); #715 merging (#711 slice 1);
+  #607, #609 and #700 (the preview for the owner) in development.
+- Next in F2, only where F1 does not touch: #721, #566's matrix boxes, #54 boxes 1, 4, 7,
+  8, #82 in a gap of the py crate, f2-40's boxes after #717 and E0.
 
 ## Waiting on the owner's hands
 
@@ -63,6 +64,9 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   that do not depend on the platform.
 - Two stacked pull requests do not merge in one batch: merge the first, merge `dev` into
   the second, then merge it.
+- A push with `-q` hides a rejected push: check `git status` after every push.
+- Before a shared measurement (44 GB, 32 threads) runs beside workers' gates, wait for a
+  quiet window: three gates and a large run drove the load to 150.
 - Remove a worktree only after its pull request is merged and the merge verified.
 - Cite items in issues by name, not by line number.
 - A squash merge's body names only the pull request's own closing keyword.

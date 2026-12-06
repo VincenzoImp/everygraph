@@ -19,6 +19,7 @@ labels: type:feature, area:foundations, P2, risk:medium, size:S
 **Design.** Route the table export through the counted file writer. Fix the order in `within`. Make the room per root. Treat a non-seekable file as written through (no writeback, count released at once) and change the probe. Name NFS in ADR 0031's list. State the two-piece overshoot in the bound, or fix it if the fix is one lock. Audit the callers of a root's `try_reserve`. Test the cap with a lowered `RLIMIT_NOFILE` in a child process.
 
 **Acceptance criteria**
+- [ ] Calls that write (a stored result, `export`, `save`, `compact`, a materialized view) check P-5's disk checks before any work: their scratch and output upper bounds against the free space of the directories they write, refused with `InsufficientDisk` (exit status 4) naming the directory and the bytes; the plan shows the scratch and output it counts (P-5, P-18; the ingest's own checks are {{#f1-39-ingest-holds-what-it-plans}}'s; moved from {{#f1-36-planner-v2-leftovers}}, 2026-12-06)
 - [ ] The table export's bytes count in the budget: a test writes a table under a small budget and the written-pages count rises and falls
 - [ ] Each item of the Context is fixed with a test, or stated in ADR 0031 with its reason
 - [ ] The audit of `try_reserve` callers is in the pull request: each caller, the locks it holds, and the result

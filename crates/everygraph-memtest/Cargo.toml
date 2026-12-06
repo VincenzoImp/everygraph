@@ -25,6 +25,9 @@ everygraph-kernels = { path = "../everygraph-kernels" }
 [dev-dependencies]
 # Bytes in memory read as a file is read (`faults::Faulty` lends no slice).
 everygraph-io = { path = "../everygraph-io", features = ["faults"] }
+# Builds read in small blocks (`everygraph_ingest::hooks`).
+everygraph-ingest = { path = "../everygraph-ingest", features = ["native", "test-hooks"] }
+proptest = { version = "1.7", default-features = false, features = ["std"] }
 
 # One test each, on the main thread (`harness`).
 [[test]]

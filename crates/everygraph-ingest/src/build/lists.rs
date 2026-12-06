@@ -21,7 +21,7 @@ use super::layout::{Costs, Layout, Work};
 use super::needs::{Cut, Held, MappedRows, Shape, Sizes};
 use super::rows::{BlockCounts, ItemCounts, Items, each_block};
 use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, Tuning, widen};
-use crate::ids::Scratch;
+use crate::ids::{Scratch, Working};
 
 /// The section names of one adjacency, and the prefix of its column scopes.
 #[derive(Clone, Copy, Debug)]
@@ -145,6 +145,8 @@ pub(super) struct BeforeCut {
     /// The build's ledger in all.
     pub(super) ledger: u64,
     pub(super) in_adjacency: bool,
+    /// What building the dictionary needed at the least.
+    pub(super) working: Working,
 }
 
 /// Passes 2 and 3: the items of each of `nodes` nodes counted, cut into buckets within
@@ -181,8 +183,10 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     let index_bytes = INDEX_BYTES * u64::from(nodes);
     let events = graph.duplicates == Duplicates::Events;
     let costs = Costs::of::<T>(events, columns);
-    let cut_now = |items: &I| {
-        let reading = (memory.available() + counts.bytes()).saturating_sub(index_bytes);
+    // The cut in `room`, the ledger's room beside the digests, the dictionary and what
+    // the reads hold.
+    let cut_in = |items: &I, room: u64| {
+        let reading = room.saturating_sub(index_bytes);
         let work = Work {
             reading,
             // What the reads hold is given back before the lists are finished.
@@ -205,7 +209,8 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
             cx.threads,
         )
     };
-    let mut layout = cut_now(items)?;
+    let room = memory.available() + counts.bytes();
+    let mut layout = cut_in(items, room)?;
     if let Some(before) = before {
         let cut = Cut {
             counts: &counts,
@@ -230,11 +235,25 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
                 counts: counts.bytes(),
                 available: memory.available(),
             },
+            working: before.working,
         };
-        if cx.progress.checkpoint(&cut)? == MappedRows::GiveBack {
+        let rows = cx.progress.checkpoint(&cut)?;
+        if rows == MappedRows::GiveBack {
+            let kept = items.held();
             items.give_back_kept();
-            layout = cut_now(items)?;
+            // The checkpoint may have lowered the claim to the plan: the cut is made in
+            // the room that plan counted, the rows given back added.
+            layout = cut_in(items, room + kept - items.held())?;
         }
+        debug_assert_eq!(
+            layout.holders(),
+            cut.holders(
+                cx.threads,
+                before.ledger,
+                cut.mapped(cx.threads, before.ledger, rows)
+            ),
+            "the cut is the one its checkpoint planned"
+        );
     }
     let layout = layout.checked()?;
     drop(counts);

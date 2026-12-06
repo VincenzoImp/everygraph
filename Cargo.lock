@@ -653,6 +653,7 @@ dependencies = [
  "everygraph-ingest",
  "everygraph-io",
  "everygraph-kernels",
+ "proptest",
 ]
 
 [[package]]

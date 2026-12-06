@@ -1342,3 +1342,97 @@ proptest! {
         }
     }
 }
+
+/// The lengths of the distinct keys of `keys`, normalized as text.
+fn lengths_of(keys: &[In]) -> KeyLengths {
+    let mut seen = std::collections::HashSet::new();
+    let mut lengths = KeyLengths::default();
+    for k in keys {
+        if let In::Bytes(b) = k
+            && seen.insert(b)
+        {
+            lengths.add(u64::try_from(b.len()).unwrap());
+        }
+    }
+    lengths
+}
+
+/// Builds the dictionary of `keys` (text, ids in first-appearance order) in exactly the
+/// least its model names.
+fn builds_in_its_least(keys: Vec<In>) -> Result<(), String> {
+    let least = build::hashed_least(&lengths_of(&keys), None);
+    let budget = Budget::new(least.collecting.max(least.building));
+    let source = Keys {
+        column: ColumnType::Utf8,
+        keys,
+        chunk: 4096,
+    };
+    let options = BuildOptions::default().with_kind(KeyKind::Bytes);
+    build_dictionary(&source, &options, &budget, &MemoryScratch)
+        .map(|_| ())
+        .map_err(|e| format!("in {least:?}: {e}"))
+}
+
+/// A bucket of the ids' order takes the keys of a range of first appearances: the long
+/// keys that come first fill the first buckets, beyond their share of the bytes.
+#[test]
+fn a_dictionary_whose_long_keys_come_first_builds_in_its_least() {
+    let long = |n: usize, len: usize| (0..n).map(move |i| text(format!("{i:0>len$}")));
+    let short = |n: usize| (0..n).map(|i| text(format!("s{i}")));
+    for (n, len, rest) in [(20_000, 501, 180_000), (5_000, 1_001, 295_000)] {
+        let keys = long(n, len).chain(short(rest)).collect();
+        assert_eq!(
+            builds_in_its_least(keys),
+            Ok(()),
+            "{n} keys of {len} bytes first"
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+    /// A dictionary builds in the least its model names (`build::hashed_least`,
+    /// `build::bitmap_least`): text keys of 1 to 15 bytes, the first `long` of them 200
+    /// bytes longer, and sparse integers (hashed), up to 200,000 keys, and dense
+    /// integers in a bitmap; the source holds no block in the budget.
+    #[test]
+    fn a_dictionary_builds_in_the_least_its_model_names(
+        n in 1_u64..200_000,
+        form in 0_u8..3,
+        width in 1_usize..16,
+        long in 0_u64..2_000,
+    ) {
+        let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n;
+        let name = |i: u64| {
+            let pad = if spread(i) < long { 200 } else { 0 };
+            text(format!("{:0>w$}", spread(i), w = width + pad))
+        };
+        let (column, keys): (ColumnType, Vec<In>) = match form {
+            0 => (ColumnType::Utf8, (0..2 * n).map(name).collect()),
+            1 => (ColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i) * 1_000_003)).collect()),
+            _ => (ColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i))).collect()),
+        };
+        // Text of digits may be detected as integers, of 8 bytes once normalized.
+        let least = match form {
+            0 => {
+                let text = build::hashed_least(&lengths_of(&keys), None);
+                let integers = build::hashed_least(&KeyLengths::uniform(n, 8), None);
+                Working {
+                    collecting: text.collecting,
+                    building: text.building.max(integers.building),
+                }
+            }
+            1 => build::hashed_least(&KeyLengths::uniform(n, 8), None),
+            _ => build::bitmap_least(u32::try_from(n - 1).unwrap()),
+        };
+        let source = Keys { column, keys, chunk: 4096 };
+        let budget = Budget::new(least.collecting.max(least.building));
+        let options = BuildOptions {
+            max_keys: Some(2 * n),
+            dense: form == 2,
+            ..BuildOptions::default()
+        };
+        let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
+        prop_assert!(built.is_ok(), "{:?} in {:?}: {:?}", n, least, built.err());
+    }
+}

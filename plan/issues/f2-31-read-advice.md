@@ -17,3 +17,5 @@ labels: type:feature, area:engine, P1, risk:low, size:S
 - [ ] No plan text or document says "warmed ahead" for a single `WillNeed` call over a range larger than the device's read-ahead. The words are approved visible text (`design/preview/explain.md`, `docs/ux-contract.md`, the golden transcripts `crates/everygraph-cli/tests/golden/{terminal,piped}.md`, `crates/everygraph-engine/tests/explain.rs`; from `planner/document.rs`, `AccessHint::WillNeed`), so the new words need a preview and a row in `design/DECISIONS.md` first (CLAUDE.md § 8).
 - [ ] The A/B of the advice in the pull request (exploratory): time and bytes read of the cold first pass, interleaved, on orkut and Friendster.
 - [ ] A cold first pass under the chosen advice has the bytes resident that the plan says (a counting test with `mincore` or `cachestat` on a small file).
+
+**Depends on** {{#f1-25-cli-python-shared-pieces}}

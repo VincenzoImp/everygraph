@@ -13,8 +13,9 @@ use super::{
     Provenance, SEGMENT_PREFIX,
 };
 
-/// Bytes read at a time when a section is hashed from a source that is not in memory.
-const HASH_CHUNK: usize = 1 << 20;
+/// Bytes read at a time when a section is hashed from a source that is not in memory:
+/// the buffer [`Container::verify`] holds.
+pub const HASH_CHUNK: usize = 1 << 20;
 
 /// An opened `.eg` container: the committed table of contents of a [`ByteSource`].
 ///

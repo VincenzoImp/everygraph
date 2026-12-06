@@ -21,6 +21,7 @@ labels: type:feature, area:ingest, P0, risk:medium, size:L, lab-evidence
 {{#f0-07-ingest-ids}} kept the dictionary and its perfect hash (ADR 0008, 2026-12-05); this issue measures what ships.
 
 **Acceptance criteria**
+- [ ] The disk checks of P-5 (`docs/ux-contract.md` § 3.1): before any work, the build checks the upper bound of its scratch estimate against the free space of the scratch directory and the upper bound of its output against the output directory, and refuses the first that fails with `InsufficientDisk`, exit status 4, naming the directory and the bytes; a disk that fills during the run is `InsufficientDisk` too. Python has the class and no Rust code raises it; {{#m3-02-planner}} closed without it. Tests: the fault injection of § 8 ("each of the three checks of P-5 fails in turn") with a small scratch quota (moved from {{#f1-39-ingest-holds-what-it-plans}}, 2026-12-06)
 - [ ] A harness spec `ingest-product` builds Friendster, twitter-2010 and one graph with string ids from text, and one gzip and one Parquet input, under `MemoryMax` at two budgets; rows record time, bytes read and written, peak, and the output hash. The output is identical across budgets and 1 and 16 threads, and `verify --deep` accepts it.
 - [ ] m2-08's byte criteria re-checked on these rows and recorded.
 - [ ] Each build item above is kept or dropped on an interleaved A/B, recorded in the pull request.

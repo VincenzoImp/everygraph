@@ -25,4 +25,4 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 
 **Design reference.** `docs/ux-contract.md` § 4, § 5, P-3, C-4 to C-7; `design/preview/style/terminal.html` and `notebook.html` (the running line and the stop block).
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-14-python-from-registry}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-14-python-from-registry}}, {{#f1-25-cli-python-shared-pieces}}

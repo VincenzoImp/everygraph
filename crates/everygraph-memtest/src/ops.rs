@@ -15,7 +15,7 @@ use everygraph_engine::run::Call;
 use everygraph_format::container::{Container, Provenance, compact};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
-    BuildError, BuildOptions, GraphOptions, OUT_DATA, OUT_INDEX, Sample, Silent,
+    BuildError, BuildOptions, GraphOptions, OUT_DATA, OUT_INDEX, Progress, Sample, Silent,
 };
 use everygraph_ingest::graph::{Graph, OpenError};
 use everygraph_ingest::ids::{ColumnType, DictionaryError, Key, KeySource, build_dictionary};
@@ -190,6 +190,16 @@ fn ingest_into<S: ByteSource + Sync>(
         ..GraphOptions::default()
     };
     let options = BuildOptions::new(graph, threads);
+    // Decided at its cut as the command line decides it: planned in the budget whose
+    // ledger `memory` is.
+    let ledger = memory.available();
+    let budget = ledger.saturating_add(everygraph_core::reserve(threads.get(), 0, ledger));
+    let plan =
+        ingest_plan(&reader, (threads, directed), Some(budget)).filter(|_| ledger < u64::MAX);
+    let checkpoint = plan
+        .as_ref()
+        .map(|plan| planner::Checkpoint::new(plan, memory, &Silent));
+    let progress: &dyn Progress = checkpoint.as_ref().map_or(&Silent, |c| c);
     let spec = Spec {
         operation: "memtest",
         output: out.display().to_string(),
@@ -208,13 +218,46 @@ fn ingest_into<S: ByteSource + Sync>(
         &job,
         Output::File(out),
         provenance,
-        &Silent,
+        progress,
         &|| true,
     ) {
         Ok(_) => Ok(()),
         Err(WriteError::Build(e)) => Err(Failure::of(build_refused(&e), e)),
         Err(e) => Err(other(e)),
     }
+}
+
+/// The plan of an ingest of `reader` on `threads` threads, of a directed graph or not, as
+/// the command line makes it on a machine whose memory is not known: in a budget of
+/// `budget` bytes, or in the least it admits. `None` for an input with no sample.
+fn ingest_plan<S: ByteSource + Sync>(
+    reader: &TextReader<S>,
+    (threads, directed): (NonZeroUsize, bool),
+    budget: Option<u64>,
+) -> Option<planner::BuildPlan> {
+    let sample = Sample::of(reader).expect("a sample")?;
+    let graph = GraphOptions {
+        directed,
+        ..GraphOptions::default()
+    };
+    let input = planner::BuildInput {
+        sample,
+        options: BuildOptions::new(graph, threads),
+        python: String::new(),
+    };
+    let request = planner::Request {
+        threads: Some((threads, planner::Origin::Argument)),
+        memory: budget.map(|b| (b, planner::Origin::Argument)),
+        ..planner::Request::default()
+    };
+    let unknown = planner::Machine {
+        cores: threads,
+        hardware_threads: threads,
+        memory: None,
+        storage: None,
+        pages: everygraph_io::PAGES.rounding(),
+    };
+    planner::build(&input, &unknown, &request).ok()
 }
 
 /// Why an operation did not complete.
@@ -369,17 +412,14 @@ pub struct Known {
     pub why: &'static str,
 }
 
-/// The phases of an ingest that hold fixed buffers outside the ledger: the time before
-/// its first reservation (the reader's buffer for the sample of the text), and the
-/// dictionary's phases, where `for_each_record_chunk` (`ids/build.rs`) reads a section
-/// through 1 MiB from the pages that no reservation covers. The dictionary alone is
-/// checked as `Op::Dictionary`.
-const INGEST_PHASES: &[&str] = &["(before any reservation)", "id dictionary"];
+/// The phase of an ingest that holds a fixed buffer outside the ledger: the time before
+/// its first reservation (the reader's buffer for the sample of the text).
+const INGEST_PHASES: &[&str] = &["(before any reservation)"];
 
-/// The blocks being read are reserved (`build/rows.rs`, `InFlight`); what the counting
-/// allocator still finds in the ingest's phases is about 1 MiB in each of two: before
-/// any reservation and in the dictionary ([`INGEST_PHASES`]; 2^12 to 2^18 nodes,
-/// exploratory, the PR of issue #666).
+/// The blocks being read are reserved (`build/rows.rs`, `InFlight`), and so is the
+/// dictionary's read buffer (`for_each_record_chunk`, `ids/build.rs`); what the counting
+/// allocator still finds in the ingest's phases is about 1 MiB before any reservation
+/// ([`INGEST_PHASES`]; 2^12 to 2^18 nodes, exploratory, the PR of issue #666).
 /// The same buffers are anonymous memory beyond the ledger's peak and heap the counting
 /// allocator finds beyond the ledger, so they bound both figures: at most 2.9 MiB beyond
 /// `reserve(4, 0, 0)` on `random` at 2^22 nodes in three nightly runs (CI runs
@@ -387,19 +427,18 @@ const INGEST_PHASES: &[&str] = &["(before any reservation)", "id dictionary"];
 const INGEST_BOUND: u64 = 4 << 20;
 
 /// What the 16-thread ingests hold beyond `reserve(16, 0, 0)`, as the counting allocator
-/// finds it, until `f1-20-ingest-many-threads-in-budget` (#574) finds and reserves it:
+/// finds it, until `f1-39-ingest-holds-what-it-plans` (#711) finds and reserves it:
 /// at most 44.8 MiB in three nightly runs on the GitHub runners (the directed ingest on
 /// `sparse text ids`, CI run 47529120248; 25.6 MiB undirected), and the figure moves with
 /// the load. The worst seen and half of it again, rounded up.
 const WIDE_INGEST_UNTRACKED: u64 = 64 << 20;
 
-const INGEST_WHY: &str = "the build holds fixed buffers outside the ledger before its first \
-    reservation and in the dictionary; a budget below the build's own estimate is refused \
-    only after the first pass (plan/issues/m3-28-ingest-first-pass.md)";
+const INGEST_WHY: &str = "the build holds a fixed buffer outside the ledger before its first \
+    reservation; a budget below the build's own estimate is refused \
+    only after the first pass (plan/issues/f1-39-ingest-holds-what-it-plans.md)";
 
-const WIDE_INGEST_WHY: &str = "as every ingest (plan/issues/m3-28-ingest-first-pass.md), and \
-    on 16 threads heap that grows with the threads and that no reservation counts \
-    (#574, plan/issues/f1-20-ingest-many-threads-in-budget.md)";
+const WIDE_INGEST_WHY: &str = "as every ingest, and on 16 threads heap that grows with the \
+    threads and that no reservation counts (plan/issues/f1-39-ingest-holds-what-it-plans.md)";
 
 /// The known findings. The first entry covers every ingest that has no entry of its own.
 pub const KNOWN: [Known; 3] = [
@@ -527,31 +566,8 @@ impl Op {
         match self {
             Self::Ingest { threads, directed } => {
                 let reader = TextReader::open(&input.text, &text_options()).expect("the edge list");
-                let sample = Sample::of(&reader).expect("a sample")?;
-                let graph = GraphOptions {
-                    directed,
-                    ..GraphOptions::default()
-                };
-                let input = planner::BuildInput {
-                    sample,
-                    options: BuildOptions::new(graph, threads),
-                    python: String::new(),
-                };
-                let request = planner::Request {
-                    threads: Some((threads, planner::Origin::Argument)),
-                    ..planner::Request::default()
-                };
-                let unknown = planner::Machine {
-                    cores: threads,
-                    hardware_threads: threads,
-                    memory: None,
-                    storage: None,
-                    pages: everygraph_io::PAGES.rounding(),
-                };
                 // The least of the plan, in the ledger: its budget less the reserve.
-                let least = planner::build(&input, &unknown, &request)
-                    .ok()?
-                    .peak_bytes();
+                let least = ingest_plan(&reader, (threads, directed), None)?.peak_bytes();
                 Some(everygraph_core::ledger_within(least, threads.get(), 0))
             }
             Self::Kernel(kernel, Regime::Mapped) => kernel.planned_minimum(input),

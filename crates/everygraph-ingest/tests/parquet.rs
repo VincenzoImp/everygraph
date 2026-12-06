@@ -776,8 +776,8 @@ fn a_row_group_reads_in_the_budget_it_names() {
 }
 
 /// Row groups read in parallel fit every budget in which each reads alone: two row
-/// groups of 100,000 ids of 34 bytes in pages of 20,000 rows, as the review of #643
-/// found them refused in a budget of the sum of their estimates (M2), with strings in
+/// groups of 100,000 ids of 34 bytes in pages of 20,000 rows, once refused in a budget
+/// of the sum of their estimates, with strings in
 /// the plain encoding, from a dictionary and in `DELTA_BYTE_ARRAY`. A budget a byte
 /// below what one needs alone is refused, naming a budget that reads the file.
 #[test]

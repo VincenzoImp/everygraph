@@ -69,7 +69,7 @@ use everygraph_core::{ReadError, WriteError};
 
 pub use layout::{MAJOR, MINOR};
 pub use provenance::{Input, Provenance};
-pub use read::{Container, Section};
+pub use read::{Container, HASH_CHUNK, Section};
 pub use result::{
     COLUMN_INPUT, ColumnDigest, Form, GraphIdentity, ListedResult, ResultKey, SECTION_INPUT,
     StoredResult, Value, ValueType,

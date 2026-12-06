@@ -27,11 +27,15 @@ labels: type:feature, area:engine, P0, risk:low, size:M
 - [ ] Point queries admit through `Plan::admit`: `admit` in `crates/everygraph-query/src/graph.rs` is a second claim arithmetic beside the engine's, and goes (found in the plan sweep of 2026-12-06, from {{#f1-08-cli-planner}}).
 
 **Acceptance criteria**
+- [ ] D-17: on a graph with a weight column, `run pagerank` uses it, `--no-weight` ignores it, and `run degrees` reports the `weighted` column (CLI tests) (moved from {{#f1-08-cli-planner}}, 2026-12-06)
+- [ ] A weight column with negative, NaN or infinite values where an operation needs weights is refused before any work with `InvalidInput`, exit status 3, and the text of `docs/ux-contract.md` § 6.1: `Cannot use COLUMN as a weight: it has negative values.` (or `NaN values`, `infinite values`), decided from the column statistics (from {{#m3-04-pagerank}}, closed without it; moved from {{#f1-08-cli-planner}}, 2026-12-06)
+- [ ] The `degrees` entry declares `weight` (with D-17), so, with the row selection of {{#f1-08-cli-planner}}, Python's `degrees` override in `_graph.py` goes (moved from {{#f1-08-cli-planner}}, 2026-12-06)
 - [ ] `everygraph run --help` and Python `help()` list every operation above from the registry, with no per-operation code outside the kernel modules.
 - [ ] Each operation's result equals the library call on the oracle corpus, through the command line and Python.
 - [ ] Each runs under a budget with a plan, and below its smallest budget refuses with that budget (no-OOM suite, {{#m3-10-no-oom-ci}}).
+- [ ] Every registry operation is a matrix operation: `bench/matrix.toml` runs only pagerank, wcc, kcore and degrees, while the exit of F2 and REPORT § 8.2 need every 0.1 operation in every cell. BFS, SSSP, strong components, triangles and LCC, CDLP and Leiden are added; from now on, each pull request that exposes an operation adds its matrix operation (plan coverage audit; moved from {{#f2-18-matrix-extensions}}, 2026-12-06).
 - [ ] A deterministic operation on a view gives the same bits as a mask and materialized, from the command line and Python.
 
 **Design reference.** `docs/api-sketch.md` § 2 (results, § 2.12 tie rules), § 3.3 (views), § 7 (names); `docs/ux-contract.md` § 3 (plans and refusals); `design/preview/style/terminal.html` and `notebook.html` (the plan card); `design/DECISIONS.md`.
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-08-cli-planner}}, {{#f1-14-python-from-registry}}, {{#f1-18-registry-shape}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-08-cli-planner}}, {{#f1-14-python-from-registry}}, {{#f1-18-registry-shape}}, {{#f2-39-one-declaration-per-operation}}

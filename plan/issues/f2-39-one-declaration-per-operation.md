@@ -26,4 +26,6 @@ labels: type:feature, area:engine, P1, risk:medium, size:L
 - [ ] A test adds a toy operation in a test crate with only a kernel function and an entry, and runs it through the planner, Python and the command line
 - [ ] The operation pages of the documents are generated from the registry, or a check fails when they differ
 
+**Slices.** Slice 1 is the second box: the no-OOM suite, the oracle harness and the determinism grid iterate the registry. {{#f2-07-expose-kernels}} and {{#m4-09-label-propagation}} wait for it, so their new operations need no list of names. The other boxes follow (2026-12-06).
+
 **Depends on** {{#m3-08-triangles}}, {{#f1-08-cli-planner}}, {{#f2-30-representations-by-declaration}}
