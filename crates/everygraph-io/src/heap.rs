@@ -255,6 +255,7 @@ mod tests {
     /// whose global allocator is `Heap` (`tests/heap.rs`).
     #[test]
     fn blocks_keep_their_bytes_across_the_threshold() {
+        let _alone = crate::pages::tests::alone();
         let layout = |size| Layout::from_size_align(size, 8).unwrap();
         // The bytes checked: the same places at every size, so that Miri runs it in
         // seconds.
