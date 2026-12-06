@@ -2,9 +2,12 @@
 
 //! The monitor (`everygraph_io::Monitor`) in a scope of its own: a process that holds
 //! memory outside its ledger beyond the reserve is seen at the monitor's first or second
-//! step after the memory is held, 100 ms apart, so within 200 ms; and the page backend's
-//! kept blocks are given back. The source of truth is the kernel: the process's
-//! `RssAnon`, which the monitor compares, and the control group's `anon`, which it reads.
+//! step after the memory is held, 100 ms apart, so within 200 ms; and the kept blocks of
+//! `PAGES` are given back, but not the bytes written and not yet on the drive, which are
+//! no anonymous memory. Before that, a live array in the ledger, kept blocks, written
+//! bytes and memory outside the ledger within the reserve are no drift. The source of
+//! truth is the kernel: the process's `RssAnon`, which the monitor compares, and the
+//! control group's `anon`, which it reads.
 //!
 //! The test runs again in a child process inside `systemd-run --user --scope
 //! -p MemoryMax=… -p MemorySwapMax=0`, as `tests/cgroup.rs` does, and is skipped
@@ -17,11 +20,14 @@
     reason = "the child's figures are the test's report"
 )]
 
+use std::fs::File;
+use std::io::Write as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use everygraph_core::{Budget, Memory, NodeArray, reserve};
-use everygraph_io::{Monitor, PAGES, Seen};
+use everygraph_io::{Monitor, PAGES, ScratchFile, Seen, unsynced};
 use everygraph_memtest::cgroup;
 
 /// The allocator of the command line.
@@ -32,7 +38,7 @@ const TEST: &str = "memory_outside_the_ledger_is_seen_within_two_steps_and_kept_
 /// Set in the child.
 const CHILD: &str = "EVERYGRAPH_MEMTEST_MONITOR_CHILD";
 const MIB: u64 = 1 << 20;
-const LEDGER: u64 = 256 * MIB;
+const LEDGER: u64 = 512 * MIB;
 
 #[test]
 fn memory_outside_the_ledger_is_seen_within_two_steps_and_kept_blocks_go_back() {
@@ -68,25 +74,52 @@ fn until(monitor: &Monitor, done: impl Fn(&Seen) -> bool) -> Seen {
     panic!("the monitor never got there: {:?}", monitor.seen());
 }
 
+/// `bytes` of touched memory that no ledger counts.
+fn untracked(bytes: u64) -> Vec<u8> {
+    vec![1; usize::try_from(bytes).unwrap()]
+}
+
 fn child() {
     let group = everygraph_io::own_group().expect("a cgroup v2 membership");
     let reserve = reserve(1, 0, LEDGER);
     let root = Arc::new(Budget::new(LEDGER).with_pages(PAGES));
     let memory = Memory::from(Arc::clone(&root));
+    let words = |bytes: u64| usize::try_from(bytes / 8).unwrap();
+    // A live array in the ledger for the whole test, every page written: a monitor that
+    // left the ledger out would see it as a drift.
+    let live = NodeArray::try_from_fn(&memory, "live", words(64 * MIB), |i| i as u64).unwrap();
     // Kept blocks: an array of 64 MiB through the root's pages, written and freed.
-    let words = usize::try_from(64 * MIB / 8).unwrap();
-    drop(NodeArray::try_from_fn(&memory, "kept", words, |i| i as u64).unwrap());
+    drop(NodeArray::try_from_fn(&memory, "kept", words(64 * MIB), |i| i as u64).unwrap());
     let kept = PAGES.kept();
     assert!(kept >= 64 * MIB, "{kept} bytes kept");
+    // Bytes written and not yet on the drive, more than the drift below: `PAGES` counts
+    // them with its kept blocks, but they are page cache, and a monitor that counted
+    // them as anonymous memory would see no drift.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let path = dir.join(format!("eg-monitor-{}", std::process::id()));
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .expect("a file");
+    std::fs::remove_file(&path).expect("unlinked");
+    let mut spill = ScratchFile::new(file);
+    spill.write_all(&vec![b'w'; 96 << 20]).expect("a write");
+    let written = unsynced();
+    assert_eq!(written, 96 * MIB, "nothing written back yet");
+    assert_eq!(PAGES.kept(), kept + written);
 
+    // Memory outside the ledger, within the reserve: a monitor that left the reserve
+    // out would see it as a drift.
+    let within = untracked(reserve / 2);
     let monitor = Monitor::start(Arc::clone(&root), reserve, false);
-    // What the ledger, the kept blocks and the reserve account for is no drift.
     let calm = until(&monitor, |s| s.steps >= 3);
     assert_eq!(calm.drifts, 0, "{calm:?}");
-    assert_eq!(PAGES.kept(), kept);
+    assert_eq!(PAGES.kept(), kept + written);
 
-    // Memory nobody reserved, beyond the reserve, every page written.
-    let outside = vec![1_u8; usize::try_from(reserve + 64 * MIB).unwrap()];
+    // Beyond the reserve by 64 MiB.
+    let beyond = untracked(reserve - reserve / 2 + 64 * MIB);
     let held = Instant::now();
     let at = monitor.seen().steps;
     let seen = until(&monitor, |s| s.first_drift.is_some());
@@ -97,11 +130,14 @@ fn child() {
         "held after step {at}, seen at step {first}"
     );
     assert!(seen.largest_drift >= 64 * MIB - 8 * MIB, "{seen:?}");
-    assert_eq!(PAGES.kept(), 0, "{seen:?}");
-    assert!(seen.given_back >= kept, "{seen:?}");
+    // The kept blocks are unmapped; the written bytes wait for the drive as before.
+    assert_eq!(seen.given_back, kept, "{seen:?}");
+    assert_eq!(PAGES.kept(), written, "{seen:?}");
+    assert_eq!(unsynced(), written, "{seen:?}");
     // The control group's reading counts the memory too.
     let reading = seen.last.expect("a reading of the process's group");
-    assert!(reading.anon >= outside.len() as u64, "{reading:?}");
+    let outside = (within.len() + beyond.len()) as u64;
+    assert!(reading.anon >= outside, "{reading:?}");
     assert!(reading.current >= reading.anon, "{reading:?}");
     eprintln!(
         "monitor: seen at step {first}, {} after step {at}, {} ms after the memory was \
@@ -112,5 +148,6 @@ fn child() {
         seen.given_back / MIB,
         group.display(),
     );
-    assert_eq!(std::hint::black_box(&outside)[0], 1);
+    std::hint::black_box((&live, &within, &beyond, &spill));
 }
+

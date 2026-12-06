@@ -79,8 +79,10 @@ fn the_system_states_its_memory_and_the_default_budget_follows_the_rule() {
         len.checked_sub(1).map(|i| i as u64)
     );
 
-    // The process's peak, as the system counts it, holds the array it wrote and still
-    // holds: resident pages on Linux and macOS, commit charge on Windows.
+    // The process's peak, as the system counts it, holds the array it wrote: resident
+    // pages on Linux and macOS, commit charge on Windows. Once the array is freed and
+    // its block unmapped, the peak still holds it, and on Linux the process's anonymous
+    // memory no longer does: a current figure read as the peak would fail here.
     let peak = everygraph_io::process_peak().expect("this platform reports its peak");
     let kind = if cfg!(windows) {
         everygraph_io::PeakKind::Commit
@@ -88,9 +90,17 @@ fn the_system_states_its_memory_and_the_default_budget_follows_the_rule() {
         everygraph_io::PeakKind::Resident
     };
     assert_eq!(peak.kind, kind);
-    assert!(peak.bytes >= (len * 8) as u64, "{peak:?}, {len} words");
-    assert!(everygraph_io::process_peak().unwrap().bytes >= peak.bytes);
+    let bytes = (len * 8) as u64;
+    assert!(peak.bytes >= bytes, "{peak:?}, {len} words");
     drop(ranks);
+    PAGES.give_back(u64::MAX);
+    // Linux reads its peak from counters that may lag by a batch per processor, so the
+    // peak is compared with the array, not with the peak read before.
+    let after = everygraph_io::process_peak().unwrap();
+    assert!(after.bytes >= bytes, "{after:?} after {peak:?}, {bytes} freed");
+    if let Some(anon) = everygraph_io::own_anon() {
+        assert!(anon < bytes, "{anon} anonymous bytes, {bytes} freed");
+    }
 }
 
 /// A platform with no memory query reports no figure, never a guess.

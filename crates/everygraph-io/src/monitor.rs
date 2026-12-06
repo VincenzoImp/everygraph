@@ -10,19 +10,19 @@
 //! 50–100 ms, because a tracker that drifts makes every allocation fail
 //! (`docs/research/sota-io-memory.md` § 4 C3). Here the ledger stays exact, and the
 //! monitor acts on the process instead: every 100 ms it reads the process's
-//! anonymous memory, and when that passes the root ledger's reservations, the page
-//! backend's kept blocks and the reserve, it has the kept blocks given back and, in the
-//! command line, glibc's free heap memory too (`malloc_trim(0)`). It never changes a
-//! result.
+//! anonymous memory, and when that passes the root ledger's reservations, the blocks
+//! [`PAGES`](crate::PAGES) keeps and the reserve, it has the kept blocks unmapped and, in
+//! the command line, glibc's free heap memory given back too (`malloc_trim(0)`). It
+//! never changes a result. The bytes written to files and not yet on the drive, which
+//! `PAGES` counts beside its kept blocks for the root's limit, are left out: they are
+//! page cache, not anonymous memory, and writing them back does not lower it.
 //!
 //! The figure it compares is the process's own anonymous memory (`RssAnon` of
 //! `/proc/self/status`), not `anon` of its control group: a group may hold other
 //! processes (the shell of a terminal, the other processes of a container), which the
-//! process's ledger does not count; and the group's counters lag by up to 64 pages per
-//! processor (`MEMCG_CHARGE_BATCH`), so a small growth is not seen at once. The
-//! group's figures ([`Reading`]) are read at each step too, and kept for whoever needs
-//! the kernel's view of the run: the anonymous and kernel memory, the refaults of file
-//! pages and the time spent waiting for memory.
+//! process's ledger does not count. The group's figures ([`Reading`]) are read at each
+//! step too, and kept for whoever needs the kernel's view of the run: the anonymous and
+//! kernel memory, the refaults of file pages and the time spent waiting for memory.
 //!
 //! Linux only. Elsewhere [`Monitor::start`] starts nothing: macOS and Windows record
 //! the process's peak at the end of a run instead ([`process_peak`](crate::process_peak)).
@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use everygraph_core::{Budget, MemoryAccountant};
+use everygraph_core::Budget;
 
 /// What a control group (cgroup v2) states of its memory, in bytes, and of the work it
 /// did to get memory, in events and microseconds. The counts run from the group's start.
@@ -163,7 +163,7 @@ pub struct Seen {
     pub drifts: u64,
     /// The most bytes by which it did.
     pub largest_drift: u64,
-    /// Bytes of kept memory given back.
+    /// Bytes of kept blocks unmapped.
     pub given_back: u64,
     /// The last reading of the process's control group.
     pub last: Option<Reading>,
@@ -229,15 +229,17 @@ impl Drop for Monitor {
 /// One step of the monitor.
 fn step(root: &Budget, reserve: u64, trim: bool, group: Option<&Path>, seen: &Mutex<Seen>) {
     let reading = group.and_then(|g| Reading::of(g).ok());
-    let pages = root.pages();
-    let kept = pages.kept();
+    let kept = crate::pages::kept_blocks();
     let over = own_anon().map_or(0, |anon| drift(anon, root.used(), kept, reserve));
-    if over > 0 {
-        pages.give_back(kept);
+    let given = if over > 0 {
+        let given = crate::pages::give_back_blocks();
         if trim {
             crate::sys::trim_heap();
         }
-    }
+        given
+    } else {
+        0
+    };
     let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
     seen.steps += 1;
     seen.last = reading.or(seen.last);
@@ -245,7 +247,7 @@ fn step(root: &Budget, reserve: u64, trim: bool, group: Option<&Path>, seen: &Mu
         seen.drifts += 1;
         seen.first_drift = seen.first_drift.or(Some(seen.steps));
         seen.largest_drift = seen.largest_drift.max(over);
-        seen.given_back += kept;
+        seen.given_back += given;
     }
 }
 

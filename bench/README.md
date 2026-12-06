@@ -527,10 +527,11 @@ together). The free runners are machine shapes of their own (`.github/workflows/
 repetition: the row has the cgroup's `memory.peak`, its anonymous and file parts, and its
 OOM kills. Elsewhere the run measures the child itself: its peak resident memory
 (`wait4`) on macOS, its peak commit charge (`GetProcessMemoryInfo`) on Windows. On
-Windows each process runs in a job object whose limit on its commit charge
-(`JOB_OBJECT_LIMIT_PROCESS_MEMORY`) is its budget plus `--slack`: the system refuses an
-allocation beyond it, as the kernel does beyond `MemoryMax`, and such a cell exits with an
-error, a broken guarantee. The cell adds the ledger's peak, the plan's estimate and, in
+Windows each process runs in a job object whose limit on the commit charge of all its
+processes (`JOB_OBJECT_LIMIT_JOB_MEMORY`) is its budget plus `--slack`: the system refuses
+an allocation beyond it, as the kernel does beyond `MemoryMax`, and such a cell exits with
+an error, a broken guarantee. A default cell's holder and its cell share one job, as
+they share one scope on Linux. The cell adds the ledger's peak, the plan's estimate and, in
 `cell.process`, the peak it read of itself at its end (`everygraph_io::process_peak`:
 `VmHWM` on Linux, `task_info` on macOS, `PeakPagefileUsage` on Windows) and on Linux its
 page tables (`VmPTE`). The report checks the parent's peak against the budget, and the

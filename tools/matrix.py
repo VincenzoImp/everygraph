@@ -12,8 +12,8 @@ peak is the operating system's: on Linux, where `systemd-run --user` works, the 
 `memory.peak` and its anonymous part under `MemoryMax` = the budget (through
 `everygraph-bench measure`, as the harness runs it); elsewhere the peak resident memory
 of the child (`wait4`) on macOS and Linux, and its peak commit charge on Windows
-(`GetProcessMemoryInfo`), where the child runs in a job object whose limit on its commit
-is the budget. Each cell also writes the peak it read of itself beside its ledger's
+(`GetProcessMemoryInfo`), where the child runs in a job object whose limit on the commit
+of all its processes is the budget. Each cell also writes the peak it read of itself beside its ledger's
 peak (`cell.process`). At the end it prints `everygraph-bench matrix report`.
 
 Standard library only, Python 3.11 or later: it runs on the free GitHub-hosted runners
@@ -117,8 +117,8 @@ def scopes_work() -> bool:
 
 def run_direct(argv: list[str], timeout: float, work: Path, limit: int | None = None) -> dict:
     """Runs `argv` as a child and measures its peak as the operating system counts it.
-    On Windows, with `limit`, the child runs in a job object that limits its commit
-    charge to `limit`, as `MemoryMax` limits a scope on Linux."""
+    On Windows, with `limit`, the child runs in a job object that limits the commit
+    charge of all its processes to `limit`, as `MemoryMax` limits a scope on Linux."""
     started = time.monotonic()
     with open(work / "out", "w+b") as out, open(work / "err", "w+b") as err:
         child = subprocess.Popen(argv, stdout=out, stderr=err)
@@ -163,11 +163,13 @@ class WindowsJob:
 
 
 def windows_job(child: subprocess.Popen, limit: int) -> WindowsJob:
-    """Puts `child` in a new job object whose limit on each process's commit charge is
-    `limit` (`JOB_OBJECT_LIMIT_PROCESS_MEMORY`): an allocation beyond it fails, as the
-    kernel refuses a page beyond `MemoryMax`. The processes the child starts join the job.
-    The child runs a moment before it joins; what it committed then counts all the same,
-    since the limit bounds the process's whole commit charge."""
+    """Puts `child` in a new job object whose limit on the commit charge of all its
+    processes together is `limit` (`JOB_OBJECT_LIMIT_JOB_MEMORY`): an allocation beyond
+    it fails, as the kernel refuses a page beyond `MemoryMax` of a scope. The processes
+    the child starts join the job, so in a default cell the holder's memory counts
+    against the cell's, as both count in one scope on Linux. The child runs a moment
+    before it joins; what it committed then counts all the same, since a process brings
+    its commit charge into the job it joins."""
     import ctypes
     from ctypes import wintypes
 
@@ -183,7 +185,7 @@ def windows_job(child: subprocess.Popen, limit: int) -> WindowsJob:
                     ("job_memory_limit", ctypes.c_size_t), ("peak_process_memory", ctypes.c_size_t),
                     ("peak_job_memory", ctypes.c_size_t)]
 
-    job_object_limit_process_memory, job_object_extended_limit_information = 0x100, 9
+    job_object_limit_job_memory, job_object_extended_limit_information = 0x200, 9
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateJobObjectW.restype = wintypes.HANDLE
     kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
@@ -193,8 +195,8 @@ def windows_job(child: subprocess.Popen, limit: int) -> WindowsJob:
     if not job:
         raise ctypes.WinError(ctypes.get_last_error())
     info = Extended()
-    info.basic.flags = job_object_limit_process_memory
-    info.process_memory_limit = limit
+    info.basic.flags = job_object_limit_job_memory
+    info.job_memory_limit = limit
     if not kernel32.SetInformationJobObject(job, job_object_extended_limit_information, ctypes.byref(info),
                                             ctypes.sizeof(info)):
         raise ctypes.WinError(ctypes.get_last_error())
