@@ -3010,13 +3010,13 @@ qualified (`g.top()`, `Table.top()`), so that each row names one thing.
 | `dry_run=`, `--dry-run` | #40, #45 | 8 |
 | `progress=` | #81 | — |
 | `overwrite=`, `--overwrite` | #81, #98; #28 | — |
-| `direction=`, `max_hops=`, `avoid=`, `k=` | #90, #91 | 3 |
+| `direction=`, `max_hops=`, `avoid=`, `k=`; `--direction`, `--max-hops` | #90, #91 | 3 |
 | `source=`, `target=`, `time=`, `directed=` of `eg.read`; `--source`, `--target`, `--time`, `--directed`, `--undirected` | #32, #33, #36 | 2 |
 | `self_loops=`, `duplicates=`; `--self-loops`, `--duplicates` | #36 | 1 (the defaults) |
 | `ids=`; `--ids` | #34, #98 | — |
-| `damping=`, `tol=`, `max_iter=`, `personalize=`; `--personalize` | #47 | — |
+| `damping=`, `tol=`, `max_iter=`, `personalize=`; `--damping`, `--tol`, `--max-iter`, `--personalize` | #47 | — |
 | `strong=`, `--strong` | #48 | — |
-| `method=`, `resolution=`, `objective=`, `iterations=`, `use_direction=` of `communities`; `--use-direction` | #57, #58 | 4 (`use_direction`, default) |
+| `method=`, `resolution=`, `objective=`, `iterations=`, `use_direction=` of `communities`; `--method`, `--resolution`, `--objective`, `--iterations`, `--use-direction` | #57, #58 | 4 (`use_direction`, default) |
 | `communities=` of `g.map()` | #63 | — |
 | `max_edges=` | #85, #87 | 7 |
 | `reveal=`, `--reveal` | #75 | 5 |

@@ -223,6 +223,8 @@ pub(crate) struct Asked {
     pub(crate) nodes: Vec<(&'static str, String)>,
     /// The weight, when the operation takes one.
     pub(crate) weight: Option<Weight>,
+    /// Each flag that selects another entry of the name, and whether it was given.
+    pub(crate) flags: Vec<(&'static str, bool)>,
 }
 
 /// What `matches`, the matches of the subcommand `name` of `listing`, ask.
@@ -233,6 +235,7 @@ pub(crate) fn asked(listing: &[Listed], name: &str, matches: &ArgMatches) -> Opt
         given: Vec::new(),
         nodes: Vec::new(),
         weight: None,
+        flags: Vec::new(),
     };
     for p in params(listed) {
         match spelling(p) {
@@ -274,9 +277,11 @@ pub(crate) fn asked(listing: &[Listed], name: &str, matches: &ArgMatches) -> Opt
         }
     }
     for (flag, _) in &listed.flags {
-        if matches.get_flag(flag) {
+        let on = matches.get_flag(flag);
+        if on {
             asked.given.push((flag, Value::Bool(true)));
         }
+        asked.flags.push((flag, on));
     }
     Some(asked)
 }

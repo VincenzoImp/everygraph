@@ -8,32 +8,36 @@
 //! renamed (C-1): a stop at any moment leaves no `NAME.eg` that is not whole. The job
 //! keeps its finished phases, and the same command again continues from them (§ 5).
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use everygraph_core::{ByteSource, Memory, par};
+use everygraph_core::{Budget, ByteSource, Memory, par, untracked};
 use everygraph_engine::planner;
-use everygraph_format::container::{Container, Provenance};
+use everygraph_engine::run::run_json;
+use everygraph_format::container::{Container, Input, Provenance};
 use everygraph_host::render::{Event, Made, Surface, render};
 use everygraph_ingest::build::{
     self, BuildError, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
 use everygraph_ingest::native::{
-    self, Call, Job, JobError, Left, Other, Restart, Spec, WriteError,
+    self, Call, Held, Job, JobError, Left, Other, Restart, Spec, WriteError,
 };
 use everygraph_ingest::text::{Column, IdType, TextOptions, TextReader};
 use everygraph_io::FileSource;
+use everygraph_kernels::result::RunFacts;
 use serde_json::{Map, Value, json};
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 
 use crate::args::Common;
 use crate::failure::{self, Failure};
+use crate::machine::{self, Machine};
 use crate::plan::Plan;
 use crate::progress::Lines;
 use crate::render::{Style, WIDTH, age, counted, size, wrap};
@@ -140,8 +144,20 @@ fn run(args: &Args) -> Result<u8, Failure> {
         .out
         .clone()
         .unwrap_or_else(|| native::default_output(&args.input));
-    if output.exists() && !args.common.overwrite {
-        return Err(failure::output_exists(&output, is_graph(&output)));
+    let graph = GraphOptions {
+        directed: directed.0,
+        self_loops: args.self_loops,
+        duplicates: args.duplicates,
+    };
+    let parameters = build::parameters(&graph, reader.layout());
+    // A graph built from this input, unchanged, with these parameters is opened; anything
+    // else in the way is refused unless `--overwrite` (`docs/api-sketch.md` § 2.7).
+    if !args.common.overwrite {
+        match native::held(&output, &input, &parameters) {
+            Held::Nothing => {}
+            Held::Same => return up_to_date(args, &output, &input, parameters, started),
+            held => return Err(failure::output_exists(&output, held == Held::OtherGraph)),
+        }
     }
     let root = match &args.temp_dir {
         Some(dir) => dir.clone(),
@@ -174,17 +190,13 @@ fn run(args: &Args) -> Result<u8, Failure> {
         .build
         .admit(&ledger)
         .map_err(|p| failure::refused(p.refusal().expect("a plan that was not admitted")))?;
+    let untracked = untracked::Measure::start();
     let threads = admitted.threads();
-    let graph = GraphOptions {
-        directed: directed.0,
-        self_loops: args.self_loops,
-        duplicates: args.duplicates,
-    };
     let spec = Spec {
         operation: "ingest",
         input,
         output: native::canonical(&output).display().to_string(),
-        parameters: build::parameters(&graph, reader.layout()),
+        parameters,
         call: call(args),
         budget_bytes: plan.budget(),
         threads: threads.get(),
@@ -250,7 +262,8 @@ fn run(args: &Args) -> Result<u8, Failure> {
         args,
         plan: &plan,
         admitted: &admitted,
-        memory: Memory::from(budget),
+        memory: Memory::from(Arc::clone(&budget)),
+        measured: (budget, untracked),
         refused: OnceLock::new(),
         threads,
         output: &output,
@@ -281,6 +294,64 @@ fn run(args: &Args) -> Result<u8, Failure> {
         Ok(()) => Ok(0),
         Err(e) => Err(run.end(e)),
     }
+}
+
+/// Opens `output`, the graph a build of `input` with `parameters` would make, prints the
+/// notice of `docs/ux-contract.md` § 6.3 and, with `--json`, the file document of
+/// § 4.7 with every phase kept; returns the exit status.
+fn up_to_date(
+    args: &Args,
+    output: &Path,
+    input: &Input,
+    parameters: BTreeMap<String, String>,
+    started: Instant,
+) -> Result<u8, Failure> {
+    let machine = Machine::probe();
+    let budget = machine.budget(&args.common)?;
+    let memory = machine::memory(budget, NonZeroUsize::MIN, machine::file_bytes(output));
+    let graph = crate::graph::open(output, &memory, budget)?;
+    let name = |p: &Path| {
+        p.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    };
+    let notice = format!(
+        "{} is up to date with {}: opened, not rebuilt.",
+        name(output),
+        name(&args.input)
+    );
+    let _ = writeln!(io::stderr(), "{}", wrap("", 0, &notice, WIDTH));
+    if args.common.json {
+        let spec = Spec {
+            operation: "ingest",
+            input: input.clone(),
+            output: native::canonical(output).display().to_string(),
+            parameters,
+            ..Spec::default()
+        };
+        let kept = [
+            Phase::Reading,
+            Phase::Identifiers,
+            Phase::Building,
+            Phase::Checking,
+        ]
+        .map(Phase::name);
+        let document = json!({
+            "schema": 1,
+            "job": format!("{:016x}", spec.fingerprint() >> 64),
+            "operation": "ingest",
+            "made": {
+                "path": output.display().to_string(),
+                "kind": "graph",
+                "bytes": machine::file_bytes(output),
+            },
+            "counts": {"nodes": graph.nodes(), "edges": graph.edges()},
+            "dropped": {},
+            "kept": kept,
+            "elapsed_seconds": started.elapsed().as_secs_f64(),
+        });
+        let _ = writeln!(io::stdout(), "{document}");
+    }
+    Ok(0)
 }
 
 /// The call that makes this job, on each surface: what the stop block and the
@@ -508,6 +579,9 @@ struct Run<'a> {
     /// The plan admitted, the budget it was admitted in, and its threads.
     admitted: &'a planner::BuildPlan,
     memory: Memory,
+    /// The build's budget and the measure of what the process holds beyond its ledger:
+    /// the run facts of its file document.
+    measured: (Arc<Budget>, untracked::Measure),
     /// The refusal at the build's checkpoint, when it did not fit with what it counted.
     refused: OnceLock<planner::Refusal>,
     threads: NonZeroUsize,
@@ -565,6 +639,19 @@ impl Run<'_> {
         }
     }
 
+    /// What was measured of the build, as `meta.run` of a result holds it
+    /// (`docs/api-sketch.md` § 5.3).
+    fn facts(&self) -> Value {
+        let (budget, untracked) = &self.measured;
+        let mut facts = RunFacts {
+            threads: u32::try_from(self.threads.get()).ok(),
+            wall_ns: u64::try_from(self.started.elapsed().as_nanos()).ok(),
+            ..RunFacts::default()
+        };
+        facts.measured(&budget.report(), untracked);
+        run_json(&facts)
+    }
+
     /// Builds the graph from `reader` into `NAME.eg.partial`, checks it, and renames it.
     fn write<S: ByteSource + Sync>(&self, reader: &TextReader<S>) -> Result<(), WriteError> {
         let (args, output, job) = (self.args, self.output, self.job);
@@ -606,6 +693,7 @@ impl Run<'_> {
             let kept: Vec<&str> = job.found().kept.iter().map(|p| p.name()).collect();
             let mut document = file_document(job.id(), output, bytes, &report, &kept, elapsed);
             document["written"] = native::written(&job.wrote(), report.edges);
+            document["run"] = self.facts();
             let _ = writeln!(io::stdout(), "{document}");
         }
         Ok(())
