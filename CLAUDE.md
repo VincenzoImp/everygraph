@@ -107,12 +107,12 @@ implementing something different.
   criterion missed twice, or a design the agent shows does not work (reason in
   `docs/STATE.md` first, then improve the issues). Use the cheapest model and effort the
   work allows and write them in every brief.
-- **Disjoint pieces.** Agents run at once only on issues whose files and concepts do not
-  overlap: one open code PR per crate, one owner at a time for a shared interface (edge
-  map, planner, container, registry). When parallel work causes conflicts or re-runs,
-  run fewer. At most about 6 agents compile at once (`CARGO_BUILD_JOBS=6`, `sccache`
-  shared; keep the CI caches working). Start long commands in the background; do not
-  start agents only to fill a wait.
+- **Disjoint pieces.** One open code PR per crate, one owner at a time for each lock of
+  `tools/locks.txt`: start every worker with `tools/start.sh N --crates … --locks …`,
+  which refuses a held piece. When parallel work causes conflicts or re-runs, run fewer.
+  At most about 6 agents compile at once (`CARGO_BUILD_JOBS=6`, `sccache` shared; keep
+  the CI caches working). Start long commands in the background; do not start agents
+  only to fill a wait.
 - **The brief** is the agent file plus the issue path, its criteria, the model, effort and
   memory limit, and the `docs/WORKER.md` sections that apply.
 - A worker ends when its pull request is open; a red gate or a must-fix goes to a fresh
