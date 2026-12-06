@@ -16,6 +16,6 @@ labels: type:docs, area:docs, P1, risk:low, size:S
 
 **Acceptance criteria**
 - [ ] `docs/FINDINGS.md` has a section for each of m1-04, m1-06, m1-07, m1-09, m1-12, m1-14, m1-15, each number with its source and label
-- [ ] D-08's three misses and the GAP comparison per kernel are recorded in `docs/FINDINGS.md`, and `bench/results/README.md` no longer contradicts the result files
+- [ ] D-08's three misses and the GAP comparison per kernel are recorded in `docs/FINDINGS.md`, and no page quotes a number its result file does not holds
 - [ ] The stale statement above is corrected
 - [ ] `rg` over `docs/` and `README.md` for the numbers #307's 2.1–2.5× and "no official run of the streamed regime" finds no claim left standing

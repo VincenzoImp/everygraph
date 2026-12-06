@@ -21,5 +21,6 @@ labels: type:infra, area:engine, P0, risk:medium, size:M, lab-evidence
 - [ ] Graphalytics reference outputs (BFS, WCC, PageRank f64, CDLP, LCC, SSSP) checked nightly in RAM and under a budget below the graph's size.
 - [ ] The nightly `oracle/run-nightly.sh` workflow opens an issue on failure.
 - [ ] A pull request that makes a reduction order depend on the thread count fails CI, shown on a weighted graph and by an order probe; adding a std transcendental, an entropy-seeded RNG or a randomly seeded `HashMap` to a result crate fails the lint.
+- [ ] Bytes read per (graph, operation, read mode) are equal across x86-64, arm64 Linux, macOS and Windows on the free runners, beside the hashes (the engine's recorded `BYTES_READ` left `tests/measured.rs` in PR #732)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}, {{#m2-26-core-math}}, {{#m2-27-counter-rng}}

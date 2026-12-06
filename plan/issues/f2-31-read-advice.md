@@ -6,7 +6,7 @@ labels: type:feature, area:engine, P1, risk:low, size:S
 **Goal.** When the engine advises the operating system to read a mapped file ahead, the bytes are resident when the plan says so, and the plan never claims a warm-up that did not happen.
 
 **Context**
-- One `MADV_WILLNEED` call reads at most `max(io_pages, ra_pages)` (128 KiB on this host's NVMe, Linux 6.12 `mm/readahead.c`): on a cold 64 MiB file one call left 131,072 bytes resident; 128 KiB pieces made all of it resident (#264's check). The planner advises `WillNeed` on whole ranges, and the plan prints "warmed ahead" (`crates/everygraph-engine/src/planner/document.rs`, `AccessHint::WillNeed`; the snapshot in `crates/everygraph-engine/tests/planner.rs`).
+- One `MADV_WILLNEED` call reads at most `max(io_pages, ra_pages)` (128 KiB on this host's NVMe, Linux 6.12 `mm/readahead.c`): on a cold 64 MiB file one call left 131,072 bytes resident; 128 KiB pieces made all of it resident (#264's check). The planner advises `WillNeed` on whole ranges, and the plan prints "warmed ahead" (`crates/everygraph-engine/src/planner/document.rs`, `AccessHint::WillNeed`; the snapshot in `crates/everygraph-engine/tests/planner/`).
 - The design review of the planner (`docs/research/planner-review-2026-12/review.md` § 2.5) found this to be I/O-layer work, not planning, and moved it out of {{#f1-07-planner-v2}}.
 
 **Design**

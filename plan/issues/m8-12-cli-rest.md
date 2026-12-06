@@ -7,7 +7,7 @@ labels: type:feature, area:cli, P0, risk:low, size:M, later
 
 **Context**
 - {{#m8-01-cli}} (closed) built `ingest`, `verify`, `run`, `info`, `export` and `compact`, with `clap`, the result store and the three forms of a result (PR #231).
-- The review split this issue (audit `issues.md` #247; plan-diff § 1, M8):
+- The review split this issue (audit `issues.md` #247; plan-diff in git `02ef002c`, § 1, M8):
   - `run` through the planner and the registry, directed files, the default threads (D-14, D-16, D-17): {{#f1-08-cli-planner}};
   - piped TSV that escapes tabs and newlines (r12 T6): {{#f1-10-defects}};
   - point queries and k-hop from the registry: {{#f2-07-expose-kernels}}; `query path` comes with {{#m7-02-shortest-paths}}; `--events` JSON Lines: {{#v02-01-cli-events}}.
