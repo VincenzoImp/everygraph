@@ -1679,7 +1679,7 @@ cited_by: []
 ```
 
 The full journal form of the hot-set model; r11 carded the 1982 VLDB paper
-(sacco-1982-hotset in `r11-architecture/cards.md`) and lists this one in its `missing.md`.
+(sacco-1982-hotset in `r11-architecture/cards.md`).
 
 **Problem and contract.** Give each query the buffer it needs, known before it runs, so the
 optimizer can cost plans by buffer size and the scheduler can avoid thrashing.

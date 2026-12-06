@@ -1177,7 +1177,7 @@ is always faster: on LiveJournal the gain was 1.2–2.3×.
 
 **Citation leads.** Ramalingam and Reps (bounded incremental computation, 1996), cited as
 [38, 39]; Fan et al. 2011 (incremental pattern matching); the TODS 2022 extension (now read);
-Fan et al., "Incrementalizing graph algorithms" (SIGMOD 2021; no card, listed in missing.md).
+Fan et al., "Incrementalizing graph algorithms" (SIGMOD 2021; obtained, not read, no card).
 
 **Decision proposed.** adopt the vocabulary (bounded / relatively bounded / localizable /
 none) for the per-algorithm capability field; no format consequence.
