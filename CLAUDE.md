@@ -98,13 +98,15 @@ implementing something different.
 
 ## 6. Subagents
 
-- **Model:** Opus only (the owner, 2026-12-05). Effort **medium** for `type:docs`,
-  `type:infra`, `type:spec`, `risk:low`, reading, the check of review fixes, edits from a
-  decided list, experiments that only count; **high** for `risk:medium` and `risk:high`
-  features, experiments and syntheses that decide, every review, and escalation: a re-run
-  after two correctness failures in review, a criterion missed twice, or a design the
-  agent shows does not work (reason in `docs/STATE.md` first, then improve the issues).
-  Use the cheapest effort the work allows and write it in every brief.
+- **Model:** Opus **medium** for `type:docs`, `type:infra`, `type:spec`, `risk:low`,
+  reading, the check of review fixes, edits from a decided list, experiments that only
+  count; Opus **high** for `risk:medium` and `risk:high` features, experiments and
+  syntheses that decide, and the first review; **Fable**, sparingly, for a review or a
+  design of the most critical parts (planner, memory model, formats), the retrospective
+  of a milestone, and escalation: a re-run after two correctness failures in review, a
+  criterion missed twice, or a design the agent shows does not work (reason in
+  `docs/STATE.md` first, then improve the issues). Use the cheapest model and effort the
+  work allows and write them in every brief.
 - **Disjoint pieces.** Agents run at once only on issues whose files and concepts do not
   overlap: one open code PR per crate, one owner at a time for a shared interface (edge
   map, planner, container, registry). When parallel work causes conflicts or re-runs,
