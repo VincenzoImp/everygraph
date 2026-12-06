@@ -36,9 +36,11 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   - CLI lane, serial (cli, lock cli-output): #607 → #701 → #425 → #700's forms.
   - Beside everything: #573 (macOS cells, F1's exit).
   - Close window: #332 → #166 → #429.
-- Open: #736 (closes #731, the block starts kept once; in review); E1 = #711 slice 2 and
-  #573 in development. Merged today after the audits: #715, #717, #729, #730, #732, #733,
-  #734, #735 (README true today), #737 (research working files merged or removed).
+- Open: #740 (#711 slice 2a: the transposition's cut as a second checkpoint; Fable review
+  approved with three fixes at work), #739 (#573: macOS cells judged by their footprint;
+  the Windows job race fixed and a green run on four machines before merge), #741 (closes
+  #738, a macOS test with too tight a window; merging). The rest of #711 slice 2 (the
+  identifiers checkpoint, the bitmap across blocks, `--threads N`) comes after #740.
 - Next in F2, only where F1 does not touch: #721, #566's matrix boxes, #54 boxes 1, 4, 7,
   8, #82 in a gap of the py crate, f2-40's boxes after #717 and E0.
 

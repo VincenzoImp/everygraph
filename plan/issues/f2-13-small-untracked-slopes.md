@@ -14,3 +14,4 @@ labels: type:feature, area:engine, P1, risk:low, size:S
 - [ ] The column reader holds no fixed ~16.7 KB per batch for 1-row batches (255 batches hold 4.27 MB today; PR #515).
 - [x] One checkbox per operation in the pull request with its recipe, the slope before and after, and the cause (PR #676: spread before the first reservation over 3,072 nodes).
 - [x] The nightly search passes on these four operations (PRs #676 and #707, nightly sizes run locally: every operation at most 0.152 B per node, hops/mapped, sssp, verify and Leiden included).
+- [ ] The memory macOS counts as the process's own and the ledger does not track is found and bounded: footprint minus ledger is 2–22 MiB on the matrix cells, and in one cell (web-google PageRank, default threads, in memory, 55.3 MiB budget) it moves by 15 MiB across rounds (33.3–48.5 MiB footprint; review of PR #739)
