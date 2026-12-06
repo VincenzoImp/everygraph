@@ -18,5 +18,6 @@ labels: type:feature, area:engine, P2, risk:medium, size:M
 - [ ] A test asks for a length above the target's limit (on wasm32 in the wasm job, and on 64-bit through a stated limit) and gets the refusal, not a panic.
 - [ ] The determinism grid gives the same hashes before and after.
 - [ ] ADR 0002 and `docs/DESIGN.md` amended.
+- [ ] `SegVec` reserves its segment table (40 B an entry, room for 4 at the first push: 160 B a kept `SegVec`, outside the ledger today; found in the check of PR #706: about 1 KB of k-core's heap above its budget), and the scratch pool `Mutex<Vec<W>>` of `edge_map` is reserved or bounded
 
 **Depends on** {{#f1-03-node-array}}
