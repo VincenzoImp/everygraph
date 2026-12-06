@@ -43,11 +43,11 @@
 //! files.
 
 mod columns;
-mod estimate;
 mod fill;
 mod finish;
 mod layout;
 mod lists;
+mod needs;
 mod rows;
 pub(crate) mod transpose;
 pub(crate) mod tuning;
@@ -74,8 +74,8 @@ use crate::ids::{
 use crate::text::{IdType, Layout as TextLayout, OnInvalid, TextError, TextReader};
 
 use columns::{FromRow, Out, Tagged};
-pub use estimate::{Estimate, Sample, estimate};
 use lists::{Context, Names, Written, fill_lists, write_lists};
+pub use needs::{BuildNeed, BuildNeeds, BuildStage, ITEMS, Sample, needs, resident_bytes};
 use rows::{InFlight, Rows, TextKeys};
 pub use transpose::add_in_adjacency;
 pub(crate) use tuning::{TUNING, Tuning};
@@ -1057,7 +1057,7 @@ where
     // what is left: they are freed before the lists are finished, but the buckets
     // filled in memory live beside them.
     let cache_bytes = input.rows.saturating_mul(rows::cache_bytes_per_row::<T>());
-    let cached_rows = (cache_bytes <= memory.available() / 8).then_some(input.rows);
+    let cached_rows = rows::keeps_rows(cache_bytes, memory.available()).then_some(input.rows);
     let cached_rows = cached_rows.filter(|_| cx.tuning.cache_rows);
     let rows: Rows<'_, '_, S, D, T> = Rows::new(
         input,

@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use everygraph_core::{Budget, par};
+use everygraph_core::par;
 use everygraph_ingest::build::{Phase, Progress};
 use pyo3::exceptions::PyKeyboardInterrupt;
 use pyo3::prelude::*;
@@ -139,8 +139,8 @@ impl Stop {
 /// Runs `work` on a pool of `threads` threads. `on_event(kind, phase, value, t, peak)`
 /// is called on this thread for each event, `kind` being `begin`, `advance`, `end` or
 /// `kept`,
-/// `value` the count (or `None`), `t` the seconds since the start, `peak` the most bytes
-/// `budget` has held.
+/// `value` the count (or `None`), `t` the seconds since the start, `peak` what `peak`
+/// gives: the most bytes the work's budget has held.
 ///
 /// # Errors
 ///
@@ -149,7 +149,7 @@ impl Stop {
 pub(crate) fn run<T: Send>(
     py: Python<'_>,
     threads: NonZeroUsize,
-    budget: &Budget,
+    peak: impl Fn() -> u64,
     on_event: &Bound<'_, PyAny>,
     work: impl FnOnce(&Events) -> T + Send,
 ) -> PyResult<T> {
@@ -182,7 +182,7 @@ pub(crate) fn run<T: Send>(
                             Event::End(p, made) => ("end", p, Some(made)),
                             Event::Kept(p) => ("kept", p, None),
                         };
-                        if let Err(e) = on_event.call1((kind, phase, value, t, budget.peak())) {
+                        if let Err(e) = on_event.call1((kind, phase, value, t, peak())) {
                             stop.raised(py, e);
                         }
                     }
