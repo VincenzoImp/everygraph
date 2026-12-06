@@ -50,6 +50,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(default_threads, m)?)?;
     m.add_function(wrap_pyfunction!(job_id, m)?)?;
     m.add_function(wrap_pyfunction!(text::plan_text, m)?)?;
+    m.add_function(wrap_pyfunction!(text::long, m)?)?;
     m.add_function(wrap_pyfunction!(text::phase_line, m)?)?;
     m.add_function(wrap_pyfunction!(text::stop_text, m)?)?;
     m.add_function(wrap_pyfunction!(text::error_text, m)?)?;

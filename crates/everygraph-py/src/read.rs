@@ -204,12 +204,11 @@ fn open_input(ask: &Ask) -> Result<Opened, Fail> {
     })
 }
 
-/// What the first lines of the text edge list at `path` say, before any work: the job's
-/// fingerprint and, when `summary`, the headline and summary of `docs/ux-contract.md`
-/// § 3.4 as text. Without `summary` the input is not sampled: the read samples it.
+/// The job of a read of the text edge list at `path`, from its first lines, before any
+/// work: its fingerprint (`docs/ux-contract.md` G-19).
 #[pyfunction]
 #[pyo3(signature = (path, *, out, source, target, weight, time, directed, self_loops, duplicates,
-                    ids, summary))]
+                    ids))]
 #[expect(clippy::too_many_arguments, reason = "the keywords of eg.read")]
 pub(crate) fn inspect(
     py: Python<'_>,
@@ -223,39 +222,20 @@ pub(crate) fn inspect(
     self_loops: &str,
     duplicates: &str,
     ids: &str,
-    summary: bool,
-) -> PyResult<(String, String)> {
+) -> PyResult<String> {
     let columns = [source, target, weight, time];
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let ask = Ask::new(path, out, columns, directed, [self_loops, duplicates, ids]);
-    let opened = open_input(&ask).map_err(|e| e.into_err(py))?;
-    if !summary {
-        return Ok((opened.job, String::new()));
-    }
-    let reader = &opened.reader;
-    let (sample, exact) =
-        everygraph_host::sample(reader).map_err(|e| error::text(&ask.path, e).into_err(py))?;
-    let input = render::Input::of(
-        name,
-        opened.identity.bytes,
-        reader.layout(),
-        (sample.rows, exact),
-        &opened.graph,
-        opened.from,
-    );
-    Ok((
-        opened.job,
-        crate::text::python(&[render::Event::Input(&input)]),
-    ))
+    Ok(open_input(&ask).map_err(|e| e.into_err(py))?.job)
 }
 
 /// Reads the text edge list at `path`; the arguments are those of the package's
-/// `everygraph.read`, already checked by it. Returns the graph and what was read.
+/// `everygraph.read`, already checked by it, and with `summary` the read sends the
+/// headline and summary of its input first, from the sample its build plans with.
+/// Returns the graph and what was read.
 #[pyfunction]
 #[pyo3(signature = (path, *, out, source, target, weight, time, directed, self_loops, duplicates,
-                    ids, memory, memory_from, threads, temp_dir, temp_from, overwrite, on_event))]
+                    ids, memory, memory_from, threads, temp_dir, temp_from, overwrite, summary,
+                    on_event))]
 #[expect(clippy::too_many_arguments, reason = "the keywords of eg.read")]
 pub(crate) fn read<'py>(
     py: Python<'py>,
@@ -275,6 +255,7 @@ pub(crate) fn read<'py>(
     temp_dir: Option<PathBuf>,
     temp_from: &str,
     overwrite: bool,
+    summary: bool,
     on_event: Bound<'py, PyAny>,
 ) -> PyResult<(Graph, Bound<'py, PyDict>)> {
     let columns = [source, target, weight, time];
@@ -289,6 +270,7 @@ pub(crate) fn read<'py>(
         temp_dir,
         temp_from: crate::kernels::origin(temp_from),
         overwrite,
+        summary,
     };
     let untracked = everygraph_core::untracked::Measure::start();
     let left = Mutex::new(None);
@@ -373,6 +355,8 @@ struct Run {
     /// when it is not given.
     temp_from: Origin,
     overwrite: bool,
+    /// The read sends the summary of its input (`Event::Input`).
+    summary: bool,
 }
 
 impl Run {
@@ -452,6 +436,32 @@ fn make(
     if events.stopped() {
         return Err(stopped());
     }
+    let reader = &opened.reader;
+    // A plain input is sampled once: for its summary, which a read always prints
+    // (P-3), and for the plan of its build. A compressed one is sampled once its plain
+    // copy is written, which is part of `reading`.
+    let sampled = if run.summary {
+        let sample = Sample::of(reader).map_err(|e| error::text(input, e))?;
+        let (estimate, exact) = everygraph_host::rows(reader, sample);
+        let rows = (estimate.rows, exact);
+        let name = input
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let summary = render::Input::of(
+            name,
+            opened.identity.bytes,
+            reader.layout(),
+            rows,
+            &opened.graph,
+            opened.from,
+        );
+        events.send(Event::Input(crate::text::python(&[render::Event::Input(
+            &summary,
+        )])));
+        Some(sample)
+    } else {
+        None
+    };
     // What is in the way of a file the build may write: the cache is opened, anything
     // else refused, unless `overwrite`. For an undecided target the refusal waits until
     // the plain size says a file is made.
@@ -503,11 +513,12 @@ fn make(
         events,
         left,
     };
-    let reader = &opened.reader;
     // A plain input is planned and admitted before any work, and its plan is sent once
-    // its job says which phases it keeps (G-16, P-12). A compressed one is sampled once
-    // its plain copy is written, which is part of `reading`.
-    let sample = Sample::of(reader).map_err(|e| error::text(input, e))?;
+    // its job says which phases it keeps (G-16, P-12).
+    let sample = match sampled {
+        Some(sample) => sample,
+        None => Sample::of(reader).map_err(|e| error::text(input, e))?,
+    };
     let admitted = match (&sample, &opened.target) {
         (Some(sample), Target::File(out)) => Some(build.admit(sample, Output::File(out), &[])?),
         (Some(sample), _) => Some(build.admit(sample, Output::Memory, &[])?),
@@ -522,9 +533,9 @@ fn make(
                 build.send(admitted, target, &[]);
             }
             return Err(match e {
-                native::JobError::Busy(_) => Failure::new("EverygraphError")
-                    .text("message", "Another run of this job is in progress.")
-                    .into(),
+                native::JobError::Busy(_) => {
+                    Failure::new("EverygraphError").text("kind", "busy").into()
+                }
                 native::JobError::Io { path, error } => Fail::Os(error, path.display().to_string()),
                 native::JobError::Stopped(kept) => {
                     *left.lock().unwrap_or_else(PoisonError::into_inner) = Some(kept);

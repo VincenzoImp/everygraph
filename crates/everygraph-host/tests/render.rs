@@ -86,7 +86,32 @@ fn messages() -> Vec<message::Message> {
         message::changed("transfers.csv"),
         message::invalid_keys("t.csv", &["0x1".to_owned()], 3, &call),
         message::column_clash("t.csv", "edges", &call),
+        message::unknown_node("zz", "g.eg", Some((2, 3))),
+        message::unknown_column("t.csv", "it has no column named x", "x", Some("a, b")),
+        message::unreadable("t.csv", "it has no bytes"),
+        message::busy(),
+        message::internal("Cannot start the threads: no memory."),
     ]);
+    for surface in [Surface::Command, Surface::Python] {
+        let reason = "there is no direction to use";
+        let ways = vec![Way::new(
+            "leave out --strong",
+            "g.components()",
+            "the components",
+        )];
+        out.push(message::unsupported(
+            surface,
+            "components",
+            "g.eg",
+            reason,
+            ways,
+        ));
+        out.push(message::weight_unsupported(surface, "pagerank", "w", &call));
+        out.push(message::process(
+            surface,
+            &shortfall(Some(61_000_000_000), false),
+        ));
+    }
     out
 }
 
@@ -468,4 +493,40 @@ fn a_budget_above_the_machine_names_the_variable() {
 Nothing was changed.
 "
     );
+}
+
+/// An operation is long exactly when its counted work reaches `B_PLAN` (§ 1, P-3), on
+/// both surfaces through this one function: the bytes of text a build reads, a
+/// compressed input at the model's plain size, and the bytes of edges the phases of an
+/// operation on a graph read, a phase with no bound on its passes counting one pass.
+/// Swept just below, at and above the threshold, and with sums that would overflow.
+#[test]
+fn an_operation_is_long_from_its_counted_work() {
+    use everygraph_host::MODEL_COMPRESSION_RATIO;
+    use everygraph_host::render::{B_PLAN, long};
+
+    for work in [0, 1, B_PLAN - 1, B_PLAN, B_PLAN + 1, u64::MAX] {
+        let plain = json!({"input": {"bytes": work, "compression": "none"}});
+        assert_eq!(long(&plain), work >= B_PLAN, "{plain}");
+        let packed = work / MODEL_COMPRESSION_RATIO;
+        let gzip = json!({"input": {"bytes": packed, "compression": "gzip"}});
+        assert_eq!(
+            long(&gzip),
+            packed.saturating_mul(MODEL_COMPRESSION_RATIO) >= B_PLAN,
+            "{gzip}"
+        );
+        // Two phases that read half each, and two with no bound that read the working
+        // bytes once each.
+        let half = work / 2;
+        let read = json!({"value": half});
+        let bounded = json!({"regime": {"working_bytes": 1},
+                             "phases": [{"bytes_read": read}, {"bytes_read": {"value": work - half}}]});
+        assert_eq!(long(&bounded), work >= B_PLAN, "{bounded}");
+        let open = json!({"regime": {"working_bytes": half}, "phases": [{}, {}]});
+        assert_eq!(long(&open), half.saturating_mul(2) >= B_PLAN, "{open}");
+    }
+    // A phase served by a kept result reads nothing.
+    let kept =
+        json!({"regime": {"working_bytes": B_PLAN}, "phases": [{"bytes_read": {"value": 0}}]});
+    assert!(!long(&kept));
 }

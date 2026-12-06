@@ -76,8 +76,11 @@ pub(crate) fn process_budget(py: Python<'_>, bytes: Option<u64>) -> PyResult<Opt
     }
     let default = || crate::machine_memory().map(|(_, _, default)| default);
     let bytes = bytes.or_else(default).unwrap_or(NO_LIMIT);
-    let root = planner::process_ledger(bytes, everygraph_io::PAGES)
-        .map_err(|refused| error::budget(&refused, bytes).into_err(py))?;
+    let root = planner::process_ledger(bytes, everygraph_io::PAGES).map_err(|refused| {
+        error::budget(&refused, bytes)
+            .text("kind", "process")
+            .into_err(py)
+    })?;
     Ok(limit(ROOT.get_or_init(|| root)))
 }
 

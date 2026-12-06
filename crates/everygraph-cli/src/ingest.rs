@@ -20,6 +20,7 @@ use everygraph_core::{Budget, ByteSource, Memory, par, untracked};
 use everygraph_engine::planner;
 use everygraph_engine::run::run_json;
 use everygraph_format::container::{Container, Input, Provenance};
+use everygraph_host::message;
 use everygraph_host::render::{Event, Made, Surface, render};
 use everygraph_ingest::build::{
     self, BuildError, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
@@ -176,20 +177,20 @@ fn run(args: &Args) -> Result<u8, Failure> {
         let _ = writeln!(
             io::stderr(),
             "{}",
-            plan.text(args, &reader, err, plan.long())
+            plan.text(args, &reader, err, plan.long(args, &reader))
         );
-        return Err(plan.refusal());
+        return Err(plan.refusal(args));
     }
     // The build takes its budget from the process's ledger in one reservation (ADR 0031,
     // "Promise 2").
     let ledger =
         planner::process_ledger(plan.budget(), everygraph_io::PAGES).map_err(|refused| {
-            failure::memory("Everygraph", plan.budget(), plan.machine_memory(), &refused)
+            failure::process(plan.budget(), plan.machine_memory(), &refused, None)
         })?;
-    let (admitted, budget) = plan
-        .build
-        .admit(&ledger)
-        .map_err(|p| failure::refused(p.refusal().expect("a plan that was not admitted")))?;
+    let (admitted, budget) = plan.build.admit(&ledger).map_err(|p| {
+        let refusal = p.refusal().expect("a plan that was not admitted");
+        failure::refused(refusal, &args.input)
+    })?;
     let untracked = untracked::Measure::start();
     let threads = admitted.threads();
     let spec = Spec {
@@ -204,15 +205,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
     stop::handle().map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
     let lines = Lines::new(err.progress(args.common.plain()));
     let job = Job::open(&root, &spec, &lines).map_err(|e| match e {
-        JobError::Busy(_) => Failure::new(
-            "EverygraphError",
-            "Another run of this job is in progress.".into(),
-            failure::FAILED,
-        )
-        .ways(vec![(
-            "wait for it to end, then run the same command again".into(),
-            String::new(),
-        )]),
+        JobError::Busy(_) => Failure::of(message::busy(), failure::FAILED),
         JobError::Io { path, error } => failure::io("write", &path, &error),
         // Stopped while the kept work was checked: nothing changed.
         JobError::Stopped(left) => {
@@ -228,10 +221,11 @@ fn run(args: &Args) -> Result<u8, Failure> {
             Failure::stopped(reason.status())
         }
     })?;
-    if plan.long() {
+    let long = plan.long(args, &reader);
+    if long {
         old_scratch(&root, job.dir());
     }
-    let text = plan.text(args, &reader, err, plan.long());
+    let text = plan.text(args, &reader, err, long);
     let found = job.found();
     let headline = text.lines().next().unwrap_or_default();
     let since = found.stopped.map_or(0, seconds_since);
@@ -541,7 +535,7 @@ fn dry_run(args: &Args, reader: &TextReader<FileSource>, plan: &Plan, output: &P
         style.dim("result"),
         output.display()
     ));
-    let refusal = (!plan.fits()).then(|| plan.refusal());
+    let refusal = (!plan.fits()).then(|| plan.refusal(args));
     if args.common.json {
         let _ = io::stderr().write_all(text.as_bytes());
         let document = plan.document(args, reader);
@@ -615,7 +609,7 @@ impl Run<'_> {
                 return Failure::stopped(reason.status());
             }
             WriteError::Build(e) => match self.refused.get() {
-                Some(refusal) => failure::refused(refusal),
+                Some(refusal) => failure::refused(refusal, &self.args.input),
                 None => failure::build(
                     &self.args.input,
                     self.plan.budget(),

@@ -191,3 +191,63 @@ def test_a_small_budget_plans_the_same_regime_on_both_surfaces(tmp_path, directe
     assert budget and all(p["regime"]["name"] != "in_memory" for p in budget), \
         [(p["operation"], p["regime"]["name"]) for p in plans]
     assert all(p["budget"]["threads"] == THREADS for p in budget)
+
+
+def test_each_error_is_the_same_error_on_both_surfaces(tmp_path):
+    """A column the input lacks, a node the graph lacks, an operation the graph cannot
+    run and a weight column it cannot read yet: the same class, the same particular
+    keys and the same ways forward on both surfaces, from the one catalogue
+    (`docs/api-sketch.md` § 2.7; `InvalidInput`, exit status 3, for a missing column)."""
+    (tmp_path / "w.csv").write_text("a,b,w\na,b,1\nb,c,2\n")
+    built = command(tmp_path, "ingest", "w.csv", "--weight", "w")
+    assert built.returncode == 0, built.stderr.decode()
+    g = eg.open(tmp_path / "w.eg")
+    cases = [
+        (["ingest", "w.csv", "--weight", "x", "--out", "x.eg"], 3,
+         lambda: eg.read(tmp_path / "w.csv", weight="x", out=tmp_path / "x.eg", progress=False), ["column"]),
+        (["run", "bfs", "w.eg", "zz"], 6, lambda: g.bfs("zz", progress=False), ["node"]),
+        (["run", "components", "w.eg", "--strong"], 2, lambda: g.components(strong=True, progress=False),
+         ["operation", "reason"]),
+        (["run", "pagerank", "w.eg"], 2, lambda: g.pagerank(progress=False), ["operation", "reason"]),
+    ]
+    for words, status, call, keys in cases:
+        done = command(tmp_path, *words, "--json")
+        assert done.returncode == status, (words, done.stderr.decode())
+        by_command = json.loads(done.stdout)
+        with pytest.raises(eg.EverygraphError) as raised:
+            call()
+        by_python = raised.value.to_dict()
+        assert by_command["error"] == by_python["error"], words
+        assert [by_command[k] for k in keys] == [by_python[k] for k in keys], words
+        assert [w["command"] for w in by_command["ways_forward"]] == \
+            [w["command"] for w in by_python["ways_forward"]], words
+
+
+def test_a_long_operation_prints_the_same_plan_block_on_both_surfaces(tmp_path, capsys):
+    """An operation whose counted work reaches `B_PLAN` (here a bound of 10^8
+    passes over the edges) prints its plan block, then its phase line, on both surfaces;
+    a short one prints neither (P-3). The free figures, read at two moments, are left
+    out."""
+    (tmp_path / "g.txt").write_text(EDGES)
+    assert command(tmp_path, "ingest", "g.txt").returncode == 0
+    for copy in ("py.eg", "short.eg"):
+        shutil.copy(tmp_path / "g.eg", tmp_path / copy)
+    labels = ["  machine   ", "  budget    ", "  plan      ", "  needs     "]
+
+    def block(text: str) -> tuple[list[str], list[str]]:
+        """The `plan` and `needs` lines in the symbols of the plain rendering, and the
+        labels of the plan block."""
+        lines = text.replace(" | ", " · ").replace(" - ", " — ").splitlines()
+        return [line for line in lines if line[:12] in labels[2:]], [line[:12] for line in lines if line[:12] in labels]
+
+    short = command(tmp_path, "run", "pagerank", "short.eg", "--memory", BUDGET)
+    assert short.returncode == 0 and block(short.stderr.decode())[1] == [], short.stderr.decode()
+    by_command = command(tmp_path, "run", "pagerank", "g.eg", "--max-iter", "100000000", "--memory", BUDGET)
+    assert by_command.returncode == 0, by_command.stderr.decode()
+    text = by_command.stderr.decode()
+    assert block(text)[1] == labels and "pagerank " in text.splitlines()[6], text
+    capsys.readouterr()
+    eg.open(tmp_path / "py.eg").pagerank(max_iter=100_000_000, memory=BUDGET)
+    python = capsys.readouterr().err
+    assert block(python)[1] == labels, python
+    assert block(text)[0] == [line.replace("py.eg", "g.eg") for line in block(python)[0]]

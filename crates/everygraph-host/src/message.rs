@@ -165,7 +165,7 @@ pub const MEMORY_VARIABLE: &str = "EVERYGRAPH_MEMORY";
 /// A step that the budget could not hold: a reservation the ledger refused.
 #[derive(Clone, Copy, Debug)]
 pub struct Shortfall<'a> {
-    /// What asked: `The build`, `pagerank`.
+    /// What asked, as the surface names it: `The build`, `pagerank`, `pagerank()`.
     pub subject: &'a str,
     /// What the step holds.
     pub step: &'a str,
@@ -238,16 +238,7 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
         );
         ways.push(Way::phrase(&phrase, ""));
     }
-    let held = s
-        .held_elsewhere
-        .filter(|&(held, _)| held > 0)
-        .map(|(held, process)| {
-            format!(
-                "Other graphs and calls of this process hold {} of its budget of {}.",
-                size(held),
-                size(process)
-            )
-        });
+    let held = held_elsewhere(s.held_elsewhere);
     let (headline, why) = match surface {
         Surface::Command => (
             "Not enough memory for this step.".to_owned(),
@@ -279,7 +270,7 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
             );
             (
                 format!(
-                    "{}() needs {} for {}; the budget is {}.",
+                    "{} needs {} for {}; the budget is {}.",
                     s.subject,
                     size(s.needs),
                     s.step,
@@ -521,4 +512,260 @@ pub fn unkept(surface: Surface, file: &str, why: &str) -> (String, &'static str)
             "It is returned, and is computed again next time.",
         ),
     }
+}
+
+/// The class of an error document, as one of the classes of § 6.1.
+fn class(name: &str) -> &'static str {
+    const CLASSES: [&str; 11] = [
+        "InsufficientBudget",
+        "InsufficientDisk",
+        "InvalidInput",
+        "InvalidExpression",
+        "UnknownNode",
+        "Unsupported",
+        "OutputExists",
+        "CorruptFile",
+        "IoError",
+        "UsageError",
+        "EverygraphError",
+    ];
+    CLASSES
+        .into_iter()
+        .find(|&c| c == name)
+        .unwrap_or("EverygraphError")
+}
+
+/// `reason` as a sentence: its first letter capitalized, and a full stop.
+fn sentence(reason: &str) -> String {
+    let mut chars = reason.chars();
+    let first = chars.next().map(|c| c.to_uppercase().collect::<String>());
+    format!("{}{}.", first.unwrap_or_default(), chars.as_str())
+}
+
+/// The name of `operation` as `surface` writes it: `pagerank`, `pagerank()`.
+fn named(surface: Surface, operation: &str) -> String {
+    match surface {
+        Surface::Command => operation.to_owned(),
+        Surface::Python => format!("{operation}()"),
+    }
+}
+
+/// An operation that `graph` cannot run, for `reason`, with its `ways` forward.
+#[must_use]
+pub fn unsupported(
+    surface: Surface,
+    operation: &str,
+    graph: &str,
+    reason: &str,
+    ways: Vec<Way>,
+) -> Message {
+    let headline = format!("{} cannot be done on {graph}.", named(surface, operation));
+    Message::new("Unsupported", headline)
+        .why(vec![sentence(reason)])
+        .key("operation", operation)
+        .key("reason", reason)
+        .ways(ways)
+}
+
+/// A weight column that `operation` cannot read yet: the column `column`, named or
+/// declared by the graph; `call` is the call in Python.
+#[must_use]
+pub fn weight_unsupported(surface: Surface, operation: &str, column: &str, call: &Call) -> Message {
+    let reason = "the operations do not read weight columns yet";
+    Message::new(
+        "Unsupported",
+        format!(
+            "{} cannot use the weight column {column} yet.",
+            named(surface, operation)
+        ),
+    )
+    .why(vec![sentence(reason)])
+    .key("operation", operation)
+    .key("reason", reason)
+    .ways(vec![Way::new(
+        "--no-weight",
+        &call.with("weight=False"),
+        "every connected pair counts 1",
+    )])
+}
+
+/// What the words of a plan's refusal are made from, beyond its document.
+#[derive(Clone, Copy, Debug)]
+pub struct Refused<'a> {
+    /// The engine's refusal document (§ 6.1).
+    pub document: &'a Value,
+    /// For a budget: what the plan needs, in words after the operation's name
+    /// (`needs 238 MB on 16 threads: …`).
+    pub needs: &'a str,
+    /// The edges stay on disk, whatever the budget.
+    pub on_disk: bool,
+    /// The machine has less memory in all than the least the plan needs.
+    pub beyond_machine: bool,
+    /// What the other graphs and calls of the process hold, of the process's budget.
+    pub held_elsewhere: Option<(u64, u64)>,
+    /// The operation.
+    pub operation: &'a str,
+    /// The graph, as the surface names it.
+    pub graph: &'a str,
+}
+
+/// A plan's refusal, on `surface`: its document, with the headline and why of
+/// `surface` (story 8 of `docs/api-sketch.md` for a budget in Python).
+#[must_use]
+pub fn refused(surface: Surface, r: &Refused<'_>) -> Message {
+    let d = r.document;
+    let text = |key: &str| d[key].as_str().unwrap_or_default().to_owned();
+    let mut message = Message::new(class(&text("error")), text("message")).why(vec![text("why")]);
+    if let Value::Object(keys) = d {
+        for (key, value) in keys {
+            if !matches!(
+                key.as_str(),
+                "schema" | "error" | "message" | "why" | "changed"
+            ) {
+                message = message.key(key, value.clone());
+            }
+        }
+    }
+    match (message.class, surface) {
+        ("Unsupported", _) => {
+            let reason = d["reason"].as_str().unwrap_or(&text("why")).to_owned();
+            let keys = std::mem::take(&mut message.keys);
+            let mut out = unsupported(surface, r.operation, r.graph, &reason, Vec::new());
+            for (key, value) in keys {
+                out.keys.entry(key).or_insert(value);
+            }
+            out
+        }
+        ("InsufficientBudget", Surface::Python) => {
+            let machine = d["machine_memory_bytes"].as_u64();
+            // At a checkpoint the run has counted what it needs (P-22).
+            let counted = d["when"] == "checkpoint";
+            let lead = if counted {
+                format!("{}() cannot go on: it", r.operation)
+            } else {
+                format!("{}()", r.operation)
+            };
+            message.headline = format!(
+                "{lead} {}; the budget is {}.",
+                r.needs,
+                size(d["budget_bytes"].as_u64().unwrap_or(0))
+            );
+            let mut after = Vec::new();
+            if let (Some(machine), true) = (machine, r.beyond_machine) {
+                after.push(format!(
+                    "This machine has {} of memory in all, so no budget on it is enough.",
+                    size(machine)
+                ));
+            }
+            if r.on_disk && !counted {
+                after.push("The edges stay on disk either way.".to_owned());
+            }
+            if let Some(held) = held_elsewhere(r.held_elsewhere) {
+                after.push(held);
+            }
+            message.why = if after.is_empty() {
+                Vec::new()
+            } else {
+                vec![after.join(" ")]
+            };
+            message
+        }
+        _ => message,
+    }
+}
+
+/// What the other graphs and calls of the process hold of its budget, when they hold
+/// anything (ADR 0031, "Promise 2").
+fn held_elsewhere(held: Option<(u64, u64)>) -> Option<String> {
+    held.filter(|&(held, _)| held > 0).map(|(held, process)| {
+        format!(
+            "Other graphs and calls of this process hold {} of its budget of {}.",
+            size(held),
+            size(process)
+        )
+    })
+}
+
+/// The process's own reserve that its budget cannot hold (P-21), on `surface`: the
+/// refusal of [`budget`] with `Everygraph` as its subject, whose budget Python sets
+/// with [`MEMORY_VARIABLE`]. The reserve is exact, so the smallest budget of the
+/// process is known: the reserve.
+#[must_use]
+pub fn process(surface: Surface, s: &Shortfall<'_>) -> Message {
+    let smallest = s.budget.saturating_sub(s.available).saturating_add(s.needs);
+    let mut message = budget(
+        surface,
+        &Shortfall {
+            subject: "Everygraph",
+            ..*s
+        },
+        &Call::default(),
+    );
+    for way in &mut message.ways {
+        if let Some(typed) = way.command.strip_prefix("--memory ") {
+            way.python = format!("{MEMORY_VARIABLE}={typed}");
+        }
+    }
+    message.key("smallest_budget_bytes", smallest)
+}
+
+/// An identifier that is not a node of `graph`; with `of`, the number of the
+/// identifiers given that are not, and of all given.
+#[must_use]
+pub fn unknown_node(node: &str, graph: &str, of: Option<(u64, u64)>) -> Message {
+    let why = of
+        .filter(|&(unknown, _)| unknown > 1)
+        .map(|(unknown, given)| {
+            format!(
+                "{} of the {} given are not in it.",
+                count(unknown),
+                count(given)
+            )
+        });
+    Message::new("UnknownNode", format!("{node} is not in {graph}."))
+        .why(why.into_iter().collect())
+        .key("node", node)
+        .ways(vec![Way::phrase(
+            "check the identifier: it is matched as the input wrote it",
+            "",
+        )])
+}
+
+/// A column the input does not have, or cannot have for `reason`; `header` lists the
+/// columns its header has, when it has one (`design/DECISIONS.md`, "Python's words
+/// where the contract gives none").
+#[must_use]
+pub fn unknown_column(file: &str, reason: &str, column: &str, header: Option<&str>) -> Message {
+    Message::new("InvalidInput", format!("Cannot read {file}: {reason}."))
+        .why(
+            header
+                .map(|h| format!("The header has: {h}."))
+                .into_iter()
+                .collect(),
+        )
+        .key("column", column)
+        .ways(vec![Way::phrase("name a column the header has", "")])
+}
+
+/// An input that cannot be read for `reason`, which no other entry says.
+#[must_use]
+pub fn unreadable(file: &str, reason: &str) -> Message {
+    Message::new("InvalidInput", format!("Cannot read {file}: {reason}."))
+        .ways(vec![again("correct the file")])
+}
+
+/// Another run of the same job holds its scratch directory.
+#[must_use]
+pub fn busy() -> Message {
+    Message::new("EverygraphError", "Another run of this job is in progress.")
+        .ways(vec![again("wait for it to end")])
+}
+
+/// An error of the engine that no other class describes.
+#[must_use]
+pub fn internal(what: &str) -> Message {
+    Message::new("EverygraphError", what).ways(vec![Way::phrase(
+        "report it at https://github.com/VincenzoImp/everygraph/issues",
+        "",
+    )])
 }

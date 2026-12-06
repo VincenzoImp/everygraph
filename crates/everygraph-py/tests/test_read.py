@@ -100,11 +100,14 @@ def test_a_small_compressed_input_stays_in_memory(tmp_path):
 
 def test_the_same_read_again_opens_the_cache(tmp_path, capsys):
     path = write_edges(tmp_path / "e.csv", [(1, 2), (2, 3)])
-    eg.read(path, out=tmp_path / "e.eg", progress=False)
+    eg.read(path, out=tmp_path / "e.eg")
+    # The read's summary, from the sample its build plans with, is printed once (P-3).
+    assert capsys.readouterr().err.count("  ids       ") == 1
     stamp = (tmp_path / "e.eg").stat().st_mtime_ns
     g = eg.read(path, out=tmp_path / "e.eg")
     assert (tmp_path / "e.eg").stat().st_mtime_ns == stamp
     err = capsys.readouterr().err
+    assert err.count("  ids       ") == 1, "a read that opens its cache prints its summary too"
     assert "e.eg is up to date with e.csv: opened, not rebuilt." in err
     assert f'reopen later: eg.open("{tmp_path / "e.eg"}")' in err
     assert g.num_edges == 2

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Errors of the engine, as `NativeError(class, fields)`: the class of
-//! `docs/api-sketch.md` § 2.7 and the facts its message is made from. The message comes
-//! from the catalogue the command line shares (`text::message`), or for the classes it
-//! does not hold, from the package (`everygraph/_errors.py`). Errors of the operating system
-//! are raised as Python's own `OSError` subclasses, by their kind
+//! `docs/api-sketch.md` § 2.7 and the facts its message is made from. Every message comes
+//! from the catalogue the command line shares (`text::message`). Errors of the operating
+//! system are raised as Python's own `OSError` subclasses, by their kind
 //! (`docs/api-sketch.md` § 2.7).
 
 use std::path::Path;

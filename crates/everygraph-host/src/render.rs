@@ -113,6 +113,37 @@ impl Input {
     }
 }
 
+/// An operation whose counted work reads at least this many bytes is long: it prints
+/// its plan block and its progress lines (§ 1, `B_PLAN`, and P-3; a placeholder).
+pub const B_PLAN: u64 = 1_000_000_000;
+
+/// Whether the operation of the plan document `plan` (§ 3.6) is long (§ 1, P-3): its
+/// counted work is the bytes of text a build reads (a compressed input counted as the
+/// model's plain size), or for an operation on a graph the bytes of edges its phases
+/// read, a phase with no bound on its passes counting one pass.
+#[must_use]
+pub fn long(plan: &Value) -> bool {
+    let bytes = |v: &Value| v.as_u64().unwrap_or(0);
+    let input = &plan["input"];
+    let work = if input.is_null() {
+        let once = bytes(&plan["regime"]["working_bytes"]);
+        plan["phases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| match p.get("bytes_read") {
+                Some(read) => bytes(&read["value"]),
+                None => once,
+            })
+            .fold(0, u64::saturating_add)
+    } else if input["compression"] == "none" {
+        bytes(&input["bytes"])
+    } else {
+        bytes(&input["bytes"]).saturating_mul(crate::MODEL_COMPRESSION_RATIO)
+    };
+    work >= B_PLAN
+}
+
 /// One event of an operation, as the renderer reads it (§ 4.6).
 #[derive(Clone, Copy, Debug)]
 pub enum Event<'a> {

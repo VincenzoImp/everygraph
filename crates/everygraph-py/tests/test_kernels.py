@@ -581,7 +581,7 @@ def test_a_long_call_prints_its_plan_block_first(small, monkeypatch, capsys):
 
     _, path = small
     g = eg.read(path, progress=False)
-    monkeypatch.setattr(_progress, "B_PLAN", 0)
+    monkeypatch.setattr(_progress._native, "long", lambda _: True)
     g.kcore(memory="2GB")
     lines = capsys.readouterr().err.splitlines()
     assert lines[0] == f"the graph · {eg._native.size(g._native.bytes)} · {g.num_nodes:,} nodes · {g.num_edges:,} edges"
