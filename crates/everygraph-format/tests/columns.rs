@@ -1321,6 +1321,14 @@ fn each_batch_body_starts_at_the_first_page_after_its_metadata() {
                 body.is_multiple_of(4096) && body - (at as u64) < 8192,
                 "width {width}"
             );
+            // The first page at or after the metadata: its last non-zero byte is in the
+            // page before the body.
+            let body = usize::try_from(body).unwrap();
+            let end = at + 8 + column[at + 8..body].iter().rposition(|&b| b != 0).unwrap() + 1;
+            assert!(
+                body - 4096 < end,
+                "width {width}: metadata ends at {end}, body at {body}"
+            );
         }
     }
 }
