@@ -19,7 +19,7 @@ use everygraph_core::{
     ByteSource, InsufficientBudget, MemoryAccountant, Pages, par, usize_of, widen,
 };
 
-use super::dense::{DenseBits, PURPOSE as BITMAP, RankBitmap, SetBytes, Settled};
+use super::dense::{DenseBits, Near, PURPOSE as BITMAP, RankBitmap, SetBytes, Settled};
 use super::dict::{Dictionary, Header, Repr, SectionWriters};
 use super::hash::{FINE, FINE_BITS, KeyHash, index, top_bits};
 use super::kind::{
@@ -651,21 +651,23 @@ pub fn build_dictionary<'a, Sc: Scratch>(
     let mut bitmap_refused = None;
     loop {
         let mut collector = Collector::new(column, kind, &options, accountant, scratch)?;
-        collector.counts = bitmap_refused.is_some();
-        match collect(source, &collector) {
+        if bitmap_refused.is_some() {
+            collector.count();
+        }
+        match collect(source, &mut collector) {
             Ok(()) => {}
             // A key outside 0..2^32: the hashed form, which gives the same ids. One met
             // in a count of the keys of a refused bitmap ends the bitmap in any budget:
             // the keys are read once more, for the hashed form.
-            Err(DictionaryError::NotDense) if options.dense || collector.counts => {
+            Err(DictionaryError::NotDense) if options.dense || collector.counts() => {
                 options.dense = false;
                 bitmap_refused = None;
                 continue;
             }
             // The budget does not hold the bitmap beside the blocks read. The keys are
             // read again to count them, as those of a hashed form are but for the
-            // tables, which keep the sample alone: a larger budget that holds the
-            // bitmap is then named from their count.
+            // tables, which keep the sample alone, and in a set that makes no bitmap:
+            // a larger budget that holds the bitmap is then named from what they give.
             Err(DictionaryError::Budget(e)) if told.is_none() && e.purpose == BITMAP => {
                 options.dense = false;
                 bitmap_refused = Some(e);
@@ -674,10 +676,12 @@ pub fn build_dictionary<'a, Sc: Scratch>(
             Err(e) => return Err(e),
         }
         let (read, hashed) = (collector.read(), collector.dense.is_none());
-        // The bitmap that was refused, which holds every key counted: their form.
+        // The bitmap that was refused, which holds every key counted: their form, and
+        // what the set of them holds, when the budget held the tables that count it.
         let refused = bitmap_refused.take().zip(collector.largest());
+        let counted = collector.counted();
         let formed = |keys: Collected| match refused {
-            Some((_, largest)) => keys.in_bitmap(largest),
+            Some((_, largest)) => keys.in_bitmap(largest, counted),
             None => keys,
         };
         let distinct = match collector.finish() {
@@ -693,21 +697,20 @@ pub fn build_dictionary<'a, Sc: Scratch>(
         if let Some((refusal, largest)) = refused {
             // A sketch that disagrees with its sample is not read again: the bitmap of
             // a larger budget counts the keys itself.
-            let counted = distinct.collected();
-            let counted = formed(if counted.agrees {
-                counted
-            } else {
-                counted.sure()
-            });
+            let keys = distinct.collected();
+            let keys = formed(if keys.agrees { keys } else { keys.sure() });
             drop(distinct);
-            source.collected(&counted)?;
+            source.collected(&keys)?;
             // A source that takes what it is told leaves the bitmap's refusal, which
-            // names the most the bitmap takes.
-            let most = DenseBits::bytes_at_most(counted.keys, largest);
+            // names what the bitmap takes: at the most, when it was not counted.
+            let most = counted.map_or_else(
+                || DenseBits::bytes_at_most(keys.keys, largest),
+                |set| set.filled,
+            );
             let most = InsufficientBudget::new(BITMAP, most, refusal.available);
             let refusal = DictionaryError::Budget(refusal);
             return Err(
-                match replanned(source, Some(&counted), refusal, accountant) {
+                match replanned(source, Some(&keys), refusal, accountant) {
                     DictionaryError::Budget(e) if e.purpose == BITMAP => {
                         DictionaryError::Budget(most)
                     }
@@ -813,9 +816,14 @@ fn detect_from(source: &dyn KeySource) -> Result<(KeyKind, bool), DictionaryErro
 
 fn collect<Sc: Scratch>(
     source: &dyn KeySource,
-    collector: &Collector<'_, Sc>,
+    collector: &mut Collector<'_, Sc>,
 ) -> Result<(), DictionaryError> {
     source.begin()?;
+    // A count takes its set from what the source leaves of the budget.
+    if let Some(counting) = &mut collector.counting {
+        counting.set = DenseBits::counting(collector.accountant).ok();
+    }
+    let collector = &*collector;
     let stop = AtomicBool::new(false);
     // The error of the first chunk that failed: one slot, however many chunks there are.
     let failed: Mutex<Option<(usize, DictionaryError)>> = Mutex::new(None);
@@ -938,12 +946,22 @@ pub struct Collector<'a, Sc: Scratch> {
     dense: Option<DenseBits<'a>>,
     /// Keys at or above this end the bitmap ([`BuildOptions::max_keys`]).
     dense_limit: u64,
-    /// Whether the pass counts the keys of a bitmap that the budget refused: the
-    /// workers follow the largest key ([`Collector::largest`]), end at one the bitmap
-    /// does not hold, and keep in their tables the keys of the sample alone: the count
-    /// needs no other, and a table of every key would write every key read to the
-    /// scratch.
-    counts: bool,
+    /// The pass counts the keys of a bitmap that the budget refused: the workers
+    /// follow the largest key ([`Collector::largest`]), end at one the bitmap does not
+    /// hold, and keep in their tables the keys of the sample alone: the count needs no
+    /// other, and a table of every key would write every key read to the scratch. The
+    /// keys are set in a set that counts ([`DenseBits::counting`]) while the budget
+    /// holds it.
+    counting: Option<Counting<'a>>,
+}
+
+/// The count of the keys of a refused bitmap.
+struct Counting<'a> {
+    /// The set that counts, made once the source holds what it reads in, if the budget
+    /// then held its first block.
+    set: Option<DenseBits<'a>>,
+    /// Whether the budget refused it a block: it then counts no more.
+    refused: AtomicBool,
 }
 
 impl<Sc: Scratch> std::fmt::Debug for Collector<'_, Sc> {
@@ -1138,8 +1156,28 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             base,
             dense,
             dense_limit,
-            counts: false,
+            counting: None,
         })
+    }
+
+    /// From here on the pass counts the keys of a bitmap that the budget refused.
+    fn count(&mut self) {
+        self.counting = Some(Counting {
+            set: None,
+            refused: AtomicBool::new(false),
+        });
+    }
+
+    fn counts(&self) -> bool {
+        self.counting.is_some()
+    }
+
+    /// What the set of the keys counted holds, when the budget held the set that counts
+    /// them to the end; the set is given back.
+    fn counted(&mut self) -> Option<SetBytes> {
+        let counting = self.counting.take()?;
+        let set = counting.set.filter(|_| !counting.refused.into_inner())?;
+        Some(set.counted())
     }
 
     /// A worker for the calling thread: an idle one, the first one, a new one while
@@ -1251,7 +1289,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         st: &mut WorkerState<'a, Sc::Writer>,
     ) -> Result<(), DictionaryError> {
         match refused {
-            DictionaryError::Budget(_) if self.give_room(st) => dense.set(bit),
+            DictionaryError::Budget(_) if self.give_room(st) => dense.set(bit, &mut None),
             refused => Err(refused),
         }
     }
@@ -1261,6 +1299,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         Worker {
             collector: self,
             state: Some(state),
+            near: None,
         }
     }
 
@@ -1432,7 +1471,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             sample,
             _sample_memory: sample_memory,
             sketch,
-            dense: self.dense.map(DenseBits::settle),
+            dense: self.dense.map(DenseBits::settle).transpose()?,
             invalid,
         })
     }
@@ -1443,6 +1482,8 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
 pub struct Worker<'c, 'a, Sc: Scratch> {
     collector: &'c Collector<'a, Sc>,
     state: Option<WorkerState<'a, Sc::Writer>>,
+    /// Where this thread set its last key of a bitmap.
+    near: Option<Near<'c>>,
 }
 
 impl<Sc: Scratch> std::fmt::Debug for Worker<'_, '_, Sc> {
@@ -1518,17 +1559,23 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
             else {
                 return Err(DictionaryError::NotDense);
             };
-            if let Err(refused) = dense.set(bit) {
+            if let Err(refused) = dense.set(bit, &mut self.near) {
                 c.set_again(dense, bit, refused, st)?;
             }
             return Ok(Added::Kept);
         }
-        if c.counts {
+        if let Some(counting) = &c.counting {
             let Some(bit) = dense_index(c.column, norm).filter(|&b| u64::from(b) < c.dense_limit)
             else {
                 return Err(DictionaryError::NotDense);
             };
             st.largest = st.largest.max(Some(bit));
+            if let Some(set) = &counting.set
+                && !counting.refused.load(Ordering::Relaxed)
+                && set.set(bit, &mut self.near).is_err()
+            {
+                counting.refused.store(true, Ordering::Relaxed);
+            }
         }
         Self::insert(c, st, position, norm)?;
         Ok(Added::Kept)
@@ -1557,7 +1604,7 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
         let hash = KeyHash::of(norm, c.seed);
         let len = widen(norm.len());
         st.sketch.0.add(hash.hi, len);
-        if c.counts && hash.lo.trailing_zeros() < SAMPLE_BITS {
+        if c.counts() && hash.lo.trailing_zeros() < SAMPLE_BITS {
             st.sketch.0.count(len);
             return Ok(());
         }
@@ -1650,16 +1697,27 @@ pub struct Collected {
 enum Form {
     /// Integer keys the bitmap holds, the largest `largest`: kept as a rank bitmap where
     /// the dense rule keeps it, else hashed, its passes sized by `sample`. Their set
-    /// holds `held`; `None` when the budget refused it while the keys were read, and
-    /// they were counted without it: then it holds what that many keys can take at the
-    /// most ([`DenseBits::bytes_at_most`]).
+    /// holds `held`.
     Dense {
         largest: Option<u32>,
-        held: Option<SetBytes>,
+        held: Held,
         sample: Sampled,
     },
     /// Hashed, its passes sized by `sample`.
     Hashed { sample: Sampled },
+}
+
+/// What the set of integer keys holds, as it is known.
+#[derive(Clone, Copy, Debug)]
+enum Held {
+    /// The set, which counted its keys.
+    Set(SetBytes),
+    /// The budget refused the set while the keys were read, and they were read again
+    /// into a set that counts: what the set of them holds, their count a sketch's.
+    Counted(SetBytes),
+    /// The budget refused that set too: what that many keys can take at the most
+    /// ([`DenseBits::bytes_at_most`]).
+    AtMost,
 }
 
 impl Collected {
@@ -1697,7 +1755,7 @@ impl Collected {
     pub fn likely(&self) -> bool {
         let hashed = match self.form {
             Form::Dense { largest, held, .. } => {
-                held.is_none() || !dense_enough(self.keys, largest)
+                !matches!(held, Held::Set(_)) || !dense_enough(self.keys, largest)
             }
             Form::Hashed { .. } => true,
         };
@@ -1706,15 +1764,15 @@ impl Collected {
 
     /// These keys, of a hashed form, as keys that the bitmap of integer keys holds, the
     /// largest `largest`, which the budget refused while they were read: the form they
-    /// take in a budget that holds it.
-    fn in_bitmap(&self, largest: u32) -> Self {
+    /// take in a budget that holds it, their set holding `counted` when it was counted.
+    fn in_bitmap(&self, largest: u32, counted: Option<SetBytes>) -> Self {
         let sample = match self.form {
             Form::Dense { sample, .. } | Form::Hashed { sample } => sample,
         };
         Self {
             form: Form::Dense {
                 largest: Some(largest),
-                held: None,
+                held: counted.map_or(Held::AtMost, Held::Counted),
                 sample,
             },
             ..*self
@@ -1778,9 +1836,11 @@ impl Collected {
                 sample,
             } => {
                 let max = largest.unwrap_or(0);
-                let counted = held.is_some();
-                let held =
-                    held.unwrap_or_else(|| SetBytes::at_most(DenseBits::bytes_at_most(keys, max)));
+                let counted = matches!(held, Held::Set(_));
+                let held = match held {
+                    Held::Set(held) | Held::Counted(held) => held,
+                    Held::AtMost => SetBytes::at_most(DenseBits::bytes_at_most(keys, max)),
+                };
                 let kept = (
                     RankBitmap::bytes(DenseBits::words_through(max)),
                     bitmap_least(held, max),
@@ -1876,7 +1936,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
                 layout: self.layout,
                 form: Form::Dense {
                     largest,
-                    held: Some(dense.held()),
+                    held: Held::Set(dense.held()),
                     sample,
                 },
             };

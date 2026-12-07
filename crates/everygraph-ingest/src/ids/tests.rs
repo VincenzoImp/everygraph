@@ -1682,23 +1682,31 @@ impl KeySource for Blocks<'_> {
 /// A bitmap of integer keys that the budget does not hold beside the blocks read is not
 /// refused with the bitmap's own words: the keys are read again and counted as those of
 /// a hashed form are, and the source is told once what they take in a bitmap, at the
-/// most; its refusal ends the build. 60,000 keys 65,536 apart, and 300,000 that are 4,
-/// 48 and 100 apart (the dense rule keeps the first and the third bitmap), each read
-/// twice, in a budget that leaves the room of one worker beside the blocks. The count
+/// most; its refusal ends the build. 60,000 keys 65,536 apart, 300,000 that are 4, 48
+/// and 100 apart (the dense rule keeps the first and the third bitmap), and 300,000 of
+/// which half are 4 apart and half 2,000, each read twice, in a budget that leaves the
+/// room of one worker beside the blocks. The count
 /// spills the keys of its sample alone, in one run: it writes no other key. What the
 /// source is told bounds what the bitmap tells in a budget that holds it, piece by
 /// piece; in the least each names, the dictionary is built, the source told the bitmap's
 /// count. A source that accepts what it is told is refused in the bitmap's name, with
-/// the most it takes. With one key the bitmap cannot hold among them, the hashed form is
+/// the most it takes; with room for the tables of a set that counts, what the bitmap
+/// holds, exactly. With one key the bitmap cannot hold among them, the hashed form is
 /// built in the first budget, from one more read.
 #[test]
 fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
     let options = BuildOptions::default();
-    for step in [65_536_u64, 4, 48, 100] {
+    for step in [65_536_u64, 4, 48, 100, 0] {
         let n = if step == 65_536 { 60_000 } else { 300_000 };
-        let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n * step;
-        let keys: Vec<u64> = (0..n).map(|i| i * step).chain((0..n).map(spread)).collect();
-        let held = dict::bitmap_tried(&(0..n).map(|i| i * step).collect::<Vec<_>>());
+        // `step` apart; or half of them 4 apart, in bitmaps, then half 2,000 apart, in
+        // tables.
+        let key = |i: u64| match step {
+            0 => 4 * i.min(n / 2) + 2_000 * i.saturating_sub(n / 2),
+            step => i * step,
+        };
+        let spread = |i: u64| key(i.wrapping_mul(2_654_435_761) % n);
+        let keys: Vec<u64> = (0..n).map(key).chain((0..n).map(spread)).collect();
+        let held = dict::bitmap_tried(&(0..n).map(key).collect::<Vec<_>>());
         let passes = hashed_least(&KeyLengths::uniform(n, 8));
         let build = |keys: &[u64], room: u64, beside: u64, refuse| {
             let budget = Budget::new(room);
@@ -1762,6 +1770,29 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
                 if e.purpose == "id dictionary dense bitmap" && e.needed >= held.filled),
             "{step}: {failed:?}"
         );
+        // With room beside the worker for a table a range, which the bitmaps of these
+        // keys do not fit in, the count tells what their set holds, not what it may
+        // hold at the most: the least the bitmap itself names while the keys are read,
+        // and its bytes in the bitmap's refusal.
+        let mut ranges: Vec<u64> = (0..n).map(|i| key(i) >> 16 << 16).collect();
+        ranges.dedup();
+        let tables = dict::bitmap_tried(&ranges);
+        if tables.filled < held.filled {
+            let beside = passes.collecting + tables.filled;
+            let (failed, told, counted, _) = build(&keys, small + tables.filled, beside, |_| true);
+            assert!(failed.is_err() && told.len() == 1, "{step}: {failed:?}");
+            assert_eq!(counted[0].needs().1.collecting, working.collecting, "{step}");
+            // The bound is the set's own where every range is a bitmap, and many times
+            // it where most are tables.
+            let over = bounds.collecting - working.collecting;
+            assert!(if step == 0 { over > 10 * held.filled } else { over == 0 }, "{step}: {over}");
+            let (failed, ..) = build(&keys, small + tables.filled, beside, |_| false);
+            assert!(
+                matches!(&failed, Err(DictionaryError::Budget(e))
+                    if e.purpose == "id dictionary dense bitmap" && e.needed == held.filled),
+                "{step}: {failed:?}"
+            );
+        }
         let mut ends = keys;
         ends.push(1 << 32);
         let (built, ..) = build(&ends, small, passes.collecting, |_| false);

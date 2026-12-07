@@ -15,9 +15,14 @@
 //! an array that grows, as Roaring's is, because safe code cannot free a block that
 //! other threads read without a lock they all take. So a table is small (260 bytes),
 //! and a container that becomes a bitmap keeps it until every key is set: then the set
-//! is settled ([`DenseBits::settle`]), which gives those tables back, and read
-//! ([`Settled`]). What the set holds follows from its keys alone
-//! ([`DenseBits::bytes_holding`], [`DenseBits::bytes_at_most`]).
+//! is settled ([`DenseBits::settle`]), which gives those tables back and keeps the
+//! place of a container in two cells of 8 bytes, and read ([`Settled`]). What the set
+//! holds follows from its keys alone ([`DenseBits::bytes_holding`],
+//! [`DenseBits::bytes_at_most`]).
+//!
+//! A set can also count ([`DenseBits::counting`]): it makes no bitmap, and a table
+//! that would have one says so. It then holds 260 bytes a range, and tells what the set
+//! of the same keys holds ([`DenseBits::counted`]).
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
@@ -33,9 +38,10 @@ use super::scratch::Reservation;
 const CONTAINER_BITS: u32 = 16;
 const WORDS: usize = 1 << (CONTAINER_BITS - 6);
 const CONTAINERS: usize = 1 << (32 - CONTAINER_BITS);
-/// The containers are made in groups of this many (2^22 keys), a group when first
-/// touched: keys in a narrow range take a narrow table of groups.
-const GROUP: usize = 64;
+/// The containers are made in groups of this many (2^25 keys), a group when first
+/// touched: keys below 2^25 are all in the first one, which a thread that sets keys
+/// finds without the table of groups ([`Near`]).
+const GROUP: usize = 512;
 /// Slots of a container's table.
 const SLOTS: usize = 128;
 /// The most keys a container holds in its table alone: three quarters of its slots, so
@@ -46,6 +52,10 @@ const BITMAP_BYTES: u64 = size_of::<Bitmap>() as u64;
 const GROUP_BYTES: u64 = size_of::<Group>() as u64;
 /// What the set holds before any key: the table of its groups.
 const EMPTY: u64 = (CONTAINERS / GROUP * size_of::<OnceLock<Box<Group>>>()) as u64;
+/// The same once the set is settled: a cell of 8 bytes for a group, and two for a
+/// container, its table and its bitmap.
+const KEPT_BYTES: u64 = size_of::<Kept>() as u64;
+const EMPTY_SETTLED: u64 = (CONTAINERS / GROUP * size_of::<Option<Box<Kept>>>()) as u64;
 
 pub(super) const PURPOSE: &str = "id dictionary dense bitmap";
 
@@ -139,9 +149,17 @@ impl Table {
         }
     }
 
-    /// The slots written.
+    /// The slots written; more than [`TABLE_KEYS`] in a table that says it has more
+    /// keys than it holds ([`say_more`](Self::say_more)).
     fn len(&self) -> usize {
         usize::from(self.keys.load(Ordering::Acquire))
+    }
+
+    /// Says that the range has more keys than the table holds alone: in a set that
+    /// counts, which makes no bitmap for them.
+    fn say_more(&self) {
+        let more = u16::try_from(TABLE_KEYS + 1).expect("below 2^16");
+        self.keys.fetch_max(more, Ordering::AcqRel);
     }
 
     /// The keys of the table in increasing order, and how many they are. Slots written
@@ -176,6 +194,26 @@ impl Group {
     fn new() -> Box<Self> {
         Box::new(Self(std::array::from_fn(|_| Container::default())))
     }
+}
+
+/// The group a thread set its last key in: the next key of the same group is set
+/// without a look at the table of groups.
+#[derive(Clone, Copy)]
+pub(crate) struct Near<'s> {
+    number: usize,
+    group: &'s Group,
+}
+
+impl std::fmt::Debug for Near<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Near").field("group", &self.number).finish()
+    }
+}
+
+/// The containers of a group once the set is settled: each its table or its bitmap.
+struct Kept {
+    bitmaps: [Option<Box<Bitmap>>; GROUP],
+    tables: [Option<Box<Table>>; GROUP],
 }
 
 /// The keys a container holds, as it holds them.
@@ -213,6 +251,8 @@ pub(crate) struct DenseBits<'a> {
     groups: Vec<OnceLock<Box<Group>>>,
     /// What the set holds. A block is made under this lock: one at a time.
     held: Mutex<Reservation<'a>>,
+    /// Whether the set counts: it makes no bitmap ([`DenseBits::counting`]).
+    counts: bool,
 }
 
 impl std::fmt::Debug for DenseBits<'_> {
@@ -250,7 +290,33 @@ impl<'a> DenseBits<'a> {
         Ok(Self {
             groups: (0..CONTAINERS / GROUP).map(|_| OnceLock::new()).collect(),
             held,
+            counts: false,
         })
+    }
+
+    /// An empty set that counts: it takes keys as a set does, but makes no bitmap. A
+    /// range whose table has no room for a key says that it has more, so the set holds
+    /// its groups and a table a range, and [`counted`](Self::counted) tells what a set
+    /// of the same keys holds.
+    pub(crate) fn counting(accountant: &'a dyn MemoryAccountant) -> Result<Self, DictionaryError> {
+        Ok(Self {
+            counts: true,
+            ..Self::new(accountant)?
+        })
+    }
+
+    /// What a set of the keys counted holds: the containers of a set that counts, each
+    /// with its keys, or one more than a table holds.
+    pub(crate) fn counted(&self) -> SetBytes {
+        debug_assert!(self.counts, "a set that counts");
+        let containers = self.groups.iter().enumerate().flat_map(|(g, group)| {
+            let tables = group.get().into_iter().flat_map(|group| &group.0);
+            tables.enumerate().filter_map(move |(c, container)| {
+                let keys = container.table.get()?.len();
+                Some((g * GROUP + c, keys.min(TABLE_KEYS + 1)))
+            })
+        });
+        Self::bytes_holding(containers)
     }
 
     /// The block of `cell`, made by `new` if there is none: reserved, then allocated,
@@ -268,19 +334,34 @@ impl<'a> DenseBits<'a> {
         Ok(cell.get_or_init(new))
     }
 
-    /// Marks `key` as present.
+    /// Marks `key` as present. `near` is the caller's, for the keys it sets: the group
+    /// of its last one.
     ///
     /// # Errors
     ///
     /// [`DictionaryError::Budget`], for [`PURPOSE`], when the budget does not hold the
     /// block the key needs; the set keeps the keys it has.
-    pub(crate) fn set(&self, key: u32) -> Result<(), DictionaryError> {
+    pub(crate) fn set<'s>(
+        &'s self,
+        key: u32,
+        near: &mut Option<Near<'s>>,
+    ) -> Result<(), DictionaryError> {
         let at = index(u64::from(key));
         let (number, low) = (at >> CONTAINER_BITS, at & ((1 << CONTAINER_BITS) - 1));
-        let group = &self.groups[number / GROUP];
-        let group = match group.get() {
-            Some(group) => group,
-            None => self.made(group, Group::new)?,
+        let group = match near {
+            Some(near) if near.number == number / GROUP => near.group,
+            _ => {
+                let cell = &self.groups[number / GROUP];
+                let group = match cell.get() {
+                    Some(group) => group,
+                    None => self.made(cell, Group::new)?,
+                };
+                *near = Some(Near {
+                    number: number / GROUP,
+                    group,
+                });
+                group
+            }
         };
         let container = &group.0[number % GROUP];
         if let Some(bitmap) = container.bitmap.get() {
@@ -296,6 +377,10 @@ impl<'a> DenseBits<'a> {
             // beside the bitmap: also a key set again after its bitmap was refused.
             Put::Held | Put::Added if table.len() <= TABLE_KEYS => return Ok(()),
             Put::Held | Put::Added | Put::Full => {}
+        }
+        if self.counts {
+            table.say_more();
+            return Ok(());
         }
         // More keys than the table holds alone. The bitmap is made empty: it gets a key
         // of the table when the key is next set, or when the set is settled.
@@ -313,28 +398,61 @@ impl<'a> DenseBits<'a> {
         lock(&self.held).bytes()
     }
 
-    /// Ends the setting of keys: gives back the table of every container that has its
-    /// bitmap, its keys set there, and returns the set to read.
-    pub(crate) fn settle(mut self) -> Settled<'a> {
-        let held = self.held.get_mut().unwrap_or_else(PoisonError::into_inner);
-        let filled = held.bytes();
-        let mut given = 0;
-        for group in self.groups.iter_mut().filter_map(OnceLock::get_mut) {
-            for container in &mut group.0 {
-                let Some(bitmap) = container.bitmap.get() else {
-                    continue;
-                };
-                if let Some(table) = container.table.take() {
-                    let (keys, n) = table.sorted();
-                    for &low in &keys[..n] {
-                        set_bit(bitmap, usize::from(low));
+    /// Ends the setting of keys and returns the set to read: each group in turn gets
+    /// two cells of 8 bytes a container, for its table or its bitmap, and gives back
+    /// its cells of 16; a container that has its bitmap gives back its table, its keys
+    /// set there. Each block is freed before its bytes are released.
+    ///
+    /// # Errors
+    ///
+    /// [`DictionaryError::Budget`], for [`PURPOSE`], when the budget does not hold the
+    /// new cells of one group beside the set.
+    pub(crate) fn settle(self) -> Result<Settled<'a>, DictionaryError> {
+        debug_assert!(!self.counts, "a set that counts is not read");
+        let Self {
+            groups, mut held, ..
+        } = self;
+        let held_now = held.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let filled = held_now.bytes();
+        held_now.grow(EMPTY_SETTLED)?;
+        let mut kept_groups: Vec<Option<Box<Kept>>> = Vec::with_capacity(groups.len());
+        for group in groups {
+            let Some(group) = group.into_inner() else {
+                kept_groups.push(None);
+                continue;
+            };
+            held_now.grow(KEPT_BYTES)?;
+            let mut kept = Box::new(Kept {
+                bitmaps: std::array::from_fn(|_| None),
+                tables: std::array::from_fn(|_| None),
+            });
+            let mut given = GROUP_BYTES;
+            let Group(containers) = *group;
+            for (c, container) in containers.into_iter().enumerate() {
+                let table = container.table.into_inner();
+                match container.bitmap.into_inner() {
+                    Some(bitmap) => {
+                        if let Some(table) = table {
+                            let (keys, n) = table.sorted();
+                            for &low in &keys[..n] {
+                                set_bit(&bitmap, usize::from(low));
+                            }
+                            given += TABLE_BYTES;
+                        }
+                        kept.bitmaps[c] = Some(bitmap);
                     }
-                    given += TABLE_BYTES;
+                    None => kept.tables[c] = table,
                 }
             }
+            kept_groups.push(Some(kept));
+            held_now.shrink_to(held_now.bytes() - given);
         }
-        held.shrink_to(filled - given);
-        Settled { bits: self, filled }
+        held_now.shrink_to(held_now.bytes() - EMPTY);
+        Ok(Settled {
+            groups: kept_groups,
+            held: held.into_inner().unwrap_or_else(PoisonError::into_inner),
+            filled,
+        })
     }
 
     /// Bytes the set of some keys holds, whatever the order they were set in and the
@@ -344,13 +462,13 @@ impl<'a> DenseBits<'a> {
         let mut group = None;
         let mut held = SetBytes {
             filled: EMPTY,
-            settled: EMPTY,
+            settled: EMPTY_SETTLED,
         };
         for (number, keys) in containers {
             let (mut filled, mut settled) = container_bytes(keys);
             if keys > 0 && group.replace(number / GROUP) != Some(number / GROUP) {
                 filled += GROUP_BYTES;
-                settled += GROUP_BYTES;
+                settled += KEPT_BYTES;
             }
             held.filled += filled;
             held.settled += settled;
@@ -398,7 +516,8 @@ impl<'a> DenseBits<'a> {
 /// The set once every key is set ([`DenseBits::settle`]): a container holds its keys in
 /// its table or in its bitmap, not in both.
 pub(crate) struct Settled<'a> {
-    bits: DenseBits<'a>,
+    groups: Vec<Option<Box<Kept>>>,
+    held: Reservation<'a>,
     /// Bytes the set held while its keys were set.
     filled: u64,
 }
@@ -414,17 +533,17 @@ impl Settled<'_> {
     pub(crate) fn held(&self) -> SetBytes {
         SetBytes {
             filled: self.filled,
-            settled: lock(&self.bits.held).bytes(),
+            settled: self.held.bytes(),
         }
     }
 
     /// The keys of container `number`, if it has any.
     fn keys(&self, number: usize) -> Option<Keys<'_>> {
-        let container = &self.bits.groups[number / GROUP].get()?.0[number % GROUP];
-        if let Some(bitmap) = container.bitmap.get() {
+        let group = self.groups[number / GROUP].as_ref()?;
+        if let Some(bitmap) = &group.bitmaps[number % GROUP] {
             return Some(Keys::Bitmap(bitmap));
         }
-        let (keys, n) = container.table.get()?.sorted();
+        let (keys, n) = group.tables[number % GROUP].as_ref()?.sorted();
         (n > 0).then_some(Keys::Table(keys, n))
     }
 
@@ -639,9 +758,11 @@ mod tests {
 
     /// A set filled from threads holds the keys given, once each, in the bytes its keys
     /// alone give, within their bound, and never reserved more; settled, it holds a
-    /// bitmap without its table. Its words are those of a plain bitmap, and rank and
-    /// select are inverse over them. Every thread sets every key: a table at its last
-    /// key is raced for, 200 times for each of the small sets.
+    /// bitmap without its table, and never reserved more than the new cells of one
+    /// group beside it. A set that counts the same keys from the same threads tells the
+    /// same bytes, and holds no bitmap. Its words are those of a plain bitmap, and rank
+    /// and select are inverse over them. Every thread sets every key: a table at its
+    /// last key is raced for, 200 times for each of the small sets.
     #[test]
     fn a_set_filled_from_threads_holds_its_keys_in_the_bytes_they_give() {
         let threads = std::num::NonZeroUsize::new(8).unwrap();
@@ -659,28 +780,41 @@ mod tests {
     fn filled((keys, round): (&Vec<u32>, usize)) {
         let threads = 8;
         let budget = Budget::new(1 << 30);
-        let bits = DenseBits::new(&budget).unwrap();
-        let together = std::sync::Barrier::new(threads);
-        everygraph_core::par::for_each_range(threads, std::num::NonZeroUsize::MIN, |r| {
-            together.wait();
-            let apart = (round + 1) % 2 * r.start * keys.len() / threads;
-            let from = (apart + round) % keys.len().max(1);
-            for &k in keys[from..].iter().chain(&keys[..from]) {
-                bits.set(k).unwrap();
-            }
-        });
+        let fill = |bits: &DenseBits<'_>| {
+            let together = std::sync::Barrier::new(threads);
+            everygraph_core::par::for_each_range(threads, std::num::NonZeroUsize::MIN, |r| {
+                together.wait();
+                let apart = (round + 1) % 2 * r.start * keys.len() / threads;
+                let from = (apart + round) % keys.len().max(1);
+                let mut near = None;
+                for &k in keys[from..].iter().chain(&keys[..from]) {
+                    bits.set(k, &mut near).unwrap();
+                }
+            });
+        };
         let mut sorted = keys.clone();
         sorted.sort_unstable();
         sorted.dedup();
         let (n, max) = (widen(sorted.len()), sorted.last().copied());
-        let held = DenseBits::bytes_holding(containers(&sorted));
+        let ranges = containers(&sorted);
+        let held = DenseBits::bytes_holding(ranges.iter().copied());
+        let counting = DenseBits::counting(&budget).unwrap();
+        fill(&counting);
+        assert_eq!(counting.counted(), held);
+        let tables = ranges.iter().map(|&(number, _)| (number, 1));
+        assert_eq!(counting.bytes(), DenseBits::bytes_holding(tables).filled);
+        drop(counting);
+        assert_eq!(budget.used(), 0);
+        let bits = DenseBits::new(&budget).unwrap();
+        fill(&bits);
         assert_eq!(bits.bytes(), held.filled);
         assert_eq!(budget.used(), held.filled);
         assert!(held.filled <= DenseBits::bytes_at_most(n, max.unwrap_or(0)));
-        let bits = bits.settle();
+        let bits = bits.settle().unwrap();
         assert_eq!(bits.held(), held);
         assert_eq!(budget.used(), held.settled);
-        assert_eq!(budget.peak(), held.filled);
+        let cells = EMPTY_SETTLED + if ranges.is_empty() { 0 } else { KEPT_BYTES };
+        assert!(budget.peak() <= held.filled + cells);
         assert_eq!(bits.count_and_max(), (n, max));
         // The words once for each set: they span the keys far above.
         if round > 0 {
@@ -719,10 +853,10 @@ mod tests {
             .collect();
         let budget = Budget::new(1 << 20);
         let bits = DenseBits::new(&budget).unwrap();
-        keys.iter().for_each(|&k| bits.set(k).unwrap());
+        keys.iter().for_each(|&k| bits.set(k, &mut None).unwrap());
         let held = DenseBits::bytes_holding([(0, keys.len())]);
         assert_eq!(bits.bytes(), held.filled);
-        let bits = bits.settle();
+        let bits = bits.settle().unwrap();
         assert_eq!(bits.held(), held);
         let mut seen = Vec::new();
         bits.for_each_key(0..1, |k| {
@@ -748,7 +882,7 @@ mod tests {
         let budget = Budget::new(1 << 20);
         let bits = DenseBits::new(&budget).unwrap();
         let most = u16::try_from(TABLE_KEYS).unwrap();
-        (0..most).for_each(|key| bits.set(u32::from(key)).unwrap());
+        (0..most).for_each(|key| bits.set(u32::from(key), &mut None).unwrap());
         let table = bits.groups[0].get().unwrap().0[0].table.get().unwrap();
         let Err(Some(free)) = table.find(most) else {
             panic!("no free slot");
@@ -757,31 +891,35 @@ mod tests {
         table.keys.fetch_add(1, Ordering::AcqRel);
         let held = |keys| DenseBits::bytes_holding([(0, keys)]).filled;
         assert_eq!(bits.bytes(), held(TABLE_KEYS));
-        bits.set(u32::from(most)).unwrap();
+        bits.set(u32::from(most), &mut None).unwrap();
         assert_eq!(bits.bytes(), held(TABLE_KEYS + 1));
         let all = (widen(TABLE_KEYS + 1), Some(u32::from(most)));
-        assert_eq!(bits.settle().count_and_max(), all);
+        assert_eq!(bits.settle().unwrap().count_and_max(), all);
     }
 
     /// Every range full, as identifiers from 0 fill them: the settled set, which the
     /// rank bitmap is a copy of, holds for a range its bitmap and its place in a
-    /// group, 32 B, and no table. A set that held one slot of 24 B for each of the
-    /// 65,536 ranges, touched or not, would hold more up to 48,640 ranges; the settled
-    /// set holds 32 B more for each range above them.
+    /// group, two cells of 8 B, and no table. That is less, at every count of ranges,
+    /// than a set that holds one slot of 24 B for each of the 65,536 ranges, touched or
+    /// not; a range more adds 16 B to it beside its bitmap, and a group its cells.
     #[test]
     fn a_settled_set_of_full_ranges_holds_no_table() {
         let flat = |ranges: u64| widen(CONTAINERS) * 24 + ranges * BITMAP_BYTES;
-        for ranges in [64, 5_376, 48_640, 48_704, 65_536_usize] {
-            let held = DenseBits::bytes_holding((0..ranges).map(|c| (c, 1 << CONTAINER_BITS)));
+        let full = |ranges: usize| {
+            DenseBits::bytes_holding((0..ranges).map(|c| (c, 1 << CONTAINER_BITS)))
+        };
+        for ranges in [1, GROUP, GROUP + 1, 5_376, 48_640, 48_704, CONTAINERS] {
+            let held = full(ranges);
+            let groups = widen(ranges.div_ceil(GROUP));
             let ranges = widen(ranges);
-            assert_eq!(held.filled - held.settled, ranges * TABLE_BYTES);
-            let above = ranges.saturating_sub(48_640) * 32;
-            assert!(held.settled <= flat(ranges) + above, "{ranges}");
-            assert!(
-                above == 0 || held.settled == flat(ranges) + above,
-                "{ranges}"
+            assert_eq!(held.filled - held.settled, ranges * TABLE_BYTES + 8_192 * groups + 1_024);
+            assert_eq!(
+                held.settled,
+                1_024 + groups * widen(GROUP) * 16 + ranges * BITMAP_BYTES
             );
+            assert!(held.settled < flat(ranges), "{ranges}");
         }
+        assert_eq!(flat(65_536) - full(CONTAINERS).settled, 523_264);
     }
 
     /// A table holds every key of a range up to its most, the key 0 and the key 1 apart,
@@ -834,37 +972,58 @@ mod tests {
         assert_eq!(container_bytes(TABLE_KEYS + 1), TABLE_BYTES + BITMAP_BYTES);
         assert_eq!(alone(TABLE_KEYS + 1), TABLE_BYTES + BITMAP_BYTES);
         assert_eq!(alone(1 << CONTAINER_BITS), TABLE_BYTES + BITMAP_BYTES);
-        // Two groups of 64 containers, each key in a range of its own.
+        // Each key in a group and a range of its own; then two groups of 512
+        // containers, each key in a range of its own.
         assert_eq!(
             DenseBits::bytes_at_most(100, u32::MAX),
             EMPTY + 100 * (GROUP_BYTES + TABLE_BYTES)
         );
         assert_eq!(
-            DenseBits::bytes_at_most(100, (65 << CONTAINER_BITS) - 1),
-            EMPTY + 2 * GROUP_BYTES + 65 * TABLE_BYTES + (35 * BITMAP_BYTES).div_ceil(96)
+            DenseBits::bytes_at_most(600, (513 << CONTAINER_BITS) - 1),
+            EMPTY + 2 * GROUP_BYTES + 513 * TABLE_BYTES + (87 * BITMAP_BYTES).div_ceil(96)
         );
     }
 
     /// A set that the budget does not hold is refused, for its own purpose, at the key
-    /// that needs a block; it keeps the keys it has, and takes those that need none.
+    /// that needs a block; it keeps the keys it has, and takes those that need none. A
+    /// set that counts in the same budget is refused the same blocks but the bitmap,
+    /// which it does not make. A budget that does not hold the cells of a settled group
+    /// beside the set refuses to settle it.
     #[test]
     fn a_set_that_does_not_fit_the_budget_is_refused() {
         assert!(DenseBits::new(&Budget::new(EMPTY - 1)).is_err());
+        let refused = |set: Result<(), DictionaryError>| match set {
+            Err(DictionaryError::Budget(b)) => assert_eq!(b.purpose, PURPOSE),
+            other => panic!("{other:?}"),
+        };
         let budget = Budget::new(EMPTY + GROUP_BYTES + 2 * TABLE_BYTES - 1);
-        let bits = DenseBits::new(&budget).unwrap();
         let most = u32::try_from(TABLE_KEYS).unwrap();
+        let counting = DenseBits::counting(&budget).unwrap();
+        for key in 0..=most {
+            counting.set(key, &mut None).unwrap();
+        }
+        for key in [1 << CONTAINER_BITS, u32::MAX] {
+            refused(counting.set(key, &mut None));
+        }
+        assert_eq!(counting.counted(), DenseBits::bytes_holding([(0, TABLE_KEYS + 1)]));
+        drop(counting);
+        let bits = DenseBits::new(&budget).unwrap();
         for key in 0..most {
-            bits.set(key).unwrap();
+            bits.set(key, &mut None).unwrap();
         }
         for key in [most, 1 << CONTAINER_BITS, u32::MAX] {
-            match bits.set(key) {
-                Err(DictionaryError::Budget(b)) => assert_eq!(b.purpose, PURPOSE),
-                other => panic!("{other:?}"),
-            }
+            refused(bits.set(key, &mut None));
         }
-        bits.set(3).unwrap();
+        bits.set(3, &mut None).unwrap();
         assert_eq!(bits.bytes(), EMPTY + GROUP_BYTES + TABLE_BYTES);
-        let bits = bits.settle();
+        refused(bits.settle().map(|_| ()));
+        assert_eq!(budget.used(), 0);
+        let budget = Budget::new(EMPTY + GROUP_BYTES + TABLE_BYTES + EMPTY_SETTLED + KEPT_BYTES);
+        let bits = DenseBits::new(&budget).unwrap();
+        for key in 0..most {
+            bits.set(key, &mut None).unwrap();
+        }
+        let bits = bits.settle().unwrap();
         assert_eq!(bits.count_and_max(), (u64::from(most), Some(most - 1)));
         let empty = RankBitmap::new(Vec::new()).unwrap();
         assert_eq!(empty.len(), 0);
