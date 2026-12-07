@@ -888,12 +888,14 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
     use everygraph_core::{Budget, Memory};
     use everygraph_host::GraphFile;
 
-    // What the process may allocate beyond its ledger, as the counted allocator measures it.
-    const SLACK: u64 = 64 << 10;
+    // What the process may allocate beyond its ledger: the counted allocator's resolution,
+    // a block below `LARGE_BLOCK` that each thread of the run, and the calling thread,
+    // may hold without handing it back.
+    let slack = |threads: u64| (threads + 1) * everygraph_io::LARGE_BLOCK as u64;
     let dir = dir("commands", "held");
-    // 20,000 nodes, more than a batch of printed rows, named by integers 63 apart: a
+    // 40,000 nodes, more than a batch of printed rows, named by integers 63 apart: a
     // dense dictionary of one bit per integer up to the largest, held in memory whole.
-    let n = 20_000_u64;
+    let n = 40_000_u64;
     let text: String = (0..n)
         .map(|i| format!("{} {}\n", i * 63, (i * 7 + 1) % n * 63))
         .collect();
@@ -911,11 +913,6 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
         let _dictionary = file.graph().dictionary(&memory).unwrap();
         (indexes, budget.used())
     };
-    assert!(
-        held - indexes > SLACK,
-        "a dictionary of {} bytes",
-        held - indexes
-    );
     // What the rows hold while they are printed (`table::printing_bytes`): a batch of
     // 16,384 rows of 256 bytes, and the order of every row that `--top` ranks.
     let printed = n.min(1 << 14) * 256 + 8 * n;
@@ -931,7 +928,12 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
             args.extend(more);
             run(&dir, &args)
         };
-        let refused = document(&at("17MB", &["--json"]));
+        let mut refused = document(&at("17MB", &["--json"]));
+        // A budget that cannot open the identifiers names the least that can.
+        if refused["smallest_budget_bytes"].is_null() {
+            let least = refused["ways_forward"][0]["needs_bytes"].as_u64().unwrap();
+            refused = document(&at(&least.to_string(), &["--json"]));
+        }
         let smallest = refused["smallest_budget_bytes"]
             .as_u64()
             .unwrap_or_else(|| {
@@ -951,8 +953,15 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
         assert_eq!(done["rows_returned"], n, "{call:?}");
         let run = &done["meta"]["run"];
         let untracked = run["untracked_peak_bytes"].as_u64().unwrap();
+        let slack = slack(run["threads"].as_u64().unwrap());
+        // A dictionary the plan left out would not fit the slack.
         assert!(
-            untracked <= SLACK,
+            held - indexes > slack,
+            "a dictionary of {} bytes",
+            held - indexes
+        );
+        assert!(
+            untracked <= slack,
             "{call:?}: {untracked} bytes beyond the ledger"
         );
         let peak = run["peak_memory_bytes"].as_u64().unwrap();
@@ -1434,17 +1443,28 @@ fn progress_is_plain_in_a_terminal_under_term_dumb_and_with_progress_plain() {
 }
 
 /// `text` with what changes from run to run masked: times, dates and ages; and the
-/// size of a kept result, which changes from platform to platform (`paged`).
+/// size of a kept result: in a plan its pages, which change from platform to platform
+/// (`paged`), and in `info` its bytes, which hold the figures of its run (the threads,
+/// the memory, the nanoseconds) in as many digits as they take.
 fn masked(text: &str) -> String {
     let mut out = String::new();
+    let mut computed = false;
     for line in text.lines() {
         let line = &paged(line);
+        computed = line == "  computed so far" || (computed && line.starts_with("    "));
         let mut words: Vec<String> = Vec::new();
         let tokens: Vec<&str> = line.split(' ').collect();
+        let mut sized = false;
         let mut i = 0;
         while i < tokens.len() {
             let t = tokens[i];
             let unit = tokens.get(i + 1).copied().unwrap_or("");
+            if computed && !sized && t.parse::<f64>().is_ok() && ["B", "kB", "MB"].contains(&unit) {
+                words.push("<kept>".into());
+                sized = true;
+                i += 2;
+                continue;
+            }
             if t.parse::<f64>().is_ok() && ["ms", "s", "min", "h"].contains(&unit) {
                 words.push("<time>".into());
                 i += 2;
@@ -1527,7 +1547,7 @@ fn golden(name: &str, md: &str) {
 const PREAMBLE: &str = "# Golden transcripts of the command\n\nWritten by `tests/commands.rs` \
      (`EVERYGRAPH_BLESS=1` writes them again); checked by\n\
      `docs/tools/check_transcripts.py`. Times, dates, ages and the sizes of kept\n\
-     results (page rounding) are masked.\n";
+     results (page rounding, the figures of their runs) are masked.\n";
 
 #[test]
 fn golden_transcripts() {
