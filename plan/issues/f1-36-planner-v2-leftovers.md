@@ -80,6 +80,12 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [ ] `failure::memory` takes the machine as an argument, as `failure::process` does, instead of probing it (review of PR #761)
 - [ ] A served read that takes 5 s or more to open prints its notice in the order the long-operation rule gives; a test reaches it (PR #761)
 - [ ] A preview, then the words, of a read refused after its plan (P-22 with no named budget; today the words of a refusal before any work), and of the ways forward of a budget from `EVERYGRAPH_MEMORY` (today `--memory …` and `leave out --memory`) (PR #761)
+- [ ] A plan counts a kept representation the run reads at its real size, not at the statistics' size: with lying statistics, the budget a checkpoint refusal names never fails during the run (found by PR #772)
+- [ ] The command's default budget and the planner's count the same threads (today the command's default is on all cores, the planner's on the call's threads) (found by PR #772)
+- [ ] `info`, `export` and `verify` take the process's reserve off once at the default budget, not twice (found by PR #772)
+- [ ] A long call wraps the note of a way forward as the other lines wrap, not one word per line (found by PR #772)
+- [ ] `info` says when the dictionary does not fit its budget, instead of showing no identifiers (found by PR #772)
+- [ ] When the run alone fits and only the kept copy does not, the call goes on without the copy instead of being refused once (needs `trim_claim` to give back as well as lower) (found by PR #772)
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6, P-11 (the default budget) and P-22 (the checkpoint refusal); ADR 0031 and ADR 0011; `docs/research/planner-review-2026-12/review.md` § 4 (how to know the planner is right).
 
