@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use everygraph_core::{ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::adjacency::{
     AdjacencyIndex, AdjacencyStats, DegreeProfile, InListsCounter, IndexBuilder, ListCounts,
-    append_record, encode, encode_events,
+    MAX_SECTION_BYTES, append_record, encode, encode_events,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Problem, Report, verify};
@@ -993,10 +993,12 @@ fn stats_file(
 
 /// `verify --deep` counts the in-lists of a graph of many groups (more than `GROUP`
 /// nodes), whose records it reads a piece at a time: a sound record is intact, and one
-/// whose in-lists' data bytes or longest in-list is off by one is a problem.
+/// whose in-lists' data bytes or longest in-list is off by one is a problem. Its 2^17
+/// nodes make the record as long as a statistics section can be.
 #[test]
 fn the_in_lists_of_a_graph_of_many_groups_are_counted_again() {
-    let n = 70_000_u32;
+    let n = 1_u32 << 17;
+    assert_eq!(AdjacencyStats::section_bytes(n), MAX_SECTION_BYTES);
     let lists: Vec<Vec<u32>> = (0..n)
         .map(|v| {
             let mut l = vec![(v + 1) % n, (v * 7 + 3) % n, (v / 3) % n];
@@ -1157,6 +1159,21 @@ fn a_part_of_a_result_adjacency_without_its_partner_is_a_problem() {
             report.problems
         );
     }
+}
+
+/// A header block without the magic names no commit, even when the rest of it still
+/// points at a newer table of contents that is whole.
+#[test]
+fn a_block_without_the_magic_names_no_lost_commit() {
+    let mut w = Writer::update(Mem::new(graph(&triangle(), UNDIRECTED))).unwrap();
+    w.add_section("results/x", Kind::PRIVATE, b"a result", None)
+        .unwrap();
+    w.commit().unwrap();
+    let mut file = w.into_sink().into_inner();
+    // Generation 2 is in block 1.
+    file[4096] ^= 1;
+    let report = check(&file, Depth::Fast);
+    assert_eq!((report.generation, report.lost_generation), (Some(1), None));
 }
 
 /// A header block that names an older commit than the one the file reads, with its

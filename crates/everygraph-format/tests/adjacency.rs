@@ -14,7 +14,7 @@ use std::sync::Arc;
 use everygraph_core::{Budget, Memory, MemoryKind, NodeId, Reservation};
 use everygraph_format::adjacency::{
     Adjacency, AdjacencyIndex, BLOCK_ENTRIES, BLOCK_NODES, Batch, DecodeError, Decoder, Encoded,
-    IndexBuilder, ListError, append_record, encode, merge, union_degrees,
+    FormatError, IndexBuilder, ListError, append_record, encode, merge, union_degrees,
 };
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
@@ -224,8 +224,13 @@ fn round_trip(offsets: &[u64], targets: &[u32]) -> Encoded {
                     assert_eq!(batch.list(0), &want[4..], "{name} window part {v}");
                 }
             }
-            let short = &records[..records.len().saturating_sub(1)];
-            assert!(records.is_empty() || Adjacency::window(&index, r.clone(), short).is_err());
+            if let Some((_, short)) = records.split_last() {
+                assert!(matches!(
+                    Adjacency::window(&index, r.clone(), short),
+                    Err(FormatError::Length { expected, actual })
+                        if expected == records.len() as u64 && actual + 1 == expected
+                ));
+            }
         }
         let (mut o, mut t) = (vec![u64::MAX; n + 1], vec![0u32; targets.len()]);
         adj.decode_all(&mut o, &mut t).unwrap();
@@ -470,6 +475,7 @@ fn decoders_agree(index_bytes: &[u8], data: &[u8]) {
     };
     let reference = outcomes(adj.with_decoder(Decoder::SCALAR));
     for decoder in Decoder::available() {
+        assert_eq!(adj.with_decoder(decoder).decoder(), decoder);
         assert_eq!(
             outcomes(adj.with_decoder(decoder)),
             reference,
@@ -824,4 +830,28 @@ fn a_list_longer_than_a_block_is_a_block_of_its_own() {
         ]);
         assert_eq!(blocks, want, "the long list at node {at}");
     }
+}
+
+/// A batch takes every list that fits its entries: lists of 2, 3 and 4 entries in a
+/// batch of 5 take the first two. It is empty only without a list, and frees what it
+/// held beyond what it is shrunk to.
+#[test]
+fn a_batch_takes_every_list_that_fits_and_frees_what_it_is_shrunk_from() {
+    let (offsets, targets) = ([0_u64, 2, 5, 9], [1_u32, 2, 0, 2, 3, 0, 1, 2, 3]);
+    let encoded = encode(&offsets, &targets).unwrap();
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let adj = Adjacency::new(&index, &encoded.data).unwrap();
+    let mut batch = Batch::default();
+    assert!(batch.is_empty());
+    assert_eq!(adj.decode_nodes(0..3, 5, &mut batch).unwrap(), 2);
+    assert_eq!((batch.len(), batch.is_empty()), (2, false));
+    assert_eq!(batch.targets(), &targets[..5]);
+    batch.reserve(1000, 100);
+    batch.shrink_to(5, 2);
+    assert!(batch.is_empty());
+    let (entries, lists) = batch.capacity();
+    assert!(
+        entries < 1000 && lists < 100,
+        "{entries} entries, {lists} lists"
+    );
 }
