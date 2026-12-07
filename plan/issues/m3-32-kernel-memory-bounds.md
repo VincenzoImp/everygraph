@@ -37,3 +37,4 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 - [ ] An upper-bound holder over-counting is caught in its own crate: the kernels' and community crate's tests bound each upper holder from below too (e.g. communities' tables per thread), since the engine tests check them only from above after PR #732
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}
+- [ ] A test kills the seeded bug "the partial values' bound without its per-run term" (`planner/cost.rs`, `partials`): today it survives because the bound has slack (PR #761); tighten the bound or test it at its edge
