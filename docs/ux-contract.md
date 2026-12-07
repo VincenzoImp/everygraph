@@ -2669,7 +2669,8 @@ Nothing was changed.
           "enum": [
             "declared", "segmented", "no_bound", "no_property", "no_raw_copy",
             "no_raw_in", "raw_streamed", "no_stream_in", "no_regime",
-            "no_transpose", "no_built_weights"
+            "no_transpose", "no_built_weights", "lacks_in_lists",
+            "lacks_projection", "lacks_property"
           ]
         },
         "ways": {"type": "array", "items": {"$ref": "#/$defs/way_data"}}
@@ -2691,6 +2692,7 @@ Nothing was changed.
             "memory_bytes": {"$ref": "#/$defs/count"},
             "threads": {"type": "integer", "minimum": 1},
             "parameter": {"type": "string"},
+            "value": {},
             "parameters": {"type": "object"}
           }
         },

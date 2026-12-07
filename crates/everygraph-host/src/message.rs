@@ -979,7 +979,7 @@ fn way(w: &Value, asked: Asked<'_>) -> Way {
             "leave out --memory".to_owned(),
             "leave out memory=".to_owned(),
         ),
-        "lighter" => lighter(change["parameter"].as_str().unwrap_or_default(), asked),
+        "lighter" => lighter(change, asked),
         _ => instead(&change["parameters"], asked),
     };
     let mut note = note(&w["note"]);
@@ -993,37 +993,19 @@ fn way(w: &Value, asked: Asked<'_>) -> Way {
     }
 }
 
-/// The way of a lighter value of `parameter`, which the entry of the call asked
-/// declares.
-fn lighter(parameter: &str, asked: Asked<'_>) -> (String, String) {
-    let Asked::Call(call) = asked else {
+/// The way of the lighter value of a parameter (`cause.ways[].change`), for a call.
+fn lighter(change: &Value, asked: Asked<'_>) -> (String, String) {
+    if !matches!(asked, Asked::Call(_)) {
         return (String::new(), String::new());
-    };
-    let value = call
-        .entry()
-        .params
-        .iter()
-        .find(|p| p.name == parameter)
-        .and_then(|p| p.lighter)
-        .map(|(value, _)| value);
-    let shown = match value {
-        Some(Literal::Choice(c)) => (c.to_owned(), format!("\"{c}\"")),
-        other => {
-            let text = other
-                .and_then(|v| call.with(parameter, Arg::from(v)).ok())
-                .and_then(|lighter| {
-                    lighter
-                        .parameters()
-                        .into_iter()
-                        .find(|(name, _)| *name == parameter)
-                })
-                .map_or_else(|| format!("{other:?}"), |(_, v)| v);
-            (text.clone(), text)
-        }
+    }
+    let parameter = change["parameter"].as_str().unwrap_or_default();
+    let (cli, py) = match &change["value"] {
+        Value::String(c) => (c.clone(), format!("\"{c}\"")),
+        x => (number(x), number(x)),
     };
     (
-        format!("--{} {}", parameter.replace('_', "-"), shown.0),
-        format!("{}{parameter}={})", asked.prefix(), shown.1),
+        format!("--{} {cli}", parameter.replace('_', "-")),
+        format!("{}{parameter}={py})", asked.prefix()),
     )
 }
 

@@ -1165,3 +1165,26 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
         )]
     );
 }
+
+/// The host words the engine's plan document and changes none of its data: a real
+/// parameter and the regime's ratio come back as the engine wrote them, byte for byte
+/// (`serde_json` reads a float exactly only with `float_roundtrip`).
+#[test]
+fn the_host_keeps_the_engines_figures_byte_for_byte() {
+    let damping = 0.002_236_466_666_666_666_6;
+    let call = everygraph_engine::call("pagerank", [("damping", Arg::Real(damping))]).unwrap();
+    for budget in (0..60).map(|i| 30 * MB + i * 17 * MB) {
+        let p = plan_of(&call, &orkut(), None, Some(budget));
+        let mut doc = everygraph_host::document::plan(&p);
+        let regime = doc["regime"].as_object_mut().unwrap();
+        regime.shift_remove("reason");
+        regime.shift_remove("read_mode_reason");
+        for step in doc["steps"].as_array_mut().unwrap() {
+            step.as_object_mut().unwrap().shift_remove("work");
+        }
+        if doc["refusal"].is_object() {
+            continue;
+        }
+        assert_eq!(doc.to_string(), p.to_json(), "at a budget of {budget} B");
+    }
+}

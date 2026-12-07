@@ -46,6 +46,7 @@ class EverygraphError(Exception):
         written: bool = False,
         kept: Mapping[str, object] | None = None,
         machine_memory_bytes: int | None = None,
+        cause: Mapping[str, object] | None = None,
         **particular: Any,
     ) -> None:
         self.message = message
@@ -56,6 +57,9 @@ class EverygraphError(Exception):
         self.kept = kept
         self.machine_memory_bytes = machine_memory_bytes
         self._particular = particular
+        # The document's data, which its words are written from: in `to_dict()`, not an
+        # attribute (`docs/api-sketch.md` § 2.7).
+        self._cause = cause
         self._written = written
         for key, value in particular.items():
             setattr(self, key, value)
@@ -84,6 +88,8 @@ class EverygraphError(Exception):
         if self.kept is not None:
             doc["kept"] = dict(self.kept)
         doc.update(self._particular)
+        if self._cause is not None:
+            doc["cause"] = dict(self._cause)
         return doc
 
 
@@ -179,7 +185,8 @@ def to_dict(error: BaseException) -> dict[str, Any]:
     return dict(getattr(error, "document", {"schema": 1, "error": type(error).__name__, "message": str(error)}))
 
 
-_KNOWN = {"schema", "error", "message", "why", "arithmetic", "ways_forward", "changed", "kept", "machine_memory_bytes"}
+_KNOWN = {"schema", "error", "message", "why", "arithmetic", "ways_forward", "changed", "kept", "machine_memory_bytes",
+          "cause"}
 
 
 def from_document(document: Mapping[str, Any], *, written: bool, machine_memory: int | None) -> Exception:
@@ -197,7 +204,8 @@ def from_document(document: Mapping[str, Any], *, written: bool, machine_memory:
     cls = _CLASSES.get(name, EverygraphError)
     particular = {k: v for k, v in document.items() if k not in _KNOWN}
     return cls(document["message"], why=document.get("why"), arithmetic=document.get("arithmetic"),
-               ways_forward=_ways(document), written=written, machine_memory_bytes=machine_memory, **particular)
+               ways_forward=_ways(document), written=written, machine_memory_bytes=machine_memory,
+               cause=document.get("cause"), **particular)
 
 
 def raise_native(

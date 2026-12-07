@@ -228,7 +228,7 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
         let needs = on(&lighter).peak_bytes();
         if needs <= full.budget {
             ways.push(Way {
-                change: Change::Lighter(p.name),
+                change: Change::Lighter(p.name, value),
                 note: Note::Gives(note),
                 then: Then::Nothing,
                 needs_bytes: Some(needs),
@@ -296,7 +296,10 @@ impl Way {
             }
             Change::Machine(bytes) => kind("machine", &[("memory_bytes", json!(bytes))]),
             Change::Default => kind("default", &[]),
-            Change::Lighter(name) => kind("lighter", &[("parameter", json!(name))]),
+            Change::Lighter(name, value) => kind(
+                "lighter",
+                &[("parameter", json!(name)), ("value", literal(value))],
+            ),
             Change::Instead(set) => {
                 let set: Map<String, Value> = set
                     .iter()

@@ -22,8 +22,8 @@ use everygraph_core::{
     Budget, ByteSource, Memory, MemoryAccountant, MemoryKind, NodeArray, ReadMode,
 };
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
-use everygraph_engine::run::{self, Call, Column, Lists, Session, Table};
-use everygraph_host::message::{Asked, refused_document};
+use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
+use everygraph_host::message::{self, Asked, refused_document};
 use everygraph_host::{FileError, GraphFile, MapError};
 use everygraph_ingest::graph::Graph;
 use everygraph_io::MmapSource;
@@ -209,6 +209,19 @@ fn refusal_json(r: &planner::Refusal, op: &Call) -> Value {
     })
 }
 
+/// The words of a run's error, from the host's catalogue.
+fn error_words(e: &RunError, op: &Call) -> String {
+    match e {
+        RunError::Unsupported(c) => message::cannot(*c).to_owned(),
+        RunError::Refused(r) => {
+            let document = refused_document(r, Asked::Call(op));
+            let text = |key: &str| document[key].as_str().unwrap_or_default().to_owned();
+            format!("{} {}", text("message"), text("why"))
+        }
+        other => other.to_string(),
+    }
+}
+
 /// SHA-256 of a result: each column's name, then its values as little-endian words.
 fn hash(output: &Table) -> String {
     fn words<T: Copy, const N: usize>(
@@ -365,7 +378,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             Ok(o) => o,
             Err(e) => {
                 record["status"] = json!("error");
-                record["error"] = json!(e.to_string());
+                record["error"] = json!(error_words(&e, &op));
                 return Ok(record);
             }
         };

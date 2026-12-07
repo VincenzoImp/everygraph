@@ -268,7 +268,7 @@ NATIVE = {"NativeError", "Graph", "Table", "open", "operations", "process_budget
           "machine_memory", "default_threads", "job_id",
           # The text of the renderer the command line shares.
           "plan_text", "long", "phase_line", "stop_text", "error_text", "warning_text", "made_text", "counted", "size",
-          "typed", "duration", "parse_size", "message", "unkept",
+          "duration", "parse_size", "message", "unkept",
           "budget_above_machine"}
 NATIVE_GRAPH = {"num_nodes", "num_edges", "directed", "weight_column", "file", "pages", "bytes", "nodes", "lookup",
                 "run", "repeats"}

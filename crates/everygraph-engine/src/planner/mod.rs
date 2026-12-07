@@ -442,7 +442,7 @@ pub enum Change {
     /// The default budget: no budget given.
     Default,
     /// The lighter value of this parameter, which its entry declares.
-    Lighter(&'static str),
+    Lighter(&'static str, Literal),
     /// These parameters of the call, which its entry declares for an operation it cannot
     /// run.
     Instead(&'static [(&'static str, Literal)]),

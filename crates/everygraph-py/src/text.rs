@@ -127,12 +127,6 @@ pub(crate) fn size(bytes: u64) -> String {
     text::size(bytes)
 }
 
-/// A budget as it can be typed (P-14).
-#[pyfunction]
-pub(crate) fn typed(bytes: u64) -> String {
-    text::typed(bytes)
-}
-
 /// A duration (§ 2.6).
 #[pyfunction]
 pub(crate) fn duration(seconds: f64) -> String {

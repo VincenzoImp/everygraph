@@ -484,7 +484,13 @@ fn a_refusal_offers_only_what_works() {
             ..
         }
     ));
-    assert_eq!(ways[1], Change::Lighter("precision"));
+    assert_eq!(
+        ways[1],
+        Change::Lighter(
+            "precision",
+            everygraph_kernels::operation::Literal::Choice("low"),
+        )
+    );
     let refused = plan(&full, need_low - 1);
     assert_eq!(refused.refusal().unwrap().ways_forward.len(), 1);
     // No budget on a machine smaller than the smallest: no `--memory` line (P-15), and

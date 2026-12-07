@@ -731,7 +731,7 @@ fn the_words_of_a_refusal_come_from_its_cause() {
                   "parts": {"holders": [{"name": "ranks", "bytes": 1600, "count": 10,
                                          "each_bytes": 160}]},
                   "on_disk": true, "beyond_machine": false,
-                  "ways": [way(json!({"kind": "lighter", "parameter": "precision"}),
+                  "ways": [way(json!({"kind": "lighter", "parameter": "precision", "value": "low"}),
                                json!({"kind": "gives", "words": "half"}), None)]},
         "changed": false,
     });
@@ -777,5 +777,36 @@ fn the_words_of_a_refusal_come_from_its_cause() {
             &doc["ways_forward"][0]["python"]
         ),
         (&json!("leave out --strong"), &json!("g.components()"))
+    );
+}
+
+/// The sizes in the words of a refusal are the host's `size`, as every size the product
+/// prints: a tie rounds half up (17,250,000 B is 17.3 MB), and a size that rounds to 100
+/// of a unit drops its decimal (99,960,000 B is 100 MB). The engine's own copy, deleted
+/// with its words, wrote 17.2 MB and 100.0 MB.
+#[test]
+fn the_sizes_of_a_refusal_round_as_every_size_the_product_prints() {
+    let pagerank = everygraph_engine::call("pagerank", []).unwrap();
+    let engine = json!({
+        "schema": 1, "error": "InsufficientBudget", "step": "pagerank",
+        "needs_bytes": 99_960_000, "budget_bytes": 17_250_000,
+        "smallest_budget_bytes": 99_960_000,
+        "arithmetic": {"count": 0, "unit": "nodes", "bytes_each": 0},
+        "cause": {"code": "budget", "threads": 4,
+                  "parts": {"holders": [{"name": "ranks", "bytes": 17_250_000}]},
+                  "on_disk": true, "beyond_machine": false,
+                  "ways": [{"change": {"kind": "budget", "threads": 1},
+                            "note": {"kind": "works_on_one", "bytes": 99_960_000}}]},
+        "changed": false,
+    });
+    let doc = message::refusal(&engine, message::Asked::Call(&pagerank));
+    assert_eq!(
+        doc["why"],
+        "pagerank needs 100 MB on 4 threads: 17.3 MB for the ranks and 82.7 MB for the rest. \
+         The budget is 17.3 MB. The edges stay on disk either way."
+    );
+    assert_eq!(
+        doc["ways_forward"][0]["note"],
+        "on 1 thread it works in 100 MB"
     );
 }

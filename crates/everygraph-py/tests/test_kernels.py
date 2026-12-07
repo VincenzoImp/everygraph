@@ -160,6 +160,8 @@ def test_a_kernel_that_does_not_fit_is_refused_with_the_smallest_budget(small, v
     smallest = doc["smallest_budget_bytes"]
     assert doc["budget_bytes"] == 64 and smallest > 64
     assert doc["arithmetic"]["count"] == g.num_nodes
+    # The data its words are written from is in the document, not an attribute (§ 2.7).
+    assert doc["cause"]["code"] == "budget" and not hasattr(e.value, "cause")
     assert e.value.ways_forward[0].python.startswith('g.pagerank(memory="')
     assert e.value.ways_forward[0].needs_bytes == smallest
     text = str(e.value)
