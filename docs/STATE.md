@@ -3,7 +3,7 @@
 Read this first. It says where the project is now; it is not a journal: what was merged
 is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
-## Where we are (2026-12-07)
+## Where we are (2026-12-07, evening)
 
 - **Repository** `VincenzoImp/everygraph` (public). `dev` is the fast default branch:
   every product merge goes through `tools/merge.sh N…` (the heads squashed on the tip of
@@ -25,27 +25,24 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` follows the newest green `dev` run. Reporter issues open: #710 and #762 (missed mutants; owners in #711 and #669).
-- F1, engine lane: #669 parts 1–2 merged (PRs #760, #761); part 3 is PR #772 (one lane
-  PR, by Fable): its review asked for three must-fixes and six smaller ones, at work with
-  its author, beside the nightly sizes and the engine's mutants on this host.
-- F1, ingest lane: #711 slices 1–4 merged; the rest of #711 (with the text fuzz crash
-  #769 and the full mutant run of ingest) is one lane PR at work, by Fable.
-- Early F1-close work on free crates: every kernel against a reference on random graphs
-  and the full mutant run of format (#429); the gate's wall time (#332); the matrix
-  report's paired regret and the slow-drive shape (#525, F2, bench only).
-- Missed mutants of the nightly run (#710, #762): core, format, kernels and community done
-  (PR #766); ingest and engine are boxes of #711 and #669.
-- F2 data: a weighted OSM road graph, the WDC host graph and an OpenAlex citation graph
-  are registered (PR #765).
-- Plan integrity: an issue closes only with no open box (PR #767: `merge.sh` refuses,
-  `publish.py` fails). The 22 closed F1 issues were audited (108 boxes met, 8 moved);
-  107 older closed issues with 637 open boxes are being audited.
-- Process (owner, 2026-12-07): fixes go back to their author; one lane per pull request;
-  Fable for the F1 critical lanes until #669 and #711 close. Measured so far: a check of
-  fixes by Opus high took 8–17 minutes and 130–140 k tokens.
-- Left in F1 after the two lanes: #700's approved forms in the host, #607's and #701's
-  last boxes, #425's `degrees` rows, #666; then #332 → #166 → #429.
+- `main` follows the newest green `dev` run. Reporter issues open: #710, #762 (missed
+  mutants: owners in #711, #669 and the long-run queue), #769 (fixed by PR #775; closed by
+  hand after a green fuzz run), #776 (a false property in a Leiden test: PR #778).
+- F1's two critical lanes are merged: planner (#669 parts 1–3: PRs #760, #761, #772) and
+  ingest (#711 slices 1–5: PRs #759, #775). Their open boxes are follow-ups, previews
+  and long runs.
+- In flight: the CLI and text lane (PR #777: #700, #701, #607, #425), the ingest
+  follow-ups of #711 (one lane PR, Opus), the gate's wall time and tooling locks (#332),
+  the sweep's fixes (PR #779), the Leiden test fix (PR #778).
+- Next in F1: one test binary per crate (#332), one lint configuration (#166), #427's
+  small defects, #666 (nightly green on `main`), then the close (#429): Fable
+  retrospective, reorganization of code, tests, CI, process, agentic setup and work area.
+- The plan has no closed issue with an open box (all 733 audited today; `merge.sh` and
+  `publish.py` now refuse it).
+- Process (CLAUDE.md § 4, 2026-12-07): local first; each check as rarely as its cost
+  allows (light gate at the merge, slow checks in the long-run queue at any hour);
+  one review round, only must-fixes before merge; fixes go back to their author; one
+  lane per pull request; the speed regulated by the open defects found after merges.
 
 ## Waiting on the owner's hands
 
