@@ -20,7 +20,9 @@
 //! (`Settings::batch_entries`), and a flat lie gives every node the same degree: the
 //! plan then counts no reader's buffer for the long list, and the kernel's own
 //! reservation for it is refused (`edge_map`'s conversions of a refused reservation).
-//! Without a hub the longest list of 48 nodes changes no holder of a plan.
+//! Without a hub the longest list of 48 nodes changes no holder of a plan. A graph with
+//! a hub runs one call of the registry, which the next to last byte of the lie's degrees
+//! names; the last byte gives the hub's size.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -42,14 +44,15 @@ pub const TARGET: Target = Target {
     name: "stats",
     run,
     // Work: the calls planned, twice every call of the registry at most. Heap: a graph
-    // of at most 48 nodes, its file twice, and the state of one call at a time.
+    // of at most 48 nodes, or of a hub and its 73,472 neighbours at most, its file
+    // twice, and the state of one call at a time.
     work: Linear {
         per_byte: 0,
         fixed: 512,
     },
     heap: Linear {
         per_byte: 4096,
-        fixed: 64 << 20,
+        fixed: 32 << 20,
     },
     file: None,
 };
@@ -89,6 +92,8 @@ struct Case<'a> {
     in_file: bool,
     lies: bool,
     twice: bool,
+    /// The graph has a hub: one call runs on it, the one the input names.
+    hub: bool,
     /// The lie gives every node the same degree, as near as the entries allow.
     flat: bool,
     in_lists: &'a [u8],
@@ -132,6 +137,7 @@ impl<'a> Case<'a> {
             in_file: directed && flags & 2 != 0,
             lies: flags & 4 != 0,
             twice: flags & 8 != 0,
+            hub: hub > 0,
             flat: flags & 32 != 0,
             in_lists,
             degrees,
@@ -365,10 +371,14 @@ fn calls(file: Vec<u8>, case: &Case<'_>, truthful: bool, seen: &mut Outcome) -> 
         ..Request::default()
     };
     let mut ended = Vec::new();
-    for op in everygraph_engine::operations()
+    let ops: Vec<Call> = everygraph_engine::operations()
         .into_iter()
         .flat_map(|e| e.variants(out.index.nodes() / 2))
-    {
+        .collect();
+    // A graph with a hub is some tens of thousands of nodes: it runs one call, which the
+    // input names, so that an input stays a few milliseconds of work.
+    let only = case.hub.then(|| usize::from(case.degrees[14]) % ops.len());
+    for (_, op) in (0..).zip(ops).filter(|&(i, _)| only.is_none_or(|k| k == i)) {
         seen.work(1);
         let refused = planner::plan(&op, &graph, &machine, &ask(1)).expect("no machine figure");
         let Some(refusal) = refused.refusal() else {
