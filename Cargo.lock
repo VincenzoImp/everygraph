@@ -508,6 +508,7 @@ dependencies = [
  "everygraph-io",
  "everygraph-kernels",
  "everygraph-oracle",
+ "proptest",
  "serde_json",
 ]
 
