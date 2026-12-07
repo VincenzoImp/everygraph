@@ -1193,6 +1193,21 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         true
     }
 
+    /// Sets `bit` in `dense` once more, when its block was `refused` while the workers
+    /// beyond the base kept room ([`Collector::give_room`]).
+    #[cold]
+    fn set_again(
+        &self,
+        dense: &DenseBits<'a>,
+        bit: u32,
+        refused: DictionaryError,
+    ) -> Result<(), DictionaryError> {
+        match refused {
+            DictionaryError::Budget(_) if self.give_room() => dense.set(bit),
+            refused => Err(refused),
+        }
+    }
+
     fn lend(&self, state: WorkerState<'a>) -> Worker<'_, 'a, Sc> {
         HOLDING.with(|h| h.borrow_mut().push(std::ptr::from_ref(self).addr()));
         Worker {
@@ -1437,11 +1452,8 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
             else {
                 return Err(DictionaryError::NotDense);
             };
-            // A block refused while the workers beyond the base kept room is asked for
-            // once more.
-            match dense.set(bit) {
-                Err(DictionaryError::Budget(_)) if c.give_room() => dense.set(bit)?,
-                set => set?,
+            if let Err(refused) = dense.set(bit) {
+                c.set_again(dense, bit, refused)?;
             }
             return Ok(Added::Kept);
         }
