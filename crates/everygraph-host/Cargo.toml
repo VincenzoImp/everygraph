@@ -17,7 +17,13 @@ everygraph-format = { path = "../everygraph-format" }
 everygraph-ingest = { path = "../everygraph-ingest" }
 everygraph-io = { path = "../everygraph-io" }
 everygraph-kernels = { path = "../everygraph-kernels" }
-serde_json = { version = "1", features = ["preserve_order"] }
+# The host reads the engine's documents back: `float_roundtrip` reads each float exactly,
+# so a document keeps the engine's figures byte for byte.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[dev-dependencies]
+# The `par` facade on rayon's pools, as the command line and Python build it.
+everygraph-core = { path = "../everygraph-core" }
 
 [lints]
 workspace = true

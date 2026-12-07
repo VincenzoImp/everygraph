@@ -295,10 +295,10 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     let r = plan.refusal().unwrap();
     assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, None);
     assert_eq!(r.ways_forward.len(), 1);
-    assert!(
-        r.ways_forward[0]
-            .python
-            .starts_with("g.components(strong=True, memory=")
+    let unbounded = Then::Unbounded(plan.unbounded().map(|(name, _)| name));
+    assert_eq!(
+        (r.ways_forward[0].note, r.ways_forward[0].then),
+        (Note::Least(None), unbounded)
     );
     // Without its in-adjacency the file answers what the out-lists answer.
     let mut bare = s.graph();
@@ -343,8 +343,8 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
         assert_eq!(got.unwrap(), reference, "{}", op.name());
         assert!(peak + s.graph().held <= plan.peak_bytes(), "{plan:?}");
         assert_eq!(
-            step(&plan, built).as_deref(),
-            Some("once, kept for later calls"),
+            step(&plan, built),
+            Some(json!({"code": "built", "for": "calls"})),
             "{plan:?}"
         );
         let first = names(&plan);
@@ -357,8 +357,8 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
         assert_eq!(got.unwrap(), reference, "{}", op.name());
         assert_eq!(names(&plan), [op.name()], "{plan:?}");
         assert_eq!(
-            step(&plan, built).as_deref(),
-            Some("kept from an earlier call"),
+            step(&plan, built),
+            Some(json!({"code": "held", "for": "calls"})),
             "{plan:?}"
         );
         let request = session.request(&s.lists(false), request(PLENTY, one));

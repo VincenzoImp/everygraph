@@ -22,7 +22,8 @@ use everygraph_core::{
     Budget, ByteSource, Memory, MemoryAccountant, MemoryKind, NodeArray, ReadMode,
 };
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
-use everygraph_engine::run::{self, Call, Column, Lists, Session, Table};
+use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
+use everygraph_host::message::{self, Asked, refused_document};
 use everygraph_host::{FileError, GraphFile, MapError};
 use everygraph_ingest::graph::Graph;
 use everygraph_io::MmapSource;
@@ -199,12 +200,26 @@ fn request(
     }
 }
 
-fn refusal_json(r: &planner::Refusal) -> Value {
+/// The refusal of `op` in a record: its class, its message and its smallest budget.
+fn refusal_json(r: &planner::Refusal, op: &Call) -> Value {
     json!({
         "error": r.error,
-        "message": r.message,
+        "message": refused_document(r, Asked::Call(op))["message"],
         "smallest_budget_bytes": r.shortfall.as_ref().and_then(|s| s.smallest_budget_bytes),
     })
+}
+
+/// The words of a run's error, from the host's catalogue.
+fn error_words(e: &RunError, op: &Call) -> String {
+    match e {
+        RunError::Unsupported(c) => message::cannot(*c).to_owned(),
+        RunError::Refused(r) => {
+            let document = refused_document(r, Asked::Call(op));
+            let text = |key: &str| document[key].as_str().unwrap_or_default().to_owned();
+            format!("{} {}", text("message"), text("why"))
+        }
+        other => other.to_string(),
+    }
 }
 
 /// SHA-256 of a result: each column's name, then its values as little-endian words.
@@ -287,7 +302,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         Ok(p) => p,
         Err(r) => {
             record["status"] = json!("usage");
-            record["refusal"] = refusal_json(&r);
+            record["refusal"] = refusal_json(&r, &op);
             return Ok(record);
         }
     };
@@ -302,7 +317,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         } else {
             "refused"
         });
-        record["refusal"] = refusal_json(r);
+        record["refusal"] = refusal_json(r, &op);
         return Ok(record);
     }
     let graph = g.file.graph();
@@ -350,7 +365,8 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             Ok(grant) => grant,
             Err(refused) => {
                 record["status"] = json!("refused");
-                record["refusal"] = refused.refusal().map_or(Value::Null, refusal_json);
+                let refusal = refused.refusal();
+                record["refusal"] = refusal.map_or(Value::Null, |r| refusal_json(r, &op));
                 return Ok(record);
             }
         };
@@ -362,7 +378,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             Ok(o) => o,
             Err(e) => {
                 record["status"] = json!("error");
-                record["error"] = json!(e.to_string());
+                record["error"] = json!(error_words(&e, &op));
                 return Ok(record);
             }
         };
@@ -456,14 +472,18 @@ pub fn sweep(graph: &Path, op: Op, threads: Option<NonZeroUsize>) -> Result<Valu
         &g.machine,
         &request(Some(1), threads, None, None),
     )
-    .map_err(|r| r.message)?;
+    .map_err(|r| {
+        let document = refused_document(&r, Asked::Call(&op));
+        document["message"].as_str().unwrap_or_default().to_owned()
+    })?;
     // A smallest budget above this machine's memory names a larger machine (P-15).
     let Some(smallest) = first
         .refusal()
         .and_then(|r| r.shortfall.as_ref()?.smallest_budget_bytes)
         .filter(|&s| s <= ceiling)
     else {
-        record["refusal"] = first.refusal().map_or(Value::Null, refusal_json);
+        let refusal = first.refusal();
+        record["refusal"] = refusal.map_or(Value::Null, |r| refusal_json(r, &op));
         return Ok(record);
     };
     let mut points = Vec::new();

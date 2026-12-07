@@ -27,6 +27,10 @@
 //!   thread: the caller probes the machine (`everygraph_io::physical_cores`, `storage`,
 //!   `SystemMemoryProbe`).
 //!
+//! It writes no words for people: its plans, refusals and errors are data, and their
+//! documents say why in codes and figures, which `everygraph-host` words on each
+//! surface.
+//!
 //! The crate builds for wasm32, under the portability lists of the core and the
 //! allocation rule (`clippy.toml`), as the kernels do.
 
@@ -38,8 +42,6 @@
     clippy::disallowed_types,
     clippy::disallowed_macros
 )]
-
-use std::fmt;
 
 use everygraph_kernels::operation::{
     ArgError, Call, ColumnSpec, Entry, Literal, Range, Shape, Type, Value,
@@ -93,18 +95,6 @@ pub enum CallError {
     /// Its parameters were not taken.
     Args(ArgError),
 }
-
-impl fmt::Display for CallError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Operation(name) => write!(f, "no operation {name}"),
-            Self::Flags(a, b) => write!(f, "{a} and {b} select two operations: set one"),
-            Self::Args(e) => e.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for CallError {}
 
 /// A call of the operation `name` with the parameters `given` by name, the others at
 /// their defaults. A flag that selects an entry of this name (`Entry::flag`) reaches that

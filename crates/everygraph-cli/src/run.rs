@@ -135,7 +135,7 @@ pub(crate) fn main(args: &Args) -> u8 {
 
 /// The detail of the line of a phase that made `output`.
 fn phase_detail(output: &Table) -> String {
-    run::phase_detail(output.facts(), crate::render::stderr().dot())
+    everygraph_host::text::phase_detail(output.facts(), crate::render::stderr().dot())
 }
 
 #[expect(
@@ -212,7 +212,7 @@ fn execute(args: &Args) -> Result<u8, Failure> {
         .plan(&op, &session, request, (&root, own), &machine)
         .map_err(|e| match e {
             PlanError::Run(e) => kernel_failure(e, &op, &args.graph, process, total),
-            PlanError::Refused(r) => refused(&r, &args.graph),
+            PlanError::Refused(r) => refused(&r, &op, &args.graph),
         })?;
     if args.dry_run {
         return Ok(dry_run(&plan, args));
@@ -222,12 +222,13 @@ fn execute(args: &Args) -> Result<u8, Failure> {
     let grant = plan.admit(&root, &mut session).map_err(|p| {
         refused(
             p.refusal().expect("a plan that was not admitted"),
+            &op,
             &args.graph,
         )
     })?;
     let plan = grant.plan();
     // A long operation prints its plan block, and then its phase line (P-3).
-    let document: Value = serde_json::from_str(&plan.to_json()).unwrap_or_default();
+    let document = everygraph_host::document::plan(plan);
     let long = everygraph_host::render::long(&document);
     let style = crate::render::stderr();
     if long {
@@ -382,7 +383,11 @@ fn call<S: ByteSource>(
             &format!("run {}", asked.name),
         ),
         e => failure::usage(
-            format!("{} cannot take these options ({e}).", asked.name),
+            format!(
+                "{} cannot take these options ({}).",
+                asked.name,
+                message::call_error(&e)
+            ),
             "run",
         ),
     })
@@ -414,10 +419,9 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
     } else {
         crate::render::stdout()
     };
-    let document = plan.to_json();
-    let doc: Value = serde_json::from_str(&document).expect("a plan document is JSON");
+    let document = everygraph_host::document::plan(plan);
     // The figures of the stages are aligned with the symbols the stream shows.
-    let shown = explain(&doc, Surface::Command, style.unicode);
+    let shown = explain(&document, Surface::Command, style.unicode);
     let text = format!("{shown}\nDry run: nothing was written.\n  to run it: {hint}\n");
     let text = style.symbols(&text);
     if args.common.json {
@@ -428,7 +432,7 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
     }
     match plan.refusal() {
         Some(r) => {
-            let failure = refused(r, &args.graph);
+            let failure = refused(r, plan.call(), &args.graph);
             failure.print_text();
             failure.status()
         }
@@ -436,9 +440,9 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
     }
 }
 
-/// The failure of a plan's refusal on `graph`, with its error document.
-fn refused(r: &Refusal, graph: &Path) -> Failure {
-    failure::refused(r, graph).on_existing_file()
+/// The failure of the refusal of `op` on `graph`, with its error document.
+fn refused(r: &Refusal, op: &Call, graph: &Path) -> Failure {
+    failure::refused(r, message::Asked::Call(op), graph).on_existing_file()
 }
 
 /// The failure of a part of the graph that a call reads.
@@ -463,12 +467,13 @@ fn kernel_failure(
     match e {
         RunError::Unsupported(why) => {
             let graph = graph.display().to_string();
+            let why = message::cannot(why);
             let message =
                 message::unsupported(Surface::Command, op.name(), &graph, why, Vec::new());
             Failure::of(message, failure::USAGE).on_existing_file()
         }
         RunError::Threads(e) => failure::internal(&format!("Cannot start the threads: {e}.")),
-        RunError::Refused(r) => refused(&r, graph),
+        RunError::Refused(r) => refused(&r, op, graph),
         RunError::Kernel(Error::Memory(MemoryError::Budget(refused))) => {
             failure::memory(op.name(), budget, machine, &refused)
                 .key("when", "checkpoint")

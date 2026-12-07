@@ -268,7 +268,7 @@ impl Info<'_> {
                 self::facts(r)
                     .0
                     .iter()
-                    .find_map(|(s, v)| everygraph_engine::run::phrase(s, *v)),
+                    .find_map(|(s, v)| everygraph_host::text::phrase(s, *v)),
             );
             facts.extend(seconds(p.started, p.finished).map(duration));
             if let Some(finished) = p.finished {

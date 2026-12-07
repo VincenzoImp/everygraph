@@ -439,10 +439,9 @@ impl Shared {
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
         let info = PyDict::new(py);
         let mut note = |plan: &planner::Plan| {
-            let document = plan.to_json();
+            let doc = everygraph_host::document::plan(plan);
+            let document = doc.to_string();
             info.set_item("plan", &document)?;
-            let doc: serde_json::Value =
-                serde_json::from_str(&document).expect("a plan document is JSON");
             info.set_item("plan_text", explain(&doc, Surface::Python, true))?;
             // The user's progress function runs here: not the engine's fixed cost.
             clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;
@@ -461,7 +460,8 @@ impl Shared {
                 note(&refused)?;
                 let elsewhere = kernels::held_elsewhere(self, &session);
                 let refusal = refused.refusal().expect("a plan that was not admitted");
-                return Err(kernels::refused(refusal, elsewhere).into_err(py));
+                let asked = everygraph_host::message::Asked::Call(op);
+                return Err(kernels::refused(refusal, asked, elsewhere).into_err(py));
             }
         };
         note(grant.plan())?;

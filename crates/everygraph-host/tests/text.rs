@@ -4,9 +4,11 @@
 //! the value rounded half up to its last digit, in the smallest unit where that figure
 //! stays below 1000; exact sizes have one decimal below 100, estimates below 10; a
 //! larger value never prints smaller. The source of truth is the printed text read back
-//! as an exact number of bytes, compared with the input in integers.
+//! as an exact number of bytes, compared with the input in integers. The line of a
+//! finished phase fits 80 columns for every operation.
 
-use everygraph_host::text::{duration, figure, rough_size, size};
+use everygraph_host::text::{duration, figure, phase_detail, rough_size, size};
+use everygraph_kernels::result::{Fact, FactType};
 
 const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
 
@@ -151,4 +153,39 @@ fn durations_and_figures_are_written_as_the_contract_says() {
     assert_eq!(figure(0.043), "0.043");
     assert_eq!(figure(3.26), "3.3");
     assert_eq!(figure(17.6), "18");
+}
+
+/// The line of a finished phase, as the command line and Python print it, fits 80
+/// columns for every operation and any value of its facts (`docs/ux-contract.md` W-1),
+/// and says at least one fact of a run of up to 2^32 of anything.
+#[test]
+fn the_phase_line_of_every_operation_fits_80_columns() {
+    for listed in everygraph_engine::listing() {
+        for big in [0, 1, 999, u64::from(u32::MAX), u64::MAX] {
+            let facts: Vec<Fact> = listed
+                .facts
+                .iter()
+                .map(|f| match f.ty {
+                    FactType::Count => Fact::Count(big),
+                    #[expect(clippy::cast_precision_loss, reason = "a large value")]
+                    FactType::Real => Fact::Real(big as f64 / 3.0),
+                    FactType::Bool => Fact::Bool(true),
+                })
+                .collect();
+            let detail = phase_detail(listed.facts.iter().zip(facts), " · ");
+            let line = format!(
+                "  {:<13}{}  {detail:<32}  {:>11}",
+                listed.entry.name,
+                "█".repeat(16),
+                "59 min 59 s"
+            );
+            assert!(line.chars().count() <= 80, "{line}");
+            let phrased = listed.facts.iter().any(|f| f.phrase.is_some());
+            assert!(
+                !phrased || big > u64::from(u32::MAX) || !detail.is_empty(),
+                "{}",
+                listed.entry.name
+            );
+        }
+    }
 }

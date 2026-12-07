@@ -127,12 +127,6 @@ pub(crate) fn size(bytes: u64) -> String {
     text::size(bytes)
 }
 
-/// A budget as it can be typed (P-14).
-#[pyfunction]
-pub(crate) fn typed(bytes: u64) -> String {
-    text::typed(bytes)
-}
-
 /// A duration (§ 2.6).
 #[pyfunction]
 pub(crate) fn duration(seconds: f64) -> String {
@@ -181,12 +175,16 @@ pub(crate) fn message(
     };
     let message = match (class, f["kind"].as_str()) {
         ("Refusal", _) => {
-            let document = json(&text("document"))?;
+            let mut document = json(&text("document"))?;
+            // The engine's verdicts on the disk and the machine, which the fields may
+            // give beside the document, stand for its own.
+            for key in ["on_disk", "beyond_machine"] {
+                if let Some(verdict) = f[key].as_u64() {
+                    document["cause"][key] = (verdict != 0).into();
+                }
+            }
             let refused = catalogue::Refused {
                 document: &document,
-                needs: &text("needs"),
-                on_disk: bytes("on_disk") != 0,
-                beyond_machine: bytes("beyond_machine") != 0,
                 held_elsewhere: held,
                 operation,
                 graph,

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use everygraph_core::{ByteSource, Storage};
 use everygraph_engine::planner::{self, BuildInput, BuildPlan, BuildSite, Origin, Request};
+use everygraph_host::message::Asked;
 use everygraph_host::render::{Event, Input, Surface, render};
 use everygraph_ingest::build::{self, DirectedFrom, GraphOptions};
 use everygraph_ingest::text::TextReader;
@@ -73,8 +74,9 @@ impl Plan {
             threads: args.common.threads.map(|t| (t, Origin::Argument)),
             ..Request::default()
         };
+        let python = crate::ingest::call(args).python;
         let build = planner::build(&input, machine, &request)
-            .map_err(|r| failure::refused(&r, &args.input))?;
+            .map_err(|r| failure::refused(&r, Asked::Read(&python), &args.input))?;
         Ok(Self {
             build,
             machine: Machine::from(machine),
@@ -100,8 +102,7 @@ impl Plan {
     /// Whether the plan block is printed without being asked (P-3), as for every
     /// operation (`everygraph_host::render::long`).
     pub(crate) fn long(&self, args: &Args, reader: &TextReader<impl ByteSource + Sync>) -> bool {
-        let document = serde_json::from_str(&self.document(args, reader)).unwrap_or_default();
-        everygraph_host::render::long(&document)
+        everygraph_host::render::long(&self.document(args, reader))
     }
 
     /// The machine's memory in all, if known.
@@ -112,7 +113,8 @@ impl Plan {
     /// The refusal of a budget below the least the build needs, for `args`.
     pub(crate) fn refusal(&self, args: &Args) -> Failure {
         let refusal = self.build.refusal().expect("a plan that does not fit");
-        failure::refused(refusal, &args.input)
+        let python = crate::ingest::call(args).python;
+        failure::refused(refusal, Asked::Read(&python), &args.input)
     }
 
     /// The headline, the summary and, with `block`, the plan block (§ 3.4).
@@ -135,8 +137,7 @@ impl Plan {
         let rows = (self.sample.0.rows, self.sample.1);
         let bytes = reader.source().len();
         let input = Input::of(name, bytes, reader.layout(), rows, &graph, self.directed.1);
-        let document: Value =
-            serde_json::from_str(&self.document(args, reader)).expect("the plan document is JSON");
+        let document = self.document(args, reader);
         let mut events = vec![Event::Input(&input)];
         if block {
             events.push(Event::Plan {
@@ -148,12 +149,12 @@ impl Plan {
     }
 
     /// The plan document (§ 3.6): the engine's, with the input, the scratch and the
-    /// output of `args`.
+    /// output of `args`, and its words.
     pub(crate) fn document(
         &self,
         args: &Args,
         reader: &TextReader<impl ByteSource + Sync>,
-    ) -> String {
+    ) -> Value {
         let call = crate::ingest::call(args);
         let site = BuildSite {
             python: &call.python,
@@ -174,7 +175,7 @@ impl Plan {
             output: Some(&self.output),
             output_storage: self.output_disk,
         };
-        self.build.to_json(&site)
+        everygraph_host::document::build(&self.build, &site)
     }
 }
 

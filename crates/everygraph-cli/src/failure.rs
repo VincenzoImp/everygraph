@@ -9,7 +9,7 @@ use std::path::Path;
 
 use everygraph_core::InsufficientBudget;
 use everygraph_engine::planner::Refusal;
-use everygraph_host::message::{self, Call, Left, Message, Problem, Shortfall, Way};
+use everygraph_host::message::{self, Asked, Call, Left, Message, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, Surface, render};
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::text::TextError;
@@ -327,22 +327,19 @@ fn shortfall<'a>(
     }
 }
 
-/// The failure of an engine's refusal on `graph` (the input of a build), with the exit
-/// status of its error. A refusal of a call on a graph file says so with
-/// [`Failure::on_existing_file`].
-pub(crate) fn refused(r: &Refusal, graph: &Path) -> Failure {
+/// The failure of an engine's refusal of a call asked as `asked` on `graph` (the input
+/// of a build), with the exit status of its error. A refusal of a call on a graph file
+/// says so with [`Failure::on_existing_file`].
+pub(crate) fn refused(r: &Refusal, asked: Asked<'_>, graph: &Path) -> Failure {
     let status = match r.error {
         "InsufficientBudget" => NO_MEMORY,
         "UsageError" | "Unsupported" => USAGE,
         _ => FAILED,
     };
-    let document: Value = serde_json::from_str(&r.to_json()).unwrap_or_default();
+    let document = message::refused_document(r, asked);
     let graph = graph.display().to_string();
     let refused = message::Refused {
         document: &document,
-        needs: r.shortfall.as_ref().map_or("", |s| s.needs.as_str()),
-        on_disk: r.shortfall.as_ref().is_some_and(|s| s.on_disk),
-        beyond_machine: r.shortfall.as_ref().is_some_and(|s| s.beyond_machine),
         held_elsewhere: None,
         operation: r.operation,
         graph: &graph,
