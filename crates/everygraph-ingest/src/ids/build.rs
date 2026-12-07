@@ -909,6 +909,12 @@ struct Pool<'a, W: Write> {
     /// Whether the bitmap asked for their room ([`Collector::give_room`]): they end as
     /// they are returned, and no other is made.
     gave: bool,
+    /// The rooms kept by workers that threads waiting in [`Collector::give_room`] hold:
+    /// they come back only once their thread stops waiting.
+    held_waiting: u64,
+    /// The waits of [`Collector::give_room`] that ended: a wait ends for every thread
+    /// in it at once.
+    waits_ended: u64,
     /// The invalid keys of the workers given up since.
     invalid: InvalidKeys,
 }
@@ -1150,6 +1156,8 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
                 first: Some(first),
                 keeping: 0,
                 gave: false,
+                held_waiting: 0,
+                waits_ended: 0,
                 invalid: InvalidKeys::default(),
             }),
             returned: Condvar::new(),
@@ -1249,16 +1257,18 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
 
     /// Asks the workers of a bitmap beyond those the first base holds for their room,
     /// when the bitmap lacked room for a block, and waits until none keeps any but
-    /// those this thread holds. No such worker is made from here on. The idle ones end
+    /// those the waiting threads hold. No such worker is made from here on. The idle ones end
     /// now; the others as they are returned, with the chunk they read, each with its
     /// room until then; `st`, the caller's, gives its invalid keys to the pool and its
     /// room now, and holds nothing from here. Says whether there was any room, given
     /// back now or before: a block may have been refused just before another thread
     /// asked.
     ///
-    /// A worker this thread holds besides `st` (a parallel call nested in
-    /// [`KeySource::read_chunk`]) is returned only once this returns: its room is not
-    /// waited for, and the block may then be refused again.
+    /// A worker a waiting thread holds besides its `st` (a parallel call nested in
+    /// [`KeySource::read_chunk`]) is returned only once its thread stops waiting: its
+    /// room is not waited for, and the block may then be refused again. The wait ends
+    /// for all the threads in it at once, so that none waits again for the room of
+    /// one that has left.
     fn give_room(&self, st: &mut WorkerState<'a, Sc::Writer>) -> bool {
         let me = std::ptr::from_ref(self).addr();
         let mut pool = lock(&self.pool);
@@ -1281,13 +1291,21 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             // The last room may be this one: for the threads that wait for it.
             self.returned.notify_all();
         }
-        let mine = HOLDING.with(|h| h.borrow().iter().filter(|&&e| e == (me, true)).count());
-        while pool.keeping > widen(mine) {
+        let mine = widen(HOLDING.with(|h| h.borrow().iter().filter(|&&e| e == (me, true)).count()));
+        let wait = pool.waits_ended;
+        pool.held_waiting += mine;
+        self.returned.notify_all();
+        while pool.waits_ended == wait && pool.keeping > pool.held_waiting {
             pool = self
                 .returned
                 .wait(pool)
                 .unwrap_or_else(PoisonError::into_inner);
         }
+        if pool.waits_ended == wait {
+            pool.waits_ended += 1;
+            self.returned.notify_all();
+        }
+        pool.held_waiting -= mine;
         true
     }
 

@@ -436,8 +436,10 @@ pub(super) struct Plan {
     time: Option<usize>,
     kind: Option<usize>,
     extra: Vec<usize>,
-    /// Message names of columns `0..=` the highest used.
-    names: Vec<String>,
+    /// The columns `0..=` the highest used: the fields of a line kept.
+    columns: usize,
+    /// Message names of the columns used, by position.
+    names: Vec<(usize, String)>,
     max_line: usize,
     /// Keep at most this many problems per part (all are counted).
     max_problems: usize,
@@ -454,7 +456,7 @@ impl Plan {
             .chain(layout.time)
             .chain(layout.kind)
             .chain(layout.extra.iter().copied());
-        let highest = used.max().unwrap_or(0);
+        let highest = used.clone().max().unwrap_or(0);
         let expected = match &layout.header {
             Some(names) => Expected::Exactly(names.len()),
             None => Expected::AtLeast(highest + 1),
@@ -474,7 +476,8 @@ impl Plan {
             time: layout.time,
             kind: layout.kind,
             extra: layout.extra.clone(),
-            names: (0..=highest).map(|i| layout.column_name(i)).collect(),
+            columns: highest + 1,
+            names: used.map(|i| (i, layout.column_name(i))).collect(),
             max_line,
             max_problems: options.max_problems,
         }
@@ -503,7 +506,7 @@ impl Plan {
     /// `grow_within` (twice the problems, at least 4, never more than the most kept),
     /// each slot room for a problem and its block (`Tallies`).
     pub(super) fn problems_bytes(&self, lines: u64) -> u64 {
-        let name = self.names.iter().map(String::len).max().unwrap_or(0);
+        let name = self.names.iter().map(|(_, n)| n.len()).max().unwrap_or(0);
         let most = widen(self.max_problems);
         let problems = most.min(lines);
         let slots = most.min(problems.saturating_mul(2).max(4));
@@ -547,7 +550,7 @@ impl Plan {
     /// end, until the row of the next line might not fit the batch's room
     /// ([`Partial::fits`]). Returns the bytes of `text` parsed.
     pub(super) fn parse_lines(&self, text: &[u8], part: &mut Partial) -> usize {
-        let mut fields = Vec::with_capacity(self.names.len());
+        let mut fields = Vec::with_capacity(self.columns);
         let mut at = 0;
         while at < text.len() {
             let rest = &text[at..];
@@ -609,7 +612,8 @@ impl Plan {
     fn reject(&self, part: &mut Partial, line: u64, (kind, column, span): Reject, text: &[u8]) {
         if part.problems.len() < self.max_problems {
             super::grow_within(&mut part.problems, 1, self.max_problems);
-            let column = column.map(|i| self.names[i].clone());
+            let named = |i| self.names.iter().find(|&&(c, _)| c == i);
+            let column = column.and_then(named).map(|(_, n)| n.clone());
             part.reject(line, kind, column, span, text);
         } else {
             part.invalid += 1;
@@ -623,7 +627,7 @@ impl Plan {
         fields.clear();
         let mut found = 0;
         each_field(line, self.delimiter, |field| {
-            if found < self.names.len() {
+            if found < self.columns {
                 fields.push(field);
             }
             found += 1;

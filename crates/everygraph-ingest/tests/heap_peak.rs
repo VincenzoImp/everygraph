@@ -621,9 +621,11 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
         encoder.write_all(long.as_bytes()).unwrap();
         encoder.finish().unwrap()
     };
-    // A header of 500,000 one-byte names, and two rows of as many fields.
+    // A header of 500,000 names, the edge from the first column to the last, and two
+    // rows of as many fields: the reader keeps the names of the two columns used.
+    let header = format!("from,{}to\n", "a,".repeat(499_998));
     let line = |field: &str| format!("{}{field}\n", format!("{field},").repeat(499_999));
-    let wide = [line("a"), line("7"), line("7")].concat();
+    let wide = [header, line("7"), line("7")].concat();
     let two_windows = [raw_frame(0x00, b"1 2\n"), raw_frame(0x68, long.as_bytes())].concat();
     let cases = [
         ("a header of many columns", wide.into_bytes(), 0),
