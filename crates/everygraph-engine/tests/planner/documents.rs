@@ -177,11 +177,11 @@ fn a_refusal_states_its_arithmetic() {
     assert_eq!(doc["changed"], Value::Bool(false));
 }
 
-/// Both forms of a plan, whole: the step table of `explain` and the plan document. They
-/// predict no time (P-19), name no storage kind, and are valid against the closed plan
-/// schema.
+/// The plan document, whole, of a plan that fits and of one refused, whose text
+/// `everygraph-host` draws (its `tests/explain.rs`). It predicts no time (P-19), names no
+/// storage kind, and is valid against the closed plan schema.
 #[test]
-fn both_forms_of_a_plan_match_the_contract_without_a_predicted_time() {
+fn the_plan_document_matches_the_contract_without_a_predicted_time() {
     let s = small();
     let mut m = machine();
     m.memory = Some(SystemMemory::new(

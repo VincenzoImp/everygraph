@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The text of `explain` (`docs/ux-contract.md` § 3.4, `design/preview/explain.md`), whole,
-//! for the plans of the preview, made by the planner on the counts of three graphs of
-//! the preview and a machine of 16 cores: a plan in memory at the default budget, a plan
-//! that streams, a plan that builds the in-lists first, a refusal with its two budgets on
-//! either surface, a plan after a run, and an experimental operation whose state grows
-//! with the entries and the threads. The plan decided after counting is in
-//! `tests/planner/checkpoints.rs`, beside the entry with a checkpoint.
+//! drawn from the plan document alone (H-0), for the plans of the preview, made by the
+//! planner on the counts of three graphs of the preview and a machine of 16 cores: a plan
+//! in memory at the default budget, a plan that streams, a plan that builds the in-lists
+//! first, a refusal with its two budgets on either surface, a plan after a run, an
+//! experimental operation whose state grows with the entries and the threads, and a plan
+//! decided after counting; and the plan and the refusal of a graph of 7 nodes, whole.
 //!
-//! The goldens are plans of entries declared in the tests (`tests/declared`), whose
-//! holders are fixed: their text changes only when the planner or its text does. Some
-//! figures of theirs are the edge-map framework's, not the entry's: the partial values
-//! (`edge_map::blocks`), the readers' buffers (the kernels' batch and a stream's window)
-//! and every figure summed from them. `masked` shows those as `#` and keeps the words and
+//! The goldens are plans of entries declared in the engine's tests
+//! (`everygraph-engine/tests/declared`), whose holders are fixed: their text changes only
+//! when the planner or its text does. Some figures of theirs are the edge-map framework's,
+//! not the entry's: the partial values (`edge_map::blocks`), the readers' buffers (the
+//! kernels' batch and a stream's window) and every figure summed from them. `masked` shows those as `#` and keeps the words and
 //! the columns of the rest. The plans of the registry's own entries keep the words and the
 //! layout of the preview, whatever their figures (`shape`).
 
