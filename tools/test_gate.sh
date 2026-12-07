@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Tests of the host's test lock of tools/gate.sh, with a fake `cargo` on the PATH and a
-# lock file of its own: two gates at once run their nextest step one after the other, the
-# second says that it waits and for how long; `fast` takes no lock.
+# Tests of tools/gate.sh with a fake `cargo` on the PATH and a lock file of its own. The
+# host's test lock: two gates at once run their nextest step one after the other, the
+# second says that it waits and for how long; `fast` takes no lock. The lanes: steps of
+# two lanes run at once, and the messages, the log, the failed and the skipped lists keep
+# the order of the list, also when two steps fail at once.
 #
 #   tools/test_gate.sh
 set -euo pipefail
@@ -73,5 +75,47 @@ expect "a test step fails when the lock stays taken" "gate: red full failed=next
   "$(EVERYGRAPH_GATE_LOCK_WAIT=1 gate d full --only nextest || true)"
 expect "and does not run" 0 "$(grep -c "start d" "$tmp/steps" || true)"
 exec 7>&-
+
+# The lanes. clippy (lane lint) ends only once clippy-windows (lane platforms) has started;
+# deny comes after clippy in lane lint; the fake gcc has no 32-bit C runtime, so i686-core
+# is skipped. The fake cargo fails when its step is in $FAIL.
+mkdir -p "$tmp/lanes"
+cat >"$tmp/lanes/cargo" <<EOF
+#!/bin/sh
+case "\$*" in *windows*) k=clippy-windows ;; clippy*) k=clippy ;; *) k=\$1 ;; esac
+echo "start \$k" >>"$tmp/steps"
+if [ \$k = clippy ]; then
+  for _ in \$(seq 600); do grep -q "start clippy-windows" "$tmp/steps" && break; sleep 0.1; done
+fi
+echo "end \$k" >>"$tmp/steps"
+case " \$FAIL " in *" \$k "*) echo "\$k fails"; exit 1 ;; esac
+EOF
+printf '#!/bin/sh\necho crtn.o\n' >"$tmp/lanes/gcc"
+chmod +x "$tmp/lanes/cargo" "$tmp/lanes/gcc"
+lanes() {  # lanes ID FAIL: four steps of three lanes, the steps in FAIL failing
+  : >"$tmp/steps"
+  PATH=$tmp/lanes:$PATH FAIL=$2 gate "$1" full --only clippy,deny,clippy-windows,i686-core || true
+}
+messages() { grep -oE '^\[gate\] [a-z0-9-]+ (ok|FAILED|skipped)' "$tmp/err-$1" | cut -d' ' -f2,3 | paste -sd,; }
+expect "a green run with a skipped step" "gate: green full skipped=i686-core" "$(lanes e "")"
+expect "the steps of two lanes run at once" "start clippy,start clippy-windows,end clippy-windows,end clippy" \
+  "$(grep -v deny "$tmp/steps" | paste -sd,)"
+expect "the messages keep the order of the list" "clippy ok,deny ok,clippy-windows ok,i686-core skipped" \
+  "$(messages e)"
+expect "the log keeps the order of the list" "clippy,deny,clippy-windows" \
+  "$(grep -oE '^=== [a-z0-9-]+' "$tmp/log-e" | cut -c5- | paste -sd,)"
+expect "a failed step is named" "gate: red full failed=clippy-windows skipped=i686-core" \
+  "$(lanes f clippy-windows)"
+expect "with its output" 1 "$(grep -c '^    clippy-windows fails$' "$tmp/err-f")"
+expect "two steps that fail at once are both named, in the order of the list" \
+  "gate: red full failed=clippy,clippy-windows skipped=i686-core" "$(lanes g "clippy clippy-windows")"
+expect "a lane goes on after its failed step" "clippy FAILED,deny ok,clippy-windows FAILED,i686-core skipped" \
+  "$(messages g)"
+expect "the count" 1 "$(grep -c '^\[gate\] full: 1 passed, 2 failed, 1 skipped$' "$tmp/err-g")"
+: >"$tmp/steps"
+PATH=$tmp/lanes:$PATH gate h merge --only deny,nextest,release >/dev/null
+expect "merge runs the steps of fast and merge, not those of full" "deny ok,nextest ok" "$(messages h)"
+PATH=$tmp/lanes:$PATH gate i full --only miri-io-allocation >/dev/null
+expect "--only runs a step of --miri without the flag" "miri-io-allocation ok" "$(messages i)"
 
 if [ $fails = 0 ]; then echo "test_gate: all passed"; else echo "test_gate: $fails failed"; exit 1; fi

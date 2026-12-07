@@ -166,9 +166,9 @@ GitHub project:
   § 8).
 - Run `tools/gate.sh fast` before every push. Before you open the pull request, run the
   tests of the crates you changed and of those that depend on them, and the oracle
-  (`tools/gate.sh full --only oracle`) when kernels, the engine or memory accounting
-  change. The full gate runs once, at the merge, on a batch of pull requests; a red merge
-  comes back to you. Use the shared compiler cache (`sccache` as
+  (`tools/gate.sh merge --only oracle`) when kernels, the engine or memory accounting
+  change. The merge gate (`tools/gate.sh merge`) runs once, at the merge, on a batch of
+  pull requests; a red merge comes back to you. Use the shared compiler cache (`sccache` as
   `RUSTC_WRAPPER`).
 - Do not wait in a pull request for slow external runs. You stop when the pull request
   is open; a red gate or a must-fix review comes back to you, with the findings and the log.

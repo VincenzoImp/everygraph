@@ -5,38 +5,58 @@
 #
 #   tools/gate.sh fast        fmt, the commands of the lint job, the Windows-target clippy,
 #                             the nested crates: before every push (tools/hooks/pre-push)
+#   tools/gate.sh merge [--miri] [--oracle] [--only NAME[,NAME...]]
+#                             `fast` and the steps that catch a broken build or a wrong
+#                             result: the tests, the doctests, the golden transcripts, the
+#                             Python package and readers, the tests of these tools.
+#                             tools/merge.sh runs it on the merge result.
 #   tools/gate.sh full [--miri] [--oracle] [--only NAME[,NAME...]]
-#                             every Linux x86_64 check of `ci-ok` and of docs.yml: once
-#                             before a pull request opens; tools/merge.sh runs it on the
-#                             merge result. --only runs only the steps named.
+#                             `merge` and every other Linux x86_64 check of `ci-ok` and of
+#                             docs.yml (release build, i686, wasm and MSRV targets, canary,
+#                             fuzz corpora, docs checks), which hosted CI runs on every push
+#                             to dev. --only runs only the steps named, those of --miri
+#                             and --oracle included.
 #   tools/gate.sh list        the steps, one `TIER JOB NAME COMMAND` per line
 #
 # Each step names the ci.yml jobs it runs locally; tools/check_gate_coverage.py, a step of
-# `full`, fails when a Linux job of `ci-ok` has no step here. `--miri` adds the jobs
+# `merge`, fails when a Linux job of `ci-ok` has no step in `full`. `--miri` adds the jobs
 # sanitizers and miri-core, `--oracle` the job oracle. GitHub alone runs macOS, Windows,
-# Linux aarch64 and the no-OOM nightly sizes. Run `full` under a hard memory limit:
+# Linux aarch64 and the no-OOM nightly sizes. Run a gate under a hard memory limit:
 #
-#   systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 tools/gate.sh full
+#   systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 tools/gate.sh merge
 #
-# A green `full` run on a work tree with no change against HEAD records its tree with
-# tools/green_tree.sh; tools/merge.sh then skips the gate on that tree.
+# A green `merge` or `full` run of every step on a work tree with no change against HEAD
+# records its tree with tools/green_tree.sh (flags `merge` or `merge+full`, then `+miri`,
+# `+oracle`); tools/merge.sh then skips the gate on that tree.
 #
-# The test steps that use every core (nextest, the doctests, the Python package, the
-# oracle) take a lock of the host, shared by every gate of this user from any worktree,
-# tools/merge.sh's included: gates at once run them one at a time instead of each on every
-# core. A step that waits says so, and for how long. The lock is a flock(1) on
-# $EVERYGRAPH_GATE_LOCK, by default everygraph-gate.lock in $XDG_RUNTIME_DIR (else in the
-# common git directory); a step waits for it at most $EVERYGRAPH_GATE_LOCK_WAIT seconds
-# (default 10800). `fast` takes no lock.
+# The test steps that use every core (nextest, the doctests, MSRV) take a lock of the
+# host, shared by every gate of this user from any worktree, tools/merge.sh's included:
+# gates at once run them one at a time instead of each on every core. A step that waits
+# says so, and for how long. The lock is a flock(1) on $EVERYGRAPH_GATE_LOCK, by default
+# everygraph-gate.lock in $XDG_RUNTIME_DIR (else in the common git directory); a step waits
+# for it at most $EVERYGRAPH_GATE_LOCK_WAIT seconds (default 10800). `fast` takes no lock.
+# The oracle and the Python package do not take it: they use a few cores at a time, and
+# other steps fill the rest.
+#
+# The steps run in lanes: the steps of one lane one after the other, in the order of the
+# list, and the lanes at once. A step's lane is its first job, except lane `tests`. It
+# holds the steps that run binaries and examples of the shared target directory (nextest,
+# the doctests, the readers, the Python package, the fuzz comparisons, MSRV), because a
+# build with other features writes the same paths, and the Miri runs, which use every
+# core. The oracle builds in a target directory of its own for the same reason. Every
+# cargo of the gate takes its jobs from one jobserver of $CARGO_BUILD_JOBS tokens (default:
+# one per core), so steps at once compile on no more cores than one step alone. The
+# messages and the log keep the order of the list: the lines of a step come once it and
+# every step before it have ended.
 #
 # The log is $EVERYGRAPH_GATE_LOG, or a new file under $TMPDIR. The last line is
 #   gate: green|red MODE COMMIT [failed=A,B] [skipped=C] log=PATH
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { echo "usage: tools/gate.sh fast | full [--miri] [--oracle] [--only NAME[,NAME...]] | list" >&2; exit 2; }
+usage() { echo "usage: tools/gate.sh fast | merge | full [--miri] [--oracle] [--only NAME[,NAME...]] | list" >&2; exit 2; }
 mode=${1:-}; [ $# -gt 0 ] && shift
-case $mode in fast | full | list) ;; *) usage ;; esac
+case $mode in fast | merge | full | list) ;; *) usage ;; esac
 miri=0 oracle=0 only=""
 while [ $# -gt 0 ]; do
   case $1 in
@@ -57,14 +77,23 @@ i686_libc() {
 msrv_differs() { [ "$(rustc +1.100 -V)" != "$(rustc -V)" ]; }
 
 pass=0 failed=() skipped=()
-# A green `full` run of every step on a clean work tree is recorded for tools/merge.sh.
 tree=""
-[ "$mode" != full ] || [ -n "$only" ] || tree=$(tools/green_tree.sh tree)
+[ "$mode" = fast ] || [ "$mode" = list ] || [ -n "$only" ] || tree=$(tools/green_tree.sh tree)
+lanes=() lane_pids=()
 if [ "$mode" != list ]; then
   log=${EVERYGRAPH_GATE_LOG:-$(mktemp "${TMPDIR:-/tmp}/gate.XXXXXX")}
   mkdir -p "$(dirname "$log")"; : >"$log"
-  out=$log.step
-  trap 'rm -f "$out"' EXIT
+  # Each step's output, message and status, as NAME.log, NAME.msg and NAME.status.
+  dir=$(mktemp -d "$log.XXXXXX")
+  # shellcheck disable=SC2317  # called by the trap
+  stop() { local p; for p in "${lane_pids[@]}"; do kill -- "-$p" 2>/dev/null || true; done; rm -rf "$dir"; }
+  trap stop EXIT
+  trap 'exit 130' INT TERM
+  # The jobserver: cargo and rustc take a token for each job past their first.
+  jobs=$(nproc); [[ ${CARGO_BUILD_JOBS:-} =~ ^[1-9][0-9]*$ ]] && jobs=$CARGO_BUILD_JOBS
+  mkfifo "$dir/jobserver"; exec 7<>"$dir/jobserver"
+  head -c $((jobs - 1)) /dev/zero | tr '\0' + >&7
+  export MAKEFLAGS="-j$jobs --jobserver-auth=fifo:$dir/jobserver"
 fi
 
 # Takes the host's test lock on descriptor 8 for step $1; fails when it stays taken.
@@ -83,42 +112,69 @@ take_lock() {
   echo "held by pid $$, step $1 of the gate in $PWD, since $(date +%T)" >"$gate_lock"
 }
 
+# run_step NAME LOCKED COMMAND...: runs the step and writes its files, NAME.status last.
+run_step() {
+  local name=$1 lock=$2 t0 status=0 env=(); shift 2
+  # A step under the lock does not take it again (a nested flock deadlocks), and its
+  # children do not inherit it: a daemon it starts (the sccache server) would keep it.
+  if [ "$lock" = 1 ] && [ "${EVERYGRAPH_GATE_LOCKED:-}" != 1 ]; then
+    if ! take_lock "$name"; then
+      echo "[gate] $name FAILED: no test lock" >"$dir/$name.msg"; echo 1 >"$dir/$name.status"
+      return 0
+    fi
+    env=(env EVERYGRAPH_GATE_LOCKED=1)
+  fi
+  t0=$SECONDS
+  "${env[@]}" "$@" 7>&- 8>&- </dev/null >"$dir/$name.out" 2>&1 || status=$?
+  [ ${#env[@]} = 0 ] || exec 8>&-
+  if [ $status = 0 ]; then
+    echo "[gate] $name ok ($((SECONDS - t0)) s)"
+  else
+    echo "[gate] $name FAILED ($((SECONDS - t0)) s): $*"
+    tail -n 40 "$dir/$name.out" | sed 's/^/    /'
+  fi >"$dir/$name.msg"
+  { echo "=== $name: $*"; cat "$dir/$name.out"; } >"$dir/$name.log"
+  echo $status >"$dir/$name.status"
+}
+
 # s TIER JOB[,JOB] NAME [if:CONDITION] [locked] COMMAND...
+# Phase `list` prints the step, `plan` picks the steps of the run, `run` runs those of
+# lane $run_lane.
 s() {
-  local tier=$1 job=$2 name=$3 cond="" why t0 lock=0 env=(); shift 3
+  local tier=$1 job=$2 name=$3 cond="" why lock=0 lane; shift 3
   if [[ $1 == if:* ]]; then cond=${1#if:}; shift; fi
   if [ "$1" = locked ]; then lock=1; shift; fi
-  if [ "$mode" = list ]; then printf '%s %s %s' "$tier" "$job" "$name"; printf ' %q' "$@"; echo; return; fi
+  case $job in
+    test,build | doctests | readers | fuzz-release | msrv | sanitizers | miri-core) lane=tests ;;
+    *) lane=${job%%,*} ;;
+  esac
+  case $phase in
+    list) printf '%s %s %s' "$tier" "$job" "$name"; printf ' %q' "$@"; echo; return ;;
+    run) [ "$lane" = "$run_lane" ] && [ -n "${chosen[$name]:-}" ] || return 0
+      run_step "$name" $lock "$@"; return ;;
+  esac
   case $tier in
-    fast) ;; full) [ "$mode" = full ] || return 0 ;;
-    miri) [ $miri = 1 ] || return 0 ;; oracle) [ $oracle = 1 ] || return 0 ;;
+    fast) ;; merge) [ "$mode" != fast ] || return 0 ;; full) [ "$mode" = full ] || return 0 ;;
+    miri) [ $miri = 1 ] || [ -n "$only" ] || return 0 ;;
+    oracle) [ $oracle = 1 ] || [ -n "$only" ] || return 0 ;;
   esac
   [ -z "$only" ] || [[ ",$only," == *",$name,"* ]] || return 0
   if [ -n "$cond" ]; then
     local run=1; why=$($cond) || run=0
-    if [ -n "$why" ]; then skipped+=("$name"); echo "[gate] $name skipped: $why" >&2; return 0; fi
+    if [ -n "$why" ]; then
+      order+=("$name"); echo "[gate] $name skipped: $why" >"$dir/$name.msg"; echo skip >"$dir/$name.status"
+      return 0
+    fi
     [ $run = 1 ] || return 0
   fi
-  # A step under the lock does not take it again (a nested flock deadlocks), and its
-  # children do not inherit it: a daemon it starts (the sccache server) would keep it.
-  if [ $lock = 1 ] && [ "${EVERYGRAPH_GATE_LOCKED:-}" != 1 ]; then
-    take_lock "$name" || { failed+=("$name"); echo "[gate] $name FAILED: no test lock" >&2; return 0; }
-    env=(env EVERYGRAPH_GATE_LOCKED=1)
-  fi
-  t0=$SECONDS
-  if "${env[@]}" "$@" 8>&- </dev/null >"$out" 2>&1; then
-    pass=$((pass + 1)); echo "[gate] $name ok ($((SECONDS - t0)) s)" >&2
-  else
-    failed+=("$name"); echo "[gate] $name FAILED ($((SECONDS - t0)) s): $*" >&2
-    tail -n 40 "$out" | sed 's/^/    /' >&2
-  fi
-  [ ${#env[@]} = 0 ] || exec 8>&-
-  { echo "=== $name: $*"; cat "$out"; } >>"$log"
+  order+=("$name"); chosen[$name]=1; lane_of[$name]=$lane
+  [[ " ${lanes[*]} " == *" $lane "* ]] || lanes+=("$lane")
 }
 
 nightly=$(cat tools/nightly-toolchain)
 tree_borrows="-Zmiri-tree-borrows -Zmiri-ignore-leaks"
-
+target=${CARGO_TARGET_DIR:-$PWD/target}
+steps() {
 s fast lint fmt tools/check_fmt.sh
 s fast lint clippy cargo clippy --workspace --all-targets --locked -- -D warnings
 s fast lint clippy-core-nodefault cargo clippy -p everygraph-core --no-default-features --all-targets --locked -- -D warnings
@@ -137,24 +193,24 @@ s fast lint doc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -
 s fast nested nested-crates tools/check_nested_crates.sh
 s fast platforms clippy-windows cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --exclude everygraph-bench --locked -- -D warnings
 
-s full gate gate-coverage python3 tools/check_gate_coverage.py
-s full gate merge-test tools/test_merge.sh
-s full gate start-test tools/test_start.sh
-s full gate gate-test tools/test_gate.sh
+s merge gate gate-coverage python3 tools/check_gate_coverage.py
+s merge gate merge-test tools/test_merge.sh
+s merge gate start-test tools/test_start.sh
+s merge gate gate-test tools/test_gate.sh
 s full docs docs-adrs python3 docs/tools/check_adrs.py
 s full docs docs-drift python3 docs/tools/check_drift.py
 s full docs docs-drift-tests python3 docs/tools/test_check_drift.py
 s full docs docs-api-sketch python3 docs/tools/check_api_sketch.py
 s full docs docs-graph-semantics python3 docs/tools/check_graph_semantics.py
-s full docs docs-transcripts python3 docs/tools/check_transcripts.py docs/ux-contract.md
+s merge docs docs-transcripts python3 docs/tools/check_transcripts.py docs/ux-contract.md
 s full docs docs-schemas uv run -q --no-project --with jsonschema==4.26.0 python3 docs/tools/check_schemas.py docs/ux-contract.md docs/api-sketch.md
 s full docs plan-publish python3 plan/publish.py VincenzoImp/everygraph --dry-run
 s full docs design-build python3 design/system/tools/build.py --check
 s full docs design-measure node design/system/tools/measure.mjs
 s full docs design-colours python3 design/system/tools/lint_colours.py
-s full test,build nextest locked cargo nextest run --workspace --locked
-s full doctests doctest locked cargo test --workspace --doc --locked
-s full doctests test-core-nodefault cargo test -p everygraph-core --no-default-features --locked
+s merge test,build nextest locked cargo nextest run --workspace --locked
+s merge doctests doctest locked cargo test --workspace --doc --locked
+s merge doctests test-core-nodefault cargo test -p everygraph-core --no-default-features --locked
 s full wasm wasm-core cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
 s full wasm wasm-ingest cargo build -p everygraph-ingest --target wasm32-unknown-unknown --locked
 s full wasm wasm-crate cargo build -p everygraph-wasm --target wasm32-unknown-unknown --locked
@@ -168,10 +224,10 @@ s full wasm clippy-map-wasm cargo clippy -p everygraph-map --target wasm32-unkno
 s full wasm clippy-query-wasm cargo clippy -p everygraph-query --target wasm32-unknown-unknown --locked -- -D warnings
 s full wasm wasm-toy python3 tools/check_wasm_toy.py
 s full wasm wasm-codec python3 tools/check_wasm_codec.py
-s full readers container python3 tools/check_container_python.py
-s full readers columns-python uv run -q --script tools/check_columns_python.py
-s full readers egmap-readers uv run -q --script tools/check_egmap_readers.py
-s full readers python-package locked tools/check_python_package.sh
+s merge readers container python3 tools/check_container_python.py
+s merge readers columns-python uv run -q --script tools/check_columns_python.py
+s merge readers egmap-readers uv run -q --script tools/check_egmap_readers.py
+s merge readers python-package tools/check_python_package.sh
 s full canary canary python3 tools/check_portability_canary.py
 s full i686 i686-core if:i686_libc cargo test -p everygraph-core --target i686-unknown-linux-gnu --locked
 s full i686 i686-core-nodefault if:i686_libc cargo test -p everygraph-core --target i686-unknown-linux-gnu --no-default-features --locked
@@ -205,14 +261,44 @@ s miri miri-core miri-core-i686-doc cargo "+$nightly" miri test -p everygraph-co
 s miri miri-core miri-core-rayon env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --locked -E 'not test(full_size)'
 s miri miri-core miri-core-rayon-doc env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri test -p everygraph-core --locked --doc
 
-s oracle oracle oracle locked oracle/run-ci.sh
+s oracle oracle oracle env CARGO_TARGET_DIR="$target/oracle" oracle/run-ci.sh
+}
 
-[ "$mode" = list ] && exit 0
+phase=$mode
+[ "$mode" != list ] || { steps; exit 0; }
+order=()
+declare -A chosen=() lane_of=() lane_pid=()
+phase=plan; steps
+set -m  # each lane in a process group of its own, which stop() ends
+for lane in "${lanes[@]}"; do
+  (phase=run run_lane=$lane; steps) & lane_pids+=($!)
+  lane_pid[$lane]=$!
+done
+set +m
+# The steps' messages and logs in the order of the list, each once its step has ended.
+for name in "${order[@]}"; do
+  until [ -e "$dir/$name.status" ]; do
+    p=${lane_pid[${lane_of[$name]}]}
+    if ! [ -e "/proc/$p" ] || [[ $(cut -d' ' -f3 "/proc/$p/stat" 2>/dev/null) == Z ]]; then
+      [ -e "$dir/$name.status" ] && break
+      echo "[gate] $name FAILED: its lane ended before it" >"$dir/$name.msg"; echo 1 >"$dir/$name.status"
+      break
+    fi
+    sleep 0.2
+  done
+  cat "$dir/$name.msg" >&2
+  [ ! -e "$dir/$name.log" ] || cat "$dir/$name.log" >>"$log"
+  case $(cat "$dir/$name.status") in
+    0) pass=$((pass + 1)) ;; skip) skipped+=("$name") ;; *) failed+=("$name") ;;
+  esac
+done
+wait "${lane_pids[@]}" || true
+lane_pids=()
 list() { local IFS=,; echo "$*"; }
 verdict=green; [ ${#failed[@]} = 0 ] || verdict=red
 echo "[gate] $mode: $pass passed, ${#failed[@]} failed, ${#skipped[@]} skipped" >&2
 if [ $verdict = green ] && [ -n "$tree" ]; then
-  flags=full; [ $miri = 0 ] || flags+=+miri; [ $oracle = 0 ] || flags+=+oracle
+  flags=merge; [ "$mode" = merge ] || flags+=+full; [ $miri = 0 ] || flags+=+miri; [ $oracle = 0 ] || flags+=+oracle
   tools/green_tree.sh record "$tree" "$flags"
 fi
 echo "gate: $verdict $mode $(git rev-parse --short HEAD)${failed[0]:+ failed=$(list "${failed[@]}")}${skipped[0]:+ skipped=$(list "${skipped[@]}")} log=$log"

@@ -67,19 +67,19 @@ expect "one gate run when the batch is green" 1 "$(wc -l <"$runs")"
 # tools/green_tree.sh: the tree of a green gate run is reused, only with the flags needed.
 green=$(git rev-parse --git-common-dir)/everygraph-green-trees
 : >"$runs"
-tools/green_tree.sh record "$(git rev-parse "a^{tree}")" full
+tools/green_tree.sh record "$(git rev-parse "a^{tree}")" merge
 expect "a branch not checked out records nothing" none "$(if [ -s "$green" ]; then echo some; else echo none; fi)"
 git switch -q a
 echo dirty >>base.txt
-tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" full
+tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" merge
 git checkout -q base.txt; echo new >untracked.txt
 expect "a dirty work tree has no tree to record" "" "$(tools/green_tree.sh tree)"
-tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" full
+tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" merge
 expect "a dirty work tree records nothing" none "$(if [ -s "$green" ]; then echo some; else echo none; fi)"
 rm untracked.txt
-tools/green_tree.sh record "$(tools/green_tree.sh tree)" full
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge
 git switch -q crate
-tools/green_tree.sh record "$(tools/green_tree.sh tree)" full
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge
 git switch -q dev
 out=$(tools/merge.sh --dry-run --head a 2>&1 || true)
 expect "a tree recorded green skips the gate" "merge: tested a, 0 gate runs, reused" \
@@ -88,10 +88,16 @@ out=$(tools/merge.sh --dry-run --head crate 2>&1 || true)
 expect "a tree green without +oracle does not satisfy a batch that changes a crate" \
   "merge: tested crate, 1 gate runs" "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
 git switch -q crate
-tools/green_tree.sh record "$(tools/green_tree.sh tree)" full+miri+oracle
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge+full+miri+oracle
 git switch -q dev
 out=$(tools/merge.sh --dry-run --head crate 2>&1 || true)
 expect "a tree green with +oracle satisfies it (no second gate run)" "merge: tested crate, 1 gate runs" \
+  "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+out=$(EVERYGRAPH_MERGE_GATE="$tmp/gate full" tools/merge.sh --dry-run --head a 2>&1 || true)
+expect "a tree green for merge does not satisfy a gate that asks for full" "merge: tested a, 2 gate runs" \
+  "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+out=$(EVERYGRAPH_MERGE_GATE="$tmp/gate full" tools/merge.sh --dry-run --head crate 2>&1 || true)
+expect "a tree green for merge+full satisfies it" "merge: tested crate, 2 gate runs" \
   "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
 
 out=$(flock "$(git rev-parse --git-common-dir)/everygraph-merge.lock" tools/merge.sh --dry-run --head a 2>/dev/null || true)

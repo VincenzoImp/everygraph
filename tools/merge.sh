@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # The one way a pull request enters dev: its head squashed on the tip of dev in one
-# kept merge worktree, tools/gate.sh full on the result, then the merge on GitHub. Run by
+# kept merge worktree, tools/gate.sh merge on the result, then the merge on GitHub. Run by
 # the coordinator only, one run at a time (a lock file in the common git directory).
 #
 #   tools/merge.sh [--dry-run] N [N...]      merge pull requests N..., in this order
@@ -22,7 +22,7 @@
 # tested again as halves, so that only the failing pull requests stay out.
 #
 # EVERYGRAPH_MERGE_WT      the kept worktree (default /home/tux/graphlab/merge-wt)
-# EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh full,
+# EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh merge,
 #                          with --oracle when the batch changes a file under crates/)
 # EVERYGRAPH_LOCK_WAIT     seconds that --lock waits for the lock (default 3600)
 #
@@ -72,7 +72,7 @@ exec 9>>"$lockfile"
 flock -n 9 || { echo "merge: busy"; exit 75; }
 
 wt=${EVERYGRAPH_MERGE_WT:-/home/tux/graphlab/merge-wt}
-read -ra gate <<<"${EVERYGRAPH_MERGE_GATE:-tools/gate.sh full}"
+read -ra gate <<<"${EVERYGRAPH_MERGE_GATE:-tools/gate.sh merge}"
 scope=()
 command -v systemd-run >/dev/null && scope=(systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0)
 logs=$common/everygraph-merge-logs/$(date -u +%Y%m%dT%H%M%S)
@@ -177,7 +177,8 @@ run_gate() {
   last_log=$logs/gate-$runs.log
   # The oracle job checks every kernel's peak against its declaration; the default gate
   # adds it when the batch changes a crate (about 8 minutes).
-  local cmd=("${gate[@]}") need=full tree
+  local cmd=("${gate[@]}") need=merge tree
+  [[ " ${cmd[*]} " != *" full "* ]] || need+=+full
   [[ " ${cmd[*]} " != *" --miri "* ]] || need+=+miri
   # Not `git diff | grep -q`: under pipefail, grep's early exit ends git with SIGPIPE on a
   # large diff, and the test is then false.
