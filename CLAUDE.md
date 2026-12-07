@@ -93,8 +93,9 @@ nightly sizes, measurements. Heavy runs queue on host locks (the gate's, `mutant
 instead of running at once. Each check runs as rarely as its cost allows: a worker runs
 the tests of what it changed; the full gate runs once, at the merge, on a batch; the
 slowest checks (the nightly sizes, every mutant of a crate, long fuzzing) run in the
-night run on this host and on GitHub's schedule, and what they find becomes a box the
-same day. Code merges on a green `tools/gate.sh full` of the merge
+long-run queue on this host whenever it is quiet, at any hour (work goes on day and
+night), one at a time, and on GitHub's schedule; what they find becomes a box the same
+day. Code merges on a green `tools/gate.sh full` of the merge
 result and waits for no hosted run; hosted CI runs every job on pushes to `dev` only and
 on schedule. A branch is dispatched to GitHub (`gh workflow run ci.yml --ref <branch>`)
 only for what this host cannot run (macOS, Windows, arm64), and nothing waits on it.
