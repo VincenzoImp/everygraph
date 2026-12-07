@@ -61,6 +61,12 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - [ ] The crash the nightly fuzz of the `text` target found (reporter issue #769, a 155-byte zstd input) is fixed with a test that fails before, and the input joins the text corpus
 - [ ] The callers of `TextReader::open` in the CLI, the host, Python and `Job::plain` use `open_within` (the reserved layout sample), as memtest does (PR #775)
 - [ ] The rest of the nightly list of ingest mutants (142 not run, 31 planned-figure survivors listed in PR #775) and the full run without `ids/` (4,097 mutants, about 19 h): in the night run, survivors that lower a reservation killed
+- [ ] A zstd source reserves the window of every frame it streams, not only the first (`text/decompress.rs`, `reading_bytes`/`first_window`): a small first frame then a frame of a larger window holds up to 48 MB beyond the ledger; a two-frame case in the layout-sample heap test. Must before product callers move to `open_within` (review of PR #775)
+- [ ] `Collector::give_room` cannot stall on a nested `par` inside `read_chunk` or on a pool larger than the threads: do not count rooms held by the waiting thread, or document the stall (review of PR #775)
+- [ ] `GZIP_DECODER` covers a gzip header with long FEXTRA, FNAME and FCOMMENT fields (178 kB beyond the ledger today) (review of PR #775)
+- [ ] `first_window` checks the zstd magic, so bytes that are not a frame give `Damaged`, not a budget refusal (review of PR #775)
+- [ ] A text header of very many columns is held inside a reservation (tens of MB for 500,000 one-byte columns today); `DenseBits::settle` frees each block before its bytes are released, as its doc says (review of PR #775)
+- [ ] One thread on dense identifiers from 0 is 1.04 of the time before the containers (3.5 % more instructions; it was 1.45 on dev): remove the rest or record why (review of PR #775)
 - The disk checks of P-5 for the build: moved to {{#f2-06-ingest-product}} (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}
