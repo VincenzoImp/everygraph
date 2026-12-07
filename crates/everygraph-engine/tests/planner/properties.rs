@@ -2,59 +2,454 @@ use super::*;
 
 // ---- Properties on synthetic counts ---------------------------------------------------
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+/// What a budget decides of a plan.
+type Choice = (
+    Option<&'static str>,
+    Band,
+    NonZeroUsize,
+    Regime,
+    Tier,
+    ReadMode,
+    Option<u64>,
+);
 
-    /// The plan is monotone at every budget: once it fits, it fits at every budget above,
-    /// and every refusal below names the same smallest budget S, at which it fits and at
-    /// S − 1 not. The holders of each stage add up to the stage, and the largest stage is
-    /// the plan's peak at the least, as planned and at the most.
+fn choice(p: &Plan) -> Choice {
+    let refusal = p.refusal();
+    let named = refusal
+        .and_then(|r| r.shortfall.as_ref())
+        .and_then(|s| s.smallest_budget_bytes);
+    (
+        refusal.map(|r| r.error),
+        p.band(),
+        p.threads(),
+        p.regime(),
+        p.tier(),
+        p.read_mode(),
+        named,
+    )
+}
+
+/// Adds to `found` the budgets on each side of every change of the plan between `low`
+/// and `high`, by bisection: a change that two budgets tried do not show is not found.
+fn changes(plan: &dyn Fn(u64) -> Plan, low: u64, high: u64, found: &mut Vec<u64>) {
+    if choice(&plan(low)) == choice(&plan(high)) {
+        return;
+    }
+    if high - low == 1 {
+        found.extend([low, high]);
+        return;
+    }
+    let mid = low + (high - low) / 2;
+    changes(plan, low, mid, found);
+    changes(plan, mid, high, found);
+}
+
+/// What a plan is made on beside the counts of its graph, in units of what the plan
+/// holds in the ledger and of the edges: the machine, the session, the other calls of the
+/// process, the file and what the caller forces.
+#[derive(Clone, Debug)]
+struct Site {
+    cores: usize,
+    cap: Option<usize>,
+    force: Force,
+    /// Each representation the session keeps: its bytes in units, and whether it is of
+    /// this graph.
+    held: Vec<(Rep, u64, bool)>,
+    /// Units the process's ledger holds for other calls.
+    elsewhere: u64,
+    /// Units the machine has available and a limit leaves, beside the memory outside the
+    /// ledger; `None` on a system that reports no figure.
+    memory: Option<(u64, Option<u64>)>,
+    /// Of a graph that was written: the 1024ths of its data part that the page cache
+    /// holds, where the platform says, and whether a stream can read it direct.
+    stored: Option<(Option<u64>, bool)>,
+    /// Units the opening of the file held, when the caller counts it.
+    opened: u64,
+    /// Units the caller takes once the run is done.
+    after: u64,
+    kept: bool,
+    pages: bool,
+}
+
+fn sites() -> impl Strategy<Value = Site> {
+    let regime = prop_oneof![
+        Just(Regime::InMemory),
+        Just(Regime::Mapped),
+        Just(Regime::Streamed)
+    ];
+    let tier = prop_oneof![Just(Tier::Compressed), Just(Tier::Raw)];
+    let mode = prop_oneof![Just(ReadMode::Buffered), Just(ReadMode::Direct)];
+    let force = (
+        prop::option::weighted(0.3, regime),
+        prop::option::weighted(0.2, tier),
+        prop::option::weighted(0.3, 1..=8_usize),
+        prop::option::weighted(0.2, mode),
+    )
+        .prop_map(|(regime, tier, forced, read_mode)| Force {
+            regime,
+            tier,
+            threads: forced.map(threads),
+            read_mode,
+            ..Force::default()
+        });
+    let rep = prop_oneof![Just(Rep::Raw), Just(Rep::InLists), Just(Rep::Projection)];
+    let held = prop::collection::vec((rep, 0..512_u64, prop::bool::weighted(0.8)), 0..3);
+    let memory = prop::option::of((0..1024_u64, prop::option::of(0..1024_u64)));
+    let stored = prop::option::of((prop::option::of(0..=1024_u64), any::<bool>()));
+    (
+        (1..=32_usize, prop::option::of(1..=32_usize), force),
+        (held, 0..64_u64, memory, stored),
+        (
+            prop::option::weighted(0.3, 1..512_u64),
+            prop::option::weighted(0.3, 1..512_u64),
+            prop::bool::weighted(0.1),
+            any::<bool>(),
+        ),
+    )
+        .prop_map(
+            |((cores, cap, force), (held, elsewhere, memory, stored), last)| {
+                let (opened, after, kept, pages) = last;
+                Site {
+                    cores,
+                    cap,
+                    force,
+                    held,
+                    elsewhere,
+                    memory,
+                    stored,
+                    opened: opened.unwrap_or(0),
+                    after: after.unwrap_or(0),
+                    kept,
+                    pages,
+                }
+            },
+        )
+}
+
+impl Site {
+    /// The graph of the counts `g`, the machine and the request without its budget that
+    /// this says, when a unit is `unit` bytes and the memory outside the ledger `outside`.
+    fn of(&self, g: &Graph, unit: u64, outside: u64) -> (Graph, Machine, Request) {
+        let graph = Graph {
+            stored: self.stored.map(|(cached, direct)| planner::Stored {
+                cached: cached.map(|c| g.data_bytes / 1024 * c),
+                direct: if direct {
+                    Ok(())
+                } else {
+                    Err(NoDirect::Platform)
+                },
+            }),
+            opened: unit * self.opened,
+            kept: self.kept,
+            ..g.clone()
+        };
+        let figures = |(available, left): (u64, Option<u64>)| {
+            let left = left.map(|l| outside + unit * l);
+            let available = outside + unit * available;
+            SystemMemory::new(u64::MAX, available, left.map(|_| u64::MAX), left)
+        };
+        let machine = Machine {
+            cores: threads(self.cores),
+            memory: self.memory.map(figures),
+            pages: if self.pages {
+                Rounding {
+                    from: 1 << 17,
+                    page: 1 << 12,
+                }
+            } else {
+                Rounding::NONE
+            },
+            ..machine()
+        };
+        let mut held: Vec<planner::Held> = Vec::new();
+        for &(rep, bytes, usable) in &self.held {
+            if held.iter().all(|h| h.rep != rep) {
+                held.push(planner::Held {
+                    rep,
+                    bytes: unit * bytes,
+                    usable,
+                });
+            }
+        }
+        let request = Request {
+            threads: self.cap.map(|t| (threads(t), Origin::Argument)),
+            held,
+            elsewhere: unit * self.elsewhere,
+            after: unit * self.after,
+            force: self.force,
+            ..Request::default()
+        };
+        (graph, machine, request)
+    }
+}
+
+/// Sweeps the budget of `op` on `g` and `m`, asked as `ask` says, from 1 byte to well
+/// above the budget at which the edges are in memory, across every change of the plan
+/// (the budget below it and the budget at it) and a grid between. Checks at each budget:
+///
+/// - the holders of each stage add up to the stage, at the least, at the most, and as
+///   planned with the memory outside the ledger that `everygraph_core::reserve` gives
+///   for them; and the largest stage is the plan's peak, in each of the three;
+/// - a plan that runs has its peak within the budget, and one admitted to its checkpoint
+///   what it holds until there;
+/// - the plan is monotone: refused, then admitted to its checkpoint, then run, never
+///   back, and the threads of an admitted plan never fall as the budget rises;
+/// - a plan is refused only when what it holds until its checkpoint is above the budget;
+/// - what a graph cannot run, no budget changes;
+/// - every refusal of a plan with a bound names the same smallest budget S, and S is
+///   the smallest budget at which the plan runs: it runs at S and not at S − 1;
+/// - a refusal of a plan without a bound names none;
+/// - every budget a refusal offers admits the plan, on the threads it says.
+///
+/// Returns S, when a refusal named it.
+fn sweep(op: &Call, g: &Graph, m: &Machine, ask: &Request) -> Result<Option<u64>, TestCaseError> {
+    let plan = |b: u64| {
+        let request = Request {
+            memory: Some((b, Origin::Argument)),
+            ..ask.clone()
+        };
+        planner::plan(op, g, m, &request).unwrap()
+    };
+    // A budget above the machine's memory is a usage error: the sweep stays below.
+    let most = m.memory.map_or(u64::MAX, |m| m.total()).min(u64::MAX >> 4);
+    let large = plan(most);
+    let kept = ask.held.iter().map(|h| h.bytes).sum::<u64>();
+    let top = large
+        .peak_bytes()
+        .saturating_add(g.data_bytes)
+        .saturating_add(ask.elsewhere)
+        .saturating_add(kept)
+        .saturating_mul(2)
+        .clamp(2, most);
+    let mut budgets: Vec<u64> = (0..=32).map(|i| 1 + top / 32 * i).collect();
+    budgets.extend((0..60).map(|i| 1 << i).filter(|b| *b < top));
+    changes(&plan, 1, top, &mut budgets);
+    let named = plan(1)
+        .refusal()
+        .and_then(|r| r.shortfall.as_ref())
+        .and_then(|s| s.smallest_budget_bytes);
+    budgets.extend(named.into_iter().flat_map(|s| [s - 1, s, s + 1]));
+    budgets.retain(|b| (1..=most).contains(b));
+    budgets.sort_unstable();
+    budgets.dedup();
+    let what = |b: u64| format!("{} {:?} at {b} of {budgets:?}", op.name(), op.parameters());
+    let order = |band| match band {
+        Band::Refused => 0,
+        Band::Checkpoint => 1,
+        Band::Run => 2,
+    };
+    let (mut band, mut on, mut cannot, mut runs) = (Band::Refused, 1, None, None);
+    for &b in &budgets {
+        let p = plan(b);
+        for stage in p.stages() {
+            let least: u64 = stage.holders.iter().map(|h| h.least).sum();
+            let most: Option<u64> = stage.holders.iter().map(|h| h.most).sum();
+            prop_assert_eq!((least, most), (stage.least(), stage.most()));
+            prop_assert!(least <= stage.bytes && most.is_none_or(|m| stage.bytes <= m));
+            prop_assert!(stage.counting <= stage.bytes);
+            let (outside, ledger) = stage.holders.split_last().unwrap();
+            let planned: u64 = ledger.iter().map(planner::Holder::planned).sum();
+            let beside = reserve(p.threads().get(), g.bytes, planned);
+            prop_assert_eq!(
+                (outside.name, stage.bytes),
+                ("memory outside the ledger", planned + beside)
+            );
+        }
+        let stages = p.stages().iter();
+        prop_assert_eq!(
+            Some(p.least_bytes()),
+            stages.clone().map(Stage::least).max()
+        );
+        prop_assert_eq!(Some(p.peak_bytes()), stages.clone().map(|s| s.bytes).max());
+        let high = stages.map(Stage::most).collect::<Option<Vec<u64>>>();
+        prop_assert_eq!(p.high_bytes(), high.and_then(|h| h.into_iter().max()));
+
+        let unsupported = p.refusal().is_some_and(|r| r.error != "InsufficientBudget");
+        prop_assert_eq!(
+            *cannot.get_or_insert(unsupported),
+            unsupported,
+            "{}",
+            what(b)
+        );
+        if unsupported {
+            continue;
+        }
+        prop_assert!(
+            order(p.band()) >= order(band),
+            "{}: {band:?}, then {:?}",
+            what(b),
+            p.band()
+        );
+        band = p.band();
+        match band {
+            Band::Run => {
+                prop_assert!(p.peak_bytes() <= b, "{}", what(b));
+                runs.get_or_insert(b);
+            }
+            Band::Checkpoint => prop_assert!(p.counting_bytes() <= b, "{}", what(b)),
+            Band::Refused => {
+                prop_assert!(p.counting_bytes() > b, "{}", what(b));
+                let r = p.refusal().unwrap();
+                let s = r.shortfall.as_ref().unwrap();
+                prop_assert_eq!(
+                    s.smallest_budget_bytes.is_some(),
+                    p.bounded(),
+                    "{}",
+                    what(b)
+                );
+                prop_assert_eq!(s.smallest_budget_bytes, named, "{}", what(b));
+                for way in &r.ways_forward {
+                    let Change::Budget {
+                        memory: Some(offered),
+                        ..
+                    } = way.change
+                    else {
+                        continue;
+                    };
+                    let admitted = plan(offered);
+                    prop_assert!(admitted.fits(), "{}: offered {offered}", what(b));
+                    if let Note::ForAll(all) = way.note {
+                        prop_assert_eq!(admitted.threads().get(), all, "{}", what(b));
+                    }
+                }
+            }
+        }
+        if p.fits() {
+            prop_assert!(
+                p.threads().get() >= on,
+                "{}: threads fell from {on}",
+                what(b)
+            );
+            on = p.threads().get();
+        }
+    }
+    if named.is_some_and(|s| s <= most) {
+        prop_assert_eq!(runs, named, "{}: the smallest budget that runs", what(0));
+    }
+    Ok(named)
+}
+
+/// The calls a sweep plans: every call of every entry of the registry, and of the entries
+/// declared in the tests: exact holders, upper bounds, a checkpoint, and no bound.
+fn swept(nodes: u32) -> Vec<Call> {
+    let declared = [
+        &declared::RANKING,
+        &declared::JOINING,
+        &declared::GROUPING,
+        &counting::COUNTING,
+        &counting::TALLYING,
+        &counting::GATHERING,
+    ];
+    let mut calls = operations(nodes);
+    calls.extend(declared.iter().flat_map(|e| e.variants(nodes / 2)));
+    calls
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// The plan on synthetic counts, with no graph, is monotone at every budget and names
+    /// the smallest budget that runs ([`sweep`]), on every machine, session and forced
+    /// choice of [`sites`].
     #[test]
-    fn plans_on_synthetic_counts_are_monotone_and_add_up(
+    fn plans_on_synthetic_counts_are_monotone_and_name_the_smallest_budget_that_runs(
         g in counts(),
         pick in any::<prop::sample::Index>(),
-        steps in prop::collection::vec(0..4096_u64, 1..12),
+        site in sites(),
     ) {
-        let ops = operations(g.nodes);
+        let ops = swept(g.nodes);
         let op = &ops[pick.index(ops.len())];
-        let plan = |b| planner::plan(op, &g, &machine(), &request(b, Force::default())).unwrap();
-        let named = match plan(1).refusal() {
-            Some(Refusal { shortfall: Some(s), .. }) => s.smallest_budget_bytes,
-            Some(_) => return Ok(()),
-            None => Some(1),
+        let alone = planner::plan(op, &g, &machine(), &request(1, Force::default())).unwrap();
+        // The memory outside the ledger is most of a small plan: a unit is of what the
+        // ledger holds and of the edges, so that the settings are near every threshold.
+        let ledger = alone.peak_bytes() - alone.reserve();
+        let unit = ledger.saturating_add(g.data_bytes) / 256 + 1;
+        let (g, m, ask) = site.of(&g, unit, alone.reserve());
+        let named = sweep(op, &g, &m, &ask)?;
+        // The smallest budget is the smallest over every thread count the call may take:
+        // each count, forced, names its own.
+        if let (Some(named), None) = (named, ask.force.threads) {
+            let on = |t: usize, budget: u64| {
+                let force = Force { threads: Some(threads(t)), ..ask.force };
+                let request = Request {
+                    memory: Some((budget, Origin::Argument)),
+                    force,
+                    ..ask.clone()
+                };
+                planner::plan(op, &g, &m, &request).unwrap()
+            };
+            let most = on(1, u64::MAX >> 4).threads().max(alone.threads()).get();
+            let most = most.max(ask.threads.map_or(m.cores.get(), |(cap, _)| cap.get()));
+            let least = (1..=most).filter_map(|t| {
+                let refused = on(t, 1);
+                refused.refusal()?.shortfall.as_ref()?.smallest_budget_bytes
+            });
+            prop_assert_eq!(least.min(), Some(named), "{}", op.name());
+        }
+    }
+}
+
+/// The sweep on the two cases that failed it, each a search in a session that keeps a raw
+/// copy smaller than the readers' buffers. The refusal named the budget of the plan on
+/// the compressed lists, though the plan on the copy runs in less. And with rows that the
+/// caller takes after the run, the copy was chosen where its stage after the run did not
+/// fit: the plan ran at a budget and was refused at a larger one.
+#[test]
+fn the_sweep_holds_on_the_cases_that_failed_it() {
+    let copy = |bytes| {
+        vec![planner::Held {
+            rep: Rep::Raw,
+            bytes,
+            usable: true,
+        }]
+    };
+    let small = counted_graph(150, 5000, 100, false, false);
+    let ask = Request {
+        held: copy(48_000),
+        ..Request::default()
+    };
+    let named = sweep(&search(75, None, "out"), &small, &machine(), &ask).unwrap();
+    assert!(named.is_some());
+    let dense = counted_graph(1859, 1_702_524, 916, false, false);
+    let one = Machine {
+        cores: threads(1),
+        ..machine()
+    };
+    let ask = Request {
+        held: copy(0),
+        after: 424_000,
+        ..Request::default()
+    };
+    let named = sweep(&search(929, None, "out"), &dense, &one, &ask).unwrap();
+    assert!(named.is_some());
+}
+
+/// `PageRank` on a graph of Friendster's counts (65.6 M nodes, 1.8 G edges, both
+/// directions stored) at 2 GiB: its refusal names the smallest budget, at which the plan
+/// runs, on a system that reports its memory and on one that reports none. (The
+/// validation matrix once recorded `smallest_budget_bytes: null` for this cell.)
+#[test]
+fn pagerank_on_friendsters_counts_names_its_smallest_budget() {
+    let friendster = Graph {
+        stored: Some(planner::Stored {
+            cached: Some(0),
+            direct: Ok(()),
+        }),
+        ..counted_graph(65_608_366, 3_612_134_270, 5214, false, false)
+    };
+    let figures = SystemMemory::new(64 << 30, 48 << 30, None, None);
+    for memory in [None, Some(figures)] {
+        let m = Machine {
+            memory,
+            ..machine()
         };
-        if let Some(s) = named {
-            prop_assert!(plan(s).fits(), "{} at its smallest budget {s}", op.name());
-            if s > 1 {
-                let below = plan(s - 1);
-                let r = below.refusal().and_then(|r| r.shortfall.as_ref());
-                prop_assert_eq!(r.map(|r| r.smallest_budget_bytes), Some(Some(s)));
-            }
-        }
-        let scale = named.unwrap_or_else(|| plan(1).peak_bytes()).max(1);
-        let mut budgets: Vec<u64> = steps.iter().map(|x| scale / 1024 * x + 1).collect();
-        budgets.sort_unstable();
-        let mut fitted = false;
-        for b in budgets {
-            let p = plan(b);
-            prop_assert!(!fitted || p.fits(), "{} fits, then not at {b}", op.name());
-            fitted = p.fits();
-            prop_assert!(!fitted || p.peak_bytes() <= b);
-            if let Some(r) = p.refusal().and_then(|r| r.shortfall.as_ref()) {
-                prop_assert_eq!(r.smallest_budget_bytes, named);
-            }
-            for stage in p.stages() {
-                let least: u64 = stage.holders.iter().map(|h| h.least).sum();
-                let most: Option<u64> = stage.holders.iter().map(|h| h.most).sum();
-                prop_assert_eq!((least, most), (stage.least(), stage.most()));
-                prop_assert!(least <= stage.bytes && most.is_none_or(|m| stage.bytes <= m));
-            }
-            let stages = p.stages().iter();
-            prop_assert_eq!(Some(p.least_bytes()), stages.clone().map(Stage::least).max());
-            prop_assert_eq!(Some(p.peak_bytes()), stages.clone().map(|s| s.bytes).max());
-            let high = stages.map(Stage::most).collect::<Option<Vec<u64>>>();
-            prop_assert_eq!(p.high_bytes(), high.and_then(|h| h.into_iter().max()));
-        }
+        let op = pagerank("full");
+        let named = sweep(&op, &friendster, &m, &Request::default()).unwrap();
+        let refused = planner::plan(&op, &friendster, &m, &request(2 << 30, Force::default()));
+        let refused = refused.unwrap();
+        let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+        assert!(named.is_some_and(|s| s > 2 << 30), "{named:?}");
+        assert_eq!(shortfall.smallest_budget_bytes, named);
     }
 }
 

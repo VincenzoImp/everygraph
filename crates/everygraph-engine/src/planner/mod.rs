@@ -64,6 +64,9 @@
 //!
 //! **Memory** (ADR 0031, step 1). A run is a sequence of stages ([`Stage`]): the opening
 //! of the graph file, the build of each representation it needs, and the kernel's phase.
+//! A caller that takes memory once the run is done ([`Request::after`], the rows a
+//! command prints) has a last stage, `result`: the result and those bytes, beside what
+//! the session keeps, without the run's working memory.
 //! Each holds its holders ([`Holder`]) together: the open file's indexes and what the
 //! session keeps, in every stage after the opening, and the memory outside the ledger.
 //! A holder needs `least` bytes and can reach `most`, or has no bound; an elastic one
@@ -331,6 +334,10 @@ pub struct Request {
     /// What the run counted at its checkpoint ([`Plan::counted`]): the plan has no
     /// checkpoint left. `None` before the run.
     pub counted: Option<Counted>,
+    /// Bytes the caller takes in the same ledger once the run is done, beside the
+    /// result: the rows a command prints. The plan counts them in a stage after the run
+    /// ([`Stage::name`] `result`), where the run's working memory is free.
+    pub after: u64,
     /// Choices forced by the caller.
     pub force: Force,
 }
@@ -760,6 +767,9 @@ pub struct Holder {
     /// with a checkpoint ahead that is not exact. The kernel reserves none of it before
     /// the checkpoint, whether it says there what it counted for it or not.
     counted: bool,
+    /// Whether the ledger holds it before the run begins: the open graph's indexes, a
+    /// representation the session keeps. The run's own budget does not count it.
+    before: bool,
     /// The count and the bytes of each, when its figure is one count times a size: the
     /// threads' read buffers, a value per node.
     each: Option<(u64, u64)>,
@@ -778,6 +788,7 @@ impl Holder {
             elastic: false,
             reclaimable: false,
             counted: false,
+            before: false,
             each: None,
             per_node: true,
         }
@@ -806,6 +817,7 @@ impl Holder {
             elastic: h.elastic.is_some(),
             reclaimable: h.elastic.is_some(),
             counted: checkpoint && most != Some(least),
+            before: false,
             each,
             per_node: !grows(&h.least) && !h.most.as_ref().is_some_and(grows),
         }
@@ -859,8 +871,9 @@ impl Holder {
 /// together. The plan's peak is its largest stage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stage {
-    /// Its name: `opening` for the opening of the graph file, else the name of the phase
-    /// it is (`transposing`, the operation's).
+    /// Its name: `opening` for the opening of the graph file, `result` for what is held
+    /// once the run is done ([`Request::after`]), else the name of the phase it is
+    /// (`transposing`, the operation's).
     pub name: &'static str,
     /// Its holders, the memory outside the ledger (P-21) last.
     pub holders: Vec<Holder>,
@@ -912,6 +925,10 @@ impl Stage {
 
 /// The name of the stage that opens the graph file.
 const OPENING: &str = "opening";
+
+/// The name of the stage after the run: the caller holds the result and what it takes
+/// beside it ([`Request::after`]).
+const RESULT: &str = "result";
 
 /// Bytes together.
 fn total(bytes: impl Iterator<Item = u64>) -> u64 {
@@ -965,6 +982,8 @@ pub struct Plan {
     resident: Resident,
     cost: cost::Cost,
     stages: Vec<Stage>,
+    /// What the run's own budget holds at the most ([`Plan::run_bytes`]).
+    run: u64,
     phases: Vec<Phase>,
     refusal: Option<Refusal>,
     /// The facts of the run that made the result the plan serves ([`Plan::with_measured`]).
@@ -1154,53 +1173,33 @@ fn choose(
         cost::Cost::of(call, &needs, &on, supplies)
     };
     let (compressed, raw) = (of(Tier::Compressed), of(Tier::Raw));
-    let tier = match request.force.tier {
-        Some(t) => t,
-        None => {
-            // The raw copy holds the out-lists only: a run that reads the in-lists or
-            // the projection, or builds them, reads the compressed lists. It is in
-            // memory: a forced stream reads the compressed lists too.
-            if usable(Rep::Raw)
-                && needs.reads(Rep::Raw)
-                && request.force.regime != Some(Regime::Streamed)
-                && supplies.inn.is_none()
-                && supplies.projection.is_none()
-                && cost::raw_fits(graph)
-                && graph.held + raw.state() + raw.buffers <= budget
-            {
-                Tier::Raw
-            } else {
-                Tier::Compressed
-            }
-        }
-    };
-    let cost = if tier == Tier::Raw { raw } else { compressed };
-    let build_raw = tier == Tier::Raw && !usable(Rep::Raw) && !graph.kept;
-    // What the run reads of what the session keeps; the rest counts beside the run when
-    // it fits, and is dropped first when it does not or is of another graph.
-    let uses = |rep| {
+    // Whether a run on `tier` decodes the raw copy first.
+    let builds_raw = |tier| tier == Tier::Raw && !usable(Rep::Raw) && !graph.kept;
+    // What a run on `tier` reads of what the session keeps; the rest counts beside the
+    // run when it fits, and is dropped first when it does not or is of another graph.
+    let uses = |tier, rep| {
         !graph.kept
             && match rep {
-                Rep::Raw => tier == Tier::Raw && !build_raw,
+                Rep::Raw => tier == Tier::Raw && !builds_raw(tier),
                 Rep::InLists => supplies.inn == Some(Supply::Held),
                 Rep::Projection => supplies.projection == Some(Supply::Held),
                 Rep::Degrees | Rep::Events | Rep::Property => false,
             }
     };
-    // Whether the run builds `rep` first, in a stage of its own.
-    let builds = |rep| match rep {
-        Rep::Raw => build_raw,
+    // Whether a run on `tier` builds `rep` first, in a stage of its own.
+    let builds = |tier, rep| match rep {
+        Rep::Raw => builds_raw(tier),
         _ => !graph.kept && tier == Tier::Compressed,
     };
-    // The stages of a run of `cost`, in the ledger, and what the session keeps that the run
-    // drops first. A kept result is read into the budget instead of computed. The open
+    // The stages of a run of `cost` on `tier`, in the ledger, and what the session keeps
+    // that the run drops first. A kept result is read into the budget instead of computed. The open
     // file holds its indexes in every stage after its opening, and so does what the
     // session keeps beside the run, when it fits. A run under way drops nothing: the
     // plan of what it counted counts all that its session keeps. So nothing is kept
     // beside a run that has no bound until its checkpoint, where what it needs is not
     // known. (A bounded run that goes to its checkpoint has its peak above the budget:
     // nothing fits beside it either.)
-    let stages_of = |cost: &cost::Cost| {
+    let stages_of = |tier: Tier, cost: &cost::Cost| {
         let under_way = counted.is_some();
         let undecided = !graph.kept
             && call.entry().checkpoint.is_some()
@@ -1210,16 +1209,31 @@ fn choose(
         if graph.kept {
             stages.push((cost.phase, vec![Holder::upper("kept result", cost.output)]));
         } else {
-            for b in cost.builds.iter().filter(|b| builds(b.rep)) {
+            for b in cost.builds.iter().filter(|b| builds(tier, b.rep)) {
                 stages.push((represent::built(b.rep).phase, b.holds.clone()));
             }
             stages.push((cost.phase, cost.holders()));
         }
-        let indexes = Holder::exact("graph indexes", graph.held);
+        // Once the run is done its working memory is free: the session keeps the
+        // representations, and the caller holds the result and takes its own bytes.
+        if request.after > 0 {
+            let mut after = vec![
+                Holder::upper("result", cost.output),
+                Holder::exact("rows", request.after),
+            ];
+            if !graph.kept {
+                after.extend([cost.raw, cost.inn, cost.projection]);
+            }
+            stages.push((RESULT, after));
+        }
+        let indexes = Holder {
+            before: true,
+            ..Holder::exact("graph indexes", graph.held)
+        };
         let mut beside = Vec::new();
         let mut drops = Vec::new();
         for h in &request.held {
-            if h.usable && uses(h.rep) {
+            if h.usable && uses(tier, h.rep) {
                 continue;
             }
             let peak = stages
@@ -1232,13 +1246,19 @@ fn choose(
             if h.usable && fits {
                 beside.push(Holder {
                     reclaimable: true,
+                    before: true,
                     ..Holder::exact(represent::built(h.rep).holds, h.bytes)
                 });
             } else {
                 drops.push(h.rep);
             }
         }
+        let read = [Rep::Raw, Rep::InLists, Rep::Projection]
+            .map(|rep| uses(tier, rep).then(|| represent::built(rep).holds));
         for (_, s) in &mut stages {
+            for h in s.iter_mut() {
+                h.before = read.contains(&Some(h.name));
+            }
             s.insert(0, indexes);
             s.extend(&beside);
         }
@@ -1256,7 +1276,29 @@ fn choose(
             .max()
             .unwrap_or(0)
     };
-    let (stages, drops) = stages_of(&cost);
+    // The raw copy holds the out-lists only: a run that reads the in-lists or the
+    // projection, or builds them, reads the compressed lists. It is in memory: a forced
+    // stream reads the compressed lists too. A copy the session keeps is read when the
+    // plan on it fits. When neither plan fits, the plan is the one that needs less: its
+    // refusal names the smallest budget.
+    let tier = request.force.tier.unwrap_or_else(|| {
+        let reads = usable(Rep::Raw)
+            && needs.reads(Rep::Raw)
+            && request.force.regime != Some(Regime::Streamed)
+            && supplies.inn.is_none()
+            && supplies.projection.is_none()
+            && cost::raw_fits(graph);
+        let on = |tier, cost| ledger(&stages_of(tier, cost).0);
+        let (copy, lists) = (on(Tier::Raw, &raw), on(Tier::Compressed, &compressed));
+        if reads && (copy <= budget || (lists > budget && copy < lists)) {
+            Tier::Raw
+        } else {
+            Tier::Compressed
+        }
+    });
+    let cost = if tier == Tier::Raw { raw } else { compressed };
+    let build_raw = builds_raw(tier);
+    let (stages, drops) = stages_of(tier, &cost);
     let room = budget.saturating_sub(ledger(&stages));
     // The plan's peak, as `Stage::new` counts it, for the stages `stages` of a run.
     let peak = |stages: &[(&'static str, Vec<Holder>)]| {
@@ -1283,7 +1325,7 @@ fn choose(
     let stream = (tier == Tier::Compressed && scans).then(|| {
         let reads = counted.map(|c| c.window);
         let (cost, window) = cost::streamed(cost.clone(), graph, budget, reads);
-        let stages = stages_of(&cost);
+        let stages = stages_of(tier, &cost);
         (cost, window, stages)
     });
     let regime = request.force.regime.unwrap_or_else(|| {
@@ -1334,7 +1376,7 @@ fn choose(
     });
 
     let mut phases = Vec::new();
-    for b in cost.builds.iter().filter(|b| builds(b.rep)) {
+    for b in cost.builds.iter().filter(|b| builds(tier, b.rep)) {
         phases.push(Phase {
             name: represent::built(b.rep).phase,
             kept: false,
@@ -1359,6 +1401,12 @@ fn choose(
     // The process holds memory no ledger counts (P-21): each stage holds a reserve of its
     // own, so that a plan's peak is what the process holds.
     let reserve = everygraph_core::reserve(threads.get(), graph.bytes, ledger(&stages));
+    let run = stages
+        .iter()
+        .filter(|(name, _)| ![OPENING, RESULT].contains(name))
+        .map(|(_, s)| total(s.iter().filter(|h| !h.before).map(Holder::planned)))
+        .max()
+        .unwrap_or(0);
     let stages = stages
         .into_iter()
         .map(|(name, holders)| Stage::new(name, holders, threads.get(), graph.bytes))
@@ -1393,6 +1441,7 @@ fn choose(
         resident,
         cost,
         stages,
+        run,
         phases,
         refusal: None,
         measured: None,
@@ -1699,6 +1748,19 @@ impl Plan {
     #[must_use]
     pub fn peak_bytes(&self) -> u64 {
         self.stages.iter().map(|s| s.bytes).max().unwrap_or(0)
+    }
+
+    /// The bytes the plan counts for the run's own budget at the most: its largest stage
+    /// from the first phase to the end of the run, in the ledger, without what the ledger
+    /// held before the run for the open graph and for the representations its session
+    /// keeps. It is what the peak of the run's budget measures (`Grant::budget`), so it is
+    /// the estimate of the run's record (`docs/ux-contract.md` P-9): the
+    /// [peak](Self::peak_bytes) also counts those, the opening of the file, what the
+    /// caller takes after the run and the memory outside the ledger, which no ledger
+    /// measures.
+    #[must_use]
+    pub fn run_bytes(&self) -> u64 {
+        self.run
     }
 
     /// The bytes the run holds until its checkpoint, where its kernel has counted what

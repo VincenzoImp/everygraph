@@ -8,15 +8,18 @@
 //!   them, and its undirected projection, merged in memory;
 //! - a plan's peak bounds what the run reserves, and at a budget of exactly the
 //!   smallest budget it names the run fits, while one byte less is refused before any
-//!   work; the smallest budget is the one of the fewest threads;
+//!   work; the smallest budget is the one of the fewest threads, and every forced choice
+//!   names its own, at which its run completes within the ledger its plan counts;
 //! - a session builds the raw copy only when a plan forces it, reads it in later
 //!   searches, counts it in every later plan, drops it when it does not fit or belongs
 //!   to another graph, and serves a kept result by the lookup the plan was made with;
 //! - plan and error documents are valid against the closed schemas of
 //!   `docs/ux-contract.md`, and neither form of a plan predicts a time (P-19);
 //! - on synthetic counts up to 2^32 − 1 nodes and 2^40 entries, with no graph, a plan is
-//!   monotone in the budget, names a smallest budget S that fits while S − 1 does not,
-//!   adds up its stages from their holders, and saturates no figure.
+//!   monotone in the budget across every change of its choices, names a smallest budget
+//!   S that runs while S − 1 does not, adds up its stages from their holders, and
+//!   saturates no figure;
+//! - the estimate of a run's record counts what the peak of the run's budget measures.
 
 #![forbid(unsafe_code)]
 #![allow(
@@ -41,8 +44,8 @@ use everygraph_core::{
     reserve,
 };
 use everygraph_engine::planner::{
-    self, BuildInput, Cause, Change, Force, Graph, InLists, Machine, Note, Origin, Plan, Refusal,
-    Regime, Request, Stage, Then, Tier, When, advice,
+    self, Band, BuildInput, Cause, Change, Force, Graph, InLists, Machine, Note, Origin, Plan,
+    Refusal, Regime, Request, Stage, Then, Tier, When, advice,
 };
 use everygraph_engine::run::{
     self, Call, Column, Lists, Output, RunError, Session, Table, execute,
@@ -879,6 +882,9 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                         "{what}: reserved {peak}, planned {ledger}"
                     );
                     check_stages(&plan, &accountant, s.graph().held, &what);
+                    if plan.bounded() {
+                        named_budget_runs(&what, s, &op, force, &reference);
+                    }
                 }
             }
         }
@@ -891,31 +897,54 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
         let smallest = planned(s, &op, PLENTY, one, &mut Session::new())
             .0
             .peak_bytes();
-        let (plan, got, _) = planned(s, &op, smallest, Force::default(), &mut Session::new());
+        let (plan, _, _) = planned(s, &op, smallest, Force::default(), &mut Session::new());
         assert!(plan.fits(), "{name} {}", op.name());
-        assert!(
-            !plan.bounded()
-                || got
-                    .as_ref()
-                    .is_ok_and(|g| *g == reference || !op.deterministic()),
-            "{name} {} at its smallest budget {smallest}: {:?}",
-            op.name(),
-            got.err()
-        );
-        if smallest > 0 {
-            let (plan, got, peak) =
-                planned(s, &op, smallest - 1, Force::default(), &mut Session::new());
-            let r = plan.refusal().expect("refused");
-            let named = plan.bounded().then_some(smallest);
-            assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, named);
-            assert!(
-                matches!(got, Err(RunError::Refused(_))) && peak == 0,
-                "{name}"
-            );
+        if plan.bounded() {
+            let what = format!("{name} {}", op.name());
+            let named = named_budget_runs(&what, s, &op, Force::default(), &reference);
+            assert_eq!(named, smallest, "{what}");
         }
+        let (plan, got, peak) =
+            planned(s, &op, smallest - 1, Force::default(), &mut Session::new());
+        let r = plan.refusal().expect("refused");
+        let named = plan.bounded().then_some(smallest);
+        assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, named);
+        assert!(
+            matches!(got, Err(RunError::Refused(_))) && peak == 0,
+            "{name}"
+        );
         checked += 1;
     }
     checked
+}
+
+/// The refusal of `op` on `s` with `force` names a smallest budget, and so does the
+/// refusal a byte below it. At that budget the run completes with the bits `reference`,
+/// and each of its stages holds no more than the plan counts for it in the ledger.
+/// Returns the budget.
+fn named_budget_runs(what: &str, s: &Stored, op: &Call, force: Force, reference: &[u64]) -> u64 {
+    let named = |budget| {
+        let plan = planner::plan(op, &s.graph(), &machine(), &request(budget, force)).unwrap();
+        let shortfall = plan.refusal().and_then(|r| r.shortfall.clone());
+        shortfall.and_then(|s| s.smallest_budget_bytes)
+    };
+    let smallest = named(1).unwrap_or_else(|| panic!("{what}: a refusal that names no budget"));
+    assert_eq!(named(smallest - 1), Some(smallest), "{what}");
+    let (plan, got, accountant) = planned_budget(s, op, smallest, force, &mut Session::new());
+    assert!(plan.fits(), "{what} at {smallest}");
+    let got = got.unwrap_or_else(|e| panic!("{what} at its smallest budget {smallest}: {e}"));
+    assert!(
+        got == reference || !op.deterministic(),
+        "{what} at {smallest}"
+    );
+    let (held, ledger) = (s.graph().held, plan.peak_bytes() - plan.reserve());
+    let peak = accountant.budget.peak();
+    assert!(
+        peak + held <= ledger,
+        "{what}: reserved {peak}, planned {ledger}"
+    );
+    check_stages(&plan, &accountant, held, what);
+    smallest
 }
 
 /// A directed graph of `n` nodes with `m` seeded arcs, a kept loop, and every arc

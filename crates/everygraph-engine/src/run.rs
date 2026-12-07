@@ -295,7 +295,8 @@ impl Session {
 /// `begin` with each phase as it starts. It drops what the session holds first when the
 /// plan says so, or when it is of another graph; it keeps what the run builds in
 /// `session`. A result it computes carries the facts the plan knows (the regime, the
-/// threads, the estimate), the passes its kernel made and the bytes its stream read;
+/// threads, the estimate of what its own budget holds, [`planner::Plan::run_bytes`]), the
+/// passes its kernel made and the bytes its stream read;
 /// with `clock`, started when the call took its graph's session, also the times of
 /// `docs/ux-contract.md` P-20: the fixed cost before the first phase, the wall time, the
 /// processor time of the threads of the call's pool from the first phase on, and the
@@ -305,8 +306,8 @@ impl Session {
 ///
 /// A kernel whose entry declares a checkpoint says there what it counted: the run is
 /// planned again with it ([`planner::Plan::counted`]). When that plan fits, the run
-/// continues with its peak as the estimate, and the claim of `memory` on the process's
-/// ledger is lowered to it. When it does not, the run is refused there: the session
+/// continues with that plan's figure as the estimate, and the claim of `memory` on the
+/// process's ledger is lowered to its peak. When it does not, the run is refused there: the session
 /// drops what the run built, so the ledger holds what it held before the call once the
 /// caller drops its grant.
 ///
@@ -366,7 +367,8 @@ pub fn execute<S: ByteSource + Sync>(
                 return Err(RunError::Refused(refusal));
             }
         };
-        let counted = gate.counted.get().map(planner::Plan::peak_bytes);
+        // The estimate counts what the peak of the run's budget measures (P-9).
+        let estimate = gate.counted.get().unwrap_or(plan).run_bytes();
         let shape = Shape {
             directed: lists.directed,
             in_lists: plan.in_lists().is_some(),
@@ -387,7 +389,7 @@ pub fn execute<S: ByteSource + Sync>(
             wall_ns: end.map(|(wall, _)| wall),
             cpu_ns: cpu,
             threads: u32::try_from(plan.threads().get()).ok(),
-            estimate: Some(counted.unwrap_or_else(|| plan.peak_bytes())),
+            estimate: Some(estimate),
             ..RunFacts::default()
         };
         Ok(table)

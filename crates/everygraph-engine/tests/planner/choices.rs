@@ -584,3 +584,243 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
     }
     assert!(checked > 20, "{checked}");
 }
+
+/// The default budget of a plan (P-11) with stubbed figures of the operating system, on
+/// the 16 threads the call takes, whose reserve is 16 MiB and 2 MiB a thread: four
+/// fifths of the memory the process may use (a control group's limit, else the
+/// machine's), but no more than what it can take when the call starts less that reserve
+/// (the least of the machine's available memory, what the limit leaves and on Windows
+/// the commit charge left); 0 when less than the reserve is free. The reserve follows
+/// the threads the call may take. Where the system reports no figure, the default is the
+/// smallest budget that fits the plan on its threads.
+#[test]
+fn the_default_budget_of_a_plan_follows_the_figures_of_the_system() {
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    let g = counted_graph(1 << 20, 1 << 40, 1 << 10, false, false);
+    let op = wcc();
+    let default = |memory: Option<SystemMemory>, request: Request| {
+        let m = Machine {
+            memory,
+            ..machine()
+        };
+        let plan = planner::plan(&op, &g, &m, &request).unwrap();
+        let doc = json(&plan.to_json());
+        assert_eq!(doc["budget"]["memory_from"], "default", "{doc}");
+        assert_eq!(doc["budget"]["memory_bytes"], plan.budget(), "{doc}");
+        plan
+    };
+    let figures = SystemMemory::new;
+    let reserve = 48 * MIB;
+    let cases = [
+        // A control group's limit with all of it left: the share of the limit.
+        (
+            figures(64 * GIB, 60 * GIB, Some(10 * GIB), Some(10 * GIB)),
+            8 * GIB,
+        ),
+        // A limit that leaves little: what it leaves, less the reserve.
+        (
+            figures(64 * GIB, 60 * GIB, Some(10 * GIB), Some(3 * GIB)),
+            3 * GIB - reserve,
+        ),
+        // No limit, an idle machine: the share of the machine.
+        (figures(64 * GIB, 60 * GIB, None, None), 54_975_581_388),
+        // No limit, little available when the call starts.
+        (figures(64 * GIB, 5 * GIB, None, None), 5 * GIB - reserve),
+        // A commit charge left (Windows) below the share.
+        (
+            figures(64 * GIB, 60 * GIB, None, None).with_commit(7 * GIB),
+            7 * GIB - reserve,
+        ),
+        // Less than the reserve is free.
+        (figures(64 * GIB, 40 * MIB, None, None), 0),
+    ];
+    for (memory, expected) in cases {
+        let plan = default(Some(memory), Request::default());
+        assert_eq!(plan.budget(), expected, "{memory:?}");
+    }
+    let four = Request {
+        threads: Some((threads(4), Origin::Argument)),
+        ..Request::default()
+    };
+    let busy = default(Some(figures(64 * GIB, 5 * GIB, None, None)), four);
+    assert_eq!(busy.budget(), 5 * GIB - 24 * MIB);
+    // No figure: the peak of the plan with no limit, on its threads, and no byte less.
+    let none = default(None, Request::default());
+    let unlimited = planner::plan(&op, &g, &machine(), &request(PLENTY, Force::default()));
+    let unlimited = unlimited.unwrap();
+    assert_eq!(none.threads(), threads(16));
+    assert_eq!((none.budget(), none.fits()), (unlimited.peak_bytes(), true));
+    let fixed = Force {
+        threads: Some(threads(16)),
+        ..Force::default()
+    };
+    let below = planner::plan(&op, &g, &machine(), &request(none.budget() - 1, fixed));
+    assert!(!below.unwrap().fits());
+}
+
+/// At the default budget on a loaded machine, a cold graph that the page cache can hold
+/// is planned in memory, not streamed and direct (ADR 0031, step 2): the default takes
+/// all that is available but the reserve, far less than the data part, and M is what is
+/// available less the plan's peak, not less the budget. On the same machine with a byte
+/// less available than the peak and the data part, the plan streams, direct while
+/// nothing of the data part is cached, and buffered once the page cache holds it.
+#[test]
+fn at_the_default_budget_a_cold_graph_the_page_cache_can_hold_is_in_memory() {
+    let stored = |cached| {
+        Some(planner::Stored {
+            cached: Some(cached),
+            direct: Ok(()),
+        })
+    };
+    let g = counted_graph(1 << 24, 1 << 30, 1 << 10, false, false);
+    let data = g.data_bytes;
+    let op = pagerank("full");
+    let default = |available: u64, cached: u64| {
+        let m = Machine {
+            memory: Some(SystemMemory::new(1 << 40, available, None, None)),
+            ..machine()
+        };
+        let graph = Graph {
+            stored: stored(cached),
+            ..g.clone()
+        };
+        let plan = planner::plan(&op, &graph, &m, &Request::default()).unwrap();
+        assert_eq!(plan.budget(), available - reserve(16, 0, 0), "{plan:?}");
+        assert!(plan.fits() && plan.threads() == threads(16), "{plan:?}");
+        plan
+    };
+    let peak = default(1 << 39, 0).peak_bytes();
+    let held = default(peak + data, 0);
+    assert!(data > held.budget() - peak && data > reserve(16, 0, 0));
+    assert_eq!(
+        (held.regime(), held.read_mode()),
+        (Regime::InMemory, ReadMode::Mapped)
+    );
+    let cold = default(peak + data - 1, 0);
+    assert_eq!(
+        (cold.regime(), cold.read_mode()),
+        (Regime::Streamed, ReadMode::Direct)
+    );
+    let warm = default(peak + data - 1, data);
+    assert_eq!(
+        (warm.regime(), warm.read_mode()),
+        (Regime::Streamed, ReadMode::Buffered)
+    );
+}
+
+/// What a caller takes once the run is done (the rows a command prints) is a stage of
+/// its own, `result`: the open graph's indexes, the result and those bytes, without the
+/// run's working memory. Rows within what the run frees add nothing to the plan's peak;
+/// larger ones raise it to that stage, by less than the same bytes held for the whole
+/// call. The estimate of the run does not count them. At the smallest budget the call is
+/// admitted into a ledger of that size and completes, and once its grant is dropped
+/// the ledger has the rows' bytes. What the session keeps of the run stays beside the
+/// result: the in-lists that the run built.
+#[test]
+fn what_a_caller_takes_after_the_run_is_a_stage_of_its_own() {
+    let s = path(20_001);
+    let op = pagerank("full");
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let held = s.graph().held;
+    let plan = |after: u64, beside: u64, budget: u64| {
+        let graph = Graph {
+            held: held + beside,
+            ..s.graph()
+        };
+        let ask = Request {
+            after,
+            ..request(budget, one)
+        };
+        planner::plan(&op, &graph, &machine(), &ask).unwrap()
+    };
+    let ledger = |p: &Plan| p.peak_bytes() - p.reserve();
+    let alone = plan(0, 0, PLENTY);
+    let shape = Shape {
+        directed: false,
+        in_lists: false,
+    };
+    let result = op.result(shape).bytes(s.nodes());
+    let working = ledger(&alone) - held - result;
+    assert!(working > 0 && alone.stages().iter().all(|s| s.name != "result"));
+    let within = plan(working, 0, PLENTY);
+    assert_eq!(within.peak_bytes(), alone.peak_bytes());
+    let last = within.stages().last().unwrap();
+    let holders: Vec<(&str, Option<u64>)> = last.holders.iter().map(|h| (h.name, h.most)).collect();
+    let outside = reserve(1, s.graph().bytes, held + result + working);
+    assert_eq!(last.name, "result");
+    assert_eq!(
+        holders,
+        [
+            ("graph indexes", Some(held)),
+            ("result", Some(result)),
+            ("rows", Some(working)),
+            ("memory outside the ledger", Some(outside)),
+        ]
+    );
+    check_schema("plan:1", &json(&within.to_json()));
+    let rows = working + 4096;
+    let after = plan(rows, 0, PLENTY);
+    assert_eq!(ledger(&after), held + result + rows);
+    assert_eq!(ledger(&plan(0, rows, PLENTY)), ledger(&alone) + rows);
+    assert_eq!(after.run_bytes(), alone.run_bytes());
+    assert_eq!(after.run_bytes(), ledger(&alone) - held);
+    // The smallest budget runs, and leaves the rows their bytes once the run is done.
+    let smallest = after.peak_bytes();
+    assert!(!plan(rows, 0, smallest - 1).fits());
+    let root = process(smallest, held);
+    let ask = Request {
+        after: rows,
+        ..request(smallest, one)
+    };
+    let admitted = planner::plan(&op, &s.graph(), &machine(), &ask.within(&root, held)).unwrap();
+    let mut session = Session::new();
+    let grant = admitted.admit(&root, &mut session).unwrap();
+    let lists = s.lists(grant.plan().regime() == Regime::Mapped);
+    let table = execute(
+        grant.plan(),
+        &lists,
+        &grant.memory(),
+        &mut session,
+        &|_| {},
+        None,
+    );
+    let table = table.unwrap();
+    assert_eq!(bits(&table), bits(&s.in_memory(&op).unwrap()));
+    drop(grant);
+    let memory = Memory::from(Arc::clone(&root));
+    let printed = memory.reserve("rows", MemoryKind::Anonymous, rows).unwrap();
+    drop((printed, table));
+    let bare = Stored {
+        inn: None,
+        ..directed(300, 900, 6)
+    };
+    let ask = Request {
+        after: 1 << 20,
+        ..request(PLENTY, one)
+    };
+    let built = planner::plan(&op, &bare.graph(), &machine(), &ask).unwrap();
+    let [.., run, last] = built.stages() else {
+        panic!("{built:?}");
+    };
+    let names: Vec<&str> = last.holders.iter().map(|h| h.name).collect();
+    let turned = "edges turned around";
+    assert_eq!(
+        names,
+        [
+            "graph indexes",
+            "result",
+            "rows",
+            turned,
+            "memory outside the ledger"
+        ]
+    );
+    let bytes = |stage: &Stage| {
+        let holder = stage.holders.iter().find(|h| h.name == turned);
+        holder.map(planner::Holder::planned)
+    };
+    assert!(bytes(last) == bytes(run) && bytes(last) > Some(0));
+}

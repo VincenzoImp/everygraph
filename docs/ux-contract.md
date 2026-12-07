@@ -374,7 +374,11 @@ listed in `measured.changes`.
   `(actual − value) / actual` for each of the three quantities. When the actual is 0
   (an operation that used no scratch), the relative error is `0` if `value` is 0 too,
   and otherwise undefined: it is recorded as `null`, next to the absolute error
-  `value − actual` in the quantity's unit. The validation matrix
+  `value − actual` in the quantity's unit. An estimate and its actual count the same
+  memory: in the run facts of a result, the actual peak is the most the run's own
+  budget held, and the estimate is what the plan counted for that budget, without the
+  open graph's indexes, what the session kept before the run and the memory outside the
+  ledger (P-21), which no ledger measures. The validation matrix
   (`everygraph-bench matrix report`) records these errors in every cell; no test depends on a
   wall time measured under load.
 - **P-19** No time is predicted. A plan, a dry run and `explain` before a run show
