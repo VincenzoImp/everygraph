@@ -208,30 +208,35 @@ fn hostile_events_sections_are_refused_at_open() {
     ));
 }
 
+/// Every bit of the sequence flipped: the parse refuses it at first use, or reads
+/// another valid sequence. A sequence of large gaps has low bits, whose flips move an
+/// offset by less than a gap, to before the first or onto its neighbour.
 #[test]
 fn a_damaged_sequence_is_refused_at_first_use() {
-    let section = encode_events(3, 5, [1, 3, 1]).unwrap();
-    let index = one_list_index(3, true);
-    let mut refused = 0;
-    for bit in 32 * 8..section.len() * 8 {
-        let mut damaged = section.clone();
-        damaged[bit / 8] ^= 1 << (bit % 8);
-        let parsed = AdjacencyEvents::parse(&damaged, &index).unwrap();
-        match parsed.check() {
-            Err(_) => {
-                refused += 1;
-                assert!(parsed.event_range(0).is_err());
-                assert!(parsed.multiplicities().is_err());
-            }
-            // Another valid sequence: it still ends at `events` and increases.
-            Ok(()) => {
-                let m: Vec<u64> = parsed.multiplicities().unwrap().collect();
-                assert_eq!(m.iter().sum::<u64>(), 5);
-                assert!(m.iter().all(|&m| m >= 1));
+    for (events, multiplicities) in [(5, [1, 3, 1]), (40, [1, 30, 9])] {
+        let section = encode_events(3, events, multiplicities).unwrap();
+        let index = one_list_index(3, true);
+        let mut refused = 0;
+        for bit in 32 * 8..section.len() * 8 {
+            let mut damaged = section.clone();
+            damaged[bit / 8] ^= 1 << (bit % 8);
+            let parsed = AdjacencyEvents::parse(&damaged, &index).unwrap();
+            match parsed.check() {
+                Err(_) => {
+                    refused += 1;
+                    assert!(parsed.event_range(0).is_err());
+                    assert!(parsed.multiplicities().is_err());
+                }
+                // Another valid sequence: it still ends at `events` and increases.
+                Ok(()) => {
+                    let m: Vec<u64> = parsed.multiplicities().unwrap().collect();
+                    assert_eq!(m.iter().sum::<u64>(), events, "bit {bit}");
+                    assert!(m.iter().all(|&m| m >= 1), "bit {bit}");
+                }
             }
         }
+        assert!(refused > 0);
     }
-    assert!(refused > 0);
 }
 
 /// Lists long enough, and runs of empty lists many enough, to close blocks by entries,

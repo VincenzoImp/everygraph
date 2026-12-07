@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 #![cfg(not(miri))]
 
-use everygraph_core::{ByteSource, MemorySource};
+use everygraph_core::{ByteSink, ByteSource, MemorySource, ReadError, WriteError};
 use everygraph_format::columns::{
     Bits, CodeWidth, Column, ColumnError, ColumnLayout, ColumnSpec, ColumnStats, ColumnType,
     ColumnWriter, Dictionary, SectionNames, TimeUnit, Values, write_column,
@@ -1291,6 +1291,61 @@ fn each_batch_body_starts_at_the_first_page_after_its_metadata() {
     }
 }
 
+/// A sink in memory that counts its writes and keeps the length of the longest.
+#[derive(Default)]
+struct Longest {
+    image: Mem,
+    writes: usize,
+    longest: usize,
+}
+
+impl ByteSource for Longest {
+    fn len(&self) -> u64 {
+        self.image.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.image.read_at(offset, buf)
+    }
+}
+
+impl ByteSink for Longest {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), WriteError> {
+        self.writes += 1;
+        self.longest = self.longest.max(data.len());
+        self.image.write_at(offset, data)
+    }
+
+    fn set_len(&mut self, len: u64) -> Result<(), WriteError> {
+        self.image.set_len(len)
+    }
+
+    fn sync(&mut self) -> Result<(), WriteError> {
+        Ok(())
+    }
+}
+
+/// The writer gathers the values of a column before it writes them, and hands them to
+/// the sink as it goes, in pieces of about 64 KiB at most: far fewer writes than values,
+/// and a column of many small batches never sits whole in its memory.
+#[test]
+fn a_column_reaches_the_sink_in_pieces() {
+    let mut w = Writer::create(Longest::default()).unwrap();
+    let values: Vec<i64> = (0..1 << 20).collect();
+    let spec = ColumnSpec {
+        batch_rows: 1 << 10,
+        ..ColumnSpec::new("v", ColumnType::Int64, 1 << 20)
+    };
+    write_column(&mut w, "t", &spec, &values[..], None).unwrap();
+    let sink = w.into_sink();
+    assert!(sink.writes <= 1 << 14, "{} writes", sink.writes);
+    assert!(
+        sink.longest <= (1 << 16) + (1 << 13),
+        "a write of {} bytes",
+        sink.longest
+    );
+}
+
 /// A statistics range is a pair of canonical values in order (§ 5): a minimum above the
 /// maximum, a NaN or a −0.0 at either end is refused, the range as written is read.
 #[test]
@@ -1384,6 +1439,13 @@ fn each_limit_of_the_writer_is_accepted_and_one_past_it_refused() {
         ..ColumnSpec::new("k", codes, 1)
     };
     begin(spec, &mut w).unwrap();
+    // The longest section name of a column, its layout's, at the container's limit.
+    for (scope, ok) in [("s".repeat(1015), true), ("t".repeat(1016), false)] {
+        let spec = ColumnSpec::new("c", ColumnType::Int32, 1);
+        assert_eq!(SectionNames::new(&scope, "c").layout.len(), scope.len() + 9);
+        let written = write_column(&mut w, &scope, &spec, &[7_i32][..], None);
+        assert_eq!(written.is_ok(), ok, "{written:?}");
+    }
 }
 
 /// A dictionary layout whose string bytes, added up by the reader, would pass 2^64

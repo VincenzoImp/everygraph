@@ -947,6 +947,8 @@ mod tests {
         // Read whole, the index would not fit.
         let whole = read_part(&source, &entries[1], 0, e.index.len(), limit);
         assert!(matches!(whole, Err(DigestError::TooLarge(_))));
+        // A buffer of exactly the limit is read.
+        assert!(read_part(&source, &entries[1], 0, e.index.len(), limit + 1).is_ok());
     }
 
     /// The leaves of a graph's identity are held in one block of their count, the bytes

@@ -119,6 +119,11 @@ fn hostile_headers_are_refused() {
     let g = good();
     let b = g.bytes();
     assert_eq!(refused(&b[..HEADER_BYTES - 1]), FormatError::Truncated);
+    // The header alone is not truncated: it says how long the parts after it are.
+    assert!(matches!(
+        refused(&b[..HEADER_BYTES]),
+        FormatError::Length { .. }
+    ));
     assert_eq!(refused(&g.with(|r| r.magic[0] ^= 1)), FormatError::BadMagic);
     assert_eq!(
         refused(&g.with(|r| r.version = 2)),
