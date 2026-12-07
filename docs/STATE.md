@@ -26,12 +26,14 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 ## In flight
 
 - `main` follows the newest green `dev` run. Reporter issues open: #710 and #762 (missed mutants; owners in #711 and #669).
-- F1, engine lane: E0b done. #669 part 1 merged (PR #760); part 2 (PR #761) passed its
-  review and the check of its fixes, and is in its merge (its fault test's loop could not
-  end after #759: fixed in the test). Part 3 next, with the boxes the reviews left.
-- F1, ingest lane: #711 slices 1–4 merged (#715, #740, #744, #754, #759). Left: the boxes
-  of #711 (Phase B's guess, text builds in 64 KiB blocks, the full mutant run of ingest,
-  the reviews' boxes).
+- F1, engine lane: #669 parts 1–2 merged (PRs #760, #761); part 3 is PR #772 (one lane
+  PR, by Fable): its review asked for three must-fixes and six smaller ones, at work with
+  its author, beside the nightly sizes and the engine's mutants on this host.
+- F1, ingest lane: #711 slices 1–4 merged; the rest of #711 (with the text fuzz crash
+  #769 and the full mutant run of ingest) is one lane PR at work, by Fable.
+- Early F1-close work on free crates: every kernel against a reference on random graphs
+  and the full mutant run of format (#429); the gate's wall time (#332); the matrix
+  report's paired regret and the slow-drive shape (#525, F2, bench only).
 - Missed mutants of the nightly run (#710, #762): core, format, kernels and community done
   (PR #766); ingest and engine are boxes of #711 and #669.
 - F2 data: a weighted OSM road graph, the WDC host graph and an OpenAlex citation graph
