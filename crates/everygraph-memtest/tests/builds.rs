@@ -641,10 +641,12 @@ fn builds_reach_their_cut_at_the_least_they_are_admitted_in() {
 /// A build whose first block counts far fewer identifiers than the input has is decided
 /// once its identifiers are read, before its dictionary is built: refused there with the
 /// least that reaches its cut, where it completes or is refused with an exact budget that
-/// completes. Admitted at their least on the first block's count, these inputs were
-/// refused inside the dictionary's passes ("id dictionary distinct keys"): text whose
-/// first rows name long identifiers (9,345 rows, 139 blocks, 340 identifiers estimated of
-/// 9,212), and plain text in 9 blocks (19,382 estimated of 20,487).
+/// completes. Admitted at its least on the first block's count, this input was refused
+/// inside the dictionary's passes ("id dictionary distinct keys"): text whose first rows
+/// name long identifiers (9,345 rows, 139 blocks, 340 identifiers estimated of 9,212).
+/// Plain text in 9 blocks whose first block counts 19,382 identifiers of 20,487 completes
+/// in the least it is admitted in: its identifiers, each counted once for a table that
+/// takes it, not as often as it is read, fit what the plan counted.
 #[test]
 fn a_build_whose_first_block_undercounts_its_identifiers_is_decided_once_they_are_read() {
     let long_first = Case {
@@ -678,7 +680,16 @@ fn a_build_whose_first_block_undercounts_its_identifiers_is_decided_once_they_ar
         },
         cores: 3,
     };
-    for c in [long_first, plain] {
+    {
+        let (text, input) = plain.input();
+        let least = admitted_least(&input, plain.cores);
+        let done = gated(&text, plain.block, &input, plain.cores, least);
+        assert!(
+            done == Built::Done(unlimited(&text, plain.block, &input, plain.cores)),
+            "{plain:?} at {least}: {done:?}"
+        );
+    }
+    for c in [long_first] {
         let (text, input) = c.input();
         let least = admitted_least(&input, c.cores);
         let at = gated(&text, c.block, &input, c.cores, least);
