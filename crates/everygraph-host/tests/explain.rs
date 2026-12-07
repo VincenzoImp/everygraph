@@ -25,6 +25,7 @@ use everygraph_engine::hints::Hints;
 use everygraph_engine::planner::{self, Force, Graph, Machine, Origin, Plan, Request};
 use everygraph_engine::run::{Call, RunFacts};
 use everygraph_host::explain::explain;
+use everygraph_host::message::{self, Asked};
 use everygraph_host::render::Surface;
 use everygraph_kernels::operation::Value as Arg;
 use serde_json::Value;
@@ -37,8 +38,27 @@ const MB: u64 = 1_000_000;
 
 /// The text of `explain` of `plan` on `surface`, drawn from its document.
 fn text(plan: &Plan, surface: Surface) -> String {
-    let doc: Value = serde_json::from_str(&plan.to_json()).unwrap();
-    explain(&doc, surface, true)
+    explain(&everygraph_host::document::plan(plan), surface, true)
+}
+
+/// The error document of the refusal of `plan`, with its words.
+fn refusal(plan: &Plan) -> Value {
+    message::refused_document(plan.refusal().unwrap(), Asked::Call(plan.call()))
+}
+
+/// The text of `key` of a document.
+fn words<'a>(doc: &'a Value, key: &str) -> &'a str {
+    doc[key].as_str().unwrap()
+}
+
+/// The command and the note of each way forward of an error document.
+fn ways(doc: &Value) -> Vec<(String, String)> {
+    doc["ways_forward"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| (words(w, "command").to_owned(), words(w, "note").to_owned()))
+        .collect()
 }
 
 /// A machine of 16 cores and 61 GB, 40 GB of it available, in a container of `limit`
@@ -582,10 +602,10 @@ Plan for pagerank() on twitter-2010.eg — damping 0.85, max_iter 100, precision
 #[test]
 fn a_refusal_says_the_threads_of_what_it_needs() {
     let p = plan_of(&ranking(), &orkut(), Some(400 * MB), Some(100 * MB));
-    let r = p.refusal().unwrap();
-    assert_eq!(r.message, "Not enough memory for this step.");
+    let r = refusal(&p);
+    assert_eq!(r["message"], "Not enough memory for this step.");
     assert_eq!(
-        masked(&r.why),
+        masked(words(&r, "why")),
         "ranking needs # on 16 threads: 98.5 MB for per-node state (3,072,441 nodes × 32 \
          bytes), and # for buffers and the graph's indexes. The budget is 100 MB. The edges \
          stay on disk either way."
@@ -608,24 +628,26 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
     );
     assert!(notes_aligned(&text(&p, Surface::Command)));
     let pagerank = plan("pagerank", &orkut(), Some(400 * MB), Some(100 * MB));
-    let r = pagerank.refusal().unwrap();
-    assert_eq!(r.message, "Not enough memory for this step.");
+    let r = refusal(&pagerank);
+    assert_eq!(r["message"], "Not enough memory for this step.");
     assert_eq!(
-        shape(&r.why),
+        shape(words(&r, "why")),
         shape(
             "pagerank needs 172 MB on 16 threads: 98.9 MB for per-node state (3,072,441 nodes \
              × 32 bytes), and 73.5 MB for buffers and the graph's indexes. The budget is 100 \
              MB. The edges stay on disk either way."
         )
     );
-    let ways: Vec<(String, &str)> = r
-        .ways_forward
-        .iter()
-        .map(|w| (shape(&w.command), w.note.as_str()))
+    let ways: Vec<(String, String)> = ways(&r)
+        .into_iter()
+        .map(|(command, note)| (shape(&command), note))
         .collect();
     assert_eq!(
         ways,
-        [("--memory #MB".to_owned(), "the smallest budget that works")]
+        [(
+            "--memory #MB".to_owned(),
+            "the smallest budget that works".to_owned()
+        )]
     );
 }
 
@@ -638,9 +660,9 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
 #[test]
 fn a_refusal_offers_the_smallest_budget_and_the_one_for_all_threads() {
     let p = plan_of(&grouping(), &orkut(), None, Some(5 * GB));
-    let r = p.refusal().unwrap();
+    let r = refusal(&p);
     assert_eq!(
-        masked(&r.why),
+        masked(words(&r, "why")),
         "grouping needs # on 16 threads: 5.6 GB for the quotient graphs (234,370,166 × 24 \
          bytes), 3.2 GB for the group tables (16 × 200 MB) and # for the rest. The budget is \
          5.0 GB. The edges stay on disk either way."
@@ -660,7 +682,7 @@ fn a_refusal_offers_the_smallest_budget_and_the_one_for_all_threads() {
     }
     let communities = plan("communities", &orkut(), None, Some(6 * GB));
     assert_eq!(
-        shape(&communities.refusal().unwrap().why),
+        shape(words(&refusal(&communities), "why")),
         shape(
             "communities needs 10.1 GB on 16 threads: 5.7 GB for the quotient graphs, 3.5 GB \
              for the community tables (16 × 218 MB) and 892 MB for the rest. The budget is 6.0 \
@@ -668,17 +690,6 @@ fn a_refusal_offers_the_smallest_budget_and_the_one_for_all_threads() {
         )
     );
     for (call, p) in [(grouping(), p), (call("communities"), communities)] {
-        let r = p.refusal().unwrap();
-        let s = r.shortfall.as_ref().unwrap();
-        let name = format!("{} ", call.name());
-        assert_eq!(
-            s.needs,
-            r.why
-                .split_once(". The budget")
-                .unwrap()
-                .0
-                .trim_start_matches(name.as_str())
-        );
         let one = Force {
             threads: Some(NonZeroUsize::MIN),
             ..Force::default()
@@ -691,7 +702,7 @@ fn a_refusal_offers_the_smallest_budget_and_the_one_for_all_threads() {
         let least = planner::plan(&call, &orkut(), &machine(None), &request)
             .unwrap()
             .peak_bytes();
-        let doc: Value = serde_json::from_str(&r.to_json()).unwrap();
+        let doc = refusal(&p);
         assert_eq!(doc["smallest_budget_bytes"], least);
         assert_eq!(doc["needs_bytes"], p.peak_bytes());
         let needs: Vec<&Value> = doc["ways_forward"]
@@ -709,14 +720,7 @@ fn a_refusal_offers_the_smallest_budget_and_the_one_for_all_threads() {
 /// is for Leiden.
 #[test]
 fn a_refusal_leaves_out_a_budget_the_machine_does_not_have() {
-    let ways = |p: Plan| -> Vec<(String, String)> {
-        p.refusal()
-            .unwrap()
-            .ways_forward
-            .iter()
-            .map(|w| (w.command.clone(), w.note.clone()))
-            .collect()
-    };
+    let ways = |p: Plan| ways(&refusal(&p));
     let p = plan_of(&grouping(), &orkut(), Some(8 * GB), Some(5 * GB));
     let masked_ways: Vec<(String, String)> = ways(p)
         .into_iter()
@@ -758,11 +762,11 @@ fn a_way_forward_in_python_is_a_call_that_runs() {
         };
         planner::plan(&fast, &graph, &machine(None), &request).unwrap()
     };
-    let refused = at(30 * MB);
-    let ways = &refused.refusal().unwrap().ways_forward;
+    let refused = refusal(&at(30 * MB));
+    let ways = refused["ways_forward"].as_array().unwrap();
     assert!(!ways.is_empty());
     for w in ways {
-        let (call, memory) = w.python.split_once("memory=\"").unwrap();
+        let (call, memory) = words(w, "python").split_once("memory=\"").unwrap();
         assert_eq!(call, "g.communities(deterministic=False, ", "{w:?}");
         let p = at(typed_bytes(memory.trim_end_matches("\")")));
         assert!(
@@ -1132,7 +1136,7 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
     );
     // In ASCII, `<=` and `...` take the room of the padding: each figure ends where it
     // does in Unicode.
-    let doc: Value = serde_json::from_str(&p.to_json()).unwrap();
+    let doc = everygraph_host::document::plan(&p);
     let ascii = explain(&doc, Surface::Python, false);
     assert_eq!(ascii.lines().count(), lines.len());
     for (a, u) in ascii.lines().zip(&lines) {
@@ -1141,4 +1145,23 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
         assert_eq!(a.chars().count(), u.chars().count(), "{a}");
         assert_eq!(words(a), words(&swapped), "{a}");
     }
+    // The run counts more than the budget holds: refused there, with what it counted,
+    // and one budget on the thread it runs on.
+    let refused = refusal(&p.counted(&[(declared::counting::KEPT, 8 << 24)]));
+    assert_eq!(refused["message"], "Not enough memory to go on.");
+    assert_eq!(
+        hidden(words(&refused, "why")),
+        "counting needs #, now counted exactly. The budget is #."
+    );
+    let ways: Vec<(String, String)> = ways(&refused)
+        .into_iter()
+        .map(|(command, note)| (hidden(&command), note))
+        .collect();
+    assert_eq!(
+        ways,
+        [(
+            "--memory #".to_owned(),
+            "the smallest budget that works for this graph".to_owned()
+        )]
+    );
 }

@@ -9,10 +9,10 @@
 //!
 //! The command line and Python run an operation in four calls: [`kept`] says whether
 //! the file serves its result, [`crate::planner::plan`] decides how it runs (its
-//! `Display` is `explain`, its `to_json` the plan document, its `refusal` the error
-//! before any work), [`planner::Plan::admit`] takes its memory from the process's
-//! ledger, and [`execute`] carries the plan out on its threads: it serves the
-//! kept result by the same lookup, or builds the representations the plan names
+//! `to_json` is the plan document, its `refusal` the error before any work, both as
+//! data that `everygraph-host` words), [`planner::Plan::admit`] takes its memory from
+//! the process's ledger, and [`execute`] carries the plan out on its threads: it serves
+//! the kept result by the same lookup, or builds the representations the plan names
 //! (`crate::represent`) and runs the kernel, with a [`Session`] that keeps what was
 //! built from one call to the next. A kernel that counts first says what it counted at
 //! its checkpoint, where the run is planned again and continues on a claim lowered to
@@ -47,19 +47,19 @@ use everygraph_kernels::operation::{Checkpoint, DETERMINISTIC, Lists as Source, 
 pub use everygraph_kernels::result::{
     Column, ColumnSpec, Output, RunFacts, Schema, Table, Validity,
 };
-use everygraph_kernels::result::{ColumnType, Domain, Fact, FactSpec, regime_name};
+use everygraph_kernels::result::{ColumnType, Domain, regime_name};
 use serde_json::{Value, json};
 
-use crate::planner::{self, Request, Supply, Tier};
+use crate::planner::{self, Cannot, Request, Supply, Tier};
 use crate::represent::{self, Encoded};
 
-/// Why an operation did not run.
+/// Why an operation did not run, as data: `everygraph-host` words it.
 #[derive(Debug)]
 pub enum RunError {
     /// The kernel failed.
     Kernel(Error),
-    /// The operation cannot run on this graph; the reason.
-    Unsupported(&'static str),
+    /// The operation cannot run on this graph; why.
+    Unsupported(Cannot),
     /// A stored result could not be read: the file is damaged.
     Stored(ContainerError),
     /// The plan does not fit its budget, or cannot run: [`execute`] did no work. Or the
@@ -71,13 +71,14 @@ pub enum RunError {
     Threads(ThreadsError),
 }
 
+/// A plain code and its data, for a log: `everygraph-host` words the error for people.
 impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Kernel(e) => e.fmt(f),
-            Self::Unsupported(why) => f.write_str(why),
+            Self::Unsupported(c) => write!(f, "Unsupported {}", c.code()),
             Self::Stored(e) => e.fmt(f),
-            Self::Refused(r) => write!(f, "{} {}", r.message, r.why),
+            Self::Refused(r) => write!(f, "{} {}", r.error, r.why),
             Self::Threads(e) => e.fmt(f),
         }
     }
@@ -102,14 +103,6 @@ impl From<MemoryError> for RunError {
         Self::Kernel(Error::Memory(e))
     }
 }
-
-const NEEDS_IN_LISTS: &str =
-    "on a directed graph it needs the in-adjacency, which these lists do not include";
-
-const NEEDS_PROJECTION: &str =
-    "on a directed graph it reads the undirected projection, which `execute` merges";
-
-const NEEDS_PROPERTY: &str = "it reads an edge property, which these lists do not include";
 
 /// Why `call` cannot run on a graph that is `directed` or not, whatever the lists it is
 /// given, with the way forward its entry declares; `None` if it can.
@@ -847,20 +840,17 @@ pub fn run<S: Source>(
     lanes: &Lanes<'_, '_, '_, S>,
     memory: &Memory,
 ) -> Result<Output, RunError> {
-    if let Some(why) = unsupported(call, lanes.directed) {
-        return Err(RunError::Unsupported(why.reason));
-    }
     let needs = call
         .needs(lanes.directed)
-        .map_err(|u| RunError::Unsupported(u.reason))?;
+        .map_err(|u| RunError::Unsupported(Cannot::Declared(u)))?;
     if lanes.directed && needs.requires_in() && lanes.inn.is_none() {
-        return Err(RunError::Unsupported(NEEDS_IN_LISTS));
+        return Err(RunError::Unsupported(Cannot::LacksInLists));
     }
     if lanes.directed && needs.reads(Rep::Projection) {
-        return Err(RunError::Unsupported(NEEDS_PROJECTION));
+        return Err(RunError::Unsupported(Cannot::LacksProjection));
     }
     if needs.reads(Rep::Property) && lanes.weights[0].is_none() {
-        return Err(RunError::Unsupported(NEEDS_PROPERTY));
+        return Err(RunError::Unsupported(Cannot::LacksProperty));
     }
     Ok(call.run(lanes, memory)?)
 }
@@ -1242,40 +1232,6 @@ pub fn run_json(run: &RunFacts) -> Value {
     put("wall_ns", run.wall_ns.map(Value::from));
     put("cpu_ns", run.cpu_ns.map(Value::from));
     Value::Object(out)
-}
-
-/// The most columns of the detail of a phase line: `  NAME  BAR  DETAIL  TIME`, a name
-/// of 13 columns, a bar of 16 and a time of 11, then fits 80 (`docs/ux-contract.md` W-1).
-pub const PHASE_DETAIL: usize = 32;
-
-/// Fact `fact` in the words of `spec`, its count with thousands separators.
-#[must_use]
-pub fn phrase(spec: &FactSpec, fact: Fact) -> Option<String> {
-    let (one, many) = spec.phrase?;
-    let (n, text) = match fact {
-        Fact::Count(n) => (n, planner::count(n)),
-        Fact::Real(x) => (2, x.to_string()),
-        Fact::Bool(_) => return None,
-    };
-    Some(if n == 1 { one } else { many }.replace("{}", &text))
-}
-
-/// The detail of a phase line: the facts that have a phrase, in the order the entry
-/// declares them, joined by `dot`, as many as fit in [`PHASE_DETAIL`] columns.
-pub fn phase_detail<'a>(
-    facts: impl IntoIterator<Item = (&'a FactSpec, Fact)>,
-    dot: &str,
-) -> String {
-    let mut out = String::new();
-    for text in facts.into_iter().filter_map(|(f, v)| phrase(f, v)) {
-        let dot = if out.is_empty() { "" } else { dot };
-        if out.chars().count() + dot.chars().count() + text.chars().count() > PHASE_DETAIL {
-            break;
-        }
-        out.push_str(dot);
-        out.push_str(&text);
-    }
-    out
 }
 
 #[cfg(test)]

@@ -15,13 +15,15 @@
 //! - [`machine`]: what the machine has (P-2), probed when a call is planned.
 //! - [`keep`]: a result committed to its file, under the identity of the graph it was
 //!   computed on.
-//! - [`text`], [`message`], [`render`] and [`explain`]: the text both surfaces print,
-//!   from one renderer (`docs/ux-contract.md` H-0): numbers, sizes and symbols, errors
-//!   and their ways forward, plans and the text of `explain`, progress lines, stops and
-//!   what was made. The engine writes no text: each is drawn from its documents.
+//! - [`text`], [`message`], [`document`], [`render`] and [`explain`]: the text both
+//!   surfaces print, from one renderer (`docs/ux-contract.md` H-0): numbers, sizes and
+//!   symbols, errors and their ways forward, the words of the plan and error documents,
+//!   plans and the text of `explain`, progress lines, stops and what was made. The
+//!   engine writes no text: its documents hold data, and each word is drawn from them.
 
 #![forbid(unsafe_code)]
 
+pub mod document;
 pub mod explain;
 pub mod message;
 pub mod render;

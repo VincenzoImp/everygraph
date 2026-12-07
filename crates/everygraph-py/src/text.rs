@@ -181,12 +181,16 @@ pub(crate) fn message(
     };
     let message = match (class, f["kind"].as_str()) {
         ("Refusal", _) => {
-            let document = json(&text("document"))?;
+            let mut document = json(&text("document"))?;
+            // The engine's verdicts on the disk and the machine, which the fields may
+            // give beside the document, stand for its own.
+            for key in ["on_disk", "beyond_machine"] {
+                if let Some(verdict) = f[key].as_u64() {
+                    document["cause"][key] = (verdict != 0).into();
+                }
+            }
             let refused = catalogue::Refused {
                 document: &document,
-                needs: &text("needs"),
-                on_disk: bytes("on_disk") != 0,
-                beyond_machine: bytes("beyond_machine") != 0,
                 held_elsewhere: held,
                 operation,
                 graph,

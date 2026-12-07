@@ -41,8 +41,8 @@ use everygraph_core::{
     reserve,
 };
 use everygraph_engine::planner::{
-    self, BuildInput, Force, Graph, InLists, Machine, Origin, Plan, Refusal, Regime, Request,
-    Stage, Tier, advice,
+    self, BuildInput, Cause, Change, Force, Graph, InLists, Machine, Note, Origin, Plan, Refusal,
+    Regime, Request, Stage, Then, Tier, When, advice,
 };
 use everygraph_engine::run::{
     self, Call, Column, Lists, Output, RunError, Session, Table, execute,
@@ -59,7 +59,7 @@ use everygraph_kernels::operation::{Fact, Rep, Shape, Use, Value as Arg};
 use everygraph_oracle::corpus::{Tier as Corpus, entries};
 use everygraph_oracle::projection::Projection;
 use proptest::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[path = "../../../everygraph-kernels/tests/support/mod.rs"]
 mod support;
@@ -449,7 +449,7 @@ impl Stored {
             };
             let needs = op
                 .needs(true)
-                .map_err(|u| RunError::Unsupported(u.reason))?;
+                .map_err(|u| RunError::Unsupported(planner::Cannot::Declared(u)))?;
             if needs.reads(Rep::Projection) {
                 return alone(&self.projection(inn), op, false, None);
             }
@@ -1071,13 +1071,13 @@ fn json(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
-/// The work of the step `name` of the plan document of `plan`, if it has that step: what
-/// `explain` writes beside it.
-fn step(plan: &Plan, name: &str) -> Option<String> {
+/// What says the work of the step `name` of the plan document of `plan`, if it has that
+/// step (`how`): what `explain` writes beside it.
+fn step(plan: &Plan, name: &str) -> Option<Value> {
     let doc = json(&plan.to_json());
     let steps = doc["steps"].as_array()?;
     let step = steps.iter().find(|s| s["step"] == name)?;
-    Some(step["work"].as_str().unwrap_or_default().to_owned())
+    Some(step["how"].clone())
 }
 
 /// Lists of `n` nodes from `m` seeded arcs (both ways when not `directed`), each pair

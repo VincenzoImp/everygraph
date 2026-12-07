@@ -21,52 +21,30 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
     assert_eq!(p.band(), planner::Band::Checkpoint);
     let doc = json(&p.to_json());
     assert_eq!(doc["checkpoint"]["counts"], "the entries it keeps", "{doc}");
-    // The run counts more than the budget holds: refused there, with what it counted.
+    // The run counts more than the budget holds: refused there, with what it counted,
+    // and one budget on the thread it runs on.
     let refused = p.counted(&[(KEPT, 8 << 24)]);
     let r = refused.refusal().unwrap();
-    assert_eq!(r.message, "Not enough memory to go on.");
+    let s = r.shortfall.as_ref().unwrap();
     assert_eq!(
-        hidden(&r.why),
-        "counting needs #, now counted exactly. The budget is #."
+        (r.cause, r.when, &s.parts),
+        (Cause::Budget, When::Checkpoint, &None)
     );
-    let ways: Vec<(String, &str)> = r
-        .ways_forward
-        .iter()
-        .map(|w| (hidden(&w.command), w.note.as_str()))
-        .collect();
-    assert_eq!(
-        ways,
-        [(
-            "--memory #".to_owned(),
-            "the smallest budget that works for this graph"
-        )]
-    );
+    assert_eq!(s.smallest_budget_bytes, Some(s.needs_bytes));
+    let ways: Vec<(Change, Note)> = r.ways_forward.iter().map(|w| (w.change, w.note)).collect();
+    let smallest = Note::Smallest {
+        counted: true,
+        threads: None,
+    };
+    assert_eq!(ways, [(memory(s.needs_bytes), smallest)]);
 }
 
-/// `text` with each figure, a number and its unit, as `#`.
-fn hidden(text: &str) -> String {
-    const UNITS: [&str; 5] = ["TB", "GB", "MB", "kB", "B"];
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        if c.is_ascii_digit() {
-            rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',' || c == '.');
-            let unit = [" ", ""].into_iter().find_map(|gap| {
-                let r = rest.strip_prefix(gap)?;
-                let u = UNITS.iter().find(|u| {
-                    r.strip_prefix(**u)
-                        .is_some_and(|r| !r.starts_with(char::is_alphanumeric))
-                })?;
-                Some(gap.len() + u.len())
-            });
-            rest = &rest[unit.unwrap_or(0)..];
-            out.push('#');
-        } else {
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
+/// The change of a budget of `bytes`.
+fn memory(bytes: u64) -> Change {
+    Change::Budget {
+        memory: Some(bytes),
+        threads: None,
     }
-    out
 }
 
 /// A run admitted to its checkpoint on one thread, refused there: the sentence says what
@@ -92,24 +70,22 @@ fn a_refusal_at_the_checkpoint_offers_the_budget_for_all_threads() {
     let refused = p.counted(&[(KEPT, 8 << 24)]);
     assert_eq!(refused.threads(), threads(1));
     let r = refused.refusal().unwrap();
-    assert_eq!(
-        r.why,
-        "tallying needs 247 MB, now counted exactly. The budget is 146 MB."
-    );
-    let ways: Vec<(&str, &str)> = r
+    let s = r.shortfall.as_ref().unwrap();
+    // What it needs is on its one thread; the call would take 16.
+    let needs = (r.when, s.needs_bytes, s.threads);
+    assert_eq!(needs, (When::Checkpoint, refused.peak_bytes(), 16));
+    let ways: Vec<(u64, Note)> = r
         .ways_forward
         .iter()
-        .map(|w| (w.command.as_str(), w.note.as_str()))
+        .map(|w| (planner::rounded(w.needs_bytes.unwrap()), w.note))
         .collect();
+    let smallest = Note::Smallest {
+        counted: true,
+        threads: Some(1),
+    };
     assert_eq!(
         ways,
-        [
-            (
-                "--memory 300MB",
-                "the smallest budget that works for this graph (1 thread)"
-            ),
-            ("--memory 600MB", "the budget for all 16 threads"),
-        ]
+        [(300_000_000, smallest), (600_000_000, Note::ForAll(16))]
     );
 }
 

@@ -223,7 +223,7 @@ fn holders_plan_as_their_range_says() {
     let refused = plan(&toy::UNBOUNDED, PLENTY);
     let r = refused.refusal().unwrap();
     assert_eq!(r.error, "Unsupported");
-    assert!(r.why.contains("stable operation"), "{}", r.why);
+    assert_eq!(r.cause, Cause::Cannot(planner::Cannot::NoBound));
     let toy = plan(&toy::TOY, PLENTY);
     let spilling = plan(&toy::SPILLING, PLENTY);
     assert!(spilling.fits() && spilling.bounded());
@@ -912,43 +912,6 @@ fn every_refusal_of_an_entry_has_a_way_forward_that_runs() {
         refused > 0,
         "components(strong=True) refuses an undirected graph"
     );
-}
-
-/// The line of a finished phase, as the command line and Python print it, fits 80
-/// columns for every operation and any value of its facts (`docs/ux-contract.md` W-1),
-/// and says at least one fact of a run of up to 2^32 of anything.
-#[test]
-fn the_phase_line_of_every_operation_fits_80_columns() {
-    use everygraph_kernels::result::FactType;
-    for listed in everygraph_engine::listing() {
-        for big in [0, 1, 999, u64::from(u32::MAX), u64::MAX] {
-            let facts: Vec<Fact> = listed
-                .facts
-                .iter()
-                .map(|f| match f.ty {
-                    FactType::Count => Fact::Count(big),
-                    #[expect(clippy::cast_precision_loss, reason = "a large value")]
-                    FactType::Real => Fact::Real(big as f64 / 3.0),
-                    FactType::Bool => Fact::Bool(true),
-                })
-                .collect();
-            let detail =
-                everygraph_engine::run::phase_detail(listed.facts.iter().zip(facts), " · ");
-            let line = format!(
-                "  {:<13}{}  {detail:<32}  {:>11}",
-                listed.entry.name,
-                "█".repeat(16),
-                "59 min 59 s"
-            );
-            assert!(line.chars().count() <= 80, "{line}");
-            let phrased = listed.facts.iter().any(|f| f.phrase.is_some());
-            assert!(
-                !phrased || big > u64::from(u32::MAX) || !detail.is_empty(),
-                "{}",
-                listed.entry.name
-            );
-        }
-    }
 }
 
 /// Audit D-01: the default `PageRank` of Python, which counts the edges of each pair, on

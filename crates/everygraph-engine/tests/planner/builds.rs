@@ -393,7 +393,8 @@ proptest! {
             let one = planner::build(&input, &alone, &request(0, Force::default())).unwrap();
             let one = json(&one.refusal().unwrap().to_json())["needs_bytes"].as_u64().unwrap();
             let ways = &refusal.ways_forward;
-            let apart = cores > 1 && (one <= budget || planner::typed(one) != planner::typed(all));
+            let apart =
+                cores > 1 && (one <= budget || planner::rounded(one) != planner::rounded(all));
             prop_assert_eq!(ways.len(), if apart { 2 } else { 1 }, "{:?}", ways);
             let on = |w: &planner::Way, cores| {
                 let budget = w.needs_bytes.unwrap().max(budget);
@@ -403,13 +404,20 @@ proptest! {
             if apart {
                 let way = &ways[0];
                 prop_assert_eq!(way.needs_bytes, Some(one));
-                prop_assert!(way.command.ends_with("--threads 1"), "{}", way.command);
-                prop_assert!(way.python.ends_with("threads=1)"), "{}", way.python);
+                let alone = planner::Change::Budget {
+                    memory: (one > budget).then_some(one),
+                    threads: Some(threads(1)),
+                };
+                prop_assert_eq!(way.change, alone);
                 prop_assert!(on(way, 1).fits());
             }
             let way = ways.last().unwrap();
             prop_assert_eq!(way.needs_bytes, Some(all));
-            prop_assert!(way.python.starts_with("eg.read(\"e.txt\", memory="), "{}", way.python);
+            let every = planner::Change::Budget {
+                memory: Some(all),
+                threads: None,
+            };
+            prop_assert_eq!(way.change, every);
             prop_assert!(on(way, cores).fits());
         }
     }

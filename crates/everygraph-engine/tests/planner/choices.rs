@@ -33,47 +33,46 @@ fn the_smallest_budget_is_the_one_of_the_fewest_threads() {
     let shortfall = r.shortfall.as_ref().unwrap();
     assert_eq!(shortfall.smallest_budget_bytes, Some(one));
     assert_eq!(shortfall.needs_bytes, all);
-    let on = format!(" on {chosen} threads: ");
-    assert!(
-        r.why.starts_with("kcore needs ") && r.why.contains(&on),
-        "{}",
-        r.why
-    );
-    let ways: Vec<(&str, Option<u64>)> = r
+    assert_eq!(shortfall.threads, chosen.get());
+    let ways: Vec<(Change, Note, Option<u64>)> = r
         .ways_forward
         .iter()
-        .map(|w| (w.note.as_str(), w.needs_bytes))
+        .map(|w| (w.change, w.note, w.needs_bytes))
         .collect();
-    let every = format!("the budget for all {chosen} threads");
+    let budget = |memory| Change::Budget {
+        memory: Some(memory),
+        threads: None,
+    };
+    let smallest = Note::Smallest {
+        counted: false,
+        threads: Some(1),
+    };
     assert_eq!(
         ways,
         [
-            ("the smallest budget that works (1 thread)", Some(one)),
-            (every.as_str(), Some(all)),
+            (budget(one), smallest, Some(one)),
+            (budget(all), Note::ForAll(chosen.get()), Some(all)),
         ]
     );
-    let commands: Vec<&str> = r.ways_forward.iter().map(|w| w.command.as_str()).collect();
-    assert_eq!(
-        commands,
-        [
-            format!("--memory {}", planner::typed(one)),
-            format!("--memory {}", planner::typed(all))
-        ]
-    );
+    assert_ne!(planner::rounded(one), planner::rounded(all));
     // Both round to the same budget: one way, the smallest.
     let forced = Force {
         threads: Some(chosen),
         ..Force::default()
     };
     let r = planner::plan(&op, &s.graph(), &machine(), &request(1, forced)).unwrap();
-    let notes: Vec<&str> = r
+    let notes: Vec<Note> = r
         .refusal()
         .unwrap()
         .ways_forward
         .iter()
-        .map(|w| w.note.as_str())
+        .map(|w| w.note)
         .collect();
-    assert_eq!(notes, ["the smallest budget that works"]);
+    let smallest = Note::Smallest {
+        counted: false,
+        threads: None,
+    };
+    assert_eq!(notes, [smallest]);
 }
 
 #[test]
@@ -173,17 +172,19 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
     };
     let (p, threads) = (peak(&rank), plan(&rank, 0, None, Some(0), 0).threads());
     assert!(threads.get() > 1);
-    let expect = |plan: Plan, regime, reason: &str| {
+    // Why, as `regime.because` says it, which `explain` words: what the page cache could
+    // use beside the run, and for a regime below the budget, what the state leaves.
+    let expect = |plan: Plan, regime, code: &str| {
         assert_eq!(plan.regime(), regime, "{plan:?}");
         assert_eq!(plan.threads(), threads, "{plan:?}");
         let doc = json(&plan.to_json());
-        assert!(
-            doc["regime"]["reason"].as_str().unwrap().contains(reason),
-            "{doc}"
-        );
+        let because = &doc["regime"]["because"];
+        assert_eq!(because["code"], code, "{doc}");
+        let figure = ["cache_keeps", "ratio"].contains(&code);
+        assert_eq!(because["bytes"].is_u64(), figure, "{doc}");
+        because["bytes"].as_u64()
     };
-    let keeps = "the page cache can keep the graph: ";
-    let fits = "the graph fits the memory budget";
+    let (keeps, fits, below, cached) = ("cache_keeps", "fits", "ratio", "cached");
     expect(
         plan(&rank, p + data, None, Some(0), 0),
         Regime::InMemory,
@@ -192,40 +193,40 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
     expect(
         plan(&rank, p + data - 1, None, Some(0), 0),
         Regime::Streamed,
-        "of it",
+        below,
     );
     expect(
         plan(&rank, p + data + 7, None, Some(0), 8),
         Regime::Streamed,
-        "of it",
+        below,
     );
     // The available memory counts the cached bytes once: a data part the page cache
     // holds is in memory only while it can keep it beside the run's peak.
     expect(
         plan(&rank, p + data, None, Some(data), 0),
         Regime::InMemory,
-        "holds the graph",
+        cached,
     );
     expect(
         plan(&rank, p + data - 1, None, Some(data), 0),
         Regime::Streamed,
-        "of it",
+        below,
     );
     // What a limit leaves counts the page cache charged to it as free, as the probe
     // reports it (its usage less the file pages): the cached bytes are not added again.
     // As under `MemoryMax=1G` with S = 600 MB of which 400 MB are cached in the group, a
     // peak of 400 MB and 100 MB used besides: the limit leaves 900 MB, M = 500 MB < S.
-    let (cached, plenty) = (data * 2 / 3, 1 << 39);
+    let (two_thirds, plenty) = (data * 2 / 3, 1 << 39);
     let limited = |left, cached| plan(&rank, plenty, Some(left), Some(cached), 0);
-    expect(limited(p + data, cached), Regime::InMemory, keeps);
-    expect(limited(p + data - 1, cached), Regime::Streamed, "of it");
+    expect(limited(p + data, two_thirds), Regime::InMemory, keeps);
+    expect(limited(p + data - 1, two_thirds), Regime::Streamed, below);
     // A container whose limit leaves S beside a run it cannot keep S beside: the first
     // call filled the page cache, charged to the limit; the second's peak would evict part
     // of S on every pass, so it streams, buffered from what the page cache holds.
     let second = limited(p + data - 1, data);
-    expect(second.clone(), Regime::Streamed, "of it");
+    expect(second.clone(), Regime::Streamed, below);
     assert_eq!(second.read_mode(), ReadMode::Buffered, "{second:?}");
-    expect(limited(p + data, data), Regime::InMemory, "holds the graph");
+    expect(limited(p + data, data), Regime::InMemory, cached);
     // A graph that was never written is in memory.
     expect(plan(&rank, 0, None, None, 0), Regime::InMemory, fits);
     // A search reads lists at random: it never streams by itself.
@@ -235,7 +236,8 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
     // At the smallest budget the plan fits, the holders fit exactly and the plan is in
     // memory.
     let smallest = plan_in(&rank, p, plenty, None, Some(0), 0);
-    expect(smallest.clone(), Regime::InMemory, "550 GB free");
+    let free = expect(smallest.clone(), Regime::InMemory, keeps).unwrap();
+    assert_eq!((free + 500_000_000) / 1_000_000_000, 550);
     assert_eq!(smallest.peak_bytes(), p);
     // The edges fit the budget beside the holders exactly when the ledger leaves their
     // bytes; one byte less and only the page cache keeps them.
@@ -244,7 +246,7 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
     let at = |b| plan_in(&rank, b, plenty, None, Some(0), 0);
     assert_eq!(at(edges_fit).ledger(), ledger + data);
     expect(at(edges_fit), Regime::InMemory, fits);
-    expect(at(edges_fit - 1), Regime::InMemory, "free");
+    expect(at(edges_fit - 1), Regime::InMemory, keeps);
     // All that is available but a little for the budget, as P-11's default leaves it.
     let available = 4 * (p + data);
     let machine = Machine {
@@ -264,7 +266,7 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
 #[test]
 fn without_a_memory_figure_the_default_budget_is_the_smallest_that_fits() {
     let s = path(200_000);
-    let why = "the system reports no memory figure";
+    let why = json!({"code": "no_figure"});
     for op in [pagerank("full"), search(0, None, "out")] {
         let plenty = planner::plan(
             &op,
@@ -286,7 +288,7 @@ fn without_a_memory_figure_the_default_budget_is_the_smallest_that_fits() {
             let doc = json(&plan.to_json());
             check_schema("plan:1", &doc);
             assert_eq!(doc["budget"]["memory_from"], "default", "{doc}");
-            assert_eq!(doc["regime"]["reason"], why, "{doc}");
+            assert_eq!(doc["regime"]["because"], why, "{doc}");
             assert!(doc["machine"].get("memory_bytes").is_none(), "{doc}");
             // The smallest: a byte less does not fit on those threads.
             let fixed = Force {
@@ -306,8 +308,8 @@ fn without_a_memory_figure_the_default_budget_is_the_smallest_that_fits() {
         assert!(plan.fits() && plan.regime() == Regime::InMemory, "{plan:?}");
         assert_eq!(plan.budget(), plan.peak_bytes(), "{plan:?}");
         assert_eq!(
-            json(&plan.to_json())["regime"]["reason"],
-            "the graph fits the memory budget"
+            json(&plan.to_json())["regime"]["because"],
+            json!({"code": "fits"})
         );
         // A budget the caller gives stands for the memory, as before: the reason is the
         // budget's arithmetic.
@@ -319,7 +321,7 @@ fn without_a_memory_figure_the_default_budget_is_the_smallest_that_fits() {
         );
         let given = json(&given.unwrap().to_json());
         assert_eq!(given["budget"]["memory_from"], "argument", "{given}");
-        assert_ne!(given["regime"]["reason"], why, "{given}");
+        assert_ne!(given["regime"]["because"], why, "{given}");
     }
 }
 
@@ -467,15 +469,22 @@ fn a_refusal_offers_only_what_works() {
     };
     let need_low = plan(&low, PLENTY).peak_bytes();
     let refused = plan(&full, need_low);
-    let ways: Vec<&str> = refused
+    let ways: Vec<Change> = refused
         .refusal()
         .unwrap()
         .ways_forward
         .iter()
-        .map(|w| w.command.as_str())
+        .map(|w| w.change)
         .collect();
     assert_eq!(ways.len(), 2, "{ways:?}");
-    assert!(ways[0].starts_with("--memory ") && ways[1] == "--precision low");
+    assert!(matches!(
+        ways[0],
+        Change::Budget {
+            memory: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(ways[1], Change::Lighter("precision"));
     let refused = plan(&full, need_low - 1);
     assert_eq!(refused.refusal().unwrap().ways_forward.len(), 1);
     // No budget on a machine smaller than the smallest: no `--memory` line (P-15), and
@@ -488,23 +497,20 @@ fn a_refusal_offers_only_what_works() {
         r.shortfall.as_ref().unwrap().smallest_budget_bytes,
         Some(p.peak_bytes())
     );
-    assert!(
-        r.ways_forward[0]
-            .command
-            .starts_with("a machine with at least")
-    );
+    assert_eq!(r.ways_forward[0].change, Change::Machine(p.peak_bytes()));
 }
 
 #[test]
-fn smallest_budgets_are_typed_rounded_up() {
-    assert_eq!(planner::typed(5_598_053_768), "6GB");
-    assert_eq!(planner::typed(1_200_000_001), "1.5GB");
-    assert_eq!(planner::typed(100_000_001), "200MB");
+fn smallest_budgets_are_rounded_up_to_a_value_that_can_be_typed() {
+    assert_eq!(planner::rounded(5_598_053_768), 6_000_000_000);
+    assert_eq!(planner::rounded(1_200_000_001), 1_500_000_000);
+    assert_eq!(planner::rounded(100_000_001), 200_000_000);
     // Below 100 MB, two significant digits.
-    assert_eq!(planner::typed(2_860_001), "2.9MB");
-    assert_eq!(planner::typed(64), "64B");
-    assert_eq!(planner::typed(1_501), "1.6kB");
-    assert_eq!(planner::typed(99_000_001), "100MB");
+    assert_eq!(planner::rounded(2_860_001), 2_900_000);
+    assert_eq!(planner::rounded(64), 64);
+    assert_eq!(planner::rounded(1_501), 1_600);
+    assert_eq!(planner::rounded(99_000_001), 100_000_000);
+    assert_eq!(planner::rounded(0), 1);
 }
 
 /// The plan counts the pages the ledger rounds each array to (`Pages::rounding`): with

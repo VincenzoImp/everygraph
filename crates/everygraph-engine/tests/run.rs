@@ -195,7 +195,10 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
 /// plan or run, with a message that names the range.
 #[test]
 fn a_value_outside_its_range_is_refused_with_the_range() {
-    let refused = |name, given: Vec<(&str, Value)>| call(name, given).unwrap_err().to_string();
+    let refused = |name, given: Vec<(&str, Value)>| match call(name, given) {
+        Err(everygraph_engine::CallError::Args(e)) => e.to_string(),
+        other => panic!("{other:?}"),
+    };
     assert_eq!(
         refused("pagerank", vec![("damping", Value::Real(1.5))]),
         "damping must be between 0 and 1, not 1.5"

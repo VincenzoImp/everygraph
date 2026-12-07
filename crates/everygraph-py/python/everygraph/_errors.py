@@ -145,8 +145,8 @@ def _ways(document: Mapping[str, Any]) -> list[Way]:
 
 def from_plan(fields: Mapping[str, Any], operation: str, where: str, *, written: bool = False) -> Exception:
     """The exception of a plan's refusal, from the engine's `fields`: its error document
-    and, for a budget, what it needs in words, worded by the catalogue the command line
-    shares (`InsufficientBudget` in the words of story 8, or `Unsupported`); `where`
+    and, for a budget, the engine's verdicts on the disk and the machine, worded by the
+    catalogue the command line shares (`InsufficientBudget` in the words of story 8, or `Unsupported`); `where`
     names the graph, and `written` says that the call would have written a file. A
     budget above the machine (`UsageError`, P-16) is a `ValueError`."""
     document = json.loads(fields["document"])

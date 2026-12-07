@@ -1,96 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! A plan as programs read it: the plan document (`docs/ux-contract.md` § 3.6), with
-//! the inputs of the text of `explain` (§ 3.4) that `everygraph-host` draws, and the
-//! error document of a refusal (§ 6.1).
+//! A plan as programs read it: the plan document (`docs/ux-contract.md` § 3.6), and the
+//! error document of a refusal (§ 6.1), as data. `everygraph-host` writes their words:
+//! the reasons of the regime and the read mode, the work of each step, and a refusal's
+//! message, why and ways forward, from the keys that say them here (`because`,
+//! `read_mode_because`, a step's `how`, a refusal's `cause`); and the text of `explain`
+//! (§ 3.4) from the whole document.
 
-use everygraph_core::{AccessHint, SystemMemory};
-use serde_json::{Value, json};
+use everygraph_core::{AccessHint, NoDirect, SystemMemory};
+use serde_json::{Map, Value, json};
 
-use everygraph_kernels::operation::{
-    Call, Literal, Param, Rep, Stability, Times, Type, Unsupported, Value as Arg,
-};
+use everygraph_kernels::operation::{Call, Literal, Rep, Stability, Times, Value as Arg};
 use everygraph_kernels::result::regime_name;
 
 use super::{
-    Band, Estimate, Holder, Machine, Origin, Plan, ReadWhy, Refusal, Regime, Resident, Shortfall,
-    Stage, Supply, Tier, Way, When,
+    Band, Cannot, Cause, Change, Estimate, Holder, Machine, Named, Note, Origin, Part, Parts, Plan,
+    ReadWhy, Refusal, Regime, Resident, Shortfall, Stage, Supply, Then, Tier, Way, When,
 };
 use crate::represent;
 
-/// For figures in text and in a document's floats.
+/// For a document's floats.
 pub(super) fn to_f64(x: u64) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
-        reason = "a printed figure of a few digits"
+        reason = "a ratio or a figure of a few digits"
     )]
     let x = x as f64;
     x
 }
 
-/// A size in powers of 10, one decimal below 100 (§ 2.6).
-pub(super) fn size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
-    let (mut value, mut unit) = (to_f64(bytes), 0);
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    match (unit, value) {
-        (0, _) => format!("{bytes} B"),
-        (_, v) if v < 100.0 => format!("{v:.1} {}", UNITS[unit]),
-        (_, v) => format!("{v:.0} {}", UNITS[unit]),
-    }
-}
-
-/// A budget that can be typed, rounded up (P-14): a multiple of 1 GB from 4 GB, of
-/// 0.5 GB from 1 GB, of 100 MB from 100 MB; below, two significant digits.
+/// A budget rounded up to a value that can be typed (P-14): a multiple of 1 GB from
+/// 4 GB, of 0.5 GB from 1 GB, of 100 MB from 100 MB; below, two significant digits.
+/// Two budgets that round to one value are one way forward.
 #[must_use]
-pub fn typed(bytes: u64) -> String {
-    if bytes < 100_000_000 {
-        let bytes = bytes.max(1);
-        let step = 10_u64.pow(bytes.ilog10().saturating_sub(1));
-        let up = bytes.div_ceil(step) * step;
-        let (scale, unit) = match up {
-            u if u < 1000 => (1, "B"),
-            u if u < 1_000_000 => (1000, "kB"),
-            _ => (1_000_000, "MB"),
-        };
-        let whole = up / scale;
-        let decimals = if scale == 1 || whole >= 10 { 0 } else { 1 };
-        return format!("{:.decimals$}{unit}", to_f64(up) / to_f64(scale));
-    }
+pub fn rounded(bytes: u64) -> u64 {
     let step = match bytes {
+        b if b < 100_000_000 => 10_u64.pow(b.max(1).ilog10().saturating_sub(1)),
         b if b < 1_000_000_000 => 100_000_000,
         b if b < 4_000_000_000 => 500_000_000,
         _ => 1_000_000_000,
     };
-    let up = bytes.div_ceil(step) * step;
-    if up % 1_000_000_000 == 0 {
-        format!("{}GB", up / 1_000_000_000)
-    } else if up >= 1_000_000_000 {
-        format!("{:.1}GB", to_f64(up) / 1e9)
-    } else {
-        format!("{}MB", up / 1_000_000)
-    }
+    bytes.max(1).div_ceil(step).saturating_mul(step)
 }
-
-/// A count with thousands separators.
-pub(crate) fn count(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, d) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(d);
-    }
-    out
-}
-
-/// Why a default budget is the smallest that fits, and so leaves the edges of a graph
-/// file on disk (P-11).
-const NO_FIGURE: &str = "the system reports no memory figure";
 
 pub(super) fn origin(o: Origin) -> &'static str {
     match o {
@@ -111,212 +62,101 @@ fn advice_name(a: AccessHint) -> &'static str {
     }
 }
 
-/// The keyword of a Python call that sets the flag `p` to `value`, against its default:
-/// `name=True`, or `name=False` for a flag on by default.
-fn sets(p: &Param, value: &Arg) -> Option<String> {
-    let on = p.default == Some(Literal::Bool(true));
-    match value {
-        Arg::Bool(b) if p.ty == Type::Bool && *b != on => {
-            Some(format!("{}={}", p.name, if *b { "True" } else { "False" }))
-        }
-        _ => None,
-    }
-}
-
-/// How the Python call of `call` starts, before its keywords: the parameters every call
-/// gives, by name, and the flags it sets, the entry's first.
-pub(super) fn python(call: &Call) -> String {
-    let mut text = format!("g.{}(", call.name());
-    if let Some(flag) = call.entry().flag {
-        text.push_str(&format!("{flag}=True, "));
-    }
-    for (p, value) in call.args().iter() {
-        if p.default.is_none() {
-            text.push_str(&format!("{}, ", p.name));
-        } else if let Some(set) = sets(p, value) {
-            text.push_str(&format!("{set}, "));
-        }
-    }
-    text
-}
-
-/// How often the passes `times` read the lists, as `explain` writes it (ux-contract
-/// P-8): the bound of an open-ended operation.
-fn how_often(times: Times) -> String {
-    match times {
-        Times::Between(_, 0) => "no pass".to_owned(),
-        Times::Between(low, high) => {
-            let unit = if high == 1 { "pass" } else { "passes" };
-            let bound = if low == high { "" } else { "at most " };
-            format!("{bound}{high} {unit}")
-        }
-        Times::Open(words) => words.to_owned(),
-    }
-}
-
-/// The way forward of a budget of `bytes`, for a call whose Python form starts `prefix`
-/// (`g.pagerank(`).
-pub(super) fn budget_way(prefix: &str, bytes: u64, note: &str) -> Way {
-    let typed = typed(bytes);
-    Way {
-        command: format!("--memory {typed}"),
-        python: format!("{prefix}memory=\"{typed}\")"),
-        note: note.to_owned(),
-        needs_bytes: Some(bytes),
-    }
-}
-
-/// P-16: a budget above the machine's memory in all, asked for `operation`, whose Python
-/// form starts `prefix`, that would run on `threads` threads.
+/// P-16: a budget of `bytes` above the machine's memory in all, asked for `operation`,
+/// which would run on `threads` threads.
 pub(super) fn too_much(
     operation: &'static str,
-    prefix: &str,
     bytes: u64,
     memory: &SystemMemory,
     threads: usize,
 ) -> Refusal {
     let free = memory.available();
-    Refusal {
-        error: "UsageError",
+    let ways = vec![
+        Way::budget(free, Note::Free),
+        Way {
+            change: Change::Default,
+            note: Note::Default(memory.default_budget(threads)),
+            then: Then::Nothing,
+            needs_bytes: None,
+        },
+    ];
+    let cause = Cause::AboveMachine {
+        asked: bytes,
+        free,
+        default: memory.default_budget(threads),
+    };
+    let machine = Some(memory.total());
+    Refusal::new(
+        "UsageError",
         operation,
-        message: "The memory budget is more than this machine has.".to_owned(),
-        why: format!(
-            "The budget asks for {}; this machine has {} of memory in all.",
-            size(bytes),
-            size(memory.total())
-        ),
-        shortfall: None,
-        machine_memory_bytes: Some(memory.total()),
-        ways_forward: vec![
-            budget_way(prefix, free, "what is free now"),
-            Way {
-                command: "leave out --memory".to_owned(),
-                python: "leave out memory=".to_owned(),
-                note: format!("the default: {} now", size(memory.default_budget(threads))),
-                needs_bytes: None,
-            },
-        ],
-        when: When::Before,
-    }
+        cause,
+        None,
+        machine,
+        ways,
+        When::Before,
+    )
 }
 
-/// A plan that serves a kept result the file does not hold: it was made for another
-/// file, or told of a result `run::kept` did not find.
 impl Refusal {
+    /// The refusal of `error` for `operation`, for `cause`, with what does not fit,
+    /// what the machine has and the ways forward, decided `when`.
+    pub(super) fn new(
+        error: &'static str,
+        operation: &'static str,
+        cause: Cause,
+        shortfall: Option<Shortfall>,
+        machine_memory_bytes: Option<u64>,
+        ways_forward: Vec<Way>,
+        when: When,
+    ) -> Self {
+        let mut refusal = Self {
+            error,
+            operation,
+            cause,
+            shortfall,
+            machine_memory_bytes,
+            ways_forward,
+            when,
+            why: String::new(),
+        };
+        refusal.why = refusal.cause_json().to_string();
+        refusal
+    }
+
+    /// A plan that serves a kept result the file does not hold.
     pub(crate) fn not_kept(call: &Call) -> Self {
-        Self {
-            error: "Unsupported",
-            operation: call.name(),
-            message: format!("The kept result of {} is not in this file.", call.name()),
-            why: "the plan was made for a kept result that the file does not hold".to_owned(),
-            shortfall: None,
-            machine_memory_bytes: None,
-            ways_forward: Vec::new(),
-            when: When::Before,
-        }
+        let (name, cause) = (call.name(), Cause::NotKept);
+        Self::new(
+            "Unsupported",
+            name,
+            cause,
+            None,
+            None,
+            Vec::new(),
+            When::Before,
+        )
     }
 }
 
 /// An operation that this graph, or this version, cannot run, with the way forward its
 /// entry declares.
-pub(super) fn unsupported(call: &Call, refused: Unsupported) -> Refusal {
-    let ways_forward = if refused.instead.is_empty() {
-        Vec::new()
-    } else {
-        vec![instead(call, &refused)]
+pub(super) fn unsupported(call: &Call, cannot: Cannot) -> Refusal {
+    let ways = match cannot {
+        Cannot::Declared(u) if !u.instead.is_empty() => vec![Way {
+            change: Change::Instead(u.instead),
+            note: Note::Gives(u.gives),
+            then: Then::Nothing,
+            needs_bytes: None,
+        }],
+        _ => Vec::new(),
     };
-    Refusal {
-        error: "Unsupported",
-        operation: call.name(),
-        message: format!("{} cannot be done on this graph.", call.name()),
-        why: refused.reason.to_owned(),
-        shortfall: None,
-        machine_memory_bytes: None,
-        ways_forward,
-        when: When::Before,
-    }
+    let (name, cause) = (call.name(), Cause::Cannot(cannot));
+    Refusal::new("Unsupported", name, cause, None, None, ways, When::Before)
 }
 
-/// The call of `refused.instead`: `call` with those parameters set, or its flag left
-/// out. The `weight` of `docs/api-sketch.md` § 2.4 is spelled as each interface takes
-/// it: `--no-weight` and `weight=False` for pairs.
-fn instead(call: &Call, refused: &Unsupported) -> Way {
-    let flag = call.entry().flag;
-    let changed = |name: &str| refused.instead.iter().any(|(n, _)| *n == name);
-    let mut python = format!("g.{}(", call.name());
-    let mut given = Vec::new();
-    if let Some(flag) = flag.filter(|f| !changed(f)) {
-        given.push(format!("{flag}=True"));
-    }
-    for (p, value) in call.args().iter() {
-        if changed(p.name) {
-            continue;
-        }
-        if p.default.is_none() {
-            given.push(p.name.to_owned());
-        } else {
-            given.extend(sets(p, value));
-        }
-    }
-    let mut command = Vec::new();
-    for (name, value) in refused.instead {
-        let option = name.replace('_', "-");
-        let (cli, py) = match value {
-            Literal::Bool(false) if Some(*name) == flag => (format!("leave out --{option}"), None),
-            Literal::Bool(b) => (
-                if *b {
-                    format!("--{option}")
-                } else {
-                    format!("--no-{option}")
-                },
-                Some(format!("{name}={}", if *b { "True" } else { "False" })),
-            ),
-            Literal::Choice("pairs") if *name == "weight" => {
-                ("--no-weight".to_owned(), Some("weight=False".to_owned()))
-            }
-            Literal::Choice(c) => (format!("--{option} {c}"), Some(format!("{name}=\"{c}\""))),
-            Literal::Count(x) => (format!("--{option} {x}"), Some(format!("{name}={x}"))),
-            Literal::Int(x) => (format!("--{option} {x}"), Some(format!("{name}={x}"))),
-            Literal::Real(x) => (format!("--{option} {x}"), Some(format!("{name}={x}"))),
-            Literal::Unset => (format!("leave out --{option}"), None),
-        };
-        command.push(cli);
-        given.extend(py);
-    }
-    python.push_str(&given.join(", "));
-    python.push(')');
-    Way {
-        command: command.join(" "),
-        python,
-        note: refused.gives.to_owned(),
-        needs_bytes: None,
-    }
-}
-
-/// `n` threads, in words.
-pub(super) fn threads(n: usize) -> String {
-    let unit = if n == 1 { "thread" } else { "threads" };
-    format!("{n} {unit}")
-}
-
-/// `bytes` as a count of items of `each` bytes says it: `8 bytes`, `4.2 MB`.
-fn each(bytes: u64) -> String {
-    match bytes {
-        1 => "1 byte".to_owned(),
-        b if b < 1000 => format!("{b} bytes"),
-        b => size(b),
-    }
-}
-
-/// The count behind a holder's figure, when it is one count times a size: `16 × 4.2 MB`.
-fn times(h: &Holder) -> Option<String> {
-    h.each.map(|(n, b)| format!("{} × {}", count(n), each(b)))
-}
-
-/// What `needs` bytes are, in the words of P-13, when its largest stage is `stage`: the
-/// two largest holders of the stage with their counts, with `outside` the memory outside
-/// the ledger, and the rest.
-pub(super) fn largest_parts(stage: &Stage, needs: u64, outside: bool) -> String {
+/// The holders P-13 names of `stage`: its two largest, with `outside` the memory outside
+/// the ledger.
+pub(super) fn largest(stage: &Stage, outside: bool) -> Vec<Part> {
     let (reserve, ledger) = stage
         .holders
         .split_last()
@@ -325,21 +165,14 @@ pub(super) fn largest_parts(stage: &Stage, needs: u64, outside: bool) -> String 
     largest.sort_by_key(|h| std::cmp::Reverse(h.planned()));
     largest.truncate(2);
     largest.extend(reserve.filter(|_| outside));
-    let mut parts: Vec<String> = largest
-        .iter()
-        .map(|h| match times(h) {
-            Some(t) => format!("{} for the {} ({t})", size(h.planned()), h.name),
-            None => format!("{} for the {}", size(h.planned()), h.name),
+    largest
+        .into_iter()
+        .map(|h| Part {
+            name: h.name,
+            bytes: h.planned(),
+            each: h.each,
         })
-        .collect();
-    let rest = needs.saturating_sub(largest.iter().map(|h| h.planned()).sum());
-    if rest > 0 {
-        parts.push(format!("{} for the rest", size(rest)));
-    }
-    match parts.split_last() {
-        Some((last, first)) if !first.is_empty() => format!("{} and {last}", first.join(", ")),
-        _ => parts.concat(),
-    }
+        .collect()
 }
 
 /// P-13: the plan `full`, on the threads the call would take, does not fit its budget,
@@ -360,140 +193,199 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
     let checkpoint = full.request.counted.is_some();
     // At its checkpoint the run needs what it counted, on the threads it runs on.
     let needs = if checkpoint { smallest } else { all };
-    let works = if checkpoint {
-        "the smallest budget that works for this graph"
-    } else {
-        "the smallest budget that works"
-    };
     let mut ways = Vec::new();
     if !known {
-        ways.push(budget_way(
-            &python(call),
-            smallest,
-            &format!(
-                "the least it needs; the {} need more, by the graph",
-                cost.unknown.map_or("rest", |(name, _)| name)
-            ),
-        ));
+        let unbounded = Then::Unbounded(cost.unknown.map(|(name, _)| name));
+        ways.push(Way::budget(smallest, Note::Least(None)).then(unbounded));
     } else if !fits_machine(smallest) {
-        let at_least = format!("a machine with at least {} of memory", typed(smallest));
-        ways.push(Way {
-            command: at_least.clone(),
-            python: at_least,
-            note: String::new(),
-            needs_bytes: Some(smallest),
-        });
-    } else if typed(smallest) == typed(all) {
-        ways.push(budget_way(&python(call), smallest, works));
+        ways.push(Way::machine(smallest));
+    } else if rounded(smallest) == rounded(all) {
+        let note = Note::Smallest {
+            counted: checkpoint,
+            threads: None,
+        };
+        ways.push(Way::budget(smallest, note));
     } else {
-        let note = format!("{works} ({})", threads(least.threads.get()));
-        ways.push(budget_way(&python(call), smallest, &note));
+        let note = Note::Smallest {
+            counted: checkpoint,
+            threads: Some(least.threads.get()),
+        };
+        ways.push(Way::budget(smallest, note));
         if fits_machine(all) {
-            let note = format!("the budget for all {}", threads(full.threads.get()));
-            ways.push(budget_way(&python(call), all, &note));
+            ways.push(Way::budget(all, Note::ForAll(full.threads.get())));
         }
     }
     for p in call.entry().params {
-        let Some((value, note)) = &p.lighter else {
+        let Some((value, note)) = p.lighter else {
             continue;
         };
-        let Ok(lighter) = call.with(p.name, Arg::from(*value)) else {
+        let Ok(lighter) = call.with(p.name, Arg::from(value)) else {
             continue;
         };
-        if call.args().value(p.name) == Some(&Arg::from(*value)) {
+        if call.args().value(p.name) == Some(&Arg::from(value)) {
             continue;
         }
         let needs = on(&lighter).peak_bytes();
         if needs <= full.budget {
-            let shown = match value {
-                Literal::Choice(c) => ((*c).to_owned(), format!("\"{c}\"")),
-                other => {
-                    let text = lighter
-                        .parameters()
-                        .into_iter()
-                        .find(|(name, _)| *name == p.name)
-                        .map_or_else(|| format!("{other:?}"), |(_, v)| v);
-                    (text.clone(), text)
-                }
-            };
             ways.push(Way {
-                command: format!("--{} {}", p.name.replace('_', "-"), shown.0),
-                python: format!("{}{}={})", python(call), p.name, shown.1),
-                note: (*note).to_owned(),
+                change: Change::Lighter(p.name),
+                note: Note::Gives(note),
+                then: Then::Nothing,
                 needs_bytes: Some(needs),
             });
         }
     }
-    let bytes_each = full.held_state() / cost.nodes.max(1);
-    let words = if checkpoint {
-        format!("needs {}, now counted exactly", size(needs))
-    } else {
-        format!(
-            "needs {} on {}: {}",
-            size(needs),
-            threads(full.threads.get()),
-            full.parts()
-        )
+    let shortfall = Shortfall {
+        needs_bytes: needs,
+        threads: full.threads.get(),
+        parts: (!checkpoint).then(|| full.parts()),
+        named: None,
+        on_disk: cost.raw.planned() == 0 && cost.projection.planned() == 0,
+        budget_bytes: full.budget,
+        smallest_budget_bytes: known.then_some(smallest),
+        beyond_machine: !fits_machine(smallest),
+        nodes: cost.nodes,
+        bytes_each: full.held_state() / cost.nodes.max(1),
     };
-    let mut why = format!("{} {words}.", call.name());
-    let beyond_machine = !fits_machine(smallest);
-    match machine {
-        Some(m) if beyond_machine => why.push_str(&format!(
-            " The budget is {}, and this machine has {} of memory in all, so no budget \
-             on it is enough.",
-            size(full.budget),
-            size(m)
-        )),
-        _ => why.push_str(&format!(" The budget is {}.", size(full.budget))),
-    }
-    let on_disk = cost.raw.planned() == 0 && cost.projection.planned() == 0;
-    if on_disk && !checkpoint {
-        why.push_str(" The edges stay on disk either way.");
-    }
-    Refusal {
-        error: "InsufficientBudget",
-        operation: call.name(),
-        message: if checkpoint {
-            "Not enough memory to go on."
-        } else {
-            "Not enough memory for this step."
-        }
-        .to_owned(),
-        why,
-        shortfall: Some(Shortfall {
-            needs_bytes: needs,
-            needs: words,
-            on_disk,
-            budget_bytes: full.budget,
-            smallest_budget_bytes: known.then_some(smallest),
-            beyond_machine,
-            nodes: cost.nodes,
-            bytes_each,
-        }),
-        machine_memory_bytes: machine,
-        ways_forward: ways,
-        when: if checkpoint {
+    Refusal::new(
+        "InsufficientBudget",
+        call.name(),
+        Cause::Budget,
+        Some(shortfall),
+        machine,
+        ways,
+        if checkpoint {
             When::Checkpoint
         } else {
             When::Before
         },
+    )
+}
+
+/// The value of a literal, as a document holds it.
+fn literal(l: Literal) -> Value {
+    match l {
+        Literal::Bool(b) => json!(b),
+        Literal::Choice(c) => json!(c),
+        Literal::Count(x) => json!(x),
+        Literal::Int(x) => json!(x),
+        Literal::Real(x) => json!(x),
+        Literal::Unset => Value::Null,
+    }
+}
+
+/// The `kind` and the further keys of a document's object.
+fn kind(name: &str, keys: &[(&str, Value)]) -> Value {
+    let mut object = Map::new();
+    object.insert("kind".to_owned(), json!(name));
+    for (key, value) in keys {
+        object.insert((*key).to_owned(), value.clone());
+    }
+    Value::Object(object)
+}
+
+impl Way {
+    /// A way forward in a document's `cause` (§ 6.1).
+    fn document(&self) -> Value {
+        let change = match self.change {
+            Change::Budget { memory, threads } => {
+                let mut keys = Vec::new();
+                keys.extend(memory.map(|m| ("memory_bytes", json!(m))));
+                keys.extend(threads.map(|t| ("threads", json!(t.get()))));
+                kind("budget", &keys)
+            }
+            Change::Machine(bytes) => kind("machine", &[("memory_bytes", json!(bytes))]),
+            Change::Default => kind("default", &[]),
+            Change::Lighter(name) => kind("lighter", &[("parameter", json!(name))]),
+            Change::Instead(set) => {
+                let set: Map<String, Value> = set
+                    .iter()
+                    .map(|&(name, value)| (name.to_owned(), literal(value)))
+                    .collect();
+                kind("instead", &[("parameters", Value::Object(set))])
+            }
+        };
+        let note = match self.note {
+            Note::None => kind("none", &[]),
+            Note::Free => kind("free", &[]),
+            Note::Default(b) => kind("default", &[("bytes", json!(b))]),
+            Note::Least(t) => kind(
+                "least",
+                &t.map(|t| ("threads", json!(t)))
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+            ),
+            Note::LeastOnOne(b) => kind("least_on_one", &[("bytes", json!(b))]),
+            Note::LeastForAll(t) => kind("least_for_all", &[("threads", json!(t))]),
+            Note::Smallest { counted, threads } => {
+                let mut keys = vec![("counted", json!(counted))];
+                keys.extend(threads.map(|t| ("threads", json!(t))));
+                kind("smallest", &keys)
+            }
+            Note::SmallestOnOne(b) => kind("smallest_on_one", &[("bytes", json!(b))]),
+            Note::Works(t) => kind("works", &[("threads", json!(t))]),
+            Note::WorksOnOne(b) => kind("works_on_one", &[("bytes", json!(b))]),
+            Note::ForAll(t) => kind("for_all", &[("threads", json!(t))]),
+            Note::Gives(words) => kind("gives", &[("words", json!(words))]),
+        };
+        let mut way = json!({"change": change, "note": note});
+        let then = match self.then {
+            Then::Nothing => None,
+            Then::Unbounded(holder) => Some(kind("unbounded", &[("holder", json!(holder))])),
+            Then::PerNode => Some(kind("per_node", &[])),
+            Then::InAdjacency => Some(kind("in_adjacency", &[])),
+            Then::Items => Some(kind("items", &[])),
+        };
+        if let Some(then) = then {
+            way["then"] = then;
+        }
+        if let Some(b) = self.needs_bytes {
+            way["needs_bytes"] = json!(b);
+        }
+        way
+    }
+}
+
+/// What a plan needs, in a document's `cause` (§ 6.1).
+fn parts_json(parts: &Parts) -> Value {
+    match parts {
+        Parts::PerNode { bytes, with } => {
+            let with = match with {
+                Some(Rep::Raw) => json!("raw"),
+                Some(Rep::Projection) => json!("projection"),
+                Some(Rep::InLists) => json!("in_lists"),
+                _ => Value::Null,
+            };
+            json!({"state_bytes": bytes, "with": with})
+        }
+        Parts::Holders(holders) => {
+            let holders: Vec<Value> = holders
+                .iter()
+                .map(|p| {
+                    let mut part = json!({"name": p.name, "bytes": p.bytes});
+                    if let Some((count, each)) = p.each {
+                        part["count"] = json!(count);
+                        part["each_bytes"] = json!(each);
+                    }
+                    part
+                })
+                .collect();
+            json!({"holders": holders})
+        }
     }
 }
 
 impl Refusal {
-    /// The error document (ux-contract § 6.1, `urn:everygraph:schema:error:1`).
+    /// The error document (ux-contract § 6.1, `urn:everygraph:schema:error:1`) without
+    /// the keys `everygraph-host` writes: `message`, `why`, `ways_forward`, and the
+    /// `reason` of an operation the planner cannot run.
     #[must_use]
     pub fn to_json(&self) -> String {
         self.document().to_string()
     }
 
     pub(super) fn document(&self) -> Value {
-        let mut doc = json!({
-            "schema": 1,
-            "error": self.error,
-            "message": self.message,
-            "why": self.why,
-        });
+        let mut doc = json!({"schema": 1, "error": self.error});
         let fields = doc.as_object_mut().expect("an object");
         let mut put = |key: &str, value: Value| {
             fields.insert(key.to_owned(), value);
@@ -514,25 +406,58 @@ impl Refusal {
         }
         if self.error == "Unsupported" {
             put("operation", json!(self.operation));
-            put("reason", json!(self.why));
+            // An entry's reason is its own words; the planner's are the host's.
+            if let Cause::Cannot(Cannot::Declared(u)) = self.cause {
+                put("reason", json!(u.reason));
+            }
         }
         if let Some(m) = self.machine_memory_bytes {
             put("machine_memory_bytes", json!(m));
         }
-        let ways: Vec<Value> = self
-            .ways_forward
-            .iter()
-            .map(|w| {
-                let mut way = json!({"command": w.command, "python": w.python, "note": w.note});
-                if let Some(b) = w.needs_bytes {
-                    way["needs_bytes"] = json!(b);
-                }
-                way
-            })
-            .collect();
-        put("ways_forward", Value::Array(ways));
+        put("cause", self.cause_json());
         put("changed", json!(false));
         doc
+    }
+
+    /// The document's `cause`: why, with the figures its words need, and the ways
+    /// forward.
+    fn cause_json(&self) -> Value {
+        let mut cause = match self.cause {
+            Cause::Budget => {
+                let mut cause = json!({"code": "budget"});
+                if let Some(s) = &self.shortfall {
+                    cause["threads"] = json!(s.threads);
+                    if let Some(parts) = &s.parts {
+                        cause["parts"] = parts_json(parts);
+                    }
+                    if let Some(named) = s.named {
+                        cause["named"] = json!(match named {
+                            Named::Exact => "exact",
+                            Named::OutAdjacency => "out_adjacency",
+                            Named::Identifiers => "identifiers",
+                        });
+                    }
+                    cause["on_disk"] = json!(s.on_disk);
+                    cause["beyond_machine"] = json!(s.beyond_machine);
+                }
+                cause
+            }
+            Cause::AboveMachine {
+                asked,
+                free,
+                default,
+            } => json!({
+                "code": "above_machine",
+                "asked_bytes": asked,
+                "free_bytes": free,
+                "default_bytes": default,
+            }),
+            Cause::Cannot(c) => json!({"code": "cannot", "cannot": c.code()}),
+            Cause::NotKept => json!({"code": "not_kept"}),
+        };
+        let ways: Vec<Value> = self.ways_forward.iter().map(Way::document).collect();
+        cause["ways"] = Value::Array(ways);
+        cause
     }
 }
 
@@ -592,12 +517,13 @@ fn bytes(b: u64, basis: &str) -> Value {
     json!({"value": b, "low": b, "high": b, "basis": basis})
 }
 
-/// One row of the step table: what, where, the memory it holds, the work.
+/// One row of the step table: what, where, the memory it holds, and what says its
+/// work (`how`).
 struct Step {
     what: &'static str,
     place: &'static str,
     memory: Option<u64>,
-    work: Option<String>,
+    how: Value,
 }
 
 impl Plan {
@@ -652,43 +578,27 @@ impl Plan {
         self.stages.iter().position(|s| s.bytes == peak)
     }
 
-    /// What the plan needs, in the words of P-13: the per-node state with its arithmetic,
+    /// What the plan needs, in the terms of P-13: the per-node state with its arithmetic,
     /// and the rest; or where the state grows mostly with the entries or the threads, the
     /// two largest holders of the peak with their counts, and the rest.
-    fn parts(&self) -> String {
-        let needs = self.peak_bytes();
+    pub(super) fn parts(&self) -> Parts {
         if self.mostly_per_node() {
             let cost = &self.cost;
-            let state = self.held_state();
-            let what = if cost.raw.planned() > 0 {
-                "per-node state and the raw copy of the edges"
-            } else if cost.projection.planned() > 0 {
-                "per-node state and the edges of both directions merged"
-            } else if cost.inn.planned() > 0 {
-                "per-node state and the edges turned around"
-            } else {
-                "per-node state"
+            let with = [
+                (Rep::Raw, cost.raw.planned()),
+                (Rep::Projection, cost.projection.planned()),
+                (Rep::InLists, cost.inn.planned()),
+            ]
+            .into_iter()
+            .find(|&(_, bytes)| bytes > 0)
+            .map(|(rep, _)| rep);
+            return Parts::PerNode {
+                bytes: self.held_state(),
+                with,
             };
-            let mut text = format!(
-                "{} for {what} ({} nodes × {} bytes)",
-                size(state),
-                count(cost.nodes),
-                state / cost.nodes.max(1)
-            );
-            // The rest of what it needs: the readers' buffers, what the open graph and
-            // the session hold, and the reserve.
-            let rest = needs.saturating_sub(state);
-            if rest > 0 {
-                text.push_str(&format!(
-                    ", and {} for buffers and the graph's indexes",
-                    size(rest)
-                ));
-            }
-            return text;
         }
-        self.peak_stage().map_or_else(String::new, |i| {
-            largest_parts(&self.stages[i], needs, false)
-        })
+        let stage = self.peak_stage().map(|i| &self.stages[i]);
+        Parts::Holders(stage.map_or_else(Vec::new, |s| largest(s, false)))
     }
 
     fn steps(&self) -> Vec<Step> {
@@ -698,27 +608,27 @@ impl Plan {
                 what: "read the kept result",
                 place: "memory",
                 memory: Some(cost.output),
-                work: None,
+                how: Value::Null,
             }];
         }
         let mut steps = vec![Step {
             what: "keep per-node state",
             place: "memory",
             memory: Some(self.state_bytes()),
-            work: match cost.unknown {
-                Some((name, _)) => Some(format!("and the {name}: no bound")),
-                None if cost.more() > 0 => Some(format!(
-                    "up to {} more, then {} of scratch",
-                    size(cost.more()),
-                    size(cost.scratch)
-                )),
-                None => None,
+            how: match cost.unknown {
+                Some((name, _)) => json!({"code": "unbounded", "holder": name}),
+                None if cost.more() > 0 => json!({
+                    "code": "grows",
+                    "more_bytes": cost.more(),
+                    "scratch_bytes": cost.scratch,
+                }),
+                None => Value::Null,
             },
         }];
-        let kept = |supply| match supply {
-            Some(Supply::Build) => Some("once, kept for later calls"),
-            Some(Supply::Held) => Some("kept from an earlier call"),
-            _ => None,
+        let kept = |supply, uses| match supply {
+            Some(Supply::Build) => json!({"code": "built", "for": uses}),
+            Some(Supply::Held) => json!({"code": "held", "for": uses}),
+            _ => Value::Null,
         };
         for (rep, bytes, supply) in [
             (Rep::InLists, cost.inn.planned(), self.supplies.inn),
@@ -728,28 +638,27 @@ impl Plan {
                 self.supplies.projection,
             ),
         ] {
-            if let (Some(work), true) = (kept(supply), bytes > 0) {
+            let how = kept(supply, "calls");
+            if !how.is_null() && bytes > 0 {
                 steps.push(Step {
                     what: represent::built(rep).step,
                     place: "memory",
                     memory: Some(bytes),
-                    work: Some(work.to_owned()),
+                    how,
                 });
             }
         }
         if self.tier == Tier::Raw {
+            let supply = if self.build_raw {
+                Supply::Build
+            } else {
+                Supply::Held
+            };
             steps.push(Step {
                 what: represent::built(Rep::Raw).step,
                 place: "memory",
                 memory: Some(cost.raw.planned()),
-                work: Some(
-                    if self.build_raw {
-                        "once, kept for the next searches"
-                    } else {
-                        "kept from an earlier search"
-                    }
-                    .to_owned(),
-                ),
+                how: kept(Some(supply), "searches"),
             });
         }
         let place = if self.regime != Regime::InMemory && self.tier == Tier::Compressed {
@@ -761,14 +670,17 @@ impl Plan {
             what: cost.step,
             place,
             memory: Some(cost.buffers),
-            work: Some(how_often(cost.passes)),
+            how: match cost.passes {
+                Times::Between(low, high) => json!({"code": "passes", "low": low, "high": high}),
+                Times::Open(words) => json!({"code": "open", "words": words}),
+            },
         });
         if self.stored && self.graph.path.is_some() {
             steps.push(Step {
                 what: "write the result",
                 place: "disk",
                 memory: None,
-                work: None,
+                how: Value::Null,
             });
         }
         steps
@@ -780,42 +692,43 @@ impl Plan {
         self.budget_from == Origin::Default && self.machine.memory.is_none()
     }
 
-    /// P-6: the regime with its arithmetic.
-    fn reason(&self) -> String {
-        let ratio = self.ratio();
+    /// Why the regime is what it is (P-6): `regime.because`.
+    fn because(&self) -> Value {
         match (self.regime, self.resident) {
             (Regime::Streamed | Regime::Mapped, _) if self.smallest_default() => {
-                NO_FIGURE.to_owned()
+                json!({"code": "no_figure"})
             }
-            (Regime::InMemory, Resident::Budget) => "the graph fits the memory budget".to_owned(),
-            (Regime::InMemory, Resident::Cached) => "the page cache holds the graph".to_owned(),
+            (Regime::InMemory, Resident::Budget) => json!({"code": "fits"}),
+            (Regime::InMemory, Resident::Cached) => json!({"code": "cached"}),
             (Regime::InMemory, Resident::Kept(free)) => {
-                format!("the page cache can keep the graph: {} free", size(free))
+                json!({"code": "cache_keeps", "bytes": free})
             }
-            _ if ratio >= 1.0 => format!("the graph is {ratio:.1}× the memory budget"),
-            _ => format!(
-                "the graph is {ratio:.1}× the memory budget, and the state leaves {} of it",
-                size(self.budget.saturating_sub(self.peak_bytes()))
-            ),
+            _ if self.ratio() >= 1.0 => json!({"code": "ratio"}),
+            // What the state leaves of the budget.
+            _ => json!({"code": "ratio", "bytes": self.budget.saturating_sub(self.peak_bytes())}),
         }
     }
 
-    /// Why the run reads the edges in its read mode (`regime.read_mode_reason`).
-    fn read_reason(&self) -> String {
-        match self.read_why {
-            ReadWhy::Map => "in place, through the graph file's memory map".to_owned(),
-            ReadWhy::Memory => "in place, from memory".to_owned(),
-            ReadWhy::Forced => "forced".to_owned(),
-            ReadWhy::Cached(bytes) => format!("the page cache holds {} of the edges", size(bytes)),
-            ReadWhy::Fits(free) => {
-                format!("the page cache can keep the edges: {} free", size(free))
-            }
-            ReadWhy::TooSmall(free) => {
-                format!("the page cache cannot keep the edges: {} free", size(free))
-            }
-            ReadWhy::Unknown => "the free memory is not known".to_owned(),
-            ReadWhy::NoDirect(no) => no.why().to_owned(),
+    /// Why the run reads the edges in its read mode: `regime.read_mode_because`.
+    fn read_because(&self) -> Value {
+        let (code, bytes) = match self.read_why {
+            ReadWhy::Map => ("map", None),
+            ReadWhy::Memory => ("memory", None),
+            ReadWhy::Forced => ("forced", None),
+            ReadWhy::Cached(bytes) => ("cached", Some(bytes)),
+            ReadWhy::Fits(free) => ("fits", Some(free)),
+            ReadWhy::TooSmall(free) => ("too_small", Some(free)),
+            ReadWhy::Unknown => ("unknown", None),
+            ReadWhy::NoDirect(NoDirect::Platform) => ("platform", None),
+            ReadWhy::NoDirect(NoDirect::MemoryBacked) => ("memory_backed", None),
+            ReadWhy::NoDirect(NoDirect::Refused) => ("refused", None),
+            ReadWhy::NoDirect(NoDirect::Unopened) => ("unopened", None),
+        };
+        let mut because = json!({"code": code});
+        if let Some(b) = bytes {
+            because["bytes"] = json!(b);
         }
+        because
     }
 
     /// The peak as an estimate (§ 3.6): what the plan counts; at the least, what the run
@@ -852,7 +765,9 @@ impl Plan {
         Value::Object(p)
     }
 
-    /// The plan document (ux-contract § 3.6, `urn:everygraph:schema:plan:1`).
+    /// The plan document (ux-contract § 3.6, `urn:everygraph:schema:plan:1`) without the
+    /// keys `everygraph-host` writes: `regime.reason`, `regime.read_mode_reason`, each
+    /// step's `work`, and the words of the refusal ([`Refusal::to_json`]).
     #[must_use]
     pub fn to_json(&self) -> String {
         let m = &self.machine;
@@ -863,7 +778,7 @@ impl Plan {
         let steps: Vec<Value> = self
             .steps()
             .into_iter()
-            .map(|s| json!({"step": s.what, "where": s.place, "memory_bytes": s.memory, "work": s.work}))
+            .map(|s| json!({"step": s.what, "where": s.place, "memory_bytes": s.memory, "how": s.how}))
             .collect();
         let phases: Vec<Value> = self
             .phases
@@ -928,11 +843,11 @@ impl Plan {
             },
             "regime": {
                 "name": regime_name(self.regime),
-                "reason": self.reason(),
+                "because": self.because(),
                 "working_bytes": self.cost.data,
                 "ratio": self.ratio(),
                 "read_mode": self.read_mode.name(),
-                "read_mode_reason": self.read_reason(),
+                "read_mode_because": self.read_because(),
                 // A resident share is chosen at a pass boundary (`f2-14-planner-adaptation`).
                 "resident_share": 0,
                 "resident": match self.resident {

@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::render::Surface;
-use crate::text::{count, duration, figure, size};
+use crate::text::{self, count, duration, figure, size};
 
 /// The columns of the stages block: a holder's count starts at the first, every figure
 /// ends at the second.
@@ -99,18 +99,9 @@ fn advice(name: &str) -> &'static str {
     }
 }
 
-/// `bytes` as a count of items of `each` bytes says it: `8 bytes`, `4.2 MB`.
-fn each(bytes: u64) -> String {
-    match bytes {
-        1 => "1 byte".to_owned(),
-        b if b < 1000 => format!("{b} bytes"),
-        b => size(b),
-    }
-}
-
 /// The count behind a holder's figure, when it is one count times a size: `16 × 4.2 MB`.
 fn times(h: &Holder<'_>) -> Option<String> {
-    h.each.map(|(n, b)| format!("{} × {}", count(n), each(b)))
+    h.each.map(|(n, b)| text::times(n, b))
 }
 
 /// One row of the stages block: `name` from column `indent`, `count` from [`COUNT_AT`],

@@ -24,6 +24,7 @@ use everygraph_core::{AccessHint, Budget, Memory, MemoryError, ReadMode, untrack
 use everygraph_engine::planner::{self, Force, Origin, Request, Tier};
 use everygraph_engine::run::{self, Call, Column, RunError, Session, Table};
 use everygraph_format::container::Container;
+use everygraph_host::message;
 use everygraph_host::{Parts, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
 use everygraph_io::CallClock;
@@ -155,7 +156,10 @@ pub(crate) fn plan(
         .plan(op, session, request, (graph::root(), own), &machine)
         .map_err(|e| match e {
             PlanError::Run(e) => failure(op, e, 0),
-            PlanError::Refused(r) => Failure::new("UsageError").text("document", r.to_json()),
+            PlanError::Refused(r) => Failure::new("UsageError").text(
+                "document",
+                message::refused_document(&r, message::Asked::Call(op)).to_string(),
+            ),
         })
 }
 
@@ -197,16 +201,16 @@ pub(crate) fn execute(
     Ok((computed, unkept))
 }
 
-/// A plan's refusal: its error document, and for a budget the facts the package writes
-/// its message from (story 8 of `docs/api-sketch.md`).
-pub(crate) fn refused(r: &planner::Refusal, elsewhere: u64) -> Failure {
+/// The refusal of a call asked as `asked`: its error document, and for a budget the
+/// engine's verdicts on the disk and the machine, which the package writes its message
+/// from with what other graphs and calls hold (story 8 of `docs/api-sketch.md`).
+pub(crate) fn refused(r: &planner::Refusal, asked: message::Asked<'_>, elsewhere: u64) -> Failure {
     let f = Failure::new("Refusal")
-        .text("document", r.to_json())
+        .text("document", message::refused_document(r, asked).to_string())
         .count("held_elsewhere_bytes", elsewhere)
         .count("process_budget_bytes", graph::root().limit());
     match &r.shortfall {
         Some(s) => f
-            .text("needs", &s.needs)
             .count("on_disk", u64::from(s.on_disk))
             .count("beyond_machine", u64::from(s.beyond_machine)),
         None => f,
@@ -223,11 +227,11 @@ fn failure(op: &Call, e: RunError, budget: u64) -> Failure {
         RunError::Kernel(e) => error::kernel(op.name(), e, budget),
         RunError::Unsupported(why) => Failure::new("Unsupported")
             .text("operation", op.name())
-            .text("reason", why),
+            .text("reason", message::cannot(why)),
         RunError::Stored(e) => Failure::new("CorruptFile")
             .text("section", "results")
             .text("why", e),
-        RunError::Refused(r) => refused(&r, 0),
+        RunError::Refused(r) => refused(&r, message::Asked::Call(op), 0),
         RunError::Threads(e) => Failure::new("EverygraphError")
             .text("message", format!("Cannot start the threads: {e}.")),
     }
@@ -237,7 +241,7 @@ fn failure(op: &Call, e: RunError, budget: u64) -> Failure {
 fn computed(output: Table, memory: &Memory) -> Result<Computed, RunError> {
     let rows = (output.schema().domain != Domain::Nodes).then(|| output.rows());
     let facts = output.facts().map(|(f, v)| (f.name, v)).collect();
-    let detail = run::phase_detail(output.facts(), " · ");
+    let detail = everygraph_host::text::phase_detail(output.facts(), " · ");
     let run = run::run_json(&output.run).to_string();
     let mut columns = Vec::new();
     for (spec, column, valid) in output.into_columns() {

@@ -311,21 +311,21 @@ used on Linux only: macOS, Windows, a graph file on a file system held in memory
 ramfs), a file system that refuses a direct open or a direct read of one block, and a
 system where the file cannot be opened again for direct reads read buffered, and the
 reason says so. Where the page cache's figure is unknown (other platforms, a file of
-another user), it counts as none. `regime.read_mode_reason` says why, in the words the `reads` line prints:
+another user), it counts as none. `regime.read_mode_reason` says why, in the words the `reads` line prints, and `regime.read_mode_because` by its code:
 
-| Reason | When |
-|---|---|
-| `in place, through the graph file's memory map` | not streamed |
-| `in place, from memory` | a graph that was never written |
-| `the page cache can keep the edges: 12 GB free` | buffered: M is at least the edge bytes |
-| `the page cache holds 2.1 GB of the edges` | buffered: the page cache can keep the edges only with the bytes it holds of them |
-| `the free memory is not known` | buffered: the platform reports no memory figure |
-| `the page cache cannot keep the edges: 1.2 GB free` | direct: M, its cached bytes of the edges included once, is less than the edge bytes |
-| `this platform reads through the page cache` | buffered in place of direct: macOS, Windows |
-| `the graph file is on a file system held in memory` | buffered in place of direct: tmpfs, ramfs |
-| `the file system refuses direct reads` | buffered in place of direct: the direct open, or the direct read of one block, failed |
-| `the graph file cannot be opened for direct reads` | buffered in place of direct: the file could not be opened again (on Linux through `/proc/self/fd`) |
-| `forced` | an expert override (`f1-07-planner-v2`) |
+| Reason | Code | When |
+|---|---|---|
+| `in place, through the graph file's memory map` | `map` | not streamed |
+| `in place, from memory` | `memory` | a graph that was never written |
+| `the page cache can keep the edges: 12 GB free` | `fits` | buffered: M is at least the edge bytes |
+| `the page cache holds 2.1 GB of the edges` | `cached` | buffered: the page cache can keep the edges only with the bytes it holds of them |
+| `the free memory is not known` | `unknown` | buffered: the platform reports no memory figure |
+| `the page cache cannot keep the edges: 1.2 GB free` | `too_small` | direct: M, its cached bytes of the edges included once, is less than the edge bytes |
+| `this platform reads through the page cache` | `platform` | buffered in place of direct: macOS, Windows |
+| `the graph file is on a file system held in memory` | `memory_backed` | buffered in place of direct: tmpfs, ramfs |
+| `the file system refuses direct reads` | `refused` | buffered in place of direct: the direct open, or the direct read of one block, failed |
+| `the graph file cannot be opened for direct reads` | `unopened` | buffered in place of direct: the file could not be opened again (on Linux through `/proc/self/fd`) |
+| `forced` | `forced` | an expert override (`f1-07-planner-v2`) |
 
 The facts of the run (`meta.run.read_mode`, `docs/api-sketch.md` § 5.3) say how it
 read, and `meta.run.bytes_read` the bytes a stream read, counted in its own read path.
@@ -1104,10 +1104,42 @@ result document of `docs/api-sketch.md` § 5.3:
       "properties": {
         "name": {"enum": ["in_memory", "mapped", "streamed", "on_disk"]},
         "reason": {"type": "string"},
+        "because": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code"],
+          "properties": {
+            "code": {
+              "enum": [
+                "no_figure", "fits", "build_fits", "cached", "cache_keeps", "ratio"
+              ]
+            },
+            "bytes": {"$ref": "#/$defs/count"}
+          }
+        },
         "working_bytes": {"$ref": "#/$defs/count"},
         "ratio": {"type": "number", "minimum": 0},
         "read_mode": {"enum": ["mapped", "buffered", "direct", null]},
         "read_mode_reason": {"type": ["string", "null"]},
+        "read_mode_because": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code"],
+              "properties": {
+                "code": {
+                  "enum": [
+                    "map", "memory", "forced", "cached", "fits", "too_small",
+                    "unknown", "platform", "memory_backed", "refused", "unopened"
+                  ]
+                },
+                "bytes": {"$ref": "#/$defs/count"}
+              }
+            }
+          ]
+        },
         "resident_share": {"type": "number", "minimum": 0, "maximum": 1},
         "resident": {"enum": ["budget", "page_cache"]},
         "window_bytes": {"$ref": "#/$defs/count"}
@@ -1179,7 +1211,29 @@ result document of `docs/api-sketch.md` § 5.3:
         "step": {"type": "string"},
         "where": {"enum": ["memory", "edges from disk", "disk"]},
         "memory_bytes": {"type": ["integer", "null"]},
-        "work": {"type": ["string", "null"]}
+        "work": {"type": ["string", "null"]},
+        "how": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code"],
+              "properties": {
+                "code": {
+                  "enum": ["unbounded", "grows", "built", "held", "passes", "open"]
+                },
+                "holder": {"type": "string"},
+                "more_bytes": {"$ref": "#/$defs/count"},
+                "scratch_bytes": {"$ref": "#/$defs/count"},
+                "for": {"enum": ["calls", "searches"]},
+                "low": {"$ref": "#/$defs/count"},
+                "high": {"$ref": "#/$defs/count"},
+                "words": {"type": "string"}
+              }
+            }
+          ]
+        }
       }
     },
     "phase": {
@@ -1243,9 +1297,18 @@ experimental operation are upper bounds that a run stays far below.
 page cache beside it. `regime.window_bytes` is the read window of a streamed plan, 0 in
 the other regimes. A phase's `advice` is the access advice its reads get (ADR 0029). These
 keys are the inputs of the text of § 3.4, which `everygraph-host` draws from the
-document alone (H-0). `regime.read_mode` is null for a build that writes only, and
-`regime.read_mode_reason` for every build: it says why an operation on a graph reads
-its edges as it does (§ 3.2). `measured` is null before a run (P-20). A key whose value the platform does not
+document alone (H-0). The engine writes no words: `regime.because` says why the regime
+is what it is, as a `code` with the figure it needs (`bytes`: what the page cache could
+use for `cache_keeps`, what the state leaves of the budget for a `ratio` below 1),
+`regime.read_mode_because` says so of the read mode (`bytes`: what the page cache holds
+for `cached`, what it could use for `fits` and `too_small`; the four reasons that direct
+reads cannot be used by their names), and a step's `how` says its work (the holder of
+no bound, what the state may grow by and its scratch, a representation `built` or
+`held` for later `calls` or `searches`, the bounds of its passes, or the words of an
+open-ended one). `everygraph-host` writes `regime.reason`, `regime.read_mode_reason`
+and each step's `work` from them. `regime.read_mode` is null for a build that writes
+only, and `regime.read_mode_reason` and `regime.read_mode_because` for every build: they
+say why an operation on a graph reads its edges as it does (§ 3.2). `measured` is null before a run (P-20). A key whose value the platform does not
 report (`memory_bytes`, `memory_free_bytes`, `free_bytes`) is absent, never 0.
 
 The plan of the ingest above, as that document (shortened: `call`, `detected.columns`
@@ -1296,10 +1359,12 @@ and three of the four phases are left out here, not in the real output):
   "regime": {
     "name": "on_disk",
     "reason": "the graph is 4.6× the memory budget",
+    "because": {"code": "ratio"},
     "working_bytes": 36608042360,
     "ratio": 4.576,
     "read_mode": "buffered",
     "read_mode_reason": null,
+    "read_mode_because": null,
     "resident_share": 0
   },
   "holders": [
@@ -2404,7 +2469,18 @@ Nothing was changed.
   (its consequence, possibly empty), and may carry `needs_bytes`. In Python
   `ways_forward` is a list of objects with these same fields (`docs/api-sketch.md`
   § 3.10). The `error` key names one of the classes of the table below; that list is
-  complete for 0.1.
+  complete for 0.1. A refusal of the engine also carries `cause`: the same refusal as
+  data, from which `everygraph-host` writes `message`, `why`, `reason` and
+  `ways_forward` (the engine writes no words). Its `code` says why: `budget` (with the
+  `threads` it needs `needs_bytes` on, what that is made of before any work as `parts`,
+  the per-node state with the representation held beside it or the largest holders,
+  what the budgets of a build's checkpoint are as `named`, `on_disk` and
+  `beyond_machine`), `above_machine` (P-16: `asked_bytes`, `free_bytes`,
+  `default_bytes`), `cannot` (`Unsupported`: the entry's own `reason`, `declared`, or
+  the engine's reason by name) and `not_kept`. Its `ways` are the ways forward in the
+  order of `ways_forward`: what each `change`s (a budget, threads or both, a machine,
+  the default, a parameter's lighter value, other parameters), what it gives (`note`)
+  and what the run may still need beyond it (`then`).
 
 ```json
 {
@@ -2471,6 +2547,7 @@ Nothing was changed.
       "type": "array",
       "items": {"$ref": "#/$defs/way"}
     },
+    "cause": {"$ref": "#/$defs/cause"},
     "changed": {"type": "boolean"},
     "kept": {
       "oneOf": [
@@ -2535,6 +2612,110 @@ Nothing was changed.
         "note": {"type": "string"},
         "needs_bytes": {"$ref": "#/$defs/count"}
       }
+    },
+    "cause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "ways"],
+      "properties": {
+        "code": {"enum": ["budget", "above_machine", "cannot", "not_kept"]},
+        "threads": {"type": "integer", "minimum": 1},
+        "parts": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state_bytes", "with"],
+              "properties": {
+                "state_bytes": {"$ref": "#/$defs/count"},
+                "with": {"enum": ["raw", "projection", "in_lists", null]}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["holders"],
+              "properties": {
+                "holders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["name", "bytes"],
+                    "properties": {
+                      "name": {"type": "string"},
+                      "bytes": {"$ref": "#/$defs/count"},
+                      "count": {"$ref": "#/$defs/count"},
+                      "each_bytes": {"$ref": "#/$defs/count"}
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "named": {"enum": ["exact", "out_adjacency", "identifiers"]},
+        "on_disk": {"type": "boolean"},
+        "beyond_machine": {"type": "boolean"},
+        "asked_bytes": {"$ref": "#/$defs/count"},
+        "free_bytes": {"$ref": "#/$defs/count"},
+        "default_bytes": {"$ref": "#/$defs/count"},
+        "cannot": {
+          "enum": [
+            "declared", "segmented", "no_bound", "no_property", "no_raw_copy",
+            "no_raw_in", "raw_streamed", "no_stream_in", "no_regime",
+            "no_transpose", "no_built_weights"
+          ]
+        },
+        "ways": {"type": "array", "items": {"$ref": "#/$defs/way_data"}}
+      }
+    },
+    "way_data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["change", "note"],
+      "properties": {
+        "change": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {"enum": ["budget", "machine", "default", "lighter", "instead"]},
+            "memory_bytes": {"$ref": "#/$defs/count"},
+            "threads": {"type": "integer", "minimum": 1},
+            "parameter": {"type": "string"},
+            "parameters": {"type": "object"}
+          }
+        },
+        "note": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {
+              "enum": [
+                "none", "free", "default", "least", "least_on_one", "least_for_all",
+                "smallest", "smallest_on_one", "works", "works_on_one", "for_all",
+                "gives"
+              ]
+            },
+            "bytes": {"$ref": "#/$defs/count"},
+            "threads": {"type": "integer", "minimum": 1},
+            "counted": {"type": "boolean"},
+            "words": {"type": "string"}
+          }
+        },
+        "then": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {"enum": ["unbounded", "per_node", "in_adjacency", "items"]},
+            "holder": {"type": ["string", "null"]}
+          }
+        },
+        "needs_bytes": {"$ref": "#/$defs/count"}
+      }
     }
   }
 }
@@ -2555,6 +2736,20 @@ where no budget on the machine is enough:
   "smallest_budget_bytes": 83300000000,
   "machine_memory_bytes": 61000000000,
   "arithmetic": {"count": 2600000000, "unit": "nodes", "bytes_each": 32},
+  "cause": {
+    "code": "budget",
+    "threads": 16,
+    "parts": {"state_bytes": 83200000000, "with": null},
+    "on_disk": true,
+    "beyond_machine": true,
+    "ways": [
+      {
+        "change": {"kind": "machine", "memory_bytes": 83300000000},
+        "note": {"kind": "none"},
+        "needs_bytes": 83300000000
+      }
+    ]
+  },
   "ways_forward": [
     {
       "command": "a machine with at least 84 GB of memory",

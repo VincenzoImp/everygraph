@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Text for people (`docs/ux-contract.md` § 2), as both surfaces print it: the rendering
-//! of a stream, symbols and their ASCII forms, and numbers, sizes, times and dates
-//! (§ 2.6). Pure: what a stream is (a terminal, its locale) is the caller's to find out.
+//! of a stream, symbols and their ASCII forms, numbers, sizes, times and dates (§ 2.6),
+//! and the facts of a run in the words their entry gives them. Pure: what a stream is (a
+//! terminal, its locale) is the caller's to find out.
+
+use everygraph_engine::planner::rounded;
+use everygraph_kernels::result::{Fact, FactSpec};
 
 /// How one stream is rendered (§ 2.2), chosen per stream (S-6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,22 +352,74 @@ pub fn parse_size(text: &str) -> Option<u64> {
     (bytes.is_finite() && (0.0..9.2e18).contains(&bytes)).then_some(bytes as u64)
 }
 
-/// A budget as it can be typed: rounded up to 100 MB below 1 GB, 0.5 GB from 1 GB,
-/// 1 GB from 4 GB (P-14).
+/// A budget as it can be typed, rounded up as P-14 says
+/// (`everygraph_engine::planner::rounded`): `6GB`, `1.5GB`, `300MB`, `2.9MB`, `64B`.
 pub fn typed(bytes: u64) -> String {
-    let step = match bytes {
-        b if b < 1_000_000_000 => 100_000_000,
-        b if b < 4_000_000_000 => 500_000_000,
-        _ => 1_000_000_000,
-    };
-    let up = bytes.div_ceil(step).max(1) * step;
-    if up % 1_000_000_000 == 0 {
+    let up = rounded(bytes);
+    if up < 100_000_000 {
+        let (scale, unit) = match up {
+            u if u < 1000 => (1, "B"),
+            u if u < 1_000_000 => (1000, "kB"),
+            _ => (1_000_000, "MB"),
+        };
+        let decimals = if scale == 1 || up / scale >= 10 { 0 } else { 1 };
+        return format!("{:.decimals$}{unit}", to_f64(up) / to_f64(scale));
+    }
+    if up.is_multiple_of(1_000_000_000) {
         format!("{}GB", up / 1_000_000_000)
     } else if up >= 1_000_000_000 {
         format!("{:.1}GB", to_f64(up) / 1e9)
     } else {
         format!("{}MB", up / 1_000_000)
     }
+}
+
+/// `bytes` as a count of items of `each` bytes says it: `8 bytes`, `4.2 MB`.
+pub(crate) fn each(bytes: u64) -> String {
+    match bytes {
+        1 => "1 byte".to_owned(),
+        b if b < 1000 => format!("{b} bytes"),
+        b => size(b),
+    }
+}
+
+/// A figure that is one count times a size: `16 × 4.2 MB`.
+pub(crate) fn times(count_of: u64, each_bytes: u64) -> String {
+    format!("{} × {}", count(count_of), each(each_bytes))
+}
+
+/// The most columns of the detail of a phase line: `  NAME  BAR  DETAIL  TIME`, a name
+/// of 13 columns, a bar of 16 and a time of 11, then fits 80 (`docs/ux-contract.md` W-1).
+pub const PHASE_DETAIL: usize = 32;
+
+/// Fact `fact` in the words of `spec`, its count with thousands separators.
+#[must_use]
+pub fn phrase(spec: &FactSpec, fact: Fact) -> Option<String> {
+    let (one, many) = spec.phrase?;
+    let (n, text) = match fact {
+        Fact::Count(n) => (n, count(n)),
+        Fact::Real(x) => (2, x.to_string()),
+        Fact::Bool(_) => return None,
+    };
+    Some(if n == 1 { one } else { many }.replace("{}", &text))
+}
+
+/// The detail of a phase line: the facts that have a phrase, in the order the entry
+/// declares them, joined by `dot`, as many as fit in [`PHASE_DETAIL`] columns.
+pub fn phase_detail<'a>(
+    facts: impl IntoIterator<Item = (&'a FactSpec, Fact)>,
+    dot: &str,
+) -> String {
+    let mut out = String::new();
+    for text in facts.into_iter().filter_map(|(f, v)| phrase(f, v)) {
+        let dot = if out.is_empty() { "" } else { dot };
+        if out.chars().count() + dot.chars().count() + text.chars().count() > PHASE_DETAIL {
+            break;
+        }
+        out.push_str(dot);
+        out.push_str(&text);
+    }
+    out
 }
 
 /// `text` with control characters escaped, so that a name read from a file cannot
@@ -510,7 +566,13 @@ mod tests {
         assert_eq!(typed(1_200_000_000), "1.5GB");
         assert_eq!(typed(230_000_000), "300MB");
         assert_eq!(typed(4_000_000_000), "4GB");
-        assert_eq!(typed(0), "100MB");
+        assert_eq!(typed(1_200_000_001), "1.5GB");
+        assert_eq!(typed(100_000_001), "200MB");
+        assert_eq!(typed(99_000_001), "100MB");
+        assert_eq!(typed(2_860_001), "2.9MB");
+        assert_eq!(typed(1_501), "1.6kB");
+        assert_eq!(typed(64), "64B");
+        assert_eq!(typed(0), "1B");
     }
 
     #[test]

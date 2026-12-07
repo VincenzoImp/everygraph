@@ -3,7 +3,8 @@
 //! The facts of a result's run (`everygraph_kernels::result`) as a person reads them and
 //! as the documents of `run` and `info` hold them (`docs/ux-contract.md` P-9).
 
-use everygraph_engine::run::{self, Table};
+use everygraph_engine::run::Table;
+use everygraph_host::text::phrase;
 use everygraph_kernels::result::Fact;
 use serde_json::Value;
 
@@ -14,7 +15,7 @@ pub(crate) fn facts_text(table: &Table, style: Style) -> String {
     table
         .facts()
         .filter(|(f, _)| f.summary)
-        .filter_map(|(f, v)| run::phrase(f, v))
+        .filter_map(|(f, v)| phrase(f, v))
         .collect::<Vec<_>>()
         .join(style.dot())
 }

@@ -98,7 +98,7 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
             assert_eq!(doc["estimate"][e]["basis"], "sampled", "{doc}");
         }
         let regime = &doc["regime"];
-        assert!(regime["read_mode"].is_null() && regime["read_mode_reason"].is_null());
+        assert!(regime["read_mode"].is_null() && regime["read_mode_because"].is_null());
         assert_eq!(regime["resident_share"], 0);
         assert_eq!(doc["detected"]["edges"]["directed"], directed);
         let kind = if prefix.is_empty() { "integer" } else { "text" };
@@ -177,9 +177,10 @@ fn a_refusal_states_its_arithmetic() {
     assert_eq!(doc["changed"], Value::Bool(false));
 }
 
-/// The plan document, whole, of a plan that fits and of one refused, whose text
-/// `everygraph-host` draws (its `tests/explain.rs`). It predicts no time (P-19), names no
-/// storage kind, and is valid against the closed plan schema.
+/// The plan document, whole, of a plan that fits and of one refused, as data: the words
+/// and the text of `explain` are `everygraph-host`'s (its `tests/explain.rs`). It
+/// predicts no time (P-19), names no storage kind, and is valid against the closed plan
+/// schema.
 #[test]
 fn the_plan_document_matches_the_contract_without_a_predicted_time() {
     let s = small();
@@ -213,9 +214,9 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
                 "memory_free_bytes":16000000000,"memory_limit_bytes":32000000000},
             "budget":{"memory_bytes":1073741824,"memory_from":"argument","above_free":false,
                 "threads":1,"threads_from":"default"},
-            "regime":{"name":"in_memory","reason":"the graph fits the memory budget",
+            "regime":{"name":"in_memory","because":{"code":"fits"},
                 "working_bytes":20,"ratio":1.862645149230957e-8,"read_mode":"mapped",
-                "read_mode_reason":"in place, through the graph file's memory map",
+                "read_mode_because":{"code":"map"},
                 "resident_share":0,"resident":"budget","window_bytes":0},
             "holders":[
                 {"name":"graph indexes","stage":"ranking","least_bytes":136,"most_bytes":136,
@@ -235,10 +236,10 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
             "stages":[{"name":"ranking","bytes":18887194,"counting_bytes":18887194}],
             "state":{"bytes":240,"per_node":true,"upper_bounds":false},
             "steps":[
-                {"step":"keep per-node state","where":"memory","memory_bytes":240,"work":null},
+                {"step":"keep per-node state","where":"memory","memory_bytes":240,"how":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,
-                    "work":"at most 101 passes"},
-                {"step":"write the result","where":"disk","memory_bytes":null,"work":null}],
+                    "how":{"code":"passes","low":1,"high":101}},
+                {"step":"write the result","where":"disk","memory_bytes":null,"how":null}],
             "phases":[{"name":"ranking","kept":false,"regime":"in_memory","advice":"will_need",
                 "bytes_read":{"value":2020,"low":20,"high":2020,"basis":"model"}}],
             "estimate":{
