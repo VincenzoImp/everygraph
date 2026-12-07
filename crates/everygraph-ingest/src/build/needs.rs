@@ -606,7 +606,10 @@ fn staged(
         // The blocks read are given back. The dictionary's working set is no less than
         // what the read takes on these threads, the blocks and what is collected beside
         // them: a budget named from here reads the input again.
-        Some(f) => (0, (read + f.working.collecting).max(f.working.building)),
+        Some(f) => {
+            let reading = read.saturating_add(f.working.collecting);
+            (0, reading.max(f.working.building))
+        }
         None => {
             let lengths = lengths(sample, options);
             let all = sample.blocks <= 1;

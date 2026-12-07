@@ -765,7 +765,7 @@ fn replanned(
         (DictionaryError::Budget(refused), Some(told)) if told.likely() => {
             let short = refused.needed.saturating_sub(refused.available);
             let sure = Collected {
-                failed_below: accountant.available() + short,
+                failed_below: accountant.available().saturating_add(short),
                 ..told.sure()
             };
             source.collected(&sure).err().unwrap_or(failed)

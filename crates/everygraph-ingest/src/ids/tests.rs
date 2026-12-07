@@ -1666,6 +1666,7 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
             };
             let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
             let built = built.map(|b| u64::from(b.dictionary.len()));
+            assert_eq!(budget.used(), 0, "all given back, built or refused");
             (
                 built,
                 source.told.told(),
