@@ -236,7 +236,7 @@ def read(
         raise
     if "written" in info:
         info["written"] = json.loads(info["written"])
-    graph = Graph(native, memory=memory, threads=threads, temp_dir=temp_dir, info=info)
+    graph = Graph(native, memory=memory, threads=threads, temp_dir=temp_dir, info=info, given_in="eg.read")
     took = _clock() - began
     output = {"path": str(graph.file) if graph.file else None, "kind": "graph",
               "bytes": graph._native.bytes if graph.file else None}
@@ -296,7 +296,7 @@ def open(  # noqa: A001 - the approved name (docs/api-sketch.md § 3.1)
         machine = _machine()
         _errors.raise_native(e, "open", f"eg.open({str(path)!r})", machine_memory=machine[0] if machine else None)
         raise
-    return Graph(native, memory=memory, threads=threads, temp_dir=temp_dir)
+    return Graph(native, memory=memory, threads=threads, temp_dir=temp_dir, given_in="eg.open")
 
 
 def _keys(nodes: Node | Iterable[Node], operation: str) -> list[Any]:
@@ -321,7 +321,7 @@ class Graph(Operations):
         >>> g.explain("kcore", memory="1GB")
     """
 
-    __slots__ = ("_native", "_memory", "_threads", "_temp_dir", "_info")
+    __slots__ = ("_native", "_memory", "_threads", "_temp_dir", "_info", "_given_in")
 
     def __init__(
         self,
@@ -331,12 +331,15 @@ class Graph(Operations):
         threads: int | None,
         temp_dir: str | os.PathLike[str] | None,
         info: dict[str, Any] | None = None,
+        given_in: str = "eg.open",
     ) -> None:
         self._native = native
         self._memory = memory
         self._threads = threads
         self._temp_dir = temp_dir
         self._info = info or {}
+        # The call that took the graph's own budget and threads: a plan names it.
+        self._given_in = given_in
 
     @property
     def num_nodes(self) -> int:
@@ -452,7 +455,8 @@ class Graph(Operations):
             raise TypeError("_force must be a dict of the choices to force")
 
         def pick(argument: Any, given: Any, variable: str, parse: Callable[[Any], int]) -> tuple[int | None, str]:
-            for value, origin in ((argument, "argument"), (given, "graph"), (os.environ.get(variable), "environment")):
+            for value, origin in ((argument, "argument"), (given, self._given_in),
+                                  (os.environ.get(variable), "environment")):
                 if value is not None:
                     return parse(value), origin
             return None, "default"
@@ -510,9 +514,12 @@ class Graph(Operations):
             parameters[flag] = native[flag] = values[flag]
         memory, threads, dry_run, progress = run
         order = "in graph order" if op["domain"] == "nodes" else "in the order of the result"
+        # The plan shows each node as it was given, not by its number in the graph.
+        typed = json.dumps({p["name"]: parameters[p["name"]] for p in op["params"] if p["type"] == "node"},
+                           default=lambda v: v.decode("utf-8", "backslashreplace") if isinstance(v, bytes) else int(v))
         return self._call(name, parameters, (memory, threads, dry_run, force), progress,
-                          lambda settings, events: self._native.run(name, native, settings, events, rows), order,
-                          **more)
+                          lambda settings, events: self._native.run(name, native, settings, events, rows, typed),
+                          order, **more)
 
     def _value(self, operation: str, param: dict[str, Any], value: Any) -> tuple[Any, Any]:
         """The value of `param` as the result records it, and as the engine takes it: a

@@ -525,9 +525,14 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
     } else {
         crate::render::stdout()
     };
-    let document = everygraph_host::document::plan(plan);
+    let mut document = everygraph_host::document::plan(plan);
+    let typed = args.asked.nodes.iter().map(|(name, text)| {
+        let node = text.parse::<u64>().map_or_else(|_| Value::from(text.as_str()), Value::from);
+        (*name, node)
+    });
+    everygraph_host::document::typed(&mut document, typed);
     // The figures of the stages are aligned with the symbols the stream shows.
-    let shown = explain(&document, Surface::Command, style.unicode);
+    let shown = explain(&document, Surface::Command, style.unicode, None);
     let text = format!("{shown}\nDry run: nothing was written.\n  to run it: {hint}\n");
     let text = style.symbols(&text);
     if args.common.json {

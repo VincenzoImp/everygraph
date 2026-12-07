@@ -678,6 +678,15 @@ fn the_budget_comes_from_memory_then_the_environment() {
     let budget = plan(&explain, &env);
     assert_eq!(budget["memory_bytes"], 1_000_000_000_u64, "{budget}");
     assert_eq!(budget["memory_from"], "environment", "{budget}");
+    // The text names where the budget came from (E8), and a node as it was typed.
+    let out = run_with(&dir, &["explain", "bfs", "g.eg", "a"], &env);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "Plan for bfs() on g.eg - source a", "{text}");
+    assert!(lines[1].ends_with(" budget (EVERYGRAPH_MEMORY)"), "{text}");
+    let out = run_with(&dir, &["explain", "bfs", "g.eg", "a", "--json"], &env);
+    assert_eq!(document(&out)["parameters"]["source"], "a");
     let given = [&explain[..], &["--memory", "2GB"]].concat();
     let budget = plan(&given, &env);
     assert_eq!(budget["memory_bytes"], 2_000_000_000_u64, "{budget}");
@@ -1752,7 +1761,13 @@ fn paged(line: &str) -> String {
         ),
         None => (rest, "<paged>".to_owned()),
     };
-    let pad = (line.chars().count() - label.chars().count()).max(mask.chars().count() + 1);
+    // A step's column is as wide as its figure: its mask is two spaces after the label.
+    let step = line.starts_with("  1  ");
+    let pad = if step {
+        mask.chars().count() + 2
+    } else {
+        (line.chars().count() - label.chars().count()).max(mask.chars().count() + 1)
+    };
     format!("{label}{mask:>pad$}")
 }
 

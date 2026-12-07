@@ -171,57 +171,77 @@ pub fn counted(n: u64, one: &str, many: &str) -> String {
     }
 }
 
-/// An estimated count in a label-and-value line: four significant digits at most and
-/// a suffix (`212 M`).
+/// An estimated count in a label-and-value line: three significant digits and a suffix
+/// (`212 M`), the figure rounded before its suffix is chosen, so 999,960 is `1.00 M`.
 pub fn rough_count(n: u64) -> String {
-    let (value, suffix) = match n {
-        n if n >= 1_000_000_000 => (to_f64(n) / 1e9, " B"),
-        n if n >= 1_000_000 => (to_f64(n) / 1e6, " M"),
-        n if n >= 1_000 => (to_f64(n) / 1e3, "k"),
-        n => return n.to_string(),
-    };
-    let digits = match value {
-        v if v < 10.0 => 2,
-        v if v < 100.0 => 1,
-        _ => 0,
-    };
-    format!("{value:.digits$}{suffix}")
+    const SUFFIXES: [(u128, &str); 3] = [(1_000, "k"), (1_000_000, " M"), (1_000_000_000, " B")];
+    if n < 1000 {
+        return n.to_string();
+    }
+    let n = u128::from(n);
+    let at = |step: u128| (n + step / 2) / step;
+    let mut i = 0;
+    while i < SUFFIXES.len() - 1 && at(SUFFIXES[i].0) >= 1000 {
+        i += 1;
+    }
+    let (scale, suffix) = SUFFIXES[i];
+    let hundredths = at(scale / 100);
+    let tenths = at(scale / 10);
+    if hundredths < 1000 {
+        format!("{}.{:02}{suffix}", hundredths / 100, hundredths % 100)
+    } else if tenths < 1000 {
+        format!("{}.{}{suffix}", tenths / 10, tenths % 10)
+    } else {
+        format!("{}{suffix}", at(scale))
+    }
 }
 
 const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
 
-/// `bytes` in the smallest unit whose figure, rounded half up, stays below 1000, with one
-/// decimal while it stays below `decimal_below`. The figure is rounded before its unit
-/// is chosen, so 999.96 MB prints `1.0 GB`, not `1000 MB`.
-fn scaled(bytes: u64, decimal_below: u128) -> String {
+/// `bytes` in the smallest unit whose figure, rounded half up at its last digit, stays
+/// below 1000: with one decimal below `decimal_below`, whole below `whole_below`, then
+/// in tens. The figure is rounded before its unit is chosen, so 999.96 MB prints
+/// `1.0 GB`, not `1000 MB`. The last unit takes any figure.
+fn scaled(bytes: u64, decimal_below: u128, whole_below: u128) -> String {
     let bytes = u128::from(bytes);
     if bytes < 1000 {
         return format!("{bytes} B");
     }
-    let (mut scale, mut unit) = (1000, 1);
-    while unit < UNITS.len() - 1 && (bytes + scale / 2) / scale >= 1000 {
+    let at = |step: u128| (bytes + step / 2) / step;
+    let mut scale = 1000;
+    for (unit, name) in UNITS.iter().enumerate().skip(1) {
+        let last = unit == UNITS.len() - 1;
+        let tenths = at(scale / 10);
+        if tenths < decimal_below * 10 {
+            return format!("{}.{} {name}", tenths / 10, tenths % 10);
+        }
+        let whole = at(scale);
+        if whole < whole_below {
+            return format!("{whole} {name}");
+        }
+        let tens = at(scale * 10) * 10;
+        if tens < 1000 {
+            return format!("{tens} {name}");
+        }
+        if last {
+            return format!("{whole} {name}");
+        }
         scale *= 1000;
-        unit += 1;
     }
-    let tenths = (bytes * 10 + scale / 2) / scale;
-    if tenths < decimal_below * 10 {
-        format!("{}.{} {}", tenths / 10, tenths % 10, UNITS[unit])
-    } else {
-        format!("{} {}", (bytes + scale / 2) / scale, UNITS[unit])
-    }
+    unreachable!("the last unit takes any figure")
 }
 
 /// An exact size or a budget: powers of 10, one decimal below 100 (§ 2.6).
 #[must_use]
 pub fn size(bytes: u64) -> String {
-    scaled(bytes, 100)
+    scaled(bytes, 100, 1000)
 }
 
-/// An estimate or what the machine reports: two significant digits, a whole number from
-/// 10 (§ 2.6).
+/// An estimate or what the machine reports: two significant digits (§ 2.6): `9.9 MB`,
+/// `61 GB`, `610 MB`.
 #[must_use]
 pub fn rough_size(bytes: u64) -> String {
-    scaled(bytes, 10)
+    scaled(bytes, 10, 100)
 }
 
 /// A duration (§ 2.6): `ms` below 1 s, whole seconds below 1 min, then `M min S s` and

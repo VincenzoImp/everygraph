@@ -206,6 +206,7 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
         json(
             r#"{"schema":1,"operation":"ranking",
             "parameters":{"damping":0.85,"max_iter":100},
+            "given":[],"forced":["threads"],
             "input":null,
             "graph":{"path":"graphs/test.eg","bytes":20,"nodes":7,"edges":14,"directed":false,
                 "hints":{"largest_component":null,"levels":null}},
