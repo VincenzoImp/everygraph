@@ -876,6 +876,8 @@ struct Pool<'a> {
     /// ([`BITMAP_WORKER`] each), until the bitmap needs the room
     /// ([`Collector::give_room`]).
     beyond: Reservation<'a>,
+    /// Whether they gave it back.
+    gave: bool,
     /// The invalid keys of the workers given up since.
     invalid: InvalidKeys,
 }
@@ -907,9 +909,6 @@ pub struct Collector<'a, Sc: Scratch> {
     sample_runs: Mutex<Vec<Sc::Source>>,
     pool: Mutex<Pool<'a>>,
     returned: Condvar,
-    /// Whether the workers of a bitmap beyond its base gave their room back
-    /// ([`Collector::give_room`]).
-    gave: AtomicBool,
     /// What each worker after the first reserves for the whole pass: a bitmap's workers
     /// nothing.
     base: u64,
@@ -1098,10 +1097,10 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
                 cap,
                 first: Some(first),
                 beyond: Reservation::new(accountant, DISTINCT_KEYS, 0)?,
+                gave: false,
                 invalid: InvalidKeys::default(),
             }),
             returned: Condvar::new(),
-            gave: AtomicBool::new(false),
             base,
             dense,
             dense_limit,
@@ -1171,17 +1170,17 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
     }
 
     /// Gives back what the workers of a bitmap beyond those the first base holds keep,
-    /// when the bitmap lacked room for a block; says whether it was given back since
-    /// `before`, when `gave` was read: by this call or by another thread's. No
-    /// such worker is made from here on. The idle ones end now, the others as they are
-    /// returned, with the chunk they read: until then what they keep (6 KiB each at the
-    /// most) is in no reservation.
-    fn give_room(&self, before: bool) -> bool {
+    /// when the bitmap lacked room for a block; says whether there was any, given back
+    /// now or before: a block may have been refused just before another thread gave
+    /// the room back. No such worker is made from here on. The idle ones end now, the
+    /// others as they are returned, with the chunk they read: until then what they
+    /// keep (6 KiB each at the most) is in no reservation.
+    fn give_room(&self) -> bool {
         let mut pool = lock(&self.pool);
         if pool.beyond.bytes() == 0 {
-            return !before && self.gave.load(Ordering::Relaxed);
+            return pool.gave;
         }
-        self.gave.store(true, Ordering::Relaxed);
+        pool.gave = true;
         pool.beyond.shrink_to(0);
         pool.cap = BITMAP_WORKERS;
         let (ended, idle) = std::mem::take(&mut pool.idle)
@@ -1438,11 +1437,10 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
             else {
                 return Err(DictionaryError::NotDense);
             };
-            // A block refused before the workers beyond the base gave their room back
-            // is asked for once more.
-            let before = c.gave.load(Ordering::Relaxed);
+            // A block refused while the workers beyond the base kept room is asked for
+            // once more.
             match dense.set(bit) {
-                Err(DictionaryError::Budget(_)) if c.give_room(before) => dense.set(bit)?,
+                Err(DictionaryError::Budget(_)) if c.give_room() => dense.set(bit)?,
                 set => set?,
             }
             return Ok(Added::Kept);

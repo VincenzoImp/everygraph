@@ -114,19 +114,21 @@ impl Table {
             let Err(free) = self.find(low) else {
                 return Put::Held;
             };
-            // Every key counted is in its slot: once the count is full, a search that
-            // does not find `low` shows a key the table has no room for, whatever the
-            // other threads do. Before, one of them may be writing `low` itself.
+            // Every key counted is in its slot, and the count is read after the slots it
+            // counts (it is released with each key and acquired here): once the count
+            // is full, a search that does not find `low` shows a key the table has no
+            // room for, whatever the other threads do. Before, one of them may be
+            // writing `low` itself.
             let Some(free) = free.filter(|_| !full) else {
                 return Put::Full;
             };
-            if usize::from(self.keys.load(Ordering::Relaxed)) >= TABLE_KEYS {
+            if usize::from(self.keys.load(Ordering::Acquire)) >= TABLE_KEYS {
                 full = true;
                 continue;
             }
             let swap = free.compare_exchange(0, mark, Ordering::Relaxed, Ordering::Relaxed);
             if swap.is_ok() {
-                let before = self.keys.fetch_add(1, Ordering::Relaxed);
+                let before = self.keys.fetch_add(1, Ordering::AcqRel);
                 return Put::Added(usize::from(before) + 1);
             }
             // Another key took the slot, or another thread wrote this one: look again.

@@ -1009,8 +1009,8 @@ fn integers_after_two(n: u64, step: u64) -> Vec<u8> {
 /// not hold it beside the blocks read is decided at a checkpoint, as any other.
 /// Identifiers 65,536 apart after a dense first block reach the cut at the admitted
 /// least on 1 and 4 threads. 2,000,000 identifiers after a first block that names 2,
-/// 48 apart (the dense rule keeps their bitmap, of 12 MB) and 100 apart (hashed, from a
-/// set of 26 MB), which the admitted least does not hold: the identifiers are counted
+/// 48 apart (the dense rule keeps their bitmap, of 12 MB) and 1,000 apart (hashed, from
+/// a set of 9 MB), which the admitted least does not hold: the identifiers are counted
 /// without it and the build is refused once they are read, naming a budget that holds
 /// the bitmap and reaches the cut. And 6,000 identifiers 65,536 apart among 16 MiB of
 /// `5 7` after a first block of it, in blocks of 4 MiB on one thread: the budget named
@@ -1022,7 +1022,7 @@ fn a_bitmap_larger_than_the_first_block_gives_is_decided_at_a_checkpoint() {
         let refused = refused_from_its_least(&sparse_after_a_dense_block(), 1 << 20, cores, None);
         assert_eq!(refused, [At::Cut], "{cores} threads");
     }
-    for step in [48, 100] {
+    for step in [48, 1_000] {
         let text = integers_after_two(2_000_000, step);
         let refused = refused_from_its_least(&text, 64 << 10, 2, None);
         assert_eq!(refused, [At::Identifiers, At::Cut], "{step} apart");
