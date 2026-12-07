@@ -134,6 +134,20 @@ for it in "${items[@]}"; do
   keywords=$(jq -r .body <<<"$json" |
     grep -oiE '\b((close[sd]?|fix(e[sd])?|resolve[sd]?)|part of) #[0-9]+' | awk '!seen[tolower($0)]++' || true)
   body[$it]=$keywords
+  # An issue closes only when its file has no open box: each box is met (ticked, with its
+  # evidence, in a plan commit before the merge) or moved to an open issue. Otherwise the
+  # pull request says `Part of #N`.
+  open_boxes=""
+  for n in $(grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' <<<"$keywords" | grep -oE '[0-9]+$' || true); do
+    slug=$(git show origin/dev:plan/published.json | jq -r --argjson n "$n" 'to_entries[] | select(.value == $n) | .key' | head -1)
+    [ -n "$slug" ] || continue
+    k=$(git show "origin/dev:plan/issues/$slug.md" 2>/dev/null | grep -c '^- \[ \]' || true)
+    [ "${k:-0}" = 0 ] || open_boxes+=" #$n ($slug: $k open)"
+  done
+  if [ -n "$open_boxes" ]; then
+    say "refused #$it: it closes an issue with open boxes:$open_boxes; tick each met box with its evidence or move it, or write Part of"
+    refused+=("$it"); continue
+  fi
   labels+=("$it")
 done
 
