@@ -25,17 +25,19 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` is at d10ffe84; `dev` green, no reporter issue open.
-- F1, engine lane: #744 (#711 slice 2b: the identifiers checkpoint with a k-minimum-values
-  sketch; three review rounds, the last two by Fable; approved, last wording fixes at
-  work) → E0b (the engine writes no text; the host draws `explain`, f1-36) → #669 in
-  three PRs (the first written by Fable, reviewed by another Fable instance) → #711
-  slice 3 → #666.
-- F1, CLI lane: merged #743 (#425 except `degrees` rows), #746 and #749 (#700's host forms,
-  #607's catalogue). Left there: the forms that wait for E0b, #607's last boxes, #701's
-  engine half.
-- Close window after both lanes: #332 → #166 → #429.
-- F2 follow-ups opened today: #752 (the identifiers sketch per length bin).
+- `main` follows the newest green `dev` run; no reporter issue open.
+- F1, engine lane: E0b done (PRs #753, #755: the engine writes no text; the host draws
+  every word). #669 part 1 merged (PR #760, written and reviewed by Fable); part 2 (fault
+  injection at every reservation, two calls in one process, corrupt `.stats`, event order,
+  P-9 in Python) in development, by Fable.
+- F1, ingest lane: #711 slices 1–3 merged (#715, #740, #744, #754); slice 4 (PR #759, the
+  dense set as Roaring-style containers, by Fable) has three review must-fixes at work
+  (an OOM kill on the re-read path, a macOS mutex allocating outside the ledger, thread
+  contention on one container).
+- Left in F1 after the two lanes: #700's approved forms in the host, #607's and #701's
+  last boxes, #425's `degrees` rows, #666; then #332 → #166 → #429.
+- Trial of Fable as implementer (owner, 2026-12-06): #760 passed its first review with no
+  must-fix; #759 had three.
 
 ## Waiting on the owner's hands
 
