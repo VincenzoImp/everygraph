@@ -768,16 +768,17 @@ def test_the_result_of_a_read_compares_its_peak_with_what_the_read_builds(tmp_pa
 def test_a_served_read_that_cannot_open_its_file_offers_the_same_read(tmp_path):
     """A read that its graph file serves, in a budget that does not hold the open graph:
     the error names the budget as it was given, not the 0 B that the reserve of its
-    threads leaves, and its way forward is the same read with more memory, `out` and
-    every option included, which then opens the file. Swept from the reserve of the
-    process to the first budget that opens the file; every larger budget opens it."""
+    threads leaves, and its way forward is the same read with more memory, `out`, the
+    threads and every option included, which, evaluated as written, opens the file.
+    Swept from the reserve of the process to the first budget that opens the file; every
+    larger budget opens it."""
     path = write_edges(tmp_path / "e.csv", [(i, (i * 7) % 5000) for i in range(1, 50_000)])
     out = tmp_path / "e.eg"
     eg.read(path, out=out, directed=True, duplicates="collapse", progress=False)
     stamp = out.stat().st_mtime_ns
     asked = dict(out=out, directed=True, duplicates="collapse")
-    call = f'eg.read("{path}", directed=True, duplicates="collapse", out="{out}", memory='
     for threads in (1, 4):
+        call = f'eg.read("{path}", directed=True, duplicates="collapse", out="{out}", threads={threads}, memory='
         reserve = (16 + 2 * threads) * 2**20
         budgets, opened = [reserve - 1, reserve, reserve + 1], None
         while opened is None:
@@ -794,6 +795,13 @@ def test_a_served_read_that_cannot_open_its_file_offers_the_same_read(tmp_path):
                 assert budget < way.needs_bytes
                 assert max(len(line) for line in str(e).splitlines()[:2]) <= 80
                 budgets.append(way.needs_bytes)
+                try:
+                    again = eval(way.python, {"eg": eg})  # noqa: S307 - the way as a user types it
+                except eg.InsufficientBudget as more:
+                    # "At least this": a larger budget may still be needed.
+                    assert more.ways_forward[0].needs_bytes > way.needs_bytes, str(more)
+                else:
+                    assert again._info["cached"]
             else:
                 opened = budget
                 assert g._info["cached"] and g.num_nodes == 50_000

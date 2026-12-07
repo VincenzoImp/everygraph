@@ -200,11 +200,13 @@ def read(
     machine = _machine()
     # A read that fails before its input is understood has no job, and sends no event;
     # the ways forward of a later error write the call with the arguments that say where
-    # the graph goes and what it holds.
+    # the graph goes and what it holds, and the threads the caller gave.
     call = f"eg.read({json.dumps(str(data))})"
     events: Progress | None = None
     try:
         job, call = _native.inspect(str(path), **asked)
+        if threads is not None:
+            call = f"{call[:-1]}, threads={pool})"
         events = Progress("ingest", _READ_PHASES, job, progress)
         began = _clock()
         with _stopping(events, "run the same call again", "nothing: no graph was made"):
