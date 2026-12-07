@@ -360,7 +360,8 @@ fn a_table_of_contents_where_none_can_be_is_refused_before_it_is_read() {
     };
     let offset = |x: u64| move |b: &mut [u8]| b[48..56].copy_from_slice(&x.to_le_bytes());
     let len = |x: u64| move |b: &mut [u8]| b[56..64].copy_from_slice(&x.to_le_bytes());
-    let cases: [(&dyn Fn(&mut [u8]), &str); 6] = [
+    type Edit<'e> = &'e dyn Fn(&mut [u8]);
+    let cases: [(Edit<'_>, &str); 6] = [
         (&offset(3 * 4096 + 8), "not at a block boundary"),
         (&offset(4096), "not at a block boundary"),
         (&len(31), "shorter than its header"),

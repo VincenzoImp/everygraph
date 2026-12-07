@@ -955,8 +955,8 @@ fn the_entries_of_a_bucket_fit_its_degrees_at_both_ends() {
     // goes below 4).
     for degrees in [[3_u32, 5, 9], [2, 4, 9]] {
         let mut lists = vec![Vec::new(); 12];
-        for (v, &d) in degrees.iter().enumerate() {
-            lists[v] = (v as u32 + 1..=v as u32 + d).collect();
+        for (v, &d) in (0..).zip(&degrees) {
+            lists[usize::try_from(v).unwrap()] = (v + 1..=v + d).collect::<Vec<u32>>();
         }
         assert!(problems(&stats_file(&lists, "true", false, |_| {})).is_empty());
         let found = problems(&stats_file(&lists, "true", false, moved));
