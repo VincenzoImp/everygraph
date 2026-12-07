@@ -55,6 +55,25 @@ clippy runs, Miri and the pinned nightly are set up as they are: `docs/checks.md
 local gate". Moving the nightly pin (`tools/nightly-toolchain`) is a pull request of its
 own.
 
+### Tests
+
+- **One integration-test binary per crate:** `tests/all/main.rs` declares one module
+  per file and the shared helpers once (`mod support;`), so a crate links one test
+  binary, not one per file. A file keeps a binary of its own only when it sets a
+  `#[global_allocator]`, has `harness = false`, changes or measures state of the whole
+  process (the process's ledger, a job object: `cargo test` runs a binary's tests in one
+  process), or a CI job, a tool or `.config/nextest.toml` selects it by name
+  (`--test NAME`, `binary(NAME)`). A test
+  that runs itself in a child process names itself with its module (`container::…`).
+- **One size switch,** `EVERYGRAPH_TIER` (`everygraph_oracle::tier`): `pr` (or unset)
+  in the local gate, `nightly` in hosted CI on each push to `dev` (before `main`
+  moves), `release` for the exhaustive grids (the determinism workflow, the oracle's
+  nightly run). A test of more than 10 s takes its size from
+  `tier().pick(pr, nightly, release)`, smaller at `pr`; no other variable sets a size.
+- **Fixtures:** graphs, corpora and random numbers come from `everygraph-oracle`
+  (`corpus`, `generators`, `strategies`, `rng`); a crate's `tests/support` holds only
+  what is its own.
+
 ### Fuzzing
 
 Code that parses bytes has a fuzz target (`docs/WORKER.md` § 3) in a `fuzz/`
@@ -71,6 +90,9 @@ the faults no mutant couples to. The nightly run mutates the lines `dev` changed
 mutant of each product crate runs in the long-run queue and at each milestone close, and its report lists the
 missed mutants per crate, each killed by a new test or explained. Capacity arithmetic is
 mutated: a survivor that makes a reservation smaller than what it covers is a test gap.
+The heap tests a crate's mutants meet compare the ledger with the counting allocator of
+`everygraph-memtest`, included by `#[path]`: `everygraph-format`'s `tests/heap.rs`,
+`everygraph-ingest`'s `tests/heap_peak.rs` and `everygraph-community`'s `tests/heap.rs`.
 Arid code is excluded by a pattern with its reason in `.cargo/mutants.toml`, never by
 `#[mutants::skip]` in product code. The commands (`tools/mutants.sh`), the pinned version
 and the details are in `docs/checks.md`, "Mutation testing".

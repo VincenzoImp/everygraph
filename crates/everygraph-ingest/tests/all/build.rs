@@ -1,0 +1,1621 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The build against the oracle's projection, on every graph of the CI corpus under
+//! every option, with integer and text identifiers; the same bytes at any thread count
+//! and any budget, in memory and with spills; an input that changes between passes,
+//! refusals and write failures that leave no graph behind.
+
+use crate::support;
+
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use everygraph_core::{Budget, ByteSink, ByteSource, Memory, MemoryError, MemorySource, ReadError};
+use everygraph_format::adjacency::AdjacencyIndex;
+use everygraph_format::container::{
+    Container, GraphIdentity, Provenance, ResultKey, Writer, compact,
+};
+use everygraph_format::verify::{Depth, verify};
+use everygraph_ingest::build::*;
+use everygraph_ingest::hooks::{
+    BUILD_TUNING, BuildTuning, add_tuned, build_tuned, open_with_chunk, transpose_block_runs,
+};
+use everygraph_ingest::ids::{ColumnType, KeyKind, MemoryScratch};
+use everygraph_ingest::text::{Delimiter, Header, IdType, TextError, TextOptions, TextReader};
+use everygraph_oracle::corpus::{Tier, specs};
+use everygraph_oracle::generators::generate;
+use everygraph_oracle::graph::{self as oracle_graph, Graph};
+use everygraph_oracle::projection::Projection;
+use support::build::{
+    FailingSink, SMALL, SPILLING, all_options, read_back, section_of, transposed,
+};
+use support::text_of;
+
+/// How one test build runs.
+#[derive(Clone, Copy)]
+struct Run<'t> {
+    graph: GraphOptions,
+    ids: IdType,
+    budget: u64,
+    chunk: usize,
+    tuning: &'t BuildTuning,
+    threads: usize,
+    in_adjacency: bool,
+}
+
+impl Run<'static> {
+    fn new(graph: GraphOptions) -> Self {
+        Self {
+            graph,
+            ids: IdType::Integer,
+            budget: 1 << 30,
+            chunk: 64,
+            tuning: &BUILD_TUNING,
+            threads: 8,
+            in_adjacency: true,
+        }
+    }
+}
+
+impl Run<'_> {
+    fn text_options(&self) -> TextOptions {
+        TextOptions {
+            delimiter: Delimiter::Byte(b'\t'),
+            header: Header::Absent,
+            ids: self.ids,
+            ..TextOptions::default()
+        }
+    }
+
+    /// Builds from `source` into `sink`, and commits.
+    fn build_into<S: ByteSource + Sync, K: ByteSink + Sync>(
+        &self,
+        source: S,
+        sink: K,
+        progress: &dyn Progress,
+    ) -> Result<(K, Report), BuildError> {
+        let reader = open_with_chunk(source, &self.text_options(), self.chunk).unwrap();
+        let memory = Memory::from(Arc::new(Budget::new(self.budget)));
+        let mut options = BuildOptions::new(self.graph, NonZeroUsize::new(self.threads).unwrap());
+        options.in_adjacency = self.in_adjacency;
+        if self.ids == IdType::String {
+            // Text that looks like integers is kept as text, as `--ids string` does.
+            options.ids = options.ids.with_kind(KeyKind::Bytes);
+        }
+        let unfinished = build_tuned(
+            &reader,
+            &options,
+            &memory,
+            &MemoryScratch,
+            sink,
+            progress,
+            self.tuning,
+        )?;
+        unfinished.commit(Provenance {
+            engine: "everygraph test".into(),
+            ..Provenance::default()
+        })
+    }
+
+    /// The bytes of the graph built from `text`, and its report.
+    fn bytes(&self, text: &[u8]) -> Result<(Vec<u8>, Report), BuildError> {
+        let (sink, report) = self.build_into(
+            MemorySource::new(text),
+            MemorySource::new(Vec::new()),
+            &Silent,
+        )?;
+        Ok((sink.into_inner(), report))
+    }
+}
+
+fn oracle_semantics(graph: GraphOptions) -> oracle_graph::Semantics {
+    oracle_graph::Semantics {
+        self_loops: match graph.self_loops {
+            SelfLoops::Drop => oracle_graph::SelfLoops::Drop,
+            SelfLoops::Keep => oracle_graph::SelfLoops::Keep,
+        },
+        duplicates: match graph.duplicates {
+            Duplicates::Events => oracle_graph::Duplicates::Events,
+            Duplicates::Collapse => oracle_graph::Duplicates::Collapse,
+            Duplicates::Sum => oracle_graph::Duplicates::Sum,
+        },
+    }
+}
+
+/// Graph order: sorted integers, or text in the order the rows first name it.
+fn graph_order(g: &Graph, ids: IdType) -> Vec<String> {
+    let mut seen = Vec::new();
+    for (&u, &v) in g.src.iter().zip(&g.dst) {
+        seen.extend([u, v]);
+    }
+    if ids == IdType::String {
+        let mut known = std::collections::HashSet::new();
+        seen.retain(|v| known.insert(*v));
+    } else {
+        seen.sort_unstable();
+        seen.dedup();
+    }
+    seen.iter().map(u32::to_string).collect()
+}
+
+/// Builds `g` and compares the stored graph and the report with the oracle's
+/// projection of the same rows.
+fn compare_with_oracle(g: &Graph, run: &Run<'_>) {
+    let graph = run.graph;
+    let mut g = g.clone();
+    g.semantics = oracle_semantics(graph);
+    let projection = Projection::new(&g);
+    let (bytes, report) = run
+        .bytes(&text_of(&g))
+        .unwrap_or_else(|e| panic!("{}: {e}", g.name));
+    // The file passes the deep check of `everygraph verify`.
+    let verified = everygraph_format::verify::verify(
+        &MemorySource::new(&bytes[..]),
+        everygraph_format::verify::Depth::Deep,
+        &Memory::unlimited(),
+    )
+    .unwrap();
+    assert!(
+        verified.problems.is_empty(),
+        "{}: {:?}",
+        g.name,
+        verified.problems
+    );
+    let stored = read_back(&bytes);
+    assert_eq!(stored.keys, graph_order(&g, run.ids), "{}", g.name);
+
+    let events = graph.duplicates == Duplicates::Events;
+    let id_of: BTreeMap<&str, u32> = (0..).zip(&stored.keys).map(|(i, k)| (&**k, i)).collect();
+    let mut oracle_lists = Vec::with_capacity(stored.keys.len());
+    for (id, key) in stored.keys.iter().enumerate() {
+        let v: usize = key.parse().unwrap();
+        let mut expected: Vec<(String, u64)> = projection
+            .out
+            .range(v)
+            .map(|e| {
+                let m = if events {
+                    projection.out.multiplicity[e]
+                } else {
+                    1
+                };
+                (projection.out.targets[e].to_string(), m)
+            })
+            .collect();
+        if graph.self_loops == SelfLoops::Keep && projection.loops[v] > 0 {
+            let m = if events { projection.loops[v] } else { 1 };
+            expected.push((key.clone(), m));
+        }
+        expected.sort_unstable();
+        let mut got: Vec<(String, u64)> = stored.lists[id]
+            .iter()
+            .map(|&(t, m)| (stored.keys[usize::try_from(t).unwrap()].clone(), m))
+            .collect();
+        // Lists are in increasing internal id; compare them as sets of keys.
+        assert!(stored.lists[id].windows(2).all(|w| w[0].0 < w[1].0));
+        got.sort_unstable();
+        assert_eq!(got, expected, "{}: node {key}", g.name);
+        let mut list: Vec<(u32, u64)> = expected.iter().map(|(k, m)| (id_of[&**k], *m)).collect();
+        list.sort_unstable();
+        oracle_lists.push(list);
+    }
+    // The graph identity is the oracle's: spec § 6 over the projection's lists, in the
+    // order of the ids the build gave.
+    let identity =
+        everygraph_oracle::identity::graph_identity(graph.directed, &oracle_lists, |b| {
+            *blake3::hash(b).as_bytes()
+        });
+    assert_eq!(
+        stored.parameters["graph"],
+        GraphIdentity::from_bytes(identity).to_string(),
+        "{}",
+        g.name
+    );
+
+    // The report: the oracle's, but for nodes that appear in no row.
+    let absent = u64::from(projection.n) - u64::try_from(stored.keys.len()).unwrap();
+    let mut oracle = projection.report();
+    *oracle.get_mut("counts.nodes").unwrap() -= absent;
+    *oracle.get_mut("counts.isolates").unwrap() -= absent;
+    let ours: BTreeMap<String, u64> = report
+        .counts()
+        .iter()
+        .map(|&(k, v)| (k.to_owned(), v))
+        .collect();
+    assert_eq!(ours, oracle, "{}", g.name);
+    assert_eq!(
+        report.rows,
+        report.rejected
+            + report.dropped_self_loops
+            + report.dropped_duplicates
+            + report.merged
+            + report.edges
+    );
+    assert_eq!(report.edges, report.pairs + report.repeated);
+    for (key, value) in report.counts() {
+        assert_eq!(stored.parameters[key], value.to_string());
+    }
+
+    // A directed graph holds its in-adjacency: the transpose of the out-adjacency,
+    // multiplicities included.
+    assert_eq!(report.in_adjacency, g.directed, "{}", g.name);
+    if g.directed {
+        let inn = stored.in_lists.as_ref().expect("an in-adjacency");
+        assert!(
+            *inn == transposed(&stored.lists),
+            "{}: not the transpose",
+            g.name
+        );
+    } else {
+        assert!(stored.in_lists.is_none(), "{}", g.name);
+    }
+    let deep = verify(
+        &MemorySource::new(&bytes[..]),
+        Depth::Deep,
+        &Memory::unlimited(),
+    )
+    .unwrap();
+    assert!(deep.is_intact(), "{}: {:?}", g.name, deep.problems);
+    assert_eq!(deep.adjacencies.len(), 1 + usize::from(g.directed));
+    // Each adjacency has its statistics, which the deep check counted again.
+    assert!(section_of(&bytes, OUT_STATS).is_some(), "{}", g.name);
+    assert_eq!(
+        section_of(&bytes, IN_STATS).is_some(),
+        g.directed,
+        "{}",
+        g.name
+    );
+
+    // A .events section exactly when a stored pair has more than one event, and then
+    // its multiplicities add up to the events of the adjacency.
+    let repeats = stored.lists.iter().flatten().any(|&(_, m)| m > 1);
+    assert_eq!(stored.events_section, repeats, "{}", g.name);
+    assert!(!repeats || events);
+    let stored_events: u64 = stored.lists.iter().flatten().map(|&(_, m)| m).sum();
+    if events {
+        let loops = report.self_loops;
+        let expected = if g.directed {
+            report.edges
+        } else {
+            2 * report.edges - loops
+        };
+        assert_eq!(stored_events, expected, "{}", g.name);
+    }
+}
+
+/// Every graph of the CI corpus, under every `self_loops` × `duplicates` option, in
+/// memory: the stored lists and multiplicities and the report are the oracle's.
+#[test]
+fn the_ci_corpus_is_stored_as_the_oracle_projects_it() {
+    for spec in specs(Tier::Ci) {
+        let g = generate(&spec);
+        for graph in all_options(g.directed) {
+            compare_with_oracle(&g, &Run::new(graph));
+        }
+    }
+}
+
+/// The same with text identifiers: graph order by first appearance, look-ups through
+/// the hash function.
+#[test]
+fn the_ci_corpus_is_stored_the_same_with_text_identifiers() {
+    for spec in specs(Tier::Ci).into_iter().step_by(2) {
+        let g = generate(&spec);
+        for graph in all_options(g.directed) {
+            let run = Run {
+                ids: IdType::String,
+                ..Run::new(graph)
+            };
+            compare_with_oracle(&g, &run);
+        }
+    }
+}
+
+/// The same with tiny buckets, segments and budget: many rounds, ranges across
+/// segment ends, and spills.
+#[test]
+fn the_ci_corpus_is_stored_the_same_with_spills() {
+    let mut spilled = 0;
+    for (i, spec) in specs(Tier::Ci).into_iter().step_by(3).enumerate() {
+        let g = generate(&spec);
+        for graph in all_options(g.directed) {
+            let run = Run {
+                budget: 3 << 20,
+                tuning: &SPILLING,
+                ids: if i % 2 == 0 {
+                    IdType::Integer
+                } else {
+                    IdType::String
+                },
+                ..Run::new(graph)
+            };
+            compare_with_oracle(&g, &run);
+            let (_, report) = run.bytes(&text_of(&g)).unwrap();
+            spilled += u64::from(report.regime == Regime::OnDisk);
+        }
+    }
+    assert!(spilled > 0, "no graph spilled");
+}
+
+/// Negative identifiers (m2-33): each CI graph with its ids shifted down, across zero
+/// and far below it, builds the graph of the unshifted ids in the same graph order,
+/// with the identifiers given back as `int64`; the files pass the deep check.
+#[test]
+fn shifted_negative_identifiers_build_the_same_graph() {
+    for spec in specs(Tier::Ci).into_iter().step_by(2) {
+        let g = generate(&spec);
+        for graph in all_options(g.directed) {
+            let run = Run {
+                ids: IdType::Auto,
+                ..Run::new(graph)
+            };
+            let (bytes, _) = run.bytes(&text_of(&g)).unwrap();
+            let unsigned = read_back(&bytes);
+            assert_eq!(unsigned.column, ColumnType::UInt { bits: 64 });
+            let Some(&first) = g.src.first() else {
+                continue;
+            };
+            // The first source becomes -1 (the type is detected from the first lines),
+            // then every id about -2^62.
+            for shift in [i64::from(first) + 1, i64::MAX / 2] {
+                let text: String = g
+                    .src
+                    .iter()
+                    .zip(&g.dst)
+                    .map(|(&u, &v)| format!("{}\t{}\n", i64::from(u) - shift, i64::from(v) - shift))
+                    .collect();
+                let (bytes, _) = run.bytes(text.as_bytes()).unwrap();
+                let verified = verify(
+                    &MemorySource::new(&bytes[..]),
+                    Depth::Deep,
+                    &Memory::unlimited(),
+                )
+                .unwrap();
+                assert!(
+                    verified.problems.is_empty(),
+                    "{}: {:?}",
+                    g.name,
+                    verified.problems
+                );
+                let signed = read_back(&bytes);
+                assert_eq!(signed.column, ColumnType::Int { bits: 64 });
+                let keys: Vec<String> = unsigned
+                    .keys
+                    .iter()
+                    .map(|k| (k.parse::<i64>().unwrap() - shift).to_string())
+                    .collect();
+                assert_eq!(signed.keys, keys, "{} {graph:?} shift {shift}", g.name);
+                assert_eq!(signed.lists, unsigned.lists, "{} {graph:?}", g.name);
+                assert_eq!(signed.in_lists, unsigned.in_lists, "{} {graph:?}", g.name);
+            }
+        }
+    }
+}
+
+/// The example of the issue: `-1 5`, `5 6` gives the `int64` nodes -1, 5, 6.
+#[test]
+fn a_negative_identifier_gives_int64_nodes() {
+    let run = Run {
+        ids: IdType::Auto,
+        ..Run::new(GraphOptions::default())
+    };
+    let (bytes, _) = run.bytes(b"-1\t5\n5\t6\n").unwrap();
+    let stored = read_back(&bytes);
+    assert_eq!(stored.column, ColumnType::Int { bits: 64 });
+    assert_eq!(stored.keys, ["-1", "5", "6"]);
+    assert_eq!(stored.parameters["ids"], "integer");
+}
+
+/// A column that mixes negative integers with integers above `i64::MAX` is read as
+/// text, every key of both signs: also when the negative ones are too few for the
+/// dictionary's own detection, which would take the column for unsigned integers.
+#[test]
+fn mixed_sign_identifiers_are_all_kept_as_text() {
+    let mut text = String::from("-5\t18446744073709551615\n");
+    for i in 0..300_u64 {
+        text.push_str(&format!("{}\t{}\n", u64::MAX - i, u64::MAX - i - 1));
+    }
+    let run = Run {
+        ids: IdType::Auto,
+        ..Run::new(GraphOptions::default())
+    };
+    let (bytes, _) = run.bytes(text.as_bytes()).unwrap();
+    let stored = read_back(&bytes);
+    assert_eq!(stored.keys.len(), 302);
+    assert_eq!(stored.column, ColumnType::Utf8);
+    assert_eq!(stored.keys[0], "-5");
+    assert_eq!(stored.parameters["ids"], "string");
+}
+
+/// The first pass reserves the tallies of every block, their problems included, for its
+/// whole length, and its plan counts what it reserves: on many blocks with invalid rows,
+/// at 1 and 4 threads.
+#[test]
+fn the_tallies_of_the_first_pass_are_reserved_as_planned() {
+    let text: String = (0..5_000_u64)
+        .map(|i| {
+            if i % 50 == 0 {
+                "x\n".to_owned()
+            } else {
+                format!("{i}\t{}\n", i / 7)
+            }
+        })
+        .collect();
+    let text_options = TextOptions {
+        delimiter: Delimiter::Byte(b'\t'),
+        on_invalid: everygraph_ingest::text::OnInvalid::Skip,
+        ..TextOptions::default()
+    };
+    let reader =
+        open_with_chunk(MemorySource::new(text.as_bytes()), &text_options, 1 << 12).unwrap();
+    assert!(reader.blocks().unwrap().unwrap() > 8);
+    let sample = Sample::of(&reader).unwrap().unwrap();
+    for threads in [1, 4] {
+        let options =
+            BuildOptions::new(GraphOptions::default(), NonZeroUsize::new(threads).unwrap());
+        let planned = needs(&sample, &options, u64::MAX).stages[0]
+            .needs
+            .iter()
+            .find(|n| n.name == "block tallies")
+            .map(|n| n.least);
+        let budget = Arc::new(Budget::new(1 << 30));
+        let memory = Memory::from(Arc::clone(&budget));
+        build(
+            &reader,
+            &options,
+            &memory,
+            &MemoryScratch,
+            MemorySource::new(Vec::new()),
+            &Silent,
+        )
+        .unwrap();
+        let report = budget.report();
+        let held = report
+            .purposes
+            .iter()
+            .find(|p| p.purpose == "block tallies");
+        assert!(planned.is_some_and(|p| p > 0), "{threads} threads");
+        assert_eq!(held.map(|p| p.peak), planned, "{threads} threads");
+    }
+}
+
+/// A first row longer than the bytes the reader looks at to settle the layout (64 KiB)
+/// is read whole for it: its identifiers are text, under any key kind, and the graph
+/// holds them. The source of truth is the text: its distinct identifiers.
+#[test]
+fn a_first_row_longer_than_the_layout_sample_builds() {
+    let long = |byte: char, len: usize| String::from(byte).repeat(len);
+    for first in [
+        format!("{}\tb", long('x', 65_536)),
+        format!("{}\t{}", long('y', 60_000), long('z', 60_000)),
+    ] {
+        let text = format!("{first}\nb\tc\n");
+        let mut expected: Vec<&str> = first.split('\t').chain(["b", "c"]).collect();
+        expected.sort_unstable();
+        expected.dedup();
+        for kind in [None, Some(KeyKind::Bytes)] {
+            let reader = open_with_chunk(
+                MemorySource::new(text.as_bytes()),
+                &TextOptions {
+                    delimiter: Delimiter::Byte(b'\t'),
+                    ..TextOptions::default()
+                },
+                1 << 22,
+            )
+            .unwrap();
+            assert_eq!(reader.layout().ids, IdType::String, "{kind:?}");
+            let mut options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+            options.ids.kind = kind;
+            let (sink, _) = build(
+                &reader,
+                &options,
+                &Memory::unlimited(),
+                &MemoryScratch,
+                MemorySource::new(Vec::new()),
+                &Silent,
+            )
+            .unwrap()
+            .commit(Provenance::default())
+            .unwrap();
+            let stored = read_back(&sink.into_inner());
+            assert_eq!(stored.column, ColumnType::Utf8, "{kind:?}");
+            let mut found = stored.keys.clone();
+            found.sort_unstable();
+            assert_eq!(found, expected, "{kind:?}");
+        }
+    }
+}
+
+/// A graph with loops, repeated pairs in both directions, and a few hubs; every id
+/// has five digits, so that `shift` changes the ids and not the length.
+fn mixed_text(rows: u64, shift: u64) -> Vec<u8> {
+    let mut text = Vec::new();
+    let mut x = 0x2545_F491_4F6C_DD1D_u64;
+    for i in 0..rows {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let u = if i % 7 == 0 { x % 5 } else { x % 3000 };
+        let v = (x >> 20) % 3000;
+        let (u, v) = if i % 11 == 0 { (v, u) } else { (u, v) };
+        let line = format!("{}\t{}\n", 10_000 + shift + u * 3, 10_000 + shift + v * 3);
+        text.extend_from_slice(line.as_bytes());
+        if i % 13 == 0 {
+            text.extend_from_slice(line.as_bytes());
+        }
+    }
+    text
+}
+
+/// A digest of builds of [`mixed_text`] under every option, with integer and text
+/// identifiers, each in memory at a large budget and with spills at a small one, the
+/// build's thread option set to the pool size. Printed for
+/// [`output_does_not_depend_on_threads_or_budget`], which runs it in child processes
+/// with different thread counts.
+#[test]
+#[ignore = "run by output_does_not_depend_on_threads_or_budget in a child process"]
+fn digest_probe() {
+    let threads = std::env::var("RAYON_NUM_THREADS").unwrap_or_default();
+    let text = mixed_text(20_000, 0);
+    let mut digest = 0_u64;
+    for ids in [IdType::Integer, IdType::String] {
+        for directed in [false, true] {
+            for graph in all_options(directed) {
+                let large = Run {
+                    ids,
+                    chunk: 4096,
+                    threads: threads.parse().unwrap(),
+                    ..Run::new(graph)
+                };
+                let (in_memory, report) = large.bytes(&text).unwrap();
+                assert_eq!(report.regime, Regime::InMemory);
+                assert_eq!(report.spilled_bytes, 0);
+                // Per option: under "sum" the in-adjacency carries the `edges` column,
+                // so its items are larger.
+                let budget = spilling_budget(&large, &text);
+                let run = Run {
+                    budget,
+                    tuning: &SMALL,
+                    ..large
+                };
+                let (spilled, report) = run.bytes(&text).unwrap();
+                assert_eq!(report.regime, Regime::OnDisk, "{graph:?}");
+                assert!(report.spilled_bytes > 0);
+                assert!(
+                    in_memory == spilled,
+                    "{graph:?}: the budget changed the bytes"
+                );
+                digest = (digest ^ xxhash_rust::xxh3::xxh3_64(&in_memory))
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            }
+        }
+    }
+    #[expect(
+        clippy::print_stdout,
+        reason = "the parent test reads the digest from the output"
+    )]
+    {
+        println!("digest threads={threads} value={digest:016x}");
+    }
+}
+
+/// The largest budget, in steps of 128 KiB down from 4 MiB, at which `large` spills
+/// with [`SMALL`].
+fn spilling_budget(large: &Run<'_>, text: &[u8]) -> u64 {
+    for budget in (1..=32).rev().map(|k| k << 17) {
+        let small = Run {
+            budget,
+            tuning: &SMALL,
+            ..*large
+        };
+        match small.bytes(text) {
+            Ok((_, report)) if report.regime == Regime::OnDisk => return budget,
+            Ok(_) => {}
+            Err(e) => panic!("no budget spills before a refusal ({budget}: {e})"),
+        }
+    }
+    panic!("no budget spills");
+}
+
+/// The output is byte-identical at 1, 3 and 8 threads (the pool and the build's own
+/// thread option, which sizes its buffers) and at two budgets, one of which spills.
+#[test]
+fn output_does_not_depend_on_threads_or_budget() {
+    let exe = std::env::current_exe().unwrap();
+    let mut digests = Vec::new();
+    for threads in ["1", "3", "8"] {
+        let out = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "build::digest_probe",
+                "--ignored",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env("RAYON_NUM_THREADS", threads)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let line = stdout
+            .lines()
+            .find_map(|l| l.find("digest threads=").map(|at| l[at..].to_owned()))
+            .unwrap_or_else(|| panic!("no digest in {stdout}"));
+        digests.push(line.rsplit('=').next().unwrap().to_owned());
+    }
+    assert!(digests.windows(2).all(|w| w[0] == w[1]), "{digests:?}");
+}
+
+/// What the build reserves after the lists are cut (`Layout::new`), which checks first
+/// that the budget holds each of them.
+const AFTER_THE_CUT: [&str; 7] = [
+    "out-lists in flight",
+    "buckets being finished",
+    "spilled targets",
+    "spilled sources",
+    "spill reader",
+    "events section",
+    "graph digest",
+];
+
+/// Every budget either gives the same bytes or is refused with `Budget`, never a panic
+/// or another error; a refused build leaves no commit in its sink. A refusal comes no
+/// later than the cut of the lists, at any number of threads. Integer keys at budgets
+/// below their dictionary's bitmap are refused, never given the hashed form.
+#[test]
+fn every_budget_gives_the_same_bytes_or_a_refusal() {
+    // And a hub, whose bucket is the largest step after the reads at some budgets; its
+    // items stay within a segment of `SMALL`.
+    let mut text = mixed_text(3_000, 0);
+    for v in 1..3_000 {
+        text.extend_from_slice(format!("10000\t{}\n", 10_000 + v * 3).as_bytes());
+    }
+    for (ids, directed, threads) in [
+        (IdType::Integer, false, 4),
+        (IdType::String, false, 1),
+        (IdType::String, false, 16),
+        (IdType::Integer, true, 16),
+    ] {
+        let graph = GraphOptions {
+            directed,
+            ..GraphOptions::default()
+        };
+        let large = Run {
+            ids,
+            chunk: 1024,
+            threads,
+            ..Run::new(graph)
+        };
+        let (reference, _) = large.bytes(&text).unwrap();
+        let (mut refused, mut spilled) = (0, 0);
+        for i in 0..44_u64 {
+            let budget = 60_000 * (1 << (i / 4)) / 4 * (4 + i % 4) / 4;
+            let run = Run {
+                budget,
+                tuning: &SMALL,
+                ..large
+            };
+            let mut sink = MemorySource::new(Vec::new());
+            match run.build_into(MemorySource::new(&text[..]), &mut sink, &Silent) {
+                Ok((_, report)) => {
+                    spilled += u64::from(report.regime == Regime::OnDisk);
+                    assert!(sink.into_inner() == reference, "{ids:?}, budget {budget}");
+                }
+                Err(BuildError::Budget(refusal)) => {
+                    refused += 1;
+                    assert!(Container::open(sink).is_err(), "budget {budget}");
+                    assert!(
+                        !AFTER_THE_CUT.contains(&refusal.purpose),
+                        "{ids:?}, {threads} threads, budget {budget}: {refusal:?}"
+                    );
+                    // A refused bitmap names the most it takes for the keys counted, so
+                    // that the budget it suggests is enough: at least the 16,384 bytes
+                    // it takes with no key, never one block of a container.
+                    if refusal.purpose == "id dictionary dense bitmap" {
+                        assert!(refusal.needed >= 16_384, "{refusal:?}");
+                    }
+                }
+                Err(e) => panic!("{ids:?}, budget {budget}: {e}"),
+            }
+        }
+        assert!(refused > 0, "{ids:?}: nothing refused");
+        if ids == IdType::String {
+            assert!(spilled > 0, "{ids:?}: nothing spilled");
+        }
+    }
+}
+
+/// A source that gives other bytes once `switched` is set: a file overwritten in
+/// place, or cut short (reads past its new end fail as a truncated file's do).
+struct Changing {
+    before: Vec<u8>,
+    after: Vec<u8>,
+    switched: AtomicBool,
+}
+
+impl ByteSource for Changing {
+    fn len(&self) -> u64 {
+        u64::try_from(self.before.len()).unwrap()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        let bytes = if self.switched.load(Ordering::Relaxed) {
+            &self.after
+        } else {
+            &self.before
+        };
+        let start = usize::try_from(offset).unwrap();
+        match bytes.get(start..start + buf.len()) {
+            Some(src) => {
+                buf.copy_from_slice(src);
+                Ok(())
+            }
+            None => Err(ReadError::Backend(Box::new(std::io::Error::from(
+                std::io::ErrorKind::UnexpectedEof,
+            )))),
+        }
+    }
+}
+
+/// Switches the source when `phase` begins, or at the first block read.
+struct SwitchAt<'s> {
+    source: &'s Changing,
+    phase: Phase,
+}
+
+impl Progress for SwitchAt<'_> {
+    fn begin(&self, phase: Phase, _total: Option<u64>) {
+        if phase == self.phase && phase != Phase::Reading {
+            self.source.switched.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn advance(&self, phase: Phase, _done: u64) {
+        if phase == self.phase {
+            self.source.switched.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// An input overwritten or cut short between passes is refused with `InputChanged`,
+/// with integer and text identifiers, in memory and with spills, whether it changes
+/// while the dictionary reads it or after; nothing is committed.
+#[test]
+fn an_input_that_changes_while_it_is_read_is_refused() {
+    let before = mixed_text(4_000, 0);
+    let shifted = mixed_text(4_000, 1);
+    assert_eq!(before.len(), shifted.len());
+    let cut = before[..before.len() / 2].to_vec();
+    for after in [&shifted, &cut] {
+        for ids in [IdType::Integer, IdType::String] {
+            for phase in [Phase::Reading, Phase::Identifiers] {
+                for tuning in [&BUILD_TUNING, &SMALL] {
+                    let source = Changing {
+                        before: before.clone(),
+                        after: after.clone(),
+                        switched: AtomicBool::new(false),
+                    };
+                    let run = Run {
+                        ids,
+                        chunk: 4096,
+                        budget: 3 << 20,
+                        tuning,
+                        ..Run::new(GraphOptions::default())
+                    };
+                    let progress = SwitchAt {
+                        source: &source,
+                        phase,
+                    };
+                    let mut sink = MemorySource::new(Vec::new());
+                    let result = run.build_into(&source, &mut sink, &progress);
+                    let case = format!(
+                        "{ids:?}, switched at {phase:?}, cut {}",
+                        after.len() < before.len()
+                    );
+                    assert!(
+                        matches!(result, Err(BuildError::InputChanged)),
+                        "{case}: {result:?}"
+                    );
+                    assert!(Container::open(sink).is_err(), "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// A write that fails at any point of the output ends the build with an error and
+/// leaves no graph in the sink.
+#[test]
+fn a_failed_write_leaves_no_graph() {
+    let text = mixed_text(2_000, 0);
+    let run = Run {
+        chunk: 1024,
+        threads: 4,
+        ..Run::new(GraphOptions::default())
+    };
+    let build_into = |sink: &mut FailingSink| {
+        run.build_into(MemorySource::new(&text[..]), sink, &Silent)
+            .map(|(_, report)| report)
+    };
+    let mut counting = FailingSink {
+        inner: MemorySource::new(Vec::new()),
+        ok: u64::MAX,
+        written: 0,
+    };
+    build_into(&mut counting).unwrap();
+    let total = counting.written;
+    for ok in (0..total).step_by(usize::try_from(total / 37).unwrap()) {
+        let mut sink = FailingSink {
+            inner: MemorySource::new(Vec::new()),
+            ok,
+            written: 0,
+        };
+        let result = build_into(&mut sink);
+        assert!(
+            matches!(result, Err(BuildError::Container(_))),
+            "failing after {ok} bytes: {result:?}"
+        );
+        assert!(
+            Container::open(sink.inner).is_err(),
+            "failing after {ok} bytes"
+        );
+    }
+}
+
+/// A node with more items than a segment of the bucket columns holds cannot be lent as
+/// one slice: the build refuses it before any work, instead of aborting.
+#[test]
+fn a_list_longer_than_a_segment_is_refused_before_any_work() {
+    let mut text = Vec::new();
+    for v in 1..=80 {
+        text.extend_from_slice(format!("0\t{v}\n").as_bytes());
+    }
+    let tuning = BuildTuning {
+        segment_bits: 4,
+        bucket_nodes: 1,
+        ..SMALL
+    };
+    let graph = GraphOptions {
+        directed: true,
+        ..GraphOptions::default()
+    };
+    let run = Run {
+        tuning: &tuning,
+        ..Run::new(graph)
+    };
+    let mut sink = MemorySource::new(Vec::new());
+    let result = run.build_into(MemorySource::new(&text[..]), &mut sink, &Silent);
+    assert!(
+        matches!(
+            result,
+            Err(BuildError::Memory(MemoryError::AllocationFailed { .. }))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(sink.len(), 0, "the output was touched");
+    // With segments of 2^7 rows it fits.
+    let tuning = BuildTuning {
+        segment_bits: 7,
+        ..tuning
+    };
+    let run = Run {
+        tuning: &tuning,
+        ..run
+    };
+    assert!(run.bytes(&text).is_ok());
+}
+
+/// Invalid rows and identifiers that do not fit their kind are refused before anything
+/// is written.
+#[test]
+fn invalid_input_is_refused() {
+    let run = Run::new(GraphOptions::default());
+    let mut sink = MemorySource::new(Vec::new());
+    let result = run.build_into(MemorySource::new(&b"1\t2\nx\t3\n"[..]), &mut sink, &Silent);
+    assert!(
+        matches!(result, Err(BuildError::Text(TextError::InvalidRows(_)))),
+        "{result:?}"
+    );
+    assert_eq!(sink.len(), 0);
+}
+
+/// An empty input is a graph with no nodes.
+#[test]
+fn an_empty_input_is_an_empty_graph() {
+    let (bytes, report) = Run::new(GraphOptions::default()).bytes(b"").unwrap();
+    assert_eq!((report.nodes, report.edges, report.rows), (0, 0, 0));
+    let stored = read_back(&bytes);
+    assert!(stored.keys.is_empty());
+}
+
+/// Direction from the column names, else undirected.
+#[test]
+fn direction_is_inferred_from_the_column_names() {
+    let layout = |header: &str| {
+        let text = format!("{header}\n1,2\n");
+        TextReader::open(
+            MemorySource::new(text.into_bytes()),
+            &TextOptions::default(),
+        )
+        .unwrap()
+        .layout()
+        .clone()
+    };
+    assert_eq!(
+        infer_direction(&layout("From,To"), None),
+        (true, DirectedFrom::ColumnNames)
+    );
+    assert_eq!(
+        infer_direction(&layout("source,target"), None),
+        (true, DirectedFrom::ColumnNames)
+    );
+    assert_eq!(
+        infer_direction(&layout("a,b"), None),
+        (false, DirectedFrom::Default)
+    );
+    assert_eq!(
+        infer_direction(&layout("from,to"), Some(false)),
+        (false, DirectedFrom::Caller)
+    );
+}
+
+/// What a build of `sample` holds by its needs within a ledger of `budget` bytes: the
+/// least of its largest stage, the items it sorts, and those it spills, as the engine's
+/// plan of a build counts them (`everygraph_engine::planner::BuildPlan`).
+fn planned(sample: &Sample, options: &BuildOptions, budget: u64) -> (u64, u64, u64) {
+    let needs = needs(sample, options, budget);
+    let least = |stage: &BuildStage| stage.needs.iter().map(|n| n.least).sum::<u64>();
+    let smallest = needs.stages.iter().map(least).max().unwrap();
+    let sorting = |s: &&BuildStage| s.needs.iter().any(|n| n.name == ITEMS);
+    let filling = needs.stages.iter().find(sorting).unwrap();
+    let others = filling.needs.iter().filter(|n| n.name != ITEMS);
+    let room = budget.saturating_sub(others.map(|n| n.least).sum());
+    let scratch = needs.working_bytes.saturating_sub(resident_bytes(room));
+    (smallest, needs.working_bytes, scratch)
+}
+
+/// The needs follow the build's rules: more threads need a larger least, and a budget
+/// at which the needs spill half the items does spill, no less than they say,
+/// undirected and directed, with events and with pairs collapsed. The in-adjacency
+/// doubles the entries written, and only when it is written.
+#[test]
+fn the_needs_spill_no_sooner_than_the_build() {
+    let block = 1 << 16;
+    // A directed graph has one item per row: it takes twice the rows to spill as much.
+    let input = |n: u64| {
+        let text = mixed_text(n, 0);
+        let rows = n + n.div_ceil(13);
+        let blocks = u64::try_from(text.len().div_ceil(block)).unwrap();
+        let options = Run::new(GraphOptions::default()).text_options();
+        let reader = open_with_chunk(MemorySource::new(&text[..]), &options, block);
+        let sample = Sample::new(&reader.unwrap(), rows, blocks);
+        (text, sample)
+    };
+    let (text, sample) = input(400_000);
+    let options = |graph, n| BuildOptions::new(graph, NonZeroUsize::new(n).unwrap());
+    let undirected = GraphOptions::default();
+    let one = planned(&sample, &options(undirected, 1), 1 << 30);
+    let eight = planned(&sample, &options(undirected, 8), 1 << 30);
+    assert!(eight.0 > one.0);
+    assert_eq!(one.2, 0, "in memory");
+    let directed = |duplicates| GraphOptions {
+        directed: true,
+        duplicates,
+        ..GraphOptions::default()
+    };
+    let mut without = options(directed(Duplicates::Events), 1);
+    without.in_adjacency = false;
+    let with = needs(&sample, &options(directed(Duplicates::Events), 1), 1 << 30);
+    assert_eq!(with.entries, 2 * needs(&sample, &without, 1 << 30).entries);
+    let twice = input(800_000);
+    let graphs = [
+        undirected,
+        directed(Duplicates::Events),
+        directed(Duplicates::Collapse),
+    ];
+    // One thread per graph.
+    std::thread::scope(|s| {
+        for graph in graphs {
+            let (text, sample, twice) = (&text, &sample, &twice);
+            s.spawn(move || {
+                let (text, sample) = if graph.directed {
+                    (&twice.0, &twice.1)
+                } else {
+                    (text, sample)
+                };
+                let mut checked = 0;
+                for budget in (12..128).map(|k| k << 18) {
+                    let (smallest, working, scratch) = planned(sample, &options(graph, 1), budget);
+                    if scratch * 2 < working || budget < smallest {
+                        continue;
+                    }
+                    let run = Run {
+                        budget,
+                        chunk: block,
+                        threads: 1,
+                        tuning: &BUILD_TUNING,
+                        ..Run::new(graph)
+                    };
+                    match run.bytes(text) {
+                        Ok((_, report)) => {
+                            assert_eq!(report.regime, Regime::OnDisk, "{graph:?}, budget {budget}");
+                            assert!(
+                                report.spilled_bytes >= scratch,
+                                "{graph:?}, budget {budget}: {} < {scratch}",
+                                report.spilled_bytes,
+                            );
+                            checked += 1;
+                        }
+                        Err(BuildError::Budget(_)) => {}
+                        Err(e) => panic!("{graph:?}, budget {budget}: {e}"),
+                    }
+                }
+                assert!(checked > 0, "{graph:?}");
+            });
+        }
+    });
+}
+
+/// Integer keys spread over `0..2^32` take the hashed form at a small budget, with the
+/// bytes of a large one: the bitmap stops at the first key that no dense dictionary of
+/// this input could hold, instead of growing to 512 MiB and being refused.
+#[test]
+fn sparse_integer_keys_take_the_hashed_form_at_any_budget() {
+    let mut text = Vec::new();
+    let mut x = 0x2545_F491_4F6C_DD1D_u64;
+    for _ in 0..20_000 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let (u, v) = (x >> 32, x & u64::from(u32::MAX));
+        text.extend_from_slice(format!("{u}\t{v}\n").as_bytes());
+    }
+    let large = Run {
+        budget: 8 << 30,
+        chunk: 4096,
+        ..Run::new(GraphOptions::default())
+    };
+    let small = Run {
+        budget: 8 << 20,
+        ..large
+    };
+    let (expected, _) = large.bytes(&text).unwrap();
+    let (got, _) = small.bytes(&text).unwrap();
+    assert!(got == expected, "the budget changed the bytes");
+    let file = Container::open(MemorySource::new(&got[..])).unwrap();
+    assert!(file.get("ids.parts").is_some(), "not the hashed form");
+    assert!(file.get("ids.dense").is_none());
+}
+
+/// The graph identity (`docs/spec/eg-container.md` § 6) is a digest of the graph, not
+/// of its sections: the same graph built in memory and with spills, at one thread and
+/// many, with and without its in-adjacency, and copied to new offsets by `compact`, has
+/// one identity, which `verify --deep` computes again.
+#[test]
+fn one_graph_has_one_identity_however_it_is_stored() {
+    let graph = GraphOptions {
+        directed: true,
+        self_loops: SelfLoops::Keep,
+        duplicates: Duplicates::Events,
+    };
+    let text = mixed_text(5_000, 0);
+    let large = Run::new(graph);
+    let budget = spilling_budget(&large, &text);
+    let runs = [
+        large,
+        Run {
+            in_adjacency: false,
+            ..large
+        },
+        Run {
+            budget,
+            tuning: &SMALL,
+            threads: 1,
+            ..large
+        },
+    ];
+    let mut identities = Vec::new();
+    for run in runs {
+        let (bytes, _) = run.bytes(&text).unwrap();
+        let file = Container::open(MemorySource::new(&bytes[..])).unwrap();
+        let copy = compact(&file, MemorySource::new(Vec::new())).unwrap();
+        for file in [
+            file,
+            Container::open(MemorySource::new(&copy.into_inner()[..])).unwrap(),
+        ] {
+            let deep = verify(file.source(), Depth::Deep, &Memory::unlimited()).unwrap();
+            assert!(deep.problems.is_empty(), "{:?}", deep.problems);
+            identities.push(file.graph_identity().unwrap());
+        }
+    }
+    assert!(
+        identities.windows(2).all(|w| w[0] == w[1]),
+        "{identities:?}"
+    );
+}
+
+/// A directed graph with repeated pairs and loops, with and without the in-adjacency.
+fn with_and_without(duplicates: Duplicates) -> (Vec<u8>, Vec<u8>) {
+    let graph = GraphOptions {
+        directed: true,
+        self_loops: SelfLoops::Keep,
+        duplicates,
+    };
+    let text = mixed_text(5_000, 0);
+    let with = Run::new(graph);
+    let (reference, report) = with.bytes(&text).unwrap();
+    assert!(report.in_adjacency);
+    let without = Run {
+        in_adjacency: false,
+        ..with
+    };
+    let (bytes, report) = without.bytes(&text).unwrap();
+    assert!(!report.in_adjacency && section_of(&bytes, IN_INDEX).is_none());
+    (reference, bytes)
+}
+
+/// The in-adjacency added to a file built without it has the bytes the build writes,
+/// in memory and with spills, so the graph keeps its identity; a second call adds
+/// nothing; an undirected graph is refused.
+#[test]
+fn the_in_adjacency_added_later_is_the_one_the_build_writes() {
+    for duplicates in [Duplicates::Events, Duplicates::Collapse] {
+        let (reference, without) = with_and_without(duplicates);
+        let events = duplicates == Duplicates::Events;
+        assert_eq!(section_of(&reference, IN_EVENTS).is_some(), events);
+        let identity = |bytes: &[u8]| {
+            Container::open(MemorySource::new(bytes))
+                .unwrap()
+                .graph_identity()
+                .unwrap()
+        };
+        // One identity with or without the in-adjacency, and a result stored before it
+        // is added is served after.
+        assert_eq!(identity(&without), identity(&reference));
+        let key = ResultKey::new(identity(&without), "pagerank", 1, true).unwrap();
+        let mut writer = Writer::update(MemorySource::new(without.clone())).unwrap();
+        writer
+            .add_result(&key, &Provenance::default(), &[0.25_f64, 0.75])
+            .unwrap();
+        writer.commit().unwrap();
+        let with_result = writer.into_sink().into_inner();
+        for (budget, tuning) in [(1 << 30, &BUILD_TUNING), (3 << 20, &SPILLING)] {
+            let memory = Memory::from(Arc::new(Budget::new(budget)));
+            let threads = NonZeroUsize::new(4).unwrap();
+            let sink = MemorySource::new(with_result.clone());
+            let (sink, added) =
+                add_tuned(sink, &memory, &MemoryScratch, threads, &Silent, tuning).unwrap();
+            assert!(added);
+            let bytes = sink.into_inner();
+            for name in [IN_DATA, IN_INDEX, IN_EVENTS, IN_STATS] {
+                assert!(
+                    section_of(&bytes, name) == section_of(&reference, name),
+                    "{name}"
+                );
+            }
+            assert_eq!(identity(&bytes), identity(&reference));
+            let kept = Container::open(MemorySource::new(&bytes[..])).unwrap();
+            let served = kept
+                .find_result(&key)
+                .unwrap()
+                .expect("the result stored before");
+            let mut values = [0.0_f64; 2];
+            served.read(0, &mut values).unwrap();
+            assert_eq!(values, [0.25, 0.75]);
+            let checked =
+                check(MemorySource::new(&bytes[..]), &Memory::unlimited(), &Silent).unwrap();
+            assert!(checked.in_adjacency);
+            let file = Container::open(MemorySource::new(&bytes[..])).unwrap();
+            let provenance = file.get(IN_INDEX).unwrap().provenance.as_deref();
+            assert_eq!(provenance, Some(PROVENANCE));
+            let again = add_in_adjacency(
+                MemorySource::new(bytes.clone()),
+                &memory,
+                &MemoryScratch,
+                threads,
+                &Silent,
+            )
+            .unwrap();
+            assert!(!again.1 && again.0.into_inner() == bytes);
+        }
+    }
+    let (undirected, _) = Run::new(GraphOptions::default())
+        .bytes(&mixed_text(500, 0))
+        .unwrap();
+    let refused = add_in_adjacency(
+        MemorySource::new(undirected),
+        &Memory::unlimited(),
+        &MemoryScratch,
+        NonZeroUsize::MIN,
+        &Silent,
+    );
+    assert!(
+        matches!(refused, Err(BuildError::Undirected)),
+        "{refused:?}"
+    );
+}
+
+/// A transposition that reads many blocks of out-lists, with events, every bucket
+/// spilled: the in-lists are the transpose, multiplicities included, the file is sound,
+/// and the bytes are those of a build with the default sizes.
+#[test]
+fn a_transposition_over_many_blocks_is_the_transpose() {
+    let graph = GraphOptions {
+        directed: true,
+        self_loops: SelfLoops::Keep,
+        duplicates: Duplicates::Events,
+    };
+    let text = mixed_text(300_000, 0);
+    let tuning = BuildTuning {
+        transpose_block: 16,
+        resident_items: 40,
+        ..BUILD_TUNING
+    };
+    let small = Run {
+        tuning: &tuning,
+        ..Run::new(graph)
+    };
+    let (bytes, report) = small.bytes(&text).unwrap();
+    assert_eq!(report.regime, Regime::OnDisk);
+    let out = AdjacencyIndex::parse(&section_of(&bytes, OUT_INDEX).unwrap()).unwrap();
+    assert!(out.blocks() >= 5, "{} blocks", out.blocks());
+    let blocks = transpose_block_runs(&out, tuning.transpose_block).len() - 1;
+    assert_eq!(blocks, out.blocks());
+    let stored = read_back(&bytes);
+    assert!(stored.events_section);
+    let inn = stored.in_lists.as_ref().expect("an in-adjacency");
+    assert!(*inn == transposed(&stored.lists), "not the transpose");
+    let deep = verify(
+        &MemorySource::new(&bytes[..]),
+        Depth::Deep,
+        &Memory::unlimited(),
+    )
+    .unwrap();
+    assert!(deep.is_intact(), "{:?}", deep.problems);
+    assert_eq!(deep.adjacencies.len(), 2);
+    let (default, _) = Run::new(graph).bytes(&text).unwrap();
+    assert!(bytes == default, "the block size changed the bytes");
+}
+
+/// Adding the in-adjacency is an update by the container's commit protocol: a refusal
+/// for the budget, or a write that fails at any point, leaves the file as it was.
+#[test]
+fn a_failed_addition_leaves_the_graph_as_it_was() {
+    let (_, without) = with_and_without(Duplicates::Events);
+    let add = |sink: &mut FailingSink, budget: u64| {
+        let memory = Memory::from(Arc::new(Budget::new(budget)));
+        add_in_adjacency(sink, &memory, &MemoryScratch, NonZeroUsize::MIN, &Silent)
+            .map(|(_, added)| added)
+    };
+    let unchanged = |sink: &FailingSink| {
+        let bytes: &[u8] = sink.inner.as_slice().unwrap();
+        let file = Container::open(MemorySource::new(bytes)).unwrap();
+        assert_eq!(file.generation(), 1);
+        assert!(file.get(IN_INDEX).is_none());
+        let checked = check(MemorySource::new(bytes), &Memory::unlimited(), &Silent).unwrap();
+        assert!(!checked.in_adjacency);
+    };
+    let fresh = |ok| FailingSink {
+        inner: MemorySource::new(without.clone()),
+        ok,
+        written: 0,
+    };
+    let mut counting = fresh(u64::MAX);
+    assert!(add(&mut counting, 1 << 30).unwrap());
+    let total = counting.written;
+    for ok in (0..total).step_by(usize::try_from(total / 23).unwrap()) {
+        let mut sink = fresh(ok);
+        let result = add(&mut sink, 1 << 30);
+        assert!(
+            matches!(result, Err(BuildError::Container(_))),
+            "failing after {ok} bytes: {result:?}"
+        );
+        unchanged(&sink);
+    }
+    let mut sink = fresh(u64::MAX);
+    let refused = add(&mut sink, 64 << 10);
+    assert!(matches!(refused, Err(BuildError::Budget(_))), "{refused:?}");
+    unchanged(&sink);
+}
+
+/// The bitmap of integer identifiers ends at an identifier of 64 or more for each
+/// identifier the text can hold, one for two bytes and one more: in 8,009 bytes, at
+/// 256,320. A last row that names 256,319 takes a table in the bitmap; one that names
+/// 256,320 ends it there.
+#[test]
+fn the_bitmap_of_integer_identifiers_ends_where_the_text_cannot_hold_as_many() {
+    let bitmap_peak = |last: u64| {
+        let text = format!("{}0\t{last}\n", "0\t1\n".repeat(2_000));
+        assert_eq!(text.len(), 8_009);
+        let run = Run::new(GraphOptions::default());
+        let reader = open_with_chunk(
+            MemorySource::new(text.as_bytes()),
+            &run.text_options(),
+            1 << 20,
+        )
+        .unwrap();
+        let budget = Arc::new(Budget::new(1 << 30));
+        let options = BuildOptions::new(run.graph, NonZeroUsize::new(2).unwrap());
+        let memory = Memory::from(Arc::clone(&budget));
+        let sink = MemorySource::new(Vec::new());
+        build(&reader, &options, &memory, &MemoryScratch, sink, &Silent).unwrap();
+        let report = budget.report();
+        let bitmap = |p: &&everygraph_core::PurposeUsage| p.purpose == "id dictionary dense bitmap";
+        report.purposes.iter().find(bitmap).map_or(0, |p| p.peak)
+    };
+    let limit = 64 * (8_009 / 2 + 1);
+    assert!(bitmap_peak(limit - 1) > bitmap_peak(limit));
+}
+
+/// The sample of an input of one block counts what the block holds: its rows, its
+/// distinct identifiers, which are then the input's, and the largest of integers from 0.
+/// The plan made from it counts the set of those integers while they are read, and the
+/// lengths of text identifiers: more for longer ones.
+#[test]
+fn the_sample_of_one_block_counts_its_identifiers() {
+    let sample = |text: &str| {
+        let options = Run::new(GraphOptions::default()).text_options();
+        let options = TextOptions {
+            ids: IdType::Auto,
+            ..options
+        };
+        let reader =
+            open_with_chunk(MemorySource::new(text.as_bytes()), &options, 1 << 22).unwrap();
+        Sample::of(&reader).unwrap().unwrap()
+    };
+    // The identifiers in the plan of a build on one thread: the dictionary's working set.
+    let identifiers = |sample: &Sample| {
+        let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+        let needs = needs(sample, &options, u64::MAX);
+        let stage = &needs.stages[0];
+        assert_eq!(stage.name, "identifiers");
+        stage.needs.iter().map(|n| n.least).sum::<u64>()
+    };
+    let rows = |n: u64, key: &dyn Fn(u64) -> String| -> String {
+        (0..n)
+            .map(|i| format!("{}\t{}\n", key(i), key((i * 7 + 1) % n)))
+            .collect()
+    };
+    let integers = sample(&rows(300_000, &|i| (3 * i).to_string()));
+    assert_eq!((integers.rows, integers.blocks), (300_000, 1));
+    assert_eq!((integers.distinct, integers.nodes), (300_000, 300_000));
+    assert_eq!(integers.largest, Some(3 * 299_999));
+    // 14 ranges of bitmaps, 8 KiB each, beside a worker.
+    let few = sample(&rows(300, &|i| (3 * i).to_string()));
+    assert!(identifiers(&integers) > identifiers(&few) + 13 * 8_192);
+    let short = sample(&rows(50_000, &|i| format!("k{i}")));
+    assert_eq!(
+        (short.distinct, short.nodes, short.largest),
+        (50_000, 50_000, None)
+    );
+    let long = sample(&rows(50_000, &|i| format!("k{i:0>300}")));
+    assert!(identifiers(&long) > identifiers(&short) + 50_000 * 290);
+}
+
+/// The cut counts the in-lists of a directed graph that gets its in-adjacency, and of no
+/// other graph: the least of its plan is the same for an undirected graph with and
+/// without the option, and larger for a directed graph with it than without. Its plan
+/// counts an entry for each item the build stores, twice with the in-adjacency; and the
+/// build tells its identifiers once they are read, once, as many as its nodes, with a
+/// plan from there that counts the rows and the identifiers read, whatever the sample.
+#[test]
+fn the_cut_counts_the_in_lists_of_a_directed_graph_with_its_in_adjacency_alone() {
+    struct Seen {
+        /// The sample of the input, and of one of 1,000 rows and identifiers more.
+        samples: [Sample; 2],
+        options: BuildOptions,
+        identifiers: std::sync::Mutex<Vec<(u64, bool)>>,
+        cut: std::sync::OnceLock<(u64, u64)>,
+    }
+
+    impl Progress for Seen {
+        fn identifiers(
+            &self,
+            read: &Identifiers,
+        ) -> Result<(), everygraph_core::InsufficientBudget> {
+            // The plan once the identifiers are read counts the rows and the
+            // identifiers read, not the sample's.
+            let [needs, other] = self
+                .samples
+                .map(|s| read.needs(&s, &self.options, u64::MAX));
+            self.identifiers
+                .lock()
+                .unwrap()
+                .push((read.nodes(), needs == other));
+            Ok(())
+        }
+
+        fn checkpoint(
+            &self,
+            cut: &Cut<'_>,
+        ) -> Result<MappedRows, everygraph_core::InsufficientBudget> {
+            let needs = cut.needs(2, 1 << 30, MappedRows::GiveBack);
+            let stage = |s: &BuildStage| s.needs.iter().map(|n| n.least).sum::<u64>();
+            let least = needs.stages.iter().map(stage).max().unwrap_or(0);
+            let _ = self.cut.set((least, needs.entries));
+            Ok(MappedRows::GiveBack)
+        }
+    }
+
+    let text = mixed_text(2_000, 0);
+    let least = |directed: bool, in_adjacency: bool| {
+        let graph = GraphOptions {
+            directed,
+            ..GraphOptions::default()
+        };
+        let run = Run {
+            in_adjacency,
+            threads: 2,
+            ..Run::new(graph)
+        };
+        let reader =
+            open_with_chunk(MemorySource::new(&text[..]), &run.text_options(), run.chunk).unwrap();
+        let sample = Sample::of(&reader).unwrap().unwrap();
+        let mut more = sample;
+        more.rows += 1_000;
+        more.nodes += 1_000;
+        let mut options = BuildOptions::new(graph, NonZeroUsize::new(run.threads).unwrap());
+        options.in_adjacency = in_adjacency;
+        let seen = Seen {
+            samples: [sample, more],
+            options,
+            identifiers: std::sync::Mutex::default(),
+            cut: std::sync::OnceLock::new(),
+        };
+        let sink = MemorySource::new(Vec::new());
+        let (sink, _) = run
+            .build_into(MemorySource::new(&text[..]), sink, &seen)
+            .unwrap();
+        let stored = read_back(&sink.into_inner());
+        let events =
+            |lists: &Vec<Vec<(u32, u64)>>| lists.iter().flatten().map(|e| e.1).sum::<u64>();
+        let stored_events = events(&stored.lists) + stored.in_lists.as_ref().map_or(0, events);
+        let (least, entries) = seen.cut.into_inner().unwrap();
+        assert_eq!(entries, stored_events, "{directed} {in_adjacency}");
+        let nodes = u64::try_from(stored.keys.len()).unwrap();
+        assert_eq!(seen.identifiers.into_inner().unwrap(), [(nodes, true)]);
+        least
+    };
+    assert_eq!(least(false, true), least(false, false));
+    assert!(least(true, true) > least(true, false));
+}
+
+/// The cut counts what the ledger held up to it: the dictionary was built in the room
+/// the first pass left beside the digests and the tallies, and the cut's first stage
+/// counts that room, no less, so that it holds at least the ledger's peak until then.
+/// From the least budget that reaches the cut up, where the room caps the dictionary.
+/// A cap tighter than the room (`digests + 4 × tallies`) fails here; one looser than it
+/// fails `everygraph-memtest`'s `builds`.
+#[test]
+fn the_cut_counts_what_the_ledger_held_before_it() {
+    /// The first stage of the cut's plan, the dictionary's working set in it, and the
+    /// ledger's peak at the cut.
+    struct AtCut {
+        budget: Arc<Budget>,
+        threads: usize,
+        seen: std::sync::OnceLock<(u64, u64, u64)>,
+    }
+
+    impl Progress for AtCut {
+        fn checkpoint(
+            &self,
+            cut: &Cut<'_>,
+        ) -> Result<MappedRows, everygraph_core::InsufficientBudget> {
+            let needs = cut.needs(self.threads, self.budget.limit(), MappedRows::GiveBack);
+            let first = &needs.stages[0].needs;
+            let working = first.iter().find(|n| n.name == "identifier dictionary");
+            let _ = self.seen.set((
+                first.iter().map(|n| n.least).sum(),
+                working.map_or(0, |n| n.least),
+                self.budget.peak(),
+            ));
+            Ok(MappedRows::GiveBack)
+        }
+    }
+
+    // Text keys over many blocks, every fiftieth row invalid.
+    let text: String = (0..20_000_u64)
+        .map(|i| {
+            if i % 50 == 0 {
+                "x\n".to_owned()
+            } else {
+                format!("k{}\tk{}\n", i * 7_919 % 15_013, i / 3)
+            }
+        })
+        .collect();
+    let text_options = TextOptions {
+        delimiter: Delimiter::Byte(b'\t'),
+        on_invalid: everygraph_ingest::text::OnInvalid::Skip,
+        ..TextOptions::default()
+    };
+    for threads in [1, 4] {
+        let at_cut = |ledger: u64| {
+            let reader =
+                open_with_chunk(MemorySource::new(text.as_bytes()), &text_options, 1 << 12)
+                    .unwrap();
+            let budget = Arc::new(Budget::new(ledger));
+            let progress = AtCut {
+                budget: Arc::clone(&budget),
+                threads,
+                seen: std::sync::OnceLock::new(),
+            };
+            let options =
+                BuildOptions::new(GraphOptions::default(), NonZeroUsize::new(threads).unwrap());
+            // Refused or not after the cut: only the cut is looked at.
+            let _ = build(
+                &reader,
+                &options,
+                &Memory::from(budget),
+                &MemoryScratch,
+                MemorySource::new(Vec::new()),
+                &progress,
+            );
+            progress.seen.into_inner()
+        };
+        let (mut low, mut high) = (0_u64, 1_u64 << 30);
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if at_cut(mid).is_some() {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        let seen: Vec<_> = (0..32)
+            .filter_map(|i| at_cut(high + i * 4_000).map(|s| (high + i * 4_000, s)))
+            .collect();
+        let most = seen.iter().map(|(_, (_, w, _))| *w).max().unwrap_or(0);
+        assert!(
+            seen.iter().any(|(_, (_, w, _))| *w < most),
+            "{threads} threads: the room never caps the dictionary: {seen:?}"
+        );
+        for (ledger, (first, _, peak)) in seen {
+            assert!(
+                first >= peak,
+                "{threads} threads, ledger {ledger}: the cut counts {first}, the ledger held {peak}"
+            );
+        }
+    }
+}
+
+/// A build is asked before each part reads its input whether its plan fits
+/// (`Progress::admit`): before `keys`, and before `lists` when the keys are kept from
+/// another run, as a job that resumes keeps them. Refused there, `lists` reads nothing
+/// and writes no section.
+#[test]
+fn a_build_resumed_from_its_keys_is_refused_before_it_reads_again() {
+    /// Refuses to start, and counts the phases begun.
+    struct Refusing(std::sync::Mutex<Vec<Phase>>);
+    impl Progress for Refusing {
+        fn begin(&self, phase: Phase, _: Option<u64>) {
+            self.0.lock().unwrap().push(phase);
+        }
+        fn admit(&self) -> Result<(), everygraph_core::InsufficientBudget> {
+            Err(everygraph_core::InsufficientBudget::new("ingest", 2, 1))
+        }
+    }
+    let text = b"1 2\n2 3\n3 1\n";
+    let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default()).unwrap();
+    let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+    let memory = Memory::unlimited();
+    let keys = keys(&reader, &options, &memory, &MemoryScratch, &Silent).unwrap();
+    let refusing = Refusing(std::sync::Mutex::new(Vec::new()));
+    let sink = MemorySource::new(Vec::new());
+    let built = lists(
+        &reader,
+        &keys,
+        &options,
+        &memory,
+        &MemoryScratch,
+        sink,
+        &refusing,
+    );
+    assert!(matches!(built, Err(BuildError::Budget(_))), "{built:?}");
+    assert!(refusing.0.lock().unwrap().is_empty());
+}

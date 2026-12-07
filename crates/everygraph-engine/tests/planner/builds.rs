@@ -1,4 +1,5 @@
 use super::*;
+use everygraph_oracle::tier::tier;
 
 // ---- Builds -------------------------------------------------------------------------
 
@@ -357,15 +358,6 @@ fn unlimited(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> Vec
     .unwrap()
 }
 
-/// Cases of the build properties: a few on every pull request, more where
-/// `PROPTEST_CASES` says.
-fn build_cases(default: u32) -> u32 {
-    std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(default)
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -694,7 +686,7 @@ fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(build_cases(24)))]
+    #![proptest_config(ProptestConfig::with_cases(tier().pick(8, 24, 240)))]
 
     /// A build admitted before any work is decided at its checkpoints (P-22): it
     /// completes, or it is refused with `when: "checkpoint"` and a smallest budget S, the

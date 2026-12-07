@@ -24,7 +24,7 @@
 //! 5% of runs, whatever the number of rounds. δ is the change that matters, chosen, not
 //! fitted to noise (review r7 E5: a δ calibrated on one A/A run alarmed on 47% of
 //! unchanged cases). More rounds narrow the interval and find smaller changes above δ
-//! (`tests/compare.rs`). A pair with too few paired rounds for the simultaneous level
+//! (`tests/all/compare.rs`). A pair with too few paired rounds for the simultaneous level
 //! is *not comparable*, and says how many rounds it needs.
 //!
 //! A pooled variable (`--pool VAR`) joins the pairs that differ only in it into one,

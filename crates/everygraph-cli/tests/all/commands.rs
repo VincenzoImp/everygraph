@@ -1,0 +1,1921 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! `run`, `info`, `export` and `compact` as a user runs them: results checked against
+//! an independent computation and under a relabelling of the input, stored in the
+//! graph file and served from it, written to every format and read back, every JSON
+//! document checked against its closed schema, exit statuses (`docs/ux-contract.md`
+//! § 6.4), plain progress in a terminal (S-10), and the golden transcripts.
+
+#![forbid(unsafe_code)]
+#![allow(clippy::print_stderr, reason = "a test says what it could not check")]
+
+use crate::support;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+use support::{dir, document, run, run_with, schema, stderr, stdout};
+
+/// An undirected graph: the triangle a b c with i hanging from c, the path d e f, and
+/// h, whose only row is a loop (dropped, so h has no edge).
+const EDGES: &str = "a b\nb c\nc a\nc i\nd e\ne f\nh h\n";
+
+/// The same graph with its rows in another order and every name changed.
+const RELABELLED: &str = "xf xe\nxh xh\nxi xc\nxe xd\nxa xc\nxc xb\nxb xa\n";
+
+fn graph(group: &str, name: &str) -> std::path::PathBuf {
+    let dir = dir(group, name);
+    std::fs::write(dir.join("g.txt"), EDGES).unwrap();
+    let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    dir
+}
+
+/// Every row of `run NAME g.eg` as `identifier → values`, from its result document.
+fn rows(dir: &Path, args: &[&str]) -> BTreeMap<String, Vec<Value>> {
+    let mut all = vec!["run"];
+    all.extend_from_slice(args);
+    all.push("--json");
+    let out = run(dir, &all);
+    assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+    let doc = document(&out);
+    schema::check("result", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
+    doc["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let r = r.as_array().unwrap();
+            (r[0].as_str().unwrap().to_owned(), r[1..].to_vec())
+        })
+        .collect()
+}
+
+fn first(rows: BTreeMap<String, Vec<Value>>) -> BTreeMap<String, Value> {
+    rows.into_iter().map(|(k, v)| (k, v[0].clone())).collect()
+}
+
+/// `PageRank` by power iteration on the undirected `edges`, dangling rank spread
+/// evenly: the oracle of `run pagerank`.
+fn pagerank(edges: &[(&str, &str)], nodes: &[&str]) -> BTreeMap<String, f64> {
+    let n = nodes.len() as f64;
+    let mut adj: BTreeMap<&str, Vec<&str>> = nodes.iter().map(|&v| (v, Vec::new())).collect();
+    for &(u, v) in edges {
+        adj.get_mut(u).unwrap().push(v);
+        adj.get_mut(v).unwrap().push(u);
+    }
+    let mut x: BTreeMap<&str, f64> = nodes.iter().map(|&v| (v, 1.0 / n)).collect();
+    for _ in 0..1000 {
+        let dangling: f64 = nodes
+            .iter()
+            .filter(|v| adj[*v].is_empty())
+            .map(|v| x[v])
+            .sum();
+        let next: BTreeMap<&str, f64> = nodes
+            .iter()
+            .map(|&v| {
+                let pulled: f64 = adj[v].iter().map(|u| x[u] / adj[u].len() as f64).sum();
+                (v, 0.15 / n + 0.85 * (pulled + dangling / n))
+            })
+            .collect();
+        x = next;
+    }
+    x.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}
+
+#[test]
+fn whole_graph_results_equal_an_independent_computation() {
+    let dir = graph("commands", "oracle");
+    let component = first(rows(&dir, &["components", "g.eg"]));
+    // Numbered by decreasing size: {a b c i}, {d e f}, {h}.
+    for (v, c) in [
+        ("a", 0),
+        ("b", 0),
+        ("c", 0),
+        ("i", 0),
+        ("d", 1),
+        ("e", 1),
+        ("f", 1),
+        ("h", 2),
+    ] {
+        assert_eq!(component[v], c, "{v}");
+    }
+    let core = first(rows(&dir, &["kcore", "g.eg"]));
+    for (v, k) in [
+        ("a", 2),
+        ("b", 2),
+        ("c", 2),
+        ("i", 1),
+        ("d", 1),
+        ("e", 1),
+        ("f", 1),
+        ("h", 0),
+    ] {
+        assert_eq!(core[v], k, "{v}");
+    }
+    let degree = first(rows(&dir, &["degrees", "g.eg"]));
+    for (v, d) in [
+        ("a", 2),
+        ("b", 2),
+        ("c", 3),
+        ("i", 1),
+        ("d", 1),
+        ("e", 2),
+        ("f", 1),
+        ("h", 0),
+    ] {
+        assert_eq!(degree[v], d, "{v}");
+    }
+    let bfs = rows(&dir, &["bfs", "g.eg", "a"]);
+    let expect = [
+        ("a", Value::from(0), Value::Null),
+        ("b", 1.into(), "a".into()),
+        ("c", 1.into(), "a".into()),
+        ("i", 2.into(), "c".into()),
+        ("d", Value::Null, Value::Null),
+        ("h", Value::Null, Value::Null),
+    ];
+    for (v, d, p) in expect {
+        assert_eq!(bfs[v], [d, p], "{v}");
+    }
+    let edges = [
+        ("a", "b"),
+        ("b", "c"),
+        ("c", "a"),
+        ("c", "i"),
+        ("d", "e"),
+        ("e", "f"),
+    ];
+    let nodes = ["a", "b", "c", "d", "e", "f", "h", "i"];
+    let oracle = pagerank(&edges, &nodes);
+    let got = first(rows(
+        &dir,
+        &["pagerank", "g.eg", "--tol", "0", "--max-iter", "1000"],
+    ));
+    for v in nodes {
+        let x = got[v].as_f64().unwrap();
+        assert!(
+            (x - oracle[v]).abs() < 1e-12,
+            "{v}: {x} against {}",
+            oracle[v]
+        );
+    }
+    let sum: f64 = got.values().map(|x| x.as_f64().unwrap()).sum();
+    assert!((sum - 1.0).abs() < 1e-12);
+}
+
+/// D-16: on a directed file, which holds its in-lists, the operations that read them
+/// run: `bfs` follows the edges the other way and both ways, `kcore` and the degrees
+/// ignore direction, and `pagerank` pulls along the in-lists, its scores summing to 1.
+#[test]
+fn a_directed_file_runs_what_reads_its_in_lists() {
+    let dir = graph("commands", "directed");
+    std::fs::write(dir.join("d.txt"), EDGES).unwrap();
+    let out = run(&dir, &["ingest", "d.txt", "--directed"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // The edges reversed: a ← b ← c ← a, i ← c, d ← e ← f.
+    let into = first(rows(&dir, &["bfs", "d.eg", "a", "--direction", "in"]));
+    for (v, d) in [("a", 0), ("c", 1), ("b", 2)] {
+        assert_eq!(into[v], d, "{v}");
+    }
+    for v in ["i", "d", "e", "f", "h"] {
+        assert!(into[v].is_null(), "{v}");
+    }
+    let both = first(rows(&dir, &["bfs", "d.eg", "i", "--direction", "both"]));
+    let undirected = first(rows(&dir, &["bfs", "g.eg", "i"]));
+    assert_eq!(both, undirected);
+    assert_eq!(
+        first(rows(&dir, &["kcore", "d.eg"])),
+        first(rows(&dir, &["kcore", "g.eg"]))
+    );
+    let degrees = rows(&dir, &["degrees", "d.eg"]);
+    let undirected = first(rows(&dir, &["degrees", "g.eg"]));
+    for (v, row) in &degrees {
+        let (inn, out, degree) = (&row[0], &row[1], &row[2]);
+        assert_eq!(degree, &undirected[v], "{v}");
+        assert_eq!(
+            inn.as_u64().unwrap() + out.as_u64().unwrap(),
+            undirected[v].as_u64().unwrap(),
+            "{v}"
+        );
+    }
+    let ranks = first(rows(&dir, &["pagerank", "d.eg"]));
+    let sum: f64 = ranks.values().map(|x| x.as_f64().unwrap()).sum();
+    assert!((sum - 1.0).abs() < 1e-9, "{sum}");
+}
+
+#[test]
+fn results_do_not_depend_on_the_order_or_the_names_of_the_input() {
+    let dir = graph("commands", "relabel");
+    std::fs::write(dir.join("r.txt"), RELABELLED).unwrap();
+    let out = run(&dir, &["ingest", "r.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    for name in ["pagerank", "components", "kcore", "degrees"] {
+        let a = rows(&dir, &[name, "g.eg"]);
+        let b = rows(&dir, &[name, "r.eg"]);
+        for (v, values) in &a {
+            let x = &b[&format!("x{v}")];
+            // The first value: a rank follows it, which ties may order differently.
+            match name {
+                "pagerank" => {
+                    let (p, q) = (values[0].as_f64().unwrap(), x[0].as_f64().unwrap());
+                    assert!((p - q).abs() < 1e-12, "{name} {v}: {p} {q}");
+                }
+                // Component numbers are by size; sizes are distinct here.
+                _ => assert_eq!(values[0], x[0], "{name} {v}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
+    let dir = graph("commands", "cache");
+    let out = run(&dir, &["run", "pagerank", "g.eg", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let computed = document(&out);
+    schema::check("result", &computed).unwrap();
+    assert_eq!(computed["cached"], false);
+    assert_eq!(computed["stored_in"], "g.eg");
+    assert_eq!(computed["meta"]["converged"], true);
+    // The facts of the run that made it: its kernel's and the executor's.
+    assert!(computed["meta"]["iterations"].as_u64().unwrap() > 0);
+    let measured = &computed["meta"]["run"];
+    assert!(measured["regime"].is_string(), "{measured}");
+    assert!(measured["peak_memory_bytes"].as_u64().unwrap() > 0);
+    assert!(measured["wall_ns"].as_u64().is_some());
+    // The process's own peak, as its system counts it, beside the ledger's.
+    let kind = if cfg!(windows) {
+        "peak commit"
+    } else {
+        "peak resident"
+    };
+    assert_eq!(measured["process_peak_kind"], kind, "{measured}");
+    assert!(measured["process_peak_bytes"].as_u64().unwrap() > 0);
+    let out = run(&dir, &["run", "pagerank", "g.eg", "--json"]);
+    let served = document(&out);
+    schema::check("result", &served).unwrap();
+    assert_eq!(served["cached"], true);
+    assert_eq!(served["meta"]["cached"], true);
+    assert_eq!(served["rows"], computed["rows"]);
+    // Read back from the file, the meta is the same but for `cached` (#248) and the peak
+    // of the process that computed it, which the file does not keep.
+    let without_cached = |d: &Value| {
+        let mut meta = d["meta"].clone();
+        meta.as_object_mut().unwrap().remove("cached");
+        let run = meta["run"].as_object_mut().unwrap();
+        run.remove("process_peak_bytes");
+        run.remove("process_peak_kind");
+        meta
+    };
+    assert!(served["meta"]["run"]["process_peak_bytes"].is_null());
+    assert_eq!(without_cached(&served), without_cached(&computed));
+    let verified = run(&dir, &["verify", "g.eg", "--deep"]);
+    assert_eq!(verified.status.code(), Some(0), "{}", stdout(&verified));
+    assert!(
+        stderr(&out).contains("  pagerank "),
+        "a hit shows its phase as kept (G-3)"
+    );
+    assert!(
+        stderr(&out).trim_end().ends_with("kept"),
+        "{}",
+        stderr(&out)
+    );
+    // Another parameter is another result; bfs is never kept (§ 2.8).
+    let out = run(
+        &dir,
+        &["run", "pagerank", "g.eg", "--damping", "0.5", "--json"],
+    );
+    assert_eq!(document(&out)["cached"], false);
+    let out = run(&dir, &["run", "bfs", "g.eg", "a", "--json"]);
+    assert_eq!(document(&out)["stored_in"], Value::Null);
+
+    let out = run(&dir, &["info", "g.eg", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let info = document(&out);
+    schema::check("info", &info).unwrap_or_else(|e| panic!("{e}: {info}"));
+    let results = info["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    assert!(
+        results
+            .iter()
+            .all(|r| r["operation"] == "pagerank" && r["stale"].is_null())
+    );
+    let dampings: BTreeSet<&str> = results
+        .iter()
+        .map(|r| r["parameters"]["damping"].as_str().unwrap())
+        .collect();
+    assert_eq!(dampings, BTreeSet::from(["0.5", "0.85"]));
+    // The facts of each run, beside its key, and never in it.
+    for r in results {
+        assert!(r["facts"]["iterations"].as_u64().unwrap() > 0, "{r}");
+        assert!(r["run"]["peak_memory_bytes"].as_u64().is_some(), "{r}");
+        assert!(
+            r["parameters"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|k| !k.starts_with("run."))
+        );
+    }
+    assert_eq!(info["graph"]["nodes"], 8);
+    assert_eq!(info["graph"]["edges"], 6);
+    assert_eq!(info["graph"]["directed"], false);
+    assert_eq!(info["build"]["dropped"]["self_loops"], 1);
+    assert!(info["reclaimable_bytes"].as_u64().unwrap() > 0);
+    let text = stdout(&run(&dir, &["info", "g.eg"]));
+    assert!(text.contains("  computed so far\n    pagerank"), "{text}");
+    assert!(text.contains(" iterations"), "{text}");
+    assert!(text.contains("next: everygraph compact g.eg"), "{text}");
+}
+
+#[test]
+fn compact_reclaims_what_replaced_commits_left_and_keeps_every_result() {
+    let dir = graph("commands", "compact");
+    for name in ["pagerank", "components", "kcore"] {
+        assert_eq!(run(&dir, &["run", name, "g.eg"]).status.code(), Some(0));
+    }
+    let info = |file: &str| document(&run(&dir, &["info", file, "--json"]));
+    let before = info("g.eg");
+    assert!(before["reclaimable_bytes"].as_u64().unwrap() > 0);
+    let original = std::fs::read(dir.join("g.eg")).unwrap();
+
+    // With --out, the file is not changed.
+    let out = run(&dir, &["compact", "g.eg", "--out", "copy.eg", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    schema::check("file", &document(&out)).unwrap();
+    assert_eq!(std::fs::read(dir.join("g.eg")).unwrap(), original);
+    let out = run(&dir, &["compact", "g.eg", "--out", "copy.eg"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "an existing NEW needs --overwrite"
+    );
+
+    let out = run(&dir, &["compact", "g.eg"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!dir.join("g.eg.partial").exists());
+    for file in ["g.eg", "copy.eg"] {
+        let after = info(file);
+        assert_eq!(after["reclaimable_bytes"], 0, "{file}");
+        assert_eq!(after["results"], before["results"], "{file}");
+        let out = run(&dir, &["verify", file, "--deep"]);
+        assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    }
+    let out = run(&dir, &["run", "kcore", "g.eg", "--json"]);
+    assert_eq!(document(&out)["cached"], true);
+}
+
+#[test]
+fn a_whole_result_is_written_in_every_format() {
+    let dir = graph("commands", "formats");
+    let expected = rows(&dir, &["bfs", "g.eg", "a"]);
+    for name in ["bfs.csv", "bfs.json", "bfs.parquet", "bfs.arrow"] {
+        let out = run(&dir, &["run", "bfs", "g.eg", "a", "--out", name]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert!(
+            out.stdout.is_empty(),
+            "with --out, the table goes to the file"
+        );
+        assert!(
+            stderr(&out).starts_with(&format!("ok {name} | ")),
+            "{}",
+            stderr(&out)
+        );
+    }
+    let csv = std::fs::read_to_string(dir.join("bfs.csv")).unwrap();
+    let mut lines = csv.lines();
+    assert_eq!(lines.next(), Some("node,distance,parent"));
+    let from_csv: BTreeMap<String, Vec<Value>> = lines
+        .map(|l| {
+            let f: Vec<&str> = l.split(',').collect();
+            let cell = |s: &str| match s {
+                "" => Value::Null,
+                s => s
+                    .parse::<u64>()
+                    .map_or_else(|_| Value::from(s), Value::from),
+            };
+            (f[0].to_owned(), vec![cell(f[1]), cell(f[2])])
+        })
+        .collect();
+    assert_eq!(from_csv, expected);
+    let json: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("bfs.json")).unwrap()).unwrap();
+    let from_json: BTreeMap<String, Vec<Value>> = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["node"].as_str().unwrap().to_owned(),
+                vec![r["distance"].clone(), r["parent"].clone()],
+            )
+        })
+        .collect();
+    assert_eq!(from_json, expected);
+    for (name, batches) in [
+        ("bfs.parquet", read_parquet(&dir.join("bfs.parquet"))),
+        ("bfs.arrow", read_arrow(&dir.join("bfs.arrow"))),
+    ] {
+        assert_eq!(batches, expected, "{name}");
+    }
+
+    let out = run(&dir, &["run", "bfs", "g.eg", "a", "--out", "bfs.csv"]);
+    assert_eq!(out.status.code(), Some(1));
+    let out = run(
+        &dir,
+        &["run", "bfs", "g.eg", "a", "--out", "bfs.csv", "--overwrite"],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let out = run(
+        &dir,
+        &["run", "bfs", "g.eg", "a", "--out", "bfs.txt", "--json"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "an extension that names no format"
+    );
+    schema::check("error", &document(&out)).unwrap();
+    assert!(!dir.join("bfs.txt").exists() && !dir.join("bfs.txt.partial").exists());
+}
+
+fn to_rows(batch: &arrow_array::RecordBatch, into: &mut BTreeMap<String, Vec<Value>>) {
+    use arrow_array::Array;
+    use arrow_array::cast::AsArray;
+    use arrow_array::types::UInt32Type;
+    let node = batch.column(0).as_string::<i32>();
+    let distance = batch.column(1).as_primitive::<UInt32Type>();
+    let parent = batch.column(2).as_string::<i32>();
+    for i in 0..batch.num_rows() {
+        let d = if distance.is_null(i) {
+            Value::Null
+        } else {
+            distance.value(i).into()
+        };
+        let p = if parent.is_null(i) {
+            Value::Null
+        } else {
+            parent.value(i).into()
+        };
+        into.insert(node.value(i).to_owned(), vec![d, p]);
+    }
+}
+
+fn read_parquet(path: &Path) -> BTreeMap<String, Vec<Value>> {
+    let file = std::fs::File::open(path).unwrap();
+    let reader =
+        parquet::arrow::arrow_reader::ParquetRecordBatchReader::try_new(file, 1024).unwrap();
+    let mut rows = BTreeMap::new();
+    for batch in reader {
+        to_rows(&batch.unwrap(), &mut rows);
+    }
+    rows
+}
+
+fn read_arrow(path: &Path) -> BTreeMap<String, Vec<Value>> {
+    let file = std::fs::File::open(path).unwrap();
+    let reader = arrow_ipc::reader::FileReader::try_new(file, None).unwrap();
+    let mut rows = BTreeMap::new();
+    for batch in reader {
+        to_rows(&batch.unwrap(), &mut rows);
+    }
+    rows
+}
+
+#[test]
+fn export_writes_each_pair_once_and_says_it_is_not_anonymized() {
+    let dir = graph("commands", "export");
+    let out = run(
+        &dir,
+        &[
+            "export",
+            "g.eg",
+            "--out",
+            "edges.csv",
+            "--topology-only",
+            "--json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let doc = document(&out);
+    schema::check("file", &doc).unwrap();
+    assert_eq!(doc["made"]["kind"], "file");
+    assert_eq!(doc["counts"]["rows"], 6);
+    assert!(
+        stderr(&out).contains("The output is not anonymized"),
+        "{}",
+        stderr(&out)
+    );
+    let csv = std::fs::read_to_string(dir.join("edges.csv")).unwrap();
+    let pairs: BTreeSet<(String, String)> = csv
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let (u, v) = l.split_once(',').unwrap();
+            (u.min(v).to_owned(), u.max(v).to_owned())
+        })
+        .collect();
+    let input: BTreeSet<(String, String)> = EDGES
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(u, v)| u != v)
+        .map(|(u, v)| (u.min(v).to_owned(), u.max(v).to_owned()))
+        .collect();
+    assert_eq!(pairs, input);
+    assert_eq!(csv.lines().count(), 7, "a header, then each pair once");
+    // Without --topology-only there is no notice; the export needs --out.
+    let out = run(&dir, &["export", "g.eg", "--out", "e.parquet"]);
+    assert!(!stderr(&out).contains("anonymized"));
+    assert_eq!(run(&dir, &["export", "g.eg"]).status.code(), Some(2));
+}
+
+#[test]
+fn every_failure_has_its_exit_status_and_one_document() {
+    let dir = graph("commands", "statuses");
+    std::fs::write(dir.join("d.csv"), "from,to\na,b\nb,c\n").unwrap();
+    assert_eq!(run(&dir, &["ingest", "d.csv"]).status.code(), Some(0));
+    std::fs::write(dir.join("not.eg"), "not a graph").unwrap();
+    std::fs::write(dir.join("taken.csv"), "mine").unwrap();
+    let cases: &[(&[&str], u8, &str)] = &[
+        (&["run", "bfs", "g.eg", "zz"], 6, "UnknownNode"),
+        (&["run", "components", "g.eg", "--strong"], 2, "Unsupported"),
+        (
+            &["run", "triangles", "g.eg", "--use-direction"],
+            2,
+            "Unsupported",
+        ),
+        (
+            &["run", "components", "d.eg", "--strong", "--weight", "w"],
+            2,
+            "UsageError",
+        ),
+        (
+            &["run", "pagerank", "g.eg", "--max-hops", "2"],
+            2,
+            "UsageError",
+        ),
+        (
+            &["run", "pagerank", "g.eg", "--damping", "2"],
+            2,
+            "UsageError",
+        ),
+        (&["run", "frobnicate", "g.eg"], 2, "UsageError"),
+        (&["run", "bfs", "g.eg"], 2, "UsageError"),
+        (&["run", "degrees", "missing.eg"], 1, "IoError"),
+        (&["run", "degrees", "not.eg"], 5, "CorruptFile"),
+        (&["info", "missing.eg"], 1, "IoError"),
+        (&["info", "not.eg"], 5, "CorruptFile"),
+        (&["info"], 2, "UsageError"),
+        (&["compact", "missing.eg"], 1, "IoError"),
+        (&["export", "g.eg", "--out", "taken.csv"], 1, "OutputExists"),
+        (
+            &["run", "degrees", "g.eg", "--progress", "fancy"],
+            2,
+            "UsageError",
+        ),
+        (&["run", "degrees", "g.eg", "--json=yes"], 2, "UsageError"),
+        // A column the input lacks is invalid input, as in Python (`docs/api-sketch.md`
+        // § 2.7).
+        (
+            &["ingest", "d.csv", "--weight", "x", "--out", "x.eg"],
+            3,
+            "InvalidInput",
+        ),
+    ];
+    // The machine's memory is known where the probe is (Linux): a budget above it is a
+    // usage error (P-16).
+    let too_much: &[(&[&str], u8, &str)] = &[(
+        &["run", "degrees", "g.eg", "--memory", "900TB"],
+        2,
+        "UsageError",
+    )];
+    let cases = if cfg!(target_os = "linux") {
+        [cases, too_much].concat()
+    } else {
+        cases.to_vec()
+    };
+    for &(args, status, class) in &cases {
+        let mut with_json = args.to_vec();
+        with_json.push("--json");
+        let out = run(&dir, &with_json);
+        assert_eq!(
+            out.status.code(),
+            Some(i32::from(status)),
+            "{args:?}: {}",
+            stderr(&out)
+        );
+        let doc = document(&out);
+        schema::check("error", &doc).unwrap_or_else(|e| panic!("{args:?}: {e}: {doc}"));
+        assert_eq!(doc["error"], class, "{args:?}");
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(i32::from(status)));
+        assert!(
+            out.stdout.is_empty(),
+            "{args:?}: an error is on standard error"
+        );
+        let text = stderr(&out);
+        assert!(text.starts_with("error: "), "{args:?}: {text}");
+        assert!(
+            text.contains("  Ways forward:\n"),
+            "{args:?}: every error has one (T-5)"
+        );
+        assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+    }
+}
+
+#[test]
+fn the_schemas_of_the_docs_are_closed_to_a_misspelt_key() {
+    let dir = graph("commands", "closed");
+    let result = document(&run(&dir, &["run", "degrees", "g.eg", "--json"]));
+    let info = document(&run(&dir, &["info", "g.eg", "--json"]));
+    let file = document(&run(&dir, &["export", "g.eg", "--out", "e.csv", "--json"]));
+    for (name, doc) in [("result", &result), ("info", &info), ("file", &file)] {
+        schema::check(name, doc).unwrap();
+        let mut bad = doc.clone();
+        bad["rwos"] = 1.into();
+        assert!(schema::check(name, &bad).is_err(), "{name}");
+    }
+}
+
+/// `docs/api-sketch.md` § 6 names every operation of `everygraph --json-usage`, and
+/// each of its parameters and flags by its Python name and its options
+/// (`docs/tools/check_api_sketch.py --usage`). Where there is no `python3`, it says so.
+#[test]
+fn the_api_sketch_names_every_operation_and_option_of_the_json_usage() {
+    let dir = dir("commands", "usage");
+    let out = run(&dir, &["--json-usage"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    std::fs::write(dir.join("usage.json"), &out.stdout).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let checked = Command::new("python3")
+        .current_dir(&root)
+        .arg("docs/tools/check_api_sketch.py")
+        .arg("--usage")
+        .arg(dir.join("usage.json"))
+        .output();
+    match checked {
+        Ok(out) => assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out)),
+        Err(e) => eprintln!("no python3 here ({e}): docs/api-sketch.md § 6 was not checked"),
+    }
+}
+
+/// The budget is `--memory`, else `EVERYGRAPH_MEMORY`, else the default, and the plan
+/// says which (`docs/api-sketch.md` § 2.4, `docs/ux-contract.md` § 3.4); a variable that
+/// is not a size is a usage error.
+#[test]
+fn the_budget_comes_from_memory_then_the_environment() {
+    let dir = graph("commands", "environment");
+    let plan = |args: &[&str], env: &[(&str, &str)]| {
+        let out = run_with(&dir, args, env);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        document(&out)["budget"].clone()
+    };
+    let explain = ["explain", "components", "g.eg", "--json"];
+    let env = [("EVERYGRAPH_MEMORY", "1GB")];
+    let budget = plan(&explain, &env);
+    assert_eq!(budget["memory_bytes"], 1_000_000_000_u64, "{budget}");
+    assert_eq!(budget["memory_from"], "environment", "{budget}");
+    // The text names where the budget came from (E8), and a node as it was typed.
+    let out = run_with(&dir, &["explain", "bfs", "g.eg", "a"], &env);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "Plan for bfs() on g.eg - source a", "{text}");
+    assert!(lines[1].ends_with(" budget (EVERYGRAPH_MEMORY)"), "{text}");
+    let out = run_with(&dir, &["explain", "bfs", "g.eg", "a", "--json"], &env);
+    assert_eq!(document(&out)["parameters"]["source"], "a");
+    let given = [&explain[..], &["--memory", "2GB"]].concat();
+    let budget = plan(&given, &env);
+    assert_eq!(budget["memory_bytes"], 2_000_000_000_u64, "{budget}");
+    assert_eq!(budget["memory_from"], "argument", "{budget}");
+    assert_eq!(plan(&explain, &[])["memory_from"], "default");
+    std::fs::write(dir.join("e.txt"), EDGES).unwrap();
+    let out = run_with(&dir, &["ingest", "e.txt", "--dry-run"], &env);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).contains("  budget    1.0 GB memory (EVERYGRAPH_MEMORY)\n"),
+        "{}",
+        stdout(&out)
+    );
+    // Below the smallest budget of a run, the run is refused before any work.
+    let out = run_with(
+        &dir,
+        &["run", "pagerank", "g.eg"],
+        &[("EVERYGRAPH_MEMORY", "1MB")],
+    );
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    // `info` and `verify` take no `--memory`: the way forward of a budget that is too
+    // small for them types the variable.
+    for args in [
+        &["info", "g.eg", "--json"][..],
+        &["verify", "g.eg", "--deep", "--json"],
+    ] {
+        let out = run_with(&dir, args, &[("EVERYGRAPH_MEMORY", "1MB")]);
+        assert_eq!(out.status.code(), Some(4), "{args:?}: {}", stderr(&out));
+        let doc = document(&out);
+        let way = doc["ways_forward"][0]["command"].as_str().unwrap();
+        assert!(way.starts_with("EVERYGRAPH_MEMORY="), "{args:?}: {doc}");
+    }
+    for args in [
+        &explain[..],
+        &["info", "g.eg", "--json"],
+        &["verify", "g.eg", "--json"],
+    ] {
+        let out = run_with(&dir, args, &[("EVERYGRAPH_MEMORY", "lots")]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+        let doc = document(&out);
+        assert_eq!(
+            doc["message"],
+            "EVERYGRAPH_MEMORY=lots is not a size, such as 8GB."
+        );
+    }
+}
+
+/// `info`, `verify` and `export` check their reserve first (P-21: the process, their
+/// threads and the page tables of the mapped file), as `run` checks the process's part:
+/// every budget below it is refused with that exact figure, whatever the budget, not
+/// with the budget plus the step that failed. These commands do not plan: the reserve is
+/// a least, so the refusal names no smallest budget (M-5), and its way says "at least".
+/// On one thread the words are those of the process's reserve (E11 of
+/// `design/preview/explain.md`); on several, the reserve is said with its threads, and
+/// one thread is the first way. From the reserve on the command is past it: it fails at
+/// a step and names a budget above the one it had, or it completes; from the first
+/// budget that completes, every larger one completes.
+#[test]
+fn info_export_and_verify_check_their_reserve_first() {
+    let dir = dir("commands", "reserve");
+    // 40,000 nodes: an open graph of some hundred kB, above the rounding of a budget.
+    let n = 40_000_u64;
+    let text: String = (0..n)
+        .map(|i| format!("{} {}\n", i * 63, (i * 7 + 1) % n * 63))
+        .collect();
+    std::fs::write(dir.join("g.txt"), text).unwrap();
+    let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let mapped = std::fs::metadata(dir.join("g.eg")).unwrap().len();
+    let reserve = |threads| everygraph_core::reserve(threads, mapped, 0);
+    let process = everygraph_core::PROCESS_RESERVE;
+    let export = ["export", "g.eg", "--out", "e.csv", "--overwrite", "--json"];
+    for (args, threads, by_variable) in [
+        (&["info", "g.eg", "--json"][..], 1, true),
+        (&["verify", "g.eg", "--deep", "--json"], 1, true),
+        (&[&export[..], &["--threads", "3"]].concat(), 3, false),
+        (&[&export[..], &["--threads", "1"]].concat(), 1, false),
+    ] {
+        let at = |budget: u64| {
+            let budget = budget.to_string();
+            if by_variable {
+                run_with(&dir, args, &[("EVERYGRAPH_MEMORY", &budget)])
+            } else {
+                run(&dir, &[args, &["--memory", &budget]].concat())
+            }
+        };
+        let needs = reserve(threads);
+        for budget in [1, 1_000_000, process - 1, process, process + 1, needs - 1] {
+            let out = at(budget);
+            let what = format!("{args:?} at {budget}");
+            assert_eq!(out.status.code(), Some(4), "{what}: {}", stderr(&out));
+            let doc = document(&out);
+            assert!(doc["smallest_budget_bytes"].is_null(), "{what}: {doc}");
+            assert_eq!(doc["needs_bytes"], needs, "{what}: {doc}");
+            assert_eq!(doc["step"], "the process itself", "{what}: {doc}");
+            assert_eq!(doc["budget_bytes"], budget, "{what}: {doc}");
+            assert_eq!(doc["changed"], false, "{what}: {doc}");
+            let why = doc["why"].as_str().unwrap();
+            assert!(!why.contains("was left"), "{what}: {doc}");
+            let way = &doc["ways_forward"][0];
+            let typed = way["command"].as_str().unwrap();
+            if threads == 1 {
+                assert!(why.contains(" for the process itself."), "{what}: {doc}");
+                let option = if by_variable {
+                    "EVERYGRAPH_MEMORY="
+                } else {
+                    "--memory "
+                };
+                assert!(typed.starts_with(option), "{what}: {doc}");
+                assert!(way["note"].as_str().unwrap().starts_with("at least this"));
+                assert_eq!(way["needs_bytes"], needs, "{what}: {doc}");
+                continue;
+            }
+            // Several threads: their reserve, and one thread first.
+            assert!(
+                why.contains(" for the process's reserve on 3 threads.")
+                    && !why.contains("process itself"),
+                "{what}: {doc}"
+            );
+            assert_eq!(way["needs_bytes"], reserve(1), "{what}: {doc}");
+            if budget >= reserve(1) {
+                assert_eq!(typed, "--threads 1", "{what}: {doc}");
+            } else {
+                assert!(
+                    typed.starts_with("--memory ") && typed.ends_with(" --threads 1"),
+                    "{what}: {doc}"
+                );
+            }
+            assert_eq!(
+                doc["ways_forward"][1]["needs_bytes"], needs,
+                "{what}: {doc}"
+            );
+        }
+        // Past the reserve: each failed step names more than the budget had, and the
+        // budgets it names lead to one that completes.
+        let (mut budget, mut steps) = (needs, 0);
+        let completes = loop {
+            let out = at(budget);
+            if out.status.code() == Some(0) {
+                break budget;
+            }
+            let what = format!("{args:?} at {budget}");
+            assert_eq!(out.status.code(), Some(4), "{what}: {}", stderr(&out));
+            let doc = document(&out);
+            assert_ne!(doc["step"], "the process itself", "{what}: {doc}");
+            assert!(doc["smallest_budget_bytes"].is_null(), "{what}: {doc}");
+            let more = doc["ways_forward"][0]["needs_bytes"].as_u64().unwrap();
+            assert!(more > budget, "{what}: {doc}");
+            budget = more;
+            steps += 1;
+            assert!(steps < 64, "{args:?}: no budget completes below {budget}");
+        };
+        assert!(steps > 0, "{args:?}: completes at its reserve");
+        for budget in [completes + 1, completes + 4096, 2 * completes, 1 << 30] {
+            let out = at(budget);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{args:?} at {budget}: {}",
+                stderr(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_parameters_of_a_result_are_typed_as_given() {
+    let dir = graph("commands", "parameters");
+    let doc = document(&run(
+        &dir,
+        &["run", "pagerank", "g.eg", "--json", "--max-iter", "50"],
+    ));
+    let p = &doc["meta"]["parameters"];
+    assert_eq!(p["max_iter"], 50, "{p}");
+    assert!(p["max_iter"].is_u64(), "{p}");
+    assert_eq!(p["damping"], 0.85);
+    assert_eq!(p["precision"], "full");
+    let doc = document(&run(&dir, &["run", "bfs", "g.eg", "c", "--json"]));
+    assert_eq!(
+        doc["meta"]["parameters"]["source"], "c",
+        "the identifier typed"
+    );
+}
+
+#[test]
+fn numbers_out_of_range_are_said_in_sentences() {
+    let dir = graph("commands", "numbers");
+    for (args, said) in [
+        (
+            &["run", "pagerank", "g.eg", "--tol", "-1"][..],
+            "--tol must be at least 0, not -1.",
+        ),
+        (
+            &["run", "pagerank", "g.eg", "--damping", "2"],
+            "--damping must be between 0 and 1, not 2.",
+        ),
+        (
+            &["run", "pagerank", "g.eg", "--damping", "abc"],
+            "--damping abc is not a number.",
+        ),
+        (
+            &["run", "pagerank", "g.eg", "--max-iter", "-3"],
+            "--max-iter -3 is not a whole number of at least 0.",
+        ),
+        (
+            &["run", "degrees", "g.eg", "--top", "x"],
+            "--top x is not a whole number of at least 0.",
+        ),
+    ] {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(
+            stderr(&out).starts_with(&format!("error: {said}\n")),
+            "{args:?}: {}",
+            stderr(&out)
+        );
+    }
+}
+
+/// The holders of each stage of a plan document but the opening, by stage, with the
+/// bytes the plan counts for each: its most, or its least when it is elastic or has no
+/// bound.
+fn stages(plan: &Value) -> BTreeMap<String, Vec<(String, u64)>> {
+    let mut stages: BTreeMap<String, Vec<(String, u64)>> = BTreeMap::new();
+    for h in plan["holders"].as_array().unwrap() {
+        let stage = h["stage"].as_str().unwrap();
+        if stage == "opening" {
+            continue;
+        }
+        let planned = match h["most_bytes"].as_u64() {
+            Some(most) if h["elastic"] == false => most,
+            _ => h["least_bytes"].as_u64().unwrap(),
+        };
+        let name = h["name"].as_str().unwrap().to_owned();
+        stages
+            .entry(stage.to_owned())
+            .or_default()
+            .push((name, planned));
+    }
+    stages
+}
+
+/// The most the run of a plan document holds in the ledger beside the open graph: its
+/// largest stage before the stage after the run, without the graph's holder and the
+/// memory outside the ledger.
+fn run_bytes(plan: &Value) -> u64 {
+    stages(plan)
+        .iter()
+        .filter(|(stage, _)| *stage != "result")
+        .map(|(_, holders)| {
+            holders
+                .iter()
+                .filter(|(name, _)| name != "graph indexes" && name != "memory outside the ledger")
+                .map(|(_, bytes)| bytes)
+                .sum()
+        })
+        .max()
+        .unwrap()
+}
+
+/// Every call of the registry, as the JSON usage lists it, on an undirected and a
+/// directed graph: below the smallest budget its plan names it is refused before any
+/// work, and at that budget it runs (#425), its run within what the plan gives it
+/// beside the open graph. A call the graph cannot take is `Unsupported`; a plan without
+/// a bound names no smallest budget.
+#[test]
+fn every_call_runs_at_the_smallest_budget_its_plan_names() {
+    let dir = graph("commands", "smallest");
+    std::fs::write(dir.join("d.txt"), EDGES).unwrap();
+    let out = run(&dir, &["ingest", "d.txt", "--directed"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let usage = document(&run(&dir, &["--json-usage"]));
+    // Enough for the process and the opening of a tiny graph, not for a run.
+    let start = format!("{}", everygraph_core::PROCESS_RESERVE + 100_000);
+    let (mut ran, mut unsupported, mut unbounded) = (0, 0, 0);
+    for op in usage["operations"].as_array().unwrap() {
+        let name = op["name"].as_str().unwrap();
+        let flags = op["flags"].as_array().unwrap().iter();
+        let variants = std::iter::once(None).chain(flags.map(|f| f[1]["option"].as_str()));
+        for flag in variants {
+            for graph in ["g.eg", "d.eg"] {
+                let mut args = vec!["run", name, graph];
+                for p in op["params"].as_array().unwrap() {
+                    if p.get("argument").is_some() {
+                        args.push("a");
+                    }
+                }
+                args.extend(flag);
+                let at = |budget: &str, more: &[&str]| {
+                    let mut all = args.clone();
+                    all.extend(["--memory", budget]);
+                    all.extend(more);
+                    run(&dir, &all)
+                };
+                let out = at(&start, &["--json"]);
+                let doc = document(&out);
+                if out.status.code() == Some(2) {
+                    assert_eq!(doc["error"], "Unsupported", "{args:?}: {doc}");
+                    unsupported += 1;
+                    continue;
+                }
+                assert_eq!(out.status.code(), Some(4), "{args:?}: {}", stderr(&out));
+                // A plan without a bound names a lower bound of what it needs, and no
+                // budget.
+                let Some(smallest) = doc["smallest_budget_bytes"].as_u64() else {
+                    assert!(doc["needs_bytes"].as_u64().is_some(), "{args:?}: {doc}");
+                    unbounded += 1;
+                    continue;
+                };
+                let out = at(&format!("{}", smallest - 1), &[]);
+                assert_eq!(out.status.code(), Some(4), "{args:?}: {}", stderr(&out));
+                let smallest = format!("{smallest}");
+                let plan = document(&at(&smallest, &["--dry-run", "--json"]));
+                let out = at(&smallest, &["--json"]);
+                assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+                // The run is admitted into a budget of its own: it never holds the open
+                // graph, which a run in the graph's budget would.
+                let done = document(&out);
+                if done["cached"] == false {
+                    let peak = done["meta"]["run"]["peak_memory_bytes"].as_u64().unwrap();
+                    assert!(peak <= run_bytes(&plan), "{args:?}: {peak}, {plan}");
+                }
+                ran += 1;
+            }
+        }
+    }
+    assert!(
+        ran >= 2 * 7 && unsupported >= 2,
+        "{ran} ran, {unsupported} unsupported, {unbounded} without a bound"
+    );
+}
+
+/// What a call holds beside its run, at the smallest budget its plan names, on a graph
+/// whose dictionary and printed rows are larger than the slack: the plan counts all the
+/// open graph holds, its dictionary's resident part included, and in a stage after the
+/// run the rows the command prints, beside the result and without the run's working
+/// memory. So the smallest budget is the open graph and the larger of the run and the
+/// rows with the result, not their sum: the call runs at it, with every way of giving
+/// its rows, is refused one byte below, and the process allocates no more beside its
+/// ledger.
+#[test]
+fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
+    use std::sync::Arc;
+
+    use everygraph_core::{Budget, Memory};
+    use everygraph_host::GraphFile;
+
+    // What the process may allocate beyond its ledger: the counted allocator's resolution,
+    // a block below `LARGE_BLOCK` that each thread of the run, and the calling thread,
+    // may hold without handing it back.
+    let slack = |threads: u64| (threads + 1) * everygraph_io::LARGE_BLOCK as u64;
+    let dir = dir("commands", "held");
+    // 40,000 nodes, more than a batch of printed rows, named by integers 63 apart: a
+    // dense dictionary of one bit per integer up to the largest, held in memory whole.
+    let n = 40_000_u64;
+    let text: String = (0..n)
+        .map(|i| format!("{} {}\n", i * 63, (i * 7 + 1) % n * 63))
+        .collect();
+    std::fs::write(dir.join("g.txt"), text).unwrap();
+    let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // What the open graph holds of its budget, opened as the command opens it.
+    let (indexes, held) = {
+        let path = dir.join("g.eg");
+        let budget = Arc::new(Budget::new(u64::MAX));
+        let memory = Memory::from(Arc::clone(&budget));
+        let (handle, map) = everygraph_host::map(&path).unwrap();
+        let file = GraphFile::open(map, Some((path, handle)), &memory).unwrap();
+        let indexes = budget.used();
+        let _dictionary = file.graph().dictionary(&memory).unwrap();
+        (indexes, budget.used())
+    };
+    // What the rows hold while they are printed (`table::printing_bytes`): a batch of
+    // 16,384 rows of 256 bytes, and the order of every row that `--top` ranks.
+    let batch = n.min(1 << 14) * 256;
+    let all = n.to_string();
+    let mut after_the_run = 0;
+    for call in [
+        &["degrees"][..],
+        &["pagerank", "--no-weight"],
+        &["components"],
+    ] {
+        // The rows ranked, the 10 rows of a document, and every row written to a file:
+        // a batch holds the rows the call shows, not every row of the result.
+        for (rows, printed) in [
+            (&["--top", &all][..], batch + 8 * n),
+            (&[], 10 * 256),
+            (&["--out", "rows.csv", "--overwrite"], batch),
+        ] {
+            let what = format!("{call:?} {rows:?}");
+            // A graph file that keeps no result yet.
+            std::fs::remove_file(dir.join("g.eg")).unwrap();
+            let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+            assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+            let at = |budget: &str, more: &[&str]| {
+                let mut args = vec!["run", call[0], "g.eg", "--memory", budget];
+                args.extend(&call[1..]);
+                args.extend(more);
+                run(&dir, &args)
+            };
+            let given = |budget: &str, more: &[&str]| at(budget, &[rows, more].concat());
+            // The run that computes the result and keeps it, then the run that the file
+            // serves, its table as text: each at the smallest budget of its own plan.
+            for computed in [true, false] {
+                let what = format!("{what}, computed: {computed}");
+                let mut refused = document(&given("17MB", &["--json"]));
+                // A budget that cannot open the identifiers names a lower bound of the
+                // budget that can.
+                if refused["smallest_budget_bytes"].is_null() {
+                    let least = refused["ways_forward"][0]["needs_bytes"].as_u64().unwrap();
+                    refused = document(&given(&least.to_string(), &["--json"]));
+                }
+                let smallest = refused["smallest_budget_bytes"]
+                    .as_u64()
+                    .unwrap_or_else(|| panic!("{what}: {refused}"));
+                let below = given(&(smallest - 1).to_string(), &["--json"]);
+                assert_eq!(below.status.code(), Some(4), "{what}: {}", stderr(&below));
+                assert_eq!(
+                    document(&below)["smallest_budget_bytes"],
+                    smallest,
+                    "{what}"
+                );
+                let smallest = smallest.to_string();
+                let dry = [rows, &["--dry-run", "--json"]].concat();
+                let plan = document(&at(&smallest, &dry));
+                let stages = stages(&plan);
+                let graph = &stages[call[0]];
+                let kept = graph.iter().any(|(h, _)| h == "kept result");
+                assert_eq!(kept, !computed, "{what}: {plan}");
+                let (_, counted) = graph.iter().find(|(h, _)| h == "graph indexes").unwrap();
+                // The open graph and its identifiers, and nothing of the rows.
+                assert_eq!(*counted, held, "{what}: {counted} counted, {held} held");
+                // The rows are a holder of the stage after the run, and of no other.
+                let result = &stages["result"];
+                let rows_of = |stage: &[(String, u64)]| {
+                    let rows = stage.iter().find(|(h, _)| h == "rows");
+                    rows.map(|(_, bytes)| *bytes)
+                };
+                assert_eq!(
+                    (rows_of(graph), rows_of(result)),
+                    (None, Some(printed)),
+                    "{what}: {plan}"
+                );
+                // The smallest budget is the larger stage, each with the memory outside
+                // the ledger that the plan counts beside it.
+                let total = |stage: &[(String, u64)]| stage.iter().map(|(_, b)| b).sum::<u64>();
+                let peak = plan["estimate"]["peak_memory_bytes"]["value"].as_u64();
+                let larger = total(graph).max(total(result));
+                assert_eq!(peak, Some(larger), "{what}: {plan}");
+                assert_eq!(smallest, larger.to_string(), "{what}: {plan}");
+                after_the_run += u64::from(total(result) > total(graph));
+                // As text, a pipe gets every row: the same rows only where the call
+                // names them.
+                let text = !computed && !rows.is_empty();
+                let out = given(&smallest, if text { &[] } else { &["--json"] });
+                assert_eq!(out.status.code(), Some(0), "{what}: {}", stderr(&out));
+                if !computed && !text {
+                    assert_eq!(document(&out)["cached"], true, "{what}");
+                    continue;
+                }
+                if !computed {
+                    let lines = if rows.first() == Some(&"--out") {
+                        0
+                    } else {
+                        n + 1
+                    };
+                    assert_eq!(stdout(&out).lines().count() as u64, lines, "{what}");
+                    continue;
+                }
+                let done = document(&out);
+                assert_eq!(done["cached"], false, "{what}");
+                // A document holds the rows asked for with `--top`, else the first 10.
+                let returned = if rows.first() == Some(&"--top") {
+                    n
+                } else {
+                    10
+                };
+                assert_eq!(done["rows_returned"], returned, "{what}");
+                let run = &done["meta"]["run"];
+                let untracked = run["untracked_peak_bytes"].as_u64().unwrap();
+                let slack = slack(run["threads"].as_u64().unwrap());
+                // A dictionary the plan left out would not fit the slack.
+                assert!(
+                    held - indexes > slack,
+                    "a dictionary of {} bytes",
+                    held - indexes
+                );
+                assert!(
+                    untracked <= slack,
+                    "{what}: {untracked} bytes beyond the ledger"
+                );
+                let peak = run["peak_memory_bytes"].as_u64().unwrap();
+                assert!(peak <= run_bytes(&plan), "{what}: {peak}, {plan}");
+            }
+        }
+    }
+    // Piped as text, every row is shown: the plan counts a whole batch, and the smallest
+    // budget its refusal types holds them.
+    let piped = |budget: &str| run(&dir, &["run", "degrees", "g.eg", "--memory", budget]);
+    let refused = piped("19MB");
+    assert_eq!(refused.status.code(), Some(4), "{}", stderr(&refused));
+    let text = stderr(&refused);
+    let typed = text
+        .lines()
+        .find(|l| l.contains("the smallest budget that works"))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .unwrap_or_else(|| panic!("{text}"));
+    let shown = piped(typed);
+    assert_eq!(shown.status.code(), Some(0), "{}", stderr(&shown));
+    assert_eq!(stdout(&shown).lines().count() as u64, n + 1);
+    let in_a_document = document(&run(
+        &dir,
+        &["run", "degrees", "g.eg", "--memory", "19MB", "--json"],
+    ));
+    let (whole, ten) = (
+        everygraph_host::text::parse_size(typed).unwrap(),
+        in_a_document["smallest_budget_bytes"].as_u64().unwrap(),
+    );
+    assert!(
+        whole >= ten + batch - 10 * 256,
+        "{whole} for every row, {ten} for 10"
+    );
+    // The rows with the result are above the run's own memory in some of these calls,
+    // and below it in none would leave the stage unchecked.
+    assert!(
+        after_the_run >= 3,
+        "{after_the_run} calls whose peak is after the run"
+    );
+}
+
+/// A second writer on a graph file is refused, and nothing waits (`design/DECISIONS.md`,
+/// 2026-11-26): the command prints its result, says that it could not keep it and why,
+/// and a later run keeps it.
+#[test]
+fn a_result_is_printed_at_once_when_another_writer_holds_the_file() {
+    let dir = graph("commands", "busy");
+    let writer = everygraph_io::FileSink::open(dir.join("g.eg")).unwrap();
+    let out = run(&dir, &["run", "kcore", "g.eg", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let doc = document(&out);
+    assert_eq!(doc["rows_returned"], 8);
+    assert_eq!(doc["stored_in"], Value::Null);
+    let said = stderr(&out);
+    assert!(
+        said.contains("The result could not be kept in g.eg.")
+            && said.contains("run again once it has finished"),
+        "{said}"
+    );
+    drop(writer);
+    let doc = document(&run(&dir, &["run", "kcore", "g.eg", "--json"]));
+    assert_eq!(
+        (&doc["cached"], &doc["stored_in"]),
+        (&Value::Bool(false), &Value::from("g.eg"))
+    );
+    assert_eq!(
+        document(&run(&dir, &["run", "kcore", "g.eg", "--json"]))["cached"],
+        true
+    );
+}
+
+/// `everygraph_host::keep`, which the command line and Python share, refuses a file that
+/// another writer holds at once: it does not wait for the writer to let go.
+#[test]
+fn keeping_a_result_never_waits_for_another_writer() {
+    use std::sync::{Arc, mpsc};
+
+    use everygraph_core::{Budget, Memory};
+    use everygraph_engine::planner::{self, Request};
+    use everygraph_engine::run::{self as engine, Session};
+    use everygraph_host::{GraphFile, Parts};
+
+    let dir = graph("commands", "busy-now");
+    let path = dir.join("g.eg");
+    let budget = Arc::new(Budget::new(u64::MAX));
+    let memory = Memory::from(Arc::clone(&budget));
+    let (handle, map) = everygraph_host::map(&path).unwrap();
+    let file = GraphFile::open(map, Some((path.clone(), handle)), &memory).unwrap();
+    let op = everygraph_engine::call("degrees", []).unwrap();
+    let parts = Parts::of(&file, None, &op, &memory).unwrap();
+    let root = planner::process_ledger(1 << 40, everygraph_io::PAGES).unwrap();
+    let mut session = Session::new();
+    let machine = everygraph_host::machine(None);
+    let own = budget.used();
+    let plan = parts
+        .plan(&op, &session, Request::default(), (&root, own), &machine)
+        .unwrap();
+    let grant = plan.admit(&root, &mut session).unwrap();
+    let output = engine::execute(
+        grant.plan(),
+        &parts.lists(),
+        &grant.memory(),
+        &mut session,
+        &|_| {},
+        None,
+    )
+    .unwrap();
+    let (taken, held) = mpsc::channel();
+    let (returned, done) = mpsc::channel::<()>();
+    // The other writer holds the file until `keep` returns: a `keep` that waited for it
+    // would be kept after the minute, and the assertion below would fail.
+    let other = std::thread::spawn(move || {
+        let writer = everygraph_io::FileSink::open(&path).unwrap();
+        taken.send(()).unwrap();
+        let _ = done.recv_timeout(std::time::Duration::from_secs(60));
+        drop(writer);
+    });
+    held.recv().unwrap();
+    let kept = everygraph_host::keep(&file, &op, &output, None, &grant.memory());
+    returned.send(()).unwrap();
+    other.join().unwrap();
+    let why = kept.unwrap_err();
+    // On Windows the system refuses the second open itself (the file is opened without
+    // sharing), so the refusal names another program; elsewhere the sink's own lock
+    // names this process. Either way it comes at once, not after the writer lets go.
+    assert!(
+        why.contains("another sink of this process is writing it")
+            || (cfg!(windows) && why.contains("another program has this file open")),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_stored_result_without_one_value_per_node_is_not_served() {
+    use everygraph_format::container::{Container, Provenance, Writer};
+    let dir = graph("commands", "length");
+    let path = dir.join("g.eg");
+    // A result of the right key but of 3 values, where the graph has 8 nodes: what a
+    // result of another graph committed to this file would look like.
+    let sink = everygraph_io::FileSink::open(&path).unwrap();
+    let mut writer = Writer::update(sink).unwrap();
+    let degrees = everygraph_engine::call("degrees", []).unwrap();
+    let key =
+        everygraph_engine::run::key(&degrees, writer.graph_identity().unwrap(), false).unwrap();
+    writer
+        .add_result(&key, &Provenance::default(), &[7_u32, 7, 7])
+        .unwrap();
+    writer.commit().unwrap();
+    drop(writer);
+    let file = Container::open(everygraph_io::MmapSource::open(&path).unwrap()).unwrap();
+    assert_eq!(file.results().unwrap().len(), 1);
+    drop(file);
+    let doc = document(&run(
+        &dir,
+        &["run", "degrees", "g.eg", "--json", "--top", "100"],
+    ));
+    assert_eq!(doc["cached"], false, "{doc}");
+    assert_eq!(doc["rows_total"], 8);
+    assert!(
+        doc["rows"].as_array().unwrap().iter().all(|r| r[1] != 7),
+        "{doc}"
+    );
+}
+
+/// The standard output of the command run with `args` in `dir`, its exit status and
+/// the most anonymous memory it held, sampled from `/proc` (the mapped graph file is the
+/// page cache's).
+#[cfg(target_os = "linux")]
+fn anonymous_peak(dir: &Path, args: &[&str]) -> (Vec<u8>, Option<i32>, u64) {
+    use std::io::Read;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_everygraph"))
+        .current_dir(dir)
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = format!("/proc/{}/status", child.id());
+    let mut peak = 0_u64;
+    let mut out = Vec::new();
+    let mut stdout = child.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        stdout.read_to_end(&mut out).unwrap();
+        out
+    });
+    while child.try_wait().unwrap().is_none() {
+        if let Ok(s) = std::fs::read_to_string(&status) {
+            let anon = |key: &str| {
+                s.lines()
+                    .find(|l| l.starts_with(key))
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .and_then(|kb| kb.parse::<u64>().ok())
+                    .unwrap_or(0)
+            };
+            peak = peak.max(anon("RssAnon:") * 1024);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let out = reader.join().unwrap();
+    (out, child.wait().unwrap().code(), peak)
+}
+
+/// A table far longer than the rows in flight, piped and as the rows of the result
+/// document, is printed within the budget.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_piped_table_is_printed_within_the_budget() {
+    let dir = dir("commands", "piped-budget");
+    // A path of 400,000 nodes: its table in text is far more than the rows in flight.
+    let mut text = String::new();
+    for i in 0..400_000_u32 {
+        text.push_str(&format!("{i} {}\n", i + 1));
+    }
+    std::fs::write(dir.join("p.txt"), text).unwrap();
+    assert_eq!(
+        run(&dir, &["ingest", "p.txt", "--undirected"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let piped = ["run", "degrees", "p.eg", "-m", "60MB", "-t", "1"];
+    let (out, status, peak) = anonymous_peak(&dir, &piped);
+    assert_eq!(status, Some(0));
+    assert_eq!(out.iter().filter(|&&b| b == b'\n').count(), 400_002);
+    assert!(
+        peak < 60_000_000,
+        "{peak} bytes of anonymous memory, budget 60 MB"
+    );
+    // Every row in the result document, ranked.
+    let json = [&piped[..], &["--json", "--top", "400001"]].concat();
+    let (out, status, peak) = anonymous_peak(&dir, &json);
+    assert_eq!(status, Some(0));
+    let doc: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(doc["rows"].as_array().unwrap().len(), 400_001);
+    assert!(
+        peak < 60_000_000,
+        "{peak} bytes of anonymous memory, budget 60 MB"
+    );
+}
+
+#[test]
+fn identifiers_that_need_quoting_round_trip_through_csv_and_json() {
+    let dir = dir("commands", "quoting");
+    let names = ["a,b", "c\"d", "e\\f", "x y"];
+    let mut text = String::from("from\tto\n");
+    text.push_str(&format!(
+        "{}\t{}\n{}\t{}\n",
+        names[0], names[1], names[2], names[3]
+    ));
+    std::fs::write(dir.join("q.tsv"), text).unwrap();
+    let out = run(
+        &dir,
+        &["ingest", "q.tsv", "--ids", "string", "--undirected"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        run(&dir, &["run", "degrees", "q.eg", "-o", "d.csv"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        run(&dir, &["run", "degrees", "q.eg", "-o", "d.json"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let csv = std::fs::read_to_string(dir.join("d.csv")).unwrap();
+    let mut seen = BTreeSet::new();
+    for line in csv.lines().skip(1) {
+        let (node, degree) = line.rsplit_once(',').unwrap();
+        let node = match node.strip_prefix('"').and_then(|n| n.strip_suffix('"')) {
+            Some(quoted) => quoted.replace("\"\"", "\""),
+            None => node.to_owned(),
+        };
+        assert_eq!(degree, "1");
+        seen.insert(node);
+    }
+    assert_eq!(seen, names.iter().map(|n| (*n).to_owned()).collect());
+    let json: Value = serde_json::from_slice(&std::fs::read(dir.join("d.json")).unwrap()).unwrap();
+    let from_json: BTreeSet<String> = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["node"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(from_json, seen);
+}
+
+/// The graph `name` of `dir` with three nodes, keyed `keys` from a column of type
+/// `column`, and one edge between the first two.
+fn keyed_graph(
+    dir: &Path,
+    name: &str,
+    column: everygraph_ingest::ids::ColumnType,
+    keys: [everygraph_ingest::ids::Key<'static>; 3],
+) -> std::path::PathBuf {
+    use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
+    use everygraph_format::adjacency::encode;
+    use everygraph_format::container::{Kind, Provenance, Writer};
+    use everygraph_format::identity;
+    use everygraph_ingest::ids::{
+        BuildOptions, ColumnType, DictionaryError, Key, KeySource, MemoryScratch, build_dictionary,
+    };
+    struct Keys(ColumnType, [Key<'static>; 3]);
+    impl KeySource for Keys {
+        fn column(&self) -> ColumnType {
+            self.0
+        }
+        fn chunks(&self) -> usize {
+            1
+        }
+        fn read_chunk(
+            &self,
+            _: usize,
+            f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+        ) -> Result<(), DictionaryError> {
+            for (i, k) in self.1.iter().enumerate() {
+                f(i as u64, *k)?;
+            }
+            Ok(())
+        }
+    }
+    let e = encode(&[0, 1, 2, 2], &[1, 0]).unwrap();
+    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+    let mut record = Provenance {
+        engine: "everygraph test".into(),
+        operation: "ingest".into(),
+        parameters: [
+            ("directed", "false"),
+            ("self_loops", "drop"),
+            ("counts.edges", "1"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .into_iter()
+        .collect(),
+        ..Provenance::default()
+    };
+    for (name, kind, bytes) in [
+        ("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index),
+        ("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data),
+    ] {
+        w.add_section(name, kind, bytes, None).unwrap();
+    }
+    // The graph identity, as the build records it.
+    let digests = identity::compute(w.sink(), w.entries(), false, &Memory::unlimited());
+    record.parameters.extend(digests.unwrap().parameters());
+    w.add_provenance("provenance/ingest", &record).unwrap();
+    for name in ["adjacency.out.index", "adjacency.out.data"] {
+        w.set_provenance(name, Some("provenance/ingest")).unwrap();
+    }
+    let budget = Budget::unlimited();
+    let built = build_dictionary(
+        &Keys(column, keys),
+        &BuildOptions::default(),
+        &budget,
+        &MemoryScratch,
+    )
+    .unwrap();
+    for (name, section) in built.dictionary.sections() {
+        let mut bytes = vec![0; usize::try_from(section.len()).unwrap()];
+        section.read_at(0, &mut bytes).unwrap();
+        w.add_section(name, Kind::ID_DICTIONARY, &bytes, None)
+            .unwrap();
+    }
+    w.commit().unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, w.into_sink().into_inner()).unwrap();
+    path
+}
+
+/// A graph whose identifiers are signed integers: the dictionary of a signed column.
+fn signed_graph(dir: &Path) -> std::path::PathBuf {
+    use everygraph_ingest::ids::{ColumnType, Key};
+    keyed_graph(
+        dir,
+        "s.eg",
+        ColumnType::Int { bits: 64 },
+        [Key::Int(-5), Key::Int(3), Key::Int(-1)],
+    )
+}
+
+#[test]
+fn piped_values_with_tabs_and_newlines_round_trip() {
+    use everygraph_ingest::ids::{ColumnType, Key};
+    let dir = dir("commands", "piped-escape");
+    let names = ["a\tb\nc", "d\\t\re", "plain"];
+    keyed_graph(&dir, "e.eg", ColumnType::Utf8, names.map(Key::from));
+    let out = run(&dir, &["run", "degrees", "e.eg"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    let unescape = |field: &str| {
+        let mut value = String::new();
+        let mut chars = field.chars();
+        while let Some(c) = chars.next() {
+            value.push(if c == '\\' {
+                match chars.next() {
+                    Some('t') => '\t',
+                    Some('n') => '\n',
+                    Some('r') => '\r',
+                    Some('\\') => '\\',
+                    other => panic!("{other:?} after a backslash in {field:?}"),
+                }
+            } else {
+                c
+            });
+        }
+        value
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let width = lines[0].split('\t').count();
+    assert_eq!(lines.len(), 1 + names.len(), "{text:?}");
+    let mut seen = BTreeSet::new();
+    for line in &lines[1..] {
+        let fields: Vec<&str> = line.split('\t').collect();
+        assert_eq!(fields.len(), width, "{line:?}");
+        seen.insert(unescape(fields[0]));
+    }
+    assert_eq!(seen, names.iter().map(|n| (*n).to_owned()).collect());
+}
+
+#[test]
+fn signed_identifiers_stay_signed_integers() {
+    let dir = dir("commands", "signed");
+    signed_graph(&dir);
+    let doc = document(&run(&dir, &["run", "degrees", "s.eg", "--json"]));
+    schema::check("result", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
+    let nodes: BTreeSet<i64> = doc["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r[0].as_i64().unwrap())
+        .collect();
+    assert_eq!(nodes, BTreeSet::from([-5, -1, 3]), "{doc}");
+    assert_eq!(
+        run(&dir, &["run", "degrees", "s.eg", "-o", "d.csv"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let csv = std::fs::read_to_string(dir.join("d.csv")).unwrap();
+    assert!(csv.lines().any(|l| l.starts_with("-5,")), "{csv}");
+    assert_eq!(
+        run(&dir, &["run", "degrees", "s.eg", "-o", "d.parquet"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let file = std::fs::File::open(dir.join("d.parquet")).unwrap();
+    let batch = parquet::arrow::arrow_reader::ParquetRecordBatchReader::try_new(file, 16)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        batch.schema().field(0).data_type(),
+        &arrow_schema::DataType::Int64
+    );
+}
+
+/// Runs `args` in a pseudo-terminal through util-linux `script`, with `env`; returns
+/// what the terminal showed, or `None` where `script` is not there.
+fn in_terminal(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
+    let command = std::iter::once(env!("CARGO_BIN_EXE_everygraph"))
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let out = Command::new("script")
+        .current_dir(dir)
+        .args(["-q", "-e", "-c", &command, "/dev/null"])
+        .envs(env.iter().copied())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[test]
+fn progress_is_plain_in_a_terminal_under_term_dumb_and_with_progress_plain() {
+    let dir = dir("commands", "terminal");
+    std::fs::write(dir.join("g.txt"), EDGES).unwrap();
+    let ingest = ["ingest", "g.txt", "--undirected", "--overwrite"];
+    let utf8 = [("LANG", "C.UTF-8"), ("TERM", "xterm-256color")];
+    let Some(bars) = in_terminal(&dir, &ingest, &utf8) else {
+        eprintln!("no `script` here: the terminal test did not run");
+        return;
+    };
+    assert!(bars.contains('█'), "a terminal shows bars: {bars}");
+    let mut plain_args = ingest.to_vec();
+    plain_args.push("--progress=plain");
+    let dumb = [("LANG", "C.UTF-8"), ("TERM", "dumb")];
+    for (args, env) in [(&ingest[..], &dumb[..]), (&plain_args[..], &utf8[..])] {
+        let shown = in_terminal(&dir, args, env).unwrap();
+        let progress: Vec<&str> = shown
+            .lines()
+            .filter(|l| {
+                ["  reading", "  identifiers", "  building", "  checking"]
+                    .iter()
+                    .any(|p| l.starts_with(p))
+            })
+            .collect();
+        assert_eq!(progress.len(), 4, "{shown}");
+        for line in progress {
+            assert!(line.is_ascii() && !line.contains('#'), "{line:?}");
+            assert!(
+                !line.trim_end_matches('\r').contains('\r'),
+                "nothing is redrawn: {line:?}"
+            );
+            assert!(!line.contains('\u{1b}'), "{line:?}");
+        }
+    }
+}
+
+/// `text` with what changes from run to run masked: times, dates and ages; and the
+/// size of a kept result: in a plan its pages, which change from platform to platform
+/// (`paged`), and in `info` its bytes, which hold the figures of its run (the threads,
+/// the memory, the nanoseconds) in as many digits as they take.
+fn masked(text: &str) -> String {
+    let mut out = String::new();
+    let mut computed = false;
+    for line in text.lines() {
+        let line = &paged(line);
+        computed = line == "  computed so far" || (computed && line.starts_with("    "));
+        let mut words: Vec<String> = Vec::new();
+        let tokens: Vec<&str> = line.split(' ').collect();
+        let mut sized = false;
+        let mut i = 0;
+        while i < tokens.len() {
+            let t = tokens[i];
+            let unit = tokens.get(i + 1).copied().unwrap_or("");
+            if computed && !sized && t.parse::<f64>().is_ok() && ["B", "kB", "MB"].contains(&unit) {
+                words.push("<kept>".into());
+                sized = true;
+                i += 2;
+                continue;
+            }
+            if t.parse::<f64>().is_ok() && ["ms", "s", "min", "h"].contains(&unit) {
+                words.push("<time>".into());
+                i += 2;
+                while tokens.get(i).is_some_and(|t| t.parse::<f64>().is_ok())
+                    && ["s", "min"].contains(&tokens.get(i + 1).copied().unwrap_or(""))
+                {
+                    i += 2;
+                }
+                continue;
+            }
+            if t.len() == 10 && t.as_bytes()[4] == b'-' && t.as_bytes()[7] == b'-' {
+                words.push("<date>".into());
+            } else if t == "just" && unit == "now" {
+                words.push("<age>".into());
+                i += 1;
+            } else {
+                words.push(t.to_owned());
+            }
+            i += 1;
+        }
+        out.push_str(words.join(" ").trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// `line` with the size of a kept result, or of the result in the stage after the run,
+/// masked, right-aligned where the figure ends. The plan counts the most that the pages
+/// of the result's arrays hold beyond their bytes (one page less one byte per array):
+/// 4 KiB pages on Linux x86-64, 16 KiB on macOS arm64, none on Windows, where the
+/// heap's rounding is not counted.
+fn paged(line: &str) -> String {
+    let mut parts = line.rsplitn(3, ' ');
+    let (Some(unit), Some(figure), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
+        return line.to_owned();
+    };
+    let result = line.trim_start().split("  ").next() == Some("result");
+    if !(line.contains("kept result") || result)
+        || !["B", "kB", "MB", "GB"].contains(&unit)
+        || figure.parse::<f64>().is_err()
+    {
+        return line.to_owned();
+    }
+    // The bound's sign moves with the figure's width, so it goes into the mask.
+    let rest = rest.trim_end();
+    let (label, mask) = match ["<=", "≤"].iter().find(|s| rest.ends_with(**s)) {
+        Some(sign) => (
+            rest[..rest.len() - sign.len()].trim_end(),
+            format!("{sign} <paged>"),
+        ),
+        None => (rest, "<paged>".to_owned()),
+    };
+    // A step's column is as wide as its figure: its mask is two spaces after the label.
+    let step = line.starts_with("  1  ");
+    let pad = if step {
+        mask.chars().count() + 2
+    } else {
+        (line.chars().count() - label.chars().count()).max(mask.chars().count() + 1)
+    };
+    format!("{label}{mask:>pad$}")
+}
+
+/// Compares `md` with the stored transcripts `name`, which `EVERYGRAPH_BLESS=1`
+/// writes again, and checks them against the terminal rules.
+fn golden(name: &str, md: &str) {
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(name);
+    if std::env::var_os("EVERYGRAPH_BLESS").is_some() {
+        std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
+        std::fs::write(&golden, md).unwrap();
+    }
+    // A checkout may have written the file with CRLF line ends (Windows).
+    let stored = std::fs::read_to_string(&golden)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    assert_eq!(
+        md, stored,
+        "run with EVERYGRAPH_BLESS=1 to write the new transcripts"
+    );
+    let checker =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/tools/check_transcripts.py");
+    if let Ok(out) = Command::new("python3").arg(&checker).arg(&golden).output() {
+        assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    }
+}
+
+const PREAMBLE: &str = "# Golden transcripts of the command\n\nWritten by `tests/all/commands.rs` \
+     (`EVERYGRAPH_BLESS=1` writes them again); checked by\n\
+     `docs/tools/check_transcripts.py`. Times, dates, ages and the sizes of kept\n\
+     results (page rounding, the figures of their runs) are masked.\n";
+
+#[test]
+fn golden_transcripts() {
+    let dir = graph("commands", "golden");
+    let sessions: &[&[&str]] = &[
+        &["run", "components", "g.eg"],
+        &["run", "pagerank", "g.eg", "--top", "3"],
+        &["run", "pagerank", "g.eg", "--top", "3"],
+        &["run", "kcore", "g.eg", "--out", "core.csv"],
+        &["run", "bfs", "g.eg", "a", "--top", "4"],
+        &["run", "bfs", "g.eg", "zz"],
+        &["info", "g.eg"],
+        &["export", "g.eg", "--out", "edges.csv", "--topology-only"],
+        &["compact", "g.eg"],
+        &["run", "pagerank", "g.eg", "--max-hops", "3"],
+        &["explain", "components", "g.eg", "--memory", "1GB"],
+    ];
+    let mut md = format!("{PREAMBLE}Piped: standard output, then standard error.\n");
+    for args in sessions {
+        let out = run(&dir, args);
+        md.push_str(&format!("\n```console\n$ everygraph {}\n", args.join(" ")));
+        md.push_str(&masked(&stdout(&out)));
+        md.push_str(&masked(&stderr(&out)));
+        md.push_str(&format!("$ echo $?\n{}\n```\n", out.status.code().unwrap()));
+    }
+    golden("piped.md", &md);
+
+    // On a terminal, with TERM=dumb: no colour, Unicode, aligned tables (§ 5.3).
+    let terminal: &[&[&str]] = &[
+        &["run", "pagerank", "g.eg", "--top", "3"],
+        &["run", "bfs", "g.eg", "a"],
+        &["info", "g.eg"],
+        &["explain", "components", "g.eg", "--memory", "1GB"],
+    ];
+    let env = [("LANG", "C.UTF-8"), ("TERM", "dumb")];
+    let mut md = format!("{PREAMBLE}On a terminal under `TERM=dumb`: no colour.\n");
+    for args in terminal {
+        let Some(shown) = in_terminal(&dir, args, &env) else {
+            eprintln!("no `script` here: the terminal transcripts were not checked");
+            return;
+        };
+        md.push_str(&format!("\n```console\n$ everygraph {}\n", args.join(" ")));
+        md.push_str(&masked(&shown.replace('\r', "")));
+        md.push_str("```\n");
+    }
+    golden("terminal.md", &md);
+}
+
+#[test]
+fn a_reader_that_closes_the_pipe_ends_the_command_quietly() {
+    use std::io::Read;
+    let dir = dir("commands", "closed-pipe");
+    let mut text = String::new();
+    for i in 0..100_000_u32 {
+        text.push_str(&format!("{i} {}\n", i + 1));
+    }
+    std::fs::write(dir.join("p.txt"), text).unwrap();
+    assert_eq!(
+        run(&dir, &["ingest", "p.txt", "--undirected"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_everygraph"))
+        .current_dir(&dir)
+        .args(["run", "degrees", "p.eg"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // As `head -1` does: read the first line, then close the pipe.
+    let mut first = [0_u8; 64];
+    let n = child.stdout.take().unwrap().read(&mut first).unwrap();
+    assert!(n > 0);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(out.stderr.is_empty(), "{}", stderr(&out));
+}
+
+/// A run whose counted work reaches `B_PLAN` prints its plan block and then its phase
+/// line on standard error, as Python does; a short one prints neither (P-3).
+#[test]
+fn a_long_run_prints_its_plan_block_first() {
+    let dir = graph("commands", "long");
+    let short = run(&dir, &["run", "pagerank", "g.eg", "--memory", "1GB"]);
+    assert_eq!(short.status.code(), Some(0), "{}", stderr(&short));
+    assert!(!stderr(&short).contains("  plan "), "{}", stderr(&short));
+    // A bound of 10^8 passes over the edges: long, though it converges at once.
+    let args = [
+        "run",
+        "pagerank",
+        "g.eg",
+        "--max-iter",
+        "100000000",
+        "--memory",
+        "1GB",
+    ];
+    let long = run(&dir, &args);
+    assert_eq!(long.status.code(), Some(0), "{}", stderr(&long));
+    let text = stderr(&long);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("g.eg"), "{text}");
+    let labels: Vec<&str> = lines[2..6].iter().map(|l| &l[..12]).collect();
+    assert_eq!(
+        labels,
+        [
+            "  machine   ",
+            "  budget    ",
+            "  plan      ",
+            "  needs     "
+        ],
+        "{text}"
+    );
+    assert!(lines[6].trim_start().starts_with("pagerank "), "{text}");
+}

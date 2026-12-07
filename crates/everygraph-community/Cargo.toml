@@ -24,7 +24,7 @@ everygraph-kernels = { path = "../everygraph-kernels" }
 [dev-dependencies]
 # Tests and the benchmark run on threads (`par::with_threads`).
 everygraph-core = { path = "../everygraph-core" }
-# The fault-injecting sink of the error-path sweep (tests/hierarchy.rs).
+# The fault-injecting sink of the error-path sweep (tests/all/hierarchy.rs).
 everygraph-io = { path = "../everygraph-io", features = ["faults"] }
 everygraph-oracle = { path = "../everygraph-oracle" }
 # Random graphs and parameters of the registry test (tests/leiden.rs).

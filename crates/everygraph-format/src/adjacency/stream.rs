@@ -190,7 +190,7 @@ impl IndexBuilder {
             sum
         }));
         let entry_offsets = EliasFano::from_values(n + 1, entries, starts).ok_or(oom)?;
-        let blocks = block_starts(n, self.degrees.iter().map(|&d| u64::from(d)));
+        let blocks = block_starts(n, || self.degrees.iter().map(|&d| u64::from(d)));
         let index = AdjacencyIndex::from_parts(
             events,
             self.nodes,

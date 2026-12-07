@@ -365,7 +365,7 @@ specification as a whole, through its layout). A reader refuses a version, a fla
 type code it does not know: a new type, a new flag or a different framing is a new
 version of the layout. A change that changes the bytes written for the same values (a
 different default `R` included) changes the golden bytes of
-`crates/everygraph-format/tests/columns.rs`, and needs a new version.
+`crates/everygraph-format/tests/all/columns.rs`, and needs a new version.
 
 The container kinds are 7 (column), 8 (layout) and 9 (statistics), all defined in
 container version 1.0. No column enters the graph identity. Each column has a digest of

@@ -25,6 +25,7 @@ use everygraph_ingest::build::{
 use everygraph_ingest::hooks::{key_hash, open_with_chunk};
 use everygraph_ingest::ids::{KeyKind, MemoryScratch};
 use everygraph_ingest::text::{Header, TextOptions};
+use everygraph_oracle::tier::tier;
 use proptest::prelude::*;
 
 fn threads(n: usize) -> NonZeroUsize {
@@ -386,15 +387,6 @@ fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
     admitted
 }
 
-/// Cases of the property: a few on every pull request, more where `PROPTEST_CASES`
-/// says.
-fn cases(default: u32) -> u32 {
-    std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(default)
-}
-
 /// How the identifiers of a random input are named: integers from 0, from far above it
 /// or from at or above 2^32, with a last one at 5,000,000,000, or spread 2 to 5,000
 /// apart; text, with long names first.
@@ -550,7 +542,7 @@ fn follow(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(cases(8)))]
+    #![proptest_config(ProptestConfig::with_cases(tier().pick(4, 8, 80)))]
 
     /// Every budget the plan of a build admits or names completes (P-15, P-22). One byte
     /// below the least it admits, it is refused before any work; at that least no

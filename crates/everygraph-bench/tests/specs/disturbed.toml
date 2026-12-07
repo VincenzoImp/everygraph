@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Used by tests/harness.rs: an official run whose gate lets any machine in (load up to
+# Used by tests/all/harness.rs: an official run whose gate lets any machine in (load up to
 # 1000, no memory asked), next to a busy neighbour the test starts on purpose.
 
 schema = 1

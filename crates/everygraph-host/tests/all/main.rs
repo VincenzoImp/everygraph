@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The integration tests of `everygraph-host`, one module a file, in one binary
+//! (CONTRIBUTING.md, "Tests").
+
+mod explain;
+mod render;
+mod text;

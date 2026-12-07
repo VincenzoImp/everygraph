@@ -2,7 +2,7 @@
 
 //! Stores of a job for the tests that run it hundreds of times: files whose syncs
 //! reach no disk. What a sync makes durable is the business of the crash model
-//! (`tests/crash.rs`) and of `everygraph_io::faults`; here a real sync
+//! (`tests/all/crash.rs`) and of `everygraph_io::faults`; here a real sync
 //! would only add minutes.
 
 use std::fs::File;

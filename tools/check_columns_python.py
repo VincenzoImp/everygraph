@@ -318,9 +318,9 @@ def small():
     sections, data, _ = read_columns(path, columns)
 
     # The golden test pins these sections' hashes; the bytes it pins are the ones read above.
-    test = (ROOT / "crates" / "everygraph-format" / "tests" / "columns.rs").read_text()
+    test = (ROOT / "crates" / "everygraph-format" / "tests" / "all" / "columns.rs").read_text()
     pinned = re.findall(r'\(\s*"[^"/]+/(arrow|layout|stats)/(\w+)",\s*"([0-9a-f]{64})",?\s*\)', test)
-    need(len(pinned) == 8, f"found {len(pinned)} golden hashes in tests/columns.rs, not 8")
+    need(len(pinned) == 8, f"found {len(pinned)} golden hashes in tests/all/columns.rs, not 8")
     for role, name, digest in pinned:
         _, offset, length = sections[f"golden/{role}/{name}"]
         need(eg.blake3(data[offset:offset + length]).hex() == digest, f"golden/{role}/{name} is not the golden test's")

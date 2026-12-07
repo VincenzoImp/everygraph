@@ -304,7 +304,7 @@ fn small(w: &mut Writer<FileSink>, s: &mut Sample) -> Result<()> {
     golden(w, s)
 }
 
-/// The three columns of the golden test (`crates/everygraph-format/tests/columns.rs`,
+/// The three columns of the golden test (`crates/everygraph-format/tests/all/columns.rs`,
 /// `golden_bytes`), in scope `golden`: the check script compares their sections' hashes
 /// with the test's, so the bytes pinned there are bytes pyarrow has read.
 fn golden(w: &mut Writer<FileSink>, s: &mut Sample) -> Result<()> {

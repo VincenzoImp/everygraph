@@ -31,7 +31,7 @@ console.log(`kernels-hash nodes=${nodes} edges=${edges} seed=${seed} hash=${hex(
 const array = instance.exports.everygraph_toy_node_array_hash(Number(nodes), BigInt(seed));
 const segments = instance.exports.everygraph_toy_node_array_segments(Number(nodes), BigInt(seed));
 console.log(`node-array len=${nodes} seed=${seed} segments=${segments} hash=${hex(array)}`);
-// The names and order of `golden::digests()` (crates/everygraph-core/tests/numerics_golden.rs).
+// The names and order of `golden::digests()` (crates/everygraph-core/tests/all/numerics_golden.rs).
 const GOLDEN = ["sin", "cos", "exp", "ln", "log2", "sqrt", "mul_add", "exact_sum", "rng", "canonical"];
 GOLDEN.forEach((name, index) => {
   console.log(`golden ${name}=${hex(instance.exports.everygraph_toy_golden_digest(index))}`);

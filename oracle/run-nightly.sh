@@ -29,7 +29,7 @@ step() { printf '\n== %s (%s, %d s)\n' "$1" "$(date +%T)" "$((SECONDS - START))"
 START=$SECONDS
 
 step "Rust: property-based tests with 2,000 cases each"
-PROPTEST_CASES=2000 cargo test -p everygraph-oracle --release --locked
+EVERYGRAPH_TIER=release cargo test -p everygraph-oracle --release --locked
 
 cargo build -p everygraph-oracle -p everygraph-bench --release --locked
 ORACLE="$ROOT/target/release/everygraph-oracle"

@@ -119,8 +119,7 @@ pub fn merge(
     results.into_iter().collect::<Result<(), _>>()?;
 
     let nodes = u32::try_from(n).expect("the node count of an index");
-    let degrees = offsets.windows(2).map(|w| w[1][0] - w[0][0]);
-    let blocks = block_starts(n, degrees);
+    let blocks = block_starts(n, || offsets.windows(2).map(|w| w[1][0] - w[0][0]));
     let parsed = AdjacencyIndex::from_parts(
         false,
         nodes,

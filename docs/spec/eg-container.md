@@ -657,7 +657,7 @@ writer may commit several times in one session (the three cached phases of `map`
 ux-contract § 5.1): each commit is a generation, and a crash leaves the file at the
 last one that reached the disk.
 
-These guarantees are tested step by step in `crates/everygraph-format/tests/container.rs`:
+These guarantees are tested step by step in `crates/everygraph-format/tests/all/container.rs`:
 a sink records every write, length change and sync, and at every step every image the
 sync model allows is checked — everything, nothing, every prefix, every suffix (the
 writes issued first lost, later ones kept), each write alone, each write torn after
@@ -670,7 +670,7 @@ image, which crashes at every step; and a commit to a file opened at an older co
 damaged newest table), which crashes at every step and must leave the older or the new
 commit. The writes of one unsynced window never overlap, so applying any subset of them
 in program order covers every order in which they could reach the disk. That model is argued, not measured on
-hardware. A real `kill -9` of a writing process (`crates/everygraph-io/tests/container.rs`)
+hardware. A real `kill -9` of a writing process (`crates/everygraph-io/tests/all/container.rs`)
 tests process death only: the page cache survives it, so it produces the "everything
 written" image, never a lost or torn write.
 
@@ -681,7 +681,7 @@ verification. One loss is not detected: if the header block write of the newest 
 lost after step 4 returned, the other block still holds the previous commit, whole, and
 the file reads as that commit with no sign that a newer one was acknowledged. Detecting
 it would need a record of the newest generation outside the file.
-`crates/everygraph-format/tests/faults.rs` loses each write of a run in turn and checks
+`crates/everygraph-format/tests/all/faults.rs` loses each write of a run in turn and checks
 that the file reads as one whole commit or that the reader reports the damage.
 
 ## 9. Compaction

@@ -8,7 +8,7 @@
 //!
 //! A later run trusts the directory only through these steps, in this order, so that a
 //! crash at any moment leaves a state that the next run reads correctly. The model in
-//! `tests/crash.rs` replays every crash state of every step, ALICE-style.
+//! `tests/all/crash.rs` replays every crash state of every step, ALICE-style.
 //!
 //! 1. A kept file is written and synced before a manifest names it.
 //! 2. The manifest is written to `manifest.json.tmp`, synced, and renamed over

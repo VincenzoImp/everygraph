@@ -1,0 +1,958 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The text reader: each input read plain, gzipped and in zstd frames, whole or block
+//! by block, at sizes that put every boundary inside lines and fields, gives the same
+//! layout, rows and problems.
+
+use crate::support;
+
+use everygraph_core::{MemorySource, Pages, widen};
+use everygraph_ingest::hooks::{TEXT_TUNING, TextTuning, block_buffer_bytes, open_tuned};
+use everygraph_ingest::text::*;
+use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+use support::gzip;
+
+/// One row, every column as comparable values.
+type Row = (
+    String,
+    String,
+    Option<u64>,
+    Option<i64>,
+    Option<Vec<u8>>,
+    Vec<Vec<u8>>,
+);
+
+fn id_text(ids: &Ids, i: usize) -> String {
+    match ids {
+        Ids::Integer(v) => format!("#{}", v[i]),
+        Ids::Signed(v) => format!("#{}", v[i]),
+        Ids::String(s) => String::from_utf8_lossy(s.get(i).unwrap()).into_owned(),
+    }
+}
+
+fn flatten(batches: &[Batch]) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for b in batches {
+        assert!(b.weight.as_ref().is_none_or(|c| c.len() == b.len()));
+        assert!(b.time.as_ref().is_none_or(|c| c.len() == b.len()));
+        assert_eq!(b.target.len(), b.len());
+        for i in 0..b.len() {
+            rows.push((
+                id_text(&b.source, i),
+                id_text(&b.target, i),
+                b.weight.as_ref().map(|w| w[i].to_bits()),
+                b.time.as_ref().map(|t| t[i]),
+                b.kind.as_ref().map(|k| k.get(i).unwrap().to_vec()),
+                b.extra.iter().map(|e| e.get(i).unwrap().to_vec()).collect(),
+            ));
+        }
+    }
+    rows
+}
+
+fn skip_all(mut options: TextOptions) -> TextOptions {
+    options.on_invalid = OnInvalid::Skip;
+    options.max_problems = usize::MAX;
+    options
+}
+
+type Read = Result<(Layout, Vec<Row>, Summary), String>;
+
+/// The error is kept as its message, so that results can be compared.
+fn read_with(bytes: &[u8], options: &TextOptions, tuning: TextTuning) -> Read {
+    let reader =
+        open_tuned(MemorySource::new(bytes), options, tuning).map_err(|e| e.to_string())?;
+    let out = reader.read(|b| b).map_err(|e| e.to_string())?;
+    let layout = Layout {
+        compression: Compression::None,
+        ..reader.layout().clone()
+    };
+    Ok((layout, flatten(&out.batches), out.summary))
+}
+
+/// As [`read_with`] for plain text, block by block in one set of buffers, piece by
+/// piece: the buffers hold [`TextReader::block_memory`] bytes, and never grow.
+fn read_blocks(bytes: &[u8], options: &TextOptions, tuning: TextTuning) -> Read {
+    let reader =
+        open_tuned(MemorySource::new(bytes), options, tuning).map_err(|e| e.to_string())?;
+    let blocks = reader.blocks().unwrap().expect("plain text");
+    let mut buffers = reader.block_buffers(Pages::HEAP);
+    let held = block_buffer_bytes;
+    assert_eq!(held(&buffers), reader.block_memory());
+    let mut rows = Vec::new();
+    let mut tallies = Vec::new();
+    for block in 0..blocks {
+        let mut pieces = reader.read_block_into(block, &mut buffers).unwrap();
+        let (mut count, mut valid) = (0, 0);
+        while let Some(batch) = pieces.next() {
+            assert!(batch.len() <= tuning.piece_rows);
+            count += 1;
+            valid += batch.len();
+            rows.extend(flatten(std::slice::from_ref(batch)));
+        }
+        assert!(
+            count <= valid / tuning.piece_rows + reader.block_pieces(),
+            "block {block}: {valid} rows in {count} pieces"
+        );
+        tallies.push(pieces.tally());
+        assert_eq!(held(&buffers), reader.block_memory(), "block {block}");
+    }
+    let summary = reader.summarize(tallies).map_err(|e| e.to_string())?;
+    Ok((reader.layout().clone(), rows, summary))
+}
+
+fn read(bytes: &[u8], options: &TextOptions) -> (Layout, Vec<Row>, Summary) {
+    read_with(bytes, &skip_all(options.clone()), TEXT_TUNING).unwrap()
+}
+
+fn int(a: u64, b: u64) -> Row {
+    (
+        format!("#{a}"),
+        format!("#{b}"),
+        None,
+        None,
+        None,
+        Vec::new(),
+    )
+}
+
+/// A zstd frame of raw blocks that declares its content size (`declared`), as libzstd
+/// writes it; ruzstd's encoder does not declare it.
+fn raw_frame(content: &[u8], declared: u64) -> Vec<u8> {
+    // Single segment, 8-byte content size, no checksum, no dictionary.
+    let mut out = [0x28, 0xB5, 0x2F, 0xFD, 0xE0].to_vec();
+    out.extend_from_slice(&declared.to_le_bytes());
+    let blocks: Vec<&[u8]> = if content.is_empty() {
+        vec![&[]]
+    } else {
+        content.chunks(1000).collect()
+    };
+    for (i, block) in blocks.iter().enumerate() {
+        let last = u32::from(i + 1 == blocks.len());
+        let header = (u32::try_from(block.len()).unwrap() << 3) | last;
+        out.extend_from_slice(&header.to_le_bytes()[..3]);
+        out.extend_from_slice(block);
+    }
+    out
+}
+
+/// zstd frames of `bytes` cut every `every` bytes, with a skippable frame among them;
+/// frames alternate between declared sizes (decoded in parallel) and undeclared ones
+/// (streamed).
+fn zstd_frames(bytes: &[u8], every: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (i, part) in bytes.chunks(every.max(1)).enumerate() {
+        if i == 1 {
+            out.extend_from_slice(&0x184D_2A53_u32.to_le_bytes());
+            out.extend_from_slice(&3_u32.to_le_bytes());
+            out.extend_from_slice(b"abc");
+        }
+        if i % 2 == 0 {
+            out.extend_from_slice(&raw_frame(part, widen(part.len())));
+        } else {
+            out.extend_from_slice(&compress_to_vec(part, CompressionLevel::Fastest));
+        }
+    }
+    if bytes.is_empty() {
+        out = compress_to_vec(bytes, CompressionLevel::Fastest);
+    }
+    out
+}
+
+/// Tunings small enough that every boundary falls inside lines, fields and line ends.
+fn tunings() -> Vec<TextTuning> {
+    let mut all = Vec::new();
+    for (chunk, step) in [
+        (1, 1),
+        (2, 1),
+        (3, 2),
+        (5, 3),
+        (7, 8),
+        (16, 4),
+        (64, 64),
+        (4096, 4096),
+    ] {
+        all.push(TextTuning {
+            chunk,
+            step,
+            window: chunk * 3,
+            piece: chunk.div_ceil(2),
+            max_line: 80,
+            piece_rows: step,
+            zstd_group: widen(chunk) * 8,
+        });
+    }
+    all
+}
+
+/// Every source of the same text, at every tuning, gives the same layout, rows and
+/// problems.
+fn assert_same_everywhere(text: &[u8], options: &TextOptions) {
+    let options = skip_all(options.clone());
+    let whole = text.len() + 1;
+    let one_chunk = TextTuning {
+        chunk: whole,
+        window: whole,
+        piece: whole,
+        ..tunings()[0]
+    };
+    let expected = read_with(text, &options, one_chunk);
+    let encoded: Vec<(&str, Vec<u8>)> = vec![
+        ("plain", text.to_vec()),
+        ("gzip", gzip(text)),
+        (
+            "gzip, two members",
+            [gzip(&text[..text.len() / 2]), gzip(&text[text.len() / 2..])].concat(),
+        ),
+        ("zstd", zstd_frames(text, usize::MAX)),
+        ("zstd, frames", zstd_frames(text, 11)),
+    ];
+    for tuning in tunings() {
+        let context = format!(
+            "blocks, {tuning:?}, text {:?}",
+            String::from_utf8_lossy(text)
+        );
+        assert_eq!(read_blocks(text, &options, tuning), expected, "{context}");
+    }
+    for (name, bytes) in &encoded {
+        for tuning in tunings() {
+            let context = format!(
+                "{name}, {tuning:?}, text {:?}",
+                String::from_utf8_lossy(text)
+            );
+            assert_eq!(read_with(bytes, &options, tuning), expected, "{context}");
+        }
+    }
+}
+
+#[test]
+fn snap_file_with_comments_crlf_and_tabs() {
+    let text = b"# Directed graph\r\n# FromNodeId\tToNodeId\r\n0\t1\r\n0\t2\r\n\r\n7\t18446744073709551615\r\n";
+    let (layout, rows, summary) = read(text, &TextOptions::default());
+    assert_eq!(layout.delimiter, Delimiter::Byte(b'\t'));
+    assert_eq!(layout.header, None);
+    assert_eq!(layout.ids, IdType::Integer);
+    assert_eq!(rows, [int(0, 1), int(0, 2), int(7, u64::MAX)]);
+    assert_eq!(
+        (summary.lines, summary.rows, summary.invalid_rows),
+        (6, 3, 0)
+    );
+    assert_same_everywhere(text, &TextOptions::default());
+}
+
+#[test]
+fn space_separated_without_final_line_end() {
+    let text = b"1 2\n  3   4  \n5 6";
+    let (layout, rows, summary) = read(text, &TextOptions::default());
+    assert_eq!(layout.delimiter, Delimiter::Whitespace);
+    assert_eq!(rows, [int(1, 2), int(3, 4), int(5, 6)]);
+    assert_eq!(summary.lines, 3);
+    assert_same_everywhere(text, &TextOptions::default());
+}
+
+#[test]
+fn csv_with_header_quotes_weight_time_and_extras() {
+    let text = "\u{feff}from,to,value,ts,kind,note\n\
+        0xAB,\"c,d\",1.5,2024-03-02T11:04:35Z,transfer,\"say \"\"hi\"\"\"\n \
+        e , f ,-2e3,1700000000,  ,\n"
+        .as_bytes();
+    let options = TextOptions {
+        weight: Some("value".into()),
+        time: Some(Column::Name("TS".into())),
+        kind: Some(4.into()),
+        extra: vec!["note".into()],
+        ..TextOptions::default()
+    };
+    let (layout, rows, summary) = read(text, &options);
+    assert_eq!(layout.delimiter, Delimiter::Byte(b','));
+    assert_eq!(layout.header.as_ref().unwrap()[0], "from");
+    assert_eq!((layout.source, layout.target, layout.time), (0, 1, Some(3)));
+    assert_eq!(layout.ids, IdType::String);
+    let row = |s: &str, t: &str, w: f64, time: i64, kind: &str, note: &str| {
+        (
+            s.to_owned(),
+            t.to_owned(),
+            Some(w.to_bits()),
+            Some(time),
+            Some(kind.as_bytes().to_vec()),
+            vec![note.as_bytes().to_vec()],
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            row(
+                "0xAB",
+                "c,d",
+                1.5,
+                1_709_377_475_000_000,
+                "transfer",
+                "say \"hi\""
+            ),
+            row("e", "f", -2000.0, 1_700_000_000_000_000, "", ""),
+        ]
+    );
+    assert_eq!((summary.lines, summary.rows), (3, 2));
+    assert_same_everywhere(text, &options);
+}
+
+#[test]
+fn source_and_target_default_to_named_columns() {
+    let (layout, rows, _) = read(b"weight;target;source\n1;2;3\n", &TextOptions::default());
+    assert_eq!(layout.delimiter, Delimiter::Byte(b';'));
+    assert_eq!((layout.source, layout.target), (2, 1));
+    assert_eq!(rows, [int(3, 2)]);
+}
+
+#[test]
+fn header_detection() {
+    let header = |text: &[u8]| read(text, &TextOptions::default()).0.header;
+    let names = |n: &[&str]| Some(n.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    // A known name.
+    assert_eq!(header(b"src dst\n1 2\n"), names(&["src", "dst"]));
+    assert_eq!(header(b"From,To\n"), names(&["From", "To"]));
+    // No digit on the first line, one on every other.
+    assert_eq!(header(b"a|b\n0xa1|0xb2\n"), names(&["a", "b"]));
+    // Names all through: no header.
+    assert_eq!(header(b"alice,bob\ncarol,dave\n"), None);
+    assert_eq!(header(b"1 2\n"), None);
+    // Forced either way, and implied by a column name.
+    let present = TextOptions {
+        header: Header::Present,
+        ..TextOptions::default()
+    };
+    assert_eq!(read(b"x y\n1 2\n", &present).0.header, names(&["x", "y"]));
+    let absent = TextOptions {
+        header: Header::Absent,
+        ..TextOptions::default()
+    };
+    assert_eq!(
+        read(b"from to\n1 2\n", &absent).1,
+        [
+            ("from".into(), "to".into(), None, None, None, vec![]),
+            ("1".into(), "2".into(), None, None, None, vec![])
+        ]
+    );
+    let named = TextOptions {
+        source: Some("y".into()),
+        target: Some("x".into()),
+        ..TextOptions::default()
+    };
+    assert_eq!(read(b"x y\n1 2\n", &named).1, [int(2, 1)]);
+}
+
+#[test]
+fn empty_and_header_only_inputs_have_no_rows() {
+    for text in [&b""[..], b"\n\n", b"# only a comment\n", b"\xEF\xBB\xBF"] {
+        let (_, rows, summary) = read(text, &TextOptions::default());
+        assert!(rows.is_empty(), "{text:?}");
+        assert_eq!(summary.invalid_rows, 0);
+        assert_same_everywhere(text, &TextOptions::default());
+    }
+    let (layout, rows, summary) = read(b"from,to\r\n", &TextOptions::default());
+    assert_eq!(layout.header.unwrap().len(), 2);
+    assert!(rows.is_empty());
+    assert_eq!(summary.lines, 1);
+    let (layout, rows, _) = read(b"source\ttarget", &TextOptions::default());
+    assert!(layout.header.is_some() && rows.is_empty());
+}
+
+#[test]
+fn integer_ids_reject_overflow_instead_of_wrapping() {
+    let text = b"18446744073709551615 0\n18446744073709551616 0\n99999999999999999999x 0\n-1 0\n";
+    let options = TextOptions {
+        ids: IdType::Integer,
+        ..TextOptions::default()
+    };
+    let (_, rows, summary) = read(text, &options);
+    assert_eq!(rows, [int(u64::MAX, 0)]);
+    let kinds: Vec<_> = summary.problems.iter().map(|p| (p.line, p.kind)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (2, ProblemKind::TooLarge),
+            (3, ProblemKind::NotAnInteger),
+            (4, ProblemKind::Negative)
+        ]
+    );
+    assert_eq!(
+        summary.problems[2].to_string(),
+        "column 1 is negative, in a column read as unsigned integers from its first lines"
+    );
+    assert_eq!(
+        summary.problems[0].to_string(),
+        "column 1 is larger than 18446744073709551615"
+    );
+    assert_eq!(summary.problems[0].span, Some(0..20));
+}
+
+#[test]
+fn auto_ids_fall_back_to_strings() {
+    let (layout, rows, _) = read(b"1 2\n3 x\n", &TextOptions::default());
+    assert_eq!(layout.ids, IdType::String);
+    assert_eq!(rows[1].1, "x");
+    // An id too large for 64 bits is a string to detection, not an error.
+    assert_eq!(
+        read(b"1 99999999999999999999\n", &TextOptions::default())
+            .0
+            .ids,
+        IdType::String
+    );
+}
+
+#[test]
+fn signed_ids_reject_values_outside_i64() {
+    let text = b"9223372036854775807 0\n9223372036854775808 0\n-9223372036854775808 -0\n\
+        -9223372036854775809 0\n- 0\n99999999999999999999 0\n";
+    let options = TextOptions {
+        ids: IdType::Signed,
+        ..TextOptions::default()
+    };
+    let (_, rows, summary) = read(text, &options);
+    let rows: Vec<_> = rows.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
+    assert_eq!(
+        rows,
+        [
+            ("#9223372036854775807", "#0"),
+            ("#-9223372036854775808", "#0")
+        ]
+    );
+    let kinds: Vec<_> = summary.problems.iter().map(|p| (p.line, p.kind)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (2, ProblemKind::OutsideI64),
+            (4, ProblemKind::OutsideI64),
+            (5, ProblemKind::NotAnInteger),
+            (6, ProblemKind::OutsideI64)
+        ]
+    );
+    assert_eq!(
+        summary.problems[0].to_string(),
+        "column 1 is not between -9223372036854775808 and 9223372036854775807"
+    );
+}
+
+/// A small unsigned value, one above `i64::MAX`, or a negative one.
+fn decimal_id() -> impl proptest::strategy::Strategy<Value = i128> {
+    proptest::prop_oneof![
+        0_i128..1000,
+        (1_i128 << 63)..(1_i128 << 64),
+        i128::from(i64::MIN)..0,
+    ]
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+    /// Auto detection of decimal identifiers: unsigned when none is negative, signed
+    /// when some are and all fit in an `i64`, text that says why when they mix negative
+    /// values with values above `i64::MAX`. Every row reads back as written.
+    #[test]
+    fn auto_ids_choose_the_integer_type_that_holds_every_value(
+        rows in proptest::collection::vec([decimal_id(), decimal_id()], 1..30)
+    ) {
+        let text: String = rows.iter().map(|r| format!("{},{}\n", r[0], r[1])).collect();
+        let (layout, read_rows, summary) = read(text.as_bytes(), &TextOptions::default());
+        let values = || rows.iter().flatten();
+        let negative = values().any(|&v| v < 0);
+        let above_i64 = values().any(|&v| v > i128::from(i64::MAX));
+        let (ids, mark) = match (negative, above_i64) {
+            (false, _) => (IdType::Integer, "#"),
+            (true, false) => (IdType::Signed, "#"),
+            (true, true) => (IdType::String, ""),
+        };
+        proptest::prop_assert_eq!(layout.ids, ids);
+        proptest::prop_assert_eq!(layout.ids_mixed_sign, negative && above_i64);
+        proptest::prop_assert_eq!(layout.ids_note().is_some(), negative && above_i64);
+        proptest::prop_assert_eq!(summary.invalid_rows, 0);
+        let expected: Vec<_> = rows
+            .iter()
+            .map(|r| (format!("{mark}{}", r[0]), format!("{mark}{}", r[1])))
+            .collect();
+        let got: Vec<_> = read_rows.into_iter().map(|r| (r.0, r.1)).collect();
+        proptest::prop_assert_eq!(got, expected);
+    }
+}
+
+#[test]
+fn hex_ids() {
+    let options = TextOptions {
+        ids: IdType::Hex,
+        ..TextOptions::default()
+    };
+    let (_, rows, summary) = read(
+        b"0x1f FF\n0Xffffffffffffffff 0\n0x 1\n0x10000000000000000 1\nzz 1\n",
+        &options,
+    );
+    assert_eq!(rows, [int(31, 255), int(u64::MAX, 0)]);
+    let kinds: Vec<_> = summary.problems.iter().map(|p| p.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            ProblemKind::NotHex,
+            ProblemKind::TooLarge,
+            ProblemKind::NotHex
+        ]
+    );
+}
+
+#[test]
+fn refuse_reads_everything_then_refuses() {
+    let text = b"a,b\n1,2\n3\n4,5,6\n7,8\n";
+    let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default()).unwrap();
+    let Err(TextError::InvalidRows(summary)) = reader.read(|b| b.len()) else {
+        panic!("expected InvalidRows");
+    };
+    assert_eq!(
+        (summary.lines, summary.rows, summary.invalid_rows),
+        (5, 2, 2)
+    );
+    assert_eq!(
+        summary.problems[0].to_string(),
+        "1 field where the header has 2"
+    );
+    assert_eq!(
+        summary.problems[1].to_string(),
+        "3 fields where the header has 2"
+    );
+    assert_eq!(
+        TextError::InvalidRows(summary).to_string(),
+        "2 lines are not valid rows"
+    );
+}
+
+/// Every invalid row is counted and the first problems kept, in a whole read and in the
+/// tallies of its blocks recorded in any order and more than once, which keep no more
+/// than the first problems of the input across blocks.
+#[test]
+fn problems_are_capped_but_all_counted() {
+    let text: Vec<u8> = (0..150)
+        .flat_map(|i| if i % 3 == 0 { &b"x\n"[..] } else { b"1 2\n" })
+        .copied()
+        .collect();
+    let options = TextOptions {
+        on_invalid: OnInvalid::Skip,
+        max_problems: 3,
+        ..TextOptions::default()
+    };
+    let tuning = TextTuning {
+        chunk: 7,
+        ..tunings()[3]
+    };
+    let reader = open_tuned(MemorySource::new(text.as_slice()), &options, tuning).unwrap();
+    let summary = reader.read(|_| ()).unwrap().summary;
+    assert_eq!(summary.invalid_rows, 50);
+    assert_eq!(
+        summary.problems.iter().map(|p| p.line).collect::<Vec<_>>(),
+        [1, 4, 7]
+    );
+    assert_eq!(
+        summary.problems[0].to_string(),
+        "1 field where 2 are needed"
+    );
+    let blocks = reader.blocks().unwrap().expect("plain text");
+    let mut buffers = reader.block_buffers(Pages::HEAP);
+    let mut tallies = reader.tallies(blocks);
+    // Last to first, then again.
+    for (i, block) in (0..blocks).rev().chain(0..blocks).enumerate() {
+        let tally = reader.read_block_into(block, &mut buffers).unwrap().tally();
+        assert_eq!(tallies.record(block, tally), i < blocks, "{block}");
+    }
+    assert_eq!(reader.summarize(tallies.into_tallies()).unwrap(), summary);
+}
+
+#[test]
+fn columns_that_do_not_exist() {
+    let open = |text: &'static [u8], options: TextOptions| {
+        TextReader::open(MemorySource::new(text), &options).map(|_| ())
+    };
+    let named = |n: &str| TextOptions {
+        weight: Some(n.into()),
+        ..TextOptions::default()
+    };
+    assert!(matches!(
+        open(b"from,to\n", named("value")),
+        Err(TextError::UnknownColumn { .. })
+    ));
+    assert!(matches!(
+        open(
+            b"1,2\n",
+            TextOptions {
+                header: Header::Absent,
+                ..named("value")
+            }
+        ),
+        Err(TextError::NoHeader { .. })
+    ));
+    let beyond = TextOptions {
+        weight: Some(2.into()),
+        ..TextOptions::default()
+    };
+    let error = open(b"from,to\n", beyond).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "column 3 was asked for and the header has 2"
+    );
+}
+
+#[test]
+fn lines_too_long_are_invalid_rows_and_do_not_shift_line_numbers() {
+    let mut text = b"1 2\n".to_vec();
+    text.extend(std::iter::repeat_n(b'9', 100));
+    text.extend_from_slice(b" 1\n3 4\n");
+    text.extend(std::iter::repeat_n(b'8', 100));
+    let (_, _, summary) =
+        read_with(&text, &skip_all(TextOptions::default()), tunings()[2]).unwrap();
+    let kinds: Vec<_> = summary.problems.iter().map(|p| (p.line, p.kind)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (2, ProblemKind::LineTooLong { limit: 80 }),
+            (4, ProblemKind::LineTooLong { limit: 80 })
+        ]
+    );
+    assert_eq!(summary.rows, 2);
+    assert_same_everywhere(&text, &TextOptions::default());
+}
+
+/// A block is read in no more pieces than [`TextReader::block_pieces`] counts beyond one
+/// for each `piece_rows` of its rows, and in far more than one beyond them: text
+/// identifiers of every length up to the longest line, whose pieces end where the
+/// strings have no room for one more line (a piece a line, for lines above half the
+/// longest).
+#[test]
+fn a_block_of_strings_is_read_in_the_pieces_counted() {
+    let tuning = TextTuning {
+        chunk: 4096,
+        step: 64,
+        max_line: 80,
+        piece_rows: 5,
+        ..TEXT_TUNING
+    };
+    let options = TextOptions {
+        header: Header::Absent,
+        ids: IdType::String,
+        ..TextOptions::default()
+    };
+    let mut most = 0;
+    for len in 3..=80 {
+        let line = format!("{} b\n", "a".repeat(len - 3));
+        let text = line.repeat(3 * 4096 / len);
+        let reader = open_tuned(MemorySource::new(text.as_bytes()), &options, tuning).unwrap();
+        let mut buffers = reader.block_buffers(Pages::HEAP);
+        for block in 0..reader.blocks().unwrap().unwrap() {
+            let mut pieces = reader.read_block_into(block, &mut buffers).unwrap();
+            let (mut count, mut rows) = (0, 0);
+            while let Some(batch) = pieces.next() {
+                count += 1;
+                rows += batch.len();
+            }
+            let beyond = count - rows / tuning.piece_rows;
+            assert!(beyond <= reader.block_pieces(), "lines of {len}: {beyond}");
+            most = most.max(beyond);
+        }
+        assert_eq!(reader.block_pieces(), 107);
+    }
+    assert_eq!(most, 77);
+    // Without a column of strings a piece ends at its rows alone.
+    let integers = TextOptions {
+        ids: IdType::Integer,
+        ..options
+    };
+    let reader = open_tuned(MemorySource::new(b"1 2\n".as_slice()), &integers, tuning).unwrap();
+    assert_eq!(reader.block_pieces(), 1);
+}
+
+#[test]
+fn every_source_and_tuning_agree_on_generated_inputs() {
+    const TOKENS: &[&str] = &[
+        "1",
+        "22",
+        "x",
+        " ",
+        "\t",
+        ",",
+        "\"",
+        "\"\"",
+        "\r",
+        "\n",
+        "\n",
+        "\n",
+        "#",
+        "-",
+        ".5",
+        "2024-01-02",
+        "18446744073709551616",
+        "-9223372036854775809",
+        "-7",
+        "aaaaaaaaaaaaaaaaaaaa",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let csv = TextOptions {
+        delimiter: Delimiter::Byte(b','),
+        header: Header::Absent,
+        weight: Some(2.into()),
+        ..TextOptions::default()
+    };
+    let ws = TextOptions {
+        delimiter: Delimiter::Whitespace,
+        ids: IdType::Integer,
+        time: Some(2.into()),
+        ..TextOptions::default()
+    };
+    let strings = TextOptions {
+        delimiter: Delimiter::Byte(b'\t'),
+        ids: IdType::String,
+        extra: vec![2.into()],
+        ..TextOptions::default()
+    };
+    let signed = TextOptions {
+        delimiter: Delimiter::Byte(b','),
+        header: Header::Absent,
+        ids: IdType::Signed,
+        ..TextOptions::default()
+    };
+    for case in 0..160 {
+        let len = usize::try_from(next() % 60).unwrap();
+        let text: String = (0..len)
+            .map(|_| TOKENS[usize::try_from(next() % widen(TOKENS.len())).unwrap()])
+            .collect();
+        let options = [&csv, &ws, &strings, &signed][case % 4];
+        assert_same_everywhere(text.as_bytes(), options);
+    }
+}
+
+#[test]
+fn arbitrary_bytes_do_not_panic() {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    for _ in 0..200 {
+        let bytes: Vec<u8> = (0..64)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state.to_le_bytes()[0]
+            })
+            .collect();
+        for tuning in tunings() {
+            if let Ok(reader) = open_tuned(
+                MemorySource::new(bytes.as_slice()),
+                &skip_all(TextOptions::default()),
+                tuning,
+            ) {
+                let _ = reader.read(|b| b.len());
+                let _ = read_blocks(&bytes, &skip_all(TextOptions::default()), tuning);
+            }
+        }
+    }
+}
+
+/// A zstd frame that declares a content of 2^64 − 1 bytes in one segment, or a window of
+/// 2^41 bytes and more, and bytes after a skippable frame that are not a frame (read as
+/// a header, they declare a window of 64 MiB), are refused as damaged data, with a
+/// budget and without: the size they declare is not computed with, nor reserved.
+#[test]
+fn a_zstd_source_that_is_not_frames_or_declares_a_huge_window_is_refused() {
+    use everygraph_core::{Budget, Memory};
+    let mut one_segment = vec![0x28, 0xb5, 0x2f, 0xfd, 0xe0];
+    one_segment.extend_from_slice(&[0xff; 8]);
+    one_segment.extend_from_slice(&[1, 0, 0]);
+    let wide = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xff, 1, 0, 0];
+    let mut not_a_frame = vec![0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0];
+    not_a_frame.extend_from_slice(b"1 2\n\x00\x80 3\n");
+    for frame in [one_segment, wide, not_a_frame] {
+        let options = TextOptions::default();
+        let opened = TextReader::open(MemorySource::new(frame.clone()), &options);
+        assert!(
+            matches!(opened, Err(TextError::Damaged { .. })),
+            "{opened:?}"
+        );
+        let budget = std::sync::Arc::new(Budget::new(16 << 20));
+        let memory = Memory::from(std::sync::Arc::clone(&budget));
+        let opened = TextReader::open_within(MemorySource::new(frame), &options, &memory);
+        assert!(
+            matches!(opened, Err(TextError::Damaged { .. })),
+            "{opened:?}"
+        );
+        assert!(budget.peak() < 4 << 20, "{} bytes reserved", budget.peak());
+        assert_eq!(budget.used(), 0);
+    }
+}
+
+#[test]
+fn damaged_compressed_data_is_an_error() {
+    let text = b"1 2\n3 4\n".repeat(100);
+    for bytes in [gzip(&text), zstd_frames(&text, 300)] {
+        let truncated = &bytes[..bytes.len() - 5];
+        let result = TextReader::open(MemorySource::new(truncated), &TextOptions::default())
+            .and_then(|r| r.read(|_| ()));
+        assert!(
+            matches!(result, Err(TextError::Damaged { .. })),
+            "{result:?}"
+        );
+    }
+    let mut corrupt = compress_to_vec(text.as_slice(), CompressionLevel::Fastest);
+    let n = corrupt.len();
+    corrupt[n - 2] ^= 0xff; // in the checksum
+    let result = TextReader::open(
+        MemorySource::new(corrupt.as_slice()),
+        &TextOptions::default(),
+    )
+    .and_then(|r| r.read(|_| ()));
+    assert!(
+        matches!(result, Err(TextError::Damaged { .. })),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_zstd_frame_that_expands_past_its_cap_is_streamed() {
+    // Two RLE blocks, 4 bytes each, that decode to 100,000 line ends each.
+    let mut bomb = [0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x50].to_vec();
+    for last in [0, 1] {
+        bomb.extend_from_slice(&((100_000_u32 << 3) | (1 << 1) | last).to_le_bytes()[..3]);
+        bomb.push(b'\n');
+    }
+    let text = b"1 2\n3 4\n";
+    let bytes = [raw_frame(text, 8), bomb, raw_frame(text, 8)].concat();
+    let (_, rows, summary) = read(&bytes, &TextOptions::default());
+    assert_eq!(rows, [int(1, 2), int(3, 4), int(1, 2), int(3, 4)]);
+    assert_eq!(summary.lines, 200_004);
+}
+
+/// Most bytes a zstd block may declare (RFC 8878 § 3.1.1.2.4).
+const MAX_BLOCK: u64 = 128 << 10;
+
+/// A zstd frame of one compressed block whose literals section (RFC 8878 § 3.1.1.3.1.1),
+/// of type `kind` in size format `format`, declares `n` bytes, and which has no
+/// sequences: raw and RLE literals are line ends, Huffman-coded ones are 4 arbitrary
+/// bytes. With `declared`, the frame declares its size and is decoded in a parallel
+/// group; without, it is streamed. Returns the frame and its block's size.
+fn literals_frame(kind: u8, format: u8, n: u64, declared: bool) -> (Vec<u8>, u64) {
+    let (len, shift) = match (kind, format) {
+        (0 | 1, 0) => (1, 3),
+        (0 | 1, 1) => (2, 4),
+        (0 | 1, _) => (3, 4),
+        (_, 0 | 1) => (3, 4),
+        (_, 2) => (4, 4),
+        _ => (5, 4),
+    };
+    let payload: Vec<u8> = match kind {
+        0 => vec![b'\n'; usize::try_from(n).unwrap()],
+        1 => vec![b'\n'],
+        _ => vec![0; 4],
+    };
+    let mut header = u64::from(kind) | u64::from(format) << 2 | n << shift;
+    if kind >= 2 {
+        // The compressed size, in a field as wide as the regenerated size.
+        let bits = 8 * len - 4;
+        header |= widen(payload.len()) << (4 + bits / 2);
+    }
+    let mut block = header.to_le_bytes()[..len].to_vec();
+    block.extend_from_slice(&payload);
+    block.push(0); // No sequences.
+    let size = widen(block.len());
+    let mut out = [0x28, 0xB5, 0x2F, 0xFD].to_vec();
+    if declared {
+        // Single segment, 4-byte content size.
+        out.push(0xA0);
+        out.extend_from_slice(&u32::try_from(n).unwrap().to_le_bytes());
+    } else {
+        out.extend_from_slice(&[0x00, 0x50]); // A window of 1 MiB.
+    }
+    let block_header = u32::try_from(size).unwrap() << 3 | 2 << 1 | 1;
+    out.extend_from_slice(&block_header.to_le_bytes()[..3]);
+    out.extend_from_slice(&block);
+    (out, size)
+}
+
+#[test]
+fn a_zstd_block_that_declares_more_than_128_kib_is_damaged() {
+    let refused = |result: &Read| {
+        result
+            .as_ref()
+            .is_err_and(|e| e.contains("a zstd block declares more than 128 KiB"))
+    };
+    let options = skip_all(TextOptions::default());
+    // The input of nightly fuzz run 46724241426: RLE literals of 1,044,646 line ends.
+    let found = read_with(b"(\xb5/\xfd\x01'\0-\0\0m\n\xff\n\0", &options, TEXT_TUNING);
+    assert!(refused(&found), "{found:?}");
+    let sizes = [
+        0,
+        1,
+        31,
+        1023,
+        4095,
+        16383,
+        MAX_BLOCK - 4,
+        MAX_BLOCK,
+        MAX_BLOCK + 1,
+    ];
+    // Raw and RLE literals of size format 2 are those of format 0 with an odd size.
+    let cases = (0..4)
+        .flat_map(|kind| (0..4).map(move |format| (kind, format)))
+        .filter(|&(kind, format)| kind >= 2 || format != 2)
+        .flat_map(|(kind, format)| [(kind, format, false), (kind, format, true)]);
+    for (kind, format, declared) in cases {
+        let bits = match (kind, format) {
+            (0 | 1, 0) => 5,
+            (0 | 1, 1) => 12,
+            (0 | 1, _) => 20,
+            (_, 0 | 1) => 10,
+            (_, 2) => 14,
+            _ => 18,
+        };
+        let largest = (1 << bits) - 1;
+        for n in sizes.into_iter().chain([largest]).filter(|&n| n <= largest) {
+            let (bytes, size) = literals_frame(kind, format, n, declared);
+            let result = read_with(&bytes, &options, TEXT_TUNING);
+            let case = format!("kind {kind}, format {format}, {n} bytes, declared {declared}");
+            if n > MAX_BLOCK || size > MAX_BLOCK {
+                assert!(refused(&result), "{case}: {result:?}");
+            } else if kind <= 1 {
+                assert_eq!(result.map(|r| r.2.lines).as_ref(), Ok(&n), "{case}");
+            } else {
+                assert!(result.is_err() && !refused(&result), "{case}: {result:?}");
+            }
+        }
+    }
+    // RLE blocks, whose size is the size they decode to.
+    for n in [MAX_BLOCK, MAX_BLOCK + 1] {
+        let mut bytes = [0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x50].to_vec();
+        let header = u32::try_from(n).unwrap() << 3 | 1 << 1 | 1;
+        bytes.extend_from_slice(&header.to_le_bytes()[..3]);
+        bytes.push(b'\n');
+        let result = read_with(&bytes, &options, TEXT_TUNING);
+        if n > MAX_BLOCK {
+            assert!(refused(&result), "{n}: {result:?}");
+        } else {
+            assert_eq!(result.map(|r| r.2.lines), Ok(n));
+        }
+    }
+}
+
+#[test]
+fn a_second_pass_gives_the_same_batches() {
+    let text = b"1 2\n3 4\n5 6\n".repeat(1000);
+    let reader = open_tuned(
+        MemorySource::new(text.as_slice()),
+        &TextOptions::default(),
+        TextTuning {
+            chunk: 4096,
+            ..TEXT_TUNING
+        },
+    )
+    .unwrap();
+    let first = reader.read(|b| b).unwrap();
+    let second = reader.read(|b| b).unwrap();
+    assert!(first.batches.len() > 1);
+    assert_eq!(first.batches, second.batches);
+    assert_eq!(first.summary, second.summary);
+}

@@ -1,6 +1,6 @@
 # Golden transcripts of the command
 
-Written by `tests/commands.rs` (`EVERYGRAPH_BLESS=1` writes them again); checked by
+Written by `tests/all/commands.rs` (`EVERYGRAPH_BLESS=1` writes them again); checked by
 `docs/tools/check_transcripts.py`. Times, dates, ages and the sizes of kept
 results (page rounding, the figures of their runs) are masked.
 Piped: standard output, then standard error.
