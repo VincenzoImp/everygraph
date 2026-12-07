@@ -851,7 +851,7 @@ impl<S: ByteSource + Sync> TextReader<S> {
     /// [`piece_rows`](Self::piece_rows) of its rows: its last one, and those that end
     /// where a column of strings has no room for the next line. Such a piece and the
     /// one after it hold more text than the longest line, and a block holds at most
-    /// [`text_bytes`](Self::text_bytes).
+    /// the text of [`block_memory`](Self::block_memory).
     #[must_use]
     pub fn block_pieces(&self) -> usize {
         if self.plan.string_columns() == 0 {
