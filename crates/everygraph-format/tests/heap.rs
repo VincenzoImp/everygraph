@@ -16,7 +16,7 @@
 mod support;
 
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use everygraph_core::{
     ByteSource, Memory, MemoryKind, MemorySource, NodeId, Pages, Reservation, par,
@@ -59,9 +59,10 @@ static MEASURING: Mutex<()> = Mutex::new(());
 /// Runs `test` while it holds [`MEASURING`], on a pool of one thread that has begun: no
 /// other thread allocates while it counts, when the core is built with its `parallel`
 /// feature (the threads of a pool allocate when they start, and their queues when they
-/// grow). Returns what `test` returns.
+/// grow). Returns what `test` returns. A test that failed while it held the lock leaves
+/// it poisoned; the others still run.
 fn counted<R: Send>(test: impl FnOnce() -> R + Send) -> R {
-    let _measuring = MEASURING.lock().unwrap();
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
     par::with_threads(NonZeroUsize::MIN, || {
         par::for_each_range(1, NonZeroUsize::MIN, |_| {});
         test()
@@ -434,6 +435,11 @@ fn the_digests_hold_a_hub_list_in_their_reservation() {
 /// their largest share of the bound (lists of more than half a block, each a block of
 /// its own; full blocks; nodes without an edge, blocks of 2^16 nodes; one list; mixed
 /// degrees).
+///
+/// The allocator counts every thread, and under `cargo test` the harness's threads
+/// allocate while a test counts (up to about 10 KB seen, on `x86_64` and `i686`). An excess
+/// of `finish` comes back at every attempt, the harness's does not: each shape is
+/// measured three times, and fails only if each attempt holds bytes beyond the ledger.
 #[test]
 fn an_index_built_holds_no_more_than_its_bound() {
     const FULL: u32 = 1 << 16;
@@ -453,18 +459,25 @@ fn an_index_built_holds_no_more_than_its_bound() {
     let beyond = counted(|| {
         let mut beyond = Vec::new();
         for (shape, lists, degree) in shapes {
-            let (_, phases) = beyond_ledger(|memory| {
-                let mut builder = IndexBuilder::new(memory, lists).unwrap();
-                for v in 0..lists {
-                    let d = degree(v);
-                    builder.push(d, u64::from(d.div_ceil(4) + d)).unwrap();
-                }
-                // The measure of `finish` alone: the degrees and record ends are held.
-                counting::start();
-                builder.finish(false).unwrap()
-            });
-            if !phases.is_empty() {
-                beyond.push((shape, phases));
+            let attempt = || {
+                beyond_ledger(|memory| {
+                    let mut builder = IndexBuilder::new(memory, lists).unwrap();
+                    for v in 0..lists {
+                        let d = degree(v);
+                        builder.push(d, u64::from(d.div_ceil(4) + d)).unwrap();
+                    }
+                    // The measure of `finish` alone: the degrees and record ends are held.
+                    counting::start();
+                    builder.finish(false).unwrap()
+                })
+                .1
+            };
+            let least = (0..3)
+                .map(|_| attempt())
+                .min_by_key(|phases| phases.iter().map(|p| p.1).sum::<u64>())
+                .unwrap();
+            if !least.is_empty() {
+                beyond.push((shape, least));
             }
         }
         beyond
