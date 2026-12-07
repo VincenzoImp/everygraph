@@ -150,6 +150,86 @@ fn a_graph_in_memory_is_checked_too() {
     assert_eq!(checked.nodes, 2);
 }
 
+/// A graph's provenance says when its last section was written, not when the caller
+/// made the provenance: its `finished` is not before the end of the phase `building`,
+/// whose last step writes the last section, whatever the caller set there. A
+/// provenance that records no start records no finish.
+#[test]
+fn the_provenance_finishes_once_the_last_section_is_written() {
+    use std::sync::Mutex;
+
+    use everygraph_format::container::Container;
+    use everygraph_ingest::build::{PROVENANCE, Phase, Progress};
+
+    #[derive(Default)]
+    struct Built(Mutex<Option<i64>>);
+    impl Progress for Built {
+        fn end(&self, phase: Phase, _: u64) {
+            if phase == Phase::Building {
+                *self.0.lock().expect("the time") = everygraph_io::now_ns();
+            }
+        }
+    }
+
+    let dir = Dir::new("finished");
+    let out = dir.0.join("g.eg");
+    for output in [Output::Memory, Output::File(&out)] {
+        let reader = TextReader::open(
+            MemorySource::new(&b"1 2\n2 3\n"[..]),
+            &TextOptions::default(),
+        )
+        .expect("an edge list");
+        let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+        let job = Job::open(&dir.0, &spec("finished"), &Silent).expect("a job");
+        let built = Built::default();
+        let provenance = Provenance {
+            started: Some(0),
+            finished: Some(0),
+            ..Provenance::default()
+        };
+        let memory = Memory::unlimited();
+        let (written, ..) = write(
+            &reader,
+            &options,
+            &memory,
+            job.scratch(),
+            &job,
+            output,
+            provenance,
+            &built,
+            &|| true,
+        )
+        .expect("a graph");
+        let stored = match written {
+            Written::Memory(bytes) => Container::open(MemorySource::new(bytes))
+                .expect("a container")
+                .read_provenance(PROVENANCE),
+            Written::File(path, _) => {
+                Container::open(everygraph_io::FileSource::open(&path).expect("the file"))
+                    .expect("a container")
+                    .read_provenance(PROVENANCE)
+            }
+        }
+        .expect("a provenance");
+        let built = built.0.into_inner().expect("the time");
+        assert!(built.is_some());
+        assert!(
+            stored.finished >= built,
+            "{:?} before {built:?}",
+            stored.finished
+        );
+    }
+    let (Written::Memory(bytes), ..) = write_text("1 2\n", &dir, Output::Memory).expect("a graph")
+    else {
+        panic!("in memory")
+    };
+    let untimed = Container::open(MemorySource::new(bytes))
+        .expect("a container")
+        .read_provenance(PROVENANCE)
+        .expect("a provenance");
+    assert_eq!((untimed.started, untimed.finished), (None, None));
+}
+
 #[test]
 fn a_withdrawn_graph_leaves_the_file_in_the_way_as_it_was() {
     let dir = Dir::new("withdrawn");

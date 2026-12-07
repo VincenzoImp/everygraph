@@ -15,7 +15,7 @@ use everygraph_ingest::build::BuildError;
 use everygraph_ingest::text::TextError;
 use serde_json::Value;
 
-use crate::machine::Machine;
+use crate::machine::Limits;
 use crate::render::WIDTH;
 
 /// Exit status 1: failed for a reason not listed below (§ 6.4).
@@ -100,6 +100,17 @@ impl Failure {
     /// `verify`): its way forward types the variable (`Message::by_variable`).
     pub(crate) fn by_variable(mut self) -> Self {
         self.0.message = self.0.message.by_variable();
+        self
+    }
+
+    /// The same failure, with the ways forward of `refusal`, a plan's refusal, and the
+    /// smallest budget it names: a default budget that cannot hold the process, with
+    /// the ways of the plan of its call.
+    pub(crate) fn ways_of(mut self, refusal: &Self) -> Self {
+        for key in ["ways_forward", "smallest_budget_bytes"] {
+            let value = refusal.0.message.keys.get(key).cloned();
+            self = self.key(key, value);
+        }
         self
     }
 
@@ -257,11 +268,11 @@ pub(crate) fn text(input: &Path, e: TextError) -> Failure {
     }
 }
 
-/// A failure of the build of `input` under `budget`.
-pub(crate) fn build(input: &Path, budget: u64, e: BuildError) -> Failure {
+/// A failure of the build of `input` within `limits`.
+pub(crate) fn build(input: &Path, limits: Limits, e: BuildError) -> Failure {
     match e {
         BuildError::Text(e) => text(input, e),
-        BuildError::Budget(refused) => memory("The build", budget, &refused),
+        BuildError::Budget(refused) => memory("The build", limits, &refused),
         BuildError::InputChanged => changed(input),
         BuildError::InvalidKeys(keys) => {
             let examples: Vec<String> = keys.first.iter().map(|k| k.key.clone()).collect();
@@ -287,11 +298,14 @@ pub(crate) fn internal(what: &str) -> Failure {
     Failure::of(message::internal(what), FAILED)
 }
 
-/// A step that the budget cannot hold (P-13 to P-15). `what` is the subject of the
-/// first line of why: `The build needs …`, `pagerank needs …`. Its way forward is a
-/// budget within the machine's memory, probed here (P-16).
-pub(crate) fn memory(what: &str, budget: u64, refused: &InsufficientBudget) -> Failure {
-    let machine = Machine::probe().total();
+/// A step that the budget of `limits` cannot hold (P-13 to P-15). `what` is the subject
+/// of the first line of why: `The build needs …`, `pagerank needs …`. Its way forward is
+/// a budget within the machine's memory (P-16).
+pub(crate) fn memory(
+    what: &str,
+    (budget, machine): Limits,
+    refused: &InsufficientBudget,
+) -> Failure {
     let shortfall = shortfall(what, budget, machine, refused, None);
     Failure::of(
         message::budget(Surface::Command, &shortfall, &Call::default()),

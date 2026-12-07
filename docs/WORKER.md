@@ -147,7 +147,8 @@ GitHub project:
 - Work in your own git worktree, also when you only read or write documents, on a branch
   named after the issue file (`f1-03-node-array`). Never commit in the main checkout or
   push to `dev`.
-- One pull request says `Closes #N`; one slice of an issue says `Part of #N`. Closely
+- One pull request says `Closes #N`; one slice of an issue says `Part of #N`; the
+  keyword starts a line (`tools/merge.sh` reads no other). Closely
   related low-risk issues may go in one pull request that closes them all; `risk:high`
   memory, format and `unsafe` work goes in slices of one mechanism each, under about 400
   changed Rust lines.

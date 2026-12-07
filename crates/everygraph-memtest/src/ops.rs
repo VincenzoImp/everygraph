@@ -21,7 +21,7 @@ use everygraph_ingest::build::{
 use everygraph_ingest::graph::{Graph, OpenError};
 use everygraph_ingest::ids::{ColumnType, DictionaryError, Key, KeySource, build_dictionary};
 use everygraph_ingest::native::{Job, JobScratch, Output, Spec, WriteError, write};
-use everygraph_ingest::text::{Delimiter, Header, TextOptions, TextReader};
+use everygraph_ingest::text::{Delimiter, Header, TextError, TextOptions, TextReader};
 use everygraph_io::{FileSink, FileSource, MmapSource};
 use everygraph_kernels::components::{self, WccOptions};
 use everygraph_kernels::degrees::{self, Loop};
@@ -195,7 +195,11 @@ fn ingest_into<S: ByteSource + Sync>(
     out: &Path,
     (threads, directed): (NonZeroUsize, bool),
 ) -> Result<(), Failure> {
-    let reader = TextReader::open(text, &text_options()).map_err(other)?;
+    let reader = match TextReader::open_within(text, &text_options(), memory) {
+        Ok(reader) => reader,
+        Err(TextError::Budget(e)) => return Err(Failure::Budget(format!("{e:?}"))),
+        Err(e) => return Err(other(e)),
+    };
     let graph = GraphOptions {
         directed,
         ..GraphOptions::default()
@@ -596,7 +600,7 @@ impl Op {
                     .plan(&g, input, budget, 0)
                     .and_then(|p| p.refusal().cloned())
                 {
-                    return Err(Failure::Budget(r.why));
+                    return Err(Failure::Budget(format!("{r:?}")));
                 }
                 let data = g.data().map_err(other)?;
                 let lists = Compressed::mapped(g.index(), &data).map_err(other)?;

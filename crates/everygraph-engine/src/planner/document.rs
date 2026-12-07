@@ -29,18 +29,31 @@ pub(super) fn to_f64(x: u64) -> f64 {
     x
 }
 
+/// The step between two budgets that can be typed (P-14), at `bytes`.
+fn step(bytes: u64) -> u64 {
+    match bytes {
+        b if b < 100_000_000 => 10_u64.pow(b.max(1).ilog10().saturating_sub(1)),
+        b if b < 1_000_000_000 => 100_000_000,
+        b if b < 4_000_000_000 => 500_000_000,
+        _ => 1_000_000_000,
+    }
+}
+
 /// A budget rounded up to a value that can be typed (P-14): a multiple of 1 GB from
 /// 4 GB, of 0.5 GB from 1 GB, of 100 MB from 100 MB; below, two significant digits.
 /// Two budgets that round to one value are one way forward.
 #[must_use]
 pub fn rounded(bytes: u64) -> u64 {
-    let step = match bytes {
-        b if b < 100_000_000 => 10_u64.pow(b.max(1).ilog10().saturating_sub(1)),
-        b if b < 1_000_000_000 => 100_000_000,
-        b if b < 4_000_000_000 => 500_000_000,
-        _ => 1_000_000_000,
-    };
+    let step = step(bytes);
     bytes.max(1).div_ceil(step).saturating_mul(step)
+}
+
+/// Memory that is there, rounded down to a value that can be typed ([`rounded`]): the
+/// largest of those values within `bytes`, so a budget of it is never more than there
+/// is.
+#[must_use]
+pub fn rounded_down(bytes: u64) -> u64 {
+    bytes / step(bytes) * step(bytes)
 }
 
 pub(super) fn origin(o: Origin) -> &'static str {
@@ -699,6 +712,7 @@ impl Plan {
     /// Why the regime is what it is (P-6): `regime.because`.
     fn because(&self) -> Value {
         match (self.regime, self.resident) {
+            _ if self.request.force.regime.is_some() => json!({"code": "forced"}),
             (Regime::Streamed | Regime::Mapped, _) if self.smallest_default() => {
                 json!({"code": "no_figure"})
             }
@@ -708,8 +722,15 @@ impl Plan {
                 json!({"code": "cache_keeps", "bytes": free})
             }
             _ if self.ratio() >= 1.0 => json!({"code": "ratio"}),
-            // What the state leaves of the budget.
-            _ => json!({"code": "ratio", "bytes": self.budget.saturating_sub(self.peak_bytes())}),
+            // What the state leaves of the budget: until its checkpoint, for a plan
+            // admitted to it, whose peak after is not known yet.
+            _ => {
+                let held = match self.band() {
+                    Band::Checkpoint => self.counting_bytes(),
+                    _ => self.peak_bytes(),
+                };
+                json!({"code": "ratio", "bytes": self.budget.saturating_sub(held)})
+            }
         }
     }
 
@@ -754,6 +775,38 @@ impl Plan {
 
     fn ratio(&self) -> f64 {
         to_f64(self.cost.data) / to_f64(self.budget.max(1))
+    }
+
+    /// The parameters set away from their defaults, in the order of `parameters`: the
+    /// entry's flag, and each parameter a call must give or gives another value than its
+    /// default.
+    fn given(&self) -> Vec<&'static str> {
+        let flag = self.call.entry().flag;
+        let away = self.call.args().iter().filter(|(p, v)| {
+            !matches!(v, Arg::Unset) && p.default.is_none_or(|d| Arg::from(d) != **v)
+        });
+        let names: Vec<&str> = flag.into_iter().chain(away.map(|(p, _)| p.name)).collect();
+        self.call
+            .parameters()
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| names.contains(name))
+            .collect()
+    }
+
+    /// The choices the caller forced, by their names in the plan.
+    fn forced(&self) -> Vec<&'static str> {
+        let f = &self.request.force;
+        [
+            ("regime", f.regime.is_some()),
+            ("tier", f.tier.is_some()),
+            ("advice", f.advice.is_some()),
+            ("threads", f.threads.is_some()),
+            ("read_mode", f.read_mode.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, set)| set.then_some(name))
+        .collect()
     }
 
     fn parameters(&self) -> Value {
@@ -820,6 +873,8 @@ impl Plan {
             "schema": 1,
             "operation": self.call.name(),
             "parameters": self.parameters(),
+            "given": self.given(),
+            "forced": self.forced(),
             "input": null,
             "graph": {
                 "path": g.path,

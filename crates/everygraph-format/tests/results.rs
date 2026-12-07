@@ -257,6 +257,8 @@ fn a_result_is_served_only_under_its_own_key_and_graph() {
     }
     let stored = file.find_result(&pagerank(id, 1, true)).unwrap().unwrap();
     assert_eq!(stored.value_type(), ValueType::F64);
+    assert_eq!((stored.len(), stored.is_empty()), (4, false));
+    assert_eq!(file.get(stored.name()).unwrap().kind, Kind::RESULT);
     assert_eq!(stored.provenance().engine, "everygraph test");
     assert_eq!(stored.provenance().operation, "pagerank");
     assert_eq!(stored.provenance().finished, Some(6));
@@ -848,4 +850,46 @@ fn a_part_of_another_record_is_not_served() {
     let root = file.find_result(&key).unwrap().unwrap();
     assert!(file.result_part(&root, "x").unwrap().is_none());
     assert!(file.result_part(&root, "y").unwrap().is_none());
+}
+
+/// Only the records of results are listed as results: a record named like one outside
+/// `results/`, one level deeper than a result, or without the domain of its columns is
+/// not; one at a result's place with its domain is, and an empty result is empty.
+#[test]
+fn only_the_records_of_results_are_listed() {
+    let mut w = graph();
+    let id = w.graph_identity().unwrap();
+    let domain = Provenance {
+        parameters: [("schema.domain".to_owned(), "nodes".to_owned())].into(),
+        ..about()
+    };
+    w.add_provenance("notes.provenance", &domain).unwrap();
+    w.add_provenance("results/a/b/c.provenance", &domain)
+        .unwrap();
+    w.add_provenance("results/a/b.provenance", &about())
+        .unwrap();
+    w.add_result(&pagerank(id, 1, true), &about(), &[0.0_f64; 0])
+        .unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    let listed: Vec<String> = file
+        .results()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    let stored = file.find_result(&pagerank(id, 1, true)).unwrap().unwrap();
+    assert!(stored.is_empty());
+    assert_eq!(listed, [stored.name()]);
+    // Its bytes are its record's and those of every section under its name.
+    let mut w = Writer::update(file.into_source()).unwrap();
+    w.add_provenance("results/a/d.provenance", &domain).unwrap();
+    w.add_section("results/a/d/", Kind::PRIVATE, &[1; 10], None)
+        .unwrap();
+    w.commit().unwrap();
+    let file = reopen(w);
+    let record = file.get("results/a/d.provenance").unwrap().len;
+    let listed = file.results().unwrap();
+    let d = listed.iter().find(|r| r.name == "results/a/d").unwrap();
+    assert_eq!(d.bytes, record + 10);
 }

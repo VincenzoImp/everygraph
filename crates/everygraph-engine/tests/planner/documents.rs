@@ -206,6 +206,7 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
         json(
             r#"{"schema":1,"operation":"ranking",
             "parameters":{"damping":0.85,"max_iter":100},
+            "given":[],"forced":["threads"],
             "input":null,
             "graph":{"path":"graphs/test.eg","bytes":20,"nodes":7,"edges":14,"directed":false,
                 "hints":{"largest_component":null,"levels":null}},
@@ -265,4 +266,221 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
     let mut timed = doc["estimate"].clone();
     timed["seconds"] = doc["estimate"]["scratch_bytes"].clone();
     assert!(!schema_errors("plan:1#/properties/estimate", &timed).is_empty());
+}
+
+/// The plan document says what each choice of a plan makes it hold and read (§ 3.6): the
+/// per-node state is the kernel's, without the representations the run reads; a
+/// representation that the run builds is a step of its own, and the refusal's arithmetic
+/// names it (`with`); the edges stay on disk unless the run holds a raw copy or a
+/// projection; the kernel's step reads the edges from disk only on the compressed lists
+/// outside the in-memory regime; a phase says the advice forced on it. An entry whose
+/// holders grow with the entries or the threads is not per node, and its refusal names
+/// its largest holders; one whose holders are all upper bounds says so. An operation
+/// that cannot run names itself, and the parameters its entry declares instead.
+#[test]
+fn the_plan_document_follows_the_representations_the_tier_and_the_holders() {
+    let m = machine();
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let document = |op: &Call, graph: &Graph, budget: u64, force: Force| {
+        let plan = planner::plan(op, graph, &m, &request(budget, force)).unwrap();
+        let doc = json(&plan.to_json());
+        check_schema("plan:1", &doc);
+        // A holder says a count and a size only when they multiply to its figure.
+        for h in doc["holders"].as_array().unwrap() {
+            if let (Some(count), Some(each)) = (h["count"].as_u64(), h["each_bytes"].as_u64()) {
+                assert_eq!(Some(count * each), h["most_bytes"].as_u64(), "{h}");
+                assert!(each > 0, "{h}");
+            }
+        }
+        doc
+    };
+    // Each step: what it is for (`built` for a representation), where, and its bytes.
+    let steps = |doc: &Value| -> Vec<(Option<String>, String, Option<u64>)> {
+        let steps = doc["steps"].as_array().unwrap().iter();
+        steps
+            .map(|s| {
+                let built = s["how"]["for"].as_str().map(str::to_owned);
+                let place = s["where"].as_str().unwrap().to_owned();
+                (built, place, s["memory_bytes"].as_u64())
+            })
+            .collect()
+    };
+    let holder = |doc: &Value, name: &str| {
+        let mut holders = doc["holders"].as_array().unwrap().iter();
+        let found = holders.rfind(|h| h["name"] == name);
+        found.map(|h| h["most_bytes"].as_u64().unwrap())
+    };
+    let cause = |doc: &Value| doc["refusal"]["cause"].clone();
+    let raw = Force {
+        tier: Some(Tier::Raw),
+        ..one
+    };
+    let ranking = declared::RANKING.call([]).unwrap();
+
+    // An undirected graph: the compressed lists, then a raw copy.
+    let s = path(300);
+    let (plain, copied) = (
+        document(&ranking, &s.graph(), PLENTY, one),
+        document(&ranking, &s.graph(), PLENTY, raw),
+    );
+    let state = plain["state"]["bytes"].as_u64().unwrap();
+    assert_eq!(
+        plain["state"],
+        json(r#"{"bytes":9676,"per_node":true,"upper_bounds":false}"#)
+    );
+    assert_eq!(copied["state"], plain["state"]);
+    let copy = holder(&copied, "raw copy of the edges").unwrap();
+    let buffers = holder(&plain, "read buffers");
+    let memory = || "memory".to_owned();
+    let last = (None, "disk".to_owned(), None);
+    assert_eq!(
+        steps(&plain),
+        [
+            (None, memory(), Some(state)),
+            (None, memory(), buffers),
+            last.clone()
+        ]
+    );
+    assert_eq!(
+        steps(&copied),
+        [
+            (None, memory(), Some(state)),
+            (Some("searches".to_owned()), memory(), Some(copy)),
+            (None, memory(), Some(0)),
+            last.clone()
+        ]
+    );
+    // Refused: the arithmetic names the copy, and the edges are in memory with it.
+    let (plain, copied) = (
+        document(&ranking, &s.graph(), 100, one),
+        document(&ranking, &s.graph(), 100, raw),
+    );
+    let parts = |state: u64, with: Value| serde_json::json!({"state_bytes": state, "with": with});
+    assert_eq!(cause(&plain)["parts"], parts(state, Value::Null));
+    assert_eq!(cause(&copied)["parts"], parts(state + copy, "raw".into()));
+    assert_eq!(
+        (&cause(&plain)["on_disk"], &cause(&copied)["on_disk"]),
+        (&true.into(), &false.into())
+    );
+    assert!(!cause(&plain)["beyond_machine"].as_bool().unwrap());
+    // The refused plans are mapped: only the compressed lists are read from disk.
+    assert_eq!(steps(&plain)[1].1, "edges from disk");
+    assert_eq!(steps(&copied)[2].1, "memory");
+    // A budget refusal names no operation; its document is the call's.
+    assert!(plain["refusal"].get("operation").is_none());
+
+    // A directed graph whose file holds its in-lists, and one whose run builds them.
+    let (held, built) = (directed(300, 900, 7), directed(300, 900, 7));
+    let built = Stored { inn: None, ..built };
+    let (in_file, turned) = (
+        document(&ranking, &held.graph(), PLENTY, one),
+        document(&ranking, &built.graph(), PLENTY, one),
+    );
+    assert_eq!(turned["state"], in_file["state"]);
+    let state = in_file["state"]["bytes"].as_u64().unwrap();
+    let in_lists = holder(&turned, "edges turned around").unwrap();
+    assert_eq!(steps(&in_file).len(), 3);
+    assert_eq!(
+        steps(&turned)[1],
+        (Some("calls".to_owned()), memory(), Some(in_lists))
+    );
+    let refused = document(&ranking, &built.graph(), 100, one);
+    assert_eq!(
+        cause(&refused)["parts"],
+        parts(state + in_lists, "in_lists".into())
+    );
+    assert_eq!(cause(&refused)["on_disk"], true);
+    // A run that holds the projection of a directed graph has the edges in memory. The
+    // state of the arithmetic is the kernel's and the representations its stage holds,
+    // those that a stage before it built.
+    let refused = document(&kcore(), &built.graph(), 100, one);
+    assert_eq!(cause(&refused)["parts"]["with"], "projection");
+    assert_eq!(cause(&refused)["on_disk"], false);
+    let holders = refused["holders"].as_array().unwrap();
+    let last = holders.last().unwrap()["stage"].clone();
+    let before: Vec<&Value> = holders.iter().filter(|h| h["stage"] != last).collect();
+    let apart = ["graph indexes", "memory outside the ledger"];
+    let represented: u64 = holders
+        .iter()
+        .filter(|h| h["stage"] == last && !apart.contains(&h["name"].as_str().unwrap()))
+        .filter(|h| before.iter().any(|b| b["name"] == h["name"]))
+        .map(|h| h["most_bytes"].as_u64().unwrap())
+        .sum();
+    assert!(represented > 0);
+    assert_eq!(
+        cause(&refused)["parts"]["state_bytes"].as_u64(),
+        Some(refused["state"]["bytes"].as_u64().unwrap() + represented)
+    );
+
+    // The advice forced on the phases, and the regime forced on the compressed lists.
+    for (advice, name) in [
+        (AccessHint::Sequential, "sequential"),
+        (AccessHint::Random, "random"),
+        (AccessHint::Normal, "normal"),
+    ] {
+        let force = Force {
+            regime: Some(Regime::Mapped),
+            advice: Some(advice),
+            ..one
+        };
+        let doc = document(&ranking, &s.graph(), PLENTY, force);
+        assert_eq!(doc["phases"][0]["advice"], name);
+        assert_eq!(steps(&doc)[1].1, "edges from disk");
+    }
+
+    // A stream: the readers' buffers are their windows too, not a count of one size.
+    let stream = Force {
+        regime: Some(Regime::Streamed),
+        ..one
+    };
+    let joining = declared::JOINING.call([]).unwrap();
+    let streamed = document(&joining, &s.graph(), PLENTY, stream);
+    assert_eq!(streamed["regime"]["name"], "streamed");
+    assert!(streamed["regime"]["window_bytes"].as_u64().unwrap() > 0);
+    assert!(holder(&streamed, "read buffers") > holder(&plain, "read buffers"));
+
+    // Holders that grow with the entries and the threads, all upper bounds: not per
+    // node, and the refusal names the two largest.
+    let grouping = declared::GROUPING.call([]).unwrap();
+    let doc = document(&grouping, &s.graph(), 100, one);
+    assert_eq!(doc["state"]["per_node"], false);
+    assert_eq!(doc["state"]["upper_bounds"], true);
+    let named: Vec<&str> = doc["refusal"]["cause"]["parts"]["holders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(named, ["group tables", "read buffers"]);
+    // An experimental entry with an exact holder among its bounds does not say that
+    // its figures are upper bounds; it grows with the entries.
+    let counting = counting::COUNTING.variants(0).remove(0);
+    let doc = document(&counting, &s.graph(), PLENTY, one);
+    assert_eq!(
+        doc["state"],
+        json(r#"{"bytes":28860,"per_node":false,"upper_bounds":false}"#)
+    );
+
+    // An operation that this graph cannot run: its name, and what to set instead.
+    let weighted = operations(300)
+        .into_iter()
+        .find(|op| {
+            let weight = ("weight", "edges".to_owned());
+            op.name() == "communities" && op.parameters().contains(&weight)
+        })
+        .unwrap();
+    let plan = planner::plan(&weighted, &built.graph(), &m, &request(PLENTY, one)).unwrap();
+    let refusal = plan.refusal().unwrap();
+    assert_eq!(refusal.error, "Unsupported");
+    let doc = json(&refusal.to_json());
+    check_schema("error:1", &doc);
+    assert_eq!(doc["operation"], "communities");
+    let [way] = &refusal.ways_forward[..] else {
+        panic!("one way: {doc}");
+    };
+    assert!(matches!(way.change, planner::Change::Instead(set) if !set.is_empty()));
+    assert!(doc.to_string().contains(r#""weight":"pairs""#), "{doc}");
 }

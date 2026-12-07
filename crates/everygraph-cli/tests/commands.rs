@@ -678,6 +678,15 @@ fn the_budget_comes_from_memory_then_the_environment() {
     let budget = plan(&explain, &env);
     assert_eq!(budget["memory_bytes"], 1_000_000_000_u64, "{budget}");
     assert_eq!(budget["memory_from"], "environment", "{budget}");
+    // The text names where the budget came from (E8), and a node as it was typed.
+    let out = run_with(&dir, &["explain", "bfs", "g.eg", "a"], &env);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "Plan for bfs() on g.eg - source a", "{text}");
+    assert!(lines[1].ends_with(" budget (EVERYGRAPH_MEMORY)"), "{text}");
+    let out = run_with(&dir, &["explain", "bfs", "g.eg", "a", "--json"], &env);
+    assert_eq!(document(&out)["parameters"]["source"], "a");
     let given = [&explain[..], &["--memory", "2GB"]].concat();
     let budget = plan(&given, &env);
     assert_eq!(budget["memory_bytes"], 2_000_000_000_u64, "{budget}");
@@ -722,6 +731,124 @@ fn the_budget_comes_from_memory_then_the_environment() {
             doc["message"],
             "EVERYGRAPH_MEMORY=lots is not a size, such as 8GB."
         );
+    }
+}
+
+/// `info`, `verify` and `export` check their reserve first (P-21: the process, their
+/// threads and the page tables of the mapped file), as `run` checks the process's part:
+/// every budget below it is refused with that exact figure, whatever the budget, not
+/// with the budget plus the step that failed. These commands do not plan: the reserve is
+/// a least, so the refusal names no smallest budget (M-5), and its way says "at least".
+/// On one thread the words are those of the process's reserve (E11 of
+/// `design/preview/explain.md`); on several, the reserve is said with its threads, and
+/// one thread is the first way. From the reserve on the command is past it: it fails at
+/// a step and names a budget above the one it had, or it completes; from the first
+/// budget that completes, every larger one completes.
+#[test]
+fn info_export_and_verify_check_their_reserve_first() {
+    let dir = dir("commands", "reserve");
+    // 40,000 nodes: an open graph of some hundred kB, above the rounding of a budget.
+    let n = 40_000_u64;
+    let text: String = (0..n)
+        .map(|i| format!("{} {}\n", i * 63, (i * 7 + 1) % n * 63))
+        .collect();
+    std::fs::write(dir.join("g.txt"), text).unwrap();
+    let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let mapped = std::fs::metadata(dir.join("g.eg")).unwrap().len();
+    let reserve = |threads| everygraph_core::reserve(threads, mapped, 0);
+    let process = everygraph_core::PROCESS_RESERVE;
+    let export = ["export", "g.eg", "--out", "e.csv", "--overwrite", "--json"];
+    for (args, threads, by_variable) in [
+        (&["info", "g.eg", "--json"][..], 1, true),
+        (&["verify", "g.eg", "--deep", "--json"], 1, true),
+        (&[&export[..], &["--threads", "3"]].concat(), 3, false),
+        (&[&export[..], &["--threads", "1"]].concat(), 1, false),
+    ] {
+        let at = |budget: u64| {
+            let budget = budget.to_string();
+            if by_variable {
+                run_with(&dir, args, &[("EVERYGRAPH_MEMORY", &budget)])
+            } else {
+                run(&dir, &[args, &["--memory", &budget]].concat())
+            }
+        };
+        let needs = reserve(threads);
+        for budget in [1, 1_000_000, process - 1, process, process + 1, needs - 1] {
+            let out = at(budget);
+            let what = format!("{args:?} at {budget}");
+            assert_eq!(out.status.code(), Some(4), "{what}: {}", stderr(&out));
+            let doc = document(&out);
+            assert!(doc["smallest_budget_bytes"].is_null(), "{what}: {doc}");
+            assert_eq!(doc["needs_bytes"], needs, "{what}: {doc}");
+            assert_eq!(doc["step"], "the process itself", "{what}: {doc}");
+            assert_eq!(doc["budget_bytes"], budget, "{what}: {doc}");
+            assert_eq!(doc["changed"], false, "{what}: {doc}");
+            let why = doc["why"].as_str().unwrap();
+            assert!(!why.contains("was left"), "{what}: {doc}");
+            let way = &doc["ways_forward"][0];
+            let typed = way["command"].as_str().unwrap();
+            if threads == 1 {
+                assert!(why.contains(" for the process itself."), "{what}: {doc}");
+                let option = if by_variable {
+                    "EVERYGRAPH_MEMORY="
+                } else {
+                    "--memory "
+                };
+                assert!(typed.starts_with(option), "{what}: {doc}");
+                assert!(way["note"].as_str().unwrap().starts_with("at least this"));
+                assert_eq!(way["needs_bytes"], needs, "{what}: {doc}");
+                continue;
+            }
+            // Several threads: their reserve, and one thread first.
+            assert!(
+                why.contains(" for the process's reserve on 3 threads.")
+                    && !why.contains("process itself"),
+                "{what}: {doc}"
+            );
+            assert_eq!(way["needs_bytes"], reserve(1), "{what}: {doc}");
+            if budget >= reserve(1) {
+                assert_eq!(typed, "--threads 1", "{what}: {doc}");
+            } else {
+                assert!(
+                    typed.starts_with("--memory ") && typed.ends_with(" --threads 1"),
+                    "{what}: {doc}"
+                );
+            }
+            assert_eq!(
+                doc["ways_forward"][1]["needs_bytes"], needs,
+                "{what}: {doc}"
+            );
+        }
+        // Past the reserve: each failed step names more than the budget had, and the
+        // budgets it names lead to one that completes.
+        let (mut budget, mut steps) = (needs, 0);
+        let completes = loop {
+            let out = at(budget);
+            if out.status.code() == Some(0) {
+                break budget;
+            }
+            let what = format!("{args:?} at {budget}");
+            assert_eq!(out.status.code(), Some(4), "{what}: {}", stderr(&out));
+            let doc = document(&out);
+            assert_ne!(doc["step"], "the process itself", "{what}: {doc}");
+            assert!(doc["smallest_budget_bytes"].is_null(), "{what}: {doc}");
+            let more = doc["ways_forward"][0]["needs_bytes"].as_u64().unwrap();
+            assert!(more > budget, "{what}: {doc}");
+            budget = more;
+            steps += 1;
+            assert!(steps < 64, "{args:?}: no budget completes below {budget}");
+        };
+        assert!(steps > 0, "{args:?}: completes at its reserve");
+        for budget in [completes + 1, completes + 4096, 2 * completes, 1 << 30] {
+            let out = at(budget);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{args:?} at {budget}: {}",
+                stderr(&out)
+            );
+        }
     }
 }
 
@@ -803,11 +930,13 @@ fn stages(plan: &Value) -> BTreeMap<String, Vec<(String, u64)>> {
 }
 
 /// The most the run of a plan document holds in the ledger beside the open graph: its
-/// largest stage, without the graph's holder and the memory outside the ledger.
+/// largest stage before the stage after the run, without the graph's holder and the
+/// memory outside the ledger.
 fn run_bytes(plan: &Value) -> u64 {
     stages(plan)
-        .values()
-        .map(|holders| {
+        .iter()
+        .filter(|(stage, _)| *stage != "result")
+        .map(|(_, holders)| {
             holders
                 .iter()
                 .filter(|(name, _)| name != "graph indexes" && name != "memory outside the ledger")
@@ -891,8 +1020,12 @@ fn every_call_runs_at_the_smallest_budget_its_plan_names() {
 
 /// What a call holds beside its run, at the smallest budget its plan names, on a graph
 /// whose dictionary and printed rows are larger than the slack: the plan counts all the
-/// open graph holds, its dictionary's resident part included, and the rows the command
-/// prints after the run; the process allocates no more than that beside its ledger.
+/// open graph holds, its dictionary's resident part included, and in a stage after the
+/// run the rows the command prints, beside the result and without the run's working
+/// memory. So the smallest budget is the open graph and the larger of the run and the
+/// rows with the result, not their sum: the call runs at it, with every way of giving
+/// its rows, is refused one byte below, and the process allocates no more beside its
+/// ledger.
 #[test]
 fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
     use std::sync::Arc;
@@ -927,58 +1060,159 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
     };
     // What the rows hold while they are printed (`table::printing_bytes`): a batch of
     // 16,384 rows of 256 bytes, and the order of every row that `--top` ranks.
-    let printed = n.min(1 << 14) * 256 + 8 * n;
+    let batch = n.min(1 << 14) * 256;
     let all = n.to_string();
+    let mut after_the_run = 0;
     for call in [
         &["degrees"][..],
         &["pagerank", "--no-weight"],
         &["components"],
     ] {
-        let at = |budget: &str, more: &[&str]| {
-            let mut args = vec!["run", call[0], "g.eg", "--top", &all, "--memory", budget];
-            args.extend(&call[1..]);
-            args.extend(more);
-            run(&dir, &args)
-        };
-        let mut refused = document(&at("17MB", &["--json"]));
-        // A budget that cannot open the identifiers names the least that can.
-        if refused["smallest_budget_bytes"].is_null() {
-            let least = refused["ways_forward"][0]["needs_bytes"].as_u64().unwrap();
-            refused = document(&at(&least.to_string(), &["--json"]));
+        // The rows ranked, the 10 rows of a document, and every row written to a file:
+        // a batch holds the rows the call shows, not every row of the result.
+        for (rows, printed) in [
+            (&["--top", &all][..], batch + 8 * n),
+            (&[], 10 * 256),
+            (&["--out", "rows.csv", "--overwrite"], batch),
+        ] {
+            let what = format!("{call:?} {rows:?}");
+            // A graph file that keeps no result yet.
+            std::fs::remove_file(dir.join("g.eg")).unwrap();
+            let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+            assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+            let at = |budget: &str, more: &[&str]| {
+                let mut args = vec!["run", call[0], "g.eg", "--memory", budget];
+                args.extend(&call[1..]);
+                args.extend(more);
+                run(&dir, &args)
+            };
+            let given = |budget: &str, more: &[&str]| at(budget, &[rows, more].concat());
+            // The run that computes the result and keeps it, then the run that the file
+            // serves, its table as text: each at the smallest budget of its own plan.
+            for computed in [true, false] {
+                let what = format!("{what}, computed: {computed}");
+                let mut refused = document(&given("17MB", &["--json"]));
+                // A budget that cannot open the identifiers names the least that can.
+                if refused["smallest_budget_bytes"].is_null() {
+                    let least = refused["ways_forward"][0]["needs_bytes"].as_u64().unwrap();
+                    refused = document(&given(&least.to_string(), &["--json"]));
+                }
+                let smallest = refused["smallest_budget_bytes"]
+                    .as_u64()
+                    .unwrap_or_else(|| panic!("{what}: {refused}"));
+                let below = given(&(smallest - 1).to_string(), &["--json"]);
+                assert_eq!(below.status.code(), Some(4), "{what}: {}", stderr(&below));
+                assert_eq!(
+                    document(&below)["smallest_budget_bytes"],
+                    smallest,
+                    "{what}"
+                );
+                let smallest = smallest.to_string();
+                let dry = [rows, &["--dry-run", "--json"]].concat();
+                let plan = document(&at(&smallest, &dry));
+                let stages = stages(&plan);
+                let graph = &stages[call[0]];
+                let kept = graph.iter().any(|(h, _)| h == "kept result");
+                assert_eq!(kept, !computed, "{what}: {plan}");
+                let (_, counted) = graph.iter().find(|(h, _)| h == "graph indexes").unwrap();
+                // The open graph and its identifiers, and nothing of the rows.
+                assert_eq!(*counted, held, "{what}: {counted} counted, {held} held");
+                // The rows are a holder of the stage after the run, and of no other.
+                let result = &stages["result"];
+                let rows_of = |stage: &[(String, u64)]| {
+                    let rows = stage.iter().find(|(h, _)| h == "rows");
+                    rows.map(|(_, bytes)| *bytes)
+                };
+                assert_eq!(
+                    (rows_of(graph), rows_of(result)),
+                    (None, Some(printed)),
+                    "{what}: {plan}"
+                );
+                // The smallest budget is the larger stage, each with the memory outside
+                // the ledger that the plan counts beside it.
+                let total = |stage: &[(String, u64)]| stage.iter().map(|(_, b)| b).sum::<u64>();
+                let peak = plan["estimate"]["peak_memory_bytes"]["value"].as_u64();
+                let larger = total(graph).max(total(result));
+                assert_eq!(peak, Some(larger), "{what}: {plan}");
+                assert_eq!(smallest, larger.to_string(), "{what}: {plan}");
+                after_the_run += u64::from(total(result) > total(graph));
+                // As text, a pipe gets every row: the same rows only where the call
+                // names them.
+                let text = !computed && !rows.is_empty();
+                let out = given(&smallest, if text { &[] } else { &["--json"] });
+                assert_eq!(out.status.code(), Some(0), "{what}: {}", stderr(&out));
+                if !computed && !text {
+                    assert_eq!(document(&out)["cached"], true, "{what}");
+                    continue;
+                }
+                if !computed {
+                    let lines = if rows.first() == Some(&"--out") {
+                        0
+                    } else {
+                        n + 1
+                    };
+                    assert_eq!(stdout(&out).lines().count() as u64, lines, "{what}");
+                    continue;
+                }
+                let done = document(&out);
+                assert_eq!(done["cached"], false, "{what}");
+                // A document holds the rows asked for with `--top`, else the first 10.
+                let returned = if rows.first() == Some(&"--top") {
+                    n
+                } else {
+                    10
+                };
+                assert_eq!(done["rows_returned"], returned, "{what}");
+                let run = &done["meta"]["run"];
+                let untracked = run["untracked_peak_bytes"].as_u64().unwrap();
+                let slack = slack(run["threads"].as_u64().unwrap());
+                // A dictionary the plan left out would not fit the slack.
+                assert!(
+                    held - indexes > slack,
+                    "a dictionary of {} bytes",
+                    held - indexes
+                );
+                assert!(
+                    untracked <= slack,
+                    "{what}: {untracked} bytes beyond the ledger"
+                );
+                let peak = run["peak_memory_bytes"].as_u64().unwrap();
+                assert!(peak <= run_bytes(&plan), "{what}: {peak}, {plan}");
+            }
         }
-        let smallest = refused["smallest_budget_bytes"]
-            .as_u64()
-            .unwrap_or_else(|| {
-                panic!("{call:?}: {refused}");
-            });
-        let smallest = smallest.to_string();
-        let plan = document(&at(&smallest, &["--dry-run", "--json"]));
-        let graph = &stages(&plan)[call[0]];
-        let (_, counted) = graph.iter().find(|(h, _)| h == "graph indexes").unwrap();
-        assert!(
-            *counted >= held + printed,
-            "{call:?}: {counted} counted, {held} held, {printed} for the rows"
-        );
-        let out = at(&smallest, &["--json"]);
-        assert_eq!(out.status.code(), Some(0), "{call:?}: {}", stderr(&out));
-        let done = document(&out);
-        assert_eq!(done["rows_returned"], n, "{call:?}");
-        let run = &done["meta"]["run"];
-        let untracked = run["untracked_peak_bytes"].as_u64().unwrap();
-        let slack = slack(run["threads"].as_u64().unwrap());
-        // A dictionary the plan left out would not fit the slack.
-        assert!(
-            held - indexes > slack,
-            "a dictionary of {} bytes",
-            held - indexes
-        );
-        assert!(
-            untracked <= slack,
-            "{call:?}: {untracked} bytes beyond the ledger"
-        );
-        let peak = run["peak_memory_bytes"].as_u64().unwrap();
-        assert!(peak <= run_bytes(&plan), "{call:?}: {peak}, {plan}");
     }
+    // Piped as text, every row is shown: the plan counts a whole batch, and the smallest
+    // budget its refusal types holds them.
+    let piped = |budget: &str| run(&dir, &["run", "degrees", "g.eg", "--memory", budget]);
+    let refused = piped("19MB");
+    assert_eq!(refused.status.code(), Some(4), "{}", stderr(&refused));
+    let text = stderr(&refused);
+    let typed = text
+        .lines()
+        .find(|l| l.contains("the smallest budget that works"))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .unwrap_or_else(|| panic!("{text}"));
+    let shown = piped(typed);
+    assert_eq!(shown.status.code(), Some(0), "{}", stderr(&shown));
+    assert_eq!(stdout(&shown).lines().count() as u64, n + 1);
+    let in_a_document = document(&run(
+        &dir,
+        &["run", "degrees", "g.eg", "--memory", "19MB", "--json"],
+    ));
+    let (whole, ten) = (
+        everygraph_host::text::parse_size(typed).unwrap(),
+        in_a_document["smallest_budget_bytes"].as_u64().unwrap(),
+    );
+    assert!(
+        whole >= ten + batch - 10 * 256,
+        "{whole} for every row, {ten} for 10"
+    );
+    // The rows with the result are above the run's own memory in some of these calls,
+    // and below it in none would leave the stage unchecked.
+    assert!(
+        after_the_run >= 3,
+        "{after_the_run} calls whose peak is after the run"
+    );
 }
 
 /// A second writer on a graph file is refused, and nothing waits (`design/DECISIONS.md`,
@@ -1527,7 +1761,13 @@ fn paged(line: &str) -> String {
         ),
         None => (rest, "<paged>".to_owned()),
     };
-    let pad = (line.chars().count() - label.chars().count()).max(mask.chars().count() + 1);
+    // A step's column is as wide as its figure: its mask is two spaces after the label.
+    let step = line.starts_with("  1  ");
+    let pad = if step {
+        mask.chars().count() + 2
+    } else {
+        (line.chars().count() - label.chars().count()).max(mask.chars().count() + 1)
+    };
     format!("{label}{mask:>pad$}")
 }
 

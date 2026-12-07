@@ -10,9 +10,11 @@
 #![forbid(unsafe_code)]
 #![cfg(not(miri))]
 
-use everygraph_core::{ByteSource, Memory, MemorySource};
+use everygraph_core::{ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::adjacency::encode;
-use everygraph_format::columns::{Bits, ColumnSpec, ColumnType, Values};
+use everygraph_format::columns::{
+    Bits, ColumnError, ColumnSpec, ColumnType, MAX_LAYOUT_BYTES, Values,
+};
 use everygraph_format::container::{
     Container, ContainerError, Domain, FACTS, Form, Input, Kind, Provenance, ResultKey, Role,
     SECTION_INPUT, Writer,
@@ -884,5 +886,99 @@ fn a_null_group_key_of_a_rows_result_is_found() {
             .any(|p| p.contains("a null node id or group key"));
         assert_eq!(null, refused, "{role}: {found:?}");
         assert_eq!(found.is_empty(), !refused, "{role}: {found:?}");
+    }
+}
+
+/// A column of a stored result is read only when both its sections are the result's:
+/// a layout of another record is refused, not read; a layout of exactly 16 MiB is read
+/// (and refused as no layout), one byte more refused unread. Column errors become the
+/// container's errors of the same kind.
+#[test]
+fn a_column_of_a_result_is_read_only_from_its_own_sections() {
+    let cols = [Col {
+        name: "x",
+        role: Role::Value,
+        nullable: false,
+        data: Data::U32((0..N).map(Some).collect()),
+    }];
+    let column_error = |edit: &dyn Fn(&mut Writer<Mem>, &str, &str)| {
+        let mut w = graph();
+        let k = described(&w, "op", Domain::Nodes, &cols);
+        write(&mut w, &k, &cols, &[]);
+        let layout = w
+            .entries()
+            .find(|e| e.kind == Kind::COLUMN_LAYOUT && e.name.starts_with("results/"))
+            .unwrap();
+        let (name, record) = (layout.name.to_string(), layout.provenance.clone().unwrap());
+        edit(&mut w, &name, &record);
+        w.commit().unwrap();
+        let file = file_of(&w);
+        let found = file.find_columns(&k).unwrap().unwrap();
+        found
+            .column("x")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default()
+    };
+    assert_eq!(column_error(&|_, _, _| {}), "");
+    let e = column_error(&|w, name, _| {
+        w.add_provenance("provenance/other", &Provenance::default())
+            .unwrap();
+        w.set_provenance(name, Some("provenance/other")).unwrap();
+    });
+    assert!(e.contains("another record"), "{e}");
+    for (len, over) in [(MAX_LAYOUT_BYTES, false), (MAX_LAYOUT_BYTES + 1, true)] {
+        let e = column_error(&|w, name, record| {
+            w.remove(name).unwrap();
+            let garbage = vec![0; usize::try_from(len).unwrap()];
+            w.add_section(name, Kind::COLUMN_LAYOUT, &garbage, Some(record))
+                .unwrap();
+        });
+        assert_eq!(e.contains("a layout over 16 MiB"), over, "{len}: {e}");
+        assert!(!e.is_empty());
+    }
+    let invalid = ContainerError::from(ColumnError::Invalid("why"));
+    assert!(matches!(invalid, ContainerError::InvalidResult("why")));
+    let read = ContainerError::from(ColumnError::Read(ReadError::Backend("fault".into())));
+    assert!(matches!(read, ContainerError::Read(ReadError::Backend(_))));
+    let container = ContainerError::from(ColumnError::Container(ContainerError::InvalidName));
+    assert!(matches!(container, ContainerError::InvalidName));
+}
+
+/// The statistics of a column of node ids are read when the deep check looks for an id
+/// past the last node: one of exactly 16 MiB is read (and refused as no statistics),
+/// one byte more is refused unread.
+#[test]
+fn the_statistics_of_node_ids_are_read_up_to_16_mib() {
+    let cols = [Col {
+        name: "node",
+        role: Role::Node,
+        nullable: false,
+        data: Data::U32(vec![Some(0)]),
+    }];
+    for (len, over) in [(MAX_LAYOUT_BYTES, false), (MAX_LAYOUT_BYTES + 1, true)] {
+        let mut w = graph();
+        let k = described(&w, "op", Domain::Rows, &cols);
+        write(&mut w, &k, &cols, &[]);
+        let stats = w
+            .entries()
+            .find(|e| e.kind == Kind::COLUMN_STATS && e.name.starts_with("results/"))
+            .unwrap();
+        let (name, record) = (stats.name.to_string(), stats.provenance.clone());
+        w.remove(&name).unwrap();
+        let garbage = vec![0; usize::try_from(len).unwrap()];
+        w.add_section(&name, Kind::COLUMN_STATS, &garbage, record.as_deref())
+            .unwrap();
+        w.commit().unwrap();
+        let problems: Vec<String> = deep(w.sink())
+            .problems
+            .into_iter()
+            .map(|p| p.what)
+            .collect();
+        assert!(!problems.is_empty());
+        let named = problems
+            .iter()
+            .any(|p| p.contains("a statistics section over 16 MiB"));
+        assert_eq!(named, over, "{len}: {problems:?}");
     }
 }

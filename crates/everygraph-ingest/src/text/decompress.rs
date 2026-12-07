@@ -2,6 +2,7 @@
 
 //! Compressed sources as byte streams: gzip on one core, zstd frames in parallel.
 
+use std::alloc::Allocator;
 use std::io::{self, Read};
 use std::ops::Range;
 
@@ -23,6 +24,38 @@ const MAX_BLOCK: u64 = 128 << 10;
 
 /// Bytes a [`SourceReader`] reads at a time.
 const READ_BLOCK: usize = 1 << 20;
+
+/// What a gzip decoder holds: its window and its read buffer of 32 KiB each, its state
+/// (`flate2` 1.1 over `zlib-rs`: 78 kB counted, `tests/heap_peak.rs`), and the header of
+/// the member it reads. `flate2` keeps the extra field (up to 65,535 B) in a list of its
+/// length, and the name and the comment (up to 65,535 B each) in lists that double, the
+/// last one beside its old list while it grows; a member's header is dropped before the
+/// next one is read.
+const GZIP_DECODER: u64 = (96 << 10) + (64 << 10) * 3 + (32 << 10);
+
+/// What a zstd decoder holds beside its window while it decodes a block (`ruzstd`
+/// 0.9.1): the block and its literals, 128 KiB each, its sequences, 12 bytes each in a
+/// list that doubles, and its tables.
+const ZSTD_BLOCK: u64 = 2 << 20;
+
+/// The largest window of a frame the decoder takes (`ruzstd` 0.9.1 refuses a larger one).
+const MAX_WINDOW: u64 = 128 << 20;
+
+/// What a zstd decoder holds for a frame of window `window` that decodes to at most
+/// `content` bytes (`ruzstd` 0.9.1): the window, or the content if less, and a block in
+/// a ring that grows to a power of two and two blocks more, its old ring beside the new
+/// one while it grows, and the buffers of a block. The ring grows as the frame is
+/// decoded, and a stream decodes a frame's blocks until the ring holds more than the
+/// window, whatever is read of it. A window above [`MAX_WINDOW`] is refused before the
+/// decoder holds any of it.
+const fn zstd_decoder(window: u64, content: u64) -> u64 {
+    let ring = if window > MAX_WINDOW {
+        0
+    } else {
+        (if window < content { window } else { content } + MAX_BLOCK).next_power_of_two()
+    };
+    ring / 2 * 3 + 4 * MAX_BLOCK + ZSTD_BLOCK
+}
 
 /// The compression of `source`, from its first four bytes.
 pub(super) fn detect(source: &impl ByteSource) -> Result<Compression, ReadError> {
@@ -61,6 +94,87 @@ pub(super) fn reader<'a, S: ByteSource + Sync>(
             stream_next: false,
         }),
     })
+}
+
+/// Bytes a [`reader`] that streams (not `parallel`) holds while the first `upto` bytes
+/// of `source` are read: the block of the source it reads at a time and its decoder,
+/// which for zstd keeps the window of the frame it decodes.
+pub(super) fn reading_bytes(
+    source: &impl ByteSource,
+    compression: Compression,
+    upto: u64,
+) -> Result<u64, TextError> {
+    let decoder = match compression {
+        Compression::None => 0,
+        Compression::Gzip => GZIP_DECODER,
+        Compression::Zstd => {
+            zstd_decoder_upto(source, upto).map_err(|e| error(e.into(), compression))?
+        }
+    };
+    Ok(source.len().min(widen(READ_BLOCK)).saturating_add(decoder))
+}
+
+/// The most a zstd decoder holds while the first `upto` bytes of `source` are streamed.
+/// A stream makes one decoder at a time, a frame's after the last one's is dropped, and
+/// makes the next only once the frames before it gave all their bytes. So the frames
+/// decoded are those before the fewest bytes the blocks before them decode to reach
+/// `upto`.
+fn zstd_decoder_upto(source: &impl ByteSource, upto: u64) -> Result<u64, FrameError> {
+    let (mut at, mut out, mut most) = (0, 0_u64, 0);
+    while at < source.len() && out < upto {
+        match walk_frame(source, at, u64::MAX)? {
+            (Frame::Skippable(end), _) => at = end,
+            (Frame::Data(end), decoded) => {
+                most = most.max(zstd_decoder(window(source, at)?, decoded.most));
+                out = out.saturating_add(decoded.least);
+                at = end;
+            }
+            (Frame::Larger, _) => unreachable!("no frame is larger than u64::MAX"),
+        }
+    }
+    Ok(most)
+}
+
+/// The window of the data frame at `at` (RFC 8878 § 3.1.1.1.2): the content of a frame
+/// that is one segment.
+fn window(source: &impl ByteSource, at: u64) -> Result<u64, FrameError> {
+    let [descriptor] = read_bytes::<1>(source, at + 4)?;
+    if (descriptor >> 5) & 1 == 0 {
+        let [window] = read_bytes::<1>(source, at + 5)?;
+        let base = 1_u64 << (10 + (window >> 3));
+        return Ok(base + base / 8 * u64::from(window & 7));
+    }
+    let content = at + 5 + [0, 1, 2, 4][usize::from(descriptor & 3)];
+    Ok(match descriptor >> 6 {
+        0 => u64::from(read_bytes::<1>(source, content)?[0]),
+        1 => 256 + u64::from(u16::from_le_bytes(read_bytes::<2>(source, content)?)),
+        2 => u64::from(u32::from_le_bytes(read_bytes::<4>(source, content)?)),
+        _ => u64::from_le_bytes(read_bytes::<8>(source, content)?),
+    })
+}
+
+/// Reads from `reader` until `buf` holds `len` bytes or the stream ends, into the room
+/// `buf` has.
+pub(super) fn fill<A: Allocator>(
+    reader: &mut dyn Read,
+    buf: &mut Vec<u8, A>,
+    len: usize,
+    compression: Compression,
+) -> Result<(), TextError> {
+    let mut at = buf.len();
+    buf.resize(len, 0);
+    while at < len {
+        match read_some(reader, &mut buf[at..], compression) {
+            Ok(0) => break,
+            Ok(n) => at += n,
+            Err(e) => {
+                buf.truncate(at);
+                return Err(e);
+            }
+        }
+    }
+    buf.truncate(at);
+    Ok(())
 }
 
 /// Appends everything `reader` yields to `buf`.
@@ -394,6 +508,23 @@ pub(crate) fn frame_end(
     at: u64,
     budget: u64,
 ) -> Result<Frame, FrameError> {
+    walk_frame(source, at, budget).map(|(frame, _)| frame)
+}
+
+/// The fewest and the most bytes the blocks of a frame decode to.
+#[derive(Clone, Copy, Default)]
+struct Decoded {
+    least: u64,
+    most: u64,
+}
+
+/// [`frame_end`], and what the blocks walked decode to: a raw or RLE block its size, a
+/// compressed block at least its literals and at most [`MAX_BLOCK`].
+fn walk_frame(
+    source: &impl ByteSource,
+    at: u64,
+    budget: u64,
+) -> Result<(Frame, Decoded), FrameError> {
     let magic = u32::from_le_bytes(read_bytes::<4>(source, at)?);
     if magic & SKIPPABLE_MASK == SKIPPABLE_MAGIC {
         let size = u32::from_le_bytes(read_bytes::<4>(source, at + 4)?);
@@ -403,7 +534,7 @@ pub(crate) fn frame_end(
                 "the data ends inside a frame".to_owned(),
             ));
         }
-        return Ok(Frame::Skippable(end));
+        return Ok((Frame::Skippable(end), Decoded::default()));
     }
     if magic != ZSTD_MAGIC {
         return Err(FrameError::Damaged(
@@ -422,16 +553,24 @@ pub(crate) fn frame_end(
             _ => 8,
         };
     let mut pos = at + 4 + header;
+    let mut decoded = Decoded::default();
     loop {
         let [b0, b1, b2] = read_bytes::<3>(source, pos)?;
         let block = u32::from_le_bytes([b0, b1, b2, 0]);
         let size = u64::from(block >> 3);
         let kind = (block >> 1) & 3;
-        if size > MAX_BLOCK || (kind == 2 && literals_size(source, pos + 3)? > MAX_BLOCK) {
+        let literals = if kind == 2 {
+            literals_size(source, pos + 3)?
+        } else {
+            size
+        };
+        if size > MAX_BLOCK || literals > MAX_BLOCK {
             return Err(FrameError::Damaged(
                 "a zstd block declares more than 128 KiB".to_owned(),
             ));
         }
+        decoded.least += literals;
+        decoded.most += if kind == 2 { MAX_BLOCK } else { size };
         pos += 3 + match kind {
             1 => 1,
             3 => {
@@ -442,7 +581,7 @@ pub(crate) fn frame_end(
             _ => size,
         };
         if pos - at > budget {
-            return Ok(Frame::Larger);
+            return Ok((Frame::Larger, decoded));
         }
         if block & 1 == 1 {
             break;
@@ -452,12 +591,12 @@ pub(crate) fn frame_end(
         pos += 4;
     }
     if pos - at > budget {
-        return Ok(Frame::Larger);
+        return Ok((Frame::Larger, decoded));
     }
     if pos > source.len() {
         return Err(FrameError::Damaged(
             "the data ends inside a frame".to_owned(),
         ));
     }
-    Ok(Frame::Data(pos))
+    Ok((Frame::Data(pos), decoded))
 }

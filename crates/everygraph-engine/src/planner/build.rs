@@ -30,6 +30,7 @@
 
 use std::num::NonZeroUsize;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use everygraph_core::{Budget, InsufficientBudget, Memory, PROCESS_RESERVE, Storage};
@@ -246,8 +247,8 @@ fn planned(
     }
 }
 
-/// The planner's holder of what the build declares. A holder of no bound that is not
-/// elastic grows with the nodes alone.
+/// The planner's holder of what the build declares. Whether it grows with the nodes
+/// alone is read of a call's holders only: a build's refusal names its largest holders.
 fn holder(n: &BuildNeed) -> Holder {
     Holder {
         name: n.name,
@@ -258,7 +259,7 @@ fn holder(n: &BuildNeed) -> Holder {
         counted: false,
         before: false,
         each: None,
-        per_node: n.most.is_none() && !n.elastic,
+        per_node: false,
     }
 }
 
@@ -496,6 +497,9 @@ pub struct Checkpoint<'a> {
     replanned: OnceLock<BuildPlan>,
     counted: OnceLock<BuildPlan>,
     transposed: OnceLock<BuildPlan>,
+    /// The build's own budget and its peak when the build reached its last cut, when
+    /// the checkpoint reads it ([`Checkpoint::measuring`]).
+    measured: Option<(&'a Budget, AtomicU64)>,
 }
 
 impl<'a> Checkpoint<'a> {
@@ -511,6 +515,7 @@ impl<'a> Checkpoint<'a> {
             replanned: OnceLock::new(),
             counted: OnceLock::new(),
             transposed: OnceLock::new(),
+            measured: None,
         }
     }
 
@@ -549,6 +554,43 @@ impl<'a> Checkpoint<'a> {
     #[must_use]
     pub fn transposed(&self) -> Option<&BuildPlan> {
         self.transposed.get()
+    }
+
+    /// The same checkpoint, which also reads the peak of `budget`, the build's own
+    /// budget, at each cut, for [`run_bytes`](Self::run_bytes).
+    #[must_use]
+    pub fn measuring(self, budget: &'a Budget) -> Self {
+        Self {
+            measured: Some((budget, AtomicU64::new(0))),
+            ..self
+        }
+    }
+
+    /// Reads the peak of the build's budget at a cut.
+    fn at_cut(&self) {
+        if let Some((budget, at_cut)) = &self.measured {
+            at_cut.store(budget.peak(), Ordering::Relaxed);
+        }
+    }
+
+    /// The bytes the build's own budget holds at the most, as the build's plans count
+    /// them: the estimate beside the peak of that budget in a read's result
+    /// (`docs/ux-contract.md` P-9). Until its cut a build has no bound, and its plan
+    /// counts the whole ledger ([`BuildPlan::run_bytes`]). The plan made at a cut counts
+    /// what the build holds from there on. So, once the build has reached a cut of a
+    /// checkpoint that is [`measuring`](Self::measuring), it is the larger of the peak
+    /// read at the last cut and what the plan made there counts ahead, each holder at
+    /// its most.
+    #[must_use]
+    pub fn run_bytes(&self) -> u64 {
+        let last = self.transposed.get().or_else(|| self.counted.get());
+        let (Some(last), Some((_, at_cut))) = (last, &self.measured) else {
+            return self.plan.run_bytes();
+        };
+        let ahead = last.most_in_ledger(1).unwrap_or(u64::MAX);
+        ahead
+            .max(at_cut.load(Ordering::Relaxed))
+            .min(self.plan.ledger())
     }
 }
 
@@ -601,8 +643,7 @@ impl Progress for Checkpoint<'_> {
         });
         if first {
             debug_assert!(
-                everygraph_core::ledger_within(self.plan.budget, self.plan.threads.get(), 0)
-                    .saturating_sub(read.available())
+                self.plan.ledger().saturating_sub(read.available())
                     <= identified.stages.first().map_or(0, Stage::least),
                 "what the ledger holds once the identifiers are collected is in its stage"
             );
@@ -616,10 +657,10 @@ impl Progress for Checkpoint<'_> {
     }
 
     fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
+        self.at_cut();
         let counted = self.counted.get_or_init(|| self.read().counted(cut));
         debug_assert_eq!(
-            everygraph_core::ledger_within(self.plan.budget, self.plan.threads.get(), 0)
-                .checked_sub(cut.available()),
+            self.plan.ledger().checked_sub(cut.available()),
             counted.stages.get(1).map(|s| total(
                 s.holders
                     .split_last()
@@ -643,10 +684,10 @@ impl Progress for Checkpoint<'_> {
     }
 
     fn transposition(&self, cut: &Transposition<'_>) -> Result<(), InsufficientBudget> {
+        self.at_cut();
         let transposed = self.transposed.get_or_init(|| self.read().transposed(cut));
         debug_assert_eq!(
-            everygraph_core::ledger_within(self.plan.budget, self.plan.threads.get(), 0)
-                .checked_sub(cut.available()),
+            self.plan.ledger().checked_sub(cut.available()),
             transposed.stages.get(1).map(|s| total(
                 s.holders
                     .split_last()
@@ -730,19 +771,43 @@ impl BuildPlan {
         self.stages.iter().map(|s| s.bytes).max().unwrap_or(0)
     }
 
-    /// The bytes the plan counts for the build's own budget at the most: an admitted
-    /// build holds its budget until its cut, so they are the budget less the memory
-    /// outside the ledger, the limit of the budget it is admitted into
-    /// ([`admit`](Self::admit)). It is what the peak of that budget measures, so it is
-    /// the estimate beside it in the `result` event of a read (`docs/ux-contract.md`
-    /// P-9), as [`Plan::run_bytes`](super::Plan::run_bytes) is for a call. Of a read
-    /// that its graph file serves, they are what the opening of the graph held.
+    /// The most the build's own budget can hold: the budget less the memory outside the
+    /// ledger, the limit of the budget the build is admitted into
+    /// ([`admit`](Self::admit)).
+    #[must_use]
+    pub fn ledger(&self) -> u64 {
+        everygraph_core::ledger_within(self.budget, self.threads.get(), 0)
+    }
+
+    /// The bytes the plan counts for the build's own budget at the most: its largest
+    /// stage in the ledger, each holder at its most, within [`ledger`](Self::ledger).
+    /// A holder with no bound can take all the budget gives: before its input is read
+    /// a build has such holders, and the plan counts the whole ledger, which an admitted
+    /// build holds until its cut. It is what the peak of that budget measures
+    /// (`docs/ux-contract.md` P-9), as [`Plan::run_bytes`](super::Plan::run_bytes) is
+    /// for a call. Of a read that its graph file serves, it is what the opening of the
+    /// graph held.
     #[must_use]
     pub fn run_bytes(&self) -> u64 {
-        match self.served {
-            Some((held, _)) => held,
-            None => everygraph_core::ledger_within(self.budget, self.threads.get(), 0),
+        if let Some((held, _)) = self.served {
+            return held;
         }
+        let most = self.most_in_ledger(0);
+        most.map_or(self.ledger(), |most| most.min(self.ledger()))
+    }
+
+    /// The most the stages from the `first` on hold in the ledger, each holder at its
+    /// most; `None` when one has no bound.
+    fn most_in_ledger(&self, first: usize) -> Option<u64> {
+        // The memory outside the ledger is the last holder of a stage.
+        let in_ledger = |s: &Stage| {
+            let (_, ledger) = s.holders.split_last()?;
+            ledger
+                .iter()
+                .try_fold(0, |sum: u64, h| Some(sum.saturating_add(h.most?)))
+        };
+        let mut stages = self.stages.iter().skip(first).map(in_ledger);
+        stages.try_fold(0, |most, stage| Some(most.max(stage?)))
     }
 
     /// The plan of the same read when the graph file its build made serves it
@@ -782,11 +847,16 @@ impl BuildPlan {
         self.stages.iter().all(|s| s.most().is_some())
     }
 
-    /// The items it holds in memory: what the budget leaves beside the other holders of
-    /// the stage that sorts them, by the build's rule
-    /// ([`everygraph_ingest::build::resident_bytes`]).
+    /// The items it holds in memory: of the [`room`](Self::room) left for them, by the
+    /// build's rule ([`everygraph_ingest::build::resident_bytes`]).
     fn resident(&self) -> u64 {
-        let ledger = everygraph_core::ledger_within(self.budget, self.threads.get(), 0);
+        build::resident_bytes(self.room())
+    }
+
+    /// What the budget leaves for the items beside the other holders of the stage that
+    /// sorts them.
+    fn room(&self) -> u64 {
+        let ledger = self.ledger();
         let others = self
             .stages
             .iter()
@@ -804,7 +874,7 @@ impl BuildPlan {
             })
             .max()
             .unwrap_or(0);
-        build::resident_bytes(ledger.saturating_sub(others))
+        ledger.saturating_sub(others)
     }
 
     /// Whether every item is held in memory: nothing is written but the output.
@@ -823,6 +893,10 @@ impl BuildPlan {
             json!({"code": "fits"})
         } else if self.in_memory() {
             json!({"code": "build_fits"})
+        } else if self.ratio() < 1.0 && self.resident() > 0 {
+            // What the build gives the items of the budget, beside the rest of it: less
+            // than the items, which are on disk for that.
+            json!({"code": "ratio", "bytes": self.resident()})
         } else {
             json!({"code": "ratio"})
         }
@@ -1196,22 +1270,167 @@ impl BuildPlan {
                 root.raise_to(asked);
             }
             let claim = plan.budget.saturating_sub(PROCESS_RESERVE);
-            match Budget::within(root, plan.run_bytes(), claim) {
+            match Budget::within(root, plan.ledger(), claim) {
                 Ok(budget) => return Ok((plan, Arc::new(budget))),
                 Err(refused) => {
                     let room = refused.available.saturating_add(PROCESS_RESERVE);
-                    let was = plan.request.room.unwrap_or(plan.budget);
+                    // A build's plan reads no page cache: what the ledger holds
+                    // elsewhere changes its room alone.
                     let request = Request {
-                        elsewhere: plan
-                            .request
-                            .elsewhere
-                            .saturating_add(was.saturating_sub(room)),
                         room: Some(room.min(plan.budget.saturating_sub(1))),
                         ..plan.request.clone()
                     };
                     plan = build(&plan.input, &plan.machine, &request)
                         .expect("a budget this plan already had");
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use everygraph_core::{MemorySource, Rounding, SystemMemory};
+    use everygraph_ingest::build::GraphOptions;
+    use everygraph_ingest::text::{TextOptions, TextReader};
+
+    use super::*;
+
+    /// A plan of a build on `threads` threads within `budget`, on a machine of `total`
+    /// bytes of memory: `refused_at_cut` reads its budget, its threads and its machine.
+    fn at(threads: usize, budget: u64, total: Option<u64>) -> BuildPlan {
+        let text = MemorySource::new(&b"1 2\n2 3\n"[..]);
+        let reader = TextReader::open(text, &TextOptions::default()).unwrap();
+        let threads = NonZeroUsize::new(threads).unwrap();
+        let graph = GraphOptions {
+            directed: false,
+            self_loops: SelfLoops::Drop,
+            duplicates: Duplicates::Events,
+        };
+        let input = BuildInput {
+            sample: Sample::new(&reader, 2, 1),
+            options: BuildOptions::new(graph, threads),
+            python: String::new(),
+        };
+        let machine = Machine {
+            cores: threads,
+            hardware_threads: threads,
+            memory: total.map(|t| SystemMemory::new(t, t, None, None)),
+            storage: None,
+            pages: Rounding::NONE,
+        };
+        choose(&input, &machine, &Request::default(), budget, threads)
+    }
+
+    /// The ways forward of a refusal at a checkpoint (P-14, P-22), on each side of every
+    /// rule and for each thing the budgets can be ([`Named`]): one way on the build's
+    /// threads when it is on one thread or when the budgets of one thread and of all
+    /// round to one; else one thread first, with its budget when the budget given is
+    /// below it, and the budget for all when the machine has it; a machine when this one
+    /// has less than the budget of one thread. Only an exact budget is called the
+    /// smallest, on one thread only when it is the smallest there, and only an exact
+    /// refusal names a smallest budget.
+    #[test]
+    fn the_ways_of_a_refusal_at_a_checkpoint_follow_what_its_budgets_are() {
+        const GB: u64 = 1_000_000_000;
+        let budget = |bytes: u64, note: Note, then: Then| Way::budget(bytes, note).then(then);
+        let on_one = |memory: Option<u64>, least: u64, note: Note, then: Then| Way {
+            change: Change::Budget {
+                memory,
+                threads: Some(NonZeroUsize::MIN),
+            },
+            note,
+            then,
+            needs_bytes: Some(least),
+        };
+        let smallest = |threads| Note::Smallest {
+            counted: true,
+            threads,
+        };
+        for (named, then) in [
+            (Named::Exact, Then::Nothing),
+            (Named::OutAdjacency, Then::InAdjacency),
+            (Named::Identifiers, Then::Items),
+        ] {
+            for one_smallest in [true, false] {
+                let what = format!("{named:?}, smallest on one thread: {one_smallest}");
+                let refused = |plan: &BuildPlan, all: u64, one: (usize, u64)| {
+                    let (all, one) = (at(4, all, None), at(one.0, one.1, None));
+                    let r = refused_at_cut(plan, &all, &one, (named, one_smallest));
+                    assert_eq!(r.when, When::Checkpoint, "{what}");
+                    let s = r.shortfall.clone().unwrap();
+                    assert_eq!(
+                        (s.needs_bytes, s.named),
+                        (all.budget, Some(named)),
+                        "{what}"
+                    );
+                    assert_eq!((s.threads, s.budget_bytes), (4, plan.budget), "{what}");
+                    let exact = (named == Named::Exact).then_some(all.budget);
+                    assert_eq!(s.smallest_budget_bytes, exact, "{what}");
+                    assert_eq!(s.parts, None, "{what}");
+                    (r.ways_forward, s.beyond_machine)
+                };
+                // The words of one way on the build's threads, of one thread within the
+                // budget given and above it, and of all the threads after one.
+                let (together, within, above, for_all) = match (named, one_smallest) {
+                    (Named::Exact, true) => (
+                        smallest(None),
+                        Note::SmallestOnOne(2 * GB),
+                        smallest(Some(1)),
+                        Note::ForAll(4),
+                    ),
+                    (Named::Exact, false) => (
+                        smallest(None),
+                        Note::WorksOnOne(2 * GB),
+                        Note::Works(1),
+                        Note::ForAll(4),
+                    ),
+                    (Named::OutAdjacency, _) => (
+                        Note::Least(Some(4)),
+                        Note::LeastOnOne(2 * GB),
+                        Note::Least(Some(1)),
+                        Note::LeastForAll(4),
+                    ),
+                    (Named::Identifiers, _) => (
+                        Note::Works(4),
+                        Note::WorksOnOne(2 * GB),
+                        Note::Works(1),
+                        Note::ForAll(4),
+                    ),
+                };
+                // One thread needs 2 GB and all four 3 GB: budgets that round apart.
+                let apart = |given: u64, total: Option<u64>| {
+                    refused(&at(4, given, total), 3 * GB, (1, 2 * GB))
+                };
+                let within = on_one(None, 2 * GB, within, then);
+                let above = on_one(Some(2 * GB), 2 * GB, above, then);
+                let for_all = budget(3 * GB, for_all, Then::Nothing);
+                for (given, total, ways) in [
+                    (GB, None, vec![above.clone(), for_all.clone()]),
+                    (2 * GB - 1, None, vec![above.clone(), for_all.clone()]),
+                    (2 * GB, None, vec![within.clone(), for_all.clone()]),
+                    (3 * GB - 1, None, vec![within.clone(), for_all.clone()]),
+                    (GB, Some(3 * GB), vec![above.clone(), for_all.clone()]),
+                    (GB, Some(3 * GB - 1), vec![above.clone()]),
+                    (2 * GB, Some(3 * GB - 1), vec![within.clone()]),
+                    (GB, Some(2 * GB), vec![above.clone()]),
+                ] {
+                    assert_eq!(
+                        apart(given, total),
+                        (ways, false),
+                        "{what}: {given} of {total:?}"
+                    );
+                }
+                // A machine with less than one thread needs.
+                let machine = vec![Way::machine(2 * GB)];
+                assert_eq!(apart(GB, Some(2 * GB - 1)), (machine, true), "{what}");
+                // One way on the build's threads: the budgets of one thread and of all
+                // round to one, or the build is on one thread.
+                let one_way = vec![budget(3 * GB, together, then)];
+                let near = refused(&at(4, GB, None), 3 * GB, (1, 3 * GB - 1_000));
+                assert_eq!(near, (one_way.clone(), false), "{what}");
+                let alone = refused(&at(4, GB, None), 3 * GB, (4, 2 * GB));
+                assert_eq!(alone, (one_way, false), "{what}");
             }
         }
     }

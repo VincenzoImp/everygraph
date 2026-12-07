@@ -103,10 +103,10 @@ What is mutated:
   the product code of `tools/mutants.sh` (`everygraph-kernels`, `-engine`, `-format`,
   `-ingest`, `-community`, `-query`, and the core's `memory` module). Diff-only mutants
   keep a run to the changed code, most of them useful (Petrović et al., TSE'21).
-- **At each milestone cleanup**, every mutant of each product crate (`docs/WORKER.md` § 3), on
-  the lab machine or with `gh workflow run mutants.yml -f package=CRATE -f shards=16`.
-  The cleanup report lists the missed mutants per crate, each killed by a new test or
-  explained. A whole run is thousands of mutants, too many for a nightly job in the
+- **In the long-run queue and at each milestone close**, every mutant of each product
+  crate (`CLAUDE.md` § 4, `docs/WORKER.md` § 3), on this host
+  (`tools/mutants.sh crate CRATE`, one run at a time). The report lists the missed
+  mutants per crate, each killed by a new test or explained. A whole run is thousands of mutants, too many for a nightly job in the
   shared queue.
 - **Capacity arithmetic is kept.** cargo-mutants skips the arguments of `with_capacity`
   by default, as Google treats capacity arithmetic as arid. Here a wrong capacity breaks

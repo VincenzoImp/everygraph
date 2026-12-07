@@ -389,7 +389,9 @@ def test_explain_is_the_plan_of_a_dry_run(small, validate):
     assert doc["estimate"]["peak_memory_bytes"]["value"] == plan.estimate["peak_memory_bytes"]["value"]
     # The step table of `design/preview/api.md` and `notebook.html`, cell 3.
     lines = repr(plan).splitlines()
-    assert lines[0] == "Plan for pagerank() on the graph — damping 0.85, max_iter 100, precision full, tol 0.000001"
+    # Only the parameters set away from their defaults (E14 of `design/preview/explain.md`).
+    assert lines[0] == "Plan for pagerank() on the graph"
+    assert repr(g.explain("pagerank", damping=0.9)).startswith("Plan for pagerank() on the graph — damping 0.9\n")
     # Where the budget came from, as Python takes it; the regime and its reason (P-6).
     assert lines[1].startswith("  fits     peak ") and lines[1].endswith(" of 1.0 GB budget (memory=)")
     assert lines[2] == "  plan     in memory — the graph fits the memory budget"
@@ -409,6 +411,26 @@ def test_explain_is_the_plan_of_a_dry_run(small, validate):
     assert repr(small_budget).split("Ways forward:\n")[1].startswith('    g.pagerank(memory="')
     with pytest.raises(ValueError, match="operation"):
         g.explain("no_such_operation")
+
+
+def test_a_plan_says_where_its_budget_was_set_and_the_node_as_given(tmp_path, small, monkeypatch):
+    # E8 of `design/preview/explain.md`: the place to change the budget; the headline gives
+    # a node as the call gave it, not by its number in the graph.
+    nx_graph, path = small
+    read = eg.read(path, out=tmp_path / "g.eg", memory="1GB", progress=False)
+    opened = eg.open(tmp_path / "g.eg", memory="1GB")
+    fits = lambda plan: repr(plan).splitlines()[1]  # noqa: E731
+    assert fits(read.explain("pagerank")).endswith(" of 1.0 GB budget (eg.read)")
+    assert fits(opened.explain("pagerank")).endswith(" of 1.0 GB budget (eg.open)")
+    assert opened.explain("pagerank").to_dict()["budget"]["memory_from"] == "graph"
+    monkeypatch.setenv("EVERYGRAPH_MEMORY", "2GB")
+    assert fits(eg.open(tmp_path / "g.eg").explain("pagerank")).endswith(" of 2.0 GB budget (EVERYGRAPH_MEMORY)")
+    # A node whose number in the graph is not its identifier.
+    first = next(iter(nx_graph.nodes()))
+    source = next((n for n in nx_graph.nodes() if opened._native.lookup([n])[0] != n), first)
+    plan = opened.explain("bfs", source=source)
+    assert repr(plan).splitlines()[0] == f"Plan for bfs() on g.eg — source {source}"
+    assert plan.to_dict()["parameters"]["source"] == source
 
 
 def test_a_result_on_a_file_is_kept_and_served_from_it(tmp_path, small, validate):

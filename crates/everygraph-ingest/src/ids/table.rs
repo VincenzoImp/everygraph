@@ -257,9 +257,9 @@ impl Table {
             self.entries.capacity()
         };
         let arena_cap = if self.arena.len() + key_len > self.arena.capacity() {
-            (self.arena.capacity() * 2)
-                .max(self.arena.len() + key_len)
+            (self.arena.len() + key_len)
                 .max(1 << 14)
+                .next_power_of_two()
         } else {
             self.arena.capacity()
         };

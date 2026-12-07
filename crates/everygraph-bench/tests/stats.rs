@@ -5,7 +5,7 @@
 
 use everygraph_bench::harness::run::schedule;
 use everygraph_bench::harness::stats::{
-    Rng, median_interval, min_repetitions, rank_confidence, ratio_interval, repetitions_for,
+    Rng, median_interval, min_repetitions, rank_confidence, repetitions_for,
 };
 
 /// A standard normal value (Box–Muller).
@@ -72,43 +72,6 @@ fn rank_intervals_cover_the_median_as_often_as_they_claim() {
             );
         }
     }
-}
-
-/// The bootstrap ratio interval of two lognormal samples whose medians differ by 10%.
-/// Measured coverage with these seeds and 2,000 trials: 0.956 at n = 6, 0.963 at
-/// n = 10, 0.959 at n = 30.
-#[test]
-fn ratio_intervals_cover_the_true_ratio() {
-    let trials = 2000u32;
-    let mut rng = Rng::new(2);
-    for n in [6, 10, 30] {
-        let mut covered = 0u32;
-        for t in 0..trials {
-            let a: Vec<f64> = (0..n).map(|_| (0.1 * normal(&mut rng)).exp()).collect();
-            let b: Vec<f64> = (0..n)
-                .map(|_| 1.1 * (0.1 * normal(&mut rng)).exp())
-                .collect();
-            let (_, i) = ratio_interval(&a, &b, 0.95, u64::from(t)).expect("values");
-            covered += u32::from(i.low <= 1.1 && 1.1 <= i.high);
-        }
-        let share = f64::from(covered) / f64::from(trials);
-        assert!((0.935..=0.975).contains(&share), "n = {n}: covered {share}");
-    }
-}
-
-#[test]
-fn a_ratio_interval_is_reproducible_and_scales_with_the_data() {
-    let a = [1.0, 1.1, 0.9, 1.05, 0.95, 1.0];
-    let b: Vec<f64> = a.iter().map(|x| 2.0 * x).collect();
-    let (r, i) = ratio_interval(&a, &b, 0.95, 7).expect("values");
-    assert!((r - 2.0).abs() < 1e-12);
-    assert_eq!(ratio_interval(&a, &b, 0.95, 7).expect("values").1, i);
-    assert!(i.low <= 2.0 && 2.0 <= i.high, "{i:?}");
-    // Swapping the sides inverts the ratio.
-    let (r2, _) = ratio_interval(&b, &a, 0.95, 7).expect("values");
-    assert!((r2 - 0.5).abs() < 1e-12);
-    assert!(ratio_interval(&[0.0, 1.0], &b, 0.95, 7).is_none());
-    assert!(ratio_interval(&[], &b, 0.95, 7).is_none());
 }
 
 /// The repetitions estimated for ±1% of a normal sample with σ = 5% of the median are

@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use everygraph_core::{ByteSink, ByteSource, MemorySource, ReadError, WriteError};
 use everygraph_format::container::{
-    Codec, Container, ContainerError, Entry, Input, Kind, Provenance, REQUIRED_SEGMENTS, ResultKey,
-    Writer, compact,
+    Codec, Container, ContainerError, Entry, Input, Kind, MAX_PROVENANCE_BYTES, MAX_TOC_BYTES,
+    Provenance, REQUIRED_SEGMENTS, ResultKey, Writer, compact,
 };
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
@@ -179,6 +179,39 @@ fn an_update_appends_and_never_changes_a_byte_the_file_held() {
     let file = Container::open(w.into_sink()).unwrap();
     assert_eq!(file.generation(), 3);
     assert_eq!(file.entries().len(), 4);
+}
+
+/// A section longer than a copy's piece (1 MiB) is copied whole, piece by piece, from
+/// a source that lends its bytes and from one that is read.
+#[test]
+fn a_section_of_many_pieces_is_copied_whole() {
+    let long = bytes(7, 3 * (1 << 20) + 5);
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.add_section("before", Kind::PRIVATE, &bytes(8, 100), None)
+        .unwrap();
+    w.add_section("long", Kind::PRIVATE, &long, None).unwrap();
+    w.add_section("after", Kind::PRIVATE, &bytes(9, 100), None)
+        .unwrap();
+    w.commit().unwrap();
+    let image = w.into_sink();
+    let lent = Container::open(&image).unwrap();
+    let read = Container::open(support::Unmapped(&image)).unwrap();
+    for copied in [
+        Writer::create(Mem::default())
+            .unwrap()
+            .copy_section(&lent, "long"),
+        Writer::create(Mem::default())
+            .unwrap()
+            .copy_section(&read, "long"),
+    ] {
+        assert_eq!(copied.unwrap().len, long.len() as u64);
+    }
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.copy_section(&read, "long").unwrap();
+    w.commit().unwrap();
+    let copy = Container::open(w.into_sink()).unwrap();
+    copy.verify("long").unwrap();
+    assert_eq!(contents(&copy)["long"], long);
 }
 
 #[test]
@@ -342,6 +375,160 @@ fn patch_toc(file: &mut [u8], edit: impl FnOnce(&mut [u8])) {
     patch_header(file, block, |b| b[64..96].copy_from_slice(&hash));
 }
 
+/// A header that points at its table of contents somewhere it cannot be is refused
+/// for that reason, before the table is read: not at a block boundary, inside the
+/// header blocks, shorter than the table's own header, above the 16 MiB a reader
+/// accepts, or ending past 2^64. A table of exactly 16 MiB passes that check.
+#[test]
+fn a_table_of_contents_where_none_can_be_is_refused_before_it_is_read() {
+    let base = base_file();
+    let opened = |edit: &dyn Fn(&mut [u8])| {
+        let mut file = base.clone();
+        let block = newest_block(&file);
+        patch_header(&mut file, block, |b| edit(b));
+        match Container::open(Mem::new(file)) {
+            Err(e) => e.to_string(),
+            Ok(_) => "opened".to_owned(),
+        }
+    };
+    let offset = |x: u64| move |b: &mut [u8]| b[48..56].copy_from_slice(&x.to_le_bytes());
+    let len = |x: u64| move |b: &mut [u8]| b[56..64].copy_from_slice(&x.to_le_bytes());
+    type Edit<'e> = &'e dyn Fn(&mut [u8]);
+    let cases: [(Edit<'_>, &str); 6] = [
+        (&offset(3 * 4096 + 8), "not at a block boundary"),
+        (&offset(4096), "not at a block boundary"),
+        (&len(31), "shorter than its header"),
+        (&len(MAX_TOC_BYTES + 1), "larger than the 16 MiB"),
+        (&offset(u64::MAX - 4095), "ends past 2^64"),
+        (&len(1 << 40), "larger than the 16 MiB"),
+    ];
+    for (edit, why) in cases {
+        let e = opened(edit);
+        assert!(e.contains(why), "{why}: {e}");
+    }
+    let e = opened(&len(MAX_TOC_BYTES));
+    assert!(!e.contains("16 MiB"), "{e}");
+    // A table at a good place, with the hash of its bytes, but no magic.
+    let mut file = base.clone();
+    patch_toc(&mut file, |toc| toc[0] ^= 1);
+    let e = Container::open(Mem::new(file)).err().map(|e| e.to_string());
+    assert!(
+        e.as_deref().is_some_and(|e| e.contains("no magic")),
+        "{e:?}"
+    );
+}
+
+/// Each limit of a container is its last accepted value, on both sides: a section name
+/// of 1024 bytes and a provenance record of 16 MiB are written and read back; one byte
+/// more is refused. A table entry with an empty name, or entries of a size that is not
+/// a multiple of 8, are refused for that reason.
+#[test]
+fn each_limit_of_a_container_is_accepted_and_one_past_it_refused() {
+    let long = "n".repeat(1024);
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.add_section(&long, Kind::PRIVATE, b"x", None).unwrap();
+    assert!(
+        w.add_section(&format!("{long}m"), Kind::PRIVATE, b"x", None)
+            .is_err()
+    );
+    let with_value = |n: usize| Provenance {
+        parameters: [("k".to_owned(), "v".repeat(n))].into(),
+        ..Provenance::default()
+    };
+    w.add_provenance("p0", &with_value(0)).unwrap();
+    let overhead = usize::try_from(w.get("p0").unwrap().len).unwrap();
+    let most = usize::try_from(MAX_PROVENANCE_BYTES).unwrap() - overhead;
+    w.add_provenance("p", &with_value(most)).unwrap();
+    assert_eq!(w.get("p").unwrap().len, MAX_PROVENANCE_BYTES);
+    assert!(matches!(
+        w.add_provenance("q", &with_value(most + 1)),
+        Err(ContainerError::TooLarge(_))
+    ));
+    w.commit().unwrap();
+    let file = w.into_sink().into_inner();
+    let opened = Container::open(Mem::new(file.clone())).unwrap();
+    assert!(opened.get(&long).is_some());
+    assert_eq!(
+        opened.read_provenance("p").unwrap().parameters["k"].len(),
+        most
+    );
+    let refused = |edit: &dyn Fn(&mut [u8])| {
+        let mut file = file.clone();
+        patch_toc(&mut file, |toc| edit(toc));
+        Container::open(Mem::new(file))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default()
+    };
+    // The first entry's name length, then the entry size.
+    let e = refused(&|toc| toc[32 + 60..32 + 64].copy_from_slice(&0_u32.to_le_bytes()));
+    assert!(e.contains("empty or longer"), "{e}");
+    let e = refused(&|toc| toc[12..16].copy_from_slice(&76_u32.to_le_bytes()));
+    assert!(e.contains("entries have an invalid size"), "{e}");
+}
+
+/// A table of contents of exactly 16 MiB is written and read back; one byte more is
+/// refused when the commit encodes it. 32 header bytes, 72 an entry, and the names.
+#[test]
+fn a_table_of_contents_of_16_mib_is_the_largest() {
+    let n = 15_400_usize;
+    let names = usize::try_from(MAX_TOC_BYTES).unwrap() - 32 - 72 * n;
+    let (short, longer) = (names / n, names % n);
+    for extra in [0, 1] {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        for i in 0..n {
+            let len = short + usize::from(i < longer + extra);
+            let name = format!("{i:06}{}", "x".repeat(len - 6));
+            w.add_section(&name, Kind::PRIVATE, &[], None).unwrap();
+        }
+        if extra == 0 {
+            w.commit().unwrap();
+            let opened = Container::open(w.into_sink()).unwrap();
+            assert_eq!(opened.entries().len(), n);
+        } else {
+            assert!(matches!(w.commit(), Err(ContainerError::TooLarge(_))));
+        }
+    }
+}
+
+/// A source that fails every read from byte `from` on.
+struct FailingFrom {
+    image: Mem,
+    from: u64,
+}
+
+impl ByteSource for FailingFrom {
+    fn len(&self) -> u64 {
+        self.image.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        if offset >= self.from {
+            return Err(ReadError::Backend("injected fault".into()));
+        }
+        self.image.read_at(offset, buf)
+    }
+}
+
+/// A source that fails while the padding after the table of contents is read gives
+/// that failure, not a claim that the padding is damaged.
+#[test]
+fn a_failed_read_of_the_padding_is_a_read_error() {
+    let file = base_file();
+    let h = &file[newest_block(&file) * 4096..];
+    let toc_end = u64::from_le_bytes(h[48..56].try_into().unwrap())
+        + u64::from_le_bytes(h[56..64].try_into().unwrap());
+    let source = FailingFrom {
+        image: Mem::new(file),
+        from: toc_end,
+    };
+    let opened = Container::open(source).unwrap();
+    assert!(matches!(
+        opened.verify_all(),
+        Err(ContainerError::Read(ReadError::Backend(_)))
+    ));
+}
+
 #[test]
 fn a_later_minor_version_is_read_but_not_updated() {
     let mut file = base_file();
@@ -451,6 +638,7 @@ fn a_section_with_an_unknown_codec_is_listed_verified_and_copied_but_not_read() 
     let e = opened.get("x.unknown").unwrap();
     assert_eq!(e.codec, Codec::new(9));
     assert!(!e.codec.is_known());
+    assert!(Codec::NONE.is_known());
     opened.verify("x.unknown").unwrap();
     assert!(matches!(
         opened.section("x.unknown"),
@@ -1420,10 +1608,11 @@ fn a_section_can_be_written_in_pieces() {
     let data = bytes(40, 70_000);
     let mut w = Writer::create(Mem::default()).unwrap();
     let mut section = w.begin_section("big", kind(0x8000_0000), None).unwrap();
+    assert!(section.is_empty());
     for piece in data.chunks(999) {
         section.write(piece).unwrap();
     }
-    assert_eq!(section.len(), 70_000);
+    assert_eq!((section.len(), section.is_empty()), (70_000, false));
     let entry: Entry = section.finish().unwrap();
     assert_eq!(entry.hash, *blake3::hash(&data).as_bytes());
     // An abandoned section is not added and its bytes are reused.
@@ -1431,8 +1620,17 @@ fn a_section_can_be_written_in_pieces() {
     drop(abandoned);
     assert!(w.get("gone").is_none());
     w.commit().unwrap();
+    // A writer poisoned by its caller refuses every change and commit; the file reads
+    // as its last commit.
+    w.poison();
+    assert!(matches!(
+        w.add_section("late", kind(0x8000_0000), b"x", None),
+        Err(ContainerError::Poisoned)
+    ));
+    assert!(matches!(w.commit(), Err(ContainerError::Poisoned)));
     let file = Container::open(w.into_sink()).unwrap();
     assert_eq!(contents(&file)["big"], data);
+    assert!(file.get("late").is_none());
 }
 
 /// A record added after its sections: they are pointed at it before the commit; a

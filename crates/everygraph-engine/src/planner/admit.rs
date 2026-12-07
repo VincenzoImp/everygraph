@@ -22,7 +22,7 @@ use everygraph_core::{
     Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryKind, PROCESS_RESERVE, Pages,
 };
 
-use super::{Band, Counted, Force, Held, Plan, Request, plan};
+use super::{Band, Counted, Force, Held, Note, Plan, Refusal, Request, Shortfall, Way, plan};
 use crate::run::Session;
 
 /// The ledger of a process whose budget is `budget` bytes, its buffers on `pages`. It
@@ -193,15 +193,64 @@ impl Plan {
     /// nothing. A count below a holder's least counts as its least. The plan fits, or is
     /// the refusal at the checkpoint, with the exact smallest budget.
     #[must_use]
+    pub fn counted(&self, counted: &[(&'static str, u64)]) -> Self {
+        self.counted_beside(counted, self.held())
+    }
+
+    /// [`counted`](Self::counted), for the session of a run that is refused there: it
+    /// has dropped what it kept beside the run, and keeps what the run reads. The
+    /// refusal of this plan names the smallest budget of the same call, which the
+    /// session then runs in.
+    #[must_use]
+    pub(crate) fn counted_alone(&self, counted: &[(&'static str, u64)]) -> Self {
+        let mut held = self.held();
+        held.retain(|h| self.reads_kept(h.rep));
+        self.counted_beside(counted, held)
+    }
+
+    /// The same refused plan, whose budget is one that works and not the smallest: its
+    /// refusal names no smallest budget, and its ways say so. The refusal at a
+    /// checkpoint of a run that would fit without what its session kept beside it.
+    #[must_use]
+    pub(crate) fn works_not_smallest(mut self) -> Self {
+        if let Some(r) = self.refusal.take() {
+            let threads = self.threads.get();
+            let shortfall = r.shortfall.map(|s| Shortfall {
+                smallest_budget_bytes: None,
+                ..s
+            });
+            let ways = r.ways_forward.into_iter().map(|way| match way.note {
+                Note::Smallest { threads: on, .. } => Way {
+                    note: Note::Works(on.unwrap_or(threads)),
+                    ..way
+                },
+                _ => way,
+            });
+            let (machine, ways) = (r.machine_memory_bytes, ways.collect());
+            self.refusal = Some(Refusal::new(
+                r.error,
+                r.operation,
+                r.cause,
+                shortfall,
+                machine,
+                ways,
+                r.when,
+            ));
+        }
+        self
+    }
+
+    /// The plan of the run at its checkpoint with what it `counted`, beside what its
+    /// session keeps, `held`.
     #[expect(
         clippy::iter_cloned_collect,
         reason = "a name and a count for each holder the kernel counted: a handful"
     )]
-    pub fn counted(&self, counted: &[(&'static str, u64)]) -> Self {
+    fn counted_beside(&self, counted: &[(&'static str, u64)], held: Vec<Held>) -> Self {
         let request = Request {
             memory: Some((self.budget, self.budget_from)),
             room: None,
-            held: self.held(),
+            held,
             counted: Some(Counted {
                 holders: counted.iter().copied().collect(),
                 window: self.window,

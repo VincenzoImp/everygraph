@@ -23,6 +23,7 @@ use everygraph_kernels::result::is_valid;
 use serde_json::Value;
 
 use crate::failure::{self, Failure};
+use crate::machine::Limits;
 use crate::render::{Style, count};
 
 /// Rows per batch.
@@ -204,6 +205,8 @@ pub(crate) struct Shown<'r> {
     pub(crate) table: &'r Table,
     pub(crate) rows: Rows,
     pub(crate) ranked: bool,
+    /// The limits of the call, for the refusal of a batch that does not fit.
+    pub(crate) limits: Limits,
 }
 
 /// One batch of rows with their identifiers: of the rows, and of each column of nodes.
@@ -234,7 +237,7 @@ impl Shown<'_> {
         f: impl FnMut(&Batch) -> Result<(), Failure>,
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = reserve(memory, self.rows.len())?;
+        let _held = reserve(memory, self.rows.len(), self.limits)?;
         self.each_batch(nodes, f, corrupt)
     }
 
@@ -323,7 +326,7 @@ impl Shown<'_> {
         (head, out): (&str, &mut impl Write),
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = reserve(memory, self.rows.len())?;
+        let _held = reserve(memory, self.rows.len(), self.limits)?;
         let mut closed = false;
         let mut send = |out: &mut dyn Write, write: &dyn Fn(&mut dyn Write) -> io::Result<()>| {
             if closed {
@@ -486,12 +489,10 @@ impl Shown<'_> {
 }
 
 /// The budget of one batch of rows.
-fn reserve(memory: &Memory, rows: usize) -> Result<Reservation, Failure> {
+fn reserve(memory: &Memory, rows: usize, limits: Limits) -> Result<Reservation, Failure> {
     memory
         .reserve("a batch of rows", MemoryKind::Anonymous, batch_bytes(rows))
-        .map_err(|e| {
-            failure::memory("Printing the rows", memory.available(), &e).on_existing_file()
-        })
+        .map_err(|e| failure::memory("Printing the rows", limits, &e).on_existing_file())
 }
 
 /// Bytes a batch of `rows` rows at most holds.
@@ -499,11 +500,12 @@ fn batch_bytes(rows: usize) -> u64 {
     rows.min(BATCH) as u64 * ROW_BYTES
 }
 
-/// Bytes the rows of a result of `rows` rows hold while they are printed or written:
-/// a batch, and with `ranked` the order of every row that `Table::top` sorts.
-pub(crate) fn printing_bytes(rows: usize, ranked: bool) -> u64 {
+/// Bytes the rows of a result of `rows` rows hold while `shown` of them are printed or
+/// written: a batch of those, and with `ranked` the order of every row that
+/// `Table::top` sorts.
+pub(crate) fn printing_bytes(shown: usize, rows: usize, ranked: bool) -> u64 {
     let order = if ranked { rows as u64 * 8 } else { 0 };
-    batch_bytes(rows) + order
+    batch_bytes(shown) + order
 }
 
 /// The decimals of a floating-point column among `ids`: three significant digits of
@@ -585,7 +587,7 @@ pub(crate) fn write(
 }
 
 /// Writes the whole result (`node`, then its columns, for every node) to `path`, a
-/// batch at a time.
+/// batch at a time, each held in `memory`, within `limits`.
 ///
 /// # Errors
 ///
@@ -594,7 +596,7 @@ pub(crate) fn write(
 pub(crate) fn write_result<S: ByteSource>(
     path: &Path,
     nodes: &Nodes<'_, S>,
-    memory: &Memory,
+    (memory, limits): (&Memory, Limits),
     table: &Table,
     corrupt: &dyn Fn(DictionaryError) -> Failure,
 ) -> Result<u64, Failure> {
@@ -620,6 +622,7 @@ pub(crate) fn write_result<S: ByteSource>(
         table,
         rows: Rows::First(nodes.dictionary().len() as usize),
         ranked: false,
+        limits,
     };
     write(path, &schema, |writer| {
         shown.batches(

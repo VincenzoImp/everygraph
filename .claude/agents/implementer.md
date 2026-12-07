@@ -21,8 +21,10 @@ Rules:
   Leave no dead item and no copy of an existing helper.
 - Start from how production systems solve the problem. A `lab/` prototype is research
   code: reuse its ideas, not its unsafety or its absolute paths.
-- Run `tools/gate.sh fast` before every push and `tools/gate.sh full` once, under a
-  16 GB limit, before opening the pull request. Run long builds in the background.
+- Run `tools/gate.sh fast` before every push. Before you open the pull request, run the
+  tests of the crates you changed and of those that depend on them, and the oracle
+  (`tools/gate.sh full --only oracle`) when kernels, the engine or memory accounting
+  change; the full gate runs at the merge. Run long builds in the background.
   Scratch files go under `/home/tux/graphlab/scratch/<branch>`. Leave unticked a
   criterion you could not demonstrate, and say why.
 - Anything a user sees or types follows the issue's "Design reference" and
@@ -32,7 +34,8 @@ Rules:
   (bytes read or written, peaks), deterministic metrics, each labelled. For an official
   number, provide the benchmark spec or command; the coordinator runs it.
 
-You stop once the pull request is open; a fixer does the rest. Your final message
+You stop once the pull request is open; a red gate or a must-fix review comes back to
+you. Your final message
 is a report as plain text (you cannot write report files): what was built, the PR number,
 which criteria are met with what evidence, which are not, what you were unsure about, and
 anything the reviewer should look at first. Raw facts over prose.

@@ -2,7 +2,7 @@
 
 //! The layout of an input, from its first bytes.
 
-use super::parse::{Field, decimal, is_skippable, signed, split_fields};
+use super::parse::{Field, decimal, each_field, is_skippable, signed};
 use super::{
     Column, Compression, Delimiter, Header, IdType, Layout, TextError, TextOptions, find, widen,
 };
@@ -22,12 +22,6 @@ pub(super) struct Found {
     pub(super) lines_before: u64,
 }
 
-/// A line of the sample: where the next line starts, and its text without line end.
-struct Line<'a> {
-    next: usize,
-    text: &'a [u8],
-}
-
 /// Whether `sample`, the first bytes of a longer text, holds two whole lines that may
 /// hold rows: a header and a row, or two rows.
 pub(super) fn holds_a_row(sample: &[u8], comments: &[u8]) -> bool {
@@ -41,11 +35,13 @@ pub(super) fn holds_a_row(sample: &[u8], comments: &[u8]) -> bool {
 }
 
 /// Settles the layout from `sample`, the first bytes of the decompressed text
-/// (`complete` if it is all of it).
+/// (`complete` if it is all of it). The names of a header are made once `hold` has
+/// taken the most bytes they hold.
 pub(super) fn detect(
     sample: &[u8],
     complete: bool,
     options: &TextOptions,
+    hold: &mut dyn FnMut(u64) -> Result<(), TextError>,
 ) -> Result<Found, TextError> {
     let bom = if sample.starts_with(b"\xEF\xBB\xBF") {
         3
@@ -58,25 +54,24 @@ pub(super) fn detect(
     } else {
         body.iter().rposition(|&b| b == b'\n').map_or(0, |k| k + 1)
     };
-    let mut lines = Vec::new();
-    let mut at = 0;
-    while at < usable {
+    // (index of the line, its text) for the first lines that may hold a row, and where
+    // the line after the first of them starts.
+    let mut content: Vec<(usize, &[u8])> = Vec::with_capacity(LINES);
+    let mut after_first = 0;
+    let (mut at, mut index) = (0, 0);
+    while at < usable && content.len() < LINES {
         let end = find(b'\n', &body[at..usable]).map_or(usable, |k| at + k);
         let text = &body[at..end];
-        lines.push(Line {
-            next: (end + 1).min(usable),
-            text: text.strip_suffix(b"\r").unwrap_or(text),
-        });
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        if !is_skippable(text, &options.comments) {
+            if content.is_empty() {
+                after_first = (end + 1).min(usable);
+            }
+            content.push((index, text));
+        }
+        index += 1;
         at = end + 1;
     }
-    // (index of the line, its text) for lines that may hold a row.
-    let content: Vec<(usize, &[u8])> = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| !is_skippable(line.text, &options.comments))
-        .map(|(i, line)| (i, line.text))
-        .take(LINES)
-        .collect();
 
     let delimiter = match options.delimiter {
         Delimiter::Auto => guess_delimiter(&content),
@@ -105,10 +100,10 @@ pub(super) fn detect(
         };
     let (header, data_start, lines_before, rows) = if has_header {
         let (index, text) = content[0];
-        let names = field_texts(text, byte);
+        let names = names(text, byte, hold)?;
         (
             Some(names),
-            bom + lines[index].next,
+            bom + after_first,
             widen(index + 1),
             &content[1..],
         )
@@ -157,18 +152,38 @@ pub(super) fn detect(
     })
 }
 
-fn fields(line: &[u8], delimiter: Option<u8>) -> Vec<Field> {
-    let mut out = Vec::new();
-    // A malformed line still gives the fields before the fault.
-    let _ = split_fields(line, delimiter, &mut out);
-    out
+/// Gives each field of `line` to `visit`. A malformed line still gives the fields
+/// before the fault.
+fn fields(line: &[u8], delimiter: Option<u8>, visit: impl FnMut(Field)) {
+    let _ = each_field(line, delimiter, visit);
 }
 
-fn field_texts(line: &[u8], delimiter: Option<u8>) -> Vec<String> {
-    fields(line, delimiter)
-        .into_iter()
-        .map(|f| String::from_utf8_lossy(f.value(line)).replace("\"\"", "\""))
-        .collect()
+/// The names of the header `line`, once `hold` has taken what they hold at the most: a
+/// `String` each and its text, up to 3 bytes for each byte read (a byte that is not
+/// UTF-8 becomes U+FFFD); and while one is made, its text read as UTF-8 and then with
+/// `""` as `"`, each in a `String` up to twice as long, before it is cut to its length.
+fn names(
+    line: &[u8],
+    delimiter: Option<u8>,
+    hold: &mut dyn FnMut(u64) -> Result<(), TextError>,
+) -> Result<Vec<String>, TextError> {
+    let (mut count, mut bytes, mut longest) = (0, 0, 0);
+    fields(line, delimiter, |f| {
+        let len = f.value(line).len();
+        count += 1;
+        bytes += len;
+        longest = longest.max(len);
+    });
+    hold(widen(
+        count * size_of::<String>() + 3 * bytes + 12 * longest,
+    ))?;
+    let mut names = Vec::with_capacity(count);
+    fields(line, delimiter, |f| {
+        let mut name = String::from_utf8_lossy(f.value(line)).replace("\"\"", "\"");
+        name.shrink_to_fit();
+        names.push(name);
+    });
+    Ok(names)
 }
 
 /// The first of tab, comma, semicolon and `|` found on the first line and the same
@@ -197,9 +212,13 @@ fn guess_delimiter(content: &[(usize, &[u8])]) -> Delimiter {
 
 fn looks_like_header(content: &[(usize, &[u8])], delimiter: Option<u8>) -> bool {
     let first = content[0].1;
-    let known = field_texts(first, delimiter)
-        .iter()
-        .any(|name| KNOWN.iter().any(|k| name.eq_ignore_ascii_case(k)));
+    // No known name holds a quote: the field's bytes are compared as they are.
+    let mut known = false;
+    fields(first, delimiter, |field| {
+        known |= KNOWN
+            .iter()
+            .any(|k| field.value(first).eq_ignore_ascii_case(k.as_bytes()));
+    });
     let digit = |line: &[u8]| line.iter().any(u8::is_ascii_digit);
     known || (!digit(first) && content.len() > 1 && content[1..].iter().all(|(_, l)| digit(l)))
 }
@@ -245,10 +264,15 @@ fn guess_ids(
 ) -> (IdType, bool) {
     let all = |fits: &dyn Fn(&[u8]) -> bool| {
         rows.iter().all(|(_, line)| {
-            let fields = fields(line, delimiter);
-            [source, target]
-                .into_iter()
-                .all(|c| fields.get(c).is_none_or(|f| fits(f.value(line))))
+            let mut fits_all = true;
+            let mut at = 0;
+            fields(line, delimiter, |f| {
+                if at == source || at == target {
+                    fits_all &= fits(f.value(line));
+                }
+                at += 1;
+            });
+            fits_all
         })
     };
     let fits_u64 = |f: &[u8]| decimal(f).is_ok();

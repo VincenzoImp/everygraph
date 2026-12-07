@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use everygraph_core::{ByteSource, MemoryAccountant, MemoryKind, MemorySource, NodeId};
 use proptest::prelude::*;
@@ -1673,23 +1674,31 @@ impl KeySource for Blocks<'_> {
 /// A bitmap of integer keys that the budget does not hold beside the blocks read is not
 /// refused with the bitmap's own words: the keys are read again and counted as those of
 /// a hashed form are, and the source is told once what they take in a bitmap, at the
-/// most; its refusal ends the build. 60,000 keys 65,536 apart, and 300,000 that are 4,
-/// 48 and 100 apart (the dense rule keeps the first and the third bitmap), each read
-/// twice, in a budget that leaves the room of one worker beside the blocks. The count
+/// most; its refusal ends the build. 60,000 keys 65,536 apart, 300,000 that are 4, 48
+/// and 100 apart (the dense rule keeps the first and the third bitmap), and 300,000 of
+/// which half are 4 apart and half 2,000, each read twice, in a budget that leaves the
+/// room of one worker beside the blocks. The count
 /// spills the keys of its sample alone, in one run: it writes no other key. What the
 /// source is told bounds what the bitmap tells in a budget that holds it, piece by
 /// piece; in the least each names, the dictionary is built, the source told the bitmap's
 /// count. A source that accepts what it is told is refused in the bitmap's name, with
-/// the most it takes. With one key the bitmap cannot hold among them, the hashed form is
+/// the most it takes; with room for the tables of a set that counts, what the bitmap
+/// holds, exactly. With one key the bitmap cannot hold among them, the hashed form is
 /// built in the first budget, from one more read.
 #[test]
 fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
     let options = BuildOptions::default();
-    for step in [65_536_u64, 4, 48, 100] {
+    for step in [65_536_u64, 4, 48, 100, 0] {
         let n = if step == 65_536 { 60_000 } else { 300_000 };
-        let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n * step;
-        let keys: Vec<u64> = (0..n).map(|i| i * step).chain((0..n).map(spread)).collect();
-        let held = dict::bitmap_tried(&(0..n).map(|i| i * step).collect::<Vec<_>>());
+        // `step` apart; or half of them 4 apart, in bitmaps, then half 2,000 apart, in
+        // tables.
+        let key = |i: u64| match step {
+            0 => 4 * i.min(n / 2) + 2_000 * i.saturating_sub(n / 2),
+            step => i * step,
+        };
+        let spread = |i: u64| key(i.wrapping_mul(2_654_435_761) % n);
+        let keys: Vec<u64> = (0..n).map(key).chain((0..n).map(spread)).collect();
+        let held = dict::bitmap_tried(&(0..n).map(key).collect::<Vec<_>>());
         let passes = hashed_least(&KeyLengths::uniform(n, 8));
         let build = |keys: &[u64], room: u64, beside: u64, refuse| {
             let budget = Budget::new(room);
@@ -1753,6 +1762,40 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
                 if e.purpose == "id dictionary dense bitmap" && e.needed >= held.filled),
             "{step}: {failed:?}"
         );
+        // With room beside the worker for a table a range, which the bitmaps of these
+        // keys do not fit in, the count tells what their set holds, not what it may
+        // hold at the most: the least the bitmap itself names while the keys are read,
+        // and its bytes in the bitmap's refusal.
+        let mut ranges: Vec<u64> = (0..n).map(|i| key(i) >> 16 << 16).collect();
+        ranges.dedup();
+        let tables = dict::bitmap_tried(&ranges);
+        if tables.filled < held.filled {
+            let beside = passes.collecting + tables.filled;
+            let (failed, told, counted, _) = build(&keys, small + tables.filled, beside, |_| true);
+            assert!(failed.is_err() && told.len() == 1, "{step}: {failed:?}");
+            assert_eq!(
+                counted[0].needs().1.collecting,
+                working.collecting,
+                "{step}"
+            );
+            // The bound is the set's own where every range is a bitmap, and many times
+            // it where most are tables.
+            let over = bounds.collecting - working.collecting;
+            assert!(
+                if step == 0 {
+                    over > 10 * held.filled
+                } else {
+                    over == 0
+                },
+                "{step}: {over}"
+            );
+            let (failed, ..) = build(&keys, small + tables.filled, beside, |_| false);
+            assert!(
+                matches!(&failed, Err(DictionaryError::Budget(e))
+                    if e.purpose == "id dictionary dense bitmap" && e.needed == held.filled),
+                "{step}: {failed:?}"
+            );
+        }
         let mut ends = keys;
         ends.push(1 << 32);
         let (built, ..) = build(&ends, small, passes.collecting, |_| false);
@@ -1839,6 +1882,204 @@ fn the_workers_of_a_bitmap_beyond_its_base_give_their_room_back() {
     })
     .unwrap();
     assert_eq!((built.ok(), &told[..]), (Some(n), &[(n, false)][..]));
+}
+
+/// A budget that counts what is reserved for the workers of a collector, against what
+/// the workers that live keep at the least: the first one's base, and 6 KiB for each
+/// beyond the 53 it holds.
+struct Watched<'b> {
+    budget: &'b Budget,
+    reserved: AtomicU64,
+    /// The workers of the threads that have not given theirs up.
+    live: AtomicU64,
+    /// Blocks of the bitmap refused.
+    refused: AtomicU64,
+    /// Whether the workers held less than they keep.
+    short: AtomicBool,
+    /// Whether the threads may give their workers up: once a block is refused and room
+    /// is given for it.
+    go: (Mutex<bool>, std::sync::Condvar),
+}
+
+impl MemoryAccountant for Watched<'_> {
+    fn try_reserve(
+        &self,
+        purpose: &'static str,
+        kind: MemoryKind,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget> {
+        let reserved = self.budget.try_reserve(purpose, kind, bytes);
+        match (&reserved, purpose) {
+            (Ok(()), "id dictionary distinct keys") => {
+                self.reserved.fetch_add(bytes, Ordering::SeqCst);
+            }
+            (Err(_), dense::PURPOSE) => {
+                self.refused.fetch_add(1, Ordering::SeqCst);
+            }
+            _ => {}
+        }
+        reserved
+    }
+
+    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
+        self.budget.release(purpose, kind, bytes);
+        if purpose != "id dictionary distinct keys" || bytes == 0 {
+            return;
+        }
+        let reserved = self.reserved.fetch_sub(bytes, Ordering::SeqCst) - bytes;
+        let beyond = self
+            .live
+            .load(Ordering::SeqCst)
+            .saturating_sub(build::BITMAP_WORKERS);
+        if reserved < build::WORKER_BASE + beyond * build::BITMAP_WORKER {
+            self.short.store(true, Ordering::SeqCst);
+        }
+        if self.refused.load(Ordering::SeqCst) > 0 {
+            *self.go.0.lock().unwrap() = true;
+            self.go.1.notify_all();
+        }
+    }
+
+    fn available(&self) -> u64 {
+        self.budget.available()
+    }
+
+    fn pages(&self) -> everygraph_core::Pages {
+        self.budget.pages()
+    }
+}
+
+/// A worker of a bitmap beyond those the first base holds keeps its 6 KiB of the budget
+/// until it ends, also once the bitmap asked for the room: 60 threads hold a worker
+/// each, seven of them beyond the base, when one more adds a key whose block the budget
+/// holds only with their room. That one gives its own room at once, and the block waits
+/// for the seven, which end as their threads return them: the key is set, after one
+/// refusal, and at no time is less reserved than the workers that live keep.
+#[test]
+fn a_worker_beyond_the_base_keeps_its_room_until_it_ends() {
+    let threads = 60;
+    let budget = Budget::new(64 << 20);
+    let watched = Watched {
+        budget: &budget,
+        reserved: AtomicU64::new(0),
+        live: AtomicU64::new(threads),
+        refused: AtomicU64::new(0),
+        short: AtomicBool::new(false),
+        go: (Mutex::new(false), std::sync::Condvar::new()),
+    };
+    let column = ColumnType::UInt { bits: 64 };
+    let options = BuildOptions::default().with_kind(KeyKind::Integers);
+    let collector = Collector::new(
+        column,
+        KeyKind::Integers,
+        &options,
+        &watched,
+        &MemoryScratch,
+    )
+    .unwrap();
+    let taken = std::sync::Barrier::new(usize::try_from(threads).unwrap() + 1);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let worker = collector.worker().unwrap();
+                taken.wait();
+                let (go, may) = &watched.go;
+                drop(may.wait_while(go.lock().unwrap(), |go| !*go).unwrap());
+                watched.live.fetch_sub(1, Ordering::SeqCst);
+                drop(worker);
+            });
+        }
+        taken.wait();
+        let mut worker = collector.worker().unwrap();
+        // No room for the first block of the bitmap, but with what the workers keep.
+        let rest = budget.available() - 1024;
+        let _rest = scratch::Reservation::new(&watched, "the blocks read", rest).unwrap();
+        worker.add(0, Key::UInt(7)).unwrap();
+    });
+    assert_eq!(watched.refused.load(Ordering::SeqCst), 1);
+    assert!(!watched.short.load(Ordering::SeqCst));
+    let distinct = collector.finish().unwrap();
+    assert_eq!(distinct.collected().keys(), 1);
+}
+
+/// A bitmap that asks the workers beyond the base for their room does not wait for the
+/// workers its own thread holds, as with a parallel call nested in `read_chunk`: one
+/// thread holds the workers the first base holds and two beyond it, and one more adds a
+/// key whose block the budget holds only with the room they keep. It gives its own room
+/// and waits for no other, and the block is refused again, the two rooms still held.
+#[test]
+fn a_thread_that_holds_workers_beyond_the_base_does_not_wait_for_their_room() {
+    let budget = Budget::new(64 << 20);
+    let options = BuildOptions::default().with_kind(KeyKind::Integers);
+    let column = ColumnType::UInt { bits: 64 };
+    let collector =
+        Collector::new(column, KeyKind::Integers, &options, &budget, &MemoryScratch).unwrap();
+    let held: Vec<_> = (0..build::BITMAP_WORKERS + 2)
+        .map(|_| collector.worker().unwrap())
+        .collect();
+    let mut last = collector.worker().unwrap();
+    let rest = budget.available() - 1024;
+    let _rest = scratch::Reservation::new(&budget, "the blocks read", rest).unwrap();
+    let kept = budget.used();
+    let refused = last.add(0, Key::UInt(7));
+    assert!(
+        matches!(&refused, Err(DictionaryError::Budget(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        budget.used(),
+        kept - build::BITMAP_WORKER,
+        "the last one's room given"
+    );
+    drop((last, held));
+}
+
+/// Two threads that each hold a worker beyond the base and ask the bitmap for room from
+/// a nested one do not wait for each other: the rooms held by the threads that wait are
+/// not waited for, and the wait ends for both at once. Each block is then asked for
+/// again. The threads are not scoped, so that a wait that never ends fails the test at
+/// its deadline (120 s, far above the milliseconds it takes) instead of hanging it.
+#[test]
+fn two_threads_that_hold_workers_beyond_the_base_do_not_wait_for_each_other() {
+    let budget: &'static Budget = Box::leak(Box::new(Budget::new(64 << 20)));
+    let options = Box::leak(Box::new(
+        BuildOptions::default().with_kind(KeyKind::Integers),
+    ));
+    let column = ColumnType::UInt { bits: 64 };
+    let collector: &'static Collector<'static, MemoryScratch> = Box::leak(Box::new(
+        Collector::new(column, KeyKind::Integers, options, budget, &MemoryScratch).unwrap(),
+    ));
+    let base: Vec<_> = (0..build::BITMAP_WORKERS)
+        .map(|_| collector.worker().unwrap())
+        .collect();
+    let taken: &'static std::sync::Barrier = Box::leak(Box::new(std::sync::Barrier::new(3)));
+    let (done, ended) = std::sync::mpsc::channel();
+    for key in [7_u64, 1 << 20] {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let outer = collector.worker().unwrap();
+            let mut nested = collector.worker().unwrap();
+            taken.wait();
+            taken.wait();
+            let added = nested.add(0, Key::UInt(key)).map(|_| ());
+            drop((nested, outer));
+            done.send(added).unwrap();
+        });
+    }
+    taken.wait();
+    let rest = budget.available() - 1024;
+    let _rest = scratch::Reservation::new(budget, "the blocks read", rest).unwrap();
+    taken.wait();
+    for _ in 0..2 {
+        let added = ended
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("a thread that waits for the other's room");
+        assert!(
+            matches!(&added, Ok(()) | Err(DictionaryError::Budget(_))),
+            "{added:?}"
+        );
+    }
+    drop(base);
 }
 
 /// A budget that does not hold the sample of the keys collected is refused with the
@@ -1952,6 +2193,54 @@ proptest! {
             let budget = Budget::new(room);
             let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
             prop_assert!(built.is_ok(), "{} keys in {}: {:?}", n, room, built.err());
+            prop_assert_eq!(source.told().len(), 1);
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 16,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0),
+        ..ProptestConfig::default()
+    })]
+    /// Long keys and a sparse sample: up to 30,000 text keys, `long` of them of up to
+    /// `most` bytes (up to the longest key allowed), first in the order or spread over
+    /// it, the others of 1 to 12 bytes. Few keys leave the sample empty or with one key,
+    /// long or short, so that its average key says little of the others. The dictionary
+    /// builds in the least its model names before the read, in the least named once the
+    /// keys are collected, and in a room above each.
+    #[test]
+    fn long_keys_with_a_sparse_sample_build_in_the_least_named(
+        n in prop_oneof![1_u64..700, 700_u64..30_000],
+        (long, most, even, first) in (0_u64..1_200, 1_usize..=MAX_KEY_BYTES, any::<bool>(), any::<bool>()),
+        above in 0_u64..(64 << 20),
+        layout in prop_oneof![Just(Layout::Split), Just(Layout::SlotOrdered)],
+    ) {
+        let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n;
+        let name = |i: u64| {
+            let key = if first { i % n } else { spread(i) };
+            let mut bytes = format!("{key}").into_bytes();
+            if key < long {
+                let len = if even { most } else { 1 + usize::try_from(splitmix(key)).unwrap_or(0) % most };
+                bytes.resize(len.max(bytes.len()), b'.');
+            }
+            In::Bytes(bytes)
+        };
+        let options = BuildOptions::default().with_kind(KeyKind::Bytes).with_layout(layout);
+        let source = Told::new((0..n + n / 2).map(name).collect(), |_| false);
+        let before = build::hashed_least(&lengths_of(&source.keys.keys), build::Sampled::Unknown, layout, false);
+        let mut rooms = vec![before.collecting.max(before.building)];
+        for i in 0..4 {
+            if i == 1 {
+                let collecting = before.collecting;
+                rooms.push(source.first().needs().1.building.max(collecting));
+            }
+            let room = rooms[i / 2] + (i as u64 % 2) * above;
+            source.told.lock().unwrap().clear();
+            let budget = Budget::new(room);
+            let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
+            prop_assert!(built.is_ok(), "{} keys in {} ({:?}): {:?}", n, room, rooms, built.err());
             prop_assert_eq!(source.told().len(), 1);
         }
     }

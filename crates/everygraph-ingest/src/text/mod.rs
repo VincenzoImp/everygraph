@@ -68,7 +68,9 @@ use std::io::Read;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{ByteSource, Pages, ReadError, par, widen};
+use everygraph_core::{
+    ByteSource, InsufficientBudget, Memory, MemoryKind, Pages, ReadError, par, widen,
+};
 
 pub(crate) use decompress::{Frame, check_checksum, frame_end};
 pub(crate) use parse::truncate;
@@ -488,6 +490,9 @@ pub enum TextError {
     },
     /// Rows were invalid and [`OnInvalid::Refuse`] was in force.
     InvalidRows(Box<Summary>),
+    /// The budget does not hold the sample the layout is settled from
+    /// ([`TextReader::open_within`]).
+    Budget(InsufficientBudget),
 }
 
 impl fmt::Display for TextError {
@@ -512,6 +517,7 @@ impl fmt::Display for TextError {
                 1 => f.write_str("1 line is not a valid row"),
                 n => write!(f, "{n} lines are not valid rows"),
             },
+            Self::Budget(e) => write!(f, "{e}"),
         }
     }
 }
@@ -533,6 +539,10 @@ impl From<ReadError> for TextError {
 
 /// Bytes looked at by [`TextReader::open`], unless they hold no row whole.
 const SAMPLE: usize = 64 << 10;
+
+/// What [`TextReader::open_within`] reserves: the sample, and what a compressed source
+/// is read through.
+const LAYOUT_SAMPLE: &str = "text layout sample";
 
 const ONE: NonZeroUsize = NonZeroUsize::MIN;
 
@@ -564,36 +574,81 @@ impl<S: ByteSource + Sync> TextReader<S> {
         Self::open_tuned(source, options, TUNING)
     }
 
+    /// [`open`](Self::open) with the sample the layout is settled from in the pages of
+    /// `memory` and reserved there, and with it what a compressed source is read
+    /// through and the names of a header; all given back before it returns, though the
+    /// reader keeps the names in its [`Layout`]. [`open`](Self::open) holds the same on
+    /// the heap, in no budget: for callers that hold no budget yet.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open), and [`TextError::Budget`] when `memory` does not hold
+    /// the sample.
+    pub fn open_within(
+        source: S,
+        options: &TextOptions,
+        memory: &Memory,
+    ) -> Result<Self, TextError> {
+        Self::open_in(source, options, TUNING, Some(memory))
+    }
+
     pub(crate) fn open_tuned(
         source: S,
         options: &TextOptions,
         tuning: Tuning,
     ) -> Result<Self, TextError> {
+        Self::open_in(source, options, tuning, None)
+    }
+
+    fn open_in(
+        source: S,
+        options: &TextOptions,
+        tuning: Tuning,
+        memory: Option<&Memory>,
+    ) -> Result<Self, TextError> {
         let compression = decompress::detect(&source)?;
-        // Plain text is read as it is, without the reader's buffer of a whole read.
-        let mut reader = match compression {
-            Compression::None => None,
-            _ => Some(decompress::reader(
-                &source,
-                compression,
-                false,
-                tuning.zstd_group,
-            )?),
+        let pages = memory.map_or(Pages::HEAP, Memory::pages);
+        let reserve = |bytes: u64| {
+            memory
+                .map(|m| m.reserve(LAYOUT_SAMPLE, MemoryKind::Anonymous, bytes))
+                .transpose()
+                .map_err(TextError::Budget)
         };
         // Past `SAMPLE` until it holds a header and a row whole, up to two of the longest
-        // lines.
+        // lines. One byte more is read, to know whether the text goes on.
         let most = SAMPLE.max(2 * tuning.max_line);
-        let (mut sample, mut want) = (Vec::new(), SAMPLE);
+        // Plain text is read as it is, without the reader's buffer of a whole read.
+        let (_reading, mut reader) = match compression {
+            Compression::None => (None, None),
+            _ => (
+                reserve(decompress::reading_bytes(
+                    &source,
+                    compression,
+                    widen(most + 1),
+                )?)?,
+                Some(decompress::reader(
+                    &source,
+                    compression,
+                    false,
+                    tuning.zstd_group,
+                )?),
+            ),
+        };
+        let room = |want: usize| -> Buf<u8> {
+            let mut sample = Vec::new_in(pages.allocator());
+            sample.reserve_exact(want + 1);
+            sample
+        };
+        let mut want = SAMPLE;
+        let mut held = reserve(widen(want + 1))?;
+        let mut sample = room(want);
         let complete = loop {
-            let more = widen(want + 1 - sample.len());
             match &mut reader {
-                Some(reader) => {
-                    decompress::read_all(&mut reader.take(more), &mut sample, compression)?;
-                }
+                Some(reader) => decompress::fill(reader, &mut sample, want + 1, compression)?,
                 None => {
                     let at = widen(sample.len());
-                    sample.reserve_exact(usize::try_from(more).unwrap_or(usize::MAX));
-                    extend_from(&source, at, source.len().min(at + more), &mut sample)?;
+                    let end = source.len().min(widen(want + 1));
+                    extend_from(&source, at, end, &mut sample)?;
                 }
             }
             if sample.len() <= want {
@@ -603,10 +658,21 @@ impl<S: ByteSource + Sync> TextReader<S> {
                 break false;
             }
             want = (2 * want).min(most);
+            // The sample read and the room it is copied to, both held until it is.
+            let more = reserve(widen(want + 1))?;
+            let mut larger = room(want);
+            larger.extend_from_slice(&sample);
+            sample = larger;
+            held = more;
         };
         sample.truncate(want);
         drop(reader);
-        let found = detect::detect(&sample, complete, options)?;
+        let mut names = None;
+        let found = detect::detect(&sample, complete, options, &mut |bytes| {
+            names = reserve(bytes)?;
+            Ok(())
+        })?;
+        drop((sample, held));
         let layout = Layout {
             compression,
             ..found.layout
@@ -788,6 +854,20 @@ impl<S: ByteSource + Sync> TextReader<S> {
     #[must_use]
     pub const fn piece_rows(&self) -> usize {
         self.tuning.piece_rows
+    }
+
+    /// The most pieces of a block ([`Pieces`]) beyond one for each
+    /// [`piece_rows`](Self::piece_rows) of its rows: its last one, and those that end
+    /// where a column of strings has no room for the next line. Such a piece and the
+    /// one after it hold more text than the longest line, and a block holds at most
+    /// the text of [`block_memory`](Self::block_memory).
+    #[must_use]
+    pub fn block_pieces(&self) -> usize {
+        if self.plan.string_columns() == 0 {
+            1
+        } else {
+            1 + 2 * (self.text_bytes().div_ceil(self.tuning.max_line) - 1)
+        }
     }
 
     /// The bytes [`BlockBuffers`] hold: the most text of a block, and the rows of a

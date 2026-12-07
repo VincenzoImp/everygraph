@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use crate::args::Common;
 use crate::failure::{self, Failure};
-use crate::machine::{self, Machine};
+use crate::machine::Machine;
 use crate::render::{Style, WIDTH, count, printable, wrap};
 
 const HELP: &str = "\
@@ -81,13 +81,14 @@ fn run(path: &Path, options: &Args) -> u8 {
         json: options.json,
         ..Common::default()
     };
-    let free = match crate::args::environment()
-        .and_then(|memory| Machine::probe().budget(&Common { memory, ..common }))
-    {
-        Ok(budget) => budget,
-        Err(failure) => return failure.report(options.json),
+    let machine = Machine::probe();
+    let (free, memory) = match crate::args::environment().and_then(|memory| {
+        let common = Common { memory, ..common };
+        machine.accountant(&common, NonZeroUsize::MIN, path)
+    }) {
+        Ok(budgeted) => budgeted,
+        Err(failure) => return failure.by_variable().report(options.json),
     };
-    let memory = machine::memory(free, NonZeroUsize::MIN, machine::file_bytes(path));
     let outcome = if path.is_dir() {
         Err(Stop::Io("it is a directory".to_owned()))
     } else {
@@ -110,7 +111,7 @@ fn run(path: &Path, options: &Args) -> u8 {
             .report(options.json);
         }
         Err(Stop::Memory(e)) => {
-            return failure::memory("The check", free, &e)
+            return failure::memory("The check", (free, machine.total()), &e)
                 .by_variable()
                 .on_existing_file()
                 .report(options.json);

@@ -1031,3 +1031,65 @@ fn the_tasks_of_a_node_set_are_a_holder_of_the_kernel() {
     }
     assert!(tasks > 0 && partials > 0, "{tasks} {partials}");
 }
+
+/// The listing of the registry says each entry as the interfaces read it
+/// (`Listed::to_json`): its name, its parameters with their types and choices, its flags
+/// with the entries they select, its columns and its facts, one for one with the entry.
+#[test]
+fn the_listing_says_every_entry_as_the_interfaces_read_it() {
+    use everygraph_kernels::operation::Type;
+
+    let listing = everygraph_engine::listing();
+    assert!(!listing.is_empty());
+    for listed in &listing {
+        let doc = json(&listed.to_json().to_string());
+        let entry = listed.entry;
+        assert_eq!(doc["name"], entry.name);
+        assert_eq!(doc["doc"], entry.doc);
+        let params = doc["params"].as_array().unwrap();
+        assert_eq!(params.len(), entry.params.len(), "{doc}");
+        for (p, listed) in entry.params.iter().zip(params) {
+            assert_eq!(listed["name"], p.name, "{doc}");
+            let (ty, choices): (&str, &[&str]) = match p.ty {
+                Type::Bool => ("bool", &[]),
+                Type::Count => ("count", &[]),
+                Type::Int => ("int", &[]),
+                Type::Real => ("real", &[]),
+                Type::Node => ("node", &[]),
+                Type::Nodes => ("nodes", &[]),
+                Type::Choice(choices) => ("choice", choices),
+                Type::Property => ("property", &[]),
+            };
+            assert_eq!(listed["type"], ty, "{doc}");
+            let named: Vec<&str> = listed["choices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c.as_str().unwrap())
+                .collect();
+            assert_eq!(named, choices, "{doc}");
+            assert_eq!(listed["required"], p.default.is_none(), "{doc}");
+            assert_eq!(listed["doc"], p.doc, "{doc}");
+        }
+        let columns: Vec<&str> = doc["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c[0].as_str().unwrap())
+            .collect();
+        let expected: Vec<&str> = listed.undirected.iter().map(|c| c.name).collect();
+        assert_eq!(columns, expected, "{doc}");
+        assert_eq!(
+            doc["directed_columns"].as_array().unwrap().len(),
+            listed.directed.len()
+        );
+        assert_eq!(doc["facts"].as_array().unwrap().len(), listed.facts.len());
+        // A flag selects another entry, listed the same way.
+        let flags = doc["flags"].as_array().unwrap();
+        assert_eq!(flags.len(), listed.flags.len(), "{doc}");
+        for ((name, selected), flag) in listed.flags.iter().zip(flags) {
+            assert_eq!(flag[0], *name, "{doc}");
+            assert_eq!(flag[1]["name"], selected.entry.name, "{doc}");
+        }
+    }
+}

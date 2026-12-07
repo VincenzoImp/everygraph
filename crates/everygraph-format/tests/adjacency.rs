@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use everygraph_core::{Budget, Memory, MemoryKind, NodeId, Reservation};
 use everygraph_format::adjacency::{
-    Adjacency, AdjacencyIndex, Batch, DecodeError, Decoder, Encoded, IndexBuilder, ListError,
-    append_record, encode, merge, union_degrees,
+    Adjacency, AdjacencyIndex, BLOCK_ENTRIES, BLOCK_NODES, Batch, DecodeError, Decoder, Encoded,
+    FormatError, IndexBuilder, ListError, append_record, encode, merge, union_degrees,
 };
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
@@ -224,8 +224,13 @@ fn round_trip(offsets: &[u64], targets: &[u32]) -> Encoded {
                     assert_eq!(batch.list(0), &want[4..], "{name} window part {v}");
                 }
             }
-            let short = &records[..records.len().saturating_sub(1)];
-            assert!(records.is_empty() || Adjacency::window(&index, r.clone(), short).is_err());
+            if let Some((_, short)) = records.split_last() {
+                assert!(matches!(
+                    Adjacency::window(&index, r.clone(), short),
+                    Err(FormatError::Length { expected, actual })
+                        if expected == records.len() as u64 && actual + 1 == expected
+                ));
+            }
         }
         let (mut o, mut t) = (vec![u64::MAX; n + 1], vec![0u32; targets.len()]);
         adj.decode_all(&mut o, &mut t).unwrap();
@@ -347,6 +352,31 @@ fn ids_and_gaps_on_every_code_boundary() {
     lists.push(vec![]);
     let (offsets, targets) = csr(&lists);
     round_trip(&offsets, &targets);
+    // Each word in its shortest code (spec § 3): the first neighbour as the zigzag of
+    // its wrapping difference from the node, each next one as its gap less one.
+    let encoded = encode(&offsets, &targets).unwrap();
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let code = |w: u32| match w {
+        0..=0xff => 1,
+        0x100..=0xffff => 2,
+        0x1_0000..=0xff_ffff => 3,
+        _ => 4,
+    };
+    for (v, list) in (0_u32..).zip(&lists) {
+        let Some((&first, rest)) = list.split_first() else {
+            continue;
+        };
+        let d = first.wrapping_sub(v).cast_signed();
+        let zigzag = ((d << 1) ^ (d >> 31)).cast_unsigned();
+        let gaps = rest.iter().zip(list).map(|(&b, &a)| b - a - 1);
+        let words: u64 = std::iter::once(zigzag).chain(gaps).map(code).sum();
+        let range = index.record_range(id(v as usize));
+        assert_eq!(
+            range.end - range.start,
+            list.len().div_ceil(4) as u64 + words,
+            "{list:?}"
+        );
+    }
 }
 
 /// Id-width agnostic: shifting every target by a constant leaves every record but the
@@ -470,6 +500,7 @@ fn decoders_agree(index_bytes: &[u8], data: &[u8]) {
     };
     let reference = outcomes(adj.with_decoder(Decoder::SCALAR));
     for decoder in Decoder::available() {
+        assert_eq!(adj.with_decoder(decoder).decoder(), decoder);
         assert_eq!(
             outcomes(adj.with_decoder(decoder)),
             reference,
@@ -793,4 +824,88 @@ fn a_list_larger_than_the_budget_is_refused() {
         drop(held);
         assert_eq!(budget.used(), 0);
     }
+}
+
+/// The block directory is greedy and node-aligned: a block ends before the list that
+/// would take it past `BLOCK_ENTRIES` entries, or at `BLOCK_NODES` nodes; a longer list,
+/// the first one included, is a block of its own; lists that fill it exactly share it.
+#[test]
+#[cfg_attr(miri, ignore = "lists of 2^16 entries: 12 minutes under Miri")]
+fn a_list_longer_than_a_block_is_a_block_of_its_own() {
+    let long = to_usize(BLOCK_ENTRIES) + 1;
+    let n = long + 3;
+    for at in [0, 1] {
+        let mut offsets = vec![0_u64];
+        let mut targets: Vec<u32> = Vec::new();
+        for v in 0..n {
+            if v == at {
+                targets.extend((0..n).filter(|&u| u != v).take(long).map(|u| id(u).get()));
+            } else if v < 3 {
+                targets.push(u32::from(v == 0));
+            }
+            offsets.push(targets.len() as u64);
+        }
+        let index = AdjacencyIndex::parse(&encode(&offsets, &targets).unwrap().index).unwrap();
+        let blocks: Vec<_> = (0..index.blocks()).map(|b| index.block_nodes(b)).collect();
+        // After the long list, the rest is cut only by the node count of a block.
+        let rest = at + 1;
+        let mut want: Vec<_> = (0..rest).map(|v| id(v).get()..id(v + 1).get()).collect();
+        want.extend([
+            id(rest).get()..id(rest + BLOCK_NODES).get(),
+            id(rest + BLOCK_NODES).get()..id(n).get(),
+        ]);
+        assert_eq!(blocks, want, "the long list at node {at}");
+    }
+    // Two lists that fill a block exactly share it; the next list starts another.
+    let half = to_usize(BLOCK_ENTRIES) / 2;
+    let mut offsets = vec![0_u64];
+    let mut targets: Vec<u32> = Vec::new();
+    for _ in 0..2 {
+        targets.extend((1..=half).map(|u| id(u).get()));
+        offsets.push(targets.len() as u64);
+    }
+    targets.push(0);
+    offsets.extend([targets.len() as u64; 2]);
+    let index = AdjacencyIndex::parse(&encode(&offsets, &targets).unwrap().index).unwrap();
+    let blocks: Vec<_> = (0..index.blocks()).map(|b| index.block_nodes(b)).collect();
+    assert_eq!(blocks, [0..2, 2..4]);
+}
+
+/// A batch takes every list that fits its entries: lists of 2, 3 and 4 entries in a
+/// batch of 5 take the first two. It is empty only without a list, and frees what it
+/// held beyond what it is shrunk to.
+#[test]
+fn a_batch_takes_every_list_that_fits_and_frees_what_it_is_shrunk_from() {
+    let (offsets, targets) = ([0_u64, 2, 5, 9], [1_u32, 2, 0, 2, 3, 0, 1, 2, 3]);
+    let encoded = encode(&offsets, &targets).unwrap();
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let adj = Adjacency::new(&index, &encoded.data).unwrap();
+    let mut batch = Batch::default();
+    assert!(batch.is_empty());
+    assert_eq!(adj.decode_nodes(0..3, 5, &mut batch).unwrap(), 2);
+    assert_eq!((batch.len(), batch.is_empty()), (2, false));
+    assert_eq!(batch.targets(), &targets[..5]);
+    batch.reserve(1000, 100);
+    batch.shrink_to(5, 2);
+    assert!(batch.is_empty());
+    let (entries, lists) = batch.capacity();
+    assert!(
+        entries < 1000 && lists < 100,
+        "{entries} entries, {lists} lists"
+    );
+    // A part of a list is the batch's one list and all its entries; a damaged record is
+    // refused as the range of its one node.
+    let (offsets, targets) = ([0_u64, 8, 8], [1_u32, 2, 3, 4, 5, 6, 7, 8]);
+    let mut encoded = encode(&offsets, &targets).unwrap();
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let adj = Adjacency::new(&index, &encoded.data).unwrap();
+    adj.decode_part(id(0), (4, 4), 8, &mut batch).unwrap();
+    assert_eq!((batch.targets(), batch.len()), (&targets[4..], 1));
+    // The second group's words claim four bytes each.
+    encoded.data[1] = 0xFF;
+    let adj = Adjacency::new(&index, &encoded.data).unwrap();
+    assert_eq!(
+        adj.decode_part(id(0), (4, 4), 8, &mut batch),
+        Err(DecodeError { first: 0, end: 1 })
+    );
 }

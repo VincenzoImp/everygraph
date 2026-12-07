@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use everygraph_core::{ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::adjacency::{
     AdjacencyIndex, AdjacencyStats, DegreeProfile, InListsCounter, IndexBuilder, ListCounts,
-    append_record, encode, encode_events,
+    MAX_SECTION_BYTES, append_record, encode, encode_events,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Problem, Report, verify};
@@ -554,6 +554,12 @@ fn an_in_adjacency_must_be_the_transpose_of_its_out_adjacency() {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].section.as_deref(), Some("adjacency.in.data"));
     }
+    // A cycle against the reversed cycle: every node has the same degrees both ways,
+    // so only the pairs themselves tell them apart.
+    let (cycle, reversed) = ([(0, 1), (1, 2), (2, 0)], [(1, 0), (2, 1), (0, 2)]);
+    let found = problems(&directed(3, &cycle, &reversed));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].section.as_deref(), Some("adjacency.in.data"));
     // The same pairs over one more node: only the node counts differ.
     let mut w = Writer::create(Mem::default()).unwrap();
     let lists = vec![vec![1, 2], vec![2], vec![0]];
@@ -815,6 +821,15 @@ proptest! {
     }
 }
 
+/// A directed cycle stored as an undirected graph is not symmetric, though each node
+/// has as many entries as it is the target of.
+#[test]
+fn a_cycle_one_way_is_not_symmetric() {
+    let found = problems(&graph(&[vec![1], vec![2], vec![0]], UNDIRECTED));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].what.contains("not symmetric"), "{found:?}");
+}
+
 /// The index of `lists` and its data, written list by list, with flag bit 1 when
 /// `events`.
 fn streamed(lists: &[Vec<u32>], events: bool) -> (Vec<u8>, Vec<u8>) {
@@ -923,6 +938,37 @@ fn the_adjacency_of_a_result_is_checked_but_is_not_the_graph() {
     );
 }
 
+/// A bucket of the degree histogram holds the entries its lists can have, both ends
+/// checked: one entry moved from the bucket of degrees 4 to 7 into that of degrees 2 to
+/// 3 puts the first below its least or the second above its most.
+#[test]
+fn the_entries_of_a_bucket_fit_its_degrees_at_both_ends() {
+    // Bucket k of the histogram: its lists at byte 112 + 8k, its entries at 376 + 8k.
+    let moved = |b: &mut Vec<u8>| {
+        for (k, change) in [(2, 1_u64), (3, u64::MAX)] {
+            let at = 376 + 8 * k;
+            let word = u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+            b[at..at + 8].copy_from_slice(&word.wrapping_add(change).to_le_bytes());
+        }
+    };
+    // Degrees 3, 5 and 9 (the second bucket goes above 3), and 2, 4 and 9 (the third
+    // goes below 4).
+    for degrees in [[3_u32, 5, 9], [2, 4, 9]] {
+        let mut lists = vec![Vec::new(); 12];
+        for (v, &d) in (0..).zip(&degrees) {
+            lists[usize::try_from(v).unwrap()] = (v + 1..=v + d).collect::<Vec<u32>>();
+        }
+        assert!(problems(&stats_file(&lists, "true", false, |_| {})).is_empty());
+        let found = problems(&stats_file(&lists, "true", false, moved));
+        assert!(
+            found.iter().any(|p| p
+                .what
+                .contains("entries of a bucket do not fit its degrees")),
+            "{degrees:?}: {found:?}"
+        );
+    }
+}
+
 /// The triangle with a pendant node and a loop, and its `.stats` section, of version 2
 /// or `older`, as `damage` leaves the section's bytes; the section's hash is that of
 /// the damaged bytes.
@@ -978,10 +1024,12 @@ fn stats_file(
 
 /// `verify --deep` counts the in-lists of a graph of many groups (more than `GROUP`
 /// nodes), whose records it reads a piece at a time: a sound record is intact, and one
-/// whose in-lists' data bytes or longest in-list is off by one is a problem.
+/// whose in-lists' data bytes or longest in-list is off by one is a problem. Its 2^17
+/// nodes make the record as long as a statistics section can be.
 #[test]
 fn the_in_lists_of_a_graph_of_many_groups_are_counted_again() {
-    let n = 70_000_u32;
+    let n = 1_u32 << 17;
+    assert_eq!(AdjacencyStats::section_bytes(n), MAX_SECTION_BYTES);
     let lists: Vec<Vec<u32>> = (0..n)
         .map(|v| {
             let mut l = vec![(v + 1) % n, (v * 7 + 3) % n, (v / 3) % n];
@@ -1142,6 +1190,21 @@ fn a_part_of_a_result_adjacency_without_its_partner_is_a_problem() {
             report.problems
         );
     }
+}
+
+/// A header block without the magic names no commit, even when the rest of it still
+/// points at a newer table of contents that is whole.
+#[test]
+fn a_block_without_the_magic_names_no_lost_commit() {
+    let mut w = Writer::update(Mem::new(graph(&triangle(), UNDIRECTED))).unwrap();
+    w.add_section("results/x", Kind::PRIVATE, b"a result", None)
+        .unwrap();
+    w.commit().unwrap();
+    let mut file = w.into_sink().into_inner();
+    // Generation 2 is in block 1.
+    file[4096] ^= 1;
+    let report = check(&file, Depth::Fast);
+    assert_eq!((report.generation, report.lost_generation), (Some(1), None));
 }
 
 /// A header block that names an older commit than the one the file reads, with its

@@ -301,9 +301,8 @@ fn up_to_date(
     started: Instant,
 ) -> Result<u8, Failure> {
     let machine = Machine::probe();
-    let budget = machine.budget(&args.common)?;
-    let memory = machine::memory(budget, NonZeroUsize::MIN, machine::file_bytes(output));
-    let graph = crate::graph::open(output, &memory, budget)?;
+    let (budget, memory) = machine.accountant(&args.common, NonZeroUsize::MIN, output)?;
+    let graph = crate::graph::open(output, &memory, (budget, machine.total()))?;
     let name = |p: &Path| {
         p.file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
@@ -613,7 +612,10 @@ impl Run<'_> {
                     let python = call(self.args).python;
                     failure::refused(refusal, Asked::Read(&python), &self.args.input)
                 }
-                None => failure::build(&self.args.input, self.plan.budget(), e),
+                None => {
+                    let limits = (self.plan.budget(), self.plan.machine_memory());
+                    failure::build(&self.args.input, limits, e)
+                }
             },
             WriteError::Io { path, error } => failure::io("write", &path, &error),
         };

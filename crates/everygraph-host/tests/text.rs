@@ -2,17 +2,20 @@
 
 //! Sizes keep the rules of `docs/ux-contract.md` § 2.6 at every boundary: the figure is
 //! the value rounded half up to its last digit, in the smallest unit where that figure
-//! stays below 1000; exact sizes have one decimal below 100, estimates below 10; a
-//! larger value never prints smaller. The source of truth is the printed text read back
-//! as an exact number of bytes, compared with the input in integers. The line of a
-//! finished phase fits 80 columns for every operation.
+//! stays below 1000; exact sizes have one decimal below 100 and three significant
+//! digits, estimates one decimal below 10 and two significant digits; a larger value
+//! never prints smaller. Estimated counts keep three significant digits the same way.
+//! The source of truth is the printed text read back as an exact number, compared with
+//! the input in integers. The line of a finished phase fits 80 columns for every
+//! operation.
 
-use everygraph_host::text::{duration, figure, phase_detail, rough_size, size};
+use everygraph_host::text::{duration, figure, phase_detail, rough_count, rough_size, size};
 use everygraph_kernels::result::{Fact, FactType};
 
 const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
 
-/// The bytes of a printed size, the bytes of one step of its last digit, and its unit.
+/// The bytes of a printed size, the bytes of one step of its last significant digit, and
+/// its unit.
 fn read(text: &str) -> (u128, u128, usize) {
     let (figure, unit) = text.split_once(' ').unwrap_or_else(|| panic!("{text:?}"));
     let unit = UNITS
@@ -28,8 +31,14 @@ fn read(text: &str) -> (u128, u128, usize) {
         None => (figure.to_owned(), 0),
     };
     let n: u128 = digits.parse().unwrap_or_else(|_| panic!("{text:?}"));
-    let step = scale / 10_u128.pow(decimals);
-    (n * step, step, unit)
+    let digit = scale / 10_u128.pow(decimals);
+    // The 0 that ends a whole figure from 100 is not significant: its step is the tens.
+    let step = if decimals == 0 && unit > 0 && n.is_multiple_of(10) && n >= 100 {
+        digit * 10
+    } else {
+        digit
+    };
+    (n * digit, step, unit)
 }
 
 /// `bytes` rounded half up to a multiple of `step`.
@@ -37,27 +46,40 @@ fn round(bytes: u128, step: u128) -> u128 {
     (bytes + step / 2) / step * step
 }
 
-/// Checks the text of `bytes` for a size with one decimal below `decimal_below`, and
-/// returns the bytes it prints.
-fn check(bytes: u64, text: &str, decimal_below: u128) -> u128 {
+/// The significant digits of a figure of `printed` bytes, in steps of `step`.
+fn significant(printed: u128, step: u128) -> u32 {
+    (printed / step).max(1).ilog10() + 1
+}
+
+/// Checks the text of `bytes` for a size with one decimal below `decimal_below` and at
+/// most `digits` significant digits, and returns the bytes it prints.
+fn check(bytes: u64, text: &str, decimal_below: u128, digits: u32) -> u128 {
     let (printed, step, unit) = read(text);
     let bytes = u128::from(bytes);
     let scale = 1000_u128.pow(u32::try_from(unit).unwrap());
+    let last = unit == UNITS.len() - 1;
     // The figure is the value rounded half up to its last digit.
     assert_eq!(printed, round(bytes, step), "{bytes} as {text:?}");
-    // The unit is the smallest where the rounded figure stays below 1000.
-    if unit < UNITS.len() - 1 {
-        assert!(round(bytes, scale) < 1000 * scale, "{bytes} as {text:?}");
+    if unit == 0 {
+        assert!(bytes < 1000, "{bytes} as {text:?}");
+        return printed;
     }
-    if unit > 0 {
-        assert!(
-            round(bytes, scale / 1000) >= 1000 * scale / 1000,
-            "{bytes} as {text:?}"
-        );
-    }
-    // One decimal exactly while the rounded figure stays below `decimal_below`; bytes
-    // are whole.
-    let decimal = unit > 0 && round(bytes * 10, scale) < decimal_below * 10 * scale;
+    // At most the significant digits of the format, the last unit aside.
+    assert!(
+        last || significant(printed, step) <= digits,
+        "{bytes} as {text:?}"
+    );
+    // The figure stays below 1000 of its unit, and in the unit below, rounded at the
+    // coarsest step a figure there has, it would not.
+    assert!(last || printed < 1000 * scale, "{bytes} as {text:?}");
+    let below = scale / 1000;
+    let coarsest = below * 10_u128.pow(3 - digits);
+    assert!(
+        round(bytes, coarsest) >= 1000 * below,
+        "{bytes} as {text:?}"
+    );
+    // One decimal exactly while the rounded figure stays below `decimal_below`.
+    let decimal = round(bytes * 10, scale) < decimal_below * 10 * scale;
     assert_eq!(step * 10 == scale, decimal, "{bytes} as {text:?}");
     printed
 }
@@ -105,10 +127,12 @@ fn sizes_keep_the_contract_at_every_boundary() {
     values.extend(sweep());
     values.sort_unstable();
     values.dedup();
-    for (format, decimal_below) in [(size as fn(u64) -> String, 100), (rough_size, 10)] {
+    for (format, decimal_below, digits) in
+        [(size as fn(u64) -> String, 100, 3), (rough_size, 10, 2)]
+    {
         let mut last = 0;
         for &bytes in &values {
-            let printed = check(bytes, &format(bytes), decimal_below);
+            let printed = check(bytes, &format(bytes), decimal_below, digits);
             assert!(
                 printed >= last,
                 "{bytes} prints {} below a smaller value",
@@ -129,14 +153,71 @@ fn sizes_never_round_into_the_next_units_digits() {
         (9_960_000, "10.0 MB", "10 MB"),
         (9_940_000, "9.9 MB", "9.9 MB"),
         (999_500, "1.0 MB", "1.0 MB"),
-        (999_499, "999 kB", "999 kB"),
+        (999_499, "999 kB", "1.0 MB"),
+        (994_999, "995 kB", "990 kB"),
         (1_050_000, "1.1 MB", "1.1 MB"),
         (u64::MAX, "18446744 TB", "18446744 TB"),
+        (612_000_000, "612 MB", "610 MB"),
+        (995_000_000, "995 MB", "1.0 GB"),
+        (994_999_999, "995 MB", "990 MB"),
+        (99_500_000, "99.5 MB", "100 MB"),
     ] {
         assert_eq!(
             (size(bytes), rough_size(bytes)),
             (exact.to_owned(), rough.to_owned())
         );
+    }
+}
+
+/// An estimated count keeps three significant digits at every boundary, rounded before
+/// its suffix is chosen, so it never prints one digit too many (`1000k`, `10.00 M`); a
+/// larger count never prints smaller.
+#[test]
+fn rough_counts_never_round_into_the_next_suffixs_digits() {
+    for (n, text) in [
+        (999, "999"),
+        (1_000, "1.00k"),
+        (9_994, "9.99k"),
+        (9_995, "10.0k"),
+        (99_949, "99.9k"),
+        (99_950, "100k"),
+        (999_499, "999k"),
+        (999_500, "1.00 M"),
+        (999_960, "1.00 M"),
+        (9_996_000, "10.0 M"),
+        (45_400_000, "45.4 M"),
+        (212_400_000, "212 M"),
+        (999_500_000, "1.00 B"),
+        (u64::MAX, "18446744074 B"),
+    ] {
+        assert_eq!(rough_count(n), text, "{n}");
+    }
+    let mut values = boundaries();
+    values.extend(sweep());
+    values.sort_unstable();
+    values.dedup();
+    let mut last = 0;
+    for &n in &values {
+        let text = rough_count(n);
+        let (figure, scale) = match text.rsplit_once(|c: char| c.is_ascii_digit()) {
+            Some((_, "k")) => (&text[..text.len() - 1], 1_000_u128),
+            Some((_, " M")) => (&text[..text.len() - 2], 1_000_000),
+            Some((_, " B")) => (&text[..text.len() - 2], 1_000_000_000),
+            _ => (text.as_str(), 1),
+        };
+        let (digits, decimals) = match figure.split_once('.') {
+            Some((whole, part)) => (format!("{whole}{part}"), u32::try_from(part.len()).unwrap()),
+            None => (figure.to_owned(), 0),
+        };
+        let step = scale / 10_u128.pow(decimals);
+        let printed = digits.parse::<u128>().unwrap() * step;
+        assert_eq!(printed, round(u128::from(n), step), "{n} as {text:?}");
+        if scale > 1 && scale < 1_000_000_000 {
+            assert_eq!(digits.trim_start_matches('0').len(), 3, "{n} as {text:?}");
+            assert!(printed < 1000 * scale, "{n} as {text:?}");
+        }
+        assert!(printed >= last, "{n} as {text:?}");
+        last = printed;
     }
 }
 

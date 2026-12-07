@@ -70,6 +70,7 @@ proptest! {
         let index = one_list_index(entries, true);
         let parsed = AdjacencyEvents::parse(&section, &index).unwrap();
         prop_assert_eq!(parsed.events(), events);
+        prop_assert_eq!(parsed.entries(), entries);
         prop_assert_eq!(parsed.multiplicities().unwrap().collect::<Vec<_>>(), multiplicities.clone());
         let mut start = 0;
         for (e, &m) in multiplicities.iter().enumerate() {
@@ -111,6 +112,11 @@ fn the_index_builder_refuses_what_encode_refuses() {
     assert!(matches!(index.push(1, 2), Err(EncodeError::Offsets(_))));
     let short = IndexBuilder::new(&memory, 2).unwrap();
     assert!(matches!(short.finish(false), Err(EncodeError::Offsets(_))));
+    // Offsets from 0 to the targets' length that decrease on the way.
+    assert!(matches!(
+        encode(&[0, 2, 1, 2], &[1, 2]),
+        Err(EncodeError::Offsets(_))
+    ));
     let mut data = Vec::new();
     assert_eq!(
         append_record(3, [4, 4], &mut data),
@@ -202,30 +208,35 @@ fn hostile_events_sections_are_refused_at_open() {
     ));
 }
 
+/// Every bit of the sequence flipped: the parse refuses it at first use, or reads
+/// another valid sequence. A sequence of large gaps has low bits, whose flips move an
+/// offset by less than a gap, to before the first or onto its neighbour.
 #[test]
 fn a_damaged_sequence_is_refused_at_first_use() {
-    let section = encode_events(3, 5, [1, 3, 1]).unwrap();
-    let index = one_list_index(3, true);
-    let mut refused = 0;
-    for bit in 32 * 8..section.len() * 8 {
-        let mut damaged = section.clone();
-        damaged[bit / 8] ^= 1 << (bit % 8);
-        let parsed = AdjacencyEvents::parse(&damaged, &index).unwrap();
-        match parsed.check() {
-            Err(_) => {
-                refused += 1;
-                assert!(parsed.event_range(0).is_err());
-                assert!(parsed.multiplicities().is_err());
-            }
-            // Another valid sequence: it still ends at `events` and increases.
-            Ok(()) => {
-                let m: Vec<u64> = parsed.multiplicities().unwrap().collect();
-                assert_eq!(m.iter().sum::<u64>(), 5);
-                assert!(m.iter().all(|&m| m >= 1));
+    for (events, multiplicities) in [(5, [1, 3, 1]), (40, [1, 30, 9])] {
+        let section = encode_events(3, events, multiplicities).unwrap();
+        let index = one_list_index(3, true);
+        let mut refused = 0;
+        for bit in 32 * 8..section.len() * 8 {
+            let mut damaged = section.clone();
+            damaged[bit / 8] ^= 1 << (bit % 8);
+            let parsed = AdjacencyEvents::parse(&damaged, &index).unwrap();
+            match parsed.check() {
+                Err(_) => {
+                    refused += 1;
+                    assert!(parsed.event_range(0).is_err());
+                    assert!(parsed.multiplicities().is_err());
+                }
+                // Another valid sequence: it still ends at `events` and increases.
+                Ok(()) => {
+                    let m: Vec<u64> = parsed.multiplicities().unwrap().collect();
+                    assert_eq!(m.iter().sum::<u64>(), events, "bit {bit}");
+                    assert!(m.iter().all(|&m| m >= 1), "bit {bit}");
+                }
             }
         }
+        assert!(refused > 0);
     }
-    assert!(refused > 0);
 }
 
 /// Lists long enough, and runs of empty lists many enough, to close blocks by entries,

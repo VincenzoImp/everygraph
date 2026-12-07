@@ -90,7 +90,10 @@
 //! reaches the checkpoint as surely as an admitted plan runs. A plan with a checkpoint
 //! ahead and a holder of no bound goes to its checkpoint too, whatever its peak: what it
 //! needs is not known before. A run that goes to its checkpoint keeps nothing beside it:
-//! its session drops what the run does not read. A call whose entry declares no
+//! its session drops what the run does not read. A run whose plan fits keeps what fits
+//! beside it; when it then counts more than its entry bounds (statistics that lie) and
+//! is refused at its checkpoint, its session drops what it kept beside the run, and the
+//! refusal names the smallest budget of the run alone. A call whose entry declares no
 //! checkpoint has no band in between: it is refused before any work. [`Plan::admit`]
 //! takes what an admitted plan may hold from the process's ledger, in one reservation,
 //! and the checkpoint lowers it to the plan of what the run counted.
@@ -128,7 +131,7 @@ pub use admit::{Grant, process_ledger};
 pub use build::{BuildInput, BuildPlan, BuildSite, Checkpoint, build};
 use cost::Supplies;
 pub use cost::advice;
-pub use document::rounded;
+pub use document::{rounded, rounded_down};
 
 use crate::hints::Hints;
 use crate::represent;
@@ -1143,6 +1146,24 @@ fn supplies(needs: &Needs, graph: &Graph, held: &dyn Fn(Rep) -> bool) -> Supplie
     Supplies { inn, projection }
 }
 
+/// Whether a run reads what its session keeps of `rep`: a run on `tier` that does not
+/// build its raw copy reads the copy kept; a run whose `supplies` take the in-lists or
+/// the projection from the session reads those. A kept result is served without them.
+fn reads_kept(
+    kept_result: bool,
+    (tier, builds_raw): (Tier, bool),
+    supplies: Supplies,
+    rep: Rep,
+) -> bool {
+    !kept_result
+        && match rep {
+            Rep::Raw => tier == Tier::Raw && !builds_raw,
+            Rep::InLists => supplies.inn == Some(Supply::Held),
+            Rep::Projection => supplies.projection == Some(Supply::Held),
+            Rep::Degrees | Rep::Events | Rep::Property => false,
+        }
+}
+
 /// The plan of `call` on `threads` threads within `budget`, before the refusal.
 fn choose(
     call: &Call,
@@ -1177,15 +1198,7 @@ fn choose(
     let builds_raw = |tier| tier == Tier::Raw && !usable(Rep::Raw) && !graph.kept;
     // What a run on `tier` reads of what the session keeps; the rest counts beside the
     // run when it fits, and is dropped first when it does not or is of another graph.
-    let uses = |tier, rep| {
-        !graph.kept
-            && match rep {
-                Rep::Raw => tier == Tier::Raw && !builds_raw(tier),
-                Rep::InLists => supplies.inn == Some(Supply::Held),
-                Rep::Projection => supplies.projection == Some(Supply::Held),
-                Rep::Degrees | Rep::Events | Rep::Property => false,
-            }
-    };
+    let uses = |tier, rep| reads_kept(graph.kept, (tier, builds_raw(tier)), supplies, rep);
     // Whether a run on `tier` builds `rep` first, in a stage of its own.
     let builds = |tier, rep| match rep {
         Rep::Raw => builds_raw(tier),
@@ -1697,6 +1710,15 @@ impl Plan {
     #[must_use]
     pub fn drops(&self, rep: Rep) -> bool {
         self.drops.contains(&rep)
+    }
+
+    /// Whether the run reads what its session keeps of `rep`: the raw copy it runs on,
+    /// the in-lists or the projection it takes from the session. What the session keeps
+    /// and the run neither reads nor drops is counted beside the run.
+    #[must_use]
+    pub fn reads_kept(&self, rep: Rep) -> bool {
+        let tier = (self.tier, self.build_raw);
+        reads_kept(self.graph.kept, tier, self.supplies, rep)
     }
 
     /// Whether the run serves the result the file keeps instead of computing it.

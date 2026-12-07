@@ -11,9 +11,9 @@
 //!   (the part the budget covers: anonymous on Linux, the footprint on macOS).
 //!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
 //!   the report.
-//! - **Comparisons**, recorded and never judged: the regret of the chosen plan (its
-//!   median time over the best median of the plans forced at the same budget, timed in
-//!   the same rounds), the steps in time between neighbouring budgets, and the gap to
+//! - **Comparisons**, recorded and never judged: the regret of the chosen plan (the
+//!   median over rounds of its time over the time of the fastest plan forced at the same
+//!   budget in the same round), the steps in time between neighbouring budgets, and the gap to
 //!   the best known implementation from the `references` spec's rows.
 //!
 //! Times are ratios inside one run of one machine; no absolute time is printed.
@@ -24,9 +24,10 @@ use std::fmt::Write as _;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::harness::compare::paired_median;
 use crate::harness::extract::median;
 use crate::harness::row::Row;
-use crate::harness::stats::ratio_interval;
+use crate::harness::stats::{CONFIDENCE, Interval};
 use crate::harness::units::{human_size, parse_size};
 
 /// A guarantee that a row or a set of rows breaks.
@@ -316,24 +317,32 @@ pub struct Regret {
     pub cell: String,
     /// The regime the planner chose.
     pub chosen: String,
-    /// The fastest plan of the cell, by median.
+    /// The fastest forced plan of the cell: the one the chosen plan is slowest against.
     pub best: String,
-    /// Chosen median over best median, with its 95% bootstrap interval.
+    /// The rounds that timed both the chosen plan and the best.
+    pub rounds: usize,
+    /// The median over those rounds of the chosen plan's time over the best plan's.
     pub ratio: f64,
-    /// The interval.
-    pub interval: Option<(f64, f64)>,
+    /// The rank interval of that median (`compare::paired_median`).
+    pub interval: Interval,
 }
 
-/// The regret of every cell that timed the chosen plan and at least one forced plan.
+/// The regret of every cell that timed the chosen plan and at least one forced plan in
+/// the same round. Each round timed every plan of the cell once, so a round gives one
+/// paired ratio chosen / forced, and drift between rounds weighs on both sides alike, as
+/// in the regression gate (`harness::compare`).
 #[must_use]
 pub fn regrets(rows: &[Value]) -> Vec<Regret> {
-    let mut by: BTreeMap<String, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
+    type Rounds = BTreeMap<u64, f64>;
+    let mut by: BTreeMap<String, BTreeMap<String, Rounds>> = BTreeMap::new();
     let mut chosen_regime: BTreeMap<String, String> = BTreeMap::new();
     for r in rows
         .iter()
         .filter(|r| r["kind"] == "cell" && status(r) == "ok")
     {
-        let (Some(role), Some(s)) = (r["role"].as_str(), seconds(r)) else {
+        let (Some(role), Some(round), Some(s)) =
+            (r["role"].as_str(), r["round"].as_u64(), seconds(r))
+        else {
             continue;
         };
         let key = cell_key(r);
@@ -345,20 +354,27 @@ pub fn regrets(rows: &[Value]) -> Vec<Regret> {
             .or_default()
             .entry(role.to_owned())
             .or_default()
-            .push(s);
+            .insert(round, s);
     }
     by.into_iter()
-        .filter(|(_, roles)| roles.len() > 1)
         .filter_map(|(cell, roles)| {
             let chosen = roles.get("chosen")?;
-            let (best, times) = roles
+            let (best, rounds, (ratio, interval)) = roles
                 .iter()
-                .min_by(|a, b| median(a.1).total_cmp(&median(b.1)))?;
-            let interval = ratio_interval(times, chosen, 0.95, 1).map(|(_, i)| (i.low, i.high));
+                .filter(|(role, _)| role.starts_with("forced:"))
+                .filter_map(|(role, times)| {
+                    let ratios: Vec<f64> = chosen
+                        .iter()
+                        .filter_map(|(round, c)| Some(c / times.get(round)?))
+                        .collect();
+                    Some((role, ratios.len(), paired_median(&ratios, CONFIDENCE)?))
+                })
+                .max_by(|a, b| a.2.0.total_cmp(&b.2.0))?;
             Some(Regret {
                 chosen: chosen_regime.get(&cell).cloned().unwrap_or_default(),
                 best: best.clone(),
-                ratio: median(chosen) / median(times),
+                rounds,
+                ratio,
                 interval,
                 cell,
             })
@@ -496,13 +512,42 @@ fn estimate_error(cell: &Value) -> String {
     }
 }
 
+/// How cold the slow-drive runs of one cell and role started, from the `read.cache` of
+/// their records: the most of the data part still cached after eviction, over every
+/// round and repetition.
+fn page_cache(records: &[&Value]) -> String {
+    let mut most: Option<(u64, u64)> = Some((0, 0));
+    for c in records.iter().map(|r| &r["cell"]["read"]["cache"]) {
+        if c["evicted"] != true {
+            let why = c["error"].as_str().unwrap_or("no eviction recorded");
+            return format!("**not evicted** ({why})");
+        }
+        let part = c["part_bytes"].as_u64().filter(|&p| p > 0);
+        for left in c["resident_bytes"].as_array().into_iter().flatten() {
+            let seen = left.as_u64().zip(part);
+            most = most.zip(seen).map(|(m, s)| m.max(s));
+        }
+    }
+    match most {
+        #[allow(clippy::cast_precision_loss, reason = "a share of byte counts")]
+        Some((left, part)) if part > 0 => format!(
+            "evicted; at most {} ({:.1}%) cached",
+            human_size(left),
+            left as f64 / part as f64 * 100.0
+        ),
+        Some(_) => "evicted; at most 0 B cached".into(),
+        None => "evicted; the system does not say what is cached".into(),
+    }
+}
+
 fn opt_size(v: &Value) -> String {
     v.as_u64().map_or_else(|| "-".into(), human_size)
 }
 
 /// The report: per cell its outcome, peaks and guarantees; then the broken guarantees
 /// (the known ones with their issue), the regret, step and gap tables, the default-budget
-/// cells and the slow-drive reads.
+/// cells and the slow-drive runs: what went through the rate limiter and how cold each
+/// run started.
 #[must_use]
 pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     let mut out = String::new();
@@ -580,16 +625,21 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Regret (chosen plan over the best plan at the same budget)\n\n| cell | chosen | best | ratio | 95% interval |\n|---|---|---|--:|---|"
+        "\n## Regret (chosen plan over the fastest forced plan at the same budget, paired by round)\n\nEach round timed every plan of a cell once, in alternating order. The ratio is the median of the per-round ratios chosen / forced, against the forced plan whose median is largest; the interval is the rank interval of that median, 95% from 6 rounds, else [min, max] at the confidence shown.\n\n| cell | chosen | best | rounds | ratio | interval |\n|---|---|---|--:|--:|---|"
     );
     for r in regrets(rows) {
-        let interval = r
-            .interval
-            .map_or_else(|| "-".into(), |(l, h)| format!("[{l:.3}, {h:.3}]"));
+        let i = r.interval;
         let _ = writeln!(
             out,
-            "| {} | {} | {} | {:.3} | {interval} |",
-            r.cell, r.chosen, r.best, r.ratio
+            "| {} | {} | {} | {} | {:.3} | [{:.3}, {:.3}] at {:.1}% |",
+            r.cell,
+            r.chosen,
+            r.best,
+            r.rounds,
+            r.ratio,
+            i.low,
+            i.high,
+            i.confidence * 100.0
         );
     }
     let _ = writeln!(
@@ -656,29 +706,36 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Slow drive (streamed reads through the rate limiter)\n\n| cell | limit | measured | bytes |\n|---|--:|--:|--:|"
+        "\n## Slow drive\n\nPositional reads (a streamed plan's buffered or direct reads) go through the rate limiter. Mapped reads are not slowed: that would take copying the file into anonymous memory, which the budget counts. Instead every run starts with the graph file out of the page cache (the cell closes its map, then `posix_fadvise(DONTNEED)`; `cachestat` or `mincore` checks what is left), so a run that reads the map reads from the drive at the drive's own speed, not at the limit. The last column is the most of the data part that the system still counted in the page cache at the start of a run.\n\n| cell | role | regime | read mode | limit | through the limiter (first round) | page cache at the start (every round) |\n|---|---|---|---|--:|--:|---|"
     );
-    for r in cells
-        .iter()
-        .filter(|r| r["cell"]["asked"]["read_rate"].is_u64() && r["cell"]["regime"] == "streamed")
-    {
+    let mut slow: BTreeMap<(String, &str), Vec<&Value>> = BTreeMap::new();
+    for r in rows.iter().filter(|r| {
+        r["kind"] == "cell" && r["cell"]["asked"]["read_rate"].is_u64() && status(r) == "ok"
+    }) {
+        let role = r["role"].as_str().unwrap_or("");
+        slow.entry((cell_key(r), role)).or_default().push(r);
+    }
+    for ((key, role), runs) in &slow {
+        let c = &runs[0]["cell"];
+        let limited = match (c["read"]["bytes"].as_u64(), c["read"]["rate"].as_f64()) {
+            (Some(b), Some(rate)) if b > 0 => {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a rate for display"
+                )]
+                let rate = human_size(rate as u64);
+                format!("{} at {rate}/s", human_size(b))
+            }
+            _ => "-".into(),
+        };
         let _ = writeln!(
             out,
-            "| {} | {}/s | {}/s | {} |",
-            cell_key(r),
-            opt_size(&r["cell"]["asked"]["read_rate"]),
-            r["cell"]["read"]["rate"].as_f64().map_or_else(
-                || "-".into(),
-                |v| {
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "a rate for display"
-                    )]
-                    human_size(v as u64)
-                }
-            ),
-            opt_size(&r["cell"]["read"]["bytes"]),
+            "| {key} | {role} | {} | {} | {}/s | {limited} | {} |",
+            c["regime"].as_str().unwrap_or("-"),
+            c["read_mode"].as_str().unwrap_or("-"),
+            opt_size(&c["asked"]["read_rate"]),
+            page_cache(runs),
         );
     }
     out

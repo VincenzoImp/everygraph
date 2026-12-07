@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
-use everygraph_bench::matrix::report::{Known, guarantees, regrets, steps};
+use everygraph_bench::matrix::report::{Known, guarantees, regrets, steps, text};
 use everygraph_bench::matrix::throttle::{Throttle, Wait};
 use everygraph_core::{ByteSource, Clock, MemorySource, ReadError};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
@@ -453,11 +453,189 @@ fn regret_is_the_chosen_plan_over_the_best_and_a_step_the_largest_jump() {
     assert_eq!(regret.len(), 1, "only the cell at 200 timed a forced plan");
     assert_eq!(regret[0].best, "forced:mapped");
     assert_eq!(regret[0].chosen, "streamed");
+    assert_eq!(regret[0].rounds, 1);
     assert!((regret[0].ratio - 1.5).abs() < 1e-12);
     let step = steps(&rows);
     assert_eq!(step.len(), 1);
     assert_eq!((step[0].below.0, step[0].above.0), (100, 200));
     assert!((step[0].ratio - 0.75).abs() < 1e-12);
+}
+
+/// Regret pairs the plans by round, as the regression gate does (`harness::compare`):
+/// the host slows every plan of a round alike, so the ratio of two medians taken over
+/// different rounds is not the regret. Here the chosen plan is 1.1 times the mapped plan
+/// in two rounds of three and the streamed plan is slower than both in every round; the
+/// unpaired ratio of medians says the chosen plan is twice as fast as the mapped one.
+#[test]
+fn regret_pairs_each_round_of_the_chosen_plan_with_the_same_round_of_the_others() {
+    let mut rows = Vec::new();
+    let times = [
+        ("chosen", vec![1.1, 2.2, 8.8, 5.0]),
+        ("forced:mapped", vec![1.0, 4.0, 8.0]),
+        ("forced:streamed", vec![3.0, 9.0, 20.0]),
+    ];
+    for (role, seconds) in &times {
+        for (round, s) in (1_u64..).zip(seconds) {
+            let mut r = good_rows()[4].clone();
+            r["role"] = json!(role);
+            r["round"] = json!(round);
+            r["cell"]["seconds_all"] = json!([s]);
+            rows.push(r);
+        }
+    }
+    let unpaired = 2.2 / 4.0;
+    let regret = regrets(&rows);
+    assert_eq!(regret.len(), 1);
+    let r = &regret[0];
+    assert_eq!(r.best, "forced:mapped");
+    // Round 4 timed the chosen plan only: it pairs with nothing.
+    assert_eq!(r.rounds, 3);
+    assert!((r.ratio - 1.1).abs() < 1e-12, "{r:?}, unpaired {unpaired}");
+    // Three rounds: the rank interval is [min, max], a 75% interval.
+    assert!((r.interval.low - 0.55).abs() < 1e-12 && (r.interval.high - 1.1).abs() < 1e-12);
+    assert!((r.interval.confidence - 0.75).abs() < 1e-12);
+    let report = text(&rows, &[], &[]);
+    assert!(report.contains("| forced:mapped | 3 | 1.100 | [0.550, 1.100] at 75.0% |"));
+}
+
+/// A graph whose data part is larger than the sections that opening a file hashes
+/// (`everygraph_format::verify::FAST_SECTION_BYTES`, 1 MiB), so that opening it leaves
+/// the data part out of the page cache.
+fn spread_graph(dir: &Path) -> PathBuf {
+    let mut x = 0x2545_F491_4F6C_DD1D_u64;
+    let edges: Vec<(u32, u32)> = (0..600_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let at = |shift: u32| u32::try_from((x >> shift) % 50_000).expect("small");
+            (at(0), at(32))
+        })
+        .collect();
+    graph_file(dir, "spread", &edges, false)
+}
+
+/// The slow drive: a streamed plan's positional reads go through the rate limiter, and
+/// every run, of every regime, starts with the graph file out of the page cache, as the
+/// system's own count (`cachestat` or `mincore`) confirms after each eviction; a mapped
+/// run, which touches the whole data part, leaves nothing cached for the next one. The
+/// result is the same bits as on the host.
+#[test]
+fn on_the_slow_drive_every_run_starts_with_the_file_out_of_the_page_cache() {
+    let dir = scratch("slow");
+    let graph = spread_graph(&dir);
+    let sweep = cell::sweep(&graph, Op::Wcc, None).expect("sweep");
+    let need = sweep["in_memory_bytes"]
+        .as_u64()
+        .expect("an in-memory need");
+    for (regime, read) in [
+        (Forced::Mapped, None),
+        (Forced::InMemory, None),
+        (Forced::Streamed, Some(Read::Buffered)),
+    ] {
+        let at = |read_rate| {
+            cell::run(&Cell {
+                graph: graph.clone(),
+                op: Op::Wcc,
+                memory: Some(2 * need),
+                threads: NonZeroUsize::new(2),
+                regime: Some(regime),
+                read,
+                read_rate,
+                repetitions: 3,
+            })
+            .expect("cell")
+        };
+        let (host, slow) = (at(None), at(Some(1 << 30)));
+        assert_eq!(slow["status"], "ok", "{slow}");
+        assert_eq!(slow["hash"], host["hash"]);
+        assert!(host["read"]["cache"].is_null(), "{host}");
+        let cache = &slow["read"]["cache"];
+        if cfg!(target_os = "linux") {
+            assert_eq!(cache["evicted"], true, "{slow}");
+            let part = cache["part_bytes"].as_u64().expect("the data part");
+            assert!(part > 1 << 20, "{part}");
+            let left = cache["resident_bytes"].as_array().expect("one per run");
+            assert_eq!(left.len(), 3);
+            // Opening the file reads the sections around the data part, and the
+            // read-ahead around them a few pages of it: a constant, not the part.
+            for bytes in left {
+                assert!(bytes.as_u64().expect("counted") * 10 < part, "{slow}");
+            }
+        } else {
+            assert_eq!(cache["evicted"], false, "{slow}");
+        }
+        let limited = slow["read"]["bytes"].as_u64().expect("bytes");
+        if regime == Forced::Streamed {
+            assert!(
+                limited >= 3 * cache["part_bytes"].as_u64().unwrap_or(1),
+                "{slow}"
+            );
+        } else {
+            assert_eq!(limited, 0, "{slow}");
+        }
+    }
+}
+
+/// The report says, for each slow-drive cell, what went through the limiter and how cold
+/// its runs started over every round.
+#[test]
+fn the_report_says_how_each_slow_drive_run_read() {
+    let row = |role: &str, round: u64, regime: &str, mode: &str, bytes: u64, cache: Value| {
+        let mut r = good_rows()[4].clone();
+        r["role"] = json!(role);
+        r["round"] = json!(round);
+        r["matrix"]["shape"] = json!("slow-drive");
+        r["cell"]["regime"] = json!(regime);
+        r["cell"]["read_mode"] = json!(mode);
+        r["cell"]["asked"]["read_rate"] = json!(150_000_000);
+        r["cell"]["read"] = json!({"bytes": bytes, "rate": 1.5e8, "cache": cache});
+        r
+    };
+    let cold =
+        |left: u64| json!({"evicted": true, "part_bytes": 1000, "resident_bytes": [0, left]});
+    let rows = vec![
+        row("forced:streamed", 1, "streamed", "buffered", 3000, cold(0)),
+        row("forced:mapped", 1, "mapped", "mapped", 0, cold(10)),
+        row("forced:mapped", 2, "mapped", "mapped", 0, cold(4)),
+        row("forced:in_memory", 1, "in_memory", "mapped", 0, cold(10)),
+        row("forced:in_memory", 2, "in_memory", "mapped", 0, cold(20)),
+        row(
+            "chosen",
+            1,
+            "mapped",
+            "mapped",
+            0,
+            json!({"evicted": false, "error": "no fadvise"}),
+        ),
+    ];
+    let report = text(&rows, &[], &[]);
+    let line = |role: &str| {
+        report
+            .lines()
+            .find(|l| {
+                l.contains("slow-drive") && l.contains(&format!("| {role} |")) && l.contains("/s |")
+            })
+            .unwrap_or_else(|| panic!("no slow-drive line for {role}:\n{report}"))
+            .to_owned()
+    };
+    for (role, end) in [
+        (
+            "forced:streamed",
+            "| 3 KiB at 143 MiB/s | evicted; at most 0 B (0.0%) cached |",
+        ),
+        (
+            "forced:mapped",
+            "| - | evicted; at most 10 B (1.0%) cached |",
+        ),
+        (
+            "forced:in_memory",
+            "| - | evicted; at most 20 B (2.0%) cached |",
+        ),
+        ("chosen", "| - | **not evicted** (no fadvise) |"),
+    ] {
+        assert!(line(role).ends_with(end), "{role}: {}", line(role));
+    }
 }
 
 #[test]

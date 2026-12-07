@@ -1129,6 +1129,7 @@ where
             blocks: widen(input.fingerprints.blocks()),
             block_memory: reader.block_memory(),
             piece_rows: widen(reader.piece_rows()),
+            block_pieces: widen(reader.block_pieces()),
             tally: reader.tally_bytes(),
             problems: reader.problems_bytes(),
             rows: input.rows,

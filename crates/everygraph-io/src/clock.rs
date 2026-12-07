@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! [`CallClock`]: the native [`Clock`] of a call.
+//! [`CallClock`]: the native [`Clock`] of a call; [`now_ns`]: the wall time a file
+//! records.
 
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use everygraph_core::Clock;
 
@@ -43,4 +44,12 @@ impl Clock for CallClock {
     fn thread_cpu_ns(&self) -> Option<u64> {
         crate::sys::thread_cpu_ns()
     }
+}
+
+/// Nanoseconds since 1970-01-01 UTC, as a provenance or a job's manifest records them;
+/// `None` before 1970 or after 2262.
+#[must_use]
+pub fn now_ns() -> Option<i64> {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_nanos()).ok()
 }
