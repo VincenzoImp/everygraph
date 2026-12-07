@@ -1132,7 +1132,10 @@ fn decimal_sums_round_ties_to_even() {
     let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
     let spec = ColumnSpec::new("big", ty, 1);
     let stats = write_column(&mut w, "t", &spec, Values::Bytes(&bytes), None);
-    assert_eq!(stats.unwrap().unwrap().sum, 2_f64.powi(133));
+    assert_eq!(
+        stats.unwrap().unwrap().sum,
+        f64::from_bits((1023 + 133) << 52)
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1605,7 +1608,8 @@ fn statistics_that_do_not_fit_the_column_are_refused_rule_by_rule() {
     let file = commit(w);
     let word =
         |at: usize, x: u64| move |b: &mut Vec<u8>| b[at..at + 8].copy_from_slice(&x.to_le_bytes());
-    let cases: [(&str, Box<dyn Fn(&mut Vec<u8>)>); 6] = [
+    type Damage = Box<dyn Fn(&mut Vec<u8>)>;
+    let cases: [(&str, Damage); 6] = [
         ("f", Box::new(word(16, 3))),                    // count + nulls != rows
         ("n", Box::new(word(32, 3))),                    // NaNs above the values
         ("i", Box::new(word(32, 1))),                    // a NaN of an integer
