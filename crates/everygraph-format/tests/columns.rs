@@ -1515,7 +1515,8 @@ fn each_limit_of_the_writer_is_accepted_and_one_past_it_refused() {
         ColumnWriter::begin(w, "nodes", &spec, None).map(|_| ())
     };
     let (at, past) = ("n".repeat(512), "m".repeat(513));
-    begin(ColumnSpec::new(&at, ColumnType::Int32, 1), &mut w).unwrap();
+    let spec = ColumnSpec::new(&at, ColumnType::Int32, 1);
+    write_column(&mut w, "nodes", &spec, &[1_i32][..], None).unwrap();
     assert!(input(begin(
         ColumnSpec::new(&past, ColumnType::Int32, 1),
         &mut w
@@ -1548,6 +1549,17 @@ fn each_limit_of_the_writer_is_accepted_and_one_past_it_refused() {
         let written = write_column(&mut w, &scope, &spec, &[7_i32][..], None);
         assert_eq!(written.is_ok(), ok, "{written:?}");
     }
+    // The reader takes the name of 512 bytes, and refuses a batch row count that is
+    // not a power of two even when the batch count fits it.
+    let file = commit(w);
+    let (_, layout, _) = sections(&file, "nodes", &at);
+    let mut layout = layout;
+    assert_eq!(ColumnLayout::parse(&layout).unwrap().name(), at);
+    layout[24..32].copy_from_slice(&3_u64.to_le_bytes());
+    assert!(matches!(
+        ColumnLayout::parse(&layout),
+        Err(ColumnError::Invalid(m)) if m.contains("batch count")
+    ));
 }
 
 /// A dictionary layout whose string bytes, added up by the reader, would pass 2^64
