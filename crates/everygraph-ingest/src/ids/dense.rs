@@ -78,27 +78,28 @@ impl Table {
         })
     }
 
-    /// What a slot that holds `low` holds, and the slots `low` is looked for in, in
-    /// order: the same for every thread, so the first of them that is free is the one
-    /// slot `low` is ever written in.
-    fn places(&self, low: u16) -> (u16, impl Iterator<Item = &AtomicU16>) {
-        // Multiplicative hashing: keys a fixed step apart fall in slots far apart.
-        let home = (usize::from(low.wrapping_mul(0x9E37)) * SLOTS) >> 16;
-        let (own, others) = match low {
-            0 => (Some(&self.zero), 0),
-            _ => (None, SLOTS),
-        };
-        let slots = (home..home + others).map(|at| &self.slots[at % SLOTS]);
-        (low.max(1), own.into_iter().chain(slots))
+    /// The slot the search of `low` begins at (multiplicative hashing: keys a fixed step
+    /// apart begin far apart).
+    fn home(low: u16) -> usize {
+        (usize::from(low.wrapping_mul(0x9E37)) * SLOTS) >> 16
     }
 
-    /// Whether the table holds `low`, else the first free slot of its places, if one is.
+    /// Whether the table holds `low`, else the first free slot of those `low` is looked
+    /// for in, if one is. The slots and their order are the same for every thread, so
+    /// the first of them that is free is the one slot `low` is ever written in.
     fn find(&self, low: u16) -> Result<(), Option<&AtomicU16>> {
-        let (mark, places) = self.places(low);
-        for slot in places {
+        if low == 0 {
+            return match self.zero.load(Ordering::Relaxed) {
+                0 => Err(Some(&self.zero)),
+                _ => Ok(()),
+            };
+        }
+        let home = Self::home(low);
+        for at in home..home + SLOTS {
+            let slot = &self.slots[at % SLOTS];
             match slot.load(Ordering::Relaxed) {
                 0 => return Err(Some(slot)),
-                held if held == mark => return Ok(()),
+                held if held == low => return Ok(()),
                 _ => {}
             }
         }
@@ -108,6 +109,7 @@ impl Table {
     /// Holds `low` from now on, unless the table is full. A key the table holds is
     /// found by loads alone.
     fn put(&self, low: u16) -> Put {
+        // What the slot of `low` holds: the key, and 1 in the slot of the key 0.
         let mark = low.max(1);
         let mut full = false;
         loop {
@@ -672,8 +674,9 @@ mod tests {
     /// all begin at one slot.
     #[test]
     fn a_table_holds_its_keys_once_each_and_no_more_than_its_most() {
-        let home = |low: u16| (usize::from(low.wrapping_mul(0x9E37)) * SLOTS) >> 16;
-        let one_slot: Vec<u16> = (1..=u16::MAX).filter(|&low| home(low) == 5).collect();
+        let one_slot: Vec<u16> = (1..=u16::MAX)
+            .filter(|&low| Table::home(low) == 5)
+            .collect();
         assert!(one_slot.len() > TABLE_KEYS);
         let from_zero: Vec<u16> = (0..=u16::MAX).collect();
         let from_top: Vec<u16> = (0..=u16::MAX).rev().collect();
