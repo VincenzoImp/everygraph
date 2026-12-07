@@ -41,10 +41,12 @@
 # the doctests, the readers, the Python package, the fuzz comparisons, MSRV), because a
 # build with other features writes the same paths, and the Miri runs, which use every
 # core. The oracle builds in a target directory of its own for the same reason; its two
-# parts, as CI splits them, have a lane each. Every cargo of the gate takes its jobs from
-# one jobserver of $CARGO_BUILD_JOBS tokens (default: one per core), so steps at once
-# compile on no more cores than one step alone. The messages and the log keep the order
-# of the list: the lines of a step come once it and every step before it have ended.
+# parts, as CI splits them, have a lane each. The fuzz replay builds in one of its own too:
+# it shares no build with the other steps, and so does not wait for their cargo locks.
+# Every cargo of the gate takes its jobs from one jobserver of $CARGO_BUILD_JOBS tokens
+# (default: one per core), so steps at once compile on no more cores than one step alone.
+# The messages and the log keep the order of the list: the lines of a step come once it
+# and every step before it have ended.
 #
 # The log is $EVERYGRAPH_GATE_LOG, or a new file in $EVERYGRAPH_GATE_LOGS (default:
 # everygraph-gate-logs in the common git directory), which keeps the last 20. The last
@@ -229,7 +231,7 @@ s full release release cargo build --workspace --release --locked
 # While 1.100 is the current stable, the nextest and doctest steps already ran on it.
 s full msrv msrv if:msrv_differs locked cargo +1.100 nextest run --workspace --locked
 s full msrv msrv-doctest if:msrv_differs locked cargo +1.100 test --workspace --doc --locked
-s full fuzz-replay fuzz-replay tools/fuzz.sh replay
+s full fuzz-replay fuzz-replay env CARGO_TARGET_DIR="$target/fuzz" tools/fuzz.sh replay
 s full fuzz-release fuzz-compare-format tools/fuzz.sh compare adjacency container columns hierarchy egmap
 s full fuzz-release fuzz-compare-ingest tools/fuzz.sh compare text parquet
 s full fuzz-release fuzz-compare-engine tools/fuzz.sh compare stats
