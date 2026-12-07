@@ -9,8 +9,8 @@
 #
 #   tools/test_gate.sh
 set -euo pipefail
-# This test may run inside a gate step; its gates take their own lock file.
-unset EVERYGRAPH_GATE_LOCKED
+# This test may run inside a gate step; its gates take their own lock file and logs.
+unset EVERYGRAPH_GATE_LOCKED EVERYGRAPH_GATE_LOG EVERYGRAPH_GATE_LOGS
 src=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-gate.XXXXXX")
 pids=()
