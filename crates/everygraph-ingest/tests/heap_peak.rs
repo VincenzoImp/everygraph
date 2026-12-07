@@ -561,10 +561,10 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
 }
 
 /// The sample a text's layout is settled from is held within the ledger that
-/// `TextReader::open_within` is given: 64 KiB for short lines; for a header and a row of
-/// 700 kB each, two of the longest lines, with the sample before it while it is copied;
-/// and for gzip and zstd of the same, what the source is read through. A ledger one byte
-/// below what the open took refuses it, and the open gives back all it took.
+/// `TextReader::open_within` is given: 64 KiB for short lines; for rows of 700 kB, or one
+/// row and line ends, two of the longest lines, with the sample before it while it is
+/// copied; and for gzip and zstd of the same, what the source is read through. A ledger
+/// one byte below what the open took refuses it, and the open gives back all it took.
 #[test]
 fn the_layout_sample_of_a_text_stays_within_its_ledger() {
     use everygraph_core::{Memory, MemorySource, Pages};
@@ -583,6 +583,7 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
     let long = |first: &str| format!("{first}{}\n", "7".repeat(700_000));
     let short: String = (0..40_000).map(|i| format!("{i} {}\n", i + 1)).collect();
     let long = [long("1 2"), long("2 3"), long("3 4")].concat();
+    let blank = format!("1 2\n{}", "\n".repeat(3 << 20));
     let gzip = |text: &str| {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
         encoder.write_all(text.as_bytes()).unwrap();
@@ -597,6 +598,9 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
     let cases = [
         ("short lines", short.clone().into_bytes(), (64 << 10) + 1),
         ("long lines", long.clone().into_bytes(), (3 << 20) + 2),
+        // One row in the sample at its largest: the layout keeps no list of its lines
+        // (75 MB of them in the fuzz input of issue #769, a zstd frame of 155 bytes).
+        ("a row and line ends", blank.into_bytes(), (3 << 20) + 2),
         ("gzip, short lines", gzip(&short), 0),
         ("gzip, long lines", gzip(&long), 0),
         ("zstd, short lines", zstd(&short), 0),
