@@ -22,6 +22,8 @@ serde_json = "1"
 [dev-dependencies]
 # The fault-injecting sink of the writer's error-path sweep (tests/egmap.rs).
 everygraph-io = { path = "../everygraph-io", features = ["faults"] }
+# The generator of the test maps.
+everygraph-oracle = { path = "../everygraph-oracle" }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 
 [lints]

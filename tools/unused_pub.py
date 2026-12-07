@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEF = re.compile(
     r"^\s*pub\s+(?:const\s+fn|async\s+fn|unsafe\s+fn|fn|struct|enum|trait|type|const|static)\s+([A-Za-z_][A-Za-z0-9_]*)"
 )
-SUPPORT = ("everygraph-determinism", "everygraph-oracle", "everygraph-memtest")
+SUPPORT = ("everygraph-determinism", "everygraph-fixtures", "everygraph-oracle", "everygraph-memtest")
 HOOKS = ("crates/everygraph-ingest/src/hooks.rs",)
 KEPT = {
     # Locality renumbering (#179); m2-24-bp-ordering permutes the dictionary with it.

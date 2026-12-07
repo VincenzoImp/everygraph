@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "everygraph-fixtures"
+description = "Test fixtures of Everygraph that need the format and I/O crates: a graph in every storage the sources read, a graph file as a build writes it, the JSON schemas of the docs. A development crate; never shipped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# A test tool: it is never published, whatever the workspace default becomes.
+publish = false
+
+# No test binary of its own: the tests that use it are its tests.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+everygraph-core = { path = "../everygraph-core", default-features = false }
+everygraph-format = { path = "../everygraph-format" }
+everygraph-io = { path = "../everygraph-io" }
+jsonschema = { version = "0.63", default-features = false, optional = true }
+serde_json = { version = "1", optional = true }
+
+[features]
+# Module `schema`: only the crates whose tests check JSON documents build jsonschema.
+schema = ["dep:jsonschema", "dep:serde_json"]
+
+[lints]
+workspace = true

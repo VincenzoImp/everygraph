@@ -71,8 +71,13 @@ own.
   nightly run). A test of more than 10 s takes its size from
   `tier().pick(pr, nightly, release)`, smaller at `pr`; no other variable sets a size.
 - **Fixtures:** graphs, corpora and random numbers come from `everygraph-oracle`
-  (`corpus`, `generators`, `strategies`, `rng`); a crate's `tests/support` holds only
-  what is its own.
+  (`corpus`, `generators`, `strategies`, `rng`). What needs the format and I/O crates
+  comes from `everygraph-fixtures`: a graph in every storage the sources read
+  (`Stored`), a graph file as a build writes it (`file`), the JSON schemas of the docs
+  (`schema`). The oracle stays below the format and I/O crates, so that their tests can
+  use it and its references never depend on the code they check. A crate's
+  `tests/support` holds only what is its own; a helper that a second crate needs moves
+  to one of the two.
 
 ### Fuzzing
 
@@ -199,6 +204,11 @@ environment, or call the operating system (DESIGN D2; FINDINGS § G). Code above
 through `ByteSource` and threads through `everygraph_core::par`. The rule is checked in
 pieces, each with a known gap: `docs/checks.md`, "The portability rule".
 
+**The lint lists** (portability, allocation, numerics) are written once, in
+`tools/lints.toml`, with the crates that take each; `tools/lints.py` writes every
+`clippy.toml` from it, and its `--check` fails when one differs. Every crate that builds
+for wasm32 takes the portability list. A new crate is one line there.
+
 - **Adding a dependency to `everygraph-core` is a portability decision.** Read what it
   does on a target without an OS, add it and its own dependencies to
   `ALLOWED_DEPENDENCIES` in `tools/check_core_portability.py` in the same pull request,
@@ -228,7 +238,7 @@ A result has the same bits on every supported platform (DESIGN D14). The rules a
 R1–R15 of `docs/research/sota-numerics.md` § 4; the module docs of
 `everygraph_core::math` and `everygraph_core::rng` say how to follow them; what is
 checked is in `docs/checks.md`, "The numerics rule". To change the numerics list, edit
-`tools/numerics_lint.py` and run it. Not checked by any lint: `Iterator::sum` on floats
+`tools/lints.toml` and run `tools/lints.py`. Not checked by any lint: `Iterator::sum` on floats
 (use `math::sum`), `f64::max` where signed zeros or NaN can tie (use `total_cmp`), and
 float sums whose order depends on the schedule (use `ExactSum`, or integers).
 

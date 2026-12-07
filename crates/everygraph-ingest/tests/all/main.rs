@@ -2,6 +2,12 @@
 
 //! The integration tests of `everygraph-ingest`, one module a file, in one binary
 //! (CONTRIBUTING.md, "Tests").
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "test code: files, threads, processes and the environment"
+)]
 
 mod build;
 mod build_columns;

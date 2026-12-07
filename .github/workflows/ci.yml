@@ -125,8 +125,8 @@ jobs:
         run: cargo clippy -p everygraph-engine --target i686-unknown-linux-gnu --all-targets --locked -- -D warnings
       - name: Portability checks of the core
         run: python3 tools/check_core_portability.py
-      - name: The numerics lint list is the same in every clippy.toml
-        run: python3 tools/numerics_lint.py --check
+      - name: Every clippy.toml is the one tools/lints.toml makes
+        run: python3 tools/lints.py --check
       # The advisory database is fetched from the network on every run (the runner has
       # it): a newly published advisory against a dependency fails the next run, which
       # is the point; the nightly run hears of one without a push.

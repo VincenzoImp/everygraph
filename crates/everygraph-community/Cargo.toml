@@ -26,6 +26,8 @@ everygraph-kernels = { path = "../everygraph-kernels" }
 everygraph-core = { path = "../everygraph-core" }
 # The fault-injecting sink of the error-path sweep (tests/all/hierarchy.rs).
 everygraph-io = { path = "../everygraph-io", features = ["faults"] }
+# Graph files and stored graphs.
+everygraph-fixtures = { path = "../everygraph-fixtures" }
 everygraph-oracle = { path = "../everygraph-oracle" }
 # Random graphs and parameters of the registry test (tests/leiden.rs).
 proptest = { version = "1.7", default-features = false, features = ["std"] }

@@ -34,9 +34,9 @@ use everygraph_core::{
 use everygraph_engine::call;
 use everygraph_engine::planner::{self, Force, Graph, Machine, Origin, Regime, Request};
 use everygraph_engine::run::{self, Call, Lists, RunFacts, Session, Table, execute};
-use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile, encode};
-use everygraph_format::container::{Container, Kind, Provenance, Writer};
-use everygraph_format::identity;
+use everygraph_fixtures::file;
+use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile};
+use everygraph_format::container::{Container, Provenance, Writer};
 use everygraph_io::{CallClock, FileRange};
 use everygraph_kernels::operation::{Fact, Value as Arg};
 use serde_json::Value;
@@ -162,22 +162,6 @@ fn graphs() -> Vec<(&'static str, Csr)> {
     vec![("grid", grid), ("skewed", skewed), ("pieces", pieces)]
 }
 
-/// A graph file in memory of the undirected lists `offsets`, `targets`, with the
-/// identity the build records.
-fn graph_file(offsets: &[u64], targets: &[u32]) -> MemorySource<Vec<u8>> {
-    let e = encode(offsets, targets).unwrap();
-    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
-        .unwrap();
-    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
-        .unwrap();
-    let mut record = Provenance::default();
-    record.parameters.insert("directed".into(), "false".into());
-    identity::seal(&mut w, "p", record, false, &Memory::unlimited()).unwrap();
-    w.commit().unwrap();
-    w.into_sink()
-}
-
 /// A graph file read from memory.
 type File<'a> = Container<&'a MemorySource<Vec<u8>>>;
 
@@ -286,7 +270,7 @@ fn a_streamed_run_reports_what_it_counted_and_its_plan_shows_it() {
     for (name, (offsets, targets)) in graphs() {
         for op in operations() {
             let at = format!("{name}, {}", op.name());
-            let source = graph_file(&offsets, &targets);
+            let source = file::undirected(&offsets, &targets).into_sink();
             let file = Container::open(&source).unwrap();
             let bytes = section(&file, "adjacency.out.data");
             let disk = Disk {
@@ -362,7 +346,7 @@ fn a_streamed_run_reports_what_it_counted_and_its_plan_shows_it() {
 #[test]
 fn nothing_is_measured_without_a_run_or_a_clock() {
     let (_, (offsets, targets)) = graphs().swap_remove(0);
-    let source = graph_file(&offsets, &targets);
+    let source = file::undirected(&offsets, &targets).into_sink();
     let file = Container::open(&source).unwrap();
     let index = index_of(&file);
     let data = file.section("adjacency.out.data").unwrap();
@@ -406,7 +390,7 @@ fn a_stream_of_a_file_reads_in_each_mode_what_memory_reads() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("measured");
     std::fs::create_dir_all(&dir).unwrap();
     for (name, (offsets, targets)) in graphs() {
-        let source = graph_file(&offsets, &targets);
+        let source = file::undirected(&offsets, &targets).into_sink();
         let file = Container::open(&source).unwrap();
         let bytes = section(&file, "adjacency.out.data");
         let path = dir.join(format!("{name}-{}.data", std::process::id()));

@@ -517,7 +517,7 @@ impl Default for Settings {
 /// Implement it only for values whose sum does not depend on the grouping: integers,
 /// [`ExactSum`], tuples of these. Never for a type that holds an `f32` or `f64`, a
 /// newtype included: a float sum would change its bits with the cut of the blocks,
-/// which is a choice of this version (DESIGN D14). `tools/numerics_lint.py --check`
+/// which is a choice of this version (DESIGN D14). `tools/lints.py --check`
 /// refuses such an `impl` in a product crate.
 pub trait Reduce: Send + Sized {
     /// The value of no nodes.

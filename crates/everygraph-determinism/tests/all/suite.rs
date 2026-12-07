@@ -22,8 +22,8 @@ use std::sync::Arc;
 use everygraph_community::{Arms, Objective, Options, Refinement};
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, par};
 use everygraph_determinism::{
-    Config, Lists, SplitMix, Stored, THREADS, communities, communities_hash, corpus, full, grid,
-    kernels, on, planted, same, weighted_communities, with_source,
+    Config, Lists, Stored, THREADS, communities, communities_hash, corpus, full, grid, kernels, on,
+    planted, same, weighted_communities, with_source,
 };
 use everygraph_format::container::Provenance;
 use everygraph_ingest::build::{BuildOptions, Duplicates, GraphOptions, Regime, SelfLoops, Silent};
@@ -33,6 +33,7 @@ static JOBS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 use everygraph_ingest::text::{TextOptions, TextReader};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::edge_map::{Plan, Reduce, all};
+use everygraph_oracle::rng::SplitMix64;
 use everygraph_oracle::tier::{TestTier, tier};
 
 fn dir() -> PathBuf {
@@ -134,7 +135,7 @@ enum Input {
 
 /// An edge list of `rows` rows over sparse integer ids, with repeated rows and loops.
 fn edge_list(rows: u64, seed: u64) -> Vec<u8> {
-    let mut rng = SplitMix(seed);
+    let mut rng = SplitMix64::new(seed);
     let mut text = Vec::new();
     let nodes = rows / 4;
     for _ in 0..rows {

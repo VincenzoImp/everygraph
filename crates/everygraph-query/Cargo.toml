@@ -25,6 +25,8 @@ everygraph-kernels = { path = "../everygraph-kernels" }
 everygraph-core = { path = "../everygraph-core" }
 # Files for the mapped and streamed sources.
 everygraph-io = { path = "../everygraph-io" }
+# Stored graphs (tests/support).
+everygraph-fixtures = { path = "../everygraph-fixtures" }
 everygraph-oracle = { path = "../everygraph-oracle" }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 

@@ -27,6 +27,12 @@
     clippy::print_stderr,
     reason = "a benchmark binary reports on its streams"
 )]
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "a native program: files, the clock and the environment"
+)]
 
 #[cfg(target_os = "linux")]
 mod bench {

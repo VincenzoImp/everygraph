@@ -3,6 +3,7 @@
 // Probe: a DNS lookup, which needs no socket type to be named.
 //
 // check: clippy
+// crates: everygraph-core everygraph-format everygraph-ingest everygraph-kernels everygraph-engine everygraph-community everygraph-map everygraph-query
 // expect: use of a disallowed method `std::net::ToSocketAddrs::to_socket_addrs`
 
 //! Portability canary probe (never part of a build of the real crate).

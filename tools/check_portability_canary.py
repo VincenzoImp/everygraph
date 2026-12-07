@@ -17,9 +17,15 @@ dependency the probe names, if any), runs the check the probe names, and require
 that check to FAIL with every message the probe lists. A probe that is accepted, or
 that fails for another reason, fails the canary.
 
-The allocation rule of the kernel crates (issue #31: no buffer sized outside the
-memory budget, through the `clippy.toml` of each kernel crate) is checked the same
-way, by the probes under tools/canary/allocation/, which name the crates they go in.
+The same lists reach the other crates that take them (tools/lints.toml): a clippy probe
+names the crates it goes in, and each is probed. The allocation rule (issue #31: no
+buffer sized outside the memory budget) is checked the same way, by the probes under
+tools/canary/allocation/.
+
+The clippy probes of one crate that expect lint messages go into one copy together, each
+as a module of its own, and clippy runs once on it: every probe's messages must appear in
+that run. A probe that is accepted shows as its messages missing. A probe that expects a
+hard error runs alone, since the error stops the lints.
 
 Before any probe, the same checks run on the unmodified copy and must pass: otherwise
 a broken toolchain would make every probe "fail" and the canary would prove nothing.
@@ -132,15 +138,16 @@ def fresh_copy():
 
 
 def apply_probe(path, dependency, crate):
-    """Adds the probe to `crate` in COPY."""
+    """Adds the probe to `crate` in COPY, as a module named after it."""
     core = COPY / "crates" / crate
-    shutil.copy2(path, core / "src" / f"{PROBE_MODULE}.rs")
+    module = f"{PROBE_MODULE}_{path.stem}"
+    shutil.copy2(path, core / "src" / f"{module}.rs")
     # A crate with only a binary (everygraph-cli) takes the probe in its main.rs.
     root = core / "src" / "lib.rs"
     if not root.exists():
         root = core / "src" / "main.rs"
     with open(root, "a", encoding="utf-8") as lib:
-        lib.write(f"\npub mod {PROBE_MODULE};\n")
+        lib.write(f"\npub mod {module};\n")
     if dependency:
         manifest = core / "Cargo.toml"
         text = manifest.read_text(encoding="utf-8")
@@ -188,28 +195,34 @@ def main(names):
         print("The probes were not run: fix the baseline first.")
         return 1
 
-    runs = [
-        (path, check, expected, dependency, crate)
-        for path, check, expected, dependency, crates in declared
-        for crate in crates
-    ]
-    for path, check, expected, dependency, crate in runs:
+    # One run per crate for the clippy probes that expect lint messages; one run per probe
+    # for the others: a hard error (`error[E0453]`) stops the lints of the whole crate.
+    runs = {}
+    for path, check, expected, dependency, crates in declared:
+        alone = check != "clippy" or any(text.startswith("error[") for text in expected)
+        for crate in crates:
+            key = (check, crate, path.stem) if alone else (check, crate)
+            runs.setdefault(key, []).append((path, expected, dependency))
+    for key, probes in runs.items():
+        check, crate = key[0], key[1]
         fresh_copy()
-        apply_probe(path, dependency, crate)
+        for path, _, dependency in probes:
+            apply_probe(path, dependency, crate)
         status, output = run(check, crate)
-        missing = [text for text in expected if text not in output]
         where = "" if crate == CORE else f" in {crate}"
-        if status != 0 and not missing:
-            print(f"ok: probe `{path.stem}`{where} is rejected by `{check}`")
-            continue
-        failed = True
-        if status == 0:
-            print(f"FAILED: probe `{path.stem}`{where} is ACCEPTED by `{check}` (exit status 0)")
-        else:
-            print(f"FAILED: probe `{path.stem}`{where} fails `{check}`, but not for the expected reason")
-        for text in missing:
-            print(f"  missing from the output: {text}")
-        print("  " + output.strip().replace("\n", "\n  "))
+        for path, expected, _ in probes:
+            missing = [text for text in expected if text not in output]
+            if status != 0 and not missing:
+                print(f"ok: probe `{path.stem}`{where} is rejected by `{check}`")
+                continue
+            failed = True
+            if status == 0:
+                print(f"FAILED: probe `{path.stem}`{where} is ACCEPTED by `{check}` (exit status 0)")
+            else:
+                print(f"FAILED: probe `{path.stem}`{where} fails `{check}`, but not for the expected reason")
+            for text in missing:
+                print(f"  missing from the output: {text}")
+            print("  " + output.strip().replace("\n", "\n  "))
     fresh_copy()
     return 1 if failed else 0
 

@@ -34,7 +34,7 @@ everygraph-oracle = { path = "../everygraph-oracle" }
 # Plans on synthetic counts.
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 # The planner's documents checked against the schemas of the docs.
-jsonschema = { version = "0.63", default-features = false }
+everygraph-fixtures = { path = "../everygraph-fixtures", features = ["schema"] }
 
 # A graph file evicted from the page cache before it is opened (`POSIX_FADV_DONTNEED`).
 [target.'cfg(target_os = "linux")'.dev-dependencies]

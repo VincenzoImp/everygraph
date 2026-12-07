@@ -10,6 +10,10 @@
 
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test code sizes its buffers directly"
+)]
 
 use std::fs::File;
 use std::io::{Read as _, Write as _};

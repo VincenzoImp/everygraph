@@ -20,7 +20,6 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use everygraph_core::{Budget, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, Node, NodeList, PREFIX, Plan, RUN_ENTRIES, Raw, Reduce,
     Settings, Source, Traversal, Work, all, ids,
@@ -91,44 +90,19 @@ fn weight(entry: usize) -> f64 {
     1.0 + (entry % 13) as f64 / 16.0
 }
 
-/// One graph in every storage.
+/// One graph in every storage, with its lists.
 struct Stored {
     offsets: Vec<u64>,
     targets: Vec<u32>,
-    index: AdjacencyIndex,
-    data: Vec<u8>,
-    map: MmapSource,
-    /// The data part, read by positional reads.
-    file: FileSource,
-    _files: Temp,
+    stored: everygraph_fixtures::Stored,
 }
 
-struct Temp(Vec<PathBuf>);
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        for f in &self.0 {
-            let _ = std::fs::remove_file(f);
-        }
-    }
-}
-
-fn store(name: &str, offsets: Vec<u64>, targets: Vec<u32>) -> Stored {
+fn store(offsets: Vec<u64>, targets: Vec<u32>) -> Stored {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("edge-map-framework");
-    std::fs::create_dir_all(&dir).unwrap();
-    let files = Temp(vec![
-        dir.join(format!("{}-{name}.data", std::process::id())),
-    ]);
-    let encoded = encode(&offsets, &targets).unwrap();
-    std::fs::write(&files.0[0], &encoded.data).unwrap();
     Stored {
-        index: AdjacencyIndex::parse(&encoded.index).unwrap(),
-        data: encoded.data,
-        map: MmapSource::open(&files.0[0]).unwrap(),
-        file: FileSource::open(&files.0[0]).unwrap(),
+        stored: everygraph_fixtures::Stored::new(&offsets, &targets, &dir),
         offsets,
         targets,
-        _files: files,
     }
 }
 
@@ -351,12 +325,12 @@ fn every_source_thread_count_chunk_and_batch_give_the_same_bits() {
     ];
     for (k, (n, sparse)) in graphs.into_iter().enumerate() {
         let (offsets, targets) = graph(n, 7 + k as u64, sparse);
-        let s = store(&format!("g{k}"), offsets, targets);
+        let s = store(offsets, targets);
         let csr = Raw::new(&s.offsets, &s.targets).unwrap();
-        let heap = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
-        let mapped = Compressed::mapped(&s.index, &s.map).unwrap();
-        let small = Compressed::streamed(&s.index, &s.file, 0).unwrap();
-        let large = Compressed::streamed(&s.index, &s.file, 1 << 16).unwrap();
+        let heap = Compressed::new(s.stored.adjacency());
+        let mapped = Compressed::mapped(s.stored.index(), s.stored.map()).unwrap();
+        let small = Compressed::streamed(s.stored.index(), s.stored.file(), 0).unwrap();
+        let large = Compressed::streamed(s.stored.index(), s.stored.file(), 1 << 16).unwrap();
         let block = Plan::with(&csr, &Memory::unlimited(), Settings::default(), |p| {
             p.block_nodes()
         });
@@ -499,9 +473,9 @@ fn a_target_outside_the_graph_is_an_error_not_a_panic() {
     let targets = vec![1, 2, 0, 1, 9];
     let e = Raw::new(&offsets, &targets).unwrap_err();
     assert!(matches!(e, Error::Target { node: 3, target: 9 }), "{e}");
-    let s = store("bad", offsets, targets);
-    let heap = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
-    let streamed = Compressed::streamed(&s.index, &s.file, 0).unwrap();
+    let s = store(offsets, targets);
+    let heap = Compressed::new(s.stored.adjacency());
+    let streamed = Compressed::streamed(s.stored.index(), s.stored.file(), 0).unwrap();
     let memory = Memory::unlimited();
     let s0 = Settings::default();
     for e in [
@@ -519,13 +493,13 @@ fn a_target_outside_the_graph_is_an_error_not_a_panic() {
         assert!(matches!(e, Error::Target { node: 3, target: 9 }), "{e}");
     }
     assert!(matches!(Raw::new(&[0, 2, 1], &[0]), Err(Error::Invalid(_))));
-    let wrong = MemorySource::new(vec![0_u8; s.data.len() + 1]);
+    let wrong = MemorySource::new(vec![0_u8; s.stored.data().len() + 1]);
     assert!(matches!(
-        Compressed::mapped(&s.index, &wrong),
+        Compressed::mapped(s.stored.index(), &wrong),
         Err(Error::Format(_))
     ));
     assert!(matches!(
-        Compressed::streamed(&s.index, &wrong, 0),
+        Compressed::streamed(s.stored.index(), &wrong, 0),
         Err(Error::Format(_))
     ));
 }
@@ -569,14 +543,14 @@ fn under<S: Source>(source: &S, hub: u32, limit: u64) -> (Result<(), Error>, Res
 #[test]
 fn readers_are_reserved_against_the_budget() {
     let (offsets, targets) = graph(200_000, 3, true);
-    let s = store("budget", offsets, targets);
+    let s = store(offsets, targets);
     // Longer than a reader's first buffer of list ends, and a record longer than a
     // stream's usual window, so that the stream reader grows past it and must give the
     // buffer back.
     let hub = 100_000;
     assert!(s.list(hub).len() > 2000);
-    let heap = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
-    let streamed = Compressed::streamed(&s.index, &s.file, 0).unwrap();
+    let heap = Compressed::new(s.stored.adjacency());
+    let streamed = Compressed::streamed(s.stored.index(), s.stored.file(), 0).unwrap();
     for (name, (low, high, after)) in [
         ("compressed", peaks(&heap, hub)),
         ("streamed", peaks(&streamed, hub)),
@@ -673,10 +647,10 @@ fn proof_kernels_and_their_work_do_not_depend_on_source_or_threads() {
         offsets[v + 1] += offsets[v];
     }
     let targets: Vec<u32> = pairs.iter().map(|p| p.1).collect();
-    let s = store("kernels", offsets, targets);
+    let s = store(offsets, targets);
     let csr = Raw::new(&s.offsets, &s.targets).unwrap();
-    let heap = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
-    let streamed = Compressed::streamed(&s.index, &s.file, 0).unwrap();
+    let heap = Compressed::new(s.stored.adjacency());
+    let streamed = Compressed::streamed(s.stored.index(), s.stored.file(), 0).unwrap();
     let expected = kernels(&csr, Settings::default(), 1);
     assert!(expected.3.lists > 0 && expected.3.entries > 0);
     for threads in [1, 3, 8] {

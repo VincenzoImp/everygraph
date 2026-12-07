@@ -6,6 +6,10 @@
 //! that no other test of the binary allocates meanwhile.
 
 #![forbid(unsafe_code)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test code sizes its buffers directly"
+)]
 
 use std::sync::{Arc, Barrier};
 

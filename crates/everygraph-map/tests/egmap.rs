@@ -38,10 +38,11 @@ use everygraph_map::egmap::{
     Census, EgmapError, Element, Label, MAX_ZOOM, MapInfo, MapReader, MapWriter, RegionKind, Tile,
     Values, tile_id, tile_of_id,
 };
+use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
 use support::{
-    Pyramid, RULE, RegionTable, Rng, array as write_array, empty_tiles, metadata, pyramid,
-    random_tile, size, write_into, write_table,
+    Pyramid, RULE, RegionTable, array as write_array, empty_tiles, metadata, pyramid, random_tile,
+    size, write_into, write_table,
 };
 
 type Mem = MemorySource<Vec<u8>>;
@@ -87,7 +88,7 @@ proptest! {
     fn a_tile_round_trips_and_its_bytes_are_canonical(
         seed in any::<u64>(), z in 0_u8..=MAX_ZOOM, regions in 0_usize..40, nodes in 0_usize..60,
     ) {
-        let tile = random_tile(&mut Rng(seed), z, regions, nodes);
+        let tile = random_tile(&mut SplitMix64::new(seed), z, regions, nodes);
         let bytes = tile.encode().unwrap();
         prop_assert_eq!(bytes.len() % 8, 0);
         let back = Tile::decode(&bytes).unwrap();
@@ -100,7 +101,7 @@ proptest! {
         seed in any::<u64>(), hits in proptest::collection::vec((any::<u16>(), any::<u8>()), 1..4),
         cut in any::<u16>(),
     ) {
-        let tile = random_tile(&mut Rng(seed), 5, 6, 8);
+        let tile = random_tile(&mut SplitMix64::new(seed), 5, 6, 8);
         let mut bytes = tile.encode().unwrap();
         for (at, x) in hits {
             let i = usize::from(at) % bytes.len();
@@ -139,7 +140,7 @@ thread_local! {
 
 #[test]
 fn a_tile_that_breaks_a_rule_is_refused_by_the_writer() {
-    let base = random_tile(&mut Rng(7), 6, 8, 10);
+    let base = random_tile(&mut SplitMix64::new(7), 6, 8, 10);
     assert!(base.encode().is_ok());
     type Edit = Box<dyn Fn(&mut Tile)>;
     let breaks: Vec<(&str, Edit)> = vec![
@@ -227,7 +228,7 @@ fn a_tile_that_breaks_a_rule_is_refused_by_the_writer() {
 
 #[test]
 fn block_numbers_start_at_1_and_unknown_ones_are_skipped_only_when_optional() {
-    let tile = random_tile(&mut Rng(11), 4, 3, 3);
+    let tile = random_tile(&mut SplitMix64::new(11), 4, 3, 3);
     let bytes = tile.encode().unwrap();
     let with = |tag: u32| {
         let mut b = bytes.clone();

@@ -1,0 +1,281 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# The lint lists of the workspace, written once. Clippy reads the `clippy.toml` nearest to
+# the crate it checks and does not merge files, and `[workspace.lints]` sets levels but
+# not lists, so tools/lints.py writes each crate's `clippy.toml` from this file. Its
+# `--check` (the lint job, `tools/gate.sh fast`) fails when a `clippy.toml` differs.
+# Edit here, then run `python3 tools/lints.py`.
+#
+# A rule is a `reason` and its `paths`; `{a,b}` in a path stands for each of `a` and `b`.
+# `allow-invalid`: the path is in a crate that need not be a dependency. A reason names
+# no crate: the same message reaches every crate that takes the list.
+
+# Which lists each crate takes: one line per crate. `root` is the root `clippy.toml`,
+# read by every crate not named here (cli, determinism, host, memtest, py, wasm).
+# Portability: every crate that builds for wasm32. Allocation: the kernel crates and io.
+[crates]
+root = ["numerics"]
+everygraph-bench = []
+everygraph-community = ["numerics", "portability", "allocation"]
+everygraph-core = ["numerics", "portability"]
+everygraph-engine = ["numerics", "portability", "allocation"]
+everygraph-format = ["numerics", "portability"]
+everygraph-ingest = ["numerics", "portability"]
+everygraph-io = ["numerics", "allocation"]
+everygraph-kernels = ["numerics", "portability", "allocation"]
+everygraph-map = ["numerics", "portability", "allocation"]
+everygraph-oracle = []
+everygraph-query = ["numerics", "portability", "allocation"]
+
+# Words of a crate's docs that are names, not code. ".." keeps clippy's default list.
+[doc-valid-idents]
+everygraph-format = ["VByte", "AArch64", "FlatBuffers", "FlatBuffer", ".."]
+everygraph-map = ["PMTiles", ".."]
+everygraph-oracle = ["NetworkX", "PageRank", "SplitMix64", "LEB128", ".."]
+
+# Numerics (DESIGN D14; rules R2 and R9 of docs/research/sota-numerics.md): a result has
+# the same bits on every platform. The harness (bench) computes statistics about runs,
+# not results, and the oracle is a test tool, so neither takes it.
+[[lists.numerics.types]]
+reason = "not reproducible across threads, versions or platforms: use `everygraph_core::rng` (rule R9)"
+allow-invalid = true
+paths = ["rand::rngs::{StdRng,SmallRng,ThreadRng,OsRng}", "rand_core::OsRng", "fastrand::Rng"]
+
+[[lists.numerics.methods]]
+reason = "platform maths, bits differ by platform: use `everygraph_core::math::{name}` (rule R2)"
+paths = ["{f64,f32}::{sin,cos,exp,ln,log2}"]
+
+[[lists.numerics.methods]]
+reason = "platform maths, bits differ by platform: use `everygraph_core::math`; add the function there (rule R2)"
+paths = [
+    "{f64,f32}::{tan,asin,acos,atan,atan2,sin_cos,exp2,exp_m1,log,log10,ln_1p,powf,cbrt,hypot}",
+    "{f64,f32}::{sinh,cosh,tanh,asinh,acosh,atanh}",
+]
+
+[[lists.numerics.methods]]
+reason = "platform maths, bits differ by platform: write `x * x`, or precompute the constant (rule R2)"
+paths = ["{f64,f32}::powi"]
+
+[[lists.numerics.methods]]
+reason = "FreeBSD's `e_pow.c`, 636 ulp in its library (Gladman et al. 2026): use `everygraph_core::math::exp` and `ln`, or `x * x` (rule R2)"
+allow-invalid = true
+paths = ["libm::{pow,powf}"]
+
+[[lists.numerics.methods]]
+reason = "not reproducible across threads, versions or platforms: use `everygraph_core::rng` (rule R9)"
+allow-invalid = true
+paths = [
+    "rand::{thread_rng,rng,random}",
+    "getrandom::{getrandom,fill,u32,u64}",
+    "fastrand::{u32,u64,usize,f64,shuffle}",
+]
+
+# Portability (DESIGN D2, FINDINGS § G): a portable crate does not open files, start
+# threads, read the clock or the environment, or call the operating system; it reaches
+# bytes through `ByteSource` and threads through `everygraph_core::par`. Everything here
+# compiles for wasm32-unknown-unknown and then fails or panics when called, so the wasm32
+# build alone would not catch it; what does not exist there (`std::os::*`) is caught by
+# that build. Clippy disallows items, not modules, so this is a list someone keeps: when
+# `std` grows a new way to reach the file system, the clock or the network, add it here.
+# What the lint cannot see (code behind `cfg`, dependencies) is checked for the core by
+# tools/check_core_portability.py. The crate roots forbid the three lints, except where a
+# module is allowed with its reason (ingest's `native`).
+[[lists.portability.types]]
+reason = "no file system in a portable crate: read through `ByteSource`; file backends live in everygraph-io"
+paths = ["std::fs::{File,OpenOptions}"]
+
+[[lists.portability.types]]
+reason = "no file system in a portable crate"
+paths = ["std::fs::{DirBuilder,ReadDir,DirEntry,Metadata,Permissions,FileType,FileTimes,TryLockError}"]
+
+[[lists.portability.types]]
+reason = "no OS threads in a portable crate: split work with `everygraph_core::par`"
+paths = ["std::thread::{Builder,JoinHandle,Scope,ScopedJoinHandle,Thread}"]
+
+[[lists.portability.types]]
+reason = "no OS threads in a portable crate: results must not depend on which thread ran"
+paths = ["std::thread::ThreadId"]
+
+[[lists.portability.types]]
+reason = "no processes in a portable crate"
+paths = ["std::process::{Command,Child}"]
+
+[[lists.portability.types]]
+reason = "no sockets in a portable crate: remote data arrives through `ByteSource`"
+paths = ["std::net::TcpStream"]
+
+[[lists.portability.types]]
+reason = "no sockets in a portable crate"
+paths = ["std::net::{TcpListener,UdpSocket}"]
+
+[[lists.portability.types]]
+reason = "no standard streams in a portable crate"
+paths = ["std::io::{Stdin,Stdout,Stderr}"]
+
+[[lists.portability.methods]]
+reason = "no file system in a portable crate"
+paths = [
+    "std::fs::{canonicalize,copy,create_dir,create_dir_all,exists,hard_link,metadata,read_dir}",
+    "std::fs::{read_link,remove_dir,remove_dir_all,remove_file,rename,set_permissions}",
+    "std::fs::{soft_link,symlink_metadata,write}",
+]
+
+[[lists.portability.methods]]
+reason = "no file system in a portable crate: read through `ByteSource`; file backends live in everygraph-io"
+paths = ["std::fs::{read,read_to_string}"]
+
+# The methods of `Path` (and of `PathBuf`, through deref) that ask the file system.
+# Building and taking apart paths is fine.
+[[lists.portability.methods]]
+reason = "no file system in a portable crate: a path may be handled, not looked up"
+paths = [
+    "std::path::Path::{canonicalize,exists,is_dir,is_file,is_symlink,metadata,read_dir}",
+    "std::path::Path::{read_link,symlink_metadata,try_exists}",
+]
+
+[[lists.portability.methods]]
+reason = "no file system in a portable crate: resolving a relative path reads the current directory"
+paths = ["std::path::absolute"]
+
+[[lists.portability.methods]]
+reason = "no OS threads in a portable crate: split work with `everygraph_core::par`"
+paths = ["std::thread::{spawn,scope}"]
+
+[[lists.portability.methods]]
+reason = "no OS threads in a portable crate: blocking the thread is not possible on a browser's main thread"
+paths = ["std::thread::sleep"]
+
+[[lists.portability.methods]]
+reason = "no OS threads in a portable crate"
+paths = ["std::thread::{park,park_timeout,yield_now}"]
+
+[[lists.portability.methods]]
+reason = "no OS threads in a portable crate: results must not depend on which thread ran"
+paths = ["std::thread::current"]
+
+[[lists.portability.methods]]
+reason = "the thread count is the caller's decision, and nothing in a portable crate may depend on it"
+paths = ["std::thread::available_parallelism"]
+
+# All four panic on wasm32-unknown-unknown. `elapsed` reads the clock too
+# (`UNIX_EPOCH.elapsed()` is `SystemTime::now()` by another name).
+[[lists.portability.methods]]
+reason = "no clock in a portable crate (panics on wasm32-unknown-unknown): timing is the caller's job"
+paths = ["std::time::{Instant,SystemTime}::{now,elapsed}"]
+
+[[lists.portability.methods]]
+reason = "no process environment in a portable crate: configuration is passed in"
+paths = ["std::env::{args,args_os,var,var_os,vars,vars_os}"]
+
+[[lists.portability.methods]]
+reason = "no process environment in a portable crate"
+paths = ["std::env::{set_var,remove_var,current_dir,set_current_dir,current_exe,home_dir}"]
+
+[[lists.portability.methods]]
+reason = "no file system in a portable crate: scratch space is the caller's decision"
+paths = ["std::env::temp_dir"]
+
+[[lists.portability.methods]]
+reason = "a library does not end the process: return an error"
+paths = ["std::process::{exit,abort}"]
+
+[[lists.portability.methods]]
+reason = "no processes in a portable crate"
+paths = ["std::process::id"]
+
+[[lists.portability.methods]]
+reason = "no process environment in a portable crate: capturing a backtrace reads it"
+paths = ["std::backtrace::Backtrace::capture"]
+
+[[lists.portability.methods]]
+reason = "no stack walking in a portable crate: return an error"
+paths = ["std::backtrace::Backtrace::force_capture"]
+
+# Name resolution needs no socket type.
+[[lists.portability.methods]]
+reason = "no network in a portable crate: resolving a host name is a DNS query"
+paths = ["std::net::ToSocketAddrs::to_socket_addrs"]
+
+# A library returns data and errors; it does not print. The workspace warns on the macros
+# through `print_stdout`, `print_stderr` and `dbg_macro`; here they cannot be allowed.
+[[lists.portability.methods]]
+reason = "no standard streams in a portable crate"
+paths = ["std::io::{stdin,stdout,stderr}"]
+
+[[lists.portability.macros]]
+reason = "no standard streams in a portable crate"
+paths = ["std::{print,println,eprint,eprintln,dbg}"]
+
+# Allocation (DESIGN D11): every large buffer is reserved against the memory budget before
+# it is allocated, through `everygraph_core::NodeArray` (a fixed length), `SegVec` (a
+# vector that grows), `ScratchPool` or next to a `Reservation`, never sized directly. What
+# it does not catch: growth through `push`, `extend`, `collect` and `clone`, which a lint
+# cannot tell apart from small vectors; a counting global allocator in the kernel tests
+# catches those (#53).
+[[lists.allocation.methods]]
+reason = "size large buffers through the memory budget: `NodeArray::try_from_fn` for a fixed length, `SegVec::try_reserve` for a vector that grows (DESIGN D11)"
+paths = ["std::vec::Vec::with_capacity"]
+
+[[lists.allocation.methods]]
+reason = "growth must be reserved against the memory budget: `SegVec::try_reserve`"
+paths = ["std::vec::Vec::{reserve,reserve_exact}"]
+
+[[lists.allocation.methods]]
+reason = "fallible, but not counted: `SegVec::try_reserve` reserves against the memory budget"
+paths = ["std::vec::Vec::{try_reserve,try_reserve_exact}"]
+
+[[lists.allocation.methods]]
+reason = "growth must be reserved against the memory budget: `SegVec::try_resize`"
+paths = ["std::vec::Vec::{resize,resize_with}"]
+
+[[lists.allocation.methods]]
+reason = "`vec![value; n]` sizes a buffer outside the memory budget: `NodeArray::try_from_fn`"
+paths = ["std::vec::from_elem"]
+
+[[lists.allocation.methods]]
+reason = "size large buffers through the memory budget: `NodeArray`"
+paths = ["std::boxed::Box::{new_uninit_slice,new_zeroed_slice}"]
+
+[[lists.allocation.methods]]
+reason = "size hash tables through the memory budget: a `Reservation` of their size next to them, or a `ScratchPool`"
+paths = ["std::collections::HashMap::{with_capacity,with_capacity_and_hasher}"]
+
+[[lists.allocation.methods]]
+reason = "size hash tables through the memory budget: a `Reservation` of their size next to them"
+paths = ["std::collections::HashMap::reserve"]
+
+[[lists.allocation.methods]]
+reason = "size hash sets through the memory budget: a `Reservation` of their size next to them"
+paths = ["std::collections::HashSet::{with_capacity,with_capacity_and_hasher,reserve}"]
+
+[[lists.allocation.methods]]
+reason = "size queues through the memory budget: a `SegVec` used as a ring, or a `Reservation`"
+paths = ["std::collections::VecDeque::{with_capacity,reserve,reserve_exact,resize,resize_with}"]
+
+[[lists.allocation.methods]]
+reason = "fallible, but not counted: size queues through the memory budget"
+paths = ["std::collections::VecDeque::{try_reserve,try_reserve_exact}"]
+
+[[lists.allocation.methods]]
+reason = "fallible, but not counted: size hash tables through the memory budget"
+paths = ["std::collections::HashMap::try_reserve"]
+
+[[lists.allocation.methods]]
+reason = "fallible, but not counted: size hash sets through the memory budget"
+paths = ["std::collections::HashSet::try_reserve"]
+
+[[lists.allocation.methods]]
+reason = "size heaps through the memory budget: a `SegVec` used as a heap, or a `Reservation`"
+paths = ["std::collections::BinaryHeap::{with_capacity,reserve,reserve_exact}"]
+
+[[lists.allocation.methods]]
+reason = "size buffers through the memory budget: a `SegVec<u8>`"
+paths = ["std::string::String::with_capacity"]
+
+[[lists.allocation.methods]]
+reason = "copies a slice outside the memory budget: `SegVec::try_extend_from_slice`"
+paths = ["slice::to_vec"]
+
+[[lists.allocation.methods]]
+reason = "sizes a buffer outside the memory budget: `SegVec::try_resize`"
+paths = ["slice::repeat"]

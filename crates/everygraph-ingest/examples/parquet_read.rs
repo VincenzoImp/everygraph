@@ -12,6 +12,12 @@
 
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "a native program: files and the clock"
+)]
 
 use std::path::Path;
 use std::time::Instant;

@@ -11,6 +11,17 @@
 //! batches (issue #33).
 
 #![forbid(unsafe_code)]
+// The portability lists of `clippy.toml` hold for the crate's own code; unit tests use
+// files, threads and the clock.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        clippy::disallowed_macros,
+        reason = "unit tests use files, threads and the clock"
+    )
+)]
 
 pub mod build;
 pub mod graph;
@@ -19,6 +30,11 @@ pub mod graph;
 pub mod hooks;
 pub mod ids;
 #[cfg(feature = "native")]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the native job opens files and reads the environment; wasm32 builds leave out its feature"
+)]
 pub mod native;
 pub mod parquet;
 pub mod text;

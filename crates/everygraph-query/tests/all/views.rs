@@ -18,21 +18,9 @@ use everygraph_core::{Budget, ByteSource, Memory, ReadError};
 use everygraph_engine::planner::{self, ViewForm};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source, all, ids};
+use everygraph_oracle::rng::SplitMix64;
 use everygraph_query::{Column, Predicate, Scalar, Test, Values, ViewSpec};
 use proptest::prelude::*;
-
-/// A 64-bit generator for test data (`SplitMix64`).
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        (z ^ (z >> 31)) % n
-    }
-}
 
 /// A directed graph with loops, its event offsets and columns.
 struct Graph {
@@ -49,7 +37,7 @@ struct Graph {
 impl Graph {
     /// A graph of `n` nodes; with `ring`, each node also lists the next, with a pair
     /// value of 0, so that a pair predicate can keep every node.
-    fn random(rng: &mut Rng, n: u32, ring: bool) -> Self {
+    fn random(rng: &mut SplitMix64, n: u32, ring: bool) -> Self {
         let (mut offsets, mut targets, mut events) = (vec![0], Vec::new(), vec![0]);
         for v in 0..n {
             let mut list: Vec<u32> = (0..rng.below(6))
@@ -65,7 +53,7 @@ impl Graph {
             offsets.push(targets.len() as u64);
         }
         let rows = *events.last().unwrap();
-        let score = |rng: &mut Rng| match rng.below(8) {
+        let score = |rng: &mut SplitMix64| match rng.below(8) {
             0 => f64::NAN,
             k => k as f64 / 4.0,
         };
@@ -292,8 +280,8 @@ fn check_on<S: Source>(
     assert_eq!(f.view().materialized_bytes(), 0);
 }
 
-fn ask(rng: &mut Rng, n: u32) -> Ask {
-    let some = |rng: &mut Rng| rng.below(2) == 0;
+fn ask(rng: &mut SplitMix64, n: u32) -> Ask {
+    let some = |rng: &mut SplitMix64| rng.below(2) == 0;
     Ask {
         labels: some(rng).then(|| {
             let mut l: Vec<u32> = (0..rng.below(4)).map(|_| rng.below(4) as u32).collect();
@@ -320,7 +308,7 @@ proptest! {
 
     #[test]
     fn a_view_keeps_what_its_definition_says(seed: u64, n in 0_u32..60) {
-        let mut rng = Rng(seed);
+        let mut rng = SplitMix64::new(seed);
         let ring = rng.below(2) == 0;
         let g = Graph::random(&mut rng, n, ring);
         let ask = ask(&mut rng, n);
@@ -332,7 +320,7 @@ proptest! {
 /// nodes, every kind of view.
 #[test]
 fn larger_views_keep_what_their_definition_says() {
-    let mut rng = Rng(7);
+    let mut rng = SplitMix64::new(7);
     for ring in [false, true] {
         let g = Graph::random(&mut rng, 3000, ring);
         for _ in 0..8 {
@@ -551,7 +539,7 @@ fn event_sums_are_exact() {
 /// planner's rule materializes only what fits.
 #[test]
 fn a_view_holds_what_it_reserves() {
-    let mut rng = Rng(3);
+    let mut rng = SplitMix64::new(3);
     let g = Graph::random(&mut rng, 5000, false);
     let ask = Ask {
         labels: Some(vec![0, 1, 2]),
@@ -663,7 +651,7 @@ fn transpose(g: &Graph) -> Graph {
 /// and in-adjacency columns that do not belong to the same graph are refused.
 #[test]
 fn a_directed_view_has_one_node_map_for_its_out_and_in_lists() {
-    let mut rng = Rng(11);
+    let mut rng = SplitMix64::new(11);
     for _ in 0..20 {
         let g = Graph::random(&mut rng, 300, false);
         let t = transpose(&g);
@@ -758,7 +746,7 @@ impl ByteSource for Watched<'_> {
 /// small for it refuses before any list is read.
 #[test]
 fn a_view_reserves_its_node_state_before_it_reads() {
-    let mut rng = Rng(5);
+    let mut rng = SplitMix64::new(5);
     let g = Graph::random(&mut rng, 4000, false);
     let budget = Arc::new(Budget::unlimited());
     let memory = Memory::from(Arc::clone(&budget));

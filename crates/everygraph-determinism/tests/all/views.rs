@@ -17,12 +17,13 @@ use std::path::PathBuf;
 use everygraph_community::Options;
 use everygraph_core::Memory;
 use everygraph_determinism::{
-    Lists, SplitMix, Stored, communities_hash, corpus, full, grid, kernels, planted, same,
-    weighted_communities, with_source,
+    Lists, Stored, communities_hash, corpus, full, grid, kernels, planted, same,
+    weighted_communities, wide_weight, with_source,
 };
 use everygraph_engine::planner::ViewForm;
 use everygraph_kernels::edge_map::{Settings, Source, View};
 use everygraph_kernels::operation::Lists as Dispatched;
+use everygraph_oracle::rng::SplitMix64;
 use everygraph_query::{Filtered, Predicate, Test, Values, ViewSpec};
 
 fn dir() -> PathBuf {
@@ -74,10 +75,10 @@ fn events(g: &Lists) -> (Vec<u64>, Vec<i64>, Vec<f64>) {
     for u in 0..g.nodes() {
         for e in g.offsets[u as usize]..g.offsets[u as usize + 1] {
             let v = g.targets[e as usize];
-            let mut rng = SplitMix(u64::from(u.min(v)) << 32 | u64::from(u.max(v)));
+            let mut rng = SplitMix64::new(u64::from(u.min(v)) << 32 | u64::from(u.max(v)));
             for _ in 0..=rng.below(2) {
                 times.push(rng.below(100).cast_signed());
-                weights.push(rng.wide_weight());
+                weights.push(wide_weight(&mut rng));
             }
             offsets.push(times.len() as u64);
         }

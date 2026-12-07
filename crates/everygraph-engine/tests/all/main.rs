@@ -6,5 +6,4 @@
 mod hints;
 mod run;
 #[path = "../schema/mod.rs"]
-#[allow(clippy::disallowed_methods, reason = "test code reads the schemas")]
 mod schema;

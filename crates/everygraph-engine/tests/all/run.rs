@@ -11,6 +11,7 @@ use everygraph_engine::call;
 use everygraph_engine::run::{
     Call, Column, Lanes, Output, RunError, Table, Validity, key, run, store, stored,
 };
+use everygraph_fixtures::file;
 use everygraph_format::adjacency::encode;
 use everygraph_format::columns::{Bits, ColumnSpec as StoredSpec, ColumnType as StoredType};
 use everygraph_format::container::{Container, ContainerError, Kind, Provenance, Writer};
@@ -45,21 +46,6 @@ fn computed(call: &Call, csr: &Raw<'_>, n: u32) -> Result<Table, RunError> {
     Ok(Table::new(call.result(UNDIRECTED), output, n)?)
 }
 
-/// A graph file of the undirected lists `offsets`, `targets`, with the identity the build
-/// records.
-fn graph_file(offsets: &[u64], targets: &[u32]) -> Writer<MemorySource<Vec<u8>>> {
-    let e = encode(offsets, targets).unwrap();
-    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &e.index, None)
-        .unwrap();
-    w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
-        .unwrap();
-    let mut record = Provenance::default();
-    record.parameters.insert("directed".into(), "false".into());
-    identity::seal(&mut w, "p", record, false, &Memory::unlimited()).unwrap();
-    w
-}
-
 #[test]
 fn a_result_of_one_graph_is_not_stored_in_another() {
     let (offsets, targets) = ([0, 1, 2], [1, 0]);
@@ -67,9 +53,11 @@ fn a_result_of_one_graph_is_not_stored_in_another() {
     let memory = Memory::unlimited();
     let degrees = call("degrees", []).unwrap();
     let output = computed(&degrees, &csr, 2).unwrap();
-    let graph = graph_file(&[0, 1, 2], &[1, 0]).graph_identity().unwrap();
+    let graph = file::undirected(&[0, 1, 2], &[1, 0])
+        .graph_identity()
+        .unwrap();
     // The file was replaced while the run computed: it now holds another graph.
-    let mut replaced = graph_file(&[0, 1, 2], &[1, 1]);
+    let mut replaced = file::undirected(&[0, 1, 2], &[1, 1]);
     let refused = store(
         &mut replaced,
         &degrees,
@@ -334,7 +322,7 @@ fn a_stored_result_reads_back_with_the_facts_of_its_run() {
         ..RunFacts::default()
     };
     assert_eq!(table.run.estimate_error(), Some(-0.25));
-    let mut w = graph_file(&offsets, &targets);
+    let mut w = file::undirected(&offsets, &targets);
     let graph = w.graph_identity().unwrap();
     store(
         &mut w,
@@ -395,7 +383,7 @@ fn a_new_version_of_one_operation_leaves_the_others_served() {
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let (pagerank, kcore) = (call("pagerank", []).unwrap(), call("kcore", []).unwrap());
-    let mut w = graph_file(&offsets, &targets);
+    let mut w = file::undirected(&offsets, &targets);
     let graph = w.graph_identity().unwrap();
     for op in [&pagerank, &kcore] {
         let table = computed(op, &csr, 3).unwrap();
@@ -531,7 +519,7 @@ fn nulls_are_a_validity_in_memory_and_on_disk() {
         "a NaN is a value"
     );
     assert_eq!(expected[2][0], u64::MAX.to_string());
-    let mut w = graph_file(&offsets, &targets);
+    let mut w = file::undirected(&offsets, &targets);
     let graph = w.graph_identity().unwrap();
     store(
         &mut w,

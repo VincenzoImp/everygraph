@@ -17,12 +17,13 @@ blake3 = { version = "1.8", default-features = false, features = ["std", "pure"]
 everygraph-community = { path = "../everygraph-community" }
 everygraph-core = { path = "../everygraph-core" }
 everygraph-engine = { path = "../everygraph-engine" }
-everygraph-format = { path = "../everygraph-format" }
-everygraph-io = { path = "../everygraph-io" }
+everygraph-fixtures = { path = "../everygraph-fixtures" }
 everygraph-kernels = { path = "../everygraph-kernels" }
 everygraph-oracle = { path = "../everygraph-oracle" }
 
 [dev-dependencies]
+everygraph-format = { path = "../everygraph-format" }
+everygraph-io = { path = "../everygraph-io" }
 # Leiden's arms are in the grid.
 everygraph-community = { path = "../everygraph-community", features = ["arms"] }
 # The build reads gzip and zstd inputs; the tests write them.

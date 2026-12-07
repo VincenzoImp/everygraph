@@ -4,6 +4,7 @@
 // without naming `std::fs`.
 //
 // check: clippy
+// crates: everygraph-core everygraph-format everygraph-ingest everygraph-kernels everygraph-engine everygraph-community everygraph-map everygraph-query
 // expect: use of a disallowed method `std::path::Path::exists`
 // expect: use of a disallowed method `std::path::Path::metadata`
 // expect: use of a disallowed method `std::path::Path::read_dir`

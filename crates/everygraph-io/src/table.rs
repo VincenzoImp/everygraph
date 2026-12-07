@@ -101,6 +101,10 @@ impl Values<'_> {
         }
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "an Arrow array owns its buffer: each column is copied once, outside the budget"
+    )]
     fn array(&self) -> ArrayRef {
         match *self {
             Self::Text(v) => Arc::new(v.iter().map(Option::as_deref).collect::<StringArray>()),
