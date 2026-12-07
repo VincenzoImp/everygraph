@@ -127,7 +127,7 @@ Short forms: -o for --out, -m for --memory, -t for --threads.
 
 fn run(args: &Args) -> Result<u8, Failure> {
     let started = Instant::now();
-    let started_at = everygraph_host::now_ns();
+    let started_at = everygraph_io::now_ns();
     let (source, input) =
         native::open_input(&args.input).map_err(|e| failure::io("read", &args.input, &e))?;
     let options = TextOptions {
@@ -400,7 +400,7 @@ pub(crate) fn call(args: &Args) -> Call {
 }
 
 fn seconds_since(ns: i64) -> u64 {
-    let now = everygraph_host::now_ns().unwrap_or(ns);
+    let now = everygraph_io::now_ns().unwrap_or(ns);
     u64::try_from(now.saturating_sub(ns) / 1_000_000_000).unwrap_or(0)
 }
 
@@ -656,7 +656,6 @@ impl Run<'_> {
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: self.started_at,
-            finished: everygraph_host::now_ns(),
             inputs: vec![job.input()],
             ..Provenance::default()
         };
@@ -834,7 +833,7 @@ mod tests {
         let other = |name: &str, call: Option<&str>| Other {
             dir: PathBuf::from("/data").join(name),
             bytes: 12_000_000_000,
-            stopped: everygraph_host::now_ns().map(|now| now - days),
+            stopped: everygraph_io::now_ns().map(|now| now - days),
             call: call.map(|c| Call {
                 command: c.into(),
                 ..Call::default()

@@ -109,7 +109,6 @@ fn build_shaped(
     let input = BuildInput {
         sample,
         options,
-        python: "eg.read(\"e.txt\", ".to_owned(),
     };
     (text, input)
 }
@@ -750,7 +749,6 @@ fn a_single_block_build_completes_at_its_least_and_no_lower() {
             let input = BuildInput {
                 sample,
                 options,
-                python: String::new(),
             };
             let m = Machine {
                 cores: threads(cores),
@@ -1029,7 +1027,6 @@ fn a_build_whose_dictionary_binds_once_its_identifiers_are_read_completes_at_the
     let input = BuildInput {
         sample: Sample::of(&reader.unwrap()).unwrap().unwrap(),
         options,
-        python: "eg.read(\"e.txt\", ".to_owned(),
     };
     let least = admitted_least(&input, cores);
     let at = gated(&text, block, &input, cores, least);
@@ -1089,7 +1086,6 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
     let input = BuildInput {
         sample,
         options: BuildOptions::new(graph, threads(1)),
-        python: "eg.read(\"e.txt\", ".to_owned(),
     };
     let in_hub = (in_hub, input);
     let out_hubs: Vec<u8> = (0..800_000_u64)
@@ -1106,7 +1102,6 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
     let input = BuildInput {
         sample,
         options: BuildOptions::new(graph, threads(1)),
-        python: "eg.read(\"e.txt\", ".to_owned(),
     };
     let out_hubs = (out_hubs, input);
     // Each input, whether its in-lists are the long ones, and the threads.

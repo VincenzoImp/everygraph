@@ -212,7 +212,6 @@ fn input_of(text: &[u8], block: usize, options: BuildOptions) -> BuildInput {
     BuildInput {
         sample: Sample::of(&reader).unwrap().unwrap(),
         options,
-        python: "eg.read(\"e.txt\", ".to_owned(),
     }
 }
 

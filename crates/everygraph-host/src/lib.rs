@@ -142,15 +142,6 @@ pub fn rows<S: ByteSource + Sync>(
     }
 }
 
-/// Nanoseconds since 1970-01-01 UTC, for provenance.
-#[must_use]
-pub fn now_ns() -> Option<i64> {
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    i64::try_from(since.as_nanos()).ok()
-}
-
 /// A graph opened for calls: the graph of a `.eg` file, or of bytes in memory.
 #[expect(
     missing_debug_implementations,
@@ -463,7 +454,7 @@ pub fn keep<S: ByteSource + Sync>(
     let about = Provenance {
         engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
         started,
-        finished: now_ns(),
+        finished: everygraph_io::now_ns(),
         ..Provenance::default()
     };
     let directed = file.graph.directed();

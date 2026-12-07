@@ -68,10 +68,6 @@ pub struct BuildInput {
     pub sample: Sample,
     /// The build's options; the planner chooses their threads.
     pub options: BuildOptions,
-    /// How the Python call of the build starts, before the budget's keyword:
-    /// `eg.read("edges.csv", `. The planner does not read it: `everygraph-host` writes
-    /// the ways forward for the call it is given (`message::Asked`).
-    pub python: String,
 }
 
 /// What the plan document of a build says beyond its plan (`docs/ux-contract.md` § 3.6):
@@ -1312,7 +1308,6 @@ mod tests {
         let input = BuildInput {
             sample: Sample::new(&reader, 2, 1),
             options: BuildOptions::new(graph, threads),
-            python: String::new(),
         };
         let machine = Machine {
             cores: threads,

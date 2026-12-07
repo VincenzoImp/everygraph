@@ -263,7 +263,6 @@ fn ingest_plan(
     let input = planner::BuildInput {
         sample,
         options: BuildOptions::new(graph, threads),
-        python: String::new(),
     };
     let request = planner::Request {
         threads: Some((threads, planner::Origin::Argument)),

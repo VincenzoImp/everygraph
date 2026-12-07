@@ -1366,7 +1366,6 @@ fn build_keys(
     let input = BuildInput {
         sample,
         options,
-        python: "eg.read(\"e.txt\", ".to_owned(),
     };
     (text, input)
 }
