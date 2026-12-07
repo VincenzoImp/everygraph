@@ -16,6 +16,6 @@ The command line's `wrap` (`render.rs`) can also split a figure from its unit ("
 - [ ] A plan decided after counting prints no reason that says the state leaves 0 B
 - [ ] `wrap` never breaks a line between a figure and its unit
 - [ ] `rough_count` never rounds into the next unit's digits either (999,960 prints `1000k`), and `rough_size`'s whole numbers from 10 up (`612 MB`) are checked against the contract's two significant digits (PR #733)
-- [ ] The engine's own `size` (`planner/document.rs`, used by `planner/build.rs` and `planner/measured.rs`) is the host's algorithm, one function for every surface (PR #733 fixed the host's)
+- [x] The engine's own `size` (`planner/document.rs`, used by `planner/build.rs` and `planner/measured.rs`) is the host's algorithm, one function for every surface (PR #733 fixed the host's)
 
 **Depends on** {{#f1-34-explain}}, {{#f1-25-cli-python-shared-pieces}}
