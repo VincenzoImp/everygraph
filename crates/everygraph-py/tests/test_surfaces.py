@@ -5,10 +5,10 @@ operation of the registry, the same plan and the same result, bit for bit
 `tools/check_python_package.sh` builds.
 
 The plans are compared net of what only the command holds: it opens the graph for the
-one call, so its plan has a stage `opening`, and its `graph indexes` also count the
-dictionary's resident part and the rows it prints after the run, which a Python call
-does not hold (`docs/api-sketch.md` § 5.3). The reserve beside the ledger follows
-those, so it is left out too."""
+one call, so its plan has a stage `opening`, its `graph indexes` also count the
+dictionary's resident part, and the rows it prints once the run is done are a stage
+`result`, none of which a Python call holds (`docs/api-sketch.md` § 5.3). The reserve
+beside the ledger follows those, so it is left out too."""
 
 from __future__ import annotations
 
@@ -34,6 +34,8 @@ BUDGET, THREADS = "1GB", 2
 EDGES = "a b\nb c\nc a\nc i\nd e\ne f\nh h\n"
 REPEATED = EDGES + "b a\na b\nf e\n"
 ONLY_THE_COMMAND = {"graph indexes", "memory outside the ledger"}
+# The opening of the file for the one call, and the rows printed after the run.
+STAGES_OF_THE_COMMAND = {"opening", "result"}
 
 
 def command(cwd: pathlib.Path, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -57,11 +59,11 @@ def net(plan: dict) -> dict:
     plan = strip(plan)
     # The peak and each stage's figure are what the holders of a stage add up to: the
     # holders are compared one by one, those that only the command holds left out, and
-    # the stages by name, without the opening, which only the command holds.
+    # the stages by name, without those that only the command has.
     plan["estimate"].pop("peak_memory_bytes")
-    plan["stages"] = [s["name"] for s in plan["stages"] if s["name"] != "opening"]
+    plan["stages"] = [s["name"] for s in plan["stages"] if s["name"] not in STAGES_OF_THE_COMMAND]
     plan["holders"] = [h for h in plan["holders"]
-                       if h["stage"] != "opening" and h["name"] not in ONLY_THE_COMMAND]
+                       if h["stage"] not in STAGES_OF_THE_COMMAND and h["name"] not in ONLY_THE_COMMAND]
     # A refusal for memory counts what only the command holds in what it needs and in
     # the budgets it offers: its class and its step are compared.
     if plan["refusal"] and plan["refusal"]["error"] == "InsufficientBudget":
