@@ -27,6 +27,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:L
 - The periodic sweep was in the rules but not run; reporter issues of non-CI workflows unseen for two days; 637 open boxes on closed issues.
 - Four one-line tool PRs each paid a full PR, gate and merge.
 - Fresh fixers re-reading everything (over 2 h for one fix) where the author had the context.
+- A measuring worker without a cap ran 14 full gates over 3 h ("if time allows"), holding the host's test lock; a brief names the number of runs and the time.
 - What paid: independent reviews (every round found real defects), batch merges, the author fixing its own findings (6–7 minutes), one lane per PR, Opus high for checks of fixes (8–17 min).
 
 **Acceptance criteria**
@@ -50,5 +51,6 @@ labels: type:infra, area:foundations, P0, risk:low, size:L
 - [ ] Property tests save and report their failing case in every crate (the format crate's `support::config()` pattern; integration tests cannot find lib.rs today), and a CI failure names its proptest seed, so the reporter blames the right commit (sweep of 2026-12-07: #776 blamed #774)
 - [ ] A test added to a binary that Miri runs is checked for its Miri time before the merge (a 701 s test pushed a Miri job to 2,093 s of its 45-minute limit) (sweep of 2026-12-07)
 - [ ] A golden transcript cannot hold a platform figure by construction: the golden test masks every page-rounded size (or runs the command with a simulated 16 KiB page on Linux and requires the same text), since the same kind of red macOS/Windows run came back on 2026-12-07 (#781, #782) after the lesson was written
+- [ ] The heap-counting tests count only the measured thread, so they do not fail under load (community `heap` failed 2 of 40 with 40 busy processes, ingest `heap_peak` once; a flake can turn a merge gate red) (PR #784)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-03-node-array}}, {{#f1-04-source-seal}}, {{#f1-05-graph-stats}}, {{#f1-06-measured-rates}}, {{#f1-07-planner-v2}}, {{#f1-34-explain}}, {{#f1-35-ingest-planner}}, {{#f1-39-ingest-holds-what-it-plans}}, {{#f1-36-planner-v2-leftovers}}, {{#f1-08-cli-planner}}, {{#f1-09-validation-matrix}}, {{#f1-10-defects}}, {{#f1-11-plan-hygiene}}, {{#m1-10-graph-families}}, {{#m1-17-chunked-hub-records}}, {{#m2-18-portability-lint-shared}}, {{#m2-33-signed-integer-ids}}, {{#m2-19-allocator-policy}}, {{#m3-34-test-compile-weight}}, {{#f1-14-python-from-registry}}, {{#f1-15-eg-identity-and-results}}, {{#f2-29-tight-registry-bounds}}, {{#f1-26-scheduled-failures-seen}}, {{#f1-29-verifier-and-resume-checks-tested}}, {{#f1-33-nightly-no-oom-green}}, {{#f1-25-cli-python-shared-pieces}}, {{#f1-37-explain-preview-gaps}}, {{#f1-38-size-rounding}}, {{#f1-27-pr-runs-what-it-can-break}}, {{#f2-28-macos-small-budgets}}
