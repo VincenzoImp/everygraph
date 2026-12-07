@@ -1099,6 +1099,40 @@ fn decimal_sums_round_ties_to_even() {
             }
         }
     }
+    // A tie of the kept bits whose only excess is the remainder of the division by
+    // 10^scale, in a sum of more bits than the division keeps: it rounds up, and with
+    // no remainder to even.
+    for scale in [1_i8, 2] {
+        let shift = 14 + 4 * u32::from(scale.unsigned_abs());
+        let tie = (p(53) + 1) << shift;
+        for (remainder, up) in [(0, false), (1, true), (9, true)] {
+            let total = tie * 10_i128.pow(u32::from(scale.unsigned_abs())) + remainder;
+            let want: f64 = format!("{total}e{}", -i32::from(scale)).parse().unwrap();
+            assert_eq!(want, ((p(53) + 2 * i128::from(up)) << shift) as f64);
+            assert_eq!(
+                decimal_sum(&[total], scale),
+                want,
+                "{total} at scale {scale}"
+            );
+            assert_eq!(
+                decimal256_sum(&[total], scale),
+                want,
+                "{total} at scale {scale}"
+            );
+        }
+    }
+    // A tie past 2^128, whose bits below the kept ones fill whole zero limbs: (2^53 + 1)
+    // × 2^80 rounds to even, down to 2^133.
+    let mut bytes = [0_u8; 32];
+    bytes[10..18].copy_from_slice(&((1_u64 << 53) + 1).to_le_bytes());
+    let ty = ColumnType::Decimal256 {
+        precision: 76,
+        scale: 0,
+    };
+    let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+    let spec = ColumnSpec::new("big", ty, 1);
+    let stats = write_column(&mut w, "t", &spec, Values::Bytes(&bytes), None);
+    assert_eq!(stats.unwrap().unwrap().sum, 2_f64.powi(133));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1423,6 +1457,12 @@ fn a_statistics_range_out_of_order_or_not_canonical_is_refused() {
         let (_, layout, stats) = sections(&commit(w), "t", "s");
         let (layout, stats) = (ColumnLayout::parse(&layout).unwrap(), stats.unwrap());
         ColumnStats::parse(&stats, &layout).unwrap();
+        let mut magic = stats.clone();
+        magic[0] ^= 1;
+        assert!(matches!(
+            ColumnStats::parse(&magic, &layout),
+            Err(ColumnError::Invalid("not a column statistics record"))
+        ));
         for [min, max] in bad {
             let mut b = stats.clone();
             b[48..80].copy_from_slice(&min);
@@ -1702,6 +1742,14 @@ fn clean_columns() {
     };
     assert!(!int(-5.0).is_clean(ColumnType::Int64));
     assert!(int(5.0).is_clean(ColumnType::UInt64));
+    // A signed column whose least value is not negative.
+    let mut five = [0u8; 32];
+    five[..8].copy_from_slice(&5i64.to_le_bytes());
+    let positive = ColumnStats {
+        range: Some((five, five)),
+        ..int(5.0)
+    };
+    assert!(positive.is_clean(ColumnType::Int64));
 }
 
 /// A batch given in pieces through `begin_batch`, `push` and `end_batch` makes the bytes
