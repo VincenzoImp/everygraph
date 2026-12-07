@@ -25,24 +25,25 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` follows the newest green `dev` run. Reporter issues open: #710, #762 (missed
-  mutants: owners in #711, #669 and the long-run queue), #769 (fixed by PR #775; closed by
-  hand after a green fuzz run), #776 (a false property in a Leiden test: PR #778).
-- F1's two critical lanes are merged: planner (#669 parts 1–3: PRs #760, #761, #772) and
-  ingest (#711 slices 1–5: PRs #759, #775). Their open boxes are follow-ups, previews
-  and long runs.
-- In flight: the CLI and text lane (PR #777: #700, #701, #607, #425), the ingest
-  follow-ups of #711 (one lane PR, Opus), the gate's wall time and tooling locks (#332),
-  the sweep's fixes (PR #779), the Leiden test fix (PR #778).
-- Next in F1: one test binary per crate (#332), one lint configuration (#166), #427's
-  small defects, #666 (nightly green on `main`), then the close (#429): Fable
-  retrospective, reorganization of code, tests, CI, process, agentic setup and work area.
-- The plan has no closed issue with an open box (all 733 audited today; `merge.sh` and
-  `publish.py` now refuse it).
-- Process (CLAUDE.md § 4, 2026-12-07): local first; each check as rarely as its cost
-  allows (light gate at the merge, slow checks in the long-run queue at any hour);
-  one review round, only must-fixes before merge; fixes go back to their author; one
-  lane per pull request; the speed regulated by the open defects found after merges.
+- `main` follows the newest green `dev` run (all platforms green on 2d2b5acb). Reporter
+  issues open: #710, #762 (missed mutants: the long-run queue), #769 (the input is fixed by
+  PR #775; closed by hand after a green fuzz run).
+- F1's code lanes are merged: planner (#669 parts 1–3 and leftovers: PRs #760, #761,
+  #772, #785), ingest (#711 slices 1–6 and its engine side: PRs #759, #775, #780, #788),
+  CLI and text (PR #777; #701, #424, #425 closed), gate speed (PR #784: lanes and a merge
+  tier). Their open boxes are follow-ups, previews and long runs.
+- In flight: the workspace's test and lint hygiene (one lane: #332 one test binary per
+  crate and one tier switch, #166 one lint configuration, #427's small defects).
+- Long-run queue (`/home/tux/graphlab/scratch/longrun/results.txt`): nightly sizes green on
+  dev (27 min); local fuzzing found two defects in 30 minutes (fixed in PR #788) and runs
+  the other targets in rotation; mutants wait until no lane needs the gate.
+- Next: #666 (nightly no-OOM green on `main`), then the F1 close (#429): the Fable
+  retrospective, then one reorganization of code, tests, CI, process, agentic setup and
+  work area, from the evidence collected in #429 and the memory note on the F1 close.
+- Process (CLAUDE.md § 4): local first; checks matched to the phase (tests of what changed;
+  a light merge gate on batches; slow checks in the long-run queue at any hour; the
+  strict set at milestone closes); one review round, only must-fixes before merge; fixes
+  back to the author; one lane per pull request; the speed regulated by open defects.
 
 ## Waiting on the owner's hands
 
