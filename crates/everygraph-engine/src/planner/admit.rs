@@ -21,7 +21,6 @@ use std::sync::Arc;
 use everygraph_core::{
     Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryKind, PROCESS_RESERVE, Pages,
 };
-
 use everygraph_kernels::operation::Counted;
 
 use super::{Band, Force, Held, Note, Plan, Refusal, Request, Shortfall, Way, plan};

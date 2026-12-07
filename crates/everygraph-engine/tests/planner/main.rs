@@ -1363,9 +1363,6 @@ fn build_keys(
     if !prefix.is_empty() {
         options.ids = options.ids.with_kind(KeyKind::Bytes);
     }
-    let input = BuildInput {
-        sample,
-        options,
-    };
+    let input = BuildInput { sample, options };
     (text, input)
 }

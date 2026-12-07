@@ -737,9 +737,16 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
     assert_eq!(session.raw_bytes(), Some(copy));
     assert_eq!(root.used(), baseline + copy);
     // The plan counts the copy at what it holds, not at what the statistics say: the
-    // same session runs on it at the budget named.
-    let (again, _) = call_with(&mut session, name(&r), raw_tier());
-    assert_eq!(again.unwrap(), expected);
+    // same session runs on it at the budget named, and at every larger budget.
+    let named = name(&r);
+    for budget in (named..=2 * named)
+        .step_by((named / 16) as usize)
+        .chain([named + 1])
+    {
+        let (again, _) = call_with(&mut session, budget, raw_tier());
+        assert_eq!(again.unwrap(), expected, "at {budget}");
+        assert_eq!(session.raw_bytes(), Some(copy), "at {budget}");
+    }
     drop(session);
     assert_eq!(root.used(), baseline);
 }

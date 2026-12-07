@@ -106,10 +106,7 @@ fn build_shaped(
     if text_keys {
         options.ids = options.ids.with_kind(KeyKind::Bytes);
     }
-    let input = BuildInput {
-        sample,
-        options,
-    };
+    let input = BuildInput { sample, options };
     (text, input)
 }
 
@@ -746,10 +743,7 @@ fn a_single_block_build_completes_at_its_least_and_no_lower() {
         for cores in [1, 8] {
             let mut options = everygraph_ingest::build::BuildOptions::new(graph, threads(cores));
             options.in_adjacency = false;
-            let input = BuildInput {
-                sample,
-                options,
-            };
+            let input = BuildInput { sample, options };
             let m = Machine {
                 cores: threads(cores),
                 ..machine()
