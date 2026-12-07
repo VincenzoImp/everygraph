@@ -855,11 +855,11 @@ fn call_on<S: everygraph_kernels::operation::Lists>(
 /// weight of each entry when it counts edges. Leiden's partition is not unique, so
 /// what is exact is checked: one community per node, numbered by its smallest node,
 /// each connected; the facts `communities` and `modularity` (recomputed by the oracle,
-/// at the resolution for modularity, at 1 for the Constant Potts Model); modularity not
-/// below that of the singletons when it is the objective; and, unless the call sets
-/// `deterministic` to false, the same bits on raw arrays at 1 thread and on the
-/// compressed lists at 4 threads with small chunks. Counting edges on a directed graph
-/// is declared unsupported.
+/// at the resolution for modularity, at 1 for the Constant Potts Model); and, unless
+/// the call sets `deterministic` to false, the same bits on raw arrays at 1 thread and
+/// on the compressed lists at 4 threads with small chunks. Counting edges on a directed
+/// graph is declared unsupported. Modularity is not compared with the singletons':
+/// nodes that decide together can end below it (#776).
 fn communities_of_the_registry(
     g: &everygraph_oracle::graph::Graph,
     resolution: f64,
@@ -945,13 +945,6 @@ fn communities_of_the_registry(
                 Some(Fact::Real(q)) if tol.close(q, want, p.n) => {}
                 q => return Err(format!("{what}: modularity {q:?}, the oracle's {want}")),
             }
-            let singletons: Vec<u32> = (0..p.n).collect();
-            let alone = reference::modularity(&p, &singletons, gamma, edges);
-            if !cpm && want < alone - 1e-12 {
-                return Err(format!(
-                    "{what}: modularity {want} below the singletons' {alone}"
-                ));
-            }
             seen.push((m, out.facts));
         }
         if call.deterministic() {
@@ -991,4 +984,27 @@ proptest::proptest! {
             proptest::prop_assert!(false, "{} ({} nodes, directed {}): {}", g.name, g.n, g.directed, e);
         }
     }
+}
+
+/// A star at a resolution where one leaf with the hub is the best partition: nodes of
+/// one sub-round decide together, so three leaves join the hub at once, a modularity
+/// below that of the singletons (−0.5158 against −0.5095 at γ = 1.834, issue #776).
+/// Neither mode promises the singletons' modularity; what is exact still holds.
+#[test]
+fn a_star_at_a_high_resolution_keeps_what_is_exact() {
+    use everygraph_oracle::generators::{Decorations, Family, GraphSpec, generate};
+    use everygraph_oracle::graph::{Duplicates, SelfLoops, Semantics};
+    let spec = GraphSpec {
+        name: "star".into(),
+        family: Family::Star { n: 10 },
+        directed: false,
+        decorations: Decorations::default(),
+        semantics: Semantics {
+            self_loops: SelfLoops::Drop,
+            duplicates: Duplicates::Collapse,
+        },
+        seed: 0,
+    };
+    let g = generate(&spec);
+    communities_of_the_registry(&g, 1.834_103_684_436_34, 2, 600).unwrap();
 }
