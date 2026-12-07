@@ -71,6 +71,9 @@ the faults no mutant couples to. The nightly run mutates the lines `dev` changed
 mutant of each product crate runs in the long-run queue and at each milestone close, and its report lists the
 missed mutants per crate, each killed by a new test or explained. Capacity arithmetic is
 mutated: a survivor that makes a reservation smaller than what it covers is a test gap.
+The heap tests a crate's mutants meet compare the ledger with the counting allocator of
+`everygraph-memtest`, included by `#[path]`: `everygraph-format`'s `tests/heap.rs`,
+`everygraph-ingest`'s `tests/heap_peak.rs` and `everygraph-community`'s `tests/heap.rs`.
 Arid code is excluded by a pattern with its reason in `.cargo/mutants.toml`, never by
 `#[mutants::skip]` in product code. The commands (`tools/mutants.sh`), the pinned version
 and the details are in `docs/checks.md`, "Mutation testing".

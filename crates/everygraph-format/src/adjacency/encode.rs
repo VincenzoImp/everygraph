@@ -135,7 +135,7 @@ pub fn encode(offsets: &[u64], targets: &[u32]) -> Result<Encoded, EncodeError> 
         nodes,
         last,
         byte_offsets[n],
-        block_starts(n, offsets.windows(2).map(|w| w[1] - w[0])),
+        block_starts(n, || offsets.windows(2).map(|w| w[1] - w[0])),
         EliasFano::new(&byte_offsets),
         EliasFano::new(offsets),
     );
@@ -147,21 +147,30 @@ pub fn encode(offsets: &[u64], targets: &[u32]) -> Result<Encoded, EncodeError> 
 
 /// The block directory of `n` lists of these degrees: greedy, node-aligned blocks of at
 /// most [`BLOCK_ENTRIES`] entries and [`BLOCK_NODES`] nodes; a longer list gets a block
-/// of its own.
-pub(crate) fn block_starts(n: usize, degrees: impl Iterator<Item = u64>) -> Vec<u32> {
-    let mut starts = vec![0];
+/// of its own. Two passes over the degrees, so that the vector holds its starts and no
+/// spare capacity ([`index_bytes_bound`](super::index_bytes_bound) counts them).
+pub(crate) fn block_starts<I: Iterator<Item = u64>>(n: usize, degrees: impl Fn() -> I) -> Vec<u32> {
+    let mut count = 0;
+    each_block_start(n, degrees(), |_| count += 1);
+    let mut starts = Vec::with_capacity(count);
+    each_block_start(n, degrees(), |start| starts.push(start));
+    starts
+}
+
+/// Calls `start` with each first node of a block of [`block_starts`], then with `n`.
+fn each_block_start(n: usize, degrees: impl Iterator<Item = u64>, mut start: impl FnMut(u32)) {
+    start(0);
     let (mut first, mut in_block) = (0, 0);
     for (v, degree) in degrees.enumerate() {
         if v > first && (in_block + degree > BLOCK_ENTRIES || v - first == BLOCK_NODES) {
-            starts.push(node_id(v));
+            start(node_id(v));
             (first, in_block) = (v, 0);
         }
         in_block += degree;
     }
     if n > 0 {
-        starts.push(node_id(n));
+        start(node_id(n));
     }
-    starts
 }
 
 #[cfg(test)]
@@ -178,7 +187,9 @@ mod tests {
             offsets.push(offsets.last().unwrap() + d);
         }
         let starts = |offsets: &[u64]| {
-            block_starts(offsets.len() - 1, offsets.windows(2).map(|w| w[1] - w[0]))
+            block_starts(offsets.len() - 1, || {
+                offsets.windows(2).map(|w| w[1] - w[0])
+            })
         };
         assert_eq!(starts(&offsets), vec![0, 1, 2, 4, 5, 6]);
         // Isolated nodes: blocks of BLOCK_NODES nodes.

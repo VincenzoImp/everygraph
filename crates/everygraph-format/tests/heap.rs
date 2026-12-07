@@ -59,14 +59,14 @@ static MEASURING: Mutex<()> = Mutex::new(());
 /// Runs `test` while it holds [`MEASURING`], on a pool of one thread that has begun: no
 /// other thread allocates while it counts, when the core is built with its `parallel`
 /// feature (the threads of a pool allocate when they start, and their queues when they
-/// grow).
-fn counted(test: impl FnOnce() + Send) {
+/// grow). Returns what `test` returns.
+fn counted<R: Send>(test: impl FnOnce() -> R + Send) -> R {
     let _measuring = MEASURING.lock().unwrap();
     par::with_threads(NonZeroUsize::MIN, || {
         par::for_each_range(1, NonZeroUsize::MIN, |_| {});
-        test();
+        test()
     })
-    .unwrap();
+    .unwrap()
 }
 
 /// What an operation may allocate without a reservation: small vectors of its control
@@ -429,27 +429,45 @@ fn the_digests_hold_a_hub_list_in_their_reservation() {
     });
 }
 
-/// An index built holds no more than its bound reserves, to within 4 KiB: on 8,000
-/// lists of more than half a block, each a block of its own, whose 9 bytes a block are
-/// 72,000 of the bound. (The builder holds up to a few hundred bytes past the bound,
-/// and up to about 1.3 KiB on 2^20 nodes without an edge.)
+/// An index built holds no more than [`index_bytes_bound`], which `finish` reserves: no
+/// byte beyond the ledger, on shapes whose blocks, select samples and padding each take
+/// their largest share of the bound (lists of more than half a block, each a block of
+/// its own; full blocks; nodes without an edge, blocks of 2^16 nodes; one list; mixed
+/// degrees).
 #[test]
-fn an_index_built_holds_its_bound_to_within_a_few_kib() {
-    counted(|| {
-        let (lists, degree) = (8000_u32, (1 << 15) + 1);
-        let (_, phases) = beyond_ledger(|memory| {
-            let mut builder = IndexBuilder::new(memory, lists).unwrap();
-            for _ in 0..lists {
-                builder
-                    .push(degree, u64::from(degree.div_ceil(4) + degree))
-                    .unwrap();
+fn an_index_built_holds_no_more_than_its_bound() {
+    const FULL: u32 = 1 << 16;
+    let shapes: [(&str, u32, fn(u32) -> u32); 7] = [
+        ("one list", 1, |_| 5),
+        ("64 full blocks", 64, |_| FULL),
+        ("200 lists of half a block and one", 200, |_| FULL / 2 + 1),
+        ("8000 lists of half a block and one", 8000, |_| FULL / 2 + 1),
+        ("2^20 nodes without an edge", 1 << 20, |_| 0),
+        ("2^17 + 3 nodes of degree 1", (1 << 17) + 3, |_| 1),
+        ("mixed degrees", 70_001, |v| {
+            (v * 7919) % 97 + u32::from(v % 1000 == 0) * FULL
+        }),
+    ];
+    let beyond = counted(|| {
+        let mut beyond = Vec::new();
+        for (shape, lists, degree) in shapes {
+            let (_, phases) = beyond_ledger(|memory| {
+                let mut builder = IndexBuilder::new(memory, lists).unwrap();
+                for v in 0..lists {
+                    let d = degree(v);
+                    builder.push(d, u64::from(d.div_ceil(4) + d)).unwrap();
+                }
+                // The measure of `finish` alone: the degrees and record ends are held.
+                counting::start();
+                builder.finish(false).unwrap()
+            });
+            if !phases.is_empty() {
+                beyond.push((shape, phases));
             }
-            builder.finish(false).unwrap()
-        });
-        for (phase, bytes) in phases {
-            assert!(bytes <= 4 << 10, "{bytes} B beyond the ledger in {phase:?}");
         }
+        beyond
     });
+    assert_eq!(beyond, [], "heap held beyond the ledger");
 }
 
 /// A parsed index holds its `heap_bytes` with many blocks too: 512 lists of more than
