@@ -873,3 +873,16 @@ fn a_kept_result_reads_no_raw_copy() {
     let p = planner::plan(&search(0, None, "out"), &g, &machine(), &ask).unwrap();
     assert_eq!((p.tier(), p.drops(Rep::Raw)), (Tier::Compressed, true));
 }
+
+/// A materialized view holds an offset of eight bytes for each node and one more, and
+/// four bytes for each entry. Work that reads its lists more than once gets it when it
+/// fits the room; other work gets a mask.
+#[test]
+fn a_view_is_materialized_for_more_than_one_pass_when_it_fits() {
+    use planner::ViewForm::{Mask, Materialized};
+    assert_eq!(planner::materialized_bytes(3, 5), 8 * 4 + 4 * 5);
+    let bytes = planner::materialized_bytes(1000, 4000);
+    assert_eq!(planner::view_form(2, 1000, 4000, bytes), Materialized);
+    assert_eq!(planner::view_form(2, 1000, 4000, bytes - 1), Mask);
+    assert_eq!(planner::view_form(1, 1000, 4000, bytes), Mask);
+}

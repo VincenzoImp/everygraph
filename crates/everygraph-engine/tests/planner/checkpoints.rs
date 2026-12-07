@@ -189,6 +189,14 @@ fn admitted(
     let estimate = out.as_ref().ok().and_then(|o| o.run.estimate);
     let out = out.map(|o| bits(&o));
     assert!(grant.peak() <= grant.plan().budget(), "{}", op.name());
+    // The peak of the grant is the peak of the run's budget and the open graph beside it.
+    let beside = s.graph().held;
+    assert_eq!(
+        grant.peak(),
+        grant.budget().peak() + beside,
+        "{}",
+        op.name()
+    );
     let other = other.into_inner().unwrap().map_or(0, |held| held.bytes());
     let seen = watch.seen.lock().unwrap().take();
     let counted = seen.map(|(held, _)| held - before - other);
