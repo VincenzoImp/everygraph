@@ -104,13 +104,14 @@ pub(crate) struct Shared {
 
 impl Shared {
     /// Opens the graph of `bytes` under `budget`: the file at `path`, open as `file`, or
-    /// a graph in memory.
+    /// a graph in memory. Its errors name `limit`, the budget as the caller gave it: the
+    /// ledger of a read is that less the reserve of its threads.
     pub(crate) fn open(
         bytes: Bytes,
         disk: Option<(PathBuf, File)>,
         budget: Arc<Budget>,
+        limit: u64,
     ) -> Result<Self, Fail> {
-        let limit = budget.limit();
         let memory = Memory::from(Arc::clone(&budget));
         let name = disk
             .as_ref()
@@ -299,25 +300,32 @@ pub(crate) struct Graph(pub(crate) Arc<Shared>);
 /// Opens the graph file at `path` with a budget of `memory` bytes.
 #[pyfunction]
 pub(crate) fn open(py: Python<'_>, path: PathBuf, memory: Option<u64>) -> PyResult<Graph> {
-    let opened = py.detach(|| open_path(&path, budget(memory.unwrap_or(NO_LIMIT))));
+    let limit = memory.unwrap_or(NO_LIMIT);
+    let opened = py.detach(|| open_path(&path, budget(limit), limit));
     opened
         .map(|s| Graph(Arc::new(s)))
         .map_err(|e| e.into_err(py))
 }
 
 /// Opens the graph file at `path`, mapped by its stable range (`docs/spec/eg-container.md`
-/// § 11), so that a commit by another writer never changes a mapped byte.
-pub(crate) fn open_path(path: &Path, budget: Arc<Budget>) -> Result<Shared, Fail> {
+/// § 11), so that a commit by another writer never changes a mapped byte; `limit` as
+/// [`Shared::open`].
+pub(crate) fn open_path(path: &Path, budget: Arc<Budget>, limit: u64) -> Result<Shared, Fail> {
     let (file, map) = everygraph_host::map(path).map_err(|e| match e {
         MapError::Io(e) => Fail::Os(e, path.display().to_string()),
-        MapError::Container(e) => error::open(path, e.into(), budget.limit()),
+        MapError::Container(e) => error::open(path, e.into(), limit),
     })?;
-    Shared::open(Bytes::File(map), Some((path.to_path_buf(), file)), budget)
+    Shared::open(
+        Bytes::File(map),
+        Some((path.to_path_buf(), file)),
+        budget,
+        limit,
+    )
 }
 
-/// A graph of the bytes `bytes`, built in memory.
-pub(crate) fn in_memory(bytes: Vec<u8>, budget: Arc<Budget>) -> Result<Shared, Fail> {
-    Shared::open(Bytes::Memory(MemorySource::new(bytes)), None, budget)
+/// A graph of the bytes `bytes`, built in memory; `limit` as [`Shared::open`].
+pub(crate) fn in_memory(bytes: Vec<u8>, budget: Arc<Budget>, limit: u64) -> Result<Shared, Fail> {
+    Shared::open(Bytes::Memory(MemorySource::new(bytes)), None, budget, limit)
 }
 
 /// The session of a graph, lent to one call at a time: a call on another Python thread

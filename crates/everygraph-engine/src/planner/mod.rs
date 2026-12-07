@@ -90,7 +90,10 @@
 //! reaches the checkpoint as surely as an admitted plan runs. A plan with a checkpoint
 //! ahead and a holder of no bound goes to its checkpoint too, whatever its peak: what it
 //! needs is not known before. A run that goes to its checkpoint keeps nothing beside it:
-//! its session drops what the run does not read. A call whose entry declares no
+//! its session drops what the run does not read. A run whose plan fits keeps what fits
+//! beside it; when it then counts more than its entry bounds (statistics that lie) and
+//! is refused at its checkpoint, its session drops what it kept beside the run, and the
+//! refusal names the smallest budget of the run alone. A call whose entry declares no
 //! checkpoint has no band in between: it is refused before any work. [`Plan::admit`]
 //! takes what an admitted plan may hold from the process's ledger, in one reservation,
 //! and the checkpoint lowers it to the plan of what the run counted.
@@ -128,7 +131,7 @@ pub use admit::{Grant, process_ledger};
 pub use build::{BuildInput, BuildPlan, BuildSite, Checkpoint, build};
 use cost::Supplies;
 pub use cost::advice;
-pub use document::rounded;
+pub use document::{rounded, rounded_down};
 
 use crate::hints::Hints;
 use crate::represent;
@@ -1697,6 +1700,20 @@ impl Plan {
     #[must_use]
     pub fn drops(&self, rep: Rep) -> bool {
         self.drops.contains(&rep)
+    }
+
+    /// Whether the run reads what its session keeps of `rep`: the raw copy it runs on,
+    /// the in-lists or the projection it takes from the session. What the session keeps
+    /// and the run neither reads nor drops is counted beside the run.
+    #[must_use]
+    pub fn reads_kept(&self, rep: Rep) -> bool {
+        !self.graph.kept
+            && match rep {
+                Rep::Raw => self.tier == Tier::Raw && !self.build_raw,
+                Rep::InLists => self.supplies.inn == Some(Supply::Held),
+                Rep::Projection => self.supplies.projection == Some(Supply::Held),
+                Rep::Degrees | Rep::Events | Rep::Property => false,
+            }
     }
 
     /// Whether the run serves the result the file keeps instead of computing it.

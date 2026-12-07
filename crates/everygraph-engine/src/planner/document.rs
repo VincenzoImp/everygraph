@@ -29,18 +29,31 @@ pub(super) fn to_f64(x: u64) -> f64 {
     x
 }
 
-/// A budget rounded up to a value that can be typed (P-14): a multiple of 1 GB from
-/// 4 GB, of 0.5 GB from 1 GB, of 100 MB from 100 MB; below, two significant digits.
-/// Two budgets that round to one value are one way forward.
-#[must_use]
-pub fn rounded(bytes: u64) -> u64 {
-    let step = match bytes {
+/// The step between two budgets that can be typed (P-14), at `bytes`: 1 GB from 4 GB,
+/// 0.5 GB from 1 GB, 100 MB from 100 MB; below, two significant digits.
+fn step(bytes: u64) -> u64 {
+    match bytes {
         b if b < 100_000_000 => 10_u64.pow(b.max(1).ilog10().saturating_sub(1)),
         b if b < 1_000_000_000 => 100_000_000,
         b if b < 4_000_000_000 => 500_000_000,
         _ => 1_000_000_000,
-    };
+    }
+}
+
+/// A budget rounded up to a value that can be typed (P-14): a multiple of its
+/// [`step`]. Two budgets that round to one value are one way forward.
+#[must_use]
+pub fn rounded(bytes: u64) -> u64 {
+    let step = step(bytes);
     bytes.max(1).div_ceil(step).saturating_mul(step)
+}
+
+/// Memory that is there, rounded down to a value that can be typed: the largest
+/// multiple of its [`step`] within `bytes`, so a budget of it is never more than there
+/// is.
+#[must_use]
+pub fn rounded_down(bytes: u64) -> u64 {
+    bytes / step(bytes) * step(bytes)
 }
 
 pub(super) fn origin(o: Origin) -> &'static str {

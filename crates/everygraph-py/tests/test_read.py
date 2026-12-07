@@ -737,22 +737,95 @@ def test_a_compressed_read_decides_its_output_once_before_its_plan(tmp_path):
     assert g.file == tmp_path / "high.eg" and eg.open(g.file).num_edges == 36_000
 
 
-def test_the_result_of_a_read_compares_its_peak_with_what_the_plan_counted_for_it(tmp_path):
+def test_the_result_of_a_read_compares_its_peak_with_what_the_read_builds(tmp_path):
     """P-9: the estimate and the actual of a read's peak count the same memory, the
-    build's own budget: the plan's peak less the memory outside the ledger, against the
-    most that budget held. The plan's own figure counts the memory outside the ledger
-    too, at least the process's 16 MiB, which no ledger measures."""
+    build's own budget. The estimate is what the build's plans counted for that budget
+    once the build counted (the most it held at its last cut, or what the plan made there
+    counts ahead), not the budget: the same bytes at 200 MB and at 2 GB, where the build
+    holds the same bytes, never below the peak, and below the budget less the memory
+    outside the ledger, which the plan's own figure counts."""
     path = write_edges(tmp_path / "e.csv", [(i, (i * 7) % 500) for i in range(1, 5000)])
-    events = []
-    eg.read(path, out=tmp_path / "e.eg", memory="200MB", progress=events.append)
-    plan, result = events[0]["plan"], events[-1]
-    error = result["estimate_error"]["peak_memory_bytes"]
-    whole = plan["estimate"]["peak_memory_bytes"]["value"]
-    assert whole == 200_000_000
-    estimate = error["absolute"] + result["peak_memory_bytes"]
-    assert 0 < result["peak_memory_bytes"] <= estimate <= whole - 16 * 2**20
-    assert error["relative"] == pytest.approx((result["peak_memory_bytes"] - estimate) / result["peak_memory_bytes"])
-    # On more threads, more memory is outside the ledger.
-    eg.read(path, out=tmp_path / "f.eg", memory="200MB", threads=1, progress=events.append)
-    one = events[-1]["estimate_error"]["peak_memory_bytes"]["absolute"] + events[-1]["peak_memory_bytes"]
-    assert estimate <= one <= whole - 16 * 2**20
+    figures = {}
+    for memory, whole in (("200MB", 200_000_000), ("2GB", 2_000_000_000)):
+        for threads in (1, 4):
+            events = []
+            eg.read(path, out=tmp_path / f"{memory}-{threads}.eg", memory=memory, threads=threads,
+                    progress=events.append)
+            plan, result = events[0]["plan"], events[-1]
+            error = result["estimate_error"]["peak_memory_bytes"]
+            assert plan["estimate"]["peak_memory_bytes"]["value"] == whole
+            peak = result["peak_memory_bytes"]
+            estimate = error["absolute"] + peak
+            # On more threads, more memory is outside the ledger.
+            ledger = whole - (16 + 2 * threads) * 2**20
+            assert 0 < peak <= estimate < ledger, (memory, threads)
+            assert error["relative"] == pytest.approx((peak - estimate) / peak)
+            figures[memory, threads] = (peak, estimate)
+    for threads in (1, 4):
+        assert figures["200MB", threads] == figures["2GB", threads], threads
+
+
+def test_a_served_read_that_cannot_open_its_file_offers_the_same_read(tmp_path):
+    """A read that its graph file serves, in a budget that does not hold the open graph:
+    the error names the budget as it was given, not the 0 B that the reserve of its
+    threads leaves, and its way forward is the same read with more memory, `out` and
+    every option included, which then opens the file. Swept from the reserve of the
+    process to the first budget that opens the file; every larger budget opens it."""
+    path = write_edges(tmp_path / "e.csv", [(i, (i * 7) % 5000) for i in range(1, 50_000)])
+    out = tmp_path / "e.eg"
+    eg.read(path, out=out, directed=True, duplicates="collapse", progress=False)
+    stamp = out.stat().st_mtime_ns
+    asked = dict(out=out, directed=True, duplicates="collapse")
+    call = f'eg.read("{path}", directed=True, duplicates="collapse", out="{out}", memory='
+    for threads in (1, 4):
+        reserve = (16 + 2 * threads) * 2**20
+        budgets, opened = [reserve - 1, reserve, reserve + 1], None
+        while opened is None:
+            budget = budgets.pop(0)
+            events = []
+            try:
+                g = eg.read(path, **asked, memory=budget, threads=threads, progress=events.append)
+            except eg.InsufficientBudget as e:
+                assert [ev["event"] for ev in events] == ["error"], "no plan was sent"
+                assert e.budget_bytes == budget and f"the budget is {eg._native.size(budget)}." in str(e)
+                assert "the budget is 0 B" not in str(e)
+                way = e.ways_forward[0]
+                assert way.python.startswith(call) and way.note.startswith("at least this"), str(e)
+                assert budget < way.needs_bytes
+                assert max(len(line) for line in str(e).splitlines()[:2]) <= 80
+                budgets.append(way.needs_bytes)
+            else:
+                opened = budget
+                assert g._info["cached"] and g.num_nodes == 50_000
+        assert opened > reserve + 1, "the file opened at the reserve"
+        for budget in (opened + 1, opened + 4096, 2 * opened, 10**9):
+            assert eg.read(path, **asked, memory=budget, threads=threads, progress=False)._info["cached"]
+    assert out.stat().st_mtime_ns == stamp
+
+
+def test_a_slow_served_read_prints_its_kept_phases_then_its_notice(tmp_path, capsys, monkeypatch):
+    """A read that its graph file serves and that takes `T_PLAN` or more prints what
+    every operation that long prints, in its order: the summary of its input, the line of
+    each phase (here kept), then its notice. A quick one holds the lines back."""
+    from everygraph import _graph
+
+    path = write_edges(tmp_path / "e.csv", [(1, 2), (2, 3)])
+    eg.read(path, out=tmp_path / "e.eg", progress=False)
+    capsys.readouterr()
+    eg.read(path, out=tmp_path / "e.eg")
+    quick = capsys.readouterr().err.splitlines()
+    assert not any(line.split()[-1:] == ["kept"] for line in quick), quick
+    assert "e.eg is up to date with e.csv: opened, not rebuilt." in quick
+    # The opening takes 6 s by the clock of the read.
+    ticks = iter((100.0, 106.0))
+    monkeypatch.setattr(_graph, "_clock", lambda: next(ticks))
+    eg.read(path, out=tmp_path / "e.eg")
+    lines = capsys.readouterr().err.splitlines()
+    phases = ["reading", "identifiers", "building", "checking"]
+    at = [next(i for i, line in enumerate(lines) if line.startswith("  ids       "))]
+    kept = [line for line in lines if line.split()[-1:] == ["kept"]]
+    assert [line.split()[0] for line in kept] == phases, lines
+    at += [lines.index(line) for line in kept]
+    at.append(lines.index("e.eg is up to date with e.csv: opened, not rebuilt."))
+    assert at == sorted(at), lines
+    assert lines[-1].startswith("  reopen later: eg.open(")

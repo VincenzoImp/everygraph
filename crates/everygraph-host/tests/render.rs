@@ -540,6 +540,11 @@ Nothing was changed.
 /// than 100 MB is offered a budget it has, at least the reserve of the process and one
 /// thread, and is told the machine the budget needs only when it has less than that. A
 /// container of 19 MiB is offered `--memory 19MB`, not `--memory 100MB`.
+///
+/// And the way `what is free now` is never false: its budget is what is free, rounded
+/// down to the nearest budget that can be typed, never more than is free; with less free
+/// than the reserve of the process and one thread the way is the least offered, and says
+/// so.
 #[test]
 fn no_way_forward_offers_a_budget_above_the_machine() {
     let offered = |text: &str| {
@@ -547,11 +552,15 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
         let way = ways
             .lines()
             .find(|l| l.trim_start().starts_with("--memory "))?;
-        parse_size(way.split_whitespace().nth(1)?)
+        let note = way.split_whitespace().skip(2).collect::<Vec<_>>().join(" ");
+        Some((parse_size(way.split_whitespace().nth(1)?)?, note))
     };
-    let mut ways = [0, 0];
+    let least = reserve(1, 0, 0);
+    // The least budget offered on a small machine, as it is typed.
+    let small = |bound: u64| parse_size(&typed(bound.max(least))).unwrap();
+    let (mut ways, mut free_now) = ([0, 0], [0, 0]);
     for machine in (0..40).map(|i| (1_000_000_u64 << (i / 4)) + 77_777 * i) {
-        for free in [0, machine / 3, machine] {
+        for free in [0, machine / 3, machine - machine / 9, machine] {
             let refused = Shortfall {
                 subject: "info",
                 step: "adjacency index",
@@ -564,33 +573,68 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
                 when: None,
                 default: None,
             };
+            let message = message::budget(Surface::Command, &refused, &Call::default());
+            let text = plain(&message, Surface::Command, 80);
+            let small_here = small(free / 2 + refused.needs);
+            match offered(&text) {
+                Some((budget, note)) => {
+                    assert!(
+                        budget <= machine && budget >= small_here,
+                        "{machine}: {text}"
+                    );
+                    assert_eq!(note, "at least this; the whole run may need more");
+                    ways[0] += 1;
+                }
+                // Only a machine that does not have that budget.
+                None => {
+                    assert!(text.contains("a machine with at least "), "{text}");
+                    assert!(machine < small_here, "{machine}: {text}");
+                    ways[1] += 1;
+                }
+            }
             let above = message::budget_above_machine("--memory 2GB", 2 << 30, machine, free, 0);
-            for (message, bound) in [
-                (
-                    message::budget(Surface::Command, &refused, &Call::default()),
-                    free / 2 + refused.needs,
-                ),
-                (above, free),
-            ] {
-                // The least budget offered on a small machine, as it is typed.
-                let small = parse_size(&typed(bound.max(reserve(1, 0, 0)))).unwrap();
-                let text = plain(&message, Surface::Command, 80);
-                match offered(&text) {
-                    Some(budget) => {
-                        assert!(budget <= machine && budget >= small, "{machine}: {text}");
-                        ways[0] += 1;
-                    }
-                    // Only a machine that does not have that budget.
-                    None => {
-                        assert!(text.contains("a machine with at least "), "{text}");
-                        assert!(machine < small, "{machine}: {text}");
-                        ways[1] += 1;
-                    }
+            let text = plain(&above, Surface::Command, 80);
+            match offered(&text) {
+                Some((budget, note)) if note == "what is free now" => {
+                    // The next budget that can be typed is more than is free.
+                    let next = parse_size(&typed(budget + 1)).unwrap();
+                    assert!(
+                        least <= budget && budget <= free && free < next,
+                        "{free} free of {machine}: {text}"
+                    );
+                    free_now[0] += 1;
+                }
+                // Less is free than any budget that works holds: a least, within the
+                // machine.
+                Some((budget, note)) => {
+                    assert_eq!(note, "at least this; the whole run may need more");
+                    assert!(free < small(0), "{free} free of {machine}: {text}");
+                    assert!(
+                        small(0) <= budget && budget <= machine,
+                        "{free} free of {machine}: {text}"
+                    );
+                    free_now[1] += 1;
+                }
+                None => {
+                    assert!(text.contains("a machine with at least "), "{text}");
+                    assert!(machine < small(0), "{machine}: {text}");
+                    ways[1] += 1;
                 }
             }
         }
     }
     assert!(ways[0] > 0 && ways[1] > 0, "{ways:?}");
+    assert!(free_now[0] > 0 && free_now[1] > 0, "{free_now:?}");
+    // A container of 8 GiB with 8.1 GB free: 9 GB, the figure rounded up, is more than
+    // the container has, and was offered as "a machine with at least 9.0 GB".
+    let gib = 1_u64 << 30;
+    let above = message::budget_above_machine("--memory 80GB", 80 * gib, 8 * gib, 8_100_000_000, 0);
+    let text = plain(&above, Surface::Command, 80);
+    assert!(
+        text.contains("\n    --memory 8GB            what is free now\n"),
+        "{text}"
+    );
+    // A container of 19 MiB with 18 MiB free: 19 MB is not free.
     let mib = 1 << 20;
     let above = message::budget_above_machine("--memory 30MB", 30_000_000, 19 * mib, 18 * mib, 0);
     assert_eq!(
@@ -600,7 +644,7 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
   --memory 30MB asks for 30.0 MB; this machine has 20 MB of memory in all.
 
   Ways forward:
-    --memory 19MB           what is free now
+    --memory 19MB           at least this; the whole run may need more
     leave out --memory      the default: 0 B now
 
 Nothing was changed.

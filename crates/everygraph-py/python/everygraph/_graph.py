@@ -198,11 +198,13 @@ def read(
         "ids": ids,
     }
     machine = _machine()
-    call = f"eg.read({str(data)!r})"
-    # A read that fails before its input is understood has no job, and sends no event.
+    # A read that fails before its input is understood has no job, and sends no event;
+    # the ways forward of a later error write the call with the arguments that say where
+    # the graph goes and what it holds.
+    call = f"eg.read({json.dumps(str(data))})"
     events: Progress | None = None
     try:
-        job = _native.inspect(str(path), **asked)
+        job, call = _native.inspect(str(path), **asked)
         events = Progress("ingest", _READ_PHASES, job, progress)
         began = _clock()
         with _stopping(events, "run the same call again", "nothing: no graph was made"):

@@ -264,6 +264,20 @@ impl Session {
         }
     }
 
+    /// Drops what it keeps beside the run of `plan`: every representation the run does
+    /// not read.
+    fn drop_beside(&mut self, plan: &planner::Plan) {
+        if !plan.reads_kept(Rep::Raw) {
+            self.raw = None;
+        }
+        if !plan.reads_kept(Rep::InLists) {
+            self.inn = None;
+        }
+        if !plan.reads_kept(Rep::Projection) {
+            self.projection = None;
+        }
+    }
+
     /// Which representations it keeps: the raw copy, the in-lists, the projection.
     fn keeps(&self) -> [bool; 3] {
         [
@@ -311,7 +325,9 @@ impl Session {
 ///
 /// A run that fails, at its checkpoint or at any reservation that is refused, or that
 /// panics, leaves no trace: the session drops what the run built, so the ledger holds
-/// what it held before the call once the caller drops its grant.
+/// what it held before the call once the caller drops its grant. A run refused at its
+/// checkpoint also drops what the session kept beside it, which the budget its refusal
+/// names does not count.
 ///
 /// # Errors
 ///
@@ -382,9 +398,19 @@ pub fn execute_then<S: ByteSource + Sync, T>(
             }
             begin(p);
         };
-        // A run that did not fit with what it counted is refused at its checkpoint.
-        let ran = compute(plan, lists, memory, session, &mut began, clock, &gate)
-            .map_err(|e| gate.refusal().map_or(e, RunError::Refused))?;
+        // A run that did not fit with what it counted is refused at its checkpoint, and
+        // its session drops what it kept beside the run: the budget the refusal names
+        // counts none of it.
+        let ran = match compute(plan, lists, memory, session, &mut began, clock, &gate) {
+            Ok(ran) => ran,
+            Err(e) => {
+                let Some(refusal) = gate.refusal() else {
+                    return Err(e);
+                };
+                session.drop_beside(plan);
+                return Err(RunError::Refused(refusal));
+            }
+        };
         // The estimate counts what the peak of the run's budget measures (P-9).
         let estimate = gate.counted.get().unwrap_or(plan).run_bytes();
         let shape = Shape {
@@ -458,11 +484,24 @@ impl Checkpoint for Gate<'_> {
     /// When the plan of the run with what it counted fits, lowers the run's claim to
     /// it. When it does not, the error says by how much: the engine reports the plan's
     /// refusal in its place.
+    ///
+    /// The run is planned beside all that its session keeps: a run under way drops
+    /// nothing, and the budget of its own ledger was set when it was admitted. A run
+    /// that does not fit there is refused, and its session then drops what it kept
+    /// beside the run. So the refusal is that of the run alone, with the exact smallest
+    /// budget. Where the run alone fits the budget, only a count above the entry's bound
+    /// brought it here (statistics that lie): the refusal is that of the run beside what
+    /// was kept, a budget that works.
     fn reached(&self, counted: &[(&'static str, u64)]) -> Result<(), InsufficientBudget> {
         let mut first = false;
         let exact = self.counted.get_or_init(|| {
             first = true;
-            self.plan.counted(counted)
+            let beside = self.plan.counted(counted);
+            if beside.fits() {
+                return beside;
+            }
+            let alone = self.plan.counted_alone(counted);
+            if alone.fits() { beside } else { alone }
         });
         debug_assert!(
             first || exact.counts() == Some(counted),

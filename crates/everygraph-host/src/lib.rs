@@ -342,10 +342,11 @@ impl<'a, S: ByteSource + Sync> Parts<'a, S> {
 
     /// The same parts, of a graph opened for this one call in `budget`: its plan counts
     /// the most `budget` held so far, the opening of the graph included
-    /// ([`planner::Graph::opened`]), and as held for the whole call
+    /// ([`planner::Graph::opened`]), as held for the whole call
     /// ([`planner::Graph::held`]) all it holds now, the graph's and what the caller holds
-    /// beside it, and `after` bytes more that the caller takes in the same ledger once
-    /// the run is done (the rows it prints): admission leaves them free.
+    /// beside it, and in a stage after the run ([`Request::after`]) `after` bytes more
+    /// that the caller takes in the same ledger once the run is done and its grant is
+    /// dropped (the rows it prints).
     #[must_use]
     pub fn one_call(self, budget: &'a Budget, after: u64) -> Self {
         Self {
@@ -390,7 +391,7 @@ impl<'a, S: ByteSource + Sync> Parts<'a, S> {
         &self,
         op: &Call,
         session: &Session,
-        request: Request,
+        mut request: Request,
         (root, own): (&Budget, u64),
         machine: &Machine,
     ) -> Result<Plan, PlanError> {
@@ -403,7 +404,8 @@ impl<'a, S: ByteSource + Sync> Parts<'a, S> {
         match self.call {
             Some((budget, after)) => {
                 facts.opened = budget.peak();
-                facts.held = budget.used() + after;
+                facts.held = budget.used();
+                request.after = after;
             }
             None => facts.held += self.held(),
         }

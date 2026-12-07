@@ -7,7 +7,10 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
-use everygraph_core::{Budget, Memory, MemoryProbe, SystemMemory};
+use everygraph_core::{
+    Budget, InsufficientBudget, Memory, MemoryProbe, PROCESS_ITSELF, SystemMemory,
+};
+use everygraph_host::message::default_zero;
 use everygraph_io::SystemMemoryProbe;
 
 use crate::args::{Common, Given};
@@ -22,18 +25,16 @@ pub(crate) const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 /// The accountant of an operation under a budget of `bytes` on `threads` threads, with
 /// files of `mapped` bytes mapped: the budget less the reserve (`docs/ux-contract.md`
 /// P-21), so that the process stays within the budget, not only the ledger.
-pub(crate) fn memory(bytes: u64, threads: NonZeroUsize, mapped: u64) -> Memory {
-    budgeted(bytes, threads, mapped).1
+fn memory(bytes: u64, threads: NonZeroUsize, mapped: u64) -> Memory {
+    let ledger = everygraph_core::ledger_within(bytes, threads.get(), mapped);
+    Memory::from(Arc::new(
+        Budget::new(ledger).with_pages(everygraph_io::PAGES),
+    ))
 }
 
-/// The ledger of an operation, as [`memory`] makes it, for its report, and its
-/// accountant.
-pub(crate) fn budgeted(bytes: u64, threads: NonZeroUsize, mapped: u64) -> (Arc<Budget>, Memory) {
-    let ledger = everygraph_core::ledger_within(bytes, threads.get(), mapped);
-    let budget = Arc::new(Budget::new(ledger).with_pages(everygraph_io::PAGES));
-    let memory = Memory::from(Arc::clone(&budget));
-    (budget, memory)
-}
+/// What a step of a command may not pass: its budget, and the machine's memory in all,
+/// if known. A refusal names the first, and offers no budget above the second (P-16).
+pub(crate) type Limits = (u64, Option<u64>);
 
 /// Bytes of the file at `path`, as a map of it would hold; 0 when it cannot be read.
 pub(crate) fn file_bytes(path: &Path) -> u64 {
@@ -82,6 +83,35 @@ impl Machine {
             (Some(given), _) => given.bytes,
             (None, memory) => memory.map_or(UNKNOWN_FREE_BUDGET, |m| m.default_budget(threads)),
         })
+    }
+
+    /// The budget of `common` and the accountant of a command under it on `threads`
+    /// threads, with the file at `path` mapped ([`memory`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Machine::budget`]. A budget below the reserve of the command leaves its
+    /// ledger nothing: it is refused first with that reserve, the exact figure, as `run`
+    /// refuses a budget below the process's part (E11 of `design/preview/explain.md`).
+    pub(crate) fn accountant(
+        &self,
+        common: &Common,
+        threads: NonZeroUsize,
+        path: &Path,
+    ) -> Result<(u64, Memory), Failure> {
+        let budget = self.budget(common)?;
+        let mapped = file_bytes(path);
+        let reserve = everygraph_core::reserve(threads.get(), mapped, 0);
+        if budget < reserve {
+            let refused = InsufficientBudget::new(PROCESS_ITSELF, reserve, budget);
+            let default = (common.memory.is_none())
+                .then_some(self.memory)
+                .flatten()
+                .and_then(|m| default_zero(&m, threads.get()));
+            let failure = failure::process(budget, self.total(), &refused, default.as_deref());
+            return Err(failure.on_existing_file());
+        }
+        Ok((budget, memory(budget, threads, mapped)))
     }
 
     /// The threads of `common`: `--threads`, or one per physical core (A5 of

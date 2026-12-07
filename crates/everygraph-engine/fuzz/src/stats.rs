@@ -11,9 +11,16 @@
 //! lie fails the target too.
 //!
 //! The input: the nodes; flags (directed, the file holds its in-adjacency, the
-//! statistics lie, the budget is the smallest named or twice it); 12 bytes of the size
-//! the lie gives the in-lists; 16 bytes of the degrees of the lie, the profile of another
-//! graph of the same nodes and entries; then the pairs of the graph, two bytes each.
+//! statistics lie, the budget is the smallest named or twice it, the graph has a hub,
+//! the lie is flat); 12 bytes of the size the lie gives the in-lists; 16 bytes of the
+//! degrees of the lie, the profile of another graph of the same nodes and entries; then
+//! the pairs of the graph, two bytes each.
+//!
+//! A hub is a node with more neighbours than a reader's batch holds
+//! (`Settings::batch_entries`), and a flat lie gives every node the same degree: the
+//! plan then counts no reader's buffer for the long list, and the kernel's own
+//! reservation for it is refused (`edge_map`'s conversions of a refused reservation).
+//! Without a hub the longest list of 48 nodes changes no holder of a plan.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -42,7 +49,7 @@ pub const TARGET: Target = Target {
     },
     heap: Linear {
         per_byte: 4096,
-        fixed: 16 << 20,
+        fixed: 64 << 20,
     },
     file: None,
 };
@@ -61,6 +68,14 @@ const IN: [&str; 3] = [
     "adjacency.in.stats",
 ];
 
+/// The neighbours of a hub: from the entries of a reader's batch
+/// (`Settings::batch_entries`), in steps that the last byte of the lie's degrees counts,
+/// up to a list whose buffer is well above the room that the upper bounds of a plan
+/// leave. In between are the sizes at which the buffer still fits and takes the room of
+/// a later holder.
+const HUB: u32 = 8192;
+const HUB_STEP: u32 = 256;
+
 /// A budget for a call whose plan has no bound.
 const UNBOUNDED: u64 = 64 << 20;
 
@@ -74,6 +89,8 @@ struct Case<'a> {
     in_file: bool,
     lies: bool,
     twice: bool,
+    /// The lie gives every node the same degree, as near as the entries allow.
+    flat: bool,
     in_lists: &'a [u8],
     degrees: &'a [u8],
 }
@@ -83,9 +100,21 @@ impl<'a> Case<'a> {
         let (&[nodes, flags], rest) = bytes.split_first_chunk::<2>()?;
         let (in_lists, rest) = rest.split_at_checked(12)?;
         let (degrees, pairs) = rest.split_at_checked(16)?;
-        let n = 2 + u32::from(nodes % 47);
+        let hub = if flags & 16 == 0 {
+            0
+        } else {
+            HUB + HUB_STEP * u32::from(degrees[15])
+        };
+        let n = 2 + u32::from(nodes % 47) + hub;
         let directed = flags & 1 != 0;
         let mut lists = vec![Vec::new(); n as usize];
+        // The neighbours of the hub, node 0, are the nodes past those of the pairs.
+        for v in n - hub..n {
+            lists[0].push(v);
+            if !directed {
+                lists[v as usize].push(0);
+            }
+        }
         for p in pairs.as_chunks::<2>().0 {
             let (u, v) = (u32::from(p[0]) % n, u32::from(p[1]) % n);
             lists[u as usize].push(v);
@@ -103,6 +132,7 @@ impl<'a> Case<'a> {
             in_file: directed && flags & 2 != 0,
             lies: flags & 4 != 0,
             twice: flags & 8 != 0,
+            flat: flags & 32 != 0,
             in_lists,
             degrees,
         })
@@ -147,6 +177,12 @@ impl<'a> Case<'a> {
         let n = u64::from(nodes);
         let mut degrees = vec![0_u64; nodes as usize];
         let mut left = entries;
+        if self.flat {
+            for (v, d) in (0..).zip(&mut degrees) {
+                *d = entries / n + u64::from(v < entries % n);
+            }
+            left = 0;
+        }
         for &b in self.degrees {
             let d = &mut degrees[usize::from(b) % nodes as usize];
             let more = (1 + u64::from(b >> 5)).min(n - *d).min(left);

@@ -193,15 +193,32 @@ impl Plan {
     /// nothing. A count below a holder's least counts as its least. The plan fits, or is
     /// the refusal at the checkpoint, with the exact smallest budget.
     #[must_use]
+    pub fn counted(&self, counted: &[(&'static str, u64)]) -> Self {
+        self.counted_beside(counted, self.held())
+    }
+
+    /// [`counted`](Self::counted), for the session of a run that is refused there: it
+    /// has dropped what it kept beside the run, and keeps what the run reads. The
+    /// refusal of this plan names the smallest budget of the same call, which the
+    /// session then runs in.
+    #[must_use]
+    pub(crate) fn counted_alone(&self, counted: &[(&'static str, u64)]) -> Self {
+        let mut held = self.held();
+        held.retain(|h| self.reads_kept(h.rep));
+        self.counted_beside(counted, held)
+    }
+
+    /// The plan of the run at its checkpoint with what it `counted`, beside what its
+    /// session keeps, `held`.
     #[expect(
         clippy::iter_cloned_collect,
         reason = "a name and a count for each holder the kernel counted: a handful"
     )]
-    pub fn counted(&self, counted: &[(&'static str, u64)]) -> Self {
+    fn counted_beside(&self, counted: &[(&'static str, u64)], held: Vec<Held>) -> Self {
         let request = Request {
             memory: Some((self.budget, self.budget_from)),
             room: None,
-            held: self.held(),
+            held,
             counted: Some(Counted {
                 holders: counted.iter().copied().collect(),
                 window: self.window,

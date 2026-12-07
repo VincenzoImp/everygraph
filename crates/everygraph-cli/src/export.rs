@@ -21,7 +21,7 @@ use crate::args::Common;
 use crate::failure::{self, Failure, usage};
 use crate::graph;
 use crate::ingest::is_graph;
-use crate::machine::{self, Machine};
+use crate::machine::{Limits, Machine};
 use crate::progress::{self, Lines};
 use crate::render::{counted, size};
 use crate::table::{self, Nodes};
@@ -83,14 +83,10 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
         return Err(failure::output_exists(out, is_graph(out)));
     }
     let machine = Machine::probe();
-    let budget = machine.budget(common)?;
-    let memory = machine::memory(budget, machine.threads(common), machine::file_bytes(path));
-    let graph = graph::open(path, &memory, budget)?;
-    let nodes = Nodes::new(
-        graph
-            .dictionary(&memory)
-            .map_err(|e| failure::corrupt(path, &e))?,
-    );
+    let (budget, memory) = machine.accountant(common, machine.threads(common), path)?;
+    let limits = (budget, machine.total());
+    let graph = graph::open(path, &memory, limits)?;
+    let nodes = Nodes::new(graph::dictionary(&graph, path, &memory, limits)?);
     if topology {
         let _ = writeln!(
             io::stderr(),
@@ -113,7 +109,7 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
             &adjacency,
             graph.directed(),
             &nodes,
-            &memory,
+            (&memory, limits),
             writer,
             (path, out),
         )?;
@@ -153,13 +149,13 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
 /// graph each pair is in both lists and is written once, from its smaller node.
 ///
 /// A batch decodes at most [`BATCH_ENTRIES`] lists, and its buffer, which a long list
-/// grows past [`BATCH_ENTRIES`] entries, is reserved in `memory`. The rows go to `writer`
-/// [`BATCH_ENTRIES`] at a time.
+/// grows past [`BATCH_ENTRIES`] entries, is reserved in `memory`, within `limits`. The
+/// rows go to `writer` [`BATCH_ENTRIES`] at a time.
 fn pairs<S: everygraph_core::ByteSource>(
     adjacency: &Adjacency<'_>,
     directed: bool,
     nodes: &Nodes<'_, S>,
-    memory: &Memory,
+    (memory, limits): (&Memory, Limits),
     writer: &mut TableWriter,
     (graph, out): (&Path, &Path),
 ) -> Result<u64, Failure> {
@@ -189,7 +185,7 @@ fn pairs<S: everygraph_core::ByteSource>(
             // The old buffers go first: a decode overwrites them.
             batch.shrink_to(0, 0);
             held.try_resize(Batch::bytes_for(entries, BATCH_ENTRIES) as u64)
-                .map_err(|e| failure::memory("The export", memory.available(), &e))?;
+                .map_err(|e| failure::memory("The export", limits, &e))?;
             batch.reserve(entries, BATCH_ENTRIES);
         }
         next = adjacency

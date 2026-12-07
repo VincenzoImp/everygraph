@@ -516,6 +516,25 @@ fn smallest_budgets_are_rounded_up_to_a_value_that_can_be_typed() {
     assert_eq!(planner::rounded(64), 64);
     assert_eq!(planner::rounded(1_501), 1_600);
     assert_eq!(planner::rounded(99_000_001), 100_000_000);
+    // From 4 GB, whole gigabytes.
+    assert_eq!(planner::rounded(4_200_000_001), 5_000_000_000);
+    assert_eq!(planner::rounded(3_999_999_999), 4_000_000_000);
+    // What is there is rounded down to the same values, and never up.
+    for (bytes, down) in [
+        (8_100_000_000, 8_000_000_000),
+        (3_999_999_999, 3_500_000_000),
+        (1_200_000_001, 1_000_000_000),
+        (999_999_999, 900_000_000),
+        (115_713_561, 100_000_000),
+        (99_999_999, 99_000_000),
+        (18_874_368, 18_000_000),
+        (1_501, 1_500),
+        (64, 64),
+        (0, 0),
+    ] {
+        assert_eq!(planner::rounded_down(bytes), down);
+        assert_eq!(planner::rounded(down), down.max(1));
+    }
     assert_eq!(planner::rounded(0), 1);
 }
 

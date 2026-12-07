@@ -8,7 +8,7 @@
 
 use everygraph_core::{NoDirect, SystemMemory, reserve};
 use everygraph_engine::CallError;
-use everygraph_engine::planner::{Cannot, Refusal};
+use everygraph_engine::planner::{Cannot, Refusal, rounded_down};
 use everygraph_engine::run::Call as Operation;
 use everygraph_kernels::operation::{Literal, Param, Type, Value as Arg};
 use serde_json::{Map, Value, json};
@@ -183,6 +183,9 @@ pub const MEMORY_VARIABLE: &str = "EVERYGRAPH_MEMORY";
 /// counted: what a refused reservation, or the machine, says is only a bound.
 const LEAST_OFFERED: u64 = 100_000_000;
 
+/// The note of a budget that is only a bound.
+const AT_LEAST: &str = "at least this; the whole run may need more";
+
 /// A budget of `bytes` or [`LEAST_OFFERED`] as a way forward types it (`100MB`), on a
 /// machine of `machine` bytes of memory in all. A budget above the machine is a usage
 /// error (P-16), so it is never offered. On a machine with less than [`LEAST_OFFERED`],
@@ -263,8 +266,7 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
     ways.push(match offered(at_least, s.machine) {
         Ok(budget) => {
             let python = call.with(&format!("memory=\"{budget}\""));
-            let note = "at least this; the whole run may need more";
-            Way::new(&format!("--memory {budget}"), &python, note).needs(at_least)
+            Way::new(&format!("--memory {budget}"), &python, AT_LEAST).needs(at_least)
         }
         Err(machine) => Way::phrase(&machine, ""),
     });
@@ -350,20 +352,33 @@ pub fn budget_above_machine(
         rough_size(total)
     )])
     .ways(vec![
-        match offered(free, Some(total)) {
-            Ok(budget) => Way::new(
-                &format!("--memory {budget}"),
-                &format!("memory=\"{budget}\""),
-                "what is free now",
-            ),
-            Err(machine) => Way::phrase(&machine, ""),
-        },
+        free_now(free, total),
         Way::new(
             "leave out --memory",
             "leave out memory=",
             &format!("the default: {} now", size(default)),
         ),
     ])
+}
+
+/// The way of P-16 that types what is free now, on a machine of `total` bytes with
+/// `free` of them free: `free` rounded down, so that it is never more than is free.
+/// With less free than the reserve of the process and one thread (P-21), which every
+/// budget that works holds, the way is the least budget offered ([`offered`]), and says
+/// that it is a least.
+fn free_now(free: u64, total: u64) -> Way {
+    let memory = |budget: &str, note: &str| {
+        let python = format!("memory=\"{budget}\"");
+        Way::new(&format!("--memory {budget}"), &python, note)
+    };
+    let within = rounded_down(free);
+    if within >= reserve(1, 0, 0) {
+        return memory(&typed(within), "what is free now");
+    }
+    match offered(0, Some(total)) {
+        Ok(budget) => memory(&budget, AT_LEAST),
+        Err(machine) => Way::phrase(&machine, ""),
+    }
 }
 
 /// A file in the way of an output (M-5): a graph file (`ours`), or another file.

@@ -23,7 +23,7 @@ use crate::args::Common;
 use crate::facts::fact_json;
 use crate::failure::Failure;
 use crate::graph;
-use crate::machine::{self, Machine};
+use crate::machine::Machine;
 use crate::render::{Style, age, count, date, duration, printable, size, timestamp};
 
 const HELP: &str = "\
@@ -57,9 +57,12 @@ fn run(path: &Path, json: bool) -> Result<u8, Failure> {
         memory: crate::args::environment()?,
         ..Common::default()
     };
-    let budget = Machine::probe().budget(&common)?;
-    let memory = machine::memory(budget, NonZeroUsize::MIN, machine::file_bytes(path));
-    let graph = graph::open(path, &memory, budget).map_err(Failure::by_variable)?;
+    let machine = Machine::probe();
+    let (budget, memory) = machine
+        .accountant(&common, NonZeroUsize::MIN, path)
+        .map_err(Failure::by_variable)?;
+    let graph =
+        graph::open(path, &memory, (budget, machine.total())).map_err(Failure::by_variable)?;
     let record = graph
         .container()
         .read_provenance(PROVENANCE)
