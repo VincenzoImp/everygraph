@@ -755,10 +755,14 @@ Nothing was written.
   four fifths of the 19.9 MB this container allows is 15.9 MB, less than that.
 
   Ways forward:
-    a machine with at least 100 MB of memory
+    --memory 19MB           at least this; the whole run may need more
 
 Nothing was changed.
 ```
+
+> From 18.9 MB of machine (the reserve of the process and one thread) up to 100 MB, the
+> way is that budget; below 18.9 MB it is `a machine with at least 100 MB of memory`
+> (PR #761, 2026-12-07).
 
 > Where the free memory is the smaller figure, the second line is `the 12.0 MB free now
 > is less than that.`
