@@ -1185,9 +1185,10 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
 /// The out-of-memory test of `SQLite` on a build (`docs/ux-contract.md` P-22): with the
 /// k-th reservation of the build refused, for every k up to the last, the build fails
 /// with the memory error of that reservation, or with the refusal of its checkpoint, and
-/// its output holds no graph, nothing that opens as a graph file; or it goes on without that memory (a holder that takes more
-/// only when the budget has room) and writes the bytes of a build with no limit, which
-/// `verify --deep` accepts. Either way the process's ledger holds what it held before.
+/// its output holds no graph, nothing that opens as a graph file; or it goes on without
+/// that memory (a holder that takes more only when the budget has room) and writes the
+/// bytes of a build with no limit, which `verify --deep` accepts. Either way the
+/// process's ledger holds what it held before.
 /// Integer and text identifiers, undirected and directed with its in-adjacency, in
 /// memory and with items spilled to scratch.
 #[test]

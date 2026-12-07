@@ -39,7 +39,8 @@ request of its own.
 Code that parses bytes has a fuzz target (`docs/WORKER.md` § 3, issue #191), in a `fuzz/`
 package of its crate that is not part of the workspace: `everygraph-format` has
 `adjacency`, `container`, `columns`, `hierarchy` and `egmap` (the map file of
-`everygraph-map`), `everygraph-ingest` has `text`. A target is a module of the package's
+`everygraph-map`), `everygraph-ingest` has `text` and `parquet`, `everygraph-engine` has
+`stats` (statistics that lie to the planner). A target is a module of the package's
 `src/`, with its libFuzzer binary in `fuzz_targets/`; each target's corpus is committed
 under `fuzz/corpus/TARGET`. With `cargo-fuzz` and the pinned nightly:
 

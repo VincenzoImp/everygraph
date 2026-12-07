@@ -6,10 +6,15 @@ use super::*;
 
 /// The graphs of the fault tests, each with the choices forced on its runs: undirected,
 /// directed with its in-lists and without them (a run builds them, and the projection),
-/// a multigraph whose events are counted, a raw copy built first, and a stream.
+/// on one thread and on four, a multigraph whose events are counted, a raw copy built
+/// first, and a stream.
 fn fault_graphs() -> Vec<(&'static str, Stored, Force)> {
     let one = Force {
         threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let four = Force {
+        threads: Some(threads(4)),
         ..Force::default()
     };
     let stream = Force {
@@ -24,6 +29,7 @@ fn fault_graphs() -> Vec<(&'static str, Stored, Force)> {
         ("small", small(), one),
         ("directed", directed(40, 160, 3), one),
         ("one way", band(60), one),
+        ("one way on four threads", band(60), four),
         (
             "counted",
             Stored::with_counts(&multigraph(30, 90, 5, false), false),
@@ -51,10 +57,21 @@ fn refused_reservation(e: &RunError) -> bool {
     matches!(e, RunError::Kernel(Error::Memory(MemoryError::Budget(_))))
 }
 
+/// What a host does with the result within the run (`run::execute_then`): it reserves
+/// the bitmap of a column it hands out, a bit per row, in the run's memory.
+fn host(table: &Table, memory: &Memory) -> Result<(), RunError> {
+    let bitmap = (table.rows() as u64).div_ceil(8);
+    memory
+        .reserve("null bitmap", MemoryKind::Anonymous, bitmap)
+        .map(drop)
+        .map_err(|e| RunError::Kernel(Error::Memory(MemoryError::Budget(e))))
+}
+
 /// Runs `op` on `s` with `force` in `session`, admitted into `root`, with the `k`-th
-/// reservation of its run refused. Returns the bits of a run that completed, which made
-/// fewer than `k` reservations. A run that failed gave the memory error, and left the
-/// ledger and the session as they were when it was admitted.
+/// reservation of its run refused: those of the engine, then the host's. Returns the
+/// bits of a run that completed, which made fewer than `k` reservations. A run that
+/// failed gave the memory error, and left the ledger and the session as they were when
+/// it was admitted.
 fn run_failing(
     s: &Stored,
     op: &Call,
@@ -80,8 +97,16 @@ fn run_failing(
     let failing = Failing::new(Arc::clone(grant.budget()), k);
     let memory = Memory::new(Arc::clone(&failing) as Arc<dyn MemoryAccountant>);
     let lists = s.lists(grant.plan().regime() == Regime::Mapped);
-    let out = execute(grant.plan(), &lists, &memory, session, &|_| {}, None);
-    let out = out.map(|table| bits(&table));
+    let finish = |table: Table| host(&table, &memory).map(|()| bits(&table));
+    let out = execute_then(
+        grant.plan(),
+        &lists,
+        &memory,
+        session,
+        &|_| {},
+        None,
+        finish,
+    );
     drop((memory, grant));
     match out {
         Ok(bits) => {
@@ -106,7 +131,8 @@ fn run_failing(
 /// it kept and nothing the run built, and the graph file is byte for byte what it was. A
 /// run with no reservation refused then gives the bits of the reference. The same in a
 /// session that keeps a raw copy from an earlier call, and for a result served from the
-/// file.
+/// file. The last reservation of each run is the host's, for the result it hands out:
+/// refused, it leaves no trace either.
 #[test]
 fn a_run_whose_kth_reservation_is_refused_leaves_no_trace() {
     let (mut failed, mut most) = (0_u64, 0);
@@ -161,6 +187,53 @@ fn a_run_whose_kth_reservation_is_refused_leaves_no_trace() {
     }
     // Every run reserves, and some many times.
     assert!(failed > 1000 && most > 8, "{failed} {most}");
+}
+
+/// A run that panics leaves no trace either: in a phase, on a thread of its pool, and
+/// in the host's part, once it has built what its session would keep. The session drops
+/// what the run built while the panic unwinds, and the ledger is back at its start.
+#[test]
+fn a_run_that_panics_leaves_no_trace() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let s = band(60);
+    let root = process(PLENTY, s.graph().held);
+    let baseline = root.used();
+    let mut built = 0;
+    for op in [pagerank("full"), kcore()] {
+        let name = op.name();
+        let run = |session: &mut Session, panic_in: Option<&str>| {
+            let ask = session
+                .request(&s.lists(false), request(PLENTY, Force::default()))
+                .within(&root, s.graph().held);
+            let plan = planner::plan(&op, &s.graph(), &machine(), &ask).unwrap();
+            let grant = plan.admit(&root, session).unwrap();
+            let lists = s.lists(grant.plan().regime() == Regime::Mapped);
+            let begin = |p: &planner::Phase| assert!(panic_in != Some(p.name), "the phase");
+            let finish = |_| {
+                assert!(panic_in != Some("host"), "the host");
+                Ok(())
+            };
+            catch_unwind(AssertUnwindSafe(|| {
+                let memory = grant.memory();
+                execute_then(grant.plan(), &lists, &memory, session, &begin, None, finish)
+            }))
+        };
+        // A run that completes builds what its session keeps.
+        let mut session = Session::new();
+        assert!(matches!(run(&mut session, None), Ok(Ok(()))), "{name}");
+        built += u64::from(session.held_bytes() > 0);
+        drop(session);
+        assert_eq!(root.used(), baseline, "{name}");
+        // The operation's own phase begins once that is built.
+        for panic_in in [name, "host"] {
+            let mut session = Session::new();
+            assert!(run(&mut session, Some(panic_in)).is_err(), "{name}");
+            assert_eq!(session.held_bytes(), 0, "{name} in {panic_in}");
+            assert_eq!(root.used(), baseline, "{name} in {panic_in}");
+        }
+    }
+    assert_eq!(built, 2);
 }
 
 /// A result served from the graph file, and a result kept in it, with each reservation

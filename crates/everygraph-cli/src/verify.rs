@@ -111,6 +111,7 @@ fn run(path: &Path, options: &Args) -> u8 {
         }
         Err(Stop::Memory(e)) => {
             return failure::memory("The check", free, &e)
+                .by_variable()
                 .on_existing_file()
                 .report(options.json);
         }

@@ -127,6 +127,18 @@ impl Message {
         self
     }
 
+    /// The message of a command whose budget only [`MEMORY_VARIABLE`] sets (`info`,
+    /// `verify`): a way forward that types a budget types the variable.
+    #[must_use]
+    pub fn by_variable(mut self) -> Self {
+        for way in &mut self.ways {
+            if let Some(typed) = way.command.strip_prefix("--memory ") {
+                way.command = format!("{MEMORY_VARIABLE}={typed}");
+            }
+        }
+        self
+    }
+
     /// The error document (M-5). A key given as `ways_forward` (an engine's refusal
     /// brings its own) stands for the ways.
     #[must_use]
@@ -173,19 +185,18 @@ const LEAST_OFFERED: u64 = 100_000_000;
 
 /// A budget of `bytes` or [`LEAST_OFFERED`] as a way forward types it (`100MB`), on a
 /// machine of `machine` bytes of memory in all. A budget above the machine is a usage
-/// error (P-16), so it is never offered: the error is then the phrase that names the
-/// machine the budget needs.
+/// error (P-16), so it is never offered. On a machine with less than [`LEAST_OFFERED`],
+/// the least offered is the reserve of the process and one thread (P-21), which every
+/// budget that works holds. On a machine with less than that, the error is the phrase
+/// that names the machine the budget needs.
 fn offered(bytes: u64, machine: Option<u64>) -> Result<String, String> {
-    let budget = typed(bytes.max(LEAST_OFFERED));
-    let typed_bytes = parse_size(&budget).unwrap_or(bytes);
-    if machine.is_none_or(|m| typed_bytes <= m) {
-        Ok(budget)
-    } else {
-        Err(format!(
-            "a machine with at least {} of memory",
-            rough_size(typed_bytes)
-        ))
-    }
+    let size_of = |budget: &str| parse_size(budget).unwrap_or(bytes);
+    let [least, small] = [LEAST_OFFERED, reserve(1, 0, 0)].map(|floor| typed(bytes.max(floor)));
+    let machine_bytes = rough_size(size_of(&least));
+    [least, small]
+        .into_iter()
+        .find(|budget| machine.is_none_or(|m| size_of(budget) <= m))
+        .ok_or_else(|| format!("a machine with at least {machine_bytes} of memory"))
 }
 
 /// A step that the budget could not hold: a reservation the ledger refused.
@@ -733,7 +744,7 @@ fn words(d: &Value) -> (String, String) {
         .unwrap_or_default();
     match cause["code"].as_str().unwrap_or_default() {
         "budget" => {
-            let counted = d["when"] == "checkpoint";
+            let counted = at_count(d);
             let headline = if counted {
                 "Not enough memory to go on."
             } else {
@@ -784,13 +795,22 @@ fn words(d: &Value) -> (String, String) {
     }
 }
 
+/// Whether the refusal `d` came at a checkpoint where the run counted what it needs
+/// (P-22). A refusal at a checkpoint that names the parts of what it needs counted
+/// nothing: it is the plan of a sample, of a read admitted again once the plain copy of
+/// its compressed input is written. It has the words of a refusal before any work, and
+/// its `when` says where it came.
+fn at_count(d: &Value) -> bool {
+    d["when"] == "checkpoint" && d["cause"]["parts"].is_null()
+}
+
 /// What a refusal for a budget says the plan needs, after the operation's name
 /// (`needs 238 MB on 16 threads: …`), and its budget, as `d` names them.
 fn needs(d: &Value) -> (String, String) {
     let cause = &d["cause"];
     let (bytes, budget) = (figure(&d["needs_bytes"]), figure(&d["budget_bytes"]));
     let Some(named) = cause["named"].as_str() else {
-        let words = if d["when"] == "checkpoint" {
+        let words = if at_count(d) {
             format!("needs {}, now counted exactly", size(bytes))
         } else {
             format!(
@@ -1242,8 +1262,7 @@ pub fn refused(surface: Surface, r: &Refused<'_>) -> Message {
         ("InsufficientBudget", Surface::Python) => {
             let cause = &d["cause"];
             let machine = d["machine_memory_bytes"].as_u64();
-            // At a checkpoint the run has counted what it needs (P-22).
-            let counted = d["when"] == "checkpoint";
+            let counted = at_count(d);
             let lead = if counted {
                 format!("{}() cannot go on: it", r.operation)
             } else {

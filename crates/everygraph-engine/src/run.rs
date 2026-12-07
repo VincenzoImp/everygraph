@@ -309,9 +309,9 @@ impl Session {
 /// continues with that plan's figure as the estimate, and the claim of `memory` on the
 /// process's ledger is lowered to its peak. When it does not, the run is refused there.
 ///
-/// A run that fails, at its checkpoint or at any reservation that is refused, leaves no
-/// trace: the session drops what the run built, so the ledger holds what it held before
-/// the call once the caller drops its grant.
+/// A run that fails, at its checkpoint or at any reservation that is refused, or that
+/// panics, leaves no trace: the session drops what the run built, so the ledger holds
+/// what it held before the call once the caller drops its grant.
 ///
 /// # Errors
 ///
@@ -328,17 +328,42 @@ pub fn execute<S: ByteSource + Sync>(
     begin: &(dyn Fn(&planner::Phase) + Sync),
     clock: Option<&dyn Clock>,
 ) -> Result<Table, RunError> {
+    execute_then(plan, lists, memory, session, begin, clock, Ok)
+}
+
+/// [`execute`], then `finish` on its table, as one run: `finish` is what the host does
+/// with the result before the call returns, within `memory` (the bitmaps of the columns
+/// it hands out). When `finish` fails or panics the run has failed, and leaves no trace.
+///
+/// # Errors
+///
+/// Those of [`execute`], and the error of `finish`.
+pub fn execute_then<S: ByteSource + Sync, T>(
+    plan: &planner::Plan,
+    lists: &Lists<'_, S>,
+    memory: &Memory,
+    session: &mut Session,
+    begin: &(dyn Fn(&planner::Phase) + Sync),
+    clock: Option<&dyn Clock>,
+    finish: impl FnOnce(Table) -> Result<T, RunError>,
+) -> Result<T, RunError> {
     let call = plan.call();
     if let Some(refusal) = plan.refusal() {
         return Err(RunError::Refused(Box::new(refusal.clone())));
     }
     let session = session.on(lists.file.graph_identity().ok());
     session.drop_for(plan);
-    let kept = session.keeps();
+    // A run that fails gives back every reservation it made (P-22): also what it built
+    // for the session to keep.
+    let mut built = Built {
+        kept: session.keeps(),
+        session,
+        completed: false,
+    };
     let gate = Gate {
         plan,
         memory,
-        kept: session.held_bytes(),
+        kept: built.session.held_bytes(),
         counted: OnceLock::new(),
     };
     let work = |session: &mut Session| {
@@ -387,16 +412,28 @@ pub fn execute<S: ByteSource + Sync>(
         };
         Ok(table)
     };
-    let work = || {
-        let out = work(session);
-        if out.is_err() {
-            // A run that fails gives back every reservation it made (P-22): also what
-            // it built for the session to keep.
-            session.drop_built(kept);
+    let table = par::with_threads(plan.threads(), || work(&mut *built.session))
+        .map_err(RunError::Threads)??;
+    let out = finish(table)?;
+    built.completed = true;
+    Ok(out)
+}
+
+/// What a run builds for its session: dropped again unless the run completed, also
+/// when the run unwinds.
+struct Built<'a> {
+    session: &'a mut Session,
+    /// What the session kept when the run began ([`Session::keeps`]).
+    kept: [bool; 3],
+    completed: bool,
+}
+
+impl Drop for Built<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.session.drop_built(self.kept);
         }
-        out
-    };
-    par::with_threads(plan.threads(), work).map_err(RunError::Threads)?
+    }
 }
 
 /// The checkpoint of the run of `plan` in `memory`, whose session kept `kept` bytes when

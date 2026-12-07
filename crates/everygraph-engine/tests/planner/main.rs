@@ -51,7 +51,7 @@ use everygraph_engine::planner::{
     Refusal, Regime, Request, Stage, Then, Tier, When, advice,
 };
 use everygraph_engine::run::{
-    self, Call, Column, Lists, Output, RunError, Session, Table, execute,
+    self, Call, Column, Lists, Output, RunError, Session, Table, execute, execute_then,
 };
 use everygraph_format::adjacency::{
     AdjacencyEvents, AdjacencyIndex, DegreeProfile, Encoded, IndexBuilder, append_record, encode,

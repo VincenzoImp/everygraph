@@ -96,6 +96,13 @@ impl Failure {
         self
     }
 
+    /// The failure of a command whose budget only `EVERYGRAPH_MEMORY` sets (`info`,
+    /// `verify`): its way forward types the variable (`Message::by_variable`).
+    pub(crate) fn by_variable(mut self) -> Self {
+        self.0.message = self.0.message.by_variable();
+        self
+    }
+
     /// The operation was on an existing file: the last line is `Nothing was changed.`
     pub(crate) fn on_existing_file(mut self) -> Self {
         if self.0.left == Left::Written {

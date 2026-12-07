@@ -205,7 +205,10 @@ def test_a_refusal_at_a_checkpoint_says_when(small, validate):
     validate(doc, "urn:everygraph:schema:error:1")
     assert (doc["when"], e.value.when, doc["changed"]) == ("checkpoint", "checkpoint", False)
     assert str(e.value).splitlines()[-1] == "Nothing was changed."
-    document = {**g.explain("pagerank", memory=64).refusal, "when": "checkpoint"}
+    # As the engine writes it at a checkpoint: what the run counted, with no parts.
+    refusal = g.explain("pagerank", memory=64).refusal
+    cause = {key: value for key, value in refusal["cause"].items() if key != "parts"}
+    document = {**refusal, "when": "checkpoint", "cause": cause}
     needs = f"needs {eg._native.size(document['smallest_budget_bytes'])}, now counted exactly"
     fields = {"document": json.dumps(document), "needs": needs, "on_disk": 1, "beyond_machine": 0}
     counted = _errors.from_plan(fields, "pagerank", "this graph")

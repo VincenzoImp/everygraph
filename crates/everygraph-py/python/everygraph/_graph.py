@@ -162,9 +162,10 @@ def read(
     """Reads a text edge list (CSV, TSV or whitespace; plain, `.gz` or `.zst`) and
     returns its graph. Columns are found by name (`from`/`to`, `source`/`target`) or
     taken in order; the graph is directed when the names say so, unless `directed` is
-    given. With `out`, or for an input of 100 MB or more, the graph is written to a
-    `.eg` file (beside the input by default) that `eg.open` reopens; a smaller one stays
-    in memory. Reading the same input again with the same options opens that file::
+    given. With `out`, or for an input of 100 MB or more (a compressed one counts as 4
+    times its size), the graph is written to a `.eg` file (beside the input by default)
+    that `eg.open` reopens; a smaller one stays in memory. Reading the same input again
+    with the same options opens that file::
 
         >>> import everygraph as eg
         >>> g = eg.read("friends.csv")
@@ -240,7 +241,7 @@ def read(
     counts = {"nodes": graph.num_nodes, "edges": graph.num_edges}
     if info["cached"]:
         # A read that its graph file serves built nothing: no rows, no scratch.
-        events.result(output, counts, took, info["peak_memory_bytes"])
+        events.result(output, counts, took, info["peak_memory_bytes"], estimate=info["estimate"])
     else:
         counts |= {"rows": info["rows"], "merged": info["merged"]}
         dropped = {"self_loops": info["dropped_self_loops"], "duplicates": info["dropped_duplicates"]}

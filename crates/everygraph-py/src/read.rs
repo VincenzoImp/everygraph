@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! `eg.read` of a text edge list (`docs/api-sketch.md` § 3.1): a `.eg` file when `out`
-//! is given or the plain text is large, else a graph in memory. An existing file built
+//! is given or the plain text is large, else a graph in memory. Where the graph goes is
+//! decided once, before the plan, and kept: the plain text of a compressed input, known
+//! only once it is copied, counts as the model's guess that its plan is made on. An
+//! existing file built
 //! from the same input with the same options is the cache and is opened; any other file
 //! in the way is never replaced unless `overwrite` says so (§ 2.7).
 
@@ -11,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use everygraph_core::{Budget, ByteSource, Memory, MemoryKind};
-use everygraph_engine::planner::{self, BuildInput, Origin, Request};
+use everygraph_engine::planner::{self, BuildInput, Origin, Request, When};
 use everygraph_format::container::{Input, Provenance};
 use everygraph_host::MODEL_COMPRESSION_RATIO;
 use everygraph_host::message::Asked;
@@ -32,7 +35,8 @@ use crate::graph::{self, Graph, Shared};
 use crate::run::{Event, Events, run};
 
 /// Plain text at least this large is built into `NAME.eg` beside the input when `out`
-/// is not given; less stays in memory (`docs/api-sketch.md` § 2.8, a † value).
+/// is not given; less stays in memory (`docs/api-sketch.md` § 2.8, a † value). The
+/// plain text of a compressed input is [`MODEL_COMPRESSION_RATIO`] times its size.
 const FILE_FROM_BYTES: u64 = 100_000_000;
 
 /// The phases of a build, in order.
@@ -144,13 +148,11 @@ impl Ask {
     }
 }
 
-/// Where the graph goes, as far as it is known before the input is decompressed.
+/// Where the graph goes.
 #[derive(Clone, Debug)]
 enum Target {
     File(PathBuf),
     Memory,
-    /// A compressed input without `out`: `NAME.eg` if its plain text is large.
-    Undecided(PathBuf),
 }
 
 /// The input opened, and what follows from its first lines.
@@ -184,14 +186,17 @@ fn open_input(ask: &Ask) -> Result<Opened, Fail> {
         duplicates: ask.duplicates,
     };
     let parameters = build::parameters(&graph, layout);
-    let target = match (&ask.out, layout.compression) {
-        (Some(out), _) => Target::File(native::canonical(out)),
-        (None, Compression::None) if identity.bytes < FILE_FROM_BYTES => Target::Memory,
-        (None, Compression::None) => Target::File(native::default_output(input)),
-        (None, _) => Target::Undecided(native::default_output(input)),
+    let plain = match layout.compression {
+        Compression::None => identity.bytes,
+        _ => identity.bytes.saturating_mul(MODEL_COMPRESSION_RATIO),
+    };
+    let target = match &ask.out {
+        Some(out) => Target::File(native::canonical(out)),
+        None if plain < FILE_FROM_BYTES => Target::Memory,
+        None => Target::File(native::default_output(input)),
     };
     let output = match &target {
-        Target::File(out) | Target::Undecided(out) => native::canonical(out).display().to_string(),
+        Target::File(out) => native::canonical(out).display().to_string(),
         Target::Memory => "memory".into(),
     };
     let spec = Spec {
@@ -380,7 +385,8 @@ impl Run {
 /// The build's own budget as the read's result records it (`docs/ux-contract.md` P-9):
 /// its peak, read from the budget while the build holds it and kept once the build gives
 /// it back, and what the plan counted for it. The budget is never held beyond the
-/// build, so its claim on the process's ledger ends with the build.
+/// build, so its claim on the process's ledger ends with the build. A read that its
+/// graph file serves has no build: its two figures are of the graph it opened.
 #[derive(Default)]
 struct BuildPeak(Mutex<Measured>);
 
@@ -401,6 +407,14 @@ impl BuildPeak {
         Holding(self)
     }
 
+    /// Records a read that its graph file serves: the plan counted `estimate` bytes
+    /// for the opening of the graph, and the read's budget held `peak` at the most.
+    fn served(&self, estimate: u64, peak: u64) {
+        let mut measured = self.lock();
+        measured.estimate = Some(estimate);
+        measured.peak = peak;
+    }
+
     fn peak(&self) -> u64 {
         let measured = self.lock();
         let held = measured.budget.as_ref().map_or(0, |b| b.peak());
@@ -408,7 +422,7 @@ impl BuildPeak {
     }
 
     /// What the plan counted for the build's budget, and the most that budget held;
-    /// `None` when no build was admitted.
+    /// `None` when no build was admitted and no file served the read.
     fn estimate(&self) -> Option<(u64, u64)> {
         let estimate = self.lock().estimate?;
         Some((estimate, self.peak()))
@@ -491,7 +505,7 @@ fn make(
     }
     let root = match (&run.temp_dir, &opened.target) {
         (Some(dir), _) => dir.clone(),
-        (None, Target::File(out) | Target::Undecided(out)) => out
+        (None, Target::File(out)) => out
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
@@ -512,24 +526,22 @@ fn make(
         events,
         left,
     };
-    // What is in the way of a file the build may write: the cache is opened, anything
-    // else refused, unless `overwrite`. For an undecided target the refusal waits until
-    // the plain size says a file is made.
-    let mut blocked = None;
-    if let Target::File(out) | Target::Undecided(out) = &opened.target {
+    // What is in the way of the file the build writes: the cache is opened, anything
+    // else refused, unless `overwrite`.
+    if let Target::File(out) = &opened.target {
         let held = if run.overwrite {
             Held::Nothing
         } else {
             native::held(out, &opened.identity, &opened.parameters)
         };
-        match (held, &opened.target) {
-            (Held::Same, _) => {
-                build.served(&sample, out)?;
-                return Ok((graph::open_path(out, Arc::clone(&run.budget))?, None));
+        match held {
+            Held::Same => {
+                let graph = graph::open_path(out, Arc::clone(&run.budget))?;
+                build.served(&sample, out, &graph)?;
+                return Ok((graph, None));
             }
-            (Held::Nothing, _) => {}
-            (other, Target::File(_)) => return Err(output_exists(out, other)),
-            (other, _) => blocked = Some(other),
+            Held::Nothing => {}
+            other => return Err(output_exists(out, other)),
         }
     }
     let spec = Spec {
@@ -542,23 +554,20 @@ fn make(
         threads: run.threads.get(),
     };
     // The build is planned and admitted before any work, and its plan is sent once its
-    // job says which phases it keeps (G-16, P-12). The plan of a compressed input
-    // without `out` names the output its plain size would have by the model's guess.
-    // That plan holds the read's place in the ledger while the plain copy is written;
-    // the build is then admitted again, on the sample of the copy.
-    let plain_guess = (opened.identity.bytes).saturating_mul(MODEL_COMPRESSION_RATIO);
-    let planned = match &opened.target {
+    // job says which phases it keeps (G-16, P-12). The plan of a compressed input holds
+    // the read's place in the ledger while the plain copy is written; the build is then
+    // admitted again, on the sample of the copy.
+    let target = match &opened.target {
         Target::File(out) => Output::File(out),
-        Target::Undecided(out) if plain_guess >= FILE_FROM_BYTES => Output::File(out),
-        Target::Undecided(_) | Target::Memory => Output::Memory,
+        Target::Memory => Output::Memory,
     };
-    let admitted = build.admit(&sample, Some(&planned))?;
+    let admitted = build.admit(&sample, Some(&target))?;
     let job = match native::Job::open(&root, &spec, events) {
         Ok(job) => job,
         Err(e) => {
             // The plan the run was admitted with comes first, also when its job cannot
             // be opened (G-16).
-            build.send(&admitted.plan, &planned, &[]);
+            build.send(&admitted.plan, &target, &[]);
             return Err(match e {
                 native::JobError::Busy(_) => {
                     Failure::new("EverygraphError").text("kind", "busy").into()
@@ -572,7 +581,7 @@ fn make(
         }
     };
     let kept = &job.found().kept;
-    build.send(&admitted.plan, &planned, kept);
+    build.send(&admitted.plan, &target, kept);
     // A run that continues a stopped one is served the phases it kept (G-17).
     for phase in kept {
         events.send(Event::Kept(phase.name()));
@@ -601,21 +610,13 @@ fn make(
             })
             .transpose()
             .map_err(|refused| error::budget(&refused, limit).text("temp_dir", root.display()))?;
-        let target = match &opened.target {
-            Target::File(out) => Output::File(out),
-            Target::Undecided(out) if plain_bytes >= FILE_FROM_BYTES => match blocked {
-                Some(held) => return Err(output_exists(out, held)),
-                None => Output::File(out),
-            },
-            _ => Output::Memory,
-        };
         let sample = Sample::of(&plain)
             .map_err(|e| error::text(input, e))?
             .unwrap_or_else(|| Sample::new(&plain, 0, 0));
         let admitted = build.admit(&sample, None)?;
         build.write(&job, &plain, admitted, target)?
     } else {
-        build.write(&job, reader, admitted, planned)?
+        build.write(&job, reader, admitted, target)?
     };
     let wrote = native::written(&job.wrote(), report.edges).to_string();
     drop(job);
@@ -666,9 +667,11 @@ impl Build<'_> {
     }
 
     /// Plans the build of the plain text sampled as `sample` and takes its budget from
-    /// the process's ledger. A plan refused before any work is the error; when the read
-    /// has sent no plan yet, it is sent first, as the plan of a build into `first`
-    /// (`docs/ux-contract.md` G-16). The caller sends a plan admitted ([`Self::send`]).
+    /// the process's ledger. A plan that is refused is the error. When the read has
+    /// sent no plan yet, the refusal comes before any work, and the plan is sent first,
+    /// as the plan of a build into `first` (`docs/ux-contract.md` G-16). A read that
+    /// has sent its plan has written the plain copy since: its refusal is at a
+    /// checkpoint (P-22). The caller sends a plan admitted ([`Self::send`]).
     fn admit(&self, sample: &Sample, first: Option<&Output<'_>>) -> Result<Admitted<'_>, Fail> {
         let run = self.run;
         let plan = self.plan(sample)?;
@@ -682,11 +685,21 @@ impl Build<'_> {
         let (plan, budget) = match plan.admit(graph::root()) {
             Ok(admitted) => admitted,
             Err(refused) => {
-                if let Some(target) = first {
-                    self.send(&refused, target, &[]);
-                }
-                let refusal = refused.refusal().expect("a plan that was not admitted");
-                return Err(crate::kernels::refused(refusal, self.asked(), elsewhere).into());
+                let when = match first {
+                    Some(target) => {
+                        self.send(&refused, target, &[]);
+                        When::Before
+                    }
+                    None => When::Checkpoint,
+                };
+                let refusal = planner::Refusal {
+                    when,
+                    ..refused
+                        .refusal()
+                        .expect("a plan that was not admitted")
+                        .clone()
+                };
+                return Err(crate::kernels::refused(&refusal, self.asked(), elsewhere).into());
             }
         };
         let peak = run.build.hold(&budget, plan.run_bytes());
@@ -699,12 +712,17 @@ impl Build<'_> {
     }
 
     /// The events of a read that the graph file `out` serves, built from the same input
-    /// with the same options: the plan of the build of the plain text sampled as
-    /// `sample`, with every phase kept, and each phase as kept (G-16, G-17). Nothing is
-    /// admitted: no phase runs.
-    fn served(&self, sample: &Sample, out: &Path) -> Result<(), Fail> {
-        let plan = self.plan(sample)?;
-        self.send(&plan, &Output::File(out), &PHASES);
+    /// with the same options and opened as `graph`: the plan of the build of the plain
+    /// text sampled as `sample` with every phase kept (`BuildPlan::served`), and each
+    /// phase as kept (G-16, G-17). Nothing is admitted: no phase runs, so the plan fits
+    /// and its figures are those of the opening, which the result compares with what
+    /// the read's budget held (P-9).
+    fn served(&self, sample: &Sample, out: &Path, graph: &Shared) -> Result<(), Fail> {
+        let peak = self.run.budget.peak();
+        let bytes = graph.file().container().source().len();
+        let plan = self.plan(sample)?.served(peak, bytes);
+        self.run.build.served(plan.run_bytes(), peak);
+        self.send(&plan, &Output::File(out), &[]);
         for phase in PHASES {
             self.events.send(Event::Kept(phase.name()));
         }
