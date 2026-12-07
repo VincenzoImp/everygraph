@@ -65,7 +65,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [x] `docs/ux-contract.md` G-16 says that an operation that fails before it has a plan (an argument, the output in the way, rows that do not parse) emits only its `error` event, as calls and `eg.read` do (PR #712) (PR #761)
 - [x] When the default budget is 0, the refusal offers no budget above what the container allows (a 19 MiB container was offered `--memory 100MB`, a usage error under P-16), and `explain` ends with `Nothing was changed.`, not `Nothing was written.` (found preparing PR #728) (PR #761)
 - [x] `BuildPlan::regime_text` has no caller since PR #730 (the renderer has its own words): deleted
-- [ ] memtest no longer reads the engine's two leftovers of PR #755 (`Refusal::why` as the cause's JSON, `BuildInput::python`): memtest `ops.rs` and its two `python:` setters changed, and both items deleted from the engine
+- [x] memtest no longer reads the engine's two leftovers of PR #755 (`Refusal::why` as the cause's JSON, `BuildInput::python`): memtest `ops.rs` and its two `python:` setters changed, and both items deleted from the engine (PRs #775, #785)
 - [ ] A reservation refused in the middle of a run gives the plan's refusal document, not the step error with `when: "checkpoint"`; preview the form first (found in PR #761)
 - [x] The kept representation is dropped when a checkpoint refuses, so the ledger returns to its start (found in PR #761) (PR #772)
 - [x] A read's estimate is not its budget: a small read at the default budget gets an estimate of what it builds, so its `estimate_error` is small (found in PR #761) (PR #772)
@@ -80,18 +80,18 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [x] `failure::memory` takes the machine as an argument, as `failure::process` does, instead of probing it (review of PR #761) (PR #772)
 - [x] A served read that takes 5 s or more to open prints its notice in the order the long-operation rule gives; a test reaches it (PR #761) (PR #772)
 - [ ] A preview, then the words, of a read refused after its plan (P-22 with no named budget; today the words of a refusal before any work), and of the ways forward of a budget from `EVERYGRAPH_MEMORY` (today `--memory …` and `leave out --memory`) (PR #761)
-- [ ] A plan counts a kept representation the run reads at its real size, not at the statistics' size: with lying statistics, the budget a checkpoint refusal names never fails during the run (found by PR #772)
+- [x] A plan counts a kept representation the run reads at its real size, not at the statistics' size: with lying statistics, the budget a checkpoint refusal names never fails during the run (found by PR #772) (PR #785; the projection's build stage is the box below)
 - [x] The command's default budget and the planner's count the same threads (today the command's default is on all cores, the planner's on the call's threads) (found by PR #772) (PR #772)
 - [ ] `info`, `export` and `verify` take the process's reserve off once at the default budget, not twice (found by PR #772)
 - [ ] A long call wraps the note of a way forward as the other lines wrap, not one word per line (found by PR #772)
 - [ ] `info` says when the dictionary does not fit its budget, instead of showing no identifiers (found by PR #772)
 - [ ] When the run alone fits and only the kept copy does not, the call goes on without the copy instead of being refused once (needs `trim_claim` to give back as well as lower) (found by PR #772)
-- [ ] The engine drops `BuildInput::python`, then memtest stops setting it (memtest's half of the PR #755 leftovers is done in PR #775)
-- [ ] The way forward of a served read keeps `threads=` when the caller gave it, and the test evaluates the way as written (review of PR #772)
-- [ ] The `stats` fuzz corpus keeps reaching both conversions when the registry changes: pick the call by a stable key, or count the endings in the replay (review of PR #772)
+- [x] The engine drops `BuildInput::python`, then memtest stops setting it (memtest's half of the PR #755 leftovers is done in PR #775) (PR #785)
+- [x] The way forward of a served read keeps `threads=` when the caller gave it, and the test evaluates the way as written (review of PR #772) (PR #785)
+- [x] The `stats` fuzz corpus keeps reaching both conversions when the registry changes: pick the call by a stable key, or count the endings in the replay (review of PR #772) (PR #785)
 - [ ] The rest of the engine's full mutant run (`planner/build.rs`, `planner/document.rs`, about 320 mutants) in the long-run queue; the survivors PR #772 left open (`reads_kept` for a kept in-adjacency or projection, `counted_beside` `room` and `tier`, the `room` rule, `transposed`, `Checkpoint::replanned`) killed or explained
-- [ ] One shared test helper for a `MemoryAccountant` that passes every call to an inner one and hooks `try_reserve` (three copies today: `engine/tests/planner/main.rs`, `checkpoints.rs`, `faults.rs`) (sweep of 2026-12-07)
-- [ ] "a least" as a noun becomes "a lower bound" everywhere at once (`cli/src/machine.rs`, `host/src/message.rs`, `cli/tests/commands.rs`, `docs/ux-contract.md`, `memtest/tests/builds.rs`) (sweep of 2026-12-07)
+- [x] One shared test helper for a `MemoryAccountant` that passes every call to an inner one and hooks `try_reserve` (three copies today: `engine/tests/planner/main.rs`, `checkpoints.rs`, `faults.rs`) (sweep of 2026-12-07) (PR #785)
+- [x] "a least" as a noun becomes "a lower bound" everywhere at once (`cli/src/machine.rs`, `host/src/message.rs`, `cli/tests/commands.rs`, `docs/ux-contract.md`, `memtest/tests/builds.rs`) (sweep of 2026-12-07) (PR #785)
 - [ ] The projection's build stage counts kept in-lists at the session's real size too (`planner/cost.rs`, the build's own in-lists holder; `planner/mod.rs` replaces only `raw`, `inn`, `projection`); a test where the session keeps in-lists, the call builds the projection and the statistics are divided by 4 (review of PR #785)
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6, P-11 (the default budget) and P-22 (the checkpoint refusal); ADR 0031 and ADR 0011; `docs/research/planner-review-2026-12/review.md` § 4 (how to know the planner is right).
