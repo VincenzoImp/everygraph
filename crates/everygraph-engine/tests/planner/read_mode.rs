@@ -1,12 +1,12 @@
 use super::*;
 
-/// The plan's read mode and its reason, as the plan document gives them.
-fn read_mode_of(plan: &Plan) -> (ReadMode, String) {
+/// The plan's read mode and why, as the plan document gives them
+/// (`regime.read_mode_because`).
+fn read_mode_of(plan: &Plan) -> (ReadMode, Value) {
     let doc: Value = serde_json::from_str(&plan.to_json()).unwrap();
     let regime = &doc["regime"];
     assert_eq!(regime["read_mode"], plan.read_mode().name());
-    let reason = regime["read_mode_reason"].as_str().unwrap().to_owned();
-    (plan.read_mode(), reason)
+    (plan.read_mode(), regime["read_mode_because"].clone())
 }
 
 /// A streamed plan reads direct only when M, the memory the page cache could use beside
@@ -60,16 +60,13 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         read(Some(data - 1), disk(Some(0)), streamed),
         (
             ReadMode::Direct,
-            format!("the page cache cannot keep the edges: {} B free", data - 1)
+            json!({"code": "too_small", "bytes": data - 1})
         )
     );
     assert_eq!(read(Some(0), disk(None), streamed).0, ReadMode::Direct);
     assert_eq!(
         read(Some(data), disk(Some(0)), streamed),
-        (
-            ReadMode::Buffered,
-            format!("the page cache can keep the edges: {data} B free")
-        )
+        (ReadMode::Buffered, json!({"code": "fits", "bytes": data}))
     );
     // Each cached byte counts once. `MemAvailable` counts the page cache, these bytes
     // included: a 10 GB data part with 6 GB cached and 1 GB more available reads direct.
@@ -78,15 +75,12 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         read(Some(six + one), disk(Some(six)), streamed),
         (
             ReadMode::Direct,
-            format!("the page cache cannot keep the edges: {} B free", six + one)
+            json!({"code": "too_small", "bytes": six + one})
         )
     );
     assert_eq!(
         read(Some(data), disk(Some(six)), streamed),
-        (
-            ReadMode::Buffered,
-            format!("the page cache holds {six} B of the edges")
-        )
+        (ReadMode::Buffered, json!({"code": "cached", "bytes": six}))
     );
     // A few cached pages do not decide.
     assert_eq!(
@@ -158,55 +152,34 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         limited(six + one, six),
         (
             ReadMode::Direct,
-            format!("the page cache cannot keep the edges: {} B free", six + one)
+            json!({"code": "too_small", "bytes": six + one})
         )
     );
     assert_eq!(
         limited(data, six),
-        (
-            ReadMode::Buffered,
-            format!("the page cache holds {six} B of the edges")
-        )
+        (ReadMode::Buffered, json!({"code": "cached", "bytes": six}))
     );
     assert_eq!(
         limited(data, 0),
-        (
-            ReadMode::Buffered,
-            format!("the page cache can keep the edges: {data} B free")
-        )
+        (ReadMode::Buffered, json!({"code": "fits", "bytes": data}))
     );
     assert_eq!(
         read(Some(data), disk(Some(data)), streamed),
-        (
-            ReadMode::Buffered,
-            format!("the page cache holds {data} B of the edges")
-        )
+        (ReadMode::Buffered, json!({"code": "cached", "bytes": data}))
     );
     assert_eq!(
         read(None, disk(Some(data - 1)), streamed),
-        (ReadMode::Buffered, "the free memory is not known".into())
+        (ReadMode::Buffered, json!({"code": "unknown"}))
     );
     assert_eq!(
         read(None, disk(Some(data)), streamed),
-        (
-            ReadMode::Buffered,
-            format!("the page cache holds {data} B of the edges")
-        )
+        (ReadMode::Buffered, json!({"code": "cached", "bytes": data}))
     );
     for (no, why) in [
-        (
-            NoDirect::Platform,
-            "this platform reads through the page cache",
-        ),
-        (
-            NoDirect::MemoryBacked,
-            "the graph file is on a file system held in memory",
-        ),
-        (NoDirect::Refused, "the file system refuses direct reads"),
-        (
-            NoDirect::Unopened,
-            "the graph file cannot be opened for direct reads",
-        ),
+        (NoDirect::Platform, "platform"),
+        (NoDirect::MemoryBacked, "memory_backed"),
+        (NoDirect::Refused, "refused"),
+        (NoDirect::Unopened, "unopened"),
     ] {
         let refused = Some(planner::Stored {
             cached: Some(0),
@@ -214,7 +187,7 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         });
         assert_eq!(
             read(Some(0), refused, streamed),
-            (ReadMode::Buffered, why.into())
+            (ReadMode::Buffered, json!({"code": why}))
         );
         let forced = Force {
             read_mode: Some(ReadMode::Direct),
@@ -222,7 +195,7 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         };
         assert_eq!(
             read(None, refused, forced),
-            (ReadMode::Buffered, why.into())
+            (ReadMode::Buffered, json!({"code": why}))
         );
     }
     let forced = Force {
@@ -231,7 +204,7 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
     };
     assert_eq!(
         read(Some(0), disk(Some(0)), forced),
-        (ReadMode::Buffered, "forced".into())
+        (ReadMode::Buffered, json!({"code": "forced"}))
     );
     let in_memory = Force {
         regime: Some(Regime::InMemory),
@@ -240,14 +213,11 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
     };
     assert_eq!(
         read(Some(0), disk(Some(0)), in_memory),
-        (
-            ReadMode::Mapped,
-            "in place, through the graph file's memory map".into()
-        )
+        (ReadMode::Mapped, json!({"code": "map"}))
     );
     assert_eq!(
         read(Some(0), None, streamed),
-        (ReadMode::Mapped, "in place, from memory".into())
+        (ReadMode::Mapped, json!({"code": "memory"}))
     );
 }
 
@@ -293,7 +263,7 @@ fn a_stream_opens_the_read_mode_of_its_plan() {
         let (mode, why) = read_mode_of(&plan);
         assert_eq!(mode, expected);
         if mode == ReadMode::Buffered {
-            assert_ne!(why, "forced");
+            assert_ne!(why["code"], "forced");
         }
         let lists = Lists {
             stream: Some(part),

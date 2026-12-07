@@ -2,7 +2,7 @@
 
 Written by `tests/commands.rs` (`EVERYGRAPH_BLESS=1` writes them again); checked by
 `docs/tools/check_transcripts.py`. Times, dates, ages and the sizes of kept
-results (page rounding) are masked.
+results (page rounding, the figures of their runs) are masked.
 On a terminal under `TERM=dumb`: no colour.
 
 ```console
@@ -45,9 +45,9 @@ g.eg · 119 kB · created <date> from g.txt
   file      generation 1 · 23 sections
 
   computed so far
-    components  5.4 kB · 3 components · <time> · <date> · <age>
-    kcore       5.3 kB · largest core 2 · <time> · <date> · <age>
-    pagerank    5.5 kB · 76 iterations · <time> · <date> · <age>
+    components  <kept> · 3 components · <time> · <date> · <age>
+    kcore       <kept> · largest core 2 · <time> · <date> · <age>
+    pagerank    <kept> · 76 iterations · <time> · <date> · <age>
 ```
 
 ```console

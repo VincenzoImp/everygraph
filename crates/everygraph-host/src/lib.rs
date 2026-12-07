@@ -15,13 +15,15 @@
 //! - [`machine`]: what the machine has (P-2), probed when a call is planned.
 //! - [`keep`]: a result committed to its file, under the identity of the graph it was
 //!   computed on.
-//! - [`text`], [`message`], [`render`] and [`explain`]: the text both surfaces print,
-//!   from one renderer (`docs/ux-contract.md` H-0): numbers, sizes and symbols, errors
-//!   and their ways forward, plans and the text of `explain`, progress lines, stops and
-//!   what was made. The engine writes no text: each is drawn from its documents.
+//! - [`text`], [`message`], [`document`], [`render`] and [`explain`]: the text both
+//!   surfaces print, from one renderer (`docs/ux-contract.md` H-0): numbers, sizes and
+//!   symbols, errors and their ways forward, the words of the plan and error documents,
+//!   plans and the text of `explain`, progress lines, stops and what was made. The
+//!   engine writes no text: its documents hold data, and each word is drawn from them.
 
 #![forbid(unsafe_code)]
 
+pub mod document;
 pub mod explain;
 pub mod message;
 pub mod render;
@@ -32,7 +34,9 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use everygraph_core::{Budget, ByteSource, Memory, MemoryProbe, ReadModes, Reservation};
+use everygraph_core::{
+    Budget, ByteSource, Memory, MemoryProbe, ReadError, ReadModes, Reservation, par,
+};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, ContainerError, Provenance, Section, Writer};
 use everygraph_ingest::build;
@@ -194,8 +198,10 @@ impl<S: ByteSource + Sync> GraphFile<S> {
         memory: &Memory,
     ) -> Result<Self, FileError> {
         let graph = Graph::open(source, memory)?;
-        let stats = graph.stats(memory)?;
-        let in_stats = graph.in_stats(memory)?;
+        // A file without statistics counts its degrees in one parallel pass.
+        let (stats, in_stats) =
+            par::in_call(|| Ok::<_, OpenError>((graph.stats(memory)?, graph.in_stats(memory)?)))
+                .map_err(|e| OpenError::Read(ReadError::Backend(Box::new(e))))??;
         let shown = disk.as_ref().map(|(p, _)| p.display().to_string());
         let bytes = graph.container().source().len();
         let mut facts = planner::Graph {
@@ -459,7 +465,8 @@ pub fn keep<S: ByteSource + Sync>(
         ..Provenance::default()
     };
     let directed = file.graph.directed();
-    run::store(&mut writer, op, (graph, directed), &about, output, memory)
+    par::in_call(|| run::store(&mut writer, op, (graph, directed), &about, output, memory))
+        .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
     writer.commit().map(drop).map_err(|e| e.to_string())
 }

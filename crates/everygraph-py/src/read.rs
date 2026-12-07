@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use everygraph_core::{Budget, ByteSource, Memory, MemoryKind};
 use everygraph_engine::planner::{self, BuildInput, Origin, Request};
 use everygraph_format::container::{Input, Provenance};
+use everygraph_host::message::Asked;
 use everygraph_host::render;
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::build::{
@@ -646,7 +647,7 @@ impl Build<'_> {
             ..Request::default()
         };
         let plan = planner::build(&input, &everygraph_host::machine(None), &request)
-            .map_err(|r| crate::kernels::refused(&r, 0))?;
+            .map_err(|r| crate::kernels::refused(&r, self.asked(), 0))?;
         // The build takes its budget from the process's ledger in one reservation (ADR
         // 0031, "Promise 2"), and gives back the rest of it when it ends. Other graphs and
         // calls hold what the process's ledger holds beyond its reserve and the read's own
@@ -658,9 +659,10 @@ impl Build<'_> {
             Ok(admitted) => admitted,
             Err(refused) => {
                 let site = self.site(&target, kept);
-                self.events.send(Event::Plan(refused.to_json(&site)));
+                let document = everygraph_host::document::build(&refused, &site);
+                self.events.send(Event::Plan(document.to_string()));
                 let refusal = refused.refusal().expect("a plan that was not admitted");
-                return Err(crate::kernels::refused(refusal, elsewhere).into());
+                return Err(crate::kernels::refused(refusal, self.asked(), elsewhere).into());
             }
         };
         let peak = run.build.hold(&budget);
@@ -675,10 +677,17 @@ impl Build<'_> {
         ))
     }
 
+    /// The read as it was asked in Python, which the ways forward of a refusal write
+    /// again.
+    fn asked(&self) -> Asked<'_> {
+        Asked::Read(&self.ask.call.python)
+    }
+
     /// Sends the plan document of `admitted` into `target`, with the phases `kept`.
     fn send(&self, admitted: &Admitted<'_>, target: &Output<'_>, kept: &[Phase]) {
         let site = self.site(target, kept);
-        self.events.send(Event::Plan(admitted.plan.to_json(&site)));
+        let document = everygraph_host::document::build(&admitted.plan, &site);
+        self.events.send(Event::Plan(document.to_string()));
     }
 
     /// What the plan document says of the input, the scratch and `target`
@@ -757,7 +766,7 @@ impl Build<'_> {
             .map_err(|e| match checkpoint.refusal() {
                 Some(refusal) => {
                     let _ = job.fail(false);
-                    crate::kernels::refused(refusal, *elsewhere).into()
+                    crate::kernels::refused(refusal, self.asked(), *elsewhere).into()
                 }
                 None => self.end(job, e),
             })

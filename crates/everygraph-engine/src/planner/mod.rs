@@ -117,7 +117,7 @@ use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile};
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
 use everygraph_kernels::operation::{
-    Bytes, Call, Counts, Needs, Rep, Shape, Stability, Times, Unsupported,
+    Bytes, Call, Counts, Literal, Needs, Rep, Shape, Stability, Times, Unsupported,
 };
 use everygraph_kernels::result::RunFacts;
 
@@ -125,8 +125,7 @@ pub use admit::{Grant, process_ledger};
 pub use build::{BuildInput, BuildPlan, BuildSite, Checkpoint, build};
 use cost::Supplies;
 pub use cost::advice;
-pub(crate) use document::count;
-pub use document::typed;
+pub use document::rounded;
 
 use crate::hints::Hints;
 use crate::represent;
@@ -384,32 +383,133 @@ pub struct Held {
     pub usable: bool,
 }
 
-/// A way forward of a refusal (ux-contract M-5): the same three keys everywhere.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A way forward of a refusal (ux-contract M-5, P-14, P-15), as data: what it changes,
+/// what it gives and what it needs. `everygraph-host` words it on each surface.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Way {
-    /// As the command line shows it.
-    pub command: String,
-    /// The same, as a Python call.
-    pub python: String,
-    /// Its consequence, or empty.
-    pub note: String,
+    /// What it changes.
+    pub change: Change,
+    /// What it gives.
+    pub note: Note,
+    /// What the run may still need beyond it, said after the note.
+    pub then: Then,
     /// What it needs, when it is a budget.
     pub needs_bytes: Option<u64>,
 }
 
-/// A plan that cannot run, or a budget that cannot be asked for: the error document of
-/// ux-contract § 6.1 ([`Refusal::to_json`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl Way {
+    /// A budget of `bytes`, which gives `note`.
+    fn budget(bytes: u64, note: Note) -> Self {
+        Self {
+            change: Change::Budget {
+                memory: Some(bytes),
+                threads: None,
+            },
+            note,
+            then: Then::Nothing,
+            needs_bytes: Some(bytes),
+        }
+    }
+
+    /// The same, with `then` after its note.
+    fn then(self, then: Then) -> Self {
+        Self { then, ..self }
+    }
+
+    /// A machine with at least `bytes` of memory.
+    fn machine(bytes: u64) -> Self {
+        Self {
+            change: Change::Machine(bytes),
+            note: Note::None,
+            then: Then::Nothing,
+            needs_bytes: Some(bytes),
+        }
+    }
+}
+
+/// What a way forward changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    /// The budget, the threads, or both.
+    Budget {
+        /// The budget in bytes.
+        memory: Option<u64>,
+        /// The threads.
+        threads: Option<NonZeroUsize>,
+    },
+    /// A machine with at least this many bytes of memory.
+    Machine(u64),
+    /// The default budget: no budget given.
+    Default,
+    /// The lighter value of this parameter, which its entry declares.
+    Lighter(&'static str, Literal),
+    /// These parameters of the call, which its entry declares for an operation it cannot
+    /// run.
+    Instead(&'static [(&'static str, Literal)]),
+}
+
+/// What a way forward gives (P-14, P-15, P-16, P-22).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// Nothing to say.
+    None,
+    /// The memory free now.
+    Free,
+    /// The default budget, this many bytes now.
+    Default(u64),
+    /// The least the run needs, on this many threads when it says.
+    Least(Option<usize>),
+    /// The least the run needs on one thread is this many bytes.
+    LeastOnOne(u64),
+    /// The least the run needs on all its threads, this many.
+    LeastForAll(usize),
+    /// The smallest budget that works, for this graph when the run `counted` it, on this
+    /// many threads when it says.
+    Smallest {
+        /// Whether the run counted what it needs at a checkpoint.
+        counted: bool,
+        /// The threads.
+        threads: Option<usize>,
+    },
+    /// The smallest budget that works for this graph on one thread is this many bytes.
+    SmallestOnOne(u64),
+    /// A budget that works for this graph, on this many threads.
+    Works(usize),
+    /// On one thread the run works in this many bytes.
+    WorksOnOne(u64),
+    /// The budget for all the threads the run takes, this many.
+    ForAll(usize),
+    /// What the entry says the change gives.
+    Gives(&'static str),
+}
+
+/// What a run may still need beyond a way forward, or count after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    /// Nothing.
+    Nothing,
+    /// Its holders of no bound need more, by the graph: the first one, when it is named.
+    Unbounded(Option<&'static str>),
+    /// A build's per-node state needs more, by the input.
+    PerNode,
+    /// A build counts its in-adjacency once its out-adjacency is written.
+    InAdjacency,
+    /// A build counts the items of each node next.
+    Items,
+}
+
+/// A plan that cannot run, or a budget that cannot be asked for, as data: the error
+/// document of ux-contract § 6.1 without its words ([`Refusal::to_json`]), which
+/// `everygraph-host` writes.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
     /// `InsufficientBudget`; `UsageError` for a budget above the machine (P-16);
     /// `Unsupported` for an operation this graph or version cannot run.
     pub error: &'static str,
     /// The operation.
     pub operation: &'static str,
-    /// The headline.
-    pub message: String,
-    /// The reason, with its arithmetic.
-    pub why: String,
+    /// Why.
+    pub cause: Cause,
     /// For `InsufficientBudget`: what does not fit.
     pub shortfall: Option<Shortfall>,
     /// The machine's memory in all, if known.
@@ -418,6 +518,91 @@ pub struct Refusal {
     pub ways_forward: Vec<Way>,
     /// When it was decided (P-22).
     pub when: When,
+    /// The document's `cause`, as JSON: what a log of the refusal records.
+    pub why: String,
+}
+
+/// Why a plan cannot run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cause {
+    /// It does not fit its budget: its [`Shortfall`] says by how much.
+    Budget,
+    /// The budget asked for is more than the machine has in all (P-16).
+    AboveMachine {
+        /// The budget asked for.
+        asked: u64,
+        /// The memory free now.
+        free: u64,
+        /// The default budget now.
+        default: u64,
+    },
+    /// The operation cannot run on this graph, or in this version.
+    Cannot(Cannot),
+    /// The plan serves a kept result that the file does not hold: it was made for
+    /// another file, or `run::kept` did not find it.
+    NotKept,
+}
+
+/// Why an operation cannot run (`Unsupported` of ux-contract § 6.1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cannot {
+    /// Its entry says why, and the way forward (`Call::needs`).
+    Declared(Unsupported),
+    /// Its state of one value per node or per entry is above 1 GiB, which this target
+    /// cuts into segments that the kernels do not read (wasm32, ADR 0002).
+    Segmented,
+    /// It holds state of no memory bound, which a stable operation may not do: a defect
+    /// of its entry.
+    NoBound,
+    /// It reads an edge property, and this version reads none of a graph file.
+    NoProperty,
+    /// A forced raw copy needs its offsets in one segment and every list within one
+    /// part (`Raw::decode`).
+    NoRawCopy,
+    /// A forced raw copy holds the out-lists only, and it reads the in-lists too.
+    NoRawIn,
+    /// A forced raw copy is decoded into memory, so it cannot be streamed.
+    RawStreamed,
+    /// A forced streamed regime reads the out-lists only, and it reads the in-lists too.
+    NoStreamIn,
+    /// A forced regime is not one it runs in.
+    NoRegime,
+    /// It needs the in-adjacency, which the file does not hold, and building it needs its
+    /// offsets and entries each in one segment.
+    NoTranspose,
+    /// It counts the edges of each pair along the in-adjacency, which the file does not
+    /// hold; in-lists built from the out-lists have no events.
+    NoBuiltWeights,
+    /// It needs the in-adjacency, which the lanes given to `run::run` lack.
+    LacksInLists,
+    /// It reads the undirected projection, which `run::execute` merges and `run::run`
+    /// does not.
+    LacksProjection,
+    /// It reads an edge property, which the lanes given to `run::run` lack.
+    LacksProperty,
+}
+
+impl Cannot {
+    /// Its name in a document (`cause.cannot`).
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Declared(_) => "declared",
+            Self::Segmented => "segmented",
+            Self::NoBound => "no_bound",
+            Self::NoProperty => "no_property",
+            Self::NoRawCopy => "no_raw_copy",
+            Self::NoRawIn => "no_raw_in",
+            Self::RawStreamed => "raw_streamed",
+            Self::NoStreamIn => "no_stream_in",
+            Self::NoRegime => "no_regime",
+            Self::NoTranspose => "no_transpose",
+            Self::NoBuiltWeights => "no_built_weights",
+            Self::LacksInLists => "lacks_in_lists",
+            Self::LacksProjection => "lacks_projection",
+            Self::LacksProperty => "lacks_property",
+        }
+    }
 }
 
 /// When a refusal is decided (`when` of `docs/ux-contract.md` § 6.1).
@@ -448,9 +633,13 @@ pub struct Shortfall {
     /// All the plan needs on its threads: the state, the readers' buffers, and what the
     /// open graph and the session hold.
     pub needs_bytes: u64,
-    /// What it needs, in words for the sentence of a refusal after the operation's name:
-    /// `needs 238 MB on 16 threads: 98.7 MB for per-node state (…)`.
-    pub needs: String,
+    /// The threads the call would take: before any work, what it needs is on them.
+    pub threads: usize,
+    /// What it needs, before any work; `None` at a checkpoint, where it is what the run
+    /// counted.
+    pub parts: Option<Parts>,
+    /// At a checkpoint of a build, what the budgets it names are.
+    pub named: Option<Named>,
     /// Whether the edges stay on disk, whatever the budget.
     pub on_disk: bool,
     /// The budget.
@@ -466,6 +655,47 @@ pub struct Shortfall {
     /// The bytes each node needs, rounded down: `nodes × bytes_each` is most of the
     /// state.
     pub bytes_each: u64,
+}
+
+/// What a plan needs, in the terms of P-13.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Parts {
+    /// Per-node state of this many bytes, which `nodes × bytes_each` of the shortfall
+    /// says, with the representation the run holds, and the rest.
+    PerNode {
+        /// The state.
+        bytes: u64,
+        /// The representation it holds beside: the raw copy, the projection, the
+        /// in-lists.
+        with: Option<Rep>,
+    },
+    /// The largest holders of the largest stage, and the rest.
+    Holders(Vec<Part>),
+}
+
+/// One holder that a refusal names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// What it holds.
+    pub name: &'static str,
+    /// The bytes the plan counts for it.
+    pub bytes: u64,
+    /// The count and the bytes of each, when its figure is one count times a size.
+    pub each: Option<(u64, u64)>,
+}
+
+/// What the budgets of a refusal at a build's checkpoint are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Named {
+    /// The exact smallest that works: every stage of the build is counted.
+    Exact,
+    /// The least the out-adjacency needs, at the first cut of a build whose
+    /// transposition makes a cut of its own once the out-adjacency is written.
+    OutAdjacency,
+    /// A budget that reaches the cut, once the input's identifiers are collected: the
+    /// items of each node are counted there. It rests on bounds of the identifiers'
+    /// count and lengths, so it is not a least.
+    Identifiers,
 }
 
 /// An estimate of a count of bytes: a value, an interval, and its basis (ux-contract
@@ -741,56 +971,6 @@ pub struct Plan {
     measured: Option<RunFacts>,
 }
 
-/// Why a forced streamed regime cannot read the raw tier.
-const RAW_STREAMED: &str = "the raw copy is decoded into memory, so it cannot be streamed";
-
-/// Why a forced raw tier cannot run (`Raw::decode`).
-const NO_RAW_COPY: &str = "a raw copy needs its offsets in one segment and every list \
-     within one part, which on this target hold at most 1 GiB, and this graph has more \
-     nodes or a longer list";
-
-/// Why an operation cannot run where arrays above 1 GiB are cut into segments (wasm32,
-/// ADR 0002).
-const SEGMENTED: &str = "its state of one value per node or per entry is above 1 GiB, \
-     which this target cuts into segments that the kernels do not read";
-
-/// Why a forced streamed regime cannot run an operation that reads the in-lists.
-const NO_STREAM_IN: &str = "the streamed regime reads the out-lists only, and on a \
-     directed graph this operation reads the in-lists too";
-
-/// Why a forced raw tier cannot run an operation that reads the in-lists.
-const NO_RAW_IN: &str = "a raw copy holds the out-lists only, and on a directed graph \
-     this operation reads the in-lists too";
-
-/// Why a forced regime is not one the operation runs in.
-const NO_REGIME: &str = "the operation does not run in this regime";
-
-/// Why in-lists cannot be built for a graph this large.
-const NO_TRANSPOSE: &str = "on a directed graph it needs the in-adjacency, which this file \
-     does not hold, and building it needs its offsets and entries each in one segment";
-
-/// Why a stable operation's plan without a bound is refused: a defect of its entry.
-const NO_BOUND: &str = "it holds state of no memory bound, which a stable operation may \
-     not do";
-
-/// Why an operation that reads an edge property cannot run on a graph file yet.
-const NO_PROPERTY: &str = "it reads an edge property, and this version reads no edge \
-     property of a graph file";
-
-/// Why in-lists built from the out-lists cannot count edges.
-const NO_BUILT_WEIGHTS: &str = "on a directed graph it counts the edges of each pair along \
-     the in-adjacency, which this file does not hold; in-lists built from the out-lists \
-     have no events";
-
-/// A reason of the planner's own, which no change of the call's parameters lifts.
-const fn only(reason: &'static str) -> Unsupported {
-    Unsupported {
-        reason,
-        instead: &[],
-        gives: "",
-    }
-}
-
 /// Decides how `call` runs on `graph` (module documentation). When the plan does not fit
 /// on the threads it would choose, it takes fewer: each holds a reader, and the thread
 /// count never changes a result (DESIGN D14). A plan that still does not fit is admitted
@@ -816,10 +996,8 @@ pub fn plan(
     let budget = match request.memory {
         Some((bytes, _)) => {
             if let Some(m) = memory.filter(|m| bytes > m.total()) {
-                let prefix = document::python(call);
                 return Err(Box::new(document::too_much(
                     call.name(),
-                    &prefix,
                     bytes,
                     &m,
                     first.get(),
@@ -858,27 +1036,27 @@ pub fn plan(
     }
     let builds_in = plan.supplies.inn == Some(Supply::Build);
     let refusal = if let Some(refused) = run::unsupported(call, graph.directed) {
-        Some(refused)
+        Some(Cannot::Declared(refused))
     } else if !cost::one_segment(graph, &plan.needs) {
-        Some(only(SEGMENTED))
+        Some(Cannot::Segmented)
     } else if !plan.bounded() && call.entry().sheet.stability == Stability::Stable {
-        Some(only(NO_BOUND))
+        Some(Cannot::NoBound)
     } else if plan.needs.reads(Rep::Property) {
-        Some(only(NO_PROPERTY))
+        Some(Cannot::NoProperty)
     } else if plan.tier == Tier::Raw && !cost::raw_fits(graph) {
-        Some(only(NO_RAW_COPY))
+        Some(Cannot::NoRawCopy)
     } else if plan.tier == Tier::Raw && plan.reads_in() {
-        Some(only(NO_RAW_IN))
+        Some(Cannot::NoRawIn)
     } else if plan.tier == Tier::Raw && plan.regime == Regime::Streamed {
-        Some(only(RAW_STREAMED))
+        Some(Cannot::RawStreamed)
     } else if plan.regime == Regime::Streamed && !plan.streams() {
-        Some(only(NO_STREAM_IN))
+        Some(Cannot::NoStreamIn)
     } else if !call.entry().sheet.regimes.contains(&plan.regime) {
-        Some(only(NO_REGIME))
+        Some(Cannot::NoRegime)
     } else if builds_in && !represent::transposable(graph) {
-        Some(only(NO_TRANSPOSE))
+        Some(Cannot::NoTranspose)
     } else if builds_in && plan.needs.reads(Rep::Events) && graph.repeats {
-        Some(only(NO_BUILT_WEIGHTS))
+        Some(Cannot::NoBuiltWeights)
     } else {
         None
     };

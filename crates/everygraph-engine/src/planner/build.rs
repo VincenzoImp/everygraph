@@ -42,11 +42,11 @@ use everygraph_ingest::text::{Compression, IdType, Layout};
 use serde_json::{Value, json};
 
 use super::document::{
-    budget_way, estimate, holders_json, largest_parts, machine_json, origin, size,
-    threads as in_threads, to_f64, too_much, typed,
+    estimate, holders_json, largest, machine_json, origin, rounded, to_f64, too_much,
 };
 use super::{
-    Estimate, Holder, Machine, Origin, Refusal, Request, Shortfall, Stage, Way, When, total,
+    Cause, Change, Estimate, Holder, Machine, Named, Note, Origin, Parts, Refusal, Request,
+    Shortfall, Stage, Then, Way, When, total,
 };
 
 /// The name of a build: its plan's `operation` and its refusal's `step`.
@@ -68,7 +68,8 @@ pub struct BuildInput {
     /// The build's options; the planner chooses their threads.
     pub options: BuildOptions,
     /// How the Python call of the build starts, before the budget's keyword:
-    /// `eg.read("edges.csv", `.
+    /// `eg.read("edges.csv", `. The planner does not read it: `everygraph-host` writes
+    /// the ways forward for the call it is given (`message::Asked`).
     pub python: String,
 }
 
@@ -146,8 +147,7 @@ pub fn build(
         .unwrap_or_else(|| request.threads.map_or(machine.cores, |(cap, _)| cap));
     let budget = match (request.memory, machine.memory) {
         (Some((bytes, _)), Some(m)) if bytes > m.total() => {
-            let prefix = &input.python;
-            return Err(Box::new(too_much(INGEST, prefix, bytes, &m, first.get())));
+            return Err(Box::new(too_much(INGEST, bytes, &m, first.get())));
         }
         (Some((bytes, _)), _) => bytes,
         (None, Some(m)) => m.default_budget(first.get()),
@@ -265,91 +265,59 @@ fn refusal(plan: &BuildPlan, full: &BuildPlan, one: &BuildPlan) -> Refusal {
     let machine = plan.machine.memory.map(|m| m.total());
     let fits_machine = |bytes| machine.is_none_or(|m| bytes <= m);
     let (all, least) = (full.peak_bytes(), one.peak_bytes());
-    let prefix = &plan.input.python;
-    let note = "the per-node state needs more, by the input";
+    let threads = plan.threads.get();
     let mut ways = Vec::new();
     if !fits_machine(least) {
-        let at_least = format!("a machine with at least {} of memory", typed(least));
-        ways.push(Way {
-            command: at_least.clone(),
-            python: at_least,
-            note: String::new(),
-            needs_bytes: Some(least),
-        });
-    } else if one.threads == plan.threads || (least > plan.budget && typed(least) == typed(all)) {
-        let threads = in_threads(plan.threads.get());
-        ways.push(budget_way(
-            prefix,
-            all,
-            &format!("the least it needs ({threads}); {note}"),
-        ));
+        ways.push(Way::machine(least));
+    } else if one.threads == plan.threads || (least > plan.budget && rounded(least) == rounded(all))
+    {
+        ways.push(Way::budget(all, Note::Least(Some(threads))).then(Then::PerNode));
     } else {
         // The build keeps the threads asked: one thread is a way of its own.
-        ways.push(if least <= plan.budget {
-            Way {
-                command: "--threads 1".to_owned(),
-                python: format!("{prefix}threads=1)"),
-                note: format!("the least it needs on 1 thread is {}; {note}", size(least)),
-                needs_bytes: Some(least),
-            }
+        let (memory, note) = if least <= plan.budget {
+            (None, Note::LeastOnOne(least))
         } else {
-            let typed = typed(least);
-            Way {
-                command: format!("--memory {typed} --threads 1"),
-                python: format!("{prefix}memory=\"{typed}\", threads=1)"),
-                note: format!("the least it needs (1 thread); {note}"),
-                needs_bytes: Some(least),
-            }
+            (Some(least), Note::Least(Some(1)))
+        };
+        ways.push(Way {
+            change: Change::Budget {
+                memory,
+                threads: Some(NonZeroUsize::MIN),
+            },
+            note,
+            then: Then::PerNode,
+            needs_bytes: Some(least),
         });
         if fits_machine(all) {
-            let threads = in_threads(plan.threads.get());
-            ways.push(budget_way(
-                prefix,
-                all,
-                &format!("the least for all {threads}"),
-            ));
+            ways.push(Way::budget(all, Note::LeastForAll(threads)));
         }
     }
     let parts = full
         .stages
         .iter()
         .find(|s| s.bytes == all)
-        .map_or_else(String::new, |s| largest_parts(s, all, true));
-    let words = format!(
-        "needs {} on {}: {parts}",
-        size(all),
-        in_threads(plan.threads.get())
-    );
-    let mut why = format!("{INGEST} {words}.");
-    let beyond_machine = !fits_machine(least);
-    match machine {
-        Some(m) if beyond_machine => why.push_str(&format!(
-            " The budget is {}, and this machine has {} of memory in all, so no budget \
-             on it is enough.",
-            size(plan.budget),
-            size(m)
-        )),
-        _ => why.push_str(&format!(" The budget is {}.", size(plan.budget))),
-    }
-    Refusal {
-        error: "InsufficientBudget",
-        operation: INGEST,
-        message: "Not enough memory for this step.".to_owned(),
-        why,
-        shortfall: Some(Shortfall {
-            needs_bytes: all,
-            needs: words,
-            on_disk: false,
-            budget_bytes: plan.budget,
-            smallest_budget_bytes: None,
-            beyond_machine,
-            nodes: 0,
-            bytes_each: 0,
-        }),
-        machine_memory_bytes: machine,
-        ways_forward: ways,
-        when: When::Before,
-    }
+        .map_or_else(Vec::new, |s| largest(s, true));
+    let shortfall = Shortfall {
+        needs_bytes: all,
+        threads,
+        parts: Some(Parts::Holders(parts)),
+        named: None,
+        on_disk: false,
+        budget_bytes: plan.budget,
+        smallest_budget_bytes: None,
+        beyond_machine: !fits_machine(least),
+        nodes: 0,
+        bytes_each: 0,
+    };
+    Refusal::new(
+        "InsufficientBudget",
+        INGEST,
+        Cause::Budget,
+        Some(shortfall),
+        machine,
+        ways,
+        When::Before,
+    )
 }
 
 /// The smallest budget, above `refused`, at which `plan_at` gives a plan that fits: its
@@ -374,25 +342,11 @@ fn smallest(refused: u64, plan_at: &dyn Fn(u64) -> BuildPlan) -> BuildPlan {
     high
 }
 
-/// What the budgets a refusal at a checkpoint names are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Named {
-    /// The exact smallest that works: every stage of the build is counted.
-    Exact,
-    /// The least the out-adjacency needs, at the first cut of a build whose
-    /// transposition makes a cut of its own once the out-adjacency is written.
-    OutAdjacency,
-    /// A budget that reaches the cut, once the input's identifiers are collected: the
-    /// items of each node are counted there. It rests on bounds of the identifiers'
-    /// count and lengths, so it is not a least.
-    Identifiers,
-}
-
 /// P-22: `plan`, the build with what it counted at a checkpoint on its threads, does not
 /// fit its budget. `all` is the smallest budget at which it does, and `one` the same on
 /// one thread, or a budget that works on one thread where `one_smallest` says it is not
 /// the smallest. The ways forward follow those of a refusal before any work, with the
-/// words of a checkpoint (P-14). Only a [`Named::Exact`] budget is called the smallest,
+/// terms of a checkpoint (P-14). Only a [`Named::Exact`] budget is called the smallest,
 /// and only that refusal names a smallest budget.
 fn refused_at_cut(
     plan: &BuildPlan,
@@ -403,138 +357,85 @@ fn refused_at_cut(
     let machine = plan.machine.memory.map(|m| m.total());
     let fits_machine = |bytes| machine.is_none_or(|m| bytes <= m);
     let (smallest, least) = (all.budget, one.budget);
-    let prefix = &plan.input.python;
-    let works = "the smallest budget that works for this graph";
     let exact = named == Named::Exact;
-    let noted = |words: String| match named {
-        Named::Exact => words,
-        Named::OutAdjacency => {
-            format!("{words}; the in-adjacency is counted once the out-adjacency is written")
-        }
-        Named::Identifiers => format!("{words}; the items of each node are counted next"),
+    let then = match named {
+        Named::Exact => Then::Nothing,
+        Named::OutAdjacency => Then::InAdjacency,
+        Named::Identifiers => Then::Items,
     };
-    let threads = in_threads(plan.threads.get());
+    let threads = plan.threads.get();
     let mut ways = Vec::new();
     if !fits_machine(least) {
-        let at_least = format!("a machine with at least {} of memory", typed(least));
-        ways.push(Way {
-            command: at_least.clone(),
-            python: at_least,
-            note: String::new(),
-            needs_bytes: Some(least),
-        });
-    } else if one.threads == plan.threads || typed(least) == typed(smallest) {
-        let words = match named {
-            Named::Exact => works.to_owned(),
-            Named::OutAdjacency => noted(format!("the least it needs ({threads})")),
-            Named::Identifiers => noted(format!("a budget that works for this graph ({threads})")),
+        ways.push(Way::machine(least));
+    } else if one.threads == plan.threads || rounded(least) == rounded(smallest) {
+        let note = match named {
+            Named::Exact => Note::Smallest {
+                counted: true,
+                threads: None,
+            },
+            Named::OutAdjacency => Note::Least(Some(threads)),
+            Named::Identifiers => Note::Works(threads),
         };
-        ways.push(budget_way(prefix, smallest, &words));
+        ways.push(Way::budget(smallest, note).then(then));
     } else {
         let room = !one_smallest;
-        ways.push(if least <= plan.budget {
-            let words = match named {
-                Named::OutAdjacency => {
-                    noted(format!("the least it needs on 1 thread is {}", size(least)))
-                }
-                Named::Exact if !room => format!("{works} on 1 thread is {}", size(least)),
-                _ => noted(format!("on 1 thread it works in {}", size(least))),
+        let (memory, note) = if least <= plan.budget {
+            let note = match named {
+                Named::OutAdjacency => Note::LeastOnOne(least),
+                Named::Exact if !room => Note::SmallestOnOne(least),
+                _ => Note::WorksOnOne(least),
             };
-            Way {
-                command: "--threads 1".to_owned(),
-                python: format!("{prefix}threads=1)"),
-                note: words,
-                needs_bytes: Some(least),
-            }
+            (None, note)
         } else {
-            let typed = typed(least);
-            let words = match named {
-                Named::OutAdjacency => noted("the least it needs (1 thread)".to_owned()),
-                Named::Exact if !room => format!("{works} (1 thread)"),
-                _ => noted("a budget that works for this graph (1 thread)".to_owned()),
+            let note = match named {
+                Named::OutAdjacency => Note::Least(Some(1)),
+                Named::Exact if !room => Note::Smallest {
+                    counted: true,
+                    threads: Some(1),
+                },
+                _ => Note::Works(1),
             };
-            Way {
-                command: format!("--memory {typed} --threads 1"),
-                python: format!("{prefix}memory=\"{typed}\", threads=1)"),
-                note: words,
-                needs_bytes: Some(least),
-            }
+            (Some(least), note)
+        };
+        ways.push(Way {
+            change: Change::Budget {
+                memory,
+                threads: Some(NonZeroUsize::MIN),
+            },
+            note,
+            then,
+            needs_bytes: Some(least),
         });
         if fits_machine(smallest) {
-            let words = if named == Named::OutAdjacency {
-                format!("the least for all {threads}")
+            let note = if named == Named::OutAdjacency {
+                Note::LeastForAll(threads)
             } else {
-                format!("the budget for all {threads}")
+                Note::ForAll(threads)
             };
-            ways.push(budget_way(prefix, smallest, &words));
+            ways.push(Way::budget(smallest, note));
         }
     }
-    let (needs, budget) = apart(smallest, plan.budget);
-    let words = match named {
-        Named::Exact => format!("needs {needs}, now counted exactly"),
-        Named::OutAdjacency => {
-            format!("needs at least {needs} for its out-adjacency, now counted exactly")
-        }
-        Named::Identifiers => format!("works in {needs}, now its identifiers are read"),
+    let shortfall = Shortfall {
+        needs_bytes: smallest,
+        threads,
+        parts: None,
+        named: Some(named),
+        on_disk: false,
+        budget_bytes: plan.budget,
+        smallest_budget_bytes: exact.then_some(smallest),
+        beyond_machine: !fits_machine(least),
+        nodes: 0,
+        bytes_each: 0,
     };
-    let mut why = format!("{INGEST} {words}.");
-    match named {
-        Named::Exact => {}
-        Named::OutAdjacency => why.push_str(" The in-adjacency is counted once that is written."),
-        Named::Identifiers => why.push_str(" The items of each node are counted next."),
-    }
-    let beyond_machine = !fits_machine(least);
-    match machine {
-        Some(m) if beyond_machine => why.push_str(&format!(
-            " The budget is {budget}, and this machine has {} of memory in all, so no \
-             budget on it is enough.",
-            size(m)
-        )),
-        _ => why.push_str(&format!(" The budget is {budget}.")),
-    }
-    Refusal {
-        error: "InsufficientBudget",
-        operation: INGEST,
-        message: "Not enough memory to go on.".to_owned(),
-        why,
-        shortfall: Some(Shortfall {
-            needs_bytes: smallest,
-            needs: words,
-            on_disk: false,
-            budget_bytes: plan.budget,
-            smallest_budget_bytes: exact.then_some(smallest),
-            beyond_machine,
-            nodes: 0,
-            bytes_each: 0,
-        }),
-        machine_memory_bytes: machine,
-        ways_forward: ways,
-        when: When::Checkpoint,
-    }
-}
-
-/// `a` and `b` as sizes (§ 2.6), with as many more decimals as they need to read apart.
-fn apart(a: u64, b: u64) -> (String, String) {
-    let (mut x, mut y) = (size(a), size(b));
-    let unit = [
-        (1_000_000_000_000, "TB"),
-        (1_000_000_000, "GB"),
-        (1_000_000, "MB"),
-        (1000, "kB"),
-    ]
-    .into_iter()
-    .find(|&(scale, _)| a.max(b) >= scale);
-    if let Some((scale, unit)) = unit {
-        for decimals in 1..=scale.ilog10() {
-            if x != y {
-                break;
-            }
-            let decimals = usize::try_from(decimals).unwrap_or(0);
-            let at = |n: u64| format!("{:.decimals$} {unit}", to_f64(n) / to_f64(scale));
-            (x, y) = (at(a), at(b));
-        }
-    }
-    (x, y)
+    Refusal::new(
+        "InsufficientBudget",
+        INGEST,
+        Cause::Budget,
+        Some(shortfall),
+        machine,
+        ways,
+        When::Checkpoint,
+    )
 }
 
 /// Whether `sample` was read from the input. Rows with no identifier were not: they are
@@ -878,25 +779,12 @@ impl BuildPlan {
         self.working.saturating_sub(self.resident())
     }
 
-    /// The regime, in the words of the `plan` line, with its reason (P-6): `build on
-    /// disk — the graph is 4.6× the memory budget`.
-    #[must_use]
-    pub fn regime_text(&self) -> String {
-        let words = if self.in_memory() {
-            "build in memory"
-        } else {
-            "build on disk"
-        };
-        format!("{words} — {}", self.reason())
-    }
-
-    /// Why the regime is what it is, with its arithmetic (P-6).
-    fn reason(&self) -> String {
-        let ratio = self.ratio();
+    /// Why the regime is what it is (P-6): `regime.because`.
+    fn because(&self) -> Value {
         if self.in_memory() {
-            format!("the graph fits the memory budget ({ratio:.1}×)")
+            json!({"code": "build_fits"})
         } else {
-            format!("the graph is {ratio:.1}× the memory budget")
+            json!({"code": "ratio"})
         }
     }
 
@@ -1059,12 +947,12 @@ impl BuildPlan {
             },
             "regime": {
                 "name": regime,
-                "reason": self.reason(),
+                "because": self.because(),
                 "working_bytes": self.working,
                 "ratio": self.ratio(),
                 // A build writes its graph and reads no graph file.
                 "read_mode": null,
-                "read_mode_reason": null,
+                "read_mode_because": null,
                 "resident_share": 0,
             },
             "holders": holders_json(&self.stages),

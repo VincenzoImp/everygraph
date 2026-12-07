@@ -54,7 +54,7 @@ pub(crate) fn call(name: &str, params: &Bound<'_, PyDict>) -> PyResult<Call> {
         given.push((key, self::value(ty, &value)?));
     }
     everygraph_engine::call(name, given.iter().map(|(k, v)| (k.as_str(), v.clone())))
-        .map_err(|e| PyValueError::new_err(e.to_string()))
+        .map_err(|e| PyValueError::new_err(everygraph_host::message::call_error(&e)))
 }
 
 /// `value` as a value of type `ty`; `None` is unset.

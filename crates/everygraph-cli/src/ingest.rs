@@ -20,7 +20,7 @@ use everygraph_core::{Budget, ByteSource, Memory, par, untracked};
 use everygraph_engine::planner;
 use everygraph_engine::run::run_json;
 use everygraph_format::container::{Container, Input, Provenance};
-use everygraph_host::message;
+use everygraph_host::message::{self, Asked};
 use everygraph_host::render::{Event, Made, Surface, render};
 use everygraph_ingest::build::{
     self, BuildError, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
@@ -189,7 +189,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
         })?;
     let (admitted, budget) = plan.build.admit(&ledger).map_err(|p| {
         let refusal = p.refusal().expect("a plan that was not admitted");
-        failure::refused(refusal, &args.input)
+        failure::refused(refusal, Asked::Read(&call(args).python), &args.input)
     })?;
     let untracked = untracked::Measure::start();
     let threads = admitted.threads();
@@ -609,7 +609,10 @@ impl Run<'_> {
                 return Failure::stopped(reason.status());
             }
             WriteError::Build(e) => match self.refused.get() {
-                Some(refusal) => failure::refused(refusal, &self.args.input),
+                Some(refusal) => {
+                    let python = call(self.args).python;
+                    failure::refused(refusal, Asked::Read(&python), &self.args.input)
+                }
                 None => failure::build(
                     &self.args.input,
                     self.plan.budget(),
