@@ -1324,6 +1324,77 @@ fn a_failed_addition_leaves_the_graph_as_it_was() {
     unchanged(&sink);
 }
 
+/// The bitmap of integer identifiers ends at an identifier of 64 or more for each
+/// identifier the text can hold, one for two bytes and one more: in 8,009 bytes, at
+/// 256,320. A last row that names 256,319 takes a table in the bitmap; one that names
+/// 256,320 ends it there.
+#[test]
+fn the_bitmap_of_integer_identifiers_ends_where_the_text_cannot_hold_as_many() {
+    let bitmap_peak = |last: u64| {
+        let text = format!("{}0\t{last}\n", "0\t1\n".repeat(2_000));
+        assert_eq!(text.len(), 8_009);
+        let run = Run::new(GraphOptions::default());
+        let reader = open_with_chunk(
+            MemorySource::new(text.as_bytes()),
+            &run.text_options(),
+            1 << 20,
+        )
+        .unwrap();
+        let budget = Arc::new(Budget::new(1 << 30));
+        let options = BuildOptions::new(run.graph, NonZeroUsize::new(2).unwrap());
+        let memory = Memory::from(Arc::clone(&budget));
+        let sink = MemorySource::new(Vec::new());
+        build(&reader, &options, &memory, &MemoryScratch, sink, &Silent).unwrap();
+        let report = budget.report();
+        let bitmap = |p: &&everygraph_core::PurposeUsage| p.purpose == "id dictionary dense bitmap";
+        report.purposes.iter().find(bitmap).map_or(0, |p| p.peak)
+    };
+    let limit = 64 * (8_009 / 2 + 1);
+    assert!(bitmap_peak(limit - 1) > bitmap_peak(limit));
+}
+
+/// The cut counts the in-lists of a directed graph that gets its in-adjacency, and of no
+/// other graph: the least of its plan is the same for an undirected graph with and
+/// without the option, and larger for a directed graph with it than without.
+#[test]
+fn the_cut_counts_the_in_lists_of_a_directed_graph_with_its_in_adjacency_alone() {
+    struct Least(std::sync::OnceLock<u64>);
+
+    impl Progress for Least {
+        fn checkpoint(
+            &self,
+            cut: &Cut<'_>,
+        ) -> Result<MappedRows, everygraph_core::InsufficientBudget> {
+            let needs = cut.needs(2, 1 << 30, MappedRows::GiveBack);
+            let stage = |s: &BuildStage| s.needs.iter().map(|n| n.least).sum::<u64>();
+            let _ = self
+                .0
+                .set(needs.stages.iter().map(stage).max().unwrap_or(0));
+            Ok(MappedRows::GiveBack)
+        }
+    }
+
+    let text = mixed_text(2_000, 0);
+    let least = |directed: bool, in_adjacency: bool| {
+        let graph = GraphOptions {
+            directed,
+            ..GraphOptions::default()
+        };
+        let run = Run {
+            in_adjacency,
+            threads: 2,
+            ..Run::new(graph)
+        };
+        let progress = Least(std::sync::OnceLock::new());
+        let sink = MemorySource::new(Vec::new());
+        run.build_into(MemorySource::new(&text[..]), sink, &progress)
+            .unwrap();
+        progress.0.into_inner().unwrap()
+    };
+    assert_eq!(least(false, true), least(false, false));
+    assert!(least(true, true) > least(true, false));
+}
+
 /// The cut counts what the ledger held up to it: the dictionary was built in the room
 /// the first pass left beside the digests and the tallies, and the cut's first stage
 /// counts that room, no less, so that it holds at least the ledger's peak until then.

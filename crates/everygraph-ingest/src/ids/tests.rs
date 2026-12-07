@@ -1523,21 +1523,12 @@ fn crafted(n: usize, keep: impl Fn(hash::KeyHash) -> bool) -> Vec<In> {
         .collect()
 }
 
-/// Each key of `keys` four times in a row: a chunk of the source (4,096 keys) holds the
-/// four, so that the table of the worker that reads it takes the key once.
-fn four_times(keys: Vec<In>) -> Vec<In> {
-    keys.into_iter()
-        .flat_map(|k| [(); 4].map(|()| k.clone()))
-        .collect()
-}
-
 /// A sketch whose keys were chosen against its hash disagrees with the sample, and the
 /// keys are read again with the next seed: keys whose seed-0 hash has its top bit set,
 /// which the sketch counts as 8,478 of 75,000. When every seed of the sketch disagrees
 /// (the top bit set for seeds 0 to 2 too), the source is told what holds whatever the
-/// keys, the keys read wherever they fall, each counted once though it is read four
-/// times, and the dictionary is built with the next seed, in the least that names. Each
-/// source is told once.
+/// keys, the keys read wherever they fall, and the dictionary is built with the next
+/// seed, in the least that names. Each source is told once.
 #[test]
 fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
     let n = 75_000;
@@ -1562,7 +1553,7 @@ fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
         .filter(every_seed)
         .collect();
     let read = u64::try_from(keys.len()).unwrap();
-    let source = Told::new(four_times(keys), |_| false);
+    let source = Told::new(keys, |_| false);
     build_dictionary(&source, &options, &unlimited, &MemoryScratch).unwrap();
     assert_eq!(source.told(), [(read, false)]);
     let sure = source.first();
@@ -1574,9 +1565,8 @@ fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
 /// count far too low: most have a hash above 2^61 and none of them is in the sample, a
 /// few thousand spread below it. In the least the sketch's count names the dictionary
 /// fails on its budget, and the source is told again what holds whatever the keys, the
-/// keys read wherever they fall, each counted once though it is read four times: its
-/// refusal ends the build, and in the least that names the dictionary is built, the
-/// source told the sketch's count alone.
+/// keys read wherever they fall: its refusal ends the build, and in the least that
+/// names the dictionary is built, the source told the sketch's count alone.
 #[test]
 fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
     let (many, few) = (200_000, 6_000);
@@ -1594,7 +1584,7 @@ fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
         believed.told()
     );
     let budget = Budget::new(sketch.needs().1.building);
-    let source = Told::new(four_times(keys.clone()), |c| !c.likely());
+    let source = Told::new(keys.clone(), |c| !c.likely());
     let failed = build_dictionary(&source, &options, &budget, &MemoryScratch);
     assert!(
         matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),

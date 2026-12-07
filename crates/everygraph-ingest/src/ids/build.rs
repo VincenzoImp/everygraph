@@ -1304,8 +1304,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         }
     }
 
-    /// Every key the workers counted, as often as their tables took it
-    /// ([`KeySketch::read`]).
+    /// Every key the workers counted, as often as they did ([`KeySketch::read`]).
     fn read(&self) -> KeyLengths {
         let mut read = KeyLengths::default();
         for st in &lock(&self.pool).idle {
@@ -1604,23 +1603,16 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
         norm: &[u8],
     ) -> Result<(), DictionaryError> {
         let hash = KeyHash::of(norm, c.seed);
-        let len = widen(norm.len());
-        st.sketch.0.add(hash.hi, len);
+        st.sketch.0.add(hash.hi, widen(norm.len()));
         if c.counts() && hash.lo.trailing_zeros() < SAMPLE_BITS {
-            st.sketch.0.count(len);
             return Ok(());
         }
-        // A key is counted once for each run it is spilled in: when its table takes it.
-        match st
+        if st
             .table
             .insert(hash, position, norm, Some(&mut st.credit))?
+            == Inserted::Done
         {
-            Inserted::New => {
-                st.sketch.0.count(len);
-                return Ok(());
-            }
-            Inserted::Seen => return Ok(()),
-            Inserted::Full => {}
+            return Ok(());
         }
         // The budget is taken (by this table or by others): spill, keep the base, retry.
         // The base holds a table for any key up to MAX_KEY_BYTES, so this succeeds.
@@ -1628,9 +1620,8 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
         if st
             .table
             .insert(hash, position, norm, Some(&mut st.credit))?
-            == Inserted::New
+            == Inserted::Done
         {
-            st.sketch.0.count(len);
             return Ok(());
         }
         Err(DictionaryError::Budget(InsufficientBudget::new(
@@ -1677,8 +1668,7 @@ impl<Sc: Scratch> std::fmt::Debug for Distinct<'_, Sc> {
 pub struct Collected {
     keys: u64,
     lengths: KeyLengths,
-    /// Every key read, once for each run it was spilled in: a bound that holds whatever
-    /// the keys.
+    /// Every key read, as often as it was: a bound that holds whatever the keys.
     read: KeyLengths,
     /// Whether `keys` and `lengths` are a sketch's likelihood bound.
     bound: bool,
@@ -1781,9 +1771,9 @@ impl Collected {
         }
     }
 
-    /// The same keys counted by what holds whatever they are: every key read, once for
-    /// each run a worker spilled it in, where a sketch counted them, and wherever their
-    /// hashes put them. A bitmap's keys are exact.
+    /// The same keys counted by what holds whatever they are: every key read, as often
+    /// as it was, where a sketch counted them, and wherever their hashes put them. A
+    /// bitmap's keys are exact.
     #[must_use]
     pub fn sure(&self) -> Self {
         Self {
