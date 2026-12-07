@@ -1216,6 +1216,13 @@ fn choose(
                 Rep::Degrees | Rep::Events | Rep::Property => continue,
             };
             *read = Holder::exact(read.name, h.bytes);
+            // The stages that build another representation from it hold it too (the
+            // projection, merged from the kept in-lists).
+            let name = read.name;
+            let beside = cost.builds.iter_mut().flat_map(|b| b.holds.iter_mut());
+            for hold in beside.filter(|hold| hold.name == name) {
+                *hold = Holder::exact(name, h.bytes);
+            }
         }
         cost
     };

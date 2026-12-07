@@ -411,6 +411,39 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
     );
 }
 
+/// The projection built from in-lists the session keeps counts them, in its own stage, at
+/// the bytes the session holds, as the run that reads them does: statistics that lie (a
+/// quarter of the entries) do not change them.
+#[test]
+fn the_projection_built_from_kept_in_lists_counts_them_as_held() {
+    let mut s = directed(300, 900, 6);
+    s.inn = None;
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let mut session = Session::new();
+    let (_, got, _) = planned(&s, &pagerank("full"), PLENTY, one, &mut session);
+    got.unwrap();
+    let ask = session.request(&s.lists(false), request(PLENTY, one));
+    let kept = ask.held.iter().find(|h| h.rep == Rep::InLists && h.usable);
+    let kept = kept.expect("the in-lists kept").bytes;
+    let lying = Graph {
+        entries: s.graph().entries / 4,
+        ..s.graph()
+    };
+    let plan = planner::plan(&kcore(), &lying, &machine(), &ask).unwrap();
+    let merging = plan.stages().iter().find(|st| st.name == "merging");
+    let merging = merging.expect("the projection is built");
+    let turned: Vec<u64> = merging
+        .holders
+        .iter()
+        .filter(|h| h.name == "edges turned around")
+        .map(|h| h.least)
+        .collect();
+    assert_eq!(turned, [kept], "{plan:?}");
+}
+
 /// The projection's data is at most both data parts and 3 bytes a node: here an even
 /// node's out-list starts just above it and its in-list far below, so the first entry of
 /// each union becomes a long gap. The plan's step holds the merged data and index.
