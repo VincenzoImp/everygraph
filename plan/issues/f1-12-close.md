@@ -18,6 +18,17 @@ labels: type:infra, area:foundations, P0, risk:low, size:L
 - **Official window:** only for numbers that go where `docs/WORKER.md` § 1 requires an official run. F1's exit is on guarantees and in-job ratios, so the window may be empty; the report says so.
 - **Report** `docs/reports/F1.md`: each exit criterion of {{#f1-00-epic}} with its evidence; what slipped and why; decisions changed; source and test lines per crate.
 
+**Evidence for the review of the process (collected 2026-12-07)**
+- Merges chained one by one (five 20-minute gates) where `tools/merge.sh` takes a batch with one gate.
+- Every PR ran the full gate twice (worker and merge); rule changed the same day.
+- Waits on GitHub runs that decided nothing; long local runs (full mutants) hosted inside agent sessions for hours (two Fable agents over 3 h, about 800 k tokens each).
+- Heavy local runs at once (load 100–220 on 32 threads): two mutant runs, then mutants with every test on every core; separate locks for the gate and the mutants.
+- Rules changed in one file while their copies in agent files, CONTRIBUTING and the directive stayed old (found by the sweep).
+- The periodic sweep was in the rules but not run; reporter issues of non-CI workflows unseen for two days; 637 open boxes on closed issues.
+- Four one-line tool PRs each paid a full PR, gate and merge.
+- Fresh fixers re-reading everything (over 2 h for one fix) where the author had the context.
+- What paid: independent reviews (every round found real defects), batch merges, the author fixing its own findings (6–7 minutes), one lane per PR, Opus high for checks of fixes (8–17 min).
+
 **Acceptance criteria**
 - [ ] A retrospective by Fable at high effort over F1 (design, code and process: what was built badly or could be done better); each finding fixed or filed as an issue.
 - [ ] **A reorganization of the whole project, after every other F1 issue and before the report:** crate boundaries, modules, files and functions laid out for the code as it is now (the hot large files of the process directive split, duplicated helpers merged; names of crates, modules, functions and tests made clear, a test's name saying the property it checks; imports and visibility as narrow as the code needs), pure moves first in their own commits. The product does not change: the golden transcripts and the oracle results stay byte-identical, and the mutation score of each crate does not fall. The plan of the pass comes from the Fable retrospective (first box) and is done as lane pull requests
