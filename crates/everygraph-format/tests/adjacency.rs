@@ -828,7 +828,7 @@ fn a_list_larger_than_the_budget_is_refused() {
 
 /// The block directory is greedy and node-aligned: a block ends before the list that
 /// would take it past `BLOCK_ENTRIES` entries, or at `BLOCK_NODES` nodes; a longer list,
-/// the first one included, is a block of its own.
+/// the first one included, is a block of its own; lists that fill it exactly share it.
 #[test]
 fn a_list_longer_than_a_block_is_a_block_of_its_own() {
     let long = to_usize(BLOCK_ENTRIES) + 1;
@@ -855,6 +855,19 @@ fn a_list_longer_than_a_block_is_a_block_of_its_own() {
         ]);
         assert_eq!(blocks, want, "the long list at node {at}");
     }
+    // Two lists that fill a block exactly share it; the next list starts another.
+    let half = to_usize(BLOCK_ENTRIES) / 2;
+    let mut offsets = vec![0_u64];
+    let mut targets: Vec<u32> = Vec::new();
+    for _ in 0..2 {
+        targets.extend((1..=half).map(|u| id(u).get()));
+        offsets.push(targets.len() as u64);
+    }
+    targets.push(0);
+    offsets.extend([targets.len() as u64; 2]);
+    let index = AdjacencyIndex::parse(&encode(&offsets, &targets).unwrap().index).unwrap();
+    let blocks: Vec<_> = (0..index.blocks()).map(|b| index.block_nodes(b)).collect();
+    assert_eq!(blocks, [0..2, 2..4]);
 }
 
 /// A batch takes every list that fits its entries: lists of 2, 3 and 4 entries in a
