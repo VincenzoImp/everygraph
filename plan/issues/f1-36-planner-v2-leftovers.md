@@ -90,6 +90,8 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [ ] The way forward of a served read keeps `threads=` when the caller gave it, and the test evaluates the way as written (review of PR #772)
 - [ ] The `stats` fuzz corpus keeps reaching both conversions when the registry changes: pick the call by a stable key, or count the endings in the replay (review of PR #772)
 - [ ] The rest of the engine's full mutant run (`planner/build.rs`, `planner/document.rs`, about 320 mutants) in the long-run queue; the survivors PR #772 left open (`reads_kept` for a kept in-adjacency or projection, `counted_beside` `room` and `tier`, the `room` rule, `transposed`, `Checkpoint::replanned`) killed or explained
+- [ ] One shared test helper for a `MemoryAccountant` that passes every call to an inner one and hooks `try_reserve` (three copies today: `engine/tests/planner/main.rs`, `checkpoints.rs`, `faults.rs`) (sweep of 2026-12-07)
+- [ ] "a least" as a noun becomes "a lower bound" everywhere at once (`cli/src/machine.rs`, `host/src/message.rs`, `cli/tests/commands.rs`, `docs/ux-contract.md`, `memtest/tests/builds.rs`) (sweep of 2026-12-07)
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6, P-11 (the default budget) and P-22 (the checkpoint refusal); ADR 0031 and ADR 0011; `docs/research/planner-review-2026-12/review.md` § 4 (how to know the planner is right).
 
