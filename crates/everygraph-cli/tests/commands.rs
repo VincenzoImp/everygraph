@@ -989,7 +989,8 @@ fn every_call_runs_at_the_smallest_budget_its_plan_names() {
                     continue;
                 }
                 assert_eq!(out.status.code(), Some(4), "{args:?}: {}", stderr(&out));
-                // A plan without a bound names the least it needs, and no budget.
+                // A plan without a bound names a lower bound of what it needs, and no
+                // budget.
                 let Some(smallest) = doc["smallest_budget_bytes"].as_u64() else {
                     assert!(doc["needs_bytes"].as_u64().is_some(), "{args:?}: {doc}");
                     unbounded += 1;
@@ -1092,7 +1093,8 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
             for computed in [true, false] {
                 let what = format!("{what}, computed: {computed}");
                 let mut refused = document(&given("17MB", &["--json"]));
-                // A budget that cannot open the identifiers names the least that can.
+                // A budget that cannot open the identifiers names a lower bound of the
+                // budget that can.
                 if refused["smallest_budget_bytes"].is_null() {
                     let least = refused["ways_forward"][0]["needs_bytes"].as_u64().unwrap();
                     refused = document(&given(&least.to_string(), &["--json"]));

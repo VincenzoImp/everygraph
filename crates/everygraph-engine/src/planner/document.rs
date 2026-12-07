@@ -253,6 +253,12 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
         threads: full.threads.get(),
         parts: (!checkpoint).then(|| full.parts()),
         named: None,
+        lists: full
+            .request
+            .counted
+            .as_ref()
+            .zip(call.entry().checkpoint)
+            .map(|(c, words)| (words, c.lists)),
         on_disk: cost.raw.planned() == 0 && cost.projection.planned() == 0,
         budget_bytes: full.budget,
         smallest_budget_bytes: known.then_some(smallest),
@@ -451,6 +457,13 @@ impl Refusal {
                             Named::Exact => "exact",
                             Named::OutAdjacency => "out_adjacency",
                             Named::Identifiers => "identifiers",
+                        });
+                    }
+                    if let Some((words, lists)) = s.lists {
+                        cause["counted"] = json!({
+                            "lists": words,
+                            "nodes": lists.nodes,
+                            "entries": lists.entries,
                         });
                     }
                     cause["on_disk"] = json!(s.on_disk);

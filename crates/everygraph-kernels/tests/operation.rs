@@ -9,7 +9,7 @@
 
 use everygraph_core::{InsufficientBudget, Memory};
 use everygraph_kernels::edge_map::{Plan, Raw, Settings};
-use everygraph_kernels::operation::{Bytes, Checkpoint, Counts, Lanes};
+use everygraph_kernels::operation::{Bytes, Checkpoint, Counted, Counts, Lanes, ListCounts};
 
 /// A formula's value is each of its sizes times its count, plus its fixed part, however
 /// it is built. It has one term when exactly one of its sizes per node, per entry and
@@ -66,8 +66,8 @@ fn a_formula_is_its_sizes_times_their_counts() {
 struct Refusing;
 
 impl Checkpoint for Refusing {
-    fn reached(&self, counted: &[(&'static str, u64)]) -> Result<(), InsufficientBudget> {
-        let (holder, bytes) = counted[0];
+    fn reached(&self, counted: Counted<'_>) -> Result<(), InsufficientBudget> {
+        let (holder, bytes) = counted.holders[0];
         Err(InsufficientBudget::new(holder, bytes, 0))
     }
 }
@@ -84,12 +84,18 @@ fn the_kernel_reaches_the_checkpoint_of_its_run() {
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     Plan::with(&csr, &memory, Settings::default(), |plan| {
-        let counted = [(KEPT, 64)];
+        let counted = Counted {
+            holders: &[(KEPT, 64)],
+            lists: ListCounts {
+                nodes: 2,
+                entries: 1,
+            },
+        };
         let lanes = Lanes::out(&plan, false);
-        assert_eq!(lanes.checkpoint.reached(&counted), Ok(()));
+        assert_eq!(lanes.checkpoint.reached(counted), Ok(()));
         let lanes = lanes.with_checkpoint(&Refusing);
         assert_eq!(
-            lanes.checkpoint.reached(&counted),
+            lanes.checkpoint.reached(counted),
             Err(InsufficientBudget::new(KEPT, 64, 0))
         );
     });

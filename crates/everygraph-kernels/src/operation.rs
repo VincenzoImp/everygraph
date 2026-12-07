@@ -1268,14 +1268,32 @@ pub struct Lanes<'p, 's, 'g, S: Source> {
 /// holders. A kernel whose entry declares one ([`Entry::checkpoint`]) calls
 /// [`reached`](Self::reached) there, once, before it reserves a holder that is not exact.
 pub trait Checkpoint: Sync + fmt::Debug {
-    /// Says that each holder named in `counted` holds exactly these bytes from here on.
-    /// The engine plans the run again with them.
+    /// Says what the kernel `counted`. The engine plans the run again with it.
     ///
     /// # Errors
     ///
     /// [`InsufficientBudget`] when the run does not fit its budget with these holders:
     /// the kernel returns it, having reserved nothing more.
-    fn reached(&self, counted: &[(&'static str, u64)]) -> Result<(), InsufficientBudget>;
+    fn reached(&self, counted: Counted<'_>) -> Result<(), InsufficientBudget>;
+}
+
+/// What a kernel counted at its [`Checkpoint`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Counted<'a> {
+    /// The bytes each holder named here holds from here on.
+    pub holders: &'a [(&'static str, u64)],
+    /// The lists it counted, which its entry names ([`Entry::checkpoint`]): a refusal
+    /// there says them as the reason for what the run needs.
+    pub lists: ListCounts,
+}
+
+/// Lists a kernel counted: of how many nodes, holding how many entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListCounts {
+    /// The nodes whose lists they are.
+    pub nodes: u64,
+    /// The entries the lists hold.
+    pub entries: u64,
 }
 
 /// The checkpoint of a run that nothing plans: every count passes.
@@ -1283,7 +1301,7 @@ pub trait Checkpoint: Sync + fmt::Debug {
 pub struct Unplanned;
 
 impl Checkpoint for Unplanned {
-    fn reached(&self, _: &[(&'static str, u64)]) -> Result<(), InsufficientBudget> {
+    fn reached(&self, _: Counted<'_>) -> Result<(), InsufficientBudget> {
         Ok(())
     }
 }
@@ -1530,12 +1548,16 @@ pub struct Entry {
     pub needs: fn(&Args, bool) -> Result<Needs, Unsupported>,
     /// Its counted work on a graph of these counts.
     pub work: fn(&Args, &Counts) -> Work,
-    /// What its kernel counts before its [`Checkpoint`], in words for `explain` (`the
-    /// forward lists`); `None` when it has none. Such a kernel counts first, holding only
-    /// its exact holders, and says what the others will hold before it reserves them. A
-    /// call of such an entry is admitted when its least memory fits, and decided at the
-    /// checkpoint.
+    /// The lists its kernel counts before its [`Checkpoint`], in words for `explain` and
+    /// for a refusal there (`the forward lists`); `None` when it has none. Such a kernel
+    /// counts first, holding only its exact holders, and says what the others will hold
+    /// before it reserves them. A call of such an entry is admitted when its least
+    /// memory fits, and decided at the checkpoint.
     pub checkpoint: Option<&'static str>,
+    /// Its [`Type::Nodes`] parameter that selects the rows of its result: the rows of
+    /// those nodes, in that order. It does not change what the kernel computes, so it
+    /// is not in the key of a stored result.
+    pub rows: Option<&'static str>,
     /// Its kernel.
     pub kernel: &'static dyn Run,
 }
@@ -1574,6 +1596,7 @@ impl Entry {
             needs: |_, _| Ok(Needs::OUT),
             work,
             checkpoint: None,
+            rows: None,
             kernel,
         }
     }
@@ -1605,7 +1628,30 @@ impl Entry {
         Self { needs, ..self }
     }
 
-    /// The same, whose kernel has a [`Checkpoint`] and counts `counts` before it.
+    /// The same, whose result's rows its parameter `param`, of [`Type::Nodes`],
+    /// selects.
+    ///
+    /// # Panics
+    ///
+    /// When it has no such parameter: in a static, the crate does not compile.
+    #[must_use]
+    pub const fn rows(self, param: &'static str) -> Self {
+        let mut i = 0;
+        while i < self.params.len() {
+            let p = &self.params[i];
+            if same(p.name, param) && matches!(p.ty, Type::Nodes) {
+                return Self {
+                    rows: Some(param),
+                    ..self
+                };
+            }
+            i += 1;
+        }
+        panic!("the rows of a parameter it does not have");
+    }
+
+    /// The same, whose kernel has a [`Checkpoint`] and counts the lists `counts` before
+    /// it.
     #[must_use]
     pub const fn checkpoint(self, counts: &'static str) -> Self {
         Self {
@@ -1737,8 +1783,9 @@ impl Call {
 
     /// Every parameter that enters the key of a stored result, with its value as the key
     /// holds it (`docs/spec/eg-container.md` § 6): the entry's flag first, then its
-    /// parameters; a real number as Rust's `{}` writes it, a node by its number, nodes
-    /// by their count and their digest.
+    /// parameters but the one that selects its rows ([`Entry::rows`]); a real number as
+    /// Rust's `{}` writes it, a node by its number, nodes by their count and their
+    /// digest.
     #[must_use]
     pub fn parameters(&self) -> Vec<(&'static str, String)> {
         let flag = self.entry.flag.map(|f| (f, true.to_string()));
@@ -1746,6 +1793,7 @@ impl Call {
             .args
             .iter()
             .filter(|(p, v)| !matches!(p.key, Key::Unless(at) if Value::from(at) == **v))
+            .filter(|(p, _)| self.entry.rows != Some(p.name))
             .filter_map(|(p, v)| {
                 let text = match v {
                     Value::Unset => return None,

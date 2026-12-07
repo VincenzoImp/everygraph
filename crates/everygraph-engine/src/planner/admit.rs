@@ -22,7 +22,9 @@ use everygraph_core::{
     Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryKind, PROCESS_RESERVE, Pages,
 };
 
-use super::{Band, Counted, Force, Held, Note, Plan, Refusal, Request, Shortfall, Way, plan};
+use everygraph_kernels::operation::Counted;
+
+use super::{Band, Force, Held, Note, Plan, Refusal, Request, Shortfall, Way, plan};
 use crate::run::Session;
 
 /// The ledger of a process whose budget is `budget` bytes, its buffers on `pages`. It
@@ -186,14 +188,14 @@ impl Plan {
         self.again(&request)
     }
 
-    /// The same run at its checkpoint, where it has counted that each holder named in
-    /// `counted` holds exactly these bytes: the same function plans it again, on the
+    /// The same run at its checkpoint, where its kernel `counted` that each holder named
+    /// there holds exactly these bytes: the same function plans it again, on the
     /// threads and with the regime, the tier and the read window it runs with, and
     /// beside all that its session keeps since it was admitted: a run under way drops
     /// nothing. A count below a holder's least counts as its least. The plan fits, or is
     /// the refusal at the checkpoint, with the exact smallest budget.
     #[must_use]
-    pub fn counted(&self, counted: &[(&'static str, u64)]) -> Self {
+    pub fn counted(&self, counted: Counted<'_>) -> Self {
         self.counted_beside(counted, self.held())
     }
 
@@ -202,7 +204,7 @@ impl Plan {
     /// refusal of this plan names the smallest budget of the same call, which the
     /// session then runs in.
     #[must_use]
-    pub(crate) fn counted_alone(&self, counted: &[(&'static str, u64)]) -> Self {
+    pub(crate) fn counted_alone(&self, counted: Counted<'_>) -> Self {
         let mut held = self.held();
         held.retain(|h| self.reads_kept(h.rep));
         self.counted_beside(counted, held)
@@ -246,13 +248,14 @@ impl Plan {
         clippy::iter_cloned_collect,
         reason = "a name and a count for each holder the kernel counted: a handful"
     )]
-    fn counted_beside(&self, counted: &[(&'static str, u64)], held: Vec<Held>) -> Self {
+    fn counted_beside(&self, counted: Counted<'_>, held: Vec<Held>) -> Self {
         let request = Request {
             memory: Some((self.budget, self.budget_from)),
             room: None,
             held,
-            counted: Some(Counted {
-                holders: counted.iter().copied().collect(),
+            counted: Some(super::Counted {
+                holders: counted.holders.iter().copied().collect(),
+                lists: counted.lists,
                 window: self.window,
                 all: super::first_threads(&self.graph, &self.machine, &self.request),
             }),
@@ -269,8 +272,12 @@ impl Plan {
 
     /// What the run counted at its checkpoint, when this is the plan of it
     /// ([`Plan::counted`]).
-    pub(crate) fn counts(&self) -> Option<&[(&'static str, u64)]> {
-        Some(self.request.counted.as_ref()?.holders.as_slice())
+    pub(crate) fn counts(&self) -> Option<Counted<'_>> {
+        let counted = self.request.counted.as_ref()?;
+        Some(Counted {
+            holders: &counted.holders,
+            lists: counted.lists,
+        })
     }
 
     /// The plan of the same call on the same graph and machine, as `request` asks.

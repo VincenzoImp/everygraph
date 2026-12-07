@@ -386,15 +386,11 @@ class Graph(Operations):
 
             >>> g.degrees().top(3, by="degree")
         """
-        # `nodes` and `weight` are not in the registry's entry yet: it has no parameter
-        # that selects rows, and no weight column (`f1-08-cli-planner`). A weight changes
-        # nothing of a count of distinct neighbors, so `meta` records none, as the
-        # command's does.
+        # `weight` is not in the registry's entry yet: it has no weight column
+        # (`f2-07-expose-kernels`). A weight changes nothing of a count of distinct
+        # neighbors, so `meta` records none, as the command's does.
         self._no_weight(weight, "degrees")
-        ids = None if nodes is None else self._native.lookup(_keys(nodes, "degrees"))
-        unknown = {} if ids is None else {"unknown": sum(i is None for i in ids)}
-        return self._operation(LISTING["degrees"], {}, (memory, threads, dry_run, progress), rows=ids,
-                               **unknown)
+        return self._operation(LISTING["degrees"], {"nodes": nodes}, (memory, threads, dry_run, progress))
 
     def top(self, by: str, n: int = 10, **run: Any) -> Table:
         """The `n` nodes with the highest value of a per-node measure (`"degree"`,
@@ -495,19 +491,25 @@ class Graph(Operations):
         op: Op,
         values: dict[str, Any],
         run: tuple[Size | None, int | None, bool, ProgressArg],
-        rows: list[int | None] | None = None,
         public: dict[str, Any] | None = None,
         force: dict[str, Any] | None = None,
         **more: Any,
     ) -> Table | Plan:
         """Runs the operation `op` of the registry with `values`, its parameters and flags by
-        name (`_operations`), as `run` says, with the choices `force` forces. With `rows`,
-        the rows of those dense ids. `public` adds to the parameters the result records."""
+        name (`_operations`), as `run` says, with the choices `force` forces. A node that the
+        parameter selecting the rows does not find gives a row of nulls, counted in
+        `meta["unknown"]`. `public` adds to the parameters the result records."""
         name = op["name"]
         native: dict[str, Any] = {}
         parameters = dict(public or {})
         for param in op["params"]:
-            parameters[param["name"]], native[param["name"]] = self._value(name, param, values[param["name"]])
+            value = values[param["name"]]
+            if param["name"] == op["rows"] and value is not None:
+                ids = self._native.lookup(_keys(value, name))
+                parameters[param["name"]], native[param["name"]] = True, ids
+                more["unknown"] = sum(i is None for i in ids)
+            else:
+                parameters[param["name"]], native[param["name"]] = self._value(name, param, value)
         for flag, _ in op["flags"]:
             if not isinstance(values[flag], bool):
                 raise TypeError(f"{flag} must be True or False")
@@ -518,7 +520,7 @@ class Graph(Operations):
         typed = json.dumps({p["name"]: parameters[p["name"]] for p in op["params"] if p["type"] == "node"},
                            default=lambda v: v.decode("utf-8", "backslashreplace") if isinstance(v, bytes) else int(v))
         return self._call(name, parameters, (memory, threads, dry_run, force), progress,
-                          lambda settings, events: self._native.run(name, native, settings, events, rows, typed),
+                          lambda settings, events: self._native.run(name, native, settings, events, typed),
                           order, **more)
 
     def _value(self, operation: str, param: dict[str, Any], value: Any) -> tuple[Any, Any]:

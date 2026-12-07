@@ -95,7 +95,7 @@ fn run_failing(
     let grant = plan.admit(root, session).unwrap();
     let before = session.held_bytes();
     let failing = Failing::new(Arc::clone(grant.budget()), k);
-    let memory = Memory::new(Arc::clone(&failing) as Arc<dyn MemoryAccountant>);
+    let memory = failing.memory();
     let lists = s.lists(grant.plan().regime() == Regime::Mapped);
     let finish = |table: Table| host(&table, &memory).map(|()| bits(&table));
     let out = execute_then(
@@ -110,12 +110,15 @@ fn run_failing(
     drop((memory, grant));
     match out {
         Ok(bits) => {
-            assert!(!failing.failed(), "{what}: reservation {k} was refused");
+            assert!(
+                !failing.hook.failed(),
+                "{what}: reservation {k} was refused"
+            );
             assert_eq!(root.used(), baseline + session.held_bytes(), "{what}");
             Some(bits)
         }
         Err(e) => {
-            assert!(failing.failed(), "{what} at {k}: {e}");
+            assert!(failing.hook.failed(), "{what} at {k}: {e}");
             assert!(refused_reservation(&e), "{what} at {k}: {e:?}");
             assert_eq!(session.held_bytes(), before, "{what} at {k}");
             assert_eq!(root.used(), baseline + before, "{what} at {k}");
@@ -271,21 +274,21 @@ fn a_kept_result_whose_kth_reservation_is_refused_leaves_the_file_as_it_was() {
         for k in 1.. {
             let budget = Arc::new(Budget::new(PLENTY));
             let failing = Failing::new(Arc::clone(&budget), k);
-            let memory = Memory::new(Arc::clone(&failing) as Arc<dyn MemoryAccountant>);
+            let memory = failing.memory();
             let mut w = Writer::update(MemorySource::new(before.clone())).unwrap();
             let about = Provenance::default();
             let stored = run::store(&mut w, &op, (graph, true), &about, &table, &memory);
             assert_eq!(budget.used(), 0, "{what} at {k}");
             match stored {
                 Ok(()) => {
-                    assert!(!failing.failed(), "{what}");
+                    assert!(!failing.hook.failed(), "{what}");
                     w.commit().unwrap();
                     kept = Some(w.into_sink().into_inner());
                     break;
                 }
                 Err(e) => {
                     // Only the refused reservation fails it: the loop ends.
-                    assert!(failing.failed(), "{what} at {k}: {e:?}");
+                    assert!(failing.hook.failed(), "{what} at {k}: {e:?}");
                     assert!(refused_reservation(&e), "{what} at {k}: {e:?}");
                     // What was not committed is not in the file.
                     let bytes = w.into_sink().into_inner();
@@ -330,44 +333,22 @@ fn a_kept_result_whose_kth_reservation_is_refused_leaves_the_file_as_it_was() {
     assert!(failed[0] > 0 && failed[1] > 0, "{failed:?}");
 }
 
-/// The accountant of one of two calls that meet during their runs: the first time
+/// The hook of one of two calls that meet during their runs: the first time
 /// `when` holds of its budget before a reservation, it calls `meet` once.
 struct Meeting {
-    run: Arc<Budget>,
     when: Box<dyn Fn(&Budget) -> bool + Send + Sync>,
     meet: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
-impl MemoryAccountant for Meeting {
-    fn try_reserve(
-        &self,
-        purpose: &'static str,
-        kind: MemoryKind,
-        bytes: u64,
-    ) -> Result<(), InsufficientBudget> {
-        if (self.when)(&self.run) {
+impl Hook for Meeting {
+    fn before(&self, run: &Budget, _: &'static str, _: u64) -> Result<(), InsufficientBudget> {
+        if (self.when)(run) {
             let meet = self.meet.lock().unwrap().take();
             if let Some(meet) = meet {
                 meet();
             }
         }
-        self.run.try_reserve(purpose, kind, bytes)
-    }
-
-    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
-        self.run.release(purpose, kind, bytes);
-    }
-
-    fn available(&self) -> u64 {
-        self.run.available()
-    }
-
-    fn pages(&self) -> Pages {
-        self.run.pages()
-    }
-
-    fn trim_claim(&self, bytes: u64) {
-        self.run.trim_claim(bytes);
+        Ok(())
     }
 }
 
@@ -421,7 +402,7 @@ fn two_calls_in_a_ledger_that_fits_one_never_fail_during_their_run() {
                     plan.admit(&root, session)
                 };
                 let run = |grant: &planner::Grant, meeting: Meeting, session: &mut Session| {
-                    let memory = Memory::new(Arc::new(meeting) as Arc<dyn MemoryAccountant>);
+                    let memory = Hooked::new(Arc::clone(grant.budget()), meeting).memory();
                     let lists = s.lists(grant.plan().regime() == Regime::Mapped);
                     execute(grant.plan(), &lists, &memory, session, &|_| {}, None)
                         .map(|table| bits(&table))
@@ -440,7 +421,6 @@ fn two_calls_in_a_ledger_that_fits_one_never_fail_during_their_run() {
                     let half = alone[b].2 / 2;
                     let hold = met.clone();
                     let meeting = Meeting {
-                        run: Arc::clone(grant.budget()),
                         when: Box::new(move |run| run.used() >= half),
                         meet: Mutex::new(Some(Box::new(move || {
                             hold.send(()).unwrap();
@@ -458,7 +438,6 @@ fn two_calls_in_a_ledger_that_fits_one_never_fail_during_their_run() {
                     let grant = admit(&ops[a], &mut session).expect("it fits alone");
                     let wake = go.clone();
                     let meeting = Meeting {
-                        run: Arc::clone(grant.budget()),
                         when: Box::new(|_| true),
                         meet: Mutex::new(Some(Box::new(move || {
                             wake.send(()).unwrap();

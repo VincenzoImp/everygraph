@@ -8,13 +8,18 @@ use super::{Loop, degrees};
 use crate::edge_map::{Error, Source};
 use crate::operation::{
     Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Lanes,
-    Needs, Output, Pass, Rep, Returns, Schema, Shape, Sheet, Times, Use, Work,
+    Needs, Output, Param, Pass, Rep, Returns, Schema, Shape, Sheet, Times, Use, Work,
 };
+
+static PARAMS: [Param; 1] = [Param::nodes(
+    "nodes",
+    "the nodes given, in that order; every node when left out",
+)];
 
 /// The degree of each node: the entries of its list, a kept loop counted twice on an
 /// undirected graph (`docs/spec/graph-semantics.md` § 3). On a directed one its in- and
 /// out-degree, and its degree in the undirected projection ([`Rep::Degrees`]); only the
-/// out-degree when the file has no in-adjacency.
+/// out-degree when the file has no in-adjacency. Its `nodes` select its rows.
 pub(crate) static ENTRY: Entry = Entry::new(
     "degrees",
     Category::Structure,
@@ -24,6 +29,8 @@ pub(crate) static ENTRY: Entry = Entry::new(
     work,
     &Degrees,
 )
+.params(&PARAMS)
+.rows("nodes")
 .sheet(Sheet::STABLE)
 .needs(|_, _| {
     Ok(Needs::OUT

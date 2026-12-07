@@ -365,7 +365,7 @@ pub fn budget_above_machine(
 /// `free` of them free: `free` rounded down, so that it is never more than is free.
 /// With less free than the reserve of the process and one thread (P-21), which every
 /// budget that works holds, the way is the least budget offered ([`offered`]), and says
-/// that it is a least.
+/// that it is a lower bound.
 fn free_now(free: u64, total: u64) -> Way {
     let memory = |budget: &str, note: &str| {
         let python = format!("memory=\"{budget}\"");
@@ -766,7 +766,10 @@ fn words(d: &Value) -> (String, String) {
                 "Not enough memory for this step."
             };
             let (needs, budget) = needs(d);
-            let mut why = format!("{operation} {needs}.");
+            let mut why = match lists(d) {
+                Some(lists) => format!("{}:\n{operation} {needs}.", capital(&lists)),
+                None => format!("{operation} {needs}."),
+            };
             match cause["named"].as_str() {
                 Some("out_adjacency") => {
                     why.push_str(" The in-adjacency is counted once that is written.");
@@ -817,6 +820,27 @@ fn words(d: &Value) -> (String, String) {
 /// its `when` says where it came.
 fn at_count(d: &Value) -> bool {
     d["when"] == "checkpoint" && d["cause"]["parts"].is_null()
+}
+
+/// What the run of the refusal `d` counted at its checkpoint, in words (E10 of
+/// `design/preview/explain.md`): `the forward lists of 1,134,890 nodes hold 2,987,624
+/// entries`.
+fn lists(d: &Value) -> Option<String> {
+    let counted = &d["cause"]["counted"];
+    let lists = counted["lists"].as_str().filter(|_| at_count(d))?;
+    Some(format!(
+        "{lists} of {} hold {}",
+        self::counted(figure(&counted["nodes"]), "node", "nodes"),
+        self::counted(figure(&counted["entries"]), "entry", "entries")
+    ))
+}
+
+/// `text` with its first letter in capitals.
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 /// What a refusal for a budget says the plan needs, after the operation's name
@@ -1286,7 +1310,9 @@ pub fn refused(surface: Surface, r: &Refused<'_>) -> Message {
             let cause = &d["cause"];
             let machine = d["machine_memory_bytes"].as_u64();
             let counted = at_count(d);
-            let lead = if counted {
+            let lead = if let Some(lists) = lists(d) {
+                format!("{}() cannot go on: {lists}, so it", r.operation)
+            } else if counted {
                 format!("{}() cannot go on: it", r.operation)
             } else {
                 format!("{}()", r.operation)
@@ -1388,7 +1414,7 @@ pub struct Reserve<'a> {
 }
 
 /// The refusal of a command whose budget does not hold its reserve, on the command line.
-/// The command does not plan: the reserve is a least, not the smallest budget that
+/// The command does not plan: the reserve is a lower bound, not the smallest budget that
 /// works, so `smallest_budget_bytes` is null and the way says "at least". On one thread
 /// the words are those of the process's own reserve ([`process`]). On more, the reserve
 /// is said with its threads, and one thread is the first way forward where the machine

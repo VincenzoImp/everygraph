@@ -983,7 +983,7 @@ fn builds_complete_at_every_budget_from_their_least() {
     let (text, input) = build_keys(40_000, 16_133, block, false, "n");
     let at = gated(&text, block, &input, 4, admitted_least(&input, 4));
     let Built::AtCut(Named { one: Some(one), .. }) = at else {
-        panic!("a least on one thread: {at:?}");
+        panic!("a lower bound on one thread: {at:?}");
     };
     match gated(&text, block, &input, 1, one) {
         Built::Done(..) => {}
@@ -1263,7 +1263,7 @@ fn a_build_whose_kth_reservation_is_refused_writes_no_graph() {
             let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
             let (plan, claim) = plan.admit(&root).unwrap();
             let failing = Failing::new(claim, k);
-            let memory = Memory::new(Arc::clone(&failing) as Arc<dyn MemoryAccountant>);
+            let memory = failing.memory();
             let reader = open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block);
             let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
             let built = par::with_threads(threads(1), || {
@@ -1284,7 +1284,7 @@ fn a_build_whose_kth_reservation_is_refused_writes_no_graph() {
                 .refusal()
                 .map(|r| r.shortfall.as_ref().unwrap().needs_bytes);
             drop(memory);
-            let refused = failing.failed();
+            let refused = failing.hook.failed();
             drop(failing);
             assert_eq!(root.used(), baseline, "{what}");
             let written = FileSource::open(&path).unwrap();

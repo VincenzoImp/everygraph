@@ -29,7 +29,7 @@ use everygraph_host::render::Surface;
 use everygraph_host::{FileError, GraphFile, MapError};
 use everygraph_ingest::graph::Graph as Opened;
 use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
-use everygraph_kernels::operation::Rep;
+use everygraph_kernels::operation::{Rep, Value};
 use everygraph_kernels::result::Fact;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -603,14 +603,10 @@ impl Graph {
 
     /// The operation `name` of the registry with `params`, each a value of its type
     /// there: a node by its dense id, a choice by its name, `None` for a value left
-    /// unset. With `rows`, the rows of those dense ids, in that order; `None` among them
-    /// gives a row of nulls. `typed` holds each node parameter as the caller gave it, as
-    /// a JSON object: the plan shows those.
-    #[pyo3(signature = (name, params, run, on_event, rows=None, typed=None))]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a call as Python gives it: the operation, its values, how it runs, its events, its rows and its nodes as typed"
-    )]
+    /// unset. The parameter that selects the rows of the result gives the rows of those
+    /// dense ids, in that order; `None` among them gives a row of nulls. `typed` holds
+    /// each node parameter as the caller gave it, as a JSON object: the plan shows those.
+    #[pyo3(signature = (name, params, run, on_event, typed=None))]
     fn run<'py>(
         &self,
         py: Python<'py>,
@@ -618,7 +614,6 @@ impl Graph {
         params: &Bound<'py, PyDict>,
         run: Run,
         on_event: Bound<'py, PyAny>,
-        rows: Option<Vec<Option<u32>>>,
         typed: Option<&str>,
     ) -> Called<'py> {
         let call = operations::call(name, params)?;
@@ -627,11 +622,12 @@ impl Graph {
             .transpose()
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         let (table, info) = self.0.call(py, &call, &run, &on_event, typed.as_ref())?;
+        let rows = call.entry().rows.and_then(|p| match call.args().value(p) {
+            Some(Value::Nodes(ids)) => Some(ids),
+            _ => None,
+        });
         match (table, rows) {
-            (Some(table), Some(ids)) => {
-                let rows: Vec<u32> = ids.into_iter().map(|id| id.unwrap_or(NULL)).collect();
-                Ok((Some(table.take(&rows)?), info))
-            }
+            (Some(table), Some(ids)) => Ok((Some(table.take(ids)?), info)),
             (table, _) => Ok((table, info)),
         }
     }

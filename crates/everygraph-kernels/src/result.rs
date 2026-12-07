@@ -886,32 +886,45 @@ impl Table {
         self
     }
 
-    /// The rows of the `n` largest values of column `by`, largest first, ties in row
-    /// order, nulls left out (`docs/api-sketch.md` § 2.12): a selection and a sort of
-    /// the `n`, in an array of the budget. A column of node ids has no order: its rows
-    /// are left out.
+    /// The rows of the `n` largest values of column `by`, as [`top`] ranks them. A
+    /// column of node ids has no order: its rows are left out.
     ///
     /// # Errors
     ///
     /// The array of every row does not fit the budget.
     pub fn top(&self, by: usize, n: usize, memory: &Memory) -> Result<Ranked, InsufficientBudget> {
         let (column, valid) = (&self.columns[by], self.valid[by].as_ref());
-        let rows = column.len();
-        let held = memory.reserve("the rows of a top", MemoryKind::Anonymous, rows as u64 * 8)?;
-        let value = |i: u64| column.number(row(i), valid);
-        let mut ids: Vec<u64> = (0..rows as u64).filter(|&i| value(i).is_some()).collect();
-        let key = |i: u64| value(i).unwrap_or(f64::NEG_INFINITY);
-        let order = |a: &u64, b: &u64| key(*b).total_cmp(&key(*a)).then(a.cmp(b));
-        if n < ids.len() {
-            ids.select_nth_unstable_by(n, order);
-            ids.truncate(n);
-        }
-        ids.sort_unstable_by(order);
-        Ok(Ranked {
-            rows: ids,
-            _held: held,
-        })
+        top(column.len(), n, |i| column.number(i, valid), memory)
     }
+}
+
+/// The `n` of `rows` rows with the largest `value`, largest first, ties in row order,
+/// rows without a value left out (`docs/api-sketch.md` § 2.12): a selection and a sort
+/// of the `n`, in an array of the budget.
+///
+/// # Errors
+///
+/// The array of every row does not fit the budget.
+pub fn top(
+    rows: usize,
+    n: usize,
+    value: impl Fn(usize) -> Option<f64>,
+    memory: &Memory,
+) -> Result<Ranked, InsufficientBudget> {
+    let held = memory.reserve("the rows of a top", MemoryKind::Anonymous, rows as u64 * 8)?;
+    let value = |i: u64| value(row(i));
+    let mut ids: Vec<u64> = (0..rows as u64).filter(|&i| value(i).is_some()).collect();
+    let key = |i: u64| value(i).unwrap_or(f64::NEG_INFINITY);
+    let order = |a: &u64, b: &u64| key(*b).total_cmp(&key(*a)).then(a.cmp(b));
+    if n < ids.len() {
+        ids.select_nth_unstable_by(n, order);
+        ids.truncate(n);
+    }
+    ids.sort_unstable_by(order);
+    Ok(Ranked {
+        rows: ids,
+        _held: held,
+    })
 }
 
 fn row(i: u64) -> usize {

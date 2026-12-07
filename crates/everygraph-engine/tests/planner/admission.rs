@@ -313,7 +313,7 @@ proptest! {
             .into_iter()
             .filter_map(|(name, bytes)| Some((name, bytes?)))
             .collect();
-        let c = p.counted(&said);
+        let c = p.counted(counting::said(&said));
         prop_assert_eq!(
             (c.threads(), c.regime(), c.tier(), c.window()),
             (p.threads(), p.regime(), p.tier(), p.window())

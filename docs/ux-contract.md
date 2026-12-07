@@ -500,7 +500,7 @@ Rules for the lines:
     way stays the least a budget holds. `info`, `export` and `verify` check their
     reserve first (the process, their threads and the page tables of the mapped file),
     and take their default on the threads they run on. A budget below the reserve is
-    refused with that figure as a least: these commands do not plan, so
+    refused with that figure as a lower bound: these commands do not plan, so
     `smallest_budget_bytes` is null and the way says `at least this; the whole run may
     need more`. On one thread the sentence is that of the process's reserve; on several
     it says `Everygraph needs 50.3 MB for the process's reserve on 16 threads.`, and
@@ -2742,6 +2742,16 @@ Nothing was changed.
           ]
         },
         "named": {"enum": ["exact", "out_adjacency", "identifiers"]},
+        "counted": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lists", "nodes", "entries"],
+          "properties": {
+            "lists": {"type": "string"},
+            "nodes": {"$ref": "#/$defs/count"},
+            "entries": {"$ref": "#/$defs/count"}
+          }
+        },
         "on_disk": {"type": "boolean"},
         "beyond_machine": {"type": "boolean"},
         "asked_bytes": {"$ref": "#/$defs/count"},

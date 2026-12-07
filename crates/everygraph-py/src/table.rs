@@ -6,8 +6,7 @@
 //! stream interface (`__arrow_c_stream__`), with the result's metadata under the key
 //! `everygraph` of the schema.
 
-use std::cmp::{Ordering, Reverse};
-use std::collections::BinaryHeap;
+use std::cmp::Reverse;
 use std::sync::Arc;
 
 use arrow_array::ffi_stream::FFI_ArrowArrayStream;
@@ -25,6 +24,7 @@ use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyCapsule, PyList, PyTuple};
 
+use crate::error;
 use crate::graph::Shared;
 
 /// Rows per batch of the stream: the identifiers of one batch are made at a time.
@@ -369,90 +369,50 @@ impl Table {
     }
 }
 
-/// A value that orders rows: numbers by value, nulls left out.
-#[derive(Clone, Copy, PartialEq)]
-struct Key(f64);
+/// The value of row `i` of `chunks` as `f64` (exact below 2^53), `None` for a null.
+type Value<'a> = Box<dyn Fn(usize) -> Option<f64> + Send + Sync + 'a>;
 
-impl Eq for Key {}
-
-impl PartialOrd for Key {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Key {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0.total_cmp(&other.0)
-    }
-}
-
-/// Calls `f(row, value)` for every non-null value of `chunks`, as `f64` (exact below
-/// 2^53).
-fn each_value(chunks: &[ArrayRef], mut f: impl FnMut(u32, f64)) -> PyResult<()> {
+/// The values of `chunks`, row by row: each chunk read where it is.
+fn values(chunks: &[ArrayRef]) -> PyResult<impl Fn(usize) -> Option<f64> + Send + Sync + '_> {
     use arrow_array::cast::AsArray;
     use arrow_array::types::{Float32Type, Int64Type, UInt64Type};
-    fn visit<A: ArrowPrimitiveType>(
+    fn read<A: ArrowPrimitiveType>(
         array: &PrimitiveArray<A>,
-        row: &mut u32,
-        to: impl Fn(A::Native) -> f64,
-        f: &mut impl FnMut(u32, f64),
-    ) {
-        for v in array {
-            if let Some(v) = v {
-                f(*row, to(v));
-            }
-            *row += 1;
-        }
+        to: impl Fn(A::Native) -> f64 + Send + Sync + 'static,
+    ) -> Value<'_> {
+        Box::new(move |i| array.is_valid(i).then(|| to(array.value(i))))
     }
-    let mut row = 0_u32;
+    let mut starts = Vec::with_capacity(chunks.len());
+    let mut each: Vec<Value<'_>> = Vec::with_capacity(chunks.len());
+    let mut at = 0;
     for chunk in chunks {
-        match chunk.data_type() {
-            DataType::Float64 => {
-                visit(chunk.as_primitive::<Float64Type>(), &mut row, |v| v, &mut f);
-            }
-            DataType::Float32 => {
-                visit(
-                    chunk.as_primitive::<Float32Type>(),
-                    &mut row,
-                    f64::from,
-                    &mut f,
-                );
-            }
-            DataType::UInt32 => visit(
-                chunk.as_primitive::<UInt32Type>(),
-                &mut row,
-                f64::from,
-                &mut f,
-            ),
+        starts.push(at);
+        at += chunk.len();
+        each.push(match chunk.data_type() {
+            DataType::Float64 => read(chunk.as_primitive::<Float64Type>(), |v| v),
+            DataType::Float32 => read(chunk.as_primitive::<Float32Type>(), f64::from),
+            DataType::UInt32 => read(chunk.as_primitive::<UInt32Type>(), f64::from),
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "an order of counts, exact below 2^53"
             )]
-            DataType::UInt64 => visit(
-                chunk.as_primitive::<UInt64Type>(),
-                &mut row,
-                |v| v as f64,
-                &mut f,
-            ),
+            DataType::UInt64 => read(chunk.as_primitive::<UInt64Type>(), |v| v as f64),
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "an order of counts, exact below 2^53"
             )]
-            DataType::Int64 => visit(
-                chunk.as_primitive::<Int64Type>(),
-                &mut row,
-                |v| v as f64,
-                &mut f,
-            ),
+            DataType::Int64 => read(chunk.as_primitive::<Int64Type>(), |v| v as f64),
             t => {
                 return Err(PyValueError::new_err(format!(
                     "cannot order a column of {t}"
                 )));
             }
-        }
+        });
     }
-    Ok(())
+    Ok(move |i: usize| {
+        let chunk = starts.partition_point(|&s| s <= i) - 1;
+        each[chunk](i - starts[chunk])
+    })
 }
 
 #[pymethods]
@@ -479,23 +439,16 @@ impl Table {
     /// rows whose value is null left out (`docs/api-sketch.md` § 2.12), with a column
     /// `rank` from 1.
     fn top(&self, py: Python<'_>, n: usize, by: &str) -> PyResult<Self> {
-        let chunks = self.values(by)?;
-        let picked = py.detach(|| {
-            let mut heap = BinaryHeap::with_capacity(n.saturating_add(1).min(self.rows + 1));
-            each_value(chunks, |row, v| {
-                heap.push(Reverse((Key(v), Reverse(row))));
-                if heap.len() > n {
-                    heap.pop();
-                }
-            })?;
-            let mut rows: Vec<(Key, Reverse<u32>)> = heap.into_iter().map(|Reverse(x)| x).collect();
-            rows.sort_unstable_by(|a, b| b.cmp(a));
-            Ok::<_, PyErr>(
-                rows.into_iter()
-                    .map(|(_, Reverse(r))| r)
-                    .collect::<Vec<u32>>(),
-            )
-        })?;
+        let value = values(self.values(by)?)?;
+        let memory = self.graph.memory();
+        let ranked = py
+            .detach(|| everygraph_kernels::result::top(self.rows, n, value, memory))
+            .map_err(|refused| error::budget(&refused, self.graph.budget_bytes()).into_err(py))?;
+        let picked: Vec<u32> = ranked
+            .rows
+            .iter()
+            .map(|&r| u32::try_from(r).unwrap_or(NULL))
+            .collect();
         let mut table = self.take(&picked)?;
         let ranks: Vec<u32> = (1..=picked.len()).map(row).collect();
         table.names.push("rank".into());

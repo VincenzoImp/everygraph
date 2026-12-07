@@ -11,6 +11,8 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use crate::table::NULL;
+
 /// Every operation of the registry, in the order the help lists them, as one JSON array
 /// of `everygraph_engine::Listed::to_json`, which the command line's `--json-usage`
 /// holds too.
@@ -24,7 +26,8 @@ pub(crate) fn operations() -> String {
 }
 
 /// The call of the operation `name` with `params` by name, the others at their
-/// defaults.
+/// defaults. The parameter that selects the rows of the result takes `None` for a node
+/// that is not in the graph.
 ///
 /// # Errors
 ///
@@ -51,7 +54,14 @@ pub(crate) fn call(name: &str, params: &Bound<'_, PyDict>) -> PyResult<Call> {
                     .then_some(Type::Bool)
             })
             .ok_or_else(|| PyValueError::new_err(format!("{name} has no parameter {key}")))?;
-        given.push((key, self::value(ty, &value)?));
+        // The rows of a node that is not in the graph are null (`Table::take`).
+        let value = if entries.iter().any(|e| e.rows == Some(key.as_str())) && !value.is_none() {
+            let ids: Vec<Option<u32>> = value.extract()?;
+            Value::Nodes(ids.into_iter().map(|id| id.unwrap_or(NULL)).collect())
+        } else {
+            self::value(ty, &value)?
+        };
+        given.push((key, value));
     }
     everygraph_engine::call(name, given.iter().map(|(k, v)| (k.as_str(), v.clone())))
         .map_err(|e| PyValueError::new_err(everygraph_host::message::call_error(&e)))
