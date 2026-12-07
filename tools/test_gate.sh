@@ -91,16 +91,18 @@ expect "the new log is in the directory" "$tmp/logs" "$(dirname "${out##* log=}"
 expect "which keeps the last 20" "20 old-19.log" \
   "$(find "$tmp/logs" -name '*.log' | wc -l) $(find "$tmp/logs" -name 'old-*.log' -printf '%f\n' | sort -t- -k2 -n | tail -n 1)"
 
-# The lanes. clippy (lane lint) ends only once clippy-windows (lane platforms) has started;
-# deny comes after clippy in lane lint; the fake gcc has no 32-bit C runtime, so i686-core
-# is skipped. The fake cargo fails when its step is in $FAIL.
+# The lanes. clippy-windows (lane platforms) ends only once clippy (lane lint) has started,
+# and clippy only once clippy-windows has ended (60 s at most each): clippy ends last but
+# comes first in the list. deny comes after clippy in lane lint; the fake gcc has no
+# 32-bit C runtime, so i686-core is skipped. The fake cargo fails when its step is in $FAIL.
 mkdir -p "$tmp/lanes"
 cat >"$tmp/lanes/cargo" <<EOF
 #!/bin/sh
 case "\$*" in *windows*) k=clippy-windows ;; clippy*) k=clippy ;; *) k=\$1 ;; esac
 echo "start \$k" >>"$tmp/steps"
-if [ \$k = clippy ]; then
-  for _ in \$(seq 600); do grep -q "start clippy-windows" "$tmp/steps" && break; sleep 0.1; done
+case \$k in clippy) after="end clippy-windows" ;; clippy-windows) after="start clippy" ;; *) after="" ;; esac
+if [ -n "\$after" ]; then
+  for _ in \$(seq 600); do grep -qx "\$after" "$tmp/steps" && break; sleep 0.1; done
 fi
 echo "end \$k" >>"$tmp/steps"
 case " \$FAIL " in *" \$k "*) echo "\$k fails"; exit 1 ;; esac
@@ -113,8 +115,8 @@ lanes() {  # lanes ID FAIL: four steps of three lanes, the steps in FAIL failing
 }
 messages() { grep -oE '^\[gate\] [a-z0-9-]+ (ok|FAILED|skipped)' "$tmp/err-$1" | cut -d' ' -f2,3 | paste -sd,; }
 expect "a green run with a skipped step" "gate: green full skipped=i686-core" "$(lanes e "")"
-expect "the steps of two lanes run at once" "start clippy,start clippy-windows,end clippy-windows,end clippy" \
-  "$(grep -v deny "$tmp/steps" | paste -sd,)"
+expect "the steps of two lanes run at once" "start clippy,start clippy-windows" \
+  "$(grep -v deny "$tmp/steps" | head -n 2 | sort | paste -sd,)"
 expect "the messages keep the order of the list" "clippy ok,deny ok,clippy-windows ok,i686-core skipped" \
   "$(messages e)"
 expect "the log keeps the order of the list" "clippy,deny,clippy-windows" \
