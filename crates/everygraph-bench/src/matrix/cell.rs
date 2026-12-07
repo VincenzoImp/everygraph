@@ -133,7 +133,7 @@ pub struct Cell {
     /// A read mode forced on a streamed plan instead of the planner's choice.
     pub read: Option<Read>,
     /// The slow drive: bytes per second for a streamed plan's positional reads, and every
-    /// run started with the graph file out of the page cache ([`run`]).
+    /// run started with the graph file out of the page cache ([`run()`]).
     pub read_rate: Option<u64>,
     /// Runs in the process, each timed and hashed.
     pub repetitions: u32,
@@ -286,7 +286,7 @@ fn evicted(
 /// Mapped reads cannot be slowed from user space without copying the file into
 /// anonymous memory, which the budget would then count. So on the slow drive
 /// (`read_rate`) only positional reads go through the rate limiter, and every run starts
-/// with the file out of the page cache ([`evicted`]): a mapped run reads from the drive
+/// with the file out of the page cache (`evicted`): a mapped run reads from the drive
 /// at the drive's own speed. The record says how much of the data part was still cached.
 ///
 /// # Errors
