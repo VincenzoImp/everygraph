@@ -9,8 +9,9 @@
 //! depends on threads or budget is followed by an ordering by key, hash or position),
 //! not of the format, which a reader needs only to read.
 
+use std::io::Write;
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use everygraph_core::le::{u32_at, u64_at};
@@ -18,13 +19,14 @@ use everygraph_core::{
     ByteSource, InsufficientBudget, MemoryAccountant, Pages, par, usize_of, widen,
 };
 
-use super::dense::{DenseBits, RankBitmap};
+use super::dense::{DenseBits, PURPOSE as BITMAP, RankBitmap, SetBytes, Settled};
 use super::dict::{Dictionary, Header, Repr, SectionWriters};
 use super::hash::{FINE, FINE_BITS, KeyHash, index, top_bits};
 use super::kind::{
     ColumnType, Detector, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
 };
-use super::lengths::{KeyLengths, KeySketch, SKETCH_BYTES};
+pub(super) use super::lengths::SKETCH_BYTES;
+use super::lengths::{KeyLengths, KeySketch};
 use super::mphf::{Mphf, Part, PartError, build_part, part_bits_for};
 use super::scratch::{
     Buf, Reservation, Scatter, Scratch, Spill, WRITE_BUFFER, buf, filled, in_rounds, read_all,
@@ -37,8 +39,8 @@ const SAMPLE_BITS: u32 = 10;
 /// The smallest table a worker can hold a key of [`MAX_KEY_BYTES`] in: 1,024 entries
 /// (40 KiB), 2,048 slots (8 KiB) and a 64 KiB arena.
 const TABLE_BASE: u64 = 112 << 10;
-/// What a worker needs to spill its table: the write buffers of the run and of its
-/// sample, the run index and one record.
+/// What a worker needs to spill its table: the write buffers of its runs and of their
+/// sample, a run's index and one record.
 const FLUSH_BYTES: u64 = (2 * WRITE_BUFFER + (FINE + 1) * 8 + MAX_KEY_BYTES + 64) as u64;
 /// Runs are read through a window of this size (at least one record), so that the
 /// memory a reader holds does not depend on how the keys were spread over runs.
@@ -53,6 +55,11 @@ const SKETCHED_BASE: u64 = WORKER_BASE + SKETCH_BYTES;
 const BUCKET_SMALL: usize = 512;
 /// Most workers a collector makes.
 const MAX_WORKERS: u64 = 1024;
+/// What a worker of a bitmap keeps at the most: its state, twice while the pool's vector
+/// grows, and the invalid keys it shows, 16 of 64 bytes of any text. It keeps no table.
+const BITMAP_WORKER: u64 = 6 << 10;
+/// The workers of a bitmap whose keep the first one's base holds.
+const BITMAP_WORKERS: u64 = WORKER_BASE / BITMAP_WORKER;
 /// What the distinct-key pass and its units reserve.
 const DISTINCT_KEYS: &str = "id dictionary distinct keys";
 
@@ -70,6 +77,18 @@ pub(crate) struct Working {
     /// Once they are given back: the least room from which the passes that make the
     /// dictionary of the keys collected all fit, in it and in every larger one.
     pub(crate) building: u64,
+}
+
+impl Working {
+    /// These needs of a hashed form whose keys come from the set `held`, which took
+    /// `collecting` while the blocks were read and is held, settled, while the form is
+    /// built.
+    pub(crate) fn after(self, collecting: u64, held: SetBytes) -> Self {
+        Self {
+            collecting,
+            building: held.settled + self.building,
+        }
+    }
 }
 
 /// A count of keys that follows their hashes (the sample, a part, a unit), whose mean is
@@ -137,12 +156,12 @@ pub(crate) fn hashed_resident(keys: u64, bits: Option<u32>) -> u64 {
 }
 
 /// What [`build_dictionary`] needs at the least for integer keys from 0 kept in a bitmap,
-/// the largest `largest`.
-pub(crate) fn bitmap_least(largest: u32) -> Working {
-    let held = DenseBits::bytes_through(largest);
+/// the largest `largest`, collected in the set `held`: the rank bitmap is a copy of the
+/// set once it is settled.
+pub(crate) fn bitmap_least(held: SetBytes, largest: u32) -> Working {
     Working {
-        collecting: held + WORKER_BASE,
-        building: held + RankBitmap::bytes(DenseBits::words_through(largest)),
+        collecting: held.filled + WORKER_BASE,
+        building: held.settled + RankBitmap::bytes(DenseBits::words_through(largest)),
     }
 }
 
@@ -484,7 +503,11 @@ pub trait KeySource: Sync {
     /// their dictionary is built, with what the read found of them. Called once more,
     /// with what holds whatever the keys ([`Collected::sure`]), when the build then fails
     /// on its budget after `keys` gave figures that rest on the keys' hashes
-    /// ([`Collected::likely`]).
+    /// ([`Collected::likely`]). When the budget did not hold the bitmap of integer keys
+    /// beside the chunks read, the keys are read again and counted without it, and
+    /// `keys` gives what they take in a budget that holds it: the build then ends in the
+    /// bitmap's refusal, unless an error from here ends it first. A key the bitmap
+    /// cannot hold ends the count: the keys are read once more, for the hashed form.
     ///
     /// # Errors
     ///
@@ -585,12 +608,15 @@ pub struct Built<'a, S> {
 /// their 128-bit hash or a part cannot be solved, the build is repeated with the next
 /// hash seed. The ids and the sections are the same at any thread count and any budget:
 /// the bitmap of dense integer keys is chosen from the keys alone, and a budget that
-/// cannot hold it is refused, never answered with the hashed form (DESIGN D14).
+/// cannot hold it is refused, never answered with the hashed form (DESIGN D14): once
+/// the keys are read again and counted, so that the source is told what the bitmap
+/// takes ([`KeySource::collected`]).
 ///
 /// # Errors
 ///
 /// [`DictionaryError::Budget`] when even the smallest working set does not fit the
-/// accountant's budget, [`DictionaryError::TooManyNodes`] at 2^32 distinct keys,
+/// accountant's budget (a bitmap's names the most it takes for the keys counted),
+/// [`DictionaryError::TooManyNodes`] at 2^32 distinct keys,
 /// [`DictionaryError::NoHashFunction`] when every seed failed, and read, scratch and
 /// input errors.
 pub fn build_dictionary<'a, Sc: Scratch>(
@@ -621,28 +647,74 @@ pub fn build_dictionary<'a, Sc: Scratch>(
     // with its sample, and the seeds whose build failed.
     let mut told: Option<Collected> = None;
     let (mut disagreed, mut failed) = (0, 0);
+    // The refusal of a bitmap that the budget did not hold while the keys were read.
+    let mut bitmap_refused = None;
     loop {
-        let collector = Collector::new(column, kind, &options, accountant, scratch)?;
+        let mut collector = Collector::new(column, kind, &options, accountant, scratch)?;
+        collector.counts = bitmap_refused.is_some();
         match collect(source, &collector) {
             Ok(()) => {}
-            // A key outside 0..2^32: the hashed form, which gives the same ids.
-            Err(DictionaryError::NotDense) if options.dense => {
+            // A key outside 0..2^32: the hashed form, which gives the same ids. One met
+            // in a count of the keys of a refused bitmap ends the bitmap in any budget:
+            // the keys are read once more, for the hashed form.
+            Err(DictionaryError::NotDense) if options.dense || collector.counts => {
                 options.dense = false;
+                bitmap_refused = None;
+                continue;
+            }
+            // The budget does not hold the bitmap beside the blocks read. The keys are
+            // read again to count them, as those of a hashed form are but for the
+            // tables, which keep the sample alone: a larger budget that holds the
+            // bitmap is then named from their count.
+            Err(DictionaryError::Budget(e)) if told.is_none() && e.purpose == BITMAP => {
+                options.dense = false;
+                bitmap_refused = Some(e);
                 continue;
             }
             Err(e) => return Err(e),
         }
         let (read, hashed) = (collector.read(), collector.dense.is_none());
+        // The bitmap that was refused, which holds every key counted: their form.
+        let refused = bitmap_refused.take().zip(collector.largest());
+        let formed = |keys: Collected| match refused {
+            Some((_, largest)) => keys.in_bitmap(largest),
+            None => keys,
+        };
         let distinct = match collector.finish() {
             Ok(distinct) => distinct,
             // The sample did not fit: the source is told the keys read.
             Err(e @ DictionaryError::Budget(_)) if told.is_none() && hashed => {
-                let read = Collected::of_read(read, options.layout);
+                let read = formed(Collected::of_read(read, options.layout));
                 source.collected(&read)?;
                 return Err(replanned(source, Some(&read), e, accountant));
             }
             Err(e) => return Err(replanned(source, told.as_ref(), e, accountant)),
         };
+        if let Some((refusal, largest)) = refused {
+            // A sketch that disagrees with its sample is not read again: the bitmap of
+            // a larger budget counts the keys itself.
+            let counted = distinct.collected();
+            let counted = formed(if counted.agrees {
+                counted
+            } else {
+                counted.sure()
+            });
+            drop(distinct);
+            source.collected(&counted)?;
+            // A source that takes what it is told leaves the bitmap's refusal, which
+            // names the most the bitmap takes.
+            let most = DenseBits::bytes_at_most(counted.keys, largest);
+            let most = InsufficientBudget::new(BITMAP, most, refusal.available);
+            let refusal = DictionaryError::Budget(refusal);
+            return Err(
+                match replanned(source, Some(&counted), refusal, accountant) {
+                    DictionaryError::Budget(e) if e.purpose == BITMAP => {
+                        DictionaryError::Budget(most)
+                    }
+                    told => told,
+                },
+            );
+        }
         if told.is_none() {
             let collected = distinct.collected();
             let collected = if disagreed == SKETCH_SEEDS {
@@ -701,7 +773,7 @@ fn replanned(
         (DictionaryError::Budget(refused), Some(told)) if told.likely() => {
             let short = refused.needed.saturating_sub(refused.available);
             let sure = Collected {
-                failed_below: accountant.available() + short,
+                failed_below: accountant.available().saturating_add(short),
                 ..told.sure()
             };
             source.collected(&sure).err().unwrap_or(failed)
@@ -771,35 +843,79 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What a worker holds between its uses: its table and its memory.
-struct WorkerState<'a> {
+impl<W: Write> Pool<'_, W> {
+    /// Counts out a worker that ends before the pass does, keeping its invalid keys.
+    fn end(&mut self, st: &WorkerState<'_, W>) {
+        self.invalid.merge(&st.invalid);
+        self.created -= 1;
+    }
+}
+
+/// The index of no run: what the first run of a worker names as the run before it.
+const NO_RUN: u64 = u64::MAX;
+
+/// What a worker spilled: its runs in one scratch file, their sampled records in
+/// another. A pass makes two files a worker, however many keys it reads and however
+/// often a table is spilled: the system holds memory for every file, which no ledger
+/// counts.
+struct Spilled<W: Write> {
+    runs: Spill<W>,
+    /// Where the index of the last run starts.
+    last: u64,
+    /// The sampled records of each run: how many there are depends on how duplicate
+    /// keys spread over runs, so they are not held in memory.
+    sample: Spill<W>,
+}
+
+/// What a worker holds between its uses: its table, its memory and what it spilled.
+struct WorkerState<'a, W: Write> {
     table: Table,
     /// The table's memory, never below [`TABLE_BASE`].
     credit: Credit<'a>,
     /// What a spill needs ([`FLUSH_BYTES`]), held throughout.
     _flush: Reservation<'a>,
+    /// The worker's scratch files, made when it first spills.
+    spilled: Option<Spilled<W>>,
     /// The worker's sketch of its distinct keys, and its memory.
     sketch: (KeySketch, Reservation<'a>),
     invalid: InvalidKeys,
+    /// The largest key read, in a count of the keys of a refused bitmap.
+    largest: Option<u32>,
+    /// Whether this is a worker of a bitmap beyond those the first base holds: its keep
+    /// is in [`Pool::beyond`].
+    beyond: bool,
 }
 
-struct Pool<'a> {
-    idle: Vec<WorkerState<'a>>,
+struct Pool<'a, W: Write> {
+    idle: Vec<WorkerState<'a, W>>,
     created: u64,
+    /// The most workers there can be.
+    cap: u64,
     /// The first worker's base, until that worker is made.
     first: Option<Reservation<'a>>,
+    /// What the workers of a bitmap beyond those the first base holds keep
+    /// ([`BITMAP_WORKER`] each), until the bitmap needs the room
+    /// ([`Collector::give_room`]).
+    beyond: Reservation<'a>,
+    /// Whether they gave it back.
+    gave: bool,
+    /// The invalid keys of the workers given up since.
+    invalid: InvalidKeys,
 }
 
 /// The distinct-key pass: gathers the keys of one input from any number of threads,
 /// each through a [`Worker`], spilling to the scratch whenever their tables reach the
-/// budget.
+/// budget. A worker appends every run it spills to one scratch file of its own.
 ///
 /// At most `available budget / (32 × 352 KiB)` workers exist — one per 11 MiB, 1 to
 /// 1,024. The first one's base is reserved when the collector is made, the others' are
 /// asked of the budget as threads need them, so a build fits a budget with one worker
 /// whatever the number of threads: a thread that finds every worker in use and no room
 /// for another waits for one (a native thread pool only; without threads there is one
-/// worker and no wait).
+/// worker and no wait). The workers of a bitmap keep no table: 53 of them share the
+/// first one's base, and each one more, up to 1,024, takes 6 KiB of the budget while it
+/// has them. When the bitmap then lacks room for a block, these give theirs back and
+/// end with the chunks they read: none keeps room the bitmap needs.
 pub struct Collector<'a, Sc: Scratch> {
     column: ColumnType,
     kind: KeyKind,
@@ -808,18 +924,20 @@ pub struct Collector<'a, Sc: Scratch> {
     seed: u64,
     accountant: &'a dyn MemoryAccountant,
     scratch: &'a Sc,
-    runs: Mutex<Vec<Run<Sc::Source>>>,
-    /// The sampled records of each run, in the scratch: how many there are depends on
-    /// how duplicate keys spread over runs, so they are not held in memory.
-    sample_runs: Mutex<Vec<Sc::Source>>,
-    pool: Mutex<Pool<'a>>,
+    pool: Mutex<Pool<'a, Sc::Writer>>,
     returned: Condvar,
-    cap: u64,
-    /// What each worker holds for the whole pass: a bitmap's workers keep no sketch.
+    /// What each worker after the first reserves for the whole pass: a bitmap's workers
+    /// nothing.
     base: u64,
     dense: Option<DenseBits<'a>>,
     /// Keys at or above this end the bitmap ([`BuildOptions::max_keys`]).
     dense_limit: u64,
+    /// Whether the pass counts the keys of a bitmap that the budget refused: the
+    /// workers follow the largest key ([`Collector::largest`]), end at one the bitmap
+    /// does not hold, and keep in their tables the keys of the sample alone: the count
+    /// needs no other, and a table of every key would write every key read to the
+    /// scratch.
+    counts: bool,
 }
 
 impl<Sc: Scratch> std::fmt::Debug for Collector<'_, Sc> {
@@ -828,32 +946,46 @@ impl<Sc: Scratch> std::fmt::Debug for Collector<'_, Sc> {
             .field("column", &self.column)
             .field("kind", &self.kind)
             .field("order", &self.order)
-            .field("workers", &self.cap)
+            .field("workers", &lock(&self.pool).cap)
             .finish_non_exhaustive()
     }
 }
 
-/// A spilled run: records grouped by fine partition, followed by `FINE + 1` `u64`
-/// offsets where each partition starts (kept in the scratch, not in memory).
-struct Run<S> {
+/// The runs one worker spilled, one after the other in one scratch file. A run is its
+/// records grouped by fine partition, then its index: `FINE + 1` `u64` offsets in the
+/// file, where each partition starts and the last one ends, and the offset of the index
+/// of the run before it ([`NO_RUN`] in the first). The indexes are kept in the scratch,
+/// not in memory: what is held of the runs does not grow with them.
+struct Runs<S> {
     source: S,
-    index_at: u64,
+    /// Where the index of the last run starts.
+    last: u64,
 }
 
-impl<S: ByteSource> Run<S> {
-    /// Where fine partitions `a..b` are in the run.
-    fn span(&self, a: usize, b: usize) -> Result<(u64, u64), DictionaryError> {
-        let mut first = [0_u8; 8];
-        let mut last = [0_u8; 8];
-        self.source
-            .read_at(self.index_at + widen(a) * 8, &mut first)?;
-        self.source
-            .read_at(self.index_at + widen(b) * 8, &mut last)?;
-        let (first, last) = (u64::from_le_bytes(first), u64::from_le_bytes(last));
-        if last < first || last > self.index_at {
-            return Err(DictionaryError::Corrupt("run index"));
+impl<S: ByteSource> Runs<S> {
+    /// Calls `f` with where fine partitions `a..b` are in each run, from the last run to
+    /// the first: the offset and the length.
+    fn for_each_span(
+        &self,
+        a: usize,
+        b: usize,
+        mut f: impl FnMut(u64, u64) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError> {
+        let mut index_at = self.last;
+        while index_at != NO_RUN {
+            let entry = |i: usize| -> Result<u64, DictionaryError> {
+                let mut bytes = [0_u8; 8];
+                self.source.read_at(index_at + widen(i) * 8, &mut bytes)?;
+                Ok(u64::from_le_bytes(bytes))
+            };
+            let (first, last, before) = (entry(a)?, entry(b)?, entry(FINE + 1)?);
+            if last < first || last > index_at || (before != NO_RUN && before >= index_at) {
+                return Err(DictionaryError::Corrupt("run index"));
+            }
+            f(first, last - first)?;
+            index_at = before;
         }
-        Ok((first, last - first))
+        Ok(())
     }
 }
 
@@ -966,17 +1098,19 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         let order = options.order.resolve(kind);
         let dense_limit = bitmap_limit(options.max_keys);
         let dense = if options.dense && kind == KeyKind::Integers && order == IdOrder::SortedKey {
-            Some(DenseBits::new(accountant, dense_limit)?)
+            Some(DenseBits::new(accountant)?)
         } else {
             None
         };
-        let cap = worker_cap(accountant.available());
-        let base = if dense.is_some() {
-            WORKER_BASE
-        } else {
-            SKETCHED_BASE
+        let (cap, first, base) = match dense {
+            Some(_) => (MAX_WORKERS, WORKER_BASE, 0),
+            None => (
+                worker_cap(accountant.available()),
+                SKETCHED_BASE,
+                SKETCHED_BASE,
+            ),
         };
-        let first = Reservation::new(accountant, DISTINCT_KEYS, base)?;
+        let first = Reservation::new(accountant, DISTINCT_KEYS, first)?;
         Ok(Self {
             column,
             kind,
@@ -985,18 +1119,20 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             seed: options.hash_seed,
             accountant,
             scratch,
-            runs: Mutex::new(Vec::new()),
-            sample_runs: Mutex::new(Vec::new()),
             pool: Mutex::new(Pool {
                 idle: Vec::new(),
                 created: 0,
+                cap,
                 first: Some(first),
+                beyond: Reservation::new(accountant, DISTINCT_KEYS, 0)?,
+                gave: false,
+                invalid: InvalidKeys::default(),
             }),
             returned: Condvar::new(),
-            cap,
             base,
             dense,
             dense_limit,
+            counts: false,
         })
     }
 
@@ -1015,24 +1151,27 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         let me = std::ptr::from_ref(self).addr();
         let nested = HOLDING.with(|h| h.borrow().contains(&me));
         let mut pool = lock(&self.pool);
-        let base = loop {
+        let (base, beyond) = loop {
             if let Some(state) = pool.idle.pop() {
                 drop(pool);
                 return Ok(self.lend(state));
             }
             if let Some(first) = pool.first.take() {
                 pool.created += 1;
-                break first;
+                break (first, false);
             }
-            if pool.created < self.cap
+            let beyond = self.dense.is_some() && pool.created >= BITMAP_WORKERS;
+            if pool.created < pool.cap
+                && (!beyond || pool.beyond.grow(BITMAP_WORKER).is_ok())
                 && let Ok(base) = Reservation::new(self.accountant, DISTINCT_KEYS, self.base)
             {
                 pool.created += 1;
-                break base;
+                break (base, beyond);
             }
             if nested {
                 drop(pool);
-                break Reservation::new(self.accountant, DISTINCT_KEYS, self.base)?;
+                let base = Reservation::new(self.accountant, DISTINCT_KEYS, self.base)?;
+                break (base, false);
             }
             pool = self
                 .returned
@@ -1040,21 +1179,65 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
                 .unwrap_or_else(PoisonError::into_inner);
         };
         let mut base = base;
-        let flush = base.split_off(FLUSH_BYTES);
-        let sketch = match self.dense {
-            None => (KeySketch::new(), base.split_off(SKETCH_BYTES)),
-            Some(_) => (KeySketch::default(), base.split_off(0)),
+        let (flush, sketch) = match self.dense {
+            None => (
+                base.split_off(FLUSH_BYTES),
+                (KeySketch::new(), base.split_off(SKETCH_BYTES)),
+            ),
+            Some(_) => (base.split_off(0), (KeySketch::default(), base.split_off(0))),
         };
         Ok(self.lend(WorkerState {
             table: Table::new(self.accountant.pages()),
             credit: Credit::from_reservation(base),
             _flush: flush,
+            spilled: None,
             sketch,
             invalid: InvalidKeys::default(),
+            largest: None,
+            beyond,
         }))
     }
 
-    fn lend(&self, state: WorkerState<'a>) -> Worker<'_, 'a, Sc> {
+    /// Gives back what the workers of a bitmap beyond those the first base holds keep,
+    /// when the bitmap lacked room for a block; says whether there was any, given back
+    /// now or before: a block may have been refused just before another thread gave
+    /// the room back. No such worker is made from here on. The idle ones end now, the
+    /// others as they are returned, with the chunk they read: until then what they
+    /// keep (6 KiB each at the most) is in no reservation.
+    fn give_room(&self) -> bool {
+        let mut pool = lock(&self.pool);
+        if pool.beyond.bytes() == 0 {
+            return pool.gave;
+        }
+        pool.gave = true;
+        pool.beyond.shrink_to(0);
+        pool.cap = BITMAP_WORKERS;
+        let (ended, idle) = std::mem::take(&mut pool.idle)
+            .into_iter()
+            .partition(|st| st.beyond);
+        pool.idle = idle;
+        for st in ended {
+            pool.end(&st);
+        }
+        true
+    }
+
+    /// Sets `bit` in `dense` once more, when its block was `refused` while the workers
+    /// beyond the base kept room ([`Collector::give_room`]).
+    #[cold]
+    fn set_again(
+        &self,
+        dense: &DenseBits<'a>,
+        bit: u32,
+        refused: DictionaryError,
+    ) -> Result<(), DictionaryError> {
+        match refused {
+            DictionaryError::Budget(_) if self.give_room() => dense.set(bit),
+            refused => Err(refused),
+        }
+    }
+
+    fn lend(&self, state: WorkerState<'a, Sc::Writer>) -> Worker<'_, 'a, Sc> {
         HOLDING.with(|h| h.borrow_mut().push(std::ptr::from_ref(self).addr()));
         Worker {
             collector: self,
@@ -1071,24 +1254,37 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         read
     }
 
-    /// Spills `st`'s table as a run and empties it.
-    fn flush(&self, st: &mut WorkerState<'a>) -> Result<(), DictionaryError> {
+    /// The largest key read, in a count of the keys of a refused bitmap.
+    fn largest(&self) -> Option<u32> {
+        let pool = lock(&self.pool);
+        pool.idle.iter().filter_map(|st| st.largest).max()
+    }
+
+    /// Spills `st`'s table as one more run of its scratch file and empties it.
+    fn flush(&self, st: &mut WorkerState<'a, Sc::Writer>) -> Result<(), DictionaryError> {
         if st.table.is_empty() {
             return Ok(());
         }
         let fixed = self.kind.width().is_some();
         st.table.group_entries_by(FINE, |e| e.hash.fine());
-        let mut spill = Spill::new(self.scratch, "id dictionary run")?;
-        let mut starts = vec![0_u64; FINE + 1];
+        let spilled = match &mut st.spilled {
+            Some(spilled) => spilled,
+            None => st.spilled.insert(Spilled {
+                runs: Spill::new(self.scratch, "id dictionary run")?,
+                last: NO_RUN,
+                sample: Spill::new(self.scratch, "id dictionary sample")?,
+            }),
+        };
+        let Spilled { runs, last, sample } = spilled;
+        let mut starts = vec![runs.bytes; FINE + 1];
         // The record of the longest key, made once: grown as keys come, it would double
         // past what `FLUSH_BYTES` holds for it.
         let mut record = Vec::with_capacity(28 + MAX_KEY_BYTES);
-        let mut sample = Spill::new(self.scratch, "id dictionary sample")?;
         let mut fine = 0;
         for e in st.table.entries() {
             while fine < e.hash.fine() {
                 fine += 1;
-                starts[fine] = spill.bytes;
+                starts[fine] = runs.bytes;
             }
             let key = st.table.key(e);
             record.clear();
@@ -1100,45 +1296,58 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
                 record.extend_from_slice(&len.to_le_bytes());
             }
             record.extend_from_slice(key);
-            spill.write(&record)?;
+            runs.write(&record)?;
             if e.hash.lo.trailing_zeros() >= SAMPLE_BITS {
                 sample.write(&record)?;
             }
         }
         while fine < FINE {
             fine += 1;
-            starts[fine] = spill.bytes;
+            starts[fine] = runs.bytes;
         }
-        let index_at = spill.bytes;
-        for s in &starts {
-            spill.write(&s.to_le_bytes())?;
-        }
-        let source = spill.seal(self.scratch)?;
-        lock(&self.runs).push(Run { source, index_at });
-        let sample = sample.seal(self.scratch)?;
-        lock(&self.sample_runs).push(sample);
+        let index_at = runs.bytes;
+        runs.write_le(&starts, u64::to_le_bytes)?;
+        runs.write(&last.to_le_bytes())?;
+        *last = index_at;
         st.table = Table::new(self.accountant.pages());
         st.credit.reset();
         Ok(())
     }
 
-    /// Ends the pass: spills what the workers hold. Every [`Worker`] must have been
-    /// dropped.
+    /// Ends the pass: spills what the workers hold and seals their scratch files.
+    /// Every [`Worker`] must have been dropped.
     ///
     /// # Errors
     ///
     /// Scratch errors.
     pub fn finish(self) -> Result<Distinct<'a, Sc>, DictionaryError> {
-        let mut invalid = InvalidKeys::default();
-        let mut states = std::mem::take(&mut lock(&self.pool).idle);
+        let (mut states, mut invalid) = {
+            let mut pool = lock(&self.pool);
+            pool.beyond.shrink_to(0);
+            (
+                std::mem::take(&mut pool.idle),
+                std::mem::take(&mut pool.invalid),
+            )
+        };
+        let (mut runs, mut samples) = (Vec::new(), Vec::new());
         for st in &mut states {
             self.flush(st)?;
             invalid.merge(&st.invalid);
+            if let Some(spilled) = st.spilled.take() {
+                runs.push(Runs {
+                    source: spilled.runs.seal(self.scratch)?,
+                    last: spilled.last,
+                });
+                samples.push(spilled.sample.seal(self.scratch)?);
+            }
         }
         // The workers' sketches merged into the first one's, through a buffer of one
-        // sketch. A bitmap counts its keys itself.
+        // sketch. A bitmap counts its keys itself: its workers give back all they hold.
+        if self.dense.is_some() {
+            states.clear();
+        }
         let mut states = states.into_iter();
-        let sketch = match states.next().filter(|_| self.dense.is_none()) {
+        let sketch = match states.next() {
             Some(first) => {
                 let mut sketch = first.sketch;
                 let _spare =
@@ -1163,7 +1372,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         credit.require(widen(READ_WINDOW))?;
         let mut window = filled(self.accountant.pages(), READ_WINDOW, 0_u8)?;
         let mut table = Table::new(self.accountant.pages());
-        for run in std::mem::take(&mut *lock(&self.sample_runs)) {
+        for run in samples {
             for_each_record(&run, 0, run.len(), fixed, &mut window, |hash, pos, key| {
                 if table.insert(hash, pos, key, Some(&mut credit))? == Inserted::Full {
                     return Err(refused(self.accountant));
@@ -1200,11 +1409,11 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             seed: self.seed,
             accountant: self.accountant,
             scratch: self.scratch,
-            runs: std::mem::take(&mut *lock(&self.runs)),
+            runs,
             sample,
             _sample_memory: sample_memory,
             sketch,
-            dense: self.dense,
+            dense: self.dense.map(DenseBits::settle),
             invalid,
         })
     }
@@ -1214,7 +1423,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
 /// back to the collector for the next thread.
 pub struct Worker<'c, 'a, Sc: Scratch> {
     collector: &'c Collector<'a, Sc>,
-    state: Option<WorkerState<'a>>,
+    state: Option<WorkerState<'a, Sc::Writer>>,
 }
 
 impl<Sc: Scratch> std::fmt::Debug for Worker<'_, '_, Sc> {
@@ -1238,7 +1447,13 @@ impl<Sc: Scratch> Drop for Worker<'_, '_, Sc> {
             }
         });
         if let Some(state) = self.state.take() {
-            lock(&self.collector.pool).idle.push(state);
+            let mut pool = lock(&self.collector.pool);
+            if state.beyond && pool.created > pool.cap {
+                pool.end(&state);
+            } else {
+                pool.idle.push(state);
+            }
+            drop(pool);
             self.collector.returned.notify_one();
         }
     }
@@ -1250,8 +1465,8 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
     ///
     /// # Errors
     ///
-    /// [`DictionaryError::NotDense`] when the collector gathers a bitmap and the key is
-    /// outside `0..2^32`; budget and scratch errors.
+    /// [`DictionaryError::NotDense`] when the collector gathers a bitmap, or counts the
+    /// keys of one, and the key is outside `0..2^32`; budget and scratch errors.
     ///
     /// # Panics
     ///
@@ -1277,8 +1492,17 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
             else {
                 return Err(DictionaryError::NotDense);
             };
-            dense.set(bit)?;
+            if let Err(refused) = dense.set(bit) {
+                c.set_again(dense, bit, refused)?;
+            }
             return Ok(Added::Kept);
+        }
+        if c.counts {
+            let Some(bit) = dense_index(c.column, norm).filter(|&b| u64::from(b) < c.dense_limit)
+            else {
+                return Err(DictionaryError::NotDense);
+            };
+            st.largest = st.largest.max(Some(bit));
         }
         Self::insert(c, st, position, norm)?;
         Ok(Added::Kept)
@@ -1300,12 +1524,15 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
 
     fn insert(
         c: &Collector<'a, Sc>,
-        st: &mut WorkerState<'a>,
+        st: &mut WorkerState<'a, Sc::Writer>,
         position: u64,
         norm: &[u8],
     ) -> Result<(), DictionaryError> {
         let hash = KeyHash::of(norm, c.seed);
         st.sketch.0.add(hash.hi, widen(norm.len()));
+        if c.counts && hash.lo.trailing_zeros() < SAMPLE_BITS {
+            return Ok(());
+        }
         if st
             .table
             .insert(hash, position, norm, Some(&mut st.credit))?
@@ -1341,12 +1568,13 @@ pub struct Distinct<'a, Sc: Scratch> {
     seed: u64,
     accountant: &'a dyn MemoryAccountant,
     scratch: &'a Sc,
-    runs: Vec<Run<Sc::Source>>,
+    /// The runs of each worker that spilled.
+    runs: Vec<Runs<Sc::Source>>,
     sample: Sample,
     _sample_memory: Reservation<'a>,
     /// The sketch of the distinct keys and its memory, until the build begins.
     sketch: (KeySketch, Reservation<'a>),
-    dense: Option<DenseBits<'a>>,
+    dense: Option<Settled<'a>>,
     invalid: InvalidKeys,
 }
 
@@ -1354,7 +1582,7 @@ impl<Sc: Scratch> std::fmt::Debug for Distinct<'_, Sc> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Distinct")
             .field("kind", &self.kind)
-            .field("runs", &self.runs.len())
+            .field("run files", &self.runs.len())
             .field("invalid", &self.invalid.count)
             .finish_non_exhaustive()
     }
@@ -1385,9 +1613,16 @@ pub struct Collected {
 /// The form of a dictionary whose keys are collected.
 #[derive(Clone, Copy, Debug)]
 enum Form {
-    /// Integer keys in the bitmap, the largest `largest`: kept as a rank bitmap where
-    /// the dense rule keeps it, else hashed.
-    Dense { largest: Option<u32> },
+    /// Integer keys the bitmap holds, the largest `largest`: kept as a rank bitmap where
+    /// the dense rule keeps it, else hashed, its passes sized by `sample`. Their set
+    /// holds `held`; `None` when the budget refused it while the keys were read, and
+    /// they were counted without it: then it holds what that many keys can take at the
+    /// most ([`DenseBits::bytes_at_most`]).
+    Dense {
+        largest: Option<u32>,
+        held: Option<SetBytes>,
+        sample: Sampled,
+    },
     /// Hashed, its passes sized by `sample`.
     Hashed { sample: Sampled },
 }
@@ -1426,10 +1661,29 @@ impl Collected {
     #[must_use]
     pub fn likely(&self) -> bool {
         let hashed = match self.form {
-            Form::Dense { largest } => !dense_enough(self.keys, largest),
+            Form::Dense { largest, held, .. } => {
+                held.is_none() || !dense_enough(self.keys, largest)
+            }
             Form::Hashed { .. } => true,
         };
         hashed && !self.anywhere
+    }
+
+    /// These keys, of a hashed form, as keys that the bitmap of integer keys holds, the
+    /// largest `largest`, which the budget refused while they were read: the form they
+    /// take in a budget that holds it.
+    fn in_bitmap(&self, largest: u32) -> Self {
+        let sample = match self.form {
+            Form::Dense { sample, .. } | Form::Hashed { sample } => sample,
+        };
+        Self {
+            form: Form::Dense {
+                largest: Some(largest),
+                held: None,
+                sample,
+            },
+            ..*self
+        }
     }
 
     /// The same keys counted by what holds whatever they are: every key read, as often
@@ -1469,26 +1723,57 @@ impl Collected {
         }
     }
 
-    /// What the dictionary holds once built, and the least its passes need from here,
-    /// the keys collected ([`Working::building`]): no less than a room they failed in.
-    pub(crate) fn needs(&self) -> (u64, u64) {
+    /// What the dictionary holds once built, and what building it needs at the least:
+    /// while the keys are read, and from there, the keys collected, no less than a room
+    /// the passes failed in. Keys counted without their bitmap are counted at the most:
+    /// where the dense rule keeps the bitmap for that many, it may not for the keys
+    /// there are, and both forms are counted.
+    pub(crate) fn needs(&self) -> (u64, Working) {
         let keys = self.keys;
-        let (resident, building) = match self.form {
-            Form::Dense { largest } => {
-                let largest = largest.map(u64::from);
-                let lengths = KeyLengths::uniform(keys, 8);
-                (
-                    super::resident_least(keys, largest, true),
-                    super::working_for(&lengths, largest, 0, true, self.layout, self.anywhere)
-                        .building,
-                )
-            }
-            Form::Hashed { sample } => (
+        let hashed = |lengths: &KeyLengths, sample: Sampled| {
+            (
                 hashed_resident(keys, sample.bits()),
-                hashed_least(&self.lengths, sample, self.layout, self.anywhere).building,
-            ),
+                hashed_least(lengths, sample, self.layout, self.anywhere),
+            )
         };
-        (resident, building.max(self.failed_below))
+        let (resident, working) = match self.form {
+            Form::Dense {
+                largest,
+                held,
+                sample,
+            } => {
+                let max = largest.unwrap_or(0);
+                let counted = held.is_some();
+                let held =
+                    held.unwrap_or_else(|| SetBytes::at_most(DenseBits::bytes_at_most(keys, max)));
+                let kept = (
+                    RankBitmap::bytes(DenseBits::words_through(max)),
+                    bitmap_least(held, max),
+                );
+                let (resident, passes) = hashed(&KeyLengths::uniform(keys, 8), sample);
+                let rehashed = (resident, passes.after(kept.1.collecting, held));
+                match (dense_enough(keys, largest), counted) {
+                    (true, true) => kept,
+                    (true, false) => (
+                        kept.0.max(rehashed.0),
+                        Working {
+                            building: kept.1.building.max(rehashed.1.building),
+                            ..kept.1
+                        },
+                    ),
+                    (false, _) => rehashed,
+                }
+            }
+            Form::Hashed { sample } => hashed(&self.lengths, sample),
+        };
+        let building = working.building.max(self.failed_below);
+        (
+            resident,
+            Working {
+                building,
+                ..working
+            },
+        )
     }
 }
 
@@ -1534,6 +1819,17 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         if let Some(dense) = &self.dense {
             let (keys, largest) = dense.count_and_max();
             let lengths = KeyLengths::uniform(keys, 8);
+            // The sample of the hashed form the keys take where the dense rule does not
+            // keep the bitmap.
+            let sample = if dense_enough(keys, largest) {
+                Sampled::Unknown
+            } else {
+                let keys = sampled(dense, dense_base(self.column), self.seed);
+                Sampled::Keys {
+                    keys,
+                    bytes: 8 * keys,
+                }
+            };
             return Collected {
                 keys,
                 lengths,
@@ -1543,7 +1839,11 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
                 anywhere: false,
                 failed_below: 0,
                 layout: self.layout,
-                form: Form::Dense { largest },
+                form: Form::Dense {
+                    largest,
+                    held: Some(dense.held()),
+                    sample,
+                },
             };
         }
         let sketch = &self.sketch.0;
@@ -1883,21 +2183,22 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         let mut table = Table::new(pages);
         credit.require(widen(READ_WINDOW))?;
         let mut window = filled(pages, READ_WINDOW, 0_u8)?;
-        for run in &self.runs {
-            let (start, len) = run.span(a, b)?;
-            for_each_record(
-                &run.source,
-                start,
-                len,
-                fixed,
-                &mut window,
-                |hash, pos, key| {
-                    if table.insert(hash, pos, key, Some(&mut credit))? == Inserted::Full {
-                        return Err(refused(self.accountant));
-                    }
-                    Ok(())
-                },
-            )?;
+        for runs in &self.runs {
+            runs.for_each_span(a, b, |start, len| {
+                for_each_record(
+                    &runs.source,
+                    start,
+                    len,
+                    fixed,
+                    &mut window,
+                    |hash, pos, key| {
+                        if table.insert(hash, pos, key, Some(&mut credit))? == Inserted::Full {
+                            return Err(refused(self.accountant));
+                        }
+                        Ok(())
+                    },
+                )
+            })?;
         }
         drop(window);
         credit.give(widen(READ_WINDOW));
@@ -1983,7 +2284,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
 
     fn build_dense(mut self) -> Result<Dictionary<'a, Sc::Source>, DictionaryError> {
         let bits = self.dense.take().expect("dense path");
-        // The rule first, from the segments in place: a sparse set is never copied
+        // The rule first, from the containers in place: a sparse set is never copied
         // into a bitmap spanning its largest key.
         let (n, max) = bits.count_and_max();
         if !dense_enough(n, max) {
@@ -1998,12 +2299,8 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
                 &bits,
             );
         }
-        // The rank bitmap is a copy of the segments, made while they still exist.
-        let copy = Reservation::new(
-            self.accountant,
-            "id dictionary dense bitmap",
-            RankBitmap::bytes(bits.word_len()),
-        )?;
+        // The rank bitmap is a copy of the containers, made while they still exist.
+        let copy = Reservation::new(self.accountant, BITMAP, RankBitmap::bytes(bits.word_len()))?;
         let bitmap = RankBitmap::new(bits.into_words())?;
         let header = Header {
             kind: self.kind,
@@ -2041,7 +2338,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         accountant: &'a dyn MemoryAccountant,
         scratch: &'a Sc,
         invalid: InvalidKeys,
-        bits: &DenseBits<'a>,
+        bits: &Settled<'a>,
     ) -> Result<Dictionary<'a, Sc::Source>, DictionaryError> {
         let options = BuildOptions {
             order: IdOrder::SortedKey,
@@ -2054,25 +2351,48 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         let collector = Collector::new(column, kind, &options, accountant, scratch)?;
         let base = dense_base(column);
         let grain = NonZeroUsize::new(64).expect("non-zero");
-        let results = par::map_ranges(
-            DenseBits::SEGMENTS,
-            grain,
-            |r| -> Result<(), DictionaryError> {
-                let mut worker = collector.worker()?;
+        // The error of the first range that failed: one slot, however many ranges.
+        let failed: Mutex<Option<(usize, DictionaryError)>> = Mutex::new(None);
+        par::for_each_range(DenseBits::CONTAINERS, grain, |r| {
+            let start = r.start;
+            let added = collector.worker().and_then(|mut worker| {
                 bits.for_each_key(r, |bit| {
                     let code = base + u64::from(bit);
                     worker.add_normalized(u64::from(bit), &code.to_be_bytes())
                 })
-            },
-        );
-        results
-            .into_iter()
-            .find_map(Result::err)
-            .map_or(Ok(()), Err)?;
+            });
+            if let Err(e) = added {
+                let mut failed = lock(&failed);
+                if failed.as_ref().is_none_or(|(first, _)| start < *first) {
+                    *failed = Some((start, e));
+                }
+            }
+        });
+        let failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
+        failed.map_or(Ok(()), |(_, e)| Err(e))?;
         let mut distinct = collector.finish()?;
         distinct.invalid = invalid;
         distinct.build_hashed()
     }
+}
+
+/// How many keys of `bits`, normalized from `base`, the sample of their hashed form with
+/// `seed` holds ([`SAMPLE_BITS`]).
+fn sampled(bits: &Settled<'_>, base: u64, seed: u64) -> u64 {
+    let grain = NonZeroUsize::new(64).expect("non-zero");
+    let sampled = AtomicU64::new(0);
+    par::for_each_range(DenseBits::CONTAINERS, grain, |r| {
+        let mut keys = 0;
+        let counted = bits.for_each_key(r, |bit| {
+            let code = base + u64::from(bit);
+            let hash = KeyHash::of(&code.to_be_bytes(), seed);
+            keys += u64::from(hash.lo.trailing_zeros() >= SAMPLE_BITS);
+            Ok(())
+        });
+        debug_assert!(counted.is_ok(), "counting does not fail");
+        sampled.fetch_add(keys, Ordering::Relaxed);
+    });
+    sampled.into_inner()
 }
 
 fn refused(accountant: &dyn MemoryAccountant) -> DictionaryError {
@@ -2259,7 +2579,7 @@ mod tests {
         let room = 1 << 30;
         let budget = everygraph_core::Budget::new(room);
         let told = Collected::of_read(KeyLengths::uniform(10, 8), Layout::Split);
-        assert!(told.sure().needs().1 < room);
+        assert!(told.sure().needs().1.building < room);
         let source = Told(Mutex::new(Vec::new()));
         let refused = InsufficientBudget::new("a pass", 5_000, 1_000);
         let failed = replanned(&source, Some(&told), refused.into(), &budget);
@@ -2267,7 +2587,7 @@ mod tests {
         let again = lock(&source.0);
         assert_eq!(again.len(), 1);
         assert!(!again[0].likely());
-        assert_eq!(again[0].needs().1, room + 4_000);
+        assert_eq!(again[0].needs().1.building, room + 4_000);
     }
 
     proptest! {
