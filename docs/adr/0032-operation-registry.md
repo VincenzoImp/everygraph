@@ -137,7 +137,8 @@ once per call, not per entry).
 
 ## Closed by
 
-#54 (the determinism grid driven by the registry); the CLI derived from the registry:
-#425 (`f1-08-cli-planner`).
+#54 (the determinism grid driven by the registry); the CLI derived from the registry is
+built (`f1-08-cli-planner`); one declaration per operation everywhere: #641
+(`f2-39-one-declaration-per-operation`).
 Reading an edge property from a graph file is `f2-07-expose-kernels`'s, with the
 first operation that needs one.

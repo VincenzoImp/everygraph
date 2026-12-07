@@ -70,6 +70,7 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - [ ] The reader's `Layout` holds its header names inside a reservation after the open (12.5 MB for 500,000 columns today; `Layout::header` is public and the host reads it) (PR #780)
 - [ ] The zstd frame walk stops a frame once it has what the sample needs (`out + least >= upto` and `most >= window`), instead of reading every frame to its end; one large frame is not walked twice per open (review of PR #780)
 - [ ] A test where the first thread out of `give_room` keeps its workers until the other returns, so the stall `Pool::waits_ended` prevents is covered (check of PR #780)
+- [ ] Under a container limit of B, `--memory B` is accepted: today the machine figure read inside the container (230 MB under a 233.6 MB limit) refuses a budget equal to the limit as more than the machine has (PR #788)
 - The disk checks of P-5 for the build: moved to {{#f2-06-ingest-product}} (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}

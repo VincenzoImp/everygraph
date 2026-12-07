@@ -28,6 +28,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:L
 - Four one-line tool PRs each paid a full PR, gate and merge.
 - Fresh fixers re-reading everything (over 2 h for one fix) where the author had the context.
 - A measuring worker without a cap ran 14 full gates over 3 h ("if time allows"), holding the host's test lock; a brief names the number of runs and the time.
+- A whole-crate mutant run holds the host lock for hours and blocks gates and merges: mutants should yield to a gate between mutants, or the lock should keep a share of the cores free for development.
 - What paid: independent reviews (every round found real defects), batch merges, the author fixing its own findings (6–7 minutes), one lane per PR, Opus high for checks of fixes (8–17 min).
 
 **Acceptance criteria**
