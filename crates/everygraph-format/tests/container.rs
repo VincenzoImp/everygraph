@@ -181,6 +181,39 @@ fn an_update_appends_and_never_changes_a_byte_the_file_held() {
     assert_eq!(file.entries().len(), 4);
 }
 
+/// A section longer than a copy's piece (1 MiB) is copied whole, piece by piece, from
+/// a source that lends its bytes and from one that is read.
+#[test]
+fn a_section_of_many_pieces_is_copied_whole() {
+    let long = bytes(7, 3 * (1 << 20) + 5);
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.add_section("before", Kind::PRIVATE, &bytes(8, 100), None)
+        .unwrap();
+    w.add_section("long", Kind::PRIVATE, &long, None).unwrap();
+    w.add_section("after", Kind::PRIVATE, &bytes(9, 100), None)
+        .unwrap();
+    w.commit().unwrap();
+    let image = w.into_sink();
+    let lent = Container::open(&image).unwrap();
+    let read = Container::open(support::Unmapped(&image)).unwrap();
+    for copied in [
+        Writer::create(Mem::default())
+            .unwrap()
+            .copy_section(&lent, "long"),
+        Writer::create(Mem::default())
+            .unwrap()
+            .copy_section(&read, "long"),
+    ] {
+        assert_eq!(copied.unwrap().len, long.len() as u64);
+    }
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.copy_section(&read, "long").unwrap();
+    w.commit().unwrap();
+    let copy = Container::open(w.into_sink()).unwrap();
+    copy.verify("long").unwrap();
+    assert_eq!(contents(&copy)["long"], long);
+}
+
 #[test]
 fn compaction_keeps_the_live_sections_and_drops_everything_else() {
     let mut w = Writer::update(Mem::new(base_file())).unwrap();
