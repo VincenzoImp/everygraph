@@ -105,7 +105,12 @@ fixed soon. So no check repeats one that already ran on the same code, nothing w
 a check that decides nothing, and development and fixes go on side by side. A red
 advisory check with a known cause tracked in an issue does not block a merge. After each
 merge, check the run on `dev`; if it is red, `main..dev` is the suspect list and the fix
-goes to the author of that lane at once, while other lanes keep merging.
+goes to the author of that lane at once, while other lanes keep merging. The speed is
+regulated, not fixed: each tick counts the defects found after a merge and still open
+(reporter issues, boxes marked as found by a later check). While they stay few and
+recent, go on; when they grow, when one stays open more than a day, or when the same
+kind comes back, new work waits and the fixes come first, and the check that would have
+caught it earlier moves forward in the pipeline.
 
 ## 5. Changing a decision
 
