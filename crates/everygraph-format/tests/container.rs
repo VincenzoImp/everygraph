@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use everygraph_core::{ByteSink, ByteSource, MemorySource, ReadError, WriteError};
 use everygraph_format::container::{
-    Codec, Container, ContainerError, Entry, Input, Kind, MAX_TOC_BYTES, Provenance,
-    REQUIRED_SEGMENTS, ResultKey, Writer, compact,
+    Codec, Container, ContainerError, Entry, Input, Kind, MAX_PROVENANCE_BYTES, MAX_TOC_BYTES,
+    Provenance, REQUIRED_SEGMENTS, ResultKey, Writer, compact,
 };
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
@@ -383,6 +383,117 @@ fn a_table_of_contents_where_none_can_be_is_refused_before_it_is_read() {
         e.as_deref().is_some_and(|e| e.contains("no magic")),
         "{e:?}"
     );
+}
+
+/// Each limit of a container is its last accepted value, on both sides: a section name
+/// of 1024 bytes and a provenance record of 16 MiB are written and read back; one byte
+/// more is refused. A table entry with an empty name, or entries of a size that is not
+/// a multiple of 8, are refused for that reason.
+#[test]
+fn each_limit_of_a_container_is_accepted_and_one_past_it_refused() {
+    let long = "n".repeat(1024);
+    let mut w = Writer::create(Mem::default()).unwrap();
+    w.add_section(&long, Kind::PRIVATE, b"x", None).unwrap();
+    assert!(
+        w.add_section(&format!("{long}m"), Kind::PRIVATE, b"x", None)
+            .is_err()
+    );
+    let with_value = |n: usize| Provenance {
+        parameters: [("k".to_owned(), "v".repeat(n))].into(),
+        ..Provenance::default()
+    };
+    w.add_provenance("p0", &with_value(0)).unwrap();
+    let overhead = usize::try_from(w.get("p0").unwrap().len).unwrap();
+    let most = usize::try_from(MAX_PROVENANCE_BYTES).unwrap() - overhead;
+    w.add_provenance("p", &with_value(most)).unwrap();
+    assert_eq!(w.get("p").unwrap().len, MAX_PROVENANCE_BYTES);
+    assert!(matches!(
+        w.add_provenance("q", &with_value(most + 1)),
+        Err(ContainerError::TooLarge(_))
+    ));
+    w.commit().unwrap();
+    let file = w.into_sink().into_inner();
+    let opened = Container::open(Mem::new(file.clone())).unwrap();
+    assert!(opened.get(&long).is_some());
+    assert_eq!(
+        opened.read_provenance("p").unwrap().parameters["k"].len(),
+        most
+    );
+    let refused = |edit: &dyn Fn(&mut [u8])| {
+        let mut file = file.clone();
+        patch_toc(&mut file, |toc| edit(toc));
+        Container::open(Mem::new(file))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default()
+    };
+    // The first entry's name length, then the entry size.
+    let e = refused(&|toc| toc[32 + 60..32 + 64].copy_from_slice(&0_u32.to_le_bytes()));
+    assert!(e.contains("empty or longer"), "{e}");
+    let e = refused(&|toc| toc[12..16].copy_from_slice(&76_u32.to_le_bytes()));
+    assert!(e.contains("entries have an invalid size"), "{e}");
+}
+
+/// A table of contents of exactly 16 MiB is written and read back; one byte more is
+/// refused when the commit encodes it. 32 header bytes, 72 an entry, and the names.
+#[test]
+fn a_table_of_contents_of_16_mib_is_the_largest() {
+    let n = 15_400_usize;
+    let names = usize::try_from(MAX_TOC_BYTES).unwrap() - 32 - 72 * n;
+    let (short, longer) = (names / n, names % n);
+    for extra in [0, 1] {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        for i in 0..n {
+            let len = short + usize::from(i < longer + extra);
+            let name = format!("{i:06}{}", "x".repeat(len - 6));
+            w.add_section(&name, Kind::PRIVATE, &[], None).unwrap();
+        }
+        if extra == 0 {
+            w.commit().unwrap();
+            let opened = Container::open(w.into_sink()).unwrap();
+            assert_eq!(opened.entries().len(), n);
+        } else {
+            assert!(matches!(w.commit(), Err(ContainerError::TooLarge(_))));
+        }
+    }
+}
+
+/// A source that fails every read from byte `from` on.
+struct FailingFrom {
+    image: Mem,
+    from: u64,
+}
+
+impl ByteSource for FailingFrom {
+    fn len(&self) -> u64 {
+        self.image.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        if offset >= self.from {
+            return Err(ReadError::Backend("injected fault".into()));
+        }
+        self.image.read_at(offset, buf)
+    }
+}
+
+/// A source that fails while the padding after the table of contents is read gives
+/// that failure, not a claim that the padding is damaged.
+#[test]
+fn a_failed_read_of_the_padding_is_a_read_error() {
+    let file = base_file();
+    let h = &file[newest_block(&file) * 4096..];
+    let toc_end = u64::from_le_bytes(h[48..56].try_into().unwrap())
+        + u64::from_le_bytes(h[56..64].try_into().unwrap());
+    let source = FailingFrom {
+        image: Mem::new(file),
+        from: toc_end,
+    };
+    let opened = Container::open(source).unwrap();
+    assert!(matches!(
+        opened.verify_all(),
+        Err(ContainerError::Read(ReadError::Backend(_)))
+    ));
 }
 
 #[test]
