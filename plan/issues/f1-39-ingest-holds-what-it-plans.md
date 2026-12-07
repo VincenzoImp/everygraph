@@ -51,6 +51,7 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - [ ] The CLI test `the_smallest_budget_holds_the_open_graph_and_the_printed_rows` holds in `--release` too (its slack is `LARGE_BLOCK × (threads + 1)` since PR #755; release untested): its slack becomes the allocator's counting resolution (`LARGE_BLOCK × (threads + 1)`), or the 133,344 B seen during `verify` in release is found (PR #754)
 - [ ] `TextReader::open` holds no sample outside the ledger when the first 64 KiB holds no two whole lines (today up to 2 × `max_line` = 2 MiB, more through `read_to_end` on gzip/zstd, plus the decompressor's 1 MiB; PR #754)
 - [ ] The callers of `Sample::of` (host `sample`, py `read.rs`) pass the call's `Memory` (`Sample::within`), so the sample is inside the call's budget (PR #754); and the last memtest `KNOWN` entry (`refuses_late`) goes with admission before the first read
+- [ ] The missed mutants of the nightly mutants run (reporter issues #710 and #762) in `everygraph-ingest`: each killed by a test or explained in `missed.txt`, in this lane's next pull request
 - The disk checks of P-5 for the build: moved to {{#f2-06-ingest-product}} (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}

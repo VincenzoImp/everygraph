@@ -71,6 +71,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [ ] A read's estimate is not its budget: a small read at the default budget gets an estimate of what it builds, so its `estimate_error` is small (found in PR #761)
 - [ ] A read served from the cache at a budget below the build's least sends a plan with `fits: false` and still opens the file: either the plan says the file is opened without a build, or the read is refused (found in PR #761)
 - [ ] The `stats` fuzz target also goes through the hosts' open path, not only the engine's planning API (found in PR #761)
+- [ ] The missed mutants of the nightly mutants run (reporter issues #710 and #762) in `everygraph-engine` (most in `planner/build.rs`, `planner/document.rs`): each killed by a test or explained in `missed.txt`, in this lane's next pull request
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6, P-11 (the default budget) and P-22 (the checkpoint refusal); ADR 0031 and ADR 0011; `docs/research/planner-review-2026-12/review.md` § 4 (how to know the planner is right).
 
