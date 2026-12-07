@@ -3,7 +3,7 @@ title: F1 close: dogfood, simplification pass, mutation audit, report
 milestone: F1 · Foundations
 labels: type:infra, area:foundations, P0, risk:low, size:L
 ---
-**Goal.** F1 ends as every milestone does (`docs/WORKER.md` § 3, CLAUDE.md § 10): the validation-matrix run that F1's exit criteria name, a dogfood pass, a cleanup and simplification pass, a mutation audit of the code F1 changed, the official window if a number is published, and the report.
+**Goal.** Everything F1 built is judged anew, code and process alike: working is no reason to keep a thing as it is. Each module, test, name, check, workflow and rule is kept, merged, shortened, renamed, rewritten or removed, whichever leaves the project cleanest, most efficient and easiest to maintain, with the same results. F1 ends as every milestone does (`docs/WORKER.md` § 3, CLAUDE.md § 10): the validation-matrix run that F1's exit criteria name, a dogfood pass, a cleanup and simplification pass, a mutation audit of the code F1 changed, the official window if a number is published, and the report.
 
 **Context**
 - REPORT § 9.1: each milestone ends with the dogfood pass, a cleanup and simplification pass (§ 6.13), the official window and the report.
