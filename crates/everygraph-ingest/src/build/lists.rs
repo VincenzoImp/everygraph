@@ -167,14 +167,15 @@ pub(super) fn count<T: Item, I: Items<T>>(
 
 /// Passes 2 and 3 of the out-adjacency: the items of each of `nodes` nodes counted
 /// ([`count`]), cut into buckets within the budget, and sent to them. `columns` is the
-/// number of columns stored beside the lists. The cut is the build's checkpoint: what it
+/// number of columns stored beside the lists, and `digest` the most the digest of one of
+/// them holds once the lists are written. The cut is the build's checkpoint: what it
 /// counted goes to [`Progress::checkpoint`], which may refuse it before it holds
 /// anything more, or have it give back the rows the counting pass kept.
 pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     items: &mut I,
     nodes: u32,
     ends: bool,
-    (columns, transposition): (usize, Option<u64>),
+    (columns, transposition, digest): (usize, Option<u64>, u64),
     before: &BeforeCut,
     cx: &Context<'_, Sc>,
 ) -> Result<Filled<T, Sc::Source>, BuildError> {
@@ -198,7 +199,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
             batches: batch_bytes::<T>(cx.threads, tuning),
             lists: list_buffers(columns),
             transposition,
-            identity: true,
+            identity: Some(digest),
             rounding: memory.pages().rounding(),
         };
         let values = counts
@@ -231,6 +232,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
         directed: graph.directed,
         in_adjacency: before.in_adjacency,
         transposition,
+        digest,
         tuning: *tuning,
         held: Held {
             ledger: before.ledger,

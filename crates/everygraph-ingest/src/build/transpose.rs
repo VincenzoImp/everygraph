@@ -35,7 +35,7 @@ use everygraph_format::columns::{ColumnLayout, SectionNames};
 use everygraph_format::container::{Container, ContainerError, Entry, Writer};
 use everygraph_format::identity;
 
-use super::columns::{Copied, Item, Out, outputs_of};
+use super::columns::{Copied, Item, Out, digest_bytes, outputs_of};
 use super::layout::{Costs, Holders, Layout, Work};
 use super::lists::{
     Context, INDEX_BYTES, Names, batch_bytes, count, fill_cut, list_buffers, tuned, write_lists,
@@ -664,11 +664,6 @@ fn longest(lengths: impl Iterator<Item = u64>, n: usize) -> Vec<u64> {
         .collect()
 }
 
-/// Rows of a column a digest reads at a time (`everygraph_format::columns`, the check of
-/// its values): their values and validity bits, and 16 bytes for the smallest blocks of
-/// those buffers.
-const DIGEST_ROWS: u64 = 8192;
-
 /// Passes 2 to 4 of the in-adjacency, with items `T`, from the out-adjacency `out` that
 /// `writer` holds, whose read `held` holds. The items are counted with the blocks of
 /// out-lists the budget holds in flight; then, at the cut, the build's second checkpoint
@@ -709,7 +704,7 @@ where
         let entries = index.entries();
         let digest = layouts
             .iter()
-            .map(|&layout| 2 * layout + DIGEST_ROWS * 8 + DIGEST_ROWS / 8 + 16)
+            .map(|&layout| digest_bytes(layout))
             .max()
             .unwrap_or(0);
         let own = held.bytes() + Items::<u32>::held(&lists) + counts.bytes();
@@ -791,8 +786,7 @@ pub struct Transposition<'a> {
     /// first, one per thread of the build.
     identity: (u64, u64, Option<u64>),
     longest: Vec<u64>,
-    /// The most a column digest holds: the column's layout read and parsed, and the
-    /// values of [`DIGEST_ROWS`] rows.
+    /// The most a column digest holds (`columns::digest_bytes`).
     digest: u64,
     /// What the build's ledger held beside the transposition (the digests, the
     /// dictionary's resident part, the out-adjacency's statistics), and what was free.
@@ -855,7 +849,7 @@ impl Transposition<'_> {
             batches: widen(threads) * self.batch,
             lists: list_buffers(self.columns.0),
             transposition: None,
-            identity: false,
+            identity: None,
             rounding: self.rounding,
         };
         let values = self

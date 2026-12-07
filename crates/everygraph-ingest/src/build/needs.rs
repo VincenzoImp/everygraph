@@ -768,6 +768,8 @@ pub struct Cut<'a> {
     pub(super) in_adjacency: bool,
     /// The columns the transposition reads, when the in-adjacency follows.
     pub(super) transposition: Option<u64>,
+    /// The most the digest of a column holds once the lists are written.
+    pub(super) digest: u64,
     pub(super) tuning: Tuning,
     /// What the ledger held at the cut for the digests, the dictionary's resident part
     /// and the item counts; what was free; and the ledger in all.
@@ -931,7 +933,7 @@ impl Cut<'_> {
             batches: widen(threads) * sizes.batch,
             lists: list_buffers(sizes.columns),
             transposition: self.transposition,
-            identity: true,
+            identity: Some(self.digest),
             rounding: shape.rounding,
         };
         Layout::cut(

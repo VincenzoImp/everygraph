@@ -1180,7 +1180,9 @@ where
         cx.tuning.cache_rows.then_some(cache),
     )?;
     let transposition = (directed && in_adjacency).then_some(widen(columns.len()));
-    let out = (columns.len(), transposition);
+    // A column has a row for each item at most, and an item each end of a row at most.
+    let digest = columns::digests_bytes(columns, input.rows.saturating_mul(2));
+    let out = (columns.len(), transposition, digest);
     let filled = fill_lists(&mut rows, nodes, directed, out, &before, cx)?;
     drop(rows);
     let (pass, isolates, spilled_bytes) = (filled.pass, filled.isolates, filled.spilled_bytes);
