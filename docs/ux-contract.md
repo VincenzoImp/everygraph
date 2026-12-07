@@ -1111,7 +1111,8 @@ result document of `docs/api-sketch.md` § 5.3:
           "properties": {
             "code": {
               "enum": [
-                "no_figure", "fits", "build_fits", "cached", "cache_keeps", "ratio"
+                "no_figure", "fits", "build_fits", "cached", "cache_keeps",
+                "ratio"
               ]
             },
             "bytes": {"$ref": "#/$defs/count"}
@@ -1132,7 +1133,8 @@ result document of `docs/api-sketch.md` § 5.3:
                 "code": {
                   "enum": [
                     "map", "memory", "forced", "cached", "fits", "too_small",
-                    "unknown", "platform", "memory_backed", "refused", "unopened"
+                    "unknown", "platform", "memory_backed", "refused",
+                    "unopened"
                   ]
                 },
                 "bytes": {"$ref": "#/$defs/count"}
@@ -1221,7 +1223,9 @@ result document of `docs/api-sketch.md` § 5.3:
               "required": ["code"],
               "properties": {
                 "code": {
-                  "enum": ["unbounded", "grows", "built", "held", "passes", "open"]
+                  "enum": [
+                    "unbounded", "grows", "built", "held", "passes", "open"
+                  ]
                 },
                 "holder": {"type": "string"},
                 "more_bytes": {"$ref": "#/$defs/count"},
@@ -2680,7 +2684,9 @@ Nothing was changed.
           "additionalProperties": false,
           "required": ["kind"],
           "properties": {
-            "kind": {"enum": ["budget", "machine", "default", "lighter", "instead"]},
+            "kind": {
+              "enum": ["budget", "machine", "default", "lighter", "instead"]
+            },
             "memory_bytes": {"$ref": "#/$defs/count"},
             "threads": {"type": "integer", "minimum": 1},
             "parameter": {"type": "string"},
@@ -2694,9 +2700,9 @@ Nothing was changed.
           "properties": {
             "kind": {
               "enum": [
-                "none", "free", "default", "least", "least_on_one", "least_for_all",
-                "smallest", "smallest_on_one", "works", "works_on_one", "for_all",
-                "gives"
+                "none", "free", "default", "least", "least_on_one",
+                "least_for_all", "smallest", "smallest_on_one", "works",
+                "works_on_one", "for_all", "gives"
               ]
             },
             "bytes": {"$ref": "#/$defs/count"},
@@ -2710,7 +2716,9 @@ Nothing was changed.
           "additionalProperties": false,
           "required": ["kind"],
           "properties": {
-            "kind": {"enum": ["unbounded", "per_node", "in_adjacency", "items"]},
+            "kind": {
+              "enum": ["unbounded", "per_node", "in_adjacency", "items"]
+            },
             "holder": {"type": ["string", "null"]}
           }
         },

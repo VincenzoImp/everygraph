@@ -3,7 +3,8 @@
 //! The one renderer of the command line and Python (`docs/ux-contract.md` H-0): every
 //! kind of event, on both surfaces and in each rendering, keeps the rules of the
 //! renderings (S-6 – S-9, W-1), and the two surfaces say the same error with the same
-//! facts, each in its own form (M-1 – M-3).
+//! facts, each in its own form (M-1 – M-3). The words of the engine's refusals come from
+//! the data of their documents.
 
 use everygraph_core::SystemMemory;
 use everygraph_host::message::{self, Call, Left, Problem, Shortfall, Way};
@@ -542,4 +543,239 @@ fn an_operation_is_long_from_its_counted_work() {
     let kept =
         json!({"regime": {"working_bytes": B_PLAN}, "phases": [{"bytes_read": {"value": 0}}]});
     assert!(!long(&kept));
+}
+
+/// The words of a refusal come from its document's `cause` alone: each change, note and
+/// what follows it reads as the engine wrote it before it wrote none (its
+/// `planner/document.rs` and `planner/build.rs` at 307b21b6, the source of these
+/// strings), for a build's Python call and for an operation's.
+#[test]
+fn the_words_of_a_refusal_come_from_its_cause() {
+    let way = |change: serde_json::Value, note: serde_json::Value, then: Option<&str>| {
+        let mut w = json!({"change": change, "note": note});
+        if let Some(t) = then {
+            w["then"] = json!({"kind": t, "holder": null});
+        }
+        w
+    };
+    let budget = |memory: Option<u64>, threads: Option<u64>| {
+        let mut c = json!({"kind": "budget"});
+        if let Some(m) = memory {
+            c["memory_bytes"] = json!(m);
+        }
+        if let Some(t) = threads {
+            c["threads"] = json!(t);
+        }
+        c
+    };
+    let ways = vec![
+        way(
+            budget(None, Some(1)),
+            json!({"kind": "least_on_one", "bytes": 1_234_000_000}),
+            Some("in_adjacency"),
+        ),
+        way(
+            budget(Some(2_500_000_000), Some(1)),
+            json!({"kind": "smallest", "counted": true, "threads": 1}),
+            None,
+        ),
+        way(
+            json!({"kind": "machine", "memory_bytes": 70_000_000_000_u64}),
+            json!({"kind": "none"}),
+            None,
+        ),
+        way(
+            json!({"kind": "default"}),
+            json!({"kind": "default", "bytes": 8_000_000_000_u64}),
+            None,
+        ),
+        way(
+            budget(Some(3_000_000_000), None),
+            json!({"kind": "least_for_all", "threads": 16}),
+            None,
+        ),
+        way(
+            budget(Some(2_600_000), None),
+            json!({"kind": "works", "threads": 4}),
+            Some("items"),
+        ),
+        way(
+            budget(None, Some(1)),
+            json!({"kind": "works_on_one", "bytes": 999_000_000}),
+            None,
+        ),
+        way(
+            budget(None, Some(1)),
+            json!({"kind": "smallest_on_one", "bytes": 1_500_000_000}),
+            None,
+        ),
+        way(
+            budget(Some(64), None),
+            json!({"kind": "for_all", "threads": 16}),
+            None,
+        ),
+        way(
+            budget(Some(1_200_000_001), None),
+            json!({"kind": "least"}),
+            Some("unbounded"),
+        ),
+        way(
+            budget(Some(5_598_053_768), None),
+            json!({"kind": "least", "threads": 16}),
+            Some("per_node"),
+        ),
+        way(
+            budget(Some(100_000_001), None),
+            json!({"kind": "free"}),
+            None,
+        ),
+    ];
+    let engine = json!({
+        "schema": 1, "error": "InsufficientBudget", "step": "ingest",
+        "needs_bytes": 2_500_000_000_u64, "budget_bytes": 2_000_000_000_u64,
+        "smallest_budget_bytes": null, "when": "checkpoint",
+        "arithmetic": {"count": 0, "unit": "nodes", "bytes_each": 0},
+        "machine_memory_bytes": 61_000_000_000_u64,
+        "cause": {"code": "budget", "threads": 16, "named": "out_adjacency",
+                  "on_disk": false, "beyond_machine": false, "ways": ways},
+        "changed": false,
+    });
+    let doc = message::refusal(&engine, message::Asked::Read("eg.read(\"e.txt\")"));
+    assert_eq!(doc["message"], "Not enough memory to go on.");
+    assert_eq!(
+        doc["why"],
+        "ingest needs at least 2.5 GB for its out-adjacency, now counted exactly. The \
+         in-adjacency is counted once that is written. The budget is 2.0 GB."
+    );
+    let got: Vec<[&str; 3]> = doc["ways_forward"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            let text = |k: &str| w[k].as_str().unwrap();
+            [text("command"), text("python"), text("note")]
+        })
+        .collect();
+    let at_least = "a machine with at least 70GB of memory";
+    assert_eq!(
+        got,
+        [
+            [
+                "--threads 1",
+                "eg.read(\"e.txt\", threads=1)",
+                "the least it needs on 1 thread is 1.2 GB; the in-adjacency is counted once \
+                 the out-adjacency is written",
+            ],
+            [
+                "--memory 2.5GB --threads 1",
+                "eg.read(\"e.txt\", memory=\"2.5GB\", threads=1)",
+                "the smallest budget that works for this graph (1 thread)",
+            ],
+            [at_least, at_least, ""],
+            [
+                "leave out --memory",
+                "leave out memory=",
+                "the default: 8.0 GB now"
+            ],
+            [
+                "--memory 3GB",
+                "eg.read(\"e.txt\", memory=\"3GB\")",
+                "the least for all 16 threads",
+            ],
+            [
+                "--memory 2.6MB",
+                "eg.read(\"e.txt\", memory=\"2.6MB\")",
+                "a budget that works for this graph (4 threads); the items of each node are \
+                 counted next",
+            ],
+            [
+                "--threads 1",
+                "eg.read(\"e.txt\", threads=1)",
+                "on 1 thread it works in 999 MB",
+            ],
+            [
+                "--threads 1",
+                "eg.read(\"e.txt\", threads=1)",
+                "the smallest budget that works for this graph on 1 thread is 1.5 GB",
+            ],
+            [
+                "--memory 64B",
+                "eg.read(\"e.txt\", memory=\"64B\")",
+                "the budget for all 16 threads",
+            ],
+            [
+                "--memory 1.5GB",
+                "eg.read(\"e.txt\", memory=\"1.5GB\")",
+                "the least it needs; the rest need more, by the graph",
+            ],
+            [
+                "--memory 6GB",
+                "eg.read(\"e.txt\", memory=\"6GB\")",
+                "the least it needs (16 threads); the per-node state needs more, by the input",
+            ],
+            [
+                "--memory 200MB",
+                "eg.read(\"e.txt\", memory=\"200MB\")",
+                "what is free now"
+            ],
+        ]
+    );
+    // An operation's lighter value and the call its entry offers in place of one it
+    // cannot run: written from the entry, as the call was asked.
+    let pagerank = everygraph_engine::call("pagerank", []).unwrap();
+    let lighter = json!({
+        "schema": 1, "error": "InsufficientBudget", "step": "pagerank",
+        "needs_bytes": 2000, "budget_bytes": 1000, "smallest_budget_bytes": 2000,
+        "arithmetic": {"count": 10, "unit": "nodes", "bytes_each": 200},
+        "cause": {"code": "budget", "threads": 1,
+                  "parts": {"holders": [{"name": "ranks", "bytes": 1600, "count": 10,
+                                         "each_bytes": 160}]},
+                  "on_disk": true, "beyond_machine": false,
+                  "ways": [way(json!({"kind": "lighter", "parameter": "precision"}),
+                               json!({"kind": "gives", "words": "half"}), None)]},
+        "changed": false,
+    });
+    let doc = message::refusal(&lighter, message::Asked::Call(&pagerank));
+    assert_eq!(
+        doc["why"],
+        "pagerank needs 2.0 kB on 1 thread: 1.6 kB for the ranks (10 × 160 bytes) and 400 B \
+         for the rest. The budget is 1.0 kB. The edges stay on disk either way."
+    );
+    assert_eq!(
+        (
+            &doc["ways_forward"][0]["command"],
+            &doc["ways_forward"][0]["python"]
+        ),
+        (
+            &json!("--precision low"),
+            &json!("g.pagerank(precision=\"low\")")
+        )
+    );
+    let strong = everygraph_engine::call(
+        "components",
+        [("strong", everygraph_kernels::operation::Value::Bool(true))],
+    )
+    .unwrap();
+    let instead = json!({
+        "schema": 1, "error": "Unsupported", "operation": "components",
+        "cause": {"code": "cannot", "cannot": "no_regime",
+                  "ways": [way(json!({"kind": "instead", "parameters": {"strong": false}}),
+                               json!({"kind": "gives", "words": "weak components"}), None)]},
+        "changed": false,
+    });
+    let doc = message::refusal(&instead, message::Asked::Call(&strong));
+    assert_eq!(
+        (&doc["message"], &doc["reason"]),
+        (
+            &json!("components cannot be done on this graph."),
+            &json!("the operation does not run in this regime")
+        )
+    );
+    assert_eq!(
+        (
+            &doc["ways_forward"][0]["command"],
+            &doc["ways_forward"][0]["python"]
+        ),
+        (&json!("leave out --strong"), &json!("g.components()"))
+    );
 }
