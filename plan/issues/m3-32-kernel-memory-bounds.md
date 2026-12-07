@@ -36,5 +36,6 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 - [ ] The planner counts each kernel's own accumulator per reduction block (`size_of` the largest, or a holder per kernel): it counts 8 B a block, while SCC's `First(u64, u32)` is 16 B, so SCC's plan is below what it reserves on a graph near `blocks(n)` (review of PR #717)
 - [ ] An upper-bound holder over-counting is caught in its own crate: the kernels' and community crate's tests bound each upper holder from below too (e.g. communities' tables per thread), since the engine tests check them only from above after PR #732
 - [ ] A test kills the seeded bug "the partial values' bound without its per-run term" (`planner/cost.rs`, `partials`): today it survives because the bound has slack (PR #761); tighten the bound or test it at its edge
+- [ ] Leiden's `take` (`crates/everygraph-community/src/level.rs`) reserves what its buffers hold (about 8 B per id plus 24 B per 1,024 ids), not 16 B per id: the frontier's reservation halves, and the mutant `*` → `+` at that line is then killed by the heap test (PR #766)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-07-planner-v2}}

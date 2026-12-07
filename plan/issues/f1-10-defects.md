@@ -24,5 +24,6 @@ labels: type:feature, area:foundations, P0, risk:low, size:M
 - [x] A failed scratch read during ingest is reported as a scratch error, not as a failed input read: `From<ReadError> for BuildError` no longer maps every read error to `BuildError::Text(TextError::Read)` (found by PR #518). Done: the conversion is gone; each read names its source. A failed scratch read is `BuildError::ScratchRead`, which keeps the system's kind of error and says the scratch files could not be read (`faults.rs::a_failed_scratch_read_is_a_scratch_error`). The dictionary's own reads are {{#f2-23-dictionary-read-errors}}'s.
 - [x] Each box above ticked with its test name; each test fails on the commit before the fix (shown in the pull request)
 - [ ] The missed mutants of the nightly mutants run (reporter issues #710 and #762) in `everygraph-core`, `everygraph-format`, `everygraph-kernels` and `everygraph-community`: each killed by a test or explained in the crate's `missed.txt`
+- [ ] `CONTRIBUTING.md` and `everygraph-memtest/src/counting.rs` list community's new heap test (`crates/everygraph-community/tests/heap.rs`) among the heap tests a crate's mutants meet (PR #766)
 
 **Design reference.** TSV and the `to_arrow` error are seen by users: `docs/api-sketch.md` § 3.10 and § 5.3; `docs/ux-contract.md` § 6.1.
