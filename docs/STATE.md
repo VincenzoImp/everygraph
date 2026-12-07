@@ -3,7 +3,7 @@
 Read this first. It says where the project is now; it is not a journal: what was merged
 is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
-## Where we are (2026-12-06)
+## Where we are (2026-12-07)
 
 - **Repository** `VincenzoImp/everygraph` (public). `dev` is the fast default branch:
   every product merge goes through `tools/merge.sh N…` (the heads squashed on the tip of
@@ -27,17 +27,18 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 - `main` follows the newest green `dev` run; no reporter issue open.
 - F1, engine lane: E0b done (PRs #753, #755: the engine writes no text; the host draws
-  every word). #669 part 1 merged (PR #760, written and reviewed by Fable); part 2 (fault
-  injection at every reservation, two calls in one process, corrupt `.stats`, event order,
-  P-9 in Python) in development, by Fable.
+  every word). #669 part 1 merged (PR #760, written and reviewed by Fable); part 2 is PR
+  #761 (by Fable): its review found one must-fix (a read served from its file sends a
+  refused plan, then succeeds) and six smaller findings, all at work in the same PR.
 - F1, ingest lane: #711 slices 1–3 merged (#715, #740, #744, #754); slice 4 (PR #759, the
-  dense set as Roaring-style containers, by Fable) has three review must-fixes at work
-  (an OOM kill on the re-read path, a macOS mutex allocating outside the ledger, thread
-  contention on one container).
+  dense set as Roaring-style containers, by Fable): round 1's three must-fixes fixed; round
+  2 found an OOM kill on the hashed form after a refused bitmap, whose cause is also on
+  `dev` (two scratch files per 1,024 keys, kernel memory outside the ledger). It is fixed
+  at its root in the same PR, with "no least rises" restored.
 - Left in F1 after the two lanes: #700's approved forms in the host, #607's and #701's
   last boxes, #425's `degrees` rows, #666; then #332 → #166 → #429.
-- Trial of Fable as implementer (owner, 2026-12-06): #760 passed its first review with no
-  must-fix; #759 had three.
+- Trial of Fable as implementer (owner, 2026-12-06): must-fixes in the first review: #760
+  none, #759 three, #761 one; Opus-written planner PRs needed two or three rounds.
 
 ## Waiting on the owner's hands
 
