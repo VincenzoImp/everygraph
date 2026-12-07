@@ -19,3 +19,4 @@ labels: type:feature, area:cli, P1, risk:low, size:M
 - [x] `Table.top` in Python takes the kernels' top-k over a column of values (today the kernels' top-k takes a kernels `Table`, Python's table holds Arrow columns): a top-k over a column in `everygraph-kernels`, then Python uses it (PR #777) (PR #785)
 - [x] The host and the CLI use `everygraph_io::now_ns` (the one copy since PR #780) and the CLI drops its own `finished:` line, which `native::write` now sets (PR #785)
 - [ ] `kernels::result::top` documents NaN (it ranks above +inf, as `total_cmp` orders), and `degrees([])` either refuses an empty node set as the other node-set parameters do or says that it gives no rows (review of PR #785)
+- [ ] `everygraph-io`'s `table::Values::array` copies each result column inside the budget (today outside it, allowed by the lint with that reason) (PR #790)

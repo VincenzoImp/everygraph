@@ -14,9 +14,9 @@ labels: type:infra, area:foundations, P1, risk:low, size:S
 **Design.** One source file of rules (portability, allocation, numerics), one generator (extend `tools/numerics_lint.py` or replace it), and a CI check that each crate's `clippy.toml` equals the generated one. Crate-specific entries, if any, live in the source file under the crate's name. The portability list applies to every crate that builds for wasm32 (core, format, ingest, kernels, community, map, query); io gets the allocation list. Each existing call that sizes a buffer directly in format and ingest is routed through the accountant or allowed in one place with its reason.
 
 **Acceptance criteria**
-- [ ] One rules file and one generator; CI fails when a crate's `clippy.toml` differs from the generated one
-- [ ] Adding a forbidden call to any covered crate fails CI with the shared message; the portability canary (`tools/check_portability_canary.py`) proves it per crate, ingest and io included
-- [ ] The numerics lists still flag a known violation when pointed at it: a canary file with `cos`, `sin` and `powf`, as `tools/canary/` holds for the portability and allocation lists (`crates/everygraph-oracle/src/generators.rs` now uses the pinned libm)
-- [ ] Lines of lint configuration before and after
+- [x] One rules file and one generator; CI fails when a crate's `clippy.toml` differs from the generated one (PR #790)
+- [x] Adding a forbidden call to any covered crate fails CI with the shared message; the portability canary (`tools/check_portability_canary.py`) proves it per crate, ingest and io included (PR #790)
+- [x] The numerics lists still flag a known violation when pointed at it: a canary file with `cos`, `sin` and `powf`, as `tools/canary/` holds for the portability and allocation lists (`crates/everygraph-oracle/src/generators.rs` now uses the pinned libm) (PR #790)
+- [x] Lines of lint configuration before and after (PR #790)
 
 **Depends on** {{#f0-04-engine-crate}}, {{#f0-10-tests}} (this issue touches every crate, so it runs after the F0 rework that moves code across crates)
