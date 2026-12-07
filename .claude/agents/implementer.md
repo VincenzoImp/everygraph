@@ -24,7 +24,7 @@ Rules:
 - Run `tools/gate.sh fast` before every push. Before you open the pull request, run the
   tests of the crates you changed and of those that depend on them, and the oracle
   (`tools/gate.sh full --only oracle`) when kernels, the engine or memory accounting
-  change; the full gate runs at the merge. Run long builds in the background.
+  change; the merge gate (`tools/gate.sh merge`) runs at the merge. Run long builds in the background.
   Scratch files go under `/home/tux/graphlab/scratch/<branch>`. Leave unticked a
   criterion you could not demonstrate, and say why.
 - Anything a user sees or types follows the issue's "Design reference" and

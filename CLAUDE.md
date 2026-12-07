@@ -62,7 +62,7 @@ the work in `plan/issues/*.md` (published with `plan/publish.py`); coding rules 
 
 **Merging.** A pull request reaches `dev` only through `tools/merge.sh N…`, run by the
 coordinator once the review (§ 4) has no open findings: it squashes the heads on the tip
-of `dev` in the kept merge worktree, runs `tools/gate.sh full` on the result, and merges
+of `dev` in the kept merge worktree, runs `tools/gate.sh merge` on the result, and merges
 in order only when it is green. `merge.sh` first calls `tools/promote.sh`, which moves
 `main` fast-forward to the newest `dev` commit with a green hosted push run; nothing else
 moves `main`. `docs/STATE.md`, `plan/` (republished with `plan/publish.py`) and decision
@@ -91,11 +91,11 @@ Moved to `docs/WORKER.md` § 1.
 that decides a merge runs here, where it is fast: the gate, the oracle, mutants, the
 nightly sizes, measurements. Heavy runs queue on host locks (the gate's, `mutants.sh`'s)
 instead of running at once. Each check runs as rarely as its cost allows: a worker runs
-the tests of what it changed; the full gate runs once, at the merge, on a batch; the
+the tests of what it changed; the merge gate (`tools/gate.sh merge`) runs once, on a batch; the
 slowest checks (the nightly sizes, every mutant of a crate, long fuzzing) run in the
 long-run queue on this host whenever it is quiet, at any hour (work goes on day and
 night), one at a time, and on GitHub's schedule; what they find becomes a box the same
-day. Code merges on a green `tools/gate.sh full` of the merge
+day. Code merges on a green `tools/gate.sh merge` of the merge
 result and waits for no hosted run; hosted CI runs every job on pushes to `dev` only and
 on schedule. A branch is dispatched to GitHub (`gh workflow run ci.yml --ref <branch>`)
 only for what this host cannot run (macOS, Windows, arm64), and nothing waits on it.

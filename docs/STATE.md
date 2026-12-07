@@ -7,7 +7,7 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 - **Repository** `VincenzoImp/everygraph` (public). `dev` is the fast default branch:
   every product merge goes through `tools/merge.sh N…` (the heads squashed on the tip of
-  `dev`, `tools/gate.sh full` on the result, then the merges). Hosted CI runs every job on
+  `dev`, `tools/gate.sh merge` on the result, then the merges). Hosted CI runs every job on
   pushes to `dev`, one run at a time, nothing cancelled. `main` is the verified branch:
   `tools/promote.sh` moves it to the newest `dev` commit with a green run. A red job opens
   an issue "CI: <job> failed"; its fix says `Closes #N`.
