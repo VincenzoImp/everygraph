@@ -55,9 +55,10 @@ def net(plan: dict) -> dict:
         return value
 
     plan = strip(plan)
-    # The peak is the most the holders of a stage add up to: the holders are compared one
-    # by one, those that only the command holds left out.
+    # The peak and each stage's figure are what the holders of a stage add up to: the
+    # holders are compared one by one, those that only the command holds left out.
     plan["estimate"].pop("peak_memory_bytes")
+    plan.pop("stages")
     plan["holders"] = [h for h in plan["holders"]
                        if h["stage"] != "opening" and h["name"] not in ONLY_THE_COMMAND]
     # A refusal for memory counts what only the command holds in what it needs and in
