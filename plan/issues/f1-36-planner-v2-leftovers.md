@@ -72,6 +72,9 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [ ] A read served from the cache at a budget below the build's least sends a plan with `fits: false` and still opens the file: either the plan says the file is opened without a build, or the read is refused (found in PR #761)
 - [ ] The `stats` fuzz target also goes through the hosts' open path, not only the engine's planning API (found in PR #761)
 - [ ] The missed mutants of the nightly mutants run (reporter issues #710 and #762) in `everygraph-engine` (most in `planner/build.rs`, `planner/document.rs`): each killed by a test or explained in `missed.txt`, in this lane's next pull request
+- [ ] The P-16 way "what is free now" is never false: free is rounded down, not up, and used when it is at least the process reserve; below that, the floor with "at least this" (today an 8 GiB container with 8.1 GB free is offered "a machine with at least 9.0 GB", and 18 MiB free is offered "19MB what is free now"); a test for both (check of PR #761)
+- [ ] The error of a served read that cannot open its file offers a way that opens the file (today `eg.read(..., memory="100MB")` without `out=`, which builds in memory), wraps as the other errors do, and does not say "the budget is 0 B" for a budget the threads used up (check of PR #761)
+- [ ] The `stats` fuzz corpus also reaches the kernels' refusals (`From<MemoryError>` and `From<InsufficientBudget>` in `edge_map/mod.rs`): a seeded bug there is killed (check of PR #761)
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6, P-11 (the default budget) and P-22 (the checkpoint refusal); ADR 0031 and ADR 0011; `docs/research/planner-review-2026-12/review.md` § 4 (how to know the planner is right).
 
