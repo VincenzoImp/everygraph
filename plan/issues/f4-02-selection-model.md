@@ -21,10 +21,10 @@ labels: type:spec, area:viewer, P0, risk:medium, size:S
 - Write it in `docs/api-sketch.md` (vocabulary, § 3.3, § 3.8) and as a `design/DECISIONS.md` row.
 
 **Acceptance criteria**
-- [ ] The desk test (r4 X7): each of the ten user stories of `docs/api-sketch.md` is written with these clauses and resolutions, in the issue's pull request. A story that needs more than the six clause kinds and the resolutions above changes the model before it is accepted.
-- [ ] api-sketch § 3.3 and § 3.8 and the m5-10 text agree with the model (no contradiction left; `rg` for the old words).
-- [ ] The format needs (map-order intervals, `layers.*`, per-region histograms) are listed for {{#f4-03-egmap-code-to-spec}} and {{#f4-01-egmap-freeze}}.
-- [ ] The gesture rules are written in the model, and each of Wills's five operations is expressed as clauses and a resolution.
+- [x] The desk test (r4 X7): each of the ten user stories of `docs/api-sketch.md` is written with these clauses and resolutions, in the issue's pull request. A story that needs more than the six clause kinds and the resolutions above changes the model before it is accepted.
+- [x] api-sketch § 3.3 and § 3.8 and the m5-10 text agree with the model (no contradiction left; `rg` for the old words).
+- [x] The format needs (map-order intervals, `layers.*`, per-region histograms) are listed for {{#f4-03-egmap-code-to-spec}} and {{#f4-01-egmap-freeze}}.
+- [x] The gesture rules are written in the model, and each of Wills's five operations is expressed as clauses and a resolution.
 
 **Depends on** no other issue.
 

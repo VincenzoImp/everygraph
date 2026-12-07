@@ -28,6 +28,7 @@ labels: type:infra, area:python, P0, risk:low, size:M, lab-evidence
 - [ ] `uv run --with <wheel>` runs a plain script on 3.10 and on the newest CPython.
 - [ ] The PR records each wheel's size beside the peers' sizes in r12 § 2.9 (rustworkx, igraph, NetworKit, DuckDB, Polars). No size bar.
 - [ ] A publishing workflow uploads to TestPyPI on a tag; the PyPI step exists and is off until the release.
+- [ ] The wheel installs the `everygraph` binary in its scripts, and the binary needs no runtime library beyond the system's C library: on each platform a CI job runs `everygraph --version` after a clean `pip install` and lists the binary's linked libraries (`ldd`, `otool -L`, `dumpbin /dependents`) (from m8-01-cli)
 
 **Depends on** {{#f1-14-python-from-registry}}
 

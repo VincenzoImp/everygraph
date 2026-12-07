@@ -10,8 +10,8 @@ labels: type:feature, area:engine, P1, risk:medium, size:S
 The known-failures list of the matrix report is `[[known]]` in `bench/matrix.toml` ({{#f1-26-scheduled-failures-seen}}, PR #634); when this issue closes, its entry goes. On PR #616 (2026-12-05) the broken cells were 19: PageRank and WCC on com-youtube, web-google and roadnet-ca, peaks resident 0–18 MiB over budgets of 31–81 MiB.
 
 **Acceptance criteria**
-- [ ] For each broken cell of the newest matrix report (19 on PR #616: PageRank and WCC on com-youtube, web-google and roadnet-ca): the share of file-backed and anonymous pages at the peak (macOS `task_info` or `footprint`), and whether the anonymous part is within the budget.
-- [ ] The matrix judges macOS cells by the memory the budget covers (ADR 0030 and the owner's rule: the budget covers the engine's memory), with the reason in ADR 0030; or the excess is fixed.
-- [ ] The matrix report job is green or each red cell names its issue.
+- [x] For each broken cell of the newest matrix report (19 on PR #616: PageRank and WCC on com-youtube, web-google and roadnet-ca): the share of file-backed and anonymous pages at the peak (macOS `task_info` or `footprint`), and whether the anonymous part is within the budget.
+- [x] The matrix judges macOS cells by the memory the budget covers (ADR 0030 and the owner's rule: the budget covers the engine's memory), with the reason in ADR 0030; or the excess is fixed.
+- [x] The matrix report job is green or each red cell names its issue.
 
 **Depends on** {{#m2-19-allocator-policy}}

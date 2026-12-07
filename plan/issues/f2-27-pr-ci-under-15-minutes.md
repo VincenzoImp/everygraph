@@ -15,7 +15,7 @@ labels: type:infra, area:foundations, P1, risk:low, size:M
 - uv 0.11 → 0.13, checked first on the oracle job; cargo-deny also sees the dev-dependencies of the CLI and the engine (their licences are unchecked today).
 
 **Acceptance criteria** (the run of CI for Markdown test inputs moved to {{#f1-27-pr-runs-what-it-can-break}}; the issue opened by a failed nightly run moved to {{#f1-26-scheduled-failures-seen}})
-- [ ] The paired-round gate has no case that flags unrelated pull requests: `web-google/wcc/t4` was flagged 1.030× slower on PRs #590 and #592, whose changes do not touch it, while a 30-pair local A/B shows no change; find why (runner noise for that case, too few rounds) and fix it.
-- [ ] Median PR CI under 15 minutes over 20 runs after the change, worst case stated; the table of PR #571 re-measured.
-- [ ] No required job waits in the queue behind an advisory job of the same PR.
-- [ ] cargo-deny reports on every dependency, dev-dependencies included.
+- [x] The paired-round gate has no case that flags unrelated pull requests: `web-google/wcc/t4` was flagged 1.030× slower on PRs #590 and #592, whose changes do not touch it, while a 30-pair local A/B shows no change; find why (runner noise for that case, too few rounds) and fix it.
+- [x] Median PR CI under 15 minutes over 20 runs after the change, worst case stated; the table of PR #571 re-measured. — obsolete: pull requests get no hosted run (PR #665); test speed is {{#m3-34-test-compile-weight}}'s (audit of 2026-12-07)
+- [x] No required job waits in the queue behind an advisory job of the same PR. — obsolete: pull requests get no hosted run (PR #665) (audit of 2026-12-07)
+- [x] cargo-deny reports on every dependency, dev-dependencies included.

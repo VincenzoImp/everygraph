@@ -10,7 +10,7 @@ labels: type:feature, area:algorithms, P1, risk:medium, size:M
 **Design.** Count-and-scatter into the bucket lists with each key read once, inside 8 B/node of scratch (as GBBS's bucketing does with its counts pass); or, if it cannot fit, give SSSP its own declared scratch and leave k-core's unchanged. Road graphs keep their gains.
 
 **Acceptance criteria**
-- [ ] Interleaved A/B at 1 and 16 threads on web-google, orkut, roadnet-ca and europe-osm against the near-far build of PR #548's base, with intervals; the same result hashes.
-- [ ] k-core's and SSSP's declared scratch hold against `Budget::peak` on the oracle corpus.
+- [x] Interleaved A/B at 1 and 16 threads on web-google, orkut, roadnet-ca and europe-osm against the near-far build of PR #548's base, with intervals; the same result hashes.
+- [x] k-core's and SSSP's declared scratch hold against `Budget::peak` on the oracle corpus.
 
 **Depends on** {{#f2-22-sssp-relax-locality}}

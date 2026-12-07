@@ -10,11 +10,11 @@ labels: type:spec, area:community, P0, risk:medium, size:S
 - Deterministic Leiden is about 1 modularity point below async on orkut (`lab/m1-04-det-leiden-scaling/README.md` finding 7), and D14 does not say so.
 
 **Scope**
-- [ ] ADR 0014 gains a table of the reproducibility properties, each marked guaranteed (with its test), shown in the lab, or not promised: same seed; same thread count; any thread count; scheduling order; in-core vs out-of-core; across CPUs; CPU vs GPU; bitwise; partition up to renumbering; same input order vs a permuted one; view as mask vs materialized.
-- [ ] Views: a masked and a materialized view give the same communities. Either the sub-round rule and the draws depend on the view's own nodes in view order, or D14 drops the claim. Decide from the determinism suite's test (#54).
-- [ ] `compact --order`: D14 says whether "same input" includes the stored order. If it does not, Leiden runs in a canonical order.
-- [ ] The hysteresis: state it in D14, or remove it.
-- [ ] The quality cost of the deterministic mode, measured on production Leiden over several seeds (modularity does not depend on load), is written beside the promise.
+- [x] ADR 0014 gains a table of the reproducibility properties, each marked guaranteed (with its test), shown in the lab, or not promised: same seed; same thread count; any thread count; scheduling order; in-core vs out-of-core; across CPUs; CPU vs GPU; bitwise; partition up to renumbering; same input order vs a permuted one; view as mask vs materialized.
+- [x] Views: a masked and a materialized view give the same communities. Either the sub-round rule and the draws depend on the view's own nodes in view order, or D14 drops the claim. Decide from the determinism suite's test (#54).
+- [x] `compact --order`: D14 says whether "same input" includes the stored order. If it does not, Leiden runs in a canonical order.
+- [x] The hysteresis: state it in D14, or remove it.
+- [x] The quality cost of the deterministic mode, measured on production Leiden over several seeds (modularity does not depend on load), is written beside the promise.
 
 **Done when.** Every row of the table has its test or its "not promised", and #54's tests for views and `compact --order` pass or are removed with the claim.
 

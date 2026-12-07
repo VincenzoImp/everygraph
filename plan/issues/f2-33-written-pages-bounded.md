@@ -10,8 +10,8 @@ labels: type:feature, area:foundations, P0, risk:high, size:M
 **Design.** Every file that `everygraph-io` writes (`FileSink`, `AppendSink`, `BlockWriter` through the page cache, and `ScratchFile`, the spill files of a job) counts its bytes not yet written back, in one count for the process. `PAGES` counts them with its kept blocks (`everygraph_core::Kept`), so the root budget holds them inside its limit. A reservation that would take the ledger and them above the limit has them written back first. After each change of the ledger, the root gives them the room its limit leaves beside the ledger; the part of a claim not used yet counts as room. A write past half of the room starts the writeback of its file; past the room, the writer waits for the files with the most bytes, down to half of the room. Writeback is `sync_file_range` (data only, not durable). A write is cut into pieces of 256 KiB, which the reserve's term for a thread holds.
 
 **Acceptance criteria**
-- [ ] On the GitHub runners, the nightly's failing cells complete or refuse, and none is killed.
-- [ ] The no-OOM suite records the peak of `file_dirty + file_writeback` and fails a run in which the kernel sees more such bytes than the process counts, beyond one piece per thread and the kernel's counter lag. The check fails before the fix.
-- [ ] A test of `everygraph-io` holds the count within the room on every write path and on every way a file ends, and fails when the writeback or the room is taken out.
-- [ ] An interleaved A/B of ingest against `main`, on lj and orkut, with intervals.
-- [ ] ADR 0031 and `docs/ux-contract.md` P-21 state the rule.
+- [x] On the GitHub runners, the nightly's failing cells complete or refuse, and none is killed.
+- [x] The no-OOM suite records the peak of `file_dirty + file_writeback` and fails a run in which the kernel sees more such bytes than the process counts, beyond one piece per thread and the kernel's counter lag. The check fails before the fix.
+- [x] A test of `everygraph-io` holds the count within the room on every write path and on every way a file ends, and fails when the writeback or the room is taken out.
+- [x] An interleaved A/B of ingest against `main`, on lj and orkut, with intervals.
+- [x] ADR 0031 and `docs/ux-contract.md` P-21 state the rule.

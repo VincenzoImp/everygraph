@@ -36,6 +36,7 @@ labels: type:feature, area:cli, P0, risk:low, size:M, later
 - [ ] A toy operation registered in a test appears in the completions with no CLI code (a test). No approved design says how completions are asked for (a command, an option, a file installed): a preview or a row of `design/DECISIONS.md` comes first (moved from {{#f1-08-cli-planner}}, 2026-12-06).
 - The time and peak of the 1 M-edge `ingest && map`: moved to {{#f4-04-map-entry-points}} (2026-12-06).
 - [ ] `everygraph verify FILE` accepts a `.egmap` as well as a `.eg` (`docs/api-sketch.md` § 5.1): quick and `--deep` run the census of `MapReader::verify`, the report follows the verify schema of § 5.3, and exit status 5 when it is not intact (2026-12-06)
+- [ ] `--temp-dir DIR` on `run` and `export` (on `map`: {{#f4-04-map-entry-points}}), as `docs/api-sketch.md` § 5.2 lists it: scratch files go to DIR and the plan shows its free space; a CLI test runs each command with `--temp-dir` and finds its scratch there (from m8-01-cli)
 
 **Depends on** {{#f1-08-cli-planner}}, {{#f2-44-progress-and-stop-checks}}, {{#f4-04-map-entry-points}}
 

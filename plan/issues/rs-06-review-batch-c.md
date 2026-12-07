@@ -19,8 +19,8 @@ labels: type:experiment, area:engine, P0, risk:medium, size:L
 Lab code stays in the experiment's branch or under `lab/`; nothing enters product code.
 
 **Acceptance criteria**
-- [ ] The three write-ups exist at the paths above, each number with its command, label and case
-- [ ] REPORT § 5.2 holds one row per experiment (question, result, decision, generality) in the form of § 5.1, and the placeholder is gone
-- [ ] Each decision the rows gate is written into the issue it changes ({{#f3-02-leiden-schedule}}, and any other the rows name)
+- [x] The three write-ups exist at the paths above, each number with its command, label and case
+- [x] REPORT § 5.2 holds one row per experiment (question, result, decision, generality) in the form of § 5.1, and the placeholder is gone
+- [x] Each decision the rows gate is written into the issue it changes ({{#f3-02-leiden-schedule}}, and any other the rows name)
 
 **Depends on** no other issue.

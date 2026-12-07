@@ -12,7 +12,7 @@ labels: type:infra, area:foundations, P2, risk:low, size:S
 **Design.** What Rust projects do today: `cargo deny` already present (`deny.toml`), a one-time review of build scripts and proc macros, and two builds compared byte for byte.
 
 **Acceptance criteria**
-- [ ] A one-time effect scan of `Cargo.lock` recorded in CONTRIBUTING.md: each crate with a build script or proc macro, and what it does.
-- [ ] A double-build check (two clean builds of the CLI and the Python wheel, compared) is written as a job ready for the release issue ({{#m8-08-release}}), and run once.
+- [x] A one-time effect scan of `Cargo.lock` recorded in CONTRIBUTING.md: each crate with a build script or proc macro, and what it does.
+- [x] A double-build check (two clean builds of the CLI and the Python wheel, compared) is written as a job ready for the release issue ({{#m8-08-release}}), and run once.
 
 **Depends on** {{#m0-02-ci}}

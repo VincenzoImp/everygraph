@@ -15,10 +15,10 @@ labels: type:experiment, area:algorithms, P1, risk:medium, size:M
 **Also here** (not run in PR #548: the 8 GiB task limit): SSSP and strong components on twitter-sym at 16 threads, base (`origin/main` before #548) against head, interleaved. SSSP's per-entry costs alone are 19 GiB.
 
 **Acceptance criteria**
-- [ ] The cause of the extra DRAM fills is found, with counters (`perf stat`: cycles, instructions, DRAM demand fills) for both builds at 1 and 16 threads.
-- [ ] SSSP on web-google and orkut is back to at most the old build's time (an interleaved A/B whose interval reaches 1), or the cause is recorded and the gap gets an issue.
-- [ ] The road gains stay: roadnet-ca and europe-osm not slower than in PR #548 (interleaved A/B).
-- [ ] SSSP and strong components on twitter-sym, 16 threads, interleaved A/B against the old build, ratios with intervals in the pull request.
-- [ ] Result hashes identical on the determinism grid and the oracle corpus.
+- [x] The cause of the extra DRAM fills is found, with counters (`perf stat`: cycles, instructions, DRAM demand fills) for both builds at 1 and 16 threads.
+- [x] SSSP on web-google and orkut is back to at most the old build's time (an interleaved A/B whose interval reaches 1), or the cause is recorded and the gap gets an issue.
+- [x] The road gains stay: roadnet-ca and europe-osm not slower than in PR #548 (interleaved A/B).
+- [x] SSSP and strong components on twitter-sym, 16 threads, interleaved A/B against the old build, ratios with intervals in the pull request.
+- [x] Result hashes identical on the determinism grid and the oracle corpus.
 
 **Depends on** {{#f0-05-frontier-primitive}}

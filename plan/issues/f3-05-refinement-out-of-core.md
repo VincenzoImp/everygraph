@@ -10,8 +10,8 @@ labels: type:experiment, area:community, P0, risk:high, size:M
 **Design.** Build B and D as lab arms on the production schedule; measure stores per refinement pass, quality within the seed spread and hashes at 1/4/16 threads, on social, web and road graphs and Friendster at 8 GiB. Production practice: block-wise processing as in out-of-core label propagation and partitioners (Mt-KaHyPar's deterministic mode).
 
 **Acceptance criteria**
-- [ ] B and D measured against today's rule on lj, orkut, roadNet-CA, web-google, twitter-sym or sk-2005, and Friendster level 0 at 8 GiB: stores per refinement pass, Q within the seed spread, one hash per graph at 1/4/16 threads.
-- [ ] A recorded decision (ADR 0015 amendment): B, D, or option E for refinement out of core, with the numbers.
-- [ ] {{#m4-04-ooc-leiden}} names the chosen option.
+- [x] B and D measured against today's rule on lj, orkut, roadNet-CA, web-google, twitter-sym or sk-2005, and Friendster level 0 at 8 GiB: stores per refinement pass, Q within the seed spread, one hash per graph at 1/4/16 threads.
+- [x] A recorded decision (ADR 0015 amendment): B, D, or option E for refinement out of core, with the numbers.
+- [x] {{#m4-04-ooc-leiden}} names the chosen option.
 
 **Depends on** {{#f3-02-leiden-schedule}}

@@ -14,8 +14,8 @@ labels: type:feature, area:ingest, P0, risk:medium, size:S
 **Design.** Every growing structure is reserved before it grows, as the rest of the build does (`build/rows.rs`, `Flight`).
 
 **Acceptance criteria**
-- [ ] A recipe in `everygraph_memtest::graphs` reproduces the finding at three sizes; the slope test of the built suite (PR #251) fails on it before the fix and passes after.
-- [ ] The cause is named in the pull request.
-- [ ] The nightly search passes on the dictionary's inputs.
+- [x] A recipe in `everygraph_memtest::graphs` reproduces the finding at three sizes; the slope test of the built suite (PR #251) fails on it before the fix and passes after.
+- [x] The cause is named in the pull request.
+- [x] The nightly search passes on the dictionary's inputs.
 
 **Depends on** {{#f0-07-ingest-ids}}
