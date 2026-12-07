@@ -1181,3 +1181,151 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
         );
     }
 }
+
+/// The out-of-memory test of `SQLite` on a build (`docs/ux-contract.md` P-22): with the
+/// k-th reservation of the build refused, for every k up to the last, the build fails
+/// with the memory error of that reservation, or with the refusal of its checkpoint, and
+/// its output holds no graph, nothing that opens as a graph file; or it goes on without
+/// that memory (a holder that takes more only when the budget has room) and writes the
+/// bytes of a build with no limit, which `verify --deep` accepts. Either way the
+/// process's ledger holds what it held before. A build with no reservation refused
+/// completes.
+/// Integer and text identifiers, undirected and directed with its in-adjacency, in
+/// memory and with items spilled to scratch, in the least budget the build completes in.
+#[test]
+fn a_build_whose_kth_reservation_is_refused_writes_no_graph() {
+    use everygraph_core::MemoryError;
+    use everygraph_format::verify::{Depth, verify};
+    use everygraph_ingest::build::{BuildError, Silent, build};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::MemoryScratch;
+    use everygraph_io::{FileSink, FileSource};
+
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("planner-build-faults");
+    std::fs::create_dir_all(&dir).unwrap();
+    let block = 1 << 12;
+    let (mut failed, mut went_on) = (0, 0);
+    for (case, (rows, nodes, directed, prefix, spill)) in [
+        (4000, 600, false, "", false),
+        (4000, 600, true, "n", false),
+        (30_000, 2000, true, "", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (text, input) = build_keys(rows, nodes, block, directed, prefix);
+        let expected = unlimited(&text, block, &input, 1);
+        let m = Machine {
+            cores: threads(1),
+            ..machine()
+        };
+        let path = dir.join(format!("{}-{case}.eg", std::process::id()));
+        // The build within `budget` with its `k`-th reservation refused: the bytes it
+        // spilled, or its error; the budget its checkpoint named, when that refused the
+        // build; and whether the build asked for a `k`-th reservation. The build wrote
+        // the graph of a build with no limit, or no graph, and the ledger is back at
+        // its start.
+        let attempt = |budget: u64, k: u64| {
+            let what = format!("case {case}, {budget} bytes, reservation {k}");
+            let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
+            let baseline = root.used();
+            let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
+            let (plan, claim) = plan.admit(&root).unwrap();
+            let failing = Failing::new(claim, k);
+            let memory = Memory::new(Arc::clone(&failing) as Arc<dyn MemoryAccountant>);
+            let reader = open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block);
+            let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
+            let built = par::with_threads(threads(1), || {
+                build(
+                    &reader.unwrap(),
+                    plan.options(),
+                    &memory,
+                    &MemoryScratch,
+                    FileSink::create(&path).unwrap(),
+                    &checkpoint,
+                )
+                .and_then(|unfinished| unfinished.commit(Provenance::default()))
+                .map(|(_, report)| report.spilled_bytes)
+            })
+            .unwrap();
+            // A dictionary that failed on its budget is planned again, and refused there.
+            let named = checkpoint
+                .refusal()
+                .map(|r| r.shortfall.as_ref().unwrap().needs_bytes);
+            drop(memory);
+            let refused = failing.failed();
+            drop(failing);
+            assert_eq!(root.used(), baseline, "{what}");
+            let written = FileSource::open(&path).unwrap();
+            match &built {
+                Ok(_) => {
+                    let bytes = written.as_slice().map_or_else(
+                        || {
+                            let mut bytes = vec![0; written.len() as usize];
+                            written.read_at(0, &mut bytes).unwrap();
+                            bytes
+                        },
+                        <[u8]>::to_vec,
+                    );
+                    assert_eq!(bytes, expected, "{what}");
+                    let report = verify(&written, Depth::Deep, &Memory::unlimited()).unwrap();
+                    assert!(report.is_intact() && named.is_none(), "{what}");
+                }
+                Err(e) => {
+                    let typed = matches!(
+                        e,
+                        BuildError::Budget(_) | BuildError::Memory(MemoryError::Budget(_))
+                    );
+                    assert!(typed || named.is_some(), "{what}: {e:?}");
+                    assert!(
+                        Container::open(written).is_err(),
+                        "{what}: a graph was written"
+                    );
+                }
+            }
+            (built, named, refused)
+        };
+        // A budget that holds every item, or the least the build completes in. The
+        // least it is admitted in is not that budget: a checkpoint that refuses the
+        // build names the budget that goes on (P-22), at most once each.
+        let mut budget = if spill {
+            admitted_least(&input, 1)
+        } else {
+            1 << 30
+        };
+        let mut checkpoints = 0;
+        let spilled = loop {
+            match attempt(budget, u64::MAX) {
+                (Ok(spilled), ..) => break spilled,
+                (Err(e), Some(named), _) if named > budget && checkpoints < 3 => {
+                    assert!(spill, "case {case} at {budget}: {e:?}");
+                    budget = named;
+                    checkpoints += 1;
+                }
+                (Err(e), named, _) => panic!("case {case} at {budget}: {e:?}, named {named:?}"),
+            }
+        };
+        assert_eq!(spilled > 0, spill, "case {case} at {budget}: {spilled}");
+        for k in 1.. {
+            let (built, _, refused) = attempt(budget, k);
+            // The build asked for fewer reservations: none was refused, so it is the
+            // build that completes in this budget.
+            if !refused {
+                assert!(
+                    built.is_ok(),
+                    "case {case} at {budget}: {built:?} with no reservation refused"
+                );
+                break;
+            }
+            match built {
+                Ok(_) => went_on += 1,
+                Err(_) => failed += 1,
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+    assert!(
+        failed > 100 && went_on > 0,
+        "{failed} failed, {went_on} went on"
+    );
+}

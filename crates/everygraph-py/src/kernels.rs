@@ -47,6 +47,9 @@ pub(crate) struct Computed {
     pub(crate) facts: Vec<(&'static str, Fact)>,
     pub(crate) detail: String,
     pub(crate) run: String,
+    /// What the plan counted for the call's own budget, and the most that budget held
+    /// (`docs/ux-contract.md` P-9): of this call, also when the file served its result.
+    pub(crate) estimate: Option<(u64, u64)>,
 }
 
 /// How a call was asked to run (`docs/api-sketch.md` § 2.4): the budget and the most
@@ -174,7 +177,8 @@ pub(crate) fn held_elsewhere(g: &Shared, session: &Session) -> u64 {
 /// a phase event to `events` as each phase begins, and timed by `clock`, started when
 /// the call began; keeps a result computed on the whole graph of a file in it, with its
 /// budget's peak among the facts of its run. Returns the result and, when it could not
-/// be kept, why.
+/// be kept, why. The columns are made within the run (`run::execute_then`): when one of
+/// their reservations is refused, the session keeps nothing the run built (P-22).
 pub(crate) fn execute(
     g: &Shared,
     plan: &planner::Plan,
@@ -189,16 +193,27 @@ pub(crate) fn execute(
     let begin = |p: &planner::Phase| events.send(Event::Begin(p.name, None));
     let fail = |e| failure(op, e, plan.budget());
     let lists = parts.lists();
-    let mut output =
-        run::execute(plan, &lists, memory, session, &begin, Some(clock)).map_err(fail)?;
-    if !plan.kept() {
-        output.run.measured(&budget.report(), &untracked);
-    }
-    let unkept = (g.path().is_some() && plan.stored() && !plan.kept())
-        .then(|| everygraph_host::keep(g.opened(), op, &output, started, memory).err())
-        .flatten();
-    let computed = computed(output, memory).map_err(fail)?;
-    Ok((computed, unkept))
+    let finish = |mut output: Table| {
+        if !plan.kept() {
+            output.run.measured(&budget.report(), &untracked);
+        }
+        // A run's record holds its own two figures; a kept result's record is of the run
+        // that made it, so the lookup's are the plan's and its budget's.
+        let estimate = if plan.kept() {
+            Some((plan.run_bytes(), budget.peak()))
+        } else {
+            output.run.estimate.zip(output.run.peak)
+        };
+        let unkept = (g.path().is_some() && plan.stored() && !plan.kept())
+            .then(|| everygraph_host::keep(g.opened(), op, &output, started, memory).err())
+            .flatten();
+        let computed = Computed {
+            estimate,
+            ..computed(output, memory)?
+        };
+        Ok((computed, unkept))
+    };
+    run::execute_then(plan, &lists, memory, session, &begin, Some(clock), finish).map_err(fail)
 }
 
 /// The refusal of a call asked as `asked`: its error document, and for a budget the
@@ -287,5 +302,6 @@ fn computed(output: Table, memory: &Memory) -> Result<Computed, RunError> {
         facts,
         detail,
         run,
+        estimate: None,
     })
 }

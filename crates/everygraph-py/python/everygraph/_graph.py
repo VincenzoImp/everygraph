@@ -162,9 +162,10 @@ def read(
     """Reads a text edge list (CSV, TSV or whitespace; plain, `.gz` or `.zst`) and
     returns its graph. Columns are found by name (`from`/`to`, `source`/`target`) or
     taken in order; the graph is directed when the names say so, unless `directed` is
-    given. With `out`, or for an input of 100 MB or more, the graph is written to a
-    `.eg` file (beside the input by default) that `eg.open` reopens; a smaller one stays
-    in memory. Reading the same input again with the same options opens that file::
+    given. With `out`, or for an input of 100 MB or more (a compressed one counts as 4
+    times its size), the graph is written to a `.eg` file (beside the input by default)
+    that `eg.open` reopens; a smaller one stays in memory. Reading the same input again
+    with the same options opens that file::
 
         >>> import everygraph as eg
         >>> g = eg.read("friends.csv")
@@ -235,12 +236,17 @@ def read(
         info["written"] = json.loads(info["written"])
     graph = Graph(native, memory=memory, threads=threads, temp_dir=temp_dir, info=info)
     took = _clock() - began
-    if not info["cached"]:
-        output = {"path": str(graph.file) if graph.file else None, "kind": "graph",
-                  "bytes": graph._native.bytes if graph.file else None}
-        counts = {"nodes": graph.num_nodes, "edges": graph.num_edges, "rows": info["rows"], "merged": info["merged"]}
+    output = {"path": str(graph.file) if graph.file else None, "kind": "graph",
+              "bytes": graph._native.bytes if graph.file else None}
+    counts = {"nodes": graph.num_nodes, "edges": graph.num_edges}
+    if info["cached"]:
+        # A read that its graph file serves built nothing: no rows, no scratch.
+        events.result(output, counts, took, info["peak_memory_bytes"], estimate=info["estimate"])
+    else:
+        counts |= {"rows": info["rows"], "merged": info["merged"]}
         dropped = {"self_loops": info["dropped_self_loops"], "duplicates": info["dropped_duplicates"]}
-        events.result(output, counts, took, info["peak_memory_bytes"], dropped, info["spilled_bytes"])
+        events.result(output, counts, took, info["peak_memory_bytes"], dropped, info["spilled_bytes"],
+                      info["estimate"])
     if progress is True:
         if took >= T_PLAN:
             events.flush()
@@ -285,7 +291,8 @@ def open(  # noqa: A001 - the approved name (docs/api-sketch.md § 3.1)
         _threads(threads)
         native = _native.open(pathlib.Path(path), _memory(memory)[0])
     except _native.NativeError as e:
-        _errors.raise_native(e, "open", f"eg.open({str(path)!r})")
+        machine = _machine()
+        _errors.raise_native(e, "open", f"eg.open({str(path)!r})", machine_memory=machine[0] if machine else None)
         raise
     return Graph(native, memory=memory, threads=threads, temp_dir=temp_dir)
 
@@ -598,6 +605,7 @@ class Graph(Operations):
         unkept = info.pop("unkept", None)
         cached = info.pop("cached", False)
         detail = info.pop("detail")
+        estimate = info.pop("estimate")
         info["run"] = json.loads(info["run"])
         if unkept is not None:
             message, continuing = _native.unkept(where, unkept)
@@ -607,7 +615,8 @@ class Graph(Operations):
         kept = self.file is not None and unkept is None and plan.to_dict()["output"]["kind"] == "result"
         output = {"path": str(self.file), "kind": "result", "bytes": plan.estimate["output_bytes"]["value"]} if kept \
             else {"path": None, "kind": "none", "bytes": None}
-        events.result(output, {"nodes": self.num_nodes, "rows": table.num_rows}, took, peak)
+        events.result(output, {"nodes": self.num_nodes, "rows": table.num_rows}, took, peak,
+                      estimate=estimate)
         if progress is True and (events.shown or took >= T_PLAN or cached):
             print(_native.phase_line(operation, detail, None if cached else took), end="", file=sys.stderr)
         return Table(table, meta, order)

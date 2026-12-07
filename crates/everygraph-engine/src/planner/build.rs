@@ -45,8 +45,8 @@ use super::document::{
     estimate, holders_json, largest, machine_json, origin, rounded, to_f64, too_much,
 };
 use super::{
-    Cause, Change, Estimate, Holder, Machine, Named, Note, Origin, Parts, Refusal, Request,
-    Shortfall, Stage, Then, Way, When, total,
+    Cause, Change, Estimate, Holder, Machine, Named, Note, OPENING, Origin, Parts, Refusal,
+    Request, Shortfall, Stage, Then, Way, When, total,
 };
 
 /// The name of a build: its plan's `operation` and its refusal's `step`.
@@ -122,6 +122,9 @@ pub struct BuildPlan {
     rows: MappedRows,
     /// What its read found, once it has read its input.
     read: Option<Identifiers>,
+    /// Of a read that its graph file serves ([`BuildPlan::served`]): the bytes the
+    /// opening of the graph held, and the bytes of the file.
+    served: Option<(u64, u64)>,
     refusal: Option<Refusal>,
 }
 
@@ -238,6 +241,7 @@ fn planned(
         entries: needs.entries,
         rows: MappedRows::Keep,
         read: None,
+        served: None,
         refusal: None,
     }
 }
@@ -726,6 +730,39 @@ impl BuildPlan {
         self.stages.iter().map(|s| s.bytes).max().unwrap_or(0)
     }
 
+    /// The bytes the plan counts for the build's own budget at the most: an admitted
+    /// build holds its budget until its cut, so they are the budget less the memory
+    /// outside the ledger, the limit of the budget it is admitted into
+    /// ([`admit`](Self::admit)). It is what the peak of that budget measures, so it is
+    /// the estimate beside it in the `result` event of a read (`docs/ux-contract.md`
+    /// P-9), as [`Plan::run_bytes`](super::Plan::run_bytes) is for a call. Of a read
+    /// that its graph file serves, they are what the opening of the graph held.
+    #[must_use]
+    pub fn run_bytes(&self) -> u64 {
+        match self.served {
+            Some((held, _)) => held,
+            None => everygraph_core::ledger_within(self.budget, self.threads.get(), 0),
+        }
+    }
+
+    /// The plan of the same read when the graph file its build made serves it
+    /// (`docs/api-sketch.md` § 2.7): every phase is kept and none runs (P-12), so it fits
+    /// whatever its budget, and its figures are the lookup's, as those of a call that a
+    /// kept result serves. They are exact: the `held` bytes that the opening of the
+    /// graph held at the most, no scratch, and the `output` bytes of the file.
+    #[must_use]
+    pub fn served(&self, held: u64, output: u64) -> Self {
+        let graph = Holder::exact("graph indexes", held);
+        Self {
+            // The read's ledger counts no mapped file.
+            stages: vec![Stage::new(OPENING, vec![graph], self.threads.get(), 0)],
+            working: 0,
+            served: Some((held, output)),
+            refusal: None,
+            ..self.clone()
+        }
+    }
+
     /// The most of the stages from the counting pass on: what the build holds from its
     /// cut.
     #[must_use]
@@ -782,7 +819,9 @@ impl BuildPlan {
 
     /// Why the regime is what it is (P-6): `regime.because`.
     fn because(&self) -> Value {
-        if self.in_memory() {
+        if self.served.is_some() {
+            json!({"code": "fits"})
+        } else if self.in_memory() {
             json!({"code": "build_fits"})
         } else {
             json!({"code": "ratio"})
@@ -801,9 +840,13 @@ impl BuildPlan {
     /// so the budget is its value and its high end. A refused plan's value is the least it
     /// needs, its high end that or the budget. The scratch is at most every item; the
     /// output is between the entries' control bytes and a byte each and their records'
-    /// bound. Of an input not read, the scratch and the output claim no range.
+    /// bound. Of an input not read, the scratch and the output claim no range. Of a read
+    /// that its graph file serves, each is exact ([`served`](Self::served)).
     #[must_use]
     pub fn estimates(&self) -> [Estimate; 3] {
+        if let Some((_, output)) = self.served {
+            return [self.peak_bytes(), 0, output].map(Estimate::exact);
+        }
         let read = read(&self.input.sample);
         let basis = if read { "sampled" } else { "model" };
         let low = self.stages.iter().map(Stage::least).max().unwrap_or(0);
@@ -873,7 +916,10 @@ impl BuildPlan {
         .collect();
         let phases: Vec<Value> = PHASES
             .iter()
-            .map(|p| json!({"name": p.name(), "kept": site.kept.contains(p), "regime": regime}))
+            .map(|p| {
+                let kept = self.served.is_some() || site.kept.contains(p);
+                json!({"name": p.name(), "kept": kept, "regime": regime})
+            })
             .collect();
         let [peak, scratch, output] = self.estimates();
         let memory = self.machine.memory;
@@ -1149,9 +1195,8 @@ impl BuildPlan {
             if let Some((asked, _)) = plan.request.memory {
                 root.raise_to(asked);
             }
-            let limit = everygraph_core::ledger_within(plan.budget, plan.threads.get(), 0);
             let claim = plan.budget.saturating_sub(PROCESS_RESERVE);
-            match Budget::within(root, limit, claim) {
+            match Budget::within(root, plan.run_bytes(), claim) {
                 Ok(budget) => return Ok((plan, Arc::new(budget))),
                 Err(refused) => {
                     let room = refused.available.saturating_add(PROCESS_RESERVE);

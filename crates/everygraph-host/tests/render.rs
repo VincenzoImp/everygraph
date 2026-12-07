@@ -6,10 +6,10 @@
 //! facts, each in its own form (M-1 – M-3). The words of the engine's refusals come from
 //! the data of their documents.
 
-use everygraph_core::SystemMemory;
+use everygraph_core::{SystemMemory, reserve};
 use everygraph_host::message::{self, Call, Left, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, Input, Made, Surface, render};
-use everygraph_host::text::Style;
+use everygraph_host::text::{Style, parse_size, typed};
 use serde_json::json;
 
 const STYLES: [Style; 4] = [
@@ -428,37 +428,55 @@ fn a_long_plan_line_breaks_at_its_clause() {
 
 /// E11 of `design/preview/explain.md`: a default budget of 0 says why in the refusal's
 /// sentence, with the figures of P-11's rule (`SystemMemory::default_budget`); its way
-/// forward is never a budget above the machine, a usage error (P-16).
+/// forward is never a budget above the machine, a usage error (P-16): a budget the
+/// container has, or, in a container below the reserve of the process and one thread,
+/// the machine the budget needs. A command whose budget only the variable sets types
+/// the variable.
 #[test]
 fn a_default_of_0_says_why_in_its_refusal() {
     let mib = 1 << 20;
-    // A container of 19 MiB with 18 MiB of it free: less than the reserve of 16 threads.
-    let memory = SystemMemory::new(64 << 30, 40 << 30, Some(19 * mib), Some(18 * mib));
-    assert_eq!(memory.default_budget(16), 0);
-    let why = message::default_zero(&memory, 16).unwrap();
-    let shortfall = Shortfall {
-        subject: "Everygraph",
-        step: "the process itself",
-        needs: everygraph_core::PROCESS_RESERVE,
-        available: 0,
-        budget: 0,
-        machine: Some(memory.total()),
-        scratch_in_memory: false,
-        held_elsewhere: None,
-        when: None,
-        default: Some(&why),
+    let refusal = |container: u64, free: u64| {
+        // Less is free than the reserve of 16 threads.
+        let memory = SystemMemory::new(64 << 30, 40 << 30, Some(container), Some(free));
+        assert_eq!(memory.default_budget(16), 0);
+        let why = message::default_zero(&memory, 16).unwrap();
+        let shortfall = Shortfall {
+            subject: "Everygraph",
+            step: "the process itself",
+            needs: everygraph_core::PROCESS_RESERVE,
+            available: 0,
+            budget: 0,
+            machine: Some(memory.total()),
+            scratch_in_memory: false,
+            held_elsewhere: None,
+            when: None,
+            default: Some(&why),
+        };
+        message::budget(Surface::Command, &shortfall, &Call::default())
     };
-    let text = plain(
-        &message::budget(Surface::Command, &shortfall, &Call::default()),
-        Surface::Command,
-        80,
-    );
     assert_eq!(
-        text,
+        plain(&refusal(19 * mib, 18 * mib), Surface::Command, 80),
         "✗ Not enough memory for this step.
 
   Everygraph needs 50.3 MB for the process's reserve on 16 threads. The default
   budget is 0 B: the 19 MB free now is less than the process's reserve.
+
+  Ways forward:
+    --memory 19MB           at least this; the whole run may need more
+
+Nothing was changed.
+"
+    );
+    let by_variable = refusal(19 * mib, 18 * mib).by_variable();
+    let text = plain(&by_variable, Surface::Command, 80);
+    let way = "\n    EVERYGRAPH_MEMORY=19MB  at least this; the whole run may need more\n";
+    assert!(text.contains(way) && !text.contains("--memory"), "{text}");
+    assert_eq!(
+        plain(&refusal(17 * mib, 16 * mib), Surface::Command, 80),
+        "✗ Not enough memory for this step.
+
+  Everygraph needs 50.3 MB for the process's reserve on 16 threads. The default
+  budget is 0 B: the 17 MB free now is less than the process's reserve.
 
   Ways forward:
     a machine with at least 100 MB of memory
@@ -470,9 +488,16 @@ Nothing was changed.
     assert_eq!(message::default_zero(&some, 16), None);
     // A machine that holds the budget as typed gets it as its way.
     let within = Shortfall {
+        subject: "Everygraph",
+        step: "the process itself",
+        needs: everygraph_core::PROCESS_RESERVE,
+        available: 0,
+        budget: 0,
         machine: Some(100_000_000),
+        scratch_in_memory: false,
+        held_elsewhere: None,
+        when: None,
         default: None,
-        ..shortfall
     };
     let text = plain(
         &message::budget(Surface::Command, &within, &Call::default()),
@@ -509,11 +534,86 @@ Nothing was changed.
     );
 }
 
+/// No way forward offers a budget above the machine, which would be a usage error
+/// (P-16): on machines from 1 MB to 1 GB, a step that the budget cannot hold and a budget
+/// above the machine each offer `--memory` only within the machine. A machine with less
+/// than 100 MB is offered a budget it has, at least the reserve of the process and one
+/// thread, and is told the machine the budget needs only when it has less than that. A
+/// container of 19 MiB is offered `--memory 19MB`, not `--memory 100MB`.
+#[test]
+fn no_way_forward_offers_a_budget_above_the_machine() {
+    let offered = |text: &str| {
+        let (_, ways) = text.split_once("Ways forward:")?;
+        let way = ways
+            .lines()
+            .find(|l| l.trim_start().starts_with("--memory "))?;
+        parse_size(way.split_whitespace().nth(1)?)
+    };
+    let mut ways = [0, 0];
+    for machine in (0..40).map(|i| (1_000_000_u64 << (i / 4)) + 77_777 * i) {
+        for free in [0, machine / 3, machine] {
+            let refused = Shortfall {
+                subject: "info",
+                step: "adjacency index",
+                needs: 20_800,
+                available: 0,
+                budget: free / 2,
+                machine: Some(machine),
+                scratch_in_memory: false,
+                held_elsewhere: None,
+                when: None,
+                default: None,
+            };
+            let above = message::budget_above_machine("--memory 2GB", 2 << 30, machine, free, 0);
+            for (message, bound) in [
+                (
+                    message::budget(Surface::Command, &refused, &Call::default()),
+                    free / 2 + refused.needs,
+                ),
+                (above, free),
+            ] {
+                // The least budget offered on a small machine, as it is typed.
+                let small = parse_size(&typed(bound.max(reserve(1, 0, 0)))).unwrap();
+                let text = plain(&message, Surface::Command, 80);
+                match offered(&text) {
+                    Some(budget) => {
+                        assert!(budget <= machine && budget >= small, "{machine}: {text}");
+                        ways[0] += 1;
+                    }
+                    // Only a machine that does not have that budget.
+                    None => {
+                        assert!(text.contains("a machine with at least "), "{text}");
+                        assert!(machine < small, "{machine}: {text}");
+                        ways[1] += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(ways[0] > 0 && ways[1] > 0, "{ways:?}");
+    let mib = 1 << 20;
+    let above = message::budget_above_machine("--memory 30MB", 30_000_000, 19 * mib, 18 * mib, 0);
+    assert_eq!(
+        plain(&above, Surface::Command, 80),
+        "✗ The memory budget is more than this machine has.
+
+  --memory 30MB asks for 30.0 MB; this machine has 20 MB of memory in all.
+
+  Ways forward:
+    --memory 19MB           what is free now
+    leave out --memory      the default: 0 B now
+
+Nothing was changed.
+"
+    );
+}
+
 /// An operation is long exactly when its counted work reaches `B_PLAN` (§ 1, P-3), on
 /// both surfaces through this one function: the bytes of text a build reads, a
 /// compressed input at the model's plain size, and the bytes of edges the phases of an
-/// operation on a graph read, a phase with no bound on its passes counting one pass.
-/// Swept just below, at and above the threshold, and with sums that would overflow.
+/// operation on a graph read, a phase with no bound on its passes counting one pass. A
+/// read that its graph file serves counts none. Swept just below, at and above the
+/// threshold, and with sums that would overflow.
 #[test]
 fn an_operation_is_long_from_its_counted_work() {
     use everygraph_host::MODEL_COMPRESSION_RATIO;
@@ -543,6 +643,14 @@ fn an_operation_is_long_from_its_counted_work() {
     let kept =
         json!({"regime": {"working_bytes": B_PLAN}, "phases": [{"bytes_read": {"value": 0}}]});
     assert!(!long(&kept));
+    // A read that its graph file serves reads no text: every phase is kept. A read that
+    // continues a stopped one reads its input.
+    let phases = |kept: [bool; 2]| {
+        json!({"input": {"bytes": B_PLAN, "compression": "none"},
+               "phases": [{"name": "reading", "kept": kept[0]}, {"name": "building", "kept": kept[1]}]})
+    };
+    assert!(!long(&phases([true, true])));
+    assert!(long(&phases([true, false])) && long(&phases([false, false])));
 }
 
 /// The words of a refusal come from its document's `cause` alone: each change, note and
@@ -646,6 +754,22 @@ fn the_words_of_a_refusal_come_from_its_cause() {
         doc["why"],
         "ingest needs at least 2.5 GB for its out-adjacency, now counted exactly. The \
          in-adjacency is counted once that is written. The budget is 2.0 GB."
+    );
+    // A refusal at a checkpoint that names the parts of what it needs counted nothing:
+    // a read admitted again once its plain copy is written. Its words are those of a
+    // refusal before any work.
+    let mut sampled = engine.clone();
+    sampled["cause"] = json!({
+        "code": "budget", "threads": 1, "on_disk": false, "beyond_machine": false, "ways": [],
+        "parts": {"holders": [{"name": "identifier dictionary", "bytes": 2_300_000_000_u64}]},
+    });
+    let again = message::refusal(&sampled, message::Asked::Read("eg.read(\"e.txt.gz\")"));
+    assert_eq!(again["when"], "checkpoint");
+    assert_eq!(again["message"], "Not enough memory for this step.");
+    assert_eq!(
+        again["why"],
+        "ingest needs 2.5 GB on 1 thread: 2.3 GB for the identifier dictionary and 200 MB \
+         for the rest. The budget is 2.0 GB."
     );
     let got: Vec<[&str; 3]> = doc["ways_forward"]
         .as_array()

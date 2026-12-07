@@ -205,7 +205,10 @@ def test_a_refusal_at_a_checkpoint_says_when(small, validate):
     validate(doc, "urn:everygraph:schema:error:1")
     assert (doc["when"], e.value.when, doc["changed"]) == ("checkpoint", "checkpoint", False)
     assert str(e.value).splitlines()[-1] == "Nothing was changed."
-    document = {**g.explain("pagerank", memory=64).refusal, "when": "checkpoint"}
+    # As the engine writes it at a checkpoint: what the run counted, with no parts.
+    refusal = g.explain("pagerank", memory=64).refusal
+    cause = {key: value for key, value in refusal["cause"].items() if key != "parts"}
+    document = {**refusal, "when": "checkpoint", "cause": cause}
     needs = f"needs {eg._native.size(document['smallest_budget_bytes'])}, now counted exactly"
     fields = {"document": json.dumps(document), "needs": needs, "on_disk": 1, "beyond_machine": 0}
     counted = _errors.from_plan(fields, "pagerank", "this graph")
@@ -905,3 +908,32 @@ def test_a_process_budget_below_the_process_s_own_memory_is_refused(tmp_path):
     smallest, text = done.stdout.split("\n", 1)
     assert int(smallest) == 16 << 20, done.stdout
     assert "EVERYGRAPH_MEMORY=" in text, text
+
+
+def test_the_result_event_compares_the_peak_with_what_the_plan_counted_for_it(tmp_path, small):
+    """P-9: in the `result` event of a call, the estimate and the actual of the peak
+    count the same memory, the run's own budget, as `meta["run"]` records them. The
+    plan's peak also counts the open graph and the memory outside the ledger."""
+    _, path = small
+    g = eg.read(path, out=tmp_path / "g.eg", progress=False)
+    source = pa.table(g.nodes())["node"][0].as_py()
+    calls = {"pagerank": g.pagerank, "components": g.components, "kcore": g.kcore,
+             "bfs": lambda **keywords: g.bfs(source, **keywords)}
+    for name, call in calls.items():
+        events = []
+        table = call(progress=events.append)
+        plan, result, run = events[0]["plan"], events[-1], table.meta["run"]
+        error = result["estimate_error"]["peak_memory_bytes"]
+        assert error["absolute"] == run["estimate_bytes"] - run["peak_memory_bytes"] >= 0, name
+        assert error == run["estimate_error"], name
+        assert error["absolute"] < plan["estimate"]["peak_memory_bytes"]["value"] - result["peak_memory_bytes"], name
+        # The same call again is served from the file where its result is kept: the
+        # figures are then of the lookup, not of the run that made the result.
+        events = []
+        again = call(progress=events.append)
+        if not again.meta["cached"]:
+            continue
+        plan, served = events[0]["plan"], events[-1]["estimate_error"]["peak_memory_bytes"]
+        assert again.meta["run"] == run, name
+        whole = plan["estimate"]["peak_memory_bytes"]["value"] - events[-1]["peak_memory_bytes"]
+        assert 0 <= served["absolute"] < whole, name

@@ -19,7 +19,10 @@
 //!   monotone in the budget across every change of its choices, names a smallest budget
 //!   S that runs while S − 1 does not, adds up its stages from their holders, and
 //!   saturates no figure;
-//! - the estimate of a run's record counts what the peak of the run's budget measures.
+//! - the estimate of a run's record counts what the peak of the run's budget measures;
+//! - a run or a build whose k-th reservation is refused, for every k, fails with the
+//!   memory error, its ledger back at its start, with no result kept and no graph
+//!   written; two calls at once in a ledger that fits one never fail during their run.
 
 #![forbid(unsafe_code)]
 #![allow(
@@ -35,7 +38,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use everygraph_core::{
@@ -48,7 +51,7 @@ use everygraph_engine::planner::{
     Refusal, Regime, Request, Stage, Then, Tier, When, advice,
 };
 use everygraph_engine::run::{
-    self, Call, Column, Lists, Output, RunError, Session, Table, execute,
+    self, Call, Column, Lists, Output, RunError, Session, Table, execute, execute_then,
 };
 use everygraph_format::adjacency::{
     AdjacencyEvents, AdjacencyIndex, DegreeProfile, Encoded, IndexBuilder, append_record, encode,
@@ -81,6 +84,7 @@ mod builds;
 mod checkpoints;
 mod choices;
 mod documents;
+mod faults;
 mod properties;
 mod read_mode;
 mod real_graphs;
@@ -769,6 +773,60 @@ impl MemoryAccountant for Apart {
 
     fn pages(&self) -> Pages {
         self.budget.pages()
+    }
+}
+
+/// The accountant of a run or a build whose `fail`-th reservation is refused (the
+/// out-of-memory test of `SQLite`); every other one goes to `run`.
+#[derive(Debug)]
+struct Failing {
+    run: Arc<Budget>,
+    fail: u64,
+    asked: AtomicU64,
+}
+
+impl Failing {
+    fn new(run: Arc<Budget>, fail: u64) -> Arc<Self> {
+        Arc::new(Self {
+            run,
+            fail,
+            asked: AtomicU64::new(0),
+        })
+    }
+
+    /// Whether the reservation to refuse was asked for.
+    fn failed(&self) -> bool {
+        self.asked.load(Ordering::Relaxed) >= self.fail
+    }
+}
+
+impl MemoryAccountant for Failing {
+    fn try_reserve(
+        &self,
+        purpose: &'static str,
+        kind: MemoryKind,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget> {
+        if self.asked.fetch_add(1, Ordering::Relaxed) + 1 == self.fail {
+            return Err(InsufficientBudget::new(purpose, bytes, 0));
+        }
+        self.run.try_reserve(purpose, kind, bytes)
+    }
+
+    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
+        self.run.release(purpose, kind, bytes);
+    }
+
+    fn available(&self) -> u64 {
+        self.run.available()
+    }
+
+    fn pages(&self) -> Pages {
+        self.run.pages()
+    }
+
+    fn trim_claim(&self, bytes: u64) {
+        self.run.trim_claim(bytes);
     }
 }
 

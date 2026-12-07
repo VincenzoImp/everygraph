@@ -142,15 +142,22 @@ class Progress:
         self._line(phase, self._detail(phase, made), max(self.t - self.started.get(phase, self.t), 0.0))
 
     def result(self, output: dict[str, Any], counts: dict[str, int], took: float, peak: int,
-               dropped: dict[str, int] | None = None, scratch: int = 0) -> None:
+               dropped: dict[str, int] | None = None, scratch: int = 0,
+               estimate: tuple[int, int] | None = None) -> None:
         """The `result` event (G-16): what was made, and the actual figures next to the
-        plan's estimates (P-9)."""
+        plan's estimates (P-9). The estimate of the peak and its actual count the same
+        memory: `estimate` is what the plan counted for the operation's own budget and
+        the most that budget held; the plan's peak also counts what the ledger held
+        before and the memory outside the ledger, which `peak` does not measure."""
         actual = {"peak_memory_bytes": peak, "scratch_bytes": scratch,
                   "output_bytes": output.get("bytes") or 0}
-        estimate = (self.plan or {}).get("estimate", {})
+        planned = (self.plan or {}).get("estimate", {})
+        values = {key: planned.get(key, {}).get("value", 0) for key in _ESTIMATES}
+        if estimate is not None:
+            values["peak_memory_bytes"], actual["peak_memory_bytes"] = estimate
         errors = {}
         for key in _ESTIMATES:
-            value = estimate.get(key, {}).get("value", 0)
+            value = values[key]
             got = actual[key]
             relative = (got - value) / got if got else (0.0 if value == 0 else None)
             errors[key] = {"relative": relative, "absolute": value - got}

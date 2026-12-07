@@ -74,9 +74,7 @@ fn open_error(path: &Path, e: OpenError, budget: u64) -> Failure {
         OpenError::Read(e) => {
             failure::io("read", path, &std::io::Error::other(e.to_string())).on_existing_file()
         }
-        OpenError::Budget(e) => {
-            failure::memory("Opening the graph", budget, None, &e).on_existing_file()
-        }
+        OpenError::Budget(e) => failure::memory("Opening the graph", budget, &e).on_existing_file(),
         other => failure::corrupt(path, &other),
     }
 }

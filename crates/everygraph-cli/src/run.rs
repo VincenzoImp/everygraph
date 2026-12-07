@@ -188,7 +188,7 @@ fn execute(args: &Args) -> Result<u8, Failure> {
     let corrupt = |e: DictionaryError| failure::corrupt(&args.graph, &e);
     let dictionary = file.graph().dictionary(&memory).map_err(|e| match e {
         DictionaryError::Budget(refused) => {
-            failure::memory("Opening the identifiers", process, total, &refused).on_existing_file()
+            failure::memory("Opening the identifiers", process, &refused).on_existing_file()
         }
         e => corrupt(e),
     })?;
@@ -211,7 +211,7 @@ fn execute(args: &Args) -> Result<u8, Failure> {
     let plan = parts
         .plan(&op, &session, request, (&root, own), &machine)
         .map_err(|e| match e {
-            PlanError::Run(e) => kernel_failure(e, &op, &args.graph, process, total),
+            PlanError::Run(e) => kernel_failure(e, &op, &args.graph, process),
             PlanError::Refused(r) => refused(&r, &op, &args.graph),
         })?;
     if args.dry_run {
@@ -251,7 +251,7 @@ fn execute(args: &Args) -> Result<u8, Failure> {
         &|_| {},
         Some(&clock),
     )
-    .map_err(|e| kernel_failure(e, &op, &args.graph, plan.budget(), total))?;
+    .map_err(|e| kernel_failure(e, &op, &args.graph, plan.budget()))?;
     let cached = plan.kept();
     let mut stored_in = None;
     if cached {
@@ -449,7 +449,7 @@ fn refused(r: &Refusal, op: &Call, graph: &Path) -> Failure {
 fn parts_failure(e: PartsError, path: &Path, budget: u64) -> Failure {
     match e {
         PartsError::Events(OpenError::Budget(refused)) => {
-            failure::memory("Opening the events", budget, None, &refused).on_existing_file()
+            failure::memory("Opening the events", budget, &refused).on_existing_file()
         }
         PartsError::Events(other) => failure::corrupt(path, &other),
         PartsError::Section(_, e) => graph::container_error(path, &e),
@@ -457,13 +457,7 @@ fn parts_failure(e: PartsError, path: &Path, budget: u64) -> Failure {
 }
 
 /// What a kernel's failure means for the person who ran it.
-fn kernel_failure(
-    e: RunError,
-    op: &Call,
-    graph: &Path,
-    budget: u64,
-    machine: Option<u64>,
-) -> Failure {
+fn kernel_failure(e: RunError, op: &Call, graph: &Path, budget: u64) -> Failure {
     match e {
         RunError::Unsupported(why) => {
             let graph = graph.display().to_string();
@@ -475,7 +469,7 @@ fn kernel_failure(
         RunError::Threads(e) => failure::internal(&format!("Cannot start the threads: {e}.")),
         RunError::Refused(r) => refused(&r, op, graph),
         RunError::Kernel(Error::Memory(MemoryError::Budget(refused))) => {
-            failure::memory(op.name(), budget, machine, &refused)
+            failure::memory(op.name(), budget, &refused)
                 .key("when", "checkpoint")
                 .on_existing_file()
         }
@@ -508,7 +502,7 @@ fn shown<'o>(output: &'o Table, args: &Args, memory: &Memory) -> Result<Shown<'o
         (Some(_), Some(by)) => Rows::Chosen(
             output
                 .top(by, n, memory)
-                .map_err(|e| failure::memory("--top", memory.available(), None, &e))?,
+                .map_err(|e| failure::memory("--top", memory.available(), &e))?,
         ),
         _ => Rows::First(n.min(rows)),
     };

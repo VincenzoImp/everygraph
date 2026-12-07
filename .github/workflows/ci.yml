@@ -917,6 +917,7 @@ jobs:
           workspaces: |
             crates/everygraph-format/fuzz -> target
             crates/everygraph-ingest/fuzz -> target
+            crates/everygraph-engine/fuzz -> target
           save-if: ${{ github.ref == 'refs/heads/dev' }}
       - &fuzz-nightly
         name: Install the pinned nightly and cargo-fuzz
@@ -943,6 +944,8 @@ jobs:
             targets: adjacency container columns hierarchy egmap
           - package: ingest
             targets: text parquet
+          - package: engine
+            targets: stats
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

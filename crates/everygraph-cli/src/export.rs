@@ -189,7 +189,7 @@ fn pairs<S: everygraph_core::ByteSource>(
             // The old buffers go first: a decode overwrites them.
             batch.shrink_to(0, 0);
             held.try_resize(Batch::bytes_for(entries, BATCH_ENTRIES) as u64)
-                .map_err(|e| failure::memory("The export", memory.available(), None, &e))?;
+                .map_err(|e| failure::memory("The export", memory.available(), &e))?;
             batch.reserve(entries, BATCH_ENTRIES);
         }
         next = adjacency

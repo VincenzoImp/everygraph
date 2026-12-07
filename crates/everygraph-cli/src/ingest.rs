@@ -613,12 +613,7 @@ impl Run<'_> {
                     let python = call(self.args).python;
                     failure::refused(refusal, Asked::Read(&python), &self.args.input)
                 }
-                None => failure::build(
-                    &self.args.input,
-                    self.plan.budget(),
-                    self.plan.machine_memory(),
-                    e,
-                ),
+                None => failure::build(&self.args.input, self.plan.budget(), e),
             },
             WriteError::Io { path, error } => failure::io("write", &path, &error),
         };

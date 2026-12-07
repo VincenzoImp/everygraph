@@ -59,7 +59,7 @@ fn run(path: &Path, json: bool) -> Result<u8, Failure> {
     };
     let budget = Machine::probe().budget(&common)?;
     let memory = machine::memory(budget, NonZeroUsize::MIN, machine::file_bytes(path));
-    let graph = graph::open(path, &memory, budget)?;
+    let graph = graph::open(path, &memory, budget).map_err(Failure::by_variable)?;
     let record = graph
         .container()
         .read_provenance(PROVENANCE)

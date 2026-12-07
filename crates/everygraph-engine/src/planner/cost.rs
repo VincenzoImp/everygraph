@@ -274,6 +274,11 @@ impl Cost {
         // hold more than `RUN_ENTRIES` entries and nodes, so a frontier of `m` entries is
         // cut into at most `2 (m + n) / RUN_ENTRIES` runs, two more per long list and one
         // more per group (`runs` above).
+        // A driver over a node set (`Plan::frontier_set`, `Plan::push_set`) drives one
+        // group per call, a call per task at once and no more tasks than groups: its calls
+        // hold partial values within the same bound. Its tasks are not partial values:
+        // their list and their sums are a holder of the kernel, "node set tasks"
+        // (`NodeSet::task_bytes`, from `TASK_WORDS` and the node count).
         if access == Access::Mixed {
             let result = size_of::<Option<(u64, Done)>>()
                 .max(size_of::<Option<Result<(u64, Done), Error>>>());

@@ -119,13 +119,18 @@ pub const B_PLAN: u64 = 1_000_000_000;
 
 /// Whether the operation of the plan document `plan` (§ 3.6) is long (§ 1, P-3): its
 /// counted work is the bytes of text a build reads (a compressed input counted as the
-/// model's plain size), or for an operation on a graph the bytes of edges its phases
-/// read, a phase with no bound on its passes counting one pass.
+/// model's plain size; none when its graph file serves the read, every phase kept), or
+/// for an operation on a graph the bytes of edges its phases read, a phase with no bound
+/// on its passes counting one pass.
 #[must_use]
 pub fn long(plan: &Value) -> bool {
     let bytes = |v: &Value| v.as_u64().unwrap_or(0);
     let input = &plan["input"];
-    let work = if input.is_null() {
+    let phases = plan["phases"].as_array();
+    let served = phases.is_some_and(|p| !p.is_empty() && p.iter().all(|p| p["kept"] == true));
+    let work = if !input.is_null() && served {
+        0
+    } else if input.is_null() {
         let once = bytes(&plan["regime"]["working_bytes"]);
         plan["phases"]
             .as_array()

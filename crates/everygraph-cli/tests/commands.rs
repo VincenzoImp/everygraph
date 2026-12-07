@@ -698,6 +698,18 @@ fn the_budget_comes_from_memory_then_the_environment() {
         &[("EVERYGRAPH_MEMORY", "1MB")],
     );
     assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    // `info` and `verify` take no `--memory`: the way forward of a budget that is too
+    // small for them types the variable.
+    for args in [
+        &["info", "g.eg", "--json"][..],
+        &["verify", "g.eg", "--deep", "--json"],
+    ] {
+        let out = run_with(&dir, args, &[("EVERYGRAPH_MEMORY", "1MB")]);
+        assert_eq!(out.status.code(), Some(4), "{args:?}: {}", stderr(&out));
+        let doc = document(&out);
+        let way = doc["ways_forward"][0]["command"].as_str().unwrap();
+        assert!(way.starts_with("EVERYGRAPH_MEMORY="), "{args:?}: {doc}");
+    }
     for args in [
         &explain[..],
         &["info", "g.eg", "--json"],

@@ -969,3 +969,65 @@ fn edge_counted_pagerank_runs_above_2_27_entries() {
     let sum: f64 = ranks[2..].iter().map(|&b| f64::from_bits(b)).sum();
     assert!((sum - 1.0).abs() < 1e-9, "{sum}");
 }
+
+/// The tasks a driver over a node set cuts its set into are a holder of the kernel,
+/// "node set tasks", and what the drivers hold beside them is the planner's "partial
+/// values": on graphs whose sets are cut into many tasks, on 4 threads, the reservations
+/// made under each stay within what the plan counts for it, for every entry that
+/// declares the tasks.
+#[test]
+fn the_tasks_of_a_node_set_are_a_holder_of_the_kernel() {
+    const TASKS: &str = "node set tasks";
+    // What a driver reserves for its partial values (`everygraph_kernels::edge_map`).
+    const PARTIALS: [&str; 5] = [
+        "edge-map partial values",
+        "edge-map block starts",
+        "edge-map frontier results",
+        "edge-map frontier runs",
+        "edge-map run ends",
+    ];
+    let four = Force {
+        tier: Some(Tier::Compressed),
+        regime: Some(Regime::InMemory),
+        threads: Some(threads(4)),
+        ..Force::default()
+    };
+    let (mut tasks, mut partials) = (0, 0);
+    for (name, s) in [
+        ("star", star(40_000)),
+        ("path", path(40_000)),
+        ("directed", directed(30_000, 120_000, 11)),
+    ] {
+        for op in operations(s.nodes()) {
+            let budget = Arc::new(Budget::new(PLENTY));
+            let memory = Memory::from(Arc::clone(&budget));
+            let (plan, got) = planned_in(&s, &op, PLENTY, four, &mut Session::new(), &memory);
+            let Some(phase) = plan.stages().last().filter(|_| plan.refusal().is_none()) else {
+                continue;
+            };
+            let Some(declared) = phase.holders.iter().find(|h| h.name == TASKS) else {
+                continue;
+            };
+            let what = format!("{name} {} {:?}", op.name(), op.parameters());
+            got.unwrap_or_else(|e| panic!("{what}: {e}"));
+            let report = budget.report();
+            let peak = |purposes: &[&str]| -> u64 {
+                let held = report.purposes.iter();
+                held.filter(|u| purposes.contains(&u.purpose))
+                    .map(|u| u.peak)
+                    .sum()
+            };
+            let counted = phase.holders.iter().find(|h| h.name == "partial values");
+            let (held, most) = (peak(&[TASKS]), declared.planned());
+            assert!(held <= most, "{what}: {held} for the tasks, planned {most}");
+            let (held, most) = (peak(&PARTIALS), counted.unwrap().planned());
+            assert!(
+                held <= most,
+                "{what}: {held} for the partial values, planned {most}"
+            );
+            tasks += peak(&[TASKS]);
+            partials += held;
+        }
+    }
+    assert!(tasks > 0 && partials > 0, "{tasks} {partials}");
+}
