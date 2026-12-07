@@ -1300,6 +1300,25 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
             ));
         }
     }
+    // Pages of 40,000 strings in `DELTA_BYTE_ARRAY`: the lengths of a page's values, which
+    // the decoder reads at once, are most of what it holds.
+    files.push((
+        "delta, pages of 40,000 strings".to_owned(),
+        strings.write(&Writing {
+            delta: true,
+            dictionary: false,
+            rows_per_page: 40_000,
+            rows_per_group: 50_000,
+            ..Writing::default()
+        }),
+        ParquetOptions {
+            weight: Some(Column::from("w")),
+            time: Some(Column::from("t")),
+            kind: Some(Column::from("k")),
+            on_invalid: OnInvalid::Skip,
+            ..ParquetOptions::default()
+        },
+    ));
     // 700,000 ids from 4,000 keys, a dictionary page of 48 KB and indices of 12 bits in
     // a page of 1.05 MB; then distinct ids, past the dictionary's 64 KiB, in plain pages
     // of 1.5 MB.
