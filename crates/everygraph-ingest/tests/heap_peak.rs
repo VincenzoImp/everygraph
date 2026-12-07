@@ -292,6 +292,9 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
     /// The small vectors of the control flow: the runs and workers listed, the invalid
     /// keys kept as examples (at most 10.6 KiB in these builds, exploratory, #445).
     const UNRESERVED: u64 = 32 << 10;
+    /// The set of integers holds no vector of the control flow, and frees each block
+    /// before it gives its bytes back: less than a group of it (8 KiB).
+    const SET: (&str, u64) = ("id dictionary dense bitmap", 4 << 10);
 
     if cfg!(miri) {
         return;
@@ -365,7 +368,7 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
         failures.extend(
             phases
                 .iter()
-                .filter(|p| p.1 > UNRESERVED)
+                .filter(|p| p.1 > if p.0 == SET.0 { SET.1 } else { UNRESERVED })
                 .map(|p| format!("{name}: {} B beyond the ledger in {:?}", p.1, p.0)),
         );
     }
@@ -493,14 +496,24 @@ fn a_dictionary_above_2_26_keys_builds_and_searches_by_prefix() {
     assert!(index_heap <= index_reserved + (4 << 10));
 }
 
-/// A zstd frame (RFC 8878 § 3.1.1) holding `text` in one raw block, with a window
-/// descriptor of 128 MiB (`0x88`: exponent 17, mantissa 0), the most `ruzstd` accepts.
-fn frame_with_a_large_window(text: &[u8]) -> Vec<u8> {
-    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x88];
-    let header = 1 | (u32::try_from(text.len()).unwrap() << 3);
-    frame.extend_from_slice(&header.to_le_bytes()[..3]);
-    frame.extend_from_slice(text);
+/// A zstd frame (RFC 8878 § 3.1.1) holding `text` in raw blocks of 128 KiB, with the
+/// window descriptor `window` (exponent `window >> 3` above 2^10, mantissa `window & 7`).
+fn raw_frame(window: u8, text: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, window];
+    let blocks: Vec<&[u8]> = text.chunks(128 << 10).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        let last = u32::from(i + 1 == blocks.len());
+        let header = last | (u32::try_from(block.len()).unwrap() << 3);
+        frame.extend_from_slice(&header.to_le_bytes()[..3]);
+        frame.extend_from_slice(block);
+    }
     frame
+}
+
+/// A zstd frame holding `text` with a window of 128 MiB (`0x88`), the most `ruzstd`
+/// accepts.
+fn frame_with_a_large_window(text: &[u8]) -> Vec<u8> {
+    raw_frame(0x88, text)
 }
 
 /// Bytes the heap gained at its peak while `f` ran.
@@ -563,14 +576,17 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
 /// The sample a text's layout is settled from is held within the ledger that
 /// `TextReader::open_within` is given: 64 KiB for short lines; for rows of 700 kB, or one
 /// row and line ends, two of the longest lines, with the sample before it while it is
-/// copied; and for gzip and zstd of the same, what the source is read through. A ledger
-/// one byte below what the open took refuses it, and the open gives back all it took.
+/// copied; and for gzip and zstd of the same, what the source is read through: the
+/// header of a gzip member with its longest fields, and the window of each zstd frame
+/// the sample reaches (a frame of 1 KiB, then one of 8 MiB). A ledger one byte below
+/// what the open took refuses it, and the open gives back all it took, but the names of
+/// a header of 500,000 columns, which the reader keeps.
 #[test]
 fn the_layout_sample_of_a_text_stays_within_its_ledger() {
     use everygraph_core::{Memory, MemorySource, Pages};
     use everygraph_ingest::text::{TextError, TextOptions, TextReader};
-    use flate2::Compression;
     use flate2::write::GzEncoder;
+    use flate2::{Compression, GzBuilder};
     use std::io::Write;
 
     /// The small vectors of the layout found: the names of a header's columns.
@@ -595,7 +611,24 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
             ruzstd::encoding::CompressionLevel::Fastest,
         )
     };
+    let long_header = {
+        let longest = |b: u8| vec![b; usize::from(u16::MAX)];
+        let mut encoder = GzBuilder::new()
+            .extra(longest(7))
+            .filename(longest(b'n'))
+            .comment(longest(b'c'))
+            .write(Vec::new(), Compression::fast());
+        encoder.write_all(long.as_bytes()).unwrap();
+        encoder.finish().unwrap()
+    };
+    // A header of 500,000 names, the edge from the first column to the last, and two
+    // rows of as many fields: the reader keeps the names of the two columns used.
+    let header = format!("from,{}to\n", "a,".repeat(499_998));
+    let line = |field: &str| format!("{}{field}\n", format!("{field},").repeat(499_999));
+    let wide = [header, line("7"), line("7")].concat();
+    let two_windows = [raw_frame(0x00, b"1 2\n"), raw_frame(0x68, long.as_bytes())].concat();
     let cases = [
+        ("a header of many columns", wide.into_bytes(), 0),
         ("short lines", short.clone().into_bytes(), (64 << 10) + 1),
         ("long lines", long.clone().into_bytes(), (3 << 20) + 2),
         // One row in the sample at its largest: the layout keeps no list of its lines
@@ -605,6 +638,8 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
         ("gzip, long lines", gzip(&long), 0),
         ("zstd, short lines", zstd(&short), 0),
         ("zstd, long lines", zstd(&long), 0),
+        ("zstd, a small window then a large one", two_windows, 0),
+        ("gzip, the longest header fields", long_header, 0),
     ];
     for (name, bytes, exact) in cases {
         let open = |limit: Option<u64>| {
@@ -618,20 +653,31 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
             );
             let phases = counting::untracked_by_phase();
             assert_eq!(ledger.budget().used(), 0, "{name}");
-            (opened.map(|_| ()), ledger.budget().peak(), phases)
+            (opened, ledger.budget().peak(), phases)
         };
         let (opened, peak, phases) = open(None);
-        opened.unwrap();
+        // The names of a header, which the reader keeps once its reservation is given
+        // back.
+        let kept = opened.unwrap().layout().header.as_ref().map_or(0, |names| {
+            names.capacity() * size_of::<String>()
+                + names.iter().map(String::capacity).sum::<usize>()
+        });
         #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
         {
-            eprintln!("{name}: ledger peak {peak} B, beyond the ledger by phase {phases:?}");
+            eprintln!(
+                "{name}: ledger peak {peak} B, beyond the ledger by phase {phases:?}, kept {kept} B"
+            );
         }
         for (phase, beyond) in phases {
             assert!(
-                beyond <= UNRESERVED,
+                beyond <= UNRESERVED + widen(kept),
                 "{name}: {beyond} B beyond the ledger in {phase:?}"
             );
         }
+        assert!(
+            widen(kept) <= peak,
+            "{name}: the names kept were not reserved"
+        );
         if exact > 0 {
             assert_eq!(peak, exact, "{name}");
         }
@@ -641,6 +687,37 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
             "{name}"
         );
     }
+}
+
+/// A block is parsed in the buffers made for it, whatever its lines
+/// (`TextReader::read_block_into`): a line of 200,000 fields keeps the fields up to the
+/// highest column used, not a place for each (4.8 MB a line).
+#[test]
+fn a_line_of_many_fields_is_parsed_in_the_buffers_of_its_block() {
+    use everygraph_core::{MemorySource, Pages};
+    use everygraph_ingest::text::{TextOptions, TextReader};
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    let row: Vec<String> = (0..200_000).map(|i| (i % 10).to_string()).collect();
+    let row = row.join(" ");
+    let text = format!("{row}\n{row}\n{row}\n");
+    let reader =
+        TextReader::open(MemorySource::new(text.as_bytes()), &TextOptions::default()).unwrap();
+    let mut buffers = reader.block_buffers(Pages::HEAP);
+    let mut rows = 0;
+    let heap = peak_of(|| {
+        for block in 0..reader.blocks().unwrap().unwrap() {
+            let mut pieces = reader.read_block_into(block, &mut buffers).unwrap();
+            while let Some(batch) = pieces.next() {
+                rows += batch.len();
+            }
+        }
+    });
+    assert_eq!(rows, 3);
+    assert!(heap < 4 << 10, "{heap} bytes beyond the buffers");
 }
 
 /// The tallies of a first pass hold no more heap than the plan counts for them

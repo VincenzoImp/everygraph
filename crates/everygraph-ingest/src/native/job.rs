@@ -29,11 +29,11 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, UNIX_EPOCH};
 
 use everygraph_core::{ByteSink, ByteSource, Memory, MemoryKind, widen};
 use everygraph_format::container::{Container, Input};
-use everygraph_io::{FileSink, MmapSource};
+use everygraph_io::{FileSink, MmapSource, now_ns};
 use serde_json::{Map, Value, json};
 use xxhash_rust::xxh3::Xxh3;
 
@@ -425,14 +425,6 @@ struct Manifest {
     owner: Option<(String, u32)>,
 }
 
-fn now_ns() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_nanos()).ok())
-        .unwrap_or(0)
-}
-
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -482,7 +474,7 @@ impl Manifest {
             done: Vec::new(),
             budget_bytes: spec.budget_bytes,
             threads: spec.threads,
-            started: now_ns(),
+            started: now_ns().unwrap_or(0),
             stopped: None,
             owner: Some((host(), std::process::id())),
         }
@@ -865,7 +857,7 @@ impl<F: Store> Job<F> {
                 manifest.partial = partial;
             } else {
                 found.restarts.push(Restart::InputChanged);
-                manifest.started = now_ns();
+                manifest.started = now_ns().unwrap_or(0);
             }
             // The fingerprint matched: a kept partial graph that is not used is this
             // job's, and nothing else will name it (C-3).
@@ -1035,7 +1027,7 @@ impl<F: Store> Job<F> {
         state.since = Instant::now();
         state.manifest.done.push(Done {
             phase,
-            finished: now_ns(),
+            finished: now_ns().unwrap_or(0),
             elapsed_seconds,
             detail,
             layout: Map::new(),
@@ -1157,7 +1149,7 @@ impl<F: Store> Job<F> {
         state.manifest.done.retain(|d| d.phase != Phase::Reading);
         state.manifest.done.push(Done {
             phase: Phase::Reading,
-            finished: now_ns(),
+            finished: now_ns().unwrap_or(0),
             elapsed_seconds: 0.0,
             detail: reading,
             layout: Map::new(),
@@ -1302,7 +1294,7 @@ impl<F: Store> Job<F> {
             close(&self.store, &self.dir, state);
             return nothing;
         }
-        state.manifest.stopped = Some(now_ns());
+        state.manifest.stopped = Some(now_ns().unwrap_or(0));
         state.manifest.owner = None;
         if self
             .sweep(state)
