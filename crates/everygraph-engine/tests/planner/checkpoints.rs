@@ -653,7 +653,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
     let Err(RunError::Refused(r)) = out else {
         panic!("the run fits beside the copy at {smallest}");
     };
-    let beside_copy = name(&r);
+    let beside_copy = r.ways_forward[0].needs_bytes.unwrap();
     assert!(smallest + copy <= beside_copy && beside_copy < smallest + 2 * copy);
     let (mut below, mut between, mut ran, mut keeps) = (0, 0, 0, false);
     let step = (beside_copy - planned) / 48;
@@ -682,12 +682,20 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
             }
             Err(RunError::Refused(r)) => {
                 assert!(budget < beside_copy, "refused at {budget}");
-                let named = name(&r);
+                let shortfall = r.shortfall.as_ref().unwrap();
+                let named = r.ways_forward[0].needs_bytes.unwrap();
                 if budget < smallest {
+                    assert_eq!(name(&r), smallest, "at {budget}");
                     assert_eq!(named, smallest, "at {budget}");
                     below += 1;
                 } else {
+                    // A budget that works: not called the smallest, by the key or by
+                    // the way.
+                    assert_eq!(r.when, planner::When::Checkpoint);
+                    assert_eq!(shortfall.smallest_budget_bytes, None, "at {budget}");
+                    assert_eq!(r.ways_forward[0].note, planner::Note::Works(1));
                     assert_eq!(named, beside_copy, "at {budget}");
+                    assert!(json(&r.to_json())["smallest_budget_bytes"].is_null());
                     between += 1;
                 }
                 // The session dropped its copy: the ledger is at its start.

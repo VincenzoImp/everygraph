@@ -626,7 +626,7 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
     assert!(ways[0] > 0 && ways[1] > 0, "{ways:?}");
     assert!(free_now[0] > 0 && free_now[1] > 0, "{free_now:?}");
     // A container of 8 GiB with 8.1 GB free: 9 GB, the figure rounded up, is more than
-    // the container has, and was offered as "a machine with at least 9.0 GB".
+    // the container has.
     let gib = 1_u64 << 30;
     let above = message::budget_above_machine("--memory 80GB", 80 * gib, 8 * gib, 8_100_000_000, 0);
     let text = plain(&above, Surface::Command, 80);
@@ -824,7 +824,7 @@ fn the_words_of_a_refusal_come_from_its_cause() {
             [text("command"), text("python"), text("note")]
         })
         .collect();
-    let at_least = "a machine with at least 70GB of memory";
+    let at_least = "a machine with at least 70 GB of memory";
     assert_eq!(
         got,
         [

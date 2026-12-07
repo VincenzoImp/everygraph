@@ -22,7 +22,7 @@ use everygraph_core::{
     Budget, InsufficientBudget, Memory, MemoryAccountant, MemoryKind, PROCESS_RESERVE, Pages,
 };
 
-use super::{Band, Counted, Force, Held, Plan, Request, plan};
+use super::{Band, Counted, Force, Held, Note, Plan, Refusal, Request, Shortfall, Way, plan};
 use crate::run::Session;
 
 /// The ledger of a process whose budget is `budget` bytes, its buffers on `pages`. It
@@ -206,6 +206,38 @@ impl Plan {
         let mut held = self.held();
         held.retain(|h| self.reads_kept(h.rep));
         self.counted_beside(counted, held)
+    }
+
+    /// The same refused plan, whose budget is one that works and not the smallest: its
+    /// refusal names no smallest budget, and its ways say so. The refusal at a
+    /// checkpoint of a run that would fit without what its session kept beside it.
+    #[must_use]
+    pub(crate) fn works_not_smallest(mut self) -> Self {
+        if let Some(r) = self.refusal.take() {
+            let threads = self.threads.get();
+            let shortfall = r.shortfall.map(|s| Shortfall {
+                smallest_budget_bytes: None,
+                ..s
+            });
+            let ways = r.ways_forward.into_iter().map(|way| match way.note {
+                Note::Smallest { threads: on, .. } => Way {
+                    note: Note::Works(on.unwrap_or(threads)),
+                    ..way
+                },
+                _ => way,
+            });
+            let (machine, ways) = (r.machine_memory_bytes, ways.collect());
+            self.refusal = Some(Refusal::new(
+                r.error,
+                r.operation,
+                r.cause,
+                shortfall,
+                machine,
+                ways,
+                r.when,
+            ));
+        }
+        self
     }
 
     /// The plan of the run at its checkpoint with what it `counted`, beside what its

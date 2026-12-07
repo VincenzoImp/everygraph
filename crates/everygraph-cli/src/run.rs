@@ -225,15 +225,14 @@ struct Opened<'a, 'g> {
 }
 
 /// Opens the graph of `args` in `root`, the process's ledger, within `limits`, plans its
-/// call on `machine` with the budget `memory`, and gives both to `then`.
+/// call on `machine` with the budget `asked`, and gives both to `then`.
 fn planned<T>(
     args: &Args,
     machine: &Machine,
     (root, limits): (&Arc<Budget>, Limits),
-    memory: Option<(u64, Origin)>,
+    asked: Option<(u64, Origin)>,
     then: impl FnOnce(Opened<'_, '_>) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    let asked = memory;
     // The root holds the reserve itself: the process's part from the start, and each
     // call's part in its claim (`Plan::claim`), so the monitor adds none.
     let _monitor = everygraph_io::Monitor::start(Arc::clone(root), 0, true);
@@ -833,7 +832,7 @@ mod tests {
     /// names for the call, in one step: the same figure as the refusal of a budget that
     /// is typed, which then runs, and one byte less does not. The sweep takes the free
     /// memory across every threshold: below the process's part of the reserve and below
-    /// what opens the graph (the least that any budget holds, as before), up to the
+    /// what opens the graph (the least that any budget holds), up to the
     /// reserve of 16 threads (the smallest budget of the call), and above it (a default
     /// that is not 0: the call runs, or its plan is refused with the same figure). On a
     /// machine with less than that budget the way is the machine it needs.
@@ -970,9 +969,10 @@ mod tests {
         // A container that has less than the smallest budget: the machine it needs.
         let small = machine(PROCESS_RESERVE + (2 << 20), PROCESS_RESERVE + (1 << 20));
         let refused = call(&[], &small).unwrap_err();
+        let typed = everygraph_host::text::typed(smallest);
         let needs = format!(
             "a machine with at least {} of memory",
-            everygraph_host::text::typed(smallest)
+            typed.replace("MB", " MB")
         );
         assert_eq!(way(&refused), (needs.as_str(), ""), "{refused}");
         let _ = std::fs::remove_dir_all(&dir);

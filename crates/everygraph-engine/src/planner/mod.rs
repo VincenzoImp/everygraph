@@ -1146,6 +1146,24 @@ fn supplies(needs: &Needs, graph: &Graph, held: &dyn Fn(Rep) -> bool) -> Supplie
     Supplies { inn, projection }
 }
 
+/// Whether a run reads what its session keeps of `rep`: a run on `tier` that does not
+/// build its raw copy reads the copy kept; a run whose `supplies` take the in-lists or
+/// the projection from the session reads those. A kept result is served without them.
+fn reads_kept(
+    kept_result: bool,
+    (tier, builds_raw): (Tier, bool),
+    supplies: Supplies,
+    rep: Rep,
+) -> bool {
+    !kept_result
+        && match rep {
+            Rep::Raw => tier == Tier::Raw && !builds_raw,
+            Rep::InLists => supplies.inn == Some(Supply::Held),
+            Rep::Projection => supplies.projection == Some(Supply::Held),
+            Rep::Degrees | Rep::Events | Rep::Property => false,
+        }
+}
+
 /// The plan of `call` on `threads` threads within `budget`, before the refusal.
 fn choose(
     call: &Call,
@@ -1180,15 +1198,7 @@ fn choose(
     let builds_raw = |tier| tier == Tier::Raw && !usable(Rep::Raw) && !graph.kept;
     // What a run on `tier` reads of what the session keeps; the rest counts beside the
     // run when it fits, and is dropped first when it does not or is of another graph.
-    let uses = |tier, rep| {
-        !graph.kept
-            && match rep {
-                Rep::Raw => tier == Tier::Raw && !builds_raw(tier),
-                Rep::InLists => supplies.inn == Some(Supply::Held),
-                Rep::Projection => supplies.projection == Some(Supply::Held),
-                Rep::Degrees | Rep::Events | Rep::Property => false,
-            }
-    };
+    let uses = |tier, rep| reads_kept(graph.kept, (tier, builds_raw(tier)), supplies, rep);
     // Whether a run on `tier` builds `rep` first, in a stage of its own.
     let builds = |tier, rep| match rep {
         Rep::Raw => builds_raw(tier),
@@ -1707,13 +1717,8 @@ impl Plan {
     /// and the run neither reads nor drops is counted beside the run.
     #[must_use]
     pub fn reads_kept(&self, rep: Rep) -> bool {
-        !self.graph.kept
-            && match rep {
-                Rep::Raw => self.tier == Tier::Raw && !self.build_raw,
-                Rep::InLists => self.supplies.inn == Some(Supply::Held),
-                Rep::Projection => self.supplies.projection == Some(Supply::Held),
-                Rep::Degrees | Rep::Events | Rep::Property => false,
-            }
+        let tier = (self.tier, self.build_raw);
+        reads_kept(self.graph.kept, tier, self.supplies, rep)
     }
 
     /// Whether the run serves the result the file keeps instead of computing it.

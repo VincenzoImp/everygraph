@@ -491,7 +491,7 @@ impl Checkpoint for Gate<'_> {
     /// beside the run. So the refusal is that of the run alone, with the exact smallest
     /// budget. Where the run alone fits the budget, only a count above the entry's bound
     /// brought it here (statistics that lie): the refusal is that of the run beside what
-    /// was kept, a budget that works.
+    /// was kept, a budget that works, and names no smallest budget.
     fn reached(&self, counted: &[(&'static str, u64)]) -> Result<(), InsufficientBudget> {
         let mut first = false;
         let exact = self.counted.get_or_init(|| {
@@ -501,7 +501,11 @@ impl Checkpoint for Gate<'_> {
                 return beside;
             }
             let alone = self.plan.counted_alone(counted);
-            if alone.fits() { beside } else { alone }
+            if alone.fits() {
+                beside.works_not_smallest()
+            } else {
+                alone
+            }
         });
         debug_assert!(
             first || exact.counts() == Some(counted),
