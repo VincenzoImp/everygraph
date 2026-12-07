@@ -4,13 +4,12 @@
 //! admitted before any work completes, or reaches a checkpoint and is refused there with
 //! a budget that completes. Builds run as the command line runs them: planned
 //! (`planner::build`), admitted into a process ledger of their budget, and decided at
-//! their checkpoints through `planner::Checkpoint` (the cut, and the transposition's cut
-//! when the in-adjacency follows), with another call taking what the ledger has left
-//! each time the claim is lowered there.
+//! their checkpoints through `planner::Checkpoint` (the identifiers read, the cut, and the
+//! transposition's cut when the in-adjacency follows), with another call taking what the
+//! ledger has left each time the claim is lowered there.
 
 #![allow(clippy::print_stderr, reason = "the sweep prints what each input does")]
 
-use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, OnceLock};
 
@@ -20,10 +19,10 @@ use everygraph_core::{
 use everygraph_engine::planner::{self, BuildInput, Force, Machine, Origin, Request};
 use everygraph_format::container::Provenance;
 use everygraph_ingest::build::{
-    BuildOptions, Cut, Duplicates, GraphOptions, MappedRows, Progress, Sample, Silent,
+    BuildOptions, Cut, Duplicates, GraphOptions, Identifiers, MappedRows, Progress, Sample, Silent,
     Transposition, build, check,
 };
-use everygraph_ingest::hooks::open_with_chunk;
+use everygraph_ingest::hooks::{key_hash, open_with_chunk};
 use everygraph_ingest::ids::{KeyKind, MemoryScratch};
 use everygraph_ingest::text::{Header, TextOptions};
 use proptest::prelude::*;
@@ -186,13 +185,6 @@ impl Case {
             let line = format!("5000000000 1{}", columns(self.rows));
             text.extend_from_slice(line.as_bytes());
         }
-        let reader = open_with_chunk(
-            MemorySource::new(&text[..]),
-            &text_options(&text),
-            self.block,
-        )
-        .unwrap();
-        let sample = Sample::of(&reader).unwrap().unwrap();
         let graph = GraphOptions {
             directed: self.directed,
             duplicates: shape.duplicates,
@@ -203,24 +195,20 @@ impl Case {
         if matches!(self.names, Names::Text { .. }) {
             options.ids = options.ids.with_kind(KeyKind::Bytes);
         }
-        let input = BuildInput {
-            sample,
-            options,
-            python: "eg.read(\"e.txt\", ".to_owned(),
-        };
+        let input = input_of(&text, self.block, options);
         (text, input)
     }
 }
 
-/// The distinct identifiers of `text`: the first two fields of each row, past a header.
-fn distinct(text: &[u8]) -> u64 {
-    let rows = text.split(|&b| b == b'\n');
-    let names: HashSet<&[u8]> = rows
-        .filter(|row| !row.starts_with(b"source "))
-        .flat_map(|row| row.split(|&b| b == b' ').take(2))
-        .filter(|name| !name.is_empty())
-        .collect();
-    u64::try_from(names.len()).unwrap()
+/// The input the planner reads of `text`, read in blocks of `block` bytes, built with
+/// `options`.
+fn input_of(text: &[u8], block: usize, options: BuildOptions) -> BuildInput {
+    let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block).unwrap();
+    BuildInput {
+        sample: Sample::of(&reader).unwrap().unwrap(),
+        options,
+        python: "eg.read(\"e.txt\", ".to_owned(),
+    }
 }
 
 /// How a build ends.
@@ -233,6 +221,7 @@ enum Built {
     /// Refused at a checkpoint, naming this budget on its threads, called exact or not,
     /// and this one on one thread when it names one apart.
     AtCut {
+        at: At,
         needs: u64,
         exact: bool,
         one: Option<u64>,
@@ -240,6 +229,19 @@ enum Built {
     /// A reservation was refused with the build's own message, before its cut or past
     /// it.
     Failed { past_cut: bool, why: String },
+}
+
+/// The checkpoint that refused a build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    /// Once its identifiers are read: it names a budget that reaches its cut.
+    Identifiers,
+    /// Once its dictionary failed on its budget, the identifiers read: planned again with
+    /// what holds whatever they are. Identifiers chosen against the hash end here, and
+    /// others only where they fall beyond a bound of the plan.
+    Replanned,
+    /// Its cut, or the transposition's.
+    Cut,
 }
 
 /// The progress of a build that, each time its claim is lowered at a checkpoint, gives
@@ -260,6 +262,10 @@ impl Rival<'_> {
 }
 
 impl Progress for Rival<'_> {
+    fn identifiers(&self, read: &Identifiers) -> Result<(), InsufficientBudget> {
+        self.checkpoint.identifiers(read)
+    }
+
     fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
         let rows = self.checkpoint.checkpoint(cut)?;
         self.take(0);
@@ -312,7 +318,13 @@ fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u6
         (Err(_), Some(refusal)) => {
             let shortfall = refusal.shortfall.as_ref().unwrap();
             let ways = &refusal.ways_forward;
+            let identified = checkpoint.identified().is_some_and(|p| !p.fits());
             Built::AtCut {
+                at: match (checkpoint.replanned(), identified) {
+                    (true, _) => At::Replanned,
+                    (false, true) => At::Identifiers,
+                    (false, false) => At::Cut,
+                },
                 needs: shortfall.needs_bytes,
                 exact: shortfall.smallest_budget_bytes == Some(shortfall.needs_bytes),
                 one: (ways.len() == 2).then(|| ways[0].needs_bytes.unwrap()),
@@ -444,65 +456,101 @@ fn inputs() -> impl Strategy<Value = Case> {
         )
 }
 
-/// The holders a build sizes before its cut by the input's distinct identifiers: the
-/// dictionary's, the item counts, and the blocks the counting pass reads beside them.
-const PER_NODE: [&str; 8] = [
-    "id dictionary distinct keys",
-    "id dictionary write buffers",
-    "id dictionary hash function",
-    "id dictionary order bucket",
-    "id dictionary renumbering",
-    "id dictionary dense bitmap",
-    "item counts",
-    "text blocks in flight",
-];
-
-/// Whether `why` is the ledger's refusal of one of [`PER_NODE`].
-fn per_node(why: &str) -> bool {
-    let Some((needed, rest)) = why.split_once(" bytes needed for ") else {
-        return false;
-    };
-    let Some((purpose, _)) = rest.split_once(" but only ") else {
-        return false;
-    };
-    needed.parse::<u64>().is_ok() && PER_NODE.contains(&purpose)
+/// Whether `built` completed or was refused at a checkpoint, its dictionary not having
+/// failed on its budget: what a build of identifiers not chosen against the hash does.
+fn decided(built: &Built) -> bool {
+    match built {
+        Built::Done(_) => true,
+        Built::AtCut { at, .. } => *at != At::Replanned,
+        Built::Before | Built::Failed { .. } => false,
+    }
 }
 
-/// Checks that `built`, the build of `case` (`text`, sampled as `sample`) at `budget`,
-/// completed or was refused at a checkpoint. One refusal is left, a box of #711: in
-/// several blocks, before the cut, the ledger's refusal of a holder that the input's
-/// distinct identifiers size ([`PER_NODE`]) when the first block estimates fewer than
-/// there are.
-fn reaches_its_cut(
-    case: &Case,
-    (text, sample): (&[u8], &Sample),
-    budget: u64,
-    built: &Built,
-) -> Result<(), TestCaseError> {
-    match built {
-        Built::Done(_) | Built::AtCut { .. } => Ok(()),
-        Built::Failed {
-            past_cut: false,
-            why,
-        } if sample.blocks > 1 && sample.nodes < distinct(text) && per_node(why) => Ok(()),
-        other => Err(TestCaseError::fail(format!(
-            "{case:?} at {budget}: {other:?}"
-        ))),
+/// Checks that `built`, the build of `case` at `budget`, completed or was refused at a
+/// checkpoint ([`decided`]).
+fn reaches_its_cut(case: &Case, budget: u64, built: &Built) -> Result<(), TestCaseError> {
+    if decided(built) {
+        return Ok(());
     }
+    let why = format!("{case:?} at {budget}: {built:?}");
+    Err(TestCaseError::fail(why))
+}
+
+/// Follows the refusals of the build of `case` from `budget`, where it is `built`, that
+/// name a least, not an exact budget: each names a larger budget, which the build passes
+/// that checkpoint in, and completes, or is refused at a later one. Once its identifiers
+/// are read the build is refused with the least that reaches its cut; at the first cut,
+/// with an in-adjacency to follow, with the least its out-adjacency needs. The least
+/// named on one thread once the identifiers are read reaches the cut on one thread.
+/// Returns the last budget and how the build ended there.
+fn follow(
+    case: &Case,
+    input: &BuildInput,
+    text: &[u8],
+    (mut budget, mut built): (u64, Built),
+) -> Result<(u64, Built), TestCaseError> {
+    let follows = case.directed && case.in_adjacency;
+    let mut last = None;
+    while let Built::AtCut {
+        at,
+        needs,
+        exact: false,
+        one,
+    } = built
+    {
+        prop_assert!(needs > budget, "{:?} at {}: names {}", case, budget, needs);
+        if let (At::Identifiers, Some(one)) = (at, one) {
+            let alone = gated(text, case.block, input, 1, one);
+            reaches_its_cut(case, one, &alone)?;
+            prop_assert!(
+                !matches!(
+                    alone,
+                    Built::AtCut {
+                        at: At::Identifiers,
+                        ..
+                    }
+                ),
+                "{:?} on 1 thread at {}: {:?}",
+                case,
+                one,
+                alone
+            );
+        }
+        prop_assert!(
+            at == At::Identifiers || follows,
+            "{:?} at {}: not exact",
+            case,
+            budget
+        );
+        prop_assert!(
+            last.is_none_or(|l| l == At::Identifiers && at == At::Cut),
+            "{:?} at {}: {:?} after {:?}",
+            case,
+            budget,
+            at,
+            last
+        );
+        last = Some(at);
+        budget = needs;
+        built = gated(text, case.block, input, case.cores, budget);
+        reaches_its_cut(case, budget, &built)?;
+    }
+    Ok((budget, built))
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases(8)))]
 
     /// Every budget the plan of a build admits or names completes (P-15, P-22). One byte
-    /// below the least it admits, it is refused before any work; at that least it does
-    /// not fail before its cut ([`reaches_its_cut`]): it completes, or a checkpoint
-    /// refuses it and names a budget. With an in-adjacency to follow, the first cut names
-    /// the out-adjacency's least, not called exact: there the build completes or the
-    /// transposition's cut refuses it with an exact budget. The exact budget, and any
-    /// larger one, completes, and so does the budget named on one thread; a byte below
-    /// it, the same checkpoint refuses it again and names the same budget. Every build
-    /// that completes makes the bytes of a build with no limit.
+    /// below the least it admits, it is refused before any work; at that least no
+    /// reservation fails ([`reaches_its_cut`]): it completes, or a checkpoint refuses it
+    /// and names a budget. A refusal once the identifiers are read names a budget that
+    /// reaches the cut, and with an in-adjacency to follow the first cut names the
+    /// out-adjacency's least, neither called exact: there the build completes or a later
+    /// checkpoint refuses it ([`follow`]), up to an exact budget. The exact budget, and
+    /// any larger one, completes, and so does the budget named on one thread; a byte
+    /// below it, the same checkpoint refuses it again and names the same budget. Every
+    /// build that completes makes the bytes of a build with no limit.
     #[test]
     fn every_budget_a_build_admits_or_names_completes(
         case in inputs(),
@@ -510,10 +558,8 @@ proptest! {
     ) {
         let (text, input) = case.input();
         let (block, cores) = (case.block, case.cores);
-        let follows = case.directed && case.in_adjacency;
         let least = admitted_least(&input, cores);
         prop_assert_eq!(gated(&text, block, &input, cores, least - 1), Built::Before);
-        let sampled = (&text[..], &input.sample);
         let unlimited = unlimited(&text, block, &input, cores);
         let done = |budget: u64, built: Built| match built {
             Built::Done(bytes) => {
@@ -523,25 +569,17 @@ proptest! {
             other => Err(TestCaseError::fail(format!("{case:?} at {budget}: {other:?}"))),
         };
         let at = gated(&text, block, &input, cores, least);
-        reaches_its_cut(&case, sampled, least, &at)?;
-        let (needs, one) = match at {
-            Built::AtCut { needs, exact: false, .. } => {
-                prop_assert!(follows, "{:?} at {}: not exact", case, least);
-                match gated(&text, block, &input, cores, needs) {
-                    Built::AtCut { needs: then, exact: true, one } => (then, one),
-                    built => return done(needs, built),
-                }
-            }
-            Built::AtCut { needs, exact: true, one } => (needs, one),
-            Built::Done(_) => return done(least, at),
-            Built::Failed { .. } | Built::Before => return Ok(()),
+        reaches_its_cut(&case, least, &at)?;
+        let (needs, one) = match follow(&case, &input, &text, (least, at))? {
+            (_, Built::AtCut { needs, exact: true, one, .. }) => (needs, one),
+            (budget, built) => return done(budget, built),
         };
         for budget in [needs, needs + above] {
             done(budget, gated(&text, block, &input, cores, budget))?;
         }
         let below = gated(&text, block, &input, cores, needs - 1);
         prop_assert!(
-            matches!(below, Built::AtCut { needs: n, exact: true, .. } if n == needs),
+            matches!(below, Built::AtCut { needs: n, exact: true, at: At::Cut, .. } if n == needs),
             "{:?} at {}: {:?}", case, needs - 1, below
         );
         if let Some(one) = one {
@@ -590,10 +628,220 @@ fn builds_reach_their_cut_at_the_least_they_are_admitted_in() {
         let (text, input) = c.input();
         let least = admitted_least(&input, c.cores);
         let at = gated(&text, c.block, &input, c.cores, least);
+        assert!(decided(&at), "{c:?} at {least}: {at:?}");
+    }
+}
+
+/// A build whose first block counts far fewer identifiers than the input has is decided
+/// once its identifiers are read, before its dictionary is built: refused there with the
+/// least that reaches its cut, where it completes or is refused with an exact budget that
+/// completes. Admitted at their least on the first block's count, these inputs were
+/// refused inside the dictionary's passes ("id dictionary distinct keys"): text whose
+/// first rows name long identifiers (9,345 rows, 139 blocks, 340 identifiers estimated of
+/// 9,212), and plain text in 9 blocks (19,382 estimated of 20,487).
+#[test]
+fn a_build_whose_first_block_undercounts_its_identifiers_is_decided_once_they_are_read() {
+    let long_first = Case {
+        rows: 9_345,
+        nodes: 165_989,
+        block: 32_941,
+        directed: true,
+        in_adjacency: false,
+        names: Names::Text {
+            long: 4_781,
+            pad: 464,
+        },
+        shape: Shape {
+            time: true,
+            duplicates: Duplicates::Sum,
+            hubs: Some(Hubs::Out),
+            ..Shape::PLAIN
+        },
+        cores: 2,
+    };
+    let plain = Case {
+        rows: 15_151,
+        nodes: 36_267,
+        block: 22_562,
+        directed: false,
+        in_adjacency: true,
+        names: Names::TEXT,
+        shape: Shape {
+            duplicates: Duplicates::Collapse,
+            ..Shape::PLAIN
+        },
+        cores: 3,
+    };
+    for c in [long_first, plain] {
+        let (text, input) = c.input();
+        let least = admitted_least(&input, c.cores);
+        let at = gated(&text, c.block, &input, c.cores, least);
         assert!(
-            matches!(at, Built::Done(_) | Built::AtCut { .. }),
+            matches!(
+                at,
+                Built::AtCut {
+                    at: At::Identifiers,
+                    exact: false,
+                    ..
+                }
+            ),
             "{c:?} at {least}: {at:?}"
         );
+        let (budget, built) = follow(&c, &input, &text, (least, at)).unwrap();
+        let budget = match built {
+            Built::AtCut {
+                needs, exact: true, ..
+            } => needs,
+            _ => budget,
+        };
+        let done = gated(&text, c.block, &input, c.cores, budget);
+        assert!(
+            done == Built::Done(unlimited(&text, c.block, &input, c.cores)),
+            "{c:?} at {budget}: {done:?}"
+        );
+    }
+}
+
+/// The checkpoints that refuse the builds of `text`, text identifiers read in blocks of
+/// `block` bytes on `cores` threads, from the least they are admitted in: each budget a
+/// checkpoint names is larger and is built in turn, and the last completes with the bytes
+/// of a build with no limit.
+fn refused_from_its_least(text: &[u8], block: usize, cores: usize) -> Vec<At> {
+    let mut options = BuildOptions::new(GraphOptions::default(), threads(1));
+    options.ids = options.ids.with_kind(KeyKind::Bytes);
+    let input = input_of(text, block, options);
+    let mut budget = admitted_least(&input, cores);
+    let mut refused = Vec::new();
+    while refused.len() < 4 {
+        match gated(text, block, &input, cores, budget) {
+            Built::Done(bytes) => {
+                eprintln!("at {budget}: done");
+                assert!(
+                    bytes == unlimited(text, block, &input, cores),
+                    "at {budget}"
+                );
+                return refused;
+            }
+            Built::AtCut { at, needs, .. } if needs > budget => {
+                eprintln!("at {budget}: {at:?} names {needs}");
+                refused.push(at);
+                budget = needs;
+            }
+            other => panic!("at {budget}: {other:?}"),
+        }
+    }
+    panic!("no budget named completes: {refused:?}");
+}
+
+/// Text of 300,000 identifiers `<prefix><i>`, one in 700 of them 60,000 bytes long (429):
+/// 100 short ones, then the long ones, then the rest, each in two rows.
+fn rare_long(prefix: &str) -> Vec<u8> {
+    let long = |i: &u64| i.is_multiple_of(700);
+    let all = 0..300_000_u64;
+    let short = all.clone().filter(|i| !long(i));
+    let order = (short.clone().take(100))
+        .chain(all.filter(long))
+        .chain(short.skip(100));
+    let keys: Vec<Vec<u8>> = order
+        .map(|i| {
+            let mut key = format!("{prefix}{i}").into_bytes();
+            if long(&i) {
+                key.resize(60_000, b'x');
+            }
+            key
+        })
+        .collect();
+    let mut text = Vec::new();
+    for pair in keys.windows(2) {
+        text.extend_from_slice(&pair.join(&b' '));
+        text.push(b'\n');
+    }
+    text
+}
+
+/// Identifiers not chosen against the hash complete at the budget named once they are
+/// read, and their dictionary never fails on its budget: a sketch of 4,096 identifiers
+/// keeps 6 of 429 long ones among 300,000 on average, and none with these prefixes (about one
+/// input in 350). The long ones come together in the identifiers' order, in one bucket
+/// of the dictionary's order, which holds them all: where a bin with none kept counts
+/// 4 in 4,096 of the identifiers, 317, the dictionary fails at the budget named
+/// ("57213970 bytes needed for id dictionary order bucket"). In blocks of 1 MiB on 2
+/// threads.
+#[test]
+fn long_identifiers_a_sketch_keeps_none_of_complete_at_the_budget_named() {
+    for prefix in ["n24_", "n468_"] {
+        let refused = refused_from_its_least(&rare_long(prefix), 1 << 20, 2);
+        assert_eq!(refused, [At::Identifiers], "{prefix}");
+    }
+}
+
+/// Text whose first block of 64 KiB names 2 identifiers (`a b` repeated), then the
+/// identifiers `k<i>` of `0..n` that `keep` keeps, `len(i)` bytes long, in rows of two.
+fn after_two(n: u64, len: impl Fn(u64) -> usize, keep: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+    let mut text = b"a b\n".repeat(16 << 10);
+    let mut row = Vec::new();
+    for i in 0..n {
+        let mut key = format!("k{i}").into_bytes();
+        key.resize(len(i).max(key.len()), b'x');
+        if keep(&key) {
+            row.push(key);
+        }
+        if row.len() == 2 {
+            text.extend_from_slice(&row.join(&b' '));
+            text.push(b'\n');
+            row.clear();
+        }
+    }
+    text
+}
+
+/// Identifiers chosen against the dictionary's hash with seed 0, whose first block names
+/// 2, end in a refusal at a checkpoint, and each budget named completes (2 threads,
+/// blocks of 64 KiB). A sketch that disagrees with its sample is read again with the
+/// next seed, and the build is decided once its identifiers are read, as any other:
+/// (a) 150,000 identifiers, those whose hash has its top bit set, which the sketch
+/// counts as 8,478; (b) 300,000, one in six of 1,000 bytes and those whose hash is in
+/// the lowest 1/32 left out, so that no long one is in the sketch. (c) 400,000, those
+/// whose hash has its top bit set with seeds 0 to 2: every seed disagrees, and the build
+/// is planned from the identifiers read, wherever they fall, and built with seed 3.
+/// (d) 230,000 against both halves of the hash: of those whose hash is below 2^61 the
+/// first 6,000, of the others those the sample leaves out. The sketch counts a quarter
+/// of them and agrees with its sample; the dictionary then fails on its budget, and the
+/// build is planned again from the identifiers read, wherever they fall: the one refusal
+/// of that kind, and the budget it names completes.
+#[test]
+fn identifiers_chosen_against_the_hash_complete_at_a_budget_named() {
+    let hi = |key: &[u8], seed| key_hash(key, seed).0;
+    let top = after_two(150_000, |_| 0, |k| hi(k, 0) >> 63 == 1);
+    let len = |i: u64| if i.is_multiple_of(6) { 1_000 } else { 0 };
+    let long_hidden = after_two(300_000, len, |k| k.len() < 1_000 || hi(k, 0) >> 59 != 0);
+    let every_seed = after_two(
+        400_000,
+        |_| 0,
+        |k| (0..3).all(|seed| hi(k, seed) >> 63 == 1),
+    );
+    let low = std::cell::Cell::new(0);
+    let both_halves = after_two(
+        230_000,
+        |_| 0,
+        |k| {
+            let (hi, lo) = key_hash(k, 0);
+            if hi >> 61 == 0 {
+                low.set(low.get() + 1);
+                low.get() <= 6_000
+            } else {
+                lo.trailing_zeros() < 10
+            }
+        },
+    );
+    let decided = [At::Identifiers];
+    for (text, refused) in [
+        (top, &decided[..]),
+        (long_hidden, &decided[..]),
+        (every_seed, &decided[..]),
+        (both_halves, &[At::Identifiers, At::Replanned][..]),
+    ] {
+        assert_eq!(refused_from_its_least(&text, 64 << 10, 2), refused);
     }
 }
 
@@ -674,14 +922,19 @@ fn sweep_at_the_admitted_least() {
         let least = admitted_least(&input, c.cores);
         let mut budget = least;
         let mut what = String::new();
-        for _ in 0..3 {
+        for _ in 0..4 {
             match gated(&text, c.block, &input, c.cores, budget) {
                 Built::Done(_) => {
                     what.push_str("done");
                     break;
                 }
-                Built::AtCut { needs, exact, one } => {
-                    what.push_str(&format!("at cut {needs} exact {exact} one {one:?}; "));
+                Built::AtCut {
+                    at,
+                    needs,
+                    exact,
+                    one,
+                } => {
+                    what.push_str(&format!("at {at:?} {needs} exact {exact} one {one:?}; "));
                     budget = needs;
                 }
                 Built::Failed { past_cut, why } => {

@@ -16,7 +16,8 @@ use super::lists::{INDEX_BYTES, batch_bytes, list_buffers};
 use super::rows::{ItemCounts, cache_bytes_per_row, keeps_rows};
 use super::{BuildOptions, SLACK_SHIFT, TUNING, Tuning};
 use crate::ids::{
-    KeyKind, KeyLengths, Working, bitmap_limit, bitmap_tried, resident_least, working_for,
+    Collected, KeyKind, KeyLengths, Working, bitmap_limit, bitmap_tried, resident_least,
+    working_for,
 };
 use crate::text::{Ids, TextError, TextReader};
 
@@ -371,6 +372,83 @@ impl Shape {
 /// left to sort them are not known before the out-adjacency is built.
 #[must_use]
 pub fn needs(sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds {
+    staged(sample, options, ledger, None)
+}
+
+/// What a build found when it read its input, its first checkpoint
+/// (`docs/ux-contract.md` P-22): its rows, and what the dictionary's read collected of
+/// its distinct identifiers before the dictionary is built. From these its holders up to
+/// its cut are bounded, by the rules the build applies for any budget
+/// ([`needs`](Self::needs)).
+#[derive(Clone, Copy, Debug)]
+pub struct Identifiers {
+    pub(super) keys: Collected,
+    pub(super) rows: u64,
+    pub(super) available: u64,
+}
+
+impl Identifiers {
+    /// The input's distinct identifiers: exact, a likelihood bound four standard
+    /// deviations above, or every identifier read ([`Collected::keys`]).
+    #[must_use]
+    pub fn nodes(&self) -> u64 {
+        self.keys.keys()
+    }
+
+    /// Bytes free in the build's ledger now.
+    #[must_use]
+    pub fn available(&self) -> u64 {
+        self.available
+    }
+
+    /// What the build of this input, sampled as `sample`, holds with `options` within a
+    /// ledger of `ledger` bytes, stage by stage, as [`needs`](crate::build::needs()) but
+    /// from what its read found: its rows, and its distinct identifiers and their
+    /// lengths, which size the dictionary's passes from here and its resident part, the
+    /// item counts and the index. A sample that was the whole input gives them exactly.
+    /// The blocks the dictionary read are given back.
+    #[must_use]
+    pub fn needs(&self, sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds {
+        let keys = if sample.blocks <= 1 {
+            self.keys.with(sample.nodes, lengths(sample, options))
+        } else {
+            self.keys
+        };
+        let (resident, building) = keys.needs();
+        let read = Sample {
+            rows: self.rows,
+            nodes: keys.keys(),
+            ..*sample
+        };
+        staged(&read, options, ledger, Some(Found { resident, building }))
+    }
+}
+
+/// The lengths of the identifiers of `sample`, normalized: text identifiers may be found
+/// to be integers, of 8 bytes.
+fn lengths(sample: &Sample, options: &BuildOptions) -> KeyLengths {
+    if options.ids.kind == Some(KeyKind::Bytes) {
+        sample.lengths
+    } else {
+        sample.lengths.at_least(8)
+    }
+}
+
+/// What the dictionary of an input that was read holds once built, and the least its
+/// passes need from there.
+#[derive(Clone, Copy, Debug)]
+struct Found {
+    resident: u64,
+    building: u64,
+}
+
+/// [`needs`], before the read, or with what it `found`.
+fn staged(
+    sample: &Sample,
+    options: &BuildOptions,
+    ledger: u64,
+    found: Option<Found>,
+) -> BuildNeeds {
     let sizes = if sample.edge_columns {
         // At most four stored columns (`duplicates="sum"` with a weight and a time).
         Sizes::of::<Tagged>(true, 4)
@@ -390,27 +468,47 @@ pub fn needs(sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds
     let nodes = sample.nodes;
     let integers = options.ids.kind != Some(KeyKind::Bytes);
     let largest = sample.largest.filter(|_| integers);
+    // Before the read, the holders that grow with the nodes have no bound.
+    let per_node = match found {
+        Some(_) => BuildNeed::exact,
+        None => BuildNeed::per_node,
+    };
     // The sample is the input when it is the only block.
-    let resident = resident_least(nodes, largest, sample.blocks <= 1);
-    let dictionary = BuildNeed::per_node(RESIDENT, resident);
+    let resident = found.map_or_else(
+        || resident_least(nodes, largest, sample.blocks <= 1),
+        |f| f.resident,
+    );
+    let dictionary = per_node(RESIDENT, resident);
     let digests = sample.blocks.saturating_mul(8);
     let counts = ItemCounts::bytes_for(nodes, directed);
-    let index = BuildNeed::per_node(INDEX, nodes.saturating_mul(INDEX_BYTES));
+    let index = per_node(INDEX, nodes.saturating_mul(INDEX_BYTES));
     let beside = digests + resident + shape.reading(threads, sizes) + counts;
     let mapped = shape.mapped(sizes, ledger.saturating_sub(beside));
-    let read = shape.sets(threads).saturating_mul(shape.set(0));
-    // Text identifiers may be found to be integers, of 8 bytes once normalized; only
-    // those are first collected in a bitmap.
-    let lengths = if integers {
-        sample.lengths.at_least(8)
-    } else {
-        sample.lengths
-    };
+    // Only integer identifiers are first collected in a bitmap.
     let tried = if integers { sample.bitmap } else { 0 };
-    let built = working_for(&lengths, largest, tried, sample.blocks <= 1);
+    let (read, working) = match found {
+        // The blocks read are given back.
+        Some(f) => (0, f.building),
+        None => {
+            let read = shape.sets(threads).saturating_mul(shape.set(0));
+            let lengths = lengths(sample, options);
+            let built = working_for(
+                &lengths,
+                largest,
+                tried,
+                sample.blocks <= 1,
+                options.ids.layout,
+                false,
+            );
+            (
+                read,
+                built.collecting.max(built.building.saturating_sub(read)),
+            )
+        }
+    };
     let working = BuildNeed {
         name: RESIDENT,
-        least: built.collecting.max(built.building.saturating_sub(read)),
+        least: working,
         most: None,
         elastic: true,
     };
@@ -426,7 +524,7 @@ pub fn needs(sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds
             mapped: [mapped; 2],
         },
     );
-    counting.needs.push(BuildNeed::per_node(COUNTS, counts));
+    counting.needs.push(per_node(COUNTS, counts));
     counting.arrays += 2;
     let items = sample.rows.saturating_mul(if directed { 1 } else { 2 });
     let working_bytes = items.saturating_mul(sizes.costs.item);

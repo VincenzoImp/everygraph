@@ -78,7 +78,8 @@ use crate::text::{IdType, Layout as TextLayout, OnInvalid, TextError, TextReader
 use columns::{FromRow, Out, Tagged};
 use lists::{BeforeCut, Context, Names, Written, fill_lists, write_lists};
 pub use needs::{
-    BuildNeed, BuildNeeds, BuildStage, Cut, ITEMS, MappedRows, Sample, needs, resident_bytes,
+    BuildNeed, BuildNeeds, BuildStage, Cut, ITEMS, Identifiers, MappedRows, Sample, needs,
+    resident_bytes,
 };
 use rows::{InFlight, Rows, TextKeys};
 pub use transpose::{Transposition, add_in_adjacency};
@@ -270,6 +271,24 @@ pub trait Progress: Sync {
     /// Asked before a phase ends, since what follows keeps the phase's result. A caller
     /// that takes each event as it is sent has nothing to do.
     fn settle(&self) {}
+
+    /// The build has read its input and collected its distinct identifiers, its first
+    /// checkpoint (`docs/ux-contract.md` P-22): it has found what `read` gives, and holds
+    /// nothing yet that depends on them beyond what it held to collect them. Called once,
+    /// during [`Phase::Identifiers`], before the dictionary is built; and once more, with
+    /// figures that hold whatever the identifiers, when the dictionary then fails on its
+    /// budget after `read` gave figures that rest on the identifiers' hashes
+    /// ([`crate::ids::Collected::likely`]): its refusal then ends the build in place of
+    /// that failure.
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the build does not reach its cut in its budget with
+    /// what it found: it ends with [`BuildError::Budget`], having reserved nothing more.
+    fn identifiers(&self, read: &Identifiers) -> Result<(), InsufficientBudget> {
+        let _ = read;
+        Ok(())
+    }
 
     /// The build is at its cut, its checkpoint (`docs/ux-contract.md` P-22): it has
     /// counted what `cut` gives, and holds nothing yet that depends on its budget beyond

@@ -114,3 +114,11 @@ pub fn parquet_with_step<S: ByteSource + Send + Sync + 'static>(
 ) -> ParquetReader<S> {
     reader.with_step(step)
 }
+
+/// The halves of the hash a dictionary gives a normalized key with seed `seed`:
+/// `(hi, lo)`. Tests choose keys against it.
+#[must_use]
+pub fn key_hash(key: &[u8], seed: u64) -> (u64, u64) {
+    let h = crate::ids::hash::KeyHash::of(key, seed);
+    (h.hi, h.lo)
+}

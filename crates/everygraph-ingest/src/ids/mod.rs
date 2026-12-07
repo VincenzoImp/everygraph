@@ -171,7 +171,7 @@
 mod build;
 mod dense;
 mod dict;
-mod hash;
+pub(crate) mod hash;
 mod kind;
 mod lengths;
 mod mphf;
@@ -185,8 +185,8 @@ use std::fmt;
 use everygraph_core::{InsufficientBudget, NodeId, ReadError};
 
 pub use build::{
-    Added, BuildOptions, Built, Collector, Distinct, InvalidKey, InvalidKeys, KeySource, Worker,
-    build_dictionary,
+    Added, BuildOptions, Built, Collected, Collector, Distinct, InvalidKey, InvalidKeys, KeySource,
+    Worker, build_dictionary,
 };
 pub(crate) use build::{Working, bitmap_limit};
 pub use dict::{Dictionary, SECTION_NAMES};
@@ -264,8 +264,11 @@ pub enum DictionaryError {
     /// A part of the hash function could not be solved; [`build_dictionary`] retries
     /// with another seed.
     Unsolvable,
-    /// Every hash seed tried met a collision or an unsolvable part (never seen; possible
-    /// only with crafted input).
+    /// The keys' hashes put far more of them in one unit of phase B than its share,
+    /// which the budget is planned for; [`build_dictionary`] retries with another seed.
+    Uneven,
+    /// Every hash seed tried met a collision, an unsolvable part or an uneven unit
+    /// (never seen; possible only with crafted input).
     NoHashFunction {
         /// Seeds tried.
         seeds: u64,
@@ -303,6 +306,10 @@ impl fmt::Display for DictionaryError {
                 write!(f, "two different identifiers have the same 128-bit hash")
             }
             Self::Unsolvable => write!(f, "a part of the hash function could not be solved"),
+            Self::Uneven => write!(
+                f,
+                "the identifiers' hashes fall unevenly across the hash function"
+            ),
             Self::NoHashFunction { seeds } => write!(
                 f,
                 "no hash function found for these identifiers after {seeds} seeds (crafted input?)"

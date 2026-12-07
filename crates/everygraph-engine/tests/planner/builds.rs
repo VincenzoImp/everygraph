@@ -143,7 +143,8 @@ enum Built {
     Done(Vec<u8>),
     /// Refused before any work.
     Before,
-    /// Refused at a checkpoint: its cut, or the transposition's.
+    /// Refused at a checkpoint: once its identifiers are read, its cut, or the
+    /// transposition's.
     AtCut(Named),
     /// A reservation was refused before the cut.
     Failed(String),
@@ -154,6 +155,9 @@ enum Built {
 /// What a refusal at a checkpoint names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Named {
+    /// Whether the build was refused once its identifiers were read, naming the least
+    /// that reaches its cut.
+    identifiers: bool,
     /// The budget it names on the build's threads.
     needs: u64,
     /// Whether that budget is the exact smallest (`smallest_budget_bytes`).
@@ -183,6 +187,13 @@ impl Rival<'_> {
 }
 
 impl everygraph_ingest::build::Progress for Rival<'_> {
+    fn identifiers(
+        &self,
+        read: &everygraph_ingest::build::Identifiers,
+    ) -> Result<(), InsufficientBudget> {
+        self.checkpoint.identifiers(read)
+    }
+
     fn checkpoint(
         &self,
         cut: &everygraph_ingest::build::Cut<'_>,
@@ -254,6 +265,10 @@ fn gated_with(
         .map(|(sink, _)| sink.into_inner())
     })
     .unwrap();
+    assert!(
+        !checkpoint.replanned(),
+        "at {budget}: the dictionary failed on its budget once the identifiers were read"
+    );
     match (built, checkpoint.refusal()) {
         (Ok(bytes), None) => Built::Done(bytes),
         (Err(_), Some(refusal)) => {
@@ -267,7 +282,13 @@ fn gated_with(
             }
             let ways = &refusal.ways_forward;
             let one = (ways.len() == 2).then(|| ways[0].needs_bytes.unwrap());
-            Built::AtCut(Named { needs, exact, one })
+            let identifiers = checkpoint.identified().is_some_and(|p| !p.fits());
+            Built::AtCut(Named {
+                identifiers,
+                needs,
+                exact,
+                one,
+            })
         }
         (Err(e), None) if rival.others[0].get().is_some() => Built::Past(e.to_string()),
         (Err(e), None) => Built::Failed(e.to_string()),
@@ -297,36 +318,6 @@ fn unlimited(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> Vec
     })
     .unwrap()
     .unwrap()
-}
-
-/// The distinct identifiers of `text`: the first two fields of each row, past a header.
-fn distinct(text: &[u8]) -> u64 {
-    let rows = text.split(|&b| b == b'\n');
-    let names: std::collections::HashSet<&[u8]> = rows
-        .filter(|row| !row.starts_with(b"source "))
-        .flat_map(|row| row.split(|&b| b == b' ').take(2))
-        .filter(|name| !name.is_empty())
-        .collect();
-    u64::try_from(names.len()).unwrap()
-}
-
-/// Whether `why` is the ledger's refusal, before the cut, of a holder that the input's
-/// distinct identifiers size: the dictionary's, the item counts, or the blocks the
-/// counting pass reads beside them.
-fn per_node(why: &str) -> bool {
-    const HOLDERS: [&str; 8] = [
-        "id dictionary distinct keys",
-        "id dictionary write buffers",
-        "id dictionary hash function",
-        "id dictionary order bucket",
-        "id dictionary renumbering",
-        "id dictionary dense bitmap",
-        "item counts",
-        "text blocks in flight",
-    ];
-    why.split_once(" bytes needed for ")
-        .and_then(|(_, rest)| rest.split_once(" but only "))
-        .is_some_and(|(purpose, _)| HOLDERS.contains(&purpose))
 }
 
 /// Cases of the build properties: a few on every pull request, more where
@@ -519,7 +510,6 @@ proptest! {
         let m = Machine { cores: threads(cores), ..machine() };
         let admitted = admitted_least(&input, cores);
         prop_assert_eq!(gated(&text, block, &input, cores, admitted - 1), Built::Before);
-        let undercounted = input.sample.blocks > 1 && input.sample.nodes < distinct(&text);
         let mut reach = admitted;
         // What the plan of what was counted says at the cut, budget by budget, and the
         // smallest budget it fits.
@@ -540,12 +530,14 @@ proptest! {
                 *swept.lock().unwrap() = (points.into_iter().map(|b| (b, at(b))).collect(), s);
             };
             match gated_with(&text, block, &input, cores, reach, &sweep) {
+                // The least that reaches the cut, which the build reaches there.
+                Built::AtCut(named) if named.identifiers => {
+                    prop_assert!(reach == admitted && named.needs > reach && !named.exact, "at {}: {:?}", reach, named);
+                    reach = named.needs;
+                }
                 Built::AtCut(named) => break Some(named),
                 Built::Done(..) => break None,
-                Built::Failed(e) => {
-                    prop_assert!(undercounted && per_node(&e), "refused before the cut at {}: {}", reach, e);
-                    reach += 1 << 16;
-                }
+                Built::Failed(e) => prop_assert!(false, "refused before the cut at {}: {}", reach, e),
                 Built::Past(e) => prop_assert!(false, "refused past the cut at {}: {}", reach, e),
                 Built::Before => prop_assert!(false, "{} admitted, then not", reach),
             }
@@ -770,18 +762,28 @@ fn a_single_block_build_completes_at_its_least_and_no_lower() {
     }
 }
 
-/// A build of `input` on `cores` threads at the smallest budget it is admitted in, which
-/// reaches its cut: what a refusal at a checkpoint names, and that budget.
+/// A build of `input` on `cores` threads at the smallest budget it is admitted in, or at
+/// the least that reaches its cut where its read names one: what a refusal at its cut
+/// names, and that budget.
 ///
 /// # Panics
 ///
-/// The build is refused before its cut, or fails.
+/// The build fails, or is refused once its identifiers are read at the least named
+/// there.
 fn first_cut(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> (Option<Named>, u64) {
-    let least = admitted_least(input, cores);
-    match gated(text, block, input, cores, least) {
-        Built::AtCut(named) => (Some(named), least),
+    let mut least = admitted_least(input, cores);
+    let mut built = gated(text, block, input, cores, least);
+    if let Built::AtCut(named) = built
+        && named.identifiers
+        && named.needs > least
+    {
+        least = named.needs;
+        built = gated(text, block, input, cores, least);
+    }
+    match built {
+        Built::AtCut(named) if !named.identifiers => (Some(named), least),
         Built::Done(..) => (None, least),
-        other => panic!("{cores} threads at the admitted least {least}: {other:?}"),
+        other => panic!("{cores} threads at {least}: {other:?}"),
     }
 }
 
@@ -872,8 +874,9 @@ fn keeps_from(
 ///   where the counting pass starts to keep the rows (between it and the next switch the
 ///   cut gives them back), and where the cut starts to keep them too (text identifiers,
 ///   directed, 4 threads; integers on 8 threads, also past the budget the refusal types);
-/// - the budget named on one thread completes on one thread: the dictionary's working
-///   set at the cut is the room it was built in (text identifiers on 4 threads);
+/// - the budget named on one thread completes on one thread, or reaches the cut there and
+///   is refused with a budget that completes: the dictionary's working set at the cut is
+///   the room it was built in (text identifiers on 4 threads);
 /// - past its cut a build has room for the largest round it loads from its spill files,
 ///   while another call holds what the cut gave back (200,000 rows on one thread, from
 ///   its smallest budget to 32 MiB above it).
@@ -935,11 +938,19 @@ fn builds_complete_at_every_budget_from_their_least() {
         done(&text, block, &input, 8, budget);
     }
 
+    // The least a refusal names on one thread completes there, or reaches the cut and
+    // is refused with an exact budget that completes.
     let block = 4096;
     let (text, input) = build_keys(40_000, 16_133, block, false, "n");
-    let (named, _) = first_cut(&text, block, &input, 4);
-    let one = named.and_then(|n| n.one).expect("a least on one thread");
-    done(&text, block, &input, 1, one);
+    let at = gated(&text, block, &input, 4, admitted_least(&input, 4));
+    let Built::AtCut(Named { one: Some(one), .. }) = at else {
+        panic!("a least on one thread: {at:?}");
+    };
+    match gated(&text, block, &input, 1, one) {
+        Built::Done(..) => {}
+        Built::AtCut(named) if named.exact => done(&text, block, &input, 1, named.needs),
+        other => panic!("1 thread at {one}: {other:?}"),
+    }
 
     // Text identifiers on one thread (a seed of the first round of #704).
     let block = 4096;
@@ -954,6 +965,55 @@ fn builds_complete_at_every_budget_from_their_least() {
     for mib in [0, 2, 4, 6, 8, 10, 12, 16, 24, 32] {
         done(&text, block, &input, 1, least + (mib << 20));
     }
+}
+
+/// A build whose first block names 2 identifiers, of an input that names 100,000, is
+/// decided once its identifiers are read, where its dictionary's passes bind: at the
+/// least it is admitted in, it is refused there with the least that reaches its cut; a
+/// byte below that least it is refused there again; at it, on 2 threads in blocks of
+/// 64 KiB, the build completes with the bytes of a build with no limit. Seeded bug: with
+/// the passes planned an eighth short from there (`building -= building / 8` in
+/// `Identifiers::needs`), the build fails inside them at the least named.
+#[test]
+fn a_build_whose_dictionary_binds_once_its_identifiers_are_read_completes_at_the_least_named() {
+    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::KeyKind;
+    let (block, cores) = (64 << 10, 2);
+    let mut text = b"a b\n".repeat(block / 4);
+    for i in (0..100_000).step_by(2) {
+        text.extend_from_slice(format!("n{i} n{}\n", i + 1).as_bytes());
+    }
+    let reader = open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block);
+    let mut options = BuildOptions::new(GraphOptions::default(), threads(1));
+    options.ids = options.ids.with_kind(KeyKind::Bytes);
+    let input = BuildInput {
+        sample: Sample::of(&reader.unwrap()).unwrap().unwrap(),
+        options,
+        python: "eg.read(\"e.txt\", ".to_owned(),
+    };
+    let least = admitted_least(&input, cores);
+    let at = gated(&text, block, &input, cores, least);
+    let Built::AtCut(Named {
+        identifiers: true,
+        needs,
+        exact: false,
+        ..
+    }) = at
+    else {
+        panic!("at {least}: {at:?}");
+    };
+    let below = gated(&text, block, &input, cores, needs - 1);
+    assert!(
+        matches!(below, Built::AtCut(Named { identifiers: true, needs: n, .. }) if n == needs),
+        "at {}: {below:?}",
+        needs - 1
+    );
+    let done = gated(&text, block, &input, cores, needs);
+    assert!(
+        done == Built::Done(unlimited(&text, block, &input, cores)),
+        "at {needs}: {done:?}"
+    );
 }
 
 /// A directed build with its in-adjacency, the default, is decided at the transposition's

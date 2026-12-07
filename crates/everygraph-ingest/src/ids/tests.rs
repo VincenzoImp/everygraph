@@ -1357,10 +1357,16 @@ fn lengths_of(keys: &[In]) -> KeyLengths {
     lengths
 }
 
+/// What the hashed form of keys of `lengths` needs at the least in the default layout,
+/// before its sample is taken.
+fn hashed_least(lengths: &KeyLengths) -> Working {
+    build::hashed_least(lengths, build::Sampled::Unknown, Layout::Split, false)
+}
+
 /// Builds the dictionary of `keys` (text, ids in first-appearance order) in exactly the
 /// least its model names.
 fn builds_in_its_least(keys: Vec<In>) -> Result<(), String> {
-    let least = build::hashed_least(&lengths_of(&keys), None);
+    let least = hashed_least(&lengths_of(&keys));
     let budget = Budget::new(least.collecting.max(least.building));
     let source = Keys {
         column: ColumnType::Utf8,
@@ -1389,19 +1395,255 @@ fn a_dictionary_whose_long_keys_come_first_builds_in_its_least() {
     }
 }
 
+/// Keys whose hashes with seed 0 all fall in the first unit of phase B, far beyond its
+/// share, are hashed again with the next seed and build in the least the model names:
+/// 150,000 keys in 8 units. With the first seed alone the unit's table did not fit
+/// ("id dictionary distinct keys").
+#[test]
+fn keys_whose_hashes_fall_in_one_unit_build_in_their_least() {
+    let n = 150_000;
+    let bits = mphf::part_bits_for(n).min(hash::FINE_BITS);
+    assert_eq!(bits, 3);
+    let keys: Vec<In> = (0_u64..)
+        .map(|i| format!("k{i}"))
+        .filter(|k| hash::top_bits(hash::KeyHash::of(k.as_bytes(), 0).hi, bits) == 0)
+        .take(usize::try_from(n).unwrap())
+        .map(text)
+        .collect();
+    assert_eq!(builds_in_its_least(keys), Ok(()));
+}
+
+/// A source of keys that records what it is told of them once collected, and refuses
+/// its budget there when `refuse` says so.
+struct Told {
+    keys: Keys,
+    told: Mutex<Vec<Collected>>,
+    refuse: fn(&Collected) -> bool,
+}
+
+impl Told {
+    fn new(keys: Vec<In>, refuse: fn(&Collected) -> bool) -> Self {
+        Self {
+            keys: Keys {
+                column: ColumnType::Utf8,
+                keys,
+                chunk: 4096,
+            },
+            told: Mutex::new(Vec::new()),
+            refuse,
+        }
+    }
+
+    /// What it was told first.
+    fn first(&self) -> Collected {
+        *self.told.lock().unwrap().first().unwrap()
+    }
+
+    /// What it was told, as (keys, likely) pairs.
+    fn told(&self) -> Vec<(u64, bool)> {
+        let told = self.told.lock().unwrap();
+        told.iter().map(|c| (c.keys(), c.likely())).collect()
+    }
+}
+
+impl KeySource for Told {
+    fn column(&self) -> ColumnType {
+        self.keys.column()
+    }
+
+    fn chunks(&self) -> usize {
+        self.keys.chunks()
+    }
+
+    fn collected(&self, keys: &Collected) -> Result<(), DictionaryError> {
+        self.told.lock().unwrap().push(*keys);
+        if (self.refuse)(keys) {
+            return Err(DictionaryError::Budget(InsufficientBudget::new(
+                "told",
+                keys.keys(),
+                0,
+            )));
+        }
+        Ok(())
+    }
+
+    fn read_chunk(
+        &self,
+        chunk: usize,
+        f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError> {
+        self.keys.read_chunk(chunk, f)
+    }
+}
+
+/// `n` text keys `k<i>` whose seed-0 hash `keep` accepts.
+fn crafted(n: usize, keep: impl Fn(hash::KeyHash) -> bool) -> Vec<In> {
+    (0_u64..)
+        .map(|i| format!("k{i}"))
+        .filter(|k| keep(hash::KeyHash::of(k.as_bytes(), 0)))
+        .take(n)
+        .map(text)
+        .collect()
+}
+
+/// A sketch whose keys were chosen against its hash disagrees with the sample, and the
+/// keys are read again with the next seed: keys whose seed-0 hash has its top bit set,
+/// which the sketch counts as 8,478 of 75,000. When every seed of the sketch disagrees
+/// (the top bit set for seeds 0 to 2 too), the source is told what holds whatever the
+/// keys, the keys read wherever they fall, and the dictionary is built with the next
+/// seed, in the least that names. Each source is told once.
+#[test]
+fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
+    let n = 75_000;
+    let top = |h: u64| h >> 63 == 1;
+    let source = Told::new(crafted(n, |h| top(h.hi)), |_| false);
+    let options = BuildOptions::default().with_kind(KeyKind::Bytes);
+    let unlimited = Budget::unlimited();
+    let built = build_dictionary(&source, &options, &unlimited, &MemoryScratch).unwrap();
+    assert_eq!(built.dictionary.len(), u32::try_from(n).unwrap());
+    let told = source.told();
+    let n = u64::try_from(n).unwrap();
+    assert!(
+        matches!(told[..], [(keys, true)] if (n..n + n * 15 / 100).contains(&keys)),
+        "{told:?}"
+    );
+    let every_seed = |k: &In| match k {
+        In::Bytes(b) => (0..3).all(|seed| top(hash::KeyHash::of(b, seed).hi)),
+        _ => false,
+    };
+    let keys: Vec<In> = crafted(4 * 15_000, |h| top(h.hi))
+        .into_iter()
+        .filter(every_seed)
+        .collect();
+    let read = u64::try_from(keys.len()).unwrap();
+    let source = Told::new(keys, |_| false);
+    build_dictionary(&source, &options, &unlimited, &MemoryScratch).unwrap();
+    assert_eq!(source.told(), [(read, false)]);
+    let sure = source.first();
+    let budget = Budget::new(sure.needs().1);
+    build_dictionary(&source, &options, &budget, &MemoryScratch).unwrap();
+}
+
+/// Keys chosen against both halves of the seed-0 hash pass the sketch's checks with a
+/// count far too low: most have a hash above 2^61 and none of them is in the sample, a
+/// few thousand spread below it. In the least the sketch's count names the dictionary
+/// fails on its budget, and the source is told again what holds whatever the keys, the
+/// keys read wherever they fall: its refusal ends the build, and in the least that
+/// names the dictionary is built, the source told the sketch's count alone.
+#[test]
+fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
+    let (many, few) = (200_000, 6_000);
+    let low = |h: hash::KeyHash| h.hi >> 61 == 0;
+    let mut keys = crafted(many, |h| !low(h) && h.lo.trailing_zeros() < 10);
+    keys.extend(crafted(few, low));
+    let read = lengths_of(&keys).keys();
+    let options = BuildOptions::default().with_kind(KeyKind::Bytes);
+    let believed = Told::new(keys.clone(), |_| false);
+    build_dictionary(&believed, &options, &Budget::unlimited(), &MemoryScratch).unwrap();
+    let sketch = believed.first();
+    assert!(
+        sketch.likely() && sketch.keys() < read / 2,
+        "{:?}",
+        believed.told()
+    );
+    let budget = Budget::new(sketch.needs().1);
+    let source = Told::new(keys.clone(), |c| !c.likely());
+    let failed = build_dictionary(&source, &options, &budget, &MemoryScratch);
+    assert!(
+        matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),
+        "{failed:?}"
+    );
+    assert_eq!(source.told(), [(sketch.keys(), true), (read, false)]);
+    let sure = source.told.lock().unwrap()[1];
+    assert!(sure.needs().1 > sketch.needs().1);
+    let source = Told::new(keys, |_| false);
+    let budget = Budget::new(sure.needs().1);
+    build_dictionary(&source, &options, &budget, &MemoryScratch).unwrap();
+    assert_eq!(source.told(), [(sketch.keys(), true)]);
+}
+
+/// Integer keys too sparse for their bitmap end in the hashed form, whose passes take
+/// them where their hashes put them: 100,000 below 2^27 chosen so that all fall in one
+/// unit of phase B and none in the sample. In the least their count names the hashed
+/// form fails on its budget, and the source is told again what holds wherever the keys
+/// fall: its refusal ends the build, and in the least that names the dictionary is
+/// built.
+#[test]
+fn sparse_integers_chosen_against_the_hash_are_planned_wherever_they_fall() {
+    let n = 100_000;
+    let hidden = |v: &u64| {
+        let h = hash::KeyHash::of(&v.to_be_bytes(), 0);
+        hash::top_bits(h.hi, 3) == 0 && h.lo.trailing_zeros() < 10
+    };
+    let keys: Vec<In> = ((0..1 << 20).map(|i| i * 80).filter(hidden).take(n))
+        .map(In::UInt)
+        .collect();
+    assert_eq!(keys.len(), n);
+    let told = |refuse| {
+        let mut source = Told::new(keys.clone(), refuse);
+        source.keys.column = ColumnType::UInt { bits: 64 };
+        source
+    };
+    let options = BuildOptions::default();
+    let believed = told(|_| false);
+    build_dictionary(&believed, &options, &Budget::unlimited(), &MemoryScratch).unwrap();
+    let exact = believed.first();
+    let n = u64::try_from(n).unwrap();
+    assert_eq!(believed.told(), [(n, true)]);
+    let source = told(|c| !c.likely());
+    let budget = Budget::new(exact.needs().1);
+    let failed = build_dictionary(&source, &options, &budget, &MemoryScratch);
+    assert!(
+        matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),
+        "{failed:?}"
+    );
+    assert_eq!(source.told(), [(n, true), (n, false)]);
+    let sure = source.told.lock().unwrap()[1];
+    let source = told(|_| false);
+    let budget = Budget::new(sure.needs().1);
+    let built = build_dictionary(&source, &options, &budget, &MemoryScratch).unwrap();
+    assert_eq!(u64::from(built.dictionary.len()), n);
+}
+
+/// A budget that does not hold the sample of the keys collected is refused with the
+/// figures of the keys read: as their hashes likely place them, then, where that plan
+/// fits, wherever they fall. 20,000 keys in the budget of one worker.
+#[test]
+fn a_build_whose_sample_does_not_fit_is_told_the_keys_read() {
+    let keys: Vec<In> = (0..20_000).map(|i| text(format!("k{i}"))).collect();
+    let options = BuildOptions::default().with_kind(KeyKind::Bytes);
+    let budget = Budget::new(hashed_least(&lengths_of(&keys)).collecting);
+    let source = Told::new(keys, |c| !c.likely());
+    let failed = build_dictionary(&source, &options, &budget, &MemoryScratch);
+    assert!(
+        matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),
+        "{failed:?}"
+    );
+    assert_eq!(source.told(), [(20_000, true), (20_000, false)]);
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(12))]
+    // The same cases in every run, after those of `proptest-regressions`.
+    #![proptest_config(ProptestConfig {
+        cases: 12,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0),
+        ..ProptestConfig::default()
+    })]
     /// A dictionary builds in the least its model names (`build::hashed_least`,
     /// `build::bitmap_least`): text keys of 1 to 15 bytes, the first `long` of them 200
-    /// bytes longer, and sparse integers (hashed), up to 200,000 keys, and dense
-    /// integers in a bitmap; the source holds no block in the budget.
+    /// bytes longer, and sparse integers (hashed), up to 200,000 keys, in both layouts,
+    /// and dense integers in a bitmap; the source holds no block in the budget.
     #[test]
     fn a_dictionary_builds_in_the_least_its_model_names(
         n in 1_u64..200_000,
         form in 0_u8..3,
         width in 1_usize..16,
         long in 0_u64..2_000,
+        layout in prop_oneof![Just(Layout::Split), Just(Layout::SlotOrdered)],
     ) {
+        let hashed_least = |lengths: &KeyLengths| {
+            build::hashed_least(lengths, build::Sampled::Unknown, layout, false)
+        };
         let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n;
         let name = |i: u64| {
             let pad = if spread(i) < long { 200 } else { 0 };
@@ -1415,14 +1657,14 @@ proptest! {
         // Text of digits may be detected as integers, of 8 bytes once normalized.
         let least = match form {
             0 => {
-                let text = build::hashed_least(&lengths_of(&keys), None);
-                let integers = build::hashed_least(&KeyLengths::uniform(n, 8), None);
+                let text = hashed_least(&lengths_of(&keys));
+                let integers = hashed_least(&KeyLengths::uniform(n, 8));
                 Working {
                     collecting: text.collecting,
                     building: text.building.max(integers.building),
                 }
             }
-            1 => build::hashed_least(&KeyLengths::uniform(n, 8), None),
+            1 => hashed_least(&KeyLengths::uniform(n, 8)),
             _ => build::bitmap_least(u32::try_from(n - 1).unwrap()),
         };
         let source = Keys { column, keys, chunk: 4096 };
@@ -1430,9 +1672,43 @@ proptest! {
         let options = BuildOptions {
             max_keys: Some(2 * n),
             dense: form == 2,
+            layout,
             ..BuildOptions::default()
         };
         let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
         prop_assert!(built.is_ok(), "{:?} in {:?}: {:?}", n, least, built.err());
+    }
+
+    /// A dictionary builds in the least named once its keys are collected
+    /// ([`Collected::needs`]: the sketch's figures, the sample taken), and in any room
+    /// above it, the source told once: text keys of 1 to 15 bytes, each read twice, up
+    /// to 200,000 of them, `long` of them up to 3,000 bytes longer, first in the order
+    /// or spread over it, in both layouts.
+    #[test]
+    fn a_dictionary_builds_in_the_least_named_once_its_keys_are_collected(
+        n in 1_u64..200_000,
+        width in 1_usize..16,
+        (long, pad, first) in (0_u64..2_000, 1_usize..3_000, any::<bool>()),
+        above in 0_u64..(64 << 20),
+        layout in prop_oneof![Just(Layout::Split), Just(Layout::SlotOrdered)],
+    ) {
+        let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n;
+        let name = |i: u64| {
+            let key = if first { i % n } else { spread(i) };
+            let pad = if key < long { pad } else { 0 };
+            text(format!("{:0>w$}", key, w = width + pad))
+        };
+        let options = BuildOptions::default().with_kind(KeyKind::Bytes).with_layout(layout);
+        let source = Told::new((0..2 * n).map(name).collect(), |_| false);
+        build_dictionary(&source, &options, &Budget::unlimited(), &MemoryScratch).unwrap();
+        let collected = source.first();
+        let least = collected.needs().1.max(hashed_least(&KeyLengths::default()).collecting);
+        for room in [least, least + above] {
+            source.told.lock().unwrap().clear();
+            let budget = Budget::new(room);
+            let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
+            prop_assert!(built.is_ok(), "{} keys in {}: {:?}", n, room, built.err());
+            prop_assert_eq!(source.told().len(), 1);
+        }
     }
 }
