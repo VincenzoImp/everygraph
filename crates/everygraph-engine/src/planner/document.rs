@@ -945,7 +945,6 @@ impl Plan {
             "stages": stages_json(&self.stages),
             "state": {
                 "bytes": self.state_bytes(),
-                "nodes": self.cost.nodes,
                 "per_node": self.per_node(),
                 "upper_bounds": self.upper_bounds(),
             },

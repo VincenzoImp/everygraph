@@ -465,7 +465,6 @@ Plan for ranking() on com-orkut.eg — damping 0.85, max_iter 100
     );
     let command = python.replace(" budget (memory=)", " budget (--memory)");
     assert_eq!(text(&p, Surface::Command), command);
-    assert_eq!(text(&p, Surface::Command), command);
     let pagerank = plan("pagerank", &orkut(), Some(400 * MB), Some(400 * MB));
     assert_eq!(
         shape(&text(&pagerank, Surface::Python)),
@@ -943,6 +942,35 @@ fn hidden(text: &str) -> String {
         }
     }
     out
+}
+
+/// The `why` lines that say where the budget and the edges come from: a budget below the
+/// memory free leaves the page cache the edges, beside the budget, and the default budget
+/// of a system that reports no memory figure is the smallest that fits (P-11).
+#[test]
+fn the_why_lines_say_what_holds_the_edges_and_why_the_budget() {
+    let lines = |p: &Plan| -> Vec<String> {
+        text(p, Surface::Command)
+            .lines()
+            .skip_while(|l| !l.starts_with("  why"))
+            .take_while(|l| !l.starts_with("  reads"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let cached = plan_of(&ranking(), &orkut(), None, Some(400 * MB));
+    assert_eq!(
+        lines(&cached)[1],
+        "           the edges (481 MB) are read from the page cache, beside the budget"
+    );
+    let smallest =
+        "           the budget is the smallest that fits: the system reports no memory figure";
+    assert!(!lines(&cached).iter().any(|l| l == smallest));
+    let default = planner::plan(&ranking(), &orkut(), &unknown_memory(), &Request::default());
+    let default = default.unwrap();
+    let why = lines(&default);
+    assert_eq!(why.len(), 3, "{why:?}");
+    assert!(why[1].contains("stay on disk"), "{why:?}");
+    assert_eq!(why[2], smallest);
 }
 
 /// The step table of a plan that fits and of one refused, whole, on a graph of 7 nodes

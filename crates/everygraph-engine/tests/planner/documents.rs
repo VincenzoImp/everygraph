@@ -233,7 +233,7 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
                 {"name":"memory outside the ledger","stage":"ranking","least_bytes":18874369,
                     "most_bytes":18874394,"elastic":false,"reclaimable":false,"counted":false}],
             "stages":[{"name":"ranking","bytes":18887194,"counting_bytes":18887194}],
-            "state":{"bytes":240,"nodes":7,"per_node":true,"upper_bounds":false},
+            "state":{"bytes":240,"per_node":true,"upper_bounds":false},
             "steps":[
                 {"step":"keep per-node state","where":"memory","memory_bytes":240,"work":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,

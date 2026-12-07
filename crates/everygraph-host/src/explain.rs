@@ -225,7 +225,7 @@ impl Doc<'_> {
             self.stages(out);
         }
         let state = &d["state"];
-        let (held, nodes) = (bytes(&state["bytes"]), bytes(&state["nodes"]));
+        let (held, nodes) = (bytes(&state["bytes"]), bytes(&d["graph"]["nodes"]));
         if stages && state["per_node"].as_bool() != Some(true) {
             let _ = writeln!(
                 out,

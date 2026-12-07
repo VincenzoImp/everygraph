@@ -441,7 +441,8 @@ impl Shared {
         let mut note = |plan: &planner::Plan| {
             let document = plan.to_json();
             info.set_item("plan", &document)?;
-            let doc: serde_json::Value = serde_json::from_str(&document).unwrap_or_default();
+            let doc: serde_json::Value =
+                serde_json::from_str(&document).expect("a plan document is JSON");
             info.set_item("plan_text", explain(&doc, Surface::Python, true))?;
             // The user's progress function runs here: not the engine's fixed cost.
             clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;

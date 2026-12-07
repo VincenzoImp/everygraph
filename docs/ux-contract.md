@@ -886,10 +886,9 @@ result document of `docs/api-sketch.md` § 5.3:
     "state": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["bytes", "nodes", "per_node", "upper_bounds"],
+      "required": ["bytes", "per_node", "upper_bounds"],
       "properties": {
         "bytes": {"$ref": "#/$defs/count"},
-        "nodes": {"$ref": "#/$defs/count"},
         "per_node": {"type": "boolean"},
         "upper_bounds": {"type": "boolean"}
       }
@@ -1237,7 +1236,7 @@ holder that the run holds at its `least_bytes` until its checkpoint, and `count`
 what it holds until the run's checkpoint (`counting_bytes`, equal to `bytes` without a
 checkpoint ahead). `checkpoint` is present only for a plan admitted to its checkpoint:
 `counts` says what its kernel counts there. `state` is the operation's own state
-without the representations it reads, over `nodes` nodes; `per_node` is true when that
+without the representations it reads, over the graph's `nodes`; `per_node` is true when that
 state grows with the nodes alone, and `upper_bounds` when the figures of an
 experimental operation are upper bounds that a run stays far below.
 `regime.resident` says what holds the edges of a plan in memory: the budget, or the

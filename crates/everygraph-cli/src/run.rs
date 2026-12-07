@@ -415,7 +415,7 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
         crate::render::stdout()
     };
     let document = plan.to_json();
-    let doc: Value = serde_json::from_str(&document).unwrap_or_default();
+    let doc: Value = serde_json::from_str(&document).expect("a plan document is JSON");
     // The figures of the stages are aligned with the symbols the stream shows.
     let shown = explain(&doc, Surface::Command, style.unicode);
     let text = format!("{shown}\nDry run: nothing was written.\n  to run it: {hint}\n");
