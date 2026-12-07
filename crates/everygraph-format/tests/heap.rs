@@ -388,6 +388,47 @@ fn every_sizing_rule_covers_the_heap_it_sizes() {
     });
 }
 
+/// A merge holds each union of two lists in its reservation, also where one side is
+/// empty: a hub of 7,000 entries merged with a graph without edges.
+#[test]
+fn a_merge_with_an_empty_side_holds_the_union_in_its_reservation() {
+    counted(|| {
+        let lists = graph(4, 70_000, 2, 1);
+        let empty: Lists = vec![Vec::new(); lists.len()];
+        let ((a_index, a_data, _), (b_index, b_data, _)) = (encode(&lists), encode(&empty));
+        let (a_index, b_index) = (
+            AdjacencyIndex::parse(&a_index).unwrap(),
+            AdjacencyIndex::parse(&b_index).unwrap(),
+        );
+        let a = Adjacency::new(&a_index, &a_data).unwrap();
+        let b = Adjacency::new(&b_index, &b_data).unwrap();
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let (_, phases) = beyond_ledger(|memory| merge(x, y, memory).unwrap());
+            within("a merge with an empty side", &phases, UNRESERVED);
+        }
+    });
+}
+
+/// The digests hold the list they decode in their reservation: one hub of 2^18
+/// entries, 1 MiB of ids, in a file whose index is small beside it.
+#[test]
+fn the_digests_hold_a_hub_list_in_their_reservation() {
+    counted(|| {
+        let n = 1_u32 << 18;
+        let mut lists: Lists = vec![Vec::new(); n as usize + 1];
+        lists[0] = (1..=n).map(|t| (t, 1)).collect();
+        let (index, data, _) = encode(&lists);
+        let mut w = Writer::create(Mem::default()).unwrap();
+        w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &index, None)
+            .unwrap();
+        w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &data, None)
+            .unwrap();
+        let (_, phases) =
+            beyond_ledger(|memory| compute(w.sink(), w.entries(), true, memory).unwrap());
+        within("the digests of a hub", &phases, UNRESERVED);
+    });
+}
+
 /// A parsed index holds its `heap_bytes` with many blocks too: 512 lists of more than
 /// half a block each, each a block of its own, whose starts hold 2 KiB.
 #[test]
@@ -412,12 +453,13 @@ fn a_parsed_index_of_many_blocks_holds_its_heap_bytes() {
 }
 
 /// The statistics of an adjacency (`docs/spec/eg-adjacency.md` § 3.3), counted as a
-/// build counts them in the pass that writes the index: the heap they add stays within
+/// build counts them in the pass that writes the index, or from the index alone with all
+/// the partial counts at once (2^22 nodes are 64 tasks): the heap they add stays within
 /// what the build reserves for them, [`STATS_HEAP_BYTES`], whatever the node count.
 #[test]
 fn the_statistics_add_at_most_their_reservation() {
     counted(|| {
-        for nodes in [1_000_u32, 70_000, 3_000_000] {
+        for nodes in [1_000_u32, 70_000, 1 << 22] {
             let mut index = IndexBuilder::new(&Memory::unlimited(), nodes).unwrap();
             let mut lists = ListCounts::default();
             for v in 0..nodes {
@@ -435,10 +477,17 @@ fn the_statistics_add_at_most_their_reservation() {
                     .to_bytes(&[0; 32])
             });
             assert_eq!(bytes.len(), AdjacencyStats::section_bytes(nodes));
-            assert!(
-                heap <= widen(STATS_HEAP_BYTES) + NOISE,
-                "{nodes} nodes: {heap} bytes above {STATS_HEAP_BYTES}"
-            );
+            let parsed = AdjacencyIndex::parse(&index.finish(false).unwrap()).unwrap();
+            let (_, counted) = peak_of(|| {
+                AdjacencyStats::new(DegreeProfile::of(&parsed), ListCounts::default())
+                    .to_bytes(&[0; 32])
+            });
+            for heap in [heap, counted] {
+                assert!(
+                    heap <= widen(STATS_HEAP_BYTES) + NOISE,
+                    "{nodes} nodes: {heap} bytes above {STATS_HEAP_BYTES}"
+                );
+            }
         }
     });
 }
