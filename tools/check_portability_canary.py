@@ -22,9 +22,10 @@ names the crates it goes in, and each is probed. The allocation rule (issue #31:
 buffer sized outside the memory budget) is checked the same way, by the probes under
 tools/canary/allocation/.
 
-The clippy probes of one crate go into one copy together, each as a module of its own,
-and clippy runs once on it: every probe's messages must appear in that run. A probe that
-is accepted shows as its messages missing.
+The clippy probes of one crate that expect lint messages go into one copy together, each
+as a module of its own, and clippy runs once on it: every probe's messages must appear in
+that run. A probe that is accepted shows as its messages missing. A probe that expects a
+hard error runs alone, since the error stops the lints.
 
 Before any probe, the same checks run on the unmodified copy and must pass: otherwise
 a broken toolchain would make every probe "fail" and the canary would prove nothing.
@@ -194,11 +195,13 @@ def main(names):
         print("The probes were not run: fix the baseline first.")
         return 1
 
-    # One run per crate for the clippy probes; one run per probe for the other checks.
+    # One run per crate for the clippy probes that expect lint messages; one run per probe
+    # for the others: a hard error (`error[E0453]`) stops the lints of the whole crate.
     runs = {}
     for path, check, expected, dependency, crates in declared:
+        alone = check != "clippy" or any(text.startswith("error[") for text in expected)
         for crate in crates:
-            key = (check, crate) if check == "clippy" else (check, crate, path.stem)
+            key = (check, crate, path.stem) if alone else (check, crate)
             runs.setdefault(key, []).append((path, expected, dependency))
     for key, probes in runs.items():
         check, crate = key[0], key[1]
