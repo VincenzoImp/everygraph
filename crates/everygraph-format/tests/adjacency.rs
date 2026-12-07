@@ -830,6 +830,7 @@ fn a_list_larger_than_the_budget_is_refused() {
 /// would take it past `BLOCK_ENTRIES` entries, or at `BLOCK_NODES` nodes; a longer list,
 /// the first one included, is a block of its own; lists that fill it exactly share it.
 #[test]
+#[cfg_attr(miri, ignore = "lists of 2^16 entries: 12 minutes under Miri")]
 fn a_list_longer_than_a_block_is_a_block_of_its_own() {
     let long = to_usize(BLOCK_ENTRIES) + 1;
     let n = long + 3;
