@@ -769,8 +769,17 @@ fn what_a_caller_takes_after_the_run_is_a_stage_of_its_own() {
     assert_eq!(after.run_bytes(), alone.run_bytes());
     assert_eq!(after.run_bytes(), ledger(&alone) - held);
     // The smallest budget runs, and leaves the rows their bytes once the run is done.
+    // A byte less is refused with what the peak holds, the rows and the result, not the
+    // state of the run.
     let smallest = after.peak_bytes();
-    assert!(!plan(rows, 0, smallest - 1).fits());
+    let refused = plan(rows, 0, smallest - 1);
+    let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+    let Some(planner::Parts::Holders(parts)) = &shortfall.parts else {
+        panic!("{shortfall:?}");
+    };
+    let parts: Vec<(&str, u64)> = parts.iter().map(|p| (p.name, p.bytes)).collect();
+    assert_eq!(parts, [("rows", rows), ("result", result)]);
+    assert_eq!(shortfall.smallest_budget_bytes, Some(smallest));
     let root = process(smallest, held);
     let ask = Request {
         after: rows,

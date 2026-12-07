@@ -307,9 +307,9 @@ impl Session {
 /// A kernel whose entry declares a checkpoint says there what it counted: the run is
 /// planned again with it ([`planner::Plan::counted`]). When that plan fits, the run
 /// continues with that plan's figure as the estimate, and the claim of `memory` on the
-/// process's ledger is lowered to its peak. When it does not, the run is refused there: the session
-/// drops what the run built, so the ledger holds what it held before the call once the
-/// caller drops its grant.
+/// process's ledger is lowered to its peak. When it does not, the run is refused there:
+/// the session drops what the run built, so the ledger holds what it held before the
+/// call once the caller drops its grant.
 ///
 /// # Errors
 ///

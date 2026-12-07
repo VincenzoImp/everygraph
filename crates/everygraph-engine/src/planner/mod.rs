@@ -1192,13 +1192,13 @@ fn choose(
         _ => !graph.kept && tier == Tier::Compressed,
     };
     // The stages of a run of `cost` on `tier`, in the ledger, and what the session keeps
-    // that the run drops first. A kept result is read into the budget instead of computed. The open
-    // file holds its indexes in every stage after its opening, and so does what the
-    // session keeps beside the run, when it fits. A run under way drops nothing: the
-    // plan of what it counted counts all that its session keeps. So nothing is kept
-    // beside a run that has no bound until its checkpoint, where what it needs is not
-    // known. (A bounded run that goes to its checkpoint has its peak above the budget:
-    // nothing fits beside it either.)
+    // that the run drops first. A kept result is read into the budget instead of
+    // computed. The open file holds its indexes in every stage after its opening, and so
+    // does what the session keeps beside the run, when it fits. A run under way drops
+    // nothing: the plan of what it counted counts all that its session keeps. So nothing
+    // is kept beside a run that has no bound until its checkpoint, where what it needs is
+    // not known. (A bounded run that goes to its checkpoint has its peak above the
+    // budget: nothing fits beside it either.)
     let stages_of = |tier: Tier, cost: &cost::Cost| {
         let under_way = counted.is_some();
         let undecided = !graph.kept
@@ -1288,13 +1288,12 @@ fn choose(
             && supplies.inn.is_none()
             && supplies.projection.is_none()
             && cost::raw_fits(graph);
-        let on = |tier, cost| ledger(&stages_of(tier, cost).0);
-        let (copy, lists) = (on(Tier::Raw, &raw), on(Tier::Compressed, &compressed));
-        if reads && (copy <= budget || (lists > budget && copy < lists)) {
-            Tier::Raw
-        } else {
-            Tier::Compressed
-        }
+        let on_copy = reads && {
+            let on = |tier, cost| ledger(&stages_of(tier, cost).0);
+            let (copy, lists) = (on(Tier::Raw, &raw), on(Tier::Compressed, &compressed));
+            copy <= budget || (lists > budget && copy < lists)
+        };
+        if on_copy { Tier::Raw } else { Tier::Compressed }
     });
     let cost = if tier == Tier::Raw { raw } else { compressed };
     let build_raw = builds_raw(tier);

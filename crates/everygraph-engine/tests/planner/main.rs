@@ -882,7 +882,8 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                         "{what}: reserved {peak}, planned {ledger}"
                     );
                     check_stages(&plan, &accountant, s.graph().held, &what);
-                    if plan.bounded() {
+                    // The same choice on one thread, at the smallest budget it names.
+                    if plan.bounded() && t == 1 {
                         named_budget_runs(&what, s, &op, force, &reference);
                     }
                 }
