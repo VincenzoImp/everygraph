@@ -119,17 +119,26 @@ pub(super) fn reading_bytes(
 /// makes the next only once the frames before it gave all their bytes. So the frames
 /// decoded are those before the fewest bytes the blocks before them decode to reach
 /// `upto`.
+/// The walk of a frame stops once its blocks reach `upto` and fill its window: the
+/// decoder holds no more for the blocks after them, and no later frame is decoded.
 fn zstd_decoder_upto(source: &impl ByteSource, upto: u64) -> Result<u64, FrameError> {
     let (mut at, mut out, mut most) = (0, 0_u64, 0);
     while at < source.len() && out < upto {
-        match walk_frame(source, at, u64::MAX)? {
+        let start = at;
+        let enough = |d: Decoded| {
+            out.saturating_add(d.least) >= upto
+                && window(source, start).is_ok_and(|w| d.most >= w)
+        };
+        match walk_frame(source, at, u64::MAX, enough)? {
             (Frame::Skippable(end), _) => at = end,
-            (Frame::Data(end), decoded) => {
+            (frame, decoded) => {
                 most = most.max(zstd_decoder(window(source, at)?, decoded.most));
                 out = out.saturating_add(decoded.least);
-                at = end;
+                match frame {
+                    Frame::Data(end) => at = end,
+                    _ => break,
+                }
             }
-            (Frame::Larger, _) => unreachable!("no frame is larger than u64::MAX"),
         }
     }
     Ok(most)
@@ -508,7 +517,7 @@ pub(crate) fn frame_end(
     at: u64,
     budget: u64,
 ) -> Result<Frame, FrameError> {
-    walk_frame(source, at, budget).map(|(frame, _)| frame)
+    walk_frame(source, at, budget, |_| false).map(|(frame, _)| frame)
 }
 
 /// The fewest and the most bytes the blocks of a frame decode to.
@@ -519,11 +528,13 @@ struct Decoded {
 }
 
 /// [`frame_end`], and what the blocks walked decode to: a raw or RLE block its size, a
-/// compressed block at least its literals and at most [`MAX_BLOCK`].
+/// compressed block at least its literals and at most [`MAX_BLOCK`]. Gives up with
+/// [`Frame::Larger`] too once what the blocks walked decode to is `enough`.
 fn walk_frame(
     source: &impl ByteSource,
     at: u64,
     budget: u64,
+    enough: impl Fn(Decoded) -> bool,
 ) -> Result<(Frame, Decoded), FrameError> {
     let magic = u32::from_le_bytes(read_bytes::<4>(source, at)?);
     if magic & SKIPPABLE_MASK == SKIPPABLE_MAGIC {
@@ -580,7 +591,7 @@ fn walk_frame(
             }
             _ => size,
         };
-        if pos - at > budget {
+        if pos - at > budget || enough(decoded) {
             return Ok((Frame::Larger, decoded));
         }
         if block & 1 == 1 {
@@ -599,4 +610,50 @@ fn walk_frame(
         ));
     }
     Ok((Frame::Data(pos), decoded))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    /// A source that records the furthest byte read.
+    struct Furthest(Vec<u8>, AtomicU64);
+
+    impl ByteSource for Furthest {
+        fn len(&self) -> u64 {
+            widen(self.0.len())
+        }
+
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+            let end = offset + widen(buf.len());
+            self.1.fetch_max(end, Ordering::Relaxed);
+            let range = usize::try_from(offset).unwrap()..usize::try_from(end).unwrap();
+            buf.copy_from_slice(&self.0[range]);
+            Ok(())
+        }
+    }
+
+    /// The walk that sizes a stream's decoder stops a frame once its blocks reach the
+    /// bytes asked for and fill its window: of one frame of about 14 MB of text, it reads
+    /// less than half, and sizes the decoder as the walk of the whole frame does.
+    #[test]
+    fn the_walk_of_a_large_frame_stops_once_it_knows_the_decoder() {
+        let text: Vec<u8> = (0..1_000_000_u64)
+            .flat_map(|i| format!("{i} {}\n", i * 7_919 % 1_000_003).into_bytes())
+            .collect();
+        let frame = ruzstd::encoding::compress_to_vec(
+            &text[..],
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        let source = Furthest(frame, AtomicU64::new(0));
+        let upto = (2 << 20) + 1;
+        let most = zstd_decoder_upto(&source, upto).unwrap();
+        let furthest = source.1.load(Ordering::Relaxed);
+        assert!(furthest < source.len() / 2, "{furthest} of {}", source.len());
+        let whole = walk_frame(&source, 0, u64::MAX, |_| false).unwrap().1;
+        let window = window(&source, 0).unwrap();
+        assert_eq!(most, zstd_decoder(window, whole.most));
+    }
 }
