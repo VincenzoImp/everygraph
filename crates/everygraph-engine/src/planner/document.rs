@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! A plan as people and programs read it: the step table of `explain`
-//! (`docs/ux-contract.md` § 3.4), the plan document (§ 3.6) and the error document of
-//! a refusal (§ 6.1), with the numbers as § 2.6 writes them.
-
-use std::fmt;
+//! A plan as programs read it: the plan document (`docs/ux-contract.md` § 3.6), with
+//! the inputs of the text of `explain` (§ 3.4) that `everygraph-host` draws, and the
+//! error document of a refusal (§ 6.1).
 
 use everygraph_core::{AccessHint, SystemMemory};
 use serde_json::{Value, json};
@@ -103,21 +101,13 @@ pub(super) fn origin(o: Origin) -> &'static str {
     }
 }
 
-/// The regime in the words of the plan block (P-6).
-fn regime_words(r: Regime) -> &'static str {
-    match r {
-        Regime::InMemory => "in memory",
-        Regime::Mapped => "edges on disk, read as needed",
-        Regime::Streamed => "edges on disk, read in passes",
-    }
-}
-
+/// The `advice` of a phase in a plan document.
 fn advice_name(a: AccessHint) -> &'static str {
     match a {
-        AccessHint::Sequential => "read in order",
-        AccessHint::Random => "random, no read-ahead",
-        AccessHint::WillNeed => "warmed ahead",
-        _ => "default read-ahead",
+        AccessHint::Sequential => "sequential",
+        AccessHint::Random => "random",
+        AccessHint::WillNeed => "will_need",
+        _ => "normal",
     }
 }
 
@@ -565,20 +555,34 @@ pub(super) fn machine_json(m: &Machine) -> Value {
     machine
 }
 
+/// The `stages` of a plan document: each stage's name and totals, in order.
+pub(super) fn stages_json(stages: &[Stage]) -> Value {
+    stages
+        .iter()
+        .map(|s| json!({"name": s.name, "bytes": s.bytes, "counting_bytes": s.counting}))
+        .collect()
+}
+
 /// The `holders` of a plan document: each holder of each stage, stage by stage.
 pub(super) fn holders_json(stages: &[Stage]) -> Value {
     stages
         .iter()
         .flat_map(|s| {
             s.holders.iter().map(|h| {
-                json!({
+                let mut holder = json!({
                     "name": h.name,
                     "stage": s.name,
                     "least_bytes": h.least,
                     "most_bytes": h.most,
                     "elastic": h.elastic,
                     "reclaimable": h.reclaimable,
-                })
+                    "counted": h.counted,
+                });
+                if let Some((count, each)) = h.each {
+                    holder["count"] = json!(count);
+                    holder["each_bytes"] = json!(each);
+                }
+                holder
             })
         })
         .collect()
@@ -869,6 +873,7 @@ impl Plan {
                     "name": p.name,
                     "kept": p.kept,
                     "regime": regime_name(self.regime),
+                    "advice": advice_name(p.advice),
                 });
                 if let Some(e) = p.bytes_read {
                     phase["bytes_read"] = estimate(e);
@@ -930,8 +935,19 @@ impl Plan {
                 "read_mode_reason": self.read_reason(),
                 // A resident share is chosen at a pass boundary (`f2-14-planner-adaptation`).
                 "resident_share": 0,
+                "resident": match self.resident {
+                    Resident::Budget => "budget",
+                    Resident::Cached | Resident::Kept(_) => "page_cache",
+                },
+                "window_bytes": self.window,
             },
             "holders": holders_json(&self.stages),
+            "stages": stages_json(&self.stages),
+            "state": {
+                "bytes": self.state_bytes(),
+                "per_node": self.per_node(),
+                "upper_bounds": self.upper_bounds(),
+            },
             "steps": steps,
             "phases": phases,
             "estimate": {
@@ -956,315 +972,11 @@ impl Plan {
         if let Some(free) = free_disk {
             doc["scratch"]["free_bytes"] = json!(free);
         }
+        // What a run admitted to its checkpoint counts there.
+        let counts = self.call.entry().checkpoint;
+        if let (Band::Checkpoint, Some(counts)) = (self.band(), counts) {
+            doc["checkpoint"] = json!({"counts": counts});
+        }
         doc.to_string()
-    }
-}
-
-/// Where a plan is shown: the origin of its budget and its ways forward are spelled as
-/// each interface takes them (`--memory`, `memory=`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Surface {
-    /// The command line.
-    Command,
-    /// Python.
-    Python,
-}
-
-/// A plan as `explain` shows it on a [`Surface`] ([`Plan::shown`]).
-#[derive(Clone, Copy, Debug)]
-pub struct Shown<'a> {
-    plan: &'a Plan,
-    surface: Surface,
-    ascii: bool,
-}
-
-impl Plan {
-    /// The text of `explain` and `--dry-run` on `surface` (ux-contract § 3.4,
-    /// `design/preview/explain.md`).
-    #[must_use]
-    pub fn shown(&self, surface: Surface) -> Shown<'_> {
-        Shown {
-            plan: self,
-            surface,
-            ascii: false,
-        }
-    }
-}
-
-impl fmt::Display for Plan {
-    /// The text of `explain` on the command line.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.shown(Surface::Command).fmt(f)
-    }
-}
-
-/// The columns of the stages block: a holder's count starts at the first, every figure
-/// ends at the second.
-const COUNT_AT: usize = 33;
-const FIGURE_END: usize = 70;
-
-/// One row of the stages block: `name` from column `indent`, `count` from [`COUNT_AT`],
-/// `figure` up to [`FIGURE_END`]. A name too long for its column takes a line of its own
-/// when a count follows it.
-fn row(
-    f: &mut fmt::Formatter<'_>,
-    indent: usize,
-    name: &str,
-    count: &str,
-    figure: &str,
-) -> fmt::Result {
-    let mut left = format!("{:indent$}{name}", "");
-    if !count.is_empty() {
-        if left.chars().count() >= COUNT_AT {
-            writeln!(f, "{left}")?;
-            left.clear();
-        }
-        left = format!("{left:<COUNT_AT$}{count}");
-    }
-    let width = left.chars().count() + figure.chars().count();
-    let pad = FIGURE_END.saturating_sub(width).max(1);
-    writeln!(f, "{left}{:pad$}{figure}", "")
-}
-
-impl Shown<'_> {
-    /// The same text with `<=` and `...` in the figures of its stages, aligned as they
-    /// are, for a stream that is not Unicode (ux-contract § 2.3), whose writer turns the
-    /// other symbols.
-    #[must_use]
-    pub fn ascii(self) -> Self {
-        Self {
-            ascii: true,
-            ..self
-        }
-    }
-
-    /// A size from `low` to `high`, as a range (`1.3 GB … 8.1 GB`).
-    fn range(&self, low: u64, high: u64) -> String {
-        let to = if self.ascii { "..." } else { "…" };
-        format!("{} {to} {}", size(low), size(high))
-    }
-
-    /// A holder's figure: exact, `≤` a bound with no known least, or a range. `None`
-    /// without a bound.
-    fn figure(&self, h: &Holder) -> Option<String> {
-        let at_most = if self.ascii { "<=" } else { "≤" };
-        Some(match h.most? {
-            most if most == h.least => size(most),
-            most if h.least == 0 => format!("{at_most} {}", size(most)),
-            most => self.range(h.least, most),
-        })
-    }
-
-    /// The `fits` line: the peak against the budget, with where the budget came from;
-    /// for a plan decided after counting, what counting holds and the most after.
-    fn fits(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let plan = self.plan;
-        let budget = size(plan.budget);
-        let from = match (plan.budget_from, self.surface) {
-            (Origin::Default, _) => " (default)",
-            (Origin::Argument, Surface::Command) => " (--memory)",
-            (Origin::Argument, Surface::Python) => " (memory=)",
-            (Origin::Graph | Origin::Environment, _) => "",
-        };
-        let counts = plan
-            .call
-            .entry()
-            .checkpoint
-            .filter(|_| plan.band() == Band::Checkpoint);
-        match (&plan.refusal, counts) {
-            (None, _) if !plan.bounded() => writeln!(
-                f,
-                "  fits     peak at least {} of {budget} budget: no bound",
-                size(plan.peak_bytes())
-            ),
-            (None, Some(what)) => {
-                writeln!(
-                    f,
-                    "  fits     {} of {budget} budget{from} to count {what},",
-                    size(plan.counting_bytes())
-                )?;
-                writeln!(
-                    f,
-                    "           then up to {}: decided once they are counted",
-                    size(plan.peak_bytes())
-                )
-            }
-            (None, None) => writeln!(
-                f,
-                "  fits     peak {} of {budget} budget{from}",
-                size(plan.peak_bytes())
-            ),
-            (Some(r), _) => match &r.shortfall {
-                Some(s) => writeln!(
-                    f,
-                    "  fits     no — needs {}, the budget is {budget}",
-                    size(s.needs_bytes)
-                ),
-                None => writeln!(f, "  fits     no — {}", r.why),
-            },
-        }
-    }
-
-    /// The stages block: each stage with its figure, the peak marked, and each holder
-    /// of a stage that holds more than the opened file, with its count and figure.
-    fn stages(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let plan = self.plan;
-        let peak = plan.peak_stage();
-        writeln!(f, "  stages")?;
-        for (i, s) in plan.stages.iter().enumerate() {
-            let name = if Some(i) == peak {
-                format!("{}, at its peak", s.name)
-            } else {
-                s.name.to_owned()
-            };
-            let total = if s.counting < s.bytes {
-                self.range(s.counting, s.bytes)
-            } else {
-                size(s.bytes)
-            };
-            row(f, 4, &name, "", &total)?;
-            let Some((_, ledger)) = s.holders.split_last() else {
-                continue;
-            };
-            if s.name == super::OPENING {
-                continue;
-            }
-            for h in ledger {
-                let ranged = h.least > 0 && h.most.is_some_and(|m| m > h.least);
-                let count = if h.counted && ranged {
-                    Some("counted first".to_owned())
-                } else {
-                    times(h)
-                };
-                let shown = self.figure(h).unwrap_or_default();
-                row(f, 6, h.name, count.as_deref().unwrap_or(""), &shown)?;
-            }
-            let reserve = s.bytes - super::total(ledger.iter().map(Holder::planned));
-            row(f, 6, "outside the ledger", "reserve", &size(reserve))?;
-        }
-        writeln!(f)
-    }
-}
-
-impl fmt::Display for Shown<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let plan = self.plan;
-        let name = plan
-            .graph
-            .path
-            .as_deref()
-            .map_or("the graph", |p| p.rsplit(['/', '\\']).next().unwrap_or(p));
-        let params: Vec<String> = plan
-            .call
-            .parameters()
-            .into_iter()
-            .map(|(k, v)| format!("{k} {v}"))
-            .collect();
-        write!(f, "Plan for {}() on {name}", plan.call.name())?;
-        if !params.is_empty() {
-            write!(f, " — {}", params.join(", "))?;
-        }
-        writeln!(f)?;
-        self.fits(f)?;
-        if plan.refusal.is_none() {
-            writeln!(
-                f,
-                "  plan     {} — {}",
-                regime_words(plan.regime),
-                plan.reason()
-            )?;
-            if plan.upper_bounds() {
-                writeln!(
-                    f,
-                    "  note     experimental: these figures are upper bounds; a run holds far less"
-                )?;
-            }
-        }
-        writeln!(f)?;
-        for (i, s) in plan.steps().iter().enumerate() {
-            let memory = s.memory.map_or_else(|| "—".to_owned(), size);
-            let work = s.work.as_deref().unwrap_or("");
-            let row = format!(
-                "  {}  {:<32} {:<16} {memory:>8}   {work}",
-                i + 1,
-                s.what,
-                s.place
-            );
-            writeln!(f, "{}", row.trim_end())?;
-        }
-        writeln!(f)?;
-        // A plan without a bound has a holder with no figure: its stages are not shown.
-        let stages = plan.bounded();
-        if stages {
-            self.stages(f)?;
-        }
-        let c = &plan.cost;
-        let state = plan.state_bytes();
-        if stages && !plan.per_node() {
-            writeln!(
-                f,
-                "  why      {} of state, counted per holder above",
-                size(state)
-            )?;
-        } else {
-            writeln!(
-                f,
-                "  why      {} nodes × {} bytes = {} of state",
-                count(c.nodes),
-                state / c.nodes.max(1),
-                size(state)
-            )?;
-        }
-        let edges = size(c.data);
-        match plan.regime {
-            Regime::InMemory => match plan.resident {
-                Resident::Budget => {
-                    writeln!(f, "           the edges ({edges}) fit the memory budget")?;
-                }
-                Resident::Cached | Resident::Kept(_) => writeln!(
-                    f,
-                    "           the edges ({edges}) are read from the page cache, beside the budget"
-                )?,
-            },
-            Regime::Streamed => writeln!(
-                f,
-                "           the edges ({edges}) stay on disk and are read in passes, {} at a time",
-                size(plan.window as u64)
-            )?,
-            Regime::Mapped => writeln!(
-                f,
-                "           the edges ({edges}) stay on disk and are read as needed"
-            )?,
-        }
-        if plan.smallest_default() {
-            writeln!(
-                f,
-                "           the budget is the smallest that fits: {NO_FIGURE}"
-            )?;
-        }
-        writeln!(f, "  reads    {} · {}", plan.read_mode, plan.read_reason())?;
-        let advice: Vec<String> = plan
-            .phases
-            .iter()
-            .map(|p| format!("{} {}", p.name, advice_name(p.advice)))
-            .collect();
-        write!(
-            f,
-            "  threads  {} · reads: {}",
-            plan.threads,
-            advice.join(", ")
-        )?;
-        super::measured::lines(f, plan.measured.as_ref())?;
-        if let Some(r) = &plan.refusal {
-            write!(f, "\n\n  Ways forward:")?;
-            for w in &r.ways_forward {
-                let line = match self.surface {
-                    Surface::Command => format!("    {:<24} {}", w.command, w.note),
-                    Surface::Python => format!("    {:<29} {}", w.python, w.note),
-                };
-                write!(f, "\n{}", line.trim_end())?;
-            }
-        }
-        Ok(())
     }
 }

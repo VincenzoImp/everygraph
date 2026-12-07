@@ -2,10 +2,8 @@ use super::*;
 
 // ---- Admission ------------------------------------------------------------------------
 
-/// The text of a plan decided after counting (`design/preview/explain.md` § 5): two
-/// `fits` lines, with what counting holds and what it counts, then the most after; the
-/// holder counted first with its range, on a line of its own under a long name, and the
-/// stage with the range of the two, aligned alike in ASCII; and at the checkpoint, the
+/// A plan decided after counting (`design/preview/explain.md` § 5) says in its document
+/// what it counts, the text of `everygraph-host` draws from; and at the checkpoint, the
 /// refusal of what the run counted, with one budget on the threads it was forced to.
 #[test]
 fn a_plan_decided_after_counting_says_what_it_counts() {
@@ -21,49 +19,8 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
     let budget = plenty.counting_bytes().midpoint(plenty.peak_bytes());
     let p = planner::plan(&op, &g, &machine(), &request(budget, one)).unwrap();
     assert_eq!(p.band(), planner::Band::Checkpoint);
-    let text = p.shown(planner::Surface::Python).to_string();
-    let lines: Vec<&str> = text.lines().collect();
-    // What counting holds, the budget between it and the most, and the most hold the
-    // readers' buffers, the kernels' figure: they are `#`.
-    assert_eq!(
-        lines[1..3].iter().map(|l| hidden(l)).collect::<Vec<_>>(),
-        [
-            "  fits     # of # budget (memory=) to count the entries it keeps,",
-            "           then up to #: decided once they are counted",
-        ],
-        "{text}"
-    );
-    let (header, stages) = text
-        .split_once("  stages\n")
-        .unwrap()
-        .1
-        .split_once('\n')
-        .unwrap();
-    assert_eq!(
-        hidden(header),
-        "    counting, at its peak                             # … #"
-    );
-    assert!(
-        stages.starts_with(
-            "      graph indexes                                             1.0 MB
-      counts                     1,048,576 × 8 bytes            8.4 MB
-      kept entries, 8 bytes each and a node
-                                 counted first         8.4 MB … 143 MB
-      spare                      1,048,576 × 64 bytes        ≤ 67.1 MB
-"
-        ),
-        "{text}"
-    );
-    // In ASCII, `<=` and `...` take the room of the padding: each figure ends where it
-    // does in Unicode.
-    let ascii = p.shown(planner::Surface::Python).ascii().to_string();
-    assert_eq!(ascii.lines().count(), lines.len());
-    for (a, u) in ascii.lines().zip(&lines) {
-        let swapped = u.replace('≤', "<=").replace('…', "...");
-        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(a.chars().count(), u.chars().count(), "{a}");
-        assert_eq!(words(a), words(&swapped), "{a}");
-    }
+    let doc = json(&p.to_json());
+    assert_eq!(doc["checkpoint"]["counts"], "the entries it keeps", "{doc}");
     // The run counts more than the budget holds: refused there, with what it counted.
     let refused = p.counted(&[(KEPT, 8 << 24)]);
     let r = refused.refusal().unwrap();
@@ -378,11 +335,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                     (doc["fits"].as_bool(), peak["high"].as_u64()),
                     (Some(true), Some(b))
                 );
-                assert!(
-                    run.plan
-                        .to_string()
-                        .contains("decided once they are counted")
-                );
+                assert_eq!(doc["checkpoint"]["counts"], "the entries it keeps");
                 match run.out {
                     Ok(bits) => {
                         assert_eq!(bits, expected, "{what} at {b}");
@@ -546,7 +499,7 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
             ..machine()
         };
         let p = planner::plan(&op, &g, &m, &ask).unwrap();
-        assert_eq!(p.regime(), Regime::Streamed, "{p}");
+        assert_eq!(p.regime(), Regime::Streamed, "{p:?}");
         let counted = p.counted(&[(KEPT, 0)]);
         same(&p, &counted);
         assert!(counted.fits() && counted.peak_bytes() + 8 * entries <= p.peak_bytes());

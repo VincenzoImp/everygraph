@@ -353,21 +353,6 @@ fn a_streamed_run_reports_what_it_counted_and_its_plan_shows_it() {
             assert_eq!(m["elapsed_seconds"], ((2 + 2 * reads) * TICK) as f64 / 1e9);
             assert!(m["compute_seconds_per_gb"].as_f64().unwrap() > 0.0, "{at}");
             assert_eq!(m["changes"], Value::Array(Vec::new()), "{at}");
-            let text = plan.to_string();
-            let measured = text
-                .lines()
-                .find(|l| l.starts_with("  measured "))
-                .unwrap_or_else(|| panic!("{at}: {text}"));
-            assert!(
-                measured.starts_with(&format!("  measured {passes} pass")),
-                "{text}"
-            );
-            assert!(measured.contains(" read at ") && measured.ends_with(" core-s per GB"));
-            assert!(text.contains("\n           core-s per GB: processor seconds"));
-            assert!(
-                text.lines().last().unwrap().starts_with("  elapsed  "),
-                "{text}"
-            );
         }
     }
 }
@@ -410,7 +395,6 @@ fn nothing_is_measured_without_a_run_or_a_clock() {
         let doc: Value = serde_json::from_str(&plan.to_json()).unwrap();
         check_schema("plan:1", &doc);
         assert_eq!(doc["measured"], Value::Null);
-        assert!(!plan.to_string().contains("measured"));
     }
 }
 

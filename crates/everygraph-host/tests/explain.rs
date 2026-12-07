@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The text of `explain` (`docs/ux-contract.md` § 3.4, `design/preview/explain.md`), whole,
-//! for the plans of the preview, made by the planner on the counts of three graphs of
-//! the preview and a machine of 16 cores: a plan in memory at the default budget, a plan
-//! that streams, a plan that builds the in-lists first, a refusal with its two budgets on
-//! either surface, a plan after a run, and an experimental operation whose state grows
-//! with the entries and the threads. The plan decided after counting is in
-//! `tests/planner/checkpoints.rs`, beside the entry with a checkpoint.
+//! drawn from the plan document alone (H-0), for the plans of the preview, made by the
+//! planner on the counts of three graphs of the preview and a machine of 16 cores: a plan
+//! in memory at the default budget, a plan that streams, a plan that builds the in-lists
+//! first, a refusal with its two budgets on either surface, a plan after a run, an
+//! experimental operation whose state grows with the entries and the threads, and a plan
+//! decided after counting; and the plan and the refusal of a graph of 7 nodes, whole.
 //!
-//! The goldens are plans of entries declared in the tests (`tests/declared`), whose
-//! holders are fixed: their text changes only when the planner or its text does. Some
-//! figures of theirs are the edge-map framework's, not the entry's: the partial values
-//! (`edge_map::blocks`), the readers' buffers (the kernels' batch and a stream's window)
-//! and every figure summed from them. `masked` shows those as `#` and keeps the words and
+//! The goldens are plans of entries declared in the engine's tests
+//! (`everygraph-engine/tests/declared`), whose holders are fixed: their text changes only
+//! when the planner or its text does. Some figures of theirs are the edge-map framework's,
+//! not the entry's: the partial values (`edge_map::blocks`), the readers' buffers (the
+//! kernels' batch and a stream's window) and every figure summed from them. `masked` shows those as `#` and keeps the words and
 //! the columns of the rest. The plans of the registry's own entries keep the words and the
 //! layout of the preview, whatever their figures (`shape`).
 
@@ -22,15 +22,24 @@ use std::num::NonZeroUsize;
 
 use everygraph_core::{Rounding, Storage, SystemMemory};
 use everygraph_engine::hints::Hints;
-use everygraph_engine::planner::{self, Force, Graph, Machine, Origin, Plan, Request, Surface};
+use everygraph_engine::planner::{self, Force, Graph, Machine, Origin, Plan, Request};
 use everygraph_engine::run::{Call, RunFacts};
+use everygraph_host::explain::explain;
+use everygraph_host::render::Surface;
 use everygraph_kernels::operation::Value as Arg;
 use serde_json::Value;
 
+#[path = "../../everygraph-engine/tests/declared/mod.rs"]
 mod declared;
 
 const GB: u64 = 1_000_000_000;
 const MB: u64 = 1_000_000;
+
+/// The text of `explain` of `plan` on `surface`, drawn from its document.
+fn text(plan: &Plan, surface: Surface) -> String {
+    let doc: Value = serde_json::from_str(&plan.to_json()).unwrap();
+    explain(&doc, surface, true)
+}
 
 /// A machine of 16 cores and 61 GB, 40 GB of it available, in a container of `limit`
 /// bytes when there is one.
@@ -361,7 +370,7 @@ fn shape(text: &str) -> String {
 fn a_plan_in_memory_at_the_default_budget() {
     let p = plan_of(&ranking(), &orkut(), None, None);
     assert_eq!(
-        masked(&p.shown(Surface::Python).to_string()),
+        masked(&text(&p, Surface::Python)),
         "\
 Plan for ranking() on com-orkut.eg — damping 0.85, max_iter 100
   fits     peak # of 39.9 GB budget (default)
@@ -389,7 +398,7 @@ Plan for ranking() on com-orkut.eg — damping 0.85, max_iter 100
     );
     let pagerank = plan("pagerank", &orkut(), None, None);
     assert_eq!(
-        shape(&pagerank.shown(Surface::Python).to_string()),
+        shape(&text(&pagerank, Surface::Python)),
         shape(
             "\
 Plan for pagerank() on com-orkut.eg — damping 0.85, max_iter 100, precision full, tol 0.000001
@@ -426,7 +435,7 @@ Plan for pagerank() on com-orkut.eg — damping 0.85, max_iter 100, precision fu
 #[test]
 fn a_plan_that_streams_names_the_budget_as_each_interface_takes_it() {
     let p = plan_of(&ranking(), &orkut(), Some(400 * MB), Some(400 * MB));
-    let python = p.shown(Surface::Python).to_string();
+    let python = text(&p, Surface::Python);
     assert_eq!(
         masked(&python),
         "\
@@ -455,11 +464,10 @@ Plan for ranking() on com-orkut.eg — damping 0.85, max_iter 100
   threads  16 · reads: ranking read in order"
     );
     let command = python.replace(" budget (memory=)", " budget (--memory)");
-    assert_eq!(p.to_string(), command);
-    assert_eq!(p.shown(Surface::Command).to_string(), command);
+    assert_eq!(text(&p, Surface::Command), command);
     let pagerank = plan("pagerank", &orkut(), Some(400 * MB), Some(400 * MB));
     assert_eq!(
-        shape(&pagerank.shown(Surface::Python).to_string()),
+        shape(&text(&pagerank, Surface::Python)),
         shape(
             "\
 Plan for pagerank() on com-orkut.eg — damping 0.85, max_iter 100, precision full, tol 0.000001
@@ -497,7 +505,7 @@ Plan for pagerank() on com-orkut.eg — damping 0.85, max_iter 100, precision fu
 fn a_plan_that_builds_the_in_lists_lists_both_stages() {
     let p = plan_of(&ranking(), &twitter(), None, None);
     assert_eq!(
-        masked(&p.shown(Surface::Python).to_string()),
+        masked(&text(&p, Surface::Python)),
         "\
 Plan for ranking() on twitter-2010.eg — damping 0.85, max_iter 100
   fits     peak 13.4 GB of 39.9 GB budget (default)
@@ -517,7 +525,7 @@ Plan for ranking() on twitter-2010.eg — damping 0.85, max_iter 100
     ranking                                                          #
       graph indexes                                             250 MB
       strengths                  41,652,230 × 8 bytes           333 MB
-      ranks                      41,652,230 × 24 bytes         1000 MB
+      ranks                      41,652,230 × 24 bytes          1.0 GB
       partial values                                               ≤ #
       read buffers               16 × #                            ≤ #
       edges turned around                                     ≤ 6.8 GB
@@ -531,7 +539,7 @@ Plan for ranking() on twitter-2010.eg — damping 0.85, max_iter 100
     );
     let pagerank = plan("pagerank", &twitter(), None, None);
     assert_eq!(
-        shape(&pagerank.shown(Surface::Python).to_string()),
+        shape(&text(&pagerank, Surface::Python)),
         shape(
             "\
 Plan for pagerank() on twitter-2010.eg — damping 0.85, max_iter 100, precision full, tol 0.000001
@@ -552,7 +560,7 @@ Plan for pagerank() on twitter-2010.eg — damping 0.85, max_iter 100, precision
     pagerank                                                   11.4 GB
       graph indexes                                             250 MB
       strengths                  41,652,230 × 8 bytes           333 MB
-      ranks                      41,652,230 × 24 bytes         1000 MB
+      ranks                      41,652,230 × 24 bytes          1.0 GB
       partial values                                          ≤ 203 kB
       read buffers               16 × 179 MB                  ≤ 2.9 GB
       edges turned around                                     ≤ 6.8 GB
@@ -582,23 +590,23 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
          bytes), and # for buffers and the graph's indexes. The budget is 100 MB. The edges \
          stay on disk either way."
     );
-    let text = masked(&p.shown(Surface::Python).to_string());
-    let lines: Vec<&str> = text.lines().collect();
+    let python = masked(&text(&p, Surface::Python));
+    let lines: Vec<&str> = python.lines().collect();
     assert_eq!(
         lines[1..3],
         ["  fits     no — needs #, the budget is 100 MB", ""]
     );
     assert!(
-        text.ends_with(
+        python.ends_with(
             "  Ways forward:\n    g.ranking(memory=\"#\")  the smallest budget that works"
         ),
-        "{text}"
+        "{python}"
     );
     assert!(
-        masked(&p.to_string())
+        masked(&text(&p, Surface::Command))
             .ends_with("  Ways forward:\n    --memory #  the smallest budget that works")
     );
-    assert!(notes_aligned(&p.to_string()));
+    assert!(notes_aligned(&text(&p, Surface::Command)));
     let pagerank = plan("pagerank", &orkut(), Some(400 * MB), Some(100 * MB));
     let r = pagerank.refusal().unwrap();
     assert_eq!(r.message, "Not enough memory for this step.");
@@ -637,18 +645,18 @@ fn a_refusal_offers_the_smallest_budget_and_the_one_for_all_threads() {
          bytes), 3.2 GB for the group tables (16 × 200 MB) and # for the rest. The budget is \
          5.0 GB. The edges stay on disk either way."
     );
-    assert!(masked(&p.to_string()).ends_with(
+    assert!(masked(&text(&p, Surface::Command)).ends_with(
         "  Ways forward:
     --memory #  the smallest budget that works (1 thread)
     --memory #  the budget for all 16 threads"
     ));
-    assert!(masked(&p.shown(Surface::Python).to_string()).ends_with(
+    assert!(masked(&text(&p, Surface::Python)).ends_with(
         "  Ways forward:
     g.grouping(memory=\"#\")  the smallest budget that works (1 thread)
     g.grouping(memory=\"#\")  the budget for all 16 threads"
     ));
     for surface in [Surface::Command, Surface::Python] {
-        assert!(notes_aligned(&p.shown(surface).to_string()));
+        assert!(notes_aligned(&text(&p, surface)));
     }
     let communities = plan("communities", &orkut(), None, Some(6 * GB));
     assert_eq!(
@@ -757,7 +765,11 @@ fn a_way_forward_in_python_is_a_call_that_runs() {
         let (call, memory) = w.python.split_once("memory=\"").unwrap();
         assert_eq!(call, "g.communities(deterministic=False, ", "{w:?}");
         let p = at(typed_bytes(memory.trim_end_matches("\")")));
-        assert!(p.refusal().is_none(), "{w:?}: {p}");
+        assert!(
+            p.refusal().is_none(),
+            "{w:?}: {}",
+            text(&p, Surface::Command)
+        );
     }
 }
 
@@ -772,9 +784,9 @@ fn only_figures_that_are_upper_bounds_say_so() {
         plan("triangles", &orkut(), None, None),
         planner::plan(&strong, &twitter(), &machine(None), &request).unwrap(),
     ] {
-        let text = p.to_string();
-        assert!(text.contains("\n  plan     "), "{text}");
-        assert!(!text.contains("\n  note "), "{text}");
+        let shown = text(&p, Surface::Command);
+        assert!(shown.contains("\n  plan     "), "{shown}");
+        assert!(!shown.contains("\n  note "), "{shown}");
     }
 }
 
@@ -787,14 +799,27 @@ fn a_plan_after_a_run_shows_what_was_measured() {
         ..RunFacts::default()
     };
     let p = plan("pagerank", &orkut(), None, None);
-    let before = p.shown(Surface::Python).to_string();
-    let after = p
-        .with_measured(Some(facts))
-        .shown(Surface::Python)
-        .to_string();
+    let before = text(&p, Surface::Python);
+    let after = text(&p.clone().with_measured(Some(facts)), Surface::Python);
     assert_eq!(
         after,
         format!("{before}\n  measured 21 passes\n  elapsed  1 s")
+    );
+    // With the bytes it read, their rate and its processor time per GB.
+    let timed = RunFacts {
+        passes: Some(1),
+        bytes_read: Some(GB),
+        read_ns: Some(500_000_000),
+        cpu_ns: Some(3_300_000_000),
+        wall_ns: Some(101_000_000_000),
+        ..RunFacts::default()
+    };
+    assert_eq!(
+        text(&p.with_measured(Some(timed)), Surface::Python),
+        format!(
+            "{before}\n  measured 1 pass · 1.0 GB read at 2.0 GB/s · 3.3 core-s per GB\n           \
+             core-s per GB: processor seconds for each GB read\n  elapsed  1 min 41 s"
+        )
     );
 }
 
@@ -805,7 +830,7 @@ fn a_plan_after_a_run_shows_what_was_measured() {
 fn an_experimental_operation_says_its_figures_are_upper_bounds() {
     let p = plan_of(&grouping(), &orkut(), None, None);
     assert_eq!(
-        masked(&p.shown(Surface::Python).to_string()),
+        masked(&text(&p, Surface::Python)),
         "\
 Plan for grouping() on com-orkut.eg
   fits     peak # of 39.9 GB budget (default)
@@ -835,7 +860,7 @@ Plan for grouping() on com-orkut.eg
     );
     let communities = plan("communities", &orkut(), None, None);
     assert_eq!(
-        shape(&communities.shown(Surface::Python).to_string()),
+        shape(&text(&communities, Surface::Python)),
         shape(
         "\
 Plan for communities() on com-orkut.eg — resolution 1, objective modularity, iterations 1, deterministic true, seed 0
@@ -866,4 +891,254 @@ Plan for communities() on com-orkut.eg — resolution 1, objective modularity, i
   threads  16 · reads: communities warmed ahead"
         )
     );
+}
+
+/// A machine of 16 cores whose memory is not known, so that no budget is above it.
+fn unknown_memory() -> Machine {
+    Machine {
+        memory: None,
+        storage: Some(Storage {
+            memory_backed: false,
+            free_bytes: 1 << 40,
+        }),
+        pages: Rounding::NONE,
+        ..machine(None)
+    }
+}
+
+/// A call on `threads` threads within the budget `memory` given by the caller.
+fn given(memory: u64, threads: usize) -> Request {
+    Request {
+        memory: Some((memory, Origin::Argument)),
+        force: Force {
+            threads: NonZeroUsize::new(threads),
+            ..Force::default()
+        },
+        ..Request::default()
+    }
+}
+
+/// `text` with each figure, a number and its unit, as `#`.
+fn hidden(text: &str) -> String {
+    const UNITS: [&str; 5] = ["TB", "GB", "MB", "kB", "B"];
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c.is_ascii_digit() {
+            rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',' || c == '.');
+            let unit = [" ", ""].into_iter().find_map(|gap| {
+                let r = rest.strip_prefix(gap)?;
+                let u = UNITS.iter().find(|u| {
+                    r.strip_prefix(**u)
+                        .is_some_and(|r| !r.starts_with(char::is_alphanumeric))
+                })?;
+                Some(gap.len() + u.len())
+            });
+            rest = &rest[unit.unwrap_or(0)..];
+            out.push('#');
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// The `why` lines that say where the budget and the edges come from: a budget below the
+/// memory free leaves the page cache the edges, beside the budget, and the default budget
+/// of a system that reports no memory figure is the smallest that fits (P-11).
+#[test]
+fn the_why_lines_say_what_holds_the_edges_and_why_the_budget() {
+    let lines = |p: &Plan| -> Vec<String> {
+        text(p, Surface::Command)
+            .lines()
+            .skip_while(|l| !l.starts_with("  why"))
+            .take_while(|l| !l.starts_with("  reads"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let cached = plan_of(&ranking(), &orkut(), None, Some(400 * MB));
+    assert_eq!(
+        lines(&cached)[1],
+        "           the edges (481 MB) are read from the page cache, beside the budget"
+    );
+    let smallest =
+        "           the budget is the smallest that fits: the system reports no memory figure";
+    assert!(!lines(&cached).iter().any(|l| l == smallest));
+    let default = planner::plan(&ranking(), &orkut(), &unknown_memory(), &Request::default());
+    let default = default.unwrap();
+    let why = lines(&default);
+    assert_eq!(why.len(), 3, "{why:?}");
+    assert!(why[1].contains("stay on disk"), "{why:?}");
+    assert_eq!(why[2], smallest);
+}
+
+/// The step table of a plan that fits and of one refused, whole, on a graph of 7 nodes
+/// in a container of 32 GB.
+#[test]
+fn the_text_of_a_plan_and_of_a_refusal_whole() {
+    let graph = Graph {
+        path: Some("graphs/test.eg".into()),
+        bytes: 20,
+        nodes: 7,
+        edges: 14,
+        entries: 14,
+        data_bytes: 20,
+        max_degree: 3,
+        directed: false,
+        repeats: false,
+        kept: false,
+        held: 136,
+        opened: 0,
+        inn: None,
+        in_size: None,
+        hints: Hints::default(),
+        stored: Some(planner::Stored {
+            cached: Some(0),
+            direct: Ok(()),
+        }),
+    };
+    let m = Machine {
+        memory: Some(SystemMemory::new(64 * GB, 16 * GB, Some(32 * GB), None)),
+        storage: Some(Storage {
+            memory_backed: false,
+            free_bytes: 1 << 40,
+        }),
+        pages: Rounding::NONE,
+        ..machine(None)
+    };
+    let plan = |op: Call, budget| planner::plan(&op, &graph, &m, &given(budget, 1)).unwrap();
+    let (fits, refused) = (
+        plan(declared::RANKING.call([]).unwrap(), 1 << 30),
+        plan(declared::JOINING.call([]).unwrap(), 100),
+    );
+    assert_eq!(
+        text(&fits, Surface::Command),
+        "\
+Plan for ranking() on test.eg — damping 0.85, max_iter 100
+  fits     peak 18.9 MB of 1.1 GB budget (--memory)
+  plan     in memory — the graph fits the memory budget
+
+  1  keep per-node state              memory              240 B
+  2  compute ranks                    memory            12.4 kB   at most 101 passes
+  3  write the result                 disk                    —
+
+  stages
+    ranking, at its peak                                       18.9 MB
+      graph indexes                                              136 B
+      strengths                  7 × 8 bytes                      56 B
+      ranks                      7 × 24 bytes                    168 B
+      partial values                                            ≤ 16 B
+      read buffers               1 × 12.4 kB                 ≤ 12.4 kB
+      outside the ledger         reserve                       18.9 MB
+
+  why      7 nodes × 34 bytes = 240 B of state
+           the edges (20 B) fit the memory budget
+  reads    mapped · in place, through the graph file's memory map
+  threads  1 · reads: ranking warmed ahead"
+    );
+    assert_eq!(
+        text(&refused, Surface::Command),
+        "\
+Plan for joining() on test.eg
+  fits     no — needs 18.9 MB, the budget is 100 B
+
+  1  keep per-node state              memory              124 B
+  2  join labels                      edges from disk   12.4 kB   1 pass
+  3  write the result                 disk                    —
+
+  stages
+    joining, at its peak                                       18.9 MB
+      graph indexes                                              136 B
+      labels and roots                                           108 B
+      partial values                                            ≤ 16 B
+      read buffers               1 × 12.4 kB                 ≤ 12.4 kB
+      outside the ledger         reserve                       18.9 MB
+
+  why      7 nodes × 17 bytes = 124 B of state
+           the edges (20 B) stay on disk and are read as needed
+  reads    mapped · in place, through the graph file's memory map
+  threads  1 · reads: joining default read-ahead
+
+  Ways forward:
+    --memory 19MB            the smallest budget that works"
+    );
+}
+
+/// The text of a plan decided after counting (`design/preview/explain.md` § 5): two
+/// `fits` lines, with what counting holds and what it counts, then the most after; the
+/// holder counted first with its range, on a line of its own under a long name, and the
+/// stage with the range of the two, aligned alike in ASCII.
+#[test]
+fn a_plan_decided_after_counting_says_what_it_counts() {
+    let op = declared::counting::COUNTING.call([]).unwrap();
+    let (nodes, entries) = (1_u64 << 20, 1_u64 << 24);
+    let data_bytes = 2 * entries + nodes;
+    let g = Graph {
+        path: Some("graphs/counts.eg".into()),
+        bytes: 2 * data_bytes + nodes,
+        nodes: 1 << 20,
+        edges: entries,
+        entries,
+        data_bytes,
+        max_degree: 1000,
+        directed: false,
+        repeats: false,
+        kept: false,
+        held: nodes,
+        opened: 0,
+        inn: None,
+        in_size: None,
+        hints: Hints::default(),
+        stored: None,
+    };
+    let m = unknown_memory();
+    let plenty = planner::plan(&op, &g, &m, &given(1 << 40, 1)).unwrap();
+    let budget = plenty.counting_bytes().midpoint(plenty.peak_bytes());
+    let p = planner::plan(&op, &g, &m, &given(budget, 1)).unwrap();
+    assert_eq!(p.band(), planner::Band::Checkpoint);
+    let shown = text(&p, Surface::Python);
+    let lines: Vec<&str> = shown.lines().collect();
+    // What counting holds, the budget between it and the most, and the most hold the
+    // readers' buffers, the kernels' figure: they are `#`.
+    assert_eq!(
+        lines[1..3].iter().map(|l| hidden(l)).collect::<Vec<_>>(),
+        [
+            "  fits     # of # budget (memory=) to count the entries it keeps,",
+            "           then up to #: decided once they are counted",
+        ],
+        "{shown}"
+    );
+    let (header, stages) = shown
+        .split_once("  stages\n")
+        .unwrap()
+        .1
+        .split_once('\n')
+        .unwrap();
+    assert_eq!(
+        hidden(header),
+        "    counting, at its peak                             # … #"
+    );
+    assert!(
+        stages.starts_with(
+            "      graph indexes                                             1.0 MB
+      counts                     1,048,576 × 8 bytes            8.4 MB
+      kept entries, 8 bytes each and a node
+                                 counted first         8.4 MB … 143 MB
+      spare                      1,048,576 × 64 bytes        ≤ 67.1 MB
+"
+        ),
+        "{shown}"
+    );
+    // In ASCII, `<=` and `...` take the room of the padding: each figure ends where it
+    // does in Unicode.
+    let doc: Value = serde_json::from_str(&p.to_json()).unwrap();
+    let ascii = explain(&doc, Surface::Python, false);
+    assert_eq!(ascii.lines().count(), lines.len());
+    for (a, u) in ascii.lines().zip(&lines) {
+        let swapped = u.replace('≤', "<=").replace('…', "...");
+        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(a.chars().count(), u.chars().count(), "{a}");
+        assert_eq!(words(a), words(&swapped), "{a}");
+    }
 }

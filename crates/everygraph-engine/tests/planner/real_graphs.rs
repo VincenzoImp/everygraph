@@ -100,7 +100,7 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
                         ..Request::default()
                     };
                     let plan = planner::plan(&op, &s.graph(), &probed, &r).unwrap();
-                    eprintln!("{plan}\n{}\n", plan.to_json());
+                    eprintln!("{plan:?}\n{}\n", plan.to_json());
                 }
             }
             eprintln!(

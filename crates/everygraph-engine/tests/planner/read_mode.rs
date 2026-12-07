@@ -1,13 +1,11 @@
 use super::*;
 
-/// The plan's read mode and its reason, as text and in the plan document.
+/// The plan's read mode and its reason, as the plan document gives them.
 fn read_mode_of(plan: &Plan) -> (ReadMode, String) {
     let doc: Value = serde_json::from_str(&plan.to_json()).unwrap();
     let regime = &doc["regime"];
     assert_eq!(regime["read_mode"], plan.read_mode().name());
     let reason = regime["read_mode_reason"].as_str().unwrap().to_owned();
-    let line = format!("  reads    {} · {reason}\n", plan.read_mode());
-    assert!(plan.to_string().contains(&line), "{plan}");
     (plan.read_mode(), reason)
 }
 

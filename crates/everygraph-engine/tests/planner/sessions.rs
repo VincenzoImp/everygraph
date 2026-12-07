@@ -49,7 +49,7 @@ fn the_raw_copy_is_built_only_on_request_and_read_while_it_fits() {
     planned(&s, &bfs, PLENTY, raw, &mut session).1.unwrap();
     let tight = planned(&s, &bfs, PLENTY, raw, &mut session).0.peak_bytes();
     let (plan, got, accountant) = planned_budget(&s, &bfs, tight, force, &mut session);
-    assert!(plan.tier() == Tier::Raw && !plan.builds_raw(), "{plan}");
+    assert!(plan.tier() == Tier::Raw && !plan.builds_raw(), "{plan:?}");
     assert_eq!(got.unwrap(), bits(&s.in_memory(&bfs).unwrap()));
     check_stages(&plan, &accountant, s.graph().held, "bfs on a held copy");
 }
@@ -79,14 +79,14 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     let memory = Memory::from(Arc::clone(&accountant));
     let mut session = Session::new();
     let (plan, got) = planned_in(&s, &bfs, budget, raw, &mut session, &memory);
-    assert!(got.is_ok() && plan.builds_raw(), "{plan}");
+    assert!(got.is_ok() && plan.builds_raw(), "{plan:?}");
     let held = session.raw_bytes().expect("the copy is built");
     assert!(
         alone + held > room,
         "the test needs a copy that does not fit beside"
     );
     let (plan, got) = planned_in(&s, &core, budget, one, &mut session, &memory);
-    assert!(plan.fits() && plan.drops(Rep::Raw), "{plan}");
+    assert!(plan.fits() && plan.drops(Rep::Raw), "{plan:?}");
     assert_eq!(got.unwrap(), bits(&s.in_memory(&core).unwrap()));
     assert!(session.raw_bytes().is_none());
     // Beside an operation that fits with it, the copy is kept and counted.
@@ -123,7 +123,7 @@ fn a_forced_choice_is_checked_as_an_automatic_one() {
     let plan = planner::plan(&bfs, &hub, &machine(), &request(PLENTY, raw)).unwrap();
     let refused = plan.refusal().map(|r| r.error);
     let expected = cfg!(target_pointer_width = "32").then_some("Unsupported");
-    assert_eq!(refused, expected, "{plan}");
+    assert_eq!(refused, expected, "{plan:?}");
     let held = planner::Held {
         rep: Rep::Raw,
         bytes: 1000,
