@@ -24,5 +24,6 @@ labels: type:decision, area:engine, P1, risk:low, size:S
 - [ ] The headline of `explain` shows the source as typed, not the node's number in the graph (`everygraph explain bfs ny.eg 1` prints `source 0`; found preparing PR #728)
 - [ ] The forms PR #743 left: the usage error for a bad `EVERYGRAPH_MEMORY` (a contract row); the P-16 ways forward when the budget came from the variable (today `--memory`, which still works); the `fits` line of `explain` with the origin `(EVERYGRAPH_MEMORY)` (E8 of § 10, an engine change in `planner/document.rs`); the stale note of preview § 10.1 about `(eg.config)`
 - [ ] The reason of a call in the checkpoint band says only what explains the regime: the regime is chosen on what is held until the checkpoint, or no reason is printed until it is counted (`planner/document.rs` `because()`, `planner/mod.rs` `ledger(&stages) <= budget`); due with the first registry entry that has a checkpoint (review of PR #777)
+- [ ] The approved previews that draw an estimated count with four digits (`~212.4 M` in `design/preview/cli.md`, `api.md` and the style pages) are redrawn with three, as the contract and the code now say (PR #777)
 
 **Depends on** {{#f1-34-explain}}, {{#f1-25-cli-python-shared-pieces}}

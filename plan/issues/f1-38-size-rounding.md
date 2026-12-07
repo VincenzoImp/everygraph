@@ -12,10 +12,10 @@ The command line's `wrap` (`render.rs`) can also split a figure from its unit ("
 **Design.** One `size()` (the engine's; the command line and Python call it), rounding before the unit is chosen. The regime of a plan decided after counting is chosen on what the run holds until its checkpoint, or its reason is not printed until it is counted.
 
 **Acceptance criteria**
-- [ ] One `size()`; a property test over every boundary of every unit (`x.95`, `x99.95`, `999.95`) checks the digits and the unit
-- [ ] A plan decided after counting prints no reason that says the state leaves 0 B
-- [ ] `wrap` never breaks a line between a figure and its unit
-- [ ] `rough_count` never rounds into the next unit's digits either (999,960 prints `1000k`), and `rough_size`'s whole numbers from 10 up (`612 MB`) are checked against the contract's two significant digits (PR #733)
+- [x] One `size()`; a property test over every boundary of every unit (`x.95`, `x99.95`, `999.95`) checks the digits and the unit (PR #777: `sizes_keep_the_contract_at_every_boundary`)
+- [x] A plan decided after counting prints no reason that says the state leaves 0 B (PR #777: checked in `checkpoints.rs`)
+- [x] `wrap` never breaks a line between a figure and its unit (PR #777: `words()`/`is_unit` in `wrap` and `wrap_clauses`)
+- [x] `rough_count` never rounds into the next unit's digits either (999,960 prints `1000k`), and `rough_size`'s whole numbers from 10 up (`612 MB`) are checked against the contract's two significant digits (PR #733) (PR #777: `rough_counts_never_round_…`, `sizes_never_round_…`; the contract now says three significant digits)
 - [x] The engine's own `size` (`planner/document.rs`, used by `planner/build.rs` and `planner/measured.rs`) is the host's algorithm, one function for every surface (PR #733 fixed the host's)
 
 **Depends on** {{#f1-34-explain}}, {{#f1-25-cli-python-shared-pieces}}
