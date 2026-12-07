@@ -91,7 +91,7 @@ use std::io;
 pub use everygraph_core::{AccessHint, ByteSource, MemorySource};
 use everygraph_core::{ReadError, SEGMENT_ALIGN};
 
-pub use clock::CallClock;
+pub use clock::{CallClock, now_ns};
 pub use file::FileSource;
 pub use file_range::FileRange;
 pub use heap::Heap;

@@ -576,7 +576,8 @@ impl<S: ByteSource + Sync> TextReader<S> {
 
     /// [`open`](Self::open) with the sample the layout is settled from in the pages of
     /// `memory` and reserved there, and with it what a compressed source is read
-    /// through; all given back before it returns. [`open`](Self::open) holds the same on
+    /// through and the names of a header; all given back before it returns, though the
+    /// reader keeps the names in its [`Layout`]. [`open`](Self::open) holds the same on
     /// the heap, in no budget: for callers that hold no budget yet.
     ///
     /// # Errors
@@ -613,11 +614,18 @@ impl<S: ByteSource + Sync> TextReader<S> {
                 .transpose()
                 .map_err(TextError::Budget)
         };
+        // Past `SAMPLE` until it holds a header and a row whole, up to two of the longest
+        // lines. One byte more is read, to know whether the text goes on.
+        let most = SAMPLE.max(2 * tuning.max_line);
         // Plain text is read as it is, without the reader's buffer of a whole read.
         let (_reading, mut reader) = match compression {
             Compression::None => (None, None),
             _ => (
-                reserve(decompress::reading_bytes(&source, compression)?)?,
+                reserve(decompress::reading_bytes(
+                    &source,
+                    compression,
+                    widen(most + 1),
+                )?)?,
                 Some(decompress::reader(
                     &source,
                     compression,
@@ -626,9 +634,6 @@ impl<S: ByteSource + Sync> TextReader<S> {
                 )?),
             ),
         };
-        // Past `SAMPLE` until it holds a header and a row whole, up to two of the longest
-        // lines. One byte more is read, to know whether the text goes on.
-        let most = SAMPLE.max(2 * tuning.max_line);
         let room = |want: usize| -> Buf<u8> {
             let mut sample = Vec::new_in(pages.allocator());
             sample.reserve_exact(want + 1);
@@ -662,7 +667,11 @@ impl<S: ByteSource + Sync> TextReader<S> {
         };
         sample.truncate(want);
         drop(reader);
-        let found = detect::detect(&sample, complete, options)?;
+        let mut names = None;
+        let found = detect::detect(&sample, complete, options, &mut |bytes| {
+            names = reserve(bytes)?;
+            Ok(())
+        })?;
         drop((sample, held));
         let layout = Layout {
             compression,

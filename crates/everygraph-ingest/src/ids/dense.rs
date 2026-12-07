@@ -422,7 +422,8 @@ impl<'a> DenseBits<'a> {
         held_now.grow(EMPTY_SETTLED)?;
         let mut kept_groups: Vec<Option<Box<Kept>>> = Vec::with_capacity(groups.len());
         for group in groups {
-            let Some(group) = group.into_inner() else {
+            // Out of its box here, so that the box is freed before its bytes are given.
+            let Some(Group(containers)) = group.into_inner().map(|group| *group) else {
                 kept_groups.push(None);
                 continue;
             };
@@ -432,7 +433,6 @@ impl<'a> DenseBits<'a> {
                 tables: std::array::from_fn(|_| None),
             });
             let mut given = GROUP_BYTES;
-            let Group(containers) = *group;
             for (c, container) in containers.into_iter().enumerate() {
                 let table = container.table.into_inner();
                 match container.bitmap.into_inner() {

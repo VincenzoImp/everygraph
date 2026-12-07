@@ -176,11 +176,12 @@ pub(super) fn is_skippable(line: &[u8], comments: &[u8]) -> bool {
         .is_none_or(|b| comments.contains(b))
 }
 
-/// Splits `line` into `out` (whitespace when `delimiter` is `None`).
-pub(super) fn split_fields(
+/// Splits `line` into its fields (whitespace when `delimiter` is `None`) and gives each
+/// to `visit`, in order.
+pub(super) fn each_field(
     line: &[u8],
     delimiter: Option<u8>,
-    out: &mut Vec<Field>,
+    mut visit: impl FnMut(Field),
 ) -> Result<(), (ProblemKind, Range<usize>)> {
     let n = line.len();
     let Some(d) = delimiter else {
@@ -196,7 +197,7 @@ pub(super) fn split_fields(
             while i < n && !is_blank(line[i]) {
                 i += 1;
             }
-            out.push(Field {
+            visit(Field {
                 start,
                 end: i,
                 escaped: false,
@@ -223,7 +224,7 @@ pub(super) fn split_fields(
                     Some(k) => break j + k,
                 }
             };
-            out.push(Field {
+            visit(Field {
                 start: s + 1,
                 end: close,
                 escaped,
@@ -245,7 +246,7 @@ pub(super) fn split_fields(
             while t > s && blank(line[t - 1]) {
                 t -= 1;
             }
-            out.push(Field {
+            visit(Field {
                 start: s,
                 end: t,
                 escaped: false,
@@ -546,7 +547,7 @@ impl Plan {
     /// end, until the row of the next line might not fit the batch's room
     /// ([`Partial::fits`]). Returns the bytes of `text` parsed.
     pub(super) fn parse_lines(&self, text: &[u8], part: &mut Partial) -> usize {
-        let mut fields = Vec::with_capacity(8);
+        let mut fields = Vec::with_capacity(self.names.len());
         let mut at = 0;
         while at < text.len() {
             let rest = &text[at..];
@@ -617,10 +618,17 @@ impl Plan {
 
     /// Appends the row of `line` to `batch`; on error, may leave part of it there.
     fn row(&self, line: &[u8], fields: &mut Vec<Field>, batch: &mut Batch) -> Result<(), Reject> {
+        // The fields up to the highest column used, so that a line of many fields
+        // holds no more: `fields` never grows past its first room.
         fields.clear();
-        split_fields(line, self.delimiter, fields)
-            .map_err(|(kind, span)| (kind, None, Some(span)))?;
-        let found = fields.len();
+        let mut found = 0;
+        each_field(line, self.delimiter, |field| {
+            if found < self.names.len() {
+                fields.push(field);
+            }
+            found += 1;
+        })
+        .map_err(|(kind, span)| (kind, None, Some(span)))?;
         match self.expected {
             Expected::Exactly(header) if found != header => {
                 return Err((ProblemKind::FieldsNotHeader { found, header }, None, None));

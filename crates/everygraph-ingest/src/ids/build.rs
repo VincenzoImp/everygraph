@@ -524,7 +524,9 @@ pub trait KeySource: Sync {
     /// of a parallel loop that holds a [`Worker`] while it runs, and a nested parallel
     /// call would let this thread start another chunk meanwhile. (Should it happen,
     /// [`Collector::worker`] does not wait for a worker the same thread holds: it asks
-    /// the budget for one more, or fails with [`DictionaryError::Budget`].)
+    /// the budget for one more, or fails with [`DictionaryError::Budget`]; and a bitmap
+    /// that asks the workers for their room does not wait for the room of a worker the
+    /// same thread holds: its block may be refused.)
     ///
     /// # Errors
     ///
@@ -1192,7 +1194,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
     /// [`Collector::new`].
     pub fn worker(&self) -> Result<Worker<'_, 'a, Sc>, DictionaryError> {
         let me = std::ptr::from_ref(self).addr();
-        let nested = HOLDING.with(|h| h.borrow().contains(&me));
+        let nested = HOLDING.with(|h| h.borrow().iter().any(|&(c, _)| c == me));
         let mut pool = lock(&self.pool);
         let (base, keep) = loop {
             if let Some(state) = pool.idle.pop() {
@@ -1246,13 +1248,19 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
     }
 
     /// Asks the workers of a bitmap beyond those the first base holds for their room,
-    /// when the bitmap lacked room for a block, and waits until none keeps any. No such
-    /// worker is made from here on. The idle ones end now; the others as they are
-    /// returned, with the chunk they read, each with its room until then; `st`, the
-    /// caller's, gives its invalid keys to the pool and its room now, and holds
-    /// nothing from here. Says whether there was any room, given back now or before:
-    /// a block may have been refused just before another thread asked.
+    /// when the bitmap lacked room for a block, and waits until none keeps any but
+    /// those this thread holds. No such worker is made from here on. The idle ones end
+    /// now; the others as they are returned, with the chunk they read, each with its
+    /// room until then; `st`, the caller's, gives its invalid keys to the pool and its
+    /// room now, and holds nothing from here. Says whether there was any room, given
+    /// back now or before: a block may have been refused just before another thread
+    /// asked.
+    ///
+    /// A worker this thread holds besides `st` (a parallel call nested in
+    /// [`KeySource::read_chunk`]) is returned only once this returns: its room is not
+    /// waited for, and the block may then be refused again.
     fn give_room(&self, st: &mut WorkerState<'a, Sc::Writer>) -> bool {
+        let me = std::ptr::from_ref(self).addr();
         let mut pool = lock(&self.pool);
         if pool.keeping == 0 {
             return pool.gave;
@@ -1267,12 +1275,14 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             pool.end(&st);
         }
         if st.keep.take().is_some() {
+            held_here(me, true, Some(false));
             pool.keeping -= 1;
             pool.invalid.merge(&std::mem::take(&mut st.invalid));
             // The last room may be this one: for the threads that wait for it.
             self.returned.notify_all();
         }
-        while pool.keeping > 0 {
+        let mine = HOLDING.with(|h| h.borrow().iter().filter(|&&e| e == (me, true)).count());
+        while pool.keeping > widen(mine) {
             pool = self
                 .returned
                 .wait(pool)
@@ -1298,7 +1308,8 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
     }
 
     fn lend(&self, state: WorkerState<'a, Sc::Writer>) -> Worker<'_, 'a, Sc> {
-        HOLDING.with(|h| h.borrow_mut().push(std::ptr::from_ref(self).addr()));
+        let me = std::ptr::from_ref(self).addr();
+        HOLDING.with(|h| h.borrow_mut().push((me, state.keep.is_some())));
         Worker {
             collector: self,
             state: Some(state),
@@ -1495,20 +1506,29 @@ impl<Sc: Scratch> std::fmt::Debug for Worker<'_, '_, Sc> {
 }
 
 thread_local! {
-    /// The collectors (by address) whose workers this thread holds.
-    static HOLDING: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// A worker this thread holds: its collector (by address), and whether it keeps
+    /// room ([`WorkerState::keep`]). Entries alike stand for any of their workers.
+    static HOLDING: std::cell::RefCell<Vec<(usize, bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Takes from this thread's [`HOLDING`] a worker of collector `me` that keeps room, or
+/// not; and puts it back as `then`, if any.
+fn held_here(me: usize, keeps: bool, then: Option<bool>) {
+    HOLDING.with(|h| {
+        let mut h = h.borrow_mut();
+        if let Some(at) = h.iter().position(|&e| e == (me, keeps)) {
+            h.swap_remove(at);
+        }
+        h.extend(then.map(|keeps| (me, keeps)));
+    });
 }
 
 impl<Sc: Scratch> Drop for Worker<'_, '_, Sc> {
     fn drop(&mut self) {
         let me = std::ptr::from_ref(self.collector).addr();
-        HOLDING.with(|h| {
-            let mut h = h.borrow_mut();
-            if let Some(at) = h.iter().position(|&c| c == me) {
-                h.swap_remove(at);
-            }
-        });
         if let Some(state) = self.state.take() {
+            held_here(me, state.keep.is_some(), None);
             let mut pool = lock(&self.collector.pool);
             if state.beyond && pool.gave {
                 pool.end(&state);

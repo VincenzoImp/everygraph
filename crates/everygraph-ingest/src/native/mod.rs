@@ -21,7 +21,7 @@ use std::time::UNIX_EPOCH;
 
 use everygraph_core::{ByteSource, Memory, MemorySource};
 use everygraph_format::container::{Container, Input, Provenance};
-use everygraph_io::{FileSource, MmapSource, ScratchFile};
+use everygraph_io::{FileSource, MmapSource, ScratchFile, now_ns};
 
 use crate::build::{
     self, BuildError, BuildOptions, Checked, Keys, PROVENANCE, Phase, Progress, Report,
@@ -412,6 +412,10 @@ impl<F: Store> Drop for Partial<'_, F> {
 /// asked for at an event before that end keeps nothing of it. What the build spills
 /// goes to `scratch`: the job's own, or in a test one that fails on purpose.
 ///
+/// A provenance that says when the build `started` says when it `finished`: once its
+/// last section is written, whatever the caller set there. One that records no time
+/// records none, so that the same input gives the same bytes.
+///
 /// The caller ends the job when this fails: [`Job::stop`] for
 /// [`BuildError::Stopped`], [`Job::fail`] otherwise. On success the job's directory is
 /// gone.
@@ -462,7 +466,10 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
             let sink = MemorySource::new(Vec::new());
             let unfinished = build::lists(reader, &keys, options, memory, scratch, sink, progress)?;
             drop(keys);
-            let (sink, report) = unfinished.commit(provenance)?;
+            let (sink, report) = unfinished.commit(Provenance {
+                finished: provenance.started.and_then(|_| now_ns()),
+                ..provenance
+            })?;
             let bytes = sink.into_inner();
             let done = checked(&|| build::check(MemorySource::new(&bytes[..]), memory, progress))?;
             if !named() {
@@ -485,7 +492,10 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
                     let unfinished =
                         build::lists(reader, &keys, options, memory, scratch, sink, progress)?;
                     drop(keys);
-                    let (sink, report) = unfinished.commit(provenance)?;
+                    let (sink, report) = unfinished.commit(Provenance {
+                        finished: provenance.started.and_then(|_| now_ns()),
+                        ..provenance
+                    })?;
                     drop(sink);
                     job.keep_graph(&partial_path, &report)?;
                     partial.1 = None;
