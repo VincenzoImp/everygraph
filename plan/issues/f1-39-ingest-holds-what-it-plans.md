@@ -59,6 +59,8 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - [ ] `Collected::sure` counts each identifier once, not as often as it is read: a build planned again with many repeated identifiers is told the budget it needs (PR #759)
 - [ ] A full mutant run of `everygraph-ingest` without `ids/` completes (`gh workflow run mutants.yml -f package=everygraph-ingest`), its `missed.txt` in the pull request: each survivor that lowers a reservation killed by a test, each other (with the ingest items #611 listed) killed or explained; the run's time recorded against the mutants job's limit (left by #610 and #611)
 - [ ] The crash the nightly fuzz of the `text` target found (reporter issue #769, a 155-byte zstd input) is fixed with a test that fails before, and the input joins the text corpus
+- [ ] The callers of `TextReader::open` in the CLI, the host, Python and `Job::plain` use `open_within` (the reserved layout sample), as memtest does (PR #775)
+- [ ] The rest of the nightly list of ingest mutants (142 not run, 31 planned-figure survivors listed in PR #775) and the full run without `ids/` (4,097 mutants, about 19 h): in the night run, survivors that lower a reservation killed
 - The disk checks of P-5 for the build: moved to {{#f2-06-ingest-product}} (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}

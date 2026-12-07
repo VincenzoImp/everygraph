@@ -86,6 +86,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [ ] A long call wraps the note of a way forward as the other lines wrap, not one word per line (found by PR #772)
 - [ ] `info` says when the dictionary does not fit its budget, instead of showing no identifiers (found by PR #772)
 - [ ] When the run alone fits and only the kept copy does not, the call goes on without the copy instead of being refused once (needs `trim_claim` to give back as well as lower) (found by PR #772)
+- [ ] The engine drops `BuildInput::python`, then memtest stops setting it (memtest's half of the PR #755 leftovers is done in PR #775)
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6, P-11 (the default budget) and P-22 (the checkpoint refusal); ADR 0031 and ADR 0011; `docs/research/planner-review-2026-12/review.md` § 4 (how to know the planner is right).
 
