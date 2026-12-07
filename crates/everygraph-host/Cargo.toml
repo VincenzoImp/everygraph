@@ -24,7 +24,6 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 [dev-dependencies]
 # The `par` facade on rayon's pools, as the command line and Python build it.
 everygraph-core = { path = "../everygraph-core" }
-rayon.workspace = true
 
 [lints]
 workspace = true

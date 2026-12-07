@@ -3,12 +3,15 @@
 //! The work of a call runs on the call's pools, never on rayon's global pool of a thread
 //! per core, whose threads and heap no call's reserve counts: opening a graph file that
 //! has no statistics (its degrees counted in a parallel pass), running an operation and
-//! keeping its result in the file. One test in its own binary: the global pool is the
-//! process's.
+//! keeping its result in the file. One test in its own binary, on Linux: it counts the
+//! process's threads, and rayon's global pool, once started, keeps a thread per core to
+//! the end of the process, where a call's pool ends with the call.
 
+#![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use everygraph_core::{Memory, MemorySource};
 use everygraph_engine::planner::{self, Request};
@@ -67,8 +70,16 @@ fn ring() -> PathBuf {
     path
 }
 
+/// The threads of this process.
+fn threads() -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|l| l.starts_with("Threads:")).unwrap();
+    line["Threads:".len()..].trim().parse().unwrap()
+}
+
 #[test]
 fn a_call_from_open_to_keep_never_starts_the_global_pool() {
+    let before = threads();
     // The file is written as a build writes it, on its own pool.
     let path = everygraph_core::par::in_call(ring).unwrap();
     let memory = Memory::unlimited();
@@ -100,11 +111,10 @@ fn a_call_from_open_to_keep_never_starts_the_global_pool() {
         "a kept result"
     );
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    assert!(
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build_global()
-            .is_ok(),
-        "rayon's global pool was started"
-    );
+    // The threads of the call's pools end soon after the call.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while threads() > before && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(threads(), before, "rayon's global pool was started");
 }
