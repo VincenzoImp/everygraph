@@ -81,11 +81,11 @@ Moved to `docs/WORKER.md` § 1.
   the harness, readers and writers of specified formats, CLI and docs code.
 - **Tier 2, an independent `reviewer`** (diff and issue text, not the author's
   reasoning): kernels, on-disk formats, `unsafe`, the planner, memory accounting, and
-  experiments that change a decision or a public number. One round; a second only after
-  a must-fix on correctness. Findings are fixed or answered before merge. A Tier 2 change
-  to memory accounting also runs the nightly sizes on this host
-  (`cargo test --release -p everygraph-memtest --locked -- --ignored --test-threads 1`)
-  and puts the result in the pull request.
+  experiments that change a decision or a public number. One round, never skipped.
+  Before the merge the author fixes the must-fixes (a wrong result, a broken guarantee, a
+  criterion not met); a should-fix or a nit is fixed only when it is small, else it
+  becomes a box. The fixes merge on the coordinator's read of their diff; a second
+  reviewer looks only at a fix of a must-fix in memory accounting or a format.
 
 **Local first.** This host is the project's (32 threads, 61 GB, the disk): every check
 that decides a merge runs here, where it is fast: the gate, the oracle, mutants, the
@@ -94,14 +94,18 @@ instead of running at once. Each check runs as rarely as its cost allows: a work
 the tests of what it changed; the full gate runs once, at the merge, on a batch; the
 slowest checks (the nightly sizes, every mutant of a crate, long fuzzing) run in the
 night run on this host and on GitHub's schedule, and what they find becomes a box the
-same day. A Tier 2 change to memory accounting still runs the nightly sizes before its
-merge. Code merges on a green `tools/gate.sh full` of the merge
+same day. Code merges on a green `tools/gate.sh full` of the merge
 result and waits for no hosted run; hosted CI runs every job on pushes to `dev` only and
 on schedule. A branch is dispatched to GitHub (`gh workflow run ci.yml --ref <branch>`)
-only for what this host cannot run (macOS, Windows, arm64), and nothing waits on it. Be pragmatic: a red advisory
-check with a known cause tracked in an issue does not block a merge; a nit goes to a
-follow-up. After each merge, check the run on `dev`. If it is red, `main..dev` is the
-suspect list and a fixer starts at once.
+only for what this host cannot run (macOS, Windows, arm64), and nothing waits on it.
+
+**Development speed.** The project is in development: a defect that reaches
+`dev` and is found by a later check is normal, as long as it is seen, gets a box and is
+fixed soon. So no check repeats one that already ran on the same code, nothing waits for
+a check that decides nothing, and development and fixes go on side by side. A red
+advisory check with a known cause tracked in an issue does not block a merge. After each
+merge, check the run on `dev`; if it is red, `main..dev` is the suspect list and the fix
+goes to the author of that lane at once, while other lanes keep merging.
 
 ## 5. Changing a decision
 
