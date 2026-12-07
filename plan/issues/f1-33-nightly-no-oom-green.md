@@ -1,6 +1,6 @@
 ---
 title: The nightly no-OOM job passes on main
-milestone: F1 · Foundations
+milestone: F2 · Engine on every machine
 labels: type:feature, area:foundations, P0, risk:medium, size:M
 ---
 **Goal.** The job "no-OOM, nightly sizes" is green on `main`: each failure is fixed, or is a known exception that names its open issue.

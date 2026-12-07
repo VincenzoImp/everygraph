@@ -1,6 +1,6 @@
 ---
 title: A preview for what the text of explain does not yet show
-milestone: F1 · Foundations
+milestone: F2 · Engine on every machine
 labels: type:decision, area:engine, P1, risk:low, size:S
 ---
 **Goal.** Every case the text of `explain` meets has an approved form.

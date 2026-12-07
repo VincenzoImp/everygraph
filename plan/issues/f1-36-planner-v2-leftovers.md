@@ -1,6 +1,6 @@
 ---
 title: Planner v2: what slices 2 to 5 left, and the checks of the whole planner
-milestone: F1 · Foundations
+milestone: F2 · Engine on every machine
 labels: type:feature, area:engine, P0, risk:high, size:L
 ---
 **Goal.** The open leftovers of slices 2, 3, 4 and 5 of planner v2 that have no other home, and the criteria that check the planner as a whole: property tests, the k-th failed reservation, two calls in one process, lying statistics. Tightness, witnesses and the mutation audit of `cost.rs` are {{#m3-32-kernel-memory-bounds}}'s (2026-12-06). Split out of {{#f1-07-planner-v2}}. The evidence A/Bs (the thread collapse, the in-memory settings, the interleaved read-mode comparison, the default budget on three operating systems, the two thread rules) are {{#f2-42-planner-evidence}}'s (2026-12-06).

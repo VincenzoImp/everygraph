@@ -1,6 +1,6 @@
 ---
 title: An admitted ingest never fails before or after its cut: the build holds what its plan counts
-milestone: F1 · Foundations
+milestone: F2 · Engine on every machine
 labels: type:feature, area:ingest, P0, risk:high, size:L
 ---
 **Goal.** Every budget the ingest plan admits or names completes, on every input: no refusal with the build's own message, no memory outside the ledger. Split out of {{#f1-35-ingest-planner}}, whose parts 1 and 2 (PRs #689, #704) put the build through the planner and made its cut the checkpoint.

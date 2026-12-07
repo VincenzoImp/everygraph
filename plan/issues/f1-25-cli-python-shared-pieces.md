@@ -1,6 +1,6 @@
 ---
 title: The CLI and Python share one copy of their common pieces, and the CLI records when a write finished after it finished
-milestone: F1 · Foundations
+milestone: F2 · Engine on every machine
 labels: type:feature, area:cli, P1, risk:low, size:M
 ---
 **Goal.** The command line and Python use one copy of what both need, and the provenance a file records is true.
