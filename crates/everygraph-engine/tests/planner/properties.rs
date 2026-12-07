@@ -389,6 +389,48 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// The unforced plan runs wherever the forced-compressed plan runs, on the sites of
+    /// [`sites`] with a usable raw copy of any size in every session: at a grid of budgets
+    /// and on each side of every change of the forced plan.
+    #[test]
+    fn the_unforced_plan_runs_wherever_the_forced_compressed_plan_runs(
+        g in counts(),
+        pick in any::<prop::sample::Index>(),
+        site in sites(),
+        copy in 0..512_u64,
+    ) {
+        let ops = swept(g.nodes);
+        let op = &ops[pick.index(ops.len())];
+        let alone = planner::plan(op, &g, &machine(), &request(1, Force::default())).unwrap();
+        let ledger = alone.peak_bytes() - alone.reserve();
+        let unit = ledger.saturating_add(g.data_bytes) / 256 + 1;
+        let mut site = site;
+        site.held.retain(|h| h.0 != Rep::Raw);
+        site.held.insert(0, (Rep::Raw, copy, true));
+        let (g, m, ask) = site.of(&g, unit, alone.reserve());
+        let plan = |tier, b| {
+            let request = Request {
+                memory: Some((b, Origin::Argument)),
+                force: Force { tier, ..ask.force },
+                ..ask.clone()
+            };
+            planner::plan(op, &g, &m, &request).unwrap()
+        };
+        let most = m.memory.map_or(u64::MAX, |m| m.total()).min(u64::MAX >> 4);
+        let top = plan(Some(Tier::Compressed), most).peak_bytes().saturating_mul(2).clamp(2, most);
+        let mut budgets: Vec<u64> = (0..=32).map(|i| 1 + top / 32 * i).collect();
+        changes(&|b| plan(Some(Tier::Compressed), b), 1, top, &mut budgets);
+        for b in budgets.into_iter().filter(|b| (1..=most).contains(b)) {
+            if plan(Some(Tier::Compressed), b).band() == Band::Run {
+                prop_assert_eq!(plan(None, b).band(), Band::Run, "{} at {}", op.name(), b);
+            }
+        }
+    }
+}
+
 /// The sweep on the two cases that failed it, each a search in a session that keeps a raw
 /// copy smaller than the readers' buffers. The refusal named the budget of the plan on
 /// the compressed lists, though the plan on the copy runs in less. And with rows that the

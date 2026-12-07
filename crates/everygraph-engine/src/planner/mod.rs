@@ -1280,9 +1280,10 @@ fn choose(
     // projection, or builds them, reads the compressed lists. It is in memory: a forced
     // stream reads the compressed lists too. A copy the session keeps is read when the
     // plan on it fits. When neither plan fits, the plan is the one that needs less: its
-    // refusal names the smallest budget.
+    // refusal names the smallest budget. A kept result reads no copy.
     let tier = request.force.tier.unwrap_or_else(|| {
-        let reads = usable(Rep::Raw)
+        let reads = !graph.kept
+            && usable(Rep::Raw)
             && needs.reads(Rep::Raw)
             && request.force.regime != Some(Regime::Streamed)
             && supplies.inn.is_none()

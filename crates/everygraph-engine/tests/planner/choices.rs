@@ -833,3 +833,24 @@ fn what_a_caller_takes_after_the_run_is_a_stage_of_its_own() {
     };
     assert!(bytes(last) == bytes(run) && bytes(last) > Some(0));
 }
+
+/// A kept result reads no raw copy: its plan is on the compressed tier, even beside a
+/// usable copy that fits, and the copy is dropped first. (The plan was once on the copy's
+/// tier and so said `in_memory` of a cold stored graph.)
+#[test]
+fn a_kept_result_reads_no_raw_copy() {
+    let g = Graph {
+        kept: true,
+        ..counted_graph(3000, 5998, 2, false, false)
+    };
+    let ask = Request {
+        held: vec![planner::Held {
+            rep: Rep::Raw,
+            bytes: 48_000,
+            usable: true,
+        }],
+        ..request(18_902_300, Force::default())
+    };
+    let p = planner::plan(&search(0, None, "out"), &g, &machine(), &ask).unwrap();
+    assert_eq!((p.tier(), p.drops(Rep::Raw)), (Tier::Compressed, true));
+}
