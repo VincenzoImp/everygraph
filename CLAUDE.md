@@ -83,12 +83,17 @@ Moved to `docs/WORKER.md` § 1.
   reasoning): kernels, on-disk formats, `unsafe`, the planner, memory accounting, and
   experiments that change a decision or a public number. One round; a second only after
   a must-fix on correctness. Findings are fixed or answered before merge. A Tier 2 change
-  to memory accounting also runs `gh workflow run ci.yml --ref <branch>` (it includes
-  "no-OOM, nightly sizes") and links that run.
+  to memory accounting also runs the nightly sizes on this host
+  (`cargo test --release -p everygraph-memtest --locked -- --ignored --test-threads 1`)
+  and puts the result in the pull request.
 
-Code merges on a green `tools/gate.sh full` of the merge result and does not wait for
-hosted CI, which runs every job on pushes to `dev` only (one PR alone:
-`gh workflow run ci.yml --ref <branch>`). Be pragmatic: a red advisory
+**Local first.** This host is the project's (32 threads, 61 GB, the disk): every check
+that decides a merge runs here, where it is fast: the gate, the oracle, mutants, the
+nightly sizes, measurements. Heavy runs queue on host locks (the gate's, `mutants.sh`'s)
+instead of running at once. Code merges on a green `tools/gate.sh full` of the merge
+result and waits for no hosted run; hosted CI runs every job on pushes to `dev` only and
+on schedule. A branch is dispatched to GitHub (`gh workflow run ci.yml --ref <branch>`)
+only for what this host cannot run (macOS, Windows, arm64), and nothing waits on it. Be pragmatic: a red advisory
 check with a known cause tracked in an issue does not block a merge; a nit goes to a
 follow-up. After each merge, check the run on `dev`. If it is red, `main..dev` is the
 suspect list and a fixer starts at once.
