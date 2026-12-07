@@ -1017,9 +1017,11 @@ fn way(w: &Value, asked: Asked<'_>) -> Way {
             (command.join(" "), format!("{prefix}{})", python.join(", ")))
         }
         "machine" => {
+            // The figure rounded up as a budget is, written as a size (`84 GB`).
+            let bytes = figure(&change["memory_bytes"]);
             let at_least = format!(
                 "a machine with at least {} of memory",
-                typed(figure(&change["memory_bytes"]))
+                rough_size(parse_size(&typed(bytes)).unwrap_or(bytes))
             );
             (at_least.clone(), at_least)
         }
@@ -1358,6 +1360,74 @@ pub fn process(surface: Surface, s: &Shortfall<'_>) -> Message {
         message.why.push(reserve);
     }
     message.key("smallest_budget_bytes", smallest)
+}
+
+/// The reserve of a command that does not plan (`info`, `export`, `verify`), which its
+/// budget cannot hold (P-21): the process, the command's threads and the page tables of
+/// its mapped file.
+#[derive(Clone, Copy, Debug)]
+pub struct Reserve<'a> {
+    /// The reserve on the command's threads.
+    pub needs: u64,
+    /// The reserve on one thread.
+    pub on_one: u64,
+    /// The command's threads.
+    pub threads: usize,
+    /// The budget.
+    pub budget: u64,
+    /// The machine's memory in all, if known.
+    pub machine: Option<u64>,
+    /// Why the budget, the default, is 0 ([`default_zero`]).
+    pub default: Option<&'a str>,
+}
+
+/// The refusal of a command whose budget does not hold its reserve, on the command line.
+/// The command does not plan: the reserve is a least, not the smallest budget that
+/// works, so `smallest_budget_bytes` is null and the way says "at least". On one thread
+/// the words are those of the process's own reserve ([`process`]). On more, the reserve
+/// is said with its threads, and one thread is the first way forward where the machine
+/// has its reserve: with its budget, or alone when the budget given holds it.
+#[must_use]
+pub fn below_reserve(r: &Reserve<'_>) -> Message {
+    let shortfall = Shortfall {
+        subject: "Everygraph",
+        step: "the process itself",
+        needs: r.needs,
+        available: r.budget,
+        budget: r.budget,
+        machine: r.machine,
+        scratch_in_memory: false,
+        held_elsewhere: None,
+        when: None,
+        default: r.default,
+    };
+    let mut message = process(Surface::Command, &shortfall);
+    if r.threads > 1 {
+        let on = counted(r.threads as u64, "thread", "threads");
+        message.why = vec![match r.default {
+            Some(why) => format!("Everygraph needs {why}."),
+            None => format!(
+                "Everygraph needs {} for the process's reserve on {on}. The budget is {}.",
+                size(r.needs),
+                size(r.budget)
+            ),
+        }];
+        let memory = |budget: &str, threads: &str, bytes: u64| {
+            Way::new(&format!("--memory {budget}{threads}"), "", AT_LEAST).needs(bytes)
+        };
+        message.ways = match offered(r.on_one, r.machine) {
+            Ok(_) if r.budget >= r.on_one => {
+                let note = format!("the least it needs on 1 thread is {}", size(r.on_one));
+                vec![Way::new("--threads 1", "", &note).needs(r.on_one)]
+            }
+            Ok(budget) => vec![memory(&budget, " --threads 1", r.on_one)],
+            Err(machine) => vec![Way::phrase(&machine, "")],
+        };
+        if let (Ok(_), Ok(budget)) = (offered(r.on_one, r.machine), offered(r.needs, r.machine)) {
+            message.ways.push(memory(&budget, "", r.needs));
+        }
+    }
+    message.key("smallest_budget_bytes", Value::Null)
 }
 
 /// An identifier that is not a node of `graph`; with `of`, the number of the

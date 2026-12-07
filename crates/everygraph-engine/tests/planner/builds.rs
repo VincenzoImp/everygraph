@@ -1776,40 +1776,73 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
     assert!(served.peak_bytes() > held && served.peak_bytes() < refused.peak_bytes());
 }
 
-/// At its cut, a build on several threads that does not fit also names a budget on one
-/// thread, the smallest there: the build completes at it on one thread, and one byte
-/// below it is refused at its cut with the same budget. The way passes the checkpoints
-/// before the cut: it is not below the least a build on one thread is admitted in. On
-/// inputs of one block, integer and text identifiers, on 2, 4 and 8 threads.
+/// At a cut, a build on several threads that does not fit also names a budget on one
+/// thread, and the build completes at it on one thread. The way passes the checkpoints
+/// before the cut (`BuildPlan::first_one`): where the cut needs less on one thread than
+/// the admission or the identifiers do, the way is their least, and one byte below it
+/// the build on one thread is refused before its cut. A budget is called the smallest
+/// on one thread only when one byte less does not complete there; where it rests on the
+/// dictionary's working set, or is the budget given at the transposition's cut, it is
+/// one that works, and one byte less completes too.
 #[test]
-fn the_way_on_one_thread_at_a_cut_is_the_smallest_budget_there() {
+fn the_way_on_one_thread_at_a_cut_passes_the_checkpoints_before_it() {
     use planner::Note;
 
-    let block = 4 << 20;
-    for (nodes, text_keys, cores) in [(2_000, false, 2), (40_000, false, 4), (260_000, true, 8)] {
+    /// What one byte below the way does on one thread.
+    #[derive(Debug, PartialEq)]
+    enum Below {
+        /// Refused at the same cut, with the way as its smallest budget.
+        Cut,
+        /// Refused before the cut: before any work, or once the identifiers are read.
+        Before,
+        Completes,
+    }
+    for (nodes, text_keys, block, cores, transposed, smallest, below) in [
+        // The cut binds on one thread too.
+        (2_000, false, 4 << 20, 2, false, true, Below::Cut),
+        (260_000, true, 4 << 20, 8, false, true, Below::Cut),
+        // The admission, then the identifiers, bind on one thread.
+        (40_000, false, 4_096, 8, false, true, Below::Before),
+        (40_000, true, 4_096, 8, false, true, Below::Before),
+        // The dictionary's working set; the budget given at the transposition's cut.
+        (260_000, true, 4_096, 8, false, false, Below::Completes),
+        (2_000, false, 4_096, 8, true, false, Below::Completes),
+    ] {
         let prefix = if text_keys { "n" } else { "" };
-        let (text, mut input) = build_keys(140_000, nodes, block, false, prefix);
-        input.options.in_adjacency = false;
-        let what = format!("{nodes} nodes, {cores} threads");
-        // The least the build is admitted in, or the least that reaches its cut.
+        let (text, mut input) = build_keys(140_000, nodes, block, transposed, prefix);
+        input.options.in_adjacency = transposed;
+        let what = format!("{nodes} nodes, text: {text_keys}, blocks of {block}, {cores} threads");
+        // From the least the build is admitted in, the budgets its checkpoints name up
+        // to the first refusal that names one thread apart.
         let mut budget = admitted_least(&input, cores);
         let named = loop {
             match gated(&text, block, &input, cores, budget) {
-                Built::AtCut(named) if named.identifiers => budget = named.needs,
+                Built::AtCut(named) if named.identifiers || named.one.is_none() => {
+                    assert!(named.needs > budget, "{what}: {named:?}");
+                    budget = named.needs;
+                }
                 Built::AtCut(named) => break named,
                 other => panic!("{what} at {budget}: {other:?}"),
             }
         };
         let one = named.one.expect("a way on one thread");
-        assert!(named.exact, "{what}: {named:?}");
-        assert_eq!(named.one_note, Some(Note::SmallestOnOne(one)), "{what}");
-        assert!(admitted_least(&input, 1) <= one && one < budget, "{what}");
+        assert!(named.exact && !named.identifiers, "{what}: {named:?}");
+        let note = if smallest {
+            Note::SmallestOnOne(one)
+        } else {
+            Note::WorksOnOne(one)
+        };
+        assert_eq!(named.one_note, Some(note), "{what}");
+        assert!(admitted_least(&input, 1) <= one && one <= budget, "{what}");
         let on_one = |budget| gated(&text, block, &input, 1, budget);
         assert!(matches!(on_one(one), Built::Done(_)), "{what}");
-        let below = on_one(one - 1);
-        assert!(
-            matches!(below, Built::AtCut(n) if n.exact && n.needs == one && n.one.is_none()),
-            "{what}: {below:?}"
-        );
+        let under = match on_one(one - 1) {
+            Built::Done(_) => Below::Completes,
+            Built::Before => Below::Before,
+            Built::AtCut(n) if n.identifiers => Below::Before,
+            Built::AtCut(n) if n.exact && n.needs == one && n.one.is_none() => Below::Cut,
+            other => panic!("{what} at {}: {other:?}", one - 1),
+        };
+        assert_eq!(under, below, "{what}");
     }
 }
