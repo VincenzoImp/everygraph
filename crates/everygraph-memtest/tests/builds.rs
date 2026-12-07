@@ -1005,13 +1005,12 @@ fn integers_after_two(n: u64, step: u64) -> Vec<u8> {
 }
 
 /// The bitmap of integer identifiers takes what its identifiers give wherever they fall,
-/// 2 to 2.5 bytes each where they are sparse, and a budget that does not hold it beside
-/// the blocks read is decided at a checkpoint, as any other. Identifiers 65,536 apart
-/// after a dense first block, which took a bitmap segment of 8 KiB each, reach the cut
-/// at the admitted least on 1 and 4 threads (they were refused before it, "id
-/// dictionary dense bitmap"). 2,000,000 identifiers after a first block that names 2,
+/// 260 bytes for a range of 65,536 that has at most 96 of them, and a budget that does
+/// not hold it beside the blocks read is decided at a checkpoint, as any other.
+/// Identifiers 65,536 apart after a dense first block reach the cut at the admitted
+/// least on 1 and 4 threads. 2,000,000 identifiers after a first block that names 2,
 /// 48 apart (the dense rule keeps their bitmap, of 12 MB) and 100 apart (hashed, from a
-/// set of 4 MB), which the admitted least does not hold: the identifiers are counted
+/// set of 26 MB), which the admitted least does not hold: the identifiers are counted
 /// without it and the build is refused once they are read, naming a budget that holds
 /// the bitmap and reaches the cut. And 6,000 identifiers 65,536 apart among 16 MiB of
 /// `5 7` after a first block of it, in blocks of 4 MiB on one thread: the budget named

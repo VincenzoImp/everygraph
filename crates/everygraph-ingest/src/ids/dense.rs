@@ -5,16 +5,20 @@
 //! keys below it).
 //!
 //! The set holds each range of 2^16 keys in a container of its own, as a Roaring bitmap
-//! does (Chambi, Lemire et al. 2016; the bitmap of Lucene, Spark and Druid): a sorted
-//! array of the keys' low 16 bits while it has at most 1,024 of them, a bitmap of 8 KiB
-//! above. A container becomes a bitmap where its keys are as dense as the dense rule
-//! asks of a dictionary (one key in 64): keys that dense are set without a lock, in the
-//! 8 bytes a key their rank bitmap takes at the most, and sparser ones take 2 to 2.5
-//! bytes a key and 32 a container, wherever they fall. What the set holds follows from
-//! its keys alone ([`DenseBits::bytes_holding`], [`DenseBits::bytes_at_most`]).
+//! does (Chambi, Lemire et al. 2016; the bitmap of Lucene, Spark and Druid): a table of
+//! the keys' low 16 bits while it has at most 96 of them, a bitmap of 8 KiB above. Any
+//! number of threads fill it and none waits for another: a slot of a table is written
+//! once, by a compare and swap, and a bit of a bitmap by an atomic or; a key the set
+//! holds is found by loads alone, so threads that read the same keys share no write.
+//! Only a block that is made (a group, a table, a bitmap) takes a lock, the
+//! reservation's. No block is replaced or given back before the set is: a table is not
+//! an array that grows, as Roaring's is, because safe code cannot free a block that
+//! other threads read without a lock they all take. So a table is small (260 bytes),
+//! and a container that becomes a bitmap keeps it. What the set holds follows from its
+//! keys alone ([`DenseBits::bytes_holding`], [`DenseBits::bytes_at_most`]).
 
 use std::ops::Range;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use everygraph_core::{MemoryAccountant, widen};
@@ -28,46 +32,149 @@ const CONTAINER_BITS: u32 = 16;
 const WORDS: usize = 1 << (CONTAINER_BITS - 6);
 const CONTAINERS: usize = 1 << (32 - CONTAINER_BITS);
 /// The containers are made in groups of this many (2^22 keys), a group when first
-/// touched: keys in a narrow range take a narrow table.
+/// touched: keys in a narrow range take a narrow table of groups.
 const GROUP: usize = 64;
-/// The most keys a container holds as an array: one in 64 of its range.
-const ARRAY_KEYS: usize = WORDS;
-/// What the allocator adds to a block at the most: its header, and its size rounded up
-/// to 16 bytes.
-const BLOCK: u64 = 16;
-const BITMAP_BYTES: u64 = (WORDS * 8) as u64 + BLOCK;
-const GROUP_BYTES: u64 = size_of::<Group>() as u64 + BLOCK;
-/// Bytes of the largest array.
-const ARRAY_BYTES: u64 = (2 * ARRAY_KEYS) as u64 + BLOCK;
-/// What the set holds before any key: the table of its groups, and room for the one
-/// array that is being replaced by a larger block ([`DenseBits::set`]).
-const EMPTY: u64 =
-    (CONTAINERS / GROUP * size_of::<OnceLock<Box<Group>>>()) as u64 + BLOCK + ARRAY_BYTES;
+/// Slots of a container's table.
+const SLOTS: usize = 128;
+/// The most keys a container holds in its table alone: three quarters of its slots, so
+/// that a key is found in two or three of them.
+const TABLE_KEYS: usize = SLOTS / 4 * 3;
+const TABLE_BYTES: u64 = size_of::<Table>() as u64;
+const BITMAP_BYTES: u64 = size_of::<Bitmap>() as u64;
+const GROUP_BYTES: u64 = size_of::<Group>() as u64;
+/// What the set holds before any key: the table of its groups.
+const EMPTY: u64 = (CONTAINERS / GROUP * size_of::<OnceLock<Box<Group>>>()) as u64;
 
 pub(super) const PURPOSE: &str = "id dictionary dense bitmap";
 
 type Bitmap = [AtomicU64; WORDS];
 
-/// The keys of one range of 2^16: in `array`, sorted, until `bitmap` is made.
+/// The first keys of one range of 2^16, by their low 16 bits: an open-addressed table
+/// whose slots are written once. An empty slot is 0, so the key 0 has a slot of its
+/// own, `zero`.
+struct Table {
+    /// The slots written.
+    keys: AtomicU16,
+    zero: AtomicU16,
+    slots: [AtomicU16; SLOTS],
+}
+
+/// What [`Table::put`] did with a key.
+enum Put {
+    /// The table held it.
+    Held,
+    /// It is written, the table's `n`th key.
+    Added(usize),
+    /// The table holds [`TABLE_KEYS`] other keys, or more: it is not written.
+    Full,
+}
+
+impl Table {
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            keys: AtomicU16::new(0),
+            zero: AtomicU16::new(0),
+            slots: std::array::from_fn(|_| AtomicU16::new(0)),
+        })
+    }
+
+    /// What a slot that holds `low` holds, and the slots `low` is looked for in, in
+    /// order: the same for every thread, so the first of them that is free is the one
+    /// slot `low` is ever written in.
+    fn places(&self, low: u16) -> (u16, impl Iterator<Item = &AtomicU16>) {
+        // Multiplicative hashing: keys a fixed step apart fall in slots far apart.
+        let home = (usize::from(low.wrapping_mul(0x9E37)) * SLOTS) >> 16;
+        let (own, others) = match low {
+            0 => (Some(&self.zero), 0),
+            _ => (None, SLOTS),
+        };
+        let slots = (home..home + others).map(|at| &self.slots[at % SLOTS]);
+        (low.max(1), own.into_iter().chain(slots))
+    }
+
+    /// Whether the table holds `low`, else the first free slot of its places, if one is.
+    fn find(&self, low: u16) -> Result<(), Option<&AtomicU16>> {
+        let (mark, places) = self.places(low);
+        for slot in places {
+            match slot.load(Ordering::Relaxed) {
+                0 => return Err(Some(slot)),
+                held if held == mark => return Ok(()),
+                _ => {}
+            }
+        }
+        Err(None)
+    }
+
+    /// Holds `low` from now on, unless the table is full. A key the table holds is
+    /// found by loads alone.
+    fn put(&self, low: u16) -> Put {
+        let mark = low.max(1);
+        let mut full = false;
+        loop {
+            let Err(free) = self.find(low) else {
+                return Put::Held;
+            };
+            // Every key counted is in its slot: once the count is full, a search that
+            // does not find `low` shows a key the table has no room for, whatever the
+            // other threads do. Before, one of them may be writing `low` itself.
+            let Some(free) = free.filter(|_| !full) else {
+                return Put::Full;
+            };
+            if usize::from(self.keys.load(Ordering::Relaxed)) >= TABLE_KEYS {
+                full = true;
+                continue;
+            }
+            let swap = free.compare_exchange(0, mark, Ordering::Relaxed, Ordering::Relaxed);
+            if swap.is_ok() {
+                let before = self.keys.fetch_add(1, Ordering::Relaxed);
+                return Put::Added(usize::from(before) + 1);
+            }
+            // Another key took the slot, or another thread wrote this one: look again.
+        }
+    }
+
+    /// The keys of the table in increasing order, and how many they are. Slots written
+    /// while this reads may be left out.
+    fn sorted(&self) -> ([u16; SLOTS + 1], usize) {
+        let mut keys = [0; SLOTS + 1];
+        let mut n = usize::from(self.zero.load(Ordering::Relaxed) != 0);
+        for slot in &self.slots {
+            let low = slot.load(Ordering::Relaxed);
+            if low != 0 {
+                keys[n] = low;
+                n += 1;
+            }
+        }
+        keys[..n].sort_unstable();
+        (keys, n)
+    }
+}
+
+/// The keys of one range of 2^16: in `table` until there are more than
+/// [`TABLE_KEYS`], then in `bitmap` too. A container with keys has its table.
 #[derive(Default)]
 struct Container {
     bitmap: OnceLock<Box<Bitmap>>,
-    array: Mutex<Vec<u16>>,
+    table: OnceLock<Box<Table>>,
 }
 
 struct Group([Container; GROUP]);
 
 /// The keys a container holds, as it holds them.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the keys of a table are read on the stack: the heap holds what is reserved"
+)]
 enum Keys<'s> {
-    Array(MutexGuard<'s, Vec<u16>>),
+    /// In increasing order.
+    Table([u16; SLOTS + 1], usize),
     Bitmap(&'s Bitmap),
 }
 
 /// The set of keys seen, shared by every reader thread.
 pub(crate) struct DenseBits<'a> {
     groups: Vec<OnceLock<Box<Group>>>,
-    /// What the set holds. A block is made, or replaced by a larger one, under this
-    /// lock: one at a time.
+    /// What the set holds. A block is made under this lock: one at a time.
     held: Mutex<Reservation<'a>>,
 }
 
@@ -81,23 +188,20 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Sets bit `low` of `bitmap`: a bit that is set is not written again.
 fn set_bit(bitmap: &Bitmap, low: usize) {
-    bitmap[low >> 6].fetch_or(1 << (low & 63), Ordering::Relaxed);
-}
-
-/// The entries an array of `keys` keys has room for: `keys` rounded up to 5 to 8 times
-/// a power of two, 8 at the least, so less than a quarter above `keys` beyond 8.
-fn array_room(keys: usize) -> usize {
-    let shift = (usize::BITS - keys.saturating_sub(1).leading_zeros()).saturating_sub(3);
-    ((keys.saturating_sub(1) >> shift) + 1).max(8 >> shift) << shift
+    let (word, bit) = (&bitmap[low >> 6], 1 << (low & 63));
+    if word.load(Ordering::Relaxed) & bit == 0 {
+        word.fetch_or(bit, Ordering::Relaxed);
+    }
 }
 
 /// Bytes a container of `keys` keys holds.
 fn container_bytes(keys: usize) -> u64 {
     match keys {
         0 => 0,
-        1..=ARRAY_KEYS => widen(2 * array_room(keys)) + BLOCK,
-        _ => BITMAP_BYTES,
+        1..=TABLE_KEYS => TABLE_BYTES,
+        _ => TABLE_BYTES + BITMAP_BYTES,
     }
 }
 
@@ -111,6 +215,23 @@ impl<'a> DenseBits<'a> {
         })
     }
 
+    /// The block of `cell`, made by `new` if there is none: reserved, then allocated,
+    /// under the reservation's lock.
+    fn made<'s, T>(
+        &self,
+        cell: &'s OnceLock<Box<T>>,
+        new: impl FnOnce() -> Box<T>,
+    ) -> Result<&'s T, DictionaryError> {
+        if let Some(block) = cell.get() {
+            return Ok(block);
+        }
+        let mut held = lock(&self.held);
+        if cell.get().is_none() {
+            held.grow(widen(size_of::<T>()))?;
+        }
+        Ok(cell.get_or_init(new))
+    }
+
     /// Marks `key` as present.
     ///
     /// # Errors
@@ -120,53 +241,27 @@ impl<'a> DenseBits<'a> {
     pub(crate) fn set(&self, key: u32) -> Result<(), DictionaryError> {
         let at = index(u64::from(key));
         let (number, low) = (at >> CONTAINER_BITS, at & ((1 << CONTAINER_BITS) - 1));
-        let group = &self.groups[number / GROUP];
-        let group = match group.get() {
-            Some(group) => group,
-            None => {
-                let mut held = lock(&self.held);
-                if group.get().is_none() {
-                    held.grow(GROUP_BYTES)?;
-                }
-                group.get_or_init(|| Box::new(Group(std::array::from_fn(|_| Container::default()))))
-            }
-        };
+        let group = self.made(&self.groups[number / GROUP], || {
+            Box::new(Group(std::array::from_fn(|_| Container::default())))
+        })?;
         let container = &group.0[number % GROUP];
         if let Some(bitmap) = container.bitmap.get() {
             set_bit(bitmap, low);
             return Ok(());
         }
-        let mut array = lock(&container.array);
-        if let Some(bitmap) = container.bitmap.get() {
-            set_bit(bitmap, low);
-            return Ok(());
+        let table = self.made(&container.table, Table::new)?;
+        match table.put(u16::try_from(low).expect("below 2^16")) {
+            Put::Held => return Ok(()),
+            Put::Added(keys) if keys <= TABLE_KEYS => return Ok(()),
+            Put::Added(_) | Put::Full => {}
         }
-        let entry = u16::try_from(low).expect("below 2^16");
-        let Err(place) = array.binary_search(&entry) else {
-            return Ok(());
-        };
-        let keys = array.len();
-        let more = container_bytes(keys + 1) - container_bytes(keys);
-        if keys < ARRAY_KEYS {
-            if more > 0 {
-                let mut held = lock(&self.held);
-                held.grow(more)?;
-                array.reserve_exact(array_room(keys + 1) - keys);
-            }
-            array.insert(place, entry);
-            return Ok(());
-        }
-        // A full array becomes a bitmap.
-        let mut held = lock(&self.held);
-        held.grow(more)?;
-        let bitmap: Box<[AtomicU64]> = (0..WORDS).map(|_| AtomicU64::new(0)).collect();
-        let bitmap: Box<Bitmap> = bitmap.try_into().expect("of `WORDS` words");
-        for &k in array.iter().chain([&entry]) {
-            set_bit(&bitmap, usize::from(k));
-        }
-        let made = container.bitmap.set(bitmap);
-        debug_assert!(made.is_ok(), "made once, under the array's lock");
-        *array = Vec::new();
+        // More keys than the table holds alone. The bitmap is made empty: it gets a key
+        // of the table when the key is next set, or when the set is read.
+        let bitmap = self.made(&container.bitmap, || {
+            let bitmap: Box<[AtomicU64]> = (0..WORDS).map(|_| AtomicU64::new(0)).collect();
+            bitmap.try_into().expect("of `WORDS` words")
+        })?;
+        set_bit(bitmap, low);
         Ok(())
     }
 
@@ -175,8 +270,9 @@ impl<'a> DenseBits<'a> {
         lock(&self.held).bytes()
     }
 
-    /// Bytes the set of some keys holds, whatever the order they were set in, from the
-    /// number of each container that holds keys, in increasing order, and its keys.
+    /// Bytes the set of some keys holds, whatever the order they were set in and the
+    /// threads that set them, from the number of each container that holds keys, in
+    /// increasing order, and its keys.
     pub(crate) fn bytes_holding(containers: impl IntoIterator<Item = (usize, usize)>) -> u64 {
         let mut group = None;
         let mut bytes = EMPTY;
@@ -190,19 +286,20 @@ impl<'a> DenseBits<'a> {
     }
 
     /// The most the set of `keys` keys holds, the largest `largest`: every group and
-    /// container it can touch, a container 32 bytes with its first key and, for each key
-    /// more, what each of the keys that make it a bitmap adds, 8 bytes, up to a bitmap.
-    /// That bounds [`container_bytes`] and is concave, so keys spread evenly take the
-    /// most.
+    /// container it can touch, a container its table with its first key and, for each
+    /// key more, what each of the keys that make it a bitmap adds, up to a bitmap. That
+    /// bounds [`container_bytes`] and is concave, so keys spread evenly take the most.
     pub(crate) fn bytes_at_most(keys: u64, largest: u32) -> u64 {
         let touched = |bits: u32| keys.min(u64::from(largest >> bits) + 1);
         let groups = touched(CONTAINER_BITS + GROUP.trailing_zeros());
         let containers = touched(CONTAINER_BITS);
         let more = (keys - containers)
-            .saturating_mul(BITMAP_BYTES - 2 * BLOCK)
-            .div_ceil(widen(ARRAY_KEYS));
-        let held = (2 * BLOCK * containers).saturating_add(more);
-        EMPTY + groups * GROUP_BYTES + held.min(containers * BITMAP_BYTES)
+            .saturating_mul(BITMAP_BYTES)
+            .div_ceil(widen(TABLE_KEYS));
+        EMPTY
+            + groups * GROUP_BYTES
+            + containers * TABLE_BYTES
+            + more.min(containers * BITMAP_BYTES)
     }
 
     /// The words of the containers up to the one of `max`: [`word_len`](Self::word_len)
@@ -220,19 +317,33 @@ impl<'a> DenseBits<'a> {
         })
     }
 
-    /// The keys of container `number`, if it has any.
-    fn keys(&self, number: usize) -> Option<Keys<'_>> {
+    /// Container `number`, if it has keys.
+    fn container(&self, number: usize) -> Option<(&Table, Option<&Bitmap>)> {
         let container = &self.groups[number / GROUP].get()?.0[number % GROUP];
-        if let Some(bitmap) = container.bitmap.get() {
-            return Some(Keys::Bitmap(bitmap));
+        let table = container.table.get()?;
+        Some((table, container.bitmap.get().map(|bitmap| &**bitmap)))
+    }
+
+    /// The keys of container `number`, if it has any, once no thread sets a key. A
+    /// bitmap gets here the keys of its table that were not set again since it was
+    /// made.
+    fn keys(&self, number: usize) -> Option<Keys<'_>> {
+        let (table, bitmap) = self.container(number)?;
+        let (keys, n) = table.sorted();
+        match bitmap {
+            Some(bitmap) => {
+                for &low in &keys[..n] {
+                    set_bit(bitmap, usize::from(low));
+                }
+                Some(Keys::Bitmap(bitmap))
+            }
+            None => (n > 0).then_some(Keys::Table(keys, n)),
         }
-        let array = lock(&container.array);
-        (!array.is_empty()).then_some(Keys::Array(array))
     }
 
     /// The number of the last container that has keys.
     fn last(&self) -> Option<usize> {
-        (0..CONTAINERS).rev().find(|&c| self.keys(c).is_some())
+        (0..CONTAINERS).rev().find(|&c| self.container(c).is_some())
     }
 
     /// Number of words [`DenseBits::into_words`] allocates (at most).
@@ -247,9 +358,7 @@ impl<'a> DenseBits<'a> {
         for number in 0..CONTAINERS {
             let (keys, low) = match self.keys(number) {
                 None => continue,
-                Some(Keys::Array(array)) => {
-                    (array.len(), usize::from(*array.last().expect("not empty")))
-                }
+                Some(Keys::Table(keys, n)) => (n, usize::from(keys[n - 1])),
                 Some(Keys::Bitmap(bitmap)) => {
                     let words = bitmap.iter().map(|w| w.load(Ordering::Relaxed));
                     let (mut keys, mut low) = (0, 0);
@@ -278,8 +387,10 @@ impl<'a> DenseBits<'a> {
                 |low: usize| f(u32::try_from(number << CONTAINER_BITS | low).expect("below 2^32"));
             match self.keys(number) {
                 None => {}
-                Some(Keys::Array(array)) => {
-                    array.iter().try_for_each(|&low| key(usize::from(low)))?;
+                Some(Keys::Table(keys, n)) => {
+                    keys[..n]
+                        .iter()
+                        .try_for_each(|&low| key(usize::from(low)))?;
                 }
                 Some(Keys::Bitmap(bitmap)) => {
                     for (j, w) in bitmap.iter().enumerate() {
@@ -310,10 +421,10 @@ impl<'a> DenseBits<'a> {
                 Some(Keys::Bitmap(bitmap)) => {
                     words.extend(bitmap.iter().map(|w| w.load(Ordering::Relaxed)));
                 }
-                array => {
+                table => {
                     words.resize(start + WORDS, 0);
-                    if let Some(Keys::Array(array)) = array {
-                        for &low in array.iter() {
+                    if let Some(Keys::Table(keys, n)) = table {
+                        for &low in &keys[..n] {
                             words[start + usize::from(low >> 6)] |= 1 << (low & 63);
                         }
                     }
@@ -409,11 +520,12 @@ mod tests {
     use super::*;
     use everygraph_core::Budget;
 
-    /// Key sets that fill arrays, grow them, turn them into bitmaps, and touch one group
-    /// or many: `n` keys, `step` apart from `from`, and every 16th of them once more
-    /// far above.
+    /// Key sets that fill tables, to their last key and one past it, make bitmaps, and
+    /// touch one group or many: `n` keys, `step` apart from `from`, and every 16th of
+    /// them once more far above.
     fn key_sets() -> Vec<Vec<u32>> {
-        let spread = |n: u32, from: u32, step: u32| {
+        let spread = |n: usize, from: u32, step: u32| {
+            let n = u32::try_from(n).unwrap();
             let near = (0..n).map(move |i| from + i.wrapping_mul(step));
             let far =
                 (0..n / 16).map(move |i| (1 << 30) + i.wrapping_mul(2_654_435_761) % (1 << 28));
@@ -424,8 +536,10 @@ mod tests {
             vec![7],
             spread(20_000, 0, 1),
             spread(20_000, 3, 5),
-            spread(1_025, 65_536, 1),
-            spread(1_024, 1 << 20, 3),
+            spread(TABLE_KEYS + 1, 65_536, 1),
+            spread(TABLE_KEYS, 1 << 20, 3),
+            spread(TABLE_KEYS + 1, 0, 683),
+            spread(TABLE_KEYS, 3 << 16, 683),
             spread(9_000, 1_000_000, 16),
             spread(3_000, 0, 65_536),
             spread(50_000, 0, 85_899),
@@ -441,18 +555,24 @@ mod tests {
 
     /// A set filled from threads holds the keys given, once each, in the bytes its keys
     /// alone give, within their bound, and never reserved more; its words are those of a
-    /// plain bitmap, and rank and select are inverse over them.
+    /// plain bitmap, and rank and select are inverse over them. Every thread sets every
+    /// key, from another place of the order: a table at its last key is raced for.
     #[test]
     fn a_set_filled_from_threads_holds_its_keys_in_the_bytes_they_give() {
-        for keys in key_sets() {
+        let threads = std::num::NonZeroUsize::new(8).unwrap();
+        for (keys, round) in key_sets().into_iter().zip(0..) {
             let budget = Budget::new(1 << 30);
             let bits = DenseBits::new(&budget).unwrap();
-            let grain = std::num::NonZeroUsize::new(97).unwrap();
-            everygraph_core::par::for_each_range(keys.len(), grain, |r| {
-                for &k in keys[r].iter().chain(&keys[..1]) {
-                    bits.set(k).unwrap();
-                }
-            });
+            let grain = std::num::NonZeroUsize::MIN;
+            everygraph_core::par::with_threads(threads, || {
+                everygraph_core::par::for_each_range(threads.get(), grain, |r| {
+                    let from = (r.start * keys.len() / threads + round) % keys.len().max(1);
+                    for &k in keys[from..].iter().chain(&keys[..from]) {
+                        bits.set(k).unwrap();
+                    }
+                });
+            })
+            .unwrap();
             let mut sorted = keys.clone();
             sorted.sort_unstable();
             sorted.dedup();
@@ -488,9 +608,35 @@ mod tests {
         }
     }
 
-    /// An array has room for its keys, at most 8 or a quarter above them, never more
-    /// than the largest array, and a container takes no less with one key more, a
-    /// bitmap above the largest array. A container of any count takes at most what
+    /// A table holds every key of a range up to its most, the key 0 and the key 1 apart,
+    /// each found once it is put, and no key more; whatever the keys, even ones that
+    /// all begin at one slot.
+    #[test]
+    fn a_table_holds_its_keys_once_each_and_no_more_than_its_most() {
+        let home = |low: u16| (usize::from(low.wrapping_mul(0x9E37)) * SLOTS) >> 16;
+        let one_slot: Vec<u16> = (1..=u16::MAX).filter(|&low| home(low) == 5).collect();
+        assert!(one_slot.len() > TABLE_KEYS);
+        let from_zero: Vec<u16> = (0..=u16::MAX).collect();
+        let from_top: Vec<u16> = (0..=u16::MAX).rev().collect();
+        for keys in [&one_slot, &from_zero, &from_top] {
+            let table = Table::new();
+            for (i, &low) in keys.iter().enumerate() {
+                match table.put(low) {
+                    Put::Added(n) => assert!(n == i + 1 && n <= TABLE_KEYS),
+                    Put::Full => assert!(i >= TABLE_KEYS),
+                    Put::Held => panic!("{low} was not put"),
+                }
+                assert!(i >= TABLE_KEYS || matches!(table.put(low), Put::Held));
+            }
+            let (held, n) = table.sorted();
+            let mut first = keys[..TABLE_KEYS].to_vec();
+            first.sort_unstable();
+            assert_eq!(held[..n], first);
+        }
+    }
+
+    /// A container takes no less with one key more, a bitmap beside its table above
+    /// the most its table holds. A container of any count takes at most what
     /// [`DenseBits::bytes_at_most`] gives one alone, which grows by less with each key
     /// (it is concave).
     #[test]
@@ -498,24 +644,27 @@ mod tests {
         let alone = |keys: usize| {
             DenseBits::bytes_at_most(widen(keys), 0).saturating_sub(EMPTY + GROUP_BYTES)
         };
-        for keys in 1..=ARRAY_KEYS + 2 {
+        for keys in 1..=TABLE_KEYS + 2 {
             let bytes = container_bytes(keys);
             assert!(
                 bytes >= container_bytes(keys - 1) && bytes <= alone(keys),
                 "{keys}"
             );
             assert!(alone(keys + 1) - alone(keys) <= alone(keys) - alone(keys - 1) + 1);
-            if keys <= ARRAY_KEYS {
-                let room = array_room(keys);
-                assert!(room >= keys && room <= ARRAY_KEYS);
-                assert!(room == 8 || 4 * room < 5 * keys, "{keys}: {room}");
-                assert_eq!(bytes, widen(2 * room) + BLOCK);
-            }
         }
-        assert_eq!(container_bytes(ARRAY_KEYS), ARRAY_BYTES);
-        assert_eq!(container_bytes(ARRAY_KEYS + 1), BITMAP_BYTES);
-        assert_eq!(container_bytes(1 << CONTAINER_BITS), BITMAP_BYTES);
-        assert_eq!(alone(1 << CONTAINER_BITS), BITMAP_BYTES);
+        assert_eq!(container_bytes(TABLE_KEYS), TABLE_BYTES);
+        assert_eq!(container_bytes(TABLE_KEYS + 1), TABLE_BYTES + BITMAP_BYTES);
+        assert_eq!(alone(TABLE_KEYS + 1), TABLE_BYTES + BITMAP_BYTES);
+        assert_eq!(alone(1 << CONTAINER_BITS), TABLE_BYTES + BITMAP_BYTES);
+        // Two groups of 64 containers, each key in a range of its own.
+        assert_eq!(
+            DenseBits::bytes_at_most(100, u32::MAX),
+            EMPTY + 100 * (GROUP_BYTES + TABLE_BYTES)
+        );
+        assert_eq!(
+            DenseBits::bytes_at_most(100, (65 << CONTAINER_BITS) - 1),
+            EMPTY + 2 * GROUP_BYTES + 65 * TABLE_BYTES + (35 * BITMAP_BYTES).div_ceil(96)
+        );
     }
 
     /// A set that the budget does not hold is refused, for its own purpose, at the key
@@ -523,19 +672,21 @@ mod tests {
     #[test]
     fn a_set_that_does_not_fit_the_budget_is_refused() {
         assert!(DenseBits::new(&Budget::new(EMPTY - 1)).is_err());
-        let budget = Budget::new(EMPTY + GROUP_BYTES + container_bytes(8));
+        let budget = Budget::new(EMPTY + GROUP_BYTES + 2 * TABLE_BYTES - 1);
         let bits = DenseBits::new(&budget).unwrap();
-        for key in 0..8 {
+        let most = u32::try_from(TABLE_KEYS).unwrap();
+        for key in 0..most {
             bits.set(key).unwrap();
         }
-        for key in [8, 1 << CONTAINER_BITS, u32::MAX] {
+        for key in [most, 1 << CONTAINER_BITS, u32::MAX] {
             match bits.set(key) {
                 Err(DictionaryError::Budget(b)) => assert_eq!(b.purpose, PURPOSE),
                 other => panic!("{other:?}"),
             }
         }
         bits.set(3).unwrap();
-        assert_eq!(bits.count_and_max(), (8, Some(7)));
+        assert_eq!(bits.count_and_max(), (u64::from(most), Some(most - 1)));
+        assert_eq!(bits.bytes(), EMPTY + GROUP_BYTES + TABLE_BYTES);
         let empty = RankBitmap::new(Vec::new()).unwrap();
         assert_eq!(empty.len(), 0);
         assert_eq!(empty.rank(0), None);

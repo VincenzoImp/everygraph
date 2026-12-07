@@ -127,11 +127,18 @@ fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record, pass: bool) 
     }
 }
 
-/// Runs `op` on `input` at each budget in `budgets` (the reserve and fractions of the
-/// ledger's peak without a limit) and at the absolute `extra` budgets; returns the
-/// failures.
-fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u64]) -> Vec<String> {
+/// Runs `op` on `input` with no limit, at each budget in `budgets` (the reserve and
+/// fractions of the ledger's peak without a limit) and at the absolute `extra` budgets;
+/// returns the failures, and the outcome of each run in that order.
+fn matrix(
+    op: Op,
+    recipe: &Recipe,
+    input: &Input,
+    fractions: &[f64],
+    extra: &[u64],
+) -> (Vec<String>, Vec<String>) {
     let mut failures = Vec::new();
+    let mut outcomes = Vec::new();
     let mut one = |budget: Option<u64>| {
         let scope = budget.map_or(UNLIMITED_SCOPE, |b| b + input.heap_bytes());
         let (r, output) = cgroup::run(CHILD, op, &input.dir, budget, scope);
@@ -165,11 +172,12 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
         };
         record(op, recipe, budget, &r, failure.is_none());
         failures.extend(failure);
+        outcomes.push(r.outcome.clone());
         // A child that printed no record has no peaks to place the next budgets by.
         printed.then_some(r)
     };
     let Some(unlimited) = one(None).filter(|_| op.budgeted()) else {
-        return failures;
+        return (failures, outcomes);
     };
     let peak = unlimited.ledger_peak.max(1);
     for &f in fractions {
@@ -180,7 +188,7 @@ fn matrix(op: Op, recipe: &Recipe, input: &Input, fractions: &[f64], extra: &[u6
     for &b in extra {
         one(Some(b));
     }
-    failures
+    (failures, outcomes)
 }
 
 /// A child that the kernel kills before it prints its record still has one: the parent
@@ -212,10 +220,31 @@ fn the_process_stays_within_its_budget() {
     let input = Input::prepare(&recipe, &dir);
     let failures: Vec<String> = OPS
         .into_iter()
-        .flat_map(|op| matrix(op, &recipe, &input, &[0.5, 1.0, 2.0], &[]))
+        .flat_map(|op| matrix(op, &recipe, &input, &[0.5, 1.0, 2.0], &[]).0)
         .collect();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A dictionary whose budget does not hold the bitmap of its integer identifiers is
+/// refused, not killed: 2^21 nodes, named 16.8 million times, in ledgers of 0.38 to
+/// 0.52 MB, which hold one worker and not the bitmap beside it (0.62 MB). The
+/// identifiers are read again there and counted. A count that spills a run for each
+/// 1,024 identifiers read makes 16,000 runs of two files each, and the system holds
+/// 51 MB for them, beyond the reserve: its tables keep the sample alone.
+#[test]
+fn a_refused_bitmap_of_a_large_input_stays_within_its_budget() {
+    if !cgroup::required() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("everygraph-memtest-bitmap-{}", std::process::id()));
+    let recipe = FAMILIES[0].at(1 << 21);
+    let input = Input::prepare(&recipe, &dir);
+    let (failures, outcomes) = matrix(Op::Dictionary, &recipe, &input, &[0.62, 0.7, 0.85], &[]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert_eq!(outcomes, ["done", "refused", "refused", "refused"]);
 }
 
 /// The nightly matrix: larger graphs of four families, budgets across each operation's
@@ -245,13 +274,14 @@ fn the_process_stays_within_its_budget_nightly() {
             .text
             .then_some([WIDE_INGEST, DIRECTED_INGESTS[0], DIRECTED_INGESTS[1]]);
         for op in OPS.into_iter().chain(more.into_iter().flatten()) {
-            failures.extend(matrix(
+            let (failed, _) = matrix(
                 op,
                 &recipe,
                 &input,
                 &[0.25, 0.5, 0.9, 1.0, 1.1, 2.0],
                 &fixed,
-            ));
+            );
+            failures.extend(failed);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

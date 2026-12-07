@@ -47,8 +47,8 @@
 //!
 //! Integer keys in sorted order are read into a set over `0..2^32` (from the column's
 //! zero: 0 for unsigned columns and text, `i64` 0 for signed ones), which holds each
-//! range of 2^16 keys as an array or as a bitmap (`dense`): at most 8 bytes a key and 32
-//! a range, wherever the keys fall. They are
+//! range of 2^16 keys in a table of 260 bytes while it has at most 96 of them and in a
+//! bitmap of 8 KiB too above (`dense`), wherever the keys fall. They are
 //! kept as a rank bitmap when the largest key `m` satisfies `m + 1 ≤ 64 · n` — the
 //! bitmap then takes at most 8 bytes per key, less than the 12.3 bytes per key of the
 //! hashed form of 8-byte keys — and otherwise go through the hash function like any

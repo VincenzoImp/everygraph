@@ -283,8 +283,8 @@ fn untracked_in_dictionary(
 /// ledger stays within a few KiB at every allocation, in every phase, on short keys
 /// (more than 2^20 of them, spilled), on keys up to one byte above the longest allowed
 /// and on fixed-width keys; on integers the bitmap holds, as bitmaps (from 0, kept),
-/// as arrays (100 apart) and as one array and one group a key (2^22 apart), both hashed
-/// from it; and so does the prefix index and the look-ups that follow.
+/// as tables (1,000 apart) and as one table and one group a key (2^22 apart), both
+/// hashed from it; and so does the prefix index and the look-ups that follow.
 #[test]
 fn every_reservation_of_a_dictionary_covers_its_heap() {
     /// The small vectors of the control flow: the runs and workers listed, the invalid
@@ -335,7 +335,7 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
         ),
         (
             "spread-int",
-            integers(200_000, |i, _| Some(i * 100)),
+            integers(200_000, |i, _| Some(i * 1_000)),
             split,
             16 << 20,
         ),

@@ -1640,12 +1640,14 @@ impl KeySource for Blocks<'_> {
 /// a hashed form are, and the source is told once what they take in a bitmap, at the
 /// most; its refusal ends the build. 60,000 keys 65,536 apart, and 300,000 that are 4,
 /// 48 and 100 apart (the dense rule keeps the first and the third bitmap), each read
-/// twice, in a budget that leaves the room of one worker beside the blocks. What the
+/// twice, in a budget that leaves the room of one worker beside the blocks. The count
+/// spills the keys of its sample, in one run, not a run for each 1,024 keys read (117
+/// to 586 here): a run is two files. What the
 /// source is told bounds what the bitmap tells in a budget that holds it, piece by
 /// piece; in the least each names, the dictionary is built, the source told the bitmap's
 /// count. A source that accepts what it is told is refused in the bitmap's name, with
 /// the most it takes. With one key the bitmap cannot hold among them, the hashed form is
-/// built in the first budget.
+/// built in the first budget, from one more read.
 #[test]
 fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
     let options = BuildOptions::default();
@@ -1664,27 +1666,30 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
                 budget: &budget,
                 bytes: room - beside,
             };
-            let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
+            let scratch = CountingScratch::default();
+            let built = build_dictionary(&source, &options, &budget, &scratch);
             let built = built.map(|b| u64::from(b.dictionary.len()));
             assert_eq!(budget.used(), 0, "all given back, built or refused");
             (
                 built,
                 source.told.told(),
                 source.told.told.into_inner().unwrap(),
+                scratch.count("id dictionary run"),
             )
         };
         // The passes of the hashed form fit; the bitmap does not fit beside the blocks.
         let small = passes.building.max(2 * passes.collecting);
-        let (failed, told, bound) = build(&keys, small, passes.collecting, |_| true);
+        let (failed, told, bound, runs) = build(&keys, small, passes.collecting, |_| true);
         assert!(
             matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),
             "{step}: {failed:?}"
         );
+        assert_eq!(runs, 1, "{step}");
         assert!(
             matches!(told[..], [(keys, true)] if (n..=n + n * 15 / 100).contains(&keys)),
             "{step}: {told:?}"
         );
-        let (built, told, exact) = build(&keys, 1 << 30, 1 << 29, |_| false);
+        let (built, told, exact, _) = build(&keys, 1 << 30, 1 << 29, |_| false);
         assert_eq!((built.ok(), told.len()), (Some(n), 1));
         let ((resident, working), (at_most, bounds)) = (exact[0].needs(), bound[0].needs());
         assert_eq!(
@@ -1698,7 +1703,7 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
         // room of one worker beside it, on any threads.
         for needs in [bounds, working] {
             let least = needs.building.max(2 * needs.collecting);
-            let (built, told, _) = build(&keys, least, needs.collecting, |_| false);
+            let (built, told, ..) = build(&keys, least, needs.collecting, |_| false);
             let once = [(n, exact[0].likely())];
             assert_eq!((built.ok(), &told[..]), (Some(n), &once[..]), "{step}");
         }
@@ -1713,6 +1718,87 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
         let (built, ..) = build(&ends, small, passes.collecting, |_| false);
         assert_eq!(built.ok(), Some(n + 1), "{step}");
     }
+}
+
+/// [`Blocks`] whose first 54 chunks are read at once, each by a worker of its own.
+struct Together<'a> {
+    blocks: Blocks<'a>,
+    reads: std::sync::atomic::AtomicUsize,
+    all: std::sync::Barrier,
+}
+
+impl KeySource for Together<'_> {
+    fn column(&self) -> ColumnType {
+        self.blocks.column()
+    }
+
+    fn chunks(&self) -> usize {
+        self.blocks.chunks()
+    }
+
+    fn begin(&self) -> Result<(), DictionaryError> {
+        self.blocks.begin()
+    }
+
+    fn end(&self) {
+        self.blocks.end();
+    }
+
+    fn collected(&self, keys: &Collected) -> Result<(), DictionaryError> {
+        self.blocks.collected(keys)
+    }
+
+    fn read_chunk(
+        &self,
+        chunk: usize,
+        f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError> {
+        if self
+            .reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            < 54
+        {
+            self.all.wait();
+        }
+        self.blocks.read_chunk(chunk, f)
+    }
+}
+
+/// A bitmap builds in the least its model names on more threads than workers the first
+/// base holds: 64 threads, 54 of which read a chunk at once, 300,000 keys from 0 read
+/// twice, the blocks beside in the budget. A worker beyond the 53 takes 6 KiB of the
+/// budget while the bitmap is small, and gives them back when it lacks room for a
+/// block.
+#[test]
+fn the_workers_of_a_bitmap_beyond_its_base_give_their_room_back() {
+    let n = 300_000_u64;
+    let keys: Vec<u64> = (0..2 * n).map(|i| i % n).collect();
+    let held = dict::bitmap_tried(&(0..n).collect::<Vec<_>>());
+    let least = build::bitmap_least(held, u32::try_from(n - 1).unwrap());
+    let room = least.building.max(2 * least.collecting);
+    let threads = std::num::NonZeroUsize::new(64).unwrap();
+    let (built, told) = everygraph_core::par::with_threads(threads, || {
+        let budget = Budget::new(room);
+        let mut told = Told::new(keys.iter().copied().map(In::UInt).collect(), |_| false);
+        told.keys.column = ColumnType::UInt { bits: 64 };
+        told.keys.chunk = 64;
+        let source = Together {
+            blocks: Blocks {
+                told,
+                budget: &budget,
+                bytes: room - least.collecting,
+            },
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            all: std::sync::Barrier::new(54),
+        };
+        // The kind is given: no chunk is read alone to find it.
+        let options = BuildOptions::default().with_kind(KeyKind::Integers);
+        let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
+        let built = built.map(|b| u64::from(b.dictionary.len()));
+        (built, source.blocks.told.told())
+    })
+    .unwrap();
+    assert_eq!((built.ok(), &told[..]), (Some(n), &[(n, false)][..]));
 }
 
 /// A budget that does not hold the sample of the keys collected is refused with the
