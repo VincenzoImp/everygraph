@@ -1322,3 +1322,101 @@ fn a_failed_addition_leaves_the_graph_as_it_was() {
     assert!(matches!(refused, Err(BuildError::Budget(_))), "{refused:?}");
     unchanged(&sink);
 }
+
+/// The cut counts what the ledger held up to it: the dictionary was built in the room
+/// the first pass left beside the digests and the tallies, and the cut's first stage
+/// counts that room, no less, so that it holds at least the ledger's peak until then.
+/// From the least budget that reaches the cut up, where the room caps the dictionary.
+/// A cap tighter than the room (`digests + 4 × tallies`) fails here; one looser than it
+/// fails `everygraph-memtest`'s `builds`.
+#[test]
+fn the_cut_counts_what_the_ledger_held_before_it() {
+    /// The first stage of the cut's plan, the dictionary's working set in it, and the
+    /// ledger's peak at the cut.
+    struct AtCut {
+        budget: Arc<Budget>,
+        threads: usize,
+        seen: std::sync::OnceLock<(u64, u64, u64)>,
+    }
+
+    impl Progress for AtCut {
+        fn checkpoint(
+            &self,
+            cut: &Cut<'_>,
+        ) -> Result<MappedRows, everygraph_core::InsufficientBudget> {
+            let needs = cut.needs(self.threads, self.budget.limit(), MappedRows::GiveBack);
+            let first = &needs.stages[0].needs;
+            let working = first.iter().find(|n| n.name == "identifier dictionary");
+            let _ = self.seen.set((
+                first.iter().map(|n| n.least).sum(),
+                working.map_or(0, |n| n.least),
+                self.budget.peak(),
+            ));
+            Ok(MappedRows::GiveBack)
+        }
+    }
+
+    // Text keys over many blocks, every fiftieth row invalid.
+    let text: String = (0..20_000_u64)
+        .map(|i| {
+            if i % 50 == 0 {
+                "x\n".to_owned()
+            } else {
+                format!("k{}\tk{}\n", i * 7_919 % 15_013, i / 3)
+            }
+        })
+        .collect();
+    let text_options = TextOptions {
+        delimiter: Delimiter::Byte(b'\t'),
+        on_invalid: everygraph_ingest::text::OnInvalid::Skip,
+        ..TextOptions::default()
+    };
+    for threads in [1, 4] {
+        let at_cut = |ledger: u64| {
+            let reader =
+                open_with_chunk(MemorySource::new(text.as_bytes()), &text_options, 1 << 12)
+                    .unwrap();
+            let budget = Arc::new(Budget::new(ledger));
+            let progress = AtCut {
+                budget: Arc::clone(&budget),
+                threads,
+                seen: std::sync::OnceLock::new(),
+            };
+            let options =
+                BuildOptions::new(GraphOptions::default(), NonZeroUsize::new(threads).unwrap());
+            // Refused or not after the cut: only the cut is looked at.
+            let _ = build(
+                &reader,
+                &options,
+                &Memory::from(budget),
+                &MemoryScratch,
+                MemorySource::new(Vec::new()),
+                &progress,
+            );
+            progress.seen.into_inner()
+        };
+        let (mut low, mut high) = (0_u64, 1_u64 << 30);
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if at_cut(mid).is_some() {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        let seen: Vec<_> = (0..32)
+            .filter_map(|i| at_cut(high + i * 4_000).map(|s| (high + i * 4_000, s)))
+            .collect();
+        let most = seen.iter().map(|(_, (_, w, _))| *w).max().unwrap_or(0);
+        assert!(
+            seen.iter().any(|(_, (_, w, _))| *w < most),
+            "{threads} threads: the room never caps the dictionary: {seen:?}"
+        );
+        for (ledger, (first, _, peak)) in seen {
+            assert!(
+                first >= peak,
+                "{threads} threads, ledger {ledger}: the cut counts {first}, the ledger held {peak}"
+            );
+        }
+    }
+}

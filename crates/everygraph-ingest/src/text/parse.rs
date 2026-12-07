@@ -498,13 +498,18 @@ impl Plan {
     }
 
     /// The most bytes the problems of a part of `lines` lines hold: each with its
-    /// excerpt and its column's name.
+    /// excerpt and its column's name, in the slots of a list that grows by
+    /// `grow_within` (twice the problems, at least 4, never more than the most kept),
+    /// each slot room for a problem and its block (`Tallies`).
     pub(super) fn problems_bytes(&self, lines: u64) -> u64 {
         let name = self.names.iter().map(String::len).max().unwrap_or(0);
-        let each = size_of::<Problem>() + EXCERPT + name;
-        widen(self.max_problems)
-            .min(lines)
-            .saturating_mul(widen(each))
+        let most = widen(self.max_problems);
+        let problems = most.min(lines);
+        let slots = most.min(problems.saturating_mul(2).max(4));
+        let slot = widen(size_of::<(usize, Problem)>());
+        problems
+            .saturating_mul(widen(EXCERPT + name))
+            .saturating_add(slots.saturating_mul(slot))
     }
 
     /// The bytes [`empty_batch`](Self::empty_batch) allocates for `rows` and `bytes`.
@@ -599,6 +604,7 @@ impl Plan {
 
     fn reject(&self, part: &mut Partial, line: u64, (kind, column, span): Reject, text: &[u8]) {
         if part.problems.len() < self.max_problems {
+            super::grow_within(&mut part.problems, 1, self.max_problems);
             let column = column.map(|i| self.names[i].clone());
             part.reject(line, kind, column, span, text);
         } else {

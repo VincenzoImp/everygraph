@@ -1147,13 +1147,17 @@ impl Tallies {
     /// Records the tally of block `block`; whether it is the first of that block. A
     /// later one, of the same text, replaces it and its problems are not kept again.
     pub fn record(&mut self, block: usize, mut tally: Tally) -> bool {
-        let problems = std::mem::take(&mut tally.0.problems);
+        let mut problems = std::mem::take(&mut tally.0.problems);
         let first = self.blocks[block].replace(tally).is_none();
         let at = self.first.partition_point(|&(b, _)| b < block);
         if first && at < self.most && !problems.is_empty() {
+            // The problems past the most kept are dropped before the rest are added, so
+            // that the list never holds more than the most.
+            problems.truncate(self.most - at);
+            self.first.truncate(self.most - problems.len());
+            grow_within(&mut self.first, problems.len(), self.most);
             let kept = problems.into_iter().map(|p| (block, p));
             self.first.splice(at..at, kept);
-            self.first.truncate(self.most);
         }
         first
     }
@@ -1161,9 +1165,13 @@ impl Tallies {
     /// The tally of every block recorded, in block order, with the problems kept.
     pub fn into_tallies(self) -> impl Iterator<Item = Tally> {
         let mut blocks = self.blocks;
-        for (block, problem) in self.first {
+        let mut first = self.first;
+        // Each block's problems, from the last block, in as many slots as there are.
+        while let Some(&(block, _)) = first.last() {
+            let start = first.partition_point(|&(b, _)| b < block);
+            let problems = first.drain(start..).map(|(_, p)| p);
             if let Some(tally) = &mut blocks[block] {
-                tally.0.problems.push(problem);
+                tally.0.problems = problems.collect();
             }
         }
         blocks.into_iter().flatten()
@@ -1230,6 +1238,8 @@ impl<T> Collector<T> {
     fn push(&mut self, part: PartOutput<T>) {
         let base = self.summary.lines + 1;
         let room = self.max_problems - self.summary.problems.len();
+        let more = part.problems.len().min(room);
+        grow_within(&mut self.summary.problems, more, self.max_problems);
         self.summary
             .problems
             .extend(part.problems.into_iter().take(room).map(|mut problem| {
@@ -1244,6 +1254,16 @@ impl<T> Collector<T> {
 
     fn finish(self) -> (Vec<T>, Summary) {
         (self.batches, self.summary)
+    }
+}
+
+/// Makes room in `v` for `more` items, `len + more` at most `most`: twice the room it had,
+/// at least 4, and never more than `most` (`parse::Plan::problems_bytes` counts it).
+fn grow_within<T>(v: &mut Vec<T>, more: usize, most: usize) {
+    let needed = v.len() + more;
+    if needed > v.capacity() {
+        let room = needed.max(2 * v.capacity()).max(4).min(most);
+        v.reserve_exact(room - v.len());
     }
 }
 

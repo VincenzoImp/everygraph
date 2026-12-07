@@ -81,13 +81,15 @@ impl Sample {
         }
     }
 
-    /// [`within`](Self::within) an unlimited budget.
+    /// The sample of [`within`](Self::within), on the heap and reserved in no budget, so
+    /// that the process's ledger shows it as untracked heap. Callers that hold the call's
+    /// [`Memory`] take [`within`](Self::within) instead.
     ///
     /// # Errors
     ///
     /// The first block could not be read.
     pub fn of<S: ByteSource + Sync>(reader: &TextReader<S>) -> Result<Option<Self>, TextError> {
-        Self::within(reader, &Memory::unlimited()).map_err(|e| match e {
+        Self::take(reader, &Memory::unlimited(), false).map_err(|e| match e {
             SampleError::Text(e) => e,
             SampleError::Budget(e) => TextError::Read(ReadError::Backend(Box::new(e))),
         })
@@ -106,6 +108,16 @@ impl Sample {
         reader: &TextReader<S>,
         memory: &Memory,
     ) -> Result<Option<Self>, SampleError> {
+        Self::take(reader, memory, true)
+    }
+
+    /// The sample of `reader`, with its buffers in `memory`'s pages, and reserved in
+    /// `memory` when `reserve`.
+    fn take<S: ByteSource + Sync>(
+        reader: &TextReader<S>,
+        memory: &Memory,
+        reserve: bool,
+    ) -> Result<Option<Self>, SampleError> {
         let Some(blocks) = reader.blocks()? else {
             return Ok(None);
         };
@@ -115,12 +127,16 @@ impl Sample {
         // Whole pages for the text, and the block's tally once it is read.
         let block =
             reader.block_memory() + memory.pages().rounding().most(2) + reader.problems_bytes();
-        let mut held = memory.reserve(SAMPLED, MemoryKind::Anonymous, block)?;
+        let mut held = reserve
+            .then(|| memory.reserve(SAMPLED, MemoryKind::Anonymous, block))
+            .transpose()?;
         let mut buffers = reader.block_buffers(memory.pages());
         let rows = reader.read_block_into(0, &mut buffers)?.tally().rows();
         // Two identifiers a row, never more than the bytes of the block's text.
         let ids = usize::try_from(2 * rows).unwrap_or_else(|_| reader.text_bytes());
-        held.try_resize(block + 8 * widen(ids))?;
+        if let Some(held) = &mut held {
+            held.try_resize(block + 8 * widen(ids))?;
+        }
         // Each identifier as a `u64` in the order of its own kind: signed integers with
         // their sign bit flipped, text as a hash with its length in its low bits.
         const LENGTH: u64 = (1 << 17) - 1;
