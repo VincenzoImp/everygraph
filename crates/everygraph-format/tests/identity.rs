@@ -17,7 +17,8 @@ use std::sync::Arc;
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, Rounding};
 use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::columns::{
-    Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, Values, write_column,
+    Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, MAX_LAYOUT_BYTES, Values,
+    write_column,
 };
 use everygraph_format::container::{
     ColumnDigest, Container, GraphIdentity, Kind, Provenance, Writer, compact,
@@ -557,6 +558,31 @@ fn long_strings_are_hashed_and_checked_across_pieces() {
     }
 }
 
+/// A layout section is at most 16 MiB (spec): one byte more is refused before the
+/// digest reserves memory to read it; one of 16 MiB is read, and refused as no layout.
+#[test]
+fn a_layout_section_past_16_mib_is_refused_before_it_is_read() {
+    for (len, past) in [(MAX_LAYOUT_BYTES, false), (MAX_LAYOUT_BYTES + 1, true)] {
+        let mut w = graph(&random(6, 10, 2, 1));
+        w.add_section("nodes/arrow/x", Kind::COLUMN, b"x", None)
+            .unwrap();
+        let layout = vec![0; usize::try_from(len).unwrap()];
+        w.add_section("nodes/layout/x", Kind::COLUMN_LAYOUT, &layout, None)
+            .unwrap();
+        let budget = Arc::new(Budget::new(u64::MAX));
+        let memory = Memory::from(Arc::clone(&budget));
+        let e = compute(w.sink(), w.entries(), true, &memory).unwrap_err();
+        let e = e.to_string();
+        assert_eq!(e.contains("exceeds 16 MiB"), past, "{len}: {e}");
+        assert_eq!(
+            budget.peak() > MAX_LAYOUT_BYTES,
+            !past,
+            "{len}: {}",
+            budget.peak()
+        );
+    }
+}
+
 #[test]
 fn columns_of_the_in_adjacency_and_of_results_have_no_digest() {
     let lists = random(4, 50, 3, 1);
@@ -617,4 +643,41 @@ fn sealing_records_the_digests_for_the_sections_without_a_record() {
     );
     let age = w.column_digest("nodes/arrow/age").unwrap();
     assert_eq!(age, Some(digests(&w, true).columns["nodes/arrow/age"].0));
+}
+
+/// Each entry of the longest list costs the pass no more than the bound adds for it: a
+/// hub of three groups of entries against a hub of one, on the same nodes. The pass
+/// holds the hub's ids, 4 bytes each, besides its records.
+#[test]
+fn the_bound_grows_with_the_longest_list_as_the_pass_does() {
+    let n = 3 * GROUP + 7;
+    let run = |hub: u32| {
+        let mut lists: Lists = vec![Vec::new(); n as usize];
+        lists[0] = (1..=hub).map(|t| (t, 1)).collect();
+        let w = graph(&lists);
+        let budget = Arc::new(Budget::new(u64::MAX));
+        let memory = Memory::from(Arc::clone(&budget));
+        compute(&Unmapped(w.sink()), w.entries(), true, &memory).unwrap();
+        let data = w.get("adjacency.out.data").unwrap().len;
+        let bound = pass_bytes(
+            n.into(),
+            hub.into(),
+            data,
+            None,
+            &[hub.into()],
+            Rounding::NONE,
+        );
+        assert!(
+            budget.peak() <= bound,
+            "hub {hub}: {} above {bound}",
+            budget.peak()
+        );
+        (budget.peak(), bound)
+    };
+    let ((peak_1, bound_1), (peak_3, bound_3)) = (run(GROUP), run(3 * GROUP));
+    let (pass, bound) = (peak_3 - peak_1, bound_3 - bound_1);
+    assert!(
+        pass <= bound,
+        "the pass grows by {pass}, the bound by {bound}"
+    );
 }

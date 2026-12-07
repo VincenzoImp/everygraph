@@ -16,6 +16,9 @@
 //! - Metamorphic relations: a relabelling and a disjoint union give the same partition
 //!   up to labels on graphs with one clear answer; no community ever spans two parts of
 //!   a union.
+//! - The `communities` operation through its registry entry, on random graphs of every
+//!   shape the oracle generates and random parameters: what is exact of its result
+//!   against the oracle (`communities_of_the_registry`).
 
 #![forbid(unsafe_code)]
 // Tests write the files that the mapped and streamed sources read, and print a summary.
@@ -810,4 +813,182 @@ fn bad_options_are_refused() {
     assert!(matches!(e, Error::Invalid(_)), "{e}");
     let e = table(&csr, &memory, Settings::default(), &[0, 1, 3]).unwrap_err();
     assert!(matches!(e, Error::Invalid(_)), "{e}");
+}
+
+/// The summed weight of each entry of `lists`, the lists of `p`'s undirected projection
+/// with its kept loops: the pair's summed event weight, a loop's weight.
+fn entry_weights(p: &Projection, lists: &Lists) -> Vec<f64> {
+    let sym = &p.undirected;
+    (0..lists.nodes())
+        .flat_map(|u| {
+            lists.list(u).iter().map(move |&v| {
+                let u = u as usize;
+                if v as usize == u {
+                    p.loop_weight[u]
+                } else {
+                    let at = sym.list(u).binary_search(&v).expect("a pair of the graph");
+                    sym.weight_sum[sym.range(u).start + at]
+                }
+            })
+        })
+        .collect()
+}
+
+/// `call` on the lists of an undirected graph in `source`, with `weights`.
+fn call_on<S: everygraph_kernels::operation::Lists>(
+    call: &everygraph_kernels::operation::Call,
+    source: &S,
+    weights: Option<&NodeArray<f64>>,
+    settings: Settings,
+) -> Result<everygraph_kernels::operation::Output, Error> {
+    let memory = Memory::unlimited();
+    everygraph_kernels::edge_map::Plan::with(source, &memory, settings, |plan| {
+        let lanes = everygraph_kernels::operation::Lanes::out(&plan, false)
+            .with_settings(settings)
+            .weighted([weights, None]);
+        call.run(&lanes, &memory)
+    })
+}
+
+/// The `communities` operation through its registry entry (#429), on the lists the
+/// engine gives it: the undirected projection with its kept loops, and the summed
+/// weight of each entry when it counts edges. Leiden's partition is not unique, so
+/// what is exact is checked: one community per node, numbered by its smallest node,
+/// each connected; the facts `communities` and `modularity` (recomputed by the oracle,
+/// at the resolution for modularity, at 1 for the Constant Potts Model); modularity not
+/// below that of the singletons when it is the objective; and, unless the call sets
+/// `deterministic` to false, the same bits on raw arrays at 1 thread and on the
+/// compressed lists at 4 threads with small chunks. Counting edges on a directed graph
+/// is declared unsupported.
+fn communities_of_the_registry(
+    g: &everygraph_oracle::graph::Graph,
+    resolution: f64,
+    iterations: u32,
+    seed: i64,
+) -> Result<(), String> {
+    use everygraph_kernels::operation::{Fact, Rep, Value};
+    type Facts = Vec<(&'static str, Fact)>;
+
+    let p = Projection::new(g);
+    let lists = Lists::of(&p);
+    let weights = entry_weights(&p, &lists);
+    let encoded = encode(&lists.offsets, &lists.targets).unwrap();
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let memory = Memory::unlimited();
+    let [entry] = everygraph_community::operations()[..] else {
+        unreachable!("one operation")
+    };
+    for call in entry.variants(0) {
+        let call = call
+            .with("resolution", Value::Real(resolution))
+            .and_then(|c| c.with("iterations", Value::Count(iterations)))
+            .and_then(|c| c.with("seed", Value::Int(seed)))
+            .unwrap();
+        let what = format!("{:?}", call.parameters());
+        let edges = call.args().value("weight") == Some(&Value::Choice("edges"));
+        let needs = match call.needs(p.directed) {
+            Ok(needs) => needs,
+            Err(_) if edges && p.directed => continue,
+            Err(u) => return Err(format!("{what}: declared unsupported, {u:?}")),
+        };
+        let w = needs.reads(Rep::Events).then(|| {
+            NodeArray::try_from_fn(&memory, "test", weights.len(), |e| weights[e]).unwrap()
+        });
+        let run = |compressed: bool, threads: usize, chunk: u64| {
+            let st = Settings {
+                chunk_entries: chunk,
+                ..Settings::default()
+            };
+            on(threads, || {
+                if compressed {
+                    let adj = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
+                    call_on(&call, &adj, w.as_ref(), st)
+                } else {
+                    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
+                    call_on(&call, &csr, w.as_ref(), st)
+                }
+            })
+            .map_err(|e| format!("{what}: {e}"))
+        };
+        let mut seen: Vec<(Vec<u32>, Facts)> = Vec::new();
+        for (compressed, threads, chunk) in [(false, 1, 1 << 16), (true, 4, 8)] {
+            let out = run(compressed, threads, chunk)?;
+            let [(name, everygraph_kernels::operation::Column::U32(m))] = &out.columns[..] else {
+                return Err(format!("{what}: columns {:?}", out.columns));
+            };
+            let m: Vec<u32> = m.iter().copied().collect();
+            if *name != "community" || m.len() != p.len() {
+                return Err(format!("{what}: column {name} of {} rows", m.len()));
+            }
+            let mut next = 0;
+            for &x in &m {
+                if x > next {
+                    return Err(format!("{what}: {m:?} is not numbered by smallest node"));
+                }
+                next = next.max(x + 1);
+            }
+            if disconnected(&lists, &m) > 0 {
+                return Err(format!("{what}: a community of {m:?} is not connected"));
+            }
+            let fact = |name: &str| out.facts.iter().find(|f| f.0 == name).map(|f| f.1);
+            if fact("communities") != Some(Fact::Count(next.into())) {
+                return Err(format!(
+                    "{what}: {:?} for {next} communities",
+                    fact("communities")
+                ));
+            }
+            let cpm = call.args().value("objective") == Some(&Value::Choice("cpm"));
+            let gamma = if cpm { 1.0 } else { resolution };
+            let want = reference::modularity(&p, &m, gamma, edges);
+            let tol = everygraph_oracle::compare::tolerance("modularity");
+            match fact("modularity") {
+                Some(Fact::Real(q)) if tol.close(q, want, p.n) => {}
+                q => return Err(format!("{what}: modularity {q:?}, the oracle's {want}")),
+            }
+            let singletons: Vec<u32> = (0..p.n).collect();
+            let alone = reference::modularity(&p, &singletons, gamma, edges);
+            if !cpm && want < alone - 1e-12 {
+                return Err(format!(
+                    "{what}: modularity {want} below the singletons' {alone}"
+                ));
+            }
+            seen.push((m, out.facts));
+        }
+        if call.deterministic() {
+            let bits = |s: &(Vec<u32>, Facts)| {
+                let facts: Vec<(&str, u64)> =
+                    s.1.iter()
+                        .map(|(n, f)| match *f {
+                            Fact::Count(x) => (*n, x),
+                            Fact::Real(x) => (*n, x.to_bits()),
+                            Fact::Bool(b) => (*n, u64::from(b)),
+                        })
+                        .collect();
+                (s.0.clone(), facts)
+            };
+            if bits(&seen[0]) != bits(&seen[1]) {
+                return Err(format!("{what}: {:?} against {:?}", seen[0], seen[1]));
+            }
+        }
+    }
+    Ok(())
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(128))]
+
+    #[test]
+    fn the_registry_entry_gives_connected_communities_of_the_oracles_modularity(
+        g in everygraph_oracle::strategies::arb_graph(40),
+        resolution in proptest::prop_oneof![
+            proptest::strategy::Just(1.0),
+            0.05..4.0_f64,
+        ],
+        iterations in 1..=3_u32,
+        seed in 0..1000_i64,
+    ) {
+        if let Err(e) = communities_of_the_registry(&g, resolution, iterations, seed) {
+            proptest::prop_assert!(false, "{} ({} nodes, directed {}): {}", g.name, g.n, g.directed, e);
+        }
+    }
 }
