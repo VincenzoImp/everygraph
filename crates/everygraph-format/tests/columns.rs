@@ -1346,6 +1346,42 @@ fn a_column_reaches_the_sink_in_pieces() {
     );
 }
 
+/// A dictionary string is read only between offsets in order and within the strings:
+/// an offset moved past the next one, or the last moved past the strings' end, is
+/// refused, not read.
+#[test]
+fn dictionary_offsets_out_of_order_or_past_the_strings_are_refused() {
+    let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+    let (offsets, bytes) = Dictionary::parts(&["ab", "cde", "f"]);
+    let spec = ColumnSpec {
+        dictionary: Some(Dictionary {
+            offsets: &offsets,
+            bytes: &bytes,
+        }),
+        ..ColumnSpec::new("k", ColumnType::Dictionary(CodeWidth::U8), 3)
+    };
+    write_column(&mut w, "edges", &spec, &[0_u8, 1, 2][..], None).unwrap();
+    let (column, layout, _) = sections(&commit(w), "edges", "k");
+    let layout = ColumnLayout::parse(&layout).unwrap();
+    let at = usize::try_from(layout.dictionary().unwrap().offsets.start).unwrap();
+    let mut buf = Vec::new();
+    let sound = Column::open(&layout, Mem::new(column.clone())).unwrap();
+    assert_eq!(sound.dictionary_entry(1, &mut buf).unwrap(), "cde");
+    // Offsets 0, 2, 5, 6: the second becomes 6, past the third; the fourth 7.
+    for (i, offset, code) in [(1, 6_i32, 1), (3, 7, 2)] {
+        let mut damaged = column.clone();
+        damaged[at + 4 * i..at + 4 * i + 4].copy_from_slice(&offset.to_le_bytes());
+        let read = Column::open(&layout, Mem::new(damaged)).unwrap();
+        assert!(
+            matches!(
+                read.dictionary_entry(code, &mut buf),
+                Err(ColumnError::Invalid(_))
+            ),
+            "offset {i} at {offset}"
+        );
+    }
+}
+
 /// A statistics range is a pair of canonical values in order (§ 5): a minimum above the
 /// maximum, a NaN or a −0.0 at either end is refused, the range as written is read.
 #[test]
@@ -1548,6 +1584,32 @@ fn each_limit_of_the_writer_is_accepted_and_one_past_it_refused() {
         assert_eq!(SectionNames::new(&scope, "c").layout.len(), scope.len() + 9);
         let written = write_column(&mut w, &scope, &spec, &[7_i32][..], None);
         assert_eq!(written.is_ok(), ok, "{written:?}");
+    }
+    // A layout of exactly 16 MiB, with and without a dictionary (80 header bytes, the
+    // name, 32 for a dictionary, 40 a batch): one batch more is too large.
+    let (offsets, bytes) = Dictionary::parts(&["a"]);
+    let one = Dictionary {
+        offsets: &offsets,
+        bytes: &bytes,
+    };
+    for (name, dictionary, batches) in [
+        ("p".repeat(16), None, 419_428_u64),
+        ("q".repeat(24), Some(one), 419_427),
+    ] {
+        let ty = match dictionary {
+            Some(_) => ColumnType::Dictionary(CodeWidth::U8),
+            None => ColumnType::Int32,
+        };
+        for (rows, ok) in [(batches, true), (batches + 1, false)] {
+            let spec = ColumnSpec {
+                batch_rows: 1,
+                dictionary,
+                ..ColumnSpec::new(&name, ty, rows)
+            };
+            let begun = begin(spec, &mut w);
+            assert_eq!(begun.is_ok(), ok, "{rows} batches: {begun:?}");
+            assert!(ok || matches!(begun, Err(ColumnError::TooLarge(_))));
+        }
     }
     // The reader takes the name of 512 bytes, and refuses a batch row count that is
     // not a power of two even when the batch count fits it.
