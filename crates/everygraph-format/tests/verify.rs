@@ -938,6 +938,37 @@ fn the_adjacency_of_a_result_is_checked_but_is_not_the_graph() {
     );
 }
 
+/// A bucket of the degree histogram holds the entries its lists can have, both ends
+/// checked: one entry moved from the bucket of degrees 4 to 7 into that of degrees 2 to
+/// 3 puts the first below its least or the second above its most.
+#[test]
+fn the_entries_of_a_bucket_fit_its_degrees_at_both_ends() {
+    // Bucket k of the histogram: its lists at byte 112 + 8k, its entries at 376 + 8k.
+    let moved = |b: &mut Vec<u8>| {
+        for (k, change) in [(2, 1_u64), (3, u64::MAX)] {
+            let at = 376 + 8 * k;
+            let word = u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+            b[at..at + 8].copy_from_slice(&word.wrapping_add(change).to_le_bytes());
+        }
+    };
+    // Degrees 3, 5 and 9 (the second bucket goes above 3), and 2, 4 and 9 (the third
+    // goes below 4).
+    for degrees in [[3_u32, 5, 9], [2, 4, 9]] {
+        let mut lists = vec![Vec::new(); 12];
+        for (v, &d) in degrees.iter().enumerate() {
+            lists[v] = (v as u32 + 1..=v as u32 + d).collect();
+        }
+        assert!(problems(&stats_file(&lists, "true", false, |_| {})).is_empty());
+        let found = problems(&stats_file(&lists, "true", false, moved));
+        assert!(
+            found.iter().any(|p| p
+                .what
+                .contains("entries of a bucket do not fit its degrees")),
+            "{degrees:?}: {found:?}"
+        );
+    }
+}
+
 /// The triangle with a pendant node and a loop, and its `.stats` section, of version 2
 /// or `older`, as `damage` leaves the section's bytes; the section's hash is that of
 /// the damaged bytes.
