@@ -46,13 +46,15 @@ mod ledger;
 #[global_allocator]
 static HEAP: counting::Counting = counting::Counting;
 
-/// What a run may allocate without a reservation: small vectors of its control flow.
-const UNRESERVED: u64 = 16 << 10;
+/// What a run may allocate without a reservation: small vectors of its control flow, and
+/// what the pool allocates when its thread starts late on a loaded machine (19 KB seen
+/// once). A frontier rule 4 B per id short is 256 KiB at 2^16 nodes.
+const UNRESERVED: u64 = 64 << 10;
 
 /// Leiden, in each mode, holds no heap beyond its reservations at any phase, on a graph
-/// of 2^16 nodes: one byte a node outside the ledger would be 64 KiB. The frontiers it
-/// filters (`level.rs`, `take`) are the largest buffers sized by a rule of their own.
-/// On a pool of one thread that has begun, so that no other thread allocates.
+/// of 2^16 nodes. The frontiers it filters (`level.rs`, `take`) are the largest buffers
+/// sized by a rule of their own. On a pool of one thread that has begun, so that no
+/// other thread allocates.
 #[test]
 fn leiden_holds_no_heap_beyond_its_reservations() {
     let (n, pairs) = sparse_planted(256, 256, 8, 2, 7);

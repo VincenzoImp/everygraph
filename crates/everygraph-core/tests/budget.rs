@@ -296,6 +296,12 @@ fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
     // kept blocks to the root.
     let call = Arc::new(Budget::within(&root, 1_000, 0).unwrap());
     assert_eq!(call.pages().name(), "kept");
+    let purposes = root.report().purposes;
+    assert_eq!(
+        purposes.len(),
+        2,
+        "a call without a claim books nothing: {purposes:?}"
+    );
     let c = Memory::from(Arc::clone(&call))
         .reserve("c", ANON, 150)
         .unwrap();
