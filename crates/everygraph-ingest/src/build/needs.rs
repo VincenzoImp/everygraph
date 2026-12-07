@@ -15,8 +15,8 @@ use super::fill::SPILL_BUFFER;
 use super::keys_at_most;
 use super::layout::{Costs, Holders, Layout, Work};
 use super::lists::{INDEX_BYTES, batch_bytes, list_buffers};
-use super::rows::{ItemCounts, cache_bytes_per_row, keeps_rows, kept_bytes};
-use super::{BuildOptions, SLACK_SHIFT, TUNING, Tuning};
+use super::rows::{Ends, ItemCounts, cache_bytes_per_row, keeps_rows, kept_bytes};
+use super::{BuildOptions, Duplicates, SLACK_SHIFT, TUNING, Tuning};
 use crate::ids::{
     Collected, KeyKind, KeyLengths, SetBytes, Working, bitmap_limit, bitmap_tried, resident_least,
     working_for,
@@ -605,7 +605,8 @@ fn staged(
     );
     let dictionary = per_node(RESIDENT, resident);
     let digests = sample.blocks.saturating_mul(8);
-    let counts = ItemCounts::bytes_for(nodes, directed);
+    let events = options.graph.duplicates == Duplicates::Events;
+    let counts = ItemCounts::bytes_for(nodes, Ends::of(directed, options.in_adjacency, events));
     let index = per_node(INDEX, nodes.saturating_mul(INDEX_BYTES));
     let beside = digests + resident + shape.reading(threads, sizes) + counts;
     let mapped = shape.mapped(sizes, ledger.saturating_sub(beside));
@@ -766,8 +767,9 @@ pub struct Cut<'a> {
     pub(super) events: bool,
     pub(super) directed: bool,
     pub(super) in_adjacency: bool,
-    /// The columns the transposition reads, when the in-adjacency follows.
-    pub(super) transposition: Option<u64>,
+    /// The columns the transposition reads, when the in-adjacency follows, and what the
+    /// in pass's bucket of its longest list takes (`layout::Work::transposition`).
+    pub(super) transposition: Option<(u64, u64)>,
     /// The most the digest of a column holds once the lists are written.
     pub(super) digest: u64,
     pub(super) tuning: Tuning,
@@ -905,7 +907,8 @@ impl Cut<'_> {
     /// bytes from its cut on, once it has done with them what `rows` says.
     pub(super) fn mapped(&self, threads: usize, ledger: u64, rows: MappedRows) -> u64 {
         let (shape, held) = (&self.shape, self.held);
-        let counts = ItemCounts::bytes_for(u64::from(self.nodes), self.directed);
+        let ends = Ends::of(self.directed, self.in_adjacency, self.events);
+        let counts = ItemCounts::bytes_for(u64::from(self.nodes), ends);
         let beside = held.digests + held.dictionary + shape.reading(threads, self.sizes) + counts;
         match rows {
             MappedRows::Keep => shape.mapped(self.sizes, ledger.saturating_sub(beside)),

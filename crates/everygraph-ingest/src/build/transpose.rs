@@ -41,7 +41,7 @@ use super::lists::{
     Context, INDEX_BYTES, Names, batch_bytes, count, fill_cut, list_buffers, tuned, write_lists,
 };
 use super::needs::{BuildNeed, BuildNeeds, BuildStage};
-use super::rows::{BlockCounts, ItemCounts, Items};
+use super::rows::{BlockCounts, Ends, ItemCounts, Items};
 use super::{
     BuildError, DICTIONARY_COPY, Duplicates, GraphOptions, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS,
     ITEMS, OUT_DATA, OUT_EVENTS, OUT_INDEX, PROVENANCE, Phase, Progress, SelfLoops, TUNING, Tuning,
@@ -687,7 +687,7 @@ where
     let events = cx.graph.duplicates == Duplicates::Events;
     let tuning = tuned::<T>(cx.tuning);
     let filled = {
-        let left = ItemCounts::bytes_for(u64::from(nodes), false);
+        let left = ItemCounts::bytes_for(u64::from(nodes), Ends::None);
         let width = widen(columns.len());
         let mut lists = Reversed::new(
             index,
@@ -698,7 +698,7 @@ where
             (cx.threads, width, left),
             cx.tuning.transpose_block,
         )?;
-        let (counts, pass) = count::<u32, _>(&lists, nodes, false, memory)?;
+        let (counts, pass) = count::<u32, _>(&lists, nodes, Ends::None, memory)?;
         let longest = longest(index.degrees(0..nodes).map(u64::from), cx.threads);
         let layouts: Vec<u64> = layouts(writer, columns).collect();
         let entries = index.entries();
@@ -758,6 +758,18 @@ where
     };
     let written = write_lists(filled, writer, IN, columns, cx)?;
     Ok((transposed, written))
+}
+
+/// The costs of the items of the in pass with `columns` stored columns (an item carries
+/// as many values, [`Copied`]).
+pub(super) fn in_costs(events: bool, columns: usize) -> Costs {
+    match columns {
+        0 => Costs::of::<u32>(events, 0),
+        1 => Costs::of::<Copied<1>>(events, 1),
+        2 => Costs::of::<Copied<2>>(events, 2),
+        3 => Costs::of::<Copied<3>>(events, 3),
+        _ => Costs::of::<Copied<4>>(events, columns),
+    }
 }
 
 /// What the transposition that writes the in-adjacency counted at its cut, the build's
@@ -824,7 +836,7 @@ impl Transposition<'_> {
     /// The blocks of out-lists the counting pass reads at once on `threads` threads within
     /// a ledger of `ledger` bytes, beside the item counts ([`Reversed::new`]).
     fn counting(&self, threads: usize, ledger: u64) -> usize {
-        let counts = ItemCounts::bytes_for(u64::from(self.nodes), false);
+        let counts = ItemCounts::bytes_for(u64::from(self.nodes), Ends::None);
         let room = ledger.saturating_sub(self.held + self.reading.1 + counts);
         sets(threads, self.blocks, room, self.block)
     }

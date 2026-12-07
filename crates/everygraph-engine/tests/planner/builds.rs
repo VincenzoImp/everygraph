@@ -1100,8 +1100,9 @@ fn a_build_whose_dictionary_binds_once_its_identifiers_are_read_completes_at_the
 
 /// A directed build with its in-adjacency, the default, is decided at the transposition's
 /// cut, its second checkpoint: refused at its first cut, it names the least the
-/// out-adjacency needs and does not call it exact; there the transposition's cut refuses
-/// it with an exact smallest budget S, also one byte below S, and S completes, on one
+/// out-adjacency needs and does not call it exact, counting the in pass's longest list
+/// (within 1 % of S below); there the transposition's cut refuses it with an exact
+/// smallest budget S, also one byte below S, and S completes, on one
 /// thread and on several, with the bytes of a build with no limit. At S the claim is
 /// lowered to the plan of what the transposition counted, which holds the graph
 /// identity's pass over the out-adjacency, as the format counts it. The inputs: in-lists
@@ -1166,6 +1167,15 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
         let s = match gated(text, block, input, cores, budget) {
             Built::AtCut(then) => {
                 assert!(then.exact, "{cores} threads: {then:?}");
+                // The out cut counted the in pass's longest list: the least it named falls
+                // short of the transposition's smallest budget only by what the in pass
+                // holds beside it (the out-adjacency's index and statistics).
+                let out = named.map_or(least, |n| n.needs);
+                assert!(
+                    then.needs - out <= then.needs / 100,
+                    "{cores} threads: {out} named at the out cut, {} at the transposition's",
+                    then.needs
+                );
                 let below = gated(text, block, input, cores, then.needs - 1);
                 assert!(
                     matches!(below, Built::AtCut(n) if n.needs == then.needs && n.exact),

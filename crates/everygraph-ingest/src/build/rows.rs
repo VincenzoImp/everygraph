@@ -738,27 +738,62 @@ pub(super) fn each_block(
     Ok(total)
 }
 
+/// What the counts of a directed graph keep of the nodes items end at
+/// ([`ItemCounts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ends {
+    /// Nothing: the graph is undirected.
+    None,
+    /// Whether each node is the target of an item, for the isolates.
+    Marked,
+    /// The items that end at each node: the length of its in-list when the in-adjacency
+    /// follows and every event is kept, so that the out cut checks the in pass's longest
+    /// list.
+    Counted,
+}
+
+impl Ends {
+    /// What a build of a graph, directed or not, keeps: with the in-adjacency
+    /// (`in_adjacency`) and every event kept (`events`), the items that end at each node.
+    pub(super) fn of(directed: bool, in_adjacency: bool, events: bool) -> Self {
+        match (directed, in_adjacency && events) {
+            (false, _) => Self::None,
+            (true, false) => Self::Marked,
+            (true, true) => Self::Counted,
+        }
+    }
+}
+
 /// The number of items of each node, its list's length before pairs are merged, and
-/// on a directed graph whether it is the target of an item.
+/// on a directed graph what [`Ends`] keeps of the items that end at it.
 pub(super) struct ItemCounts {
     counts: NodeArray<AtomicU32>,
     targets: NodeArray<AtomicU64>,
+    into: NodeArray<AtomicU32>,
     overflow: AtomicBool,
 }
 
 impl ItemCounts {
-    /// Bytes of the counts of `nodes` nodes: a count each, and on a directed graph a bit
-    /// each for the targets.
-    pub(super) fn bytes_for(nodes: u64, directed: bool) -> u64 {
-        let words = if directed { nodes.div_ceil(64) } else { 0 };
-        nodes.saturating_mul(4) + words * 8
+    /// Bytes of the counts of `nodes` nodes: a count each, and what `ends` keeps, a bit
+    /// or a count each.
+    pub(super) fn bytes_for(nodes: u64, ends: Ends) -> u64 {
+        let ends = match ends {
+            Ends::None => 0,
+            Ends::Marked => nodes.div_ceil(64) * 8,
+            Ends::Counted => nodes.saturating_mul(4),
+        };
+        nodes.saturating_mul(4).saturating_add(ends)
     }
 
-    pub(super) fn new(memory: &Memory, nodes: u32, directed: bool) -> Result<Self, MemoryError> {
+    pub(super) fn new(memory: &Memory, nodes: u32, ends: Ends) -> Result<Self, MemoryError> {
         let n = usize::try_from(nodes).expect("usize has at least 32 bits");
-        let words = if directed { n.div_ceil(64) } else { 0 };
-        // Both arrays, checked before either is made: a refusal names their sum.
-        let bytes = Self::bytes_for(u64::from(nodes), directed);
+        let (words, into) = match ends {
+            Ends::None => (0, 0),
+            Ends::Marked => (n.div_ceil(64), 0),
+            Ends::Counted => (0, n),
+        };
+        // The arrays, checked before any is made: a refusal names their sum.
+        let bytes = Self::bytes_for(u64::from(nodes), ends);
         let available = memory.available();
         if bytes > available {
             return Err(MemoryError::Budget(InsufficientBudget::new(
@@ -770,26 +805,35 @@ impl ItemCounts {
         Ok(Self {
             counts: NodeArray::try_from_fn(memory, "item counts", n, |_| AtomicU32::new(0))?,
             targets: NodeArray::try_from_fn(memory, "item targets", words, |_| AtomicU64::new(0))?,
+            into: NodeArray::try_from_fn(memory, "item targets", into, |_| AtomicU32::new(0))?,
             overflow: AtomicBool::new(false),
         })
     }
 
     pub(super) fn add(&self, v: u32) {
+        Self::count(&self.counts, v, &self.overflow);
+    }
+
+    fn count(counts: &NodeArray<AtomicU32>, v: u32, overflow: &AtomicBool) {
         let v = usize::try_from(v).expect("usize has at least 32 bits");
-        if self.counts[v].fetch_add(1, Ordering::Relaxed) == u32::MAX {
-            self.overflow.store(true, Ordering::Relaxed);
+        if counts[v].fetch_add(1, Ordering::Relaxed) == u32::MAX {
+            overflow.store(true, Ordering::Relaxed);
         }
     }
 
     /// Bytes held.
     pub(super) fn bytes(&self) -> u64 {
-        self.counts.reserved_bytes() + self.targets.reserved_bytes()
+        self.counts.reserved_bytes() + self.targets.reserved_bytes() + self.into.reserved_bytes()
     }
 
-    /// Marks `v` as the target of an item (directed graphs only).
+    /// `v` is the target of an item (directed graphs only).
     pub(super) fn target(&self, v: u32) {
-        let v = usize::try_from(v).expect("usize has at least 32 bits");
-        self.targets[v / 64].fetch_or(1 << (v % 64), Ordering::Relaxed);
+        if self.into.is_empty() {
+            let v = usize::try_from(v).expect("usize has at least 32 bits");
+            self.targets[v / 64].fetch_or(1 << (v % 64), Ordering::Relaxed);
+        } else {
+            Self::count(&self.into, v, &self.overflow);
+        }
     }
 
     /// Nodes that no item starts or, on a directed graph, ends at.
@@ -799,16 +843,29 @@ impl ItemCounts {
             let target = self
                 .targets
                 .get(v / 64)
-                .is_some_and(|w| w.load(Ordering::Relaxed) >> (v % 64) & 1 == 1);
+                .is_some_and(|w| w.load(Ordering::Relaxed) >> (v % 64) & 1 == 1)
+                || self.into.get(v).is_some_and(|c| c.load(Ordering::Relaxed) > 0);
             isolates += u64::from(c.load(Ordering::Relaxed) == 0 && !target);
         }
         isolates
     }
 
-    /// The counts in node order; `None` if a node has 2^32 items or more.
+    /// The counts in node order; `None` if a node has 2^32 items or more, or 2^32 items
+    /// end at it.
     pub(super) fn values(&self) -> Option<impl Iterator<Item = u32> + '_> {
         (!self.overflow.load(Ordering::Relaxed))
             .then(|| self.counts.iter().map(|c| c.load(Ordering::Relaxed)))
+    }
+
+    /// The most items that end at one node, when they are counted ([`Ends::Counted`]).
+    pub(super) fn longest_in(&self) -> Option<u64> {
+        (!self.into.is_empty()).then(|| {
+            self.into
+                .iter()
+                .map(|c| u64::from(c.load(Ordering::Relaxed)))
+                .max()
+                .unwrap_or(0)
+        })
     }
 }
 

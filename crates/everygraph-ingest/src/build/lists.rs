@@ -17,9 +17,10 @@ use everygraph_format::container::{Kind, Writer};
 use super::columns::{self, Item, Out, Stored};
 use super::fill::{self, Resident};
 use super::finish::{Finish, Multiplicities, Output, PairCounts, finish_round, multiplicities};
-use super::layout::{Costs, Layout, Work};
+use super::layout::{Costs, Layout, Work, finish_bytes};
+use super::transpose::in_costs;
 use super::needs::{Cut, Held, MappedRows, Shape, Sizes};
-use super::rows::{BlockCounts, ItemCounts, Items, each_block};
+use super::rows::{BlockCounts, Ends, ItemCounts, Items, each_block};
 use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, Tuning, widen};
 use crate::ids::{Scratch, Working};
 
@@ -145,19 +146,19 @@ pub(super) struct BeforeCut {
     pub(super) working: Working,
 }
 
-/// Pass 2: the items of each of `nodes` nodes counted. With `ends`, the nodes items end
-/// at are marked too, for the isolates of a directed graph.
+/// Pass 2: the items of each of `nodes` nodes counted, and what `ends` keeps of the
+/// nodes items end at.
 pub(super) fn count<T: Item, I: Items<T>>(
     items: &I,
     nodes: u32,
-    ends: bool,
+    ends: Ends,
     memory: &Memory,
 ) -> Result<(ItemCounts, BlockCounts), BuildError> {
     let counts = ItemCounts::new(memory, nodes, ends)?;
     let pass = each_block(items.blocks(), |block| {
         items.items(block, |u, v: T| {
             counts.add(u);
-            if ends {
+            if ends != Ends::None {
                 counts.target(v.target());
             }
         })
@@ -174,7 +175,7 @@ pub(super) fn count<T: Item, I: Items<T>>(
 pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     items: &mut I,
     nodes: u32,
-    ends: bool,
+    ends: Ends,
     (columns, transposition, digest): (usize, Option<u64>, u64),
     before: &BeforeCut,
     cx: &Context<'_, Sc>,
@@ -187,6 +188,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     // The index is made once the counts are given back, after the cut.
     let index_bytes = INDEX_BYTES * u64::from(nodes);
     let events = graph.duplicates == Duplicates::Events;
+    let in_bucket = in_bucket(&counts, events, columns);
     let costs = Costs::of::<T>(events, columns);
     // The cut in `room`, the ledger's room beside the digests, the dictionary and what
     // the reads hold.
@@ -198,7 +200,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
             after: reading.saturating_add(items.held()),
             batches: batch_bytes::<T>(cx.threads, tuning),
             lists: list_buffers(columns),
-            transposition,
+            transposition: transposition.map(|columns| (columns, in_bucket)),
             identity: Some(digest),
             rounding: memory.pages().rounding(),
         };
@@ -231,7 +233,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
         events,
         directed: graph.directed,
         in_adjacency: before.in_adjacency,
-        transposition,
+        transposition: transposition.map(|columns| (columns, in_bucket)),
         digest,
         tuning: *tuning,
         held: Held {
@@ -264,6 +266,17 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     let layout = layout.checked()?;
     drop(counts);
     fill_cut(items, layout, nodes, (pass, isolates), cx)
+}
+
+/// What the in pass's bucket of its longest list takes at the least when it is loaded and
+/// finished, from the items `counts` counted that end at each node, with `columns` stored
+/// columns: 0 when they are not counted. Every event kept, the in pass has an item for
+/// each item of the out pass (`Reversed`).
+fn in_bucket(counts: &ItemCounts, events: bool, columns: usize) -> u64 {
+    counts.longest_in().map_or(0, |longest| {
+        let costs = in_costs(events, columns);
+        costs.item * longest + finish_bytes(longest, 1, costs)
+    })
 }
 
 /// Pass 3: the items sent to the buckets of `layout`, in memory or to spill files, once
