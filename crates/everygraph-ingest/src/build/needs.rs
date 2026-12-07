@@ -769,6 +769,8 @@ pub enum MappedRows {
 pub(super) struct Held {
     pub(super) ledger: u64,
     pub(super) digests: u64,
+    /// What the first pass held for the tallies, given back by the cut.
+    pub(super) tallies: u64,
     pub(super) dictionary: u64,
     pub(super) counts: u64,
     pub(super) available: u64,
@@ -810,17 +812,18 @@ impl Cut<'_> {
     /// makes in that ledger, with the spill buffers it reserves, once it has done with
     /// the mapped rows what `rows` says. The dictionary's working set is the least its
     /// passes need with the blocks it reads on `threads` threads, at most the room it was
-    /// built in, the ledger less the digests, where it is known to work.
+    /// built in, the ledger less the digests and the tallies, where it is known to work.
     #[must_use]
     pub fn needs(&self, threads: usize, ledger: u64, rows: MappedRows) -> BuildNeeds {
         let (shape, sizes, held) = (&self.shape, self.sizes, self.held);
         let counted = self.mapped(threads, ledger, MappedRows::Keep);
         let mapped = self.mapped(threads, ledger, rows);
-        // The dictionary was built in the ledger less the digests: it works there, and
-        // in the least its passes need with the blocks it reads on these threads.
+        // The dictionary was built in the ledger less the digests and the tallies: it
+        // works there, and in the least its passes need with the blocks it reads on
+        // these threads.
         let read = shape.sets(threads).saturating_mul(shape.set(0));
         let least = (read + self.working.collecting).max(self.working.building);
-        let working = least.min(held.ledger.saturating_sub(held.digests));
+        let working = least.min(held.ledger.saturating_sub(held.digests + held.tallies));
         let [identifiers, mut counting, mut filling, mut writing] = before(
             shape,
             sizes,

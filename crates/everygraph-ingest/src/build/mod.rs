@@ -1136,6 +1136,12 @@ where
         text_bytes: widen(reader.text_bytes()),
         digests,
         dictionary,
+        tallies: needs::tallies_bytes(
+            widen(input.fingerprints.blocks()),
+            widen(cx.threads.min(input.fingerprints.blocks())),
+            reader.tally_bytes(),
+            reader.problems_bytes(),
+        ),
         ledger,
         in_adjacency,
         working: input.dictionary.working()?,
