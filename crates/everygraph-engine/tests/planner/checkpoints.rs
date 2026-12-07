@@ -252,6 +252,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
     let mut entries = everygraph_engine::operations();
     entries.push(&counting::COUNTING);
     let mut decided = [0, 0];
+    let mut reasons = 0;
     let graphs = [
         (small(), Force::default()),
         (star(300), Force::default()),
@@ -331,6 +332,13 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                     (Some(true), Some(b))
                 );
                 assert_eq!(doc["checkpoint"]["counts"], "the entries it keeps");
+                // The reason of a regime on disk says what the run holds until its
+                // checkpoint leaves of the budget, not what its peak after would.
+                if let Some(left) = doc["regime"]["because"]["bytes"].as_u64() {
+                    let counting = run.plan.counting_bytes();
+                    assert_eq!(left, run.plan.budget() - counting, "{what} at {b}");
+                    reasons += u32::from(left > 0);
+                }
                 match run.out {
                     Ok(bits) => {
                         assert_eq!(bits, expected, "{what} at {b}");
@@ -382,6 +390,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
         }
     }
     assert!(decided[0] > 0 && decided[1] > 0, "{decided:?}");
+    assert!(reasons > 0, "no plan on disk said what it leaves");
 }
 
 /// A call with a checkpoint ahead and a holder of no bound is decided at its checkpoint

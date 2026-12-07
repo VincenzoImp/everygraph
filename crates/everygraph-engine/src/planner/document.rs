@@ -712,6 +712,7 @@ impl Plan {
     /// Why the regime is what it is (P-6): `regime.because`.
     fn because(&self) -> Value {
         match (self.regime, self.resident) {
+            _ if self.request.force.regime.is_some() => json!({"code": "forced"}),
             (Regime::Streamed | Regime::Mapped, _) if self.smallest_default() => {
                 json!({"code": "no_figure"})
             }
@@ -721,8 +722,15 @@ impl Plan {
                 json!({"code": "cache_keeps", "bytes": free})
             }
             _ if self.ratio() >= 1.0 => json!({"code": "ratio"}),
-            // What the state leaves of the budget.
-            _ => json!({"code": "ratio", "bytes": self.budget.saturating_sub(self.peak_bytes())}),
+            // What the state leaves of the budget: until its checkpoint, for a plan
+            // admitted to it, whose peak after is not known yet.
+            _ => {
+                let held = match self.band() {
+                    Band::Checkpoint => self.counting_bytes(),
+                    _ => self.peak_bytes(),
+                };
+                json!({"code": "ratio", "bytes": self.budget.saturating_sub(held)})
+            }
         }
     }
 
@@ -767,6 +775,38 @@ impl Plan {
 
     fn ratio(&self) -> f64 {
         to_f64(self.cost.data) / to_f64(self.budget.max(1))
+    }
+
+    /// The parameters set away from their defaults, in the order of `parameters`: the
+    /// entry's flag, and each parameter a call must give or gives another value than its
+    /// default.
+    fn given(&self) -> Vec<&'static str> {
+        let flag = self.call.entry().flag;
+        let away = self.call.args().iter().filter(|(p, v)| {
+            !matches!(v, Arg::Unset) && p.default.is_none_or(|d| Arg::from(d) != **v)
+        });
+        let names: Vec<&str> = flag.into_iter().chain(away.map(|(p, _)| p.name)).collect();
+        self.call
+            .parameters()
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| names.contains(name))
+            .collect()
+    }
+
+    /// The choices the caller forced, by their names in the plan.
+    fn forced(&self) -> Vec<&'static str> {
+        let f = &self.request.force;
+        [
+            ("regime", f.regime.is_some()),
+            ("tier", f.tier.is_some()),
+            ("advice", f.advice.is_some()),
+            ("threads", f.threads.is_some()),
+            ("read_mode", f.read_mode.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, set)| set.then_some(name))
+        .collect()
     }
 
     fn parameters(&self) -> Value {
@@ -833,6 +873,8 @@ impl Plan {
             "schema": 1,
             "operation": self.call.name(),
             "parameters": self.parameters(),
+            "given": self.given(),
+            "forced": self.forced(),
             "input": null,
             "graph": {
                 "path": g.path,

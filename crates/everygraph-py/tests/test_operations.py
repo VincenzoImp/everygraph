@@ -201,9 +201,9 @@ class _Recorder:
     def __getattr__(self, name):
         return getattr(self.native, name)
 
-    def run(self, name, params, run, on_event, rows=None):
+    def run(self, name, params, run, on_event, rows=None, typed=None):
         self.calls.append((name, params, rows))
-        return self.native.run("kcore", {}, run, on_event, rows)
+        return self.native.run("kcore", {}, run, on_event, rows, typed)
 
 
 TOY = {

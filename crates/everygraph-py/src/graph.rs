@@ -428,8 +428,12 @@ impl Shared {
         op: &Call,
         run_as: &Run,
         on_event: &Bound<'py, PyAny>,
+        typed: Option<&serde_json::Value>,
     ) -> PyResult<(Option<Table>, Bound<'py, PyDict>)> {
         let Run(memory, memory_from, threads, threads_from, dry_run, force) = run_as;
+        let given_in = memory_from
+            .starts_with("eg.")
+            .then_some(memory_from.as_str());
         let force = match force {
             Some(fields) => kernels::force(fields).map_err(PyValueError::new_err)?,
             None => planner::Force::default(),
@@ -447,10 +451,15 @@ impl Shared {
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
         let info = PyDict::new(py);
         let mut note = |plan: &planner::Plan| {
-            let doc = everygraph_host::document::plan(plan);
+            let mut doc = everygraph_host::document::plan(plan);
+            let nodes = typed
+                .and_then(serde_json::Value::as_object)
+                .into_iter()
+                .flatten();
+            everygraph_host::document::typed(&mut doc, nodes.map(|(k, v)| (k.as_str(), v.clone())));
             let document = doc.to_string();
             info.set_item("plan", &document)?;
-            info.set_item("plan_text", explain(&doc, Surface::Python, true))?;
+            info.set_item("plan_text", explain(&doc, Surface::Python, true, given_in))?;
             // The user's progress function runs here: not the engine's fixed cost.
             clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;
             PyResult::Ok(())
@@ -595,8 +604,13 @@ impl Graph {
     /// The operation `name` of the registry with `params`, each a value of its type
     /// there: a node by its dense id, a choice by its name, `None` for a value left
     /// unset. With `rows`, the rows of those dense ids, in that order; `None` among them
-    /// gives a row of nulls.
-    #[pyo3(signature = (name, params, run, on_event, rows=None))]
+    /// gives a row of nulls. `typed` holds each node parameter as the caller gave it, as
+    /// a JSON object: the plan shows those.
+    #[pyo3(signature = (name, params, run, on_event, rows=None, typed=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a call as Python gives it: the operation, its values, how it runs, its events, its rows and its nodes as typed"
+    )]
     fn run<'py>(
         &self,
         py: Python<'py>,
@@ -605,9 +619,14 @@ impl Graph {
         run: Run,
         on_event: Bound<'py, PyAny>,
         rows: Option<Vec<Option<u32>>>,
+        typed: Option<&str>,
     ) -> Called<'py> {
         let call = operations::call(name, params)?;
-        let (table, info) = self.0.call(py, &call, &run, &on_event)?;
+        let typed = typed
+            .map(serde_json::from_str::<serde_json::Value>)
+            .transpose()
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let (table, info) = self.0.call(py, &call, &run, &on_event, typed.as_ref())?;
         match (table, rows) {
             (Some(table), Some(ids)) => {
                 let rows: Vec<u32> = ids.into_iter().map(|id| id.unwrap_or(NULL)).collect();

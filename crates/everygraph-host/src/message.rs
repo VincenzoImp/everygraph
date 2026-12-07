@@ -1183,9 +1183,15 @@ pub(crate) fn read_because(b: &Value) -> Option<String> {
 }
 
 /// Why the regime is what it is (P-6, `regime.because`), for a working set of `ratio`
-/// times the budget.
-pub(crate) fn regime_because(b: &Value, ratio: f64) -> String {
+/// times the budget, of a build when `build`.
+pub(crate) fn regime_because(b: &Value, ratio: f64, build: bool) -> String {
+    let rest = if build {
+        "the rest of the build"
+    } else {
+        "the state"
+    };
     match b["code"].as_str().unwrap_or_default() {
+        "forced" => "forced".to_owned(),
         "no_figure" => "the system reports no memory figure".to_owned(),
         "fits" => "the graph fits the memory budget".to_owned(),
         "build_fits" => format!("the graph fits the memory budget ({ratio:.1}×)"),
@@ -1196,7 +1202,7 @@ pub(crate) fn regime_because(b: &Value, ratio: f64) -> String {
         ),
         _ => match b["bytes"].as_u64() {
             Some(left) => format!(
-                "the graph is {ratio:.1}× the memory budget, and the state leaves {} of it",
+                "the graph is {ratio:.1}× the memory budget, and {rest} leaves {} of it",
                 size(left)
             ),
             None => format!("the graph is {ratio:.1}× the memory budget"),

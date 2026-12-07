@@ -110,7 +110,8 @@ pub(crate) fn force(fields: &HashMap<String, String>) -> Result<Force, String> {
 pub(crate) fn origin(name: &str) -> Origin {
     match name {
         "argument" => Origin::Argument,
-        "graph" => Origin::Graph,
+        // The call that gave the graph its own budget and threads.
+        "eg.open" | "eg.read" => Origin::Graph,
         "environment" => Origin::Environment,
         _ => Origin::Default,
     }

@@ -10,22 +10,31 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::render::Surface;
-use crate::text::{self, count, duration, figure, size};
+use crate::text::{self, count, duration, figure, size, wrap, wrap_clauses};
 
 /// The columns of the stages block: a holder's count starts at the first, every figure
 /// ends at the second.
 const COUNT_AT: usize = 33;
 const FIGURE_END: usize = 70;
 
+/// The width of the text (§ 2.4).
+const WIDTH: usize = 80;
+
+/// Where the value of a labelled line starts, and its next lines.
+const VALUE_AT: usize = 11;
+
 /// The text of `explain` for the plan document `doc` on `surface`, without a final line
 /// break. With `unicode` false, the figures of the stages use `<=` and `...`, aligned as
-/// they are, for a stream whose writer turns the other symbols (§ 2.3).
+/// they are, for a stream whose writer turns the other symbols (§ 2.3). `given_in` names
+/// where a budget of the origin `graph` was given (`eg.open`, `eg.read`). On the command
+/// line a refused plan has no ways forward: the refusal that follows it gives them.
 #[must_use]
-pub fn explain(doc: &Value, surface: Surface, unicode: bool) -> String {
+pub fn explain(doc: &Value, surface: Surface, unicode: bool, given_in: Option<&str>) -> String {
     let plan = Doc {
         doc,
         surface,
         unicode,
+        given_in,
     };
     let mut out = String::new();
     plan.write(&mut out);
@@ -37,6 +46,15 @@ struct Doc<'a> {
     doc: &'a Value,
     surface: Surface,
     unicode: bool,
+    given_in: Option<&'a str>,
+}
+
+/// The line `label` (`plan`, `why`, …, or empty for a line that goes on under the value)
+/// with `value`, broken at a clause and gone on under the value (E16 of
+/// `design/preview/explain.md`).
+fn labelled(out: &mut String, label: &str, value: &str) {
+    let first = format!("  {label:<width$}", width = VALUE_AT - 2);
+    let _ = writeln!(out, "{}", wrap_clauses(&first, VALUE_AT, value, WIDTH));
 }
 
 /// A holder of the document's `holders`.
@@ -94,8 +112,18 @@ fn advice(name: &str) -> &'static str {
     match name {
         "sequential" => "read in order",
         "random" => "random, no read-ahead",
-        "will_need" => "warmed ahead",
+        "will_need" => "read-ahead asked",
         _ => "default read-ahead",
+    }
+}
+
+/// A parameter in the headline: its name with its value, or its name alone when it is
+/// set to true (`strong`).
+fn shown_parameter(name: &str, v: &Value) -> String {
+    if v.as_str() == Some("true") || v.as_bool() == Some(true) {
+        name.to_owned()
+    } else {
+        format!("{name} {}", parameter(v))
     }
 }
 
@@ -153,7 +181,7 @@ impl Doc<'_> {
     fn figure(&self, h: &Holder<'_>) -> String {
         let at_most = if self.unicode { "≤" } else { "<=" };
         match h.most {
-            None => String::new(),
+            None => "no bound".to_owned(),
             Some(most) if most == h.least => size(most),
             Some(most) if h.least == 0 => format!("{at_most} {}", size(most)),
             Some(most) => self.range(h.least, most),
@@ -162,21 +190,7 @@ impl Doc<'_> {
 
     fn write(&self, out: &mut String) {
         let d = self.doc;
-        let name = d["graph"]["path"]
-            .as_str()
-            .map_or("the graph", |p| p.rsplit(['/', '\\']).next().unwrap_or(p));
-        let params: Vec<String> = d["parameters"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(k, v)| format!("{k} {}", parameter(v)))
-            .collect();
-        let operation = d["operation"].as_str().unwrap_or_default();
-        let _ = write!(out, "Plan for {operation}() on {name}");
-        if !params.is_empty() {
-            let _ = write!(out, " — {}", params.join(", "));
-        }
-        out.push('\n');
+        self.headline(out);
         self.fits(out);
         let regime = &d["regime"];
         let refusal = &d["refusal"];
@@ -187,82 +201,110 @@ impl Doc<'_> {
                 _ => "edges on disk, read in passes",
             };
             let reason = regime["reason"].as_str().unwrap_or_default();
-            let _ = writeln!(out, "  plan     {words} — {reason}");
+            labelled(out, "plan", &format!("{words} — {reason}"));
+            known(out, &d["graph"]);
             if d["state"]["upper_bounds"].as_bool() == Some(true) {
-                let _ = writeln!(
+                labelled(
                     out,
-                    "  note     experimental: these figures are upper bounds; a run holds far less"
+                    "note",
+                    "experimental: these figures are upper bounds; a run holds far less",
                 );
             }
         }
         out.push('\n');
-        for (i, s) in array(&d["steps"]).iter().enumerate() {
-            let memory = s["memory_bytes"]
-                .as_u64()
-                .map_or_else(|| "—".to_owned(), size);
-            let row = format!(
-                "  {}  {:<32} {:<16} {memory:>8}   {}",
-                i + 1,
-                s["step"].as_str().unwrap_or_default(),
-                s["where"].as_str().unwrap_or_default(),
-                s["work"].as_str().unwrap_or_default()
-            );
-            let _ = writeln!(out, "{}", row.trim_end());
-        }
+        steps(out, array(&d["steps"]));
         out.push('\n');
-        // A plan without a bound has a holder with no figure: its stages are not shown.
-        let stages = self.bounded();
-        if stages {
-            self.stages(out);
-        }
+        self.stages(out);
         let state = &d["state"];
         let (held, nodes) = (bytes(&state["bytes"]), bytes(&d["graph"]["nodes"]));
-        if stages && state["per_node"].as_bool() != Some(true) {
-            let _ = writeln!(
+        // A plan without a bound says its state per node, as the holder of no bound
+        // explains the rest.
+        if state["per_node"].as_bool() == Some(true) || !self.bounded() {
+            labelled(
                 out,
-                "  why      {} of state, counted per holder above",
-                size(held)
+                "why",
+                &format!(
+                    "{} nodes × {} bytes = {} of state",
+                    count(nodes),
+                    held / nodes.max(1),
+                    size(held)
+                ),
             );
         } else {
-            let _ = writeln!(
+            labelled(
                 out,
-                "  why      {} nodes × {} bytes = {} of state",
-                count(nodes),
-                held / nodes.max(1),
-                size(held)
+                "why",
+                &format!("{} of state, counted per holder above", size(held)),
             );
         }
         let edges = size(bytes(&regime["working_bytes"]));
-        let _ = match (regime["name"].as_str(), regime["resident"].as_str()) {
+        let edges = match (regime["name"].as_str(), regime["resident"].as_str()) {
             (Some("in_memory"), Some("budget")) => {
-                writeln!(out, "           the edges ({edges}) fit the memory budget")
+                format!("the edges ({edges}) fit the memory budget")
             }
-            (Some("in_memory"), _) => writeln!(
-                out,
-                "           the edges ({edges}) are read from the page cache, beside the budget"
-            ),
-            (Some("streamed"), _) => writeln!(
-                out,
-                "           the edges ({edges}) stay on disk and are read in passes, {} at a time",
+            (Some("in_memory"), _) => {
+                format!("the edges ({edges}) are read from the page cache, beside the budget")
+            }
+            (Some("streamed"), _) => format!(
+                "the edges ({edges}) stay on disk and are read in passes, {} at a time",
                 size(bytes(&regime["window_bytes"]))
             ),
-            _ => writeln!(
-                out,
-                "           the edges ({edges}) stay on disk and are read as needed"
-            ),
+            _ => format!("the edges ({edges}) stay on disk and are read as needed"),
         };
+        labelled(out, "", &edges);
         // P-11: the default of a machine that reports no memory figure.
         if d["budget"]["memory_from"] == "default" && d["machine"]["memory_bytes"].is_null() {
-            let _ = writeln!(
+            labelled(
                 out,
-                "           the budget is the smallest that fits: the system reports no memory figure"
+                "",
+                "the budget is the smallest that fits: the system reports no memory figure",
             );
         }
-        let _ = writeln!(
+        labelled(
             out,
-            "  reads    {} · {}",
-            regime["read_mode"].as_str().unwrap_or_default(),
-            regime["read_mode_reason"].as_str().unwrap_or_default()
+            "reads",
+            &format!(
+                "{} · {}",
+                regime["read_mode"].as_str().unwrap_or_default(),
+                regime["read_mode_reason"].as_str().unwrap_or_default()
+            ),
+        );
+        self.threads(out);
+        measured(out, &d["measured"]);
+        if !refusal.is_null() && self.surface == Surface::Python {
+            self.ways(out, array(&refusal["ways_forward"]));
+        }
+    }
+
+    /// The headline: the operation, the graph, and the parameters set away from their
+    /// defaults, broken after a comma past 80 columns (E14).
+    fn headline(&self, out: &mut String) {
+        let d = self.doc;
+        let name = d["graph"]["path"]
+            .as_str()
+            .map_or("the graph", |p| p.rsplit(['/', '\\']).next().unwrap_or(p));
+        let params: Vec<String> = array(&d["given"])
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(|n| d["parameters"].get(n).map(|v| shown_parameter(n, v)))
+            .collect();
+        let operation = d["operation"].as_str().unwrap_or_default();
+        let mut line = format!("Plan for {operation}() on {name}");
+        if !params.is_empty() {
+            let _ = write!(line, " — {}", params.join(", "));
+        }
+        let _ = writeln!(out, "{}", wrap_clauses("", 2, &line, WIDTH));
+    }
+
+    /// The `threads` line: the threads, `forced` when they are, and each phase's advice,
+    /// broken after a comma and gone on under the first phase (E19).
+    fn threads(&self, out: &mut String) {
+        let d = self.doc;
+        let forced = array(&d["forced"]).iter().any(|f| f == "threads");
+        let first = format!(
+            "  threads  {}{} · reads: ",
+            bytes(&d["budget"]["threads"]),
+            if forced { ", forced" } else { "" }
         );
         let reads: Vec<String> = array(&d["phases"])
             .iter()
@@ -274,76 +316,71 @@ impl Doc<'_> {
                 )
             })
             .collect();
-        let _ = write!(
-            out,
-            "  threads  {} · reads: {}",
-            bytes(&d["budget"]["threads"]),
-            reads.join(", ")
-        );
-        measured(out, &d["measured"]);
-        let ways = array(&refusal["ways_forward"]);
-        if !refusal.is_null() {
-            out.push_str("\n\n  Ways forward:");
-            for w in ways {
-                let note = w["note"].as_str().unwrap_or_default();
-                let line = match self.surface {
-                    Surface::Command => {
-                        format!(
-                            "    {:<24} {note}",
-                            w["command"].as_str().unwrap_or_default()
-                        )
-                    }
-                    Surface::Python => {
-                        format!(
-                            "    {:<29} {note}",
-                            w["python"].as_str().unwrap_or_default()
-                        )
-                    }
-                };
-                let _ = write!(out, "\n{}", line.trim_end());
-            }
+        let indent = first.chars().count();
+        out.push_str(&wrap_clauses(&first, indent, &reads.join(", "), WIDTH));
+    }
+
+    /// A refused plan's ways forward, as Python calls: each note broken under itself
+    /// (E18).
+    fn ways(&self, out: &mut String, ways: &[Value]) {
+        out.push_str("\n\n  Ways forward:");
+        for w in ways {
+            let note = w["note"].as_str().unwrap_or_default();
+            let way = format!("    {:<29} ", w["python"].as_str().unwrap_or_default());
+            let indent = way.chars().count();
+            let line = wrap_clauses(&way, indent, note, WIDTH);
+            let _ = write!(out, "\n{}", line.trim_end());
+        }
+    }
+
+    /// Where the budget came from, as the `fits` line ends: where to change it.
+    fn origin(&self) -> String {
+        match (self.doc["budget"]["memory_from"].as_str(), self.surface) {
+            (Some("default"), _) => " (default)".to_owned(),
+            (Some("argument"), Surface::Command) => " (--memory)".to_owned(),
+            (Some("argument"), Surface::Python) => " (memory=)".to_owned(),
+            (Some("environment"), _) => " (EVERYGRAPH_MEMORY)".to_owned(),
+            (Some("graph"), _) => self
+                .given_in
+                .map_or_else(String::new, |at| format!(" ({at})")),
+            _ => String::new(),
         }
     }
 
     /// The `fits` line: the peak against the budget, with where the budget came from;
-    /// for a plan decided after counting, what counting holds and the most after.
+    /// for a plan decided after counting, what counting holds and the most after, filled
+    /// to 80 columns.
     fn fits(&self, out: &mut String) {
         let d = self.doc;
         let budget = size(bytes(&d["budget"]["memory_bytes"]));
-        let from = match (d["budget"]["memory_from"].as_str(), self.surface) {
-            (Some("default"), _) => " (default)",
-            (Some("argument"), Surface::Command) => " (--memory)",
-            (Some("argument"), Surface::Python) => " (memory=)",
-            _ => "",
-        };
+        let from = self.origin();
         let peak = size(self.peak("bytes"));
         let refusal = &d["refusal"];
         let counts = d["checkpoint"]["counts"].as_str();
-        let _ = match (refusal.is_null(), counts) {
-            (true, _) if !self.bounded() => writeln!(
-                out,
-                "  fits     peak at least {peak} of {budget} budget: no bound"
-            ),
-            (true, Some(what)) => writeln!(
-                out,
-                "  fits     {} of {budget} budget{from} to count {what},\n           then up to \
-                 {peak}: decided once they are counted",
-                size(self.peak("counting_bytes"))
-            ),
-            (true, None) => writeln!(out, "  fits     peak {peak} of {budget} budget{from}"),
+        let value = match (refusal.is_null(), counts) {
+            (true, _) if !self.bounded() => {
+                format!("peak at least {peak} of {budget} budget{from}: no bound")
+            }
+            (true, Some(what)) => {
+                let counting = size(self.peak("counting_bytes"));
+                let count = format!("{counting} of {budget} budget{from} to count {what},");
+                let then = format!("then up to {peak}: decided once they are counted");
+                // Two lines, broken after the count; filled to 80 where the first passes.
+                let text = if VALUE_AT + count.chars().count() <= WIDTH {
+                    format!("  fits     {count}\n{:VALUE_AT$}{then}", "")
+                } else {
+                    wrap("  fits     ", VALUE_AT, &format!("{count} {then}"), WIDTH)
+                };
+                let _ = writeln!(out, "{text}");
+                return;
+            }
+            (true, None) => format!("peak {peak} of {budget} budget{from}"),
             (false, _) => match refusal["needs_bytes"].as_u64() {
-                Some(needs) => writeln!(
-                    out,
-                    "  fits     no — needs {}, the budget is {budget}",
-                    size(needs)
-                ),
-                None => writeln!(
-                    out,
-                    "  fits     no — {}",
-                    refusal["why"].as_str().unwrap_or_default()
-                ),
+                Some(needs) => format!("no — needs {}, the budget is {budget}", size(needs)),
+                None => format!("no — {}", refusal["why"].as_str().unwrap_or_default()),
             },
         };
+        labelled(out, "fits", &value);
     }
 
     /// The stages block: each stage with its figure, the peak marked, and each holder
@@ -360,18 +397,20 @@ impl Doc<'_> {
             } else {
                 stage.to_owned()
             };
-            let (total, counting) = (bytes(&s["bytes"]), bytes(&s["counting_bytes"]));
-            let figure = if counting < total {
-                self.range(counting, total)
-            } else {
-                size(total)
-            };
-            row(out, 4, &name, "", &figure);
             let holders: Vec<Holder<'_>> = self
                 .holders()
                 .filter(|(of, _)| *of == stage)
                 .map(|(_, h)| h)
                 .collect();
+            let (total, counting) = (bytes(&s["bytes"]), bytes(&s["counting_bytes"]));
+            let figure = if holders.iter().any(|h| h.most.is_none()) {
+                format!("at least {}", size(total))
+            } else if counting < total {
+                self.range(counting, total)
+            } else {
+                size(total)
+            };
+            row(out, 4, &name, "", &figure);
             // The memory outside the ledger is the stage's last holder.
             let Some((_, ledger)) = holders.split_last() else {
                 continue;
@@ -408,6 +447,59 @@ impl Doc<'_> {
         }
         out.push('\n');
     }
+}
+
+/// The step table: each column as wide as its longest entry in this plan, two spaces
+/// apart; a row that passes 80 columns puts its work on the next line, under the step
+/// (E15).
+fn steps(out: &mut String, steps: &[Value]) {
+    let text = |s: &Value, key: &str| s[key].as_str().unwrap_or_default().to_owned();
+    let rows: Vec<[String; 4]> = steps
+        .iter()
+        .map(|s| {
+            let memory = s["memory_bytes"]
+                .as_u64()
+                .map_or_else(|| "—".to_owned(), size);
+            [text(s, "step"), text(s, "where"), memory, text(s, "work")]
+        })
+        .collect();
+    let width = |i: usize| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
+    let (step, place, memory) = (width(0), width(1), width(2));
+    for (i, [what, at, held, work]) in rows.iter().enumerate() {
+        let n = i + 1;
+        let row = format!("  {n}  {what:<step$}  {at:<place$}  {held:>memory$}");
+        if work.is_empty() {
+            let _ = writeln!(out, "{}", row.trim_end());
+        } else if row.chars().count() + 2 + work.chars().count() <= WIDTH {
+            let _ = writeln!(out, "{row}  {work}");
+        } else {
+            let under = format!("  {n}  ").chars().count();
+            let _ = writeln!(out, "{row}");
+            let _ = writeln!(out, "{}", wrap(&" ".repeat(under), under, work, WIDTH));
+        }
+    }
+}
+
+/// The `known` line: each count that a kept result gives, with the result (E20); none
+/// without one.
+fn known(out: &mut String, graph: &Value) {
+    let largest = &graph["hints"]["largest_component"];
+    let Some(nodes) = largest["nodes"].as_u64() else {
+        return;
+    };
+    let operation = largest["from"]
+        .as_str()
+        .and_then(|from| from.split('/').nth(1))
+        .unwrap_or("components");
+    let share = largest["share"].as_f64().unwrap_or(0.0) * 100.0;
+    labelled(
+        out,
+        "known",
+        &format!(
+            "largest component {} nodes ({share:.2}%), from {operation}()",
+            count(nodes)
+        ),
+    );
 }
 
 /// The lines of the `measured` part (P-20), each after a line break; none for a run

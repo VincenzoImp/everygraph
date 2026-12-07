@@ -21,6 +21,17 @@ pub fn plan(plan: &Plan) -> Value {
     worded(engine, Asked::Call(plan.call()))
 }
 
+/// `doc` with the nodes `nodes` gives, by parameter, as the caller gave them, in place of
+/// their numbers in the graph: `parameters` and the headline of `explain` show what was
+/// typed.
+pub fn typed<'a>(doc: &mut Value, nodes: impl IntoIterator<Item = (&'a str, Value)>) {
+    for (name, node) in nodes {
+        if let Some(value) = doc["parameters"].get_mut(name) {
+            *value = node;
+        }
+    }
+}
+
 /// The plan document of the build `plan`, with what `site` says of it, and its words.
 ///
 /// # Panics
@@ -37,7 +48,8 @@ pub fn build(plan: &BuildPlan, site: &BuildSite<'_>) -> Value {
 pub fn worded(mut engine: Value, asked: Asked<'_>) -> Value {
     let regime = &engine["regime"];
     let ratio = regime["ratio"].as_f64().unwrap_or(0.0);
-    let reason = message::regime_because(&regime["because"], ratio);
+    let build = matches!(asked, Asked::Read(_));
+    let reason = message::regime_because(&regime["because"], ratio, build);
     let read = message::read_because(&regime["read_mode_because"]);
     engine["regime"] = after(&engine["regime"], "name", "reason", reason.into());
     engine["regime"] = after(

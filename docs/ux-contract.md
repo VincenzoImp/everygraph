@@ -183,7 +183,7 @@ fallbacks: `─` → `-`, `│` → `|`, every corner and junction → `+`, `▶
 | Kind | Rule | Examples |
 |---|---|---|
 | Count in a result | Exact, with thousands separators. | `1,830,397,917` |
-| Count that is an estimate, in a label-and-value line | Rounded to at most four significant digits with a suffix `k`, `M`, `B` (10³, 10⁶, 10⁹), preceded by `~`. | `~212.4 M distinct` |
+| Count that is an estimate, in a label-and-value line | Rounded to three significant digits before the suffix is chosen, with a suffix `k`, `M`, `B` (10³, 10⁶, 10⁹), preceded by `~`: 999,960 is `~1.00 M`. | `~212 M distinct` |
 | Any estimate, in a sentence | The word "about". | `about 60 GB` |
 | Number meant to be copied | No separators. In Python code, `_` separators are allowed. | `--memory 6GB`, `transfers.csv:48211907`, `limit=100_000` |
 | Size | `B` (bytes, below 1 kB, a whole number), then `kB`, `MB`, `GB`, `TB`, powers of 10 (`GB` = 10⁹ bytes). Exact sizes and budgets: one decimal below 100. Estimates and what the machine reports: two significant digits. | `28 B`, `38.2 GB`, `8.0 GB`; `61 GB scratch`, `44 GB free` |
@@ -346,8 +346,11 @@ listed in `measured.changes`.
   budget`, `the graph fits the memory budget`, and for edges in memory beside the budget
   `the page cache can keep the graph: 12 GB free` (M) or `the page cache holds the
   graph`. At the default budget of a system that reports no memory figure (P-11),
-  edges on disk have the reason `the system reports no memory figure`. A choice of
-  regime is never printed without one. The ratio is `regime.working_bytes / budget.memory_bytes`, printed with
+  edges on disk have the reason `the system reports no memory figure`. Below 1× on
+  disk, the reason says the cause: `the graph is 0.1× the memory budget, and the state
+  leaves 1.9 MB of it`, and for a build `…, and the rest of the build leaves 23.9 MB of
+  it` (E16, E17 of `design/preview/explain.md`). A choice of regime is never printed
+  without one. The ratio is `regime.working_bytes / budget.memory_bytes`, printed with
   one decimal, where `working_bytes` is the graph as the operation must handle it:
   for an operation on a graph, the size of the edge data it reads (the map example
   below: 9.3 GB of edges against 8.0 GB, `1.2×`); for a build, the edge records the
@@ -440,7 +443,7 @@ $ everygraph ingest transfers.parquet --source from --target to \
       --weight value --time block_time
 transfers.parquet · 38.2 GB · 1,830,402,118 rows
 
-  ids       hex addresses (20 bytes) · ~212.4 M distinct
+  ids       hex addresses (20 bytes) · ~212 M distinct
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
@@ -594,7 +597,7 @@ $ everygraph ingest transfers.parquet --source from --target to \
       --weight value --time block_time --dry-run
 transfers.parquet · 38.2 GB · 1,830,402,118 rows
 
-  ids       hex addresses (20 bytes) · ~212.4 M distinct
+  ids       hex addresses (20 bytes) · ~212 M distinct
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
@@ -636,7 +639,7 @@ Plan for components() on transfers.eg
   fits     peak 5.0 GB of 15.9 GB budget (default)
   plan     in memory — the graph fits the memory budget
 
-  1  keep per-node state              memory             2.5 GB
+  1  keep per-node state  memory  2.5 GB
   …  the steps
 
   stages
@@ -652,24 +655,40 @@ Plan for components() on transfers.eg
   why      212,418,907 nodes × 12 bytes = 2.5 GB of state
            the edges (9.3 GB) fit the memory budget
   reads    mapped · in place, through the graph file's memory map
-  threads  16 · reads: components warmed ahead
+  threads  16 · reads: components read-ahead asked
 ```
 
-- `fits` gives the peak against the budget and where the budget came from: `(default)`,
-  `(memory=)` in Python, `(--memory)` on the command line. A refused plan says `no —
-  needs 238 MB, the budget is 100 MB` and has no `plan` line.
+- The headline names the operation, the graph, and the parameters set away from their
+  defaults (`plan.given`), a node as it was typed and a flag by its name (`— strong`);
+  past 80 columns it breaks after a comma and goes on at column 3.
+- `fits` gives the peak against the budget and where the budget came from, where it can
+  be changed: `(default)`, `(memory=)` in Python, `(--memory)` on the command line,
+  `(EVERYGRAPH_MEMORY)`, and in Python `(eg.open)` or `(eg.read)` for the budget given
+  when the graph was obtained. A refused plan says `no — needs 238 MB, the budget is
+  100 MB` and has no `plan` line; on the command line the refusal that follows gives
+  its ways forward, and in Python the plan lists them as calls. A plan without a bound
+  says `peak at least 41.1 MB of 6.9 GB budget (default): no bound`.
 - `plan` gives the regime and its reason, in the words of the plan block (§ 3.2, P-6).
   An experimental operation whose entry declares each holder as an upper bound with no
   known least (Leiden) adds `note     experimental: these figures are upper bounds; a
-  run holds far less`.
+  run holds far less`. A regime the caller forced says `forced` in place of its reason,
+  as the `reads` line and the threads (`threads  4, forced · reads: …`) do.
+- `known` follows `plan` when a result the file keeps gives a count of the graph:
+  `largest component 1,957,027 nodes (99.58%), from components()`. No line without one.
+- The step table's columns are as wide as their longest entry in the plan, two spaces
+  apart; a row past 80 columns puts its work on the next line, under the step.
 - `stages` lists every stage of the run in order with its figure, and marks the largest
   `at its peak`. Under each stage but the opening of the file are its holders, by the
   names of the registry: the count behind a figure that is one count times a size
   (`212,418,907 × 4 bytes`, `16 × 16.2 MB`), `≤` before a bound with no known least,
   `least … most` for a range, and last the reserve of P-21, `outside the ledger ·
-  reserve`. Every figure ends at one column, also in ASCII (`<=`, `...`).
+  reserve`. Every figure ends at one column, also in ASCII (`<=`, `...`). A holder of no
+  bound says `no bound`, and its stage `at least 41.1 MB`.
 - `why` gives the state as `nodes × bytes`, or where the state grows with the entries
   or the threads, `2.5 GB of state, counted per holder above`.
+- A `plan`, `why`, `reads` or `note` line past 80 columns breaks at a clause and goes on
+  under its value; the `threads` line breaks after a comma and goes on under its first
+  phase. A phase whose reads are advised ahead says `read-ahead asked`.
 
 A plan decided after counting (P-22) says what counting holds and what it counts, then
 the most after; the holder counted first says so:
@@ -903,6 +922,11 @@ result document of `docs/api-sketch.md` § 5.3:
     "schema": {"const": 1},
     "operation": {"type": "string"},
     "parameters": {"type": "object"},
+    "given": {"type": "array", "items": {"type": "string"}},
+    "forced": {
+      "type": "array",
+      "items": {"enum": ["regime", "tier", "advice", "threads", "read_mode"]}
+    },
     "call": {
       "type": "object",
       "additionalProperties": false,
@@ -1149,7 +1173,7 @@ result document of `docs/api-sketch.md` § 5.3:
             "code": {
               "enum": [
                 "no_figure", "fits", "build_fits", "cached", "cache_keeps",
-                "ratio"
+                "ratio", "forced"
               ]
             },
             "bytes": {"$ref": "#/$defs/count"}
@@ -1294,8 +1318,13 @@ result document of `docs/api-sketch.md` § 5.3:
 }
 ```
 
-`regime.ratio` is `working_bytes / budget.memory_bytes` (P-6), unrounded; the text
-rounds it. `budget.above_free` is true when P-17 applies. `scratch.path` is the scratch
+`parameters` holds every parameter of the call, a node as the caller gave it; `given`
+names those set away from their defaults (the entry's flag, and each parameter a call
+must give or gives another value than its default), which the headline of `explain`
+shows. `forced` names the choices the caller forced (`docs/api-sketch.md` § 7), whose
+lines in `explain` say `forced` in place of their reason (E12 of
+`design/preview/explain.md`). `regime.ratio` is `working_bytes / budget.memory_bytes`
+(P-6), unrounded; the text rounds it. `budget.above_free` is true when P-17 applies. `scratch.path` is the scratch
 root; the job's own directory inside it is named in § 5.3. `holders` are what the
 operation holds, stage by stage, the memory outside the ledger (P-21) among them. A
 stage is a moment of the run whose holders are held together: the opening of the graph
@@ -1343,7 +1372,9 @@ the other regimes. A phase's `advice` is the access advice its reads get (ADR 00
 keys are the inputs of the text of § 3.4, which `everygraph-host` draws from the
 document alone (H-0). The engine writes no words: `regime.because` says why the regime
 is what it is, as a `code` with the figure it needs (`bytes`: what the page cache could
-use for `cache_keeps`, what the state leaves of the budget for a `ratio` below 1),
+use for `cache_keeps`, what the state leaves of the budget for a `ratio` below 1, until
+its checkpoint for a plan admitted to it, and for a build what the rest of the build
+leaves for its items, what the build gives them, absent at 0; `forced` when the caller forced the regime),
 `regime.read_mode_because` says so of the read mode (`bytes`: what the page cache holds
 for `cached`, what it could use for `fits` and `too_small`; the four reasons that direct
 reads cannot be used by their names), and a step's `how` says its work (the holder of
@@ -1680,7 +1711,7 @@ time ending at column 60; then the result block.
 ```text
 transfers.parquet | 38.2 GB | 1,830,402,118 rows
 
-  ids       hex addresses (20 bytes) | ~212.4 M distinct
+  ids       hex addresses (20 bytes) | ~212 M distinct
   edges     directed | duplicates kept as events | self-loops dropped
   columns   value -> weight | block_time -> time | ignored: gas, nonce, input
 

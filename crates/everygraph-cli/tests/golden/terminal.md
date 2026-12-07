@@ -55,8 +55,9 @@ $ everygraph explain components g.eg --memory 1GB
 Plan for components() on g.eg
   fits     peak 18.9 MB of 1.0 GB budget (--memory)
   plan     in memory — the graph fits the memory budget
+  known    largest component 4 nodes (50.00%), from components()
 
-  1  read the kept result             memory            <paged>
+  1  read the kept result  memory  <paged>
 
   stages
     opening                                                    18.9 MB
@@ -73,7 +74,7 @@ Plan for components() on g.eg
   why      8 nodes × 17 bytes = 136 B of state
            the edges (19 B) fit the memory budget
   reads    mapped · in place, through the graph file's memory map
-  threads  1 · reads: components warmed ahead
+  threads  1 · reads: components read-ahead asked
   measured 1 pass
   elapsed  <time>
 Dry run: nothing was written.

@@ -847,10 +847,15 @@ impl BuildPlan {
         self.stages.iter().all(|s| s.most().is_some())
     }
 
-    /// The items it holds in memory: what the budget leaves beside the other holders of
-    /// the stage that sorts them, by the build's rule
-    /// ([`everygraph_ingest::build::resident_bytes`]).
+    /// The items it holds in memory: of the [`room`](Self::room) left for them, by the
+    /// build's rule ([`everygraph_ingest::build::resident_bytes`]).
     fn resident(&self) -> u64 {
+        build::resident_bytes(self.room())
+    }
+
+    /// What the budget leaves for the items beside the other holders of the stage that
+    /// sorts them.
+    fn room(&self) -> u64 {
         let ledger = self.ledger();
         let others = self
             .stages
@@ -869,7 +874,7 @@ impl BuildPlan {
             })
             .max()
             .unwrap_or(0);
-        build::resident_bytes(ledger.saturating_sub(others))
+        ledger.saturating_sub(others)
     }
 
     /// Whether every item is held in memory: nothing is written but the output.
@@ -888,6 +893,10 @@ impl BuildPlan {
             json!({"code": "fits"})
         } else if self.in_memory() {
             json!({"code": "build_fits"})
+        } else if self.ratio() < 1.0 && self.resident() > 0 {
+            // What the build gives the items of the budget, beside the rest of it: less
+            // than the items, which are on disk for that.
+            json!({"code": "ratio", "bytes": self.resident()})
         } else {
             json!({"code": "ratio"})
         }
