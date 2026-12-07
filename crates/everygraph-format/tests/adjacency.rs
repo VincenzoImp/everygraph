@@ -854,4 +854,19 @@ fn a_batch_takes_every_list_that_fits_and_frees_what_it_is_shrunk_from() {
         entries < 1000 && lists < 100,
         "{entries} entries, {lists} lists"
     );
+    // A part of a list is the batch's one list and all its entries; a damaged record is
+    // refused as the range of its one node.
+    let (offsets, targets) = ([0_u64, 8, 8], [1_u32, 2, 3, 4, 5, 6, 7, 8]);
+    let mut encoded = encode(&offsets, &targets).unwrap();
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let adj = Adjacency::new(&index, &encoded.data).unwrap();
+    adj.decode_part(id(0), (4, 4), 8, &mut batch).unwrap();
+    assert_eq!((batch.targets(), batch.len()), (&targets[4..], 1));
+    // The second group's words claim four bytes each.
+    encoded.data[1] = 0xFF;
+    let adj = Adjacency::new(&index, &encoded.data).unwrap();
+    assert_eq!(
+        adj.decode_part(id(0), (4, 4), 8, &mut batch),
+        Err(DecodeError { first: 0, end: 1 })
+    );
 }
