@@ -18,3 +18,4 @@ labels: type:feature, area:cli, P1, risk:low, size:M
 - [x] The catalogue entries still owned by one surface move to `everygraph-host`: the Python rewording of engine refusals (`from_plan`), `UnknownNode`, `InvalidInput` about a column, the internal error, the process-budget error, `Unsupported` (PR #730)
 - [ ] `Table.top` in Python takes the kernels' top-k over a column of values (today the kernels' top-k takes a kernels `Table`, Python's table holds Arrow columns): a top-k over a column in `everygraph-kernels`, then Python uses it (PR #777)
 - [ ] The host and the CLI use `everygraph_io::now_ns` (the one copy since PR #780) and the CLI drops its own `finished:` line, which `native::write` now sets
+- [ ] `kernels::result::top` documents NaN (it ranks above +inf, as `total_cmp` orders), and `degrees([])` either refuses an empty node set as the other node-set parameters do or says that it gives no rows (review of PR #785)
