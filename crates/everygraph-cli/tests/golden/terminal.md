@@ -67,7 +67,7 @@ Plan for components() on g.eg
       outside the ledger         reserve                       18.9 MB
     result, at its peak                                        18.9 MB
       graph indexes                                              219 B
-      result                                                  ≤ 8.2 kB
+      result                                                 ≤ <paged>
       rows                                                      2.0 kB
       outside the ledger         reserve                       18.9 MB
 

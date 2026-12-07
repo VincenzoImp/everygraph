@@ -1737,16 +1737,18 @@ fn masked(text: &str) -> String {
     out
 }
 
-/// `line` with the size of a kept result masked, right-aligned where the figure ends.
-/// The plan counts the most that the pages of the result's arrays hold beyond their
-/// bytes (one page less one byte per array): 4 KiB pages on Linux x86-64, 16 KiB on
-/// macOS arm64, none on Windows, where the heap's rounding is not counted.
+/// `line` with the size of a kept result, or of the result in the stage after the run,
+/// masked, right-aligned where the figure ends. The plan counts the most that the pages
+/// of the result's arrays hold beyond their bytes (one page less one byte per array):
+/// 4 KiB pages on Linux x86-64, 16 KiB on macOS arm64, none on Windows, where the
+/// heap's rounding is not counted.
 fn paged(line: &str) -> String {
     let mut parts = line.rsplitn(3, ' ');
     let (Some(unit), Some(figure), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
         return line.to_owned();
     };
-    if !line.contains("kept result")
+    let result = line.trim_start().split("  ").next() == Some("result");
+    if !(line.contains("kept result") || result)
         || !["B", "kB", "MB", "GB"].contains(&unit)
         || figure.parse::<f64>().is_err()
     {
