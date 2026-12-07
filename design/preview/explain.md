@@ -1295,6 +1295,29 @@ node   reached_by   distance_sum
 >>> c = g.closeness(sample=64)
 ```
 
+### 10.17 The stage after the run (PR #772, 2026-12-07)
+
+The rows a command prints are allocated after the run has freed its working memory, so
+the plan has a stage after the run: what the graph holds, the result, and the rows. The
+smallest budget is what the graph holds plus the larger of the run's peak and the result
+with its rows. The approved `stages` block gains that stage; `at its peak` moves to the
+stage that sets the peak.
+
+```text
+    components                                                 18.9 MB
+      graph indexes                                              219 B
+    result, at its peak                                        18.9 MB
+      graph indexes                                              219 B
+      result                                                 ≤ 8.2 kB
+      rows                                                      2.0 kB
+      outside the ledger         reserve                       18.9 MB
+```
+
+A refusal at that stage names the rows in its sentence: `… 2.0 kB for the rows`.
+
+> **E24 — the stage after the run.** ★ The approved `stages` block with a stage `result`
+> and its holders. *No new layout: one more stage, in the words the block already uses.*
+
 ### Seen while preparing § 10
 
 - `everygraph explain bfs ny.eg 1` prints `— source 0`. The headline gives the node's
@@ -1323,3 +1346,4 @@ node   reached_by   distance_sum
 | E21 "warmed ahead" | `read-ahead asked` |
 | E22 single-source distances | `g.distances(source)`, `run distances` |
 | E23 a search from many sources | `g.reach(sources)`: `reached_by`, `distance_sum` |
+| E24 the stage after the run | a `result` stage with the result and its rows |
