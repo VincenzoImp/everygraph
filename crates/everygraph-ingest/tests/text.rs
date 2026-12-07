@@ -755,23 +755,26 @@ fn arbitrary_bytes_do_not_panic() {
 }
 
 /// A zstd frame that declares a content of 2^64 − 1 bytes in one segment, or a window of
-/// 2^41 bytes and more, is refused as damaged data, with a budget and without: the size
-/// it declares is not computed with, nor reserved.
+/// 2^41 bytes and more, and bytes after a skippable frame that are not a frame (read as
+/// a header, they declare a window of 64 MiB), are refused as damaged data, with a
+/// budget and without: the size they declare is not computed with, nor reserved.
 #[test]
-fn a_zstd_frame_that_declares_a_huge_window_is_refused() {
+fn a_zstd_source_that_is_not_frames_or_declares_a_huge_window_is_refused() {
     use everygraph_core::{Budget, Memory};
     let mut one_segment = vec![0x28, 0xb5, 0x2f, 0xfd, 0xe0];
     one_segment.extend_from_slice(&[0xff; 8]);
     one_segment.extend_from_slice(&[1, 0, 0]);
     let wide = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xff, 1, 0, 0];
-    for frame in [one_segment, wide] {
+    let mut not_a_frame = vec![0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0];
+    not_a_frame.extend_from_slice(b"1 2\n\x00\x80 3\n");
+    for frame in [one_segment, wide, not_a_frame] {
         let options = TextOptions::default();
         let opened = TextReader::open(MemorySource::new(frame.clone()), &options);
         assert!(
             matches!(opened, Err(TextError::Damaged { .. })),
             "{opened:?}"
         );
-        let budget = std::sync::Arc::new(Budget::new(1 << 30));
+        let budget = std::sync::Arc::new(Budget::new(16 << 20));
         let memory = Memory::from(std::sync::Arc::clone(&budget));
         let opened = TextReader::open_within(MemorySource::new(frame), &options, &memory);
         assert!(

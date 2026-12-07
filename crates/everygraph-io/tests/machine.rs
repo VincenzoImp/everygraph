@@ -1,10 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The probe of the machine besides memory: cores and the storage of a directory.
+//! The probe of the machine besides memory: cores, the storage of a directory, and the
+//! wall time.
 
 #![forbid(unsafe_code)]
 
-use everygraph_io::physical_cores;
+use everygraph_io::{now_ns, physical_cores};
+
+/// The wall time a file records is the system's, in nanoseconds since 1970.
+#[test]
+fn now_is_the_system_time_in_nanoseconds() {
+    let system = || {
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        i64::try_from(since.as_nanos()).unwrap()
+    };
+    let before = system();
+    let now = now_ns().unwrap();
+    assert!((before..=system()).contains(&now), "{before} {now}");
+}
 
 #[test]
 fn physical_cores_are_at_most_the_threads_the_process_may_use() {
