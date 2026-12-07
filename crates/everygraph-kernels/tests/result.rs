@@ -165,6 +165,16 @@ fn the_facts_of_a_run_read_back_from_their_record() {
         None,
         "undefined where the actual is 0 (P-9)"
     );
+    let under = RunFacts {
+        estimate: Some(6),
+        peak: Some(8),
+        ..RunFacts::default()
+    };
+    assert_eq!(
+        under.estimate_error(),
+        Some(0.25),
+        "(actual − estimate) / actual"
+    );
 }
 
 /// The read rate is bytes over read time, and the compute per GB processor time over

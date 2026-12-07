@@ -11,11 +11,11 @@ use everygraph_core::{InsufficientBudget, Memory};
 use everygraph_kernels::edge_map::{Plan, Raw, Settings};
 use everygraph_kernels::operation::{Bytes, Checkpoint, Counts, Lanes};
 
-/// A formula has one term when exactly one of its sizes per node, per entry and per
-/// worker is not 0 and it has no fixed part; the term is then that size times its own
-/// count, and their product is the formula's value.
+/// A formula's value is each of its sizes times its count, plus its fixed part, however
+/// it is built. It has one term when exactly one of its sizes per node, per entry and
+/// per worker is not 0 and it has no fixed part: that size and its own count.
 #[test]
-fn a_formula_of_one_term_is_its_count_times_its_size() {
+fn a_formula_is_its_sizes_times_their_counts() {
     let counts = Counts {
         nodes: 7,
         entries: 11,
@@ -31,12 +31,20 @@ fn a_formula_of_one_term_is_its_count_times_its_size() {
     for (per_node, per_entry, per_worker, fixed) in
         formulas.flat_map(|(n, e, w)| [0, 1].map(|f| (n, e, w, f)))
     {
-        let bytes = Bytes {
-            per_node,
-            per_entry,
-            per_worker,
-            fixed,
-        };
+        let bytes = Bytes::nodes(per_node)
+            .and_entries(per_entry)
+            .and_workers(per_worker)
+            .and(fixed);
+        let fixed_first = Bytes::fixed(fixed)
+            .and_entries(per_entry)
+            .and_workers(per_worker);
+        assert_eq!(
+            fixed_first,
+            Bytes {
+                per_node: 0,
+                ..bytes
+            }
+        );
         let terms = [
             (u64::from(counts.nodes), per_node),
             (counts.entries, per_entry),
@@ -47,10 +55,9 @@ fn a_formula_of_one_term_is_its_count_times_its_size() {
             (Some(&term), None, 0) => Some(term),
             _ => None,
         };
+        let value = terms.iter().map(|(count, size)| count * size).sum::<u64>() + fixed;
+        assert_eq!(bytes.of(&counts), value, "{bytes:?}");
         assert_eq!(bytes.term(&counts), one, "{bytes:?}");
-        if let Some((count, size)) = one {
-            assert_eq!(count * size, bytes.of(&counts), "{bytes:?}");
-        }
     }
 }
 
