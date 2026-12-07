@@ -34,17 +34,16 @@ scope=(
     crates/everygraph-query/src/
 )
 
-# Off CI, one run at a time on the host: two runs at once drove the load to 100 on 32
-# threads and slowed both. A run waits for the lock and says so.
-lock=${EVERYGRAPH_MUTANTS_LOCK:-/home/tux/graphlab/scratch/mutants.lock}
+# Off CI, a run holds the host's lock of the gate's test steps (tools/host_lock.sh): two
+# runs at once drove the load to 100 on 32 threads and slowed both.
 mutants() {
     local place=()
     [ "${CI:-}" = true ] && place=(--in-place)
     mkdir -p "$work"
     if [ "${CI:-}" != true ] && command -v flock >/dev/null; then
-        mkdir -p "$(dirname "$lock")"
-        exec 7>"$lock"
-        flock -n 7 || { echo "mutants: waiting for another run ($lock)" >&2; flock 7; }
+        # shellcheck source=tools/host_lock.sh
+        . "$root/tools/host_lock.sh"
+        take_host_lock "[mutants] $mode" "tools/mutants.sh $mode" || exit 75
     fi
     # Off CI, each mutant's tests get a share of the cores: N mutants at once, each running
     # tests on every core, drove the load to 200 on 32 threads.
@@ -58,14 +57,15 @@ mutants() {
         local share=$(( $(nproc) / jobs )); [ "$share" -ge 1 ] || share=1
         export RUST_TEST_THREADS=$share NEXTEST_TEST_THREADS=$share
     fi
-    (cd "$root" && cargo mutants "${place[@]}" --output "$work" "$@") 7>&-
+    (cd "$root" && cargo mutants "${place[@]}" --output "$work" "$@") 8>&-
 }
 
 count() {
     python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$1"
 }
 
-case "${1:-}" in
+mode=${1:-}
+case "$mode" in
     diff)
         [ $# -eq 2 ] || { echo "usage: tools/mutants.sh diff BASE" >&2; exit 2; }
         mkdir -p "$work"

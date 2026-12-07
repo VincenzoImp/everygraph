@@ -29,14 +29,11 @@
 # records its tree with tools/green_tree.sh (flags `merge` or `merge+full`, then `+miri`,
 # `+oracle`); tools/merge.sh then skips the gate on that tree.
 #
-# The test steps that use every core (nextest, the doctests, MSRV) take a lock of the
-# host, shared by every gate of this user from any worktree, tools/merge.sh's included:
-# gates at once run them one at a time instead of each on every core. A step that waits
-# says so, and for how long. The lock is a flock(1) on $EVERYGRAPH_GATE_LOCK, by default
-# everygraph-gate.lock in $XDG_RUNTIME_DIR (else in the common git directory); a step waits
-# for it at most $EVERYGRAPH_GATE_LOCK_WAIT seconds (default 10800). `fast` takes no lock.
-# The oracle and the Python package do not take it: they use a few cores at a time, and
-# other steps fill the rest.
+# The test steps that use every core (nextest, the doctests, MSRV) take the host's lock of
+# tools/host_lock.sh, which every gate of this user takes, from any worktree,
+# tools/merge.sh's included, and tools/mutants.sh: runs at once take turns instead of each
+# taking every core. `fast` takes no lock. The oracle and the Python package do not take
+# it: they use a few cores at a time, and other steps fill the rest.
 #
 # The steps run in lanes: the steps of one lane one after the other, in the order of the
 # list, and the lanes at once. A step's lane is its first job, except lane `tests`. It
@@ -49,7 +46,9 @@
 # messages and the log keep the order of the list: the lines of a step come once it and
 # every step before it have ended.
 #
-# The log is $EVERYGRAPH_GATE_LOG, or a new file under $TMPDIR. The last line is
+# The log is $EVERYGRAPH_GATE_LOG, or a new file in $EVERYGRAPH_GATE_LOGS (default:
+# everygraph-gate-logs in the common git directory), which keeps the last 20. The last
+# line of the output is
 #   gate: green|red MODE COMMIT [failed=A,B] [skipped=C] log=PATH
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -66,7 +65,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-gate_lock=${EVERYGRAPH_GATE_LOCK:-${XDG_RUNTIME_DIR:-$(git rev-parse --path-format=absolute --git-common-dir)}/everygraph-gate.lock}
+. tools/host_lock.sh
 
 # A condition of a step: status 0 and no output runs it. A reason on the output skips it
 # and lists it as skipped; a failure with no output leaves it out as not needed.
@@ -81,7 +80,16 @@ tree=""
 [ "$mode" = fast ] || [ "$mode" = list ] || [ -n "$only" ] || tree=$(tools/green_tree.sh tree)
 lanes=() lane_pids=()
 if [ "$mode" != list ]; then
-  log=${EVERYGRAPH_GATE_LOG:-$(mktemp "${TMPDIR:-/tmp}/gate.XXXXXX")}
+  log=${EVERYGRAPH_GATE_LOG:-}
+  if [ -z "$log" ]; then
+    logs=${EVERYGRAPH_GATE_LOGS:-$(git rev-parse --path-format=absolute --git-common-dir)/everygraph-gate-logs}
+    mkdir -p "$logs"
+    find "$logs" -maxdepth 1 -name '*.log' -printf '%T@ %p\n' | sort -rn | tail -n +20 | cut -d' ' -f2- |
+      xargs -r rm -f
+    # The step files of a gate that was killed.
+    find "$logs" -mindepth 1 -maxdepth 1 -type d -mmin +1440 -exec rm -rf {} +
+    log=$logs/$(date +%Y%m%dT%H%M%S)-$$.log
+  fi
   mkdir -p "$(dirname "$log")"; : >"$log"
   # Each step's output, message and status, as NAME.log, NAME.msg and NAME.status.
   dir=$(mktemp -d "$log.XXXXXX")
@@ -96,29 +104,13 @@ if [ "$mode" != list ]; then
   export MAKEFLAGS="-j$jobs --jobserver-auth=fifo:$dir/jobserver"
 fi
 
-# Takes the host's test lock on descriptor 8 for step $1; fails when it stays taken.
-take_lock() {
-  local t0=$SECONDS
-  exec 8>>"$gate_lock"
-  if ! flock -n 8; then
-    echo "[gate] $1 waits for the host's test lock $gate_lock ($(cat "$gate_lock" 2>/dev/null))" >&2
-    if ! flock -w "${EVERYGRAPH_GATE_LOCK_WAIT:-10800}" 8; then
-      exec 8>&-
-      echo "[gate] $1: the host's test lock is still taken after $((SECONDS - t0)) s" >&2
-      return 1
-    fi
-    echo "[gate] $1 waited $((SECONDS - t0)) s for the host's test lock" >&2
-  fi
-  echo "held by pid $$, step $1 of the gate in $PWD, since $(date +%T)" >"$gate_lock"
-}
-
 # run_step NAME LOCKED COMMAND...: runs the step and writes its files, NAME.status last.
 run_step() {
   local name=$1 lock=$2 t0 status=0 env=(); shift 2
   # A step under the lock does not take it again (a nested flock deadlocks), and its
   # children do not inherit it: a daemon it starts (the sccache server) would keep it.
   if [ "$lock" = 1 ] && [ "${EVERYGRAPH_GATE_LOCKED:-}" != 1 ]; then
-    if ! take_lock "$name"; then
+    if ! take_host_lock "[gate] $name" "step $name of the gate"; then
       echo "[gate] $name FAILED: no test lock" >"$dir/$name.msg"; echo 1 >"$dir/$name.status"
       return 0
     fi

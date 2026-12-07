@@ -74,7 +74,22 @@ expect "fast takes no lock" "gate: green fast" \
 expect "a test step fails when the lock stays taken" "gate: red full failed=nextest" \
   "$(EVERYGRAPH_GATE_LOCK_WAIT=1 gate d full --only nextest || true)"
 expect "and does not run" 0 "$(grep -c "start d" "$tmp/steps" || true)"
+: >"$tmp/steps"
+EVERYGRAPH_GATE_LOCK_WAIT=1 "$src/tools/mutants.sh" crate x >/dev/null 2>"$tmp/err-m" && status=0 || status=$?
+expect "tools/mutants.sh takes the same lock, says that it waits, and gives up" \
+  "75 1 1 0" "$status $(grep -c "^\[mutants\] crate waits for the host's test lock $tmp/gate.lock" "$tmp/err-m") \
+$(grep -c "^\[mutants\] crate: the host's test lock is still taken after" "$tmp/err-m") \
+$(grep -c "start" "$tmp/steps" || true)"
 exec 7>&-
+
+# Without $EVERYGRAPH_GATE_LOG, the log is a new file of $EVERYGRAPH_GATE_LOGS, which keeps
+# the last 20.
+mkdir "$tmp/logs"
+for i in $(seq 25); do touch -d "-$i hours" "$tmp/logs/old-$i.log"; done
+out=$(FAKE=c EVERYGRAPH_GATE_LOGS=$tmp/logs "$src/tools/gate.sh" fast --only fmt 2>/dev/null | tail -n 1)
+expect "the new log is in the directory" "$tmp/logs" "$(dirname "${out##* log=}")"
+expect "which keeps the last 20" "20 old-19.log" \
+  "$(find "$tmp/logs" -name '*.log' | wc -l) $(find "$tmp/logs" -name 'old-*.log' -printf '%f\n' | sort -t- -k2 -n | tail -n 1)"
 
 # The lanes. clippy (lane lint) ends only once clippy-windows (lane platforms) has started;
 # deny comes after clippy in lane lint; the fake gcc has no 32-bit C runtime, so i686-core

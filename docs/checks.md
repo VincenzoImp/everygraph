@@ -86,7 +86,9 @@ tools/mutants.sh crate everygraph-format  # every mutant of a crate: the milesto
 tools/mutants.sh report                # the last run as Markdown
 ```
 
-Run them under a hard memory limit, like the tests. The results are in
+Run them under a hard memory limit, like the tests. Off CI, a run holds the host's lock of
+the gate's test steps (`tools/host_lock.sh`): a mutant run and a gate's tests take turns,
+and the one that waits says so. The results are in
 `target/mutants/mutants.out/` (`missed.txt`, `caught.txt`, a log per mutant).
 
 **A mutation score is never presented as a correctness argument.** It measures how
