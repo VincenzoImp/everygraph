@@ -66,6 +66,11 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - [ ] When the default budget is 0, the refusal offers no budget above what the container allows (a 19 MiB container was offered `--memory 100MB`, a usage error under P-16), and `explain` ends with `Nothing was changed.`, not `Nothing was written.` (found preparing PR #728)
 - [x] `BuildPlan::regime_text` has no caller since PR #730 (the renderer has its own words): deleted
 - [ ] memtest no longer reads the engine's two leftovers of PR #755 (`Refusal::why` as the cause's JSON, `BuildInput::python`): memtest `ops.rs` and its two `python:` setters changed, and both items deleted from the engine
+- [ ] A reservation refused in the middle of a run gives the plan's refusal document, not the step error with `when: "checkpoint"`; preview the form first (found in PR #761)
+- [ ] The kept representation is dropped when a checkpoint refuses, so the ledger returns to its start (found in PR #761)
+- [ ] A read's estimate is not its budget: a small read at the default budget gets an estimate of what it builds, so its `estimate_error` is small (found in PR #761)
+- [ ] A read served from the cache at a budget below the build's least sends a plan with `fits: false` and still opens the file: either the plan says the file is opened without a build, or the read is refused (found in PR #761)
+- [ ] The `stats` fuzz target also goes through the hosts' open path, not only the engine's planning API (found in PR #761)
 
 **Design reference.** `docs/ux-contract.md` § 3.2–3.6, P-11 (the default budget) and P-22 (the checkpoint refusal); ADR 0031 and ADR 0011; `docs/research/planner-review-2026-12/review.md` § 4 (how to know the planner is right).
 
