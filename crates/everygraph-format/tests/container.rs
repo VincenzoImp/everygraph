@@ -1608,10 +1608,11 @@ fn a_section_can_be_written_in_pieces() {
     let data = bytes(40, 70_000);
     let mut w = Writer::create(Mem::default()).unwrap();
     let mut section = w.begin_section("big", kind(0x8000_0000), None).unwrap();
+    assert!(section.is_empty());
     for piece in data.chunks(999) {
         section.write(piece).unwrap();
     }
-    assert_eq!(section.len(), 70_000);
+    assert_eq!((section.len(), section.is_empty()), (70_000, false));
     let entry: Entry = section.finish().unwrap();
     assert_eq!(entry.hash, *blake3::hash(&data).as_bytes());
     // An abandoned section is not added and its bytes are reused.
@@ -1619,8 +1620,17 @@ fn a_section_can_be_written_in_pieces() {
     drop(abandoned);
     assert!(w.get("gone").is_none());
     w.commit().unwrap();
+    // A writer poisoned by its caller refuses every change and commit; the file reads
+    // as its last commit.
+    w.poison();
+    assert!(matches!(
+        w.add_section("late", kind(0x8000_0000), b"x", None),
+        Err(ContainerError::Poisoned)
+    ));
+    assert!(matches!(w.commit(), Err(ContainerError::Poisoned)));
     let file = Container::open(w.into_sink()).unwrap();
     assert_eq!(contents(&file)["big"], data);
+    assert!(file.get("late").is_none());
 }
 
 /// A record added after its sections: they are pointed at it before the commit; a
