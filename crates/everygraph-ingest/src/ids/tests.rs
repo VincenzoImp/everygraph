@@ -2036,50 +2036,59 @@ fn a_thread_that_holds_workers_beyond_the_base_does_not_wait_for_their_room() {
 
 /// Two threads that each hold a worker beyond the base and ask the bitmap for room from
 /// a nested one do not wait for each other: the rooms held by the threads that wait are
-/// not waited for, and the wait ends for both at once. Each block is then asked for
-/// again. The threads are not scoped, so that a wait that never ends fails the test at
-/// its deadline (120 s, far above the milliseconds it takes) instead of hanging it.
+/// not waited for, and the wait ends for both at once, also where the first out keeps
+/// its workers until the other has returned (`Pool::waits_ended`: else the other, woken
+/// after the first left, waits for the first's room). Each block is then asked for
+/// again. 20 rounds, so that the other thread checks the wait again after the first
+/// left in some of them. The threads are not scoped, so that a wait that never ends fails
+/// the test at its deadline (120 s, far above the milliseconds it takes) instead of
+/// hanging it.
 #[test]
 fn two_threads_that_hold_workers_beyond_the_base_do_not_wait_for_each_other() {
-    let budget: &'static Budget = Box::leak(Box::new(Budget::new(64 << 20)));
-    let options = Box::leak(Box::new(
-        BuildOptions::default().with_kind(KeyKind::Integers),
-    ));
-    let column = ColumnType::UInt { bits: 64 };
-    let collector: &'static Collector<'static, MemoryScratch> = Box::leak(Box::new(
-        Collector::new(column, KeyKind::Integers, options, budget, &MemoryScratch).unwrap(),
-    ));
-    let base: Vec<_> = (0..build::BITMAP_WORKERS)
-        .map(|_| collector.worker().unwrap())
-        .collect();
-    let taken: &'static std::sync::Barrier = Box::leak(Box::new(std::sync::Barrier::new(3)));
-    let (done, ended) = std::sync::mpsc::channel();
-    for key in [7_u64, 1 << 20] {
-        let done = done.clone();
-        std::thread::spawn(move || {
-            let outer = collector.worker().unwrap();
-            let mut nested = collector.worker().unwrap();
-            taken.wait();
-            taken.wait();
-            let added = nested.add(0, Key::UInt(key)).map(|_| ());
-            drop((nested, outer));
-            done.send(added).unwrap();
-        });
+    for _ in 0..20 {
+        let budget: &'static Budget = Box::leak(Box::new(Budget::new(64 << 20)));
+        let options = Box::leak(Box::new(
+            BuildOptions::default().with_kind(KeyKind::Integers),
+        ));
+        let column = ColumnType::UInt { bits: 64 };
+        let collector: &'static Collector<'static, MemoryScratch> = Box::leak(Box::new(
+            Collector::new(column, KeyKind::Integers, options, budget, &MemoryScratch).unwrap(),
+        ));
+        let base: Vec<_> = (0..build::BITMAP_WORKERS)
+            .map(|_| collector.worker().unwrap())
+            .collect();
+        let taken: &'static std::sync::Barrier = Box::leak(Box::new(std::sync::Barrier::new(3)));
+        let (done, ended) = std::sync::mpsc::channel();
+        for key in [7_u64, 1 << 20] {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let outer = collector.worker().unwrap();
+                let mut nested = collector.worker().unwrap();
+                taken.wait();
+                taken.wait();
+                let added = nested.add(0, Key::UInt(key)).map(|_| ());
+                done.send(added).unwrap();
+                // Kept until both threads have returned from the wait.
+                taken.wait();
+                drop((nested, outer));
+            });
+        }
+        taken.wait();
+        let rest = budget.available() - 1024;
+        let rest = scratch::Reservation::new(budget, "the blocks read", rest).unwrap();
+        taken.wait();
+        for _ in 0..2 {
+            let added = ended
+                .recv_timeout(std::time::Duration::from_secs(120))
+                .expect("a thread that waits for the other's room");
+            assert!(
+                matches!(&added, Ok(()) | Err(DictionaryError::Budget(_))),
+                "{added:?}"
+            );
+        }
+        taken.wait();
+        drop((rest, base));
     }
-    taken.wait();
-    let rest = budget.available() - 1024;
-    let _rest = scratch::Reservation::new(budget, "the blocks read", rest).unwrap();
-    taken.wait();
-    for _ in 0..2 {
-        let added = ended
-            .recv_timeout(std::time::Duration::from_secs(120))
-            .expect("a thread that waits for the other's room");
-        assert!(
-            matches!(&added, Ok(()) | Err(DictionaryError::Budget(_))),
-            "{added:?}"
-        );
-    }
-    drop(base);
 }
 
 /// A budget that does not hold the sample of the keys collected is refused with the
