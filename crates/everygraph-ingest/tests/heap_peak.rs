@@ -285,7 +285,7 @@ fn untracked_in_dictionary(
 /// ledger stays within a few KiB at every allocation, in every phase, on short keys
 /// (more than 2^20 of them, spilled), on keys up to one byte above the longest allowed
 /// and on fixed-width keys; on integers the bitmap holds, as bitmaps (from 0, kept),
-/// as tables (1,000 apart) and as one table and one group a key (2^22 apart), both
+/// as tables (1,000 apart) and as one table and one group a key (2^25 apart), both
 /// hashed from it; and so does the prefix index and the look-ups that follow.
 #[test]
 fn every_reservation_of_a_dictionary_covers_its_heap() {
@@ -314,7 +314,7 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
             split,
             48 << 20,
         ),
-        ("long", Box::new(Long::new(600)), slot, 256 << 20),
+        ("long", Box::new(Long::new(600)), slot, 64 << 20),
         ("url", source(utf8, 200_000, url), slot, 48 << 20),
         ("hex", source(utf8, 200_000, hex), split, 16 << 20),
         (
@@ -343,7 +343,7 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
         ),
         (
             "lone-int",
-            integers(1_000, |i, _| Some(i << 22)),
+            integers(120, |i, _| Some(i << 25)),
             split,
             16 << 20,
         ),
@@ -560,6 +560,89 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     assert!(reader < 16 << 20, "the reader took {reader} bytes");
 }
 
+/// The sample a text's layout is settled from is held within the ledger that
+/// `TextReader::open_within` is given: 64 KiB for short lines; for rows of 700 kB, or one
+/// row and line ends, two of the longest lines, with the sample before it while it is
+/// copied; and for gzip and zstd of the same, what the source is read through. A ledger
+/// one byte below what the open took refuses it, and the open gives back all it took.
+#[test]
+fn the_layout_sample_of_a_text_stays_within_its_ledger() {
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_ingest::text::{TextError, TextOptions, TextReader};
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
+
+    /// The small vectors of the layout found: the names of a header's columns.
+    const UNRESERVED: u64 = 8 << 10;
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    let long = |first: &str| format!("{first}{}\n", "7".repeat(700_000));
+    let short: String = (0..40_000).map(|i| format!("{i} {}\n", i + 1)).collect();
+    let long = [long("1 2"), long("2 3"), long("3 4")].concat();
+    let blank = format!("1 2\n{}", "\n".repeat(3 << 20));
+    let gzip = |text: &str| {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(text.as_bytes()).unwrap();
+        encoder.finish().unwrap()
+    };
+    let zstd = |text: &str| {
+        ruzstd::encoding::compress_to_vec(
+            text.as_bytes(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        )
+    };
+    let cases = [
+        ("short lines", short.clone().into_bytes(), (64 << 10) + 1),
+        ("long lines", long.clone().into_bytes(), (3 << 20) + 2),
+        // One row in the sample at its largest: the layout keeps no list of its lines
+        // (75 MB of them in the fuzz input of issue #769, a zstd frame of 155 bytes).
+        ("a row and line ends", blank.into_bytes(), (3 << 20) + 2),
+        ("gzip, short lines", gzip(&short), 0),
+        ("gzip, long lines", gzip(&long), 0),
+        ("zstd, short lines", zstd(&short), 0),
+        ("zstd, long lines", zstd(&long), 0),
+    ];
+    for (name, bytes, exact) in cases {
+        let open = |limit: Option<u64>| {
+            let ledger = std::sync::Arc::new(ledger::Ledger::new(limit, Pages::HEAP, None));
+            let memory = Memory::from(ledger.clone());
+            counting::start();
+            let opened = TextReader::open_within(
+                MemorySource::new(bytes.as_slice()),
+                &TextOptions::default(),
+                &memory,
+            );
+            let phases = counting::untracked_by_phase();
+            assert_eq!(ledger.budget().used(), 0, "{name}");
+            (opened.map(|_| ()), ledger.budget().peak(), phases)
+        };
+        let (opened, peak, phases) = open(None);
+        opened.unwrap();
+        #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
+        {
+            eprintln!("{name}: ledger peak {peak} B, beyond the ledger by phase {phases:?}");
+        }
+        for (phase, beyond) in phases {
+            assert!(
+                beyond <= UNRESERVED,
+                "{name}: {beyond} B beyond the ledger in {phase:?}"
+            );
+        }
+        if exact > 0 {
+            assert_eq!(peak, exact, "{name}");
+        }
+        assert!(open(Some(peak)).0.is_ok(), "{name}");
+        assert!(
+            matches!(open(Some(peak - 1)).0, Err(TextError::Budget(_))),
+            "{name}"
+        );
+    }
+}
+
 /// The tallies of a first pass hold no more heap than the plan counts for them
 /// (`build::needs::tallies_bytes`): each block's counts, the first problems kept, the
 /// problems of the block being added to them, and, while they are summarized, the
@@ -690,6 +773,9 @@ struct Build {
     transpose_block: u64,
     /// Whether the mapped rows may be kept between passes.
     cache_rows: bool,
+    /// Bytes of a block of the text, of its longest line and three rows a piece
+    /// (`open_with_chunk`); 0 for the product's sizes.
+    chunk: usize,
 }
 
 const NODES: u64 = 50_000;
@@ -749,7 +835,12 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
             time: build.time.then(|| (2 + usize::from(build.weight)).into()),
             ..TextOptions::default()
         };
-        let reader = TextReader::open(MemorySource::new(text.as_bytes()), &text_options).unwrap();
+        let source = MemorySource::new(text.as_bytes());
+        let reader = match build.chunk {
+            0 => TextReader::open(source, &text_options),
+            chunk => everygraph_ingest::hooks::open_with_chunk(source, &text_options, chunk),
+        }
+        .unwrap();
         let graph = GraphOptions {
             directed: build.directed,
             duplicates: build.duplicates,
@@ -851,9 +942,25 @@ fn every_reservation_of_a_build_covers_its_heap() {
         resident_items: u64::MAX,
         transpose_block: 1 << 18,
         cache_rows: true,
+        chunk: 0,
     };
     let builds = [
         plain,
+        Build {
+            text: true,
+            chunk: 64 << 10,
+            ..plain
+        },
+        // Four stored columns through the transposition, a block of out-lists in flight
+        // for each of four threads.
+        Build {
+            weight: true,
+            time: true,
+            directed: true,
+            duplicates: Sum,
+            transpose_block: 1 << 10,
+            ..plain
+        },
         Build {
             directed: true,
             cache_rows: false,
@@ -914,6 +1021,136 @@ fn every_reservation_of_a_build_covers_its_heap() {
         failures.extend(unplanned.into_iter().map(|u| format!("{build:?}: {u}")));
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The transposition holds no heap beyond its ledger where the ledger holds fewer blocks
+/// of out-lists in flight than it has threads: the in-adjacency of a directed graph with
+/// a weight and a time, added on 4 threads in blocks of 65,536 entries, in ledgers from
+/// its peak with no limit down, an eighth of it at a time, to the first that is refused,
+/// then from the least that holds it up, 48 KiB at a time.
+#[test]
+fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_format::container::Provenance;
+    use everygraph_ingest::build::{BuildError, BuildOptions, GraphOptions, Silent};
+    use everygraph_ingest::hooks::{BUILD_TUNING, add_tuned, build_tuned};
+    use everygraph_ingest::text::{TextOptions, TextReader};
+
+    const UNRESERVED: u64 = 32 << 10;
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    let case = Build {
+        text: false,
+        hubs: false,
+        weight: true,
+        time: true,
+        directed: true,
+        duplicates: everygraph_ingest::build::Duplicates::Sum,
+        threads: 4,
+        resident_items: u64::MAX,
+        transpose_block: 1 << 16,
+        cache_rows: true,
+        chunk: 0,
+    };
+    let text = edge_list(&case);
+    let threads = std::num::NonZeroUsize::new(case.threads).unwrap();
+    let tuning = everygraph_ingest::hooks::BuildTuning {
+        transpose_block: case.transpose_block,
+        ..BUILD_TUNING
+    };
+    let scratch = Files::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("heap-{}-transposition", std::process::id())),
+    );
+    let without = {
+        let text_options = TextOptions {
+            weight: Some(2.into()),
+            time: Some(3.into()),
+            ..TextOptions::default()
+        };
+        let reader = TextReader::open(MemorySource::new(text.as_bytes()), &text_options).unwrap();
+        let graph = GraphOptions {
+            directed: true,
+            duplicates: case.duplicates,
+            ..GraphOptions::default()
+        };
+        let mut options = BuildOptions::new(graph, threads);
+        options.in_adjacency = false;
+        let sink = MemorySource::new(Vec::new());
+        let memory = Memory::unlimited();
+        let built = build_tuned(&reader, &options, &memory, &scratch, sink, &Silent, &tuning);
+        built
+            .unwrap()
+            .commit(Provenance::default())
+            .unwrap()
+            .0
+            .into_inner()
+    };
+    let add = |limit: Option<u64>| {
+        let measured = everygraph_core::par::with_threads(threads, || {
+            warm_up(case.threads);
+            let ledger = std::sync::Arc::new(ledger::Ledger::new(limit, Pages::HEAP, None));
+            let memory = Memory::from(ledger.clone());
+            // Room for the file with its in-adjacency: the sink does not grow.
+            let mut bytes = Vec::with_capacity(4 * without.len());
+            bytes.extend_from_slice(&without);
+            counting::start();
+            let added = add_tuned(
+                MemorySource::new(bytes),
+                &memory,
+                &scratch,
+                threads,
+                &Silent,
+                &tuning,
+            );
+            let phases = counting::untracked_by_phase();
+            (added.map(|_| ()), ledger.budget().peak(), phases)
+        });
+        measured.unwrap()
+    };
+    // Whether a ledger of `limit` holds the transposition: then with no heap beyond it.
+    let holds = |limit: u64| {
+        let (added, _, phases) = add(Some(limit));
+        match added {
+            Ok(()) => {}
+            Err(BuildError::Budget(_)) => return false,
+            Err(e) => panic!("{e}"),
+        }
+        for (phase, beyond) in phases {
+            assert!(
+                beyond <= UNRESERVED,
+                "a ledger of {limit}: {beyond} B beyond it in {phase}"
+            );
+        }
+        true
+    };
+    let (added, peak, _) = add(None);
+    added.unwrap();
+    let (mut refused, mut held) = (0, peak);
+    for eighths in (1..8).rev() {
+        let limit = peak / 8 * eighths;
+        if !holds(limit) {
+            refused = limit;
+            break;
+        }
+        held = limit;
+    }
+    assert!(held <= peak / 8 * 6, "the least ledger is {held} of {peak}");
+    // The least ledger that holds it, then every 48 KiB above it for 1.5 MiB: the
+    // ledgers in which the cut fits only with fewer blocks in flight than threads.
+    while held - refused > 32 << 10 {
+        let limit = refused + (held - refused) / 2;
+        if holds(limit) {
+            held = limit;
+        } else {
+            refused = limit;
+        }
+    }
+    for step in 1..=32 {
+        assert!(holds(held + step * (48 << 10)), "{step} steps above {held}");
+    }
 }
 
 /// Parquet files whose headers declare sizes far above their length (issue #33): the
@@ -1063,6 +1300,25 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
             ));
         }
     }
+    // Pages of 40,000 strings in `DELTA_BYTE_ARRAY`: the lengths of a page's values, which
+    // the decoder reads at once, are most of what it holds.
+    files.push((
+        "delta, pages of 40,000 strings".to_owned(),
+        strings.write(&Writing {
+            delta: true,
+            dictionary: false,
+            rows_per_page: 40_000,
+            rows_per_group: 50_000,
+            ..Writing::default()
+        }),
+        ParquetOptions {
+            weight: Some(Column::from("w")),
+            time: Some(Column::from("t")),
+            kind: Some(Column::from("k")),
+            on_invalid: OnInvalid::Skip,
+            ..ParquetOptions::default()
+        },
+    ));
     // 700,000 ids from 4,000 keys, a dictionary page of 48 KB and indices of 12 bits in
     // a page of 1.05 MB; then distinct ids, past the dictionary's 64 KiB, in plain pages
     // of 1.5 MB.
@@ -1208,6 +1464,7 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
             resident_items: u64::MAX,
             transpose_block: 1 << 18,
             cache_rows: true,
+            chunk: 0,
         };
         let text = edge_list(&build_case);
         let pool = std::num::NonZeroUsize::new(threads).unwrap();

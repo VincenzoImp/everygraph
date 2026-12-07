@@ -2,6 +2,7 @@
 
 //! Compressed sources as byte streams: gzip on one core, zstd frames in parallel.
 
+use std::alloc::Allocator;
 use std::io::{self, Read};
 use std::ops::Range;
 
@@ -23,6 +24,31 @@ const MAX_BLOCK: u64 = 128 << 10;
 
 /// Bytes a [`SourceReader`] reads at a time.
 const READ_BLOCK: usize = 1 << 20;
+
+/// What a gzip decoder holds: its window and its read buffer of 32 KiB each, and its
+/// state (`flate2` 1.1 over `zlib-rs`: 78 kB counted, `tests/heap_peak.rs`).
+const GZIP_DECODER: u64 = 96 << 10;
+
+/// What a zstd decoder holds beside its window while it decodes a block (`ruzstd`
+/// 0.9.1): the block and its literals, 128 KiB each, its sequences, 12 bytes each in a
+/// list that doubles, and its tables.
+const ZSTD_BLOCK: u64 = 2 << 20;
+
+/// The largest window of a frame the decoder takes (`ruzstd` 0.9.1 refuses a larger one).
+const MAX_WINDOW: u64 = 128 << 20;
+
+/// What a zstd decoder holds for a frame of window `window` (`ruzstd` 0.9.1): the
+/// window and a block in a ring that grows to a power of two and two blocks more, its
+/// old ring beside the new one while it grows, and the buffers of a block. A window
+/// above [`MAX_WINDOW`] is refused before the decoder holds any of it.
+const fn zstd_decoder(window: u64) -> u64 {
+    let ring = if window > MAX_WINDOW {
+        0
+    } else {
+        (window + MAX_BLOCK).next_power_of_two()
+    };
+    ring / 2 * 3 + 4 * MAX_BLOCK + ZSTD_BLOCK
+}
 
 /// The compression of `source`, from its first four bytes.
 pub(super) fn detect(source: &impl ByteSource) -> Result<Compression, ReadError> {
@@ -61,6 +87,76 @@ pub(super) fn reader<'a, S: ByteSource + Sync>(
             stream_next: false,
         }),
     })
+}
+
+/// Bytes a [`reader`] that streams (not `parallel`) holds while the first bytes of
+/// `source` are read: the block of the source it reads at a time and its decoder, which
+/// for zstd keeps the window of the frame it decodes.
+pub(super) fn reading_bytes(
+    source: &impl ByteSource,
+    compression: Compression,
+) -> Result<u64, TextError> {
+    let decoder = match compression {
+        Compression::None => 0,
+        Compression::Gzip => GZIP_DECODER,
+        Compression::Zstd => {
+            let window = first_window(source).map_err(|e| error(e.into(), compression))?;
+            zstd_decoder(window)
+        }
+    };
+    Ok(source.len().min(widen(READ_BLOCK)).saturating_add(decoder))
+}
+
+/// The window of the first data frame of a zstd `source` (RFC 8878 § 3.1.1.1.2): the
+/// content of a frame that is one segment.
+fn first_window(source: &impl ByteSource) -> Result<u64, FrameError> {
+    let mut at = 0;
+    while at < source.len() {
+        let magic = u32::from_le_bytes(read_bytes::<4>(source, at)?);
+        if magic & SKIPPABLE_MASK == SKIPPABLE_MAGIC {
+            let size = u32::from_le_bytes(read_bytes::<4>(source, at + 4)?);
+            at = at.saturating_add(8 + u64::from(size));
+            continue;
+        }
+        let [descriptor] = read_bytes::<1>(source, at + 4)?;
+        if (descriptor >> 5) & 1 == 0 {
+            let [window] = read_bytes::<1>(source, at + 5)?;
+            let base = 1_u64 << (10 + (window >> 3));
+            return Ok(base + base / 8 * u64::from(window & 7));
+        }
+        let content = at + 5 + [0, 1, 2, 4][usize::from(descriptor & 3)];
+        return Ok(match descriptor >> 6 {
+            0 => u64::from(read_bytes::<1>(source, content)?[0]),
+            1 => 256 + u64::from(u16::from_le_bytes(read_bytes::<2>(source, content)?)),
+            2 => u64::from(u32::from_le_bytes(read_bytes::<4>(source, content)?)),
+            _ => u64::from_le_bytes(read_bytes::<8>(source, content)?),
+        });
+    }
+    Ok(0)
+}
+
+/// Reads from `reader` until `buf` holds `len` bytes or the stream ends, into the room
+/// `buf` has.
+pub(super) fn fill<A: Allocator>(
+    reader: &mut dyn Read,
+    buf: &mut Vec<u8, A>,
+    len: usize,
+    compression: Compression,
+) -> Result<(), TextError> {
+    let mut at = buf.len();
+    buf.resize(len, 0);
+    while at < len {
+        match read_some(reader, &mut buf[at..], compression) {
+            Ok(0) => break,
+            Ok(n) => at += n,
+            Err(e) => {
+                buf.truncate(at);
+                return Err(e);
+            }
+        }
+    }
+    buf.truncate(at);
+    Ok(())
 }
 
 /// Appends everything `reader` yields to `buf`.

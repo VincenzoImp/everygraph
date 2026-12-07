@@ -8,7 +8,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use everygraph_core::{
     ByteSource, InsufficientBudget, Memory, MemoryError, MemoryKind, NodeArray, ReadError,
-    Reservation, par, widen,
+    Reservation, Rounding, par, widen,
 };
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -348,6 +348,24 @@ pub(super) fn cache_bytes_per_row<T: FromRow>() -> u64 {
     widen(size_of::<(u64, T::Payload)>())
 }
 
+/// Bytes the cache of [`Rows`] holds beside each block's pieces: the block's place, and
+/// for each piece three places in the block's list, which holds its old and its new
+/// places while it grows, each up to twice its pieces.
+const PLACE: u64 = widen(size_of::<OnceLock<MappedBlock<u32>>>());
+const PIECE_PLACES: u64 = 3 * widen(size_of::<Mapped<u32>>());
+
+/// Bytes the cache of [`Rows`] holds for rows of `cache` bytes in all, kept in at most
+/// `pieces` pieces of `blocks` blocks: the rows, what `rounding` adds to the block of
+/// each piece (to those it rounds, of `rounding.from` bytes or more), and the lists of
+/// the pieces.
+pub(super) fn kept_bytes(cache: u64, pieces: u64, blocks: u64, rounding: Rounding) -> u64 {
+    let rounded = pieces.min(cache / rounding.from.max(1));
+    cache
+        .saturating_add(rounding.most(rounded))
+        .saturating_add(pieces.saturating_mul(PIECE_PLACES))
+        .saturating_add(blocks.saturating_mul(PLACE))
+}
+
 /// Bytes the mapped rows of a piece of `reader` hold.
 pub(super) fn piece_bytes<S: ByteSource + Sync, T: FromRow>(reader: &TextReader<S>) -> u64 {
     widen(reader.piece_rows()).saturating_mul(cache_bytes_per_row::<T>())
@@ -549,9 +567,14 @@ impl<'a, 'd, S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Rows<'a, 'd
                 // A map of its own per piece, in whole pages: a piece holds 32 Ki rows
                 // (512 KiB), and the cache at most an eighth of the budget, so the maps
                 // stay below `vm.max_map_count` up to a budget of about 256 GB.
-                let pieces = rows.div_ceil(widen(reader.piece_rows())) + widen(blocks);
-                let bytes = rows.saturating_mul(cache_bytes_per_row::<T>())
-                    + memory.pages().rounding().most(pieces);
+                let pieces = rows.div_ceil(widen(reader.piece_rows()))
+                    + widen(blocks).saturating_mul(widen(reader.block_pieces()));
+                let bytes = kept_bytes(
+                    rows.saturating_mul(cache_bytes_per_row::<T>()),
+                    pieces,
+                    widen(blocks),
+                    memory.pages().rounding(),
+                );
                 let reservation = memory.reserve("mapped rows", MemoryKind::Anonymous, bytes)?;
                 Some(((0..blocks).map(|_| OnceLock::new()).collect(), reservation))
             }
@@ -672,6 +695,11 @@ impl<S: ByteSource + Sync, D: ByteSource + Sync, T: FromRow> Items<T> for Rows<'
             }
             self.send(&rows, &mut counts, &mut f);
             if cached.is_some() {
+                // One place for the first piece, so that the list holds at most three
+                // places a piece at any time (`PIECE_PLACES`).
+                if kept.is_empty() {
+                    kept.reserve_exact(1);
+                }
                 kept.push(rows);
             }
         }

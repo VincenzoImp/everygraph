@@ -514,14 +514,17 @@ impl Plan {
 
     /// The bytes [`empty_batch`](Self::empty_batch) allocates for `rows` and `bytes`.
     pub(super) fn batch_bytes(&self, rows: usize, bytes: usize) -> u64 {
-        let strings = self.kind.iter().count() + self.extra.len();
-        let (ids, numbers) = match self.ids {
-            IdType::String => (2, 0),
-            _ => (0, 2),
-        };
-        let numbers = numbers + self.weight.iter().count() + self.time.iter().count();
+        let strings = self.string_columns();
+        let ids = if self.ids == IdType::String { 0 } else { 2 };
+        let numbers = ids + self.weight.iter().count() + self.time.iter().count();
         let string = rows * size_of::<usize>() + bytes;
-        widen((ids + strings) * string + numbers * rows * 8)
+        widen(strings * string + numbers * rows * 8)
+    }
+
+    /// The columns of a batch that hold strings.
+    pub(super) fn string_columns(&self) -> usize {
+        let ids = if self.ids == IdType::String { 2 } else { 0 };
+        ids + self.kind.iter().count() + self.extra.len()
     }
 
     /// Parses `text`, whole lines the last of which may lack its line end, then counts
