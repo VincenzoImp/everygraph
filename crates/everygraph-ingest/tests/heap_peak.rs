@@ -282,7 +282,9 @@ fn untracked_in_dictionary(
 /// Every reservation of a dictionary build covers its heap: the heap held beyond the
 /// ledger stays within a few KiB at every allocation, in every phase, on short keys
 /// (more than 2^20 of them, spilled), on keys up to one byte above the longest allowed
-/// and on fixed-width keys; and so does the prefix index and the look-ups that follow.
+/// and on fixed-width keys; on integers the bitmap holds, as bitmaps (from 0, kept),
+/// as arrays (100 apart) and as one array and one group a key (2^22 apart), both hashed
+/// from it; and so does the prefix index and the look-ups that follow.
 #[test]
 fn every_reservation_of_a_dictionary_covers_its_heap() {
     /// The small vectors of the control flow: the runs and workers listed, the invalid
@@ -302,6 +304,7 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
         })
     };
     let (utf8, split, slot) = (ColumnType::Utf8, Layout::Split, Layout::SlotOrdered);
+    let integers = |n, make| source(ColumnType::UInt { bits: 64 }, n, make);
     let cases = [
         (
             "short",
@@ -322,6 +325,24 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
             "binary20",
             source(ColumnType::FixedBinary { width: 20 }, 200_000, binary20),
             slot,
+            16 << 20,
+        ),
+        (
+            "dense-int",
+            integers(200_000, |i, _| Some(i)),
+            split,
+            16 << 20,
+        ),
+        (
+            "spread-int",
+            integers(200_000, |i, _| Some(i * 100)),
+            split,
+            16 << 20,
+        ),
+        (
+            "lone-int",
+            integers(1_000, |i, _| Some(i << 22)),
+            split,
             16 << 20,
         ),
     ];

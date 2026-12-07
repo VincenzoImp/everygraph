@@ -714,10 +714,11 @@ fn every_budget_gives_the_same_bytes_or_a_refusal() {
                         !AFTER_THE_CUT.contains(&refusal.purpose),
                         "{ids:?}, {threads} threads, budget {budget}: {refusal:?}"
                     );
-                    // A refused bitmap names its whole bound, so that the budget it
-                    // suggests is enough: at least its table, never one segment.
+                    // A refused bitmap names the most it takes for the keys counted, so
+                    // that the budget it suggests is enough: at least the 24 KiB it
+                    // takes with no key, never one block of a container.
                     if refusal.purpose == "id dictionary dense bitmap" {
-                        assert!(refusal.needed > 1 << 20, "{refusal:?}");
+                        assert!(refusal.needed >= 24 << 10, "{refusal:?}");
                     }
                 }
                 Err(e) => panic!("{ids:?}, budget {budget}: {e}"),

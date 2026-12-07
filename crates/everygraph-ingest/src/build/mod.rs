@@ -279,7 +279,10 @@ pub trait Progress: Sync {
     /// figures that hold whatever the identifiers, when the dictionary then fails on its
     /// budget after `read` gave figures that rest on the identifiers' hashes
     /// ([`crate::ids::Collected::likely`]): its refusal then ends the build in place of
-    /// that failure.
+    /// that failure. A budget that did not hold the bitmap of integer identifiers beside
+    /// the blocks read comes here too, the identifiers counted without it: `read` then
+    /// gives what the build takes in a budget that holds the bitmap, which this one does
+    /// not.
     ///
     /// # Errors
     ///

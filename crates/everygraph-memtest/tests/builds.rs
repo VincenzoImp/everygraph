@@ -58,6 +58,10 @@ enum Names {
     /// Integers from 0, and a last row whose source is 5,000,000,000: the bitmap of
     /// integer identifiers is tried, then given up for the hashed form.
     Tail,
+    /// Integers from 0, `step` apart: the bitmap of integer identifiers holds them in
+    /// arrays or in bitmaps, a first block does not show how many, and the dense rule
+    /// keeps it or not; or it ends where they pass its limit.
+    Spread { step: u64 },
     /// Text, `n<i>`; with `long` above 0, the first `long` rows name their ends
     /// `l<pad><i>`, `pad` bytes longer, which come first in the identifiers' order.
     Text { long: u64, pad: usize },
@@ -172,6 +176,7 @@ impl Case {
             let mut line = match self.names {
                 Names::Integers { from } => format!("{} {}", from + s, from + t),
                 Names::Tail => format!("{s} {t}"),
+                Names::Spread { step } => format!("{} {}", s * step, t * step),
                 Names::Text { long, pad } if row < long => {
                     let pad = "x".repeat(pad);
                     format!("l{pad}{s} l{pad}{t}")
@@ -387,13 +392,14 @@ fn cases(default: u32) -> u32 {
 }
 
 /// How the identifiers of a random input are named: integers from 0, from far above it
-/// or from at or above 2^32, with a last one at 5,000,000,000; text, with long names
-/// first.
+/// or from at or above 2^32, with a last one at 5,000,000,000, or spread 2 to 5,000
+/// apart; text, with long names first.
 fn names() -> impl Strategy<Value = Names> {
     prop_oneof![
         3 => Just(Names::INTEGERS),
         1 => (1_u64 << 30..1 << 40).prop_map(|from| Names::Integers { from }),
         1 => Just(Names::Tail),
+        2 => prop_oneof![2_u64..64, 64_u64..5_000].prop_map(|step| Names::Spread { step }),
         3 => Just(Names::TEXT),
         1 => (1_u64..5_000, 50_usize..600).prop_map(|(long, pad)| Names::Text { long, pad }),
     ]
@@ -702,13 +708,18 @@ fn a_build_whose_first_block_undercounts_its_identifiers_is_decided_once_they_ar
     }
 }
 
-/// The checkpoints that refuse the builds of `text`, text identifiers read in blocks of
-/// `block` bytes on `cores` threads, from the least they are admitted in: each budget a
-/// checkpoint names is larger and is built in turn, and the last completes with the bytes
-/// of a build with no limit.
-fn refused_from_its_least(text: &[u8], block: usize, cores: usize) -> Vec<At> {
+/// The checkpoints that refuse the builds of `text`, its identifiers text (`kind`) or
+/// detected, read in blocks of `block` bytes on `cores` threads, from the least they are
+/// admitted in: each budget a checkpoint names is larger and is built in turn, and the
+/// last completes with the bytes of a build with no limit.
+fn refused_from_its_least(
+    text: &[u8],
+    block: usize,
+    cores: usize,
+    kind: Option<KeyKind>,
+) -> Vec<At> {
     let mut options = BuildOptions::new(GraphOptions::default(), threads(1));
-    options.ids = options.ids.with_kind(KeyKind::Bytes);
+    options.ids.kind = kind;
     let input = input_of(text, block, options);
     let mut budget = admitted_least(&input, cores);
     let mut refused = Vec::new();
@@ -770,7 +781,7 @@ fn rare_long(prefix: &str) -> Vec<u8> {
 #[test]
 fn long_identifiers_a_sketch_keeps_none_of_complete_at_the_budget_named() {
     for prefix in ["n24_", "n468_"] {
-        let refused = refused_from_its_least(&rare_long(prefix), 1 << 20, 2);
+        let refused = refused_from_its_least(&rare_long(prefix), 1 << 20, 2, Some(KeyKind::Bytes));
         assert_eq!(refused, [At::Identifiers], "{prefix}");
     }
 }
@@ -841,7 +852,8 @@ fn identifiers_chosen_against_the_hash_complete_at_a_budget_named() {
         (every_seed, &decided[..]),
         (both_halves, &[At::Identifiers, At::Replanned][..]),
     ] {
-        assert_eq!(refused_from_its_least(&text, 64 << 10, 2), refused);
+        let from_its_least = refused_from_its_least(&text, 64 << 10, 2, Some(KeyKind::Bytes));
+        assert_eq!(from_its_least, refused);
     }
 }
 
@@ -896,10 +908,12 @@ fn case(seed: u64) -> Case {
         block,
         directed: draw(2) == 0,
         in_adjacency: draw(2) == 0,
-        names: if draw(2) == 0 {
-            Names::TEXT
-        } else {
-            Names::INTEGERS
+        names: match draw(3) {
+            0 => Names::TEXT,
+            1 => Names::INTEGERS,
+            _ => Names::Spread {
+                step: 2 + draw(5_000),
+            },
         },
         shape: Shape::PLAIN,
         cores: 1 + usize::try_from(draw(8)).unwrap(),
@@ -915,7 +929,7 @@ fn sweep_at_the_admitted_least() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(40);
-    let (mut before, mut after) = (0, 0);
+    let (mut before, mut after, mut replanned) = (0, 0, 0);
     for seed in 0..n {
         let c = case(seed);
         let (text, input) = c.input();
@@ -935,6 +949,7 @@ fn sweep_at_the_admitted_least() {
                     one,
                 } => {
                     what.push_str(&format!("at {at:?} {needs} exact {exact} one {one:?}; "));
+                    replanned += u64::from(at == At::Replanned);
                     budget = needs;
                 }
                 Built::Failed { past_cut, why } => {
@@ -958,5 +973,70 @@ fn sweep_at_the_admitted_least() {
             input.sample.blocks
         );
     }
-    eprintln!("{n} inputs: {before} failed before the cut, {after} after it");
+    eprintln!(
+        "{n} inputs: {before} failed before the cut, {after} after it, {replanned} planned again"
+    );
+}
+
+/// Integer identifiers whose first block is dense (87,000 rows `2i 2i+1` in blocks of
+/// 1 MiB) and whose later blocks name 3,000 more, 65,536 apart (`0 k*65536` among 8 MiB
+/// of `5 7`), all below the bitmap's limit.
+fn sparse_after_a_dense_block() -> Vec<u8> {
+    let mut text = Vec::new();
+    for i in 0..87_000_u64 {
+        text.extend_from_slice(format!("{} {}\n", 2 * i, 2 * i + 1).as_bytes());
+    }
+    let filler = (8_usize << 20) / 4 / 3_000;
+    for k in 1..=3_000_u64 {
+        text.extend_from_slice(&b"5 7\n".repeat(filler));
+        text.extend_from_slice(format!("0 {}\n", k * 65_536).as_bytes());
+    }
+    text
+}
+
+/// Integer identifiers whose first block of 64 KiB names 2 (`0 1` repeated), then `n`
+/// more, `step` apart, in rows of two.
+fn integers_after_two(n: u64, step: u64) -> Vec<u8> {
+    let mut text = b"0 1\n".repeat(16 << 10);
+    for i in (0..n).step_by(2) {
+        text.extend_from_slice(format!("{} {}\n", i * step, (i + 1) * step).as_bytes());
+    }
+    text
+}
+
+/// The bitmap of integer identifiers takes what its identifiers give wherever they fall,
+/// 2 to 2.5 bytes each where they are sparse, and a budget that does not hold it beside
+/// the blocks read is decided at a checkpoint, as any other. Identifiers 65,536 apart
+/// after a dense first block, which took a bitmap segment of 8 KiB each, reach the cut
+/// at the admitted least on 1 and 4 threads (they were refused before it, "id
+/// dictionary dense bitmap"). 2,000,000 identifiers after a first block that names 2,
+/// 48 apart (the dense rule keeps their bitmap, of 12 MB) and 100 apart (hashed, from a
+/// set of 4 MB), which the admitted least does not hold: the identifiers are counted
+/// without it and the build is refused once they are read, naming a budget that holds
+/// the bitmap and reaches the cut. And 6,000 identifiers 65,536 apart among 16 MiB of
+/// `5 7` after a first block of it, in blocks of 4 MiB on one thread: the budget named
+/// once they are read is the one that holds a block, their bitmap and one worker, with
+/// nothing to spare, and reaches the cut.
+#[test]
+fn a_bitmap_larger_than_the_first_block_gives_is_decided_at_a_checkpoint() {
+    for cores in [1, 4] {
+        let refused = refused_from_its_least(&sparse_after_a_dense_block(), 1 << 20, cores, None);
+        assert_eq!(refused, [At::Cut], "{cores} threads");
+    }
+    for step in [48, 100] {
+        let text = integers_after_two(2_000_000, step);
+        let refused = refused_from_its_least(&text, 64 << 10, 2, None);
+        assert_eq!(refused, [At::Identifiers, At::Cut], "{step} apart");
+    }
+    let mut text = b"5 7\n".repeat(1 << 20);
+    for k in 1..=6_000_u64 {
+        text.extend_from_slice(&b"5 7\n".repeat(500));
+        text.extend_from_slice(format!("0 {}\n", k * 65_536).as_bytes());
+    }
+    let refused = refused_from_its_least(&text, 4 << 20, 1, None);
+    assert_eq!(
+        refused,
+        [At::Identifiers, At::Cut],
+        "one worker beside a block"
+    );
 }

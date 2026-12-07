@@ -45,16 +45,20 @@
 //!
 //! # Dense integers
 //!
-//! Integer keys in sorted order are read into a bitmap over `0..2^32` (from the
-//! column's zero: 0 for unsigned columns and text, `i64` 0 for signed ones). They are
+//! Integer keys in sorted order are read into a set over `0..2^32` (from the column's
+//! zero: 0 for unsigned columns and text, `i64` 0 for signed ones), which holds each
+//! range of 2^16 keys as an array or as a bitmap (`dense`): at most 8 bytes a key and 32
+//! a range, wherever the keys fall. They are
 //! kept as a rank bitmap when the largest key `m` satisfies `m + 1 ≤ 64 · n` — the
 //! bitmap then takes at most 8 bytes per key, less than the 12.3 bytes per key of the
 //! hashed form of 8-byte keys — and otherwise go through the hash function like any
 //! other kind (same ids). A key outside `0..2^32` sends the build to the hashed form
 //! directly, and so does a key at or above 64 times an upper bound on the distinct keys
 //! when the caller gives one ([`BuildOptions::max_keys`]): such a key cannot end in a
-//! rank bitmap. A bitmap the budget cannot hold is refused ([`DictionaryError::Budget`]):
-//! which form a dictionary takes depends on its keys, never on the budget.
+//! rank bitmap. A set the budget cannot hold while the keys are read is refused
+//! ([`DictionaryError::Budget`]), once the keys are read again and counted, so that the
+//! refusal names what the set takes ([`KeySource::collected`]): which form a dictionary
+//! takes depends on its keys, never on the budget.
 //!
 //! # How a dictionary is built
 //!
