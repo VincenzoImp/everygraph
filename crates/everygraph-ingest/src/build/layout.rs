@@ -450,10 +450,8 @@ impl Layout {
 
 /// The least memory free of which what is kept free of every plan leaves `bytes`.
 fn room_for(bytes: u64) -> u64 {
-    let mut room = bytes.saturating_add(bytes / 15);
-    while room - (room >> SLACK_SHIFT) < bytes {
-        room += 1;
-    }
+    // Enough: a sixteenth of it is no more than the fifteenth of `bytes` added.
+    let mut room = bytes.saturating_add(bytes / ((1 << SLACK_SHIFT) - 1));
     while room > 0 && (room - 1) - ((room - 1) >> SLACK_SHIFT) >= bytes {
         room -= 1;
     }

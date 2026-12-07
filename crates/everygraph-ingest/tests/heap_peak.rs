@@ -951,6 +951,16 @@ fn every_reservation_of_a_build_covers_its_heap() {
             chunk: 64 << 10,
             ..plain
         },
+        // Four stored columns through the transposition, a block of out-lists in flight
+        // for each of four threads.
+        Build {
+            weight: true,
+            time: true,
+            directed: true,
+            duplicates: Sum,
+            transpose_block: 1 << 10,
+            ..plain
+        },
         Build {
             directed: true,
             cache_rows: false,
@@ -1011,6 +1021,136 @@ fn every_reservation_of_a_build_covers_its_heap() {
         failures.extend(unplanned.into_iter().map(|u| format!("{build:?}: {u}")));
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The transposition holds no heap beyond its ledger where the ledger holds fewer blocks
+/// of out-lists in flight than it has threads: the in-adjacency of a directed graph with
+/// a weight and a time, added on 4 threads in blocks of 65,536 entries, in ledgers from
+/// its peak with no limit down, an eighth of it at a time, to the first that is refused,
+/// then from the least that holds it up, 48 KiB at a time.
+#[test]
+fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_format::container::Provenance;
+    use everygraph_ingest::build::{BuildError, BuildOptions, GraphOptions, Silent};
+    use everygraph_ingest::hooks::{BUILD_TUNING, add_tuned, build_tuned};
+    use everygraph_ingest::text::{TextOptions, TextReader};
+
+    const UNRESERVED: u64 = 32 << 10;
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    let case = Build {
+        text: false,
+        hubs: false,
+        weight: true,
+        time: true,
+        directed: true,
+        duplicates: everygraph_ingest::build::Duplicates::Sum,
+        threads: 4,
+        resident_items: u64::MAX,
+        transpose_block: 1 << 16,
+        cache_rows: true,
+        chunk: 0,
+    };
+    let text = edge_list(&case);
+    let threads = std::num::NonZeroUsize::new(case.threads).unwrap();
+    let tuning = everygraph_ingest::hooks::BuildTuning {
+        transpose_block: case.transpose_block,
+        ..BUILD_TUNING
+    };
+    let scratch = Files::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("heap-{}-transposition", std::process::id())),
+    );
+    let without = {
+        let text_options = TextOptions {
+            weight: Some(2.into()),
+            time: Some(3.into()),
+            ..TextOptions::default()
+        };
+        let reader = TextReader::open(MemorySource::new(text.as_bytes()), &text_options).unwrap();
+        let graph = GraphOptions {
+            directed: true,
+            duplicates: case.duplicates,
+            ..GraphOptions::default()
+        };
+        let mut options = BuildOptions::new(graph, threads);
+        options.in_adjacency = false;
+        let sink = MemorySource::new(Vec::new());
+        let memory = Memory::unlimited();
+        let built = build_tuned(&reader, &options, &memory, &scratch, sink, &Silent, &tuning);
+        built
+            .unwrap()
+            .commit(Provenance::default())
+            .unwrap()
+            .0
+            .into_inner()
+    };
+    let add = |limit: Option<u64>| {
+        let measured = everygraph_core::par::with_threads(threads, || {
+            warm_up(case.threads);
+            let ledger = std::sync::Arc::new(ledger::Ledger::new(limit, Pages::HEAP, None));
+            let memory = Memory::from(ledger.clone());
+            // Room for the file with its in-adjacency: the sink does not grow.
+            let mut bytes = Vec::with_capacity(4 * without.len());
+            bytes.extend_from_slice(&without);
+            counting::start();
+            let added = add_tuned(
+                MemorySource::new(bytes),
+                &memory,
+                &scratch,
+                threads,
+                &Silent,
+                &tuning,
+            );
+            let phases = counting::untracked_by_phase();
+            (added.map(|_| ()), ledger.budget().peak(), phases)
+        });
+        measured.unwrap()
+    };
+    // Whether a ledger of `limit` holds the transposition: then with no heap beyond it.
+    let holds = |limit: u64| {
+        let (added, _, phases) = add(Some(limit));
+        match added {
+            Ok(()) => {}
+            Err(BuildError::Budget(_)) => return false,
+            Err(e) => panic!("{e}"),
+        }
+        for (phase, beyond) in phases {
+            assert!(
+                beyond <= UNRESERVED,
+                "a ledger of {limit}: {beyond} B beyond it in {phase}"
+            );
+        }
+        true
+    };
+    let (added, peak, _) = add(None);
+    added.unwrap();
+    let (mut refused, mut held) = (0, peak);
+    for eighths in (1..8).rev() {
+        let limit = peak / 8 * eighths;
+        if !holds(limit) {
+            refused = limit;
+            break;
+        }
+        held = limit;
+    }
+    assert!(held <= peak / 8 * 6, "the least ledger is {held} of {peak}");
+    // The least ledger that holds it, then every 48 KiB above it for 1.5 MiB: the
+    // ledgers in which the cut fits only with fewer blocks in flight than threads.
+    while held - refused > 32 << 10 {
+        let limit = refused + (held - refused) / 2;
+        if holds(limit) {
+            held = limit;
+        } else {
+            refused = limit;
+        }
+    }
+    for step in 1..=32 {
+        assert!(holds(held + step * (48 << 10)), "{step} steps above {held}");
+    }
 }
 
 /// Parquet files whose headers declare sizes far above their length (issue #33): the

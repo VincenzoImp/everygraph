@@ -1353,23 +1353,92 @@ fn the_bitmap_of_integer_identifiers_ends_where_the_text_cannot_hold_as_many() {
     assert!(bitmap_peak(limit - 1) > bitmap_peak(limit));
 }
 
+/// The sample of an input of one block counts what the block holds: its rows, its
+/// distinct identifiers, which are then the input's, and the largest of integers from 0.
+/// The plan made from it counts the set of those integers while they are read, and the
+/// lengths of text identifiers: more for longer ones.
+#[test]
+fn the_sample_of_one_block_counts_its_identifiers() {
+    let sample = |text: &str| {
+        let options = Run::new(GraphOptions::default()).text_options();
+        let options = TextOptions {
+            ids: IdType::Auto,
+            ..options
+        };
+        let reader =
+            open_with_chunk(MemorySource::new(text.as_bytes()), &options, 1 << 22).unwrap();
+        Sample::of(&reader).unwrap().unwrap()
+    };
+    // The identifiers in the plan of a build on one thread: the dictionary's working set.
+    let identifiers = |sample: &Sample| {
+        let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+        let needs = needs(sample, &options, u64::MAX);
+        let stage = &needs.stages[0];
+        assert_eq!(stage.name, "identifiers");
+        stage.needs.iter().map(|n| n.least).sum::<u64>()
+    };
+    let rows = |n: u64, key: &dyn Fn(u64) -> String| -> String {
+        (0..n)
+            .map(|i| format!("{}\t{}\n", key(i), key((i * 7 + 1) % n)))
+            .collect()
+    };
+    let integers = sample(&rows(300_000, &|i| (3 * i).to_string()));
+    assert_eq!((integers.rows, integers.blocks), (300_000, 1));
+    assert_eq!((integers.distinct, integers.nodes), (300_000, 300_000));
+    assert_eq!(integers.largest, Some(3 * 299_999));
+    // 14 ranges of bitmaps, 8 KiB each, beside a worker.
+    let few = sample(&rows(300, &|i| (3 * i).to_string()));
+    assert!(identifiers(&integers) > identifiers(&few) + 13 * 8_192);
+    let short = sample(&rows(50_000, &|i| format!("k{i}")));
+    assert_eq!(
+        (short.distinct, short.nodes, short.largest),
+        (50_000, 50_000, None)
+    );
+    let long = sample(&rows(50_000, &|i| format!("k{i:0>300}")));
+    assert!(identifiers(&long) > identifiers(&short) + 50_000 * 290);
+}
+
 /// The cut counts the in-lists of a directed graph that gets its in-adjacency, and of no
 /// other graph: the least of its plan is the same for an undirected graph with and
-/// without the option, and larger for a directed graph with it than without.
+/// without the option, and larger for a directed graph with it than without. Its plan
+/// counts an entry for each item the build stores, twice with the in-adjacency; and the
+/// build tells its identifiers once they are read, once, as many as its nodes, with a
+/// plan from there that counts the rows and the identifiers read, whatever the sample.
 #[test]
 fn the_cut_counts_the_in_lists_of_a_directed_graph_with_its_in_adjacency_alone() {
-    struct Least(std::sync::OnceLock<u64>);
+    struct Seen {
+        /// The sample of the input, and of one of 1,000 rows and identifiers more.
+        samples: [Sample; 2],
+        options: BuildOptions,
+        identifiers: std::sync::Mutex<Vec<(u64, bool)>>,
+        cut: std::sync::OnceLock<(u64, u64)>,
+    }
 
-    impl Progress for Least {
+    impl Progress for Seen {
+        fn identifiers(
+            &self,
+            read: &Identifiers,
+        ) -> Result<(), everygraph_core::InsufficientBudget> {
+            // The plan once the identifiers are read counts the rows and the
+            // identifiers read, not the sample's.
+            let [needs, other] = self
+                .samples
+                .map(|s| read.needs(&s, &self.options, u64::MAX));
+            self.identifiers
+                .lock()
+                .unwrap()
+                .push((read.nodes(), needs == other));
+            Ok(())
+        }
+
         fn checkpoint(
             &self,
             cut: &Cut<'_>,
         ) -> Result<MappedRows, everygraph_core::InsufficientBudget> {
             let needs = cut.needs(2, 1 << 30, MappedRows::GiveBack);
             let stage = |s: &BuildStage| s.needs.iter().map(|n| n.least).sum::<u64>();
-            let _ = self
-                .0
-                .set(needs.stages.iter().map(stage).max().unwrap_or(0));
+            let least = needs.stages.iter().map(stage).max().unwrap_or(0);
+            let _ = self.cut.set((least, needs.entries));
             Ok(MappedRows::GiveBack)
         }
     }
@@ -1385,11 +1454,33 @@ fn the_cut_counts_the_in_lists_of_a_directed_graph_with_its_in_adjacency_alone()
             threads: 2,
             ..Run::new(graph)
         };
-        let progress = Least(std::sync::OnceLock::new());
+        let reader =
+            open_with_chunk(MemorySource::new(&text[..]), &run.text_options(), run.chunk).unwrap();
+        let sample = Sample::of(&reader).unwrap().unwrap();
+        let mut more = sample;
+        more.rows += 1_000;
+        more.nodes += 1_000;
+        let mut options = BuildOptions::new(graph, NonZeroUsize::new(run.threads).unwrap());
+        options.in_adjacency = in_adjacency;
+        let seen = Seen {
+            samples: [sample, more],
+            options,
+            identifiers: std::sync::Mutex::default(),
+            cut: std::sync::OnceLock::new(),
+        };
         let sink = MemorySource::new(Vec::new());
-        run.build_into(MemorySource::new(&text[..]), sink, &progress)
+        let (sink, _) = run
+            .build_into(MemorySource::new(&text[..]), sink, &seen)
             .unwrap();
-        progress.0.into_inner().unwrap()
+        let stored = read_back(&sink.into_inner());
+        let events =
+            |lists: &Vec<Vec<(u32, u64)>>| lists.iter().flatten().map(|e| e.1).sum::<u64>();
+        let stored_events = events(&stored.lists) + stored.in_lists.as_ref().map_or(0, events);
+        let (least, entries) = seen.cut.into_inner().unwrap();
+        assert_eq!(entries, stored_events, "{directed} {in_adjacency}");
+        let nodes = u64::try_from(stored.keys.len()).unwrap();
+        assert_eq!(seen.identifiers.into_inner().unwrap(), [(nodes, true)]);
+        least
     };
     assert_eq!(least(false, true), least(false, false));
     assert!(least(true, true) > least(true, false));
