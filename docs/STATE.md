@@ -3,7 +3,7 @@
 Read this first. It says where the project is now; it is not a journal: what was merged
 is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
-## Where we are (2026-12-06)
+## Where we are (2026-12-07)
 
 - **Repository** `VincenzoImp/everygraph` (public). `dev` is the fast default branch:
   every product merge goes through `tools/merge.sh N…` (the heads squashed on the tip of
@@ -25,17 +25,20 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` is at d10ffe84; `dev` green, no reporter issue open.
-- F1, engine lane: #744 (#711 slice 2b: the identifiers checkpoint with a k-minimum-values
-  sketch; three review rounds, the last two by Fable; approved, last wording fixes at
-  work) → E0b (the engine writes no text; the host draws `explain`, f1-36) → #669 in
-  three PRs (the first written by Fable, reviewed by another Fable instance) → #711
-  slice 3 → #666.
-- F1, CLI lane: merged #743 (#425 except `degrees` rows), #746 and #749 (#700's host forms,
-  #607's catalogue). Left there: the forms that wait for E0b, #607's last boxes, #701's
-  engine half.
-- Close window after both lanes: #332 → #166 → #429.
-- F2 follow-ups opened today: #752 (the identifiers sketch per length bin).
+- `main` follows the newest green `dev` run; no reporter issue open.
+- F1, engine lane: E0b done (PRs #753, #755: the engine writes no text; the host draws
+  every word). #669 part 1 merged (PR #760, written and reviewed by Fable); part 2 is PR
+  #761 (by Fable): its review found one must-fix (a read served from its file sends a
+  refused plan, then succeeds) and six smaller findings, all at work in the same PR.
+- F1, ingest lane: #711 slices 1–3 merged (#715, #740, #744, #754); slice 4 (PR #759, the
+  dense set as Roaring-style containers, by Fable): round 1's three must-fixes fixed; round
+  2 found an OOM kill on the hashed form after a refused bitmap, whose cause is also on
+  `dev` (two scratch files per 1,024 keys, kernel memory outside the ledger). It is fixed
+  at its root in the same PR, with "no least rises" restored.
+- Left in F1 after the two lanes: #700's approved forms in the host, #607's and #701's
+  last boxes, #425's `degrees` rows, #666; then #332 → #166 → #429.
+- Trial of Fable as implementer (owner, 2026-12-06): must-fixes in the first review: #760
+  none, #759 three, #761 one; Opus-written planner PRs needed two or three rounds.
 
 ## Waiting on the owner's hands
 
