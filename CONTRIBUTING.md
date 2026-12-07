@@ -55,6 +55,23 @@ clippy runs, Miri and the pinned nightly are set up as they are: `docs/checks.md
 local gate". Moving the nightly pin (`tools/nightly-toolchain`) is a pull request of its
 own.
 
+### Tests
+
+- **One integration-test binary per crate:** `tests/all/main.rs` declares one module
+  per file and the shared helpers once (`mod support;`), so a crate links one test
+  binary, not one per file. A file keeps a binary of its own only when it sets a
+  `#[global_allocator]`, has `harness = false`, or a CI job, a tool or
+  `.config/nextest.toml` selects it by name (`--test NAME`, `binary(NAME)`). A test
+  that runs itself in a child process names itself with its module (`container::…`).
+- **One size switch,** `EVERYGRAPH_TIER` (`everygraph_oracle::tier`): `pr` (or unset)
+  in the local gate, `nightly` in hosted CI on each push to `dev` (before `main`
+  moves), `release` for the exhaustive grids (the determinism workflow, the oracle's
+  nightly run). A test of more than 10 s takes its size from
+  `tier().pick(pr, nightly, release)`, smaller at `pr`; no other variable sets a size.
+- **Fixtures:** graphs, corpora and random numbers come from `everygraph-oracle`
+  (`corpus`, `generators`, `strategies`, `rng`); a crate's `tests/support` holds only
+  what is its own.
+
 ### Fuzzing
 
 Code that parses bytes has a fuzz target (`docs/WORKER.md` § 3) in a `fuzz/`
