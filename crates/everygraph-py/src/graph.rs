@@ -511,6 +511,7 @@ impl Shared {
         }
         info.set_item("detail", out.detail)?;
         info.set_item("run", out.run)?;
+        info.set_item("estimate", out.estimate)?;
         info.set_item(
             "projection",
             op.needs(self.file().directed())

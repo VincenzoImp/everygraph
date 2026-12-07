@@ -509,6 +509,73 @@ Nothing was changed.
     );
 }
 
+/// No way forward offers a budget above the machine, which would be a usage error
+/// (P-16): on machines from 1 MB to 1 GB, a step that the budget cannot hold and a budget
+/// above the machine each offer `--memory` only within the machine, and the machine the
+/// budget needs otherwise. A container of 19 MiB whose default budget is 0 is told the
+/// machine, not `--memory 100MB`.
+#[test]
+fn no_way_forward_offers_a_budget_above_the_machine() {
+    let offered = |text: &str| {
+        let (_, ways) = text.split_once("Ways forward:")?;
+        let way = ways
+            .lines()
+            .find(|l| l.trim_start().starts_with("--memory "))?;
+        let typed = way.split_whitespace().nth(1)?;
+        everygraph_host::text::parse_size(typed)
+    };
+    let mut ways = [0, 0];
+    for machine in (0..40).map(|i| (1_000_000_u64 << (i / 4)) + 77_777 * i) {
+        for free in [0, machine / 3, machine] {
+            let refused = Shortfall {
+                subject: "info",
+                step: "adjacency index",
+                needs: 20_800,
+                available: 0,
+                budget: free / 2,
+                machine: Some(machine),
+                scratch_in_memory: false,
+                held_elsewhere: None,
+                when: None,
+                default: None,
+            };
+            let above = message::budget_above_machine("--memory 2GB", 2 << 30, machine, free, 0);
+            for message in [
+                message::budget(Surface::Command, &refused, &Call::default()),
+                above,
+            ] {
+                let text = plain(&message, Surface::Command, 80);
+                match offered(&text) {
+                    Some(budget) => {
+                        assert!(budget <= machine, "{machine}: {text}");
+                        ways[0] += 1;
+                    }
+                    None => {
+                        assert!(text.contains("a machine with at least "), "{text}");
+                        ways[1] += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(ways[0] > 0 && ways[1] > 0, "{ways:?}");
+    let mib = 1 << 20;
+    let above = message::budget_above_machine("--memory 30MB", 30_000_000, 19 * mib, 18 * mib, 0);
+    assert_eq!(
+        plain(&above, Surface::Command, 80),
+        "✗ The memory budget is more than this machine has.
+
+  --memory 30MB asks for 30.0 MB; this machine has 20 MB of memory in all.
+
+  Ways forward:
+    a machine with at least 100 MB of memory
+    leave out --memory      the default: 0 B now
+
+Nothing was changed.
+"
+    );
+}
+
 /// An operation is long exactly when its counted work reaches `B_PLAN` (§ 1, P-3), on
 /// both surfaces through this one function: the bytes of text a build reads, a
 /// compressed input at the model's plain size, and the bytes of edges the phases of an

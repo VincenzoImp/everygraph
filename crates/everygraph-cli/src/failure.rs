@@ -15,6 +15,7 @@ use everygraph_ingest::build::BuildError;
 use everygraph_ingest::text::TextError;
 use serde_json::Value;
 
+use crate::machine::Machine;
 use crate::render::WIDTH;
 
 /// Exit status 1: failed for a reason not listed below (§ 6.4).
@@ -249,11 +250,11 @@ pub(crate) fn text(input: &Path, e: TextError) -> Failure {
     }
 }
 
-/// A failure of the build of `input` under `budget` on a machine of `machine` bytes.
-pub(crate) fn build(input: &Path, budget: u64, machine: Option<u64>, e: BuildError) -> Failure {
+/// A failure of the build of `input` under `budget`.
+pub(crate) fn build(input: &Path, budget: u64, e: BuildError) -> Failure {
     match e {
         BuildError::Text(e) => text(input, e),
-        BuildError::Budget(refused) => memory("The build", budget, machine, &refused),
+        BuildError::Budget(refused) => memory("The build", budget, &refused),
         BuildError::InputChanged => changed(input),
         BuildError::InvalidKeys(keys) => {
             let examples: Vec<String> = keys.first.iter().map(|k| k.key.clone()).collect();
@@ -280,13 +281,10 @@ pub(crate) fn internal(what: &str) -> Failure {
 }
 
 /// A step that the budget cannot hold (P-13 to P-15). `what` is the subject of the
-/// first line of why: `The build needs …`, `pagerank needs …`.
-pub(crate) fn memory(
-    what: &str,
-    budget: u64,
-    machine: Option<u64>,
-    refused: &InsufficientBudget,
-) -> Failure {
+/// first line of why: `The build needs …`, `pagerank needs …`. Its way forward is a
+/// budget within the machine's memory, probed here (P-16).
+pub(crate) fn memory(what: &str, budget: u64, refused: &InsufficientBudget) -> Failure {
+    let machine = Machine::probe().total();
     let shortfall = shortfall(what, budget, machine, refused, None);
     Failure::of(
         message::budget(Surface::Command, &shortfall, &Call::default()),

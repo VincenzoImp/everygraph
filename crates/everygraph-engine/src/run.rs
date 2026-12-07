@@ -307,9 +307,11 @@ impl Session {
 /// A kernel whose entry declares a checkpoint says there what it counted: the run is
 /// planned again with it ([`planner::Plan::counted`]). When that plan fits, the run
 /// continues with that plan's figure as the estimate, and the claim of `memory` on the
-/// process's ledger is lowered to its peak. When it does not, the run is refused there:
-/// the session drops what the run built, so the ledger holds what it held before the
-/// call once the caller drops its grant.
+/// process's ledger is lowered to its peak. When it does not, the run is refused there.
+///
+/// A run that fails, at its checkpoint or at any reservation that is refused, leaves no
+/// trace: the session drops what the run built, so the ledger holds what it held before
+/// the call once the caller drops its grant.
 ///
 /// # Errors
 ///
@@ -339,7 +341,7 @@ pub fn execute<S: ByteSource + Sync>(
         kept: session.held_bytes(),
         counted: OnceLock::new(),
     };
-    let work = || {
+    let work = |session: &mut Session| {
         if plan.kept() {
             let nodes = lists.index.nodes();
             return stored(lists.file, call, lists.directed, nodes, memory)?
@@ -355,18 +357,9 @@ pub fn execute<S: ByteSource + Sync>(
             }
             begin(p);
         };
-        let ran = match compute(plan, lists, memory, session, &mut began, clock, &gate) {
-            Ok(ran) => ran,
-            Err(e) => {
-                let Some(refusal) = gate.refusal() else {
-                    return Err(e);
-                };
-                // A refusal at the checkpoint gives back every reservation the run made
-                // (P-22): also what it built for the session to keep.
-                session.drop_built(kept);
-                return Err(RunError::Refused(refusal));
-            }
-        };
+        // A run that did not fit with what it counted is refused at its checkpoint.
+        let ran = compute(plan, lists, memory, session, &mut began, clock, &gate)
+            .map_err(|e| gate.refusal().map_or(e, RunError::Refused))?;
         // The estimate counts what the peak of the run's budget measures (P-9).
         let estimate = gate.counted.get().unwrap_or(plan).run_bytes();
         let shape = Shape {
@@ -393,6 +386,15 @@ pub fn execute<S: ByteSource + Sync>(
             ..RunFacts::default()
         };
         Ok(table)
+    };
+    let work = || {
+        let out = work(session);
+        if out.is_err() {
+            // A run that fails gives back every reservation it made (P-22): also what
+            // it built for the session to keep.
+            session.drop_built(kept);
+        }
+        out
     };
     par::with_threads(plan.threads(), work).map_err(RunError::Threads)?
 }

@@ -601,3 +601,94 @@ def test_a_weight_column_named_like_a_stored_one_is_refused(tmp_path):
     with pytest.raises(eg.InvalidInput) as e:
         eg.read(path, weight="edges", duplicates="sum", progress=False)
     assert "two stored columns would be named edges" in " ".join(str(e.value).split())
+
+
+def test_every_read_sends_its_plan_first_and_one_final_event(tmp_path, validate):
+    """G-16 for every read: its events start with one `plan` and end with `result` or
+    `error`, also for a compressed input, whose plan (the model's guess) comes before
+    its `reading` phase, and for a read that its graph file serves, whose plan keeps
+    every phase. A read that fails before it has a plan sends only its `error`."""
+    plain = write_edges(tmp_path / "e.csv", [(i, (i * 7) % 50) for i in range(1, 200)])
+    packed = tmp_path / "p.csv.gz"
+    packed.write_bytes(gzip.compress(plain.read_bytes()))
+    phases = ["reading", "identifiers", "building", "checking"]
+
+    def read(*args, **keywords):
+        events = []
+        try:
+            made = eg.read(*args, progress=events.append, **keywords)
+        except eg.EverygraphError as e:
+            made = e
+        for event in events:
+            validate(event, "urn:everygraph:schema:event:1")
+        kinds = [event["event"] for event in events]
+        assert kinds.count("plan") <= 1 and len({event["job"] for event in events}) == 1
+        assert sum(kinds.count(last) for last in ("result", "error", "stopped")) == 1
+        return made, events, [(e["event"], e.get("name"), e.get("state")) for e in events]
+
+    # A compressed input: its plan first, then the copy of its plain text, part of `reading`.
+    # Without `out` a small one stays in memory, as the model's guess of its plain size says.
+    small = tmp_path / "q.csv.gz"
+    small.write_bytes(packed.read_bytes())
+    for source, out in ((packed, tmp_path / "p.eg"), (small, None)):
+        g, events, kinds = read(source, out=out)
+        assert kinds[0] == ("plan", None, None) and kinds[1] == ("phase", "reading", "running")
+        assert kinds[-1] == ("result", None, None)
+        assert [name for _, name, state in kinds if state == "done"] == phases
+        plan = events[0]["plan"]
+        assert plan["input"]["compression"] == "gzip" and plan["input"]["rows"]["basis"] == "model"
+        assert plan["fits"] is True and plan["output"]["path"] == (None if out is None else str(out))
+        assert events[-1]["output"]["path"] == plan["output"]["path"]
+        assert (g.num_nodes, g.num_edges) == (events[-1]["counts"]["nodes"], events[-1]["counts"]["edges"])
+    # The same read again: the file serves it. Its plan keeps every phase, and no phase runs.
+    for source in (packed, plain):
+        first = eg.read(source, out=tmp_path / "c.eg", overwrite=True, progress=False)
+        g, events, kinds = read(source, out=tmp_path / "c.eg")
+        assert g._info["cached"] and kinds == [("plan", None, None), *[("phase", p, "kept") for p in phases],
+                                               ("result", None, None)]
+        plan, result = events[0]["plan"], events[-1]
+        assert [(p["name"], p["kept"]) for p in plan["phases"]] == [(p, True) for p in phases]
+        assert plan["output"]["path"] == str(tmp_path / "c.eg") == result["output"]["path"]
+        assert result["output"]["bytes"] == (tmp_path / "c.eg").stat().st_size
+        assert result["counts"] == {"nodes": first.num_nodes, "edges": first.num_edges}
+        assert result["scratch_bytes"] == 0 and result["dropped"] == {}
+    # Refused before any work: the plan refused, then the error.
+    refused, events, kinds = read(packed, out=tmp_path / "r.eg", memory="1MB")
+    assert isinstance(refused, eg.InsufficientBudget) and [k[0] for k in kinds] == ["plan", "error"]
+    assert events[0]["plan"]["fits"] is False and not (tmp_path / "r.eg").exists()
+    # A row that does not parse fails the build: the plan first, the error last.
+    bad = tmp_path / "bad.csv"
+    bad.write_text("a,b\n1,2\n3\n4,5\n")
+    invalid, events, kinds = read(bad)
+    assert isinstance(invalid, eg.InvalidInput) and (kinds[0][0], kinds[-1][0]) == ("plan", "error")
+    assert events[-1]["error"] == invalid.to_dict()
+    # No plan yet: an output in the way sends only its error.
+    (tmp_path / "other.eg").write_text("not a graph")
+    in_the_way, events, kinds = read(plain, out=tmp_path / "other.eg")
+    assert isinstance(in_the_way, eg.OutputExists) and [k[0] for k in kinds] == ["error"]
+    # No job yet: an input that cannot be understood sends no event.
+    events = []
+    with pytest.raises(eg.InvalidInput):
+        eg.read(bad, source="no such column", progress=events.append)
+    assert events == []
+
+
+def test_the_result_of_a_read_compares_its_peak_with_what_the_plan_counted_for_it(tmp_path):
+    """P-9: the estimate and the actual of a read's peak count the same memory, the
+    build's own budget: the plan's peak less the memory outside the ledger, against the
+    most that budget held. The plan's own figure counts the memory outside the ledger
+    too, at least the process's 16 MiB, which no ledger measures."""
+    path = write_edges(tmp_path / "e.csv", [(i, (i * 7) % 500) for i in range(1, 5000)])
+    events = []
+    eg.read(path, out=tmp_path / "e.eg", memory="200MB", progress=events.append)
+    plan, result = events[0]["plan"], events[-1]
+    error = result["estimate_error"]["peak_memory_bytes"]
+    whole = plan["estimate"]["peak_memory_bytes"]["value"]
+    assert whole == 200_000_000
+    estimate = error["absolute"] + result["peak_memory_bytes"]
+    assert 0 < result["peak_memory_bytes"] <= estimate <= whole - 16 * 2**20
+    assert error["relative"] == pytest.approx((result["peak_memory_bytes"] - estimate) / result["peak_memory_bytes"])
+    # On more threads, more memory is outside the ledger.
+    eg.read(path, out=tmp_path / "f.eg", memory="200MB", threads=1, progress=events.append)
+    one = events[-1]["estimate_error"]["peak_memory_bytes"]["absolute"] + events[-1]["peak_memory_bytes"]
+    assert estimate <= one <= whole - 16 * 2**20

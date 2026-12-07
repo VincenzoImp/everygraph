@@ -490,7 +490,7 @@ fn reserve(memory: &Memory, rows: usize) -> Result<Reservation, Failure> {
     memory
         .reserve("a batch of rows", MemoryKind::Anonymous, batch_bytes(rows))
         .map_err(|e| {
-            failure::memory("Printing the rows", memory.available(), None, &e).on_existing_file()
+            failure::memory("Printing the rows", memory.available(), &e).on_existing_file()
         })
 }
 

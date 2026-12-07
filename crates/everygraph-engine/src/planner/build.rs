@@ -726,6 +726,17 @@ impl BuildPlan {
         self.stages.iter().map(|s| s.bytes).max().unwrap_or(0)
     }
 
+    /// The bytes the plan counts for the build's own budget at the most: an admitted
+    /// build holds its budget until its cut, so they are the budget less the memory
+    /// outside the ledger, the limit of the budget it is admitted into
+    /// ([`admit`](Self::admit)). It is what the peak of that budget measures, so it is
+    /// the estimate beside it in the `result` event of a read (`docs/ux-contract.md`
+    /// P-9), as [`Plan::run_bytes`](super::Plan::run_bytes) is for a call.
+    #[must_use]
+    pub fn run_bytes(&self) -> u64 {
+        everygraph_core::ledger_within(self.budget, self.threads.get(), 0)
+    }
+
     /// The most of the stages from the counting pass on: what the build holds from its
     /// cut.
     #[must_use]
@@ -1149,9 +1160,8 @@ impl BuildPlan {
             if let Some((asked, _)) = plan.request.memory {
                 root.raise_to(asked);
             }
-            let limit = everygraph_core::ledger_within(plan.budget, plan.threads.get(), 0);
             let claim = plan.budget.saturating_sub(PROCESS_RESERVE);
-            match Budget::within(root, limit, claim) {
+            match Budget::within(root, plan.run_bytes(), claim) {
                 Ok(budget) => return Ok((plan, Arc::new(budget))),
                 Err(refused) => {
                     let room = refused.available.saturating_add(PROCESS_RESERVE);

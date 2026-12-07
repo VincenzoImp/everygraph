@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use everygraph_core::{Budget, ByteSource, Memory, MemoryKind};
 use everygraph_engine::planner::{self, BuildInput, Origin, Request};
 use everygraph_format::container::{Input, Provenance};
+use everygraph_host::MODEL_COMPRESSION_RATIO;
 use everygraph_host::message::Asked;
 use everygraph_host::render;
 use everygraph_ingest::build::BuildError;
@@ -33,6 +34,14 @@ use crate::run::{Event, Events, run};
 /// Plain text at least this large is built into `NAME.eg` beside the input when `out`
 /// is not given; less stays in memory (`docs/api-sketch.md` § 2.8, a † value).
 const FILE_FROM_BYTES: u64 = 100_000_000;
+
+/// The phases of a build, in order.
+const PHASES: [Phase; 4] = [
+    Phase::Reading,
+    Phase::Identifiers,
+    Phase::Building,
+    Phase::Checking,
+];
 
 /// What was asked of `eg.read`; checked by the package.
 struct Ask {
@@ -308,6 +317,7 @@ pub(crate) fn read<'py>(
         }
     }
     info.set_item("peak_memory_bytes", run_on.peak())?;
+    info.set_item("estimate", run_on.build.estimate())?;
     info.set_item("untracked_peak_bytes", untracked.peak())?;
     Ok((Graph(Arc::new(graph)), info))
 }
@@ -367,25 +377,44 @@ impl Run {
     }
 }
 
-/// The peak of the build's budget: read from the budget while the build holds it, and
-/// kept once the build gives it back. The budget is never held beyond the build, so its
-/// claim on the process's ledger ends with the build.
+/// The build's own budget as the read's result records it (`docs/ux-contract.md` P-9):
+/// its peak, read from the budget while the build holds it and kept once the build gives
+/// it back, and what the plan counted for it. The budget is never held beyond the
+/// build, so its claim on the process's ledger ends with the build.
 #[derive(Default)]
-struct BuildPeak(Mutex<(Option<Arc<Budget>>, u64)>);
+struct BuildPeak(Mutex<Measured>);
+
+#[derive(Default)]
+struct Measured {
+    budget: Option<Arc<Budget>>,
+    peak: u64,
+    estimate: Option<u64>,
+}
 
 impl BuildPeak {
-    /// Reads the peak of `budget` until the guard it returns is dropped.
-    fn hold(&self, budget: &Arc<Budget>) -> Holding<'_> {
-        self.lock().0 = Some(Arc::clone(budget));
+    /// Reads the peak of `budget`, for which the plan counted `estimate` bytes, until
+    /// the guard it returns is dropped.
+    fn hold(&self, budget: &Arc<Budget>, estimate: u64) -> Holding<'_> {
+        let mut measured = self.lock();
+        measured.budget = Some(Arc::clone(budget));
+        measured.estimate = Some(estimate);
         Holding(self)
     }
 
     fn peak(&self) -> u64 {
-        let (budget, kept) = &*self.lock();
-        budget.as_ref().map_or(*kept, |b| b.peak().max(*kept))
+        let measured = self.lock();
+        let held = measured.budget.as_ref().map_or(0, |b| b.peak());
+        held.max(measured.peak)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, (Option<Arc<Budget>>, u64)> {
+    /// What the plan counted for the build's budget, and the most that budget held;
+    /// `None` when no build was admitted.
+    fn estimate(&self) -> Option<(u64, u64)> {
+        let estimate = self.lock().estimate?;
+        Some((estimate, self.peak()))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Measured> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -395,9 +424,9 @@ struct Holding<'a>(&'a BuildPeak);
 
 impl Drop for Holding<'_> {
     fn drop(&mut self) {
-        let (budget, kept) = &mut *self.0.lock();
-        if let Some(b) = budget.take() {
-            *kept = (*kept).max(b.peak());
+        let mut measured = self.0.lock();
+        if let Some(b) = measured.budget.take() {
+            measured.peak = measured.peak.max(b.peak());
         }
     }
 }
@@ -438,13 +467,13 @@ fn make(
         return Err(stopped());
     }
     let reader = &opened.reader;
-    // A plain input is sampled once: for its summary, which a read always prints
-    // (P-3), and for the plan of its build. A compressed one is sampled once its plain
-    // copy is written, which is part of `reading`.
-    let sampled = if run.summary {
-        let sample = Sample::of(reader).map_err(|e| error::text(input, e))?;
-        let (estimate, exact) = everygraph_host::rows(reader, sample);
-        let rows = (estimate.rows, exact);
+    // The input is sampled once: for its summary, which a read always prints (P-3), and
+    // for the plan of its build. A compressed input has no blocks to sample before its
+    // plain copy is written: its plan takes the model's guess, as the command's does.
+    let sampled = Sample::of(reader).map_err(|e| error::text(input, e))?;
+    let compressed = sampled.is_none();
+    let (sample, exact) = everygraph_host::rows(reader, sampled);
+    if run.summary {
         let name = input
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -452,35 +481,13 @@ fn make(
             name,
             opened.identity.bytes,
             reader.layout(),
-            rows,
+            (sample.rows, exact),
             &opened.graph,
             opened.from,
         );
         events.send(Event::Input(crate::text::python(&[render::Event::Input(
             &summary,
         )])));
-        Some(sample)
-    } else {
-        None
-    };
-    // What is in the way of a file the build may write: the cache is opened, anything
-    // else refused, unless `overwrite`. For an undecided target the refusal waits until
-    // the plain size says a file is made.
-    let mut blocked = None;
-    if let Target::File(out) | Target::Undecided(out) = &opened.target {
-        let held = if run.overwrite {
-            Held::Nothing
-        } else {
-            native::held(out, &opened.identity, &opened.parameters)
-        };
-        match (held, &opened.target) {
-            (Held::Same, _) => {
-                return Ok((graph::open_path(out, Arc::clone(&run.budget))?, None));
-            }
-            (Held::Nothing, _) => {}
-            (other, Target::File(_)) => return Err(output_exists(out, other)),
-            (other, _) => blocked = Some(other),
-        }
     }
     let root = match (&run.temp_dir, &opened.target) {
         (Some(dir), _) => dir.clone(),
@@ -491,15 +498,6 @@ fn make(
         // Not a shared directory: another user could name the job's scratch there.
         (None, Target::Memory) => native::user_root()
             .map_err(|e| Fail::Os(e, std::env::temp_dir().display().to_string()))?,
-    };
-    let spec = Spec {
-        operation: "ingest",
-        input: opened.identity.clone(),
-        output: opened.output.clone(),
-        parameters: opened.parameters.clone(),
-        call: ask.call.clone(),
-        budget_bytes: limit,
-        threads: run.threads.get(),
     };
     let mut options = BuildOptions::new(opened.graph, run.threads);
     if opened.parameters["ids"] == "string" {
@@ -514,25 +512,53 @@ fn make(
         events,
         left,
     };
-    // A plain input is planned and admitted before any work, and its plan is sent once
-    // its job says which phases it keeps (G-16, P-12).
-    let sample = match sampled {
-        Some(sample) => sample,
-        None => Sample::of(reader).map_err(|e| error::text(input, e))?,
+    // What is in the way of a file the build may write: the cache is opened, anything
+    // else refused, unless `overwrite`. For an undecided target the refusal waits until
+    // the plain size says a file is made.
+    let mut blocked = None;
+    if let Target::File(out) | Target::Undecided(out) = &opened.target {
+        let held = if run.overwrite {
+            Held::Nothing
+        } else {
+            native::held(out, &opened.identity, &opened.parameters)
+        };
+        match (held, &opened.target) {
+            (Held::Same, _) => {
+                build.served(&sample, out)?;
+                return Ok((graph::open_path(out, Arc::clone(&run.budget))?, None));
+            }
+            (Held::Nothing, _) => {}
+            (other, Target::File(_)) => return Err(output_exists(out, other)),
+            (other, _) => blocked = Some(other),
+        }
+    }
+    let spec = Spec {
+        operation: "ingest",
+        input: opened.identity.clone(),
+        output: opened.output.clone(),
+        parameters: opened.parameters.clone(),
+        call: ask.call.clone(),
+        budget_bytes: limit,
+        threads: run.threads.get(),
     };
-    let admitted = match (&sample, &opened.target) {
-        (Some(sample), Target::File(out)) => Some(build.admit(sample, Output::File(out), &[])?),
-        (Some(sample), _) => Some(build.admit(sample, Output::Memory, &[])?),
-        (None, _) => None,
+    // The build is planned and admitted before any work, and its plan is sent once its
+    // job says which phases it keeps (G-16, P-12). The plan of a compressed input
+    // without `out` names the output its plain size would have by the model's guess.
+    // That plan holds the read's place in the ledger while the plain copy is written;
+    // the build is then admitted again, on the sample of the copy.
+    let plain_guess = (opened.identity.bytes).saturating_mul(MODEL_COMPRESSION_RATIO);
+    let planned = match &opened.target {
+        Target::File(out) => Output::File(out),
+        Target::Undecided(out) if plain_guess >= FILE_FROM_BYTES => Output::File(out),
+        Target::Undecided(_) | Target::Memory => Output::Memory,
     };
+    let admitted = build.admit(&sample, Some(&planned))?;
     let job = match native::Job::open(&root, &spec, events) {
         Ok(job) => job,
         Err(e) => {
             // The plan the run was admitted with comes first, also when its job cannot
             // be opened (G-16).
-            if let Some((admitted, target)) = &admitted {
-                build.send(admitted, target, &[]);
-            }
+            build.send(&admitted.plan, &planned, &[]);
             return Err(match e {
                 native::JobError::Busy(_) => {
                     Failure::new("EverygraphError").text("kind", "busy").into()
@@ -546,53 +572,50 @@ fn make(
         }
     };
     let kept = &job.found().kept;
-    if let Some((admitted, target)) = &admitted {
-        build.send(admitted, target, kept);
-    }
+    build.send(&admitted.plan, &planned, kept);
     // A run that continues a stopped one is served the phases it kept (G-17).
     for phase in kept {
         events.send(Event::Kept(phase.name()));
     }
-    let (written, report) = match admitted {
-        Some((admitted, target)) => build.write(&job, reader, admitted, target)?,
-        None => {
-            // A compressed input is first copied as plain text: part of `reading`.
-            events.send(Event::Begin("reading", None));
-            let plain = job
-                .plain(reader, &ask.text, events)
-                .map_err(|e| build.end(&job, e))?;
-            if events.stopped() {
-                return Err(build.end(&job, WriteError::Build(BuildError::Stopped)));
-            }
-            let plain_bytes = plain.source().len();
-            // Scratch on a file system held in memory is memory (P-18). The plain size is
-            // known only once the copy is written, so it is reserved then, before the build
-            // allocates: the copy may pass the budget for as long as the decompression runs.
-            let memory = Memory::from(Arc::clone(&run.budget));
-            let _copy = everygraph_io::memory_backed(&root)
-                .then(|| {
-                    let purpose = "the plain copy of the input, in scratch held in memory";
-                    memory.reserve(purpose, MemoryKind::Anonymous, plain_bytes)
-                })
-                .transpose()
-                .map_err(|refused| {
-                    error::budget(&refused, limit).text("temp_dir", root.display())
-                })?;
-            let target = match &opened.target {
-                Target::File(out) => Output::File(out),
-                Target::Undecided(out) if plain_bytes >= FILE_FROM_BYTES => match blocked {
-                    Some(held) => return Err(output_exists(out, held)),
-                    None => Output::File(out),
-                },
-                _ => Output::Memory,
-            };
-            let sample = Sample::of(&plain)
-                .map_err(|e| error::text(input, e))?
-                .unwrap_or_else(|| Sample::new(&plain, 0, 0));
-            let (admitted, target) = build.admit(&sample, target, kept)?;
-            build.send(&admitted, &target, kept);
-            build.write(&job, &plain, admitted, target)?
+    let (written, report) = if compressed {
+        // A compressed input is first copied as plain text: part of `reading`.
+        if !kept.contains(&Phase::Reading) {
+            events.send(Event::Begin(Phase::Reading.name(), None));
         }
+        let plain = job
+            .plain(reader, &ask.text, events)
+            .map_err(|e| build.end(&job, e))?;
+        if events.stopped() {
+            return Err(build.end(&job, WriteError::Build(BuildError::Stopped)));
+        }
+        let plain_bytes = plain.source().len();
+        drop(admitted);
+        // Scratch on a file system held in memory is memory (P-18). The plain size is
+        // known only once the copy is written, so it is reserved then, before the build
+        // allocates: the copy may pass the budget for as long as the decompression runs.
+        let memory = Memory::from(Arc::clone(&run.budget));
+        let _copy = everygraph_io::memory_backed(&root)
+            .then(|| {
+                let purpose = "the plain copy of the input, in scratch held in memory";
+                memory.reserve(purpose, MemoryKind::Anonymous, plain_bytes)
+            })
+            .transpose()
+            .map_err(|refused| error::budget(&refused, limit).text("temp_dir", root.display()))?;
+        let target = match &opened.target {
+            Target::File(out) => Output::File(out),
+            Target::Undecided(out) if plain_bytes >= FILE_FROM_BYTES => match blocked {
+                Some(held) => return Err(output_exists(out, held)),
+                None => Output::File(out),
+            },
+            _ => Output::Memory,
+        };
+        let sample = Sample::of(&plain)
+            .map_err(|e| error::text(input, e))?
+            .unwrap_or_else(|| Sample::new(&plain, 0, 0));
+        let admitted = build.admit(&sample, None)?;
+        build.write(&job, &plain, admitted, target)?
+    } else {
+        build.write(&job, reader, admitted, planned)?
     };
     let wrote = native::written(&job.wrote(), report.edges).to_string();
     drop(job);
@@ -625,16 +648,8 @@ struct Admitted<'a> {
 }
 
 impl Build<'_> {
-    /// Plans the build of the plain text sampled as `sample` into `target`
-    /// (`planner::build`) and takes its budget from the process's ledger. A plan refused
-    /// before any work is sent, with the phases `kept`, and is the error
-    /// (`docs/ux-contract.md` G-16); the caller sends a plan admitted ([`Self::send`]).
-    fn admit<'t>(
-        &self,
-        sample: &Sample,
-        target: Output<'t>,
-        kept: &[Phase],
-    ) -> Result<(Admitted<'_>, Output<'t>), Fail> {
+    /// The plan of the build of the plain text sampled as `sample` (`planner::build`).
+    fn plan(&self, sample: &Sample) -> Result<planner::BuildPlan, Fail> {
         let run = self.run;
         let input = BuildInput {
             sample: *sample,
@@ -646,8 +661,17 @@ impl Build<'_> {
             threads: Some((run.threads, Origin::Argument)),
             ..Request::default()
         };
-        let plan = planner::build(&input, &everygraph_host::machine(None), &request)
-            .map_err(|r| crate::kernels::refused(&r, self.asked(), 0))?;
+        planner::build(&input, &everygraph_host::machine(None), &request)
+            .map_err(|r| crate::kernels::refused(&r, self.asked(), 0).into())
+    }
+
+    /// Plans the build of the plain text sampled as `sample` and takes its budget from
+    /// the process's ledger. A plan refused before any work is the error; when the read
+    /// has sent no plan yet, it is sent first, as the plan of a build into `first`
+    /// (`docs/ux-contract.md` G-16). The caller sends a plan admitted ([`Self::send`]).
+    fn admit(&self, sample: &Sample, first: Option<&Output<'_>>) -> Result<Admitted<'_>, Fail> {
+        let run = self.run;
+        let plan = self.plan(sample)?;
         // The build takes its budget from the process's ledger in one reservation (ADR
         // 0031, "Promise 2"), and gives back the rest of it when it ends. Other graphs and
         // calls hold what the process's ledger holds beyond its reserve and the read's own
@@ -658,23 +682,33 @@ impl Build<'_> {
         let (plan, budget) = match plan.admit(graph::root()) {
             Ok(admitted) => admitted,
             Err(refused) => {
-                let site = self.site(&target, kept);
-                let document = everygraph_host::document::build(&refused, &site);
-                self.events.send(Event::Plan(document.to_string()));
+                if let Some(target) = first {
+                    self.send(&refused, target, &[]);
+                }
                 let refusal = refused.refusal().expect("a plan that was not admitted");
                 return Err(crate::kernels::refused(refusal, self.asked(), elsewhere).into());
             }
         };
-        let peak = run.build.hold(&budget);
-        Ok((
-            Admitted {
-                plan,
-                budget,
-                _peak: peak,
-                elsewhere,
-            },
-            target,
-        ))
+        let peak = run.build.hold(&budget, plan.run_bytes());
+        Ok(Admitted {
+            plan,
+            budget,
+            _peak: peak,
+            elsewhere,
+        })
+    }
+
+    /// The events of a read that the graph file `out` serves, built from the same input
+    /// with the same options: the plan of the build of the plain text sampled as
+    /// `sample`, with every phase kept, and each phase as kept (G-16, G-17). Nothing is
+    /// admitted: no phase runs.
+    fn served(&self, sample: &Sample, out: &Path) -> Result<(), Fail> {
+        let plan = self.plan(sample)?;
+        self.send(&plan, &Output::File(out), &PHASES);
+        for phase in PHASES {
+            self.events.send(Event::Kept(phase.name()));
+        }
+        Ok(())
     }
 
     /// The read as it was asked in Python, which the ways forward of a refusal write
@@ -683,10 +717,10 @@ impl Build<'_> {
         Asked::Read(&self.ask.call.python)
     }
 
-    /// Sends the plan document of `admitted` into `target`, with the phases `kept`.
-    fn send(&self, admitted: &Admitted<'_>, target: &Output<'_>, kept: &[Phase]) {
+    /// Sends the plan document of `plan` into `target`, with the phases `kept`.
+    fn send(&self, plan: &planner::BuildPlan, target: &Output<'_>, kept: &[Phase]) {
         let site = self.site(target, kept);
-        let document = everygraph_host::document::build(&admitted.plan, &site);
+        let document = everygraph_host::document::build(plan, &site);
         self.events.send(Event::Plan(document.to_string()));
     }
 

@@ -171,6 +171,23 @@ pub const MEMORY_VARIABLE: &str = "EVERYGRAPH_MEMORY";
 /// counted: what a refused reservation, or the machine, says is only a bound.
 const LEAST_OFFERED: u64 = 100_000_000;
 
+/// A budget of `bytes` or [`LEAST_OFFERED`] as a way forward types it (`100MB`), on a
+/// machine of `machine` bytes of memory in all. A budget above the machine is a usage
+/// error (P-16), so it is never offered: the error is then the phrase that names the
+/// machine the budget needs.
+fn offered(bytes: u64, machine: Option<u64>) -> Result<String, String> {
+    let budget = typed(bytes.max(LEAST_OFFERED));
+    let typed_bytes = parse_size(&budget).unwrap_or(bytes);
+    if machine.is_none_or(|m| typed_bytes <= m) {
+        Ok(budget)
+    } else {
+        Err(format!(
+            "a machine with at least {} of memory",
+            rough_size(typed_bytes)
+        ))
+    }
+}
+
 /// A step that the budget could not hold: a reservation the ledger refused.
 #[derive(Clone, Copy, Debug)]
 pub struct Shortfall<'a> {
@@ -232,21 +249,14 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
             note,
         ));
     }
-    // A budget is offered as it is typed, and only within the machine: one above it is
-    // a usage error (P-16).
-    let budget = typed(at_least.max(LEAST_OFFERED));
-    let typed_bytes = parse_size(&budget).unwrap_or(at_least);
-    if s.machine.is_none_or(|m| typed_bytes <= m) {
-        let python = call.with(&format!("memory=\"{budget}\""));
-        let note = "at least this; the whole run may need more";
-        ways.push(Way::new(&format!("--memory {budget}"), &python, note).needs(at_least));
-    } else {
-        let phrase = format!(
-            "a machine with at least {} of memory",
-            rough_size(typed_bytes)
-        );
-        ways.push(Way::phrase(&phrase, ""));
-    }
+    ways.push(match offered(at_least, s.machine) {
+        Ok(budget) => {
+            let python = call.with(&format!("memory=\"{budget}\""));
+            let note = "at least this; the whole run may need more";
+            Way::new(&format!("--memory {budget}"), &python, note).needs(at_least)
+        }
+        Err(machine) => Way::phrase(&machine, ""),
+    });
     let held = held_elsewhere(s.held_elsewhere);
     let (headline, why) = match surface {
         Surface::Command => (
@@ -329,11 +339,14 @@ pub fn budget_above_machine(
         rough_size(total)
     )])
     .ways(vec![
-        Way::new(
-            &format!("--memory {}", typed(free.max(LEAST_OFFERED))),
-            &format!("memory=\"{}\"", typed(free.max(LEAST_OFFERED))),
-            "what is free now",
-        ),
+        match offered(free, Some(total)) {
+            Ok(budget) => Way::new(
+                &format!("--memory {budget}"),
+                &format!("memory=\"{budget}\""),
+                "what is free now",
+            ),
+            Err(machine) => Way::phrase(&machine, ""),
+        },
         Way::new(
             "leave out --memory",
             "leave out memory=",
