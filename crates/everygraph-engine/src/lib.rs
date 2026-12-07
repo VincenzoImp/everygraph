@@ -159,7 +159,8 @@ impl Listed {
     /// As the interfaces read it, one JSON object: `name`, `doc`, `domain`; `params`,
     /// each with `name`, `type` (`bool`, `count`, `int`, `real`, `node`, `nodes`,
     /// `choice`, `property`), `choices`, `required`, `default`, `doc`, `range` (its two
-    /// ends, `null` for an end at infinity, or `null`) and `range_text`; `flags`, each
+    /// ends, `null` for an end at infinity, or `null`) and `range_text`; `rows`, the
+    /// parameter that selects the rows of its result, or `null`; `flags`, each
     /// `[flag, the entry it selects, listed the same way]`; `columns` and
     /// `directed_columns`, each `[name, doc]`; and `facts`, each `[name, doc]`.
     #[must_use]
@@ -211,6 +212,7 @@ impl Listed {
             "doc": entry.doc,
             "domain": self.domain.name(),
             "params": params,
+            "rows": entry.rows,
             "flags": self
                 .flags
                 .iter()

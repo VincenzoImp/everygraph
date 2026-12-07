@@ -123,7 +123,7 @@ use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile};
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
 use everygraph_kernels::operation::{
-    Bytes, Call, Counts, Literal, Needs, Rep, Shape, Stability, Times, Unsupported,
+    Bytes, Call, Counts, ListCounts, Literal, Needs, Rep, Shape, Stability, Times, Unsupported,
 };
 use everygraph_kernels::result::RunFacts;
 
@@ -373,6 +373,8 @@ pub struct Counted {
     /// The bytes each holder named here holds: the plan takes each as exact, and as no
     /// less than the holder's least.
     holders: Vec<(&'static str, u64)>,
+    /// The lists the kernel counted, which a refusal there gives as its reason.
+    lists: ListCounts,
     /// The read window of the run's stream, which its readers keep; 0 when it does not
     /// stream.
     window: usize,
@@ -650,6 +652,9 @@ pub struct Shortfall {
     pub parts: Option<Parts>,
     /// At a checkpoint of a build, what the budgets it names are.
     pub named: Option<Named>,
+    /// At the checkpoint of a run, the lists its kernel counted, with the words its
+    /// entry names them in ([`Entry::checkpoint`](everygraph_kernels::operation::Entry)).
+    pub lists: Option<(&'static str, ListCounts)>,
     /// Whether the edges stay on disk, whatever the budget.
     pub on_disk: bool,
     /// The budget.
@@ -704,7 +709,7 @@ pub enum Named {
     OutAdjacency,
     /// A budget that reaches the cut, once the input's identifiers are collected: the
     /// items of each node are counted there. It rests on bounds of the identifiers'
-    /// count and lengths, so it is not a least.
+    /// count and lengths, so it is not a lower bound.
     Identifiers,
 }
 
@@ -1183,6 +1188,11 @@ fn choose(
     let usable = |rep| request.held.iter().any(|h| h.rep == rep && h.usable);
     let supplies = supplies(&needs, graph, &usable);
     let counted = request.counted.as_ref();
+    // Whether a run on `tier` decodes the raw copy first.
+    let builds_raw = |tier| tier == Tier::Raw && !usable(Rep::Raw) && !graph.kept;
+    // What a run on `tier` reads of what the session keeps; the rest counts beside the
+    // run when it fits, and is dropped first when it does not or is of another graph.
+    let uses = |tier, rep| reads_kept(graph.kept, (tier, builds_raw(tier)), supplies, rep);
     let of = |tier| {
         let on = cost::On {
             graph,
@@ -1191,14 +1201,25 @@ fn choose(
             pages: machine.pages,
             counted: counted.map(|c| c.holders.as_slice()),
         };
-        cost::Cost::of(call, &needs, &on, supplies)
+        let mut cost = cost::Cost::of(call, &needs, &on, supplies);
+        // What the run reads of what the session keeps holds what the session holds,
+        // not what the graph's counts say: statistics that lie do not change it.
+        for h in request
+            .held
+            .iter()
+            .filter(|h| h.usable && uses(tier, h.rep))
+        {
+            let read = match h.rep {
+                Rep::Raw => &mut cost.raw,
+                Rep::InLists => &mut cost.inn,
+                Rep::Projection => &mut cost.projection,
+                Rep::Degrees | Rep::Events | Rep::Property => continue,
+            };
+            *read = Holder::exact(read.name, h.bytes);
+        }
+        cost
     };
     let (compressed, raw) = (of(Tier::Compressed), of(Tier::Raw));
-    // Whether a run on `tier` decodes the raw copy first.
-    let builds_raw = |tier| tier == Tier::Raw && !usable(Rep::Raw) && !graph.kept;
-    // What a run on `tier` reads of what the session keeps; the rest counts beside the
-    // run when it fits, and is dropped first when it does not or is of another graph.
-    let uses = |tier, rep| reads_kept(graph.kept, (tier, builds_raw(tier)), supplies, rep);
     // Whether a run on `tier` builds `rep` first, in a stage of its own.
     let builds = |tier, rep| match rep {
         Rep::Raw => builds_raw(tier),

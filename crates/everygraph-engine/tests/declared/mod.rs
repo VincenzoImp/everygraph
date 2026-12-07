@@ -134,8 +134,9 @@ pub mod counting {
     use everygraph_core::{Memory, NodeArray};
     use everygraph_kernels::edge_map::{Error, Source, all, one_segment_mut};
     use everygraph_kernels::operation::{
-        Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel,
-        Lanes, Needs, Output, Param, Pass, Rep, Returns, Schema, Times, Use, Work, kind,
+        Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counted, Counts, Entry, Holder,
+        Kernel, Lanes, ListCounts, Needs, Output, Param, Pass, Rep, Returns, Schema, Times, Use,
+        Work, kind,
     };
 
     static PARAMS: [Param; 1] = [Param::choice(
@@ -171,7 +172,7 @@ pub mod counting {
                 Needs::OUT
             })
         })
-        .checkpoint("the entries it keeps")
+        .checkpoint("the kept lists")
     }
 
     /// The work of a run that holds `kept` for the entries it keeps.
@@ -185,6 +186,19 @@ pub mod counting {
             ],
             readers: 1,
             passes: vec![Pass::scan("entries", Times::exactly(1))],
+        }
+    }
+
+    /// What a kernel of these entries says at its checkpoint: `holders`, of the lists of
+    /// one node holding none.
+    #[must_use]
+    pub fn said<'a>(holders: &'a [(&'static str, u64)]) -> Counted<'a> {
+        Counted {
+            holders,
+            lists: ListCounts {
+                nodes: 1,
+                entries: 0,
+            },
         }
     }
 
@@ -228,11 +242,19 @@ pub mod counting {
                     o[i] = kept.count() as u64;
                 },
             )?;
-            let kept = counts.iter().sum::<u64>() as usize + n;
+            let entries = counts.iter().sum::<u64>();
+            let kept = entries as usize + n;
             let said = [(KEPT, 8 * kept as u64)];
+            let counted = Counted {
+                holders: if keep == "unsaid" { &[] } else { &said },
+                lists: ListCounts {
+                    nodes: n as u64,
+                    entries,
+                },
+            };
             lanes
                 .checkpoint
-                .reached(if keep == "unsaid" { &[] } else { &said })
+                .reached(counted)
                 .map_err(|e| Error::Memory(e.into()))?;
             let _entries = NodeArray::try_from_fn(memory, KEPT, kept, |i| i)?;
             let _spare = NodeArray::try_from_fn(memory, "spare", 8 * n, |i| i)?;

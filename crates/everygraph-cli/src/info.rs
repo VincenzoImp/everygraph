@@ -78,7 +78,7 @@ fn run(path: &Path, json: bool) -> Result<u8, Failure> {
         record: &record,
         ids,
         results: &results,
-        now: everygraph_host::now_ns(),
+        now: everygraph_io::now_ns(),
     };
     if json {
         println!("{}", info.document());

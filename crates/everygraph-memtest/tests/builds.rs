@@ -212,7 +212,6 @@ fn input_of(text: &[u8], block: usize, options: BuildOptions) -> BuildInput {
     BuildInput {
         sample: Sample::of(&reader).unwrap().unwrap(),
         options,
-        python: "eg.read(\"e.txt\", ".to_owned(),
     }
 }
 
@@ -483,11 +482,12 @@ fn reaches_its_cut(case: &Case, budget: u64, built: &Built) -> Result<(), TestCa
 }
 
 /// Follows the refusals of the build of `case` from `budget`, where it is `built`, that
-/// name a least, not an exact budget: each names a larger budget, which the build passes
-/// that checkpoint in, and completes, or is refused at a later one. Once its identifiers
-/// are read the build is refused with the least that reaches its cut; at the first cut,
-/// with an in-adjacency to follow, with the least its out-adjacency needs. The least
-/// named on one thread once the identifiers are read reaches the cut on one thread.
+/// name a lower bound, not an exact budget: each names a larger budget, which the build
+/// passes that checkpoint in, and completes, or is refused at a later one. Once its
+/// identifiers are read the build is refused with the lowest budget that reaches its
+/// cut; at the first cut, with an in-adjacency to follow, with the lower bound its
+/// out-adjacency needs. The budget named on one thread once the identifiers are read
+/// reaches the cut on one thread.
 /// Returns the last budget and how the build ended there.
 fn follow(
     case: &Case,

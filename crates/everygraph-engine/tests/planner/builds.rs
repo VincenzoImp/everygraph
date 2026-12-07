@@ -106,11 +106,7 @@ fn build_shaped(
     if text_keys {
         options.ids = options.ids.with_kind(KeyKind::Bytes);
     }
-    let input = BuildInput {
-        sample,
-        options,
-        python: "eg.read(\"e.txt\", ".to_owned(),
-    };
+    let input = BuildInput { sample, options };
     (text, input)
 }
 
@@ -747,11 +743,7 @@ fn a_single_block_build_completes_at_its_least_and_no_lower() {
         for cores in [1, 8] {
             let mut options = everygraph_ingest::build::BuildOptions::new(graph, threads(cores));
             options.in_adjacency = false;
-            let input = BuildInput {
-                sample,
-                options,
-                python: String::new(),
-            };
+            let input = BuildInput { sample, options };
             let m = Machine {
                 cores: threads(cores),
                 ..machine()
@@ -983,7 +975,7 @@ fn builds_complete_at_every_budget_from_their_least() {
     let (text, input) = build_keys(40_000, 16_133, block, false, "n");
     let at = gated(&text, block, &input, 4, admitted_least(&input, 4));
     let Built::AtCut(Named { one: Some(one), .. }) = at else {
-        panic!("a least on one thread: {at:?}");
+        panic!("a lower bound on one thread: {at:?}");
     };
     match gated(&text, block, &input, 1, one) {
         Built::Done(..) => {}
@@ -1029,7 +1021,6 @@ fn a_build_whose_dictionary_binds_once_its_identifiers_are_read_completes_at_the
     let input = BuildInput {
         sample: Sample::of(&reader.unwrap()).unwrap().unwrap(),
         options,
-        python: "eg.read(\"e.txt\", ".to_owned(),
     };
     let least = admitted_least(&input, cores);
     let at = gated(&text, block, &input, cores, least);
@@ -1089,7 +1080,6 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
     let input = BuildInput {
         sample,
         options: BuildOptions::new(graph, threads(1)),
-        python: "eg.read(\"e.txt\", ".to_owned(),
     };
     let in_hub = (in_hub, input);
     let out_hubs: Vec<u8> = (0..800_000_u64)
@@ -1106,7 +1096,6 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
     let input = BuildInput {
         sample,
         options: BuildOptions::new(graph, threads(1)),
-        python: "eg.read(\"e.txt\", ".to_owned(),
     };
     let out_hubs = (out_hubs, input);
     // Each input, whether its in-lists are the long ones, and the threads.
@@ -1263,7 +1252,7 @@ fn a_build_whose_kth_reservation_is_refused_writes_no_graph() {
             let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
             let (plan, claim) = plan.admit(&root).unwrap();
             let failing = Failing::new(claim, k);
-            let memory = Memory::new(Arc::clone(&failing) as Arc<dyn MemoryAccountant>);
+            let memory = failing.memory();
             let reader = open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block);
             let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
             let built = par::with_threads(threads(1), || {
@@ -1284,7 +1273,7 @@ fn a_build_whose_kth_reservation_is_refused_writes_no_graph() {
                 .refusal()
                 .map(|r| r.shortfall.as_ref().unwrap().needs_bytes);
             drop(memory);
-            let refused = failing.failed();
+            let refused = failing.hook.failed();
             drop(failing);
             assert_eq!(root.used(), baseline, "{what}");
             let written = FileSource::open(&path).unwrap();

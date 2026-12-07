@@ -665,7 +665,6 @@ impl Build<'_> {
         let input = BuildInput {
             sample: *sample,
             options: *self.options,
-            python: format!("{}, ", self.ask.call.python.trim_end_matches(')')),
         };
         let request = Request {
             memory: Some(run.memory),
@@ -806,7 +805,7 @@ impl Build<'_> {
         let memory = Memory::from(Arc::clone(budget));
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
-            started: everygraph_host::now_ns(),
+            started: everygraph_io::now_ns(),
             inputs: vec![self.opened.identity.clone()],
             ..Provenance::default()
         };

@@ -36,7 +36,7 @@ class Graph:
     repeats: bool
     def run(
         self, name: str, params: dict[str, Any], run: Run, on_event: OnEvent,
-        rows: list[int | None] | None = None,
+        typed: str | None = None,
     ) -> Called: ...
 
 def open(path: object, memory: int | None) -> Graph: ...

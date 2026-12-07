@@ -43,7 +43,9 @@ use everygraph_format::container::{
 use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings};
 pub use everygraph_kernels::operation::Unsupported;
 pub use everygraph_kernels::operation::{Call, Lanes};
-use everygraph_kernels::operation::{Checkpoint, DETERMINISTIC, Lists as Source, Rep, Shape};
+use everygraph_kernels::operation::{
+    Checkpoint, Counted, DETERMINISTIC, Lists as Source, Rep, Shape,
+};
 pub use everygraph_kernels::result::{
     Column, ColumnSpec, Output, RunFacts, Schema, Table, Validity,
 };
@@ -492,7 +494,7 @@ impl Checkpoint for Gate<'_> {
     /// budget. Where the run alone fits the budget, only a count above the entry's bound
     /// brought it here (statistics that lie): the refusal is that of the run beside what
     /// was kept, a budget that works, and names no smallest budget.
-    fn reached(&self, counted: &[(&'static str, u64)]) -> Result<(), InsufficientBudget> {
+    fn reached(&self, counted: Counted<'_>) -> Result<(), InsufficientBudget> {
         let mut first = false;
         let exact = self.counted.get_or_init(|| {
             first = true;

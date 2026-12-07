@@ -53,10 +53,6 @@ impl Plan {
         let input = BuildInput {
             sample: sample.0,
             options: build::BuildOptions::new(graph, NonZeroUsize::MIN),
-            python: format!(
-                "{}, ",
-                crate::ingest::call(args).python.trim_end_matches(')')
-            ),
         };
         let asked = args.common.memory.as_ref();
         let threads = args.common.threads.unwrap_or(machine.cores).get();

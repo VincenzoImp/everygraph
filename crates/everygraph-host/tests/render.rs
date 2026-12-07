@@ -604,7 +604,7 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
                     );
                     free_now[0] += 1;
                 }
-                // Less is free than any budget that works holds: a least, within the
+                // Less is free than any budget that works holds: a lower bound, within the
                 // machine.
                 Some((budget, note)) => {
                     assert_eq!(note, "at least this; the whole run may need more");

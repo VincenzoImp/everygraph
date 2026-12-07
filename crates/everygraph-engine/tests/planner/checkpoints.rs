@@ -7,7 +7,7 @@ use super::*;
 /// refusal of what the run counted, with one budget on the threads it was forced to.
 #[test]
 fn a_plan_decided_after_counting_says_what_it_counts() {
-    use counting::KEPT;
+    use counting::{KEPT, said};
 
     let op = counting::COUNTING.call([]).unwrap();
     let one = Force {
@@ -20,10 +20,10 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
     let p = planner::plan(&op, &g, &machine(), &request(budget, one)).unwrap();
     assert_eq!(p.band(), planner::Band::Checkpoint);
     let doc = json(&p.to_json());
-    assert_eq!(doc["checkpoint"]["counts"], "the entries it keeps", "{doc}");
+    assert_eq!(doc["checkpoint"]["counts"], "the kept lists", "{doc}");
     // The run counts more than the budget holds: refused there, with what it counted,
     // and one budget on the thread it runs on.
-    let refused = p.counted(&[(KEPT, 8 << 24)]);
+    let refused = p.counted(said(&[(KEPT, 8 << 24)]));
     let r = refused.refusal().unwrap();
     let s = r.shortfall.as_ref().unwrap();
     assert_eq!(
@@ -52,7 +52,7 @@ fn memory(bytes: u64) -> Change {
 /// rounds above the smallest, the refusal offers both (P-14), as before any work.
 #[test]
 fn a_refusal_at_the_checkpoint_offers_the_budget_for_all_threads() {
-    use counting::KEPT;
+    use counting::{KEPT, said};
 
     let op = counting::TALLYING.call([]).unwrap();
     let one = Force {
@@ -67,7 +67,7 @@ fn a_refusal_at_the_checkpoint_offers_the_budget_for_all_threads() {
         (p.band(), p.threads()),
         (planner::Band::Checkpoint, threads(1))
     );
-    let refused = p.counted(&[(KEPT, 8 << 24)]);
+    let refused = p.counted(said(&[(KEPT, 8 << 24)]));
     assert_eq!(refused.threads(), threads(1));
     let r = refused.refusal().unwrap();
     let s = r.shortfall.as_ref().unwrap();
@@ -89,22 +89,16 @@ fn a_refusal_at_the_checkpoint_offers_the_budget_for_all_threads() {
     );
 }
 
-/// The accountant of a run. When the run first reserves the entries it keeps, which is
+/// The hook of a run. When the run first reserves the entries it keeps, which is
 /// after its checkpoint, it notes what the process's ledger holds, and another call
 /// takes all that the ledger has left: from there on only the run's claim pays.
 struct Watch {
-    run: Arc<Budget>,
     root: Arc<Budget>,
     seen: Mutex<Option<(u64, everygraph_core::Reservation)>>,
 }
 
-impl MemoryAccountant for Watch {
-    fn try_reserve(
-        &self,
-        purpose: &'static str,
-        kind: MemoryKind,
-        bytes: u64,
-    ) -> Result<(), InsufficientBudget> {
+impl Hook for Watch {
+    fn before(&self, _: &Budget, purpose: &'static str, _: u64) -> Result<(), InsufficientBudget> {
         let mut seen = self.seen.lock().unwrap();
         if purpose == counting::KEPT && seen.is_none() {
             let (held, left) = (self.root.used(), self.root.limit() - self.root.used());
@@ -112,24 +106,7 @@ impl MemoryAccountant for Watch {
             let other = others.reserve("a later call", MemoryKind::Anonymous, left);
             *seen = Some((held, other.unwrap()));
         }
-        drop(seen);
-        self.run.try_reserve(purpose, kind, bytes)
-    }
-
-    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
-        self.run.release(purpose, kind, bytes);
-    }
-
-    fn available(&self) -> u64 {
-        self.run.available()
-    }
-
-    fn pages(&self) -> Pages {
-        self.run.pages()
-    }
-
-    fn trim_claim(&self, bytes: u64) {
-        self.run.trim_claim(bytes);
+        Ok(())
     }
 }
 
@@ -179,12 +156,14 @@ fn admitted(
             );
         }
     };
-    let watch = Arc::new(Watch {
-        run: Arc::clone(grant.budget()),
-        root: Arc::clone(root),
-        seen: Mutex::new(None),
-    });
-    let memory = Memory::new(Arc::clone(&watch) as Arc<dyn MemoryAccountant>);
+    let watch = Hooked::new(
+        Arc::clone(grant.budget()),
+        Watch {
+            root: Arc::clone(root),
+            seen: Mutex::new(None),
+        },
+    );
+    let memory = watch.memory();
     let out = execute(grant.plan(), &lists, &memory, &mut session, &begin, None);
     let estimate = out.as_ref().ok().and_then(|o| o.run.estimate);
     let out = out.map(|o| bits(&o));
@@ -198,7 +177,7 @@ fn admitted(
         op.name()
     );
     let other = other.into_inner().unwrap().map_or(0, |held| held.bytes());
-    let seen = watch.seen.lock().unwrap().take();
+    let seen = watch.hook.seen.lock().unwrap().take();
     let counted = seen.map(|(held, _)| held - before - other);
     let plan = grant.plan().clone();
     drop((memory, grant));
@@ -331,7 +310,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                     (doc["fits"].as_bool(), peak["high"].as_u64()),
                     (Some(true), Some(b))
                 );
-                assert_eq!(doc["checkpoint"]["counts"], "the entries it keeps");
+                assert_eq!(doc["checkpoint"]["counts"], "the kept lists");
                 // The reason of a regime on disk says what the run holds until its
                 // checkpoint leaves of the budget, not what its peak after would.
                 if let Some(left) = doc["regime"]["because"]["bytes"].as_u64() {
@@ -476,7 +455,7 @@ fn a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted() {
 /// a run counted is never below what the run holds until its checkpoint.
 #[test]
 fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
-    use counting::KEPT;
+    use counting::{KEPT, said};
 
     let op = counting::COUNTING.call([]).unwrap();
     let ask = request(PLENTY, Force::default());
@@ -507,7 +486,7 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
         };
         let p = planner::plan(&op, &g, &m, &ask).unwrap();
         assert_eq!(p.regime(), Regime::Streamed, "{p:?}");
-        let counted = p.counted(&[(KEPT, 0)]);
+        let counted = p.counted(said(&[(KEPT, 0)]));
         same(&p, &counted);
         assert!(counted.fits() && counted.peak_bytes() + 8 * entries <= p.peak_bytes());
         // A run admitted to its checkpoint took fewer threads to fit: it keeps them.
@@ -522,7 +501,7 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
             (p.band(), p.threads().get()),
             (planner::Band::Checkpoint, 1)
         );
-        let counted = p.counted(&[(KEPT, 0)]);
+        let counted = p.counted(said(&[(KEPT, 0)]));
         same(&p, &counted);
         assert!(counted.fits());
         // The least of the kept entries is 8 bytes a node: a smaller count counts as it.
@@ -535,7 +514,7 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
             (kept(&counted).least, kept(&counted).most),
             (least, Some(least))
         );
-        let nothing = p.counted(&[(KEPT, 0), ("spare", 0)]);
+        let nothing = p.counted(said(&[(KEPT, 0), ("spare", 0)]));
         assert_eq!(nothing.peak_bytes(), p.counting_bytes());
         // A stream admitted to its checkpoint reads through the smallest window, and
         // its readers keep it: the plan of what it counted counts no wider one, though
@@ -553,7 +532,7 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
         );
         let wider = planner::plan(&op, &g, &machine(), &request(PLENTY, stream)).unwrap();
         assert!(p.window() < wider.window());
-        let counted = p.counted(&[(KEPT, 0)]);
+        let counted = p.counted(said(&[(KEPT, 0)]));
         same(&p, &counted);
         assert!(counted.fits());
     }
@@ -757,6 +736,17 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
     assert!(name(&r) > planned.peak_bytes());
     assert_eq!(session.raw_bytes(), Some(copy));
     assert_eq!(root.used(), baseline + copy);
+    // The plan counts the copy at what it holds, not at what the statistics say: the
+    // same session runs on it at the budget named, and at every larger budget.
+    let named = name(&r);
+    for budget in (named..=2 * named)
+        .step_by((named / 16) as usize)
+        .chain([named + 1])
+    {
+        let (again, _) = call_with(&mut session, budget, raw_tier());
+        assert_eq!(again.unwrap(), expected, "at {budget}");
+        assert_eq!(session.raw_bytes(), Some(copy), "at {budget}");
+    }
     drop(session);
     assert_eq!(root.used(), baseline);
 }

@@ -90,8 +90,8 @@ impl Machine {
     /// # Errors
     ///
     /// As [`Machine::budget`]. A budget below the reserve of the command leaves its
-    /// ledger nothing: it is refused first with that reserve, a least, as `run` refuses
-    /// a budget below the process's part (`message::below_reserve`; E11 of
+    /// ledger nothing: it is refused first with that reserve, a lower bound, as `run`
+    /// refuses a budget below the process's part (`message::below_reserve`; E11 of
     /// `design/preview/explain.md`).
     pub(crate) fn accountant(
         &self,
@@ -235,7 +235,7 @@ mod tests {
     /// its default on one thread, not on the machine's cores: in a container of 45 MiB
     /// it has 28 MB, where the default on 16 threads is 0. Where less is free than the
     /// reserve of one thread, the refusal says why the default is 0 (E11), and names no
-    /// smallest budget: the command does not plan, the reserve is a least.
+    /// smallest budget: the command does not plan, the reserve is a lower bound.
     #[test]
     fn a_command_on_one_thread_takes_its_default_on_one_thread() {
         let mib = 1_u64 << 20;

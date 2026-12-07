@@ -112,7 +112,7 @@ class Operations:
         With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
         """
 
-    def degrees(self, *, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
+    def degrees(self, *, nodes: Nodes | None = None, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
         """The edges at each node, a kept loop counted twice; on a directed graph, the edges out of it, and when the file holds the in-lists also into it and its neighbours either way.
 
         Columns: `node`, `degree`.
@@ -120,6 +120,9 @@ class Operations:
             degree: the neighbours of the node, in either direction
             in_degree: the edges into the node
             out_degree: the edges out of the node
+
+        Parameters:
+            nodes: the nodes given, in that order; every node when left out
 
         With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
         """

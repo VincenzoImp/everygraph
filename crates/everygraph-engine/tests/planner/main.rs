@@ -776,40 +776,45 @@ impl MemoryAccountant for Apart {
     }
 }
 
-/// The accountant of a run or a build whose `fail`-th reservation is refused (the
-/// out-of-memory test of `SQLite`); every other one goes to `run`.
-#[derive(Debug)]
-struct Failing {
+/// What [`Hooked`] does before each reservation of its run, which holds `run`: it
+/// refuses the reservation, or lets it go to `run`.
+trait Hook: Send + Sync {
+    fn before(
+        &self,
+        run: &Budget,
+        purpose: &'static str,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget>;
+}
+
+/// An accountant that gives every call to `run`, once `hook` has seen each reservation.
+struct Hooked<H> {
     run: Arc<Budget>,
-    fail: u64,
-    asked: AtomicU64,
+    hook: H,
 }
 
-impl Failing {
-    fn new(run: Arc<Budget>, fail: u64) -> Arc<Self> {
-        Arc::new(Self {
-            run,
-            fail,
-            asked: AtomicU64::new(0),
-        })
+impl<H: Hook> Hooked<H> {
+    fn new(run: Arc<Budget>, hook: H) -> Arc<Self> {
+        Arc::new(Self { run, hook })
     }
 
-    /// Whether the reservation to refuse was asked for.
-    fn failed(&self) -> bool {
-        self.asked.load(Ordering::Relaxed) >= self.fail
+    /// Its accountant, as a run takes it.
+    fn memory(self: &Arc<Self>) -> Memory
+    where
+        H: 'static,
+    {
+        Memory::new(Arc::clone(self) as Arc<dyn MemoryAccountant>)
     }
 }
 
-impl MemoryAccountant for Failing {
+impl<H: Hook> MemoryAccountant for Hooked<H> {
     fn try_reserve(
         &self,
         purpose: &'static str,
         kind: MemoryKind,
         bytes: u64,
     ) -> Result<(), InsufficientBudget> {
-        if self.asked.fetch_add(1, Ordering::Relaxed) + 1 == self.fail {
-            return Err(InsufficientBudget::new(purpose, bytes, 0));
-        }
+        self.hook.before(&self.run, purpose, bytes)?;
         self.run.try_reserve(purpose, kind, bytes)
     }
 
@@ -827,6 +832,41 @@ impl MemoryAccountant for Failing {
 
     fn trim_claim(&self, bytes: u64) {
         self.run.trim_claim(bytes);
+    }
+}
+
+/// The hook of a run or a build whose `fail`-th reservation is refused (the
+/// out-of-memory test of `SQLite`).
+#[derive(Debug)]
+struct Failing {
+    fail: u64,
+    asked: AtomicU64,
+}
+
+impl Failing {
+    /// The accountant of a run in `run` whose `fail`-th reservation is refused.
+    fn new(run: Arc<Budget>, fail: u64) -> Arc<Hooked<Self>> {
+        let asked = AtomicU64::new(0);
+        Hooked::new(run, Self { fail, asked })
+    }
+
+    /// Whether the reservation to refuse was asked for.
+    fn failed(&self) -> bool {
+        self.asked.load(Ordering::Relaxed) >= self.fail
+    }
+}
+
+impl Hook for Failing {
+    fn before(
+        &self,
+        _: &Budget,
+        purpose: &'static str,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget> {
+        if self.asked.fetch_add(1, Ordering::Relaxed) + 1 == self.fail {
+            return Err(InsufficientBudget::new(purpose, bytes, 0));
+        }
+        Ok(())
     }
 }
 
@@ -1323,10 +1363,6 @@ fn build_keys(
     if !prefix.is_empty() {
         options.ids = options.ids.with_kind(KeyKind::Bytes);
     }
-    let input = BuildInput {
-        sample,
-        options,
-        python: "eg.read(\"e.txt\", ".to_owned(),
-    };
+    let input = BuildInput { sample, options };
     (text, input)
 }

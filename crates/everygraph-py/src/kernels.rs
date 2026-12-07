@@ -188,7 +188,7 @@ pub(crate) fn execute(
     (budget, memory): (&Budget, &Memory),
     (events, clock): (&Events, &CallClock),
 ) -> Result<(Computed, Option<String>), Failure> {
-    let started = everygraph_host::now_ns();
+    let started = everygraph_io::now_ns();
     let untracked = untracked::Measure::start();
     let op = plan.call();
     let begin = |p: &planner::Phase| events.send(Event::Begin(p.name, None));

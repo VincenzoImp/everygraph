@@ -144,7 +144,7 @@ fn phase_detail(output: &Table) -> String {
 
 /// The call of `args` on `machine`: [`main`], with the machine as an argument.
 fn execute(args: &Args, machine: &Machine) -> Result<u8, Failure> {
-    let started = (Instant::now(), everygraph_host::now_ns());
+    let started = (Instant::now(), everygraph_io::now_ns());
     let common = &args.common;
     if let (Some(out), false) = (&common.out, args.dry_run) {
         table::format_of(out)?;

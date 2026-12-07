@@ -189,6 +189,11 @@ fn a_stored_result_is_found_under_its_own_operation_only() {
     };
     assert!(!kept(&seeds, false) && kept(&damped(0.85, "pairs"), true));
     assert!(kept(&degrees, false) && !kept(&degrees, true));
+    // The nodes that select the rows of degrees do not change what is computed: the
+    // result kept for every node serves them.
+    let some = call("degrees", [("nodes", Value::Nodes(vec![2, 0]))]).unwrap();
+    assert_eq!(some.entry().rows, Some("nodes"));
+    assert_eq!(key(some), key(degrees));
 }
 
 /// A value outside its parameter's range is refused when the call is made, before any

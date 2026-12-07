@@ -22,7 +22,9 @@
 //! reservation for it is refused (`edge_map`'s conversions of a refused reservation).
 //! Without a hub the longest list of 48 nodes changes no holder of a plan. A graph with
 //! a hub runs one call of the registry, which the next to last byte of the lie's degrees
-//! names; the last byte gives the hub's size.
+//! chooses by rendezvous hashing over the calls' names and parameters: a call added to
+//! the registry takes over only the inputs it wins, so the corpus keeps reaching what it
+//! reached. The last byte gives the hub's size.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -39,6 +41,7 @@ use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_fuzz_harness::{Linear, Outcome, Target};
 use everygraph_kernels::edge_map::Error;
+use everygraph_kernels::operation::Type;
 
 pub const TARGET: Target = Target {
     name: "stats",
@@ -376,8 +379,8 @@ fn calls(file: Vec<u8>, case: &Case<'_>, truthful: bool, seen: &mut Outcome) -> 
         .flat_map(|e| e.variants(out.index.nodes() / 2))
         .collect();
     // A graph with a hub is some tens of thousands of nodes: it runs one call, which the
-    // input names, so that an input stays a few milliseconds of work.
-    let only = case.hub.then(|| usize::from(case.degrees[14]) % ops.len());
+    // input chooses, so that an input stays a few milliseconds of work.
+    let only = case.hub.then(|| chosen(&ops, case.degrees[14]));
     for (_, op) in (0..).zip(ops).filter(|&(i, _)| only.is_none_or(|k| k == i)) {
         seen.work(1);
         let refused = planner::plan(&op, &graph, &machine, &ask(1)).expect("no machine figure");
@@ -411,6 +414,31 @@ fn calls(file: Vec<u8>, case: &Case<'_>, truthful: bool, seen: &mut Outcome) -> 
         ended.push(end.ok().filter(|_| op.deterministic()));
     }
     ended
+}
+
+/// The call of `ops` that `byte` chooses: the one whose name and parameters, with
+/// `byte`, hash highest (rendezvous hashing, FNV-1a). A node a call is given is not part
+/// of its key: it depends on the graph.
+fn chosen(ops: &[Call], byte: u8) -> usize {
+    let score = |op: &Call| {
+        let nodes: Vec<&str> = op
+            .entry()
+            .params
+            .iter()
+            .filter(|p| p.ty == Type::Node)
+            .map(|p| p.name)
+            .collect();
+        let mut key = format!("{byte} {}", op.name());
+        for (name, value) in op.parameters() {
+            if !nodes.contains(&name) {
+                key.push_str(&format!(" {name}={value}"));
+            }
+        }
+        key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    (0..ops.len()).max_by_key(|&i| score(&ops[i])).unwrap_or(0)
 }
 
 /// Plans `op` as `request` asks, admits it into `root` and runs it: its result as bits.
