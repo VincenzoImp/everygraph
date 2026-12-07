@@ -7,9 +7,10 @@
 #![forbid(unsafe_code)]
 
 use everygraph_core::{Budget, Memory, NodeArray, ReadMode};
+use everygraph_kernels::operation::Regime;
 use everygraph_kernels::result::{
-    Column, ColumnSpec, ColumnType, Domain, Fact, FactSpec, FactType, Output, RunFacts, Schema,
-    Table, Validity,
+    Adaptation, Column, ColumnSpec, ColumnType, Domain, Fact, FactSpec, FactType, Output, RunFacts,
+    Schema, Table, Validity,
 };
 
 static SCORE: [ColumnSpec; 1] = [ColumnSpec::new("score", ColumnType::U32, "a score").nullable()];
@@ -122,16 +123,28 @@ fn the_facts_of_a_run_read_back_from_their_record() {
         ),
     ));
     t = Table::new(*t.schema(), facts, 3).unwrap();
+    // Every field set, so that each reads back by its own name.
     t.run = RunFacts {
+        regime: Some(Regime::Streamed),
+        read_mode: Some(ReadMode::Mapped),
+        resident_share: Some(0.25),
         threads: Some(4),
+        reserved: vec![("frontier".into(), 12)],
         estimate: Some(0),
         peak: Some(0),
+        untracked: Some(6),
+        passes_counted: Some(2),
         passes: Some(3),
         bytes_read: Some(1 << 40),
-        resident_share: Some(0.25),
-        read_mode: Some(ReadMode::Mapped),
+        read_ns: Some(8),
+        fixed_ns: Some(9),
+        adaptations: vec![Adaptation {
+            pass: 1,
+            what: "batch".into(),
+            why: "slow reads".into(),
+        }],
+        wall_ns: Some(10),
         cpu_ns: Some(5),
-        ..RunFacts::default()
     };
     let record = t.record();
     let back = table(&[Some(1), Some(2), Some(3)])
@@ -152,4 +165,28 @@ fn the_facts_of_a_run_read_back_from_their_record() {
         None,
         "undefined where the actual is 0 (P-9)"
     );
+}
+
+/// The read rate is bytes over read time, and the compute per GB processor time over
+/// bytes; each is absent, never 0 or infinite, where a count it divides by is 0 or
+/// either count was not measured.
+#[test]
+fn the_rates_of_a_run_are_absent_where_they_would_divide_by_zero() {
+    let facts = |bytes_read, read_ns, cpu_ns| RunFacts {
+        bytes_read,
+        read_ns,
+        cpu_ns,
+        ..RunFacts::default()
+    };
+    for (bytes, ns, cpu, rate, per_gb) in [
+        (Some(6_000), Some(3_000), Some(15_000), Some(2e9), Some(2.5)),
+        (Some(6_000), Some(0), Some(0), None, None),
+        (Some(0), Some(3_000), Some(15_000), Some(0.0), None),
+        (None, Some(3_000), Some(15_000), None, None),
+        (Some(6_000), None, None, None, None),
+    ] {
+        let run = facts(bytes, ns, cpu);
+        assert_eq!(run.read_rate(), rate, "{run:?}");
+        assert_eq!(run.compute_per_gb(), per_gb, "{run:?}");
+    }
 }

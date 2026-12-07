@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The list-by-list encoder writes the bytes of `encode`, and the `.events` section
-//! round-trips and is refused when damaged (`docs/spec/eg-adjacency.md` § 3.1, § 5).
+//! The list-by-list encoder writes the bytes of `encode`, each record as long as
+//! `record_bytes` says, and the `.events` section round-trips and is refused when
+//! damaged (`docs/spec/eg-adjacency.md` § 3.1, § 5).
 
 #![forbid(unsafe_code)]
 
@@ -10,7 +11,7 @@ mod support;
 use everygraph_core::{Budget, Memory};
 use everygraph_format::adjacency::{
     AdjacencyEvents, AdjacencyIndex, EncodeError, FormatError, IndexBuilder, append_record, encode,
-    encode_events, events_section_bytes, record_bound,
+    encode_events, events_section_bytes, record_bound, record_bytes,
 };
 use proptest::prelude::*;
 use support::{MIRI, config, csr};
@@ -36,6 +37,7 @@ fn stream(lists: &[Vec<u32>], events: bool) -> (Vec<u8>, Vec<u8>) {
         let degree = append_record(u32::try_from(v).unwrap(), list.iter().copied(), &mut data);
         let record = (data.len() - before) as u64;
         assert!(record <= record_bound(list.len() as u64));
+        assert_eq!(record_bytes(u32::try_from(v).unwrap(), list), Some(record));
         index.push(degree.unwrap(), record).unwrap();
     }
     (data, index.finish(events).unwrap().to_vec())
@@ -115,6 +117,7 @@ fn the_index_builder_refuses_what_encode_refuses() {
         Err(EncodeError::NotIncreasing { node: 3 })
     );
     assert!(data.is_empty());
+    assert_eq!(record_bytes(3, &[4, 4]), None);
 }
 
 #[test]

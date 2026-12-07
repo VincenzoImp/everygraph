@@ -5,7 +5,8 @@
 //! outside the ledger. The structures a caller sizes before it reserves (a decode batch,
 //! a parsed index, a degree profile, an `.events` section) hold what their rule says;
 //! the operations that reserve for themselves (an index built, a merge, the digests,
-//! `verify --deep`, a list read) hold no heap beyond their reservations.
+//! `verify --deep`, a list read) hold no heap beyond their reservations; and a
+//! dictionary string read into a buffer too small replaces it rather than grows it.
 //!
 //! Not run under Miri: the counting allocator's `unsafe` is checked in
 //! `everygraph-memtest`, and the graphs here take minutes there.
@@ -25,8 +26,10 @@ use everygraph_format::adjacency::{
     ListCounts, STATS_HEAP_BYTES, append_record, encode_events, events_section_bytes,
     index_bytes_bound, merge,
 };
-use everygraph_format::columns::{CodeWidth, ColumnSpec, ColumnType, Dictionary, write_column};
-use everygraph_format::container::{Kind, Provenance, Writer};
+use everygraph_format::columns::{
+    CodeWidth, Column, ColumnLayout, ColumnSpec, ColumnType, Dictionary, SectionNames, write_column,
+};
+use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity::{compute, seal};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_oracle::rng::SplitMix64;
@@ -329,6 +332,7 @@ fn operations(lists: &Lists, other: &Lists) {
     };
     deep(&bytes, UNRESERVED);
     deep(&Unmapped(&bytes), UNRESERVED + (1 << 20));
+    dictionary_entries(&bytes);
     let (a_index, a_data, _) = encode(lists);
     let (b_index, b_data, _) = encode(other);
     let (a_index, b_index) = (
@@ -347,6 +351,29 @@ fn operations(lists: &Lists, other: &Lists) {
         }
     });
     within("lists read", &phases, UNRESERVED);
+}
+
+/// The strings of the dictionary column of [`file`], read in turn into one buffer: a
+/// string longer than the buffer replaces it, so the old block is freed before the new
+/// one is allocated and the heap grows by no more than the difference.
+fn dictionary_entries(bytes: &Mem) {
+    let container = Container::open(bytes).unwrap();
+    let names = SectionNames::new("edges", "kind");
+    let layout = container.section(&names.layout).unwrap();
+    let mut layout_bytes = vec![0; usize::try_from(layout.len()).unwrap()];
+    layout.read_at(0, &mut layout_bytes).unwrap();
+    let layout = ColumnLayout::parse(&layout_bytes).unwrap();
+    let column = Column::open(&layout, container.section(&names.column).unwrap()).unwrap();
+    let mut buf = Vec::new();
+    for (code, len) in [(4, 16_000), (5, 100_000), (6, 100_001), (0, 4)] {
+        let before = buf.capacity();
+        let (read, grew) = peak_of(|| column.dictionary_entry(code, &mut buf).unwrap().len());
+        assert_eq!(read, len);
+        assert!(
+            grew <= widen(len.saturating_sub(before)) + NOISE,
+            "a string of {len} B read into a buffer of {before} B grew the heap by {grew} B"
+        );
+    }
 }
 
 #[test]

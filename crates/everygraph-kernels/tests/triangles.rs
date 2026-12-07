@@ -22,7 +22,9 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
-use everygraph_core::{Memory, par};
+use std::sync::Arc;
+
+use everygraph_core::{Budget, Memory, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::triangles::{directed_clustering, triangles};
@@ -260,6 +262,33 @@ fn galloping_finds_a_triangle_at_the_end_of_the_long_list() {
     certify(&l, &got);
     assert_eq!(got.triangles[v as usize], 1);
     assert_eq!(got.total, u64::from(K * (K - 1) * (K - 2) / 6 + 1));
+}
+
+/// The partial sums of the wedges, one `u128` per chunk of 2^14 nodes, are reserved
+/// before they are allocated: 16 bytes a chunk, the last one short. On a ring of
+/// triangles of `2^15 + 1` nodes: 3 chunks, a triangle per three nodes.
+#[test]
+fn the_partial_sums_are_reserved_chunk_by_chunk() {
+    let n = (1_u32 << 15) + 1;
+    let lists = (0..n).map(|v| {
+        let t = v / 3 * 3;
+        (t..t + 3).filter(|&u| u != v).collect()
+    });
+    let l = Lists::from_lists(lists);
+    let raw = Raw::new(&l.offsets, &l.targets).unwrap();
+    let budget = Arc::new(Budget::unlimited());
+    let memory = Memory::from(Arc::clone(&budget));
+    let t = Plan::with(&raw, &memory, Settings::default(), |p| {
+        triangles(&p, &memory, Settings::default())
+    })
+    .unwrap();
+    assert_eq!(t.total, u64::from(n / 3));
+    let sums = budget
+        .report()
+        .purposes
+        .into_iter()
+        .find(|p| p.purpose == "triangle sums");
+    assert_eq!(sums.map(|p| p.peak), Some(3 * 16));
 }
 
 proptest! {
