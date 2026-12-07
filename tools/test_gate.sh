@@ -98,7 +98,7 @@ expect "which keeps the last 20" "20 old-19.log" \
 mkdir -p "$tmp/lanes"
 cat >"$tmp/lanes/cargo" <<EOF
 #!/bin/sh
-case "\$*" in *windows*) k=clippy-windows ;; clippy*) k=clippy ;; *) k=\$1 ;; esac
+case "\$*" in *windows*) k=clippy-windows ;; *--manifest-path*) k=nested ;; clippy*) k=clippy ;; *) k=\$1 ;; esac
 echo "start \$k" >>"$tmp/steps"
 case \$k in clippy) after="end clippy-windows" ;; clippy-windows) after="start clippy" ;; *) after="" ;; esac
 if [ -n "\$after" ]; then
@@ -134,5 +134,7 @@ PATH=$tmp/lanes:$PATH gate h merge --only deny,nextest,release >/dev/null
 expect "merge runs the steps of fast and merge, not those of full" "deny ok,nextest ok" "$(messages h)"
 PATH=$tmp/lanes:$PATH gate i full --only miri-io-allocation >/dev/null
 expect "--only runs a step of --miri without the flag" "miri-io-allocation ok" "$(messages i)"
+PATH=$tmp/lanes:$PATH gate j full --only nested,deny >/dev/null
+expect "--only takes a job's name for its steps" "deny ok,nested-crates ok" "$(messages j)"
 
 if [ $fails = 0 ]; then echo "test_gate: all passed"; else echo "test_gate: $fails failed"; exit 1; fi

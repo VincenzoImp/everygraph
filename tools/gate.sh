@@ -14,8 +14,8 @@
 #                             `merge` and every other Linux x86_64 check of `ci-ok` and of
 #                             docs.yml (release build, i686, wasm and MSRV targets, canary,
 #                             fuzz corpora, docs checks), which hosted CI runs on every push
-#                             to dev. --only runs only the steps named, those of --miri
-#                             and --oracle included.
+#                             to dev. --only runs only the steps named, or those of the
+#                             jobs named, those of --miri and --oracle included.
 #   tools/gate.sh list        the steps, one `TIER JOB NAME COMMAND` per line
 #
 # Each step names the ci.yml jobs it runs locally; tools/check_gate_coverage.py, a step of
@@ -40,11 +40,11 @@
 # holds the steps that run binaries and examples of the shared target directory (nextest,
 # the doctests, the readers, the Python package, the fuzz comparisons, MSRV), because a
 # build with other features writes the same paths, and the Miri runs, which use every
-# core. The oracle builds in a target directory of its own for the same reason. Every
-# cargo of the gate takes its jobs from one jobserver of $CARGO_BUILD_JOBS tokens (default:
-# one per core), so steps at once compile on no more cores than one step alone. The
-# messages and the log keep the order of the list: the lines of a step come once it and
-# every step before it have ended.
+# core. The oracle builds in a target directory of its own for the same reason; its two
+# parts, as CI splits them, have a lane each. Every cargo of the gate takes its jobs from
+# one jobserver of $CARGO_BUILD_JOBS tokens (default: one per core), so steps at once
+# compile on no more cores than one step alone. The messages and the log keep the order
+# of the list: the lines of a step come once it and every step before it have ended.
 #
 # The log is $EVERYGRAPH_GATE_LOG, or a new file in $EVERYGRAPH_GATE_LOGS (default:
 # everygraph-gate-logs in the common git directory), which keeps the last 20. The last
@@ -138,6 +138,7 @@ s() {
   if [ "$1" = locked ]; then lock=1; shift; fi
   case $job in
     test,build | doctests | readers | fuzz-release | msrv | sanitizers | miri-core) lane=tests ;;
+    oracle) lane=$name ;;
     *) lane=${job%%,*} ;;
   esac
   case $phase in
@@ -150,7 +151,7 @@ s() {
     miri) [ $miri = 1 ] || [ -n "$only" ] || return 0 ;;
     oracle) [ $oracle = 1 ] || [ -n "$only" ] || return 0 ;;
   esac
-  [ -z "$only" ] || [[ ",$only," == *",$name,"* ]] || return 0
+  [ -z "$only" ] || [[ ",$only," == *",$name,"* || ",$only," == *",$job,"* ]] || return 0
   if [ -n "$cond" ]; then
     local run=1; why=$($cond) || run=0
     if [ -n "$why" ]; then
@@ -253,7 +254,9 @@ s miri miri-core miri-core-i686-doc cargo "+$nightly" miri test -p everygraph-co
 s miri miri-core miri-core-rayon env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --locked -E 'not test(full_size)'
 s miri miri-core miri-core-rayon-doc env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri test -p everygraph-core --locked --doc
 
-s oracle oracle oracle env CARGO_TARGET_DIR="$target/oracle" oracle/run-ci.sh
+s oracle oracle oracle env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=corpus oracle/run-ci.sh
+s oracle oracle oracle-planner env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=planner ORACLE_SKIP_RUST_TESTS=1 \
+  oracle/run-ci.sh
 }
 
 phase=$mode
