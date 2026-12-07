@@ -55,6 +55,10 @@ the work in `plan/issues/*.md` (published with `plan/publish.py`); coding rules 
   with the milestone.
 - Pull requests follow `docs/WORKER.md` § 6. After a merge the coordinator adds the rows
   of `design/DECISIONS.md` and `docs/DESIGN.md` § 4 from the pull request body.
+- **An issue closes only with no open box.** Before merging a pull request that says
+  `Closes #N`, the coordinator ticks each box it met, with its evidence, and moves the rest
+  to an open issue; `tools/merge.sh` refuses it while the file has an open box, and
+  `plan/publish.py` fails while any closed issue has one.
 
 **Merging.** A pull request reaches `dev` only through `tools/merge.sh N…`, run by the
 coordinator once the review (§ 4) has no open findings: it squashes the heads on the tip

@@ -17,7 +17,8 @@ placeholder in a body is replaced with the issue number of the file whose name i
 (two passes: create everything, then patch bodies that contain references).
 
 A run that writes published.json ends with docs/tools/check_adrs.py, and exits 1, listing the
-failing citations, when it fails.
+failing citations, when it fails. It then exits 1, listing them, when a closed issue's file
+still has an open box (tools/merge.sh refuses a pull request that would close one).
 
 What this script does not do:
 - It never closes or deletes an issue. A file that is removed leaves its GitHub issue open and
@@ -95,7 +96,9 @@ ms = {m["title"]: m["number"] for m in paged(f"repos/{repo}/milestones?state=all
 for m in milestones:
     if m["title"] not in ms:
         ms[m["title"]] = gh(f"repos/{repo}/milestones", "-f", f"title={m['title']}", "-f", f"description={m['description']}")["number"]
-existing = {i["title"]: i["number"] for i in paged(f"repos/{repo}/issues?state=all") if "pull_request" not in i}
+all_issues = [i for i in paged(f"repos/{repo}/issues?state=all") if "pull_request" not in i]
+existing = {i["title"]: i["number"] for i in all_issues}
+closed = {i["number"] for i in all_issues if i["state"] == "closed"}
 known = json.loads((here / "published.json").read_text()) if (here / "published.json").exists() else {}
 numbers = {}
 for i in issues:
@@ -123,3 +126,11 @@ if errors:
     raise SystemExit("docs/tools/check_adrs.py fails with this published.json; fix these "
                      "citations before you push:\n" + "\n".join(f"  {e}" for e in errors))
 print("done: docs/tools/check_adrs.py passes")
+# A closed issue holds no open box: each one is met (ticked) or moved to an open issue.
+open_boxes = {i["slug"]: len(re.findall(r"^- \[ \] ", i["body"], re.M)) for i in issues}
+stale = [f"  {slug} (#{numbers[slug]}): {k} open" for slug, k in open_boxes.items()
+         if k and numbers[slug] in closed]
+if stale:
+    raise SystemExit("closed issues with open boxes: tick each met box with its evidence, move "
+                     "the rest to an open issue, or reopen the issue:\n" + "\n".join(stale))
+print("done: no closed issue has an open box")
