@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use everygraph_core::{
-    Budget, ByteSource, Memory, MemoryAccountant, MemoryKind, NodeArray, ReadMode,
+    Budget, ByteSource, Memory, MemoryAccountant, MemoryKind, NodeArray, ReadMode, ReadModes,
 };
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
 use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::throttle::{Throttled, Traffic};
+use crate::harness::cache;
 
 /// The operations of the matrix, each with fixed work: `PageRank` runs 20 iterations
 /// whatever its change, as the runner probe ran it, so that every cell does the same work.
@@ -131,7 +132,8 @@ pub struct Cell {
     pub regime: Option<Forced>,
     /// A read mode forced on a streamed plan instead of the planner's choice.
     pub read: Option<Read>,
-    /// The slow drive: bytes per second for a streamed plan's reads.
+    /// The slow drive: bytes per second for a streamed plan's positional reads, and every
+    /// run started with the graph file out of the page cache ([`run`]).
     pub read_rate: Option<u64>,
     /// Runs in the process, each timed and hashed.
     pub repetitions: u32,
@@ -263,17 +265,37 @@ fn process() -> Value {
     })
 }
 
+/// `g` closed, so that no page of the file stays mapped by this process, the file
+/// dropped from the page cache, and opened again: the start of a run on the slow drive.
+/// With the bytes of its data part that the page cache holds then (`None` where the
+/// system does not say), or why the file could not be dropped.
+fn evicted(
+    path: &Path,
+    memory: &Memory,
+    g: Opened,
+) -> Result<(Opened, Result<Option<u64>, String>), String> {
+    drop(g);
+    let dropped = cache::evict(path);
+    let g = open(path, memory)?;
+    let left = dropped.map(|()| g.file.stream().and_then(ReadModes::cached_bytes));
+    Ok((g, left))
+}
+
 /// Runs `cell` and returns its record (`bench/README.md`, "The validation matrix").
+///
+/// Mapped reads cannot be slowed from user space without copying the file into
+/// anonymous memory, which the budget would then count. So on the slow drive
+/// (`read_rate`) only positional reads go through the rate limiter, and every run starts
+/// with the file out of the page cache ([`evicted`]): a mapped run reads from the drive
+/// at the drive's own speed. The record says how much of the data part was still cached.
 ///
 /// # Errors
 ///
 /// The graph file cannot be opened or read; the threads cannot start; the kernel failed;
 /// two repetitions gave different results.
 pub fn run(cell: &Cell) -> Result<Value, String> {
-    let g = open(
-        &cell.graph,
-        &Memory::from(Arc::new(budget(cell.memory.unwrap_or(u64::MAX)))),
-    )?;
+    let opened_under = Memory::from(Arc::new(budget(cell.memory.unwrap_or(u64::MAX))));
+    let mut g = open(&cell.graph, &opened_under)?;
     let op = cell.op.operation();
     let mut record = json!({
         "graph": cell.graph.display().to_string(),
@@ -320,38 +342,47 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         record["refusal"] = refusal_json(r, &op);
         return Ok(record);
     }
-    let graph = g.file.graph();
-    let data = graph
-        .data()
-        .map_err(|e| fail("cannot read", &cell.graph)(&e))?;
-    // A graph opened from a file always has its data part there.
-    let part = g
-        .file
-        .stream()
-        .ok_or_else(|| format!("{}: no data part in the file", cell.graph.display()))?;
-    let throttled = Throttled::new(part, cell.read_rate);
-    let inn = match graph.in_index() {
-        Some(_) => Some(
-            graph
-                .in_data()
-                .map_err(|e| fail("cannot read", &cell.graph)(&e))?,
-        ),
-        None => None,
-    };
-    let lists = Lists {
-        file: graph.container(),
-        index: graph.index(),
-        data: &data,
-        stream: Some(&throttled),
-        inn: graph
-            .in_index()
-            .zip(inn.as_ref())
-            .map(|(i, d)| (i, d as &(dyn ByteSource + Sync))),
-        events: [None, None],
-        directed: graph.directed(),
-    };
     let (mut seconds, mut hashes, mut ledger, mut kept) = (Vec::new(), Vec::new(), 0_u64, 0_u64);
+    let (mut traffic, mut resident, mut not_evicted) = (Traffic::default(), Vec::new(), None);
     for _ in 0..cell.repetitions.max(1) {
+        if cell.read_rate.is_some() {
+            let (cold, left) = evicted(&cell.graph, &opened_under, g)?;
+            g = cold;
+            match left {
+                Ok(bytes) => resident.push(bytes),
+                Err(e) => not_evicted = Some(e),
+            }
+        }
+        let graph = g.file.graph();
+        let data = graph
+            .data()
+            .map_err(|e| fail("cannot read", &cell.graph)(&e))?;
+        // A graph opened from a file always has its data part there.
+        let part = g
+            .file
+            .stream()
+            .ok_or_else(|| format!("{}: no data part in the file", cell.graph.display()))?;
+        let throttled = Throttled::new(part, cell.read_rate);
+        let inn = match graph.in_index() {
+            Some(_) => Some(
+                graph
+                    .in_data()
+                    .map_err(|e| fail("cannot read", &cell.graph)(&e))?,
+            ),
+            None => None,
+        };
+        let lists = Lists {
+            file: graph.container(),
+            index: graph.index(),
+            data: &data,
+            stream: Some(&throttled),
+            inn: graph
+                .in_index()
+                .zip(inn.as_ref())
+                .map(|(i, d)| (i, d as &(dyn ByteSource + Sync))),
+            events: [None, None],
+            directed: graph.directed(),
+        };
         // The ledger of a process of the plan's budget, which holds the open graph's
         // indexes as the plan counts them.
         let root = planner::process_ledger(plan.budget(), everygraph_io::PAGES)
@@ -388,13 +419,13 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         // The freed blocks the page backend keeps, inside the root's limit: most at the
         // end of a run, when its buffers are freed.
         kept = kept.max(everygraph_io::PAGES.kept());
+        traffic += throttled.traffic();
     }
     if hashes.windows(2).any(|w| w[0] != w[1]) {
         return Err(format!(
             "the repetitions gave different results: {hashes:?}"
         ));
     }
-    let traffic: Traffic = throttled.traffic();
     record["status"] = json!("ok");
     record["hash"] = json!(hashes[0]);
     record["seconds_all"] = json!(seconds);
@@ -406,6 +437,16 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         "seconds": traffic.seconds,
         "rate": traffic.rate(),
     });
+    if cell.read_rate.is_some() {
+        record["read"]["cache"] = match not_evicted {
+            None => json!({
+                "evicted": true,
+                "part_bytes": g.file.stream().map(|p| p.stream(ReadMode::Buffered).0.len()),
+                "resident_bytes": resident,
+            }),
+            Some(e) => json!({"evicted": false, "error": e}),
+        };
+    }
     record["process"] = process();
     Ok(record)
 }

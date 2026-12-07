@@ -521,7 +521,16 @@ each graph, operation, thread cap and machine shape of the subset:
 budgets and, on Linux, sets `CPUQuota`; `slow-drive` reads a streamed plan's data part
 through a rate limiter in the read path (`matrix::throttle`: a lab-only `ByteSource`
 wrapper that counts the bytes and lets them through no faster than the rate, all threads
-together). The free runners are machine shapes of their own (`.github/workflows/matrix.yml`).
+together). Mapped reads are not slowed: a page fault cannot be slowed from user space
+without copying the file into anonymous memory, which the budget would count. Instead
+every run on the slow drive starts with the graph file out of the page cache: the cell
+closes its map, drops the file with `posix_fadvise(DONTNEED)`, opens it again and records
+how much of the data part the system still counts as cached (`cachestat`, or `mincore`
+before Linux 6.5). A run that reads the map (every regime but a streamed plan's buffered
+or direct reads) then reads from the drive at the drive's own speed, not at the limit.
+Opening a file hashes its sections of at most 1 MiB, so a data part that small is always
+cached. On other systems the file is not evicted, and the row says why. The free
+runners are machine shapes of their own (`.github/workflows/matrix.yml`).
 
 **The process's peak, as the operating system counts it.** On Linux, where
 `systemd-run --user` works, each process runs under `MemoryMax` = its budget (plus
@@ -550,8 +559,8 @@ the shape), `matrix` (subset, shape, graph, family, operation, thread cap, read 
 budget, whether the budget bounds the process), `role` (`chosen`, `forced:<regime>`,
 `default`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
 regime, threads and budget, the status and refusal, the hash, the times, the ledger's
-peak, the bytes read and their rate) and `process` (the peak and its kind, the OOM
-kills, the exit).
+peak, the bytes read and their rate, and on the slow drive what was cached at the start
+of each run) and `process` (the peak and its kind, the OOM kills, the exit).
 
 **The report** (`everygraph-bench matrix report`, exit status 1 when a guarantee is
 broken outside the known list; `tools/matrix.py` passes that status on only with
@@ -566,12 +575,15 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   above the budget. With `--known bench/matrix.toml`, a guarantee broken on a cell of
   the `[[known]]` list (a cause an issue tracks) names that issue and does not fail the
   report; `tools/matrix.py` and `matrix.yml` pass it;
-- the regret of each cell: the chosen plan's median time over the best median of the
-  plans at the same budget, with a 95% bootstrap interval; the largest step in time
-  between neighbouring budgets of each series; the gap to the best known implementation
+- the regret of each cell, paired by round as the regression gate pairs its cases: in
+  each round the chosen plan's time over the time of a forced plan of the same round;
+  the median of those ratios against the forced plan where it is largest, with its rank
+  interval (95% from 6 rounds, else `[min, max]` at its confidence); the largest step
+  in time between neighbouring budgets of each series; the gap to the best known implementation
   from the `references` spec's rows (same algorithm, precision, threads, storage and
   measurement level), with `--references`;
-- the default-budget cells and the slow-drive reads (limit against measured rate).
+- the default-budget cells, and the slow-drive runs: the bytes through the limiter and
+  their measured rate, and the most of the data part still cached at the start of a run.
 
 Times are ratios inside one run; a matrix run is exploratory (docs/WORKER.md § 1). A large
 regret, a step or a gap is a finding with an issue and a named cause.

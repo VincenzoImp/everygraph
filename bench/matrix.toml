@@ -99,8 +99,9 @@ shapes = ["host"]
 
 # Machine shapes. `host` is the machine as it is. The others restrict it: `threads` caps
 # every cell's threads, `cpu_quota` is systemd's CPUQuota (Linux), `read_rate` makes a
-# streamed plan read through the rate limiter, in bytes per second, `memory` caps the
-# budgets measured.
+# streamed plan's positional reads go through the rate limiter, in bytes per second, and
+# starts every run with the graph file out of the page cache (mapped reads are not
+# slowed; bench/README.md, "Machine shapes"), `memory` caps the budgets measured.
 
 [[shape]]
 name = "host"

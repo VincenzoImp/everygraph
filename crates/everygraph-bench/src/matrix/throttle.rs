@@ -21,14 +21,23 @@ use everygraph_core::{AccessHint, ByteSource, Clock, NoDirect, ReadError, ReadMo
 use everygraph_io::CallClock;
 
 /// What the reads through a [`Throttle`] came to.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Traffic {
     /// Bytes read.
     pub bytes: u64,
     /// Reads.
     pub reads: u64,
-    /// Seconds from the start of the first read to the end of the last.
+    /// Seconds from the start of the first read to the end of the last; summed over the
+    /// throttles of a sum.
     pub seconds: f64,
+}
+
+impl std::ops::AddAssign for Traffic {
+    fn add_assign(&mut self, other: Self) {
+        self.bytes += other.bytes;
+        self.reads += other.reads;
+        self.seconds += other.seconds;
+    }
 }
 
 impl Traffic {
