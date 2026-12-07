@@ -106,6 +106,26 @@ where
     }
 }
 
+/// Runs `f` on the call's pool: the current one inside [`with_threads`], else a pool of
+/// one thread made for it. Work that a caller may start outside its call, such as
+/// opening a graph, uses it, so that it never starts rayon's global pool: a thread per
+/// core, whose heap no call's reserve counts.
+///
+/// # Errors
+///
+/// [`ThreadsError`] if the pool could not be made.
+pub fn in_call<R, F>(f: F) -> Result<R, ThreadsError>
+where
+    R: Send,
+    F: FnOnce() -> R + Send,
+{
+    #[cfg(feature = "parallel")]
+    if rayon::current_thread_index().is_none() {
+        return with_threads(NonZeroUsize::MIN, f);
+    }
+    Ok(f())
+}
+
 /// The sum of `f` run once on each thread of the current pool, or on the calling thread
 /// without the `parallel` feature; `None` if any thread gives `None`. Inside
 /// [`with_threads`] the pool is the call's own, so a per-thread count summed here (the

@@ -306,8 +306,10 @@ pub enum Held {
 }
 
 /// What the file at `output` holds for a build of `input` with `parameters`
-/// ([`build::parameters`]). Only a path that does not exist holds [`Held::Nothing`]: a
-/// file that cannot be opened is [`Held::NotOurs`], and is never replaced unasked.
+/// ([`build::parameters`]): the same graph when its input is `input` and every
+/// parameter a build records is the same, those given and those not given (a weight
+/// column). Only a path that does not exist holds [`Held::Nothing`]: a file that cannot
+/// be opened is [`Held::NotOurs`], and is never replaced unasked.
 #[must_use]
 pub fn held(output: &Path, input: &Input, parameters: &BTreeMap<String, String>) -> Held {
     let source = match FileSource::open(output) {
@@ -331,9 +333,9 @@ pub fn held(output: &Path, input: &Input, parameters: &BTreeMap<String, String>)
                 &input.digest,
             )
     });
-    let same_parameters = parameters
-        .iter()
-        .all(|(k, v)| stored.parameters.get(k) == Some(v));
+    let same_parameters = build::PARAMETERS
+        .into_iter()
+        .all(|k| stored.parameters.get(k) == parameters.get(k));
     if same_input && same_parameters {
         Held::Same
     } else {

@@ -497,6 +497,16 @@ impl Plan {
         }
     }
 
+    /// The most bytes the problems of a part of `lines` lines hold: each with its
+    /// excerpt and its column's name.
+    pub(super) fn problems_bytes(&self, lines: u64) -> u64 {
+        let name = self.names.iter().map(String::len).max().unwrap_or(0);
+        let each = size_of::<Problem>() + EXCERPT + name;
+        widen(self.max_problems)
+            .min(lines)
+            .saturating_mul(widen(each))
+    }
+
     /// The bytes [`empty_batch`](Self::empty_batch) allocates for `rows` and `bytes`.
     pub(super) fn batch_bytes(&self, rows: usize, bytes: usize) -> u64 {
         let strings = self.kind.iter().count() + self.extra.len();

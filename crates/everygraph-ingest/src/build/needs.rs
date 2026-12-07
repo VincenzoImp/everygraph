@@ -6,7 +6,9 @@
 
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
-use everygraph_core::{ByteSource, Rounding, widen};
+use everygraph_core::{
+    ByteSource, InsufficientBudget, Memory, MemoryKind, ReadError, Rounding, widen,
+};
 
 use super::columns::{FromRow, Tagged};
 use super::fill::SPILL_BUFFER;
@@ -19,7 +21,7 @@ use crate::ids::{
     Collected, KeyKind, KeyLengths, Working, bitmap_limit, bitmap_tried, resident_least,
     working_for,
 };
-use crate::text::{Ids, TextError, TextReader};
+use crate::text::{IdType, Ids, TextError, TextReader};
 
 /// The input as sampled before the build.
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +35,10 @@ pub struct Sample {
     pub block_memory: u64,
     /// Most rows of a piece of a block (`TextReader::piece_rows`).
     pub piece_rows: u64,
+    /// Bytes the counts of a block's tally hold (`TextReader::tally_bytes`).
+    pub tally: u64,
+    /// Bytes the problems of a block hold at most (`TextReader::problems_bytes`).
+    pub problems: u64,
     /// Whether a weight or a time column is read, which makes every item larger.
     pub edge_columns: bool,
     /// Distinct identifiers in the rows sampled: no more than the input's.
@@ -64,6 +70,8 @@ impl Sample {
             blocks,
             block_memory: reader.block_memory(),
             piece_rows: widen(reader.piece_rows()),
+            tally: reader.tally_bytes(),
+            problems: reader.problems_bytes(),
             edge_columns: layout.weight.is_some() || layout.time.is_some(),
             distinct: 0,
             nodes: 0,
@@ -73,62 +81,95 @@ impl Sample {
         }
     }
 
-    /// The sample of a plain-text input: its first block, as the build reads it, and
-    /// as many rows in each block. `None` for a compressed input, which has no blocks
-    /// until it is decompressed.
+    /// [`within`](Self::within) an unlimited budget.
     ///
     /// # Errors
     ///
     /// The first block could not be read.
     pub fn of<S: ByteSource + Sync>(reader: &TextReader<S>) -> Result<Option<Self>, TextError> {
+        Self::within(reader, &Memory::unlimited()).map_err(|e| match e {
+            SampleError::Text(e) => e,
+            SampleError::Budget(e) => TextError::Read(ReadError::Backend(Box::new(e))),
+        })
+    }
+
+    /// The sample of a plain-text input: its first block, as the build reads it, and
+    /// as many rows in each block. `None` for a compressed input, which has no blocks
+    /// until it is decompressed. The block is read into buffers of its own and its
+    /// identifiers kept, 8 bytes each, both reserved in `memory`.
+    ///
+    /// # Errors
+    ///
+    /// [`SampleError::Text`] when the first block could not be read,
+    /// [`SampleError::Budget`] when `memory` does not hold the sample.
+    pub fn within<S: ByteSource + Sync>(
+        reader: &TextReader<S>,
+        memory: &Memory,
+    ) -> Result<Option<Self>, SampleError> {
         let Some(blocks) = reader.blocks()? else {
             return Ok(None);
         };
         if blocks == 0 {
             return Ok(Some(Self::new(reader, 0, 0)));
         }
-        let (mut batch, _) = reader.read_block(0)?;
-        let rows = widen(batch.len());
-        // The block's own columns are sorted in place; text identifiers are counted by a
-        // hash each with their length in its low bits, as many bytes as the column's own
-        // ends, and a collision only lowers the counts.
+        // Whole pages for the text, and the block's tally once it is read.
+        let block =
+            reader.block_memory() + memory.pages().rounding().most(2) + reader.problems_bytes();
+        let mut held = memory.reserve(SAMPLED, MemoryKind::Anonymous, block)?;
+        let mut buffers = reader.block_buffers(memory.pages());
+        let rows = reader.read_block_into(0, &mut buffers)?.tally().rows();
+        // Two identifiers a row, never more than the bytes of the block's text.
+        let ids = usize::try_from(2 * rows).unwrap_or_else(|_| reader.text_bytes());
+        held.try_resize(block + 8 * widen(ids))?;
+        // Each identifier as a `u64` in the order of its own kind: signed integers with
+        // their sign bit flipped, text as a hash with its length in its low bits.
+        const LENGTH: u64 = (1 << 17) - 1;
+        let hasher = BuildHasherDefault::<DefaultHasher>::default();
+        let text = |k: &[u8]| hasher.hash_one(k) & !LENGTH | widen(k.len()).min(LENGTH);
+        let signed = |k: i64| u64::from_ne_bytes(k.to_ne_bytes()) ^ (1 << 63);
+        let mut keys = Vec::with_capacity(ids);
+        let mut pieces = reader.read_block_into(0, &mut buffers)?;
+        while let Some(batch) = pieces.next() {
+            match (&batch.source, &batch.target) {
+                (Ids::Integer(s), Ids::Integer(t)) => keys.extend(s.iter().chain(t)),
+                (Ids::Signed(s), Ids::Signed(t)) => {
+                    keys.extend(s.iter().chain(t).map(|&k| signed(k)));
+                }
+                (Ids::String(s), Ids::String(t)) => keys.extend(s.iter().chain(t.iter()).map(text)),
+                _ => {}
+            }
+        }
+        drop(buffers);
+        // Text identifiers are counted by their hash, and a collision only lowers the
+        // counts.
         let limit = bitmap_limit(Some(keys_at_most(reader.source().len()))).min(1 << 32);
         let bitmap = |held: Option<u64>| bitmap_tried(held.and_then(|m| u32::try_from(m).ok()));
         let integers = |distinct: Frequencies| KeyLengths::uniform(distinct.distinct, 8);
-        let (distinct, largest, bitmap, lengths) = match (&mut batch.source, &mut batch.target) {
-            (Ids::Integer(s), Ids::Integer(t)) => {
-                let distinct = frequencies(s, t, |_| {});
-                let held = |v: &[u64]| v[..v.partition_point(|&k| k < limit)].last().copied();
-                let largest = s.last().max(t.last()).copied().filter(|&m| m < limit);
-                let bitmap = bitmap(held(s).max(held(t)));
-                (distinct, largest, bitmap, integers(distinct))
-            }
-            (Ids::Signed(s), Ids::Signed(t)) => {
-                let distinct = frequencies(s, t, |_| {});
-                let below = i64::try_from(limit).unwrap_or(i64::MAX);
-                let held = |v: &[i64]| {
-                    let end = v.partition_point(|&k| k < below);
-                    v[..end].last().and_then(|&k| u64::try_from(k).ok())
-                };
-                let least = s.first().min(t.first()).copied().unwrap_or(0);
-                let largest = s.last().max(t.last()).and_then(|&m| u64::try_from(m).ok());
-                let largest = largest.filter(|&m| least >= 0 && m < limit);
-                let bitmap = bitmap(held(s).max(held(t)));
-                (distinct, largest, bitmap, integers(distinct))
-            }
-            (Ids::String(s), Ids::String(t)) => {
-                const LENGTH: u64 = (1 << 17) - 1;
-                let hasher = BuildHasherDefault::<DefaultHasher>::default();
-                let mut hashes: Vec<u64> = s
-                    .iter()
-                    .chain(t.iter())
-                    .map(|k| hasher.hash_one(k) & !LENGTH | widen(k.len()).min(LENGTH))
-                    .collect();
+        let (distinct, largest, bitmap, lengths) = match reader.layout().ids {
+            IdType::String => {
                 let mut lengths = KeyLengths::default();
-                let distinct = frequencies(&mut hashes, &mut [], |&h| lengths.add(h & LENGTH));
+                let distinct = frequencies(&mut keys, &mut [], |&h| lengths.add(h & LENGTH));
                 (distinct, None, 0, lengths)
             }
-            _ => (Frequencies::default(), None, 0, KeyLengths::default()),
+            IdType::Signed => {
+                let distinct = frequencies(&mut keys, &mut [], |_| {});
+                let value = |k: u64| i64::from_ne_bytes((k ^ (1 << 63)).to_ne_bytes());
+                let below =
+                    keys.partition_point(|&k| value(k) < i64::try_from(limit).unwrap_or(i64::MAX));
+                let held = keys[..below]
+                    .last()
+                    .and_then(|&k| u64::try_from(value(k)).ok());
+                let least = keys.first().map_or(0, |&k| value(k));
+                let largest = keys.last().and_then(|&k| u64::try_from(value(k)).ok());
+                let largest = largest.filter(|&m| least >= 0 && m < limit);
+                (distinct, largest, bitmap(held), integers(distinct))
+            }
+            _ => {
+                let distinct = frequencies(&mut keys, &mut [], |_| {});
+                let held = keys[..keys.partition_point(|&k| k < limit)].last().copied();
+                let largest = keys.last().copied().filter(|&m| m < limit);
+                (distinct, largest, bitmap(held), integers(distinct))
+            }
         };
         let blocks = widen(blocks);
         let nodes = estimate(2 * rows, 2 * rows * blocks, distinct);
@@ -142,6 +183,42 @@ impl Sample {
         }))
     }
 }
+
+/// What [`Sample::within`] reserves: the buffers of the first block and its identifiers.
+const SAMPLED: &str = "the plan's sample";
+
+/// Why the sample of an input could not be taken.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum SampleError {
+    /// The first block could not be read.
+    Text(TextError),
+    /// The budget does not hold the sample.
+    Budget(InsufficientBudget),
+}
+
+impl From<TextError> for SampleError {
+    fn from(e: TextError) -> Self {
+        Self::Text(e)
+    }
+}
+
+impl From<InsufficientBudget> for SampleError {
+    fn from(e: InsufficientBudget) -> Self {
+        Self::Budget(e)
+    }
+}
+
+impl std::fmt::Display for SampleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(e) => e.fmt(f),
+            Self::Budget(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SampleError {}
 
 /// How often the values of `a` and `b` together are seen: the distinct values, those seen
 /// once and those seen twice; `each` is called with every distinct value. Sorts both.
@@ -276,12 +353,27 @@ pub const ITEMS: &str = "edge items";
 /// The identifier dictionary's resident part.
 const RESIDENT: &str = "identifier dictionary";
 const DIGESTS: &str = "block digests";
+/// The tallies of the first pass (`rows::TextKeys`).
+pub(super) const TALLIES: &str = "block tallies";
 const READING: &str = "text blocks in flight";
 const MAPPED: &str = "mapped rows";
 const SPILLS: &str = "spill buffers";
 const LISTS: &str = "list buffers";
 const COUNTS: &str = "item counts";
 const INDEX: &str = "index";
+
+/// What the first pass holds for the tallies of `blocks` blocks (`rows::TextKeys`),
+/// `tally` bytes of counts each, and their problems, `problems` bytes a block at most:
+/// those of each of the `sets` blocks read at once, the first problems of the input
+/// kept, twice while a block's are added to them, and their summary.
+pub(super) fn tallies_bytes(blocks: u64, sets: u64, tally: u64, problems: u64) -> u64 {
+    if blocks == 0 {
+        return 0;
+    }
+    blocks
+        .saturating_mul(tally)
+        .saturating_add((sets + 3).saturating_mul(problems))
+}
 
 /// The sizes a build's holders take, for its kind of item.
 #[derive(Clone, Copy, Debug)]
@@ -312,6 +404,9 @@ pub(super) struct Shape {
     pub(super) blocks: u64,
     pub(super) block_memory: u64,
     pub(super) piece_rows: u64,
+    /// Bytes the counts of a block's tally hold, and its problems at most.
+    pub(super) tally: u64,
+    pub(super) problems: u64,
     pub(super) rows: u64,
     /// How the budget's pages round a buffer the build reserves whole pages for.
     pub(super) rounding: Rounding,
@@ -459,6 +554,8 @@ fn staged(
         blocks: sample.blocks,
         block_memory: sample.block_memory,
         piece_rows: sample.piece_rows,
+        tally: sample.tally,
+        problems: sample.problems,
         rows: sample.rows,
         // The planner rounds every array of a plan.
         rounding: Rounding::NONE,
@@ -596,7 +693,15 @@ fn before(shape: &Shape, sizes: Sizes, threads: usize, through: Through) -> [Bui
     [
         stage(
             "identifiers",
-            vec![BuildNeed::exact(READING, read), digests, working],
+            vec![
+                BuildNeed::exact(READING, read),
+                digests,
+                BuildNeed::exact(
+                    TALLIES,
+                    tallies_bytes(shape.blocks, sets, shape.tally, shape.problems),
+                ),
+                working,
+            ],
             sets + 1,
         ),
         stage(

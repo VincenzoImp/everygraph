@@ -211,6 +211,20 @@ fn a_sum_over_threads_counts_each_thread_of_the_pool_once() {
     }
 }
 
+/// [`in_call`] runs on the pool of the call inside [`with_threads`], and outside any on
+/// a pool of one thread, never on rayon's global pool of a thread per core. The threads
+/// counted are those [`sum_over_threads`] reaches.
+#[test]
+fn in_call_runs_on_the_call_pool_or_on_one_thread() {
+    let threads = || in_call(|| sum_over_threads(|| Some(1))).unwrap();
+    assert_eq!(threads(), Some(1), "outside a call");
+    for n in [2, 5] {
+        let inside = with_threads(grain(n), threads).unwrap();
+        let expected = if cfg!(feature = "parallel") { n } else { 1 };
+        assert_eq!(inside, Some(to_u64(expected)), "in a call of {n} threads");
+    }
+}
+
 /// The index of the current worker in the current pool, when there is one.
 fn rayon_index() -> Option<usize> {
     #[cfg(feature = "parallel")]

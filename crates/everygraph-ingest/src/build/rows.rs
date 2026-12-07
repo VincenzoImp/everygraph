@@ -13,22 +13,25 @@ use everygraph_core::{
 use xxhash_rust::xxh3::xxh3_64;
 
 use super::columns::FromRow;
-use super::needs::Identifiers;
+use super::needs::{Identifiers, TALLIES, tallies_bytes};
 use super::{BuildError, GraphOptions, ONE, Phase, Progress, SelfLoops, buffer};
 use crate::ids::{Buf, Collected, ColumnType, Dictionary, DictionaryError, Key, KeySource};
-use crate::text::{Batch, BlockBuffers, IdType, Ids, OnInvalid, Tally, TextError, TextReader};
+use crate::text::{
+    Batch, BlockBuffers, IdType, Ids, OnInvalid, Summary, Tallies, TextError, TextReader,
+};
 
 /// The input as the dictionary reads it: the source and target keys of every row, in
 /// input order. The position of a key is `(block << 32) | (2 * row + column)`, which
 /// increases along the input because a block of 4 MiB holds fewer than 2^31 rows. It
-/// keeps each block's tally and fingerprint, and reports the first full read as the
-/// `reading` phase.
+/// keeps each block's tally, reserved for the whole first pass, and fingerprint, and
+/// reports the first full read as the `reading` phase.
 pub(super) struct TextKeys<'r, S> {
     reader: &'r TextReader<S>,
     in_flight: &'r InFlight<'r, S>,
     blocks: usize,
     fingerprints: &'r Fingerprints,
-    tallies: Mutex<Vec<Option<Tally>>>,
+    tallies: Mutex<Tallies>,
+    _tallies: Reservation,
     first_reads: AtomicUsize,
     rows: AtomicU64,
     progress: &'r dyn Progress,
@@ -39,27 +42,38 @@ impl<'r, S: ByteSource + Sync> TextKeys<'r, S> {
         in_flight: &'r InFlight<'r, S>,
         fingerprints: &'r Fingerprints,
         progress: &'r dyn Progress,
-    ) -> Self {
+    ) -> Result<Self, MemoryError> {
         let blocks = fingerprints.blocks();
-        Self {
-            reader: in_flight.reader,
+        let reader = in_flight.reader;
+        let bytes = tallies_bytes(
+            widen(blocks),
+            widen(in_flight.sets),
+            reader.tally_bytes(),
+            reader.problems_bytes(),
+        );
+        let reserved = in_flight
+            .memory
+            .reserve(TALLIES, MemoryKind::Anonymous, bytes)?;
+        Ok(Self {
+            reader,
             in_flight,
             blocks,
             fingerprints,
-            tallies: Mutex::new((0..blocks).map(|_| None).collect()),
+            tallies: Mutex::new(reader.tallies(blocks)),
+            _tallies: reserved,
             first_reads: AtomicUsize::new(0),
             rows: AtomicU64::new(0),
             progress,
-        }
+        })
     }
 
-    /// The tally of every block, in block order.
-    pub(super) fn into_tallies(self) -> Vec<Tally> {
+    /// What the tallies of every block add up to.
+    pub(super) fn summarize(self) -> Result<Summary, TextError> {
         let tallies = self
             .tallies
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        tallies.into_iter().flatten().collect()
+        self.reader.summarize(tallies.into_tallies())
     }
 }
 
@@ -128,12 +142,11 @@ impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
             return Err(changed());
         }
         let rows = tally.rows();
-        let first = {
-            let mut tallies = self.tallies.lock().unwrap_or_else(PoisonError::into_inner);
-            let first = tallies[chunk].is_none();
-            tallies[chunk] = Some(tally);
-            first
-        };
+        let first = self
+            .tallies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .record(chunk, tally);
         if first {
             let total = self.rows.fetch_add(rows, Ordering::Relaxed) + rows;
             self.progress.advance(Phase::Reading, 1);

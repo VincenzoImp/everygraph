@@ -27,7 +27,7 @@ use everygraph_core::par;
 
 use everygraph_memtest::counting::Counting;
 use everygraph_memtest::graphs::{FAMILIES, Recipe, SPARSE_PATH};
-use everygraph_memtest::ops::{Input, Kernel, OPS, Op, Regime, known};
+use everygraph_memtest::ops::{Input, Kernel, Known, OPS, Op, Regime, known};
 use everygraph_memtest::probe::{
     Boundary, Declared, Outcome, Run, alone, measure, refuse_each, top_slope, warm_up,
 };
@@ -95,7 +95,8 @@ fn slopes(ops: &[Op], recipes: &[Recipe], sizes: &[u32], dir: &Path) -> Vec<Stri
             if let Some(excess) = excess(&g.points) {
                 failures.push(format!("{} on {}: {excess}", op.name(), recipe.name));
             }
-            if let Some(k) = known(op).filter(|_| recipe.name == FAMILIES[0].name) {
+            let exempts = |k: &&Known| !k.phases.is_empty() && recipe.name == FAMILIES[0].name;
+            if let Some(k) = known(op).filter(exempts) {
                 let exempt = format!(
                     "{:.3} B/node, {:?} B",
                     top_slope(&g.exempt),

@@ -18,7 +18,7 @@ use everygraph_ingest::build::{
 };
 use everygraph_ingest::ids::Scratch;
 use everygraph_ingest::native::*;
-use everygraph_ingest::text::{TextOptions, TextReader};
+use everygraph_ingest::text::{Column, TextOptions, TextReader};
 
 /// A directory of its own under the system's temporary directory, removed on drop.
 struct Dir(PathBuf);
@@ -183,17 +183,28 @@ fn a_withdrawn_graph_leaves_the_file_in_the_way_as_it_was() {
     assert_eq!(dir.names(), ["g.eg"]);
 }
 
+/// What a path holds for a build: nothing only where there is no file, the same graph
+/// only for the same input and every parameter the same both ways (a weight column the
+/// build of the file read and the new build does not is another graph).
 #[test]
 fn only_a_missing_path_holds_nothing() {
     let dir = Dir::new("held");
     let input = dir.0.join("e.txt");
-    std::fs::write(&input, b"1 2\n").expect("an input");
+    let text = b"1 2 5\n";
+    std::fs::write(&input, text).expect("an input");
     let (_, identity) = open_input(&input).expect("its identity");
-    let layout = TextReader::open(MemorySource::new(&b"1 2\n"[..]), &TextOptions::default())
-        .expect("an edge list")
-        .layout()
-        .clone();
-    let parameters = build::parameters(&GraphOptions::default(), &layout);
+    let weighted = TextOptions {
+        weight: Some(Column::Index(2)),
+        ..TextOptions::default()
+    };
+    let layout = |options: &TextOptions| {
+        TextReader::open(MemorySource::new(&text[..]), options)
+            .expect("an edge list")
+            .layout()
+            .clone()
+    };
+    let plain = build::parameters(&GraphOptions::default(), &layout(&TextOptions::default()));
+    let parameters = build::parameters(&GraphOptions::default(), &layout(&weighted));
     assert_eq!(
         held(&dir.0.join("none.eg"), &identity, &parameters),
         Held::Nothing
@@ -205,8 +216,7 @@ fn only_a_missing_path_holds_nothing() {
         "a directory"
     );
     let out = dir.0.join("g.eg");
-    let source = MemorySource::new(&b"1 2\n"[..]);
-    let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
+    let reader = TextReader::open(MemorySource::new(&text[..]), &weighted).expect("an edge list");
     let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
     let job = Job::open(&dir.0, &spec("h"), &Silent).expect("a job");
     let provenance = Provenance {
@@ -227,11 +237,12 @@ fn only_a_missing_path_holds_nothing() {
     )
     .expect("a graph");
     assert_eq!(held(&out, &identity, &parameters), Held::Same);
+    assert_eq!(held(&out, &identity, &plain), Held::OtherGraph, "no weight");
     let directed = GraphOptions {
         directed: true,
         ..GraphOptions::default()
     };
-    let other = build::parameters(&directed, &layout);
+    let other = build::parameters(&directed, &layout(&weighted));
     assert_eq!(held(&out, &identity, &other), Held::OtherGraph);
     #[cfg(unix)]
     {

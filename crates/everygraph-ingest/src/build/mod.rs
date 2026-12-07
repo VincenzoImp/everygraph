@@ -78,8 +78,8 @@ use crate::text::{IdType, Layout as TextLayout, OnInvalid, TextError, TextReader
 use columns::{FromRow, Out, Tagged};
 use lists::{BeforeCut, Context, Names, Written, fill_lists, write_lists};
 pub use needs::{
-    BuildNeed, BuildNeeds, BuildStage, Cut, ITEMS, Identifiers, MappedRows, Sample, needs,
-    resident_bytes,
+    BuildNeed, BuildNeeds, BuildStage, Cut, ITEMS, Identifiers, MappedRows, Sample, SampleError,
+    needs, resident_bytes,
 };
 use rows::{InFlight, Rows, TextKeys};
 pub use transpose::{Transposition, add_in_adjacency};
@@ -804,7 +804,7 @@ where
     // Made at the start of each read of the dictionary, which takes what the budget
     // has left, and given back at its end.
     let in_flight = InFlight::new(reader, memory, options.threads.get(), blocks, 0);
-    let keys = TextKeys::new(&in_flight, &fingerprints, progress);
+    let keys = TextKeys::new(&in_flight, &fingerprints, progress)?;
     // Integer keys far above the keys the text can hold can only take the hashed form,
     // at any budget; the plan's sample counts the bitmap up to there.
     let mut ids_options = options.ids;
@@ -818,8 +818,7 @@ where
         progress.end(Phase::Reading, 0);
         progress.begin(Phase::Identifiers, None);
     }
-    let tallies = keys.into_tallies();
-    let summary = reader.summarize(tallies)?;
+    let summary = keys.summarize()?;
     if built.invalid.count > 0 && reader.on_invalid() == OnInvalid::Refuse {
         return Err(BuildError::InvalidKeys(built.invalid));
     }
@@ -1127,6 +1126,8 @@ where
             blocks: widen(input.fingerprints.blocks()),
             block_memory: reader.block_memory(),
             piece_rows: widen(reader.piece_rows()),
+            tally: reader.tally_bytes(),
+            problems: reader.problems_bytes(),
             rows: input.rows,
             rounding: memory.pages().rounding(),
             cache_rows: cx.tuning.cache_rows,
@@ -1177,6 +1178,18 @@ where
     ))
 }
 
+/// The keys of [`parameters`]: those of every build, then the weight and time columns.
+pub(crate) const PARAMETERS: [&str; 8] = [
+    "directed",
+    "self_loops",
+    "duplicates",
+    "ids",
+    "source",
+    "target",
+    "weight",
+    "time",
+];
+
 /// The parameters that a build of the text read as `layout` with `graph` records in its
 /// provenance, before what the build itself finds (graph order, isolated nodes): the
 /// direction, self-loops, duplicates, the identifier type, the source and target
@@ -1199,23 +1212,22 @@ pub fn parameters(graph: &GraphOptions, layout: &TextLayout) -> BTreeMap<String,
         IdType::Hex => "hex",
         _ => "integer",
     };
-    let columns = [("weight", layout.weight), ("time", layout.time)];
-    [
-        ("directed", graph.directed.to_string()),
-        ("self_loops", self_loops.into()),
-        ("duplicates", duplicates.into()),
-        ("ids", ids.into()),
-        ("source", layout.column_name(layout.source)),
-        ("target", layout.column_name(layout.target)),
-    ]
-    .into_iter()
-    .chain(
-        columns
-            .into_iter()
-            .filter_map(|(role, at)| Some((role, layout.column_name(at?)))),
-    )
-    .map(|(k, v)| (k.to_owned(), v))
-    .collect()
+    let name = |at: Option<usize>| at.map(|at| layout.column_name(at));
+    let values = [
+        Some(graph.directed.to_string()),
+        Some(self_loops.into()),
+        Some(duplicates.into()),
+        Some(ids.into()),
+        name(Some(layout.source)),
+        name(Some(layout.target)),
+        name(layout.weight),
+        name(layout.time),
+    ];
+    PARAMETERS
+        .into_iter()
+        .zip(values)
+        .filter_map(|(k, v)| Some((k.to_owned(), v?)))
+        .collect()
 }
 
 /// What [`copy_dictionary`] reserves: a piece of a section.

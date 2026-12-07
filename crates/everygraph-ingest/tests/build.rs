@@ -428,6 +428,105 @@ fn mixed_sign_identifiers_are_all_kept_as_text() {
     assert_eq!(stored.parameters["ids"], "string");
 }
 
+/// The first pass reserves the tallies of every block, their problems included, for its
+/// whole length, and its plan counts what it reserves: on many blocks with invalid rows,
+/// at 1 and 4 threads.
+#[test]
+fn the_tallies_of_the_first_pass_are_reserved_as_planned() {
+    let text: String = (0..5_000_u64)
+        .map(|i| {
+            if i % 50 == 0 {
+                "x\n".to_owned()
+            } else {
+                format!("{i}\t{}\n", i / 7)
+            }
+        })
+        .collect();
+    let text_options = TextOptions {
+        delimiter: Delimiter::Byte(b'\t'),
+        on_invalid: everygraph_ingest::text::OnInvalid::Skip,
+        ..TextOptions::default()
+    };
+    let reader =
+        open_with_chunk(MemorySource::new(text.as_bytes()), &text_options, 1 << 12).unwrap();
+    assert!(reader.blocks().unwrap().unwrap() > 8);
+    let sample = Sample::of(&reader).unwrap().unwrap();
+    for threads in [1, 4] {
+        let options =
+            BuildOptions::new(GraphOptions::default(), NonZeroUsize::new(threads).unwrap());
+        let planned = needs(&sample, &options, u64::MAX).stages[0]
+            .needs
+            .iter()
+            .find(|n| n.name == "block tallies")
+            .map(|n| n.least);
+        let budget = Arc::new(Budget::new(1 << 30));
+        let memory = Memory::from(Arc::clone(&budget));
+        build(
+            &reader,
+            &options,
+            &memory,
+            &MemoryScratch,
+            MemorySource::new(Vec::new()),
+            &Silent,
+        )
+        .unwrap();
+        let report = budget.report();
+        let held = report
+            .purposes
+            .iter()
+            .find(|p| p.purpose == "block tallies");
+        assert!(planned.is_some_and(|p| p > 0), "{threads} threads");
+        assert_eq!(held.map(|p| p.peak), planned, "{threads} threads");
+    }
+}
+
+/// A first row longer than the bytes the reader looks at to settle the layout (64 KiB)
+/// is read whole for it: its identifiers are text, under any key kind, and the graph
+/// holds them. The source of truth is the text: its distinct identifiers.
+#[test]
+fn a_first_row_longer_than_the_layout_sample_builds() {
+    let long = |byte: char, len: usize| String::from(byte).repeat(len);
+    for first in [
+        format!("{}\tb", long('x', 65_536)),
+        format!("{}\t{}", long('y', 60_000), long('z', 60_000)),
+    ] {
+        let text = format!("{first}\nb\tc\n");
+        let mut expected: Vec<&str> = first.split('\t').chain(["b", "c"]).collect();
+        expected.sort_unstable();
+        expected.dedup();
+        for kind in [None, Some(KeyKind::Bytes)] {
+            let reader = open_with_chunk(
+                MemorySource::new(text.as_bytes()),
+                &TextOptions {
+                    delimiter: Delimiter::Byte(b'\t'),
+                    ..TextOptions::default()
+                },
+                1 << 22,
+            )
+            .unwrap();
+            assert_eq!(reader.layout().ids, IdType::String, "{kind:?}");
+            let mut options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+            options.ids.kind = kind;
+            let (sink, _) = build(
+                &reader,
+                &options,
+                &Memory::unlimited(),
+                &MemoryScratch,
+                MemorySource::new(Vec::new()),
+                &Silent,
+            )
+            .unwrap()
+            .commit(Provenance::default())
+            .unwrap();
+            let stored = read_back(&sink.into_inner());
+            assert_eq!(stored.column, ColumnType::Utf8, "{kind:?}");
+            let mut found = stored.keys.clone();
+            found.sort_unstable();
+            assert_eq!(found, expected, "{kind:?}");
+        }
+    }
+}
+
 /// A graph with loops, repeated pairs in both directions, and a few hubs; every id
 /// has five digits, so that `shift` changes the ids and not the length.
 fn mixed_text(rows: u64, shift: u64) -> Vec<u8> {
