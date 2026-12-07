@@ -9,6 +9,7 @@
 //! depends on threads or budget is followed by an ordering by key, hash or position),
 //! not of the format, which a reader needs only to read.
 
+use std::io::Write;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -38,8 +39,8 @@ const SAMPLE_BITS: u32 = 10;
 /// The smallest table a worker can hold a key of [`MAX_KEY_BYTES`] in: 1,024 entries
 /// (40 KiB), 2,048 slots (8 KiB) and a 64 KiB arena.
 const TABLE_BASE: u64 = 112 << 10;
-/// What a worker needs to spill its table: the write buffers of the run and of its
-/// sample, the run index and one record.
+/// What a worker needs to spill its table: the write buffers of its runs and of their
+/// sample, a run's index and one record.
 const FLUSH_BYTES: u64 = (2 * WRITE_BUFFER + (FINE + 1) * 8 + MAX_KEY_BYTES + 64) as u64;
 /// Runs are read through a window of this size (at least one record), so that the
 /// memory a reader holds does not depend on how the keys were spread over runs.
@@ -840,21 +841,39 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl Pool<'_> {
+impl<W: Write> Pool<'_, W> {
     /// Counts out a worker that ends before the pass does, keeping its invalid keys.
-    fn end(&mut self, st: &WorkerState<'_>) {
+    fn end(&mut self, st: &WorkerState<'_, W>) {
         self.invalid.merge(&st.invalid);
         self.created -= 1;
     }
 }
 
-/// What a worker holds between its uses: its table and its memory.
-struct WorkerState<'a> {
+/// The index of no run: what the first run of a worker names as the run before it.
+const NO_RUN: u64 = u64::MAX;
+
+/// What a worker spilled: its runs in one scratch file, their sampled records in
+/// another. A pass makes two files a worker, however many keys it reads and however
+/// often a table is spilled: the system holds memory for every file, which no ledger
+/// counts.
+struct Spilled<W: Write> {
+    runs: Spill<W>,
+    /// Where the index of the last run starts.
+    last: u64,
+    /// The sampled records of each run: how many there are depends on how duplicate
+    /// keys spread over runs, so they are not held in memory.
+    sample: Spill<W>,
+}
+
+/// What a worker holds between its uses: its table, its memory and what it spilled.
+struct WorkerState<'a, W: Write> {
     table: Table,
     /// The table's memory, never below [`TABLE_BASE`].
     credit: Credit<'a>,
     /// What a spill needs ([`FLUSH_BYTES`]), held throughout.
     _flush: Reservation<'a>,
+    /// The worker's scratch files, made when it first spills.
+    spilled: Option<Spilled<W>>,
     /// The worker's sketch of its distinct keys, and its memory.
     sketch: (KeySketch, Reservation<'a>),
     invalid: InvalidKeys,
@@ -865,8 +884,8 @@ struct WorkerState<'a> {
     beyond: bool,
 }
 
-struct Pool<'a> {
-    idle: Vec<WorkerState<'a>>,
+struct Pool<'a, W: Write> {
+    idle: Vec<WorkerState<'a, W>>,
     created: u64,
     /// The most workers there can be.
     cap: u64,
@@ -884,7 +903,7 @@ struct Pool<'a> {
 
 /// The distinct-key pass: gathers the keys of one input from any number of threads,
 /// each through a [`Worker`], spilling to the scratch whenever their tables reach the
-/// budget.
+/// budget. A worker appends every run it spills to one scratch file of its own.
 ///
 /// At most `available budget / (32 × 352 KiB)` workers exist — one per 11 MiB, 1 to
 /// 1,024. The first one's base is reserved when the collector is made, the others' are
@@ -903,11 +922,7 @@ pub struct Collector<'a, Sc: Scratch> {
     seed: u64,
     accountant: &'a dyn MemoryAccountant,
     scratch: &'a Sc,
-    runs: Mutex<Vec<Run<Sc::Source>>>,
-    /// The sampled records of each run, in the scratch: how many there are depends on
-    /// how duplicate keys spread over runs, so they are not held in memory.
-    sample_runs: Mutex<Vec<Sc::Source>>,
-    pool: Mutex<Pool<'a>>,
+    pool: Mutex<Pool<'a, Sc::Writer>>,
     returned: Condvar,
     /// What each worker after the first reserves for the whole pass: a bitmap's workers
     /// nothing.
@@ -917,10 +932,9 @@ pub struct Collector<'a, Sc: Scratch> {
     dense_limit: u64,
     /// Whether the pass counts the keys of a bitmap that the budget refused: the
     /// workers follow the largest key ([`Collector::largest`]), end at one the bitmap
-    /// does not hold, and keep in their tables the keys of the sample alone. A table of
-    /// every key would spill a run for each 1,024 keys read in a budget that did not
-    /// hold their bitmap, and each run is two files, which hold memory of the system
-    /// (1.5 kB each) that no ledger counts.
+    /// does not hold, and keep in their tables the keys of the sample alone: the count
+    /// needs no other, and a table of every key would write every key read to the
+    /// scratch.
     counts: bool,
 }
 
@@ -935,27 +949,41 @@ impl<Sc: Scratch> std::fmt::Debug for Collector<'_, Sc> {
     }
 }
 
-/// A spilled run: records grouped by fine partition, followed by `FINE + 1` `u64`
-/// offsets where each partition starts (kept in the scratch, not in memory).
-struct Run<S> {
+/// The runs one worker spilled, one after the other in one scratch file. A run is its
+/// records grouped by fine partition, then its index: `FINE + 1` `u64` offsets in the
+/// file, where each partition starts and the last one ends, and the offset of the index
+/// of the run before it ([`NO_RUN`] in the first). The indexes are kept in the scratch,
+/// not in memory: what is held of the runs does not grow with them.
+struct Runs<S> {
     source: S,
-    index_at: u64,
+    /// Where the index of the last run starts.
+    last: u64,
 }
 
-impl<S: ByteSource> Run<S> {
-    /// Where fine partitions `a..b` are in the run.
-    fn span(&self, a: usize, b: usize) -> Result<(u64, u64), DictionaryError> {
-        let mut first = [0_u8; 8];
-        let mut last = [0_u8; 8];
-        self.source
-            .read_at(self.index_at + widen(a) * 8, &mut first)?;
-        self.source
-            .read_at(self.index_at + widen(b) * 8, &mut last)?;
-        let (first, last) = (u64::from_le_bytes(first), u64::from_le_bytes(last));
-        if last < first || last > self.index_at {
-            return Err(DictionaryError::Corrupt("run index"));
+impl<S: ByteSource> Runs<S> {
+    /// Calls `f` with where fine partitions `a..b` are in each run, from the last run to
+    /// the first: the offset and the length.
+    fn for_each_span(
+        &self,
+        a: usize,
+        b: usize,
+        mut f: impl FnMut(u64, u64) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError> {
+        let mut index_at = self.last;
+        while index_at != NO_RUN {
+            let entry = |i: usize| -> Result<u64, DictionaryError> {
+                let mut bytes = [0_u8; 8];
+                self.source.read_at(index_at + widen(i) * 8, &mut bytes)?;
+                Ok(u64::from_le_bytes(bytes))
+            };
+            let (first, last, before) = (entry(a)?, entry(b)?, entry(FINE + 1)?);
+            if last < first || last > index_at || (before != NO_RUN && before >= index_at) {
+                return Err(DictionaryError::Corrupt("run index"));
+            }
+            f(first, last - first)?;
+            index_at = before;
         }
-        Ok((first, last - first))
+        Ok(())
     }
 }
 
@@ -1089,8 +1117,6 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             seed: options.hash_seed,
             accountant,
             scratch,
-            runs: Mutex::new(Vec::new()),
-            sample_runs: Mutex::new(Vec::new()),
             pool: Mutex::new(Pool {
                 idle: Vec::new(),
                 created: 0,
@@ -1162,6 +1188,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             table: Table::new(self.accountant.pages()),
             credit: Credit::from_reservation(base),
             _flush: flush,
+            spilled: None,
             sketch,
             invalid: InvalidKeys::default(),
             largest: None,
@@ -1208,7 +1235,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         }
     }
 
-    fn lend(&self, state: WorkerState<'a>) -> Worker<'_, 'a, Sc> {
+    fn lend(&self, state: WorkerState<'a, Sc::Writer>) -> Worker<'_, 'a, Sc> {
         HOLDING.with(|h| h.borrow_mut().push(std::ptr::from_ref(self).addr()));
         Worker {
             collector: self,
@@ -1231,24 +1258,31 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         pool.idle.iter().filter_map(|st| st.largest).max()
     }
 
-    /// Spills `st`'s table as a run and empties it.
-    fn flush(&self, st: &mut WorkerState<'a>) -> Result<(), DictionaryError> {
+    /// Spills `st`'s table as one more run of its scratch file and empties it.
+    fn flush(&self, st: &mut WorkerState<'a, Sc::Writer>) -> Result<(), DictionaryError> {
         if st.table.is_empty() {
             return Ok(());
         }
         let fixed = self.kind.width().is_some();
         st.table.group_entries_by(FINE, |e| e.hash.fine());
-        let mut spill = Spill::new(self.scratch, "id dictionary run")?;
-        let mut starts = vec![0_u64; FINE + 1];
+        let spilled = match &mut st.spilled {
+            Some(spilled) => spilled,
+            None => st.spilled.insert(Spilled {
+                runs: Spill::new(self.scratch, "id dictionary run")?,
+                last: NO_RUN,
+                sample: Spill::new(self.scratch, "id dictionary sample")?,
+            }),
+        };
+        let Spilled { runs, last, sample } = spilled;
+        let mut starts = vec![runs.bytes; FINE + 1];
         // The record of the longest key, made once: grown as keys come, it would double
         // past what `FLUSH_BYTES` holds for it.
         let mut record = Vec::with_capacity(28 + MAX_KEY_BYTES);
-        let mut sample = Spill::new(self.scratch, "id dictionary sample")?;
         let mut fine = 0;
         for e in st.table.entries() {
             while fine < e.hash.fine() {
                 fine += 1;
-                starts[fine] = spill.bytes;
+                starts[fine] = runs.bytes;
             }
             let key = st.table.key(e);
             record.clear();
@@ -1260,30 +1294,26 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
                 record.extend_from_slice(&len.to_le_bytes());
             }
             record.extend_from_slice(key);
-            spill.write(&record)?;
+            runs.write(&record)?;
             if e.hash.lo.trailing_zeros() >= SAMPLE_BITS {
                 sample.write(&record)?;
             }
         }
         while fine < FINE {
             fine += 1;
-            starts[fine] = spill.bytes;
+            starts[fine] = runs.bytes;
         }
-        let index_at = spill.bytes;
-        for s in &starts {
-            spill.write(&s.to_le_bytes())?;
-        }
-        let source = spill.seal(self.scratch)?;
-        lock(&self.runs).push(Run { source, index_at });
-        let sample = sample.seal(self.scratch)?;
-        lock(&self.sample_runs).push(sample);
+        let index_at = runs.bytes;
+        runs.write_le(&starts, u64::to_le_bytes)?;
+        runs.write(&last.to_le_bytes())?;
+        *last = index_at;
         st.table = Table::new(self.accountant.pages());
         st.credit.reset();
         Ok(())
     }
 
-    /// Ends the pass: spills what the workers hold. Every [`Worker`] must have been
-    /// dropped.
+    /// Ends the pass: spills what the workers hold and seals their scratch files.
+    /// Every [`Worker`] must have been dropped.
     ///
     /// # Errors
     ///
@@ -1297,9 +1327,17 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
                 std::mem::take(&mut pool.invalid),
             )
         };
+        let (mut runs, mut samples) = (Vec::new(), Vec::new());
         for st in &mut states {
             self.flush(st)?;
             invalid.merge(&st.invalid);
+            if let Some(spilled) = st.spilled.take() {
+                runs.push(Runs {
+                    source: spilled.runs.seal(self.scratch)?,
+                    last: spilled.last,
+                });
+                samples.push(spilled.sample.seal(self.scratch)?);
+            }
         }
         // The workers' sketches merged into the first one's, through a buffer of one
         // sketch. A bitmap counts its keys itself: its workers give back all they hold.
@@ -1332,7 +1370,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         credit.require(widen(READ_WINDOW))?;
         let mut window = filled(self.accountant.pages(), READ_WINDOW, 0_u8)?;
         let mut table = Table::new(self.accountant.pages());
-        for run in std::mem::take(&mut *lock(&self.sample_runs)) {
+        for run in samples {
             for_each_record(&run, 0, run.len(), fixed, &mut window, |hash, pos, key| {
                 if table.insert(hash, pos, key, Some(&mut credit))? == Inserted::Full {
                     return Err(refused(self.accountant));
@@ -1369,7 +1407,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             seed: self.seed,
             accountant: self.accountant,
             scratch: self.scratch,
-            runs: std::mem::take(&mut *lock(&self.runs)),
+            runs,
             sample,
             _sample_memory: sample_memory,
             sketch,
@@ -1383,7 +1421,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
 /// back to the collector for the next thread.
 pub struct Worker<'c, 'a, Sc: Scratch> {
     collector: &'c Collector<'a, Sc>,
-    state: Option<WorkerState<'a>>,
+    state: Option<WorkerState<'a, Sc::Writer>>,
 }
 
 impl<Sc: Scratch> std::fmt::Debug for Worker<'_, '_, Sc> {
@@ -1484,7 +1522,7 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
 
     fn insert(
         c: &Collector<'a, Sc>,
-        st: &mut WorkerState<'a>,
+        st: &mut WorkerState<'a, Sc::Writer>,
         position: u64,
         norm: &[u8],
     ) -> Result<(), DictionaryError> {
@@ -1528,7 +1566,8 @@ pub struct Distinct<'a, Sc: Scratch> {
     seed: u64,
     accountant: &'a dyn MemoryAccountant,
     scratch: &'a Sc,
-    runs: Vec<Run<Sc::Source>>,
+    /// The runs of each worker that spilled.
+    runs: Vec<Runs<Sc::Source>>,
     sample: Sample,
     _sample_memory: Reservation<'a>,
     /// The sketch of the distinct keys and its memory, until the build begins.
@@ -1541,7 +1580,7 @@ impl<Sc: Scratch> std::fmt::Debug for Distinct<'_, Sc> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Distinct")
             .field("kind", &self.kind)
-            .field("runs", &self.runs.len())
+            .field("run files", &self.runs.len())
             .field("invalid", &self.invalid.count)
             .finish_non_exhaustive()
     }
@@ -2141,21 +2180,22 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         let mut table = Table::new(pages);
         credit.require(widen(READ_WINDOW))?;
         let mut window = filled(pages, READ_WINDOW, 0_u8)?;
-        for run in &self.runs {
-            let (start, len) = run.span(a, b)?;
-            for_each_record(
-                &run.source,
-                start,
-                len,
-                fixed,
-                &mut window,
-                |hash, pos, key| {
-                    if table.insert(hash, pos, key, Some(&mut credit))? == Inserted::Full {
-                        return Err(refused(self.accountant));
-                    }
-                    Ok(())
-                },
-            )?;
+        for runs in &self.runs {
+            runs.for_each_span(a, b, |start, len| {
+                for_each_record(
+                    &runs.source,
+                    start,
+                    len,
+                    fixed,
+                    &mut window,
+                    |hash, pos, key| {
+                        if table.insert(hash, pos, key, Some(&mut credit))? == Inserted::Full {
+                            return Err(refused(self.accountant));
+                        }
+                        Ok(())
+                    },
+                )
+            })?;
         }
         drop(window);
         credit.give(widen(READ_WINDOW));

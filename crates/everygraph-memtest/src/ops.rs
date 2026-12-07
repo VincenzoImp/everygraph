@@ -86,8 +86,18 @@ impl Input {
     ///
     /// If a file cannot be written or the graph cannot be built: the test's own setup.
     pub fn prepare(recipe: &Recipe, dir: &Path) -> Self {
+        Self::of_text(&recipe.text(), dir)
+    }
+
+    /// Writes the edge list `text` and the files made from it into `dir` (made if
+    /// needed) and opens them.
+    ///
+    /// # Panics
+    ///
+    /// If a file cannot be written or the graph cannot be built: the test's own setup.
+    pub fn of_text(text: &[u8], dir: &Path) -> Self {
         std::fs::create_dir_all(dir).expect("the input directory");
-        std::fs::write(dir.join(EDGES), recipe.text()).expect("the edge list");
+        std::fs::write(dir.join(EDGES), text).expect("the edge list");
         let text = MmapSource::open(dir.join(EDGES)).expect("the edge list");
         let scratch = dir.join("scratch");
         std::fs::create_dir_all(&scratch).expect("the scratch directory");

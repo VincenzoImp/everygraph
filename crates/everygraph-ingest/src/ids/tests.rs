@@ -66,35 +66,73 @@ impl KeySource for Keys {
     }
 }
 
-/// A scratch in memory that counts the writers made for each purpose.
+/// A scratch in memory that counts the writers sealed for each purpose, and their
+/// bytes.
 #[derive(Default)]
 struct CountingScratch {
-    created: Mutex<Vec<&'static str>>,
+    sealed: Mutex<Vec<(&'static str, usize)>>,
 }
 
 impl CountingScratch {
+    /// The writers sealed for `purpose`.
     fn count(&self, purpose: &str) -> usize {
-        self.created
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|p| **p == purpose)
-            .count()
+        let sealed = self.sealed.lock().unwrap();
+        sealed.iter().filter(|(p, _)| *p == purpose).count()
+    }
+
+    /// The bytes of the writers sealed for `purpose`.
+    fn bytes(&self, purpose: &str) -> usize {
+        let sealed = self.sealed.lock().unwrap();
+        let of = sealed.iter().filter(|(p, _)| *p == purpose);
+        of.map(|(_, bytes)| bytes).sum()
+    }
+}
+
+/// A writer of [`CountingScratch`]: its bytes, and what they are for.
+struct Counted(&'static str, Vec<u8>);
+
+impl io::Write for Counted {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.1.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
 impl Scratch for CountingScratch {
     type Source = MemorySource<Vec<u8>>;
-    type Writer = Vec<u8>;
+    type Writer = Counted;
 
-    fn create(&self, purpose: &'static str) -> io::Result<Vec<u8>> {
-        self.created.lock().unwrap().push(purpose);
-        Ok(Vec::new())
+    fn create(&self, purpose: &'static str) -> io::Result<Counted> {
+        Ok(Counted(purpose, Vec::new()))
     }
 
-    fn seal(&self, writer: Vec<u8>) -> io::Result<Self::Source> {
-        Ok(MemorySource::new(writer))
+    fn seal(&self, Counted(purpose, bytes): Counted) -> io::Result<Self::Source> {
+        self.sealed.lock().unwrap().push((purpose, bytes.len()));
+        Ok(MemorySource::new(bytes))
     }
+}
+
+/// Whether one worker's table cannot grow to the distinct keys of `keys`, those of
+/// `dict`, in `budget`, which gives one worker: a build that succeeds there spilled a
+/// table before the end of its pass.
+fn spills<S: ByteSource + Sync>(dict: &Dictionary<'_, S>, keys: &[In], budget: u64) -> bool {
+    let bytes: usize = match dict.kind().width() {
+        Some(width) => usize::try_from(dict.len()).unwrap() * width,
+        None => {
+            let distinct: std::collections::BTreeSet<&In> = keys.iter().collect();
+            let len = |key: &In| match key {
+                In::Bytes(b) => b.len(),
+                _ => 8,
+            };
+            distinct.into_iter().map(len).sum()
+        }
+    };
+    let bytes = u64::try_from(bytes).unwrap();
+    let grown = table::Table::bytes_for(u64::from(dict.len()), bytes).1;
+    build::worker_cap(budget) == 1 && grown > budget
 }
 
 /// The ids the dictionary must assign, computed the obvious way (keys that do not fit
@@ -559,7 +597,6 @@ fn ids_do_not_depend_on_the_budget_and_a_small_budget_spills() {
         let reference_dict = build(utf8, &keys, options, &big, &big_scratch);
         check(&reference_dict, utf8, &keys, order);
         let reference = section_bytes(&reference_dict);
-        let big_runs = big_scratch.count("id dictionary run");
         let budget = 12 << 20;
         let small = Budget::new(budget);
         let scratch = CountingScratch::default();
@@ -567,17 +604,17 @@ fn ids_do_not_depend_on_the_budget_and_a_small_budget_spills() {
         // Byte-identical sections: every id, key and slot is the same.
         assert_eq!(section_bytes(&dict), reference, "{order:?} {layout:?}");
         assert!(small.peak() <= budget);
-        // More runs than one per worker: tables spilled under pressure. The 160,000
-        // distinct keys need about 18 MiB of table, more than the budget, and the
-        // number of workers follows the budget, not the threads.
-        // More runs than workers: some table spilled before the end of the pass.
-        let runs = scratch.count("id dictionary run");
-        let workers = build::worker_cap(budget);
-        assert!(
-            u64::try_from(runs).unwrap() > workers,
-            "{runs} runs for {workers} workers"
-        );
-        assert!(big_runs >= 1);
+        // Tables spilled under pressure: the number of workers follows the budget, not
+        // the threads, and the one worker of this budget cannot hold the keys.
+        assert!(spills(&dict, &keys, budget), "{order:?} {layout:?}");
+        // However many runs a worker spills, it makes one file of runs and one of
+        // their sample.
+        for (scratch, budget) in [(&scratch, budget), (&big_scratch, big.limit())] {
+            for purpose in ["id dictionary run", "id dictionary sample"] {
+                let files = u64::try_from(scratch.count(purpose)).unwrap();
+                assert!((1..=build::worker_cap(budget)).contains(&files), "{files}");
+            }
+        }
         assert!(scratch.count("id dictionary order bucket") > 1);
         assert!(scratch.count("id dictionary scatter") > 1);
     }
@@ -1017,9 +1054,8 @@ fn digest_probe() {
                 &scratch,
             );
             if budget.limit() < 1 << 24 {
-                let runs = u64::try_from(scratch.count("id dictionary run")).unwrap();
                 assert!(
-                    runs > build::worker_cap(budget.limit()),
+                    spills(&dict, &keys, budget.limit()),
                     "no spill at {}",
                     budget.limit()
                 );
@@ -1566,8 +1602,7 @@ fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
 /// sized by the sample of the keys: the bitmap counts that sample before the form is
 /// built, so the least its keys name holds for keys chosen against the hash. 100,000
 /// below 2^27, none of them in the sample and all in one unit of phase B, build in that
-/// least, the source told once. (With the sample taken as their hashes likely give it,
-/// the passes failed on that budget.)
+/// least, the source told once.
 #[test]
 fn sparse_integers_chosen_against_the_hash_build_in_the_least_their_bitmap_names() {
     let n = 100_000;
@@ -1641,8 +1676,7 @@ impl KeySource for Blocks<'_> {
 /// most; its refusal ends the build. 60,000 keys 65,536 apart, and 300,000 that are 4,
 /// 48 and 100 apart (the dense rule keeps the first and the third bitmap), each read
 /// twice, in a budget that leaves the room of one worker beside the blocks. The count
-/// spills the keys of its sample, in one run, not a run for each 1,024 keys read (117
-/// to 586 here): a run is two files. What the
+/// spills the keys of its sample alone, in one run: it writes no other key. What the
 /// source is told bounds what the bitmap tells in a budget that holds it, piece by
 /// piece; in the least each names, the dictionary is built, the source told the bitmap's
 /// count. A source that accepts what it is told is refused in the bitmap's name, with
@@ -1674,17 +1708,23 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
                 built,
                 source.told.told(),
                 source.told.told.into_inner().unwrap(),
-                scratch.count("id dictionary run"),
+                [
+                    scratch.bytes("id dictionary run"),
+                    scratch.bytes("id dictionary sample"),
+                ],
             )
         };
         // The passes of the hashed form fit; the bitmap does not fit beside the blocks.
         let small = passes.building.max(2 * passes.collecting);
-        let (failed, told, bound, runs) = build(&keys, small, passes.collecting, |_| true);
+        let (failed, told, bound, [run, sample]) = build(&keys, small, passes.collecting, |_| true);
         assert!(
             matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),
             "{step}: {failed:?}"
         );
-        assert_eq!(runs, 1, "{step}");
+        // One run of the sampled keys alone: its records, those of its sample, and its
+        // index.
+        assert_eq!(run, sample + (hash::FINE + 2) * 8, "{step}");
+        assert!(sample > 0, "{step}");
         assert!(
             matches!(told[..], [(keys, true)] if (n..=n + n * 15 / 100).contains(&keys)),
             "{step}: {told:?}"

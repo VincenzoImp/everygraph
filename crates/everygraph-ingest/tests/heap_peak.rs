@@ -47,7 +47,8 @@ mod ledger;
 #[global_allocator]
 static HEAP: counting::Counting = counting::Counting;
 
-/// Held while a test measures the peak: the tests of a binary share one allocator.
+/// Held by a test from its first allocation to its last: the tests of a binary share
+/// one allocator, and what one allocates while another measures is counted there.
 static MEASURING: Mutex<()> = Mutex::new(());
 
 struct Case {
@@ -62,7 +63,6 @@ struct Case {
 
 /// Builds `case` and returns (heap peak above the start, ledger peak).
 fn measure(case: &Case) -> (u64, u64) {
-    let _measuring = MEASURING.lock().unwrap();
     let scratch = Files::new(std::env::temp_dir().join(format!(
         "everygraph-heap-{}-{}",
         std::process::id(),
@@ -182,6 +182,7 @@ fn cases(scale: u64) -> Vec<Case> {
 
 #[test]
 fn the_heap_stays_within_the_budget() {
+    let _measuring = MEASURING.lock().unwrap();
     if cfg!(miri) {
         // Miri checks the allocator's `unsafe`, on a few hundred keys.
         let mut tiny = cases(1);
@@ -199,6 +200,7 @@ fn the_heap_stays_within_the_budget() {
 #[test]
 #[ignore = "minutes in a release build: cargo test --release -p everygraph-ingest --test heap_peak -- --ignored"]
 fn the_heap_stays_within_the_budget_at_large_sizes() {
+    let _measuring = MEASURING.lock().unwrap();
     check(&cases(16));
 }
 
@@ -572,6 +574,7 @@ fn the_tallies_hold_no_more_heap_than_they_count() {
     if cfg!(miri) {
         return;
     }
+    let _measuring = MEASURING.lock().unwrap();
     let name = |c: char| c.to_string().repeat(1_000);
     let mut text = format!("{}\t{}\n", name('a'), name('b'));
     for i in 0..600 {
@@ -591,7 +594,6 @@ fn the_tallies_hold_no_more_heap_than_they_count() {
     let (tally, problems) = (reader.tally_bytes(), reader.problems_bytes());
     // And the fields of a line that each piece read lists: 8 of 24 bytes.
     let counts = widen(blocks) * tally + 8 * 24;
-    let _measuring = MEASURING.lock().unwrap();
     let start = counting::start();
     let mut tallies = reader.tallies(blocks);
     for block in (0..blocks).rev().chain(0..blocks) {

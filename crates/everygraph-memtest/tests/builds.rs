@@ -858,9 +858,9 @@ fn identifiers_chosen_against_the_hash_complete_at_a_budget_named() {
 }
 
 /// Integer identifiers far above the keys the input can hold end the bitmap at once: the
-/// plan counts its table, not the segments up to them (1,000 rows over identifiers from
-/// 1,000,000,000, which a budget of 6 MB holds, were admitted in 278 MB), and it counts
-/// the same with identifiers from 2^32, which the bitmap never holds.
+/// plan counts the set with no identifier, not a bitmap up to them. 1,000 rows over
+/// identifiers from 1,000,000,000 are admitted in the least of the same rows over
+/// identifiers from 2^32, which the bitmap never holds.
 #[test]
 fn far_integers_are_planned_as_the_hashed_form() {
     let least = |from| {

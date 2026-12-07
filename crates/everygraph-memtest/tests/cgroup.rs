@@ -25,7 +25,7 @@ use std::path::Path;
 
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
-use everygraph_memtest::ops::{DIRECTED_INGESTS, Input, OPS, Op, WIDE_INGEST, known};
+use everygraph_memtest::ops::{DIRECTED_INGESTS, Input, OPS, Op, THREADS, WIDE_INGEST, known};
 
 /// The allocator of the command line and of the Python module, which counts what the
 /// process holds beyond its ledger.
@@ -129,14 +129,14 @@ fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record, pass: bool) 
 
 /// Runs `op` on `input` with no limit, at each budget in `budgets` (the reserve and
 /// fractions of the ledger's peak without a limit) and at the absolute `extra` budgets;
-/// returns the failures, and the outcome of each run in that order.
+/// returns the failures, and the budget and the outcome of each run in that order.
 fn matrix(
     op: Op,
     recipe: &Recipe,
     input: &Input,
     fractions: &[f64],
     extra: &[u64],
-) -> (Vec<String>, Vec<String>) {
+) -> (Vec<String>, Vec<(Option<u64>, String)>) {
     let mut failures = Vec::new();
     let mut outcomes = Vec::new();
     let mut one = |budget: Option<u64>| {
@@ -172,7 +172,7 @@ fn matrix(
         };
         record(op, recipe, budget, &r, failure.is_none());
         failures.extend(failure);
-        outcomes.push(r.outcome.clone());
+        outcomes.push((budget, r.outcome.clone()));
         // A child that printed no record has no peaks to place the next budgets by.
         printed.then_some(r)
     };
@@ -226,14 +226,17 @@ fn the_process_stays_within_its_budget() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// A dictionary whose budget does not hold the bitmap of its integer identifiers is
-/// refused, not killed: 2^21 nodes, named 16.8 million times, in ledgers of 0.38 to
-/// 0.52 MB, which hold one worker and not the bitmap beside it (0.62 MB). The
-/// identifiers are read again there and counted. A count that spills a run for each
-/// 1,024 identifiers read makes 16,000 runs of two files each, and the system holds
-/// 51 MB for them, beyond the reserve: its tables keep the sample alone.
+/// A dictionary of integer identifiers whose budget holds one worker and little more is
+/// refused, not killed: 2^21 nodes, named 16.8 million times, in ledgers that hold one
+/// worker and not the bitmap of the identifiers beside it. The identifiers are read
+/// again there and counted. With one identifier the bitmap cannot hold, 5,000,000,000,
+/// in the first row or in the last, the same ledgers collect the hashed form: its
+/// worker spills its table once for each 1,024 identifiers read. The scratch files of
+/// the runs are as many as the workers, not as the identifiers read: the system holds
+/// memory for each open file that no ledger counts, and that many files as runs pass
+/// the reserve.
 #[test]
-fn a_refused_bitmap_of_a_large_input_stays_within_its_budget() {
+fn a_dictionary_at_one_worker_of_a_large_input_stays_within_its_budget() {
     if !cgroup::required() {
         return;
     }
@@ -241,10 +244,34 @@ fn a_refused_bitmap_of_a_large_input_stays_within_its_budget() {
         .join(format!("everygraph-memtest-bitmap-{}", std::process::id()));
     let recipe = FAMILIES[0].at(1 << 21);
     let input = Input::prepare(&recipe, &dir);
-    let (failures, outcomes) = matrix(Op::Dictionary, &recipe, &input, &[0.62, 0.7, 0.85], &[]);
+    let (mut failures, outcomes) = matrix(Op::Dictionary, &recipe, &input, &[0.62, 0.7, 0.85], &[]);
+    let ledgers: Vec<u64> = outcomes
+        .iter()
+        .filter_map(|(budget, _)| Some(input.ledger_within((*budget)?, THREADS)))
+        .collect();
+    let mut outcomes = vec![outcomes];
+    let far = b"5000000000\t0\n";
+    let rows = recipe.text();
+    for (name, text) in [
+        ("random, far first", [&far[..], &rows].concat()),
+        ("random, far last", [&rows, &far[..]].concat()),
+    ] {
+        let input = Input::of_text(&text, &dir);
+        let recipe = Recipe { name, ..recipe };
+        let budgets: Vec<u64> = ledgers
+            .iter()
+            .map(|&ledger| input.budget_for(ledger, THREADS))
+            .collect();
+        let (failed, outcome) = matrix(Op::Dictionary, &recipe, &input, &[], &budgets);
+        failures.extend(failed);
+        outcomes.push(outcome);
+    }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failures.is_empty(), "{failures:#?}");
-    assert_eq!(outcomes, ["done", "refused", "refused", "refused"]);
+    for outcomes in outcomes {
+        let outcomes: Vec<&str> = outcomes.iter().map(|(_, outcome)| &**outcome).collect();
+        assert_eq!(outcomes, ["done", "refused", "refused", "refused"]);
+    }
 }
 
 /// The nightly matrix: larger graphs of four families, budgets across each operation's
