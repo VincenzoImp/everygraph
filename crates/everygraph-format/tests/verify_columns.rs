@@ -10,7 +10,7 @@
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
 use everygraph_format::adjacency::encode;
 use everygraph_format::columns::{
-    Bits, ColumnSpec, ColumnType, ColumnWriter, SectionNames, write_column,
+    Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, SectionNames, write_column,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Report, verify};
@@ -128,6 +128,44 @@ fn a_value_that_is_not_canonical_is_found() {
         found.iter().any(|p| p.contains("not canonical")),
         "{found:?}"
     );
+}
+
+/// A dictionary string that is not UTF-8 is found wherever its bad byte is: in the
+/// first piece of a string read in pieces, at a piece's end, in its last piece, and as a
+/// character cut off at the string's end.
+#[test]
+fn a_dictionary_string_that_is_not_utf8_is_found_in_every_piece() {
+    let long = "é".repeat(5_000);
+    for (at, byte) in [(1, 0xff), (4_095, 0xff), (9_000, 0x80), (9_999, 0xc3)] {
+        let mut sections = file(3);
+        let mut w = Writer::create(Mem::default()).unwrap();
+        let (offsets, bytes) = Dictionary::parts(&["a", &long]);
+        let spec = ColumnSpec {
+            dictionary: Some(Dictionary {
+                offsets: &offsets,
+                bytes: &bytes,
+            }),
+            ..ColumnSpec::new("kind", ColumnType::Dictionary(CodeWidth::U8), 3)
+        };
+        write_column(&mut w, "adjacency.out.pair", &spec, &[0_u8, 1, 1][..], None).unwrap();
+        w.commit().unwrap();
+        let file = Container::open(w.into_sink()).unwrap();
+        for e in file.entries() {
+            let section = file.section(&e.name).unwrap();
+            let mut bytes = vec![0; usize::try_from(section.len()).unwrap()];
+            section.read_at(0, &mut bytes).unwrap();
+            if *e.name == SectionNames::new("adjacency.out.pair", "kind").column {
+                let start = bytes.windows(4).position(|w| w == "éé".as_bytes()).unwrap();
+                bytes[start + at] = byte;
+            }
+            sections.push((e.name.to_string(), e.kind, bytes));
+        }
+        let found = problems(&sections);
+        assert!(
+            found.iter().any(|p| p.contains("not UTF-8")),
+            "byte {at}: {found:?}"
+        );
+    }
 }
 
 /// Values of one test column.
@@ -603,6 +641,50 @@ fn first_and_last_need_room_for_both_layouts() {
         [format!(
             "{PAIR}: first and last (not enough memory for their layouts and buffers)"
         )]
+    );
+}
+
+/// A column is checked when its layout, read and parsed, and the buffers of the rows a
+/// check reads at a time fit the budget: the values (8 bytes a row here) and the
+/// validity bits, each at least a smallest block of 8 bytes. Just below that it alone is
+/// left unchecked.
+#[test]
+fn a_column_needs_room_for_its_layout_and_the_buffers_of_its_rows() {
+    let file = graph_file(
+        &[],
+        &[(PAIR, "w", Values::Times(vec![Some(5), None, Some(2)]))],
+        &[],
+    );
+    let left = |budget: u64| -> Vec<String> {
+        let memory = Memory::from(std::sync::Arc::new(Budget::new(budget)));
+        verify(&MemorySource::new(&file[..]), Depth::Deep, &memory)
+            .unwrap()
+            .unchecked
+            .into_iter()
+            .filter(|u| u.contains("not enough memory"))
+            .collect()
+    };
+    let (mut lo, mut hi) = (0_u64, 1 << 30);
+    while lo < hi {
+        let mid = u64::midpoint(lo, hi);
+        if left(mid).is_empty() {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let container = Container::open(MemorySource::new(&file[..])).unwrap();
+    let layout = container
+        .get(&SectionNames::new(PAIR, "w").layout)
+        .unwrap()
+        .len;
+    let rows = 3;
+    assert_eq!(lo, 2 * layout + rows * 8 + rows.div_ceil(8) + 16);
+    let short = left(lo - 1);
+    assert_eq!(short.len(), 1, "{short:?}");
+    assert!(
+        short[0].starts_with(&format!("{PAIR}/arrow/w")),
+        "{short:?}"
     );
 }
 

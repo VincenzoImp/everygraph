@@ -893,7 +893,7 @@ mod tests {
     use everygraph_core::MemorySource;
 
     use super::*;
-    use crate::adjacency::encode;
+    use crate::adjacency::{Encoded, encode};
 
     /// A source that is never mapped, as a file written through a sink.
     struct Unmapped(MemorySource<Vec<u8>>);
@@ -908,11 +908,9 @@ mod tests {
         }
     }
 
-    /// An index larger than the limit on one buffer is read a part at a time: the
-    /// identity of a graph whose index passes the limit is still computed.
-    #[test]
-    fn an_index_above_the_buffer_limit_is_read_by_parts() {
-        let n = 20_000_u32;
+    /// A writer holding the adjacency of `n` nodes of up to two neighbours each, and its
+    /// encoding.
+    fn graph(n: u32) -> (Writer<MemorySource<Vec<u8>>>, Encoded) {
         let mut offsets = vec![0_u64];
         let mut targets = Vec::new();
         for v in 0..n {
@@ -931,6 +929,14 @@ mod tests {
             .unwrap();
         w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
             .unwrap();
+        (w, e)
+    }
+
+    /// An index larger than the limit on one buffer is read a part at a time: the
+    /// identity of a graph whose index passes the limit is still computed.
+    #[test]
+    fn an_index_above_the_buffer_limit_is_read_by_parts() {
+        let (w, e) = graph(20_000);
         let entries: Vec<Entry> = w.entries().cloned().collect();
         let mapped = compute(w.sink(), &entries, true, &Memory::unlimited()).unwrap();
         let source = Unmapped(w.into_sink());
@@ -941,6 +947,57 @@ mod tests {
         // Read whole, the index would not fit.
         let whole = read_part(&source, &entries[1], 0, e.index.len(), limit);
         assert!(matches!(whole, Err(DigestError::TooLarge(_))));
+    }
+
+    /// The leaves of a graph's identity are held in one block of their count, the bytes
+    /// their reservation counts: a vector grown leaf by leaf would hold up to twice that.
+    #[test]
+    fn the_leaves_are_held_in_one_block_of_their_count() {
+        // 2^18 + 5 nodes and about twice as many entries: groups for two tasks.
+        let (w, e) = graph((1 << 18) + 5);
+        let entries: Vec<Entry> = w.entries().cloned().collect();
+        let index = AdjacencyIndex::parse(&e.index).unwrap();
+        let data = Bytes::of(w.sink(), &entries[0]);
+        let pass = Pass {
+            digest: true,
+            sums: false,
+        };
+        let Ok((found, _held)) = scan(&index, &data, None, &Memory::unlimited(), pass) else {
+            panic!("the scan failed");
+        };
+        assert_eq!(found.leaves.len(), group_starts(&index).len() - 1);
+        assert!(found.leaves.len() > GROUPS_PER_TASK.get());
+        assert_eq!(found.leaves.capacity(), found.leaves.len());
+    }
+
+    /// A column's digest is that of its bytes in order however they are split: a piece
+    /// that fills the buffer, one that does not fit beside what it holds, one that is
+    /// larger than it, and single bytes before and after each.
+    #[test]
+    fn a_column_digest_does_not_depend_on_how_its_bytes_are_split() {
+        let bytes: Vec<u8> = (0..4 * HASH_BUFFER + 7)
+            .map(|i| u8::try_from(i * 31 % 251).unwrap())
+            .collect();
+        let digest = |pieces: &[usize]| {
+            let mut hasher = ColumnHasher::new(3, 8, 0, 9);
+            let mut at = 0;
+            for &len in pieces.iter().chain([&usize::MAX]) {
+                let end = at + len.min(bytes.len() - at);
+                hasher.values(&bytes[at..end]);
+                at = end;
+            }
+            hasher.finish()
+        };
+        let h = HASH_BUFFER;
+        let whole = digest(&[]);
+        for pieces in [
+            &[1, h, h - 1, 1, 1][..],
+            &[h - 1, 1, 1, h + 3, 2],
+            &[1; 3],
+            &[5, h - 5, h, 7, h - 7],
+        ] {
+            assert_eq!(digest(pieces), whole, "{pieces:?}");
+        }
     }
 
     /// On 64-bit targets a part of an unmapped source above 1 GiB (the index of about
