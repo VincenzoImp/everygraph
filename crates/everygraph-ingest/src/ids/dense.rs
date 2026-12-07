@@ -8,8 +8,9 @@
 //! does (Chambi, Lemire et al. 2016; the bitmap of Lucene, Spark and Druid): a table of
 //! the keys' low 16 bits while it has at most 96 of them, a bitmap of 8 KiB above. Any
 //! number of threads fill it and none waits for another: a slot of a table is written
-//! once, by a compare and swap, and a bit of a bitmap by an atomic or; a key the set
-//! holds is found by loads alone, so threads that read the same keys share no write.
+//! once, by a compare and swap, and a bit of a bitmap by an atomic or; where threads
+//! share the set, a key it holds is found by loads alone, so threads that read the same
+//! keys share no write (one thread alone writes each bit again: [`set_bit`]).
 //! Only a block that is made (a group, a table, a bitmap) takes a lock, the
 //! reservation's. No block is replaced or given back while keys are set: a table is not
 //! an array that grows, as Roaring's is, because safe code cannot free a block that

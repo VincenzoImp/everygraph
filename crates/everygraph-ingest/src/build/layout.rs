@@ -470,3 +470,22 @@ fn scatter_table(blocks: usize, buckets: usize) -> (usize, u64) {
     let bytes = grouped * buckets * CELL_BYTES + grouped * 64;
     (usize::try_from(group).unwrap_or(usize::MAX), bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The room for some bytes is the least of which what every plan keeps free, a
+    /// sixteenth, leaves them: for every small count, and around the powers of two up
+    /// to 2^39.
+    #[test]
+    fn the_room_for_some_bytes_is_the_least_that_leaves_them() {
+        let left = |room: u64| room - (room >> SLACK_SHIFT);
+        let around = |bit: u32| [(1 << bit) - 1, 1 << bit, (1 << bit) + 1, 15 << (bit - 4)];
+        for bytes in (0..2_000).chain((10..40).flat_map(around)) {
+            let room = room_for(bytes);
+            assert!(left(room) >= bytes, "{bytes}: {room}");
+            assert!(room == 0 || left(room - 1) < bytes, "{bytes}: {room}");
+        }
+    }
+}

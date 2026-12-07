@@ -136,7 +136,7 @@ impl KeyLengths {
     pub(crate) fn at_least(&self, len: u64) -> Self {
         let mut out = Self::default();
         for (i, b) in self.bins.iter().enumerate().filter(|(_, b)| b.keys > 0) {
-            if b.longest < len {
+            if b.longest <= len {
                 out.merge(&Self::uniform(b.keys, len));
             } else {
                 // Each key of the bin is at least its lowest length, `2^(i - 1)`.
@@ -423,6 +423,16 @@ mod tests {
         assert_eq!(lengths.longest(60), lengths.bytes());
         // Within a bin, the longest key bounds the others.
         assert_eq!(lengths.longest(4), 1001 + 9 + 7);
+        // A bin taken in part: its keys left hold at least its lowest length each (64
+        // for 64 to 127 bytes, 4 for 4 to 7), so the ones taken hold no more than the
+        // rest; and at most its longest key each, or the most of the bin (7).
+        let mut lengths = KeyLengths::default();
+        for len in [64, 64, 64, 100, 5, 6, 7] {
+            lengths.add(len);
+        }
+        let longest: Vec<u64> = (0..=8).map(|m| lengths.longest(m)).collect();
+        assert_eq!(longest, [0, 100, 164, 228, 292, 299, 306, 310, 310]);
+        assert_eq!(lengths.mean(), 45);
     }
 
     #[test]
@@ -433,6 +443,14 @@ mod tests {
         // 8 × (1024 + 4 √1024 + 4), within the rounding of the deviation.
         assert!((8 * above(1 << 10)..8 * above(1 << 10) + 16).contains(&bytes));
         assert_eq!(lengths.share(1), (1 << 20, 8 << 20));
+        // Two lengths: 4,000 keys of 100 bytes and 4,000 of 20, a share of 1 in 16. The
+        // keys: 500 + 4 √500 + 4. The bytes: their mean, 30,000; four deviations of
+        // 1,565, from `Σ len²` at most 100 × (400,000 − 4,000 × 64) + 64 × 400,000 for the
+        // first and 31 × (80,000 − 4,000 × 16) + 16 × 80,000 for the second, times 15 / 16²;
+        // and the four longest keys.
+        let mut two = KeyLengths::uniform(4_000, 100);
+        two.merge(&KeyLengths::uniform(4_000, 20));
+        assert_eq!(two.share(16), (596, 30_000 + 4 * 1_565 + 400));
     }
 
     /// A hash for key `i`: the splitmix64 finalizer.
@@ -615,5 +633,13 @@ mod tests {
         assert_eq!(raised.bytes(), 3 * 8 + 8 + 12 + 40);
         assert_eq!(lengths.scaled(12).keys(), 12);
         assert_eq!(lengths.scaled(12).bytes(), 2 * lengths.bytes());
+        // The keys of a bin below the length hold it each (2 and 3); those of a bin that
+        // reaches it are counted longer by what the length is above the bin's lowest (7,
+        // in the bin from 4).
+        let raised = lengths.at_least(5);
+        assert_eq!(raised.bytes(), 2 * 5 + (7 + 1) + 8 + 12 + 40);
+        assert_eq!(raised.longest(1), 40);
+        // A bin whose longest key is the length holds it for each key, no more.
+        assert_eq!(lengths.at_least(3).bytes(), 2 * 3 + 7 + 8 + 12 + 40);
     }
 }
