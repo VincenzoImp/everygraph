@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Fuzz target of the planner on graph files whose `.stats` sections lie (issue #669). Not
+# a member of the workspace: it needs nightly and libFuzzer. Run tools/fuzz.sh
+# (CONTRIBUTING.md, "Fuzzing"), or cargo +nightly fuzz run stats from this crate's
+# directory, crates/everygraph-engine.
+# The target is in src/; fuzz_targets/ holds its libFuzzer binary, and
+# examples/replay.rs runs the corpus on any toolchain. The corpus is in corpus/.
+
+[package]
+name = "everygraph-engine-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Used by the expansion of `everygraph_fuzz_harness::fuzz_main!`, which cargo-machete
+# does not see.
+[package.metadata.cargo-machete]
+ignored = ["libfuzzer-sys"]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+everygraph-fuzz-harness = { path = "../../../tools/fuzz-harness" }
+# Without threads: a run of the target is one thread, so that its digest does not depend
+# on a schedule.
+everygraph-core = { path = "../../everygraph-core", default-features = false }
+everygraph-engine = { path = ".." }
+everygraph-format = { path = "../../everygraph-format" }
+everygraph-kernels = { path = "../../everygraph-kernels" }
+
+# Its own workspace, so that the product workspace never builds it.
+[workspace]
+members = ["."]
+
+# The replay with the checks of a fuzz build (`tools/fuzz.sh compare`), against
+# `release`, which has none, as a shipped build.
+[profile.checked]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+
+[[bin]]
+name = "stats"
+path = "fuzz_targets/stats.rs"
+test = false
+doc = false
+bench = false

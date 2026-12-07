@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [adjacency, container, columns, hierarchy, egmap, text, parquet]
+        target: [adjacency, container, columns, hierarchy, egmap, text, parquet, stats]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +57,7 @@ jobs:
           workspaces: |
             crates/everygraph-format/fuzz -> target
             crates/everygraph-ingest/fuzz -> target
+            crates/everygraph-engine/fuzz -> target
           save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Install the pinned nightly and cargo-fuzz
         run: |

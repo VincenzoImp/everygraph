@@ -183,6 +183,7 @@ s full msrv msrv-doctest if:msrv_differs locked cargo +1.100 test --workspace --
 s full fuzz-replay fuzz-replay tools/fuzz.sh replay
 s full fuzz-release fuzz-compare-format tools/fuzz.sh compare adjacency container columns hierarchy egmap
 s full fuzz-release fuzz-compare-ingest tools/fuzz.sh compare text parquet
+s full fuzz-release fuzz-compare-engine tools/fuzz.sh compare stats
 s full fuzz-release fuzz-readers python3 tools/check_fuzz_readers.py
 
 s miri sanitizers miri-io-allocation cargo "+$nightly" miri test -p everygraph-io --test allocation_failure --locked
