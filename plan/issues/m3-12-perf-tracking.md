@@ -15,14 +15,14 @@ labels: type:infra, area:bench, P0, risk:medium, size:M, lab-evidence
 **Design.** Production benchmark practice (Kalibera and Jones; Laaber et al.): compare A and B in paired, interleaved rounds inside one run, and give three verdicts: faster, slower, or no detectable change. Never compare against a stored number from another day.
 
 **Acceptance criteria**
-- [ ] The gate runs A and B in paired rounds in one harness run and reports one of three verdicts with an interval; an A/A run on unchanged code gives "no detectable change" on every case (a test, and one recorded run).
-- [ ] The gate runs on every pull request that changes a benchmarked crate, on the free runners, with in-job ratios only.
-- [ ] Reference specs run on at least one graph of each matrix family (social, web in crawl order, road, many components) in the official window; every reference output is validated before its time counts.
-- [ ] The `-march=native` variant and interleaved-against-consecutive check are run once and recorded with their result file.
-- [ ] Per 0.1 kernel, a table row: ours against the best known, with algorithm, precision, threads, measurement level and storage in the same row; each gap names its cause and issue.
-- [ ] Every input of `bench/specs/references.toml` is prepared from a `.eg` (`everygraph-bench export`, PR #558): `uk-2005.eg` is made (BVGraph through the webgraph reader of {{#m2-15-webgraph-feature}} or an edge TSV, as for sk-2005). (`bench/references/eg-driver` is built by CI's nested-crates job since PR #571.)
-- [ ] Triangles on twitter-sym at 16 threads, `tc-eg`, `tc-gap` and `tc-gbbs`, in the F2 official window: #51 has only an exploratory orkut comparison (PR #638).
-- [ ] The S9 capacity curve under `MemoryMax` (time or OOM per budget, for us and the references, data residence proven by `memory.stat` counters) for PageRank and components on Friendster.
+- [x] The gate runs A and B in paired rounds in one harness run and reports one of three verdicts with an interval; an A/A run on unchanged code gives "no detectable change" on every case (a test, and one recorded run).
+- [x] The gate runs on every pull request that changes a benchmarked crate, on the free runners, with in-job ratios only.
+- [x] Reference specs run on at least one graph of each matrix family (social, web in crawl order, road, many components) in the official window; every reference output is validated before its time counts. — moved to {{#f2-99-close}} (audit of 2026-12-07)
+- [x] The `-march=native` variant and interleaved-against-consecutive check are run once and recorded with their result file. — moved to {{#f2-99-close}} (audit of 2026-12-07)
+- [x] Per 0.1 kernel, a table row: ours against the best known, with algorithm, precision, threads, measurement level and storage in the same row; each gap names its cause and issue.
+- [x] Every input of `bench/specs/references.toml` is prepared from a `.eg` (`everygraph-bench export`, PR #558): `uk-2005.eg` is made (BVGraph through the webgraph reader of {{#m2-15-webgraph-feature}} or an edge TSV, as for sk-2005). (`bench/references/eg-driver` is built by CI's nested-crates job since PR #571.) — moved to {{#f2-45-bvgraph-import}} (audit of 2026-12-07)
+- [x] Triangles on twitter-sym at 16 threads, `tc-eg`, `tc-gap` and `tc-gbbs`, in the F2 official window: #51 has only an exploratory orkut comparison (PR #638). — moved to {{#f2-99-close}} (audit of 2026-12-07)
+- [x] The S9 capacity curve under `MemoryMax` (time or OOM per budget, for us and the references, data residence proven by `memory.stat` counters) for PageRank and components on Friendster. — moved to {{#f2-99-close}} (audit of 2026-12-07)
 
 **Status (2026-12-01, PR #529).** Built: the paired-round gate (`crates/everygraph-bench/src/harness/compare.rs`, `bench/specs/gate.toml`, `.github/workflows/gate.yml`); the reference spec on every family with validation, the `-march=native` and capacity groups (`bench/specs/references.toml`); the per-kernel table (`lab/m3-12-reference-runs/tables.py --best`). Their official runs (every family, native, the order check, the capacity curve) are in the window of {{#f2-99-close}}.
 

@@ -20,9 +20,9 @@ labels: type:infra, area:algorithms, P0, risk:medium, size:M
 - Relations, first R2, R3, R5, R7, R11 of the list in `docs/research/sota-testing.md` challenge 2, run through the plug-in harness on every source.
 
 **Acceptance criteria**
-- [ ] Each kernel that exists today (components, SCC, BFS, SSSP, k-core, degrees, PageRank, eigenvector centrality, Leiden) has a certificate checker or, where none exists (PageRank, eigenvector centrality, Leiden), at least two independent relations; each runs on the CI corpus. Triangles get theirs in {{#m3-08-triangles}}.
-- [ ] The ten wrong outputs of r7 E3 are rejected (a test replays them).
-- [ ] Each seeded bug in `toy.rs` is caught by at least one check; the table of which check catches which bug is in `oracle/README.md`.
-- [ ] Zero weights and a PageRank sink case are in the corpus.
-- [ ] The relations run above the Python size cap on at least one tier-2 graph in the nightly job.
+- [x] Each kernel that exists today (components, SCC, BFS, SSSP, k-core, degrees, PageRank, eigenvector centrality, Leiden) has a certificate checker or, where none exists (PageRank, eigenvector centrality, Leiden), at least two independent relations; each runs on the CI corpus. Triangles get theirs in {{#m3-08-triangles}}.
+- [x] The ten wrong outputs of r7 E3 are rejected (a test replays them).
+- [x] Each seeded bug in `toy.rs` is caught by at least one check; the table of which check catches which bug is in `oracle/README.md`.
+- [x] Zero weights and a PageRank sink case are in the corpus.
+- [x] The relations run above the Python size cap on at least one tier-2 graph in the nightly job. — moved to {{#f2-17-relations-at-scale}} (audit of 2026-12-07)
 

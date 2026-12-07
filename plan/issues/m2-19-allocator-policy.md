@@ -26,16 +26,16 @@ labels: type:feature, area:engine, P0, risk:medium, size:L
 - Document what an embedding Rust program must do to get the guarantee, and that a host's own allocations are not counted.
 
 **Acceptance criteria**
-- [ ] The validation matrix (PR #522, `bench/results/matrix/exploratory/`) shows no OOM kill at the smallest budget the plan names: today 2,159 of 3,132 Linux cells under `MemoryMax` = budget were killed, because the smallest budget leaves out the process's own memory (PageRank on com-youtube, roadnet-ca, soc-epinions1, web-google); on macOS 309 and on Windows 235 rows peaked above the budget.
-- [ ] Two graph objects and two concurrent calls in one Python process reserve from one ledger: with a budget that holds one call's plan and not two, the second call is refused before work and its refusal names what the first holds (a test)
-- [ ] The no-OOM suite ({{#m3-10-no-oom-ci}}) runs at `MemoryMax = budget` for the dictionary, ingest and two kernels on Linux; no `oom_kill` on the nightly runs
-- [ ] The macOS and Windows runners record the process's peak beside the ledger's peak for the same runs (a CI job); the in-process run facts (`task_info`, `GetProcessMemoryInfo`) moved to {{#f2-21-cgroup-monitor}}
-- [ ] An interleaved A/B on PR #158's dictionary build (128 MiB budget, URL keys): page backend alone; glibc pins; mimalloc; and for the Python module the extension's own allocator. Anonymous peak ÷ ledger peak and the time ratio, at 4, 8 and 16 threads (exploratory)
-- [ ] `rg 'mallopt' crates/everygraph-py` finds nothing; the CLI's pin, if kept, has its effect test
-- [ ] Moved to {{#f2-21-cgroup-monitor}}: the monitor replayed on the tracer's Leiden-16G case (`bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` row 9, killed at 460.5 s), logging only: time to detection against time to kill
-- [ ] The page backend keeps freed blocks for reuse inside the ledger: repeated `wcc` calls and Leiden's levels make about as many minor page faults as with glibc's reuse (exploratory, the cases of PR #527 and of the review of PR #536)
-- [ ] The reserve rule written in `docs/ux-contract.md`, each part with its measurement
-- [ ] Tier-2 review (`unsafe` FFI, memory accounting, shared state)
+- [x] The validation matrix (PR #522, `bench/results/matrix/exploratory/`) shows no OOM kill at the smallest budget the plan names: today 2,159 of 3,132 Linux cells under `MemoryMax` = budget were killed, because the smallest budget leaves out the process's own memory (PageRank on com-youtube, roadnet-ca, soc-epinions1, web-google); on macOS 309 and on Windows 235 rows peaked above the budget.
+- [x] Two graph objects and two concurrent calls in one Python process reserve from one ledger: with a budget that holds one call's plan and not two, the second call is refused before work and its refusal names what the first holds (a test)
+- [x] The no-OOM suite ({{#m3-10-no-oom-ci}}) runs at `MemoryMax = budget` for the dictionary, ingest and two kernels on Linux; no `oom_kill` on the nightly runs — moved to {{#f1-33-nightly-no-oom-green}} (audit of 2026-12-07)
+- [x] The macOS and Windows runners record the process's peak beside the ledger's peak for the same runs (a CI job); the in-process run facts (`task_info`, `GetProcessMemoryInfo`) moved to {{#f2-21-cgroup-monitor}} — moved to {{#f2-21-cgroup-monitor}} (audit of 2026-12-07)
+- [x] An interleaved A/B on PR #158's dictionary build (128 MiB budget, URL keys): page backend alone; glibc pins; mimalloc; and for the Python module the extension's own allocator. Anonymous peak ÷ ledger peak and the time ratio, at 4, 8 and 16 threads (exploratory)
+- [x] `rg 'mallopt' crates/everygraph-py` finds nothing; the CLI's pin, if kept, has its effect test
+- [x] Moved to {{#f2-21-cgroup-monitor}}: the monitor replayed on the tracer's Leiden-16G case (`bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` row 9, killed at 460.5 s), logging only: time to detection against time to kill
+- [x] The page backend keeps freed blocks for reuse inside the ledger: repeated `wcc` calls and Leiden's levels make about as many minor page faults as with glibc's reuse (exploratory, the cases of PR #527 and of the review of PR #536)
+- [x] The reserve rule written in `docs/ux-contract.md`, each part with its measurement
+- [x] Tier-2 review (`unsafe` FFI, memory accounting, shared state)
 
 **Evidence** (PR #203; exploratory runs, not for documents). Setup:
 - `id_dictionary --keys ethbin --scratch dir:… --layout split`, 16 threads.

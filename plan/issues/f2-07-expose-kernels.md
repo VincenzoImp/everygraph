@@ -35,6 +35,7 @@ labels: type:feature, area:engine, P0, risk:low, size:M
 - [ ] Each runs under a budget with a plan, and below its smallest budget refuses with that budget (no-OOM suite, {{#m3-10-no-oom-ci}}).
 - [ ] Every registry operation is a matrix operation: `bench/matrix.toml` runs only pagerank, wcc, kcore and degrees, while the exit of F2 and REPORT § 8.2 need every 0.1 operation in every cell. BFS, SSSP, strong components, triangles and LCC, CDLP and Leiden are added; from now on, each pull request that exposes an operation adds its matrix operation (plan coverage audit; moved from {{#f2-18-matrix-extensions}}, 2026-12-06).
 - [ ] A deterministic operation on a view gives the same bits as a mask and materialized, from the command line and Python.
+- [ ] Multiplicity from the `.events` section against a per-pair multiplicity column: an interleaved A/B of weighted PageRank with `weight=True` and no weight column, on one temporal graph with repeated pairs. The result decides whether the build stores a per-pair multiplicity column before the `.eg` format freezes ({{#m2-36-format-freeze}}), and `docs/spec/eg-columns.md` § 6 states the answer (moved from {{#m3-04-pagerank}})
 
 **Design reference.** `docs/api-sketch.md` § 2 (results, § 2.12 tie rules), § 3.3 (views), § 7 (names); `docs/ux-contract.md` § 3 (plans and refusals); `design/preview/style/terminal.html` and `notebook.html` (the plan card); `design/DECISIONS.md`.
 

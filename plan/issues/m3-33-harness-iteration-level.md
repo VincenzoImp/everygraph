@@ -13,14 +13,14 @@ labels: type:infra, area:bench, P0, risk:low, size:S
 **Design.** The practice of criterion and JMH: keep every sample, reduce in the report, name the reduction.
 
 **Scope**
-- [ ] Runners print every in-process iteration time as an array (the kernel bench binaries, the comparison runners).
-- [ ] Specs read the array with `reduce = "median"` and record the minimum as a second metric; drop best-of.
-- [ ] Each row records CPU-seconds (user and system) and GiB-seconds of resident memory, from the cgroup.
-- [ ] The report names the level of every metric.
+- [x] Runners print every in-process iteration time as an array (the kernel bench binaries, the comparison runners).
+- [x] Specs read the array with `reduce = "median"` and record the minimum as a second metric; drop best-of.
+- [x] Each row records CPU-seconds (user and system) and GiB-seconds of resident memory, from the cgroup.
+- [x] The report names the level of every metric.
 
 **Acceptance criteria**
-- [ ] No shipped spec reports a best-of statistic without saying so in its metric name.
-- [ ] The report states the level of every number it prints; every row has CPU-seconds and GiB-seconds (a harness test).
-- [ ] `kernels` re-run exploratory, medians and interval widths against the best-of-5 rows, labelled exploratory.
+- [x] No shipped spec reports a best-of statistic without saying so in its metric name.
+- [x] The report states the level of every number it prints; every row has CPU-seconds and GiB-seconds (a harness test).
+- [x] `kernels` re-run exploratory, medians and interval widths against the best-of-5 rows, labelled exploratory.
 
 **Depends on** {{#m3-18-harness-statistics}}

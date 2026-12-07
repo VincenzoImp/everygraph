@@ -9,7 +9,7 @@ labels: type:infra, area:bench, P1, risk:low, size:S
 - [x] `run --interleave --seed S`: rounds over the selected cases, or over two binaries or specs for an A/B; the order reshuffled each round (seeded), recorded per row as `round` and `position`; warm-ups stay per case
 - [x] Opt-in per spec where the drive matters: interleaving writers with readers changes drive state ({{#m1-21-drive-state}}), and cold-cache rotation needs care
 - [x] `compare` accepts the rounds of one interleaved run and gives the ratio interval of {{#m3-18-harness-statistics}}
-- [ ] First use: `kernels-orkut` and `ingest-text` interleaved and consecutive in the same idle window, n = 10 each; medians and interval widths compared
+- [x] First use: `kernels-orkut` and `ingest-text` interleaved and consecutive in the same idle window, n = 10 each; medians and interval widths compared — moved to {{#f2-99-close}} (audit of 2026-12-07)
 
 **Acceptance**
 - An A/B of two binaries runs as one harness command and reports a ratio interval

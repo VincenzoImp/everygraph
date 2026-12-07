@@ -8,9 +8,9 @@ labels: type:feature, area:ingest, P0, risk:low, size:S
 It changes the dictionary key type of the files it writes, so it lands before the `.eg` format freezes ({{#m2-36-format-freeze}}).
 
 **Scope**
-- [ ] `IdType::Auto` detects signed decimal integers that fit in `i64` as integers. The dictionary stores them as `ColumnType::Int { bits: 64 }` with the sign-flipped normalized key `KeyKind::Integers` already defines for signed columns.
-- [ ] A column that mixes values above `i64::MAX` with negative ones stays text, and the summary says why.
-- [ ] Graph order is unchanged for an all-unsigned column: the same bytes as today.
+- [x] `IdType::Auto` detects signed decimal integers that fit in `i64` as integers. The dictionary stores them as `ColumnType::Int { bits: 64 }` with the sign-flipped normalized key `KeyKind::Integers` already defines for signed columns.
+- [x] A column that mixes values above `i64::MAX` with negative ones stays text, and the summary says why.
+- [x] Graph order is unchanged for an all-unsigned column: the same bytes as today.
 
 **Acceptance**
 - `-1,5` / `5,6` reads to a graph whose `node` column is `int64` with the values −1, 5, 6. Tested in `everygraph-ingest` and through `eg.read`.

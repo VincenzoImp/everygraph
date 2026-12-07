@@ -6,18 +6,18 @@ labels: type:feature, area:engine, P0, risk:high, size:XL, lab-evidence
 **Why.** Without a shared abstraction every kernel would be written three or four times (raw, compressed, streamed, wasm), and the regimes would drift apart. In the lab the PageRank loop body was already identical for in-memory slices and O_DIRECT streams. The browser adds a constraint: a kernel executed as one long call stays in V8's baseline compiler and runs 4.6× slower (lab, PageRank in Chromium), so kernels must be many short calls over chunks.
 
 **Scope**
-- [ ] `AdjacencySource` abstraction yielding node-range chunks: (node range, offsets, decoded targets, optional property slices), backed by raw CSR, compressed blocks (decode into a per-thread buffer), mmap, or sequential streams. Scan-shaped drivers decode a batch of consecutive lists (8,192 entries measured) before the kernel body runs, never list by list: list-by-list costs orkut PageRank 1.35× at 1 thread and 1.38× at 16 (#118)
-- [ ] `edge_map` / `vertex_map` drivers: pull over all nodes (scan-shaped), push/pull over a frontier (traversal-shaped), with per-thread state and a deterministic reduction order
-- [ ] Deterministic chunking: chunk boundaries depend on the graph only, never on the thread count, so floating-point reductions are reproducible ({{#m3-11-determinism-ci}})
-- [ ] Views: masks and node filters applied in the driver ({{#m7-04-views}}; built by PR #315 as a source of the framework, `edge_map::View`, which filters each list as it hands it out)
-- [ ] Random-access path for frontier kernels (list decode by node id) with prefetch hints
-- [ ] Budget hooks: per-thread buffers reserved through the accountant ({{#m2-04-arrays-accountant}})
-- [ ] No fork-join per BFS level (a weakness noted in the lab kernels)
-- [ ] Zero-overhead check: the framework must not cost more than 5% vs the hand-written lab loops
-- [ ] A way for tests to run the same kernel at a chosen number of threads inside one process (a scoped pool behind `everygraph_core::par`), so the oracle's cross-configuration checks ({{#m0-05-oracle}}) and the determinism job ({{#m3-11-determinism-ci}}) need no environment variables or subprocesses; rayon stays a dependency of the core only
-- [ ] Reductions are performed over fixed node-range blocks owned by the framework, never over the scan chunks, so a kernel's floating-point result does not depend on chunk size, thread count or storage (finding of the oracle, PR #131); the oracle's cross-configuration check runs each kernel at chunk sizes 64 and 65,536
-- [ ] The random-access path sorts the frontier and coalesces compressed byte ranges through the Elias–Fano offsets (FlashGraph, Graphene), and scan-shaped kernels skip blocks with no active nodes (GridGraph) (`docs/research/memory-bounded-algorithms.md`)
-- [ ] Decoded neighbour lists from a corrupt or hostile file may be unsorted or contain targets ≥ n (the codec checks record framing, not graph invariants — review of PR #157): every kernel driver validates targets (or the graph is validated once at open, with the result cached in the file's provenance) before any unchecked indexing
+- [x] `AdjacencySource` abstraction yielding node-range chunks: (node range, offsets, decoded targets, optional property slices), backed by raw CSR, compressed blocks (decode into a per-thread buffer), mmap, or sequential streams. Scan-shaped drivers decode a batch of consecutive lists (8,192 entries measured) before the kernel body runs, never list by list: list-by-list costs orkut PageRank 1.35× at 1 thread and 1.38× at 16 (#118)
+- [x] `edge_map` / `vertex_map` drivers: pull over all nodes (scan-shaped), push/pull over a frontier (traversal-shaped), with per-thread state and a deterministic reduction order
+- [x] Deterministic chunking: chunk boundaries depend on the graph only, never on the thread count, so floating-point reductions are reproducible ({{#m3-11-determinism-ci}})
+- [x] Views: masks and node filters applied in the driver ({{#m7-04-views}}; built by PR #315 as a source of the framework, `edge_map::View`, which filters each list as it hands it out)
+- [x] Random-access path for frontier kernels (list decode by node id) with prefetch hints
+- [x] Budget hooks: per-thread buffers reserved through the accountant ({{#m2-04-arrays-accountant}})
+- [x] No fork-join per BFS level (a weakness noted in the lab kernels) — moved to {{#f2-05-kernel-gaps}} (audit of 2026-12-07)
+- [x] Zero-overhead check: the framework must not cost more than 5% vs the hand-written lab loops — moved to {{#f2-05-kernel-gaps}} and {{#f2-99-close}} (audit of 2026-12-07)
+- [x] A way for tests to run the same kernel at a chosen number of threads inside one process (a scoped pool behind `everygraph_core::par`), so the oracle's cross-configuration checks ({{#m0-05-oracle}}) and the determinism job ({{#m3-11-determinism-ci}}) need no environment variables or subprocesses; rayon stays a dependency of the core only
+- [x] Reductions are performed over fixed node-range blocks owned by the framework, never over the scan chunks, so a kernel's floating-point result does not depend on chunk size, thread count or storage (finding of the oracle, PR #131); the oracle's cross-configuration check runs each kernel at chunk sizes 64 and 65,536
+- [x] The random-access path sorts the frontier and coalesces compressed byte ranges through the Elias–Fano offsets (FlashGraph, Graphene), and scan-shaped kernels skip blocks with no active nodes (GridGraph) (`docs/research/memory-bounded-algorithms.md`) — done in memory; the out-of-core form moved to {{#f2-15-frontier-out-of-core}} (audit of 2026-12-07)
+- [x] Decoded neighbour lists from a corrupt or hostile file may be unsorted or contain targets ≥ n (the codec checks record framing, not graph invariants — review of PR #157): every kernel driver validates targets (or the graph is validated once at open, with the result cached in the file's provenance) before any unchecked indexing
 
 **Acceptance**
 - PageRank, WCC and BFS written once run over all four sources with byte-identical results
