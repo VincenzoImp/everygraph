@@ -201,9 +201,9 @@ class _Recorder:
     def __getattr__(self, name):
         return getattr(self.native, name)
 
-    def run(self, name, params, run, on_event, rows=None, typed=None):
-        self.calls.append((name, params, rows))
-        return self.native.run("kcore", {}, run, on_event, rows, typed)
+    def run(self, name, params, run, on_event, typed=None):
+        self.calls.append((name, params))
+        return self.native.run("kcore", {}, run, on_event, typed)
 
 
 TOY = {
@@ -220,7 +220,9 @@ TOY = {
         {"name": "scale", "type": "real", "choices": [], "required": False, "default": 0.5,
          "doc": "how much", "range": (0.0, 1.0), "range_text": "between 0 and 1"},
     ],
-    "flags": [("other", {"name": "toy", "doc": "the other toy", "domain": "nodes", "params": [], "flags": [],
+    "rows": None,
+    "flags": [("other", {"name": "toy", "doc": "the other toy", "domain": "nodes", "params": [], "rows": None,
+                         "flags": [],
                          "columns": [("other", "the node's other score")],
                          "directed_columns": [("other", "the node's other score")], "facts": []})],
     "columns": [("score", "the node's score")],
@@ -251,7 +253,7 @@ def test_a_toy_operation_of_the_registry_becomes_a_method_with_no_code(small):
     toyed = Toyed(native, memory=None, threads=None, temp_dir=None)
     first = pa.table(g.nodes())["node"][2].as_py()
     t = toyed.toy(first, rounds=7, other=True, progress=False)
-    assert native.calls == [("toy", {"rounds": 7, "start": 2, "mode": "slow", "scale": 0.5, "other": True}, None)]
+    assert native.calls == [("toy", {"rounds": 7, "start": 2, "mode": "slow", "scale": 0.5, "other": True})]
     assert t.meta["parameters"] == {"rounds": 7, "start": first, "mode": "slow", "scale": 0.5, "other": True}
     with pytest.raises(ValueError, match="scale=2: a number, between 0 and 1"):
         toyed.toy(first, scale=2)
