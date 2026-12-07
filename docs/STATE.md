@@ -25,20 +25,25 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` follows the newest green `dev` run; no reporter issue open.
-- F1, engine lane: E0b done (PRs #753, #755: the engine writes no text; the host draws
-  every word). #669 part 1 merged (PR #760, written and reviewed by Fable); part 2 is PR
-  #761 (by Fable): its review found one must-fix (a read served from its file sends a
-  refused plan, then succeeds) and six smaller findings, all at work in the same PR.
-- F1, ingest lane: #711 slices 1–3 merged (#715, #740, #744, #754); slice 4 (PR #759, the
-  dense set as Roaring-style containers, by Fable): round 1's three must-fixes fixed; round
-  2 found an OOM kill on the hashed form after a refused bitmap, whose cause is also on
-  `dev` (two scratch files per 1,024 keys, kernel memory outside the ledger). It is fixed
-  at its root in the same PR, with "no least rises" restored.
+- `main` follows the newest green `dev` run. Reporter issues open: #710 and #762 (missed mutants; owners in #711 and #669).
+- F1, engine lane: E0b done. #669 part 1 merged (PR #760); part 2 (PR #761) passed its
+  review and the check of its fixes, and is in its merge (its fault test's loop could not
+  end after #759: fixed in the test). Part 3 next, with the boxes the reviews left.
+- F1, ingest lane: #711 slices 1–4 merged (#715, #740, #744, #754, #759). Left: the boxes
+  of #711 (Phase B's guess, text builds in 64 KiB blocks, the full mutant run of ingest,
+  the reviews' boxes).
+- Missed mutants of the nightly run (#710, #762): core, format, kernels and community done
+  (PR #766); ingest and engine are boxes of #711 and #669.
+- F2 data: a weighted OSM road graph, the WDC host graph and an OpenAlex citation graph
+  are registered (PR #765).
+- Plan integrity: an issue closes only with no open box (PR #767: `merge.sh` refuses,
+  `publish.py` fails). The 22 closed F1 issues were audited (108 boxes met, 8 moved);
+  107 older closed issues with 637 open boxes are being audited.
+- Process (owner, 2026-12-07): fixes go back to their author; one lane per pull request;
+  Fable for the F1 critical lanes until #669 and #711 close. Measured so far: a check of
+  fixes by Opus high took 8–17 minutes and 130–140 k tokens.
 - Left in F1 after the two lanes: #700's approved forms in the host, #607's and #701's
   last boxes, #425's `degrees` rows, #666; then #332 → #166 → #429.
-- Trial of Fable as implementer (owner, 2026-12-06): must-fixes in the first review: #760
-  none, #759 three, #761 one; Opus-written planner PRs needed two or three rounds.
 
 ## Waiting on the owner's hands
 
@@ -68,6 +73,12 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   quiet window: three gates and a large run drove the load to 150.
 - Remove a worktree only after its pull request is merged and the merge verified.
 - Cite items in issues by name, not by line number.
+- A pull request body writes a closing keyword only at the start of a line, for its own
+  issue: a quoted example closed #669 (PR #767; `merge.sh` reads line starts after #768).
+- `cmd | grep -q` under `pipefail` can be false on a large output (SIGPIPE): the oracle
+  was skipped once in a merge (fixed by PR #764).
+- Every workflow's reporter issues are checked each tick, not only CI's: the mutants run
+  was red for two days unseen.
 - A squash merge's body names only the pull request's own closing keyword.
 - A subagent names a proposed issue file `<prefix>-xx-<slug>.md`; the coordinator gives
   it its number. Agents edit no plan file.
