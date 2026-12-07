@@ -37,14 +37,12 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(feature = "arms")]
 use everygraph_community::{Arms, Refinement, SplitAt};
 use everygraph_community::{Communities, Mode, Options, leiden, modularity, table};
 use everygraph_core::{Budget, Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Error, Raw, Settings};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
@@ -116,38 +114,17 @@ impl Lists {
     }
 }
 
-/// One graph in every storage the sources read.
+/// One graph in every storage the sources read, with its lists.
 struct Stored {
     lists: Lists,
-    index: AdjacencyIndex,
-    data: Vec<u8>,
-    map: MmapSource,
-    /// The data part, read by positional reads.
-    file: FileSource,
-    path: PathBuf,
-}
-
-impl Drop for Stored {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
+    stored: everygraph_fixtures::Stored,
 }
 
 fn store(lists: &Lists) -> Stored {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leiden");
-    std::fs::create_dir_all(&dir).unwrap();
-    let k = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = dir.join(format!("{}-{k}.data", std::process::id()));
-    let encoded = encode(&lists.offsets, &lists.targets).unwrap();
-    std::fs::write(&path, &encoded.data).unwrap();
     Stored {
+        stored: everygraph_fixtures::Stored::new(&lists.offsets, &lists.targets, &dir),
         lists: lists.clone(),
-        index: AdjacencyIndex::parse(&encoded.index).unwrap(),
-        data: encoded.data,
-        map: MmapSource::open(&path).unwrap(),
-        file: FileSource::open(&path).unwrap(),
-        path,
     }
 }
 
@@ -201,17 +178,17 @@ fn here(s: &Stored, kind: Kind, chunk: u64, o: &Options) -> Communities {
             leiden(&csr, &memory, st, o)
         }
         Kind::Heap => {
-            let adj = Compressed::new(Adjacency::new(&s.index, &s.data).unwrap());
+            let adj = Compressed::new(s.stored.adjacency());
             leiden(&adj, &memory, st, o)
         }
         Kind::Mapped => leiden(
-            &Compressed::mapped(&s.index, &s.map).unwrap(),
+            &Compressed::mapped(s.stored.index(), s.stored.map()).unwrap(),
             &memory,
             st,
             o,
         ),
         Kind::Streamed => {
-            let stream = Compressed::streamed(&s.index, &s.file, 0).unwrap();
+            let stream = Compressed::streamed(s.stored.index(), s.stored.file(), 0).unwrap();
             leiden(&stream, &memory, st, o)
         }
     };
@@ -586,10 +563,10 @@ fn relabelling_and_disjoint_union_keep_a_clear_partition() {
     ];
     for (n, pairs) in &clear {
         let base = communities_of(*n, pairs);
-        let mut rng = SplitMix64(7);
+        let mut rng = SplitMix64::new(7);
         let mut perm: Vec<u32> = (0..*n).collect();
         for i in (1..perm.len()).rev() {
-            perm.swap(i, (rng.next() % (i as u64 + 1)) as usize);
+            perm.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize);
         }
         let moved: Vec<(u32, u32)> = pairs
             .iter()

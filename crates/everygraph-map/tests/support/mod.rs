@@ -14,28 +14,12 @@ use everygraph_map::egmap::{
     Anchor, EgmapError, Label, MapInfo, MapWriter, Metadata, Node, Region, RegionKind, TILE_PX,
     Tile, Values, ZoomRule, tile_id, tile_of_id,
 };
+use everygraph_oracle::rng::SplitMix64;
 
-/// `SplitMix64`: a fixed generator, so that every run builds the same maps.
-pub struct Rng(pub u64);
-
-impl Rng {
-    pub fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    pub fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    /// A value in `[lo, hi)`.
-    pub fn unit(&mut self, lo: f32, hi: f32) -> f32 {
-        let u = (self.next() >> 40) as f32 / (1_u64 << 24) as f32;
-        lo + (hi - lo) * u
-    }
+/// A value in `[lo, hi)` from 24 random bits of `rng`.
+pub fn between(rng: &mut SplitMix64, lo: f32, hi: f32) -> f32 {
+    let u = (rng.next_u64() >> 40) as f32 / (1_u64 << 24) as f32;
+    lo + (hi - lo) * u
 }
 
 pub const RULE: ZoomRule = ZoomRule {
@@ -118,7 +102,7 @@ pub fn sort_strings(tile: &mut Tile) {
 
 /// A random tile that passes § 4.3: every disc centred inside the tile, too small to
 /// cover it.
-pub fn random_tile(rng: &mut Rng, z: u8, regions: usize, nodes: usize) -> Tile {
+pub fn random_tile(rng: &mut SplitMix64, z: u8, regions: usize, nodes: usize) -> Tile {
     let n = 1_u32 << z;
     let (tx, ty) = (
         rng.below(u64::from(n)) as u32,
@@ -127,11 +111,11 @@ pub fn random_tile(rng: &mut Rng, z: u8, regions: usize, nodes: usize) -> Tile {
     let mut tile = Tile::new(z, tx, ty);
     tile.omitted.regions = rng.below(3);
     tile.omitted.region_nodes = rng.below(1000);
-    tile.omitted.nodes = rng.next() >> rng.below(64);
+    tile.omitted.nodes = rng.next_u64() >> rng.below(64);
     let w = 1.0 / n as f32;
-    let point = |rng: &mut Rng| {
-        let x = (tx as f32 + rng.unit(0.0, 1.0)) * w;
-        let y = (ty as f32 + rng.unit(0.0, 1.0)) * w;
+    let point = |rng: &mut SplitMix64| {
+        let x = (tx as f32 + between(rng, 0.0, 1.0)) * w;
+        let y = (ty as f32 + between(rng, 0.0, 1.0)) * w;
         (x.min((tx + 1) as f32 * w), y.min((ty + 1) as f32 * w))
     };
     let kinds = [
@@ -149,8 +133,8 @@ pub fn random_tile(rng: &mut Rng, z: u8, regions: usize, nodes: usize) -> Tile {
             id,
             x,
             y,
-            r: w * rng.unit(1e-6, 0.6),
-            nodes: 1 + (rng.next() >> 1),
+            r: w * between(rng, 1e-6, 0.6),
+            nodes: 1 + (rng.next_u64() >> 1),
             kind: kinds[rng.below(5) as usize],
             colour: rng.below(5) as u8,
             zmin: rng.below(u64::from(z) + 1) as u8,
@@ -170,9 +154,9 @@ pub fn random_tile(rng: &mut Rng, z: u8, regions: usize, nodes: usize) -> Tile {
             region: 1 + rng.below(5000) as u32,
             x,
             y,
-            r: w * rng.unit(1e-7, 0.05),
+            r: w * between(rng, 1e-7, 0.05),
             name: rng.below(strings) as u32,
-            degree: rng.next() >> rng.below(64),
+            degree: rng.next_u64() >> rng.below(64),
             colour: rng.below(5) as u8,
             zmin: rng.below(u64::from(z) + 1) as u8,
         });
@@ -252,17 +236,21 @@ struct Disc {
 /// A disc inside `(px, py, pr)` with radius `pr · f`, `f` in `[lo, hi)`: its centre is
 /// at most `0.99 (pr − r)` from the parent's, so containment (§ 3.5) holds after
 /// rounding.
-fn child(rng: &mut Rng, px: f32, py: f32, pr: f32, lo: f32, hi: f32) -> (f32, f32, f32) {
-    let r = pr * rng.unit(lo, hi);
+fn child(rng: &mut SplitMix64, px: f32, py: f32, pr: f32, lo: f32, hi: f32) -> (f32, f32, f32) {
+    let r = pr * between(rng, lo, hi);
     let room = (pr - r) * 0.7;
-    (px + rng.unit(-room, room), py + rng.unit(-room, room), r)
+    (
+        px + between(rng, -room, room),
+        py + between(rng, -room, room),
+        r,
+    )
 }
 
 /// A random map tree of nested discs (a super level, communities, subcommunities and
 /// one aggregate), its nodes, a random graph on them, and the tiles of zooms 0 to
 /// `zmax` placed by § 3.
 pub fn pyramid(seed: u64, zmax: u8) -> Pyramid {
-    let mut rng = Rng(seed);
+    let mut rng = SplitMix64::new(seed);
     // The tree in the order it is made; numbered breadth first below.
     let mut discs = vec![Disc {
         parent: 0,

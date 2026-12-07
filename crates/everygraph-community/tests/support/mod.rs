@@ -12,9 +12,7 @@
 
 use everygraph_community::hierarchy;
 use everygraph_core::{Memory, MemorySource};
-use everygraph_format::adjacency::encode;
-use everygraph_format::container::{Container, Kind, Provenance, Writer};
-use everygraph_format::identity;
+use everygraph_format::container::{Container, Provenance};
 use everygraph_format::verify::{Depth, Report, verify};
 use everygraph_kernels::edge_map::Raw;
 
@@ -22,31 +20,16 @@ use everygraph_kernels::edge_map::Raw;
 pub type Pairs = (u32, Vec<(u32, u32)>);
 
 /// The generator of `tests/references.py`.
-pub struct SplitMix64(pub u64);
-
-impl SplitMix64 {
-    pub fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// A float in [0, 1) from the top 53 bits of a draw: `unit` of the script.
-    pub fn unit(&mut self) -> f64 {
-        (self.next() >> 11) as f64 / (1_u64 << 53) as f64
-    }
-}
+pub use everygraph_oracle::rng::SplitMix64;
 
 pub fn planted(blocks: u32, size: u32, p_in: u64, p_out: u64, seed: u64) -> Pairs {
-    let mut rng = SplitMix64(seed);
+    let mut rng = SplitMix64::new(seed);
     let n = blocks * size;
     let mut edges = Vec::new();
     for u in 0..n {
         for v in u + 1..n {
             let p = if u / size == v / size { p_in } else { p_out };
-            if rng.next() % 1000 < p {
+            if rng.next_u64() % 1000 < p {
                 edges.push((u, v));
             }
         }
@@ -88,16 +71,16 @@ pub fn karate() -> Pairs {
 /// `blocks` blocks of `size` nodes: each node draws `d_in` neighbours in its block and
 /// `d_out` anywhere (repeats and loops dropped).
 pub fn sparse_planted(blocks: u32, size: u32, d_in: u32, d_out: u32, seed: u64) -> Pairs {
-    let mut rng = SplitMix64(seed);
+    let mut rng = SplitMix64::new(seed);
     let n = blocks * size;
     let mut edges = Vec::new();
     for u in 0..n {
         let block = u / size * size;
         for i in 0..d_in + d_out {
             let v = if i < d_in {
-                block + (rng.next() % u64::from(size)) as u32
+                block + (rng.next_u64() % u64::from(size)) as u32
             } else {
-                (rng.next() % u64::from(n)) as u32
+                (rng.next_u64() % u64::from(n)) as u32
             };
             if v != u {
                 edges.push((u, v));
@@ -120,7 +103,7 @@ pub fn weighted_planted(
     seed: u64,
     directed: bool,
 ) -> Weighted {
-    let mut rng = SplitMix64(seed);
+    let mut rng = SplitMix64::new(seed);
     let n = blocks * size;
     let (mut edges, mut weights) = (Vec::new(), Vec::new());
     for u in 0..n {
@@ -130,7 +113,7 @@ pub fn weighted_planted(
                 continue;
             }
             let inside = u / size == v / size;
-            if rng.next() % 1000 < if inside { p_in } else { p_out } {
+            if rng.next_u64() % 1000 < if inside { p_in } else { p_out } {
                 edges.push((u, v));
                 weights.push(if inside {
                     1.0 + 2.0 * rng.unit()
@@ -149,7 +132,7 @@ pub fn weighted_planted(
 
 /// `weighted` of the script.
 pub fn weighted((n, edges): Pairs, seed: u64) -> Weighted {
-    let mut rng = SplitMix64(seed);
+    let mut rng = SplitMix64::new(seed);
     let weights = edges.iter().map(|_| 0.5 + 4.0 * rng.unit()).collect();
     (n, edges, weights)
 }
@@ -221,7 +204,7 @@ impl Lists {
 /// per block of the next level, and so on. Each node draws `degrees[k]` neighbours in
 /// its block of level `k`, and `degrees[sizes.len()]` in the whole graph.
 pub fn nested(sizes: &[u32], degrees: &[u32], seed: u64) -> (u32, Vec<(u32, u32)>) {
-    let mut rng = SplitMix64(seed);
+    let mut rng = SplitMix64::new(seed);
     let n: u32 = sizes.iter().product();
     let mut pairs = Vec::new();
     for u in 0..n {
@@ -230,7 +213,7 @@ pub fn nested(sizes: &[u32], degrees: &[u32], seed: u64) -> (u32, Vec<(u32, u32)
             span = if k < sizes.len() { span * sizes[k] } else { n };
             let base = u / span * span;
             for _ in 0..d {
-                let v = base + (rng.next() % u64::from(span)) as u32;
+                let v = base + (rng.next_u64() % u64::from(span)) as u32;
                 if v != u {
                     pairs.push((u, v));
                 }

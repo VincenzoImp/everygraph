@@ -37,6 +37,7 @@ use everygraph_community::{Objective, Options, leiden};
 use everygraph_core::{
     Budget, ByteSink, ByteSource, Memory, MemoryKind, MemorySource, Reservation, par,
 };
+use everygraph_fixtures::file;
 use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::container::{
     Container, Kind as Section, ResultKey, Value, ValueType, Writer,
@@ -45,7 +46,7 @@ use everygraph_io::faults::{Faulty, Plan};
 use everygraph_kernels::edge_map::{Error, Settings};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
-use support::{Plain as Lists, about, checked, graph_file, nested, ring};
+use support::{Plain as Lists, about, checked, nested, ring};
 
 /// The tree with its children and the nodes of every region.
 struct View<'a> {
@@ -708,7 +709,7 @@ fn a_community_alone_gives_the_subtree_it_has_in_the_whole_map() {
 
 /// `lists` and the map tree of `t` in one committed file, and its key.
 fn stored(lists: &Lists, t: &MapTree, o: &MapOptions) -> (Vec<u8>, ResultKey) {
-    let mut w = graph_file(lists);
+    let mut w = file::undirected(&lists.offsets, &lists.targets);
     let key = map::key(w.graph_identity().unwrap(), o).unwrap();
     map::store(
         &mut w,
@@ -768,7 +769,10 @@ impl Read {
 #[test]
 fn a_stored_map_reads_back_the_tree_its_counts_and_its_siblings_and_verifies() {
     let memory = Memory::unlimited();
-    let id = graph_file(&graphs()[0].1).graph_identity().unwrap();
+    let first = &graphs()[0].1;
+    let id = file::undirected(&first.offsets, &first.targets)
+        .graph_identity()
+        .unwrap();
     let cpm = MapOptions {
         region_objective: Objective::Cpm,
         ..MapOptions::default()
@@ -1398,7 +1402,9 @@ fn a_failing_write_leaves_no_map_or_all_of_it() {
         ..MapOptions::default()
     };
     let (_, t) = tree(&lists, None, &o);
-    let base = graph_file(&lists).into_sink().into_inner();
+    let base = file::undirected(&lists.offsets, &lists.targets)
+        .into_sink()
+        .into_inner();
     let key = map::key(
         Container::open(MemorySource::new(&base[..]))
             .unwrap()

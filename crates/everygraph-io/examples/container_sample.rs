@@ -28,7 +28,10 @@
 //! ```
 
 #![forbid(unsafe_code)]
-#![allow(clippy::disallowed_methods, reason = "a sample program sizes its buffers directly")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a sample program sizes its buffers directly"
+)]
 
 #[path = "../tests/support/bytes.rs"]
 mod support;

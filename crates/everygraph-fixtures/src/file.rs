@@ -1,7 +1,23 @@
-/// A graph file holding `lists` as its undirected adjacency, loops kept.
-pub fn graph_file(lists: &Plain) -> Writer<Mem> {
-    let encoded = encode(&lists.offsets, &lists.targets).unwrap();
-    let mut w = Writer::create(Mem::default()).unwrap();
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! A graph file in memory, as a build writes it.
+
+use everygraph_core::{Memory, MemorySource};
+use everygraph_format::adjacency::encode;
+use everygraph_format::container::{Kind, Provenance, Writer};
+use everygraph_format::identity;
+
+/// A committed graph file in memory holding the lists `offsets`, `targets` as its
+/// undirected out-adjacency, loops kept, with the provenance and the identity a build
+/// records (`provenance/ingest`).
+///
+/// # Panics
+///
+/// If the lists do not encode.
+#[must_use]
+pub fn undirected(offsets: &[u64], targets: &[u32]) -> Writer<MemorySource<Vec<u8>>> {
+    let encoded = encode(offsets, targets).unwrap();
+    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
     let record = Provenance {
         engine: "everygraph test".into(),
         operation: "ingest".into(),
@@ -28,4 +44,3 @@ pub fn graph_file(lists: &Plain) -> Writer<Mem> {
     w.commit().unwrap();
     w
 }
-

@@ -16,7 +16,10 @@
 //! ```
 
 #![forbid(unsafe_code)]
-#![allow(clippy::disallowed_methods, reason = "a sample program sizes its buffers directly")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a sample program sizes its buffers directly"
+)]
 
 use std::fmt::Write as _;
 use std::io::Write as _;

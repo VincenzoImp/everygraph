@@ -140,8 +140,9 @@ GitHub project:
 - The pull request names a mutant or a seeded bug that the test kills.
 - No sleep and no wall-clock assertion.
 - It goes in its crate's one test binary (`tests/all/`, a module per file), takes its
-  size from `EVERYGRAPH_TIER` when it runs more than 10 s, and its graphs from
-  `everygraph-oracle` (CONTRIBUTING.md, "Tests").
+  size from `EVERYGRAPH_TIER` when it runs more than 10 s, its graphs from
+  `everygraph-oracle` and its stored graphs from `everygraph-fixtures` (CONTRIBUTING.md,
+  "Tests").
 - There is no cap on test lines, but a pull request with more test lines than product
   lines says why.
 

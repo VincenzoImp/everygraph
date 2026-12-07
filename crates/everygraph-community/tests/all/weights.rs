@@ -473,14 +473,14 @@ fn scaled_weights_give_the_same_bits() {
 #[test]
 fn weighted_results_do_not_depend_on_threads_chunks_sources_or_budgets() {
     let (n, edges) = sparse_planted(40, 250, 8, 2, 5);
-    let mut rng = SplitMix64(9);
+    let mut rng = SplitMix64::new(9);
     let wide: Vec<f64> = edges
         .iter()
-        .map(|_| f64::from_bits((1023 - 20 + rng.next() % 40) << 52 | rng.next() >> 12))
+        .map(|_| f64::from_bits((1023 - 20 + rng.next_u64() % 40) << 52 | rng.next_u64() >> 12))
         .collect();
     let single: Vec<f64> = edges
         .iter()
-        .map(|_| f64::from((1 + (rng.next() >> 40)) as f32 / 16_777_216.0))
+        .map(|_| f64::from((1 + (rng.next_u64() >> 40)) as f32 / 16_777_216.0))
         .collect();
     let arcs: Vec<(u32, u32)> = edges
         .iter()
@@ -708,12 +708,12 @@ fn bad_weights_and_options_are_refused() {
 #[test]
 fn nodes_whose_edges_weigh_zero_change_nothing() {
     let (n, edges, weights) = weighted_planted(8, 100, 120, 4, 1, false);
-    let mut rng = SplitMix64(17);
+    let mut rng = SplitMix64::new(17);
     let extra = 2000;
     let (mut more, mut zeros) = (edges.clone(), weights.clone());
     for x in n..n + extra {
         for _ in 0..3 {
-            more.push((x, (rng.next() % u64::from(n)) as u32));
+            more.push((x, (rng.next_u64() % u64::from(n)) as u32));
             zeros.push(0.0);
         }
     }
@@ -749,8 +749,11 @@ fn nodes_whose_edges_weigh_zero_change_nothing() {
 #[test]
 fn integer_weights_are_exact() {
     let (n, edges) = sparse_planted(10, 50, 6, 2, 8);
-    let mut rng = SplitMix64(3);
-    let counts: Vec<f64> = edges.iter().map(|_| (1 + rng.next() % 5) as f64).collect();
+    let mut rng = SplitMix64::new(3);
+    let counts: Vec<f64> = edges
+        .iter()
+        .map(|_| (1 + rng.next_u64() % 5) as f64)
+        .collect();
     let membership: Vec<u32> = (0..n).map(|v| v / 50).collect();
     let mut internal = vec![0_u64; 10];
     let mut volume = vec![0_u64; 10];
@@ -831,7 +834,7 @@ fn flow(
     back: f64,
     seed: u64,
 ) -> Weighted {
-    let mut rng = SplitMix64(seed);
+    let mut rng = SplitMix64::new(seed);
     let n = blocks * size;
     let (mut arcs, mut weights) = (Vec::new(), Vec::new());
     for u in 0..n {
@@ -840,7 +843,7 @@ fn flow(
                 continue;
             }
             let p = if u / size == v / size { p_in } else { p_out };
-            if rng.next() % 1000 < p {
+            if rng.next_u64() % 1000 < p {
                 arcs.push((u, v));
                 weights.push(if u < v { forward } else { back } * (1.0 + rng.unit()));
             }

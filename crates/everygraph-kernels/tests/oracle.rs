@@ -37,12 +37,11 @@
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use everygraph_core::{Budget, Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode, merge};
-use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
 use everygraph_kernels::edge_map::{
@@ -114,38 +113,17 @@ fn derived(which: Which, p: &Projection) -> Lists {
     expected
 }
 
-/// One adjacency in every storage the sources read.
+/// One adjacency in every storage the sources read, with its lists.
 struct Stored {
     lists: Lists,
-    index: AdjacencyIndex,
-    data: Vec<u8>,
-    map: MmapSource,
-    /// The data part, read by positional reads.
-    file: FileSource,
-    path: PathBuf,
-}
-
-impl Drop for Stored {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
+    stored: everygraph_fixtures::Stored,
 }
 
 fn store(lists: Lists) -> Stored {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kernels-oracle");
-    std::fs::create_dir_all(&dir).unwrap();
-    let k = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = dir.join(format!("{}-{k}.data", std::process::id()));
-    let encoded = encode(&lists.offsets, &lists.targets).unwrap();
-    std::fs::write(&path, &encoded.data).unwrap();
     Stored {
+        stored: everygraph_fixtures::Stored::new(&lists.offsets, &lists.targets, &dir),
         lists,
-        index: AdjacencyIndex::parse(&encoded.index).unwrap(),
-        data: encoded.data,
-        map: MmapSource::open(&path).unwrap(),
-        file: FileSource::open(&path).unwrap(),
-        path,
     }
 }
 
@@ -442,17 +420,15 @@ fn csr(s: &Stored) -> Result<Raw<'_>, String> {
 }
 
 fn mapped(s: &Stored) -> Result<Compressed<'_>, String> {
-    Compressed::mapped(&s.index, &s.map).map_err(|e| e.to_string())
+    Compressed::mapped(s.stored.index(), s.stored.map()).map_err(|e| e.to_string())
 }
 
 fn heap(s: &Stored) -> Result<Compressed<'_>, String> {
-    Adjacency::new(&s.index, &s.data)
-        .map(Compressed::new)
-        .map_err(|e| e.to_string())
+    Ok(Compressed::new(s.stored.adjacency()))
 }
 
 fn streamed(s: &Stored) -> Result<Compressed<'_>, String> {
-    Compressed::streamed(&s.index, &s.file, 0).map_err(|e| e.to_string())
+    Compressed::streamed(s.stored.index(), s.stored.file(), 0).map_err(|e| e.to_string())
 }
 
 /// One adjacency of a graph padded with what a view then removes: a padding node

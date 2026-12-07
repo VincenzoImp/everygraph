@@ -15,11 +15,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{AccessHint, ByteSource, Memory, ReadError};
-use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_io::{FileSource, MmapSource};
+use everygraph_io::FileSource;
 use everygraph_kernels::edge_map::{Compressed, Raw, Source};
 use everygraph_query::{Columns, Graph};
 
@@ -163,50 +162,27 @@ impl<S: ByteSource> ByteSource for Counted<S> {
     }
 }
 
-/// One adjacency in every storage the sources read.
+/// One adjacency in every storage the sources read, with its lists, its decoded form and
+/// a file that counts what is read from it.
 pub struct Stored {
     pub lists: Lists,
-    pub index: AdjacencyIndex,
-    pub data: Vec<u8>,
     pub raw: Raw<'static>,
-    map: MmapSource,
     pub file: Counted<FileSource>,
-    path: PathBuf,
-}
-
-impl Drop for Stored {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
+    stored: everygraph_fixtures::Stored,
 }
 
 impl Stored {
     pub fn new(lists: Lists) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("query");
-        std::fs::create_dir_all(&dir).unwrap();
-        let k = NEXT.fetch_add(1, Ordering::Relaxed);
-        let id = std::process::id();
-        let path = dir.join(format!("{id}-{k}.data"));
-        let encoded = encode(&lists.offsets, &lists.targets).unwrap();
-        std::fs::write(&path, &encoded.data).unwrap();
-        let index = AdjacencyIndex::parse(&encoded.index).unwrap();
-        let raw = Raw::decode(
-            &Adjacency::new(&index, &encoded.data).unwrap(),
-            &Memory::unlimited(),
-        )
-        .unwrap();
+        let stored = everygraph_fixtures::Stored::new(&lists.offsets, &lists.targets, &dir);
         Self {
-            lists,
-            index,
-            data: encoded.data,
-            raw,
-            map: MmapSource::open(&path).unwrap(),
+            raw: Raw::decode(&stored.adjacency(), &Memory::unlimited()).unwrap(),
             file: Counted {
-                inner: FileSource::open(&path).unwrap(),
+                inner: FileSource::open(stored.path()).unwrap(),
                 reads: AtomicU64::new(0),
             },
-            path,
+            lists,
+            stored,
         }
     }
 
@@ -225,16 +201,16 @@ impl Stored {
     }
 
     pub fn heap(&self) -> Compressed<'_> {
-        Compressed::new(Adjacency::new(&self.index, &self.data).unwrap())
+        Compressed::new(self.stored.adjacency())
     }
 
     pub fn mapped(&self) -> Compressed<'_> {
-        Compressed::mapped(&self.index, &self.map).unwrap()
+        Compressed::mapped(self.stored.index(), self.stored.map()).unwrap()
     }
 
     /// The compressed lists read through the file in the smallest window.
     pub fn streamed(&self) -> Compressed<'_> {
-        Compressed::streamed(&self.index, &self.file, 0).unwrap()
+        Compressed::streamed(self.stored.index(), &self.file, 0).unwrap()
     }
 }
 

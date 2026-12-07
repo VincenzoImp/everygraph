@@ -71,7 +71,10 @@
 // buffers directly.
 #![cfg_attr(
     test,
-    allow(clippy::disallowed_methods, reason = "unit tests size their buffers directly")
+    allow(
+        clippy::disallowed_methods,
+        reason = "unit tests size their buffers directly"
+    )
 )]
 
 #[cfg(feature = "faults")]

@@ -9,7 +9,10 @@
 //! Miri test: `cargo +nightly miri test -p everygraph-io --test page_blocks`.
 
 #![allow(unsafe_code)]
-#![allow(clippy::disallowed_methods, reason = "test code sizes its buffers directly")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test code sizes its buffers directly"
+)]
 
 use std::alloc::{Allocator, Layout};
 

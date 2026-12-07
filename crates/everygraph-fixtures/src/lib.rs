@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The test fixtures of Everygraph that need the format and I/O crates: [`stored`], one
+//! adjacency in every storage the sources read; [`file`], a graph file as a build writes
+//! it; and, with the feature `schema`, [`schema`], the JSON schemas of the docs.
+//!
+//! A development crate (`publish = false`). Graphs, corpora and random numbers come from
+//! `everygraph-oracle`, which stays below the format and I/O crates: their own tests use
+//! it, and its references must not depend on the code they check. A crate's
+//! `tests/support` holds only what is its own (CONTRIBUTING.md, "Tests").
+
+#![forbid(unsafe_code)]
+
+pub mod file;
+#[cfg(feature = "schema")]
+pub mod schema;
+pub mod stored;
+
+pub use stored::Stored;

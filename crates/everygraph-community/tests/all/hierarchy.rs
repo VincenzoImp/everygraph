@@ -34,11 +34,11 @@ use everygraph_community::{Communities, Options, leiden};
 use everygraph_core::{
     Budget, ByteSink, ByteSource, Memory, MemoryKind, MemorySource, Reservation, par,
 };
-use everygraph_format::adjacency::{IndexBuilder, append_record, encode, encode_events};
+use everygraph_fixtures::file;
+use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::container::{
     Container, ContainerError, Kind, Provenance, ResultKey, Writer,
 };
-use everygraph_format::identity;
 use everygraph_format::verify::{Depth, Report, verify};
 use everygraph_io::faults::{Faulty, Plan};
 use everygraph_kernels::edge_map::{Raw, Settings};
@@ -48,7 +48,6 @@ use everygraph_oracle::projection::Projection;
 use everygraph_oracle::reference;
 use std::sync::Arc;
 
-type Mem = MemorySource<Vec<u8>>;
 /// The entries of a quotient graph, `(a, b, weight)` with `a <= b`.
 type Edges = Vec<(u32, u32, u64)>;
 
@@ -98,37 +97,6 @@ impl Lists {
     }
 }
 
-/// A graph file holding `lists` as its undirected adjacency, loops kept.
-fn graph_file(lists: &Lists) -> Writer<Mem> {
-    let encoded = encode(&lists.offsets, &lists.targets).unwrap();
-    let mut w = Writer::create(Mem::default()).unwrap();
-    let record = Provenance {
-        engine: "everygraph test".into(),
-        operation: "ingest".into(),
-        parameters: [("directed", "false"), ("self_loops", "keep")]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
-        ..Provenance::default()
-    };
-    for (name, kind, bytes) in [
-        ("adjacency.out.index", Kind::ADJACENCY_INDEX, &encoded.index),
-        ("adjacency.out.data", Kind::ADJACENCY_DATA, &encoded.data),
-    ] {
-        w.add_section(name, kind, bytes, None).unwrap();
-    }
-    identity::seal(
-        &mut w,
-        "provenance/ingest",
-        record,
-        false,
-        &Memory::unlimited(),
-    )
-    .unwrap();
-    w.commit().unwrap();
-    w
-}
-
 fn about() -> Provenance {
     Provenance {
         engine: "everygraph test".into(),
@@ -138,7 +106,7 @@ fn about() -> Provenance {
 
 /// `lists` and the hierarchy of `c` in one committed file, and the hierarchy's key.
 fn stored(lists: &Lists, c: &Communities, o: &Options) -> (Vec<u8>, ResultKey) {
-    let mut w = graph_file(lists);
+    let mut w = file::undirected(&lists.offsets, &lists.targets);
     let key = hierarchy::key(w.graph_identity().unwrap(), o).unwrap();
     let memory = Memory::unlimited();
     store(
@@ -490,7 +458,7 @@ fn the_hierarchy_of_a_graph_without_edges_is_its_nodes() {
 fn communities_that_are_not_nested_partitions_are_refused() {
     let lists = Lists::from_pairs(4, &[(0, 1), (2, 3)]);
     let memory = Memory::unlimited();
-    let mut w = graph_file(&lists);
+    let mut w = file::undirected(&lists.offsets, &lists.targets);
     let key = ResultKey::new(w.graph_identity().unwrap(), "communities", 1, true).unwrap();
     for maps in [
         vec![&[1_u32, 0, 0, 1][..]],
@@ -660,7 +628,9 @@ fn check_finds_a_quotient_graph_with_its_entries_swapped_at_every_level() {
 fn a_quotient_too_heavy_to_sum_is_refused() {
     // One community of the path's four nodes, whose loop says 2^63 + 1 events.
     let lists = Lists::from_pairs(4, &[(0, 1), (1, 2), (2, 3)]);
-    let bytes = graph_file(&lists).into_sink().into_inner();
+    let bytes = file::undirected(&lists.offsets, &lists.targets)
+        .into_sink()
+        .into_inner();
     let heavy = BTreeMap::from([((0, 0), (1_u64 << 63) + 1)]);
     let mut w = Writer::update(MemorySource::new(bytes.clone())).unwrap();
     let k = ResultKey::new(w.graph_identity().unwrap(), "communities", 1, true)
@@ -793,7 +763,9 @@ fn a_failing_write_leaves_no_result_or_all_of_it() {
     let memory = Memory::unlimited();
     let o = Options::default();
     let c = leiden(&lists.csr(), &memory, Settings::default(), &o).unwrap();
-    let base = graph_file(&lists).into_sink().into_inner();
+    let base = file::undirected(&lists.offsets, &lists.targets)
+        .into_sink()
+        .into_inner();
     let key = hierarchy::key(
         Container::open(MemorySource::new(&base[..]))
             .unwrap()

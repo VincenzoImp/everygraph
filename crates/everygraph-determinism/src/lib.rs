@@ -32,20 +32,19 @@
 
 use std::fmt::Debug;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use everygraph_community::{Communities, EdgeWeights, Options, leiden, leiden_weighted};
-use everygraph_core::{Memory, ReadMode, ReadModes, par};
+use everygraph_core::{Memory, ReadMode, par};
 use everygraph_engine::run::{self, Call, Column, Lanes, RunError};
-use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_io::{FileRange, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
 use everygraph_kernels::operation::{Lists as Dispatched, Value};
 use everygraph_kernels::pagerank::{self, Eigenvector, PageRank};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
+use everygraph_oracle::rng::SplitMix64;
 use everygraph_oracle::tier::{TestTier, tier};
 
 /// Whether the whole grid runs: `EVERYGRAPH_TIER=release`.
@@ -191,32 +190,12 @@ pub fn same<T: PartialEq + Debug + Send>(
     first
 }
 
-/// A 64-bit generator for test data (`SplitMix64`).
-#[derive(Clone, Debug)]
-pub struct SplitMix(pub u64);
-
-impl SplitMix {
-    /// The next value.
-    pub fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// A value below `n`.
-    pub fn below(&mut self, n: u64) -> u64 {
-        self.next_u64() % n
-    }
-
-    /// A weight log-uniform over 2^-20 to 2^21: a random exponent and mantissa. Such
-    /// weights make a float sum depend on its order, where unit weights do not
-    /// (`docs/research/sota-numerics.md`, R15a).
-    pub fn wide_weight(&mut self) -> f64 {
-        let exponent = 1023 - 20 + self.below(41);
-        f64::from_bits(exponent << 52 | self.next_u64() >> 12)
-    }
+/// A weight log-uniform over 2^-20 to 2^21 from `rng`: a random exponent and mantissa.
+/// Such weights make a float sum depend on its order, where unit weights do not
+/// (`docs/research/sota-numerics.md`, R15a).
+pub fn wide_weight(rng: &mut SplitMix64) -> f64 {
+    let exponent = 1023 - 20 + rng.below(41);
+    f64::from_bits(exponent << 52 | rng.next_u64() >> 12)
 }
 
 /// Lists of an undirected graph: each pair in both lists, a kept loop once, and one
@@ -289,10 +268,10 @@ impl Lists {
 }
 
 /// `blocks` blocks of `size` nodes: each node draws `d_in` neighbours in its block and
-/// `d_out` anywhere, loops dropped. Weighted with [`SplitMix::wide_weight`].
+/// `d_out` anywhere, loops dropped. Weighted with [`wide_weight`].
 #[must_use]
 pub fn planted(blocks: u32, size: u32, d_in: u32, d_out: u32, seed: u64) -> Lists {
-    let mut rng = SplitMix(seed);
+    let mut rng = SplitMix64::new(seed);
     let n = blocks * size;
     let mut pairs = Vec::new();
     for u in 0..n {
@@ -303,7 +282,7 @@ pub fn planted(blocks: u32, size: u32, d_in: u32, d_out: u32, seed: u64) -> List
             } else {
                 rng.below(u64::from(n)) as u32
             };
-            let w = rng.wide_weight();
+            let w = wide_weight(&mut rng);
             if v != u {
                 pairs.push((u, v, w));
             }
@@ -336,6 +315,45 @@ pub fn corpus(step: usize) -> Vec<(String, Lists)> {
             )
         })
         .collect()
+}
+
+/// One graph in every storage the sources read (`everygraph_fixtures::Stored`), with its
+/// lists.
+pub struct Stored {
+    /// The lists.
+    pub lists: Lists,
+    stored: everygraph_fixtures::Stored,
+}
+
+impl Stored {
+    /// Writes the files under `dir`.
+    #[must_use]
+    pub fn new(lists: Lists, dir: &Path) -> Self {
+        let stored = everygraph_fixtures::Stored::new(&lists.offsets, &lists.targets, dir);
+        Self { lists, stored }
+    }
+
+    /// The source of `kind`.
+    #[must_use]
+    pub fn source(&self, kind: Kind) -> Any<'_> {
+        let (l, s) = (&self.lists, &self.stored);
+        match kind {
+            Kind::Raw => Any::Raw(Raw::new(&l.offsets, &l.targets).unwrap()),
+            Kind::Heap => Any::Compressed(Compressed::new(s.adjacency())),
+            Kind::Mapped => Any::Compressed(Compressed::mapped(s.index(), s.map()).unwrap()),
+            Kind::Buffered => self.stream(ReadMode::Buffered).0,
+            Kind::Direct => self.stream(ReadMode::Direct).0,
+        }
+    }
+
+    /// The stream of the file in `mode`, and the read mode it reads in: a stream that
+    /// cannot read direct reads buffered.
+    #[must_use]
+    pub fn stream(&self, mode: ReadMode) -> (Any<'_>, ReadMode) {
+        let (data, got) = self.stored.stream(mode);
+        let stream = Compressed::streamed(self.stored.index(), data, 0).unwrap();
+        (Any::Compressed(stream), got)
+    }
 }
 
 /// A source of any kind; [`with_source!`] runs code generic over [`Source`] on it.

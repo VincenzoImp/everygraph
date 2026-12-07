@@ -71,8 +71,13 @@ own.
   nightly run). A test of more than 10 s takes its size from
   `tier().pick(pr, nightly, release)`, smaller at `pr`; no other variable sets a size.
 - **Fixtures:** graphs, corpora and random numbers come from `everygraph-oracle`
-  (`corpus`, `generators`, `strategies`, `rng`); a crate's `tests/support` holds only
-  what is its own.
+  (`corpus`, `generators`, `strategies`, `rng`). What needs the format and I/O crates
+  comes from `everygraph-fixtures`: a graph in every storage the sources read
+  (`Stored`), a graph file as a build writes it (`file`), the JSON schemas of the docs
+  (`schema`). The oracle stays below the format and I/O crates, so that their tests can
+  use it and its references never depend on the code they check. A crate's
+  `tests/support` holds only what is its own; a helper that a second crate needs moves
+  to one of the two.
 
 ### Fuzzing
 
