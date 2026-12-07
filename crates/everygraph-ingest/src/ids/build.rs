@@ -1269,6 +1269,8 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         if st.keep.take().is_some() {
             pool.keeping -= 1;
             pool.invalid.merge(&std::mem::take(&mut st.invalid));
+            // The last room may be this one: for the threads that wait for it.
+            self.returned.notify_all();
         }
         while pool.keeping > 0 {
             pool = self
