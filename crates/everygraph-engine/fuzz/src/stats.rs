@@ -421,7 +421,13 @@ fn calls(file: Vec<u8>, case: &Case<'_>, truthful: bool, seen: &mut Outcome) -> 
 /// of its key: it depends on the graph.
 fn chosen(ops: &[Call], byte: u8) -> usize {
     let score = |op: &Call| {
-        let nodes: Vec<&str> = op.entry().params.iter().filter(|p| p.ty == Type::Node).map(|p| p.name).collect();
+        let nodes: Vec<&str> = op
+            .entry()
+            .params
+            .iter()
+            .filter(|p| p.ty == Type::Node)
+            .map(|p| p.name)
+            .collect();
         let mut key = format!("{byte} {}", op.name());
         for (name, value) in op.parameters() {
             if !nodes.contains(&name) {
