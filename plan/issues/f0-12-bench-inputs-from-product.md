@@ -10,9 +10,9 @@ labels: type:infra, area:bench, P2, risk:low, size:M
 **Design.** A spec input is a `.eg` file, or a raw CSR exported by `everygraph-bench` from a `.eg` with the product reader. Reference tools that need their own format get it from that export, as production benchmark suites prepare inputs from one canonical store (LDBC Graphalytics datagen, GAP's converter).
 
 **Acceptance criteria**
-- [ ] Every spec under `bench/specs/` names a `.eg` input or the bench export; none reads `glab-csr-v0`.
-- [ ] `everygraph-bench check` passes on every spec.
-- [ ] `lab/b1-core` is deleted; `lab/README.md` and every citation are updated (`docs/tools/check_adrs.py` passes).
-- [ ] The reference runs of `m3-12-perf-tracking` give the same result hashes as before on lj and orkut.
+- [x] Every spec under `bench/specs/` names a `.eg` input or the bench export; none reads `glab-csr-v0`.
+- [x] `everygraph-bench check` passes on every spec.
+- [x] `lab/b1-core` is deleted; `lab/README.md` and every citation are updated (`docs/tools/check_adrs.py` passes).
+- [x] The reference runs of `m3-12-perf-tracking` give the same result hashes as before on lj and orkut.
 
 **Depends on** {{#f0-09-lab}}

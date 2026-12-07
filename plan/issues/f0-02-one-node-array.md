@@ -26,12 +26,12 @@ labels: type:feature, area:engine, P0, risk:medium, size:L
 Not in this issue: removing the 2^27-node refusals and caps (`run.rs` l. 356–388 and the `#169` notes in `edge_map/`, `kcore.rs`, `view.rs`). They stay until {{#f1-03-node-array}}, which lifts them with tests above 2^27 nodes. No result changes here.
 
 **Acceptance criteria**
-- [ ] One per-node array type in `everygraph-core`; `rg 'struct Pieces|struct Column<T>|Vec<Atomic|SegVec::try_with_len' crates` finds no product use outside it (a `SegVec` stays only where a vector grows), and `NodeCells` holds no storage of its own (it stays as the branded view that loads a `Node` without a check, over a `NodeArray`)
-- [ ] The determinism grid and the oracle corpus give the same hashes as before
-- [ ] The plan's memory bound still holds against `Budget::peak` on the oracle corpus (`crates/everygraph-engine/tests/planner/`)
-- [ ] An interleaved A/B on union–find components and PageRank, orkut, 16 threads, before and after: the ratio and its interval in the pull request (exploratory). A slowdown is a finding with its cause, not a silent change
-- [ ] A wasm32 test crosses a segment boundary with a small segment size
-- [ ] Tier-2 review (unchecked indexing, atomics, memory accounting)
+- [x] One per-node array type in `everygraph-core`; `rg 'struct Pieces|struct Column<T>|Vec<Atomic|SegVec::try_with_len' crates` finds no product use outside it (a `SegVec` stays only where a vector grows), and `NodeCells` holds no storage of its own (it stays as the branded view that loads a `Node` without a check, over a `NodeArray`)
+- [x] The determinism grid and the oracle corpus give the same hashes as before
+- [x] The plan's memory bound still holds against `Budget::peak` on the oracle corpus (`crates/everygraph-engine/tests/planner/`)
+- [x] An interleaved A/B on union–find components and PageRank, orkut, 16 threads, before and after: the ratio and its interval in the pull request (exploratory). A slowdown is a finding with its cause, not a silent change
+- [x] A wasm32 test crosses a segment boundary with a small segment size
+- [x] Tier-2 review (unchecked indexing, atomics, memory accounting)
 
 **Slice 1** (`Part of #407`): `everygraph_core::NodeArray` (plain and atomic, the segment rule, first-touch `Placement`, a `usize` index, a parallel fill in the core's one `unsafe` module) and every per-node array of `everygraph-kernels` (the `Atomics` alias, SSSP's `bits`, BFS's `distance`, `parent` and seen bits, components' sizes and numbers, `NodeCells`' storage, `NodeSet`, SCC's `Pieces`, k-core, PageRank, degrees, a view's touched bits), the result columns of `run::Column` and their readers in `everygraph-py` and `everygraph-cli`, and the per-node bits of `everygraph-query`.
 

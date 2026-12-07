@@ -21,12 +21,12 @@ labels: type:feature, area:algorithms, P0, risk:medium, size:L
 Each kernel keeps its own rule (BFS's deterministic parent, SSSP's relaxation, k-core's degree updates) and drops the loop and the buckets around it. The other primitives of § 6.4 (public edge-balanced hub splitting, a deterministic group-by, sorted-list intersection) land with their second user ({{#m3-08-triangles}}, label propagation), not here.
 
 **Acceptance criteria**
-- [ ] BFS, SCC, SSSP and k-core use the frontier layer; `rg 'list_into' crates/everygraph-kernels/src --glob '!edge_map/*'` finds no kernel loop of its own
-- [ ] `rg 'Mutex<Option<' crates/everygraph-kernels/src crates/everygraph-community/src` finds nothing
-- [ ] One `unite` in the workspace
-- [ ] k-core and SSSP use the bucketing primitive; neither keeps buckets of its own (code read in the pull request)
-- [ ] The determinism grid and the oracle corpus give the same hashes as before, on every source and thread count
-- [ ] An interleaved A/B per ported kernel, before and after, orkut and twitter-sym at 16 threads (exploratory, ratios with intervals in the pull request); kernel lines before and after
-- [ ] Tier-2 review (kernels and parallel state)
+- [x] BFS, SCC, SSSP and k-core use the frontier layer; `rg 'list_into' crates/everygraph-kernels/src --glob '!edge_map/*'` finds no kernel loop of its own
+- [x] `rg 'Mutex<Option<' crates/everygraph-kernels/src crates/everygraph-community/src` finds nothing
+- [x] One `unite` in the workspace
+- [x] k-core and SSSP use the bucketing primitive; neither keeps buckets of its own (code read in the pull request)
+- [x] The determinism grid and the oracle corpus give the same hashes as before, on every source and thread count
+- [x] An interleaved A/B per ported kernel, before and after, orkut and twitter-sym at 16 threads (exploratory, ratios with intervals in the pull request); kernel lines before and after
+- [x] Tier-2 review (kernels and parallel state)
 
 **Depends on** {{#f0-01-sources}}, {{#f0-02-one-node-array}}

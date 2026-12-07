@@ -18,7 +18,7 @@ labels: type:infra, area:bench, P1, risk:low, size:S
 Code goes, and so do results that nothing cites. A result file or directory stays when `docs/FINDINGS.md`, an ADR, `docs/DESIGN.md`, an issue, a benchmark spec or the directory's own README cites it (the file or its directory); development runs, logs and screenshots that nothing cites are deleted (the repository holds only the present context; git history keeps the rest).
 
 **Acceptance criteria**
-- [ ] `lab/README.md` lists every directory with its outcome and, for deleted code, the commit
-- [ ] No `bench/specs/*.toml` runs a lab binary as the measured product; `everygraph-bench check` passes on every spec
-- [ ] Every FINDINGS citation of a `lab/…/results` path still resolves (a one-off script in the pull request)
-- [ ] Lines and bytes removed under `lab/`; every result file left is cited (a one-off script in the pull request)
+- [x] `lab/README.md` lists every directory with its outcome and, for deleted code, the commit
+- [x] No `bench/specs/*.toml` runs a lab binary as the measured product; `everygraph-bench check` passes on every spec
+- [x] Every FINDINGS citation of a `lab/…/results` path still resolves (a one-off script in the pull request)
+- [x] Lines and bytes removed under `lab/`; every result file left is cited (a one-off script in the pull request)

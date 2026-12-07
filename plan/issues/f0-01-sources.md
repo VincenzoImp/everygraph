@@ -23,9 +23,9 @@ Simplest form: no new behaviour. The same lists, in the same order, from every s
 **A fully resident stream costs what in memory costs.** With the whole data part in memory, the windowed backing still costs 1.22–1.65× of the mapped source on sk-2005 and europe-osm, and 1.15–1.44× on Friendster: a per-node cost of the stream path, largest at few entries per node (r11 G1, `docs/research/review-2026-12/r11-architecture/experiments/g1-generality.md` § 2, exploratory). With one compressed type, a window that lies in memory is decoded in place through the same per-list path as the memory backing, so the planner never pays that cost for data that is already in memory (ADR 0011).
 
 **Acceptance criteria**
-- [ ] `source.rs`, `compressed_stream.rs` and `view.rs` define three source types; `Stream` and its file-level code are gone (`rg '\bStream::new|RawCopy|Csr::new|CompressedStream' crates` finds nothing)
-- [ ] The determinism grid and the oracle's cross-source check give the same hashes as before, on every source and thread count (`crates/everygraph-determinism`, `crates/everygraph-oracle`)
-- [ ] The no-OOM suite's streamed operation runs the compressed stream (`crates/everygraph-memtest/src/ops.rs`)
-- [ ] An interleaved A/B, PageRank and WCC on orkut, sk-2005 and europe-osm at 16 threads: the compressed source with every window in memory against the memory backing; the same time within the A/B interval, or the gap recorded with its cause and an issue (exploratory, ratios with intervals in the pull request)
-- [ ] The pull request states source lines of `edge_map/` before and after
-- [ ] Tier-2 review (an `unsafe` trait and its implementations, CLAUDE.md § 4)
+- [x] `source.rs`, `compressed_stream.rs` and `view.rs` define three source types; `Stream` and its file-level code are gone (`rg '\bStream::new|RawCopy|Csr::new|CompressedStream' crates` finds nothing)
+- [x] The determinism grid and the oracle's cross-source check give the same hashes as before, on every source and thread count (`crates/everygraph-determinism`, `crates/everygraph-oracle`)
+- [x] The no-OOM suite's streamed operation runs the compressed stream (`crates/everygraph-memtest/src/ops.rs`)
+- [x] An interleaved A/B, PageRank and WCC on orkut, sk-2005 and europe-osm at 16 threads: the compressed source with every window in memory against the memory backing; the same time within the A/B interval, or the gap recorded with its cause and an issue (exploratory, ratios with intervals in the pull request)
+- [x] The pull request states source lines of `edge_map/` before and after
+- [x] Tier-2 review (an `unsafe` trait and its implementations, CLAUDE.md § 4)

@@ -13,10 +13,10 @@ labels: type:feature, area:community, P0, risk:low, size:S
 **Design.** This issue chooses no schedule. It removes only code that no schedule candidate uses; the schedule choice, and the removal of the schedule variants it rejects, are {{#f3-02-leiden-schedule}}'s. Apply one rule to each option: it stays if (a) a default uses it, (b) `docs/api-sketch.md` § 3.5 or the CLI exposes it, or (c) an open issue names it as an arm ({{#f3-02-leiden-schedule}}, {{#m4-12-performance-pass}}, {{#m4-05-quality-gates}}). Otherwise it is deleted, with its tests. A lab arm that needs a deleted variant runs from the commit that has it; the pull request names that commit. Options kept for (c) only are crate-private or behind a test-only feature, so they never become public API by accident.
 
 **Acceptance criteria**
-- [ ] A table in the pull request: each option, the rule (a), (b) or (c) that keeps it, or "deleted"
-- [ ] Deleted variants are gone from code and tests; the oracle and the Leiden tests pass; the determinism grid gives the same hashes for the default and every kept option
-- [ ] Options kept only for (c) are not in the public API (`cargo doc` of the crate does not list them)
-- [ ] Lines removed in the pull request
+- [x] A table in the pull request: each option, the rule (a), (b) or (c) that keeps it, or "deleted"
+- [x] Deleted variants are gone from code and tests; the oracle and the Leiden tests pass; the determinism grid gives the same hashes for the default and every kept option
+- [x] Options kept only for (c) are not in the public API (`cargo doc` of the crate does not list them)
+- [x] Lines removed in the pull request
 
 **Design reference.** `docs/api-sketch.md` § 3.5 (`communities()` parameters) and § 5.2 (CLI options). Nothing listed there is removed.
 

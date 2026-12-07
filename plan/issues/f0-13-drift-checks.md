@@ -13,7 +13,7 @@ labels: type:infra, area:foundations, P1, risk:low, size:S
 **Design.** Extend the existing checks, as production repositories do with link checkers and doc linters in CI: `check_adrs.py` (or a sibling tool in the docs workflow) also scans `crates/`, `tools/` and `bench/` for `TODO(#N)`, `#N` in string literals and `issues/N` links, and fails when N is closed and no open issue is named; a check fails when an open issue body under `plan/issues/` cites a line number in a source file (cite the item instead); a check compares the workflow files under `.github/workflows/` with the rows of CONTRIBUTING.md's CI tables.
 
 **Acceptance criteria**
-- [ ] Each of the three checks fails on a planted example and passes on main (tests or a demo in the PR).
-- [ ] The docs workflow runs them on every pull request.
+- [x] Each of the three checks fails on a planted example and passes on main (tests or a demo in the PR).
+- [x] The docs workflow runs them on every pull request.
 
 **Depends on** {{#f0-09-lab}}

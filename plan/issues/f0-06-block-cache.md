@@ -18,10 +18,10 @@ labels: type:feature, area:engine, P0, risk:low, size:S
 - A later random-access user (out-of-core Leiden, {{#m4-04-ooc-leiden}}; out-of-core queries) restores a cache only with an interleaved comparison at equal memory that shows fewer bytes read than per-phase `MADV_RANDOM`.
 
 **Acceptance criteria**
-- [ ] `rg 'BlockCache|ReadPool|ReadAhead|read_ahead' crates` finds nothing
-- [ ] The determinism grid and the oracle corpus give the same hashes on the remaining sources
-- [ ] ADR 0029 names the commit with the deleted code (a one-line amendment in the same pull request)
-- [ ] Lines removed per crate in the pull request
+- [x] `rg 'BlockCache|ReadPool|ReadAhead|read_ahead' crates` finds nothing
+- [x] The determinism grid and the oracle corpus give the same hashes on the remaining sources
+- [x] ADR 0029 names the commit with the deleted code (a one-line amendment in the same pull request)
+- [x] Lines removed per crate in the pull request
 
 **Design reference.** `read_ahead` is a public field of `everygraph_community::Options` only. `docs/api-sketch.md`, Python and the CLI do not show it, so nothing a user of the approved interfaces sees changes.
 

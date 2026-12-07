@@ -23,10 +23,10 @@ labels: type:infra, area:foundations, P0, risk:low, size:L
 One pull request per crate or a few crates together. Tools (bench, oracle plumbing, memtest) are out of scope.
 
 **Acceptance criteria**
-- [ ] For core, io, format and ingest (without `ids/`): the `missed.txt` of each run, each surviving mutant killed or explained
-- [ ] Test lines per crate before and after; tests removed and added, with the reason for each removal
-- [ ] No in-source test module above about 150 lines; no test helper defined twice (`rg` evidence in the pull request)
-- [ ] CI time of the pull-request workflow before and after (`gh run view`)
+- [x] For core, io, format and ingest (without `ids/`): the `missed.txt` of each run, each surviving mutant killed or explained
+- [x] Test lines per crate before and after; tests removed and added, with the reason for each removal
+- [x] No in-source test module above about 150 lines; no test helper defined twice (`rg` evidence in the pull request)
+- [x] CI time of the pull-request workflow before and after (`gh run view`)
 
 **Depends on** {{#f0-02-one-node-array}}, {{#f0-06-block-cache}}
 

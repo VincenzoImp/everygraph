@@ -26,12 +26,12 @@ The type rules of `kind.rs` (integers, hex, strings; `docs/spec/graph-semantics.
 **Result (2026-12-05).** The dictionary stays: the mapping by sorting wrote 82–111 bytes of scratch per edge against the dictionary's 22–58 and took longer in all 16 interleaved pairs (pair ratios 0.36–0.84, wide intervals; the sort arm untuned), and it cannot delete the stored dictionary that the `.eg` file holds (ADR 0008, amendment of 2026-12-05). The 1 GiB caps of `prefix.rs` and `table.rs` follow the segment rule. The mutation audit of `ids/` (1,874 mutants) moves to {{#f1-30-ids-mutation-audit}}; the per-worker tables' scratch (21–28 run records per distinct key) goes to {{#x-scale-01-ingest-at-scale}}.
 
 **Acceptance criteria**
-- [ ] The production-loader reading, with code references, in the pull request
-- [ ] The comparison table (time ratio with interval, peaks, scratch bytes, lines), exploratory, from interleaved runs; the commands in the pull request
-- [ ] The kept mapping gives byte-identical `.eg` files on the oracle corpus to today's (same ids), at 1 and 16 threads and two budgets
-- [ ] The other mapping is deleted; source lines of `ids/` before and after
-- [ ] ADR 0008 amended with the result
-- [ ] The fault-injection sweep of the dictionary build ({{#m2-29-fault-injection-io}}) still covers the kept code
-- [ ] Scratch bytes per edge of each arm stated against the scale path's requirement
-- [ ] The kept mapping builds above 2^26 keys: the prefix index of `ids/` still refuses above about 67 M keys (`MAX_ALLOCATION_BYTES` in `ingest/src/ids/prefix.rs` and `table.rs`, found by PR #551); a test ingests more keys than that limit allowed, under the counting allocator.
+- [x] The production-loader reading, with code references, in the pull request
+- [x] The comparison table (time ratio with interval, peaks, scratch bytes, lines), exploratory, from interleaved runs; the commands in the pull request
+- [x] The kept mapping gives byte-identical `.eg` files on the oracle corpus to today's (same ids), at 1 and 16 threads and two budgets
+- [x] The other mapping is deleted; source lines of `ids/` before and after
+- [x] ADR 0008 amended with the result
+- [x] The fault-injection sweep of the dictionary build ({{#m2-29-fault-injection-io}}) still covers the kept code
+- [x] Scratch bytes per edge of each arm stated against the scale path's requirement
+- [x] The kept mapping builds above 2^26 keys: the prefix index of `ids/` still refuses above about 67 M keys (`MAX_ALLOCATION_BYTES` in `ingest/src/ids/prefix.rs` and `table.rs`, found by PR #551); a test ingests more keys than that limit allowed, under the counting allocator.
 - A mutation audit of the kept `ids/` code: moved to {{#f1-30-ids-mutation-audit}}

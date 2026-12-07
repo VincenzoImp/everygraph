@@ -20,13 +20,13 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 - `docs/reports/F0.md` (CLAUDE.md § 10): each exit criterion of {{#f0-00-epic}} with its evidence; source and test lines per crate before and after F0 (`tools/count_lines.py`); what was deleted, what was kept and why.
 
 **Acceptance criteria**
-- [ ] No product code cites deleted lab code by a live path: `everygraph-kernels/src/proof.rs`, `everygraph-format/src/adjacency/svb.rs`, `everygraph-community/src/map/upper.rs` and `everygraph-community/examples/map_bench.rs` cite it as `79446ebc88b2:<path>` or no longer need it.
-- [ ] `cargo machete` reports nothing for product crates; its output in the pull request
-- [ ] `cargo machete` runs in the pull-request CI and fails on an unused dependency (a CI run on a branch that adds one, linked)
-- [ ] The unused-public-item check reports nothing, or each item has a named caller
-- [ ] No `TODO(#416)` left
-- [ ] The counting allocator shows no heap outside the ledger that grows with threads on a direct-read scan and a direct-write ingest, at 1 and 16 threads (the direct-I/O buffers are 1 MiB per thread for reads and 1 MiB per write; second review of PR #546); a budget too small for them is refused before the run with the smallest budget.
-- [ ] The simplification table, with an issue for each change not made here
-- [ ] `docs/reports/F0.md` merged
+- [x] No product code cites deleted lab code by a live path: `everygraph-kernels/src/proof.rs`, `everygraph-format/src/adjacency/svb.rs`, `everygraph-community/src/map/upper.rs` and `everygraph-community/examples/map_bench.rs` cite it as `79446ebc88b2:<path>` or no longer need it.
+- [x] `cargo machete` reports nothing for product crates; its output in the pull request
+- [x] `cargo machete` runs in the pull-request CI and fails on an unused dependency (a CI run on a branch that adds one, linked)
+- [x] The unused-public-item check reports nothing, or each item has a named caller
+- [x] No `TODO(#416)` left
+- [x] The counting allocator shows no heap outside the ledger that grows with threads on a direct-read scan and a direct-write ingest, at 1 and 16 threads (the direct-I/O buffers are 1 MiB per thread for reads and 1 MiB per write; second review of PR #546); a budget too small for them is refused before the run with the smallest budget.
+- [x] The simplification table, with an issue for each change not made here
+- [x] `docs/reports/F0.md` merged
 
 **Depends on** {{#f0-01-sources}}, {{#f0-02-one-node-array}}, {{#f0-03-planner-time-model}}, {{#f0-04-engine-crate}}, {{#f0-05-frontier-primitive}}, {{#f0-06-block-cache}}, {{#f0-08-leiden-variants}}, {{#f0-09-lab}}, {{#f0-10-tests}}

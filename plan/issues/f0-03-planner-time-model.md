@@ -18,9 +18,9 @@ labels: type:feature, area:engine, P0, risk:low, size:M
 **Design.** Delete, do not replace. What the planner chooses from counts stays: memory feasibility, thread count by tasks (`cost::threads`), the regime by what fits. The raw tier is built only when an expert override asks for it, until {{#f1-07-planner-v2}} decides it from rates measured during the run. The storage-kind guess is deleted; the free-space query stays if a caller uses it. Free space written as 0 when not known is a defect fixed by {{#f1-10-defects}}.
 
 **Acceptance criteria**
-- [ ] `rg 'seconds|PER_ENTRY|SPEEDUP|BYTES_PER_SECOND|StorageKind|break_even' crates/everygraph-kernels crates/everygraph-io crates/everygraph-core crates/everygraph-py crates/everygraph-cli` finds no time-model code
-- [ ] `tests/planner/`: the memory bound still holds against `Budget::peak` on the oracle corpus; the tests of predicted seconds are removed
-- [ ] Every plan is unchanged except the raw tier (now only on request) and the removed fields: a test compares regime, threads and peak on the oracle corpus before and after
-- [ ] The plan's text and machine-readable forms match `docs/ux-contract.md` § 3.2, § 3.3 and § 3.6 and `docs/api-sketch.md` § 3.9, which already show no predicted seconds (the `design/DECISIONS.md` row of 2026-11-30): a snapshot test of both forms
+- [x] `rg 'seconds|PER_ENTRY|SPEEDUP|BYTES_PER_SECOND|StorageKind|break_even' crates/everygraph-kernels crates/everygraph-io crates/everygraph-core crates/everygraph-py crates/everygraph-cli` finds no time-model code
+- [x] `tests/planner/`: the memory bound still holds against `Budget::peak` on the oracle corpus; the tests of predicted seconds are removed
+- [x] Every plan is unchanged except the raw tier (now only on request) and the removed fields: a test compares regime, threads and peak on the oracle corpus before and after
+- [x] The plan's text and machine-readable forms match `docs/ux-contract.md` § 3.2, § 3.3 and § 3.6 and `docs/api-sketch.md` § 3.9, which already show no predicted seconds (the `design/DECISIONS.md` row of 2026-11-30): a snapshot test of both forms
 
 **Design reference.** `docs/ux-contract.md` § 3 (fields and text form of a plan), `docs/api-sketch.md` § 3.9 (`Plan`), `design/preview/cli.md` (the plan block). Only the seconds go; every other field keeps its approved form.

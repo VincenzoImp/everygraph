@@ -22,6 +22,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - [ ] The properties of G-5 to G-9 hold on recorded streams (percentages never fall, never 100 before the final event, no time left before G-7's thresholds or with no total), and the renderer's redraws follow G-10 under a fake clock.
 - [ ] P-3 by counted work: with a fake registry entry just under and just over `B_PLAN`, no plan block and no progress, respectively both (the P-3 test of § 8); `LONG_SECONDS` and `T_PLAN` are gone.
 - [ ] SIGINT during a long `run` and a `KeyboardInterrupt` during a long Python call give the stop block and exit status 130 (C-6, C-7); the graph object still answers a query afterwards.
+- [ ] The harness measures the 2 s stop bound of C-4 on the tier-1 datasets on an idle machine: a bench spec records `stop_seconds` for a long `run` and a long ingest stopped at a random point, and `docs/FINDINGS.md` cites the result file (from m0-03-bench-harness, #4)
 
 **Design reference.** `docs/ux-contract.md` § 4, § 5, P-3, C-4 to C-7; `design/preview/style/terminal.html` and `notebook.html` (the running line and the stop block).
 

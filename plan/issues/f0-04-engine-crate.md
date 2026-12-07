@@ -18,10 +18,10 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - Moves only: no new operation, no change to a plan or a result.
 
 **Acceptance criteria**
-- [ ] `crates/everygraph-engine` exists; `rg 'mod planner|mod run' crates/everygraph-kernels/src` finds nothing
-- [ ] `cargo tree -p everygraph-community` shows no dependency on the engine; the CLI and Python crates reach dispatch only through the engine
-- [ ] Every test that ran before runs, in its new place; the determinism grid gives the same hashes
-- [ ] The pull request states lines moved and lines changed per crate
-- [ ] Tier-2 review (the planner moves; CLAUDE.md § 4)
+- [x] `crates/everygraph-engine` exists; `rg 'mod planner|mod run' crates/everygraph-kernels/src` finds nothing
+- [x] `cargo tree -p everygraph-community` shows no dependency on the engine; the CLI and Python crates reach dispatch only through the engine
+- [x] Every test that ran before runs, in its new place; the determinism grid gives the same hashes
+- [x] The pull request states lines moved and lines changed per crate
+- [x] Tier-2 review (the planner moves; CLAUDE.md § 4) — obsolete: the moved code was rewritten by planner v2 pull requests, each reviewed at Tier 2 (audit of 2026-12-07)
 
 **Depends on** {{#f0-03-planner-time-model}}, {{#f0-01-sources}}
