@@ -10,7 +10,7 @@ labels: type:infra, area:foundations, P1, risk:low, size:M
 **Design.** Production Rust projects (rustc, Bevy, Zed) gather integration tests into one binary per crate. Each change is measured before and after on `tools/gate.sh full` (wall time, on this machine, exploratory) and on the CI job times of a push to `dev`.
 - [x] One integration-test binary per crate (`tests/all/main.rs` with modules), first for `io`, `format`, `ingest`, `kernels` and `core`. A file keeps its own binary when it sets `#[global_allocator]` or is selected by name in `ci.yml`, `tools/` or `.config/nextest.toml`. Check: the same test count in `cargo nextest list` (PR #789: 112 → 49 binaries, 1,345 tests unchanged)
 - [x] One switch `EVERYGRAPH_TIER=pr|nightly|release` in place of today's size switches: the tests over 10 s run at small size in the local gate and at full size on the `dev` batch, before `main` moves (PR #789; seven tests still over 30 s at `pr`, listed in its body)
-- [ ] One fixture crate for the corpus, the stored-graph fixture and the generator, in place of the test-side copies
+- [x] One fixture crate for the corpus, the stored-graph fixture and the generator, in place of the test-side copies (PR #790: `everygraph-fixtures` for what needs format and io; the corpus and generators stay in `everygraph-oracle`, so its references do not depend on the code they check)
 - [ ] Duplicate tests removed: the same-bits property is tested at five levels; a duplicate goes only when a mutant or seeded bug that it kills is also killed by the test that stays
 
 **Acceptance criteria**
