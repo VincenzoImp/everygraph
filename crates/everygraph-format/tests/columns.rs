@@ -1249,6 +1249,48 @@ fn the_writer_refuses_what_breaks_the_spec() {
     ));
 }
 
+/// Each record batch message starts where the body before it ends: the continuation
+/// marker, then the length up to its body, which starts at the first page after the
+/// message's metadata (spec § 3), less than two pages after the message starts. Bodies
+/// of every length up to a page, in steps of 8 bytes, end at every place a message can
+/// start.
+#[test]
+fn each_batch_body_starts_at_the_first_page_after_its_metadata() {
+    let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+    let widths: Vec<u32> = (8..=4096).step_by(8).collect();
+    for &width in &widths {
+        let name = width.to_string();
+        let spec = ColumnSpec {
+            batch_rows: 1,
+            ..ColumnSpec::new(&name, ColumnType::FixedSizeBinary(width), 2)
+        };
+        let bytes = vec![0xA5_u8; 2 * width as usize];
+        write_column(&mut w, "t", &spec, Values::Bytes(&bytes), None).unwrap();
+    }
+    let file = commit(w);
+    for width in widths {
+        let (column, layout, _) = sections(&file, "t", &width.to_string());
+        let layout = ColumnLayout::parse(&layout).unwrap();
+        let batches = layout.batches();
+        assert_eq!(batches.len(), 2);
+        for pair in batches.windows(2) {
+            let at = usize::try_from(pair[0].values.end.next_multiple_of(8)).unwrap();
+            let body = pair[1].values.start;
+            let length = i32::from_le_bytes(column[at + 4..at + 8].try_into().unwrap());
+            assert_eq!(column[at..at + 4], [0xFF; 4], "width {width}");
+            assert_eq!(
+                at as u64 + 8 + u64::try_from(length).unwrap(),
+                body,
+                "width {width}"
+            );
+            assert!(
+                body.is_multiple_of(4096) && body - (at as u64) < 8192,
+                "width {width}"
+            );
+        }
+    }
+}
+
 /// A statistics range is a pair of canonical values in order (§ 5): a minimum above the
 /// maximum, a NaN or a −0.0 at either end is refused, the range as written is read.
 #[test]
