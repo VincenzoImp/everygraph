@@ -210,18 +210,20 @@ is written next to it and nothing more:
 
 | What is checked | By | What it does not cover |
 |---|---|---|
-| Named items of `std` that reach the file system (`std::fs`, the querying methods of `Path`), threads, the clock (`now` and `elapsed`), the environment, the process, the network (sockets, name resolution) and the standard streams (including `println!` and friends) | `crates/everygraph-core/clippy.toml`, through `disallowed_types`, `disallowed_methods` and `disallowed_macros` | An item that is not on the list. Clippy cannot disallow a module, so the list is kept by hand |
+| Named items of `std` that reach the file system (`std::fs`, the querying methods of `Path`), threads, the clock (`now` and `elapsed`), the environment, the process, the network (sockets, name resolution) and the standard streams (including `println!` and friends) | The portability list of `tools/lints.toml`, written into the `clippy.toml` of each crate that takes it, through `disallowed_types`, `disallowed_methods` and `disallowed_macros` | An item that is not on the list. Clippy cannot disallow a module, so the list is kept by hand |
 | That those lints cannot be switched off | `#![forbid(…)]` at the crate root: an inner `#[allow]` or `#[expect]`, also of a group such as `clippy::all`, is error E0453 under clippy | Removing the `forbid` line — next row |
 | That the `forbid` line is present in every crate root of the core, that every entry of `clippy.toml` names something (clippy only warns about an entry it cannot resolve, and `-D warnings` does not make that an error), that code is compiled only under conditions the lint runs cover (`test`, `feature = "parallel"`, `target_pointer_width`), and that every dependency, direct or transitive, normal or build, is on an allow-list | `tools/check_core_portability.py` | Code pulled in from outside the crate directory with `include!` or `#[path]` |
 | Anything under `std::os`, and dependencies that do not compile for the target | `cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features` | Everything that compiles for wasm32 and fails when called: all of the rows above |
 | System calls and foreign functions declared in the crate itself | `#![deny(unsafe_code)]` at the crate root (an `unsafe extern` block is rejected too); `tools/check_core_portability.py` checks that the line stays, that only `src/node_array/fill.rs` allows `unsafe` (`CONTRIBUTING.md`, "`unsafe`") and that no file declares or exports a foreign function | A foreign declaration the script's pattern does not match |
 
 The rule is enforced in full for `everygraph-core` only. Clippy reads the `clippy.toml`
-nearest to the crate it checks, so the core's lists apply to no other crate.
-`everygraph-format` keeps a copy of them in its own `clippy.toml` and forbids the lints
-at its root; the script and the canary do not check that copy, and its dependencies are
-checked only by the wasm32 builds and by review. The lists do not apply to `everygraph-io`
-(`CONTRIBUTING.md`, "Crates").
+nearest to the crate it checks, so `tools/lints.py` writes the same portability list into
+the `clippy.toml` of every crate that builds for wasm32 (format, ingest, kernels, engine,
+community, map, query), and `tools/lints.py --check` fails when a copy differs. Their
+roots forbid the lints, except ingest, whose module `native` (a feature wasm32 builds
+leave out) is allowed with its reason. The canary probes each of these crates. The script
+does not check them, and their dependencies are checked only by the wasm32 builds and by
+review. The list does not apply to `everygraph-io` (`CONTRIBUTING.md`, "Crates").
 
 ## The allocation rule
 
@@ -238,22 +240,24 @@ abort. A plan adds up the sizes first (`NodeArray::<T>::bytes_for` and `SegVec::
 kernel is refused before it allocates anything.
 
 In the kernel crates (`everygraph-kernels`, `everygraph-engine`, `everygraph-community`,
-`everygraph-map`, `everygraph-query`) a `clippy.toml` disallows the ways of sizing a buffer directly —
+`everygraph-map`, `everygraph-query`) and in `everygraph-io`, the allocation list of
+`tools/lints.toml` disallows the ways of sizing a buffer directly —
 `Vec::with_capacity`, `reserve`, `resize`, `vec![x; n]`, `HashMap::with_capacity` and
-the like — and each crate root forbids the lint, so it cannot be allowed locally. The
-five lists are identical; `tools/check_portability_canary.py` checks that each still
+the like. Each kernel crate root forbids the lint, so it cannot be allowed locally; io
+allows it in its fault injection and in one function that copies a result column into
+an Arrow array. `tools/check_portability_canary.py` checks that each crate still
 catches every entry. What no lint sees: growth through `push`, `extend`, `collect` and
 `clone`. Small vectors use those; a large one is a review finding, and what catches it
 is a counting global allocator in the kernel tests that asserts heap bytes ≤
-`Budget::used()` plus a fixed slack (#53). `everygraph-ingest` and `everygraph-format` have
-code but not yet this `clippy.toml`; the shared lint configuration (#166) adds it.
+`Budget::used()` plus a fixed slack (#53). `everygraph-ingest` and `everygraph-format`
+do not take the list yet: about 200 places in them size a buffer directly.
 
 ## The numerics rule
 
 | What is checked | By |
 |---|---|
-| No std transcendental (`sin`, `exp`, `ln`, `powf`, `powi`, … on `f64` and `f32`), no `libm::pow`, and no `rand`, `getrandom` or `fastrand` generator in a crate that produces results; use `everygraph_core::math` and `everygraph_core::rng` | The same list in the `clippy.toml` of the core, the format and the four kernel crates, and in the root `clippy.toml`, which every other crate without a `clippy.toml` of its own reads. `tools/numerics_lint.py` writes the seven copies, and its `--check` (in the lint job) fails if one differs. The canary probes every product crate. The harness has its own empty `clippy.toml`: its statistics are not results |
+| No std transcendental (`sin`, `exp`, `ln`, `powf`, `powi`, … on `f64` and `f32`), no `libm::pow`, and no `rand`, `getrandom` or `fastrand` generator in a crate that produces results; use `everygraph_core::math` and `everygraph_core::rng` | The numerics list of `tools/lints.toml`, in the `clippy.toml` of every product crate that has one and in the root `clippy.toml`, which every other crate without a `clippy.toml` of its own reads. `tools/lints.py` writes the copies, and its `--check` (in the lint job) fails if one differs. The canary probes every product crate. The harness has its own `clippy.toml` without lists: its statistics are not results |
 | No `rand` except through proptest, no `getrandom` except through `rand_core` and TLS, no `fastrand` | `deny.toml` |
-| No float reduced by the edge-map framework's blocks: no `impl Reduce for` a type that holds `f32` or `f64` in a product crate; a float total goes through `ExactSum` | `tools/numerics_lint.py --check`, by a scan of the sources (the rule is in `everygraph_kernels::edge_map`, "Determinism") |
+| No float reduced by the edge-map framework's blocks: no `impl Reduce for` a type that holds `f32` or `f64` in a product crate; a float total goes through `ExactSum` | `tools/lints.py --check`, by a scan of the sources (the rule is in `everygraph_kernels::edge_map`, "Determinism") |
 | A result does not depend on the thread count, chunking, source or repetition; the edge-map reduction and `par::map_ranges` add in their specified order | `crates/everygraph-determinism` (weighted graphs with weights over 2^-20 to 2^21; order probes, R15b), sampled on every pull request, in full in `determinism.yml` |
 | The pinned functions, `sqrt`, `mul_add`, `ExactSum` and the generator give the same bits on x86-64, i686, aarch64, macOS, Windows and wasm32 | `crates/everygraph-core/tests/all/numerics_golden.rs` in every test run of the core, and in Node through `tools/check_wasm_toy.py` |

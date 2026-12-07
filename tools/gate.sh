@@ -179,7 +179,7 @@ s fast lint clippy-format-i686 cargo clippy -p everygraph-format --target i686-u
 s fast lint clippy-kernels-i686 cargo clippy -p everygraph-kernels --target i686-unknown-linux-gnu --all-targets --locked -- -D warnings
 s fast lint clippy-engine-i686 cargo clippy -p everygraph-engine --target i686-unknown-linux-gnu --all-targets --locked -- -D warnings
 s fast lint portability python3 tools/check_core_portability.py
-s fast lint numerics-lint python3 tools/numerics_lint.py --check
+s fast lint lint-lists python3 tools/lints.py --check
 s fast lint deny cargo deny --locked check
 s fast lint machete cargo machete crates tools bench/references
 s fast lint doc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked

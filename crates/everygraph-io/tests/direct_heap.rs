@@ -6,6 +6,7 @@
 //! the binary holds one test, so that no other test allocates meanwhile.
 
 #![forbid(unsafe_code)]
+#![allow(clippy::disallowed_methods, reason = "test code sizes its buffers directly")]
 
 #[path = "support/scratch.rs"]
 mod scratch_dir;

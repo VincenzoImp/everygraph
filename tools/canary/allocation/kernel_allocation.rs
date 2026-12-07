@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //
-// Probe: buffers sized outside the memory budget, in a kernel crate (issue #31).
+// Probe: buffers sized outside the memory budget, in a crate under the allocation
+// list (issue #31), with its shared message.
 //
 // check: clippy
-// crates: everygraph-kernels everygraph-engine everygraph-community everygraph-map everygraph-query
+// crates: everygraph-kernels everygraph-engine everygraph-community everygraph-map everygraph-query everygraph-io
 // expect: use of a disallowed method `std::vec::Vec::with_capacity`
 // expect: use of a disallowed method `std::vec::Vec::reserve`
 // expect: use of a disallowed method `std::vec::Vec::reserve_exact`
@@ -35,6 +36,7 @@
 // expect: use of a disallowed method `std::boxed::Box::new_zeroed_slice`
 // expect: use of a disallowed method `slice::to_vec`
 // expect: use of a disallowed method `slice::repeat`
+// expect: copies a slice outside the memory budget: `SegVec::try_extend_from_slice`
 
 //! Allocation canary probe (never part of a build of the real crate).
 

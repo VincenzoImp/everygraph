@@ -4,6 +4,7 @@
 // is error E0453 under clippy (plain `cargo build` accepts it).
 //
 // check: clippy
+// crates: everygraph-core everygraph-format everygraph-kernels everygraph-engine everygraph-community everygraph-map everygraph-query
 // expect: error[E0453]: allow(clippy::disallowed_methods) incompatible with previous forbid
 
 //! Portability canary probe (never part of a build of the real crate).

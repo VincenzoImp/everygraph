@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Names of the reference libraries and algorithms are words in this crate's docs, not
-# code. ".." keeps clippy's default list.
+# Written by tools/lints.py from tools/lints.toml: edit the lists there, then run it.
+# No lists: present so that the root clippy.toml does not apply.
+
 doc-valid-idents = ["NetworkX", "PageRank", "SplitMix64", "LEB128", ".."]

@@ -13,6 +13,12 @@
 //! --test heap_peak -- --ignored`.
 
 #![cfg(unix)]
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "test code: files, processes and the environment"
+)]
 
 mod support;
 

@@ -67,7 +67,18 @@
 //! the allocator behind [`PAGES`], anonymous maps and their unmaps. `heap`: the global
 //! allocator [`Heap`].
 
+// The allocation list of `clippy.toml` holds for the crate's own code; tests size their
+// buffers directly.
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "unit tests size their buffers directly")
+)]
+
 #[cfg(feature = "faults")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "fault injection for tests, never in a shipped build"
+)]
 pub mod faults;
 pub mod sink;
 #[cfg(feature = "tables")]

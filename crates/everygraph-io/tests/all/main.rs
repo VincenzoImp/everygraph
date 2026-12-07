@@ -2,6 +2,7 @@
 
 //! The integration tests of `everygraph-io`, one module a file, in one binary
 //! (CONTRIBUTING.md, "Tests").
+#![allow(clippy::disallowed_methods, reason = "test code sizes its buffers directly")]
 
 #[path = "../support/bytes.rs"]
 mod bytes;

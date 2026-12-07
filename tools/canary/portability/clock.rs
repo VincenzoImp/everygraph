@@ -3,6 +3,7 @@
 // Probe: clock reads, which panic on wasm32-unknown-unknown.
 //
 // check: clippy
+// crates: everygraph-core everygraph-format everygraph-ingest everygraph-kernels everygraph-engine everygraph-community everygraph-map everygraph-query
 // expect: use of a disallowed method `std::time::Instant::now`
 // expect: use of a disallowed method `std::time::SystemTime::elapsed`
 
