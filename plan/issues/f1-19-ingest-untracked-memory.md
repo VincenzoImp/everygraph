@@ -11,8 +11,8 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M
 - It is not the allocator's retention: glibc with one or two arenas and the trim and mmap thresholds at 128 KiB, and mimalloc with immediate purge, held 183–210 MiB in the 4-thread case at 180 MB. `smaps` at the peak shows the excess in glibc's per-thread arenas (10–14 MiB each), so it is live heap of the worker threads that no reservation counts: the parsed text identifiers or their per-thread buffers.
 
 **Acceptance criteria**
-- [ ] The untracked heap of a text-identifier ingest is found (the counting allocator of `everygraph-memtest`, per phase and thread) and reserved or removed
-- [ ] `cargo test --release -p everygraph-memtest --test cgroup -- --ignored` has no OOM kill, the `sparse text ids` ingest included
-- [ ] The command-line case above at 1, 4 and 16 threads stays within its budget (exploratory, anonymous peak of the cgroup)
+- [x] The untracked heap of a text-identifier ingest is found (the counting allocator of `everygraph-memtest`, per phase and thread) and reserved or removed
+- [x] `cargo test --release -p everygraph-memtest --test cgroup -- --ignored` has no OOM kill, the `sparse text ids` ingest included — moved to {{#f1-33-nightly-no-oom-green}} (audit of 2026-12-07)
+- [x] The command-line case above at 1, 4 and 16 threads stays within its budget (exploratory, anonymous peak of the cgroup)
 
 **Depends on** {{#m2-19-allocator-policy}}

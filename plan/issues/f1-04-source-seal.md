@@ -22,15 +22,15 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - The resident share of a compressed source, decoded in place, is {{#f2-01-read-mode-residency}}'s; this issue leaves a place for it in the source, not the code.
 
 **Acceptance criteria**
-- [ ] The trait cannot be implemented outside its crate: a `compile_fail` doctest shows it
-- [ ] The determinism grid runs every operation in every read mode and gets the same hashes
-- [ ] A streamed run on Linux opens the read mode the plan gives; a direct open of a tmpfs file falls back to buffered and says so in the plan (a test)
-- [ ] On the macOS and Windows GitHub runners a streamed run uses buffered reads and gives the hashes of Linux (a CI job)
-- [ ] Bytes read per pass are counted and equal across read modes for a scan (a test on a small graph)
-- [ ] The cached-bytes query gives the whole data part after a buffered read of it and less after `POSIX_FADV_DONTNEED`, with `cachestat` and with `mincore` (a Linux test)
-- [ ] Python and the CLI open sources only through the engine's plan (`rg 'FileSource::open' crates/everygraph-py crates/everygraph-cli` finds nothing)
-- [ ] Interleaved A/B, Friendster PageRank under 2 GiB: direct, buffered and in RAM, 16 threads, exploratory, with intervals, in the pull request. It reproduces or refutes r1 P1 in the product
-- [ ] Tier-2 review (`unsafe` trait, direct I/O)
+- [x] The trait cannot be implemented outside its crate: a `compile_fail` doctest shows it
+- [x] The determinism grid runs every operation in every read mode and gets the same hashes
+- [x] A streamed run on Linux opens the read mode the plan gives; a direct open of a tmpfs file falls back to buffered and says so in the plan (a test)
+- [x] On the macOS and Windows GitHub runners a streamed run uses buffered reads and gives the hashes of Linux (a CI job)
+- [x] Bytes read per pass are counted and equal across read modes for a scan (a test on a small graph)
+- [x] The cached-bytes query gives the whole data part after a buffered read of it and less after `POSIX_FADV_DONTNEED`, with `cachestat` and with `mincore` (a Linux test)
+- [x] Python and the CLI open sources only through the engine's plan (`rg 'FileSource::open' crates/everygraph-py crates/everygraph-cli` finds nothing)
+- [x] Interleaved A/B, Friendster PageRank under 2 GiB: direct, buffered and in RAM, 16 threads, exploratory, with intervals, in the pull request. It reproduces or refutes r1 P1 in the product
+- [x] Tier-2 review (`unsafe` trait, direct I/O)
 
 **Design reference.** `docs/ux-contract.md` § 3.2 and § 3.6 (the plan's fields): the read mode is a new field of the plan (the `design/DECISIONS.md` row of 2026-11-30); the pull request writes its text and JSON form into the ux-contract.
 

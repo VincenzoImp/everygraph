@@ -15,7 +15,7 @@ labels: type:docs, area:docs, P1, risk:low, size:S
 **Design.** Write records, change no number. Each FINDINGS section takes its numbers from the lab README or PR that holds the command and output, keeps their labels (official, exploratory, extrapolation), and states the case measured. Misses are written as "target, measured, source".
 
 **Acceptance criteria**
-- [ ] `docs/FINDINGS.md` has a section for each of m1-04, m1-06, m1-07, m1-09, m1-12, m1-14, m1-15, each number with its source and label
-- [ ] D-08's three misses and the GAP comparison per kernel are recorded in `docs/FINDINGS.md`, and no page quotes a number its result file does not holds
-- [ ] The stale statement above is corrected
-- [ ] `rg` over `docs/` and `README.md` for the numbers #307's 2.1–2.5× and "no official run of the streamed regime" finds no claim left standing
+- [x] `docs/FINDINGS.md` has a section for each of m1-04, m1-06, m1-07, m1-09, m1-12, m1-14, m1-15, each number with its source and label
+- [x] D-08's three misses and the GAP comparison per kernel are recorded in `docs/FINDINGS.md`, and no page quotes a number its result file does not holds
+- [x] The stale statement above is corrected
+- [x] `rg` over `docs/` and `README.md` for the numbers #307's 2.1–2.5× and "no official run of the streamed regime" finds no claim left standing

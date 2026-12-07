@@ -57,6 +57,7 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - [ ] A worker beyond the base that is still reading its chunk after `give_room` keeps its state (6 KiB at the most) inside a reservation (review of PR #759)
 - [ ] The settled set is never larger than the flat table it replaced: the place of a range in its group in cells of 8 B (16 B, not 32 B; today 540,672 B more at 2^32 identifiers), and the tables of bitmaps not counted while the input is read where a safe way to free them exists (PR #759)
 - [ ] `Collected::sure` counts each identifier once, not as often as it is read: a build planned again with many repeated identifiers is told the budget it needs (PR #759)
+- [ ] A full mutant run of `everygraph-ingest` without `ids/` completes (`gh workflow run mutants.yml -f package=everygraph-ingest`), its `missed.txt` in the pull request: each survivor that lowers a reservation killed by a test, each other (with the ingest items #611 listed) killed or explained; the run's time recorded against the mutants job's limit (left by #610 and #611)
 - The disk checks of P-5 for the build: moved to {{#f2-06-ingest-product}} (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}

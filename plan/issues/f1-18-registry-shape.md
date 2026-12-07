@@ -15,11 +15,11 @@ labels: type:feature, area:engine, P0, risk:medium, size:L
 **Design.** As DataFusion's `ScalarUDF` builders and Neo4j GDS's procedure descriptors: `const fn` constructors with defaults for `Param`, `Holder`, `Sheet` and `Schema`; output bytes derived from the schema; one entry per algorithm (split WCC and SCC); `Rep` beside `Entry` and `Needs` as a set of reps read with `lanes.get(rep)`, plus an edge-property lane; `Bound::Unknown` replaces `Sheet.exempt` and is refused for `stable`; a true `Spillable` declares a minimum, a most and scratch bytes; a per-worker term in `Work`; per-pass work; `Param` with type, range and category, validated by the registry before `run`; parameter keys hash the values. Delete fields that nothing reads, or give them their reader.
 
 **Acceptance criteria**
-- [ ] Leftovers of the review of #539: a forced `Regime::Streamed` with no forced tier and a kept raw copy does not pick Raw (today plan() refuses with RAW_STREAMED); the SCC check uses a budget peak that leaves its pairs' purpose out (today the subtraction is only a lower bound and can miss an overrun while the pairs are freed), and names `scc::PAIRS`; the builders' test is exhaustive over `Rep` (a const assertion or a match).
-- [ ] PageRank's and WCC's entries are each a fraction of today's lines (recorded, not a target), and a new toy algorithm with an edge-property parameter needs one entry and its kernel only (test).
-- [ ] WCC and SCC are separate entries; same result hashes as before (determinism grid, oracle).
-- [ ] `Bound::Unknown` is refused for a `stable` entry (test); `Spillable` entries plan with their minimum and scratch bytes.
-- [ ] Two calls with different seed sets of the same length get different keys (test); an invalid parameter is refused before `run` with a message naming the range (test).
-- [ ] No `Sheet` field without a non-test reader; `Args` misspellings fail at check time, not run time.
+- [x] Leftovers of the review of #539: a forced `Regime::Streamed` with no forced tier and a kept raw copy does not pick Raw (today plan() refuses with RAW_STREAMED); the SCC check uses a budget peak that leaves its pairs' purpose out (today the subtraction is only a lower bound and can miss an overrun while the pairs are freed), and names `scc::PAIRS`; the builders' test is exhaustive over `Rep` (a const assertion or a match).
+- [x] PageRank's and WCC's entries are each a fraction of today's lines (recorded, not a target), and a new toy algorithm with an edge-property parameter needs one entry and its kernel only (test).
+- [x] WCC and SCC are separate entries; same result hashes as before (determinism grid, oracle).
+- [x] `Bound::Unknown` is refused for a `stable` entry (test); `Spillable` entries plan with their minimum and scratch bytes.
+- [x] Two calls with different seed sets of the same length get different keys (test); an invalid parameter is refused before `run` with a message naming the range (test).
+- [x] No `Sheet` field without a non-test reader; `Args` misspellings fail at check time, not run time.
 
 **Depends on** {{#f1-01-engine-registry}}

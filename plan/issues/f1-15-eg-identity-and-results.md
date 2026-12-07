@@ -19,9 +19,9 @@ labels: type:spec, area:format, P0, risk:medium, size:M
 - Both decisions are written into `docs/spec/eg-container.md` (§ 6, § 12) and `docs/spec/egmap.md` § 2.2 (`source.graph`), with the readers (`tools/eg_container.py`, the Rust reader) and `verify` updated in the same pull request.
 
 **Acceptance criteria**
-- [ ] The identity is computed at build and stored; `verify --deep` recomputes it; the same graph built raw and compressed, with and without chunked hub records, and after `compact`, has one identity (a test)
-- [ ] A changed property column changes that column's digest; a stored result that did not read it is still served, and one that did is reported stale (a test)
-- [ ] The results decision is in `eg-container.md` § 6 and ADR 0033, with the A/B in the pull request (exploratory)
-- [ ] `tools/eg_container.py` reads the new fields; the container fuzz target covers them
-- [ ] Tier-2 review (on-disk format)
+- [x] The identity is computed at build and stored; `verify --deep` recomputes it; the same graph built raw and compressed, with and without chunked hub records, and after `compact`, has one identity (a test)
+- [x] A changed property column changes that column's digest; a stored result that did not read it is still served, and one that did is reported stale (a test)
+- [x] The results decision is in `eg-container.md` § 6 and ADR 0033, with the A/B in the pull request (exploratory)
+- [x] `tools/eg_container.py` reads the new fields; the container fuzz target covers them
+- [x] Tier-2 review (on-disk format)
 

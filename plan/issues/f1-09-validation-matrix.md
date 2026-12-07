@@ -24,13 +24,13 @@ labels: type:infra, area:bench, P0, risk:medium, size:L
 - A fixed constant (segment, block, window, grain, default budget share) is accepted only where its result is flat across the matrix; the harness reports each constant's sweep.
 
 **Acceptance criteria**
-- [ ] One command runs a named subset and writes result rows with each guarantee checked, the operating system's peaks and each comparison recorded
-- [ ] The R-MAT cell of 2^28–2^29 nodes runs WCC and PageRank under a budget, peaks against the plan recorded (result file); moved to {{#f1-03-node-array}}: every operation is refused above 2^27 nodes until it merges
-- [ ] The calibration and validation subsets are committed before their first run
-- [ ] Scheduled workflows on the free runners run the runner subset and upload results; each fits the free quota (minutes recorded)
-- [ ] The rate limiter reproduces a slow drive: bytes counted equal, measured read rate equal to the limit within its error (a test)
-- [ ] The laptop script exists, is documented, and was run once on this host
-- [ ] A report command prints guarantees per cell and the regret, step and gap tables
-- [ ] The validation matrix ADR (written with the review) cites the harness
+- [x] One command runs a named subset and writes result rows with each guarantee checked, the operating system's peaks and each comparison recorded
+- [x] The R-MAT cell of 2^28–2^29 nodes runs WCC and PageRank under a budget, peaks against the plan recorded (result file); moved to {{#f1-03-node-array}}: every operation is refused above 2^27 nodes until it merges
+- [x] The calibration and validation subsets are committed before their first run
+- [x] Scheduled workflows on the free runners run the runner subset and upload results; each fits the free quota (minutes recorded)
+- [x] The rate limiter reproduces a slow drive: bytes counted equal, measured read rate equal to the limit within its error (a test)
+- [x] The laptop script exists, is documented, and was run once on this host
+- [x] A report command prints guarantees per cell and the regret, step and gap tables
+- [x] The validation matrix ADR (written with the review) cites the harness
 
 **Depends on** {{#m1-10-graph-families}}

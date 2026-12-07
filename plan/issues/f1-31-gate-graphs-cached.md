@@ -10,7 +10,7 @@ labels: type:infra, area:bench, P1, risk:low, size:S
 **Design.** The same cache for the gate's graphs: keyed by the dataset list and the format/ingest sources, restored before the download, saved on `main` only. A download that still fails after the restore retries the mirror list of `datasets/datasets.toml`, then marks the gate as not run (with its reason in the summary), never as a regression.
 
 **Acceptance criteria**
-- [ ] A pull request's gate with a warm cache makes no request to SNAP (the run log shows the cache hit and no download)
-- [ ] A gate whose download fails reports "not run" with the reason, and `ci-ok` is not affected
+- [x] A pull request's gate with a warm cache makes no request to SNAP (the run log shows the cache hit and no download)
+- [x] A gate whose download fails reports "not run" with the reason, and `ci-ok` is not affected
 
 **Depends on** {{#f2-27-pr-ci-under-15-minutes}}

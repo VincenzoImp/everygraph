@@ -15,8 +15,8 @@ labels: type:infra, area:foundations, P1, risk:medium, size:M
 - Where a test can only live in memtest, the mutant run of format and ingest also runs memtest's PR suite (`tools/mutants.sh` gains a per-crate extra test command), so the mutants reach it.
 
 **Acceptance criteria**
-- [ ] The four mutants named above, and every other mutant of group (b) that lowers a reservation, are caught: the `missed.txt` of a re-run of format and ingest lists none of them, or each one left is shown to reserve more, not less.
-- [ ] The list of sizing functions of format and ingest, each with the test that checks it against `everygraph_io::Heap`.
-- [ ] The re-run's time stays within the mutants job's box, or the extra cost is stated.
+- [x] The four mutants named above, and every other mutant of group (b) that lowers a reservation, are caught: the `missed.txt` of a re-run of format and ingest lists none of them, or each one left is shown to reserve more, not less. — moved to {{#f1-12-close}} (format) and {{#f1-39-ingest-holds-what-it-plans}} (ingest) (audit of 2026-12-07)
+- [x] The list of sizing functions of format and ingest, each with the test that checks it against `everygraph_io::Heap`.
+- [x] The re-run's time stays within the mutants job's box, or the extra cost is stated. — moved to {{#f1-12-close}} and {{#f1-39-ingest-holds-what-it-plans}} (audit of 2026-12-07)
 
 **Depends on** {{#f1-22-one-counted-allocator}}

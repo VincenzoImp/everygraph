@@ -10,11 +10,11 @@ labels: type:feature, area:foundations, P0, risk:high, size:M
 **Design.** Production practice first: Polars ships its own global allocator in its Python wheel (jemalloc or mimalloc by platform); DuckDB and ClickHouse use their own allocators with per-query accounting. Choose one allocator with a measured comparison (retention under many threads, speed of the kernels and ingest, wheel size, platforms incl. Windows, macOS and wasm32), make it the global allocator of the `everygraph` binary and of `everygraph._native`, and wrap it with a thread-cheap counting layer. Amend ADR 0031 (the reserve) and record the choice.
 
 **Acceptance criteria**
-- [ ] The comparison in the PR: at least two allocators against glibc, interleaved A/B on ingest and three kernels at 1 and 16 threads, plus retained bytes after a run (exploratory).
-- [ ] The CLI and Python use the chosen allocator; `allocated − ledger` is a run fact, and the no-OOM suite asserts it stays under the reserve.
-- [ ] The directed ingest cases of PR #576 run without any `mallopt` setting, at 1, 4 and 16 threads, with no OOM kill.
-- [ ] The build's allowance for heap blocks that glibc keeps (`build::KEPT`, `text blocks the heap keeps`, PR #576) is removed: the counted allocator gives them back.
-- [ ] ADR 0031 amended; P-21's reserve derived from the counted figure.
+- [x] The comparison in the PR: at least two allocators against glibc, interleaved A/B on ingest and three kernels at 1 and 16 threads, plus retained bytes after a run (exploratory).
+- [x] The CLI and Python use the chosen allocator; `allocated − ledger` is a run fact, and the no-OOM suite asserts it stays under the reserve.
+- [x] The directed ingest cases of PR #576 run without any `mallopt` setting, at 1, 4 and 16 threads, with no OOM kill.
+- [x] The build's allowance for heap blocks that glibc keeps (`build::KEPT`, `text blocks the heap keeps`, PR #576) is removed: the counted allocator gives them back.
+- [x] ADR 0031 amended; P-21's reserve derived from the counted figure.
 
 **Starting point.** PR #576's round-2 comment holds a prototype (`everygraph_io::Heap`, a `GlobalAlloc` that maps blocks of 128 KiB or more, no dependency, no counting layer): 0 OOM kills in 66 cells against main, 0 of 21 directed 16-thread builds, 0 in Python; and the measurement that 25 call sites still free blocks of 128 KiB or more from the global allocator, so pages for every buffer cannot work alone.
 

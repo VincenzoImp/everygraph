@@ -10,8 +10,8 @@ labels: type:feature, area:format, P0, risk:medium, size:S
 **Design.** A header block counts only when its own checksum verifies; the version check runs on a verified block. With one valid block, the reader opens that commit, as production double-buffered headers do (SQLite's journal header, ext4's superblock backups).
 
 **Acceptance criteria**
-- [ ] `crash_recover_commit_crash` allows garbage on header writes in its first crash and passes at every step.
-- [ ] A file with one verified header block and one torn block opens at the verified commit; `verify --deep` reports the torn block.
-- [ ] `docs/spec/eg-container.md` states the rule.
+- [x] `crash_recover_commit_crash` allows garbage on header writes in its first crash and passes at every step.
+- [x] A file with one verified header block and one torn block opens at the verified commit; `verify --deep` reports the torn block.
+- [x] `docs/spec/eg-container.md` states the rule.
 
 **Depends on** {{#f1-15-eg-identity-and-results}}

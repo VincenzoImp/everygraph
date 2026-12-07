@@ -10,8 +10,8 @@ labels: type:feature, area:foundations, P1, risk:medium, size:M
 **Design.** For each site the check names: free first, release after (a block scope, a drop order, or a guard that owns both). Then remove the two `check_releases(false)` calls, so the no-OOM suite and ingest's heap test fail on any early release.
 
 **Acceptance criteria**
-- [ ] The list of early releases the check reports with the check on (purpose, bytes, site), each fixed
-- [ ] No `check_releases(false)` is left: the no-OOM suite and `heap_peak.rs` run with the check on
-- [ ] The nightly sizes job passes on the branch (CLAUDE.md § 4)
+- [x] The list of early releases the check reports with the check on (purpose, bytes, site), each fixed
+- [x] No `check_releases(false)` is left: the no-OOM suite and `heap_peak.rs` run with the check on
+- [x] The nightly sizes job passes on the branch (CLAUDE.md § 4) — moved to {{#f1-33-nightly-no-oom-green}} (audit of 2026-12-07)
 
 **Depends on** {{#f1-28-reservations-against-counting-allocator}}

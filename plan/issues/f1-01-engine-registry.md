@@ -26,14 +26,14 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 - What not to build (r11 § 3.3): a stable C ABI, third-party plugins, stateful algorithm objects, a semiring layer. One contract with several strategies only when a second strategy exists (r11 A8).
 
 **Acceptance criteria**
-- [ ] No `Operation` enum: `rg 'Operation::' crates` finds no dispatch arm; `cost.rs` holds no per-operation arm. The CLI and Python call the engine by operation name; their own per-operation code goes in {{#f1-08-cli-planner}} and {{#f1-14-python-from-registry}}
-- [ ] Adding an operation in a test crate takes its kernel, its entry and one list line; a test registers a toy operation, the engine dispatches and plans it, and the listing shows it
-- [ ] PageRank and Leiden run through their entries with no per-operation code in the engine outside their entries. Lines outside each kernel module are counted in the pull request (a record, not a limit)
-- [ ] For every entry, automatically: the determinism grid runs it on every source and thread count; for every entry except those marked exempt (Leiden until {{#f3-01-leiden-registry}}), the memory bound holds against `Budget::peak` on the oracle corpus and the estimate is monotone in the budget (r7 E4a, `docs/research/review-2026-12/r7-trust/experiments/e4a.md`). The exemption is a field of the entry, and a test fails if a `stable` entry has it
-- [ ] Every holder of every entry declares its bound kind; an `upper` bound is never below `Budget::peak` on the oracle corpus, and an `exact` one equals it within the page rounding (a test over the registry)
-- [ ] An operation that needs in-lists or the undirected projection on a file without them plans the builder's entry, `explain` shows it, and a second call reuses what was built (a test)
-- [ ] Results of the ported operations are bit-identical to before, except the version fields
-- [ ] Tier-2 review, and a second review by Fable at medium effort (risk:high, CLAUDE.md § 6)
+- [x] No `Operation` enum: `rg 'Operation::' crates` finds no dispatch arm; `cost.rs` holds no per-operation arm. The CLI and Python call the engine by operation name; their own per-operation code goes in {{#f1-08-cli-planner}} and {{#f1-14-python-from-registry}}
+- [x] Adding an operation in a test crate takes its kernel, its entry and one list line; a test registers a toy operation, the engine dispatches and plans it, and the listing shows it
+- [x] PageRank and Leiden run through their entries with no per-operation code in the engine outside their entries. Lines outside each kernel module are counted in the pull request (a record, not a limit)
+- [x] For every entry, automatically: the determinism grid runs it on every source and thread count; for every entry except those marked exempt (Leiden until {{#f3-01-leiden-registry}}), the memory bound holds against `Budget::peak` on the oracle corpus and the estimate is monotone in the budget (r7 E4a, `docs/research/review-2026-12/r7-trust/experiments/e4a.md`). The exemption is a field of the entry, and a test fails if a `stable` entry has it
+- [x] Every holder of every entry declares its bound kind; an `upper` bound is never below `Budget::peak` on the oracle corpus, and an `exact` one equals it within the page rounding (a test over the registry)
+- [x] An operation that needs in-lists or the undirected projection on a file without them plans the builder's entry, `explain` shows it, and a second call reuses what was built (a test)
+- [x] Results of the ported operations are bit-identical to before, except the version fields
+- [x] Tier-2 review, and a second review by Fable at medium effort (risk:high, CLAUDE.md § 6)
 
 **Design reference.** `docs/api-sketch.md` § 3.2 (`Graph` methods), § 6 (every public name): the entries carry these names and parameters unchanged. Nothing a user sees changes in this issue.
 

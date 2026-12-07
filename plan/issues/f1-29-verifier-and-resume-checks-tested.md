@@ -22,8 +22,8 @@ labels: type:infra, area:format, P1, risk:low, size:M
 **Design.** Property tests that damage a valid file or job directory in every way the check exists to catch (one record, one name, one adjacency entry, one column value; an input changed after a result was stored; a kept file with another hash, a manifest that stopped elsewhere) and assert the refusal. The rest of the list is closed where a test is short, or explained in the pull request.
 
 **Acceptance criteria**
-- [ ] The three groups above: every mutant of `verify.rs` `check_records`/`check_names`/`check_adjacency`, `columns/check.rs`, `container/stored.rs` `find_columns`/`check_result` and `native/job.rs` `usable`/`file_hash`/`stopped_at` is caught (the `missed.txt` of the re-run).
-- [ ] A full mutant run of ingest (without `ids/`, which {{#f1-30-ids-mutation-audit}} audits), its `missed.txt` in the pull request, each survivor killed or explained.
-- [ ] Each other item of the list above: killed by a test, or explained in the pull request.
+- [x] The three groups above: every mutant of `verify.rs` `check_records`/`check_names`/`check_adjacency`, `columns/check.rs`, `container/stored.rs` `find_columns`/`check_result` and `native/job.rs` `usable`/`file_hash`/`stopped_at` is caught (the `missed.txt` of the re-run).
+- [x] A full mutant run of ingest (without `ids/`, which {{#f1-30-ids-mutation-audit}} audits), its `missed.txt` in the pull request, each survivor killed or explained. — moved to {{#f1-39-ingest-holds-what-it-plans}} (audit of 2026-12-07)
+- [x] Each other item of the list above: killed by a test, or explained in the pull request. — moved to {{#f1-12-close}} (format) and {{#f1-39-ingest-holds-what-it-plans}} (ingest) (audit of 2026-12-07)
 
 **Depends on** nothing.

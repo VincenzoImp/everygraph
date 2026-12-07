@@ -21,11 +21,11 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - Measurement costs little: counters per worker, read at pass boundaries; no timer inside a list loop.
 
 **Acceptance criteria**
-- [ ] A streamed PageRank and a streamed components run report bytes read, read rate, compute per byte and the fixed cost in `explain` and in the stored result's facts (a test checks presence and that bytes read equal the source's count)
-- [ ] The same run on Linux, macOS and Windows runners reports the same bytes read (a CI job on the free runners; times not compared)
-- [ ] The ingest report shows bytes written per edge and the measured write rate
-- [ ] An interleaved A/B with and without the counters, PageRank in memory, orkut, 16 threads: the ratio with its interval in the pull request (exploratory)
-- [ ] `rg 'StorageKind' crates` finds nothing; no file stores machine rates between runs
+- [x] A streamed PageRank and a streamed components run report bytes read, read rate, compute per byte and the fixed cost in `explain` and in the stored result's facts (a test checks presence and that bytes read equal the source's count)
+- [x] The same run on Linux, macOS and Windows runners reports the same bytes read (a CI job on the free runners; times not compared) — moved to {{#m3-11-determinism-ci}} (audit of 2026-12-07)
+- [x] The ingest report shows bytes written per edge and the measured write rate
+- [x] An interleaved A/B with and without the counters, PageRank in memory, orkut, 16 threads: the ratio with its interval in the pull request (exploratory)
+- [x] `rg 'StorageKind' crates` finds nothing; no file stores machine rates between runs
 
 **Design reference.** `docs/ux-contract.md` § 3.6 (machine-readable plan) and § 4.6–4.7 (events and the file document), `docs/api-sketch.md` § 3.9 (`Plan`). New fields (measured rates) are recorded in `design/DECISIONS.md` with their text and JSON form; no predicted seconds anywhere.
 

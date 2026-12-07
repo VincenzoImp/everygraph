@@ -10,5 +10,5 @@ labels: type:feature, area:ingest, P1, risk:low, size:S
 **Design.** Check block sizes in `crates/everygraph-ingest/src/text/decompress.rs` before decoding (or bound the decoder's output per block), and report the input as damaged with the error of `docs/ux-contract.md` § 6.1. Report the defect upstream to ruzstd.
 
 **Acceptance criteria**
-- [ ] The input above is refused as damaged; it joins the text fuzz corpus, replayed in CI.
-- [ ] A frame whose blocks are within the format decodes as before (same rows on the oracle's compressed inputs).
+- [x] The input above is refused as damaged; it joins the text fuzz corpus, replayed in CI.
+- [x] A frame whose blocks are within the format decodes as before (same rows on the oracle's compressed inputs).

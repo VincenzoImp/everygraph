@@ -24,11 +24,11 @@ labels: type:spec, area:format, P0, risk:medium, size:M
 Each field in the specification names its reader (a registry formula, `explain`, the graph profile of {{#m6-09-api-gaps}}, a later residency rule). A field with no reader at the freeze is not written. The section is specified in `docs/spec/eg-container.md` or a new `docs/spec/eg-stats.md`, with its kind code; readers skip it if absent, and a file without it gets the counts from one pass over the index on open, bounded by the budget. `compact` keeps it.
 
 **Acceptance criteria**
-- [ ] The specification of the section, each field with its reader
-- [ ] The build writes it in the index pass; the build's peak and bytes written change by no more than the record's size (counted in a test)
-- [ ] `verify --deep` recomputes every count from the adjacency and compares (a test with one damaged count)
-- [ ] The container fuzz target covers the section
-- [ ] A file without the section opens with the same degree counts as one with it (a test)
+- [x] The specification of the section, each field with its reader
+- [x] The build writes it in the index pass; the build's peak and bytes written change by no more than the record's size (counted in a test)
+- [x] `verify --deep` recomputes every count from the adjacency and compares (a test with one damaged count)
+- [x] The container fuzz target covers the section
+- [x] A file without the section opens with the same degree counts as one with it (a test)
 - The planner and `explain` reading the counts, a file without the section planning the same, and entries per node in the planner's graph view moved to {{#f1-07-planner-v2}}, now {{#f1-36-planner-v2-leftovers}}: the planner had another owner when this issue was built.
-- [ ] Tier-2 review (on-disk format)
+- [x] Tier-2 review (on-disk format)
 

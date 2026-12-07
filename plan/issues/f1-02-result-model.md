@@ -24,16 +24,16 @@ labels: type:feature, area:engine, P0, risk:medium, size:L
 - Every operation of the registry returns this type. Python's `Table`, the CLI's table, JSON and TSV output, `everygraph info`, the result document and `explain` after a run are built from it.
 
 **Acceptance criteria**
-- [ ] The output model covers what the catalog needs (Fable review of PR #539): scalars, u64 and bool columns, edge-shaped results and non-node tables; run facts are declared by the entry (no hard-coded `iterations`/`converged`, no by-name summaries in `cli/src/run.rs`); each column has a doc line.
-- [ ] One result type in the engine; no operation returns a bare column
-- [ ] For every entry, the schema computed before the run equals the schema of the result (a test over the registry)
-- [ ] `pagerank` computed, then read back from the file, gives equal `meta` except `cached`, including `iterations` and `converged` (#248's test)
-- [ ] A record with a fact under the prefix matches the same key as one without; a key parameter under the prefix is refused
-- [ ] A result written by a run carries the run facts above; `verify --deep` accepts the file; `everygraph info` and the result document show them (tests)
-- [ ] The relative error of the memory estimate (P-9) is computed from the stored facts; `null` where the actual is 0
-- [ ] Each operation's version is in its entry and in the stored key; changing one operation's version leaves the stored results of the others valid (a test)
-- [ ] The results section round-trips every column type, domain (the node-keyed rows and groups of a k-hop and a per-community table included) and fact; the container fuzz target covers it
-- [ ] Tier-2 review (on-disk format)
+- [x] The output model covers what the catalog needs (Fable review of PR #539): scalars, u64 and bool columns, edge-shaped results and non-node tables; run facts are declared by the entry (no hard-coded `iterations`/`converged`, no by-name summaries in `cli/src/run.rs`); each column has a doc line.
+- [x] One result type in the engine; no operation returns a bare column
+- [x] For every entry, the schema computed before the run equals the schema of the result (a test over the registry)
+- [x] `pagerank` computed, then read back from the file, gives equal `meta` except `cached`, including `iterations` and `converged` (#248's test)
+- [x] A record with a fact under the prefix matches the same key as one without; a key parameter under the prefix is refused
+- [x] A result written by a run carries the run facts above; `verify --deep` accepts the file; `everygraph info` and the result document show them (tests)
+- [x] The relative error of the memory estimate (P-9) is computed from the stored facts; `null` where the actual is 0
+- [x] Each operation's version is in its entry and in the stored key; changing one operation's version leaves the stored results of the others valid (a test)
+- [x] The results section round-trips every column type, domain (the node-keyed rows and groups of a k-hop and a per-community table included) and fact; the container fuzz target covers it
+- [x] Tier-2 review (on-disk format)
 
 **Design reference.** `docs/api-sketch.md` § 2.2 (ids in and out), § 2.8 (what is kept), § 3.4 (`Table`), § 5.3 (what a result looks like on the command line); `docs/ux-contract.md` P-9 and § 4.7 (the file document); `design/preview/api.md`. A new field visible to users (a domain name, a fact) is recorded in `design/DECISIONS.md`.
 
