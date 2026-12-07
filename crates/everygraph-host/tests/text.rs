@@ -6,7 +6,7 @@
 //! larger value never prints smaller. The source of truth is the printed text read back
 //! as an exact number of bytes, compared with the input in integers.
 
-use everygraph_host::text::{rough_size, size};
+use everygraph_host::text::{duration, figure, rough_size, size};
 
 const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
 
@@ -136,4 +136,19 @@ fn sizes_never_round_into_the_next_units_digits() {
             (exact.to_owned(), rough.to_owned())
         );
     }
+}
+
+/// Durations and figures as § 2.6 writes them.
+#[test]
+fn durations_and_figures_are_written_as_the_contract_says() {
+    assert_eq!(duration(0.0013), "1.3 ms");
+    assert_eq!(duration(0.25), "250 ms");
+    assert_eq!(duration(38.0), "38 s");
+    assert_eq!(duration(101.0), "1 min 41 s");
+    assert_eq!(duration(120.0), "2 min");
+    assert_eq!(duration(7500.0), "2 h 5 min");
+    assert_eq!(figure(0.4), "0.4");
+    assert_eq!(figure(0.043), "0.043");
+    assert_eq!(figure(3.26), "3.3");
+    assert_eq!(figure(17.6), "18");
 }

@@ -66,6 +66,7 @@ mod support;
 
 #[path = "../declared/mod.rs"]
 mod declared;
+use declared::counting;
 
 #[path = "../schema/mod.rs"]
 mod schema;
@@ -1070,6 +1071,15 @@ fn json(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
+/// The work of the step `name` of the plan document of `plan`, if it has that step: what
+/// `explain` writes beside it.
+fn step(plan: &Plan, name: &str) -> Option<String> {
+    let doc = json(&plan.to_json());
+    let steps = doc["steps"].as_array()?;
+    let step = steps.iter().find(|s| s["step"] == name)?;
+    Some(step["work"].as_str().unwrap_or_default().to_owned())
+}
+
 /// Lists of `n` nodes from `m` seeded arcs (both ways when not `directed`), each pair
 /// with the number of its arcs, a loop at node 1 among them.
 fn multigraph(n: u32, m: usize, seed: u64, directed: bool) -> Vec<Vec<(u32, u64)>> {
@@ -1161,127 +1171,6 @@ fn counts() -> impl Strategy<Value = Graph> {
                 ..counted_graph(nodes, entries, max_degree as u32, directed, in_lists)
             }
         })
-}
-
-/// Two operations whose kernel counts first, declared as a crate of algorithms declares
-/// one: it counts the entries it keeps (all, those of an even target, or those of target
-/// 0), says so at its checkpoint (or, `unsaid`, keeps all and says nothing of them), and
-/// only then holds 8 bytes for each and for each node.
-/// `counting` bounds them by 8 bytes an entry and a node, which keeping all reaches, and
-/// from below by 8 bytes a node; `gathering` declares no bound for them. After the
-/// checkpoint the kernel also holds 64 bytes a node that it does not count there: an
-/// upper bound to the end. On a directed graph both need the in-lists, and read the
-/// out-lists.
-mod counting {
-    use everygraph_core::{Memory, NodeArray};
-    use everygraph_kernels::edge_map::{Error, Source, all, one_segment_mut};
-    use everygraph_kernels::operation::{
-        Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel,
-        Lanes, Needs, Output, Param, Pass, Rep, Returns, Schema, Times, Use, Work, kind,
-    };
-
-    static PARAMS: [Param; 1] = [Param::choice(
-        "keep",
-        &["all", "even", "first", "unsaid"],
-        "all",
-        "the entries it keeps, by their target",
-    )];
-
-    const KEEP: Arg<kind::Choice> = Arg::new(&PARAMS, "keep");
-
-    /// The kept entries, 8 bytes each and 8 bytes a node: a name too long for its column.
-    pub(super) const KEPT: &str = "kept entries, 8 bytes each and a node";
-
-    static COLUMNS: [ColumnSpec; 1] =
-        [ColumnSpec::new("kept", ColumnType::U64, "the entries kept")];
-
-    /// The entry `name` whose work is `work`.
-    const fn entry(name: &'static str, work: fn(&Args, &Counts) -> Work) -> Entry {
-        Entry::new(
-            name,
-            Category::Structure,
-            "the entries of each node that it keeps",
-            Returns::Fixed(Schema::nodes(&COLUMNS)),
-            work,
-            &Counting,
-        )
-        .params(&PARAMS)
-        .needs(|_, directed| {
-            Ok(if directed {
-                Needs::OUT.with(Rep::InLists, Use::Needs)
-            } else {
-                Needs::OUT
-            })
-        })
-        .checkpoint("the entries it keeps")
-    }
-
-    /// The work of a run that holds `kept` for the entries it keeps.
-    fn work(kept: Holder) -> Work {
-        Work {
-            step: "count and keep",
-            holders: vec![
-                Holder::exact("counts", Bytes::nodes(8), &["counts"]),
-                kept,
-                Holder::upper("spare", Bytes::nodes(64)),
-            ],
-            readers: 1,
-            passes: vec![Pass::scan("entries", Times::exactly(1))],
-        }
-    }
-
-    pub(super) static COUNTING: Entry = entry("counting", |_, _| {
-        work(Holder::upper(KEPT, Bytes::nodes(8).and_entries(8)).at_least(Bytes::nodes(8)))
-    });
-
-    /// As [`COUNTING`], with a table of 16 MiB for each thread: its budget for all the
-    /// threads is well above the one for one thread.
-    pub(super) static TALLYING: Entry = entry("tallying", |_, _| {
-        let kept = Holder::upper(KEPT, Bytes::nodes(8).and_entries(8)).at_least(Bytes::nodes(8));
-        let mut work = work(kept);
-        let tables = Holder::upper("tables", Bytes::ZERO.and_workers(1 << 24));
-        work.holders.push(tables);
-        work
-    });
-
-    pub(super) static GATHERING: Entry =
-        entry("gathering", |_, _| work(Holder::unknown(KEPT, &[KEPT])));
-
-    struct Counting;
-
-    impl Kernel for Counting {
-        fn run<S: Source>(
-            &self,
-            args: &Args,
-            lanes: &Lanes<'_, '_, '_, S>,
-            memory: &Memory,
-        ) -> Result<Output, Error> {
-            let n = lanes.out.nodes() as usize;
-            let keep = args.get(KEEP);
-            let mut counts = NodeArray::try_from_fn(memory, "counts", n, |_| 0_u64)?;
-            lanes.out.scan(
-                one_segment_mut(&mut counts)?,
-                all,
-                |(): &mut (), o, i, row, _| {
-                    let kept = row.list.iter().filter(|v| match keep {
-                        "all" | "unsaid" => true,
-                        "even" => v.index() % 2 == 0,
-                        _ => v.index() == 0,
-                    });
-                    o[i] = kept.count() as u64;
-                },
-            )?;
-            let kept = counts.iter().sum::<u64>() as usize + n;
-            let said = [(KEPT, 8 * kept as u64)];
-            lanes
-                .checkpoint
-                .reached(if keep == "unsaid" { &[] } else { &said })
-                .map_err(|e| Error::Memory(e.into()))?;
-            let _entries = NodeArray::try_from_fn(memory, KEPT, kept, |i| i)?;
-            let _spare = NodeArray::try_from_fn(memory, "spare", 8 * n, |i| i)?;
-            Ok(Output::column("kept", Column::U64(counts)))
-        }
-    }
 }
 
 /// The ledger of a process that holds its own part of the reserve and `held` bytes for an

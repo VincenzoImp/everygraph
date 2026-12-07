@@ -38,12 +38,6 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
                 doc["estimate"]["peak_memory_bytes"]["high"], capped,
                 "{doc}"
             );
-            // The text form is the step table of `explain`.
-            let text = plan.to_string();
-            assert!(
-                text.starts_with(&format!("Plan for {}() on test.eg", op.name())),
-                "{text}"
-            );
         }
     }
     // The plan of a build, admitted or refused before any work, on integer and text
@@ -205,57 +199,6 @@ fn both_forms_of_a_plan_match_the_contract_without_a_predicted_time() {
         plan(declared::RANKING.call([]).unwrap(), 1 << 30),
         plan(declared::JOINING.call([]).unwrap(), 100),
     );
-    assert_eq!(
-        fits.to_string(),
-        "\
-Plan for ranking() on test.eg — damping 0.85, max_iter 100
-  fits     peak 18.9 MB of 1.1 GB budget (--memory)
-  plan     in memory — the graph fits the memory budget
-
-  1  keep per-node state              memory              240 B
-  2  compute ranks                    memory            12.4 kB   at most 101 passes
-  3  write the result                 disk                    —
-
-  stages
-    ranking, at its peak                                       18.9 MB
-      graph indexes                                              136 B
-      strengths                  7 × 8 bytes                      56 B
-      ranks                      7 × 24 bytes                    168 B
-      partial values                                            ≤ 16 B
-      read buffers               1 × 12.4 kB                 ≤ 12.4 kB
-      outside the ledger         reserve                       18.9 MB
-
-  why      7 nodes × 34 bytes = 240 B of state
-           the edges (20 B) fit the memory budget
-  reads    mapped · in place, through the graph file's memory map
-  threads  1 · reads: ranking warmed ahead"
-    );
-    assert_eq!(
-        refused.to_string(),
-        "\
-Plan for joining() on test.eg
-  fits     no — needs 18.9 MB, the budget is 100 B
-
-  1  keep per-node state              memory              124 B
-  2  join labels                      edges from disk   12.4 kB   1 pass
-  3  write the result                 disk                    —
-
-  stages
-    joining, at its peak                                       18.9 MB
-      graph indexes                                              136 B
-      labels and roots                                           108 B
-      partial values                                            ≤ 16 B
-      read buffers               1 × 12.4 kB                 ≤ 12.4 kB
-      outside the ledger         reserve                       18.9 MB
-
-  why      7 nodes × 17 bytes = 124 B of state
-           the edges (20 B) stay on disk and are read as needed
-  reads    mapped · in place, through the graph file's memory map
-  threads  1 · reads: joining default read-ahead
-
-  Ways forward:
-    --memory 19MB            the smallest budget that works"
-    );
     let doc = json(&fits.to_json());
     assert_eq!(
         doc,
@@ -273,26 +216,30 @@ Plan for joining() on test.eg
             "regime":{"name":"in_memory","reason":"the graph fits the memory budget",
                 "working_bytes":20,"ratio":1.862645149230957e-8,"read_mode":"mapped",
                 "read_mode_reason":"in place, through the graph file's memory map",
-                "resident_share":0},
+                "resident_share":0,"resident":"budget","window_bytes":0},
             "holders":[
                 {"name":"graph indexes","stage":"ranking","least_bytes":136,"most_bytes":136,
-                    "elastic":false,"reclaimable":false},
+                    "elastic":false,"reclaimable":false,"counted":false},
                 {"name":"strengths","stage":"ranking","least_bytes":56,"most_bytes":56,
-                    "elastic":false,"reclaimable":false},
+                    "elastic":false,"reclaimable":false,"counted":false,"count":7,"each_bytes":8},
                 {"name":"ranks","stage":"ranking","least_bytes":168,"most_bytes":168,
-                    "elastic":false,"reclaimable":false},
+                    "elastic":false,"reclaimable":false,"counted":false,"count":7,
+                    "each_bytes":24},
                 {"name":"partial values","stage":"ranking","least_bytes":0,"most_bytes":16,
-                    "elastic":false,"reclaimable":false},
+                    "elastic":false,"reclaimable":false,"counted":false},
                 {"name":"read buffers","stage":"ranking","least_bytes":0,"most_bytes":12424,
-                    "elastic":false,"reclaimable":false},
+                    "elastic":false,"reclaimable":false,"counted":false,"count":1,
+                    "each_bytes":12424},
                 {"name":"memory outside the ledger","stage":"ranking","least_bytes":18874369,
-                    "most_bytes":18874394,"elastic":false,"reclaimable":false}],
+                    "most_bytes":18874394,"elastic":false,"reclaimable":false,"counted":false}],
+            "stages":[{"name":"ranking","bytes":18887194,"counting_bytes":18887194}],
+            "state":{"bytes":240,"nodes":7,"per_node":true,"upper_bounds":false},
             "steps":[
                 {"step":"keep per-node state","where":"memory","memory_bytes":240,"work":null},
                 {"step":"compute ranks","where":"memory","memory_bytes":12424,
                     "work":"at most 101 passes"},
                 {"step":"write the result","where":"disk","memory_bytes":null,"work":null}],
-            "phases":[{"name":"ranking","kept":false,"regime":"in_memory",
+            "phases":[{"name":"ranking","kept":false,"regime":"in_memory","advice":"will_need",
                 "bytes_read":{"value":2020,"low":20,"high":2020,"basis":"model"}}],
             "estimate":{
                 "peak_memory_bytes":{"value":18887194,"low":18874729,"high":18887194,"basis":"model"},

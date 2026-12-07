@@ -22,6 +22,7 @@ use everygraph_core::{Budget, ByteSource, Memory, MemoryError, untracked};
 use everygraph_engine::CallError;
 use everygraph_engine::planner::{self, Origin, Plan, Refusal, Request};
 use everygraph_engine::run::{self, Call, RunError, Table};
+use everygraph_host::explain::explain;
 use everygraph_host::message;
 use everygraph_host::render::{Event, Surface};
 use everygraph_host::{GraphFile, Parts, PartsError, PlanError};
@@ -413,14 +414,15 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
     } else {
         crate::render::stdout()
     };
-    let shown = plan.shown(planner::Surface::Command);
+    let document = plan.to_json();
+    let doc: Value = serde_json::from_str(&document).unwrap_or_default();
     // The figures of the stages are aligned with the symbols the stream shows.
-    let shown = if style.unicode { shown } else { shown.ascii() };
+    let shown = explain(&doc, Surface::Command, style.unicode);
     let text = format!("{shown}\nDry run: nothing was written.\n  to run it: {hint}\n");
     let text = style.symbols(&text);
     if args.common.json {
         let _ = io::stderr().write_all(text.as_bytes());
-        let _ = writeln!(io::stdout(), "{}", plan.to_json());
+        let _ = writeln!(io::stdout(), "{document}");
     } else {
         let _ = io::stdout().write_all(text.as_bytes());
     }

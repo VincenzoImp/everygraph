@@ -124,11 +124,11 @@ proptest! {
             prop_assert_eq!(
                 p.regime() == Regime::InMemory,
                 resident && held <= b,
-                "{} at {}: {}", op.name(), b, p
+                "{} at {}: {:?}", op.name(), b, p
             );
             if p.regime() == Regime::Streamed {
                 let direct = free(p.peak_bytes()) < data && cached < data;
-                prop_assert_eq!(p.read_mode() == ReadMode::Direct, direct, "{}", p);
+                prop_assert_eq!(p.read_mode() == ReadMode::Direct, direct, "{:?}", p);
             }
         }
     }
@@ -181,16 +181,16 @@ proptest! {
 
         let p = plan(&machine(), None, Force::default());
         prop_assert_eq!(p.budget(), unlimited.peak_bytes());
-        prop_assert_eq!(p.threads(), first, "{}", p);
-        prop_assert_eq!(p.fits(), unlimited.fits(), "{}", p);
+        prop_assert_eq!(p.threads(), first, "{:?}", p);
+        prop_assert_eq!(p.fits(), unlimited.fits(), "{:?}", p);
         if p.fits() {
-            prop_assert!(p.peak_bytes() <= p.budget(), "{}", p);
+            prop_assert!(p.peak_bytes() <= p.budget(), "{:?}", p);
             let fixed = Force { threads: Some(first), ..Force::default() };
             let below = plan(&machine(), Some(p.budget() - 1), fixed);
-            prop_assert!(!below.fits(), "{} fits a byte below its default: {}", op.name(), below);
+            prop_assert!(!below.fits(), "{} fits a byte below its default: {:?}", op.name(), below);
             let data = json(&p.to_json())["regime"]["working_bytes"].as_u64().unwrap();
             if !p.kept() && p.tier() == Tier::Compressed {
-                prop_assert_eq!(p.regime() == Regime::InMemory, !written || data == 0, "{}", p);
+                prop_assert_eq!(p.regime() == Regime::InMemory, !written || data == 0, "{:?}", p);
             }
         }
     }

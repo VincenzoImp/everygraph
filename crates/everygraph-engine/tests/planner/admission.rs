@@ -107,7 +107,7 @@ fn what_a_plan_drops_is_given_back_before_its_claim() {
     root.try_reserve("other calls", MemoryKind::Anonymous, others)
         .unwrap();
     let second = plan(&core, peak, one, &session);
-    assert!(second.fits() && second.drops(Rep::Raw), "{second}");
+    assert!(second.fits() && second.drops(Rep::Raw), "{second:?}");
     assert_eq!(second.budget(), peak);
     let grant = second.admit(&root, &mut session).unwrap();
     assert!(session.raw_bytes().is_none());
@@ -153,7 +153,7 @@ fn a_call_planned_again_does_not_count_what_its_session_dropped() {
     }
     .within(&root, g.held + copy);
     let first = planner::plan(&op, &g, &machine(), &ask).unwrap();
-    assert!(first.fits() && first.drops(Rep::Raw), "{first}");
+    assert!(first.fits() && first.drops(Rep::Raw), "{first:?}");
     assert_eq!(
         (first.threads(), first.peak_bytes()),
         (alone.threads(), peak)
@@ -164,8 +164,8 @@ fn a_call_planned_again_does_not_count_what_its_session_dropped() {
     let grant = first.admit(&root, &mut session).unwrap();
     let p = grant.plan();
     assert!(session.raw_bytes().is_none());
-    assert!(p.threads() < first.threads() && !p.drops(Rep::Raw), "{p}");
-    assert_eq!(beside(p), Vec::<&str>::new(), "{p}");
+    assert!(p.threads() < first.threads() && !p.drops(Rep::Raw), "{p:?}");
+    assert_eq!(beside(p), Vec::<&str>::new(), "{p:?}");
     assert_eq!(root.used(), copy + p.peak_bytes());
 }
 
@@ -305,9 +305,9 @@ proptest! {
         let budget = low.saturating_add((high - low).saturating_mul(part) / 32);
         let p = planner::plan(op, &g, &machine(), &ask(budget)).unwrap();
         let ahead = p.fits() && (p.peak_bytes() > p.budget() || !p.bounded());
-        prop_assert_eq!(p.band() == planner::Band::Checkpoint, ahead, "{}", p);
+        prop_assert_eq!(p.band() == planner::Band::Checkpoint, ahead, "{:?}", p);
         prop_assert_eq!(p.bounded(), bound);
-        prop_assert!(bound || beside(&p).is_empty(), "{}", p);
+        prop_assert!(bound || beside(&p).is_empty(), "{:?}", p);
 
         let said: Vec<(&str, u64)> = [(KEPT, kept), ("spare", spare)]
             .into_iter()
@@ -321,14 +321,14 @@ proptest! {
         prop_assert_eq!(c.counting_bytes(), c.peak_bytes());
         prop_assert_eq!(c.bounded(), bound || kept.is_some());
         // A run under way drops nothing, and holds what it held when it was admitted.
-        prop_assert_eq!(beside(&c), beside(&p), "{}\n{}", p, c);
-        prop_assert!(Rep::ALL.iter().all(|&rep| !c.drops(rep)), "{}", c);
-        prop_assert!(c.peak_bytes() >= p.counting_bytes(), "{}\n{}", p, c);
+        prop_assert_eq!(beside(&c), beside(&p), "{:?}\n{:?}", p, c);
+        prop_assert!(Rep::ALL.iter().all(|&rep| !c.drops(rep)), "{:?}", c);
+        prop_assert!(c.peak_bytes() >= p.counting_bytes(), "{:?}\n{:?}", p, c);
         // Within the bounds the entry declares.
         let (n, m) = (u64::from(g.nodes), g.entries);
         let within = kept.is_none_or(|k| k <= 8 * (n + m)) && spare.is_none_or(|s| s <= 64 * n);
         if bound && within {
-            prop_assert!(c.peak_bytes() <= p.peak_bytes(), "{}\n{}", p, c);
+            prop_assert!(c.peak_bytes() <= p.peak_bytes(), "{:?}\n{:?}", p, c);
         }
     }
 

@@ -36,7 +36,7 @@ fn the_in_lists_a_file_lacks_are_planned_from_its_statistics() {
             let budget = smallest(&counted);
             assert!(budget < smallest(&unknown), "{n} {}", op.name());
             let (plan, out, peak) = planned(&s, &op, budget, Force::default(), &mut Session::new());
-            assert!(plan.fits() && out.is_ok(), "{n} {}: {plan}", op.name());
+            assert!(plan.fits() && out.is_ok(), "{n} {}: {plan:?}", op.name());
             assert!(peak + s.graph().held <= budget, "{n} {}", op.name());
         }
     }
@@ -56,7 +56,7 @@ fn at_smallest(s: &Stored, g: &Graph, op: &Call) -> (Plan, Result<Table, RunErro
         .smallest_budget_bytes
         .unwrap();
     let plan = planner::plan(op, g, &machine(), &request(smallest, Force::default())).unwrap();
-    assert!(plan.fits(), "{plan}");
+    assert!(plan.fits(), "{plan:?}");
     let accountant = Arc::new(Apart::new(Budget::new(plan.ledger() - g.held), &[]));
     let memory = Memory::from(Arc::clone(&accountant));
     let lists = s.lists(plan.regime() == Regime::Mapped);
@@ -80,11 +80,11 @@ fn in_lists_build_stays_within_its_plan(n: u32, smallest: Option<u64>) {
     assert!(g.in_size.unwrap().data_bytes + (1 << 20) < bound.data_bytes);
     for op in [pagerank("full"), kcore()] {
         let (plan, out, accountant) = at_smallest(&s, &g, &op);
-        assert!(plan.in_lists().is_some(), "{plan}");
+        assert!(plan.in_lists().is_some(), "{plan:?}");
         if let (Some(budget), "pagerank") = (smallest, op.name()) {
             assert_eq!(plan.budget(), budget);
         }
-        out.unwrap_or_else(|e| panic!("{n} {}: {e}\n{plan}", op.name()));
+        out.unwrap_or_else(|e| panic!("{n} {}: {e}\n{plan:?}", op.name()));
         let what = format!("band {n} {}", op.name());
         let counted = plan.peak_bytes() - plan.reserve() - g.held;
         assert!(accountant.budget.peak() <= counted, "{what}");
@@ -216,7 +216,6 @@ fn a_file_without_statistics_plans_the_same() {
                     building += 1;
                 } else {
                     assert_eq!(pa.to_json(), pb.to_json(), "{} at {budget}", op.name());
-                    assert_eq!(pa.to_string(), pb.to_string());
                 }
             }
         }
@@ -240,11 +239,11 @@ fn a_kept_raw_copy_is_not_chosen_for_a_search_that_builds_in_lists() {
     };
     let mut session = Session::new();
     let (plan, got, _) = planned(&s, &search(7, None, "out"), PLENTY, raw, &mut session);
-    assert!(got.is_ok() && plan.builds_raw(), "{plan}");
+    assert!(got.is_ok() && plan.builds_raw(), "{plan:?}");
     for direction in ["in", "both"] {
         let op = search(7, None, direction);
         let (plan, got, _) = planned(&s, &op, PLENTY, Force::default(), &mut session);
-        assert_eq!(plan.tier(), Tier::Compressed, "{plan}");
+        assert_eq!(plan.tier(), Tier::Compressed, "{plan:?}");
         assert_eq!(
             got.unwrap(),
             bits(&full.in_memory(&op).unwrap()),
@@ -287,12 +286,7 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
         plan.unwrap().phases()[0].bytes_read.unwrap().value
     };
     assert_eq!(read(&g), both);
-    assert!(
-        got.is_ok()
-            && plan
-                .to_string()
-                .contains("merge both directions into memory")
-    );
+    assert!(got.is_ok() && step(&plan, "merge both directions into memory").is_some());
     let strong = strong();
     let plan = planner::plan(&strong, &s.graph(), &machine(), &request(10, one)).unwrap();
     assert!(!plan.bounded());
@@ -347,11 +341,11 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
         let reference = bits(&full.in_memory(&op).unwrap());
         let (plan, got, peak) = planned(&s, &op, PLENTY, one, &mut session);
         assert_eq!(got.unwrap(), reference, "{}", op.name());
-        assert!(peak + s.graph().held <= plan.peak_bytes(), "{plan}");
-        let text = plan.to_string();
-        assert!(
-            text.contains(built) && text.contains("once, kept for later calls"),
-            "{text}"
+        assert!(peak + s.graph().held <= plan.peak_bytes(), "{plan:?}");
+        assert_eq!(
+            step(&plan, built).as_deref(),
+            Some("once, kept for later calls"),
+            "{plan:?}"
         );
         let first = names(&plan);
         assert!(
@@ -361,10 +355,11 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
         // Again in the same session: read from what the session kept.
         let (plan, got, _) = planned(&s, &op, PLENTY, one, &mut session);
         assert_eq!(got.unwrap(), reference, "{}", op.name());
-        assert_eq!(names(&plan), [op.name()], "{plan}");
-        assert!(
-            plan.to_string().contains("kept from an earlier call"),
-            "{plan}"
+        assert_eq!(names(&plan), [op.name()], "{plan:?}");
+        assert_eq!(
+            step(&plan, built).as_deref(),
+            Some("kept from an earlier call"),
+            "{plan:?}"
         );
         let request = session.request(&s.lists(false), request(PLENTY, one));
         assert!(request.held.iter().any(|h| h.rep == rep && h.usable));
@@ -381,7 +376,7 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
     let (plan, got, _) = planned(&s, &wcc(), alone, one, &mut session);
     assert!(
         got.is_ok() && plan.drops(Rep::Projection) && plan.drops(Rep::InLists),
-        "{plan}"
+        "{plan:?}"
     );
 }
 
