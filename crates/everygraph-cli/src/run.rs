@@ -28,7 +28,7 @@ use everygraph_host::message;
 use everygraph_host::render::{Event, Surface};
 use everygraph_host::{GraphFile, Parts, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
-use everygraph_ingest::ids::{DictionaryError, Key};
+use everygraph_ingest::ids::{DictionaryError, Key, KeyKind};
 use everygraph_io::{CallClock, MmapSource};
 use everygraph_kernels::edge_map::Error;
 use everygraph_kernels::operation::{ArgError, Rep, Type, Value as Arg};
@@ -319,7 +319,8 @@ fn carry_out(
     let common = &args.common;
     let corrupt = |e: DictionaryError| failure::corrupt(&args.graph, &e);
     if args.dry_run {
-        return Ok(dry_run(&plan, args));
+        let integers = nodes.dictionary().kind() == KeyKind::Integers;
+        return Ok(dry_run(&plan, args, integers));
     }
     // The refusal is that of the refused plan, also when another call took memory since
     // the plan was made.
@@ -514,8 +515,9 @@ fn lookup<S: ByteSource>(nodes: &Nodes<'_, S>, text: &str, graph: &Path) -> Resu
 /// Prints the plan and what would happen, writes nothing, and returns the exit status
 /// (`docs/ux-contract.md` § 2.1: all of it on standard output; with `--json` the plan
 /// document there and the text on standard error). A plan that does not fit is
-/// followed by its refusal.
-fn dry_run(plan: &Plan, args: &Args) -> u8 {
+/// followed by its refusal. A node is shown as typed: a number where the graph's
+/// identifiers are `integers`.
+fn dry_run(plan: &Plan, args: &Args, integers: bool) -> u8 {
     let hint = match args.verb {
         Verb::Run => "the same command without --dry-run",
         Verb::Explain => "the same command with run in place of explain",
@@ -526,11 +528,15 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
         crate::render::stdout()
     };
     let mut document = everygraph_host::document::plan(plan);
+    // A node as typed, of the type of the graph's identifiers, as Python gives it.
     let typed = args.asked.nodes.iter().map(|(name, text)| {
-        let node = text
-            .parse::<u64>()
-            .map_or_else(|_| Value::from(text.as_str()), Value::from);
-        (*name, node)
+        let number = |t: &str| {
+            t.parse::<i64>()
+                .map(Value::from)
+                .or_else(|_| t.parse::<u64>().map(Value::from))
+        };
+        let node = integers.then(|| number(text).ok()).flatten();
+        (*name, node.unwrap_or_else(|| Value::from(text.as_str())))
     });
     everygraph_host::document::typed(&mut document, typed);
     // The figures of the stages are aligned with the symbols the stream shows.

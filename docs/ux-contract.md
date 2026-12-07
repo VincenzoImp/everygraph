@@ -183,7 +183,7 @@ fallbacks: `─` → `-`, `│` → `|`, every corner and junction → `+`, `▶
 | Kind | Rule | Examples |
 |---|---|---|
 | Count in a result | Exact, with thousands separators. | `1,830,397,917` |
-| Count that is an estimate, in a label-and-value line | Rounded to at most four significant digits with a suffix `k`, `M`, `B` (10³, 10⁶, 10⁹), preceded by `~`. | `~212.4 M distinct` |
+| Count that is an estimate, in a label-and-value line | Rounded to three significant digits before the suffix is chosen, with a suffix `k`, `M`, `B` (10³, 10⁶, 10⁹), preceded by `~`: 999,960 is `~1.00 M`. | `~212 M distinct` |
 | Any estimate, in a sentence | The word "about". | `about 60 GB` |
 | Number meant to be copied | No separators. In Python code, `_` separators are allowed. | `--memory 6GB`, `transfers.csv:48211907`, `limit=100_000` |
 | Size | `B` (bytes, below 1 kB, a whole number), then `kB`, `MB`, `GB`, `TB`, powers of 10 (`GB` = 10⁹ bytes). Exact sizes and budgets: one decimal below 100. Estimates and what the machine reports: two significant digits. | `28 B`, `38.2 GB`, `8.0 GB`; `61 GB scratch`, `44 GB free` |
@@ -443,7 +443,7 @@ $ everygraph ingest transfers.parquet --source from --target to \
       --weight value --time block_time
 transfers.parquet · 38.2 GB · 1,830,402,118 rows
 
-  ids       hex addresses (20 bytes) · ~212.4 M distinct
+  ids       hex addresses (20 bytes) · ~212 M distinct
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
@@ -597,7 +597,7 @@ $ everygraph ingest transfers.parquet --source from --target to \
       --weight value --time block_time --dry-run
 transfers.parquet · 38.2 GB · 1,830,402,118 rows
 
-  ids       hex addresses (20 bytes) · ~212.4 M distinct
+  ids       hex addresses (20 bytes) · ~212 M distinct
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
@@ -1374,7 +1374,7 @@ document alone (H-0). The engine writes no words: `regime.because` says why the 
 is what it is, as a `code` with the figure it needs (`bytes`: what the page cache could
 use for `cache_keeps`, what the state leaves of the budget for a `ratio` below 1, until
 its checkpoint for a plan admitted to it, and for a build what the rest of the build
-leaves for its items; `forced` when the caller forced the regime),
+leaves for its items, what the build gives them, absent at 0; `forced` when the caller forced the regime),
 `regime.read_mode_because` says so of the read mode (`bytes`: what the page cache holds
 for `cached`, what it could use for `fits` and `too_small`; the four reasons that direct
 reads cannot be used by their names), and a step's `how` says its work (the holder of
@@ -1711,7 +1711,7 @@ time ending at column 60; then the result block.
 ```text
 transfers.parquet | 38.2 GB | 1,830,402,118 rows
 
-  ids       hex addresses (20 bytes) | ~212.4 M distinct
+  ids       hex addresses (20 bytes) | ~212 M distinct
   edges     directed | duplicates kept as events | self-loops dropped
   columns   value -> weight | block_time -> time | ignored: gas, nonce, input
 

@@ -893,9 +893,10 @@ impl BuildPlan {
             json!({"code": "fits"})
         } else if self.in_memory() {
             json!({"code": "build_fits"})
-        } else if self.ratio() < 1.0 {
-            // What the rest of the build leaves of the budget for the items.
-            json!({"code": "ratio", "bytes": self.room()})
+        } else if self.ratio() < 1.0 && self.resident() > 0 {
+            // What the build gives the items of the budget, beside the rest of it: less
+            // than the items, which are on disk for that.
+            json!({"code": "ratio", "bytes": self.resident()})
         } else {
             json!({"code": "ratio"})
         }

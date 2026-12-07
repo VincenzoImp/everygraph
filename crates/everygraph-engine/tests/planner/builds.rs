@@ -1737,12 +1737,17 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
     assert_eq!(regimes, ["in_memory", "on_disk"]);
     // On disk below 1×, at every budget from the least to the one in memory, the reason
     // says what the rest of the build leaves for the items (E17 of
-    // `design/preview/explain.md`): the ledger less the other holders of the stages that
-    // hold items.
+    // `design/preview/explain.md`): what the build's rule gives them of the ledger less
+    // the other holders of the stages that hold items, never 0 B.
     let least = admitted_least(&many, 2);
     let mut below = 0;
-    for budget in (0..64).map(|i| least + least * i / 8) {
-        let plan = planned(&many, budget);
+    // Refused budgets too, of the small input below its least: there the other holders
+    // take the budget, and the items may get nothing.
+    let small = admitted_least(&input, 2);
+    let refused = [small / 8, small / 4, small / 2, small - 1].map(|b| (&input, b));
+    let sweep = (0..64).map(|i| (&many, least + least * i / 8));
+    for (input, budget) in refused.into_iter().chain(sweep) {
+        let plan = planned(input, budget);
         let doc = document(&plan, &[Phase::Reading]);
         let regime = &doc["regime"];
         let working = regime["working_bytes"].as_u64().unwrap();
@@ -1757,10 +1762,13 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
             })
             .max()
             .unwrap();
-        let room = everygraph_core::ledger_within(budget, 2, 0) - others;
+        let room = everygraph_core::ledger_within(budget, 2, 0).saturating_sub(others);
+        let resident = resident_bytes(room);
         let on_disk = regime["name"] == "on_disk";
-        let left = (on_disk && working < budget).then_some(room);
+        let left = (on_disk && working < budget && resident > 0).then_some(resident);
         assert_eq!(regime["because"]["bytes"].as_u64(), left, "{doc}");
+        // What the items may hold is less than the items: they are on disk for that.
+        assert!(left.is_none_or(|l| l < working), "{doc}");
         below += u32::from(left.is_some());
     }
     assert!(below > 0, "no build on disk below 1×");
