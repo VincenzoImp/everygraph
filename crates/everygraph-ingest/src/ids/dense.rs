@@ -162,6 +162,12 @@ struct Container {
 
 struct Group([Container; GROUP]);
 
+impl Group {
+    fn new() -> Box<Self> {
+        Box::new(Self(std::array::from_fn(|_| Container::default())))
+    }
+}
+
 /// The keys a container holds, as it holds them.
 #[expect(
     clippy::large_enum_variant,
@@ -219,14 +225,12 @@ impl<'a> DenseBits<'a> {
 
     /// The block of `cell`, made by `new` if there is none: reserved, then allocated,
     /// under the reservation's lock.
+    #[cold]
     fn made<'s, T>(
         &self,
         cell: &'s OnceLock<Box<T>>,
-        new: impl FnOnce() -> Box<T>,
+        new: fn() -> Box<T>,
     ) -> Result<&'s T, DictionaryError> {
-        if let Some(block) = cell.get() {
-            return Ok(block);
-        }
         let mut held = lock(&self.held);
         if cell.get().is_none() {
             held.grow(widen(size_of::<T>()))?;
@@ -243,15 +247,20 @@ impl<'a> DenseBits<'a> {
     pub(crate) fn set(&self, key: u32) -> Result<(), DictionaryError> {
         let at = index(u64::from(key));
         let (number, low) = (at >> CONTAINER_BITS, at & ((1 << CONTAINER_BITS) - 1));
-        let group = self.made(&self.groups[number / GROUP], || {
-            Box::new(Group(std::array::from_fn(|_| Container::default())))
-        })?;
+        let group = &self.groups[number / GROUP];
+        let group = match group.get() {
+            Some(group) => group,
+            None => self.made(group, Group::new)?,
+        };
         let container = &group.0[number % GROUP];
         if let Some(bitmap) = container.bitmap.get() {
             set_bit(bitmap, low);
             return Ok(());
         }
-        let table = self.made(&container.table, Table::new)?;
+        let table = match container.table.get() {
+            Some(table) => table,
+            None => self.made(&container.table, Table::new)?,
+        };
         match table.put(u16::try_from(low).expect("below 2^16")) {
             Put::Held => return Ok(()),
             Put::Added(keys) if keys <= TABLE_KEYS => return Ok(()),
