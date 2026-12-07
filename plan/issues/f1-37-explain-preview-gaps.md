@@ -27,5 +27,6 @@ labels: type:decision, area:engine, P1, risk:low, size:S
 - [ ] The approved previews that draw an estimated count with four digits (`~212.4 M` in `design/preview/cli.md`, `api.md` and the style pages) are redrawn with three, as the contract and the code now say (PR #777)
 - [x] E10 (counts at a checkpoint, in words) built: the kernels report the counts the checkpoint counted (PR #777 left it: it needs `everygraph-kernels`) (PR #785)
 - [ ] A preview, then the form, of the ways forward that change `EVERYGRAPH_MEMORY`, and of the free space of two drives (PR #777)
+- [ ] A way forward rounds its budget up to a near figure, not to the next 100 MB step (100.7 MB is offered as `--memory 200MB` today, `document.rs::step`): the rule of `typed` sizes checked against the contract (check of PR #788)
 
 **Depends on** {{#f1-34-explain}}, {{#f1-25-cli-python-shared-pieces}}
