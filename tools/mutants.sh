@@ -46,6 +46,18 @@ mutants() {
         exec 7>"$lock"
         flock -n 7 || { echo "mutants: waiting for another run ($lock)" >&2; flock 7; }
     fi
+    # Off CI, each mutant's tests get a share of the cores: N mutants at once, each running
+    # tests on every core, drove the load to 200 on 32 threads.
+    if [ "${CI:-}" != true ] && [ -z "${RUST_TEST_THREADS:-}" ]; then
+        local jobs=1 prev=""
+        for a in "$@"; do
+            case "$prev" in -j|--jobs) jobs=$a ;; esac
+            case "$a" in -j[0-9]*) jobs=${a#-j} ;; --jobs=*) jobs=${a#--jobs=} ;; esac
+            prev=$a
+        done
+        local share=$(( $(nproc) / jobs )); [ "$share" -ge 1 ] || share=1
+        export RUST_TEST_THREADS=$share NEXTEST_TEST_THREADS=$share
+    fi
     (cd "$root" && cargo mutants "${place[@]}" --output "$work" "$@") 7>&-
 }
 
