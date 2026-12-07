@@ -531,7 +531,7 @@ impl From<ReadError> for TextError {
     }
 }
 
-/// Bytes looked at by [`TextReader::open`].
+/// Bytes looked at by [`TextReader::open`], unless they hold no row whole.
 const SAMPLE: usize = 64 << 10;
 
 const ONE: NonZeroUsize = NonZeroUsize::MIN;
@@ -570,14 +570,42 @@ impl<S: ByteSource + Sync> TextReader<S> {
         tuning: Tuning,
     ) -> Result<Self, TextError> {
         let compression = decompress::detect(&source)?;
-        let mut sample = Vec::new();
-        let complete = {
-            let reader = decompress::reader(&source, compression, false, tuning.zstd_group)?;
-            let mut limited = reader.take(widen(SAMPLE) + 1);
-            decompress::read_all(&mut limited, &mut sample, compression)?;
-            sample.len() <= SAMPLE
+        // Plain text is read as it is, without the reader's buffer of a whole read.
+        let mut reader = match compression {
+            Compression::None => None,
+            _ => Some(decompress::reader(
+                &source,
+                compression,
+                false,
+                tuning.zstd_group,
+            )?),
         };
-        sample.truncate(SAMPLE);
+        // Past `SAMPLE` until it holds a header and a row whole, up to two of the longest
+        // lines.
+        let most = SAMPLE.max(2 * tuning.max_line);
+        let (mut sample, mut want) = (Vec::new(), SAMPLE);
+        let complete = loop {
+            let more = widen(want + 1 - sample.len());
+            match &mut reader {
+                Some(reader) => {
+                    decompress::read_all(&mut reader.take(more), &mut sample, compression)?;
+                }
+                None => {
+                    let at = widen(sample.len());
+                    sample.reserve_exact(usize::try_from(more).unwrap_or(usize::MAX));
+                    extend_from(&source, at, source.len().min(at + more), &mut sample)?;
+                }
+            }
+            if sample.len() <= want {
+                break true;
+            }
+            if want == most || detect::holds_a_row(&sample[..want], &options.comments) {
+                break false;
+            }
+            want = (2 * want).min(most);
+        };
+        sample.truncate(want);
+        drop(reader);
         let found = detect::detect(&sample, complete, options)?;
         let layout = Layout {
             compression,
@@ -729,6 +757,30 @@ impl<S: ByteSource + Sync> TextReader<S> {
         BlockBuffers {
             text,
             part: parse::Partial::new(self.plan.empty_batch(rows, self.tuning.max_line), rows),
+        }
+    }
+
+    /// The bytes [`Tallies`] holds for each block: its counts.
+    #[must_use]
+    pub const fn tally_bytes(&self) -> u64 {
+        widen(size_of::<Option<Tally>>())
+    }
+
+    /// The most bytes the problems of a block hold ([`Pieces::tally`]): at most one for
+    /// each line that is not blank, and [`TextOptions::max_problems`].
+    #[must_use]
+    pub fn problems_bytes(&self) -> u64 {
+        // A line that is not blank holds a byte and its end.
+        self.plan.problems_bytes(widen(self.text_bytes()) / 2 + 1)
+    }
+
+    /// The tallies of the `blocks` blocks of this input, none recorded yet.
+    #[must_use]
+    pub fn tallies(&self, blocks: usize) -> Tallies {
+        Tallies {
+            blocks: (0..blocks).map(|_| None).collect(),
+            first: Vec::new(),
+            most: self.max_problems,
         }
     }
 
@@ -1066,13 +1118,63 @@ impl Pieces<'_, '_> {
     pub fn tally(mut self) -> Tally {
         while self.next().is_some() {}
         let part = &mut self.buffers.part;
+        let mut problems = std::mem::take(&mut part.problems);
+        // No room beyond its problems: what `TextReader::tally_bytes` counts.
+        problems.shrink_to_fit();
         Tally(PartOutput {
             value: None,
             lines: part.lines,
             rows: self.rows,
             invalid: part.invalid,
-            problems: std::mem::take(&mut part.problems),
+            problems,
         })
+    }
+}
+
+/// The tallies of every block of an input, recorded in any order and more than once,
+/// for [`TextReader::summarize`]: each block's counts, and of their problems only the
+/// first of the input, as many as are kept, so that they hold the problems of a block or
+/// two at most, whatever the number of blocks.
+#[derive(Debug)]
+pub struct Tallies {
+    blocks: Vec<Option<Tally>>,
+    /// The first problems by block, then line.
+    first: Vec<(usize, Problem)>,
+    most: usize,
+}
+
+impl Tallies {
+    /// Records the tally of block `block`; whether it is the first of that block. A
+    /// later one, of the same text, replaces it and its problems are not kept again.
+    pub fn record(&mut self, block: usize, mut tally: Tally) -> bool {
+        let mut problems = std::mem::take(&mut tally.0.problems);
+        let first = self.blocks[block].replace(tally).is_none();
+        let at = self.first.partition_point(|&(b, _)| b < block);
+        if first && at < self.most && !problems.is_empty() {
+            // The problems past the most kept are dropped before the rest are added, so
+            // that the list never holds more than the most.
+            problems.truncate(self.most - at);
+            self.first.truncate(self.most - problems.len());
+            grow_within(&mut self.first, problems.len(), self.most);
+            let kept = problems.into_iter().map(|p| (block, p));
+            self.first.splice(at..at, kept);
+        }
+        first
+    }
+
+    /// The tally of every block recorded, in block order, with the problems kept.
+    pub fn into_tallies(self) -> impl Iterator<Item = Tally> {
+        let mut blocks = self.blocks;
+        let mut first = self.first;
+        // Each block's problems, from the last block, in as many slots as there are.
+        while let Some(&(block, _)) = first.last() {
+            let start = first.partition_point(|&(b, _)| b < block);
+            let problems = first.drain(start..).map(|(_, p)| p);
+            if let Some(tally) = &mut blocks[block] {
+                tally.0.problems = problems.collect();
+            }
+        }
+        blocks.into_iter().flatten()
     }
 }
 
@@ -1136,6 +1238,8 @@ impl<T> Collector<T> {
     fn push(&mut self, part: PartOutput<T>) {
         let base = self.summary.lines + 1;
         let room = self.max_problems - self.summary.problems.len();
+        let more = part.problems.len().min(room);
+        grow_within(&mut self.summary.problems, more, self.max_problems);
         self.summary
             .problems
             .extend(part.problems.into_iter().take(room).map(|mut problem| {
@@ -1150,6 +1254,16 @@ impl<T> Collector<T> {
 
     fn finish(self) -> (Vec<T>, Summary) {
         (self.batches, self.summary)
+    }
+}
+
+/// Makes room in `v` for `more` items, `len + more` at most `most`: twice the room it had,
+/// at least 4, and never more than `most` (`parse::Plan::problems_bytes` counts it).
+fn grow_within<T>(v: &mut Vec<T>, more: usize, most: usize) {
+    let needed = v.len() + more;
+    if needed > v.capacity() {
+        let room = needed.max(2 * v.capacity()).max(4).min(most);
+        v.reserve_exact(room - v.len());
     }
 }
 

@@ -9,6 +9,12 @@
 /// it once, whatever number of calls it makes at a time.
 pub const PROCESS_RESERVE: u64 = 16 << 20;
 
+/// The purpose under which a process's ledger holds [`PROCESS_RESERVE`]. That part is
+/// room for what no ledger counts, not memory the ledger tracks: the count of heap
+/// beyond the ledger ([`untracked`](crate::untracked)) leaves it out, so heap that a
+/// process holds outside its ledger shows in that count below the reserve too.
+pub const PROCESS_ITSELF: &str = "the process itself";
+
 /// Each thread of a call: the touched pages of its stack, its kernel stack (16 KiB on
 /// Linux), one write of at most 256 KiB not yet on the drive beyond the room the ledger
 /// leaves (`everygraph_io::WRITE_PIECE`), and the heap it holds beyond the ledger. The

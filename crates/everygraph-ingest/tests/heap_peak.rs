@@ -537,6 +537,61 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     assert!(reader < 16 << 20, "the reader took {reader} bytes");
 }
 
+/// The tallies of a first pass hold no more heap than the plan counts for them
+/// (`build::needs::tallies_bytes`): each block's counts, the first problems kept, the
+/// problems of the block being added to them, and, while they are summarized, the
+/// problems moved to their blocks and the summary's. Each problem with a full excerpt
+/// and a long column name, the blocks recorded last to first and then again.
+#[test]
+fn the_tallies_hold_no_more_heap_than_they_count() {
+    use everygraph_core::{MemorySource, Pages};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::text::{Header, IdType, OnInvalid, TextOptions};
+
+    if cfg!(miri) {
+        return;
+    }
+    let name = |c: char| c.to_string().repeat(1_000);
+    let mut text = format!("{}\t{}\n", name('a'), name('b'));
+    for i in 0..600 {
+        // The target is not a number: a problem in the column named `bbb…`.
+        text.push_str(&format!("{i}\t{}\n", "z".repeat(300)));
+    }
+    let options = TextOptions {
+        header: Header::Present,
+        ids: IdType::Integer,
+        on_invalid: OnInvalid::Skip,
+        ..TextOptions::default()
+    };
+    let reader = open_with_chunk(MemorySource::new(text.into_bytes()), &options, 1 << 12).unwrap();
+    let blocks = reader.blocks().unwrap().expect("plain text");
+    assert!(blocks > 8, "{blocks} blocks");
+    let mut buffers = reader.block_buffers(Pages::HEAP);
+    let (tally, problems) = (reader.tally_bytes(), reader.problems_bytes());
+    // And the fields of a line that each piece read lists: 8 of 24 bytes.
+    let counts = widen(blocks) * tally + 8 * 24;
+    let _measuring = MEASURING.lock().unwrap();
+    let start = counting::start();
+    let mut tallies = reader.tallies(blocks);
+    for block in (0..blocks).rev().chain(0..blocks) {
+        let read = reader.read_block_into(block, &mut buffers).unwrap().tally();
+        tallies.record(block, read);
+    }
+    let recorded = widen(counting::peak() - start);
+    let summary = reader.summarize(tallies.into_tallies()).unwrap();
+    let summarized = widen(counting::peak() - start);
+    assert_eq!(summary.invalid_rows, 600);
+    assert_eq!(summary.problems.len(), 10);
+    assert!(
+        recorded <= counts + 2 * problems,
+        "recorded: {recorded} bytes, counted {counts} + 2 × {problems}"
+    );
+    assert!(
+        summarized <= counts + 4 * problems,
+        "summarized: {summarized} bytes, counted {counts} + 4 × {problems}"
+    );
+}
+
 /// The heap of whole builds, against their budget: a directed and an undirected random
 /// graph, built in memory. Printed, so that two revisions of the build can be compared
 /// (the peak change of the `.stats` sections, #422).
