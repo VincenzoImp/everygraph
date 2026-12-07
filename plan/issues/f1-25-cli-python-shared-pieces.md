@@ -17,3 +17,4 @@ labels: type:feature, area:cli, P1, risk:low, size:M
 - [x] The CLI and Python measure "long" (the plan block of P-3) the same way, `everygraph run` prints the plan block of a long operation as Python does, and a column error is the same error on both surfaces (exit 2 on the CLI, `InvalidInput` in Python today; PR #730)
 - [x] The catalogue entries still owned by one surface move to `everygraph-host`: the Python rewording of engine refusals (`from_plan`), `UnknownNode`, `InvalidInput` about a column, the internal error, the process-budget error, `Unsupported` (PR #730)
 - [ ] `Table.top` in Python takes the kernels' top-k over a column of values (today the kernels' top-k takes a kernels `Table`, Python's table holds Arrow columns): a top-k over a column in `everygraph-kernels`, then Python uses it (PR #777)
+- [ ] The host and the CLI use `everygraph_io::now_ns` (the one copy since PR #780) and the CLI drops its own `finished:` line, which `native::write` now sets
