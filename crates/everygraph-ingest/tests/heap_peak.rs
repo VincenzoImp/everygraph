@@ -560,6 +560,79 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     assert!(reader < 16 << 20, "the reader took {reader} bytes");
 }
 
+/// The sample a text's layout is settled from is held within the ledger that
+/// `TextReader::open_within` is given: 64 KiB for short lines; for a header and a row of
+/// 700 kB each, two of the longest lines, with the sample before it while it is copied;
+/// and for gzip and zstd of the same, what the source is read through. A ledger one byte
+/// below what the open took refuses it, and the open gives back all it took.
+#[test]
+fn the_layout_sample_of_a_text_stays_within_its_ledger() {
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_ingest::text::{TextError, TextOptions, TextReader};
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
+
+    /// The small vectors of the layout found: the names of a header's columns.
+    const UNRESERVED: u64 = 8 << 10;
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    let long = |first: &str| format!("{first}{}\n", "7".repeat(700_000));
+    let short: String = (0..40_000).map(|i| format!("{i} {}\n", i + 1)).collect();
+    let long = [long("1 2"), long("2 3"), long("3 4")].concat();
+    let gzip = |text: &str| {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(text.as_bytes()).unwrap();
+        encoder.finish().unwrap()
+    };
+    let zstd = |text: &str| {
+        ruzstd::encoding::compress_to_vec(
+            text.as_bytes(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        )
+    };
+    let cases = [
+        ("short lines", short.clone().into_bytes(), (64 << 10) + 1),
+        ("long lines", long.clone().into_bytes(), (3 << 20) + 2),
+        ("gzip, short lines", gzip(&short), 0),
+        ("gzip, long lines", gzip(&long), 0),
+        ("zstd, short lines", zstd(&short), 0),
+        ("zstd, long lines", zstd(&long), 0),
+    ];
+    for (name, bytes, exact) in cases {
+        let open = |limit: Option<u64>| {
+            let ledger = std::sync::Arc::new(ledger::Ledger::new(limit, Pages::HEAP, None));
+            let memory = Memory::from(ledger.clone());
+            counting::start();
+            let opened = TextReader::open_within(
+                MemorySource::new(bytes.as_slice()),
+                &TextOptions::default(),
+                &memory,
+            );
+            let phases = counting::untracked_by_phase();
+            assert_eq!(ledger.budget().used(), 0, "{name}");
+            (opened.map(|_| ()), ledger.budget().peak(), phases)
+        };
+        let (opened, peak, phases) = open(None);
+        opened.unwrap();
+        #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
+        {
+            eprintln!("{name}: ledger peak {peak} B, beyond the ledger by phase {phases:?}");
+        }
+        for (phase, beyond) in phases {
+            assert!(beyond <= UNRESERVED, "{name}: {beyond} B beyond the ledger in {phase:?}");
+        }
+        if exact > 0 {
+            assert_eq!(peak, exact, "{name}");
+        }
+        assert!(open(Some(peak)).0.is_ok(), "{name}");
+        assert!(matches!(open(Some(peak - 1)).0, Err(TextError::Budget(_))), "{name}");
+    }
+}
+
 /// The tallies of a first pass hold no more heap than the plan counts for them
 /// (`build::needs::tallies_bytes`): each block's counts, the first problems kept, the
 /// problems of the block being added to them, and, while they are summarized, the

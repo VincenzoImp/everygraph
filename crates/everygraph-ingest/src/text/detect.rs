@@ -22,12 +22,6 @@ pub(super) struct Found {
     pub(super) lines_before: u64,
 }
 
-/// A line of the sample: where the next line starts, and its text without line end.
-struct Line<'a> {
-    next: usize,
-    text: &'a [u8],
-}
-
 /// Whether `sample`, the first bytes of a longer text, holds two whole lines that may
 /// hold rows: a header and a row, or two rows.
 pub(super) fn holds_a_row(sample: &[u8], comments: &[u8]) -> bool {
@@ -58,25 +52,24 @@ pub(super) fn detect(
     } else {
         body.iter().rposition(|&b| b == b'\n').map_or(0, |k| k + 1)
     };
-    let mut lines = Vec::new();
-    let mut at = 0;
-    while at < usable {
+    // (index of the line, its text) for the first lines that may hold a row, and where
+    // the line after the first of them starts.
+    let mut content: Vec<(usize, &[u8])> = Vec::with_capacity(LINES);
+    let mut after_first = 0;
+    let (mut at, mut index) = (0, 0);
+    while at < usable && content.len() < LINES {
         let end = find(b'\n', &body[at..usable]).map_or(usable, |k| at + k);
         let text = &body[at..end];
-        lines.push(Line {
-            next: (end + 1).min(usable),
-            text: text.strip_suffix(b"\r").unwrap_or(text),
-        });
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        if !is_skippable(text, &options.comments) {
+            if content.is_empty() {
+                after_first = (end + 1).min(usable);
+            }
+            content.push((index, text));
+        }
+        index += 1;
         at = end + 1;
     }
-    // (index of the line, its text) for lines that may hold a row.
-    let content: Vec<(usize, &[u8])> = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| !is_skippable(line.text, &options.comments))
-        .map(|(i, line)| (i, line.text))
-        .take(LINES)
-        .collect();
 
     let delimiter = match options.delimiter {
         Delimiter::Auto => guess_delimiter(&content),
@@ -108,7 +101,7 @@ pub(super) fn detect(
         let names = field_texts(text, byte);
         (
             Some(names),
-            bom + lines[index].next,
+            bom + after_first,
             widen(index + 1),
             &content[1..],
         )
@@ -197,9 +190,12 @@ fn guess_delimiter(content: &[(usize, &[u8])]) -> Delimiter {
 
 fn looks_like_header(content: &[(usize, &[u8])], delimiter: Option<u8>) -> bool {
     let first = content[0].1;
-    let known = field_texts(first, delimiter)
-        .iter()
-        .any(|name| KNOWN.iter().any(|k| name.eq_ignore_ascii_case(k)));
+    // No known name holds a quote: the field's bytes are compared as they are.
+    let known = fields(first, delimiter).iter().any(|field| {
+        KNOWN
+            .iter()
+            .any(|k| field.value(first).eq_ignore_ascii_case(k.as_bytes()))
+    });
     let digit = |line: &[u8]| line.iter().any(u8::is_ascii_digit);
     known || (!digit(first) && content.len() > 1 && content[1..].iter().all(|(_, l)| digit(l)))
 }
