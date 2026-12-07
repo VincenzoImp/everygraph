@@ -72,7 +72,7 @@ graphs = [
   "com-orkut", "twitter-2010", "com-friendster", "sk-2005", "europe-osm",
   "usa-road-d-usa", "dblp-author-paper", "sx-stackoverflow", "rmat-20-a450",
   "rmat-20-a700", "path-1m", "kron-25", "forest-26", "ldbc-graph500-22",
-  "ldbc-dota-league",
+  "ldbc-dota-league", "osm-italy-2026-01", "wdc-host-2012", "openalex-2026-10-08",
 ]
 ops = ["pagerank", "wcc", "kcore"]
 threads = ["default", "1"]
@@ -122,6 +122,9 @@ read_rate = 150_000_000
 ingest = ["--directed"]
 
 [graphs.soc-epinions1]
+ingest = ["--directed"]
+
+[graphs.wdc-host-2012]
 ingest = ["--directed"]
 
 [graphs.roadnet-ca]
