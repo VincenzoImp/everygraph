@@ -164,6 +164,8 @@ struct Named {
     exact: bool,
     /// The budget it names on one thread, when it names one apart.
     one: Option<u64>,
+    /// What it says of that budget.
+    one_note: Option<planner::Note>,
 }
 
 /// The progress of a build that, each time the build's claim is lowered at a
@@ -308,12 +310,14 @@ fn measured(
             }
             let ways = &refusal.ways_forward;
             let one = (ways.len() == 2).then(|| ways[0].needs_bytes.unwrap());
+            let one_note = (ways.len() == 2).then(|| ways[0].note);
             let identifiers = checkpoint.identified().is_some_and(|p| !p.fits());
             Built::AtCut(Named {
                 identifiers,
                 needs,
                 exact,
                 one,
+                one_note,
             })
         }
         (Err(e), None) if rival.others[0].get().is_some() => Built::Past(e.to_string()),
@@ -1770,4 +1774,42 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
     assert_eq!(doc["estimate"]["scratch_bytes"], exact(0));
     assert_eq!(doc["estimate"]["output_bytes"], exact(output));
     assert!(served.peak_bytes() > held && served.peak_bytes() < refused.peak_bytes());
+}
+
+/// At its cut, a build on several threads that does not fit also names a budget on one
+/// thread, the smallest there: the build completes at it on one thread, and one byte
+/// below it is refused at its cut with the same budget. The way passes the checkpoints
+/// before the cut: it is not below the least a build on one thread is admitted in. On
+/// inputs of one block, integer and text identifiers, on 2, 4 and 8 threads.
+#[test]
+fn the_way_on_one_thread_at_a_cut_is_the_smallest_budget_there() {
+    use planner::Note;
+
+    let block = 4 << 20;
+    for (nodes, text_keys, cores) in [(2_000, false, 2), (40_000, false, 4), (260_000, true, 8)] {
+        let prefix = if text_keys { "n" } else { "" };
+        let (text, mut input) = build_keys(140_000, nodes, block, false, prefix);
+        input.options.in_adjacency = false;
+        let what = format!("{nodes} nodes, {cores} threads");
+        // The least the build is admitted in, or the least that reaches its cut.
+        let mut budget = admitted_least(&input, cores);
+        let named = loop {
+            match gated(&text, block, &input, cores, budget) {
+                Built::AtCut(named) if named.identifiers => budget = named.needs,
+                Built::AtCut(named) => break named,
+                other => panic!("{what} at {budget}: {other:?}"),
+            }
+        };
+        let one = named.one.expect("a way on one thread");
+        assert!(named.exact, "{what}: {named:?}");
+        assert_eq!(named.one_note, Some(Note::SmallestOnOne(one)), "{what}");
+        assert!(admitted_least(&input, 1) <= one && one < budget, "{what}");
+        let on_one = |budget| gated(&text, block, &input, 1, budget);
+        assert!(matches!(on_one(one), Built::Done(_)), "{what}");
+        let below = on_one(one - 1);
+        assert!(
+            matches!(below, Built::AtCut(n) if n.exact && n.needs == one && n.one.is_none()),
+            "{what}: {below:?}"
+        );
+    }
 }

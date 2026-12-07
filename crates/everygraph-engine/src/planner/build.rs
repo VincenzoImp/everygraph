@@ -1265,12 +1265,9 @@ impl BuildPlan {
                 Ok(budget) => return Ok((plan, Arc::new(budget))),
                 Err(refused) => {
                     let room = refused.available.saturating_add(PROCESS_RESERVE);
-                    let was = plan.request.room.unwrap_or(plan.budget);
+                    // A build's plan reads no page cache: what the ledger holds
+                    // elsewhere changes its room alone.
                     let request = Request {
-                        elsewhere: plan
-                            .request
-                            .elsewhere
-                            .saturating_add(was.saturating_sub(room)),
                         room: Some(room.min(plan.budget.saturating_sub(1))),
                         ..plan.request.clone()
                     };
