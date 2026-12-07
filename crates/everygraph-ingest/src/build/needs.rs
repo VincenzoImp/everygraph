@@ -15,7 +15,7 @@ use super::fill::SPILL_BUFFER;
 use super::keys_at_most;
 use super::layout::{Costs, Holders, Layout, Work};
 use super::lists::{INDEX_BYTES, batch_bytes, list_buffers};
-use super::rows::{ItemCounts, cache_bytes_per_row, keeps_rows};
+use super::rows::{ItemCounts, cache_bytes_per_row, keeps_rows, kept_bytes};
 use super::{BuildOptions, SLACK_SHIFT, TUNING, Tuning};
 use crate::ids::{
     Collected, KeyKind, KeyLengths, SetBytes, Working, bitmap_limit, bitmap_tried, resident_least,
@@ -35,6 +35,9 @@ pub struct Sample {
     pub block_memory: u64,
     /// Most rows of a piece of a block (`TextReader::piece_rows`).
     pub piece_rows: u64,
+    /// Most pieces of a block beyond one for each `piece_rows` of its rows
+    /// (`TextReader::block_pieces`).
+    pub block_pieces: u64,
     /// Bytes the counts of a block's tally hold (`TextReader::tally_bytes`).
     pub tally: u64,
     /// Bytes the problems of a block hold at most (`TextReader::problems_bytes`).
@@ -70,6 +73,7 @@ impl Sample {
             blocks,
             block_memory: reader.block_memory(),
             piece_rows: widen(reader.piece_rows()),
+            block_pieces: widen(reader.block_pieces()),
             tally: reader.tally_bytes(),
             problems: reader.problems_bytes(),
             edge_columns: layout.weight.is_some() || layout.time.is_some(),
@@ -419,6 +423,7 @@ pub(super) struct Shape {
     pub(super) blocks: u64,
     pub(super) block_memory: u64,
     pub(super) piece_rows: u64,
+    pub(super) block_pieces: u64,
     /// Bytes the counts of a block's tally hold, and its problems at most.
     pub(super) tally: u64,
     pub(super) problems: u64,
@@ -453,11 +458,15 @@ impl Shape {
     fn mapped(&self, sizes: Sizes, left: u64) -> u64 {
         let cache = self.rows.saturating_mul(sizes.row);
         if self.cache_rows && keeps_rows(cache, left) {
-            let pieces = self.rows.div_ceil(self.piece_rows.max(1)) + self.blocks;
-            cache + self.rounding.most(pieces)
+            kept_bytes(cache, self.pieces(), self.blocks, self.rounding)
         } else {
             0
         }
+    }
+
+    /// The most pieces the blocks are read in (`TextReader::block_pieces`).
+    pub(super) fn pieces(&self) -> u64 {
+        self.rows.div_ceil(self.piece_rows.max(1)) + self.blocks.saturating_mul(self.block_pieces)
     }
 }
 
@@ -572,6 +581,7 @@ fn staged(
         blocks: sample.blocks,
         block_memory: sample.block_memory,
         piece_rows: sample.piece_rows,
+        block_pieces: sample.block_pieces,
         tally: sample.tally,
         problems: sample.problems,
         rows: sample.rows,
@@ -696,15 +706,9 @@ fn before(shape: &Shape, sizes: Sizes, threads: usize, through: Through) -> [Bui
     let sets = shape.sets(threads);
     let digests = BuildNeed::exact(DIGESTS, digests);
     let reading = BuildNeed::exact(READING, shape.reading(threads, sizes));
-    // A block of mapped rows for each piece and each block (`Rows::new`), and the
-    // digests and the dictionary: the arrays a page backend rounds.
-    let maps = |mapped| {
-        if mapped > 0 {
-            shape.rows.div_ceil(shape.piece_rows.max(1)) + shape.blocks
-        } else {
-            0
-        }
-    };
+    // A block of mapped rows for each piece (`Rows::new`), and the digests and the
+    // dictionary: the arrays a page backend rounds.
+    let maps = |mapped| if mapped > 0 { shape.pieces() } else { 0 };
     let stage = |name, needs, arrays| BuildStage {
         name,
         needs,

@@ -83,10 +83,17 @@ fn read_blocks(bytes: &[u8], options: &TextOptions, tuning: TextTuning) -> Read 
     let mut tallies = Vec::new();
     for block in 0..blocks {
         let mut pieces = reader.read_block_into(block, &mut buffers).unwrap();
+        let (mut count, mut valid) = (0, 0);
         while let Some(batch) = pieces.next() {
             assert!(batch.len() <= tuning.piece_rows);
+            count += 1;
+            valid += batch.len();
             rows.extend(flatten(std::slice::from_ref(batch)));
         }
+        assert!(
+            count <= valid / tuning.piece_rows + reader.block_pieces(),
+            "block {block}: {valid} rows in {count} pieces"
+        );
         tallies.push(pieces.tally());
         assert_eq!(held(&buffers), reader.block_memory(), "block {block}");
     }
@@ -609,6 +616,54 @@ fn lines_too_long_are_invalid_rows_and_do_not_shift_line_numbers() {
     assert_same_everywhere(&text, &TextOptions::default());
 }
 
+/// A block is read in no more pieces than [`TextReader::block_pieces`] counts beyond one
+/// for each `piece_rows` of its rows, and in far more than one beyond them: text
+/// identifiers of every length up to the longest line, whose pieces end where the
+/// strings have no room for one more line (a piece a line, for lines above half the
+/// longest).
+#[test]
+fn a_block_of_strings_is_read_in_the_pieces_counted() {
+    let tuning = TextTuning {
+        chunk: 4096,
+        step: 64,
+        max_line: 80,
+        piece_rows: 5,
+        ..TEXT_TUNING
+    };
+    let options = TextOptions {
+        header: Header::Absent,
+        ids: IdType::String,
+        ..TextOptions::default()
+    };
+    let mut most = 0;
+    for len in 3..=80 {
+        let line = format!("{} b\n", "a".repeat(len - 3));
+        let text = line.repeat(3 * 4096 / len);
+        let reader = open_tuned(MemorySource::new(text.as_bytes()), &options, tuning).unwrap();
+        let mut buffers = reader.block_buffers(Pages::HEAP);
+        for block in 0..reader.blocks().unwrap().unwrap() {
+            let mut pieces = reader.read_block_into(block, &mut buffers).unwrap();
+            let (mut count, mut rows) = (0, 0);
+            while let Some(batch) = pieces.next() {
+                count += 1;
+                rows += batch.len();
+            }
+            let beyond = count - rows / tuning.piece_rows;
+            assert!(beyond <= reader.block_pieces(), "lines of {len}: {beyond}");
+            most = most.max(beyond);
+        }
+        assert_eq!(reader.block_pieces(), 107);
+    }
+    assert_eq!(most, 77);
+    // Without a column of strings a piece ends at its rows alone.
+    let integers = TextOptions {
+        ids: IdType::Integer,
+        ..options
+    };
+    let reader = open_tuned(MemorySource::new(b"1 2\n".as_slice()), &integers, tuning).unwrap();
+    assert_eq!(reader.block_pieces(), 1);
+}
+
 #[test]
 fn every_source_and_tuning_agree_on_generated_inputs() {
     const TOKENS: &[&str] = &[
@@ -696,6 +751,35 @@ fn arbitrary_bytes_do_not_panic() {
                 let _ = read_blocks(&bytes, &skip_all(TextOptions::default()), tuning);
             }
         }
+    }
+}
+
+/// A zstd frame that declares a content of 2^64 − 1 bytes in one segment, or a window of
+/// 2^41 bytes and more, is refused as damaged data, with a budget and without: the size
+/// it declares is not computed with, nor reserved.
+#[test]
+fn a_zstd_frame_that_declares_a_huge_window_is_refused() {
+    use everygraph_core::{Budget, Memory};
+    let mut one_segment = vec![0x28, 0xb5, 0x2f, 0xfd, 0xe0];
+    one_segment.extend_from_slice(&[0xff; 8]);
+    one_segment.extend_from_slice(&[1, 0, 0]);
+    let wide = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xff, 1, 0, 0];
+    for frame in [one_segment, wide] {
+        let options = TextOptions::default();
+        let opened = TextReader::open(MemorySource::new(frame.clone()), &options);
+        assert!(
+            matches!(opened, Err(TextError::Damaged { .. })),
+            "{opened:?}"
+        );
+        let budget = std::sync::Arc::new(Budget::new(1 << 30));
+        let memory = Memory::from(std::sync::Arc::clone(&budget));
+        let opened = TextReader::open_within(MemorySource::new(frame), &options, &memory);
+        assert!(
+            matches!(opened, Err(TextError::Damaged { .. })),
+            "{opened:?}"
+        );
+        assert!(budget.peak() < 4 << 20, "{} bytes reserved", budget.peak());
+        assert_eq!(budget.used(), 0);
     }
 }
 

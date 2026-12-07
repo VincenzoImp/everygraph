@@ -74,7 +74,8 @@ fn options_for(table: &Table) -> ParquetOptions {
     }
 }
 
-/// Reads `bytes` with `options`, `step` rows at a time, in a budget of what it reserves.
+/// Reads `bytes` with `options`, `step` rows at a time, in a budget of what it reserves:
+/// no batch holds more rows than a step.
 fn read(
     bytes: Vec<u8>,
     options: &ParquetOptions,
@@ -83,7 +84,14 @@ fn read(
     let memory = Memory::unlimited();
     let reader = ParquetReader::open(MemorySource::new(bytes), options, &memory)?;
     let reader = hooks::parquet_with_step(reader, step);
-    let out = reader.read(&memory, rows_of)?;
+    let out = reader.read(&memory, |batch| {
+        assert!(
+            batch.len() <= step,
+            "{} rows in a step of {step}",
+            batch.len()
+        );
+        rows_of(batch)
+    })?;
     Ok((out.batches.concat(), out.summary))
 }
 
