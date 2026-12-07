@@ -554,6 +554,12 @@ fn an_in_adjacency_must_be_the_transpose_of_its_out_adjacency() {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].section.as_deref(), Some("adjacency.in.data"));
     }
+    // A cycle against the reversed cycle: every node has the same degrees both ways,
+    // so only the pairs themselves tell them apart.
+    let (cycle, reversed) = ([(0, 1), (1, 2), (2, 0)], [(1, 0), (2, 1), (0, 2)]);
+    let found = problems(&directed(3, &cycle, &reversed));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].section.as_deref(), Some("adjacency.in.data"));
     // The same pairs over one more node: only the node counts differ.
     let mut w = Writer::create(Mem::default()).unwrap();
     let lists = vec![vec![1, 2], vec![2], vec![0]];
@@ -813,6 +819,15 @@ proptest! {
         let symmetric = set.iter().all(|&(u, v)| set.contains(&(v, u)));
         prop_assert_eq!(problems(&graph(&lists, UNDIRECTED)).is_empty(), symmetric);
     }
+}
+
+/// A directed cycle stored as an undirected graph is not symmetric, though each node
+/// has as many entries as it is the target of.
+#[test]
+fn a_cycle_one_way_is_not_symmetric() {
+    let found = problems(&graph(&[vec![1], vec![2], vec![0]], UNDIRECTED));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].what.contains("not symmetric"), "{found:?}");
 }
 
 /// The index of `lists` and its data, written list by list, with flag bit 1 when

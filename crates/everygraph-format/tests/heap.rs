@@ -388,6 +388,29 @@ fn every_sizing_rule_covers_the_heap_it_sizes() {
     });
 }
 
+/// A parsed index holds its `heap_bytes` with many blocks too: 512 lists of more than
+/// half a block each, each a block of its own, whose starts hold 2 KiB.
+#[test]
+fn a_parsed_index_of_many_blocks_holds_its_heap_bytes() {
+    let (hubs, degree) = (512_u32, 32_769_u32);
+    let mut offsets = vec![0_u64];
+    let mut targets = Vec::with_capacity((hubs * degree) as usize);
+    for _ in 0..hubs {
+        targets.extend(1..=degree);
+        offsets.push(targets.len() as u64);
+    }
+    offsets.resize(degree as usize + 1, targets.len() as u64);
+    let index = everygraph_format::adjacency::encode(&offsets, &targets)
+        .unwrap()
+        .index;
+    drop((offsets, targets));
+    counted(|| {
+        let (index, parsed) = kept_by(|| AdjacencyIndex::parse(&index).unwrap());
+        assert_eq!(index.blocks(), hubs as usize);
+        near("the parsed index", parsed, index.heap_bytes());
+    });
+}
+
 /// The statistics of an adjacency (`docs/spec/eg-adjacency.md` § 3.3), counted as a
 /// build counts them in the pass that writes the index: the heap they add stays within
 /// what the build reserves for them, [`STATS_HEAP_BYTES`], whatever the node count.
