@@ -35,13 +35,18 @@ fn the_raw_copy_is_built_only_on_request_and_read_while_it_fits() {
         let (plan, got, _) = planned(&s, &op, PLENTY, force, &mut session);
         assert!(got.is_ok() && plan.tier() == Tier::Compressed && !plan.builds_raw());
     }
-    // A held copy is read exactly while the plan on it fits.
+    // A held copy is read while the plan on it fits. A byte less fits neither the copy
+    // nor the lists: the plan refused is the one that needs less, here the one on the
+    // copy, and it names the smallest budget.
     let on_copy = planned(&s, &bfs, PLENTY, raw, &mut session).0;
     assert!(!on_copy.builds_raw());
     let tight = on_copy.peak_bytes();
-    let tier = |budget, session: &mut Session| planned(&s, &bfs, budget, force, session).0.tier();
-    assert_eq!(tier(tight, &mut session), Tier::Raw);
-    assert_eq!(tier(tight - 1, &mut session), Tier::Compressed);
+    let at = |budget, session: &mut Session| planned(&s, &bfs, budget, force, session).0;
+    assert_eq!(at(tight, &mut session).tier(), Tier::Raw);
+    let below = at(tight - 1, &mut session);
+    let shortfall = below.refusal().and_then(|r| r.shortfall.as_ref());
+    let named = shortfall.and_then(|s| s.smallest_budget_bytes);
+    assert_eq!((below.tier(), named), (Tier::Raw, Some(tight)));
     // At that budget, on a graph whose arrays take many pages, each stage of the run on
     // the copy reserves no more than the plan counts.
     let s = path(200_000);
@@ -214,4 +219,215 @@ fn a_kept_result_is_served_by_the_lookup_the_plan_was_made_with() {
     let refused = execute(&plan, &lists, &memory, &mut Session::new(), &|_| {}, None);
     assert!(matches!(refused, Err(RunError::Refused(_))), "{refused:?}");
     assert_eq!(accountant.peak(), 0);
+}
+
+/// What a call left ([`admitted_in`]): the plan admitted or refused, the result's bits or
+/// the refusal, and of a run, the estimate of its record and the peak of its budget.
+struct Left {
+    plan: Plan,
+    out: Result<Vec<u64>, RunError>,
+    figures: Option<(u64, u64)>,
+}
+
+/// Plans `op` on `s` under `budget` with `force` for `session` inside `root`, the
+/// process's ledger, admits it and runs it in its grant.
+fn admitted_in(
+    s: &Stored,
+    op: &Call,
+    (budget, force): (u64, Force),
+    session: &mut Session,
+    root: &Arc<Budget>,
+) -> Left {
+    let heap = s.lists(false);
+    let own = s.graph().held + session.held_bytes();
+    let ask = session
+        .request(&heap, request(budget, force))
+        .within(root, own);
+    let plan = planner::plan(op, &s.graph(), &machine(), &ask).unwrap();
+    let grant = match plan.admit(root, session) {
+        Ok(grant) => grant,
+        Err(refused) => {
+            let refusal = refused.refusal().unwrap().clone();
+            return Left {
+                plan: *refused,
+                out: Err(RunError::Refused(Box::new(refusal))),
+                figures: None,
+            };
+        }
+    };
+    let lists = s.lists(grant.plan().regime() == Regime::Mapped);
+    let out = execute(
+        grant.plan(),
+        &lists,
+        &grant.memory(),
+        session,
+        &|_| {},
+        None,
+    );
+    let figures = out
+        .as_ref()
+        .ok()
+        .and_then(|o| Some((o.run.estimate?, grant.budget().peak())));
+    Left {
+        plan: grant.plan().clone(),
+        out: out.map(|o| bits(&o)),
+        figures,
+    }
+}
+
+/// Sessions that keep a representation: a raw copy, in-lists built for a file without
+/// them, and the projection merged from those. Each with the same graph as a file that
+/// holds its in-lists, the call that builds the representation, and the choice forced
+/// on that call.
+fn keeping() -> Vec<(Stored, Stored, Call, Force)> {
+    let bare = || Stored {
+        inn: None,
+        ..directed(300, 900, 6)
+    };
+    let full = || directed(300, 900, 6);
+    vec![
+        (path(3000), path(3000), search(0, None, "out"), raw_tier()),
+        (bare(), full(), pagerank("full"), Force::default()),
+        (bare(), full(), kcore(), Force::default()),
+    ]
+}
+
+/// The bits of `op` on `s`, the same graph as `full` without its in-lists; `None` for a
+/// call the graph cannot run. A call that gives more with in-lists is run on `s`.
+fn reference(s: &Stored, full: &Stored, op: &Call) -> Option<Vec<u64>> {
+    let gives_more = op
+        .needs(s.directed)
+        .is_ok_and(|n| n.get(Rep::InLists) == Use::Reads);
+    let out = if gives_more {
+        s.in_memory(op)
+    } else {
+        full.in_memory(op)
+    };
+    out.ok().map(|o| bits(&o))
+}
+
+/// Beside what a session keeps, every refusal of a plan with a bound names a smallest
+/// budget: at that budget the same call in the same session is admitted into the
+/// process's ledger and completes with the bits of the in-memory run, within the ledger
+/// its plan counts; a byte less is refused with the same budget. The ledger ends at what
+/// it held before the session.
+#[test]
+fn every_refusal_beside_what_a_session_keeps_names_a_budget_that_runs() {
+    let mut ran = 0;
+    for (s, full, primer, forced) in keeping() {
+        let root = process(PLENTY, s.graph().held);
+        let baseline = root.used();
+        for op in operations(s.nodes()) {
+            let Some(expected) = reference(&s, &full, &op) else {
+                continue;
+            };
+            let what = format!("{} after {}", op.name(), primer.name());
+            let mut session = Session::new();
+            let primed = admitted_in(&s, &primer, (PLENTY, forced), &mut session, &root);
+            assert!(primed.out.is_ok() && session.held_bytes() > 0, "{what}");
+            let named = |session: &mut Session, budget| {
+                let ask = (budget, Force::default());
+                let Left { plan, out, .. } = admitted_in(&s, &op, ask, session, &root);
+                assert!(
+                    matches!(out, Err(RunError::Refused(_))),
+                    "{what} at {budget}"
+                );
+                let shortfall = plan.refusal().and_then(|r| r.shortfall.clone());
+                (
+                    plan.bounded(),
+                    shortfall.and_then(|s| s.smallest_budget_bytes),
+                )
+            };
+            let (bounded, smallest) = named(&mut session, 1);
+            assert_eq!(bounded, smallest.is_some(), "{what}");
+            let Some(smallest) = smallest else {
+                continue;
+            };
+            assert_eq!(
+                named(&mut session, smallest - 1).1,
+                Some(smallest),
+                "{what}"
+            );
+            let ask = (smallest, Force::default());
+            let Left { plan, out: got, .. } = admitted_in(&s, &op, ask, &mut session, &root);
+            assert!(plan.fits(), "{what} at {smallest}: {plan:?}");
+            let got = got.unwrap_or_else(|e| panic!("{what} at {smallest}: {e}"));
+            assert!(
+                got == expected || !op.deterministic(),
+                "{what} at {smallest}"
+            );
+            drop(session);
+            assert_eq!(root.used(), baseline, "{what}");
+            ran += 1;
+        }
+    }
+    assert!(ran > 30, "{ran}");
+}
+
+/// The estimate of a run's record counts the memory that the peak of the run's budget
+/// measures (`docs/ux-contract.md` P-9): what the plan counts for the run's own budget,
+/// without the open graph's indexes, what the session kept before the run and the memory
+/// outside the ledger, which that budget never holds. So the measured peak is no more
+/// than the estimate, and below it by no more than the room that the holders that are
+/// not exact declare. The plan's peak is the estimate with the open graph's indexes, what
+/// the session kept before the run and did not drop, and the memory outside the ledger
+/// for all three.
+#[test]
+fn the_estimate_of_a_run_counts_what_the_peak_of_its_budget_measures() {
+    let fresh = [small(), star(300), path(3000), directed(300, 900, 6)];
+    let fresh = fresh.into_iter().map(|s| (s, None));
+    let keeping = keeping()
+        .into_iter()
+        .map(|(s, _, primer, forced)| (s, Some((primer, forced))));
+    let mut exact = 0;
+    for (s, primer) in fresh.chain(keeping) {
+        let graph = s.graph();
+        let root = process(PLENTY, graph.held);
+        for op in operations(s.nodes()) {
+            let mut session = Session::new();
+            if let Some((primer, forced)) = &primer {
+                let _ = admitted_in(&s, primer, (PLENTY, *forced), &mut session, &root);
+            }
+            let kept = session.request(&s.lists(false), Request::default()).held;
+            let ask = (PLENTY, Force::default());
+            let Left { plan, figures, .. } = admitted_in(&s, &op, ask, &mut session, &root);
+            let Some((estimate, measured)) = figures else {
+                continue;
+            };
+            // What the plan counts for what the session kept and the run did not drop:
+            // a holder of its phase, named as the representation.
+            let names: Vec<&str> = kept
+                .iter()
+                .filter(|h| !plan.drops(h.rep))
+                .map(|h| match h.rep {
+                    Rep::Raw => "raw copy of the edges",
+                    Rep::InLists => "edges turned around",
+                    _ => "edges of both directions merged",
+                })
+                .collect();
+            let phase = plan.stages().last().unwrap();
+            let kept = phase.holders.iter().filter(|h| names.contains(&h.name));
+            let kept: u64 = kept.map(planner::Holder::planned).sum();
+            let what = format!("{} on {} nodes", op.name(), s.nodes());
+            assert_eq!(estimate, plan.run_bytes(), "{what}");
+            if !plan.bounded() {
+                continue;
+            }
+            let room = |stage: &Stage| {
+                let (_, ledger) = stage.holders.split_last().unwrap();
+                ledger.iter().map(|h| h.planned() - h.least).sum::<u64>()
+            };
+            let room = plan.stages().iter().map(room).max().unwrap();
+            assert!(
+                measured <= estimate && estimate - measured <= room,
+                "{what}: measured {measured}, estimated {estimate}, room {room}"
+            );
+            exact += usize::from(room * 10 < estimate);
+            assert_eq!(kept > 0, primer.is_some(), "{what}");
+            let ledger = estimate + graph.held + kept;
+            let outside = reserve(plan.threads().get(), graph.bytes, ledger);
+            assert_eq!(plan.peak_bytes(), ledger + outside, "{what}");
+        }
+    }
+    assert!(exact > 0, "no plan is exact within a tenth of its estimate");
 }

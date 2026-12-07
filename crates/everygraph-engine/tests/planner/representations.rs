@@ -223,6 +223,37 @@ fn a_file_without_statistics_plans_the_same() {
     }
 }
 
+/// The planner's view takes its counts from the statistics it is given, never from the
+/// index: with the statistics of another graph, the nodes, the entries (so the entries
+/// per node) and the longest list are those statistics', the data bytes the index's, and
+/// what the open file holds is the index and the statistics' entries per range
+/// (`DegreeProfile::heap_bytes_for`). The plan document carries the view's nodes.
+#[test]
+fn the_view_takes_its_counts_from_the_statistics() {
+    let (indexed, counted) = (star(300), path(200));
+    let index = &indexed.out.index;
+    let profile = DegreeProfile::of(&counted.out.index);
+    let stats = (profile.nodes(), profile.entries(), profile.max_degree());
+    assert_eq!(stats, (200, 398, 2));
+    assert_eq!((index.nodes(), index.entries()), (300, 598));
+    let view = Graph::of(index, &profile, None, 0, 0);
+    assert_eq!((view.nodes, view.entries, view.max_degree), stats);
+    assert_eq!(view.data_bytes, index.data_bytes());
+    let held = |nodes| (index.heap_bytes() + DegreeProfile::heap_bytes_for(nodes)) as u64;
+    assert!(DegreeProfile::heap_bytes_for(200) > 0);
+    assert_eq!(view.held, held(200));
+    let both = view.clone().with_in(index, &profile);
+    assert_eq!(both.held, 2 * held(200));
+    assert_eq!(both.inn.map(|i| i.max_degree), Some(2));
+    let plan = planner::plan(
+        &wcc(),
+        &view,
+        &machine(),
+        &request(PLENTY, Force::default()),
+    );
+    assert_eq!(json(&plan.unwrap().to_json())["graph"]["nodes"], 200);
+}
+
 /// A session that kept the raw copy of a directed file without in-lists does not read it
 /// for a search that needs the in-lists or the projection: those are built on the
 /// compressed lists, and the search runs. Nor for a search forced to stream: the copy is

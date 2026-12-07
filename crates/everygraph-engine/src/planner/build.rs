@@ -252,6 +252,7 @@ fn holder(n: &BuildNeed) -> Holder {
         elastic: n.elastic,
         reclaimable: n.elastic,
         counted: false,
+        before: false,
         each: None,
         per_node: n.most.is_none() && !n.elastic,
     }

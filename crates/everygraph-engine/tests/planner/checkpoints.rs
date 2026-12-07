@@ -207,6 +207,16 @@ fn admitted(
     })
 }
 
+/// What a run on `s` whose record's estimate is `estimate` holds of the ledger beyond what
+/// the ledger held before it, once it has counted: the estimate, which counts the run's
+/// own budget, and the memory outside the ledger beside it and the open graph, without
+/// the process's part.
+fn claim_of(plan: &Plan, s: &Stored, estimate: u64) -> u64 {
+    let graph = s.graph();
+    let outside = reserve(plan.threads().get(), graph.bytes, estimate + graph.held);
+    estimate + outside - PROCESS_RESERVE
+}
+
 /// A directed graph whose file holds no in-lists: a run that needs them builds them.
 fn one_way(n: u32, m: usize, seed: u64) -> Stored {
     Stored {
@@ -222,7 +232,7 @@ fn one_way(n: u32, m: usize, seed: u64) -> Stored {
 /// one below `least` is refused before any work, naming `high`; one in between runs to
 /// the checkpoint, and there continues, or is refused with `when: "checkpoint"` and the
 /// exact smallest budget S: every budget below S is refused there naming S, and S runs,
-/// with S as the estimate its result records. A grant holds the whole budget until the
+/// holding S of the ledger from there on. A grant holds the whole budget until the
 /// run is decided; a run that counted holds the plan of what it counted, and the ledger
 /// has the rest for other calls. A refusal at either point leaves the ledger at what it
 /// held before the call, whatever the run built, and the graph file byte for byte,
@@ -283,7 +293,8 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
             let fits = admitted(&s, &op, (high, force), &root).unwrap();
             assert_eq!(fits.plan.band(), planner::Band::Run, "{what}");
             assert_eq!(fits.claimed, high - own, "{what}");
-            assert_eq!(fits.counted, fits.estimate.map(|e| e - own), "{what}");
+            let claim = fits.estimate.map(|e| claim_of(&fits.plan, &s, e));
+            assert_eq!(fits.counted, claim, "{what}");
             assert_eq!(fits.out.unwrap(), expected, "{what}");
 
             // The least above the budget: refused before any work.
@@ -320,12 +331,14 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                             "{what}: ran at {b} below {exact:?}"
                         );
                         exact = exact.or(Some(b));
-                        // The estimate of a run that counted is the peak of what it
-                        // counted, and so is what it holds of the ledger from there on.
-                        let counted = run.estimate.unwrap();
+                        // A run that counted holds the peak of the plan of what it
+                        // counted from there on, and its estimate is the part of it
+                        // that the run's own budget holds.
+                        let counted = run.counted.unwrap() + own;
                         assert!(counted <= b, "{what} at {b}: {counted}");
                         assert!(smallest.is_none_or(|s| s == counted), "{what} at {b}");
-                        assert_eq!(run.counted, Some(counted - own), "{what} at {b}");
+                        let claim = run.estimate.map(|e| claim_of(&run.plan, &s, e));
+                        assert_eq!(run.counted, claim, "{what} at {b}");
                         decided[0] += 1;
                     }
                     Err(RunError::Refused(r)) => {
@@ -393,16 +406,17 @@ fn a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted() {
             if op.parameters().contains(&("keep", "unsaid".to_owned())) {
                 // The plan of what it counted has no bound either: the claim stays.
                 assert_eq!(wide.counted, Some(PLENTY - own), "{what}");
-                assert_eq!(wide.estimate, Some(wide.plan.peak_bytes()), "{what}");
+                assert_eq!(wide.estimate, Some(wide.plan.run_bytes()), "{what}");
                 assert!(wide.out.is_ok(), "{what}");
                 continue;
             }
-            let (least, exact) = (wide.plan.counting_bytes(), wide.estimate.unwrap());
+            let (least, exact) = (wide.plan.counting_bytes(), wide.counted.unwrap() + own);
             assert!(
                 least <= wide.plan.peak_bytes() && wide.plan.peak_bytes() < exact,
                 "{what}"
             );
-            assert_eq!(wide.counted, Some(exact - own), "{what}");
+            let claim = wide.estimate.map(|e| claim_of(&wide.plan, &s, e));
+            assert_eq!(wide.counted, claim, "{what}");
             let expected = wide.out.unwrap();
 
             let refused = admitted(&s, &op, (least - 1, force), &root).err().unwrap();
@@ -428,7 +442,7 @@ fn a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted() {
                 assert_eq!(run.plan.band(), planner::Band::Checkpoint, "{what} at {b}");
                 assert_eq!(run.claimed, b - own, "{what} at {b}");
                 assert_eq!(run.counted, Some(exact - own), "{what} at {b}");
-                assert_eq!(run.estimate, Some(exact), "{what} at {b}");
+                assert_eq!(run.estimate, wide.estimate, "{what} at {b}");
                 assert_eq!(run.out.unwrap(), expected, "{what} at {b}");
             }
             assert_eq!(root.used(), baseline, "{what}");

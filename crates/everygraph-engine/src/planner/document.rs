@@ -582,10 +582,12 @@ impl Plan {
     }
 
     /// What the plan needs, in the terms of P-13: the per-node state with its arithmetic,
-    /// and the rest; or where the state grows mostly with the entries or the threads, the
-    /// two largest holders of the peak with their counts, and the rest.
+    /// and the rest; or where the state grows mostly with the entries or the threads, or
+    /// the peak is after the run, where the state is free, the two largest holders of the
+    /// peak with their counts, and the rest.
     pub(super) fn parts(&self) -> Parts {
-        if self.mostly_per_node() {
+        let stage = self.peak_stage().map(|i| &self.stages[i]);
+        if self.mostly_per_node() && stage.is_none_or(|s| s.name != super::RESULT) {
             let cost = &self.cost;
             let with = [
                 (Rep::Raw, cost.raw.planned()),
@@ -600,7 +602,6 @@ impl Plan {
                 with,
             };
         }
-        let stage = self.peak_stage().map(|i| &self.stages[i]);
         Parts::Holders(stage.map_or_else(Vec::new, |s| largest(s, false)))
     }
 
