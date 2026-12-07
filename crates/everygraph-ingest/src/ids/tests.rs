@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use everygraph_core::{ByteSource, MemoryAccountant, MemoryKind, MemorySource, NodeId};
 use proptest::prelude::*;
@@ -1522,12 +1523,19 @@ fn crafted(n: usize, keep: impl Fn(hash::KeyHash) -> bool) -> Vec<In> {
         .collect()
 }
 
+/// Each key of `keys` four times in a row: a chunk of the source (4,096 keys) holds the
+/// four, so that the table of the worker that reads it takes the key once.
+fn four_times(keys: Vec<In>) -> Vec<In> {
+    keys.into_iter().flat_map(|k| [(); 4].map(|()| k.clone())).collect()
+}
+
 /// A sketch whose keys were chosen against its hash disagrees with the sample, and the
 /// keys are read again with the next seed: keys whose seed-0 hash has its top bit set,
 /// which the sketch counts as 8,478 of 75,000. When every seed of the sketch disagrees
 /// (the top bit set for seeds 0 to 2 too), the source is told what holds whatever the
-/// keys, the keys read wherever they fall, and the dictionary is built with the next
-/// seed, in the least that names. Each source is told once.
+/// keys, the keys read wherever they fall, each counted once though it is read four
+/// times, and the dictionary is built with the next seed, in the least that names. Each
+/// source is told once.
 #[test]
 fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
     let n = 75_000;
@@ -1552,7 +1560,7 @@ fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
         .filter(every_seed)
         .collect();
     let read = u64::try_from(keys.len()).unwrap();
-    let source = Told::new(keys, |_| false);
+    let source = Told::new(four_times(keys), |_| false);
     build_dictionary(&source, &options, &unlimited, &MemoryScratch).unwrap();
     assert_eq!(source.told(), [(read, false)]);
     let sure = source.first();
@@ -1564,8 +1572,9 @@ fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
 /// count far too low: most have a hash above 2^61 and none of them is in the sample, a
 /// few thousand spread below it. In the least the sketch's count names the dictionary
 /// fails on its budget, and the source is told again what holds whatever the keys, the
-/// keys read wherever they fall: its refusal ends the build, and in the least that
-/// names the dictionary is built, the source told the sketch's count alone.
+/// keys read wherever they fall, each counted once though it is read four times: its
+/// refusal ends the build, and in the least that names the dictionary is built, the
+/// source told the sketch's count alone.
 #[test]
 fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
     let (many, few) = (200_000, 6_000);
@@ -1583,7 +1592,7 @@ fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
         believed.told()
     );
     let budget = Budget::new(sketch.needs().1.building);
-    let source = Told::new(keys.clone(), |c| !c.likely());
+    let source = Told::new(four_times(keys.clone()), |c| !c.likely());
     let failed = build_dictionary(&source, &options, &budget, &MemoryScratch);
     assert!(
         matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),
@@ -1839,6 +1848,118 @@ fn the_workers_of_a_bitmap_beyond_its_base_give_their_room_back() {
     })
     .unwrap();
     assert_eq!((built.ok(), &told[..]), (Some(n), &[(n, false)][..]));
+}
+
+/// A budget that counts what is reserved for the workers of a collector, against what
+/// the workers that live keep at the least: the first one's base, and 6 KiB for each
+/// beyond the 53 it holds.
+struct Watched<'b> {
+    budget: &'b Budget,
+    reserved: AtomicU64,
+    /// The workers of the threads that have not given theirs up.
+    live: AtomicU64,
+    /// Blocks of the bitmap refused.
+    refused: AtomicU64,
+    /// Whether the workers held less than they keep.
+    short: AtomicBool,
+    /// Whether the threads may give their workers up: once a block is refused and room
+    /// is given for it.
+    go: (Mutex<bool>, std::sync::Condvar),
+}
+
+impl MemoryAccountant for Watched<'_> {
+    fn try_reserve(
+        &self,
+        purpose: &'static str,
+        kind: MemoryKind,
+        bytes: u64,
+    ) -> Result<(), InsufficientBudget> {
+        let reserved = self.budget.try_reserve(purpose, kind, bytes);
+        match (&reserved, purpose) {
+            (Ok(()), "id dictionary distinct keys") => {
+                self.reserved.fetch_add(bytes, Ordering::SeqCst);
+            }
+            (Err(_), dense::PURPOSE) => {
+                self.refused.fetch_add(1, Ordering::SeqCst);
+            }
+            _ => {}
+        }
+        reserved
+    }
+
+    fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
+        self.budget.release(purpose, kind, bytes);
+        if purpose != "id dictionary distinct keys" || bytes == 0 {
+            return;
+        }
+        let reserved = self.reserved.fetch_sub(bytes, Ordering::SeqCst) - bytes;
+        let beyond = self
+            .live
+            .load(Ordering::SeqCst)
+            .saturating_sub(build::BITMAP_WORKERS);
+        if reserved < build::WORKER_BASE + beyond * build::BITMAP_WORKER {
+            self.short.store(true, Ordering::SeqCst);
+        }
+        if self.refused.load(Ordering::SeqCst) > 0 {
+            *self.go.0.lock().unwrap() = true;
+            self.go.1.notify_all();
+        }
+    }
+
+    fn available(&self) -> u64 {
+        self.budget.available()
+    }
+
+    fn pages(&self) -> everygraph_core::Pages {
+        self.budget.pages()
+    }
+}
+
+/// A worker of a bitmap beyond those the first base holds keeps its 6 KiB of the budget
+/// until it ends, also once the bitmap asked for the room: 60 threads hold a worker
+/// each, seven of them beyond the base, when one more adds a key whose block the budget
+/// holds only with their room. That one gives its own room at once, and the block waits
+/// for the seven, which end as their threads return them: the key is set, after one
+/// refusal, and at no time is less reserved than the workers that live keep.
+#[test]
+fn a_worker_beyond_the_base_keeps_its_room_until_it_ends() {
+    let threads = 60;
+    let budget = Budget::new(64 << 20);
+    let watched = Watched {
+        budget: &budget,
+        reserved: AtomicU64::new(0),
+        live: AtomicU64::new(threads),
+        refused: AtomicU64::new(0),
+        short: AtomicBool::new(false),
+        go: (Mutex::new(false), std::sync::Condvar::new()),
+    };
+    let column = ColumnType::UInt { bits: 64 };
+    let options = BuildOptions::default().with_kind(KeyKind::Integers);
+    let collector =
+        Collector::new(column, KeyKind::Integers, &options, &watched, &MemoryScratch).unwrap();
+    let taken = std::sync::Barrier::new(usize::try_from(threads).unwrap() + 1);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let worker = collector.worker().unwrap();
+                taken.wait();
+                let (go, may) = &watched.go;
+                drop(may.wait_while(go.lock().unwrap(), |go| !*go).unwrap());
+                watched.live.fetch_sub(1, Ordering::SeqCst);
+                drop(worker);
+            });
+        }
+        taken.wait();
+        let mut worker = collector.worker().unwrap();
+        // No room for the first block of the bitmap, but with what the workers keep.
+        let rest = budget.available() - 1024;
+        let _rest = scratch::Reservation::new(&watched, "the blocks read", rest).unwrap();
+        worker.add(0, Key::UInt(7)).unwrap();
+    });
+    assert_eq!(watched.refused.load(Ordering::SeqCst), 1);
+    assert!(!watched.short.load(Ordering::SeqCst));
+    let distinct = collector.finish().unwrap();
+    assert_eq!(distinct.collected().keys(), 1);
 }
 
 /// A budget that does not hold the sample of the keys collected is refused with the

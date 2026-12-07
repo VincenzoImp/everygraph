@@ -214,8 +214,8 @@ pub(crate) struct KeySketch {
     entries: Vec<u64>,
     /// The entries kept, at the front.
     kept: usize,
-    /// Every key counted, as often as it was; on the heap, so that a worker's state stays
-    /// small. None in an empty sketch, which counts nothing.
+    /// Every key counted ([`count`](Self::count)), as often as it was; on the heap, so
+    /// that a worker's state stays small. None in an empty sketch, which counts nothing.
     read: Option<Box<KeyLengths>>,
 }
 
@@ -234,13 +234,19 @@ impl KeySketch {
         self.entries.capacity()
     }
 
-    /// Counts a key of hash `hash` and `len` bytes. An entry is moved a bounded number of
-    /// times whatever the order of the keys: entries taken wait until
-    /// [`SKETCH_PENDING`] have come, then are sorted in.
-    pub(crate) fn add(&mut self, hash: u64, len: u64) {
+    /// Counts a key of `len` bytes as read: each key that is sketched is counted at
+    /// least once, a worker's once for each of its tables that takes it, so that a key
+    /// repeated in a table is counted once.
+    pub(crate) fn count(&mut self, len: u64) {
         if let Some(read) = &mut self.read {
             read.add(len);
         }
+    }
+
+    /// Sketches a key of hash `hash` and `len` bytes. An entry is moved a bounded number
+    /// of times whatever the order of the keys: entries taken wait until
+    /// [`SKETCH_PENDING`] have come, then are sorted in.
+    pub(crate) fn add(&mut self, hash: u64, len: u64) {
         let entry = hash & !LENGTH | len.min(LENGTH);
         let kept = &self.entries[..self.kept];
         if self.kept == SKETCH_KEYS && kept.last().is_some_and(|&l| entry >= l)
@@ -306,8 +312,8 @@ impl KeySketch {
         self.entries.len() < SKETCH_KEYS
     }
 
-    /// Every key counted, as often as it was: a bound of the distinct keys and their
-    /// lengths that holds whatever the keys.
+    /// Every key counted, as often as it was: a bound of the distinct keys sketched and
+    /// their lengths that holds whatever the keys.
     pub(crate) fn read(&self) -> KeyLengths {
         self.read.as_deref().copied().unwrap_or_default()
     }
@@ -457,7 +463,9 @@ mod tests {
         last.sort_unstable_by_key(|&i| std::cmp::Reverse(hash(i)));
         let others = (0..n).chain((0..n).step_by(3)).filter(|i| i % 4 != 3);
         for i in others.filter(|&i| keep(i)).chain(last) {
-            parts[usize::try_from(i % 4).unwrap()].add(hash(i), len(i));
+            let part = &mut parts[usize::try_from(i % 4).unwrap()];
+            part.add(hash(i), len(i));
+            part.count(len(i));
         }
         let mut sketch = KeySketch::new();
         let mut spare = Vec::with_capacity(SKETCH_KEYS);
@@ -565,8 +573,10 @@ mod tests {
                     key.resize(300, b'x');
                 }
                 let (hash, len) = (KeyHash::of(&key, 0).hi, widen(key.len()));
-                sketch.add(hash, len);
-                sketch.add(hash, len);
+                for _ in 0..2 {
+                    sketch.add(hash, len);
+                    sketch.count(len);
+                }
                 exact.add(len);
             }
             sketch.settle();

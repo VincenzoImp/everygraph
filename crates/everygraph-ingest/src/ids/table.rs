@@ -129,8 +129,10 @@ pub(crate) struct Table {
 /// What [`Table::insert`] did.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Inserted {
-    /// The key is in the table (new, or with its position lowered).
-    Done,
+    /// The key is in the table from now on.
+    New,
+    /// The table held the key: its position is the smaller of the two.
+    Seen,
     /// The table needs more memory than the reservation could get: flush it first.
     Full,
 }
@@ -195,7 +197,7 @@ impl Table {
             if let Some(found) = self.find(hash, key) {
                 let e = &mut self.entries[found];
                 e.pos = e.pos.min(pos);
-                return Ok(Inserted::Done);
+                return Ok(Inserted::Seen);
             }
             if !self.grow(key.len(), credit)? {
                 return Ok(Inserted::Full);
@@ -212,7 +214,7 @@ impl Table {
             if e.hash == hash && self.key(e) == key {
                 let e = &mut self.entries[index(u64::from(slot))];
                 e.pos = e.pos.min(pos);
-                return Ok(Inserted::Done);
+                return Ok(Inserted::Seen);
             }
             at = (at + 1) & mask;
         }
@@ -225,7 +227,7 @@ impl Table {
             len: u32::try_from(key.len()).expect("a key shorter than 4 GiB"),
         });
         self.arena.extend_from_slice(key);
-        Ok(Inserted::Done)
+        Ok(Inserted::New)
     }
 
     fn find(&self, hash: KeyHash, key: &[u8]) -> Option<usize> {
@@ -384,10 +386,11 @@ mod tests {
             for i in 0..5000_u64 {
                 let key = (i % 1234).to_string();
                 let h = KeyHash::of(key.as_bytes(), 0);
+                let new = round == 0 && i < 1234;
                 assert_eq!(
                     t.insert(h, 10_000 - i - round, key.as_bytes(), None)
                         .unwrap(),
-                    Inserted::Done
+                    if new { Inserted::New } else { Inserted::Seen }
                 );
             }
         }
@@ -446,7 +449,8 @@ mod tests {
                 .insert(KeyHash::of(&key, 0), i, &key, Some(&mut r))
                 .unwrap()
             {
-                Inserted::Done => inserted += 1,
+                Inserted::New => inserted += 1,
+                Inserted::Seen => panic!("each key comes once"),
                 Inserted::Full => break,
             }
         }
@@ -460,7 +464,7 @@ mod tests {
         assert_eq!(
             t.insert(KeyHash::of(&key, 0), 0, &key, Some(&mut r))
                 .unwrap(),
-            Inserted::Done
+            Inserted::New
         );
     }
 }
