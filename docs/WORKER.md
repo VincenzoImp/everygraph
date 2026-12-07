@@ -164,9 +164,11 @@ GitHub project:
   reference" paragraph, `design/DECISIONS.md` and the page it points to under
   `design/preview/`. A change to what the user sees needs a preview first (`CLAUDE.md`
   § 8).
-- Run `tools/gate.sh fast` before every push and `tools/gate.sh full` once, in your warm
-  tree, before you open the pull request: a red merge that the gate would have caught is
-  a defect of the pull request. Use the shared compiler cache (`sccache` as
+- Run `tools/gate.sh fast` before every push. Before you open the pull request, run the
+  tests of the crates you changed and of those that depend on them, and the oracle
+  (`tools/gate.sh full --only oracle`) when kernels, the engine or memory accounting
+  change. The full gate runs once, at the merge, on a batch of pull requests; a red merge
+  comes back to you. Use the shared compiler cache (`sccache` as
   `RUSTC_WRAPPER`).
 - Do not wait in a pull request for slow external runs. You stop when the pull request
   is open; a red gate or a must-fix review comes back to you, with the findings and the log.
