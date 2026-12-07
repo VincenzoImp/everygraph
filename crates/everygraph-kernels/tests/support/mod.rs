@@ -6,6 +6,7 @@
 //! `everygraph-ingest` (#38), and an analytic adjacency with its kept loops written in.
 
 #![allow(dead_code, reason = "each test uses part of it")]
+#![allow(clippy::disallowed_methods, reason = "test code")]
 
 use std::num::NonZeroUsize;
 

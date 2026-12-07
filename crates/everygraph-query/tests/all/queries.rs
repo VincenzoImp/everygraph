@@ -28,7 +28,7 @@ use everygraph_query::{
 use proptest::prelude::*;
 use support::{Agg, Fixture, Model, Query, on_every_source};
 
-mod support;
+use crate::support;
 
 /// Graphs of up to 24 nodes whose node 0 is a hub, with repeated rows and loops.
 fn graphs() -> impl Strategy<Value = Model> {

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use everygraph_bench::export::{FORMAT, Lists, NAMED, export};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
 
-mod support;
+use crate::support;
 
 fn scratch(tag: &str) -> PathBuf {
     let p =

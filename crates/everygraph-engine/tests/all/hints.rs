@@ -29,7 +29,7 @@ use everygraph_kernels::operation::{Entry, Fact, Shape, Value as Arg};
 use everygraph_kernels::result::Domain;
 use serde_json::Value;
 
-mod schema;
+use crate::schema;
 use schema::check_schema;
 
 type File = Container<MemorySource<Vec<u8>>>;

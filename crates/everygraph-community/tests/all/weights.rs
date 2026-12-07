@@ -43,7 +43,7 @@ use everygraph_format::container::{Provenance, Writer};
 use everygraph_kernels::edge_map::{Compressed, Error, Raw, Settings, Source};
 use serde_json::Value;
 
-mod support;
+use crate::support;
 use support::{
     Lists, SplitMix64, Weighted, karate, ring, sparse_planted, weighted, weighted_planted,
 };

@@ -735,7 +735,7 @@ fn eigenvector_unit_norm() {
 /// The list of invariants above is complete: every name the checker can report has a test.
 #[test]
 fn every_invariant_has_a_negative_test() {
-    let source = include_str!("../src/invariants.rs");
+    let source = include_str!("../../src/invariants.rs");
     let this = include_str!("invariants.rs");
     let mut names: Vec<&str> = source
         .split('"')

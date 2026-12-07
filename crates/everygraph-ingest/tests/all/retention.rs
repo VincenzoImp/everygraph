@@ -29,7 +29,7 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
-mod support;
+use crate::support;
 
 use std::num::NonZeroUsize;
 use std::process::Command;
@@ -87,7 +87,13 @@ fn excess_by_size(pages: &str) -> Vec<i64> {
         .iter()
         .map(|n| {
             let out = Command::new(&exe)
-                .args(["--exact", "one_build", "--nocapture", "--test-threads", "1"])
+                .args([
+                    "--exact",
+                    "retention::one_build",
+                    "--nocapture",
+                    "--test-threads",
+                    "1",
+                ])
                 .env(KEYS_VAR, n.to_string())
                 .env(PAGES_VAR, pages)
                 .env("RAYON_NUM_THREADS", THREADS.to_string())

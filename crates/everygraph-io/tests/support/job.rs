@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! A Windows job object with a memory limit, for this process and the processes it
-//! starts. Shared by `tests/commit_limit.rs` and `tests/job_memory_limit.rs` (included
+//! starts. Shared by `tests/all/commit_limit.rs` and `tests/all/job_memory_limit.rs` (included
 //! with `#[path]`): they check that the ledger refuses an array beyond the commit
 //! charge before Windows would, and that the probe counts the job's other processes.
 //!

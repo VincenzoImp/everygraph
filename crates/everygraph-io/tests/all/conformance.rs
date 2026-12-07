@@ -8,24 +8,19 @@
 
 #![forbid(unsafe_code)]
 
-#[path = "support/scratch.rs"]
-mod scratch_dir;
-#[path = "support/bytes.rs"]
-mod support;
-
 use std::fs::{self, File};
 use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
 
+use crate::bytes::bytes;
+use crate::scratch::scratch;
 use everygraph_core::{
     AccessHint, AlignedBuf, ByteSource, MemorySource, ReadError, ReadMode, ReadModes,
     SEGMENT_ALIGN, SegmentReader, Segments,
 };
 use everygraph_io::{AppendSink, BlockWriter, FileRange, FileSource, MmapSource, SpillLogs};
 use everygraph_oracle::rng::SplitMix64;
-use scratch_dir::scratch;
-use support::bytes;
 // Only the guard test uses it, and the guard is Unix only.
 #[cfg(unix)]
 use everygraph_io::FileSink;

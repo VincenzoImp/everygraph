@@ -69,7 +69,7 @@ SECONDS` must find it from an empty corpus. A crash leaves its input under
 fixed. Code that writes
 has a fault-injection sweep: `everygraph_io::faults` (feature `faults`) fails the k-th
 operation of any source or sink, and a test runs the work for every k
-(`crates/everygraph-format/tests/faults.rs`).
+(`crates/everygraph-format/tests/all/faults.rs`).
 
 ## Mutation testing
 
@@ -185,7 +185,7 @@ What the checks of the checks in `tools/gate.sh` are for:
   of the file, must read the values given to the writer, with every buffer in the map at
   a multiple of 4096 where the layout section says; the statistics must equal those it
   recomputes exactly (`fractions.Fraction`); Polars must read the same values; and the
-  sections pinned by the golden test of `crates/everygraph-format/tests/columns.rs` must
+  sections pinned by the golden test of `crates/everygraph-format/tests/all/columns.rs` must
   be among those read. Then the same reading of every column of three graphs built by
   `everygraph ingest --weight --time` (one per `duplicates` option), which must also
   agree with the input as the script reads it. `--big` runs the 2^27-row check of the
@@ -256,4 +256,4 @@ code but not yet this `clippy.toml`; the shared lint configuration (#166) adds i
 | No `rand` except through proptest, no `getrandom` except through `rand_core` and TLS, no `fastrand` | `deny.toml` |
 | No float reduced by the edge-map framework's blocks: no `impl Reduce for` a type that holds `f32` or `f64` in a product crate; a float total goes through `ExactSum` | `tools/numerics_lint.py --check`, by a scan of the sources (the rule is in `everygraph_kernels::edge_map`, "Determinism") |
 | A result does not depend on the thread count, chunking, source or repetition; the edge-map reduction and `par::map_ranges` add in their specified order | `crates/everygraph-determinism` (weighted graphs with weights over 2^-20 to 2^21; order probes, R15b), sampled on every pull request, in full in `determinism.yml` |
-| The pinned functions, `sqrt`, `mul_add`, `ExactSum` and the generator give the same bits on x86-64, i686, aarch64, macOS, Windows and wasm32 | `crates/everygraph-core/tests/numerics_golden.rs` in every test run of the core, and in Node through `tools/check_wasm_toy.py` |
+| The pinned functions, `sqrt`, `mul_add`, `ExactSum` and the generator give the same bits on x86-64, i686, aarch64, macOS, Windows and wasm32 | `crates/everygraph-core/tests/all/numerics_golden.rs` in every test run of the core, and in Node through `tools/check_wasm_toy.py` |

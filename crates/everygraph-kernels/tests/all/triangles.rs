@@ -34,7 +34,7 @@ use everygraph_oracle::rng::SplitMix64;
 use everygraph_oracle::strategies::{arb_graph, arb_undirected_graph};
 use proptest::prelude::*;
 
-mod support;
+use crate::support;
 
 /// Sorted lists, a kept loop as the node's own entry.
 #[derive(Clone, Debug, PartialEq)]

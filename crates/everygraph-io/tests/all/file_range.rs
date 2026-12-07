@@ -2,19 +2,16 @@
 
 //! What a file range offers the engine's streams: direct reads on Linux, except on a
 //! file system held in memory, which it reads buffered and says why; and the bytes the
-//! page cache holds. The streams' bytes are checked in `tests/conformance.rs`.
+//! page cache holds. The streams' bytes are checked in `tests/all/conformance.rs`.
 
 #![forbid(unsafe_code)]
-
-#[path = "support/scratch.rs"]
-mod scratch_dir;
 
 use std::fs::{self, File};
 use std::path::Path;
 
+use crate::scratch::scratch;
 use everygraph_core::{NoDirect, ReadMode, ReadModes};
 use everygraph_io::FileRange;
-use scratch_dir::scratch;
 
 /// The direct read mode a file at `path` gets, and the mode a stream asked for it
 /// reads in.

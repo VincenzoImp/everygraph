@@ -17,7 +17,7 @@
 #![forbid(unsafe_code)]
 #![cfg(not(miri))]
 
-mod support;
+use crate::support;
 
 use std::collections::{BTreeMap, BTreeSet};
 

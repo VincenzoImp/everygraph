@@ -22,7 +22,7 @@ use everygraph_core::{ByteSource, Clock, MemorySource, ReadError};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
 use serde_json::{Value, json};
 
-mod support;
+use crate::support;
 
 fn scratch(tag: &str) -> PathBuf {
     let p =

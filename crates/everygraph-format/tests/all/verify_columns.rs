@@ -15,7 +15,7 @@ use everygraph_format::columns::{
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Report, verify};
 
-mod support;
+use crate::support;
 
 use support::seal;
 

@@ -24,7 +24,7 @@ use everygraph_io::{FileSink, FileSource};
 const CHILD: &str = "EVERYGRAPH_TEST_TMPFS";
 /// Set by CI to an empty `tmpfs` of 256 KiB that this user can write.
 const MOUNTED: &str = "EVERYGRAPH_TEST_SMALL_DISK";
-const TEST: &str = "a_full_disk_fails_the_commit_and_keeps_the_last_one";
+const TEST: &str = "enospc::a_full_disk_fails_the_commit_and_keeps_the_last_one";
 /// The exit status of the child when the mount is refused.
 const NO_MOUNT: i32 = 77;
 

@@ -30,7 +30,7 @@ use everygraph_host::render::Surface;
 use everygraph_kernels::operation::{Counted, ListCounts, Value as Arg};
 use serde_json::Value;
 
-#[path = "../../everygraph-engine/tests/declared/mod.rs"]
+#[path = "../../../everygraph-engine/tests/declared/mod.rs"]
 mod declared;
 
 const GB: u64 = 1_000_000_000;

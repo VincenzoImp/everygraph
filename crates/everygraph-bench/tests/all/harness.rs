@@ -979,7 +979,7 @@ fn clean_deletes_only_a_marked_work_directory() {
 /// The regression gate (#55, #195): an A/B of binaries runs as one harness command,
 /// interleaved, and gives one verdict per pair from the rounds. `same` is the baseline
 /// again (an A/A pair), `slow` takes twice as long. Their numbers are fixed, so the
-/// verdicts are certain; `tests/compare.rs` checks the statistics on noisy data.
+/// verdicts are certain; `tests/all/compare.rs` checks the statistics on noisy data.
 #[test]
 fn an_interleaved_ab_gives_a_verdict_per_pair() {
     if !systemd_run_works() {

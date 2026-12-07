@@ -10,7 +10,7 @@
 #![forbid(unsafe_code)]
 #![cfg(not(miri))]
 
-mod support;
+use crate::support;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;

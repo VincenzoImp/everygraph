@@ -22,7 +22,7 @@ use everygraph_format::container::{
 use everygraph_format::verify::{Depth, Report, verify};
 use everygraph_oracle::rng::SplitMix64;
 
-mod support;
+use crate::support;
 
 type Mem = MemorySource<Vec<u8>>;
 

@@ -3,7 +3,7 @@
 //! What the compressed stream reads, counted at its `ByteSource`: a full scan reads the
 //! data part about once, and a scan whose filter passes few nodes reads only their
 //! records, at 1 and 4 threads and at the smallest and a larger window. The kernels on
-//! it give the in-memory bits (`tests/oracle.rs`, `tests/kernels.rs`); here the
+//! it give the in-memory bits (`tests/oracle.rs`, `tests/all/kernels.rs`); here the
 //! components of a graph with many of them do too, while the finish reads few records.
 
 #![forbid(unsafe_code)]

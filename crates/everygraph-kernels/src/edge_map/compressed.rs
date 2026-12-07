@@ -28,7 +28,7 @@
 //!   the window already holds from there on are moved, not read again, unless the
 //!   window grows (it starts small and doubles). So a scan reads about the data part
 //!   once: at most 1.05 times it at the smallest window, counted at the source in
-//!   `tests/stream.rs`.
+//!   `tests/all/stream.rs`.
 //! - **Only active lists.** In a block where at most half the nodes pass the filter,
 //!   only the records of the nodes that pass are read, merged where they are less than
 //!   16 KiB apart. So a kernel whose active set shrinks (bottom-up BFS, the finish of

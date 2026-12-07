@@ -19,7 +19,7 @@ use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use proptest::prelude::*;
 
-mod support;
+use crate::support;
 
 use support::{csr, seal};
 

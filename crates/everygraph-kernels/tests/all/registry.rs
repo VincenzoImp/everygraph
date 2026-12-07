@@ -49,7 +49,7 @@ use everygraph_oracle::strategies::arb_graph;
 use proptest::prelude::*;
 use support::{Lists, with_loops};
 
-mod support;
+use crate::support;
 
 /// One row of a column: an integer (a node id among them), a real, or no value.
 #[derive(Clone, Copy, Debug)]

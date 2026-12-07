@@ -30,7 +30,7 @@ use everygraph_io::FileSource;
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
 
-mod support;
+use crate::support;
 
 use support::stores::{Quick, Unsynced};
 use support::{names, text_of};

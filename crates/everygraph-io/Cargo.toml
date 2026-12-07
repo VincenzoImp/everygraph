@@ -61,12 +61,12 @@ rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 # everygraph-io`, a mutation run) tests them too.
 everygraph-io = { path = ".", features = ["faults", "tables"] }
 # The container's crash test with a real `kill -9` lives here, where processes and
-# files are allowed (tests/container.rs).
+# files are allowed (tests/all/container.rs).
 everygraph-format = { path = "../everygraph-format" }
 # Its fixed random generator, for deterministic section contents (tests/support).
 everygraph-oracle = { path = "../everygraph-oracle" }
 
-# A job object with a memory limit, made by `tests/commit_limit.rs`.
+# A job object with a memory limit, made by `tests/all/commit_limit.rs`.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security"] }
 

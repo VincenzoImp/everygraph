@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -5,14 +5,11 @@
 
 #![forbid(unsafe_code)]
 
-#[path = "support/scratch.rs"]
-mod scratch_dir;
-
 use std::fs::{self, File};
 use std::io;
 
+use crate::scratch::scratch;
 use everygraph_io::table::{Format, TableWriter, Type, Values};
-use scratch_dir::scratch;
 
 const COLUMNS: [(&str, Type); 6] = [
     ("name", Type::Text(true)),

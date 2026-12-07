@@ -15,8 +15,7 @@
 #![cfg(target_os = "linux")]
 #![allow(unsafe_code)]
 
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::scratch;
 
 use std::alloc::Layout;
 use std::fs::File;
@@ -76,7 +75,10 @@ fn a_copy_out_of_a_cold_map_reads_ahead() {
     drop(map);
     assert_eq!(
         walked,
-        (0..FILE).step_by(PAGE).map(|at| u64::from(byte(at))).sum()
+        (0..FILE)
+            .step_by(PAGE)
+            .map(|at| u64::from(byte(at)))
+            .sum::<u64>()
     );
     assert!(forward > 0, "the file stayed in the page cache");
 

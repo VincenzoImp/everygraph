@@ -28,10 +28,9 @@ long = { max-threads = "num-cpus" }
 
 [[profile.default.overrides]]
 filter = """
-test(=kernels_give_the_same_bits_everywhere) | test(=untracked_heap_does_not_grow_with_the_graph)
-| test(=every_kernel_gives_the_same_bits_on_a_view_as_a_mask_and_materialized)
-| test(=every_read_mode_gives_the_hashes_of_linux) | test(=leiden_gives_the_same_bits_everywhere)
-| test(=ratio_intervals_cover_the_true_ratio)
+test(=suite::kernels_give_the_same_bits_everywhere) | test(=suite::leiden_gives_the_same_bits_everywhere)
+| test(=views::every_kernel_gives_the_same_bits_on_a_view_as_a_mask_and_materialized)
+| test(=untracked_heap_does_not_grow_with_the_graph) | test(=every_read_mode_gives_the_hashes_of_linux)
 """
 test-group = "long"
 priority = 100

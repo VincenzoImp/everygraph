@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The integration tests of `everygraph-community`, one module a file, in one binary
+//! (CONTRIBUTING.md, "Tests").
+
+mod hierarchy;
+mod map;
+#[path = "../support/mod.rs"]
+mod support;
+mod weights;

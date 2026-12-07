@@ -110,7 +110,7 @@ fn stored(csr: &Raw<'_>, c: &crate::Communities, window: u64) -> Vec<u8> {
 
 /// The quotient graphs are encoded a window of rows at a time; windows of one row and
 /// of three entries give the bytes of one window per level on every corpus graph (whose
-/// default-window hierarchy `tests/hierarchy.rs` checks against the oracle).
+/// default-window hierarchy `tests/all/hierarchy.rs` checks against the oracle).
 #[test]
 fn the_encoding_window_does_not_change_the_bytes() {
     let memory = Memory::unlimited();

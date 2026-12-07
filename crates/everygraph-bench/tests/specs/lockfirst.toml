@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Used by tests/harness.rs: an official run of this spec would be refused by its gate
+# Used by tests/all/harness.rs: an official run of this spec would be refused by its gate
 # (it asks for 1000 TiB of available memory), so a refusal that names the lock proves
 # the lock is taken first.
 

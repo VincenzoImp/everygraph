@@ -17,15 +17,15 @@ use everygraph_core::MemoryProbe;
 use everygraph_io::SystemMemoryProbe;
 use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_JOB_MEMORY;
 
-#[path = "support/job.rs"]
-mod job;
+use crate::job;
 
 const LIMIT: usize = 512 << 20;
 /// What the second process holds.
 const HELD: usize = 128 << 20;
 /// Set in the second process.
 const HOLDER: &str = "EVERYGRAPH_TEST_JOB_HOLDER";
-const TEST: &str = "what_a_job_wide_limit_leaves_counts_the_other_processes_of_the_job";
+const TEST: &str =
+    "job_memory_limit::what_a_job_wide_limit_leaves_counts_the_other_processes_of_the_job";
 
 #[test]
 fn what_a_job_wide_limit_leaves_counts_the_other_processes_of_the_job() {

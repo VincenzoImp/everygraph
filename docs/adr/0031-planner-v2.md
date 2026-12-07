@@ -421,7 +421,7 @@ removes that loss.
   configuration and keeps 300 MB beside a fraction of the heap. Polars sets no memory
   budget. None looks at what other programs hold when the run starts; the term
   `available − reserve` adds that.
-- The memory query on the GitHub runners (`crates/everygraph-io/tests/memory_query.rs`,
+- The memory query on the GitHub runners (`crates/everygraph-io/tests/all/memory_query.rs`,
   the `platforms` job dispatched on `-p everygraph-core -p everygraph-io`, run
   47552707595): on macOS 15 and Linux arm64 the system states its figures and the
   default follows the rule on them, and on macOS the figures are those of `sysctl` and

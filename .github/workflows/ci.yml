@@ -276,7 +276,7 @@ jobs:
         with:
           name: tests-${{ matrix.half }}
           path: ${{ runner.temp }}
-      # A small disk for the real ENOSPC test (crates/everygraph-io/tests/enospc.rs):
+      # A small disk for the real ENOSPC test (crates/everygraph-io/tests/all/enospc.rs):
       # these runners refuse the unprivileged user namespace the test mounts one in.
       - name: Mount a 256 KiB tmpfs
         run: |

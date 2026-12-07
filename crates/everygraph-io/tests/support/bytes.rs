@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Deterministic section contents, shared by `tests/container.rs` and the example
+//! Deterministic section contents, shared by `tests/all/container.rs` and the example
 //! `container_sample` (included with `#[path]`).
 
 use everygraph_oracle::rng::SplitMix64;

@@ -15,7 +15,7 @@ use everygraph_kernels::edge_map::Source;
 use everygraph_query::{Direction, Graph, Never, QueryError};
 use support::{Fixture, Model, Stored};
 
-mod support;
+use crate::support;
 
 /// An accountant whose limit the test sets.
 #[derive(Default)]

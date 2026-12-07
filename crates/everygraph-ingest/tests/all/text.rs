@@ -4,7 +4,7 @@
 //! by block, at sizes that put every boundary inside lines and fields, gives the same
 //! layout, rows and problems.
 
-mod support;
+use crate::support;
 
 use everygraph_core::{MemorySource, Pages, widen};
 use everygraph_ingest::hooks::{TEXT_TUNING, TextTuning, block_buffer_bytes, open_tuned};

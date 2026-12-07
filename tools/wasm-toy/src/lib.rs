@@ -27,7 +27,7 @@ use everygraph_kernels::{pagerank, proof, traversal};
 
 /// The golden vectors of the core's numerics, from the core's own test file, so that
 /// wasm32 computes exactly what the native tests check.
-#[path = "../../../crates/everygraph-core/tests/numerics_golden.rs"]
+#[path = "../../../crates/everygraph-core/tests/all/numerics_golden.rs"]
 pub mod golden;
 
 /// Bytes per edge in the generated edge list: two little-endian `u32` node ids.

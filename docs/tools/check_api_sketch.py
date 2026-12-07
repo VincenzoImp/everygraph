@@ -3,7 +3,7 @@
 
 usage: python3 docs/tools/check_api_sketch.py [FILE] [--usage JSON]
        (from the repository root; FILE defaults to the sketch; JSON is the output of
-       `everygraph --json-usage`, which crates/everygraph-cli/tests/commands.rs passes)
+       `everygraph --json-usage`, which crates/everygraph-cli/tests/all/commands.rs passes)
 
   * there are ten stories, each with Python code, a command-line session
     and a line naming its issues;

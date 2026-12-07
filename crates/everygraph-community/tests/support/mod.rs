@@ -4,6 +4,11 @@
 //! the tests of this crate.
 
 #![allow(dead_code)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::disallowed_methods,
+    reason = "test code on small graphs"
+)]
 
 use everygraph_community::hierarchy;
 use everygraph_core::{Memory, MemorySource};

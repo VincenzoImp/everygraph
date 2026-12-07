@@ -35,7 +35,7 @@ use everygraph_io::faults::{Faults, Faulty, FaultyWriter, Op, Plan};
 use everygraph_io::{FileSource, MmapSource, ScratchFile};
 use everygraph_oracle::rng::SplitMix64;
 
-mod support;
+use crate::support;
 
 use support::names;
 use support::stores::{Quick, Unsynced};

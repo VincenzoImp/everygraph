@@ -12,7 +12,7 @@
 use std::fmt;
 use std::num::NonZeroUsize;
 
-mod support;
+use crate::support;
 
 use everygraph_core::*;
 use support::{Lcg, budget};

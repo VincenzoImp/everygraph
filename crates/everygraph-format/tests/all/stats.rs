@@ -15,7 +15,7 @@
     reason = "test graphs have fewer than 2^31 nodes and entries"
 )]
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

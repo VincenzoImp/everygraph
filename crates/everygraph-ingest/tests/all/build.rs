@@ -5,7 +5,7 @@
 //! and any budget, in memory and with spills; an input that changes between passes,
 //! refusals and write failures that leave no graph behind.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -628,7 +628,7 @@ fn output_does_not_depend_on_threads_or_budget() {
         let out = std::process::Command::new(&exe)
             .args([
                 "--exact",
-                "digest_probe",
+                "build::digest_probe",
                 "--ignored",
                 "--nocapture",
                 "--test-threads",

@@ -13,7 +13,7 @@ use std::process::{Command, Output, Stdio};
 use everygraph_format::container::{Container, Kind};
 use everygraph_io::MmapSource;
 
-mod support;
+use crate::support;
 use support::schema;
 
 fn run(dir: &Path, args: &[&str]) -> Output {

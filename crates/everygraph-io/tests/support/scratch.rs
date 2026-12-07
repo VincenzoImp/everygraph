@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! A fresh directory per test, under Cargo's target directory: a disk file system, so
-//! that direct I/O is really used on Linux. Shared by `tests/conformance.rs` and
-//! `tests/container.rs` (included with `#[path]`).
+//! that direct I/O is really used on Linux. Shared by `tests/all/conformance.rs` and
+//! `tests/all/container.rs` (included with `#[path]`).
 
 use std::fs;
 use std::path::{Path, PathBuf};

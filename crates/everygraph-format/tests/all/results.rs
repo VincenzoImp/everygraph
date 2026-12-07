@@ -3,9 +3,9 @@
 //! Results kept in the graph file (`docs/spec/eg-container.md` § 6, "Results"): the
 //! graph identity as the graph's record gives it, and a result served only under its
 //! own key and graph, and while the columns and results it read are unchanged. The crash
-//! guarantees of storing one are tested with the container's (`tests/container.rs`).
+//! guarantees of storing one are tested with the container's (`tests/all/container.rs`).
 //!
-//! Not run under Miri, like `tests/container.rs`: safe code, and hashing makes it take
+//! Not run under Miri, like `tests/all/container.rs`: safe code, and hashing makes it take
 //! minutes there.
 
 #![forbid(unsafe_code)]

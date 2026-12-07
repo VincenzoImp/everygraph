@@ -4,7 +4,7 @@
 //! groups the input rows by pair itself: on every graph of the CI corpus, under every
 //! option, in memory and with spills. And the same bytes at 1, 4 and 16 threads.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;

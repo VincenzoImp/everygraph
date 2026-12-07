@@ -9,7 +9,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stderr, reason = "a test says what it could not check")]
 
-mod support;
+use crate::support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -1800,7 +1800,7 @@ fn golden(name: &str, md: &str) {
     }
 }
 
-const PREAMBLE: &str = "# Golden transcripts of the command\n\nWritten by `tests/commands.rs` \
+const PREAMBLE: &str = "# Golden transcripts of the command\n\nWritten by `tests/all/commands.rs` \
      (`EVERYGRAPH_BLESS=1` writes them again); checked by\n\
      `docs/tools/check_transcripts.py`. Times, dates, ages and the sizes of kept\n\
      results (page rounding, the figures of their runs) are masked.\n";

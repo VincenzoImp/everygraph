@@ -7,14 +7,9 @@
 //! The kill test is evidence about **process death only**: the page cache survives
 //! `SIGKILL`, so every write the process made is on the file afterwards. What a power
 //! cut can leave (lost, reordered, torn writes) is tested step by step in
-//! `everygraph-format`'s `tests/container.rs`.
+//! `everygraph-format`'s `tests/all/container.rs`.
 
 #![forbid(unsafe_code)]
-
-#[path = "support/scratch.rs"]
-mod scratch_dir;
-#[path = "support/bytes.rs"]
-mod support;
 
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
@@ -22,19 +17,19 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use crate::bytes::bytes;
+use crate::scratch::scratch;
 use everygraph_core::{ByteSource, WriteError};
 use everygraph_format::container::{
     Container, ContainerError, Kind, Provenance, ResultKey, Writer,
 };
 use everygraph_io::{FileSink, FileSource, MmapSource, persist};
-use scratch_dir::scratch;
-use support::bytes;
 
 /// Set in the child process of the kill test, to the file it writes.
 const CHILD: &str = "EVERYGRAPH_TEST_KILL_CHILD";
 /// The name of the kill test, which the child runs again in child mode.
 const KILL_TEST: &str =
-    "a_writer_killed_at_any_moment_leaves_a_valid_file_with_every_acknowledged_commit";
+    "container::a_writer_killed_at_any_moment_leaves_a_valid_file_with_every_acknowledged_commit";
 
 /// The length of section `s{i}` in the kill test: up to 300 KB, so that a kill lands
 /// in section writes as well as in syncs.
@@ -309,7 +304,8 @@ fn spawn_child(name: &str, var: &str, path: &Path) -> Child {
 
 /// Set in the child of the lock test, to the file it holds.
 const HOLD: &str = "EVERYGRAPH_TEST_HOLD_CHILD";
-const LOCK_TEST: &str = "a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9";
+const LOCK_TEST: &str =
+    "container::a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9";
 
 #[test]
 fn a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9() {
@@ -358,7 +354,8 @@ fn a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9() {
 
 /// Set in the child of the range-map test, to the file it commits to.
 const COMMIT: &str = "EVERYGRAPH_TEST_COMMIT_CHILD";
-const RANGE_TEST: &str = "another_process_commits_100_times_to_a_file_this_one_maps_by_range";
+const RANGE_TEST: &str =
+    "container::another_process_commits_100_times_to_a_file_this_one_maps_by_range";
 
 /// The child of the range-map test: 100 commits, each through a sink of its own; every
 /// tenth is preceded by a section that is never committed, so that the next commit

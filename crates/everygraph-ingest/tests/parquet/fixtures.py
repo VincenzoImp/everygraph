@@ -3,7 +3,7 @@
 # Run: uv run --no-project --with pyarrow==21.0.0 --with duckdb==1.4.1 --with polars==1.34.0 \
 #   python3 -I fixtures.py .   (from this directory)
 #
-# Writes the Parquet fixtures of crates/everygraph-ingest/tests/parquet.rs with three
+# Writes the Parquet fixtures of crates/everygraph-ingest/tests/all/parquet.rs with three
 # production writers. Each file holds rows i = 0..N-1:
 #   src = (i * 7919) % 1000, dst = (i * 104729 + 3) % 1000      (int64)
 #   w   = i / 2, null when i % 97 == 0                          (double)

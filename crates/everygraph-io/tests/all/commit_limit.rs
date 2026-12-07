@@ -7,7 +7,7 @@
 //! default budget (`docs/ux-contract.md` P-11) stays within what the job leaves.
 //!
 //! The test puts its own process in a job object with a limit on each process
-//! (`tests/support/job.rs`); `tests/job_memory_limit.rs` holds the limit on the whole
+//! (`tests/support/job.rs`); `tests/all/job_memory_limit.rs` holds the limit on the whole
 //! job. Each test file is a process of its own, and this one holds one test.
 
 #![cfg(windows)]
@@ -18,8 +18,7 @@ use everygraph_core::{Budget, Memory, MemoryError, MemoryProbe, NodeArray, reser
 use everygraph_io::{PAGES, SystemMemoryProbe};
 use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_PROCESS_MEMORY;
 
-#[path = "support/job.rs"]
-mod job;
+use crate::job;
 
 #[test]
 fn an_array_beyond_the_commit_limit_is_refused_by_the_ledger() {
