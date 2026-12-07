@@ -515,9 +515,15 @@ fn refuse_reads_everything_then_refuses() {
     );
 }
 
+/// Every invalid row is counted and the first problems kept, in a whole read and in the
+/// tallies of its blocks recorded in any order and more than once, which keep no more
+/// than the first problems of the input across blocks.
 #[test]
 fn problems_are_capped_but_all_counted() {
-    let text = b"x\n".repeat(50);
+    let text: Vec<u8> = (0..150)
+        .flat_map(|i| if i % 3 == 0 { &b"x\n"[..] } else { b"1 2\n" })
+        .copied()
+        .collect();
     let options = TextOptions {
         on_invalid: OnInvalid::Skip,
         max_problems: 3,
@@ -532,12 +538,21 @@ fn problems_are_capped_but_all_counted() {
     assert_eq!(summary.invalid_rows, 50);
     assert_eq!(
         summary.problems.iter().map(|p| p.line).collect::<Vec<_>>(),
-        [1, 2, 3]
+        [1, 4, 7]
     );
     assert_eq!(
         summary.problems[0].to_string(),
         "1 field where 2 are needed"
     );
+    let blocks = reader.blocks().unwrap().expect("plain text");
+    let mut buffers = reader.block_buffers(Pages::HEAP);
+    let mut tallies = reader.tallies(blocks);
+    // Last to first, then again.
+    for (i, block) in (0..blocks).rev().chain(0..blocks).enumerate() {
+        let tally = reader.read_block_into(block, &mut buffers).unwrap().tally();
+        assert_eq!(tallies.record(block, tally), i < blocks, "{block}");
+    }
+    assert_eq!(reader.summarize(tallies.into_tallies()).unwrap(), summary);
 }
 
 #[test]

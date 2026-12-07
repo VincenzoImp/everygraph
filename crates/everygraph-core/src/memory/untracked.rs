@@ -6,8 +6,11 @@
 //! A counting allocator (`everygraph_io::Heap`) tells [`allocated`] how many bytes the
 //! process holds; every [`Budget`](super::Budget) adds and removes the anonymous bytes
 //! reserved in it. A call's claim on the process's root is not counted: the call's own
-//! reservations are. The most the first exceeded the second, during a run, is a fact of
-//! the run ([`Measure`]), and the no-OOM suite checks it against the reserve.
+//! reservations are. Nor is the process's part of the reserve
+//! ([`PROCESS_ITSELF`](crate::PROCESS_ITSELF)): it is room for this heap, and counted as
+//! held it would hide up to 16 MiB of it. The most the first exceeded the second, during
+//! a run, is a fact of the run ([`Measure`]), and the no-OOM suite checks it against the
+//! reserve.
 //!
 //! The figure is net: bytes reserved and not allocated, anywhere in the process, offset
 //! heap allocated beyond its reservation elsewhere. It is what the process holds beyond

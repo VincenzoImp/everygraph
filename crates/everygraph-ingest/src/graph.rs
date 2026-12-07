@@ -12,6 +12,7 @@
 
 use std::fmt;
 
+use everygraph_core::par::{self, ThreadsError};
 use everygraph_core::{
     ByteSource, InsufficientBudget, Memory, MemoryKind, ReadError, Reservation, widen,
 };
@@ -82,6 +83,12 @@ impl From<ContainerError> for OpenError {
             },
         }
     }
+}
+
+/// A pool that could not be started: the system refused a thread, which a read reports
+/// as a failure of the system.
+fn no_thread(e: ThreadsError) -> OpenError {
+    OpenError::Read(ReadError::Backend(Box::new(e)))
 }
 
 /// One adjacency of a graph file: its index, held in memory, and its section names.
@@ -211,15 +218,18 @@ impl<S> fmt::Debug for Graph<S> {
 }
 
 impl<S: ByteSource + Sync> Graph<S> {
-    /// Opens the graph held by `source`, with the index under `memory`.
+    /// Opens the graph held by `source`, with the index under `memory`. Its parallel
+    /// work runs on the call's pool ([`par::in_call`]).
     ///
     /// # Errors
     ///
     /// [`OpenError::Corrupt`] for a file that is not a graph or fails the quick check;
-    /// [`OpenError::Read`] when the source fails; [`OpenError::Budget`] when an index
-    /// does not fit.
+    /// [`OpenError::Read`] when the source fails or no thread can be started;
+    /// [`OpenError::Budget`] when an index does not fit.
     pub fn open(source: S, memory: &Memory) -> Result<Self, OpenError> {
-        let report = verify(&source, Depth::Fast, memory).map_err(OpenError::Read)?;
+        let report = par::in_call(|| verify(&source, Depth::Fast, memory))
+            .map_err(no_thread)?
+            .map_err(OpenError::Read)?;
         if let Some(p) = report.problems.into_iter().next() {
             return Err(OpenError::Corrupt {
                 section: p.section,
@@ -242,15 +252,19 @@ impl<S: ByteSource + Sync> Graph<S> {
         let edges = parameter("counts.edges")?
             .parse()
             .map_err(|_| corrupt(PROVENANCE, "counts.edges is not a count"))?;
-        let out = Lists::open(&file, [OUT_INDEX, OUT_DATA, OUT_EVENTS, OUT_STATS], memory)?;
-        let inn = match file.get(IN_INDEX) {
-            Some(_) => Some(Lists::open(
-                &file,
-                [IN_INDEX, IN_DATA, IN_EVENTS, IN_STATS],
-                memory,
-            )?),
-            None => None,
-        };
+        let (out, inn) = par::in_call(|| {
+            let out = Lists::open(&file, [OUT_INDEX, OUT_DATA, OUT_EVENTS, OUT_STATS], memory)?;
+            let inn = match file.get(IN_INDEX) {
+                Some(_) => Some(Lists::open(
+                    &file,
+                    [IN_INDEX, IN_DATA, IN_EVENTS, IN_STATS],
+                    memory,
+                )?),
+                None => None,
+            };
+            Ok::<_, OpenError>((out, inn))
+        })
+        .map_err(no_thread)??;
         let agree = |i: &AdjacencyIndex, o: &AdjacencyIndex| {
             (i.nodes(), i.entries(), i.has_events()) == (o.nodes(), o.entries(), o.has_events())
         };

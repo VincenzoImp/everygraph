@@ -127,13 +127,13 @@ pub fn alone_on<R: Send>(threads: NonZeroUsize, f: impl FnOnce() -> R + Send) ->
 }
 
 /// Lets each of the `threads` threads of the current pool run a task: each task waits
-/// until all have begun, or a second has passed.
+/// until all have begun, or a minute has passed, which only a hang reaches.
 pub fn warm_up(threads: usize) {
     let begun = AtomicUsize::new(0);
     par::for_each_range(threads, NonZeroUsize::MIN, |_| {
         begun.fetch_add(1, Relaxed);
         let start = Instant::now();
-        while begun.load(Relaxed) < threads && start.elapsed() < Duration::from_secs(1) {
+        while begun.load(Relaxed) < threads && start.elapsed() < Duration::from_secs(60) {
             std::thread::yield_now();
         }
     });

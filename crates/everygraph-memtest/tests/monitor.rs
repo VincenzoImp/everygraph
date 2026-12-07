@@ -24,7 +24,7 @@ use std::fs::File;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use everygraph_core::{Budget, Memory, NodeArray, reserve};
 use everygraph_io::{Monitor, PAGES, ScratchFile, Seen, unsynced};
@@ -62,9 +62,14 @@ fn memory_outside_the_ledger_is_seen_within_two_steps_and_kept_blocks_go_back() 
     }
 }
 
-/// Waits, at most 100 steps, until what the monitor saw passes `done`.
+/// How long [`until`] waits before it calls the wait a hang: the checks count the
+/// monitor's steps, not time, so a loaded runner only makes the wait longer.
+const HANG: Duration = Duration::from_secs(120);
+
+/// Waits until what the monitor saw passes `done`.
 fn until(monitor: &Monitor, done: impl Fn(&Seen) -> bool) -> Seen {
-    for _ in 0..400 {
+    let start = Instant::now();
+    while start.elapsed() < HANG {
         let seen = monitor.seen();
         if done(&seen) {
             return seen;

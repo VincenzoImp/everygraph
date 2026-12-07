@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use super::{InsufficientBudget, MemoryAccountant, MemoryKind, Pages};
+use super::{InsufficientBudget, MemoryAccountant, MemoryKind, PROCESS_ITSELF, Pages};
 
 /// Distinct (purpose, kind) pairs tracked one by one; any further pair is added to the
 /// shared "other purposes" entry of its kind. A kernel names a handful.
@@ -78,6 +78,14 @@ struct Claim {
 /// The purpose under which a root holds what the budgets inside it hold or claim: their
 /// own purposes are in their own reports.
 const INSIDE: &str = "graphs and calls";
+
+/// Whether a reservation for `purpose` counts in the process's ledger of
+/// [`untracked`](super::untracked): not a root's part for the budgets inside it, which
+/// count their own, nor the process's part of the reserve, which is room for heap that
+/// no ledger counts.
+fn tracked(purpose: &str) -> bool {
+    purpose != INSIDE && purpose != PROCESS_ITSELF
+}
 
 /// Counters of one (purpose, kind) pair. A slot is claimed by writing its key with a
 /// compare-and-swap; only the winner sets the label, so `OnceLock::set` never waits.
@@ -463,7 +471,7 @@ impl MemoryAccountant for Budget {
             } else {
                 self.tell_room();
             }
-            if purpose != INSIDE {
+            if tracked(purpose) {
                 super::untracked::given_back(bytes);
             }
         }
@@ -519,7 +527,7 @@ impl Budget {
                 let _ = update(&self.used, |used| used.checked_sub(bytes));
                 return Err(refused);
             }
-            if purpose != INSIDE {
+            if tracked(purpose) {
                 super::untracked::held(bytes);
             }
             self.peak.fetch_max(previous + bytes, Ordering::Relaxed);

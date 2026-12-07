@@ -28,6 +28,18 @@ struct Line<'a> {
     text: &'a [u8],
 }
 
+/// Whether `sample`, the first bytes of a longer text, holds two whole lines that may
+/// hold rows: a header and a row, or two rows.
+pub(super) fn holds_a_row(sample: &[u8], comments: &[u8]) -> bool {
+    let body = sample.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(sample);
+    let usable = body.iter().rposition(|&b| b == b'\n').map_or(0, |k| k + 1);
+    body[..usable]
+        .split(|&b| b == b'\n')
+        .filter(|line| !is_skippable(line, comments))
+        .nth(1)
+        .is_some()
+}
+
 /// Settles the layout from `sample`, the first bytes of the decompressed text
 /// (`complete` if it is all of it).
 pub(super) fn detect(

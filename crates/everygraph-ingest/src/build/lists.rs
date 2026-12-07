@@ -136,6 +136,8 @@ pub(super) struct BeforeCut {
     /// The digests and the dictionary's resident part.
     pub(super) digests: u64,
     pub(super) dictionary: u64,
+    /// What the first pass held for the tallies of the blocks.
+    pub(super) tallies: u64,
     /// The build's ledger in all.
     pub(super) ledger: u64,
     pub(super) in_adjacency: bool,
@@ -233,6 +235,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
         held: Held {
             ledger: before.ledger,
             digests: before.digests,
+            tallies: before.tallies,
             dictionary: before.dictionary,
             counts: counts.bytes(),
             available: memory.available(),

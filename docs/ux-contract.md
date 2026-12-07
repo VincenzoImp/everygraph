@@ -495,8 +495,9 @@ Rules for the lines:
   bytes it holds (mapped blocks exactly, smaller ones within 128 KiB a live thread). The most bytes it held beyond the ledger during a run is the
   run fact `untracked_peak_bytes` (`meta.run`; `untracked_peak_bytes` of a Python read),
   absent where no allocator counts (wasm32, a Rust program with an allocator of its
-  own). The ledger is every reservation of the process, a call's claim left out. The
-  figure is net: bytes reserved and not allocated anywhere in the process offset heap
+  own). The ledger is every reservation of the process, a call's claim and the
+  process's part of the reserve left out: that part is room for this heap, and counted
+  as held it would hide up to 16 MiB of it. The figure is net: bytes reserved and not allocated anywhere in the process offset heap
   allocated beyond a reservation elsewhere. It is what the process holds beyond what
   its ledger allows, which is what the budget needs; it is not all the heap outside the
   ledger. The no-OOM suite fails a run whose count, less the input it keeps beside the
