@@ -1,7 +1,7 @@
 ---
 title: F1 close: dogfood, simplification pass, mutation audit, report
 milestone: F1 · Foundations
-labels: type:infra, area:foundations, P0, risk:low, size:M
+labels: type:infra, area:foundations, P0, risk:low, size:L
 ---
 **Goal.** F1 ends as every milestone does (`docs/WORKER.md` § 3, CLAUDE.md § 10): the validation-matrix run that F1's exit criteria name, a dogfood pass, a cleanup and simplification pass, a mutation audit of the code F1 changed, the official window if a number is published, and the report.
 
@@ -20,6 +20,8 @@ labels: type:infra, area:foundations, P0, risk:low, size:M
 
 **Acceptance criteria**
 - [ ] A retrospective by Fable at high effort over F1 (design, code and process: what was built badly or could be done better); each finding fixed or filed as an issue.
+- [ ] **A reorganization of the whole project, after every other F1 issue and before the report:** crate boundaries, modules, files and functions laid out for the code as it is now (the hot large files of the process directive split, duplicated helpers merged, names made clear), pure moves first in their own commits. The product does not change: the golden transcripts and the oracle results stay byte-identical, and the mutation score of each crate does not fall. The plan of the pass comes from the Fable retrospective (first box) and is done as lane pull requests
+- [ ] **Fewer tests, stronger ones:** each crate's tests reviewed; tests that check the same thing merged into a table or a property test; tests that no mutant makes fail rewritten or removed. Line coverage (`cargo llvm-cov`) and the mutation kill rate are not lower after than before; test lines, test count and `tools/gate.sh full` time per crate are recorded before and after in the report
 - [ ] The matrix result files under `bench/results/matrix/`, cited by the report for each exit criterion
 - [ ] The dogfood issues filed, linked from the report
 - [ ] `cargo machete` and the unused-public-item check report nothing for product crates
