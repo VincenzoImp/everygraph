@@ -16,20 +16,13 @@ use everygraph_oracle::plugin::{Options, Prepared, RustReference, run};
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::reference;
 use everygraph_oracle::strategies::{arb_graph, arb_spec, arb_undirected_graph};
+use everygraph_oracle::tier::tier;
 use everygraph_oracle::toy::Toy;
 use everygraph_oracle::{Kernel, Output};
 use proptest::prelude::*;
 
-/// 96 cases per property on every pull request; the nightly run sets `PROPTEST_CASES`.
-fn cases() -> u32 {
-    std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(96)
-}
-
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(cases()))]
+    #![proptest_config(ProptestConfig::with_cases(tier().pick(96, 96, 2000)))]
 
     #[test]
     fn generators_are_deterministic_and_valid(spec in arb_spec(60)) {

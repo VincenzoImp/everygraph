@@ -65,6 +65,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
+  # The tests at full size, before `main` moves; the local gate runs `pr`
+  # (`everygraph_oracle::tier`).
+  EVERYGRAPH_TIER: nightly
 
 jobs:
   lint:

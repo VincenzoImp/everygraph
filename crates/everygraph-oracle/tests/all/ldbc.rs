@@ -19,14 +19,8 @@ use everygraph_oracle::ldbc::{Algorithm, Dataset, Ids, UNREACHABLE, Values, spec
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::reference;
 use everygraph_oracle::strategies::arb_graph;
+use everygraph_oracle::tier::tier;
 use proptest::prelude::*;
-
-fn cases() -> u32 {
-    std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(96)
-}
 
 /// A data set in a fresh directory: `<name>.properties`, `.v`, `.e` and reference files.
 struct Fixture {
@@ -297,7 +291,7 @@ fn reals(v: Values) -> Vec<f64> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(cases()))]
+    #![proptest_config(ProptestConfig::with_cases(tier().pick(96, 96, 2000)))]
 
     /// Where LDBC and Everygraph define the same thing, the specification's algorithms
     /// equal the oracle's references: BFS, WCC, SSSP, undirected LCC, and PageRank once

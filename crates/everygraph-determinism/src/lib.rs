@@ -14,10 +14,10 @@
 //!   kernels the registry does not list yet, and of Leiden with its options (BLAKE3 over
 //!   the little-endian bytes, floats by their bits).
 //!
-//! On a pull request the grid is a sample in which every thread count, chunking and
-//! source appears; with `EVERYGRAPH_DETERMINISM=full` (the nightly job of
-//! `.github/workflows/determinism.yml`) it is every combination for the sources in
-//! memory, and each stream once per graph ([`grid`] says why). Either way the first
+//! Below the release tier of the tests (`everygraph_oracle::tier`) the grid is a sample in
+//! which every thread count, chunking and source appears; at `EVERYGRAPH_TIER=release`
+//! (the nightly job of `.github/workflows/determinism.yml`) it is every combination for
+//! the sources in memory, and each stream once per graph ([`grid`] says why). Either way the first
 //! configuration runs again at the end.
 
 #![forbid(unsafe_code)]
@@ -46,11 +46,12 @@ use everygraph_kernels::pagerank::{self, Eigenvector, PageRank};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
+use everygraph_oracle::tier::{TestTier, tier};
 
-/// Whether the whole grid runs: `EVERYGRAPH_DETERMINISM=full`.
+/// Whether the whole grid runs: `EVERYGRAPH_TIER=release`.
 #[must_use]
 pub fn full() -> bool {
-    std::env::var("EVERYGRAPH_DETERMINISM").is_ok_and(|v| v == "full")
+    tier() == TestTier::Release
 }
 
 /// Thread counts.

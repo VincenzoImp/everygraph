@@ -23,6 +23,7 @@
 //! | [`plugin`] | the [`KernelUnderTest`] trait and the harness |
 //! | [`external`] | the protocol for kernels in another process (the lab prototypes) |
 //! | [`toy`] | a toy kernel with seeded bugs, the proof that the checks catch them |
+//! | [`tier`] | the size at which the tests run, `EVERYGRAPH_TIER` |
 //! | [`golden`] | known answers on small real graphs, with provenance |
 //! | [`ldbc`] | LDBC Graphalytics data sets, the six algorithms as its specification defines them, its match rules |
 //!
@@ -78,6 +79,7 @@ pub mod reference;
 pub mod relations;
 pub mod rng;
 pub mod strategies;
+pub mod tier;
 pub mod toy;
 
 pub use kernel::{Kernel, Output};

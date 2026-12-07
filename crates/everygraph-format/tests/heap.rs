@@ -437,7 +437,9 @@ fn the_digests_hold_a_hub_list_in_their_reservation() {
 #[test]
 fn an_index_built_holds_no_more_than_its_bound() {
     const FULL: u32 = 1 << 16;
-    let shapes: [(&str, u32, fn(u32) -> u32); 7] = [
+    // A shape: its name, its lists and the degree of list `v`.
+    type Shape = (&'static str, u32, fn(u32) -> u32);
+    let shapes: [Shape; 7] = [
         ("one list", 1, |_| 5),
         ("64 full blocks", 64, |_| FULL),
         ("200 lists of half a block and one", 200, |_| FULL / 2 + 1),
