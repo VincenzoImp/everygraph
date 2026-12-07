@@ -220,7 +220,9 @@ fn open_input(ask: &Ask) -> Result<Opened, Fail> {
 }
 
 /// The job of a read of the text edge list at `path`, from its first lines, before any
-/// work: its fingerprint (`docs/ux-contract.md` G-19).
+/// work: its fingerprint (`docs/ux-contract.md` G-19), and the call as the ways forward
+/// of its errors write it again, with every argument that says where the graph goes
+/// and what it holds.
 #[pyfunction]
 #[pyo3(signature = (path, *, out, source, target, weight, time, directed, self_loops, duplicates,
                     ids))]
@@ -237,10 +239,11 @@ pub(crate) fn inspect(
     self_loops: &str,
     duplicates: &str,
     ids: &str,
-) -> PyResult<String> {
+) -> PyResult<(String, String)> {
     let columns = [source, target, weight, time];
     let ask = Ask::new(path, out, columns, directed, [self_loops, duplicates, ids]);
-    Ok(open_input(&ask).map_err(|e| e.into_err(py))?.job)
+    let job = open_input(&ask).map_err(|e| e.into_err(py))?.job;
+    Ok((job, ask.call.python))
 }
 
 /// Reads the text edge list at `path`; the arguments are those of the package's
@@ -384,7 +387,8 @@ impl Run {
 
 /// The build's own budget as the read's result records it (`docs/ux-contract.md` P-9):
 /// its peak, read from the budget while the build holds it and kept once the build gives
-/// it back, and what the plan counted for it. The budget is never held beyond the
+/// it back, and what the plan counted for it: the whole budget when the build is
+/// admitted, then what its checkpoints counted. The budget is never held beyond the
 /// build, so its claim on the process's ledger ends with the build. A read that its
 /// graph file serves has no build: its two figures are of the graph it opened.
 #[derive(Default)]
@@ -405,6 +409,12 @@ impl BuildPeak {
         measured.budget = Some(Arc::clone(budget));
         measured.estimate = Some(estimate);
         Holding(self)
+    }
+
+    /// Records what the plans of the build's checkpoints counted for its budget, once it
+    /// has counted: `estimate` bytes (`planner::Checkpoint::run_bytes`).
+    fn counted(&self, estimate: u64) {
+        self.lock().estimate = Some(estimate);
     }
 
     /// Records a read that its graph file serves: the plan counted `estimate` bytes
@@ -536,7 +546,7 @@ fn make(
         };
         match held {
             Held::Same => {
-                let graph = graph::open_path(out, Arc::clone(&run.budget))?;
+                let graph = graph::open_path(out, Arc::clone(&run.budget), limit)?;
                 build.served(&sample, out, &graph)?;
                 return Ok((graph, None));
             }
@@ -621,8 +631,8 @@ fn make(
     let wrote = native::written(&job.wrote(), report.edges).to_string();
     drop(job);
     let graph = match written {
-        Written::File(path, _) => graph::open_path(&path, Arc::clone(&run.budget))?,
-        Written::Memory(bytes) => graph::in_memory(bytes, Arc::clone(&run.budget))?,
+        Written::File(path, _) => graph::open_path(&path, Arc::clone(&run.budget), limit)?,
+        Written::Memory(bytes) => graph::in_memory(bytes, Arc::clone(&run.budget), limit)?,
     };
     Ok((graph, Some((report, wrote))))
 }
@@ -801,7 +811,7 @@ impl Build<'_> {
             ..Provenance::default()
         };
         let keep = || !self.events.stopped();
-        let checkpoint = planner::Checkpoint::new(plan, &memory, self.events);
+        let checkpoint = planner::Checkpoint::new(plan, &memory, self.events).measuring(budget);
         let built = native::write(
             reader,
             plan.options(),
@@ -813,6 +823,9 @@ impl Build<'_> {
             &checkpoint,
             &keep,
         );
+        // The result compares the build's peak with what the build counted, not with the
+        // budget it was admitted in (P-9).
+        self.run.build.counted(checkpoint.run_bytes());
         built
             .map(|(written, report, _)| (written, report))
             .map_err(|e| match checkpoint.refusal() {

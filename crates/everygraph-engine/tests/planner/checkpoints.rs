@@ -189,6 +189,14 @@ fn admitted(
     let estimate = out.as_ref().ok().and_then(|o| o.run.estimate);
     let out = out.map(|o| bits(&o));
     assert!(grant.peak() <= grant.plan().budget(), "{}", op.name());
+    // The peak of the grant is the peak of the run's budget and the open graph beside it.
+    let beside = s.graph().held;
+    assert_eq!(
+        grant.peak(),
+        grant.budget().peak() + beside,
+        "{}",
+        op.name()
+    );
     let other = other.into_inner().unwrap().map_or(0, |held| held.bytes());
     let seen = watch.seen.lock().unwrap().take();
     let counted = seen.map(|(held, _)| held - before - other);
@@ -540,4 +548,206 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
         same(&p, &counted);
         assert!(counted.fits());
     }
+}
+
+/// A run that is refused at its checkpoint beside a representation its session keeps
+/// and the run does not read: the session drops that representation, so the ledger
+/// holds what it held before the session kept anything, and the refusal names the
+/// smallest budget of the run alone, at which the same session then runs the call; one
+/// byte less is refused there with the same budget. The run fits its plan beside the
+/// kept raw copy only because the statistics lie (a quarter of the entries): its kernel
+/// counts more than the entry's bound. The budget is swept from the least at which the
+/// plan keeps the copy beside the run to the first at which the run completes beside it:
+/// below the smallest budget of the run alone the refusal names that budget; from there
+/// on the run alone would fit, and the refusal names the budget of the run beside the
+/// copy, which works too; then the run completes, and the session keeps its copy.
+#[test]
+fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
+    // Every node beside the 10 before and after it: 20 entries a node, so that what the
+    // kernel keeps is more than the raw copy of the lists.
+    let n = 300_u32;
+    let (mut offsets, mut targets) = (vec![0_u64], Vec::new());
+    for v in 0..n {
+        let mut list: Vec<u32> = (1..=10)
+            .flat_map(|d| [(v + d) % n, (v + n - d) % n])
+            .collect();
+        list.sort_unstable();
+        targets.extend(list);
+        offsets.push(targets.len() as u64);
+    }
+    let s = Stored::new(offsets, targets, false);
+    let op = counting::COUNTING
+        .variants(0)
+        .into_iter()
+        .find(|c| c.parameters().contains(&("keep", "all".to_owned())))
+        .unwrap();
+    let truth = s.graph();
+    let lying = Graph {
+        entries: truth.entries / 4,
+        ..truth.clone()
+    };
+    let root = process(PLENTY, truth.held);
+    let baseline = root.used();
+    // The call in `session` at `budget` with `force`, planned on the statistics that
+    // lie: how the run ended, and what its plan kept beside it.
+    let call_with = |session: &mut Session, budget: u64, force: Force| {
+        let ask = session
+            .request(&s.lists(false), request(budget, force))
+            .within(&root, truth.held + session.held_bytes());
+        let plan = planner::plan(&op, &lying, &machine(), &ask).unwrap();
+        let grant = plan.admit(&root, session).expect("a plan that fits");
+        assert_eq!(grant.plan().band(), planner::Band::Run, "at {budget}");
+        let kept = beside(grant.plan());
+        let lists = s.lists(grant.plan().regime() == Regime::Mapped);
+        let out = execute(
+            grant.plan(),
+            &lists,
+            &grant.memory(),
+            session,
+            &|_| {},
+            None,
+        );
+        (out.map(|o| bits(&o)), kept)
+    };
+    let call = |session: &mut Session, budget: u64| call_with(session, budget, Force::default());
+    // A session that keeps a raw copy, built by a search.
+    let keeping = || {
+        let mut session = Session::new();
+        let ask = session
+            .request(&s.lists(false), request(PLENTY, raw_tier()))
+            .within(&root, truth.held);
+        let plan = planner::plan(&search(0, None, "out"), &truth, &machine(), &ask).unwrap();
+        let grant = plan.admit(&root, &mut session).unwrap();
+        let lists = s.lists(false);
+        execute(
+            grant.plan(),
+            &lists,
+            &grant.memory(),
+            &mut session,
+            &|_| {},
+            None,
+        )
+        .unwrap();
+        session
+    };
+    let name = |r: &Refusal| {
+        assert_eq!(r.when, planner::When::Checkpoint);
+        r.shortfall.as_ref().unwrap().smallest_budget_bytes.unwrap()
+    };
+    // The run alone: what it gives, and its exact smallest budget, which its own
+    // checkpoint names in a session that keeps nothing.
+    let mut alone = Session::new();
+    let (expected, _) = call(&mut alone, PLENTY);
+    let expected = expected.unwrap();
+    let planned = planner::plan(&op, &lying, &machine(), &request(PLENTY, Force::default()))
+        .unwrap()
+        .peak_bytes();
+    let (out, _) = call(&mut alone, planned);
+    let Err(RunError::Refused(r)) = out else {
+        panic!("the statistics do not lie enough");
+    };
+    let smallest = name(&r);
+    assert!(planned < smallest);
+    drop(alone);
+    assert_eq!(root.used(), baseline);
+
+    let copy = keeping().raw_bytes().unwrap();
+    assert_eq!(root.used(), baseline, "a session that ended holds nothing");
+    // The copy is smaller than what the lie hides: some budget keeps it beside a plan
+    // that fits, below the smallest budget of the run alone.
+    assert!(planned + copy < smallest, "{planned} + {copy}, {smallest}");
+    // The smallest budget of the run beside the copy: the copy and its page tables more.
+    let (out, _) = call(&mut keeping(), smallest);
+    let Err(RunError::Refused(r)) = out else {
+        panic!("the run fits beside the copy at {smallest}");
+    };
+    let beside_copy = r.ways_forward[0].needs_bytes.unwrap();
+    assert!(smallest + copy <= beside_copy && beside_copy < smallest + 2 * copy);
+    let (mut below, mut between, mut ran, mut keeps) = (0, 0, 0, false);
+    let step = (beside_copy - planned) / 48;
+    let mut budgets: Vec<u64> = (planned..=beside_copy + copy)
+        .step_by(step as usize)
+        .collect();
+    budgets.extend([smallest - 1, smallest, beside_copy - 1, beside_copy]);
+    budgets.sort_unstable();
+    for budget in budgets {
+        let mut session = keeping();
+        let (out, kept) = call(&mut session, budget);
+        if kept.is_empty() {
+            // The plan dropped the copy before the run: the run is alone. No larger
+            // budget does.
+            assert!(!keeps, "at {budget}");
+            assert_eq!(session.raw_bytes(), None, "at {budget}");
+            continue;
+        }
+        keeps = true;
+        match out {
+            Ok(bits) => {
+                assert!(budget >= beside_copy, "ran at {budget}");
+                assert_eq!(bits, expected, "at {budget}");
+                assert_eq!(session.raw_bytes(), Some(copy), "at {budget}");
+                ran += 1;
+            }
+            Err(RunError::Refused(r)) => {
+                assert!(budget < beside_copy, "refused at {budget}");
+                let shortfall = r.shortfall.as_ref().unwrap();
+                let named = r.ways_forward[0].needs_bytes.unwrap();
+                if budget < smallest {
+                    assert_eq!(name(&r), smallest, "at {budget}");
+                    assert_eq!(named, smallest, "at {budget}");
+                    below += 1;
+                } else {
+                    // A budget that works: not called the smallest, by the key or by
+                    // the way.
+                    assert_eq!(r.when, planner::When::Checkpoint);
+                    assert_eq!(shortfall.smallest_budget_bytes, None, "at {budget}");
+                    assert_eq!(r.ways_forward[0].note, planner::Note::Works(1));
+                    assert_eq!(named, beside_copy, "at {budget}");
+                    assert!(json(&r.to_json())["smallest_budget_bytes"].is_null());
+                    between += 1;
+                }
+                // The session dropped its copy: the ledger is at its start.
+                assert_eq!(session.raw_bytes(), None, "at {budget}");
+                assert_eq!(root.used(), baseline, "at {budget}");
+                // The same session runs the call at the budget named, and at this one
+                // too when the run alone fits it.
+                let (again, kept) = call(&mut session, named);
+                assert_eq!((again.unwrap(), kept.len()), (expected.clone(), 0));
+                let (same, _) = call(&mut session, budget);
+                match same {
+                    Ok(bits) => assert!(budget >= smallest && bits == expected, "at {budget}"),
+                    Err(RunError::Refused(r)) => {
+                        assert!(budget < smallest, "refused again at {budget}");
+                        assert_eq!(named, name(&r), "at {budget}");
+                    }
+                    Err(e) => panic!("at {budget}: {e}"),
+                }
+            }
+            Err(e) => panic!("at {budget}: {e}"),
+        }
+        drop(session);
+        assert_eq!(root.used(), baseline, "at {budget}");
+    }
+    assert!(
+        below > 0 && between > 0 && ran > 0,
+        "{below} {between} {ran}"
+    );
+
+    // A copy that the run reads is not beside it: a run on the raw copy that is refused
+    // at its checkpoint leaves the copy to its session, and the ledger holds it.
+    let mut session = keeping();
+    let on_copy = session
+        .request(&s.lists(false), request(PLENTY, raw_tier()))
+        .within(&root, truth.held + copy);
+    let planned = planner::plan(&op, &lying, &machine(), &on_copy).unwrap();
+    assert!(planned.reads_kept(Rep::Raw) && beside(&planned).is_empty());
+    let (out, _) = call_with(&mut session, planned.peak_bytes(), raw_tier());
+    let Err(RunError::Refused(r)) = out else {
+        panic!("the run on the copy fits its plan");
+    };
+    assert!(name(&r) > planned.peak_bytes());
+    assert_eq!(session.raw_bytes(), Some(copy));
+    assert_eq!(root.used(), baseline + copy);
+    drop(session);
+    assert_eq!(root.used(), baseline);
 }

@@ -164,6 +164,8 @@ struct Named {
     exact: bool,
     /// The budget it names on one thread, when it names one apart.
     one: Option<u64>,
+    /// What it says of that budget.
+    one_note: Option<planner::Note>,
 }
 
 /// The progress of a build that, each time the build's claim is lowered at a
@@ -229,6 +231,19 @@ fn gated_with(
     budget: u64,
     at_cut: &(dyn Fn(&everygraph_ingest::build::Cut<'_>) + Sync),
 ) -> Built {
+    measured(text, block, input, cores, budget, at_cut).0
+}
+
+/// [`gated_with`], and the two figures a read's result compares (P-9): the most the
+/// build's own budget held, and what its plans counted for that budget.
+fn measured(
+    text: &[u8],
+    block: usize,
+    input: &BuildInput,
+    cores: usize,
+    budget: u64,
+    at_cut: &(dyn Fn(&everygraph_ingest::build::Cut<'_>) + Sync),
+) -> (Built, u64, u64) {
     use everygraph_ingest::build::{Silent, build};
     use everygraph_ingest::hooks::open_with_chunk;
     use everygraph_ingest::ids::MemoryScratch;
@@ -238,13 +253,13 @@ fn gated_with(
     };
     let plan = planner::build(input, &m, &request(budget, Force::default())).unwrap();
     if !plan.fits() {
-        return Built::Before;
+        return (Built::Before, 0, 0);
     }
     let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
     let (plan, claim) = plan.admit(&root).unwrap();
-    let memory = Memory::from(claim);
+    let memory = Memory::from(Arc::clone(&claim));
     let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block);
-    let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
+    let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent).measuring(&claim);
     let rival = Rival {
         checkpoint: &checkpoint,
         root: &root,
@@ -269,8 +284,21 @@ fn gated_with(
         !checkpoint.replanned(),
         "at {budget}: the dictionary failed on its budget once the identifiers were read"
     );
-    match (built, checkpoint.refusal()) {
-        (Ok(bytes), None) => Built::Done(bytes),
+    // What the plans of the checkpoints count for the build's own budget is what the
+    // peak of that budget measures (P-9): never below it, and within the budget.
+    let (estimate, peak) = (checkpoint.run_bytes(), claim.peak());
+    assert!(
+        peak <= estimate && estimate <= plan.ledger(),
+        "at {budget}: a peak of {peak}, an estimate of {estimate}"
+    );
+    let built = match (built, checkpoint.refusal()) {
+        (Ok(bytes), None) => {
+            // A build that reached its cut has counted what it holds: the plan made
+            // there has a bound, which the plan before the read has not.
+            let counted = checkpoint.counted().expect("a build that completed");
+            assert!(counted.bounded() && !plan.bounded(), "at {budget}");
+            Built::Done(bytes)
+        }
         (Err(_), Some(refusal)) => {
             let doc = json(&refusal.to_json());
             check_schema("error:1", &doc);
@@ -282,18 +310,21 @@ fn gated_with(
             }
             let ways = &refusal.ways_forward;
             let one = (ways.len() == 2).then(|| ways[0].needs_bytes.unwrap());
+            let one_note = (ways.len() == 2).then(|| ways[0].note);
             let identifiers = checkpoint.identified().is_some_and(|p| !p.fits());
             Built::AtCut(Named {
                 identifiers,
                 needs,
                 exact,
                 one,
+                one_note,
             })
         }
         (Err(e), None) if rival.others[0].get().is_some() => Built::Past(e.to_string()),
         (Err(e), None) => Built::Failed(e.to_string()),
         (Ok(_), Some(refusal)) => panic!("a build that completed was refused: {refusal:?}"),
-    }
+    };
+    (built, peak, estimate)
 }
 
 /// The bytes of the graph of `text` as `input` built on `cores` threads with no limit.
@@ -1328,4 +1359,490 @@ fn a_build_whose_kth_reservation_is_refused_writes_no_graph() {
         failed > 100 && went_on > 0,
         "{failed} failed, {went_on} went on"
     );
+}
+
+/// The estimate of a read's result is what the read builds, not its budget (P-9): a
+/// build whose items all fit in memory holds the same bytes at a budget of 1 GiB and at
+/// 16 times that, and its plans count the same bytes for it at both, below either
+/// ledger; the peak is never above the estimate. On inputs of text and of integer
+/// identifiers, undirected and with an in-adjacency, on 1 thread and on 4.
+#[test]
+fn the_estimate_of_a_build_is_what_it_builds_not_its_budget() {
+    for (rows, nodes, directed, cores) in [
+        (30_000, 2_000, false, 1),
+        (30_000, 2_000, true, 4),
+        (200_000, 150_000, true, 4),
+        (200_000, 150_000, false, 2),
+    ] {
+        let what = format!("{rows} rows of {nodes} nodes, directed: {directed}, {cores} threads");
+        let (text, input) = build_input(rows, nodes, 1 << 16, directed);
+        let at = |budget: u64| {
+            let (built, peak, estimate) = measured(&text, 1 << 16, &input, cores, budget, &|_| {});
+            assert!(matches!(built, Built::Done(_)), "{what} at {budget}");
+            (peak, estimate)
+        };
+        let (small, large) = (1 << 30, 1 << 34);
+        let (peak, estimate) = at(small);
+        assert!(peak <= estimate, "{what}: {peak} above {estimate}");
+        assert_eq!(at(large), (peak, estimate), "{what}");
+        let ledger = everygraph_core::ledger_within(small, cores, 0);
+        assert!(estimate < ledger, "{what}: {estimate} of {ledger}");
+    }
+}
+
+/// The ways forward of a build refused before any work (P-13, P-14), on each side of
+/// every rule: one way when the build is on one thread, or when the least on one thread
+/// is above the budget and rounds to the least on all; else one thread first, with its
+/// budget when the budget given is below it, and the least for all the threads when the
+/// machine has it; a machine with the least on one thread when this one has less. The
+/// refusal names the largest holders of the largest stage of the build on its threads.
+#[test]
+fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() {
+    use planner::{Change, Note, Parts, Then, Way};
+
+    let refused = |input: &BuildInput, cores: usize, budget: u64, total: Option<u64>| {
+        let m = Machine {
+            cores: threads(cores),
+            memory: total.map(|t| SystemMemory::new(t, t, None, None)),
+            ..machine()
+        };
+        let plan = planner::build(input, &m, &request(budget, Force::default())).unwrap();
+        plan.refusal().expect("a plan that does not fit").clone()
+    };
+    let needs = |r: &Refusal| r.shortfall.as_ref().unwrap().needs_bytes;
+    let budget = |bytes: u64, note: Note, then: Then| Way {
+        change: Change::Budget {
+            memory: Some(bytes),
+            threads: None,
+        },
+        note,
+        then,
+        needs_bytes: Some(bytes),
+    };
+    let on_one = |memory: Option<u64>, least: u64, note: Note| Way {
+        change: Change::Budget {
+            memory,
+            threads: Some(NonZeroUsize::MIN),
+        },
+        note,
+        then: Then::PerNode,
+        needs_bytes: Some(least),
+    };
+
+    // An input whose least on one thread and on four round apart.
+    let (_, input) = build_input(30_000, 2_000, 1 << 16, false);
+    let (least, all) = (
+        needs(&refused(&input, 1, 1, None)),
+        needs(&refused(&input, 4, 1, None)),
+    );
+    assert!(planner::rounded(least) < planner::rounded(all));
+    let for_all = budget(all, Note::LeastForAll(4), Then::Nothing);
+    let below = on_one(Some(least), least, Note::Least(Some(1)));
+    let within = on_one(None, least, Note::LeastOnOne(least));
+    // On one thread: its least, the one way.
+    let one = refused(&input, 1, least - 1, None);
+    let alone = budget(least, Note::Least(Some(1)), Then::PerNode);
+    assert_eq!(one.ways_forward, [alone]);
+    for (given, total, ways) in [
+        (1, None, vec![below.clone(), for_all.clone()]),
+        (least - 1, None, vec![below.clone(), for_all.clone()]),
+        (least, None, vec![within.clone(), for_all.clone()]),
+        (all - 1, None, vec![within.clone(), for_all.clone()]),
+        // The machine has the least for all the threads, or only that on one.
+        (1, Some(all), vec![below.clone(), for_all.clone()]),
+        (1, Some(all - 1), vec![below.clone()]),
+        (least, Some(all - 1), vec![within.clone()]),
+        (1, Some(least), vec![below.clone()]),
+    ] {
+        let r = refused(&input, 4, given, total);
+        assert_eq!(r.ways_forward, ways, "{given} of {total:?}");
+        assert_eq!(r.when, planner::When::Before);
+        let shortfall = r.shortfall.as_ref().unwrap();
+        assert_eq!(
+            (
+                shortfall.needs_bytes,
+                shortfall.threads,
+                shortfall.budget_bytes
+            ),
+            (all, 4, given)
+        );
+        assert_eq!(
+            shortfall.smallest_budget_bytes, None,
+            "a build has no bound"
+        );
+        assert!(!shortfall.beyond_machine, "{given} of {total:?}");
+        assert_eq!(r.machine_memory_bytes, total);
+    }
+    // A machine with less than the least on one thread: no budget on it is enough.
+    let beyond = refused(&input, 4, 1, Some(least - 1));
+    let larger = Way {
+        change: Change::Machine(least),
+        note: Note::None,
+        then: Then::Nothing,
+        needs_bytes: Some(least),
+    };
+    assert_eq!(beyond.ways_forward, [larger]);
+    assert!(beyond.shortfall.as_ref().unwrap().beyond_machine);
+
+    // The parts are the two largest holders of the stage that is the peak of the build
+    // on its threads, and the memory outside the ledger.
+    let m4 = Machine {
+        cores: threads(4),
+        ..machine()
+    };
+    let fits = planner::build(&input, &m4, &request(all, Force::default())).unwrap();
+    assert!(fits.fits() && fits.peak_bytes() == all);
+    let peak = fits.stages().iter().find(|s| s.bytes == all).unwrap();
+    let (outside, ledger) = peak.holders.split_last().unwrap();
+    let mut by_size: Vec<&planner::Holder> = ledger.iter().collect();
+    by_size.sort_by_key(|h| std::cmp::Reverse(h.planned()));
+    let expected: Vec<(&str, u64)> = by_size[..2]
+        .iter()
+        .chain([&outside])
+        .map(|h| (h.name, h.planned()))
+        .collect();
+    let Some(Parts::Holders(parts)) = &refused(&input, 4, 1, None).shortfall.unwrap().parts else {
+        panic!("a build's refusal names holders");
+    };
+    let named: Vec<(&str, u64)> = parts.iter().map(|p| (p.name, p.bytes)).collect();
+    assert_eq!(named, expected);
+    // Another stage of the build has other holders: the stage matters.
+    let others = fits.stages().iter().filter(|s| s.bytes != all);
+    assert!(others.clone().count() > 0);
+    for stage in others {
+        let top = stage
+            .holders
+            .iter()
+            .max_by_key(|h| h.planned())
+            .map(|h| (h.name, h.planned()));
+        assert_ne!(top, Some(named[0]), "{}", stage.name);
+    }
+
+    // An input of many more rows and identifiers: the least on one thread and on two
+    // round to one budget. Above the budget, one way, on the build's threads; within
+    // it, one thread is the way, and the least for both.
+    let mut large = input.clone();
+    large.sample.rows *= 40_000;
+    large.sample.blocks *= 40_000;
+    large.sample.nodes *= 40_000;
+    let (least, all) = (
+        needs(&refused(&large, 1, 1, None)),
+        needs(&refused(&large, 2, 1, None)),
+    );
+    assert!(least < all && planner::rounded(least) == planner::rounded(all));
+    let together = budget(all, Note::Least(Some(2)), Then::PerNode);
+    let for_both = budget(all, Note::LeastForAll(2), Then::Nothing);
+    let within = on_one(None, least, Note::LeastOnOne(least));
+    for (given, ways) in [
+        (1, vec![together.clone()]),
+        (least - 1, vec![together.clone()]),
+        (least, vec![within.clone(), for_both.clone()]),
+        (all - 1, vec![within.clone(), for_both.clone()]),
+    ] {
+        assert_eq!(
+            refused(&large, 2, given, None).ways_forward,
+            ways,
+            "{given}"
+        );
+    }
+}
+
+/// The plan document of a build (§ 3.6), figure by figure against what the plan holds.
+/// The rows and the identifiers say how they are known: exact for a sample that is the
+/// whole input, sampled with a range for more blocks, a model's guess with no range for
+/// rows that were not read (no identifier sampled). The regime is `in_memory` when every
+/// item stays in the ledger, with no scratch; else `on_disk`, with the items the ledger
+/// does not hold as scratch, and the ratio of the items to the budget either way. The
+/// parameters are typed, the phases the job keeps are marked, and the plan of a read
+/// that its graph file serves keeps every phase, in one stage, with exact figures.
+#[test]
+fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
+    use everygraph_ingest::build::{DirectedFrom, ITEMS, Phase, resident_bytes};
+    use everygraph_ingest::hooks::open_with_chunk;
+
+    let (text, input) = build_input(200_000, 150_000, 1 << 16, true);
+    let reader =
+        open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), 1 << 16).unwrap();
+    let site = |kept: &'static [Phase]| planner::BuildSite {
+        python: "eg.read(\"e.txt\")",
+        command: "everygraph ingest e.txt",
+        input: std::path::Path::new("e.txt"),
+        input_bytes: text.len() as u64,
+        layout: reader.layout(),
+        kept,
+        directed_from: DirectedFrom::Caller,
+        scratch: std::path::Path::new("."),
+        scratch_from: Origin::Default,
+        scratch_storage: None,
+        output: None,
+        output_storage: None,
+    };
+    let m = Machine {
+        cores: threads(2),
+        ..machine()
+    };
+    let planned = |input: &BuildInput, budget: u64| {
+        planner::build(input, &m, &request(budget, Force::default())).unwrap()
+    };
+    let document = |plan: &planner::BuildPlan, kept| json(&plan.to_json(&site(kept)));
+    let figure = |value: f64, low: f64, high: f64, basis: &str| serde_json::json!({"value": value, "low": low, "high": high, "basis": basis});
+    let no_bound = u64::MAX as f64;
+
+    // How the rows and the identifiers are known.
+    for (rows, distinct, blocks, of_rows, of_ids, basis) in [
+        (
+            0,
+            0,
+            1,
+            figure(0.0, 0.0, 0.0, "exact"),
+            figure(0.0, 0.0, 0.0, "sampled"),
+            "sampled",
+        ),
+        (
+            1000,
+            0,
+            4,
+            figure(1000.0, 0.0, no_bound, "model"),
+            figure(1000.0, 0.0, no_bound, "model"),
+            "model",
+        ),
+        (
+            1000,
+            100,
+            1,
+            figure(1000.0, 1000.0, 1000.0, "exact"),
+            figure(100.0, 100.0, 2000.0, "sampled"),
+            "sampled",
+        ),
+        (
+            1000,
+            100,
+            3,
+            figure(1000.0, 700.0, 1300.0, "sampled"),
+            figure(300.0, 100.0, 2000.0, "sampled"),
+            "sampled",
+        ),
+        (
+            1000,
+            900,
+            3,
+            figure(1000.0, 700.0, 1300.0, "sampled"),
+            figure(2000.0, 900.0, 2000.0, "sampled"),
+            "sampled",
+        ),
+    ] {
+        let mut sampled = input.clone();
+        (
+            sampled.sample.rows,
+            sampled.sample.distinct,
+            sampled.sample.blocks,
+        ) = (rows, distinct, blocks);
+        let doc = document(&planned(&sampled, 1 << 30), &[]);
+        let what = format!("{rows} rows, {distinct} identifiers, {blocks} blocks");
+        let number = |v: &Value| v.as_f64().unwrap();
+        for (got, expected) in [
+            (&doc["input"]["rows"], &of_rows),
+            (&doc["detected"]["ids"]["distinct"], &of_ids),
+        ] {
+            for key in ["value", "low", "high"] {
+                assert_eq!(number(&got[key]), number(&expected[key]), "{what}: {got}");
+            }
+            assert_eq!(got["basis"], expected["basis"], "{what}: {got}");
+        }
+        for e in ["peak_memory_bytes", "scratch_bytes", "output_bytes"] {
+            assert_eq!(doc["estimate"][e]["basis"], basis, "{what}");
+        }
+        // An input that was not read claims no range for what it writes.
+        let scratch = &doc["estimate"]["scratch_bytes"];
+        let output = &doc["estimate"]["output_bytes"];
+        assert_eq!(
+            scratch["high"] == u64::MAX,
+            basis == "model",
+            "{what}: {scratch}"
+        );
+        assert_eq!(
+            output["high"] == u64::MAX,
+            basis == "model",
+            "{what}: {output}"
+        );
+        assert_eq!(
+            output["low"] == 0,
+            basis == "model" || rows == 0,
+            "{what}: {output}"
+        );
+    }
+
+    // In memory at a large budget; on disk at the least a build of a hundred times the
+    // rows is admitted in.
+    let mut many = input.clone();
+    many.sample.rows *= 100;
+    many.sample.blocks *= 100;
+    let mut regimes = Vec::new();
+    for (input, budget) in [(&input, 1 << 30), (&many, admitted_least(&many, 2))] {
+        let plan = planned(input, budget);
+        assert!(plan.fits());
+        let doc = document(&plan, &[Phase::Reading]);
+        let regime = &doc["regime"];
+        let working = regime["working_bytes"].as_u64().unwrap();
+        assert!(working > 0);
+        // The items the ledger holds, by the build's rule, beside the other holders of
+        // the stages that hold items.
+        let ledger = everygraph_core::ledger_within(budget, 2, 0);
+        let others = plan
+            .stages()
+            .iter()
+            .filter(|s| s.holders.iter().any(|h| h.name == ITEMS))
+            .map(|s| {
+                let (_, in_ledger) = s.holders.split_last().unwrap();
+                let others = in_ledger.iter().filter(|h| h.name != ITEMS);
+                others.map(planner::Holder::planned).sum::<u64>()
+            })
+            .max()
+            .unwrap();
+        let resident = resident_bytes(ledger - others);
+        let scratch = working.saturating_sub(resident);
+        let in_memory = working <= resident;
+        let name = if in_memory { "in_memory" } else { "on_disk" };
+        let because = if in_memory { "build_fits" } else { "ratio" };
+        assert_eq!(
+            (&regime["name"], &regime["because"]["code"]),
+            (&name.into(), &because.into())
+        );
+        assert_eq!(doc["estimate"]["scratch_bytes"]["value"], scratch, "{doc}");
+        assert_eq!(doc["estimate"]["scratch_bytes"]["high"], working, "{doc}");
+        let ratio = regime["ratio"].as_f64().unwrap();
+        assert!(
+            (ratio * budget as f64 - working as f64).abs() < 1.0,
+            "{ratio}"
+        );
+        // The phases the job keeps are marked; each says the regime.
+        let phases: Vec<(&str, bool, &str)> = doc["phases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let text = |key: &str| p[key].as_str().unwrap();
+                (text("name"), p["kept"].as_bool().unwrap(), text("regime"))
+            })
+            .collect();
+        let names = ["reading", "identifiers", "building", "checking"];
+        let expected: Vec<(&str, bool, &str)> =
+            names.iter().map(|&p| (p, p == "reading", name)).collect();
+        assert_eq!(phases, expected);
+        // The parameters are typed: a flag is a boolean.
+        assert_eq!(doc["parameters"]["directed"], true);
+        regimes.push(name);
+    }
+    assert_eq!(regimes, ["in_memory", "on_disk"]);
+    let (_, undirected) = build_input(1_000, 100, 1 << 16, false);
+    let doc = document(&planned(&undirected, 1 << 30), &[]);
+    assert_eq!(doc["parameters"]["directed"], false);
+
+    // A read that its graph file serves, from a plan that its budget refused: one stage,
+    // the opening, every phase kept, and exact figures.
+    let refused = planned(&input, 1 << 20);
+    assert!(!refused.fits());
+    let (held, output) = (123_456, 7_654_321);
+    let served = refused.served(held, output);
+    assert!(served.fits() && served.refusal().is_none());
+    assert_eq!(served.run_bytes(), held);
+    let stages: Vec<&str> = served.stages().iter().map(|s| s.name).collect();
+    assert_eq!(stages, ["opening"]);
+    let doc = document(&served, &[]);
+    check_schema("plan:1", &doc);
+    let kept: Vec<bool> = doc["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["kept"].as_bool().unwrap())
+        .collect();
+    assert_eq!(kept, [true; 4]);
+    let regime = &doc["regime"];
+    assert_eq!(
+        (&regime["name"], &regime["because"]["code"]),
+        (&"in_memory".into(), &"fits".into())
+    );
+    assert_eq!(
+        (regime["working_bytes"].as_u64(), regime["ratio"].as_f64()),
+        (Some(0), Some(0.0))
+    );
+    let exact = |value: u64| serde_json::json!({"value": value, "low": value, "high": value, "basis": "exact"});
+    assert_eq!(
+        doc["estimate"]["peak_memory_bytes"],
+        exact(served.peak_bytes())
+    );
+    assert_eq!(doc["estimate"]["scratch_bytes"], exact(0));
+    assert_eq!(doc["estimate"]["output_bytes"], exact(output));
+    assert!(served.peak_bytes() > held && served.peak_bytes() < refused.peak_bytes());
+}
+
+/// At a cut, a build on several threads that does not fit also names a budget on one
+/// thread, and the build completes at it on one thread. The way passes the checkpoints
+/// before the cut (`BuildPlan::first_one`): where the cut needs less on one thread than
+/// the admission or the identifiers do, the way is their least, and one byte below it
+/// the build on one thread is refused before its cut. A budget is called the smallest
+/// on one thread only when one byte less does not complete there; where it rests on the
+/// dictionary's working set, or is the budget given at the transposition's cut, it is
+/// one that works, and one byte less completes too.
+#[test]
+fn the_way_on_one_thread_at_a_cut_passes_the_checkpoints_before_it() {
+    use planner::Note;
+
+    /// What one byte below the way does on one thread.
+    #[derive(Debug, PartialEq)]
+    enum Below {
+        /// Refused at the same cut, with the way as its smallest budget.
+        Cut,
+        /// Refused before the cut: before any work, or once the identifiers are read.
+        Before,
+        Completes,
+    }
+    for (nodes, text_keys, block, cores, transposed, smallest, below) in [
+        // The cut binds on one thread too.
+        (2_000, false, 4 << 20, 2, false, true, Below::Cut),
+        (260_000, true, 4 << 20, 8, false, true, Below::Cut),
+        // The admission, then the identifiers, bind on one thread.
+        (40_000, false, 4_096, 8, false, true, Below::Before),
+        (40_000, true, 4_096, 8, false, true, Below::Before),
+        // The dictionary's working set; the budget given at the transposition's cut.
+        (260_000, true, 4_096, 8, false, false, Below::Completes),
+        (2_000, false, 4_096, 8, true, false, Below::Completes),
+    ] {
+        let prefix = if text_keys { "n" } else { "" };
+        let (text, mut input) = build_keys(140_000, nodes, block, transposed, prefix);
+        input.options.in_adjacency = transposed;
+        let what = format!("{nodes} nodes, text: {text_keys}, blocks of {block}, {cores} threads");
+        // From the least the build is admitted in, the budgets its checkpoints name up
+        // to the first refusal that names one thread apart.
+        let mut budget = admitted_least(&input, cores);
+        let named = loop {
+            match gated(&text, block, &input, cores, budget) {
+                Built::AtCut(named) if named.identifiers || named.one.is_none() => {
+                    assert!(named.needs > budget, "{what}: {named:?}");
+                    budget = named.needs;
+                }
+                Built::AtCut(named) => break named,
+                other => panic!("{what} at {budget}: {other:?}"),
+            }
+        };
+        let one = named.one.expect("a way on one thread");
+        assert!(named.exact && !named.identifiers, "{what}: {named:?}");
+        let note = if smallest {
+            Note::SmallestOnOne(one)
+        } else {
+            Note::WorksOnOne(one)
+        };
+        assert_eq!(named.one_note, Some(note), "{what}");
+        assert!(admitted_least(&input, 1) <= one && one <= budget, "{what}");
+        let on_one = |budget| gated(&text, block, &input, 1, budget);
+        assert!(matches!(on_one(one), Built::Done(_)), "{what}");
+        let under = match on_one(one - 1) {
+            Built::Done(_) => Below::Completes,
+            Built::Before => Below::Before,
+            Built::AtCut(n) if n.identifiers => Below::Before,
+            Built::AtCut(n) if n.exact && n.needs == one && n.one.is_none() => Below::Cut,
+            other => panic!("{what} at {}: {other:?}", one - 1),
+        };
+        assert_eq!(under, below, "{what}");
+    }
 }
