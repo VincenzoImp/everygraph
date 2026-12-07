@@ -12,11 +12,11 @@ labels: type:experiment, area:community, P0, risk:high, size:L, lab-evidence
 **Now measured by {{#m1-02-ooc-aggregation}} (2026-11-25, idle, PR #143, FINDINGS § M1-02).** Map-shaped Leiden (cap 64, compaction 3; async, 1 iteration, 16 threads, f64 weights, compressed level 0) runs on Friendster under `MemoryMax=16G`: 164.1 s, anonymous peak 10.9 GiB, Q 0.5900, **27 top communities**, 0 disconnected, 99.2 GB read (`bench/results/ooc-leiden/20261125T160906Z-e501e2cf5727.jsonl`, case `ooc-friendster-map/limit=16G/t16`). Its levels, from the matching `.program.jsonl`: 20,931,249 / 4,971,728 / 1,130,490 / 318,223 / 62,942 / 2,027 / 322 / 27 communities, maximum fan-out 64 on the four lowest levels, then 564, 549, 89 and 129: as in the lab, the cap does not bound the top levels. It uses sequential aggregation with every level spilled as a compressed store, so the memory bound above no longer rules out shaping during coarsening. This hierarchy is the Friendster input for the candidates below; no in-RAM reference of it exists, and no layout has been run on it yet.
 
 **Candidates**
-- [ ] Cap applied after an uncapped solve: shape the plain partition and its quotient graphs in a post-pass, so community detection keeps the plain run's memory (4.2 GiB on Friendster under 16 GiB) and its fast-shrinking levels
-- [ ] Top-down recursive sub-clustering of oversized communities on the exported quotient graphs (not tested in the lab); on Friendster that means communities of up to 19.8 M nodes, one at a time within the budget
-- [ ] Nested resolution levels: run CPM/modularity at increasing γ *inside* each parent so levels nest by construction (plain γ sweeps are not nested)
-- [ ] Satellite handling: an explicit "N small communities" aggregate per giant instead of fake regions
-- [ ] Keep the cap approach as baseline; fix the known bug (`--cap` ignored after the first iteration)
+- [x] Cap applied after an uncapped solve: shape the plain partition and its quotient graphs in a post-pass, so community detection keeps the plain run's memory (4.2 GiB on Friendster under 16 GiB) and its fast-shrinking levels
+- [x] Top-down recursive sub-clustering of oversized communities on the exported quotient graphs (not tested in the lab); on Friendster that means communities of up to 19.8 M nodes, one at a time within the budget
+- [x] Nested resolution levels: run CPM/modularity at increasing γ *inside* each parent so levels nest by construction (plain γ sweeps are not nested)
+- [x] Satellite handling: an explicit "N small communities" aggregate per giant instead of fake regions
+- [x] Keep the cap approach as baseline; fix the known bug (`--cap` ignored after the first iteration)
 
 **Metrics**
 - Fan-out distribution per level (median, p95, max, share in 4–64)

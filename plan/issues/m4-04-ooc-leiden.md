@@ -36,5 +36,6 @@ labels: type:feature, area:community, P0, risk:high, size:L, lab-evidence, later
 - [ ] In the no-OOM suite on the product source ({{#m3-10-no-oom-ci}}) and the determinism grid ({{#m3-11-determinism-ci}}).
 - [ ] Fault injection: a violated invariant ends the run with a status; ENOSPC is a refusal; no scratch is left (`m2-29-fault-injection-io` harness).
 - [ ] Recorded comparison: Q against GVE-Leiden and NetworKit PLM in RAM on this host (references of {{#m4-05-quality-gates}}); time against the lab's async out-of-core rows above.
+- [ ] The escape hatch, option E (a Leiden-only relabelled working copy), is decided with its evidence: built only if the out-of-core runs miss their target (from m1-14)
 
 **Depends on** {{#f3-01-leiden-registry}}, {{#f3-02-leiden-schedule}}, {{#f1-07-planner-v2}}, {{#f2-01-read-mode-residency}}, {{#m4-19-leiden-thread-budget}}, {{#m4-02-weights-resolution}}, {{#f3-05-refinement-out-of-core}}

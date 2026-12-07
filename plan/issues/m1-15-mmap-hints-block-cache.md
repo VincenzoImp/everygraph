@@ -16,9 +16,9 @@ Is (1) enough? If not, how much does (2) recover?
 - Caveat to measure: since about Linux 6.3 (not verified) `MADV_RANDOM` also makes reclaim ignore the mapping's accessed bits, so hot hub lists lose their protection.
 
 **Method.** Every run under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`, through the harness on an idle machine, interleaved A/B in one harness run.
-- [ ] Step 1 (no new code beyond one `madvise` call): the lab layout (`lab/e-map` `gmap`, as in the tracer) on Friendster under `MemoryMax=16G`, default against `MADV_RANDOM`. Measure bytes read (cgroup `io.stat`), time, and `workingset_refault_file` from `memory.stat`. Also the cold point-query benchmark of FINDINGS § B1 with and without `MADV_RANDOM`: bytes read per query
-- [ ] Step 2: a prototype budgeted block cache in the lab: fixed-size frames counted in `Budget` as anonymous memory, CLOCK eviction, sharded; misses read the exact list byte ranges (or a 4 KiB-aligned span) with sorted, coalesced frontier requests. Compare it with plain mmap (default and `MADV_RANDOM`) on M1-02's level-0 local moving at 8 and 4 GiB: bytes read (406 and 799 GB today) and seconds; the deterministic hash must be identical
-- [ ] Record the kernel-memory terms the cgroup charges during each run (`pagetables`, `kernel`, `shmem` from `memory.stat`)
+- [x] Step 1 (no new code beyond one `madvise` call): the lab layout (`lab/e-map` `gmap`, as in the tracer) on Friendster under `MemoryMax=16G`, default against `MADV_RANDOM`. Measure bytes read (cgroup `io.stat`), time, and `workingset_refault_file` from `memory.stat`. Also the cold point-query benchmark of FINDINGS § B1 with and without `MADV_RANDOM`: bytes read per query
+- [x] Step 2: a prototype budgeted block cache in the lab: fixed-size frames counted in `Budget` as anonymous memory, CLOCK eviction, sharded; misses read the exact list byte ranges (or a 4 KiB-aligned span) with sorted, coalesced frontier requests. Compare it with plain mmap (default and `MADV_RANDOM`) on M1-02's level-0 local moving at 8 and 4 GiB: bytes read (406 and 799 GB today) and seconds; the deterministic hash must be identical
+- [x] Record the kernel-memory terms the cgroup charges during each run (`pagetables`, `kernel`, `shmem` from `memory.stat`)
 
 **Success.** Step 1 cuts the layout's bytes read under 16 GiB by at least half, or step 2's cache brings level-0 local moving at 8 GiB within 1.5× of the in-RAM time. Otherwise, a documented explanation of why not.
 

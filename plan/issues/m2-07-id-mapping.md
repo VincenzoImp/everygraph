@@ -6,16 +6,16 @@ labels: type:feature, area:ingest, P0, risk:medium, size:L, lab-evidence
 **Why.** Real identifiers are addresses, usernames and URLs. The lab overturned the FST plan: on random keys an FST is 1.9× the raw key size and builds single-threaded (113–200 s for 65 M keys), while a minimal perfect hash (the `ptr_hash` crate, lab, shared machine) built 500 M keys in 10.8 s at 2.6 bits/key with 0.56 µs lookups and 132 M mappings/s in one unverified run. Those numbers belong to the crate, not to the implementation that replaced it (DESIGN D8).
 
 **Scope**
-- [ ] Key typing by sampling: dense integers → rank bitmap (as in the lab ingest); sparse u64; hex/base58 → fixed-width bytes; UUIDs; arbitrary strings
-- [ ] Distinct-key pass: hash-partitioned parallel dedupe that emits dense ids, with bounded memory by spilling partitions (lab: 15 M keys/s in RAM, spill untested)
-- [ ] MPHF (the PtrHash construction, implemented in the workspace and checked for wasm32: the `ptr_hash` crate's output differs from run to run and it fails `cargo deny`; D8, amended 2026-11-25) + slot→id array + id-ordered key store; verified lookups; fixed-width keys need no offset array (24.3 B/key at 500 M)
-- [ ] Layout variant with `[key | id]` in slot order so a cold forward lookup is one I/O (~80 µs) instead of three (~250 µs) — measure both
-- [ ] Reverse lookup (id → key) from the id-ordered store
-- [ ] Optional, lazily built front-coded sorted index for prefix/range search (3 µs lookups, 18 B/key on URL-like keys)
-- [ ] Id assignment policy: by first appearance, by sorted key, or by a later renumbering ({{#m1-09-hierarchy-order}}) — the dictionary must survive renumbering
-- [ ] Graph order — the order of `g.nodes()`, by which results are ordered and ties broken (`docs/api-sketch.md` § 2.2, § 2.12) — is fixed when the file is built and is the same for the same input and parameters at any thread count or budget; a later renumbering may change internal ids, never graph order
-- [ ] Keys recognized as hexadecimal come back as lowercase text with the prefix the input used; look-ups accept any case
-- [ ] An input whose distinct node count reaches 2^32 is refused with a clear error naming {{#m9-07-u64-ids-server-scale}}, never truncated (ADR 0003)
+- [x] Key typing by sampling: dense integers → rank bitmap (as in the lab ingest); sparse u64; hex/base58 → fixed-width bytes; UUIDs; arbitrary strings
+- [x] Distinct-key pass: hash-partitioned parallel dedupe that emits dense ids, with bounded memory by spilling partitions (lab: 15 M keys/s in RAM, spill untested)
+- [x] MPHF (the PtrHash construction, implemented in the workspace and checked for wasm32: the `ptr_hash` crate's output differs from run to run and it fails `cargo deny`; D8, amended 2026-11-25) + slot→id array + id-ordered key store; verified lookups; fixed-width keys need no offset array (24.3 B/key at 500 M)
+- [x] Layout variant with `[key | id]` in slot order so a cold forward lookup is one I/O (~80 µs) instead of three (~250 µs) — measure both
+- [x] Reverse lookup (id → key) from the id-ordered store
+- [x] Optional, lazily built front-coded sorted index for prefix/range search (3 µs lookups, 18 B/key on URL-like keys)
+- [x] Id assignment policy: by first appearance, by sorted key, or by a later renumbering ({{#m1-09-hierarchy-order}}) — the dictionary must survive renumbering
+- [x] Graph order — the order of `g.nodes()`, by which results are ordered and ties broken (`docs/api-sketch.md` § 2.2, § 2.12) — is fixed when the file is built and is the same for the same input and parameters at any thread count or budget; a later renumbering may change internal ids, never graph order
+- [x] Keys recognized as hexadecimal come back as lowercase text with the prefix the input used; look-ups accept any case
+- [x] An input whose distinct node count reaches 2^32 is refused with a clear error naming {{#m9-07-u64-ids-server-scale}}, never truncated (ADR 0003)
 
 **Acceptance**
 - 65 M 42-byte hex keys: dictionary built in < 15 s at 16 threads, forward lookup < 1 µs warm

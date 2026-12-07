@@ -14,13 +14,13 @@ labels: type:experiment, area:map, P1, risk:medium, size:S, lab-evidence
 Each is a reference tool run outside the product, never a dependency.
 
 **Method**
-- [ ] One lab script; one run per tool on lj, and on orkut where it fits. Each run under `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`, raised up to 24G for a tool that needs it, the limit stated with each run. Record what each tool actually ran: version, options, iterations, threads
-- [ ] Metrics, the same script for every layout, ours included:
+- [x] One lab script; one run per tool on lj, and on orkut where it fits. Each run under `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`, raised up to 24G for a tool that needs it, the limit stated with each run. Record what each tool actually ran: version, options, iterations, threads
+- [x] Metrics, the same script for every layout, ours included:
   - our three edge ratios (median, mean, p90 ÷ random-pair distance);
   - NP₁/NP₂ on sampled nodes, and on the quotient levels;
   - stress at optimal scale on sampled pairs;
   - ARI and silhouette against SNAP's ground-truth `com-lj` communities, not against our own hierarchy, which would be circular
-- [ ] Time and anonymous peak per tool, labelled exploratory unless run in an official window
+- [x] Time and anonymous peak per tool, labelled exploratory unless run in an official window
 
 **Done when.** A table tool × graph × metric in FINDINGS, and a statement of where our layout is behind, level or ahead.
 

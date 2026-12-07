@@ -10,12 +10,12 @@ labels: type:experiment, area:community, P0, risk:high, size:M, lab-evidence
 **Why it matters.** Until explained, it is unknown whether the cause also affects Leiden at larger scales, the deterministic mode, or other graph families — and whether async mode should ship at all.
 
 **Hypotheses to test**
-- [ ] Herding on stale community totals in pass 0 at 32 threads (compare 1, 4, 16, 32 threads; compare deterministic mode, which uses frozen decisions)
-- [ ] Oscillation on coarse levels (count vertices that move back within two iterations)
-- [ ] f32 quotient weights losing exactness above 16.7 M (the Friendster run used the `w32` build; orkut already exceeds that bound at the top levels) — rerun with f64
-- [ ] Interaction between the iteration cap, tolerance schedule and graph size
-- [ ] Page-cache thrash changing the effective visiting order under the 16 GiB limit (rerun unlimited)
-- [ ] First, reproduce: the FINDINGS § B2 configuration and the tracer's configuration back to back on the idle machine, at least 5 repetitions each, under 16 GiB and unlimited, to separate run-to-run variance from `--min-ratio` and from machine state. If Q ≥ 0.60 every time, record the collapse as a shared-machine artefact and narrow the issue to the thread-count drift below
+- [x] Herding on stale community totals in pass 0 at 32 threads (compare 1, 4, 16, 32 threads; compare deterministic mode, which uses frozen decisions)
+- [x] Oscillation on coarse levels (count vertices that move back within two iterations)
+- [x] f32 quotient weights losing exactness above 16.7 M (the Friendster run used the `w32` build; orkut already exceeds that bound at the top levels) — rerun with f64
+- [x] Interaction between the iteration cap, tolerance schedule and graph size
+- [x] Page-cache thrash changing the effective visiting order under the 16 GiB limit (rerun unlimited)
+- [x] First, reproduce: the FINDINGS § B2 configuration and the tracer's configuration back to back on the idle machine, at least 5 repetitions each, under 16 GiB and unlimited, to separate run-to-run variance from `--min-ratio` and from machine state. If Q ≥ 0.60 every time, record the collapse as a shared-machine artefact and narrow the issue to the thread-count drift below
 
 **Done when.** The cause is identified with a minimal reproduction, a fix or a guard is proposed, and the async quality drift with thread count seen on orkut (Leiden 0.6836 at 1 thread → 0.6743 at 32) is explained or bounded.
 

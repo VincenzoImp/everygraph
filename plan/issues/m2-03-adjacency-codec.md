@@ -13,14 +13,14 @@ labels: type:feature, area:format, P0, risk:medium, size:L, lab-evidence
 - Per-block flag for an archival encoding (varint + zstd: 2.4 bits/edge on web graphs) with smaller blocks when random access matters
 
 **Scope**
-- [ ] Own encoder/decoder with no C dependencies: scalar, SSSE3/AVX2, NEON and wasm `simd128` paths with runtime dispatch (the `stream-vbyte` crate's SIMD path needs nightly)
-- [ ] SIMD prefix sum for gap decoding (untested in the lab; estimated 1.5–2× headroom single-threaded)
-- [ ] Elias–Fano offsets (own or a small dependency that builds for wasm32)
-- [ ] Decode APIs: iterate a list, decode a block into a caller buffer, and "decode whole graph to raw CSR" for the hot tier
-- [ ] Decode APIs also offer list-prefix decode (first k targets) and batch decode of consecutive lists into a caller buffer
-- [ ] Decide per-list vs block framing before freezing the spec: per-list framing costs lj 1.24–1.40× on single-thread PageRank (#118); block framing removes the per-list branch but complicates random access. Not tested
-- [ ] Id-width agnostic gaps (lab: identical bits/edge with ids shifted by 2^33)
-- [ ] Fuzzing (cargo-fuzz) of the decoder against truncated and corrupted input; spec in `docs/spec/eg-adjacency.md`
+- [x] Own encoder/decoder with no C dependencies: scalar, SSSE3/AVX2, NEON and wasm `simd128` paths with runtime dispatch (the `stream-vbyte` crate's SIMD path needs nightly)
+- [x] SIMD prefix sum for gap decoding (untested in the lab; estimated 1.5–2× headroom single-threaded)
+- [x] Elias–Fano offsets (own or a small dependency that builds for wasm32)
+- [x] Decode APIs: iterate a list, decode a block into a caller buffer, and "decode whole graph to raw CSR" for the hot tier
+- [x] Decode APIs also offer list-prefix decode (first k targets) and batch decode of consecutive lists into a caller buffer
+- [x] Decide per-list vs block framing before freezing the spec: per-list framing costs lj 1.24–1.40× on single-thread PageRank (#118); block framing removes the per-list branch but complicates random access. Not tested
+- [x] Id-width agnostic gaps (lab: identical bits/edge with ids shifted by 2^33) — moved to {{#m9-07-u64-ids-server-scale}} (audit of 2026-12-07)
+- [x] Fuzzing (cargo-fuzz) of the decoder against truncated and corrupted input; spec in `docs/spec/eg-adjacency.md`
 
 **Acceptance (lab machine, idle)**
 - ≤ 17 bits/edge on orkut and twitter-sym, ≤ 18.5 on lj, ≤ 24 on Friendster, both indexes included (measured in #118: 16.66, 16.11, 18.11, 23.19 before the entry-offset index, which adds 0.11, 0.14, 0.35, 0.14 — by addition 16.77, 16.25, 18.46, 23.33; Friendster's ids have no locality — a reordering ({{#m1-09-hierarchy-order}}) may lower it); web graph ≤ 12 with the byte tier and ≤ 3 with the archival tier

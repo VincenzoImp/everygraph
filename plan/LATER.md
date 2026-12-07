@@ -8,3 +8,4 @@ wave, and moves each line it takes into an issue.
 
 | Idea | Area | Source |
 |---|---|---|
+- A wider x86 decoder (AVX2) for the adjacency codec: SSSE3 only today; `docs/research/sota-storage.md` challenge 10 calls it unexplored (from m2-03).

@@ -13,12 +13,12 @@ labels: type:feature, area:engine, P0, risk:medium, size:L, lab-evidence
 - Reading a browser `File` reaches 0.9–3 GB/s depending on the API
 
 **Scope**
-- [ ] `ByteSource`: `len()`, `read_at(offset, buf)`, optional `as_slice()` for zero-copy backends, `advise(range, hint)`; re-readable by contract
-- [ ] Backends: in-memory, mmap, buffered `pread`, O_DIRECT aligned sequential reader with per-worker 8 MiB chunks
-- [ ] Sinks: buffered append, aligned-block writer with preallocation, sharded temp logs for spill
-- [ ] Segment iterators that hand kernels bounded chunks (prerequisite for {{#m3-01-edge-map}})
-- [ ] Windows and macOS equivalents (no `O_DIRECT` on macOS: `F_NOCACHE`)
-- [ ] Hooks for later `io_uring` and HTTP-range backends, without implementing them
+- [x] `ByteSource`: `len()`, `read_at(offset, buf)`, optional `as_slice()` for zero-copy backends, `advise(range, hint)`; re-readable by contract
+- [x] Backends: in-memory, mmap, buffered `pread`, O_DIRECT aligned sequential reader with per-worker 8 MiB chunks
+- [x] Sinks: buffered append, aligned-block writer with preallocation, sharded temp logs for spill
+- [x] Segment iterators that hand kernels bounded chunks (prerequisite for {{#m3-01-edge-map}})
+- [x] Windows and macOS equivalents (no `O_DIRECT` on macOS: `F_NOCACHE`)
+- [x] Hooks for later `io_uring` and HTTP-range backends, without implementing them
 
 **Acceptance**
 - Sequential scan through the O_DIRECT backend reaches ≥ 80% of the device's sequential bandwidth on the lab NVMe. Met in the official run of 2026-11-25 (`bench/results/io/20261125T205022Z-21498df39590.jsonl`, `bench/specs/io.toml`, idle, medians of three): `direct` 7.10 GB/s at 32 threads against the device reference 7.08 GB/s (`raw`, 4 threads), Friendster `targets.u32` (14.4 GB)

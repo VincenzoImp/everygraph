@@ -7,10 +7,10 @@ labels: type:feature, area:format, P1, risk:low, size:M
 
 **Scope** (the store and its look-up in the format; the callers that use it are scoped
 in their own issues, as listed below)
-- [ ] Artifact key = graph identity of `docs/spec/eg-container.md` § 6, algorithm id and version, determinism mode and every parameter that can change the result; never the memory budget or the thread count (`docs/api-sketch.md` § 2.8). Results on a view are not stored in the graph file, so the key has no view definition
-- [ ] Store artifacts as sections of the `.eg` file. Decided: results on the whole graph live inside the graph file, and there is no hidden cache directory (`docs/api-sketch.md` § 2.8; DESIGN D7, ADR 0027); `compact` reclaims what removed results leave
-- [ ] Invalidation on engine upgrade by algorithm version numbers, not the whole engine version: the version is part of the key
-- [ ] A typed result section with its provenance record, specified in `docs/spec/eg-container.md` § 6 and checked by the independent Python reader (identity)
+- [x] Artifact key = graph identity of `docs/spec/eg-container.md` § 6, algorithm id and version, determinism mode and every parameter that can change the result; never the memory budget or the thread count (`docs/api-sketch.md` § 2.8). Results on a view are not stored in the graph file, so the key has no view definition
+- [x] Store artifacts as sections of the `.eg` file. Decided: results on the whole graph live inside the graph file, and there is no hidden cache directory (`docs/api-sketch.md` § 2.8; DESIGN D7, ADR 0027); `compact` reclaims what removed results leave
+- [x] Invalidation on engine upgrade by algorithm version numbers, not the whole engine version: the version is part of the key
+- [x] A typed result section with its provenance record, specified in `docs/spec/eg-container.md` § 6 and checked by the independent Python reader (identity)
 - Moved to the callers when the store was built: lookup-before-compute and `explain()` showing reuse, now {{#f1-07-planner-v2}}; `everygraph info` listing results, `everygraph compact`, and the `map` phases committed as cached results (`docs/ux-contract.md` § 5.1, C-2), now {{#m8-12-cli-rest}}; the stored key and the run's facts of a cached result, now {{#f1-02-result-model}}
 
 **Acceptance**

@@ -17,11 +17,11 @@ labels: type:experiment, area:bench, P1, risk:low, size:M
 - Reporting: "LDBC Benchmark Result" is reserved for audited results. Unaudited numbers must not use the name and say "These are not LDBC Benchmark Results" and how they differ.
 
 **Method.** Downloads go through the dataset registry ({{#m0-04-datasets}}); `raw/` is read-only. Every run that loads a graph runs under `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0` unless a larger limit is stated.
-- [ ] Cheapest step: the test-* and example graphs plus graph500-22 (64 M edges). Validate the lab PageRank (f64), WCC and BFS against the reference outputs with LDBC's match rules. Then CDLP (with the semantics now decided for {{#m4-09-label-propagation}}), LCC and SSSP where a lab kernel exists. Record each mismatch as a semantic difference, with its cause
-- [ ] Our PageRank formula S1 (`docs/spec/graph-semantics.md` § 5.1) with uniform teleport against LDBC's in f64; confirm that the f32 default does not qualify ({{#m3-04-pagerank}})
-- [ ] com-friendster: the same checks in RAM and under a budget below the graph's size. These are the first large-graph references for "same result for any budget"
-- [ ] An `ldbc` test profile proposed for {{#m3-11-determinism-ci}} (which graphs, which algorithms, run time), and each dataset's licence terms recorded in the dataset registry (`datasets/datasets.toml`) before any file is redistributed or published
-- [ ] The run rules recorded for {{#m8-03-public-benchmarks}}: 3 repetitions, timeouts by scale class, reported processing time, makespan and EVPS, the disclaimer
+- [x] Cheapest step: the test-* and example graphs plus graph500-22 (64 M edges). Validate the lab PageRank (f64), WCC and BFS against the reference outputs with LDBC's match rules. Then CDLP (with the semantics now decided for {{#m4-09-label-propagation}}), LCC and SSSP where a lab kernel exists. Record each mismatch as a semantic difference, with its cause
+- [x] Our PageRank formula S1 (`docs/spec/graph-semantics.md` § 5.1) with uniform teleport against LDBC's in f64; confirm that the f32 default does not qualify ({{#m3-04-pagerank}})
+- [x] com-friendster: the same checks in RAM and under a budget below the graph's size. These are the first large-graph references for "same result for any budget"
+- [x] An `ldbc` test profile proposed for {{#m3-11-determinism-ci}} (which graphs, which algorithms, run time), and each dataset's licence terms recorded in the dataset registry (`datasets/datasets.toml`) before any file is redistributed or published
+- [x] The run rules recorded for {{#m8-03-public-benchmarks}}: 3 repetitions, timeouts by scale class, reported processing time, makespan and EVPS, the disclaimer
 
 **Done when.** A table algorithm × graph × {match, mismatch and its cause} in FINDINGS, the conformance profile proposed, and the reporting rule copied into {{#m8-03-public-benchmarks}}.
 
