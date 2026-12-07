@@ -68,6 +68,7 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - [ ] A text header of very many columns is held inside a reservation (tens of MB for 500,000 one-byte columns today); `DenseBits::settle` frees each block before its bytes are released, as its doc says (review of PR #775)
 - [ ] One thread on dense identifiers from 0 is 1.04 of the time before the containers (3.5 % more instructions; it was 1.45 on dev): remove the rest or record why (review of PR #775)
 - [ ] The reader's `Layout` holds its header names inside a reservation after the open (12.5 MB for 500,000 columns today; `Layout::header` is public and the host reads it) (PR #780)
+- [ ] The zstd frame walk stops a frame once it has what the sample needs (`out + least >= upto` and `most >= window`), instead of reading every frame to its end; one large frame is not walked twice per open (review of PR #780)
 - The disk checks of P-5 for the build: moved to {{#f2-06-ingest-product}} (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}
