@@ -352,6 +352,31 @@ fn ids_and_gaps_on_every_code_boundary() {
     lists.push(vec![]);
     let (offsets, targets) = csr(&lists);
     round_trip(&offsets, &targets);
+    // Each word in its shortest code (spec § 3): the first neighbour as the zigzag of
+    // its wrapping difference from the node, each next one as its gap less one.
+    let encoded = encode(&offsets, &targets).unwrap();
+    let index = AdjacencyIndex::parse(&encoded.index).unwrap();
+    let code = |w: u32| match w {
+        0..=0xff => 1,
+        0x100..=0xffff => 2,
+        0x1_0000..=0xff_ffff => 3,
+        _ => 4,
+    };
+    for (v, list) in (0_u32..).zip(&lists) {
+        let Some((&first, rest)) = list.split_first() else {
+            continue;
+        };
+        let d = first.wrapping_sub(v).cast_signed();
+        let zigzag = ((d << 1) ^ (d >> 31)).cast_unsigned();
+        let gaps = rest.iter().zip(list).map(|(&b, &a)| b - a - 1);
+        let words: u64 = std::iter::once(zigzag).chain(gaps).map(code).sum();
+        let range = index.record_range(id(v as usize));
+        assert_eq!(
+            range.end - range.start,
+            list.len().div_ceil(4) as u64 + words,
+            "{list:?}"
+        );
+    }
 }
 
 /// Id-width agnostic: shifting every target by a constant leaves every record but the

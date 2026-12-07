@@ -429,6 +429,32 @@ fn the_digests_hold_a_hub_list_in_their_reservation() {
     });
 }
 
+/// An index built holds no more than its bound reserves, to within [`NOISE`]: on 2,000
+/// lists of more than half a block, each a block of its own, and on 2^20 nodes without
+/// an edge, whose node blocks and sequences dominate.
+#[test]
+fn an_index_built_holds_its_bound_to_within_noise() {
+    counted(|| {
+        for (nodes, degree) in [(2000_u32, (1 << 15) + 1), (1 << 20, 0)] {
+            let (_, phases) = beyond_ledger(|memory| {
+                let mut builder = IndexBuilder::new(memory, nodes).unwrap();
+                for _ in 0..nodes {
+                    builder
+                        .push(degree, u64::from(degree.div_ceil(4) + degree))
+                        .unwrap();
+                }
+                builder.finish(false).unwrap()
+            });
+            for (phase, bytes) in phases {
+                assert!(
+                    bytes <= NOISE,
+                    "{nodes} lists: {bytes} B beyond the ledger in {phase:?}"
+                );
+            }
+        }
+    });
+}
+
 /// A parsed index holds its `heap_bytes` with many blocks too: 512 lists of more than
 /// half a block each, each a block of its own, whose starts hold 2 KiB.
 #[test]
