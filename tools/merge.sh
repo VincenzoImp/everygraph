@@ -162,7 +162,9 @@ run_gate() {
   # adds it when the batch changes a crate (about 8 minutes).
   local cmd=("${gate[@]}") need=full tree
   [[ " ${cmd[*]} " != *" --miri "* ]] || need+=+miri
-  if git -C "$wt" diff --name-only "$tip" HEAD | grep -q '^crates/'; then
+  # Not `git diff | grep -q`: under pipefail, grep's early exit ends git with SIGPIPE on a
+  # large diff, and the test is then false.
+  if [ -n "$(git -C "$wt" diff --name-only "$tip" HEAD -- crates/)" ]; then
     need+=+oracle
     [ -n "${EVERYGRAPH_MERGE_GATE:-}" ] || cmd+=(--oracle)
   elif [[ " ${cmd[*]} " == *" --oracle "* ]]; then
