@@ -28,6 +28,7 @@ Rule: a variant becomes part of the default only if it raises Q beyond the seed 
 - [ ] Unused options are deleted (`Options` holds only what a mode uses).
 - [ ] ADR 0015's order check on the six families: block-permuted visiting order against id order, Q against the seed spread and time; ADR 0015 amended if block order does not beat id order beyond the spread on a family, or costs more time than its quality gains (moved from {{#f1-12-close}}, which ADR 0015 named and which holds no such check; 2026-12-06)
 - [ ] Quality of both modes compared like for like with GVE-Leiden, NetworKit ParallelLeiden and PLM, and igraph Leiden on this host, same graph and preprocessing, through the references of {{#m4-05-quality-gates}}; each gap is recorded, not gated.
+- [ ] Deterministic local moving lets several nodes of one sub-round join one community at once with no move back, so it can end below the singletons (a star of 10 nodes at γ = 1.834: −0.5158 against −0.5095; PR #778): measure how often on the corpus and try a move to an empty community or a check of the joint gain
 
 **Depends on** {{#f3-02-leiden-schedule}}, {{#m4-05-quality-gates}}, {{#m1-10-graph-families}}
 
