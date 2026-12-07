@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Statistics of repeated measurements. All three methods are non-parametric or say
-//! which assumption they make:
+//! Statistics of repeated measurements. Each method is non-parametric or says which
+//! assumption it makes:
 //!
 //! - [`median_interval`]: the exact rank interval of the median. With `n` values,
 //!   `[x(j), x(n+1-j)]` holds the population median with probability
@@ -9,12 +9,6 @@
 //!   (Le Boudec, *Performance Evaluation of Computer and Communication Systems*, 2010,
 //!   Theorem 2.1; Hoefler and Belli, SC'15, rule 5). So `[min, max]` of 3 values is a
 //!   75% interval, of 6 values a 96.9% one, and `[x(2), x(9)]` of 10 a 97.9% one.
-//! - [`ratio_interval`]: the percentile bootstrap of the ratio of two medians, each
-//!   sample resampled on its own (Efron and Tibshirani, *An Introduction to the
-//!   Bootstrap*, 1993, § 13.3; a ratio with an interval is how Kalibera and Jones,
-//!   ISMM'13, compare two systems). Seeded, so a report is reproducible. Its coverage
-//!   is measured in `tests/stats.rs`: close to 95% from 6 values per side on lognormal
-//!   data.
 //! - [`repetitions_for`]: the repetitions after which the median's 95% interval is
 //!   about `±h` of it. It uses the large-sample spread of a median,
 //!   `sqrt(pi/2) * sigma / sqrt(n)` for normal data, with `sigma` estimated robustly as
@@ -35,8 +29,7 @@ pub struct Interval {
     pub low: f64,
     /// Upper end.
     pub high: f64,
-    /// The probability that the interval holds the true value (exact for the rank
-    /// interval, nominal for the bootstrap).
+    /// The probability that the interval holds the true value.
     pub confidence: f64,
 }
 
@@ -154,49 +147,6 @@ impl Rng {
             items.swap(i, j);
         }
     }
-}
-
-/// Bootstrap resamples behind a ratio interval.
-pub const RESAMPLES: usize = 10_000;
-
-/// The ratio `median(b) / median(a)` with its percentile-bootstrap interval at
-/// `level`. `None` when a side is empty or a median of `a` can be 0.
-#[must_use]
-pub fn ratio_interval(a: &[f64], b: &[f64], level: f64, seed: u64) -> Option<(f64, Interval)> {
-    if a.is_empty() || b.is_empty() || a.contains(&0.0) {
-        return None;
-    }
-    let ratio = median(b) / median(a);
-    let mut rng = Rng::new(seed);
-    let (mut ra, mut rb) = (vec![0.0; a.len()], vec![0.0; b.len()]);
-    let mut ratios: Vec<f64> = (0..RESAMPLES)
-        .map(|_| {
-            for x in &mut ra {
-                *x = a[rng.below(a.len())];
-            }
-            for x in &mut rb {
-                *x = b[rng.below(b.len())];
-            }
-            median(&rb) / median(&ra)
-        })
-        .collect();
-    ratios.sort_by(f64::total_cmp);
-    let tail = (1.0 - level) / 2.0;
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss,
-        reason = "an index into RESAMPLES values"
-    )]
-    let at = |q: f64| ratios[((q * RESAMPLES as f64).floor() as usize).min(RESAMPLES - 1)];
-    Some((
-        ratio,
-        Interval {
-            low: at(tail),
-            high: at(1.0 - tail),
-            confidence: level,
-        },
-    ))
 }
 
 /// The estimated repetitions after which the median's 95% interval is about `±h` of

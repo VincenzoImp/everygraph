@@ -92,18 +92,27 @@ pub struct Judgement {
     pub verdict: Verdict,
 }
 
-/// Judges the paired ratios `other / base` of one pair at confidence `level`, against
-/// δ. `None` without ratios.
+/// The median of paired ratios and the rank interval of that median at `level`, or
+/// `[min, max]` at its lower confidence when too few ratios reach `level`. Taken on the
+/// logarithms, so that the median of `b / a` is the inverse of the median of `a / b`.
+/// `None` without ratios.
 #[must_use]
-pub fn judge(ratios: &[f64], level: f64, delta: f64) -> Option<Judgement> {
+pub fn paired_median(ratios: &[f64], level: f64) -> Option<(f64, Interval)> {
     let logs: Vec<f64> = ratios.iter().map(|r| r.ln()).collect();
     let i = stats::median_interval(&logs, level)?;
-    let ratio = super::extract::median(&logs).exp();
     let interval = Interval {
         low: i.low.exp(),
         high: i.high.exp(),
         confidence: i.confidence,
     };
+    Some((super::extract::median(&logs).exp(), interval))
+}
+
+/// Judges the paired ratios `other / base` of one pair at confidence `level`, against
+/// δ. `None` without ratios.
+#[must_use]
+pub fn judge(ratios: &[f64], level: f64, delta: f64) -> Option<Judgement> {
+    let (ratio, interval) = paired_median(ratios, level)?;
     let verdict = if interval.confidence < level - 1e-12 {
         Verdict::NotComparable(format!(
             "{} paired rounds; a {:.2}% interval needs {}",
