@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use everygraph_core::{ByteSink, ByteSource, MemorySource, ReadError, WriteError};
 use everygraph_format::container::{
-    Codec, Container, ContainerError, Entry, Input, Kind, Provenance, REQUIRED_SEGMENTS, ResultKey,
-    Writer, compact,
+    Codec, Container, ContainerError, Entry, Input, Kind, MAX_TOC_BYTES, Provenance,
+    REQUIRED_SEGMENTS, ResultKey, Writer, compact,
 };
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
@@ -340,6 +340,48 @@ fn patch_toc(file: &mut [u8], edit: impl FnOnce(&mut [u8])) {
     edit(&mut file[at..at + len]);
     let hash = *blake3::hash(&file[at..at + len]).as_bytes();
     patch_header(file, block, |b| b[64..96].copy_from_slice(&hash));
+}
+
+/// A header that points at its table of contents somewhere it cannot be is refused
+/// for that reason, before the table is read: not at a block boundary, inside the
+/// header blocks, shorter than the table's own header, above the 16 MiB a reader
+/// accepts, or ending past 2^64. A table of exactly 16 MiB passes that check.
+#[test]
+fn a_table_of_contents_where_none_can_be_is_refused_before_it_is_read() {
+    let base = base_file();
+    let opened = |edit: &dyn Fn(&mut [u8])| {
+        let mut file = base.clone();
+        let block = newest_block(&file);
+        patch_header(&mut file, block, |b| edit(b));
+        match Container::open(Mem::new(file)) {
+            Err(e) => e.to_string(),
+            Ok(_) => "opened".to_owned(),
+        }
+    };
+    let offset = |x: u64| move |b: &mut [u8]| b[48..56].copy_from_slice(&x.to_le_bytes());
+    let len = |x: u64| move |b: &mut [u8]| b[56..64].copy_from_slice(&x.to_le_bytes());
+    let cases: [(&dyn Fn(&mut [u8]), &str); 6] = [
+        (&offset(3 * 4096 + 8), "not at a block boundary"),
+        (&offset(4096), "not at a block boundary"),
+        (&len(31), "shorter than its header"),
+        (&len(MAX_TOC_BYTES + 1), "larger than the 16 MiB"),
+        (&offset(u64::MAX - 4095), "ends past 2^64"),
+        (&len(1 << 40), "larger than the 16 MiB"),
+    ];
+    for (edit, why) in cases {
+        let e = opened(edit);
+        assert!(e.contains(why), "{why}: {e}");
+    }
+    let e = opened(&len(MAX_TOC_BYTES));
+    assert!(!e.contains("16 MiB"), "{e}");
+    // A table at a good place, with the hash of its bytes, but no magic.
+    let mut file = base.clone();
+    patch_toc(&mut file, |toc| toc[0] ^= 1);
+    let e = Container::open(Mem::new(file)).err().map(|e| e.to_string());
+    assert!(
+        e.as_deref().is_some_and(|e| e.contains("no magic")),
+        "{e:?}"
+    );
 }
 
 #[test]

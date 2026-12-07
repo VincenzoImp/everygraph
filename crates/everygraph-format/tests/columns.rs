@@ -1404,6 +1404,108 @@ fn a_statistics_range_out_of_order_or_not_canonical_is_refused() {
     }
 }
 
+/// The writer checks each value against its column: a code of every width below the
+/// dictionary's size, a decimal256 below 10^precision; it cuts values of several bytes
+/// a row into batches of whole rows; and it refuses a count of values other than the
+/// rows, and a column finished with batches missing.
+#[test]
+fn the_writer_checks_every_value_and_cuts_batches_by_rows() {
+    let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+    let (offsets, bytes) = Dictionary::parts(&["a", "b"]);
+    let ab = Dictionary {
+        offsets: &offsets,
+        bytes: &bytes,
+    };
+    for (i, (width, ok, past)) in [
+        (CodeWidth::U16, Values::U16(&[1, 0]), Values::U16(&[0, 2])),
+        (CodeWidth::U32, Values::U32(&[1, 0]), Values::U32(&[2, 0])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let spec = |name| ColumnSpec {
+            dictionary: Some(ab),
+            ..ColumnSpec::new(name, ColumnType::Dictionary(width), 2)
+        };
+        let (good, bad) = (format!("ok{i}"), format!("past{i}"));
+        write_column(&mut w, "edges", &spec(&good), ok, None).unwrap();
+        assert!(input(write_column(
+            &mut w,
+            "edges",
+            &spec(&bad),
+            past,
+            None
+        )));
+    }
+    let ty = ColumnType::Decimal256 {
+        precision: 3,
+        scale: 0,
+    };
+    let decimal = |x: u16| {
+        let mut b = [0_u8; 32];
+        b[..2].copy_from_slice(&x.to_le_bytes());
+        b
+    };
+    let spec = |name| ColumnSpec::new(name, ty, 1);
+    write_column(
+        &mut w,
+        "edges",
+        &spec("d999"),
+        Values::Bytes(&decimal(999)),
+        None,
+    )
+    .unwrap();
+    let past = decimal(1000);
+    assert!(input(write_column(
+        &mut w,
+        "edges",
+        &spec("d1000"),
+        Values::Bytes(&past),
+        None
+    )));
+    // Four rows of 4 bytes in batches of 2 rows.
+    let spec = ColumnSpec {
+        batch_rows: 2,
+        ..ColumnSpec::new("f", ColumnType::FixedSizeBinary(4), 4)
+    };
+    let rows: Vec<u8> = (0..16).collect();
+    write_column(&mut w, "nodes", &spec, Values::Bytes(&rows), None).unwrap();
+    let spec = ColumnSpec {
+        batch_rows: 2,
+        ..ColumnSpec::new("n", ColumnType::Int32, 4)
+    };
+    // Refused before anything is written: no batch of a wrong row count is begun.
+    let count = |r: Result<_, ColumnError>| matches!(r, Err(ColumnError::Input(m)) if m.contains("another type or count"));
+    assert!(count(write_column(
+        &mut w,
+        "nodes",
+        &spec,
+        &[1_i32, 2, 3][..],
+        None
+    )));
+    assert!(count(write_column(
+        &mut w,
+        "nodes",
+        &spec,
+        &[1_i32, 2, 3, 4, 5][..],
+        None
+    )));
+    // A column finished with a batch missing leaves no section behind.
+    let mut c = ColumnWriter::begin(&mut w, "nodes", &spec, None).unwrap();
+    c.write_batch(&[Values::I32(&[1, 2])], &[]).unwrap();
+    assert!(input(c.finish()));
+    assert!(w.get(&SectionNames::new("nodes", "n").column).is_none());
+    let file = commit(w);
+    let (column, layout, _) = sections(&file, "nodes", "f");
+    let layout = ColumnLayout::parse(&layout).unwrap();
+    let got: Vec<u8> = stored_rows(&layout, &column)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect();
+    assert_eq!(got, rows);
+}
+
 /// Each limit of the writer is its last accepted value (spec § 2, § 3.1): a name of 512
 /// bytes, 2^30 rows a batch, as many strings as the codes name. One past it is refused.
 #[test]
