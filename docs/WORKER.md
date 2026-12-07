@@ -169,5 +169,5 @@ GitHub project:
   a defect of the pull request. Use the shared compiler cache (`sccache` as
   `RUSTC_WRAPPER`).
 - Do not wait in a pull request for slow external runs. You stop when the pull request
-  is open; a red gate or a must-fix review goes to a fresh fixer.
+  is open; a red gate or a must-fix review comes back to you, with the findings and the log.
 - You cannot write `.md` report files: your report is your final message, as text.
