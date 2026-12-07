@@ -97,8 +97,8 @@
 //! and `tests/planner/bits.rs` runs every choice against the in-memory run.
 //!
 //! [`run::execute`] carries a plan out. A plan is a value: making one reads nothing and
-//! writes nothing. It prints as the step table of `explain` (§ 3.4) and serializes to
-//! the plan document of § 3.6 ([`Plan::to_json`]).
+//! writes nothing. It serializes to the plan document of § 3.6 ([`Plan::to_json`]),
+//! from which `everygraph-host` draws the text of `explain` (§ 3.4).
 
 mod admit;
 mod build;
@@ -126,8 +126,7 @@ pub use build::{BuildInput, BuildPlan, BuildSite, Checkpoint, build};
 use cost::Supplies;
 pub use cost::advice;
 pub(crate) use document::count;
-pub use document::{Shown, Surface, typed};
-pub use measured::duration;
+pub use document::typed;
 
 use crate::hints::Hints;
 use crate::represent;

@@ -162,10 +162,10 @@ fn a_toy_operation_is_listed_planned_and_run_from_its_entry() {
         .collect();
     let expected: Vec<u64> = degrees.iter().map(|d| (d - 2.0).to_bits()).collect();
     assert_eq!(got.unwrap()[2..], expected[..]);
-    assert!(
-        plan.to_string()
-            .contains("Plan for toy() on test.eg — add -2"),
-        "{plan}"
+    assert_eq!(
+        json(&plan.to_json())["parameters"]["add"].as_f64(),
+        Some(-2.0),
+        "{plan:?}"
     );
     assert!(peak + s.graph().held <= plan.peak_bytes());
     let three = planner::plan(&call, &s.graph(), &machine(), &request(PLENTY, at(3))).unwrap();
@@ -272,7 +272,7 @@ fn holders_plan_as_their_range_says() {
         runs,
         &json(&format!(
             r#"{{"name":"runs","stage":"spilling","least_bytes":{},"most_bytes":{},
-                "elastic":true,"reclaimable":true}}"#,
+                "elastic":true,"reclaimable":true,"counted":false}}"#,
             4 * n,
             40 * n
         ))
@@ -459,7 +459,7 @@ fn the_peak_is_the_largest_stage() {
         usable: true,
     }];
     let p = planner::plan(&pagerank("full"), &g, &machine(), &kept).unwrap();
-    assert!(p.fits() && p.drops(Rep::Raw), "{p}");
+    assert!(p.fits() && p.drops(Rep::Raw), "{p:?}");
 }
 
 /// What every entry declares: a unique name and flag, the name a phase name, parameters
@@ -766,7 +766,7 @@ fn leiden_within_its_plan(s: &Stored) {
         .peak_bytes();
         let (plan, got, accountant) =
             planned_budget(s, &communities, peak, force, &mut Session::new());
-        assert!(plan.fits(), "{plan}");
+        assert!(plan.fits(), "{plan:?}");
         got.unwrap_or_else(|e| panic!("{t} threads, budget {peak}: {e}"));
         let quotient = accountant
             .budget
@@ -867,15 +867,15 @@ fn leiden_runs_through_its_entry() {
         )
         .unwrap();
         let membership: Vec<u64> = direct.membership.iter().map(|&c| u64::from(c)).collect();
-        assert_eq!(got[2..], membership[..], "{plan}");
-        assert!(plan.bounded(), "{plan}");
+        assert_eq!(got[2..], membership[..], "{plan:?}");
+        assert!(plan.bounded(), "{plan:?}");
         // A later iteration starts from the communities of the one before, which it
         // holds beside its own.
         let three = call("communities", vec![("iterations", Arg::Count(3))]);
         let (plan, got, peak) = planned(&s, &three, PLENTY, Force::default(), &mut Session::new());
         assert!(
             got.is_ok() && peak + s.graph().held <= plan.peak_bytes(),
-            "{plan}"
+            "{plan:?}"
         );
     }
 }
@@ -1000,7 +1000,7 @@ fn edge_counted_pagerank_runs_above_2_27_entries() {
     .unwrap()
     .peak_bytes();
     let (plan, got, peak) = planned(&s, &op, named, Force::default(), &mut Session::new());
-    assert!(plan.fits(), "{plan}");
+    assert!(plan.fits(), "{plan:?}");
     let ranks = got.unwrap();
     assert!(peak <= named, "peak {peak} above the plan's {named}");
     let sum: f64 = ranks[2..].iter().map(|&b| f64::from_bits(b)).sum();

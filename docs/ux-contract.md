@@ -883,6 +883,23 @@ result document of `docs/api-sketch.md` § 5.3:
     "budget": {"$ref": "#/$defs/budget"},
     "regime": {"$ref": "#/$defs/regime"},
     "holders": {"type": "array", "items": {"$ref": "#/$defs/holder"}},
+    "stages": {"type": "array", "items": {"$ref": "#/$defs/stage"}},
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bytes", "per_node", "upper_bounds"],
+      "properties": {
+        "bytes": {"$ref": "#/$defs/count"},
+        "per_node": {"type": "boolean"},
+        "upper_bounds": {"type": "boolean"}
+      }
+    },
+    "checkpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["counts"],
+      "properties": {"counts": {"type": "string"}}
+    },
     "measured": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/measured"}]},
     "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
     "phases": {
@@ -1092,7 +1109,9 @@ result document of `docs/api-sketch.md` § 5.3:
         "ratio": {"type": "number", "minimum": 0},
         "read_mode": {"enum": ["mapped", "buffered", "direct", null]},
         "read_mode_reason": {"type": ["string", "null"]},
-        "resident_share": {"type": "number", "minimum": 0, "maximum": 1}
+        "resident_share": {"type": "number", "minimum": 0, "maximum": 1},
+        "resident": {"enum": ["budget", "page_cache"]},
+        "window_bytes": {"$ref": "#/$defs/count"}
       }
     },
     "holder": {
@@ -1107,7 +1126,20 @@ result document of `docs/api-sketch.md` § 5.3:
         "least_bytes": {"$ref": "#/$defs/count"},
         "most_bytes": {"type": ["integer", "null"], "minimum": 0},
         "elastic": {"type": "boolean"},
-        "reclaimable": {"type": "boolean"}
+        "reclaimable": {"type": "boolean"},
+        "counted": {"type": "boolean"},
+        "count": {"$ref": "#/$defs/count"},
+        "each_bytes": {"$ref": "#/$defs/count"}
+      }
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "bytes", "counting_bytes"],
+      "properties": {
+        "name": {"type": "string"},
+        "bytes": {"$ref": "#/$defs/count"},
+        "counting_bytes": {"$ref": "#/$defs/count"}
       }
     },
     "measured": {
@@ -1160,7 +1192,8 @@ result document of `docs/api-sketch.md` § 5.3:
         "kept": {"type": "boolean"},
         "passes": {"$ref": "#/$defs/estimate"},
         "bytes_read": {"$ref": "#/$defs/estimate"},
-        "regime": {"enum": ["in_memory", "mapped", "streamed", "on_disk"]}
+        "regime": {"enum": ["in_memory", "mapped", "streamed", "on_disk"]},
+        "advice": {"enum": ["normal", "sequential", "random", "will_need"]}
       }
     }
   }
@@ -1196,7 +1229,22 @@ the last holder of each stage; it grows with what the ledger holds, so its
   reservation past the budget (P-7).
 
 `reclaimable` is true for an elastic holder and for a representation the session keeps
-beside the call, which a later call that needs the room drops. `regime.read_mode` is null for a build that writes only, and
+beside the call, which a later call that needs the room drops. `counted` is true for a
+holder that the run holds at its `least_bytes` until its checkpoint, and `count` and
+`each_bytes` say a holder's figure when it is one count times a size (`16 × 179 MB`).
+`stages` gives each stage's figure as the plan counts it (`bytes`; the largest is
+`estimate.peak_memory_bytes.value`, except for a plan admitted to its checkpoint) and
+what it holds until the run's checkpoint (`counting_bytes`, equal to `bytes` without a
+checkpoint ahead). `checkpoint` is present only for a plan admitted to its checkpoint:
+`counts` says what its kernel counts there. `state` is the operation's own state
+without the representations it reads, over the graph's `nodes`; `per_node` is true when that
+state grows with the nodes alone, and `upper_bounds` when the figures of an
+experimental operation are upper bounds that a run stays far below.
+`regime.resident` says what holds the edges of a plan in memory: the budget, or the
+page cache beside it. `regime.window_bytes` is the read window of a streamed plan, 0 in
+the other regimes. A phase's `advice` is the access advice its reads get (ADR 0029). These
+keys are the inputs of the text of § 3.4, which `everygraph-host` draws from the
+document alone (H-0). `regime.read_mode` is null for a build that writes only, and
 `regime.read_mode_reason` for every build: it says why an operation on a graph reads
 its edges as it does (§ 3.2). `measured` is null before a run (P-20). A key whose value the platform does not
 report (`memory_bytes`, `memory_free_bytes`, `free_bytes`) is absent, never 0.
@@ -1257,10 +1305,11 @@ and three of the four phases are left out here, not in the real output):
   },
   "holders": [
     {"name": "sort buffers", "stage": "identifiers", "least_bytes": 4500000000,
-     "most_bytes": 5100000000, "elastic": true, "reclaimable": true},
+     "most_bytes": 5100000000, "elastic": true, "reclaimable": true,
+     "counted": false},
     {"name": "identifier table", "stage": "identifiers",
      "least_bytes": 800000000, "most_bytes": 1400000000, "elastic": false,
-     "reclaimable": false}
+     "reclaimable": false, "counted": false}
   ],
   "measured": null,
   "phases": [

@@ -24,6 +24,8 @@ use everygraph_core::ByteSource;
 use everygraph_core::{Budget, Memory, MemorySource, NodeId};
 use everygraph_engine::planner;
 use everygraph_engine::run::{Call, Session};
+use everygraph_host::explain::explain;
+use everygraph_host::render::Surface;
 use everygraph_host::{FileError, GraphFile, MapError};
 use everygraph_ingest::graph::Graph as Opened;
 use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
@@ -439,10 +441,9 @@ impl Shared {
         let mut note = |plan: &planner::Plan| {
             let document = plan.to_json();
             info.set_item("plan", &document)?;
-            info.set_item(
-                "plan_text",
-                plan.shown(planner::Surface::Python).to_string(),
-            )?;
+            let doc: serde_json::Value =
+                serde_json::from_str(&document).expect("a plan document is JSON");
+            info.set_item("plan_text", explain(&doc, Surface::Python, true))?;
             // The user's progress function runs here: not the engine's fixed cost.
             clock.leave_out(|| on_event.call1(("plan", &document, None::<u64>, 0.0, 0)))?;
             PyResult::Ok(())

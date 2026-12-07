@@ -220,8 +220,52 @@ pub fn rough_size(bytes: u64) -> String {
     scaled(bytes, 10)
 }
 
-/// A duration: `ms` below 1 s, whole seconds below 1 min, then `M min S s`, `H h M min`.
-pub use everygraph_engine::planner::duration;
+/// A duration (§ 2.6): `ms` below 1 s, whole seconds below 1 min, then `M min S s` and
+/// `H h M min`, zero parts left out.
+#[must_use]
+pub fn duration(seconds: f64) -> String {
+    if seconds < 1.0 {
+        let ms = seconds * 1000.0;
+        return if ms < 10.0 {
+            format!("{ms:.1} ms")
+        } else {
+            format!("{ms:.0} ms")
+        };
+    }
+    // A duration is finite and far below 2^53 seconds.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "rounded"
+    )]
+    let whole = seconds.round().max(0.0) as u64;
+    let (h, m, s) = (whole / 3600, whole / 60 % 60, whole % 60);
+    match (h, m, s) {
+        (0, 0, s) => format!("{s} s"),
+        (0, m, 0) => format!("{m} min"),
+        (0, m, s) => format!("{m} min {s} s"),
+        (h, 0, _) => format!("{h} h"),
+        (h, m, _) => format!("{h} h {m} min"),
+    }
+}
+
+/// A positive figure with no more digits than it needs to be read: whole from 10, one
+/// decimal from 0.1, two significant digits below.
+#[must_use]
+pub fn figure(x: f64) -> String {
+    if x >= 10.0 {
+        return format!("{x:.0}");
+    }
+    if x >= 0.1 {
+        return format!("{x:.1}");
+    }
+    let (mut decimals, mut scaled) = (1, x * 10.0);
+    while scaled < 10.0 && scaled > 0.0 && decimals < 12 {
+        scaled *= 10.0;
+        decimals += 1;
+    }
+    format!("{x:.decimals$}")
+}
 
 /// An age, in its largest unit only: `6 min ago`, `3 days ago` (§ 2.6).
 pub fn age(seconds: u64) -> String {
