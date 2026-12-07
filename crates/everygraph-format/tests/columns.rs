@@ -1582,6 +1582,45 @@ fn the_writer_checks_every_value_and_cuts_batches_by_rows() {
     assert_eq!(got, rows);
 }
 
+/// Statistics whose counts do not fit the column are refused, each rule alone: counts
+/// that do not add up to the rows, more NaNs than values, a NaN in an integer column,
+/// a range without a value or a value without a range, a sum of −0.0, a sum of no value.
+#[test]
+fn statistics_that_do_not_fit_the_column_are_refused_rule_by_rule() {
+    let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+    let floats = ColumnSpec::new("f", ColumnType::Float64, 2);
+    write_column(&mut w, "t", &floats, &[-1.0_f64, 1.0][..], None).unwrap();
+    let nans = ColumnSpec::new("n", ColumnType::Float64, 2);
+    write_column(&mut w, "t", &nans, &[f64::NAN, f64::NAN][..], None).unwrap();
+    let ints = ColumnSpec::new("i", ColumnType::Int32, 2);
+    write_column(&mut w, "t", &ints, &[-1_i32, 1][..], None).unwrap();
+    let file = commit(w);
+    let word =
+        |at: usize, x: u64| move |b: &mut Vec<u8>| b[at..at + 8].copy_from_slice(&x.to_le_bytes());
+    let cases: [(&str, Box<dyn Fn(&mut Vec<u8>)>); 6] = [
+        ("f", Box::new(word(16, 3))),                    // count + nulls != rows
+        ("n", Box::new(word(32, 3))),                    // NaNs above the values
+        ("i", Box::new(word(32, 1))),                    // a NaN of an integer
+        ("f", Box::new(|b: &mut Vec<u8>| b[12] = 0)),    // values, and no range
+        ("f", Box::new(word(40, (-0.0_f64).to_bits()))), // a sum of −0.0
+        ("n", Box::new(word(40, 1.0_f64.to_bits()))),    // a sum of no value
+    ];
+    for (i, (name, damage)) in cases.into_iter().enumerate() {
+        let (_, layout, stats) = sections(&file, "t", name);
+        let layout = ColumnLayout::parse(&layout).unwrap();
+        let mut stats = stats.unwrap();
+        ColumnStats::parse(&stats, &layout).unwrap();
+        damage(&mut stats);
+        assert!(
+            matches!(
+                ColumnStats::parse(&stats, &layout),
+                Err(ColumnError::Invalid("the statistics do not fit the column"))
+            ),
+            "case {i}"
+        );
+    }
+}
+
 /// Each limit of the writer is its last accepted value (spec § 2, § 3.1): a name of 512
 /// bytes, 2^30 rows a batch, as many strings as the codes name. One past it is refused.
 #[test]
