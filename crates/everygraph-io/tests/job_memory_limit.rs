@@ -9,6 +9,10 @@
 //! one test.
 
 #![cfg(windows)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test code sizes its buffers directly"
+)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};

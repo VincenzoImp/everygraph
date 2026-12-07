@@ -17,5 +17,8 @@
 
 /// Calls the platform's maths library.
 pub fn platform_maths(x: f64, y: f32) -> (f64, f32) {
-    (x.sin() + x.cos() + x.powf(0.5) + libm::pow(x, 0.5), y.powi(2))
+    (
+        x.sin() + x.cos() + x.powf(0.5) + libm::pow(x, 0.5),
+        y.powi(2),
+    )
 }

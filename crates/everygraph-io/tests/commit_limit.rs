@@ -11,6 +11,10 @@
 //! job. Each test file is a process of its own, and this one holds one test.
 
 #![cfg(windows)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test code sizes its buffers directly"
+)]
 
 use std::sync::Arc;
 
