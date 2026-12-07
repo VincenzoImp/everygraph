@@ -252,8 +252,15 @@ fn planned<T>(
     )?);
     let op = call(&args.asked, &file, &nodes, &args.graph)?;
     // What the rows hold while they are printed or written, once the run is done: the
-    // plan counts it in a stage after the run.
-    let printing = table::printing_bytes(file.graph().nodes() as usize, args.top.is_some());
+    // plan counts it in a stage after the run. `--out` writes every row, a batch at a
+    // time; else a batch holds the rows shown.
+    let rows = file.graph().nodes() as usize;
+    let batch = if args.common.out.is_some() {
+        rows
+    } else {
+        shown_rows(args, rows)
+    };
+    let printing = table::printing_bytes(batch, rows, args.top.is_some());
     let session = run::Session::new();
     let clock = CallClock::start();
     let parts = Parts::of(&file, None, &op, &memory)
@@ -585,6 +592,14 @@ fn kernel_failure(e: RunError, op: &Call, graph: &Path, limits: Limits) -> Failu
     }
 }
 
+/// How many of the `rows` rows of a result the call shows: `--top N`, else 10 on a
+/// terminal and in a document, and every row when piped.
+fn shown_rows(args: &Args, rows: usize) -> usize {
+    let piped = !crate::render::stdout().terminal && !args.common.json;
+    let shown = args.top.unwrap_or(if piped { rows } else { SHOWN });
+    shown.min(rows)
+}
+
 /// The rows to show: the first `--top N` (10 on a terminal, every row when piped), or
 /// with `--top` the `N` largest values of the last column that is not of nodes, as
 /// Python's `top` (`docs/api-sketch.md` § 2.12): the order of the rows is held in
@@ -595,8 +610,7 @@ fn shown<'o>(
     (memory, limits): (&Memory, Limits),
 ) -> Result<Shown<'o>, Failure> {
     let rows = output.rows();
-    let piped = !crate::render::stdout().terminal && !args.common.json;
-    let n = args.top.unwrap_or(if piped { rows } else { SHOWN });
+    let n = shown_rows(args, rows);
     let by = output
         .columns()
         .enumerate()
@@ -609,7 +623,7 @@ fn shown<'o>(
                 .top(by, n, memory)
                 .map_err(|e| failure::memory("--top", limits, &e))?,
         ),
-        _ => Rows::First(n.min(rows)),
+        _ => Rows::First(n),
     };
     Ok(Shown {
         table: output,

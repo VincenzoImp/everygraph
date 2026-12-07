@@ -500,11 +500,12 @@ fn batch_bytes(rows: usize) -> u64 {
     rows.min(BATCH) as u64 * ROW_BYTES
 }
 
-/// Bytes the rows of a result of `rows` rows hold while they are printed or written:
-/// a batch, and with `ranked` the order of every row that `Table::top` sorts.
-pub(crate) fn printing_bytes(rows: usize, ranked: bool) -> u64 {
+/// Bytes the rows of a result of `rows` rows hold while `shown` of them are printed or
+/// written: a batch of those, and with `ranked` the order of every row that
+/// `Table::top` sorts.
+pub(crate) fn printing_bytes(shown: usize, rows: usize, ranked: bool) -> u64 {
     let order = if ranked { rows as u64 * 8 } else { 0 };
-    batch_bytes(rows) + order
+    batch_bytes(shown) + order
 }
 
 /// The decimals of a floating-point column among `ids`: three significant digits of
