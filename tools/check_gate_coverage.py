@@ -118,7 +118,7 @@ def check(root=ROOT):
             continue
         if runs_on != "ubuntu-24.04":
             errors.append(f"job {job} runs on {runs_on}: the gate covers ubuntu-24.04 jobs")
-        tiers = {"fast", "full"} if tier == "full" else {tier}
+        tiers = {"fast", "merge", "full"} if tier == "full" else {tier}
         own = [cmd for t, tags, cmd in steps if t in tiers and job in tags]
         if not own:
             where = "tools/gate.sh full" if tier == "full" else f"--{tier}"

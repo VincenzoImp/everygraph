@@ -12,8 +12,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target=${CARGO_TARGET_DIR:-target}
-find . -name Cargo.lock -not -path ./Cargo.lock -not -path './lab/*' \
-  -not -path './docs/research/*' -not -path '*/target/*' | sort | while read -r lock; do
+# Pruned, not filtered: other steps of the gate write and delete under target/ meanwhile.
+find . \( -name target -o -name .git -o -path ./lab -o -path ./docs/research \) -prune -o \
+  -name Cargo.lock -not -path ./Cargo.lock -print | sort | while read -r lock; do
   dir=$(dirname "${lock#./}")
   # A fuzz package compiles with `--cfg fuzzing`, as `cargo fuzz` builds it.
   flags="" sub=nested

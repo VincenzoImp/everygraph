@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # The one way a pull request enters dev: its head squashed on the tip of dev in one
-# kept merge worktree, tools/gate.sh full on the result, then the merge on GitHub. Run by
+# kept merge worktree, tools/gate.sh merge on the result, then the merge on GitHub. Run by
 # the coordinator only, one run at a time (a lock file in the common git directory).
 #
 #   tools/merge.sh [--dry-run] N [N...]      merge pull requests N..., in this order
 #   tools/merge.sh --dry-run --head REF...   the same on local refs, with no GitHub call
 #   tools/merge.sh --lock -- COMMAND...      run COMMAND under the merge lock: the
 #                                            coordinator's direct commits to dev
+#   tools/merge.sh --keywords < BODY         the closing keywords of a pull request body
+#                                            that count, one per line
 #
 # In order: tools/promote.sh; fetch, and record the tip of origin/dev; only open pull
 # requests of this repository by the repository's owner (the gate runs their code on this
@@ -22,7 +24,7 @@
 # tested again as halves, so that only the failing pull requests stay out.
 #
 # EVERYGRAPH_MERGE_WT      the kept worktree (default /home/tux/graphlab/merge-wt)
-# EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh full,
+# EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh merge,
 #                          with --oracle when the batch changes a file under crates/)
 # EVERYGRAPH_LOCK_WAIT     seconds that --lock waits for the lock (default 3600)
 #
@@ -37,9 +39,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 
-usage() { echo "usage: tools/merge.sh [--dry-run] N... | --dry-run --head REF... | --lock -- COMMAND..." >&2; exit 2; }
+usage() { echo "usage: tools/merge.sh [--dry-run] N... | --dry-run --head REF... | --lock -- COMMAND... | --keywords" >&2; exit 2; }
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 lockfile=$common/everygraph-merge.lock
+
+# The closing keywords of the body on stdin, each once. Only a keyword that starts a line
+# counts (after a list mark or bold): a body that quotes `Closes #N` as an example must not
+# close #N.
+closing_keywords() {
+  grep -iE '^[[:space:]]*([-*][[:space:]]+)?(\*\*)?((close[sd]?|fix(e[sd])?|resolve[sd]?)|part of) #[0-9]+' |
+    grep -oiE '((close[sd]?|fix(e[sd])?|resolve[sd]?)|part of) #[0-9]+' | head -n 20 | awk '!seen[tolower($0)]++' || true
+}
+if [ "${1:-}" = --keywords ]; then [ $# = 1 ] || usage; closing_keywords; exit 0; fi
 
 if [ -n "${EVERYGRAPH_MERGE_LOCKED:-}" ]; then
   echo "merge: refused: already under the merge lock (a nested lock deadlocks)"; exit 2
@@ -72,7 +83,7 @@ exec 9>>"$lockfile"
 flock -n 9 || { echo "merge: busy"; exit 75; }
 
 wt=${EVERYGRAPH_MERGE_WT:-/home/tux/graphlab/merge-wt}
-read -ra gate <<<"${EVERYGRAPH_MERGE_GATE:-tools/gate.sh full}"
+read -ra gate <<<"${EVERYGRAPH_MERGE_GATE:-tools/gate.sh merge}"
 scope=()
 command -v systemd-run >/dev/null && scope=(systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0)
 logs=$common/everygraph-merge-logs/$(date -u +%Y%m%dT%H%M%S)
@@ -131,11 +142,7 @@ for it in "${items[@]}"; do
   say "#$it head ${sha[$it]}"
   title[$it]="$(jq -r .title <<<"$json") (#$it)"
   branch[$it]=$(jq -r .headRefName <<<"$json")
-  # Only a keyword that starts a line counts (after a list mark or bold): a body that quotes
-  # `Closes #N` as an example must not close #N.
-  keywords=$(jq -r .body <<<"$json" |
-    grep -iE '^[[:space:]]*([-*][[:space:]]+)?(\*\*)?((close[sd]?|fix(e[sd])?|resolve[sd]?)|part of) #[0-9]+' |
-    grep -oiE '((close[sd]?|fix(e[sd])?|resolve[sd]?)|part of) #[0-9]+' | head -n 20 | awk '!seen[tolower($0)]++' || true)
+  keywords=$(jq -r .body <<<"$json" | closing_keywords)
   body[$it]=$keywords
   # An issue closes only when its file has no open box: each box is met (ticked, with its
   # evidence, in a plan commit before the merge) or moved to an open issue. Otherwise the
@@ -177,7 +184,8 @@ run_gate() {
   last_log=$logs/gate-$runs.log
   # The oracle job checks every kernel's peak against its declaration; the default gate
   # adds it when the batch changes a crate (about 8 minutes).
-  local cmd=("${gate[@]}") need=full tree
+  local cmd=("${gate[@]}") need=merge tree
+  [[ " ${cmd[*]} " != *" full "* ]] || need+=+full
   [[ " ${cmd[*]} " != *" --miri "* ]] || need+=+miri
   # Not `git diff | grep -q`: under pipefail, grep's early exit ends git with SIGPIPE on a
   # large diff, and the test is then false.

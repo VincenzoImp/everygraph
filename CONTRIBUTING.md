@@ -33,19 +33,24 @@ the local checks, and each step names the CI job it runs:
 
 ```sh
 tools/gate.sh fast            # fmt, the lint job, the Windows-target clippy, the nested crates
-tools/gate.sh full            # every Linux x86_64 check of ci-ok and of docs.yml
+tools/gate.sh merge           # fast, tests, doctests, golden transcripts, Python checks
+tools/gate.sh full            # merge and every other Linux x86_64 check of ci-ok and of docs.yml
+tools/gate.sh merge --oracle  # and the correctness oracle (also with full)
 tools/gate.sh full --miri     # and the Miri and ThreadSanitizer runs, on the pinned nightly
-tools/gate.sh full --oracle   # and the correctness oracle
 tools/gate.sh list            # each step: its tier, its CI job, its command
 ```
 
 Run `fast` before every push (`git config core.hooksPath tools/hooks` makes the `pre-push`
-hook run it). `tools/merge.sh` runs `full` once, on the merge result of a batch, under a
-hard memory limit (`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`).
-`tools/check_gate_coverage.py`, a step of `full`, fails when a Linux job of `ci-ok` has no
-step in the gate. GitHub alone runs macOS, Windows and Linux aarch64; the no-OOM
-nightly sizes run on this host in the long-run queue (`CLAUDE.md` § 4) and on GitHub's
-schedule. Offline, `cargo deny check bans licenses sources` skips the advisories. Why the
+hook run it). `tools/merge.sh` runs `merge` once, on the merge result of a batch, with
+`--oracle` when the batch changes a crate, under a hard memory limit
+(`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`); hosted CI runs every
+job of `full` on each push to `dev`. Steps of different CI jobs run at once, and the steps
+that use every core run one at a time on the host; the output keeps the order of the list
+(the header of `tools/gate.sh`). `tools/check_gate_coverage.py`, a step of `merge`, fails
+when a Linux job of `ci-ok` has no step in `full`. GitHub alone runs macOS, Windows and
+Linux aarch64; the no-OOM nightly sizes run on this host in the long-run queue
+(`CLAUDE.md` § 4) and on GitHub's schedule. Offline, `cargo deny check bans licenses
+sources` skips the advisories. Why the
 clippy runs, Miri and the pinned nightly are set up as they are: `docs/checks.md`, "The
 local gate". Moving the nightly pin (`tools/nightly-toolchain`) is a pull request of its
 own.

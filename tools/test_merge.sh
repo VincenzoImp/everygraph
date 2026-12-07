@@ -67,19 +67,19 @@ expect "one gate run when the batch is green" 1 "$(wc -l <"$runs")"
 # tools/green_tree.sh: the tree of a green gate run is reused, only with the flags needed.
 green=$(git rev-parse --git-common-dir)/everygraph-green-trees
 : >"$runs"
-tools/green_tree.sh record "$(git rev-parse "a^{tree}")" full
+tools/green_tree.sh record "$(git rev-parse "a^{tree}")" merge
 expect "a branch not checked out records nothing" none "$(if [ -s "$green" ]; then echo some; else echo none; fi)"
 git switch -q a
 echo dirty >>base.txt
-tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" full
+tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" merge
 git checkout -q base.txt; echo new >untracked.txt
 expect "a dirty work tree has no tree to record" "" "$(tools/green_tree.sh tree)"
-tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" full
+tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" merge
 expect "a dirty work tree records nothing" none "$(if [ -s "$green" ]; then echo some; else echo none; fi)"
 rm untracked.txt
-tools/green_tree.sh record "$(tools/green_tree.sh tree)" full
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge
 git switch -q crate
-tools/green_tree.sh record "$(tools/green_tree.sh tree)" full
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge
 git switch -q dev
 out=$(tools/merge.sh --dry-run --head a 2>&1 || true)
 expect "a tree recorded green skips the gate" "merge: tested a, 0 gate runs, reused" \
@@ -88,11 +88,49 @@ out=$(tools/merge.sh --dry-run --head crate 2>&1 || true)
 expect "a tree green without +oracle does not satisfy a batch that changes a crate" \
   "merge: tested crate, 1 gate runs" "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
 git switch -q crate
-tools/green_tree.sh record "$(tools/green_tree.sh tree)" full+miri+oracle
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge+full+miri+oracle
 git switch -q dev
 out=$(tools/merge.sh --dry-run --head crate 2>&1 || true)
 expect "a tree green with +oracle satisfies it (no second gate run)" "merge: tested crate, 1 gate runs" \
   "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+out=$(EVERYGRAPH_MERGE_GATE="$tmp/gate full" tools/merge.sh --dry-run --head a 2>&1 || true)
+expect "a tree green for merge does not satisfy a gate that asks for full" "merge: tested a, 2 gate runs" \
+  "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+out=$(EVERYGRAPH_MERGE_GATE="$tmp/gate full" tools/merge.sh --dry-run --head crate 2>&1 || true)
+expect "a tree green for merge+full satisfies it" "merge: tested crate, 2 gate runs" \
+  "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+
+# The closing keywords that count (#768): each at the start of a line, after a list mark or
+# bold, once; a keyword quoted inside a line does not count.
+body=$'Closes #9001\n- Fixes #9002\n  * **resolved #9003**\nThis quotes `Closes #9004` as an example.\nPart of #9005\ncloses #9001'
+expect "only a keyword at the start of a line counts, once" "Closes #9001,Fixes #9002,resolved #9003,Part of #9005" \
+  "$(tools/merge.sh --keywords <<<"$body" | paste -sd,)"
+
+# A pull request that closes an issue with an open box is refused (#767), with a stub `gh`
+# whose pull request N has the body $tmp/pr/body-N and the head refs/pull/N/head.
+mkdir -p plan/issues "$tmp/pr"
+echo '{"i-open": 9007, "i-done": 9008}' >plan/published.json
+printf -- '- [x] met\n- [ ] not met\n' >plan/issues/i-open.md
+printf -- '- [x] met\n' >plan/issues/i-done.md
+git add plan; git commit -q -m plan; git push -q origin dev
+git push -q origin a:refs/pull/41/head b:refs/pull/42/head
+echo 'Closes #9007' >"$tmp/pr/body-41"
+printf 'Some text.\n\nCloses #9008\n' >"$tmp/pr/body-42"
+cat >"$tmp/pr/gh" <<'STUB'
+#!/bin/sh
+case "$1 $2" in
+  "repo view") echo test ;;
+  "pr view") jq -n --rawfile body "$PRS/body-$3" '{author: {login: "test"}, headRepositoryOwner:
+    {login: "test"}, isCrossRepository: false, state: "OPEN", baseRefName: "dev",
+    headRefName: "b", title: "t", body: $body}' ;;
+esac
+STUB
+chmod +x "$tmp/pr/gh"
+: >"$runs"
+out=$(PATH=$tmp/pr:$PATH PRS=$tmp/pr tools/merge.sh --dry-run 41 42 2>&1 || true)
+expect "a pull request that closes an issue with an open box is refused" "merge: tested 42 refused 41" \
+  "$(last <<<"$out")"
+expect "and says which" 1 "$(grep -c 'refused #41: it closes an issue with open boxes: #9007 (i-open: 1 open)' <<<"$out")"
 
 out=$(flock "$(git rev-parse --git-common-dir)/everygraph-merge.lock" tools/merge.sh --dry-run --head a 2>/dev/null || true)
 expect "a second run is refused while one holds the lock" "merge: busy" "$out"
