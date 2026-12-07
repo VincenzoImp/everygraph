@@ -140,10 +140,7 @@ pub fn build(
     machine: &Machine,
     request: &Request,
 ) -> Result<BuildPlan, Box<Refusal>> {
-    let first = request
-        .force
-        .threads
-        .unwrap_or_else(|| request.threads.map_or(machine.cores, |(cap, _)| cap));
+    let first = most_threads(machine, request);
     let budget = match (request.memory, machine.memory) {
         (Some((bytes, _)), Some(m)) if bytes > m.total() => {
             return Err(Box::new(too_much(INGEST, bytes, &m, first.get())));
@@ -173,6 +170,15 @@ pub fn build(
         plan.refusal = Some(refusal(&plan, &all, &one));
     }
     Ok(plan)
+}
+
+/// The threads a build is asked for: those forced, else the most the request allows, or
+/// the physical cores.
+fn most_threads(machine: &Machine, request: &Request) -> NonZeroUsize {
+    request
+        .force
+        .threads
+        .unwrap_or_else(|| request.threads.map_or(machine.cores, |(cap, _)| cap))
 }
 
 /// The plan of `input` on `threads` threads at the least it needs, the smallest budget
@@ -426,6 +432,26 @@ fn refused_at_cut(
                 Note::ForAll(threads)
             };
             ways.push(Way::budget(smallest, note));
+        }
+    }
+    // Threads that fell below those asked are named: on the threads asked, a build planned
+    // again at the budget named here takes more of them, which it does not hold.
+    if plan.request.force.threads.is_none()
+        && plan.threads < most_threads(&plan.machine, &plan.request)
+    {
+        for way in &mut ways {
+            if let Change::Budget {
+                threads: on @ None, ..
+            } = &mut way.change
+            {
+                *on = Some(plan.threads);
+            }
+            if let Note::Smallest {
+                threads: on @ None, ..
+            } = &mut way.note
+            {
+                *on = Some(threads);
+            }
         }
     }
     let shortfall = Shortfall {

@@ -272,8 +272,9 @@ pub trait Progress: Sync {
     /// that takes each event as it is sent has nothing to do.
     fn settle(&self) {}
 
-    /// The build starts: it has reserved nothing and read nothing of its input. Called
-    /// once, before the first read of [`keys`].
+    /// The build starts a part: it has reserved nothing for it and read nothing of its
+    /// input. Called before [`keys`] reads the input, and again before [`lists`] does,
+    /// whose keys may come from another run.
     ///
     /// # Errors
     ///
@@ -884,6 +885,7 @@ where
     Sc: Scratch,
     K: ByteSink + Sync,
 {
+    progress.admit()?;
     lists_tuned(
         reader, keys, options, memory, scratch, out, progress, &TUNING,
     )

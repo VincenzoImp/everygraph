@@ -563,6 +563,114 @@ fn a_build_below_its_least_is_refused_before_its_first_read() {
     }
 }
 
+/// A build whose threads fell below those asked and that is refused at a checkpoint
+/// names those threads in its ways: each way followed as written, its budget and its
+/// threads as the most threads, completes, or is refused at the next checkpoint with a
+/// way that does. Before, a way named the budget alone, and the build planned again took
+/// more threads, which that budget did not hold (review of PR #788: 1, 2, then 3
+/// threads). 250,000 rows `i i+1000000` in one block, on up to 8 threads, at budgets
+/// between the least on one thread and the least on eight.
+#[test]
+fn a_way_of_a_build_whose_threads_fell_completes_as_written() {
+    use everygraph_ingest::build::{Silent, build};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::MemoryScratch;
+    let text: Vec<u8> = (0..250_000_u64)
+        .flat_map(|i| format!("{i} {}\n", i + 1_000_000).into_bytes())
+        .collect();
+    let block = 1 << 22;
+    let input = {
+        let reader = open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block);
+        let sample = everygraph_ingest::build::Sample::of(&reader.unwrap())
+            .unwrap()
+            .unwrap();
+        let graph = everygraph_ingest::build::GraphOptions::default();
+        let options = everygraph_ingest::build::BuildOptions::new(graph, threads(1));
+        BuildInput { sample, options }
+    };
+    let m = Machine {
+        cores: threads(8),
+        ..machine()
+    };
+    // The build at `budget` on at most `most` threads: its threads, and the refusal of its
+    // checkpoint, if any.
+    let run = |budget: u64, most: NonZeroUsize| {
+        let ask = Request {
+            memory: Some((budget, Origin::Argument)),
+            threads: Some((most, Origin::Argument)),
+            ..Request::default()
+        };
+        let plan = planner::build(&input, &m, &ask).unwrap();
+        assert!(plan.fits(), "at {budget} on {most} threads");
+        let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
+        let (plan, claim) = plan.admit(&root).unwrap();
+        let memory = Memory::from(claim);
+        let reader =
+            open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block).unwrap();
+        let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
+        let built = par::with_threads(plan.threads(), || {
+            let sink = MemorySource::new(Vec::new());
+            build(
+                &reader,
+                plan.options(),
+                &memory,
+                &MemoryScratch,
+                sink,
+                &checkpoint,
+            )
+            .and_then(|u| u.commit(Provenance::default()))
+            .map(|_| ())
+        })
+        .unwrap();
+        assert_eq!(built.is_ok(), checkpoint.refusal().is_none(), "at {budget}");
+        (plan.threads(), checkpoint.refusal().cloned())
+    };
+    let one = admitted_least(&input, 1);
+    let all = admitted_least(&input, 8);
+    let mut refused = 0;
+    for budget in [one, one + (all - one) / 3, one + (all - one) * 2 / 3] {
+        let (fell, refusal) = run(budget, threads(8));
+        assert!(fell < threads(8), "at {budget}");
+        let Some(refusal) = refusal else { continue };
+        refused += 1;
+        for way in &refusal.ways_forward {
+            let mut way = way.clone();
+            for step in 0..3 {
+                let planner::Change::Budget {
+                    memory,
+                    threads: on,
+                } = way.change
+                else {
+                    panic!("at {budget}: {way:?}");
+                };
+                // A way that names no threads keeps those asked.
+                let on = on.unwrap_or(threads(8));
+                let at = memory.unwrap_or(budget);
+                let (took, again) = run(at, on);
+                assert_eq!(took, on, "at {budget}, step {step}: the threads named");
+                match again {
+                    None => break,
+                    Some(r)
+                        if step < 2
+                            && r.shortfall
+                                .as_ref()
+                                .unwrap()
+                                .smallest_budget_bytes
+                                .is_none() =>
+                    {
+                        way = r.ways_forward.last().unwrap().clone();
+                    }
+                    Some(r) => panic!("at {budget}, step {step}: followed {at} on {on}: {r:?}"),
+                }
+            }
+        }
+    }
+    assert!(
+        refused > 0,
+        "no budget of the band was refused at a checkpoint"
+    );
+}
+
 /// The smallest budget a build of `input` on `cores` threads is admitted in.
 fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
     let m = Machine {

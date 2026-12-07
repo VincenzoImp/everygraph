@@ -1583,3 +1583,39 @@ fn the_cut_counts_what_the_ledger_held_before_it() {
         }
     }
 }
+
+/// A build is asked before each part reads its input whether its plan fits
+/// (`Progress::admit`): before `keys`, and before `lists` when the keys are kept from
+/// another run, as a job that resumes keeps them. Refused there, `lists` reads nothing
+/// and writes no section.
+#[test]
+fn a_build_resumed_from_its_keys_is_refused_before_it_reads_again() {
+    /// Refuses to start, and counts the phases begun.
+    struct Refusing(std::sync::Mutex<Vec<Phase>>);
+    impl Progress for Refusing {
+        fn begin(&self, phase: Phase, _: Option<u64>) {
+            self.0.lock().unwrap().push(phase);
+        }
+        fn admit(&self) -> Result<(), everygraph_core::InsufficientBudget> {
+            Err(everygraph_core::InsufficientBudget::new("ingest", 2, 1))
+        }
+    }
+    let text = b"1 2\n2 3\n3 1\n";
+    let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default()).unwrap();
+    let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+    let memory = Memory::unlimited();
+    let keys = keys(&reader, &options, &memory, &MemoryScratch, &Silent).unwrap();
+    let refusing = Refusing(std::sync::Mutex::new(Vec::new()));
+    let sink = MemorySource::new(Vec::new());
+    let built = lists(
+        &reader,
+        &keys,
+        &options,
+        &memory,
+        &MemoryScratch,
+        sink,
+        &refusing,
+    );
+    assert!(matches!(built, Err(BuildError::Budget(_))), "{built:?}");
+    assert!(refusing.0.lock().unwrap().is_empty());
+}
