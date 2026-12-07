@@ -431,7 +431,9 @@ impl Shared {
         typed: Option<&serde_json::Value>,
     ) -> PyResult<(Option<Table>, Bound<'py, PyDict>)> {
         let Run(memory, memory_from, threads, threads_from, dry_run, force) = run_as;
-        let given_in = memory_from.starts_with("eg.").then_some(memory_from.as_str());
+        let given_in = memory_from
+            .starts_with("eg.")
+            .then_some(memory_from.as_str());
         let force = match force {
             Some(fields) => kernels::force(fields).map_err(PyValueError::new_err)?,
             None => planner::Force::default(),
@@ -450,7 +452,10 @@ impl Shared {
         let info = PyDict::new(py);
         let mut note = |plan: &planner::Plan| {
             let mut doc = everygraph_host::document::plan(plan);
-            let nodes = typed.and_then(serde_json::Value::as_object).into_iter().flatten();
+            let nodes = typed
+                .and_then(serde_json::Value::as_object)
+                .into_iter()
+                .flatten();
             everygraph_host::document::typed(&mut doc, nodes.map(|(k, v)| (k.as_str(), v.clone())));
             let document = doc.to_string();
             info.set_item("plan", &document)?;
@@ -599,8 +604,13 @@ impl Graph {
     /// The operation `name` of the registry with `params`, each a value of its type
     /// there: a node by its dense id, a choice by its name, `None` for a value left
     /// unset. With `rows`, the rows of those dense ids, in that order; `None` among them
-    /// gives a row of nulls.
+    /// gives a row of nulls. `typed` holds each node parameter as the caller gave it, as
+    /// a JSON object: the plan shows those.
     #[pyo3(signature = (name, params, run, on_event, rows=None, typed=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a call as Python gives it: the operation, its values, how it runs, its events, its rows and its nodes as typed"
+    )]
     fn run<'py>(
         &self,
         py: Python<'py>,

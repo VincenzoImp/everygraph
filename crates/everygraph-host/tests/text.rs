@@ -33,7 +33,7 @@ fn read(text: &str) -> (u128, u128, usize) {
     let n: u128 = digits.parse().unwrap_or_else(|_| panic!("{text:?}"));
     let digit = scale / 10_u128.pow(decimals);
     // The 0 that ends a whole figure from 100 is not significant: its step is the tens.
-    let step = if decimals == 0 && unit > 0 && n % 10 == 0 && n >= 100 {
+    let step = if decimals == 0 && unit > 0 && n.is_multiple_of(10) && n >= 100 {
         digit * 10
     } else {
         digit
@@ -65,13 +65,19 @@ fn check(bytes: u64, text: &str, decimal_below: u128, digits: u32) -> u128 {
         return printed;
     }
     // At most the significant digits of the format, the last unit aside.
-    assert!(last || significant(printed, step) <= digits, "{bytes} as {text:?}");
+    assert!(
+        last || significant(printed, step) <= digits,
+        "{bytes} as {text:?}"
+    );
     // The figure stays below 1000 of its unit, and in the unit below, rounded at the
     // coarsest step a figure there has, it would not.
     assert!(last || printed < 1000 * scale, "{bytes} as {text:?}");
     let below = scale / 1000;
     let coarsest = below * 10_u128.pow(3 - digits);
-    assert!(round(bytes, coarsest) >= 1000 * below, "{bytes} as {text:?}");
+    assert!(
+        round(bytes, coarsest) >= 1000 * below,
+        "{bytes} as {text:?}"
+    );
     // One decimal exactly while the rounded figure stays below `decimal_below`.
     let decimal = round(bytes * 10, scale) < decimal_below * 10 * scale;
     assert_eq!(step * 10 == scale, decimal, "{bytes} as {text:?}");
@@ -121,7 +127,9 @@ fn sizes_keep_the_contract_at_every_boundary() {
     values.extend(sweep());
     values.sort_unstable();
     values.dedup();
-    for (format, decimal_below, digits) in [(size as fn(u64) -> String, 100, 3), (rough_size, 10, 2)] {
+    for (format, decimal_below, digits) in
+        [(size as fn(u64) -> String, 100, 3), (rough_size, 10, 2)]
+    {
         let mut last = 0;
         for &bytes in &values {
             let printed = check(bytes, &format(bytes), decimal_below, digits);

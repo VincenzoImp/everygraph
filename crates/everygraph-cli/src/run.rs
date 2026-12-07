@@ -527,7 +527,9 @@ fn dry_run(plan: &Plan, args: &Args) -> u8 {
     };
     let mut document = everygraph_host::document::plan(plan);
     let typed = args.asked.nodes.iter().map(|(name, text)| {
-        let node = text.parse::<u64>().map_or_else(|_| Value::from(text.as_str()), Value::from);
+        let node = text
+            .parse::<u64>()
+            .map_or_else(|_| Value::from(text.as_str()), Value::from);
         (*name, node)
     });
     everygraph_host::document::typed(&mut document, typed);

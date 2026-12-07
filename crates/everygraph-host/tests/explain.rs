@@ -631,7 +631,10 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
     // On the command line the refusal that follows the plan gives the ways.
     let command = text(&p, Surface::Command);
     assert!(!command.contains("Ways forward"), "{command}");
-    assert!(command.ends_with("reads: ranking default read-ahead"), "{command}");
+    assert!(
+        command.ends_with("reads: ranking default read-ahead"),
+        "{command}"
+    );
     let pagerank = plan("pagerank", &orkut(), Some(400 * MB), Some(100 * MB));
     let r = refusal(&pagerank);
     assert_eq!(r["message"], "Not enough memory for this step.");
@@ -865,7 +868,7 @@ Plan for grouping() on com-orkut.eg
     assert_eq!(
         shape(&text(&communities, Surface::Python)),
         shape(
-        "\
+            "\
 Plan for communities() on com-orkut.eg
   fits     peak 10.1 GB of 39.9 GB budget (default)
   plan     in memory — the graph fits the memory budget
@@ -1219,8 +1222,14 @@ fn the_forms_of_section_10() {
         "  fits     peak # of # budget (EVERYGRAPH_MEMORY)"
     );
     let graph = at(Origin::Graph);
-    assert_eq!(fits(&graph, Some("eg.open")), "  fits     peak # of # budget (eg.open)");
-    assert_eq!(fits(&graph, Some("eg.read")), "  fits     peak # of # budget (eg.read)");
+    assert_eq!(
+        fits(&graph, Some("eg.open")),
+        "  fits     peak # of # budget (eg.open)"
+    );
+    assert_eq!(
+        fits(&graph, Some("eg.read")),
+        "  fits     peak # of # budget (eg.read)"
+    );
     assert_eq!(
         hidden(&explain(&environment, Surface::Command, true, None))
             .lines()
@@ -1244,8 +1253,14 @@ fn the_forms_of_section_10() {
         let found = forced_text.lines().find(|l| l.starts_with(label));
         found.unwrap().to_owned()
     };
-    assert_eq!(line("  plan "), "  plan     edges on disk, read in passes — forced");
-    assert_eq!(line("  threads "), "  threads  4, forced · reads: ranking read in order");
+    assert_eq!(
+        line("  plan "),
+        "  plan     edges on disk, read in passes — forced"
+    );
+    assert_eq!(
+        line("  threads "),
+        "  threads  4, forced · reads: ranking read in order"
+    );
 
     let damped = declared::RANKING
         .call([("damping", Arg::Real(0.9))])
@@ -1253,9 +1268,15 @@ fn the_forms_of_section_10() {
     let headline = |call: &Call, graph: &Graph| {
         let p = planner::plan(call, graph, &machine(None), &Request::default()).unwrap();
         let text = text(&p, Surface::Python);
-        text.lines().take_while(|l| !l.starts_with("  fits")).collect::<Vec<_>>().join("\n")
+        text.lines()
+            .take_while(|l| !l.starts_with("  fits"))
+            .collect::<Vec<_>>()
+            .join("\n")
     };
-    assert_eq!(headline(&damped, &orkut()), "Plan for ranking() on com-orkut.eg — damping 0.9");
+    assert_eq!(
+        headline(&damped, &orkut()),
+        "Plan for ranking() on com-orkut.eg — damping 0.9"
+    );
     let mut named = orkut();
     named.path = Some("graphs/com-orkut-with-a-name-long-enough-to-pass-the-width.eg".into());
     let both = declared::RANKING
@@ -1293,24 +1314,33 @@ fn the_forms_of_section_10() {
         {"name": "kcore", "advice": "will_need"},
     ]);
     let long = shown(&doc, None);
-    assert!(long.contains(
-        "  plan     edges on disk, read in passes — the graph is 0.1× the memory budget,
+    assert!(
+        long.contains(
+            "  plan     edges on disk, read in passes — the graph is 0.1× the memory budget,
            and the state leaves 1.9 MB of it
 "
-    ), "{long}");
-    assert!(long.contains(
-        "
+        ),
+        "{long}"
+    );
+    assert!(
+        long.contains(
+            "
   1  keep per-node state                memory  1.6 MB
   2  merge both directions into memory  memory  2.8 MB
      once, kept for later calls
   3  peel cores                         memory  1.2 MB  2 passes
   4  write the result                   disk         —
 "
-    ), "{long}");
-    assert!(long.ends_with(
-        "  threads  16 · reads: transposing read in order, merging read in order,
+        ),
+        "{long}"
+    );
+    assert!(
+        long.ends_with(
+            "  threads  16 · reads: transposing read in order, merging read in order,
                        kcore read-ahead asked"
-    ), "{long}");
+        ),
+        "{long}"
+    );
     assert!(long.lines().all(|l| l.chars().count() <= 80), "{long}");
 
     // § 10.13: the nodes of the largest component, from a kept `components()`.
@@ -1321,7 +1351,10 @@ fn the_forms_of_section_10() {
     });
     let p = planner::plan(&ranking(), &road, &machine(None), &Request::default()).unwrap();
     let road_text = text(&p, Surface::Python);
-    let known: Vec<&str> = road_text.lines().filter(|l| l.starts_with("  known")).collect();
+    let known: Vec<&str> = road_text
+        .lines()
+        .filter(|l| l.starts_with("  known"))
+        .collect();
     assert_eq!(
         known,
         ["  known    largest component 1,957,027 nodes (99.58%), from components()"]
@@ -1335,18 +1368,33 @@ fn the_forms_of_section_10() {
 #[test]
 fn a_plan_without_a_bound_shows_its_stages() {
     let strong = everygraph_engine::call("components", vec![("strong", Arg::Bool(true))]).unwrap();
-    let epinions = file("soc-epinions1.eg", (75_879, 508_837, 3_044), 1_800_000, true);
+    let epinions = file(
+        "soc-epinions1.eg",
+        (75_879, 508_837, 3_044),
+        1_800_000,
+        true,
+    );
     let p = planner::plan(&strong, &epinions, &machine(None), &Request::default()).unwrap();
     let text = text(&p, Surface::Python);
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines[0], "Plan for components() on soc-epinions1.eg — strong", "{text}");
+    assert_eq!(
+        lines[0], "Plan for components() on soc-epinions1.eg — strong",
+        "{text}"
+    );
     assert_eq!(
         hidden(lines[1]),
         "  fits     peak at least # of # budget (default): no bound"
     );
     let stage = lines.iter().find(|l| l.contains("at its peak")).unwrap();
     assert!(hidden(stage).ends_with("at least #"), "{text}");
-    let unbounded = lines.iter().find(|l| l.ends_with("no bound") && l.starts_with("      "));
+    let unbounded = lines
+        .iter()
+        .find(|l| l.ends_with("no bound") && l.starts_with("      "));
     assert!(unbounded.is_some(), "{text}");
-    assert!(lines.iter().any(|l| l.starts_with("  why      75,879 nodes × ")), "{text}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("  why      75,879 nodes × ")),
+        "{text}"
+    );
 }

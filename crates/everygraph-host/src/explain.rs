@@ -340,7 +340,9 @@ impl Doc<'_> {
             (Some("argument"), Surface::Command) => " (--memory)".to_owned(),
             (Some("argument"), Surface::Python) => " (memory=)".to_owned(),
             (Some("environment"), _) => " (EVERYGRAPH_MEMORY)".to_owned(),
-            (Some("graph"), _) => self.given_in.map_or_else(String::new, |at| format!(" ({at})")),
+            (Some("graph"), _) => self
+                .given_in
+                .map_or_else(String::new, |at| format!(" ({at})")),
             _ => String::new(),
         }
     }
