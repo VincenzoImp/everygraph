@@ -539,12 +539,22 @@ fn a_build_below_its_least_is_refused_before_its_first_read() {
                         .unwrap();
                 let built = par::with_threads(threads(cores), || {
                     let sink = MemorySource::new(Vec::new());
-                    build(&reader, plan.options(), &memory, &MemoryScratch, sink, &checkpoint)
-                        .map(|_| ())
+                    build(
+                        &reader,
+                        plan.options(),
+                        &memory,
+                        &MemoryScratch,
+                        sink,
+                        &checkpoint,
+                    )
+                    .map(|_| ())
                 })
                 .unwrap();
                 let what = format!("{rows} rows, {cores} threads at {budget} of {least}");
-                assert!(matches!(built, Err(BuildError::Budget(_))), "{what}: {built:?}");
+                assert!(
+                    matches!(built, Err(BuildError::Budget(_))),
+                    "{what}: {built:?}"
+                );
                 assert!(begun.0.lock().unwrap().is_empty(), "{what}");
                 assert_eq!(claim.peak(), 0, "{what}");
                 assert_eq!(checkpoint.refusal(), plan.refusal(), "{what}");
@@ -1528,12 +1538,18 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
     let within = on_one(None, least, Note::LeastOnOne(least));
     // Not forced, the threads fall to the most that fit: none below the least on one
     // thread, one at that least, and all four at the least for all of them.
-    assert_eq!(plan(&input, 4, least - 1, None).refusal(), plan(&input, 4, least - 1, Some(4)).refusal());
+    assert_eq!(
+        plan(&input, 4, least - 1, None).refusal(),
+        plan(&input, 4, least - 1, Some(4)).refusal()
+    );
     for (given, most) in [(least, 1), (all - 1, 3), (all, 4)] {
         let fits = plan(&input, 4, given, None);
         assert!(fits.fits(), "{given}");
         let t = fits.threads().get();
-        assert!(t >= most && (t == 4 || !plan(&input, 4, given, Some(t + 1)).fits()), "{given}: {t}");
+        assert!(
+            t >= most && (t == 4 || !plan(&input, 4, given, Some(t + 1)).fits()),
+            "{given}: {t}"
+        );
     }
     // On one thread: its least, the one way.
     let one = refused(&input, 1, least - 1, None);

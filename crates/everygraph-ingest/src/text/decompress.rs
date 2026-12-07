@@ -126,8 +126,7 @@ fn zstd_decoder_upto(source: &impl ByteSource, upto: u64) -> Result<u64, FrameEr
     while at < source.len() && out < upto {
         let start = at;
         let enough = |d: Decoded| {
-            out.saturating_add(d.least) >= upto
-                && window(source, start).is_ok_and(|w| d.most >= w)
+            out.saturating_add(d.least) >= upto && window(source, start).is_ok_and(|w| d.most >= w)
         };
         match walk_frame(source, at, u64::MAX, enough)? {
             (Frame::Skippable(end), _) => at = end,
@@ -651,7 +650,11 @@ mod tests {
         let upto = (2 << 20) + 1;
         let most = zstd_decoder_upto(&source, upto).unwrap();
         let furthest = source.1.load(Ordering::Relaxed);
-        assert!(furthest < source.len() / 2, "{furthest} of {}", source.len());
+        assert!(
+            furthest < source.len() / 2,
+            "{furthest} of {}",
+            source.len()
+        );
         let whole = walk_frame(&source, 0, u64::MAX, |_| false).unwrap().1;
         let window = window(&source, 0).unwrap();
         assert_eq!(most, zstd_decoder(window, whole.most));

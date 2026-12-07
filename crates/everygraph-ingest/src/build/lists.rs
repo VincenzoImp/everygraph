@@ -18,9 +18,9 @@ use super::columns::{self, Item, Out, Stored};
 use super::fill::{self, Resident};
 use super::finish::{Finish, Multiplicities, Output, PairCounts, finish_round, multiplicities};
 use super::layout::{Costs, Layout, Work, finish_bytes};
-use super::transpose::in_costs;
 use super::needs::{Cut, Held, MappedRows, Shape, Sizes};
 use super::rows::{BlockCounts, Ends, ItemCounts, Items, each_block};
+use super::transpose::in_costs;
 use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, Tuning, widen};
 use crate::ids::{Scratch, Working};
 

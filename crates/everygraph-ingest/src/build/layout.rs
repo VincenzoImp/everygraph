@@ -499,7 +499,16 @@ mod tests {
                 rounding: Rounding::NONE,
             };
             let costs = Costs::of::<u32>(false, 1);
-            Layout::cut([1_u32; 4].into_iter(), 4, 1, work, (false, costs), &tuning, 1).unwrap()
+            Layout::cut(
+                [1_u32; 4].into_iter(),
+                4,
+                1,
+                work,
+                (false, costs),
+                &tuning,
+                1,
+            )
+            .unwrap()
         };
         let room = room_for(digest);
         let refused = cut(room - 1).checked().unwrap_err();

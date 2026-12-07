@@ -844,7 +844,10 @@ impl ItemCounts {
                 .targets
                 .get(v / 64)
                 .is_some_and(|w| w.load(Ordering::Relaxed) >> (v % 64) & 1 == 1)
-                || self.into.get(v).is_some_and(|c| c.load(Ordering::Relaxed) > 0);
+                || self
+                    .into
+                    .get(v)
+                    .is_some_and(|c| c.load(Ordering::Relaxed) > 0);
             isolates += u64::from(c.load(Ordering::Relaxed) == 0 && !target);
         }
         isolates
