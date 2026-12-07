@@ -1734,7 +1734,7 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
         let ((resident, working), (at_most, bounds)) = (exact[0].needs(), bound[0].needs());
         assert_eq!(
             working.collecting,
-            held + passes.collecting - build::SKETCH_BYTES
+            held.filled + passes.collecting - build::SKETCH_BYTES
         );
         assert!(resident <= at_most, "{step}: {resident} > {at_most}");
         assert!(working.collecting <= bounds.collecting, "{step}");
@@ -1750,7 +1750,7 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
         let (failed, ..) = build(&keys, small, passes.collecting, |_| false);
         assert!(
             matches!(&failed, Err(DictionaryError::Budget(e))
-                if e.purpose == "id dictionary dense bitmap" && e.needed >= held),
+                if e.purpose == "id dictionary dense bitmap" && e.needed >= held.filled),
             "{step}: {failed:?}"
         );
         let mut ends = keys;

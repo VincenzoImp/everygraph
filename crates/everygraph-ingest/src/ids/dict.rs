@@ -12,7 +12,7 @@ use super::build::{
     READ_PIECE, Sampled, Working, bitmap_least, for_each_record_chunk, hashed_least,
     hashed_resident,
 };
-use super::dense::{DenseBits, RankBitmap};
+use super::dense::{DenseBits, RankBitmap, SetBytes};
 use super::hash::{KeyHash, index};
 use super::kind::{
     ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
@@ -431,9 +431,9 @@ pub(crate) fn resident_least(keys: u64, largest: Option<u64>, all: bool) -> u64 
     }
 }
 
-/// Bytes the bitmap of integer keys holds with the keys `sorted`, each below 2^32, in
+/// Bytes the set of integer keys holds with the keys `sorted`, each below 2^32, in
 /// increasing order ([`DenseBits::bytes_holding`]).
-pub(crate) fn bitmap_tried(sorted: &[u64]) -> u64 {
+pub(crate) fn bitmap_tried(sorted: &[u64]) -> SetBytes {
     let containers = sorted.chunk_by(|a, b| a >> 16 == b >> 16);
     DenseBits::bytes_holding(containers.map(|keys| {
         let distinct = 1 + keys.windows(2).filter(|w| w[0] != w[1]).count();
@@ -444,21 +444,21 @@ pub(crate) fn bitmap_tried(sorted: &[u64]) -> u64 {
 /// What building a dictionary needs at the least ([`bitmap_least`], [`hashed_least`]),
 /// for keys of `lengths`, the largest `largest` if they are integers the bitmap holds,
 /// and no other keys if `all`; the hashed form in `layout`. Integer keys are collected in
-/// a bitmap first, which holds `tried` bytes with the keys counted: the dense form,
-/// where the dense rule keeps it; else the hashed form, built while the bitmap is still
-/// held. When a key the bitmap cannot hold ends it, it is given back before the hashed
-/// form is collected.
+/// a set first, which holds `tried` with the keys counted: the dense form, where the
+/// dense rule keeps it; else the hashed form, built while the set is still held. When a
+/// key the set cannot hold ends it, it is given back before the hashed form is
+/// collected.
 pub(crate) fn working_for(
     lengths: &KeyLengths,
     largest: Option<u64>,
-    tried: u64,
+    tried: SetBytes,
     all: bool,
     layout: Layout,
 ) -> Working {
     let hashed = hashed_least(lengths, Sampled::Unknown, layout, false);
     let Some(max) = largest.and_then(|m| u32::try_from(m).ok()) else {
         return Working {
-            collecting: hashed.collecting + tried,
+            collecting: hashed.collecting + tried.filled,
             ..hashed
         };
     };

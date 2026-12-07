@@ -19,7 +19,7 @@ use everygraph_core::{
     ByteSource, InsufficientBudget, MemoryAccountant, Pages, par, usize_of, widen,
 };
 
-use super::dense::{DenseBits, PURPOSE as BITMAP, RankBitmap};
+use super::dense::{DenseBits, PURPOSE as BITMAP, RankBitmap, SetBytes, Settled};
 use super::dict::{Dictionary, Header, Repr, SectionWriters};
 use super::hash::{FINE, FINE_BITS, KeyHash, index, top_bits};
 use super::kind::{
@@ -80,12 +80,13 @@ pub(crate) struct Working {
 }
 
 impl Working {
-    /// These needs of a hashed form whose keys come from a bitmap of `held` bytes, which
-    /// took `collecting` while the blocks were read and is held while the form is built.
-    pub(crate) fn after(self, collecting: u64, held: u64) -> Self {
+    /// These needs of a hashed form whose keys come from the set `held`, which took
+    /// `collecting` while the blocks were read and is held, settled, while the form is
+    /// built.
+    pub(crate) fn after(self, collecting: u64, held: SetBytes) -> Self {
         Self {
             collecting,
-            building: held + self.building,
+            building: held.settled + self.building,
         }
     }
 }
@@ -155,11 +156,12 @@ pub(crate) fn hashed_resident(keys: u64, bits: Option<u32>) -> u64 {
 }
 
 /// What [`build_dictionary`] needs at the least for integer keys from 0 kept in a bitmap,
-/// the largest `largest`, collected in a set of `held` bytes ([`DenseBits::bytes`]).
-pub(crate) fn bitmap_least(held: u64, largest: u32) -> Working {
+/// the largest `largest`, collected in the set `held`: the rank bitmap is a copy of the
+/// set once it is settled.
+pub(crate) fn bitmap_least(held: SetBytes, largest: u32) -> Working {
     Working {
-        collecting: held + WORKER_BASE,
-        building: held + RankBitmap::bytes(DenseBits::words_through(largest)),
+        collecting: held.filled + WORKER_BASE,
+        building: held.settled + RankBitmap::bytes(DenseBits::words_through(largest)),
     }
 }
 
@@ -1411,7 +1413,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             sample,
             _sample_memory: sample_memory,
             sketch,
-            dense: self.dense,
+            dense: self.dense.map(DenseBits::settle),
             invalid,
         })
     }
@@ -1572,7 +1574,7 @@ pub struct Distinct<'a, Sc: Scratch> {
     _sample_memory: Reservation<'a>,
     /// The sketch of the distinct keys and its memory, until the build begins.
     sketch: (KeySketch, Reservation<'a>),
-    dense: Option<DenseBits<'a>>,
+    dense: Option<Settled<'a>>,
     invalid: InvalidKeys,
 }
 
@@ -1612,13 +1614,13 @@ pub struct Collected {
 #[derive(Clone, Copy, Debug)]
 enum Form {
     /// Integer keys the bitmap holds, the largest `largest`: kept as a rank bitmap where
-    /// the dense rule keeps it, else hashed, its passes sized by `sample`. The bitmap
-    /// holds `held` bytes; `None` when the budget refused it while the keys were read,
-    /// and they were counted without it: then it holds what that many keys can take at
-    /// the most ([`DenseBits::bytes_at_most`]).
+    /// the dense rule keeps it, else hashed, its passes sized by `sample`. Their set
+    /// holds `held`; `None` when the budget refused it while the keys were read, and
+    /// they were counted without it: then it holds what that many keys can take at the
+    /// most ([`DenseBits::bytes_at_most`]).
     Dense {
         largest: Option<u32>,
-        held: Option<u64>,
+        held: Option<SetBytes>,
         sample: Sampled,
     },
     /// Hashed, its passes sized by `sample`.
@@ -1742,7 +1744,8 @@ impl Collected {
             } => {
                 let max = largest.unwrap_or(0);
                 let counted = held.is_some();
-                let held = held.unwrap_or_else(|| DenseBits::bytes_at_most(keys, max));
+                let held =
+                    held.unwrap_or_else(|| SetBytes::at_most(DenseBits::bytes_at_most(keys, max)));
                 let kept = (
                     RankBitmap::bytes(DenseBits::words_through(max)),
                     bitmap_least(held, max),
@@ -1838,7 +1841,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
                 layout: self.layout,
                 form: Form::Dense {
                     largest,
-                    held: Some(dense.bytes()),
+                    held: Some(dense.held()),
                     sample,
                 },
             };
@@ -2335,7 +2338,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         accountant: &'a dyn MemoryAccountant,
         scratch: &'a Sc,
         invalid: InvalidKeys,
-        bits: &DenseBits<'a>,
+        bits: &Settled<'a>,
     ) -> Result<Dictionary<'a, Sc::Source>, DictionaryError> {
         let options = BuildOptions {
             order: IdOrder::SortedKey,
@@ -2375,7 +2378,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
 
 /// How many keys of `bits`, normalized from `base`, the sample of their hashed form with
 /// `seed` holds ([`SAMPLE_BITS`]).
-fn sampled(bits: &DenseBits<'_>, base: u64, seed: u64) -> u64 {
+fn sampled(bits: &Settled<'_>, base: u64, seed: u64) -> u64 {
     let grain = NonZeroUsize::new(64).expect("non-zero");
     let sampled = AtomicU64::new(0);
     par::for_each_range(DenseBits::CONTAINERS, grain, |r| {

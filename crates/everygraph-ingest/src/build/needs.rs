@@ -18,7 +18,7 @@ use super::lists::{INDEX_BYTES, batch_bytes, list_buffers};
 use super::rows::{ItemCounts, cache_bytes_per_row, keeps_rows};
 use super::{BuildOptions, SLACK_SHIFT, TUNING, Tuning};
 use crate::ids::{
-    Collected, KeyKind, KeyLengths, Working, bitmap_limit, bitmap_tried, resident_least,
+    Collected, KeyKind, KeyLengths, SetBytes, Working, bitmap_limit, bitmap_tried, resident_least,
     working_for,
 };
 use crate::text::{IdType, Ids, TextError, TextReader};
@@ -51,10 +51,10 @@ pub struct Sample {
     /// bitmap of integer identifiers holds: from 0, below 2^32 and below 64 per
     /// identifier the input's text can hold.
     pub largest: Option<u64>,
-    /// Bytes the build's bitmap of integer identifiers holds with the ones sampled that
-    /// it can hold, which it reads until one it cannot hold ends it. 0 for text
+    /// Bytes the build's set of integer identifiers holds with the ones sampled that it
+    /// can hold, which it reads until one it cannot hold ends it. None for text
     /// identifiers.
-    pub bitmap: u64,
+    pub(crate) bitmap: SetBytes,
     /// The lengths of the input's distinct identifiers, normalized (integers 8 bytes), as
     /// those of the rows sampled give them for [`nodes`](Self::nodes).
     pub(crate) lengths: KeyLengths,
@@ -76,7 +76,7 @@ impl Sample {
             distinct: 0,
             nodes: 0,
             largest: None,
-            bitmap: 0,
+            bitmap: SetBytes::default(),
             lengths: KeyLengths::default(),
         }
     }
@@ -164,7 +164,7 @@ impl Sample {
             IdType::String => {
                 let mut lengths = KeyLengths::default();
                 let distinct = frequencies(&mut keys, &mut [], |&h| lengths.add(h & LENGTH));
-                (distinct, None, 0, lengths)
+                (distinct, None, SetBytes::default(), lengths)
             }
             IdType::Signed => {
                 let distinct = frequencies(&mut keys, &mut [], |_| {});
@@ -600,7 +600,11 @@ fn staged(
     let beside = digests + resident + shape.reading(threads, sizes) + counts;
     let mapped = shape.mapped(sizes, ledger.saturating_sub(beside));
     // Only integer identifiers are first collected in a bitmap.
-    let tried = if integers { sample.bitmap } else { 0 };
+    let tried = if integers {
+        sample.bitmap
+    } else {
+        SetBytes::default()
+    };
     let read = shape.sets(threads).saturating_mul(shape.set(0));
     let (read, working) = match found {
         // The blocks read are given back. The dictionary's working set is no less than

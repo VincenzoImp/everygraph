@@ -193,6 +193,7 @@ pub use build::{
     Worker, build_dictionary,
 };
 pub(crate) use build::{Working, bitmap_limit};
+pub(crate) use dense::SetBytes;
 pub use dict::{Dictionary, SECTION_NAMES};
 pub(crate) use dict::{bitmap_tried, resident_least, working_for};
 pub use kind::{ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
