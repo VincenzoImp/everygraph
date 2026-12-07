@@ -264,9 +264,14 @@ fn ingest_plan(
         sample,
         options: BuildOptions::new(graph, threads),
     };
+    // Exactly these threads, whose reserve the ledger of a run leaves out.
     let request = planner::Request {
         threads: Some((threads, planner::Origin::Argument)),
         memory: budget.map(|b| (b, planner::Origin::Argument)),
+        force: planner::Force {
+            threads: Some(threads),
+            ..planner::Force::default()
+        },
         ..planner::Request::default()
     };
     let unknown = planner::Machine {
