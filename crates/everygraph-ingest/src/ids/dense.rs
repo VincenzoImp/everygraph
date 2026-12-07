@@ -567,56 +567,104 @@ mod tests {
     /// A set filled from threads holds the keys given, once each, in the bytes its keys
     /// alone give, within their bound, and never reserved more; its words are those of a
     /// plain bitmap, and rank and select are inverse over them. Every thread sets every
-    /// key, from another place of the order: a table at its last key is raced for.
+    /// key: a table at its last key is raced for, 200 times for each of the small sets.
     #[test]
     fn a_set_filled_from_threads_holds_its_keys_in_the_bytes_they_give() {
         let threads = std::num::NonZeroUsize::new(8).unwrap();
-        for (keys, round) in key_sets().into_iter().zip(0..) {
-            let budget = Budget::new(1 << 30);
-            let bits = DenseBits::new(&budget).unwrap();
-            let grain = std::num::NonZeroUsize::MIN;
-            everygraph_core::par::with_threads(threads, || {
-                everygraph_core::par::for_each_range(threads.get(), grain, |r| {
-                    let from = (r.start * keys.len() / threads + round) % keys.len().max(1);
-                    for &k in keys[from..].iter().chain(&keys[..from]) {
-                        bits.set(k).unwrap();
-                    }
-                });
-            })
-            .unwrap();
-            let mut sorted = keys.clone();
-            sorted.sort_unstable();
-            sorted.dedup();
-            let (n, max) = (widen(sorted.len()), sorted.last().copied());
-            assert_eq!(bits.count_and_max(), (n, max));
-            let held = DenseBits::bytes_holding(containers(&sorted));
-            assert_eq!(bits.bytes(), held);
-            assert_eq!(budget.limit() - budget.available(), held);
-            assert_eq!(budget.peak(), held);
-            assert!(held <= DenseBits::bytes_at_most(n, max.unwrap_or(0)));
+        let rounds = |keys: &[u32]| if keys.len() < 1_000 { 200 } else { 1 };
+        let cases = key_sets();
+        let cases = cases
+            .iter()
+            .flat_map(|keys| (0..rounds(keys)).map(move |r| (keys, r)));
+        everygraph_core::par::with_threads(threads, || cases.for_each(filled)).unwrap();
+    }
+
+    /// Fills a set with `keys` from 8 threads at once, each from another place of the
+    /// order in an even `round` and all from one place in an odd one, and checks what it
+    /// holds; in round 0, its keys and words too.
+    fn filled((keys, round): (&Vec<u32>, usize)) {
+        let threads = 8;
+        let budget = Budget::new(1 << 30);
+        let bits = DenseBits::new(&budget).unwrap();
+        let together = std::sync::Barrier::new(threads);
+        everygraph_core::par::for_each_range(threads, std::num::NonZeroUsize::MIN, |r| {
+            together.wait();
+            let apart = (round + 1) % 2 * r.start * keys.len() / threads;
+            let from = (apart + round) % keys.len().max(1);
+            for &k in keys[from..].iter().chain(&keys[..from]) {
+                bits.set(k).unwrap();
+            }
+        });
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let (n, max) = (widen(sorted.len()), sorted.last().copied());
+        assert_eq!(bits.count_and_max(), (n, max));
+        let held = DenseBits::bytes_holding(containers(&sorted));
+        assert_eq!(bits.bytes(), held);
+        assert_eq!(budget.limit() - budget.available(), held);
+        assert_eq!(budget.peak(), held);
+        assert!(held <= DenseBits::bytes_at_most(n, max.unwrap_or(0)));
+        // The words once for each set: they span the keys far above.
+        if round > 0 {
+            return;
+        }
+        let mut seen = Vec::new();
+        bits.for_each_key(0..DenseBits::CONTAINERS, |k| {
+            seen.push(k);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, sorted);
+        assert_eq!(bits.word_len(), max.map_or(0, DenseBits::words_through));
+        let words = bits.into_words();
+        assert_eq!(
+            DenseBits::bytes_holding(DenseBits::containers_of(&words)),
+            held
+        );
+        let rb = RankBitmap::new(words).unwrap();
+        assert_eq!(rb.len(), u32::try_from(sorted.len()).unwrap());
+        for (r, &k) in sorted.iter().enumerate() {
+            let r = u32::try_from(r).unwrap();
+            assert_eq!(rb.rank(k), Some(r));
+            assert_eq!(rb.select(r), Some(k));
+        }
+        assert_eq!(rb.select(rb.len()), None);
+        assert_eq!(rb.rank(u32::MAX), None);
+    }
+
+    /// A bitmap is made empty beside a full table: the keys of the table that are not
+    /// set again are in the set when it is read, counted once each.
+    #[test]
+    fn a_bitmap_has_the_keys_of_its_table_when_the_set_is_read() {
+        let keys: Vec<u32> = (0..=u32::try_from(TABLE_KEYS).unwrap())
+            .map(|i| i * 600)
+            .collect();
+        let read = |bits: &DenseBits<'_>| {
             let mut seen = Vec::new();
-            bits.for_each_key(0..DenseBits::CONTAINERS, |k| {
+            bits.for_each_key(0..1, |k| {
                 seen.push(k);
                 Ok(())
             })
             .unwrap();
-            assert_eq!(seen, sorted);
-            assert_eq!(bits.word_len(), max.map_or(0, DenseBits::words_through));
-            let words = bits.into_words();
-            assert_eq!(
-                DenseBits::bytes_holding(DenseBits::containers_of(&words)),
-                held
-            );
-            let rb = RankBitmap::new(words).unwrap();
-            assert_eq!(rb.len(), u32::try_from(sorted.len()).unwrap());
-            for (r, &k) in sorted.iter().enumerate() {
-                let r = u32::try_from(r).unwrap();
-                assert_eq!(rb.rank(k), Some(r));
-                assert_eq!(rb.select(r), Some(k));
+            seen
+        };
+        let budget = Budget::new(1 << 20);
+        for counted_first in [true, false] {
+            let bits = DenseBits::new(&budget).unwrap();
+            keys.iter().for_each(|&k| bits.set(k).unwrap());
+            assert_eq!(bits.bytes(), DenseBits::bytes_holding([(0, keys.len())]));
+            let all = (widen(keys.len()), keys.last().copied());
+            if counted_first {
+                assert_eq!(bits.count_and_max(), all);
             }
-            assert_eq!(rb.select(rb.len()), None);
-            assert_eq!(rb.rank(u32::MAX), None);
+            assert_eq!(read(&bits), keys);
+            assert_eq!(bits.count_and_max(), all);
         }
+        let bits = DenseBits::new(&budget).unwrap();
+        keys.iter().for_each(|&k| bits.set(k).unwrap());
+        let ones: u32 = bits.into_words().iter().map(|w| w.count_ones()).sum();
+        assert_eq!(index(u64::from(ones)), keys.len());
     }
 
     /// A table holds every key of a range up to its most, the key 0 and the key 1 apart,
