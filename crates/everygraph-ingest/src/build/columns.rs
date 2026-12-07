@@ -286,6 +286,33 @@ impl Out {
     }
 }
 
+/// Rows of a column a digest reads at a time (`everygraph_format::columns`, the check of
+/// its values).
+const DIGEST_ROWS: u64 = 8192;
+
+/// What the digest of a column whose layout section takes `layout` bytes holds
+/// (`identity::compute`): the section read and parsed, twice its bytes, then the values
+/// of [`DIGEST_ROWS`] rows of 8 bytes, their validity bits, and 16 bytes for the
+/// smallest blocks of those buffers.
+pub(super) fn digest_bytes(layout: u64) -> u64 {
+    2 * layout + DIGEST_ROWS * 8 + DIGEST_ROWS / 8 + 16
+}
+
+/// The most the digest of one of `columns` holds ([`digest_bytes`]) when each has at
+/// most `rows` rows: its layout section is a header of 80 bytes, its name padded to 8
+/// bytes, and 40 bytes a batch (`docs/spec/eg-columns.md` § 4). The digests are made one
+/// column at a time.
+pub(super) fn digests_bytes(columns: &[Out], rows: u64) -> u64 {
+    columns
+        .iter()
+        .map(|c| {
+            let batches = rows.div_ceil(c.ty().default_batch_rows());
+            digest_bytes(80 + widen(c.name.len().next_multiple_of(8)) + 40 * batches)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// The columns stored for the weight and time columns of `layout` under `duplicates`,
 /// and the `edges` of `duplicates="sum"` (`docs/spec/eg-columns.md` § 6;
 /// `docs/spec/graph-semantics.md` § 2.4). Text gives `float64` weights and times in

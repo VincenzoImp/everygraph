@@ -532,18 +532,37 @@ impl Plan {
     }
 
     /// Parses `text`, whole lines the last of which may lack its line end, then counts
-    /// `overlong` as one more line, too long to have been read whole.
-    pub(super) fn parse(&self, text: &[u8], overlong: Option<&[u8]>) -> Partial {
-        // A row per line at most, and no column of strings longer than the text: room
-        // for all, so that no buffer grows.
-        let lines = text.iter().filter(|&&b| b == b'\n').count() + 1;
-        let mut part = Partial::new(self.empty_batch(lines, text.len()), lines);
-        let parsed = self.parse_lines(text, &mut part);
-        debug_assert_eq!(parsed, text.len(), "the batch has room for every line");
-        if let Some(text) = overlong {
-            self.overlong(&mut part, text);
+    /// `overlong` as one more line, too long to have been read whole; gives each part to
+    /// `each`, in order, a batch of at most `most` rows each.
+    pub(super) fn parse(
+        &self,
+        text: &[u8],
+        overlong: Option<&[u8]>,
+        most: usize,
+        mut each: impl FnMut(Partial),
+    ) {
+        // A row per line that holds a byte at most, and no column of strings longer than
+        // the text: no buffer grows. Blank lines hold no row, so text of line ends alone
+        // (a few bytes of a compressed input) reserves none.
+        let lines = text
+            .split(|&b| b == b'\n')
+            .filter(|line| !matches!(line, [] | [b'\r']))
+            .count();
+        let room = lines.clamp(1, most.max(1));
+        let mut at = 0;
+        loop {
+            let rest = &text[at..];
+            let mut part = Partial::new(self.empty_batch(room, rest.len()), room);
+            at += self.parse_lines(rest, &mut part);
+            if at == text.len() {
+                if let Some(text) = overlong {
+                    self.overlong(&mut part, text);
+                }
+                each(part);
+                return;
+            }
+            each(part);
         }
-        part
     }
 
     /// Parses the whole lines of `text` into `part`, the last of which may lack its line

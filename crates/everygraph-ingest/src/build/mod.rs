@@ -272,6 +272,18 @@ pub trait Progress: Sync {
     /// that takes each event as it is sent has nothing to do.
     fn settle(&self) {}
 
+    /// The build starts a part: it has reserved nothing for it and read nothing of its
+    /// input. Called before [`keys`] reads the input, and again before [`lists`] does,
+    /// whose keys may come from another run.
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the build's plan does not fit its budget: the build
+    /// ends with [`BuildError::Budget`] before any work.
+    fn admit(&self) -> Result<(), InsufficientBudget> {
+        Ok(())
+    }
+
     /// The build has read its input and collected its distinct identifiers, its first
     /// checkpoint (`docs/ux-contract.md` P-22): it has found what `read` gives, and holds
     /// nothing yet that depends on them beyond what it held to collect them. Called once,
@@ -802,6 +814,7 @@ where
     if let Some(name) = columns::clash(&columns) {
         return Err(BuildError::ColumnClash(name.to_owned()));
     }
+    progress.admit()?;
     progress.begin(Phase::Reading, Some(widen(blocks)));
     let fingerprints = rows::Fingerprints::new(memory, blocks)?;
     // Made at the start of each read of the dictionary, which takes what the budget
@@ -872,6 +885,7 @@ where
     Sc: Scratch,
     K: ByteSink + Sync,
 {
+    progress.admit()?;
     lists_tuned(
         reader, keys, options, memory, scratch, out, progress, &TUNING,
     )
@@ -1152,12 +1166,14 @@ where
     };
     let nodes = input.dictionary.len();
     let directed = cx.graph.directed;
+    let events = cx.graph.duplicates == Duplicates::Events;
+    let ends = rows::Ends::of(directed, in_adjacency, events);
     // The mapped rows are kept for the next passes when they take at most an eighth of
     // what is left: they are freed before the lists are finished, but the buckets
     // filled in memory live beside them.
     let cache = rows::Cache {
         rows: input.rows,
-        counts: rows::ItemCounts::bytes_for(u64::from(nodes), directed),
+        counts: rows::ItemCounts::bytes_for(u64::from(nodes), ends),
     };
     let mut rows: Rows<'_, '_, S, D, T> = Rows::new(
         input,
@@ -1168,8 +1184,10 @@ where
         cx.tuning.cache_rows.then_some(cache),
     )?;
     let transposition = (directed && in_adjacency).then_some(widen(columns.len()));
-    let out = (columns.len(), transposition);
-    let filled = fill_lists(&mut rows, nodes, directed, out, &before, cx)?;
+    // A column has a row for each item at most, and an item each end of a row at most.
+    let digest = columns::digests_bytes(columns, input.rows.saturating_mul(2));
+    let out = (columns.len(), transposition, digest);
+    let filled = fill_lists(&mut rows, nodes, ends, out, &before, cx)?;
     drop(rows);
     let (pass, isolates, spilled_bytes) = (filled.pass, filled.isolates, filled.spilled_bytes);
     let (regime, buckets) = (filled.layout().regime(), filled.layout().buckets());

@@ -2,6 +2,16 @@ use super::*;
 
 // ---- Builds -------------------------------------------------------------------------
 
+/// The threads of machine `m`, forced: the tests that sweep a build's budgets keep its
+/// threads, which otherwise fall where its plan does not fit on them all
+/// (`a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine`).
+fn forced(m: &Machine) -> Force {
+    Force {
+        threads: Some(m.cores),
+        ..Force::default()
+    }
+}
+
 /// The input of a build of `rows` random rows of `nodes` identifiers, read in blocks of
 /// `block` bytes, and its text.
 fn build_input(rows: u64, nodes: u64, block: usize, directed: bool) -> (Vec<u8>, BuildInput) {
@@ -247,7 +257,7 @@ fn measured(
         cores: threads(cores),
         ..machine()
     };
-    let plan = planner::build(input, &m, &request(budget, Force::default())).unwrap();
+    let plan = planner::build(input, &m, &request(budget, forced(&m))).unwrap();
     if !plan.fits() {
         return (Built::Before, 0, 0);
     }
@@ -360,7 +370,8 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     /// A build is planned through the holders its own rules declare, stage by stage, each
-    /// with the reserve of the build's threads, on the threads asked, and with the rows
+    /// with the reserve of the build's threads, on the most threads up to those asked that
+    /// fit (all of them when none fits), and with the rows
     /// it maps only where it fits with them; it is refused, before any work, exactly when
     /// a stage at its least, with no rows mapped, does not fit. The refusal names
     /// the least of the whole build on one
@@ -380,16 +391,23 @@ proptest! {
         let (_, input) = build_input(rows, nodes, block, directed);
         let m = Machine { cores: threads(cores), ..machine() };
         let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
-        prop_assert_eq!(plan.threads().get(), cores);
-        // A stage's bytes: its holders, each at its least (the test's machine rounds no
-        // pages), and the reserve of the threads beside them.
-        let peak = |declared: &everygraph_ingest::build::BuildNeeds| {
+        // A stage's bytes on `t` threads: its holders, each at its least (the test's
+        // machine rounds no pages), and the reserve of the threads beside them.
+        let peak = |declared: &everygraph_ingest::build::BuildNeeds, t| {
             declared.stages.iter().map(|s| {
                 let held: u64 = s.needs.iter().map(|n| n.least).sum();
-                held + reserve(cores, 0, held)
+                held + reserve(t, 0, held)
             }).max().unwrap()
         };
-        let kept = needs(&input.sample, plan.options(), everygraph_core::ledger_within(budget, cores, 0));
+        let fits_on = |t| {
+            let mut options = input.options;
+            options.threads = threads(t);
+            peak(&needs(&input.sample, &options, 0), t) <= budget
+        };
+        let t = (1..=cores).rev().find(|&t| fits_on(t)).unwrap_or(cores);
+        prop_assert_eq!(plan.threads().get(), t);
+        let peak = |declared: &everygraph_ingest::build::BuildNeeds| peak(declared, t);
+        let kept = needs(&input.sample, plan.options(), everygraph_core::ledger_within(budget, t, 0));
         let given_back = needs(&input.sample, plan.options(), 0);
         prop_assert_eq!(plan.fits(), peak(&given_back) <= budget);
         let declared = if peak(&kept) <= budget { kept } else { given_back };
@@ -404,7 +422,7 @@ proptest! {
                 prop_assert_eq!((h.name, h.least, h.most, h.elastic), (n.name, n.least, n.most, n.elastic));
             }
             let planned: u64 = ledger.iter().map(planner::Holder::planned).sum();
-            prop_assert_eq!(stage.bytes, planned + reserve(cores, 0, planned));
+            prop_assert_eq!(stage.bytes, planned + reserve(t, 0, planned));
         }
         prop_assert!(!plan.bounded());
         let least = plan.peak_bytes();
@@ -419,9 +437,10 @@ proptest! {
             let alone = Machine { cores: threads(1), ..m };
             let one = planner::build(&input, &alone, &request(0, Force::default())).unwrap();
             let one = json(&one.refusal().unwrap().to_json())["needs_bytes"].as_u64().unwrap();
+            // Threads fall until the plan fits: one thread does not.
+            prop_assert!(one > budget);
             let ways = &refusal.ways_forward;
-            let apart =
-                cores > 1 && (one <= budget || planner::rounded(one) != planner::rounded(all));
+            let apart = cores > 1 && planner::rounded(one) != planner::rounded(all);
             prop_assert_eq!(ways.len(), if apart { 2 } else { 1 }, "{:?}", ways);
             let on = |w: &planner::Way, cores| {
                 let budget = w.needs_bytes.unwrap().max(budget);
@@ -432,7 +451,7 @@ proptest! {
                 let way = &ways[0];
                 prop_assert_eq!(way.needs_bytes, Some(one));
                 let alone = planner::Change::Budget {
-                    memory: (one > budget).then_some(one),
+                    memory: Some(one),
                     threads: Some(threads(1)),
                 };
                 prop_assert_eq!(way.change, alone);
@@ -465,7 +484,7 @@ fn a_build_its_cut_would_refuse_is_refused_before_any_work() {
         cores: threads(1),
         ..machine()
     };
-    let at = |budget| planner::build(&input, &m, &request(budget, Force::default())).unwrap();
+    let at = |budget| planner::build(&input, &m, &request(budget, forced(&m))).unwrap();
     let below = at(least - 1);
     let to_cut = below.stages()[..2].iter().map(|s| s.bytes).max().unwrap();
     assert!(
@@ -482,6 +501,176 @@ fn a_build_its_cut_would_refuse_is_refused_before_any_work() {
     assert!(peak.low <= least);
 }
 
+/// A build run in a budget its plan does not fit, as a caller that does not admit it
+/// first would run it, ends before its first read (`Progress::admit`): it begins no phase,
+/// holds nothing, and its checkpoint gives the plan's refusal. At half the least and one
+/// byte below it, on one thread and on four, on one block and on several.
+#[test]
+fn a_build_below_its_least_is_refused_before_its_first_read() {
+    use everygraph_ingest::build::{BuildError, Phase, Progress, build};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::MemoryScratch;
+    /// The phases begun.
+    #[derive(Default)]
+    struct Begun(Mutex<Vec<Phase>>);
+    impl Progress for Begun {
+        fn begin(&self, phase: Phase, _: Option<u64>) {
+            self.0.lock().unwrap().push(phase);
+        }
+    }
+    for (rows, nodes, block) in [(100_000, 300_000, 4 << 20), (20_000, 5_000, 1 << 14)] {
+        let (text, input) = build_input(rows, nodes, block, false);
+        for cores in [1, 4] {
+            let least = admitted_least(&input, cores);
+            for budget in [least / 2, least - 1] {
+                let m = Machine {
+                    cores: threads(cores),
+                    ..machine()
+                };
+                let plan = planner::build(&input, &m, &request(budget, forced(&m))).unwrap();
+                assert!(!plan.fits(), "{cores} threads at {budget}");
+                let ledger = everygraph_core::ledger_within(budget, cores, 0);
+                let claim = Arc::new(Budget::new(ledger));
+                let memory = Memory::from(Arc::clone(&claim));
+                let begun = Begun::default();
+                let checkpoint = planner::Checkpoint::new(&plan, &memory, &begun);
+                let reader =
+                    open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block)
+                        .unwrap();
+                let built = par::with_threads(threads(cores), || {
+                    let sink = MemorySource::new(Vec::new());
+                    build(
+                        &reader,
+                        plan.options(),
+                        &memory,
+                        &MemoryScratch,
+                        sink,
+                        &checkpoint,
+                    )
+                    .map(|_| ())
+                })
+                .unwrap();
+                let what = format!("{rows} rows, {cores} threads at {budget} of {least}");
+                assert!(
+                    matches!(built, Err(BuildError::Budget(_))),
+                    "{what}: {built:?}"
+                );
+                assert!(begun.0.lock().unwrap().is_empty(), "{what}");
+                assert_eq!(claim.peak(), 0, "{what}");
+                assert_eq!(checkpoint.refusal(), plan.refusal(), "{what}");
+            }
+        }
+    }
+}
+
+/// A build whose threads fell below those asked and that is refused at a checkpoint
+/// names those threads in its ways: each way followed as written, its budget and its
+/// threads as the most threads, completes, or is refused at the next checkpoint with a
+/// way that does. Before, a way named the budget alone, and the build planned again took
+/// more threads, which that budget did not hold (review of PR #788: 1, 2, then 3
+/// threads). 250,000 rows `i i+1000000` in one block, on up to 8 threads, at budgets
+/// between the least on one thread and the least on eight.
+#[test]
+fn a_way_of_a_build_whose_threads_fell_completes_as_written() {
+    use everygraph_ingest::build::{Silent, build};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::MemoryScratch;
+    let text: Vec<u8> = (0..250_000_u64)
+        .flat_map(|i| format!("{i} {}\n", i + 1_000_000).into_bytes())
+        .collect();
+    let block = 1 << 22;
+    let input = {
+        let reader = open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block);
+        let sample = everygraph_ingest::build::Sample::of(&reader.unwrap())
+            .unwrap()
+            .unwrap();
+        let graph = everygraph_ingest::build::GraphOptions::default();
+        let options = everygraph_ingest::build::BuildOptions::new(graph, threads(1));
+        BuildInput { sample, options }
+    };
+    let m = Machine {
+        cores: threads(8),
+        ..machine()
+    };
+    // The build at `budget` on at most `most` threads: its threads, and the refusal of its
+    // checkpoint, if any.
+    let run = |budget: u64, most: NonZeroUsize| {
+        let ask = Request {
+            memory: Some((budget, Origin::Argument)),
+            threads: Some((most, Origin::Argument)),
+            ..Request::default()
+        };
+        let plan = planner::build(&input, &m, &ask).unwrap();
+        assert!(plan.fits(), "at {budget} on {most} threads");
+        let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
+        let (plan, claim) = plan.admit(&root).unwrap();
+        let memory = Memory::from(claim);
+        let reader =
+            open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block).unwrap();
+        let checkpoint = planner::Checkpoint::new(&plan, &memory, &Silent);
+        let built = par::with_threads(plan.threads(), || {
+            let sink = MemorySource::new(Vec::new());
+            build(
+                &reader,
+                plan.options(),
+                &memory,
+                &MemoryScratch,
+                sink,
+                &checkpoint,
+            )
+            .and_then(|u| u.commit(Provenance::default()))
+            .map(|_| ())
+        })
+        .unwrap();
+        assert_eq!(built.is_ok(), checkpoint.refusal().is_none(), "at {budget}");
+        (plan.threads(), checkpoint.refusal().cloned())
+    };
+    let one = admitted_least(&input, 1);
+    let all = admitted_least(&input, 8);
+    let mut refused = 0;
+    for budget in [one, one + (all - one) / 3, one + (all - one) * 2 / 3] {
+        let (fell, refusal) = run(budget, threads(8));
+        assert!(fell < threads(8), "at {budget}");
+        let Some(refusal) = refusal else { continue };
+        refused += 1;
+        for way in &refusal.ways_forward {
+            let mut way = way.clone();
+            for step in 0..3 {
+                let planner::Change::Budget {
+                    memory,
+                    threads: on,
+                } = way.change
+                else {
+                    panic!("at {budget}: {way:?}");
+                };
+                // A way that names no threads keeps those asked.
+                let on = on.unwrap_or(threads(8));
+                let at = memory.unwrap_or(budget);
+                let (took, again) = run(at, on);
+                assert_eq!(took, on, "at {budget}, step {step}: the threads named");
+                match again {
+                    None => break,
+                    Some(r)
+                        if step < 2
+                            && r.shortfall
+                                .as_ref()
+                                .unwrap()
+                                .smallest_budget_bytes
+                                .is_none() =>
+                    {
+                        way = r.ways_forward.last().unwrap().clone();
+                    }
+                    Some(r) => panic!("at {budget}, step {step}: followed {at} on {on}: {r:?}"),
+                }
+            }
+        }
+    }
+    assert!(
+        refused > 0,
+        "no budget of the band was refused at a checkpoint"
+    );
+}
+
 /// The smallest budget a build of `input` on `cores` threads is admitted in.
 fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
     let m = Machine {
@@ -489,7 +678,7 @@ fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
         ..machine()
     };
     let admits = |b| {
-        planner::build(input, &m, &request(b, Force::default()))
+        planner::build(input, &m, &request(b, forced(&m)))
             .unwrap()
             .fits()
     };
@@ -551,9 +740,9 @@ proptest! {
         let swept: Mutex<(Vec<(u64, bool)>, u64)> = Mutex::new((Vec::new(), 0));
         let named = loop {
             let sweep = |cut: &everygraph_ingest::build::Cut<'_>| {
-                let plan = planner::build(&input, &m, &request(reach, Force::default())).unwrap();
+                let plan = planner::build(&input, &m, &request(reach, forced(&m))).unwrap();
                 let at = |b: u64| {
-                    let plan = planner::build(&input, &m, &request(b, Force::default())).unwrap();
+                    let plan = planner::build(&input, &m, &request(b, forced(&m))).unwrap();
                     plan.counted(cut).fits()
                 };
                 let s = plan.counted(cut).refusal().map_or(reach, |r| {
@@ -609,7 +798,7 @@ proptest! {
             Built::Done(bytes) => bytes,
             other => return Err(TestCaseError::fail(format!("at {least}: {other:?}"))),
         };
-        let options = *planner::build(&input, &m, &request(least, Force::default())).unwrap().options();
+        let options = *planner::build(&input, &m, &request(least, forced(&m))).unwrap().options();
         let with = BuildInput { options, ..input.clone() };
         prop_assert!(bytes == unlimited(&text, block, &with, cores), "the graph differs from the one built with no limit");
         let larger = gated(&text, block, &input, cores, least + above);
@@ -638,7 +827,7 @@ fn a_build_takes_the_budget_the_machine_allows() {
     assert!(default.fits());
     assert_eq!(default.budget(), default.peak_bytes());
     m.memory = Some(SystemMemory::new(1 << 30, 1 << 29, None, None));
-    let refused = planner::build(&input, &m, &request(2 << 30, Force::default())).unwrap_err();
+    let refused = planner::build(&input, &m, &request(2 << 30, forced(&m))).unwrap_err();
     assert_eq!(refused.error, "UsageError");
     check_schema("error:1", &json(&refused.to_json()));
     let default = planner::build(&input, &m, &Request::default()).unwrap();
@@ -663,7 +852,7 @@ fn a_build_is_admitted_in_one_reservation_and_gives_it_back() {
     // Budgets in multiples of the least the build is admitted in, whatever it counts.
     let least = admitted_least(&input, m.cores.get());
     let root = planner::process_ledger(5 * least, Pages::HEAP).unwrap();
-    let plan = planner::build(&input, &m, &request(3 * least, Force::default())).unwrap();
+    let plan = planner::build(&input, &m, &request(3 * least, forced(&m))).unwrap();
     let (admitted, budget) = plan.admit(&root).unwrap();
     assert_eq!(root.used(), 3 * least);
     // Another build: what is left is less than its budget.
@@ -674,7 +863,7 @@ fn a_build_is_admitted_in_one_reservation_and_gives_it_back() {
     // A ledger that another call leaves half the least: refused before any work.
     let tight = planner::process_ledger(2 * least, Pages::HEAP).unwrap();
     let busy = Budget::within(&tight, 1 << 30, 2 * least - least / 2 - PROCESS_RESERVE).unwrap();
-    let within = planner::build(&input, &m, &request(2 * least, Force::default())).unwrap();
+    let within = planner::build(&input, &m, &request(2 * least, forced(&m))).unwrap();
     assert!(within.admit(&tight).unwrap_err().refusal().is_some());
     drop(busy);
     let made = |memory: &Memory, progress: &dyn everygraph_ingest::build::Progress| {
@@ -748,7 +937,7 @@ fn a_single_block_build_completes_at_its_least_and_no_lower() {
                 cores: threads(cores),
                 ..machine()
             };
-            let admits = |b| planner::build(&input, &m, &request(b, Force::default())).unwrap();
+            let admits = |b| planner::build(&input, &m, &request(b, forced(&m))).unwrap();
             let mut reach = 0_u64;
             let mut step = 1 << 32;
             while step > 0 {
@@ -834,7 +1023,7 @@ fn keeps_rows(
         cores: threads(cores),
         ..machine()
     };
-    let plan = planner::build(input, &m, &request(budget, Force::default())).unwrap();
+    let plan = planner::build(input, &m, &request(budget, forced(&m))).unwrap();
     let counted = plan.counted(cut);
     MAPPING.map(|name| {
         counted
@@ -1048,8 +1237,9 @@ fn a_build_whose_dictionary_binds_once_its_identifiers_are_read_completes_at_the
 
 /// A directed build with its in-adjacency, the default, is decided at the transposition's
 /// cut, its second checkpoint: refused at its first cut, it names the least the
-/// out-adjacency needs and does not call it exact; there the transposition's cut refuses
-/// it with an exact smallest budget S, also one byte below S, and S completes, on one
+/// out-adjacency needs and does not call it exact, counting the in pass's longest list
+/// (within 1 % of S below); there the transposition's cut refuses it with an exact
+/// smallest budget S, also one byte below S, and S completes, on one
 /// thread and on several, with the bytes of a build with no limit. At S the claim is
 /// lowered to the plan of what the transposition counted, which holds the graph
 /// identity's pass over the out-adjacency, as the format counts it. The inputs: in-lists
@@ -1114,6 +1304,15 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
         let s = match gated(text, block, input, cores, budget) {
             Built::AtCut(then) => {
                 assert!(then.exact, "{cores} threads: {then:?}");
+                // The out cut counted the in pass's longest list: the least it named falls
+                // short of the transposition's smallest budget only by what the in pass
+                // holds beside it (the out-adjacency's index and statistics).
+                let out = named.map_or(least, |n| n.needs);
+                assert!(
+                    then.needs - out <= then.needs / 100,
+                    "{cores} threads: {out} named at the out cut, {} at the transposition's",
+                    then.needs
+                );
                 let below = gated(text, block, input, cores, then.needs - 1);
                 assert!(
                     matches!(below, Built::AtCut(n) if n.needs == then.needs && n.exact),
@@ -1144,7 +1343,7 @@ fn a_build_with_its_in_adjacency_is_decided_at_the_transposition_cut() {
             cores: threads(cores),
             ..machine()
         };
-        let plan = planner::build(input, &m, &request(s, Force::default())).unwrap();
+        let plan = planner::build(input, &m, &request(s, forced(&m))).unwrap();
         let root = planner::process_ledger(s, Pages::HEAP).unwrap();
         let (plan, claim) = plan.admit(&root).unwrap();
         let memory = Memory::from(claim);
@@ -1249,7 +1448,7 @@ fn a_build_whose_kth_reservation_is_refused_writes_no_graph() {
             let what = format!("case {case}, {budget} bytes, reservation {k}");
             let root = planner::process_ledger(budget, Pages::HEAP).unwrap();
             let baseline = root.used();
-            let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
+            let plan = planner::build(&input, &m, &request(budget, forced(&m))).unwrap();
             let (plan, claim) = plan.admit(&root).unwrap();
             let failing = Failing::new(claim, k);
             let memory = failing.memory();
@@ -1385,17 +1584,34 @@ fn the_estimate_of_a_build_is_what_it_builds_not_its_budget() {
 /// budget when the budget given is below it, and the least for all the threads when the
 /// machine has it; a machine with the least on one thread when this one has less. The
 /// refusal names the largest holders of the largest stage of the build on its threads.
+/// A budget that holds the least on fewer threads than asked is a refusal only when the
+/// threads are forced: otherwise the build takes the most threads that fit.
 #[test]
 fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() {
     use planner::{Change, Note, Parts, Then, Way};
 
+    let plan = |input: &BuildInput, cores: usize, budget: u64, force: Option<usize>| {
+        let m = Machine {
+            cores: threads(cores),
+            ..machine()
+        };
+        let force = Force {
+            threads: force.map(threads),
+            ..Force::default()
+        };
+        planner::build(input, &m, &request(budget, force)).unwrap()
+    };
     let refused = |input: &BuildInput, cores: usize, budget: u64, total: Option<u64>| {
         let m = Machine {
             cores: threads(cores),
             memory: total.map(|t| SystemMemory::new(t, t, None, None)),
             ..machine()
         };
-        let plan = planner::build(input, &m, &request(budget, Force::default())).unwrap();
+        let force = Force {
+            threads: Some(threads(cores)),
+            ..Force::default()
+        };
+        let plan = planner::build(input, &m, &request(budget, force)).unwrap();
         plan.refusal().expect("a plan that does not fit").clone()
     };
     let needs = |r: &Refusal| r.shortfall.as_ref().unwrap().needs_bytes;
@@ -1428,6 +1644,21 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
     let for_all = budget(all, Note::LeastForAll(4), Then::Nothing);
     let below = on_one(Some(least), least, Note::Least(Some(1)));
     let within = on_one(None, least, Note::LeastOnOne(least));
+    // Not forced, the threads fall to the most that fit: none below the least on one
+    // thread, one at that least, and all four at the least for all of them.
+    assert_eq!(
+        plan(&input, 4, least - 1, None).refusal(),
+        plan(&input, 4, least - 1, Some(4)).refusal()
+    );
+    for (given, most) in [(least, 1), (all - 1, 3), (all, 4)] {
+        let fits = plan(&input, 4, given, None);
+        assert!(fits.fits(), "{given}");
+        let t = fits.threads().get();
+        assert!(
+            t >= most && (t == 4 || !plan(&input, 4, given, Some(t + 1)).fits()),
+            "{given}: {t}"
+        );
+    }
     // On one thread: its least, the one way.
     let one = refused(&input, 1, least - 1, None);
     let alone = budget(least, Note::Least(Some(1)), Then::PerNode);
@@ -1571,7 +1802,7 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
         ..machine()
     };
     let planned = |input: &BuildInput, budget: u64| {
-        planner::build(input, &m, &request(budget, Force::default())).unwrap()
+        planner::build(input, &m, &request(budget, forced(&m))).unwrap()
     };
     let document = |plan: &planner::BuildPlan, kept| json(&plan.to_json(&site(kept)));
     let figure = |value: f64, low: f64, high: f64, basis: &str| serde_json::json!({"value": value, "low": low, "high": high, "basis": basis});

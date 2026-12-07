@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4e17bb6697ca1e6b7cdbd2bf72c5960c388ad42d71c32a45a417a0d718e207fa # shrinks to rows = 1, nodes = 2, block = 4096, (directed, in_adjacency) = (false, false), text_keys = false, shape = InputShape { weight: false, time: false, duplicates: Events, hubs: None }, cores = 2, (between, above) = (0, 0)

@@ -42,10 +42,15 @@ fn machine(cores: usize) -> Machine {
     }
 }
 
-fn request(memory: u64) -> Request {
+/// A request of `memory` on exactly `cores` threads: the sweeps keep a build's threads,
+/// which otherwise fall where its plan does not fit on them all.
+fn request(memory: u64, cores: usize) -> Request {
     Request {
         memory: Some((memory, Origin::Argument)),
-        force: Force::default(),
+        force: Force {
+            threads: NonZeroUsize::new(cores),
+            ..Force::default()
+        },
         ..Request::default()
     }
 }
@@ -286,7 +291,7 @@ impl Progress for Rival<'_> {
 /// The build of `text` as `input` on `cores` threads within `budget`, committed and
 /// checked in its claim (`build::check`) as the command line does.
 fn gated(text: &[u8], block: usize, input: &BuildInput, cores: usize, budget: u64) -> Built {
-    let plan = planner::build(input, &machine(cores), &request(budget)).unwrap();
+    let plan = planner::build(input, &machine(cores), &request(budget, cores)).unwrap();
     if !plan.fits() {
         return Built::Before;
     }
@@ -366,7 +371,7 @@ fn unlimited(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> Vec
 /// The smallest budget a build of `input` on `cores` threads is admitted in.
 fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
     let admits = |b| {
-        planner::build(input, &machine(cores), &request(b))
+        planner::build(input, &machine(cores), &request(b, cores))
             .unwrap()
             .fits()
     };

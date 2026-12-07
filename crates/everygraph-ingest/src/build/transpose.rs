@@ -35,13 +35,13 @@ use everygraph_format::columns::{ColumnLayout, SectionNames};
 use everygraph_format::container::{Container, ContainerError, Entry, Writer};
 use everygraph_format::identity;
 
-use super::columns::{Copied, Item, Out, outputs_of};
+use super::columns::{Copied, Item, Out, digest_bytes, outputs_of};
 use super::layout::{Costs, Holders, Layout, Work};
 use super::lists::{
     Context, INDEX_BYTES, Names, batch_bytes, count, fill_cut, list_buffers, tuned, write_lists,
 };
 use super::needs::{BuildNeed, BuildNeeds, BuildStage};
-use super::rows::{BlockCounts, ItemCounts, Items};
+use super::rows::{BlockCounts, Ends, ItemCounts, Items};
 use super::{
     BuildError, DICTIONARY_COPY, Duplicates, GraphOptions, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS,
     ITEMS, OUT_DATA, OUT_EVENTS, OUT_INDEX, PROVENANCE, Phase, Progress, SelfLoops, TUNING, Tuning,
@@ -664,11 +664,6 @@ fn longest(lengths: impl Iterator<Item = u64>, n: usize) -> Vec<u64> {
         .collect()
 }
 
-/// Rows of a column a digest reads at a time (`everygraph_format::columns`, the check of
-/// its values): their values and validity bits, and 16 bytes for the smallest blocks of
-/// those buffers.
-const DIGEST_ROWS: u64 = 8192;
-
 /// Passes 2 to 4 of the in-adjacency, with items `T`, from the out-adjacency `out` that
 /// `writer` holds, whose read `held` holds. The items are counted with the blocks of
 /// out-lists the budget holds in flight; then, at the cut, the build's second checkpoint
@@ -692,7 +687,7 @@ where
     let events = cx.graph.duplicates == Duplicates::Events;
     let tuning = tuned::<T>(cx.tuning);
     let filled = {
-        let left = ItemCounts::bytes_for(u64::from(nodes), false);
+        let left = ItemCounts::bytes_for(u64::from(nodes), Ends::None);
         let width = widen(columns.len());
         let mut lists = Reversed::new(
             index,
@@ -703,13 +698,13 @@ where
             (cx.threads, width, left),
             cx.tuning.transpose_block,
         )?;
-        let (counts, pass) = count::<u32, _>(&lists, nodes, false, memory)?;
+        let (counts, pass) = count::<u32, _>(&lists, nodes, Ends::None, memory)?;
         let longest = longest(index.degrees(0..nodes).map(u64::from), cx.threads);
         let layouts: Vec<u64> = layouts(writer, columns).collect();
         let entries = index.entries();
         let digest = layouts
             .iter()
-            .map(|&layout| 2 * layout + DIGEST_ROWS * 8 + DIGEST_ROWS / 8 + 16)
+            .map(|&layout| digest_bytes(layout))
             .max()
             .unwrap_or(0);
         let own = held.bytes() + Items::<u32>::held(&lists) + counts.bytes();
@@ -765,6 +760,18 @@ where
     Ok((transposed, written))
 }
 
+/// The costs of the items of the in pass with `columns` stored columns (an item carries
+/// as many values, [`Copied`]).
+pub(super) fn in_costs(events: bool, columns: usize) -> Costs {
+    match columns {
+        0 => Costs::of::<u32>(events, 0),
+        1 => Costs::of::<Copied<1>>(events, 1),
+        2 => Costs::of::<Copied<2>>(events, 2),
+        3 => Costs::of::<Copied<3>>(events, 3),
+        _ => Costs::of::<Copied<4>>(events, columns),
+    }
+}
+
 /// What the transposition that writes the in-adjacency counted at its cut, the build's
 /// second checkpoint (`docs/ux-contract.md` P-22): the items of each node of the
 /// in-adjacency, read from the out-adjacency, and what the build held then. From these
@@ -791,8 +798,7 @@ pub struct Transposition<'a> {
     /// first, one per thread of the build.
     identity: (u64, u64, Option<u64>),
     longest: Vec<u64>,
-    /// The most a column digest holds: the column's layout read and parsed, and the
-    /// values of [`DIGEST_ROWS`] rows.
+    /// The most a column digest holds (`columns::digest_bytes`).
     digest: u64,
     /// What the build's ledger held beside the transposition (the digests, the
     /// dictionary's resident part, the out-adjacency's statistics), and what was free.
@@ -830,7 +836,7 @@ impl Transposition<'_> {
     /// The blocks of out-lists the counting pass reads at once on `threads` threads within
     /// a ledger of `ledger` bytes, beside the item counts ([`Reversed::new`]).
     fn counting(&self, threads: usize, ledger: u64) -> usize {
-        let counts = ItemCounts::bytes_for(u64::from(self.nodes), false);
+        let counts = ItemCounts::bytes_for(u64::from(self.nodes), Ends::None);
         let room = ledger.saturating_sub(self.held + self.reading.1 + counts);
         sets(threads, self.blocks, room, self.block)
     }
@@ -855,7 +861,7 @@ impl Transposition<'_> {
             batches: widen(threads) * self.batch,
             lists: list_buffers(self.columns.0),
             transposition: None,
-            identity: false,
+            identity: None,
             rounding: self.rounding,
         };
         let values = self

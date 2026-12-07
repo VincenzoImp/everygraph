@@ -53,6 +53,10 @@ const UNTRACKED_LIMIT: u64 = 512 << 10;
 /// work allocates nothing that grows with the input.
 const REFUSAL_LIMIT: u64 = 64 << 10;
 
+/// What an ingest reads before it can be planned, and so before it can be refused: the
+/// text's first 64 KiB and one byte, which tell its layout (`TextReader::open_within`).
+const LAYOUT_SAMPLE: u64 = (64 << 10) + 1;
+
 /// Most heap a finished run may leave above its start.
 const LEFT_LIMIT: i64 = 64 << 10;
 
@@ -292,9 +296,14 @@ fn budgets_across_the_boundary(op: Op, input: &Input, scratch: &Path, graph: &st
         let below = measure(Some(declared / 2), None, scratch, |memory, scratch| {
             op.run(input, memory, scratch)
         });
+        let opened = if matches!(op, Op::Ingest { .. }) {
+            LAYOUT_SAMPLE
+        } else {
+            0
+        };
         assert!(
             matches!(below.outcome, Outcome::Refused(_))
-                && (below.heap_peak <= REFUSAL_LIMIT || known(op).is_some_and(|k| k.refuses_late)),
+                && below.heap_peak <= REFUSAL_LIMIT + opened,
             "below the declared minimum: {below:?}"
         );
     }

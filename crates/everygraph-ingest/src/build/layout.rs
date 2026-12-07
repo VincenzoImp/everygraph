@@ -61,19 +61,22 @@ pub(super) struct Work {
     /// given back.
     pub(super) reading: u64,
     /// Free after the reads, when the blocks they hold are given back: the rounds loaded
-    /// from spill files, the index, the `.events` section, the graph identity, and the
-    /// transposition that follows the out-adjacency.
+    /// from spill files, the index, the `.events` section, the graph identity, a column
+    /// digest, and the transposition that follows the out-adjacency.
     pub(super) after: u64,
     /// Each thread's batch of spilled items, held while the items are read when a round
     /// spills.
     pub(super) batches: u64,
     /// The buffers held while the lists are finished (`lists::list_buffers`).
     pub(super) lists: u64,
-    /// The columns the transposition reads, when the in-adjacency follows.
-    pub(super) transposition: Option<u64>,
+    /// The columns the transposition reads, when the in-adjacency follows, and what the
+    /// in pass's bucket of its longest list takes at the least, or 0 when its lists are
+    /// not counted (`lists::in_bucket`).
+    pub(super) transposition: Option<(u64, u64)>,
     /// Whether the graph identity is computed from these lists: the out-adjacency's, not
-    /// the in-adjacency's.
-    pub(super) identity: bool,
+    /// the in-adjacency's; then, the most the digest of one of its columns holds after
+    /// it (`columns::digests_bytes`).
+    pub(super) identity: Option<u64>,
     /// How the budget's pages round a buffer.
     pub(super) rounding: Rounding,
 }
@@ -215,7 +218,7 @@ impl Layout {
         };
         // The graph identity, computed from the lists written (`identity::compute`).
         let longest: Vec<u64> = longest.into_iter().map(|Reverse(l)| l).collect();
-        let identity = if work.identity {
+        let identity = if work.identity.is_some() {
             identity::pass_bytes(
                 u64::from(nodes),
                 items,
@@ -240,7 +243,8 @@ impl Layout {
         // block of the index: at most `BLOCK_ENTRIES` entries, or one list, in at most
         // `BLOCK_NODES` lists, whose records take at most a byte per list beyond their
         // bound.
-        let transposition = transposition.map_or(0, |columns| {
+        let in_bucket = transposition.map_or(0, |(_, bucket)| bucket);
+        let transposition = transposition.map_or(0, |(columns, _)| {
             let list = longest.iter().max().map_or(0, |&l| l.min(u64::from(nodes)));
             let entries = items.min(BLOCK_ENTRIES.max(list));
             let lists = u64::from(nodes).min(widen(BLOCK_NODES));
@@ -259,7 +263,11 @@ impl Layout {
             ("the adjacency index", index),
             ("the .events section", events_section),
             ("the graph identity", identity),
+            ("a column digest", work.identity.unwrap_or(0)),
             ("the in-lists counted", transposition),
+            // The in pass has less room after its reads than the out pass: it holds what
+            // the out pass held, and the out-adjacency's index.
+            ("the largest bucket of lists", in_bucket),
         ];
         let mut refused = steps
             .iter()
@@ -472,6 +480,44 @@ fn scatter_table(blocks: usize, buckets: usize) -> (usize, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cut checks the digest of a column, made after the lists, with its other steps:
+    /// a room after the reads that holds every step but the digest is refused before any
+    /// work, naming it, and one byte more is not.
+    #[test]
+    fn a_cut_without_room_for_a_column_digest_is_refused_before_any_work() {
+        let digest = super::super::columns::digest_bytes(80 + 512);
+        let tuning = super::super::TUNING;
+        let cut = |after| {
+            let work = Work {
+                reading: 1 << 30,
+                after,
+                batches: 0,
+                lists: 0,
+                transposition: None,
+                identity: Some(digest),
+                rounding: Rounding::NONE,
+            };
+            let costs = Costs::of::<u32>(false, 1);
+            Layout::cut(
+                [1_u32; 4].into_iter(),
+                4,
+                1,
+                work,
+                (false, costs),
+                &tuning,
+                1,
+            )
+            .unwrap()
+        };
+        let room = room_for(digest);
+        let refused = cut(room - 1).checked().unwrap_err();
+        assert!(
+            matches!(&refused, BuildError::Budget(b) if b.purpose == "a column digest"),
+            "{refused:?}"
+        );
+        assert!(cut(room).fits());
+    }
 
     /// The room for some bytes is the least of which what every plan keeps free, a
     /// sixteenth, leaves them: for every small count, and around the powers of two up

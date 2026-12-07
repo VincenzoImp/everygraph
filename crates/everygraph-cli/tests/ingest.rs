@@ -231,10 +231,10 @@ fn a_budget_that_cannot_hold_the_build_is_refused_before_any_work() {
     only(&dir, &["edges.txt"]);
 }
 
-/// P-14: a build refused on its threads names the least on one thread too, and a budget
-/// that holds that least but not the one of all its threads is refused before any work,
-/// with `--threads 1` first, which completes (review of #689, M2: 250,000 rows
-/// `i i+1000000` at 50 MB on 8 threads). The least of all its threads reaches the build's
+/// P-14: a build refused on its threads names the least on one thread too (250,000 rows
+/// `i i+1000000`, on 8 threads). A budget that holds that least but not the one of all its
+/// threads is not refused: `--threads 8` is the most threads, and the build takes the most
+/// whose least it holds, and completes. The least of all its threads reaches the build's
 /// cut, and is refused there (P-22): with `when: "checkpoint"`, the exact smallest budget,
 /// at which the build completes, and nothing written.
 #[test]
@@ -272,14 +272,16 @@ fn a_refused_build_offers_one_thread_and_that_way_completes() {
     );
     let (one, all) = (needs(&ways[0]), needs(&ways[1]));
     assert!(one < all, "{document}");
-    // Between the two, what the build holds until its cut fits on all the threads, and
-    // what it holds after does not: its cut would refuse it (D27).
+    // Between the two: fewer threads, and the build completes.
     let between = format!("{}B", one + (all - one) * 3 / 4);
-    let (out, document) = ingest(&between, "8");
-    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
-    assert!(document.get("when").is_none(), "{document}");
-    assert_eq!(document["ways_forward"][0]["command"], "--threads 1");
-    assert!(stderr(&out).contains("Not enough memory for this step."));
+    let args = ["ingest", "a.txt", "--memory", &between, "--threads", "8"];
+    let plan = run(&dir, &[&args[..], &["--dry-run", "--json"]].concat());
+    let plan: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
+    let threads = plan["budget"]["threads"].as_u64().unwrap();
+    assert!((1..8).contains(&threads), "{plan}");
+    let (out, _) = ingest(&between, "8");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    std::fs::remove_file(dir.join("a.eg")).unwrap();
     let (out, document) = ingest(&format!("{all}B"), "8");
     assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
     schema::check("error", &document).unwrap_or_else(|e| panic!("{e}: {document}"));

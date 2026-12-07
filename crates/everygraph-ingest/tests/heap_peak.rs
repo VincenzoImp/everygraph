@@ -573,6 +573,46 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     assert!(reader < 16 << 20, "the reader took {reader} bytes");
 }
 
+/// A read of the whole text parses each piece in batches of at most a piece's rows, and
+/// reserves no row for a blank line: a zstd frame of a few hundred bytes decodes to
+/// megabytes of line ends (the fuzz find `crash-0e6c4bb9…`, now in the `text` corpus),
+/// and a row of 16 bytes for each of them held 55.8 MB. 3 MiB of line ends, plain and in
+/// a frame, and 4 MiB of short rows: the read holds less than twice the text, and the
+/// decoder.
+#[test]
+fn a_read_reserves_rows_for_the_lines_that_hold_them_a_batch_at_a_time() {
+    use everygraph_core::MemorySource;
+    use everygraph_ingest::text::{TextOptions, TextReader};
+
+    if cfg!(miri) {
+        return;
+    }
+    let _measuring = MEASURING.lock().unwrap();
+    let mut blank = b"1 2\n".to_vec();
+    blank.resize(3 << 20, b'\n');
+    blank.extend_from_slice(b"3 4\n");
+    let short = b"1 2\n".repeat(1 << 20);
+    for (what, text, compressed) in [
+        ("blank lines", blank.clone(), false),
+        ("blank lines in a zstd frame", raw_frame(0x88, &blank), true),
+        ("short rows", short, false),
+    ] {
+        let plain = if compressed { blank.len() } else { text.len() };
+        let mut rows = 0;
+        let held = peak_of(|| {
+            let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default());
+            rows = reader.unwrap().read(|b| b.len()).unwrap().summary.rows;
+        });
+        assert!(rows >= 2, "{what}");
+        // The decoder of a frame keeps up to its content in a ring that grows by doubling.
+        let decoder = if compressed { 8 << 20 } else { 0 };
+        assert!(
+            held < 2 * plain + decoder,
+            "{what}: {held} bytes held for {plain} bytes of text"
+        );
+    }
+}
+
 /// The sample a text's layout is settled from is held within the ledger that
 /// `TextReader::open_within` is given: 64 KiB for short lines; for rows of 700 kB, or one
 /// row and line ends, two of the longest lines, with the sample before it while it is

@@ -768,11 +768,9 @@ impl<S: ByteSource + Sync> TextReader<S> {
         F: Fn(Batch) -> T + Send + Sync,
     {
         let count = self.plain_blocks()?;
-        let parts = par::map_ranges(count, ONE, |range| {
-            Ok::<_, TextError>(self.parse_block(range.start)?.into_output(f))
-        });
+        let parts = par::map_ranges(count, ONE, |range| self.parse_block(range.start, f));
         for part in parts {
-            out.push(part?);
+            part?.into_iter().for_each(|part| out.push(part));
         }
         Ok(())
     }
@@ -786,11 +784,30 @@ impl<S: ByteSource + Sync> TextReader<S> {
         Ok(usize::try_from(count).map_err(|_| oversized(len))?)
     }
 
-    /// Parses chunk `block` of a plain-text source.
-    fn parse_block(&self, block: usize) -> Result<parse::Partial, TextError> {
+    /// Parses chunk `block` of a plain-text source, `f` called on each batch.
+    fn parse_block<T>(
+        &self,
+        block: usize,
+        f: &impl Fn(Batch) -> T,
+    ) -> Result<Vec<PartOutput<T>>, TextError> {
         let mut buf = Vec::with_capacity(self.text_bytes());
         let (segment, tail) = self.block_text(block, &mut buf)?;
-        Ok(self.plan.parse(&buf[segment], tail.map(|t| &buf[t])))
+        Ok(self.parse(&buf[segment], tail.map(|t| &buf[t]), f))
+    }
+
+    /// The parts of `text` and `overlong` ([`parse::Plan::parse`]), in batches of at most
+    /// a piece's rows, `f` called on each.
+    fn parse<T>(
+        &self,
+        text: &[u8],
+        overlong: Option<&[u8]>,
+        f: &impl Fn(Batch) -> T,
+    ) -> Vec<PartOutput<T>> {
+        let mut parts = Vec::new();
+        let most = self.tuning.piece_rows;
+        self.plan
+            .parse(text, overlong, most, |part| parts.push(part.into_output(f)));
+        parts
     }
 
     /// Reads the text of chunk `block` into `buf`, as [`chunk_lines`](Self::chunk_lines)
@@ -948,7 +965,13 @@ impl<S: ByteSource + Sync> TextReader<S> {
     /// If the source is compressed, or `block` is not below [`blocks`](Self::blocks).
     pub fn read_block(&self, block: usize) -> Result<(Batch, Tally), TextError> {
         self.check_block(block)?;
-        let part = self.parse_block(block)?;
+        let mut buf = Vec::with_capacity(self.text_bytes());
+        let (segment, tail) = self.block_text(block, &mut buf)?;
+        let mut whole = None;
+        let tail = tail.map(|t| &buf[t]);
+        self.plan
+            .parse(&buf[segment], tail, usize::MAX, |part| whole = Some(part));
+        let part = whole.expect("one part of any number of rows");
         let rows = widen(part.batch.len());
         let tally = Tally(PartOutput {
             value: None,
@@ -1096,8 +1119,9 @@ impl<S: ByteSource + Sync> TextReader<S> {
                     return Ok(());
                 }
                 if buf.len() > tuning.max_line {
-                    let part = self.plan.parse(&[], Some(&buf));
-                    out.push(part.into_output(f));
+                    self.parse(&[], Some(&buf), f)
+                        .into_iter()
+                        .for_each(|part| out.push(part));
                     buf.clear();
                     skipping = true;
                 }
@@ -1105,10 +1129,9 @@ impl<S: ByteSource + Sync> TextReader<S> {
             }
             let pieces = split_lines(&buf[..cut], tuning.piece);
             let parts = par::map_ranges(pieces.len() - 1, ONE, |range| {
-                let piece = &buf[pieces[range.start]..pieces[range.start + 1]];
-                self.plan.parse(piece, None).into_output(f)
+                self.parse(&buf[pieces[range.start]..pieces[range.start + 1]], None, f)
             });
-            for part in parts {
+            for part in parts.into_iter().flatten() {
                 out.push(part);
             }
             buf.drain(..cut);

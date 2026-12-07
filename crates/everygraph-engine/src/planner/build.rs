@@ -125,12 +125,11 @@ pub struct BuildPlan {
     refusal: Option<Refusal>,
 }
 
-/// Plans the build of `input` (module documentation) on the threads asked, or the
-/// physical cores. A plan whose stages do not fit at their least is refused, naming the
-/// least of the whole build and its least on one thread (P-14). It
-/// keeps its threads: before its cut the least is not a budget that is known to work, so
-/// fewer threads are chosen only once the cut decides the build (`f1-08-cli-planner`);
-/// the refusal offers them.
+/// Plans the build of `input` (module documentation) on at most the threads asked, or
+/// the physical cores: threads fall, as a call's do, only when the plan does not fit on
+/// more (each thread reads a block of its own), unless the threads are forced. A plan
+/// whose stages do not fit at their least on one thread is refused, naming the least of
+/// the whole build on the threads asked and its least on one thread (P-14).
 ///
 /// # Errors
 ///
@@ -141,10 +140,7 @@ pub fn build(
     machine: &Machine,
     request: &Request,
 ) -> Result<BuildPlan, Box<Refusal>> {
-    let first = request
-        .force
-        .threads
-        .unwrap_or_else(|| request.threads.map_or(machine.cores, |(cap, _)| cap));
+    let first = most_threads(machine, request);
     let budget = match (request.memory, machine.memory) {
         (Some((bytes, _)), Some(m)) if bytes > m.total() => {
             return Err(Box::new(too_much(INGEST, bytes, &m, first.get())));
@@ -157,13 +153,32 @@ pub fn build(
         (None, None) => least(input, machine, request, first).peak_bytes(),
     };
     let budget = request.room.map_or(budget, |room| budget.min(room));
-    let mut plan = choose(input, machine, request, budget, first);
+    let full = choose(input, machine, request, budget, first);
+    let mut plan = full.clone();
+    if request.force.threads.is_none() {
+        let mut t = first.get();
+        while plan.peak_bytes() > budget && t > 1 {
+            t -= 1;
+            let threads = NonZeroUsize::new(t).unwrap_or(NonZeroUsize::MIN);
+            plan = choose(input, machine, request, budget, threads);
+        }
+    }
     if plan.peak_bytes() > budget {
         let all = least(input, machine, request, first);
         let one = least(input, machine, request, NonZeroUsize::MIN);
+        plan = full;
         plan.refusal = Some(refusal(&plan, &all, &one));
     }
     Ok(plan)
+}
+
+/// The threads a build is asked for: those forced, else the most the request allows, or
+/// the physical cores.
+fn most_threads(machine: &Machine, request: &Request) -> NonZeroUsize {
+    request
+        .force
+        .threads
+        .unwrap_or_else(|| request.threads.map_or(machine.cores, |(cap, _)| cap))
 }
 
 /// The plan of `input` on `threads` threads at the least it needs, the smallest budget
@@ -275,7 +290,8 @@ fn refusal(plan: &BuildPlan, full: &BuildPlan, one: &BuildPlan) -> Refusal {
     {
         ways.push(Way::budget(all, Note::Least(Some(threads))).then(Then::PerNode));
     } else {
-        // The build keeps the threads asked: one thread is a way of its own.
+        // One thread is a way of its own; within the budget only where the threads are
+        // forced, since they fall otherwise.
         let (memory, note) = if least <= plan.budget {
             (None, Note::LeastOnOne(least))
         } else {
@@ -418,6 +434,26 @@ fn refused_at_cut(
             ways.push(Way::budget(smallest, note));
         }
     }
+    // Threads that fell below those asked are named: on the threads asked, a build planned
+    // again at the budget named here takes more of them, which it does not hold.
+    if plan.request.force.threads.is_none()
+        && plan.threads < most_threads(&plan.machine, &plan.request)
+    {
+        for way in &mut ways {
+            if let Change::Budget {
+                threads: on @ None, ..
+            } = &mut way.change
+            {
+                *on = Some(plan.threads);
+            }
+            if let Note::Smallest {
+                threads: on @ None, ..
+            } = &mut way.note
+            {
+                *on = Some(threads);
+            }
+        }
+    }
     let shortfall = Shortfall {
         needs_bytes: smallest,
         threads,
@@ -484,7 +520,8 @@ fn distinct(sample: &Sample) -> Value {
 /// ([`BuildPlan::counted`]), at the transposition's cut the plan of the transposition
 /// ([`BuildPlan::transposed`]). When that plan fits, the build's claim on the process's
 /// ledger is lowered to it (at the cut only when no transposition follows); when it does
-/// not, the build ends there, and [`refusal`](Self::refusal) says why.
+/// not, the build ends there, and [`refusal`](Self::refusal) says why. A build whose plan
+/// does not fit its budget ends before its first read, with the plan's refusal.
 pub struct Checkpoint<'a> {
     plan: &'a BuildPlan,
     memory: &'a Memory,
@@ -517,12 +554,15 @@ impl<'a> Checkpoint<'a> {
         }
     }
 
-    /// The refusal at a checkpoint, when the build did not fit with what it counted.
+    /// The refusal at a checkpoint, when the build did not fit with what it counted; or
+    /// the refusal of the plan, before any work, when the build was run in a budget its
+    /// plan does not fit ([`Progress::admit`]).
     #[must_use]
     pub fn refusal(&self) -> Option<&Refusal> {
         (self.transposed.get().and_then(BuildPlan::refusal))
             .or_else(|| self.counted.get()?.refusal())
             .or_else(|| self.identified()?.refusal())
+            .or_else(|| self.plan.refusal())
     }
 
     /// The plan of the build with what its read found, once it has read its input; when
@@ -631,6 +671,13 @@ impl Progress for Checkpoint<'_> {
 
     fn settle(&self) {
         self.progress.settle();
+    }
+
+    fn admit(&self) -> Result<(), InsufficientBudget> {
+        if self.plan.fits() {
+            return Ok(());
+        }
+        Err(self.short(self.plan))
     }
 
     fn identifiers(&self, read: &Identifiers) -> Result<(), InsufficientBudget> {
