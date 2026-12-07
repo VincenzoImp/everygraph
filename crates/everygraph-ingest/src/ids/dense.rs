@@ -265,10 +265,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Sets bit `low` of `bitmap`: a bit that is set is not written again.
-fn set_bit(bitmap: &Bitmap, low: usize) {
+/// Sets bit `low` of `bitmap`. Where threads share the set (`shared`), a bit that is
+/// set is not written again, so that threads that read the same keys share no write;
+/// one thread alone writes every time, which costs it less than a branch on the bit.
+fn set_bit(bitmap: &Bitmap, low: usize, shared: bool) {
     let (word, bit) = (&bitmap[low >> 6], 1 << (low & 63));
-    if word.load(Ordering::Relaxed) & bit == 0 {
+    if !shared || word.load(Ordering::Relaxed) & bit == 0 {
         word.fetch_or(bit, Ordering::Relaxed);
     }
 }
@@ -335,7 +337,8 @@ impl<'a> DenseBits<'a> {
     }
 
     /// Marks `key` as present. `near` is the caller's, for the keys it sets: the group
-    /// of its last one.
+    /// of its last one. `shared` says whether other threads may set keys meanwhile
+    /// ([`set_bit`]); the set holds the same keys either way.
     ///
     /// # Errors
     ///
@@ -345,6 +348,7 @@ impl<'a> DenseBits<'a> {
         &'s self,
         key: u32,
         near: &mut Option<Near<'s>>,
+        shared: bool,
     ) -> Result<(), DictionaryError> {
         let at = index(u64::from(key));
         let (number, low) = (at >> CONTAINER_BITS, at & ((1 << CONTAINER_BITS) - 1));
@@ -365,7 +369,7 @@ impl<'a> DenseBits<'a> {
         };
         let container = &group.0[number % GROUP];
         if let Some(bitmap) = container.bitmap.get() {
-            set_bit(bitmap, low);
+            set_bit(bitmap, low, shared);
             return Ok(());
         }
         let table = match container.table.get() {
@@ -388,7 +392,7 @@ impl<'a> DenseBits<'a> {
             let bitmap: Box<[AtomicU64]> = (0..WORDS).map(|_| AtomicU64::new(0)).collect();
             bitmap.try_into().expect("of `WORDS` words")
         })?;
-        set_bit(bitmap, low);
+        set_bit(bitmap, low, shared);
         Ok(())
     }
 
@@ -435,7 +439,7 @@ impl<'a> DenseBits<'a> {
                         if let Some(table) = table {
                             let (keys, n) = table.sorted();
                             for &low in &keys[..n] {
-                                set_bit(&bitmap, usize::from(low));
+                                set_bit(&bitmap, usize::from(low), false);
                             }
                             given += TABLE_BYTES;
                         }
@@ -788,7 +792,7 @@ mod tests {
                 let from = (apart + round) % keys.len().max(1);
                 let mut near = None;
                 for &k in keys[from..].iter().chain(&keys[..from]) {
-                    bits.set(k, &mut near).unwrap();
+                    bits.set(k, &mut near, round % 3 > 0).unwrap();
                 }
             });
         };
@@ -853,7 +857,8 @@ mod tests {
             .collect();
         let budget = Budget::new(1 << 20);
         let bits = DenseBits::new(&budget).unwrap();
-        keys.iter().for_each(|&k| bits.set(k, &mut None).unwrap());
+        keys.iter()
+            .for_each(|&k| bits.set(k, &mut None, true).unwrap());
         let held = DenseBits::bytes_holding([(0, keys.len())]);
         assert_eq!(bits.bytes(), held.filled);
         let bits = bits.settle().unwrap();
@@ -882,7 +887,7 @@ mod tests {
         let budget = Budget::new(1 << 20);
         let bits = DenseBits::new(&budget).unwrap();
         let most = u16::try_from(TABLE_KEYS).unwrap();
-        (0..most).for_each(|key| bits.set(u32::from(key), &mut None).unwrap());
+        (0..most).for_each(|key| bits.set(u32::from(key), &mut None, true).unwrap());
         let table = bits.groups[0].get().unwrap().0[0].table.get().unwrap();
         let Err(Some(free)) = table.find(most) else {
             panic!("no free slot");
@@ -891,7 +896,7 @@ mod tests {
         table.keys.fetch_add(1, Ordering::AcqRel);
         let held = |keys| DenseBits::bytes_holding([(0, keys)]).filled;
         assert_eq!(bits.bytes(), held(TABLE_KEYS));
-        bits.set(u32::from(most), &mut None).unwrap();
+        bits.set(u32::from(most), &mut None, true).unwrap();
         assert_eq!(bits.bytes(), held(TABLE_KEYS + 1));
         let all = (widen(TABLE_KEYS + 1), Some(u32::from(most)));
         assert_eq!(bits.settle().unwrap().count_and_max(), all);
@@ -905,14 +910,16 @@ mod tests {
     #[test]
     fn a_settled_set_of_full_ranges_holds_no_table() {
         let flat = |ranges: u64| widen(CONTAINERS) * 24 + ranges * BITMAP_BYTES;
-        let full = |ranges: usize| {
-            DenseBits::bytes_holding((0..ranges).map(|c| (c, 1 << CONTAINER_BITS)))
-        };
+        let full =
+            |ranges: usize| DenseBits::bytes_holding((0..ranges).map(|c| (c, 1 << CONTAINER_BITS)));
         for ranges in [1, GROUP, GROUP + 1, 5_376, 48_640, 48_704, CONTAINERS] {
             let held = full(ranges);
             let groups = widen(ranges.div_ceil(GROUP));
             let ranges = widen(ranges);
-            assert_eq!(held.filled - held.settled, ranges * TABLE_BYTES + 8_192 * groups + 1_024);
+            assert_eq!(
+                held.filled - held.settled,
+                ranges * TABLE_BYTES + 8_192 * groups + 1_024
+            );
             assert_eq!(
                 held.settled,
                 1_024 + groups * widen(GROUP) * 16 + ranges * BITMAP_BYTES
@@ -1000,28 +1007,31 @@ mod tests {
         let most = u32::try_from(TABLE_KEYS).unwrap();
         let counting = DenseBits::counting(&budget).unwrap();
         for key in 0..=most {
-            counting.set(key, &mut None).unwrap();
+            counting.set(key, &mut None, true).unwrap();
         }
         for key in [1 << CONTAINER_BITS, u32::MAX] {
-            refused(counting.set(key, &mut None));
+            refused(counting.set(key, &mut None, true));
         }
-        assert_eq!(counting.counted(), DenseBits::bytes_holding([(0, TABLE_KEYS + 1)]));
+        assert_eq!(
+            counting.counted(),
+            DenseBits::bytes_holding([(0, TABLE_KEYS + 1)])
+        );
         drop(counting);
         let bits = DenseBits::new(&budget).unwrap();
         for key in 0..most {
-            bits.set(key, &mut None).unwrap();
+            bits.set(key, &mut None, false).unwrap();
         }
         for key in [most, 1 << CONTAINER_BITS, u32::MAX] {
-            refused(bits.set(key, &mut None));
+            refused(bits.set(key, &mut None, true));
         }
-        bits.set(3, &mut None).unwrap();
+        bits.set(3, &mut None, true).unwrap();
         assert_eq!(bits.bytes(), EMPTY + GROUP_BYTES + TABLE_BYTES);
         refused(bits.settle().map(|_| ()));
         assert_eq!(budget.used(), 0);
         let budget = Budget::new(EMPTY + GROUP_BYTES + TABLE_BYTES + EMPTY_SETTLED + KEPT_BYTES);
         let bits = DenseBits::new(&budget).unwrap();
         for key in 0..most {
-            bits.set(key, &mut None).unwrap();
+            bits.set(key, &mut None, false).unwrap();
         }
         let bits = bits.settle().unwrap();
         assert_eq!(bits.count_and_max(), (u64::from(most), Some(most - 1)));

@@ -709,14 +709,10 @@ pub fn build_dictionary<'a, Sc: Scratch>(
             );
             let most = InsufficientBudget::new(BITMAP, most, refusal.available);
             let refusal = DictionaryError::Budget(refusal);
-            return Err(
-                match replanned(source, Some(&keys), refusal, accountant) {
-                    DictionaryError::Budget(e) if e.purpose == BITMAP => {
-                        DictionaryError::Budget(most)
-                    }
-                    told => told,
-                },
-            );
+            return Err(match replanned(source, Some(&keys), refusal, accountant) {
+                DictionaryError::Budget(e) if e.purpose == BITMAP => DictionaryError::Budget(most),
+                told => told,
+            });
         }
         if told.is_none() {
             let collected = distinct.collected();
@@ -946,6 +942,8 @@ pub struct Collector<'a, Sc: Scratch> {
     dense: Option<DenseBits<'a>>,
     /// Keys at or above this end the bitmap ([`BuildOptions::max_keys`]).
     dense_limit: u64,
+    /// Whether more than one worker was made: threads then share the bitmap.
+    shared: AtomicBool,
     /// The pass counts the keys of a bitmap that the budget refused: the workers
     /// follow the largest key ([`Collector::largest`]), end at one the bitmap does not
     /// hold, and keep in their tables the keys of the sample alone: the count needs no
@@ -1156,6 +1154,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             base,
             dense,
             dense_limit,
+            shared: AtomicBool::new(false),
             counting: None,
         })
     }
@@ -1212,10 +1211,12 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             {
                 pool.created += 1;
                 pool.keeping += u64::from(beyond);
+                self.shared.store(true, Ordering::Relaxed);
                 break (base, keep);
             }
             if nested {
                 drop(pool);
+                self.shared.store(true, Ordering::Relaxed);
                 break (reserve(self.base)?, None);
             }
             pool = self
@@ -1289,7 +1290,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         st: &mut WorkerState<'a, Sc::Writer>,
     ) -> Result<(), DictionaryError> {
         match refused {
-            DictionaryError::Budget(_) if self.give_room(st) => dense.set(bit, &mut None),
+            DictionaryError::Budget(_) if self.give_room(st) => dense.set(bit, &mut None, true),
             refused => Err(refused),
         }
     }
@@ -1559,7 +1560,8 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
             else {
                 return Err(DictionaryError::NotDense);
             };
-            if let Err(refused) = dense.set(bit, &mut self.near) {
+            let shared = c.shared.load(Ordering::Relaxed);
+            if let Err(refused) = dense.set(bit, &mut self.near, shared) {
                 c.set_again(dense, bit, refused, st)?;
             }
             return Ok(Added::Kept);
@@ -1572,7 +1574,7 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
             st.largest = st.largest.max(Some(bit));
             if let Some(set) = &counting.set
                 && !counting.refused.load(Ordering::Relaxed)
-                && set.set(bit, &mut self.near).is_err()
+                && set.set(bit, &mut self.near, true).is_err()
             {
                 counting.refused.store(true, Ordering::Relaxed);
             }

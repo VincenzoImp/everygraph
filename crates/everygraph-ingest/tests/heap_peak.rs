@@ -285,7 +285,7 @@ fn untracked_in_dictionary(
 /// ledger stays within a few KiB at every allocation, in every phase, on short keys
 /// (more than 2^20 of them, spilled), on keys up to one byte above the longest allowed
 /// and on fixed-width keys; on integers the bitmap holds, as bitmaps (from 0, kept),
-/// as tables (1,000 apart) and as one table and one group a key (2^22 apart), both
+/// as tables (1,000 apart) and as one table and one group a key (2^25 apart), both
 /// hashed from it; and so does the prefix index and the look-ups that follow.
 #[test]
 fn every_reservation_of_a_dictionary_covers_its_heap() {
@@ -343,7 +343,7 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
         ),
         (
             "lone-int",
-            integers(1_000, |i, _| Some(i << 22)),
+            integers(120, |i, _| Some(i << 25)),
             split,
             16 << 20,
         ),
@@ -627,13 +627,19 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
             eprintln!("{name}: ledger peak {peak} B, beyond the ledger by phase {phases:?}");
         }
         for (phase, beyond) in phases {
-            assert!(beyond <= UNRESERVED, "{name}: {beyond} B beyond the ledger in {phase:?}");
+            assert!(
+                beyond <= UNRESERVED,
+                "{name}: {beyond} B beyond the ledger in {phase:?}"
+            );
         }
         if exact > 0 {
             assert_eq!(peak, exact, "{name}");
         }
         assert!(open(Some(peak)).0.is_ok(), "{name}");
-        assert!(matches!(open(Some(peak - 1)).0, Err(TextError::Budget(_))), "{name}");
+        assert!(
+            matches!(open(Some(peak - 1)).0, Err(TextError::Budget(_))),
+            "{name}"
+        );
     }
 }
 

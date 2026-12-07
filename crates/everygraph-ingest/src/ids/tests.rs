@@ -1526,7 +1526,9 @@ fn crafted(n: usize, keep: impl Fn(hash::KeyHash) -> bool) -> Vec<In> {
 /// Each key of `keys` four times in a row: a chunk of the source (4,096 keys) holds the
 /// four, so that the table of the worker that reads it takes the key once.
 fn four_times(keys: Vec<In>) -> Vec<In> {
-    keys.into_iter().flat_map(|k| [(); 4].map(|()| k.clone())).collect()
+    keys.into_iter()
+        .flat_map(|k| [(); 4].map(|()| k.clone()))
+        .collect()
 }
 
 /// A sketch whose keys were chosen against its hash disagrees with the sample, and the
@@ -1781,11 +1783,22 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
             let beside = passes.collecting + tables.filled;
             let (failed, told, counted, _) = build(&keys, small + tables.filled, beside, |_| true);
             assert!(failed.is_err() && told.len() == 1, "{step}: {failed:?}");
-            assert_eq!(counted[0].needs().1.collecting, working.collecting, "{step}");
+            assert_eq!(
+                counted[0].needs().1.collecting,
+                working.collecting,
+                "{step}"
+            );
             // The bound is the set's own where every range is a bitmap, and many times
             // it where most are tables.
             let over = bounds.collecting - working.collecting;
-            assert!(if step == 0 { over > 10 * held.filled } else { over == 0 }, "{step}: {over}");
+            assert!(
+                if step == 0 {
+                    over > 10 * held.filled
+                } else {
+                    over == 0
+                },
+                "{step}: {over}"
+            );
             let (failed, ..) = build(&keys, small + tables.filled, beside, |_| false);
             assert!(
                 matches!(&failed, Err(DictionaryError::Budget(e))
@@ -1966,8 +1979,14 @@ fn a_worker_beyond_the_base_keeps_its_room_until_it_ends() {
     };
     let column = ColumnType::UInt { bits: 64 };
     let options = BuildOptions::default().with_kind(KeyKind::Integers);
-    let collector =
-        Collector::new(column, KeyKind::Integers, &options, &watched, &MemoryScratch).unwrap();
+    let collector = Collector::new(
+        column,
+        KeyKind::Integers,
+        &options,
+        &watched,
+        &MemoryScratch,
+    )
+    .unwrap();
     let taken = std::sync::Barrier::new(usize::try_from(threads).unwrap() + 1);
     std::thread::scope(|scope| {
         for _ in 0..threads {
