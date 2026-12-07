@@ -90,7 +90,12 @@ Moved to `docs/WORKER.md` § 1.
 **Local first.** This host is the project's (32 threads, 61 GB, the disk): every check
 that decides a merge runs here, where it is fast: the gate, the oracle, mutants, the
 nightly sizes, measurements. Heavy runs queue on host locks (the gate's, `mutants.sh`'s)
-instead of running at once. Code merges on a green `tools/gate.sh full` of the merge
+instead of running at once. Each check runs as rarely as its cost allows: a worker runs
+the tests of what it changed; the full gate runs once, at the merge, on a batch; the
+slowest checks (the nightly sizes, every mutant of a crate, long fuzzing) run in the
+night run on this host and on GitHub's schedule, and what they find becomes a box the
+same day. A Tier 2 change to memory accounting still runs the nightly sizes before its
+merge. Code merges on a green `tools/gate.sh full` of the merge
 result and waits for no hosted run; hosted CI runs every job on pushes to `dev` only and
 on schedule. A branch is dispatched to GitHub (`gh workflow run ci.yml --ref <branch>`)
 only for what this host cannot run (macOS, Windows, arm64), and nothing waits on it. Be pragmatic: a red advisory
