@@ -18,7 +18,7 @@ use super::lists::{INDEX_BYTES, batch_bytes, list_buffers};
 use super::rows::{ItemCounts, cache_bytes_per_row, keeps_rows};
 use super::{BuildOptions, SLACK_SHIFT, TUNING, Tuning};
 use crate::ids::{
-    Collected, KeyKind, KeyLengths, Working, bitmap_limit, bitmap_tried, resident_least,
+    Collected, KeyKind, KeyLengths, SetBytes, Working, bitmap_limit, bitmap_tried, resident_least,
     working_for,
 };
 use crate::text::{IdType, Ids, TextError, TextReader};
@@ -51,10 +51,10 @@ pub struct Sample {
     /// bitmap of integer identifiers holds: from 0, below 2^32 and below 64 per
     /// identifier the input's text can hold.
     pub largest: Option<u64>,
-    /// Bytes the build's bitmap of integer identifiers holds while it reads the ones
-    /// sampled, until one it cannot hold ends it: its table and the segments up to the
-    /// largest it holds. 0 for text identifiers.
-    pub bitmap: u64,
+    /// Bytes the build's set of integer identifiers holds with the ones sampled that it
+    /// can hold, which it reads until one it cannot hold ends it. None for text
+    /// identifiers.
+    pub(crate) bitmap: SetBytes,
     /// The lengths of the input's distinct identifiers, normalized (integers 8 bytes), as
     /// those of the rows sampled give them for [`nodes`](Self::nodes).
     pub(crate) lengths: KeyLengths,
@@ -76,7 +76,7 @@ impl Sample {
             distinct: 0,
             nodes: 0,
             largest: None,
-            bitmap: 0,
+            bitmap: SetBytes::default(),
             lengths: KeyLengths::default(),
         }
     }
@@ -159,32 +159,31 @@ impl Sample {
         // Text identifiers are counted by their hash, and a collision only lowers the
         // counts.
         let limit = bitmap_limit(Some(keys_at_most(reader.source().len()))).min(1 << 32);
-        let bitmap = |held: Option<u64>| bitmap_tried(held.and_then(|m| u32::try_from(m).ok()));
         let integers = |distinct: Frequencies| KeyLengths::uniform(distinct.distinct, 8);
         let (distinct, largest, bitmap, lengths) = match reader.layout().ids {
             IdType::String => {
                 let mut lengths = KeyLengths::default();
                 let distinct = frequencies(&mut keys, &mut [], |&h| lengths.add(h & LENGTH));
-                (distinct, None, 0, lengths)
+                (distinct, None, SetBytes::default(), lengths)
             }
             IdType::Signed => {
                 let distinct = frequencies(&mut keys, &mut [], |_| {});
                 let value = |k: u64| i64::from_ne_bytes((k ^ (1 << 63)).to_ne_bytes());
+                // The keys from 0 below the limit, as they are: the sign bit flipped back.
+                let from = keys.partition_point(|&k| value(k) < 0);
                 let below =
                     keys.partition_point(|&k| value(k) < i64::try_from(limit).unwrap_or(i64::MAX));
-                let held = keys[..below]
-                    .last()
-                    .and_then(|&k| u64::try_from(value(k)).ok());
-                let least = keys.first().map_or(0, |&k| value(k));
                 let largest = keys.last().and_then(|&k| u64::try_from(value(k)).ok());
-                let largest = largest.filter(|&m| least >= 0 && m < limit);
-                (distinct, largest, bitmap(held), integers(distinct))
+                let largest = largest.filter(|&m| from == 0 && m < limit);
+                let held = &mut keys[from..below];
+                held.iter_mut().for_each(|k| *k ^= 1 << 63);
+                (distinct, largest, bitmap_tried(held), integers(distinct))
             }
             _ => {
                 let distinct = frequencies(&mut keys, &mut [], |_| {});
-                let held = keys[..keys.partition_point(|&k| k < limit)].last().copied();
+                let held = &keys[..keys.partition_point(|&k| k < limit)];
                 let largest = keys.last().copied().filter(|&m| m < limit);
-                (distinct, largest, bitmap(held), integers(distinct))
+                (distinct, largest, bitmap_tried(held), integers(distinct))
             }
         };
         let blocks = widen(blocks);
@@ -517,7 +516,10 @@ impl Identifiers {
     /// from what its read found: its rows, and its distinct identifiers and their
     /// lengths, which size the dictionary's passes from here and its resident part, the
     /// item counts and the index. A sample that was the whole input gives them exactly.
-    /// The blocks the dictionary read are given back.
+    /// The blocks the dictionary read are given back; its working set is no less than
+    /// what reading them takes on the threads of `options`, with what is collected
+    /// beside them (the bitmap of integer identifiers, which a budget may not have
+    /// held).
     #[must_use]
     pub fn needs(&self, sample: &Sample, options: &BuildOptions, ledger: u64) -> BuildNeeds {
         let keys = if sample.blocks <= 1 {
@@ -525,13 +527,13 @@ impl Identifiers {
         } else {
             self.keys
         };
-        let (resident, building) = keys.needs();
+        let (resident, working) = keys.needs();
         let read = Sample {
             rows: self.rows,
             nodes: keys.keys(),
             ..*sample
         };
-        staged(&read, options, ledger, Some(Found { resident, building }))
+        staged(&read, options, ledger, Some(Found { resident, working }))
     }
 }
 
@@ -545,12 +547,12 @@ fn lengths(sample: &Sample, options: &BuildOptions) -> KeyLengths {
     }
 }
 
-/// What the dictionary of an input that was read holds once built, and the least its
-/// passes need from there.
+/// What the dictionary of an input that was read holds once built, and what building it
+/// needs at the least.
 #[derive(Clone, Copy, Debug)]
 struct Found {
     resident: u64,
-    building: u64,
+    working: Working,
 }
 
 /// [`needs`], before the read, or with what it `found`.
@@ -598,21 +600,24 @@ fn staged(
     let beside = digests + resident + shape.reading(threads, sizes) + counts;
     let mapped = shape.mapped(sizes, ledger.saturating_sub(beside));
     // Only integer identifiers are first collected in a bitmap.
-    let tried = if integers { sample.bitmap } else { 0 };
+    let tried = if integers {
+        sample.bitmap
+    } else {
+        SetBytes::default()
+    };
+    let read = shape.sets(threads).saturating_mul(shape.set(0));
     let (read, working) = match found {
-        // The blocks read are given back.
-        Some(f) => (0, f.building),
+        // The blocks read are given back. The dictionary's working set is no less than
+        // what the read takes on these threads, the blocks and what is collected beside
+        // them: a budget named from here reads the input again.
+        Some(f) => {
+            let reading = read.saturating_add(f.working.collecting);
+            (0, reading.max(f.working.building))
+        }
         None => {
-            let read = shape.sets(threads).saturating_mul(shape.set(0));
             let lengths = lengths(sample, options);
-            let built = working_for(
-                &lengths,
-                largest,
-                tried,
-                sample.blocks <= 1,
-                options.ids.layout,
-                false,
-            );
+            let all = sample.blocks <= 1;
+            let built = working_for(&lengths, largest, tried, all, options.ids.layout);
             (
                 read,
                 built.collecting.max(built.building.saturating_sub(read)),

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::sync::Mutex;
 
-use everygraph_core::{ByteSource, MemoryAccountant, MemorySource, NodeId};
+use everygraph_core::{ByteSource, MemoryAccountant, MemoryKind, MemorySource, NodeId};
 use proptest::prelude::*;
 
 use super::kind::MAX_FIXED_WIDTH;
@@ -66,35 +66,73 @@ impl KeySource for Keys {
     }
 }
 
-/// A scratch in memory that counts the writers made for each purpose.
+/// A scratch in memory that counts the writers sealed for each purpose, and their
+/// bytes.
 #[derive(Default)]
 struct CountingScratch {
-    created: Mutex<Vec<&'static str>>,
+    sealed: Mutex<Vec<(&'static str, usize)>>,
 }
 
 impl CountingScratch {
+    /// The writers sealed for `purpose`.
     fn count(&self, purpose: &str) -> usize {
-        self.created
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|p| **p == purpose)
-            .count()
+        let sealed = self.sealed.lock().unwrap();
+        sealed.iter().filter(|(p, _)| *p == purpose).count()
+    }
+
+    /// The bytes of the writers sealed for `purpose`.
+    fn bytes(&self, purpose: &str) -> usize {
+        let sealed = self.sealed.lock().unwrap();
+        let of = sealed.iter().filter(|(p, _)| *p == purpose);
+        of.map(|(_, bytes)| bytes).sum()
+    }
+}
+
+/// A writer of [`CountingScratch`]: its bytes, and what they are for.
+struct Counted(&'static str, Vec<u8>);
+
+impl io::Write for Counted {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.1.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
 impl Scratch for CountingScratch {
     type Source = MemorySource<Vec<u8>>;
-    type Writer = Vec<u8>;
+    type Writer = Counted;
 
-    fn create(&self, purpose: &'static str) -> io::Result<Vec<u8>> {
-        self.created.lock().unwrap().push(purpose);
-        Ok(Vec::new())
+    fn create(&self, purpose: &'static str) -> io::Result<Counted> {
+        Ok(Counted(purpose, Vec::new()))
     }
 
-    fn seal(&self, writer: Vec<u8>) -> io::Result<Self::Source> {
-        Ok(MemorySource::new(writer))
+    fn seal(&self, Counted(purpose, bytes): Counted) -> io::Result<Self::Source> {
+        self.sealed.lock().unwrap().push((purpose, bytes.len()));
+        Ok(MemorySource::new(bytes))
     }
+}
+
+/// Whether one worker's table cannot grow to the distinct keys of `keys`, those of
+/// `dict`, in `budget`, which gives one worker: a build that succeeds there spilled a
+/// table before the end of its pass.
+fn spills<S: ByteSource + Sync>(dict: &Dictionary<'_, S>, keys: &[In], budget: u64) -> bool {
+    let bytes: usize = match dict.kind().width() {
+        Some(width) => usize::try_from(dict.len()).unwrap() * width,
+        None => {
+            let distinct: std::collections::BTreeSet<&In> = keys.iter().collect();
+            let len = |key: &In| match key {
+                In::Bytes(b) => b.len(),
+                _ => 8,
+            };
+            distinct.into_iter().map(len).sum()
+        }
+    };
+    let bytes = u64::try_from(bytes).unwrap();
+    let grown = table::Table::bytes_for(u64::from(dict.len()), bytes).1;
+    build::worker_cap(budget) == 1 && grown > budget
 }
 
 /// The ids the dictionary must assign, computed the obvious way (keys that do not fit
@@ -559,7 +597,6 @@ fn ids_do_not_depend_on_the_budget_and_a_small_budget_spills() {
         let reference_dict = build(utf8, &keys, options, &big, &big_scratch);
         check(&reference_dict, utf8, &keys, order);
         let reference = section_bytes(&reference_dict);
-        let big_runs = big_scratch.count("id dictionary run");
         let budget = 12 << 20;
         let small = Budget::new(budget);
         let scratch = CountingScratch::default();
@@ -567,17 +604,17 @@ fn ids_do_not_depend_on_the_budget_and_a_small_budget_spills() {
         // Byte-identical sections: every id, key and slot is the same.
         assert_eq!(section_bytes(&dict), reference, "{order:?} {layout:?}");
         assert!(small.peak() <= budget);
-        // More runs than one per worker: tables spilled under pressure. The 160,000
-        // distinct keys need about 18 MiB of table, more than the budget, and the
-        // number of workers follows the budget, not the threads.
-        // More runs than workers: some table spilled before the end of the pass.
-        let runs = scratch.count("id dictionary run");
-        let workers = build::worker_cap(budget);
-        assert!(
-            u64::try_from(runs).unwrap() > workers,
-            "{runs} runs for {workers} workers"
-        );
-        assert!(big_runs >= 1);
+        // Tables spilled under pressure: the number of workers follows the budget, not
+        // the threads, and the one worker of this budget cannot hold the keys.
+        assert!(spills(&dict, &keys, budget), "{order:?} {layout:?}");
+        // However many runs a worker spills, it makes one file of runs and one of
+        // their sample.
+        for (scratch, budget) in [(&scratch, budget), (&big_scratch, big.limit())] {
+            for purpose in ["id dictionary run", "id dictionary sample"] {
+                let files = u64::try_from(scratch.count(purpose)).unwrap();
+                assert!((1..=build::worker_cap(budget)).contains(&files), "{files}");
+            }
+        }
         assert!(scratch.count("id dictionary order bucket") > 1);
         assert!(scratch.count("id dictionary scatter") > 1);
     }
@@ -1017,9 +1054,8 @@ fn digest_probe() {
                 &scratch,
             );
             if budget.limit() < 1 << 24 {
-                let runs = u64::try_from(scratch.count("id dictionary run")).unwrap();
                 assert!(
-                    runs > build::worker_cap(budget.limit()),
+                    spills(&dict, &keys, budget.limit()),
                     "no spill at {}",
                     budget.limit()
                 );
@@ -1520,7 +1556,7 @@ fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
     build_dictionary(&source, &options, &unlimited, &MemoryScratch).unwrap();
     assert_eq!(source.told(), [(read, false)]);
     let sure = source.first();
-    let budget = Budget::new(sure.needs().1);
+    let budget = Budget::new(sure.needs().1.building);
     build_dictionary(&source, &options, &budget, &MemoryScratch).unwrap();
 }
 
@@ -1546,7 +1582,7 @@ fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
         "{:?}",
         believed.told()
     );
-    let budget = Budget::new(sketch.needs().1);
+    let budget = Budget::new(sketch.needs().1.building);
     let source = Told::new(keys.clone(), |c| !c.likely());
     let failed = build_dictionary(&source, &options, &budget, &MemoryScratch);
     assert!(
@@ -1555,21 +1591,20 @@ fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
     );
     assert_eq!(source.told(), [(sketch.keys(), true), (read, false)]);
     let sure = source.told.lock().unwrap()[1];
-    assert!(sure.needs().1 > sketch.needs().1);
+    assert!(sure.needs().1.building > sketch.needs().1.building);
     let source = Told::new(keys, |_| false);
-    let budget = Budget::new(sure.needs().1);
+    let budget = Budget::new(sure.needs().1.building);
     build_dictionary(&source, &options, &budget, &MemoryScratch).unwrap();
     assert_eq!(source.told(), [(sketch.keys(), true)]);
 }
 
-/// Integer keys too sparse for their bitmap end in the hashed form, whose passes take
-/// them where their hashes put them: 100,000 below 2^27 chosen so that all fall in one
-/// unit of phase B and none in the sample. In the least their count names the hashed
-/// form fails on its budget, and the source is told again what holds wherever the keys
-/// fall: its refusal ends the build, and in the least that names the dictionary is
-/// built.
+/// Integer keys too sparse for their bitmap end in the hashed form, whose passes are
+/// sized by the sample of the keys: the bitmap counts that sample before the form is
+/// built, so the least its keys name holds for keys chosen against the hash. 100,000
+/// below 2^27, none of them in the sample and all in one unit of phase B, build in that
+/// least, the source told once.
 #[test]
-fn sparse_integers_chosen_against_the_hash_are_planned_wherever_they_fall() {
+fn sparse_integers_chosen_against_the_hash_build_in_the_least_their_bitmap_names() {
     let n = 100_000;
     let hidden = |v: &u64| {
         let h = hash::KeyHash::of(&v.to_be_bytes(), 0);
@@ -1579,30 +1614,231 @@ fn sparse_integers_chosen_against_the_hash_are_planned_wherever_they_fall() {
         .map(In::UInt)
         .collect();
     assert_eq!(keys.len(), n);
-    let told = |refuse| {
-        let mut source = Told::new(keys.clone(), refuse);
-        source.keys.column = ColumnType::UInt { bits: 64 };
-        source
-    };
+    let mut source = Told::new(keys, |_| false);
+    source.keys.column = ColumnType::UInt { bits: 64 };
     let options = BuildOptions::default();
-    let believed = told(|_| false);
-    build_dictionary(&believed, &options, &Budget::unlimited(), &MemoryScratch).unwrap();
-    let exact = believed.first();
+    build_dictionary(&source, &options, &Budget::unlimited(), &MemoryScratch).unwrap();
+    let exact = source.first();
     let n = u64::try_from(n).unwrap();
-    assert_eq!(believed.told(), [(n, true)]);
-    let source = told(|c| !c.likely());
-    let budget = Budget::new(exact.needs().1);
-    let failed = build_dictionary(&source, &options, &budget, &MemoryScratch);
-    assert!(
-        matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),
-        "{failed:?}"
-    );
-    assert_eq!(source.told(), [(n, true), (n, false)]);
-    let sure = source.told.lock().unwrap()[1];
-    let source = told(|_| false);
-    let budget = Budget::new(sure.needs().1);
+    assert_eq!(source.told(), [(n, true)]);
+    source.told.lock().unwrap().clear();
+    let (_, working) = exact.needs();
+    let budget = Budget::new(working.collecting.max(working.building));
     let built = build_dictionary(&source, &options, &budget, &MemoryScratch).unwrap();
     assert_eq!(u64::from(built.dictionary.len()), n);
+    assert_eq!(source.told(), [(n, true)]);
+}
+
+/// A source that holds `bytes` of `budget` while its chunks are read, as a text input
+/// holds its blocks.
+struct Blocks<'b> {
+    told: Told,
+    budget: &'b Budget,
+    bytes: u64,
+}
+
+impl KeySource for Blocks<'_> {
+    fn column(&self) -> ColumnType {
+        self.told.column()
+    }
+
+    fn chunks(&self) -> usize {
+        self.told.chunks()
+    }
+
+    fn begin(&self) -> Result<(), DictionaryError> {
+        Ok(self
+            .budget
+            .try_reserve("blocks", MemoryKind::Anonymous, self.bytes)?)
+    }
+
+    fn end(&self) {
+        self.budget
+            .release("blocks", MemoryKind::Anonymous, self.bytes);
+    }
+
+    fn collected(&self, keys: &Collected) -> Result<(), DictionaryError> {
+        self.told.collected(keys)
+    }
+
+    fn read_chunk(
+        &self,
+        chunk: usize,
+        f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError> {
+        self.told.read_chunk(chunk, f)
+    }
+}
+
+/// A bitmap of integer keys that the budget does not hold beside the blocks read is not
+/// refused with the bitmap's own words: the keys are read again and counted as those of
+/// a hashed form are, and the source is told once what they take in a bitmap, at the
+/// most; its refusal ends the build. 60,000 keys 65,536 apart, and 300,000 that are 4,
+/// 48 and 100 apart (the dense rule keeps the first and the third bitmap), each read
+/// twice, in a budget that leaves the room of one worker beside the blocks. The count
+/// spills the keys of its sample alone, in one run: it writes no other key. What the
+/// source is told bounds what the bitmap tells in a budget that holds it, piece by
+/// piece; in the least each names, the dictionary is built, the source told the bitmap's
+/// count. A source that accepts what it is told is refused in the bitmap's name, with
+/// the most it takes. With one key the bitmap cannot hold among them, the hashed form is
+/// built in the first budget, from one more read.
+#[test]
+fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
+    let options = BuildOptions::default();
+    for step in [65_536_u64, 4, 48, 100] {
+        let n = if step == 65_536 { 60_000 } else { 300_000 };
+        let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n * step;
+        let keys: Vec<u64> = (0..n).map(|i| i * step).chain((0..n).map(spread)).collect();
+        let held = dict::bitmap_tried(&(0..n).map(|i| i * step).collect::<Vec<_>>());
+        let passes = hashed_least(&KeyLengths::uniform(n, 8));
+        let build = |keys: &[u64], room: u64, beside: u64, refuse| {
+            let budget = Budget::new(room);
+            let mut told = Told::new(keys.iter().copied().map(In::UInt).collect(), refuse);
+            told.keys.column = ColumnType::UInt { bits: 64 };
+            let source = Blocks {
+                told,
+                budget: &budget,
+                bytes: room - beside,
+            };
+            let scratch = CountingScratch::default();
+            let built = build_dictionary(&source, &options, &budget, &scratch);
+            let built = built.map(|b| u64::from(b.dictionary.len()));
+            assert_eq!(budget.used(), 0, "all given back, built or refused");
+            (
+                built,
+                source.told.told(),
+                source.told.told.into_inner().unwrap(),
+                [
+                    scratch.bytes("id dictionary run"),
+                    scratch.bytes("id dictionary sample"),
+                ],
+            )
+        };
+        // The passes of the hashed form fit; the bitmap does not fit beside the blocks.
+        let small = passes.building.max(2 * passes.collecting);
+        let (failed, told, bound, [run, sample]) = build(&keys, small, passes.collecting, |_| true);
+        assert!(
+            matches!(&failed, Err(DictionaryError::Budget(e)) if e.purpose == "told"),
+            "{step}: {failed:?}"
+        );
+        // One run of the sampled keys alone: its records, those of its sample, and its
+        // index.
+        assert_eq!(run, sample + (hash::FINE + 2) * 8, "{step}");
+        assert!(sample > 0, "{step}");
+        assert!(
+            matches!(told[..], [(keys, true)] if (n..=n + n * 15 / 100).contains(&keys)),
+            "{step}: {told:?}"
+        );
+        let (built, told, exact, _) = build(&keys, 1 << 30, 1 << 29, |_| false);
+        assert_eq!((built.ok(), told.len()), (Some(n), 1));
+        let ((resident, working), (at_most, bounds)) = (exact[0].needs(), bound[0].needs());
+        assert_eq!(
+            working.collecting,
+            held.filled + passes.collecting - build::SKETCH_BYTES
+        );
+        assert!(resident <= at_most, "{step}: {resident} > {at_most}");
+        assert!(working.collecting <= bounds.collecting, "{step}");
+        assert!(working.building <= bounds.building, "{step}");
+        // In the least the bound names, and in the least the bitmap itself does: the
+        // room of one worker beside it, on any threads.
+        for needs in [bounds, working] {
+            let least = needs.building.max(2 * needs.collecting);
+            let (built, told, ..) = build(&keys, least, needs.collecting, |_| false);
+            let once = [(n, exact[0].likely())];
+            assert_eq!((built.ok(), &told[..]), (Some(n), &once[..]), "{step}");
+        }
+        let (failed, ..) = build(&keys, small, passes.collecting, |_| false);
+        assert!(
+            matches!(&failed, Err(DictionaryError::Budget(e))
+                if e.purpose == "id dictionary dense bitmap" && e.needed >= held.filled),
+            "{step}: {failed:?}"
+        );
+        let mut ends = keys;
+        ends.push(1 << 32);
+        let (built, ..) = build(&ends, small, passes.collecting, |_| false);
+        assert_eq!(built.ok(), Some(n + 1), "{step}");
+    }
+}
+
+/// [`Blocks`] whose first 54 chunks are read at once, each by a worker of its own.
+struct Together<'a> {
+    blocks: Blocks<'a>,
+    reads: std::sync::atomic::AtomicUsize,
+    all: std::sync::Barrier,
+}
+
+impl KeySource for Together<'_> {
+    fn column(&self) -> ColumnType {
+        self.blocks.column()
+    }
+
+    fn chunks(&self) -> usize {
+        self.blocks.chunks()
+    }
+
+    fn begin(&self) -> Result<(), DictionaryError> {
+        self.blocks.begin()
+    }
+
+    fn end(&self) {
+        self.blocks.end();
+    }
+
+    fn collected(&self, keys: &Collected) -> Result<(), DictionaryError> {
+        self.blocks.collected(keys)
+    }
+
+    fn read_chunk(
+        &self,
+        chunk: usize,
+        f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError> {
+        if self
+            .reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            < 54
+        {
+            self.all.wait();
+        }
+        self.blocks.read_chunk(chunk, f)
+    }
+}
+
+/// A bitmap builds in the least its model names on more threads than workers the first
+/// base holds: 64 threads, 54 of which read a chunk at once, 300,000 keys from 0 read
+/// twice, the blocks beside in the budget. A worker beyond the 53 takes 6 KiB of the
+/// budget while the bitmap is small, and gives them back when it lacks room for a
+/// block.
+#[test]
+fn the_workers_of_a_bitmap_beyond_its_base_give_their_room_back() {
+    let n = 300_000_u64;
+    let keys: Vec<u64> = (0..2 * n).map(|i| i % n).collect();
+    let held = dict::bitmap_tried(&(0..n).collect::<Vec<_>>());
+    let least = build::bitmap_least(held, u32::try_from(n - 1).unwrap());
+    let room = least.building.max(2 * least.collecting);
+    let threads = std::num::NonZeroUsize::new(64).unwrap();
+    let (built, told) = everygraph_core::par::with_threads(threads, || {
+        let budget = Budget::new(room);
+        let mut told = Told::new(keys.iter().copied().map(In::UInt).collect(), |_| false);
+        told.keys.column = ColumnType::UInt { bits: 64 };
+        told.keys.chunk = 64;
+        let source = Together {
+            blocks: Blocks {
+                told,
+                budget: &budget,
+                bytes: room - least.collecting,
+            },
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            all: std::sync::Barrier::new(54),
+        };
+        // The kind is given: no chunk is read alone to find it.
+        let options = BuildOptions::default().with_kind(KeyKind::Integers);
+        let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
+        let built = built.map(|b| u64::from(b.dictionary.len()));
+        (built, source.blocks.told.told())
+    })
+    .unwrap();
+    assert_eq!((built.ok(), &told[..]), (Some(n), &[(n, false)][..]));
 }
 
 /// A budget that does not hold the sample of the keys collected is refused with the
@@ -1630,15 +1866,18 @@ proptest! {
         ..ProptestConfig::default()
     })]
     /// A dictionary builds in the least its model names (`build::hashed_least`,
-    /// `build::bitmap_least`): text keys of 1 to 15 bytes, the first `long` of them 200
-    /// bytes longer, and sparse integers (hashed), up to 200,000 keys, in both layouts,
-    /// and dense integers in a bitmap; the source holds no block in the budget.
+    /// `dict::working_for`): text keys of 1 to 15 bytes, the first `long` of them 200
+    /// bytes longer, and sparse integers (hashed), up to 200,000 keys, in both layouts;
+    /// and integers `step` apart collected in a bitmap, which the dense rule keeps, or
+    /// gives up for the hashed form, or which ends at a key of 2^32 or more; the source
+    /// holds no block in the budget.
     #[test]
     fn a_dictionary_builds_in_the_least_its_model_names(
         n in 1_u64..200_000,
-        form in 0_u8..3,
+        form in 0_u8..4,
         width in 1_usize..16,
         long in 0_u64..2_000,
+        step in prop_oneof![Just(1_u64), 2_u64..200, 1_000_u64..100_000],
         layout in prop_oneof![Just(Layout::Split), Just(Layout::SlotOrdered)],
     ) {
         let hashed_least = |lengths: &KeyLengths| {
@@ -1652,7 +1891,7 @@ proptest! {
         let (column, keys): (ColumnType, Vec<In>) = match form {
             0 => (ColumnType::Utf8, (0..2 * n).map(name).collect()),
             1 => (ColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i) * 1_000_003)).collect()),
-            _ => (ColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i))).collect()),
+            _ => (ColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i) * step)).collect()),
         };
         // Text of digits may be detected as integers, of 8 bytes once normalized.
         let least = match form {
@@ -1665,13 +1904,18 @@ proptest! {
                 }
             }
             1 => hashed_least(&KeyLengths::uniform(n, 8)),
-            _ => build::bitmap_least(u32::try_from(n - 1).unwrap()),
+            _ => {
+                let held: Vec<u64> = (0..n).map(|i| i * step).filter(|&k| k < 1 << 32).collect();
+                let largest = Some((n - 1) * step).filter(|&k| k < 1 << 32);
+                let tried = dict::bitmap_tried(&held);
+                dict::working_for(&KeyLengths::uniform(n, 8), largest, tried, true, layout)
+            }
         };
         let source = Keys { column, keys, chunk: 4096 };
         let budget = Budget::new(least.collecting.max(least.building));
         let options = BuildOptions {
-            max_keys: Some(2 * n),
-            dense: form == 2,
+            max_keys: (form < 2).then_some(2 * n),
+            dense: form >= 2,
             layout,
             ..BuildOptions::default()
         };
@@ -1702,7 +1946,7 @@ proptest! {
         let source = Told::new((0..2 * n).map(name).collect(), |_| false);
         build_dictionary(&source, &options, &Budget::unlimited(), &MemoryScratch).unwrap();
         let collected = source.first();
-        let least = collected.needs().1.max(hashed_least(&KeyLengths::default()).collecting);
+        let least = collected.needs().1.building.max(hashed_least(&KeyLengths::default()).collecting);
         for room in [least, least + above] {
             source.told.lock().unwrap().clear();
             let budget = Budget::new(room);

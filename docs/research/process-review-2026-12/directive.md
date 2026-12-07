@@ -77,8 +77,8 @@ This is what limits the number of agents today.
 - **The rule is disjointness, not a number.** One open code PR per crate, and one owner at a time for each lock: edge map, planner, `Pages`/`NodeArray`, the memtest operation list, CLI output and golden transcripts, the `.eg` format, `Cargo.lock`, toolchain and MSRV, `ci.yml`. The owner's limit of about 6 agents compiling at once stays.
 - `tools/start.sh N --crates … --locks …` (worktree, overlap check) records them in a file under the common `.git` directory (no commit) and refuses when a started issue or an open PR holds one of them; `merge.sh` removes the record. For new starts only; what is in flight finishes.
 - **More pieces:** pure-move splits of the hot large files when nothing touches them (`engine/tests/planner.rs`, `kernels/src/edge_map/mod.rs`, `kernels/src/operation.rs`, `community/src/level.rs`, `ingest/src/build/mod.rs`), and one registry-driven list of operations in place of the hand lists (`f2-39`).
-- **A worker ends when its PR is open.** A red gate or a must-fix review starts a fresh small fixer with the issue, the diff and the log; the author returns only for `risk:high`.
-- **One mechanism per PR,** under about 400 changed Rust lines (under 300 lines: 1.5 CI runs; 3,000 or more: 4.8).
+- **A worker ends when its PR is open.** A red gate or a must-fix review goes back to its author, resumed with its context, the findings and the log; the reviewer stays independent (amended by the owner, 2026-12-07).
+- **One lane per PR:** the compatible work of one lane in one PR, reviewed in full, instead of one mechanism per PR (amended by the owner, 2026-12-07; measured against the small PRs of 2026-12-05 to 07: time from start to merge, review rounds, must-fixes, tokens).
 - **Short brief:** the agent file plus the sections of `docs/WORKER.md` (see G) that the issue cites, not the two rules files.
 
 ### E. Order of work: critical chains first, detail in waves

@@ -115,10 +115,17 @@ implementing something different.
   only to fill a wait.
 - **The brief** is the agent file plus the issue path, its criteria, the model, effort and
   memory limit, and the `docs/WORKER.md` sections that apply.
-- A worker ends when its pull request is open; a red gate or a must-fix goes to a fresh
-  fixer with the issue, the diff and the log. A subagent's claim is a claim: re-run its
-  key numbers and read its diff. It cannot write `.md` report files and is not asked to
-  work around that: its report comes back as text and the coordinator records it.
+- A worker ends when its pull request is open. A red gate or a must-fix goes back to its
+  author (resumed with its context, the findings and the log); the reviewer stays an
+  independent agent. A fresh fixer only when the author's context is gone or it failed
+  the same finding twice. The check of the fixes reads only the fixes' diff.
+- **Pull request size:** one pull request carries the compatible work of one lane (the
+  open boxes of one issue, or of several issues on the same crates), not one mechanism
+  each, when the pieces do not wait on each other's review. Each extra pull request costs
+  a full round of implementation, review, fixes and gate.
+- A subagent's claim is a claim: re-run its key numbers and read its diff. It cannot
+  write `.md` report files and is not asked to work around that: its report comes back as
+  text and the coordinator records it.
 - **Measurements** moved to `docs/WORKER.md` § 2; **Product quality** and cleanliness
   (sweeps, milestone close) moved to `docs/WORKER.md` § 3.
 

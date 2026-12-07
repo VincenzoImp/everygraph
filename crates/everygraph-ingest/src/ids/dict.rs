@@ -12,7 +12,7 @@ use super::build::{
     READ_PIECE, Sampled, Working, bitmap_least, for_each_record_chunk, hashed_least,
     hashed_resident,
 };
-use super::dense::{DenseBits, RankBitmap};
+use super::dense::{DenseBits, RankBitmap, SetBytes};
 use super::hash::{KeyHash, index};
 use super::kind::{
     ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
@@ -422,7 +422,7 @@ pub(crate) fn resident_least(keys: u64, largest: Option<u64>, all: bool) -> u64 
     let Some(max) = largest.and_then(|m| u32::try_from(m).ok()) else {
         return hashed;
     };
-    // The rank bitmap is reserved as a copy of the segments of the bits (`build_dense`).
+    // The rank bitmap is reserved as a copy of the containers of the bits (`build_dense`).
     let dense = RankBitmap::bytes(DenseBits::words_through(max));
     match (all, super::build::dense_enough(keys, Some(max))) {
         (true, true) => dense,
@@ -431,43 +431,46 @@ pub(crate) fn resident_least(keys: u64, largest: Option<u64>, all: bool) -> u64 
     }
 }
 
-/// Bytes the bitmap of integer keys holds while the largest key set is `largest`: its
-/// table, and the segments up to that key.
-pub(crate) fn bitmap_tried(largest: Option<u32>) -> u64 {
-    largest.map_or(DenseBits::table_bytes(), DenseBits::bytes_through)
+/// Bytes the set of integer keys holds with the keys `sorted`, each below 2^32, in
+/// increasing order ([`DenseBits::bytes_holding`]).
+pub(crate) fn bitmap_tried(sorted: &[u64]) -> SetBytes {
+    let containers = sorted.chunk_by(|a, b| a >> 16 == b >> 16);
+    DenseBits::bytes_holding(containers.map(|keys| {
+        let distinct = 1 + keys.windows(2).filter(|w| w[0] != w[1]).count();
+        (index(keys[0] >> 16), distinct)
+    }))
 }
 
 /// What building a dictionary needs at the least ([`bitmap_least`], [`hashed_least`]),
 /// for keys of `lengths`, the largest `largest` if they are integers the bitmap holds,
-/// and no other keys if `all`; the hashed form in `layout`, its keys counted wherever
-/// they may fall if `anywhere` ([`hashed_least`]). Integer keys are collected in a bitmap first: the dense
-/// form, where the dense rule keeps it; else the hashed form, built while the bitmap is
-/// still held. When a key the bitmap cannot hold ends it, having held `tried` bytes, it
-/// is given back before the hashed form is collected.
+/// and no other keys if `all`; the hashed form in `layout`. Integer keys are collected in
+/// a set first, which holds `tried` with the keys counted: the dense form, where the
+/// dense rule keeps it; else the hashed form, built while the set is still held. When a
+/// key the set cannot hold ends it, it is given back before the hashed form is
+/// collected.
 pub(crate) fn working_for(
     lengths: &KeyLengths,
     largest: Option<u64>,
-    tried: u64,
+    tried: SetBytes,
     all: bool,
     layout: Layout,
-    anywhere: bool,
 ) -> Working {
-    let hashed = hashed_least(lengths, Sampled::Unknown, layout, anywhere);
+    let hashed = hashed_least(lengths, Sampled::Unknown, layout, false);
     let Some(max) = largest.and_then(|m| u32::try_from(m).ok()) else {
         return Working {
-            collecting: hashed.collecting + tried,
+            collecting: hashed.collecting + tried.filled,
             ..hashed
         };
     };
-    let dense = bitmap_least(max);
-    if all && super::build::dense_enough(lengths.keys(), Some(max)) {
-        return dense;
-    }
-    Working {
-        collecting: dense.collecting.max(hashed.collecting),
-        building: dense
-            .building
-            .max(DenseBits::bytes_through(max) + hashed.building),
+    let dense = bitmap_least(tried, max);
+    let rehashed = hashed.after(dense.collecting, tried);
+    match (all, super::build::dense_enough(lengths.keys(), Some(max))) {
+        (true, true) => dense,
+        (true, false) => rehashed,
+        (false, _) => Working {
+            collecting: dense.collecting.max(hashed.collecting),
+            building: dense.building.max(rehashed.building),
+        },
     }
 }
 
@@ -916,7 +919,8 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
 
     /// What building this dictionary needed at the least ([`bitmap_least`],
     /// [`hashed_least`]). Integer keys in sorted order were collected in a bitmap first,
-    /// held while a hash function was built; read errors leave the bitmap at its most.
+    /// held while a hash function was built: at the most that their count and the
+    /// largest give it, the largest of all where it cannot be read.
     ///
     /// # Errors
     ///
@@ -925,6 +929,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         let n = self.header.n;
         if let Some(d) = &self.dense {
             return Ok(bitmap_least(
+                DenseBits::bytes_holding(DenseBits::containers_of(d.words())),
                 d.select(d.len().saturating_sub(1)).unwrap_or(0),
             ));
         }
@@ -948,7 +953,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
             .ok()
             .and_then(|()| dense_index(self.header.column, &last))
             .unwrap_or(u32::MAX);
-        let bits = DenseBits::bytes_through(largest);
+        let bits = DenseBits::bytes_at_most(n, largest);
         Ok(Working {
             collecting: hashed.collecting + bits,
             building: hashed.building + bits,
