@@ -60,8 +60,10 @@ own.
 - **One integration-test binary per crate:** `tests/all/main.rs` declares one module
   per file and the shared helpers once (`mod support;`), so a crate links one test
   binary, not one per file. A file keeps a binary of its own only when it sets a
-  `#[global_allocator]`, has `harness = false`, or a CI job, a tool or
-  `.config/nextest.toml` selects it by name (`--test NAME`, `binary(NAME)`). A test
+  `#[global_allocator]`, has `harness = false`, changes or measures state of the whole
+  process (the process's ledger, a job object: `cargo test` runs a binary's tests in one
+  process), or a CI job, a tool or `.config/nextest.toml` selects it by name
+  (`--test NAME`, `binary(NAME)`). A test
   that runs itself in a child process names itself with its module (`container::…`).
 - **One size switch,** `EVERYGRAPH_TIER` (`everygraph_oracle::tier`): `pr` (or unset)
   in the local gate, `nightly` in hosted CI on each push to `dev` (before `main`

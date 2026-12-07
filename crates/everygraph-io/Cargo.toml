@@ -66,7 +66,7 @@ everygraph-format = { path = "../everygraph-format" }
 # Its fixed random generator, for deterministic section contents (tests/support).
 everygraph-oracle = { path = "../everygraph-oracle" }
 
-# A job object with a memory limit, made by `tests/all/commit_limit.rs`.
+# A job object with a memory limit, made by `tests/commit_limit.rs`.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security"] }
 

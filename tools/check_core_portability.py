@@ -167,7 +167,7 @@ def check_forbid():
     """Returns the crate roots of everygraph-core that lack the `forbid` line."""
     roots = [CORE / "src" / "lib.rs", CORE / "src" / "main.rs"]
     for directory in ("tests", "benches", "examples", "src/bin"):
-        roots += sorted((CORE / directory).glob("*.rs"))
+        roots += sorted((CORE / directory).glob("*.rs")) + sorted((CORE / directory).glob("*/main.rs"))
     problems = []
     for path in roots:
         if not path.exists():

@@ -25,7 +25,7 @@
 //! Miri test: none possible. Miri cannot run foreign calls or map files, nor model the
 //! real hazard of a map, a writer outside the process (accepted in the review of PR
 //! #151). The crate's tests reach every block natively instead: `tests/all/conformance.rs`
-//! (and that `fallocate` allocated the blocks on Linux); `tests/all/written.rs`
+//! (and that `fallocate` allocated the blocks on Linux); `tests/written.rs`
 //! (`sync_file_range`); `sys::tests::cached_bytes_follow_the_page_cache` (`cachestat`
 //! and `mincore` against a read and `POSIX_FADV_DONTNEED`);
 //! `sinks_refuse_a_mapped_file_and_maps_refuse_a_file_being_written` and
@@ -35,7 +35,7 @@
 //! map against another process's commits); and, on the macOS and Windows runners of
 //! `ci.yml`'s platforms job, `tests/all/memory_query.rs` (the process's peak against an array
 //! it wrote, the figures against `sysctl` and `vm_stat`, and against
-//! `GlobalMemoryStatusEx`), `tests/all/commit_limit.rs` and `tests/all/job_memory_limit.rs`.
+//! `GlobalMemoryStatusEx`), `tests/commit_limit.rs` and `tests/job_memory_limit.rs`.
 //! `malloc_trim` is reached by `everygraph-cli`'s runs, through the monitor.
 //!
 //! Platforms: Linux and Android bypass the page cache with `O_DIRECT`, macOS and iOS

@@ -3,7 +3,7 @@
 //! The memory query on the machine the test runs on, and the default budget from it
 //! (`docs/ux-contract.md` P-11), and the process's peak. CI runs it on Linux, macOS and
 //! Windows runners; the Windows job objects with a memory limit are in
-//! `tests/all/commit_limit.rs` and `tests/all/job_memory_limit.rs`. On Windows the test reads
+//! `tests/commit_limit.rs` and `tests/job_memory_limit.rs`. On Windows the test reads
 //! the system's own figures with `unsafe` calls.
 //!
 //! Why safe code is not enough: the oracle of the probe's Windows figures is
