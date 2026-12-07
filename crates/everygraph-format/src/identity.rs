@@ -951,6 +951,39 @@ mod tests {
         assert!(read_part(&source, &entries[1], 0, e.index.len(), limit + 1).is_ok());
     }
 
+    /// A scan reserves its group starts and leaves before it makes them: 4 and 32 bytes
+    /// a group, for groups of nodes and of entries alike, on graphs of one, two and many
+    /// groups.
+    #[test]
+    fn a_scan_reserves_its_group_starts_and_leaves() {
+        let isolated = |n: usize| {
+            let e = encode(&vec![0; n + 1], &[]).unwrap();
+            let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+            w.add_section("adjacency.out.data", Kind::ADJACENCY_DATA, &e.data, None)
+                .unwrap();
+            (w, e)
+        };
+        let pass = Pass {
+            digest: true,
+            sums: false,
+        };
+        for (w, e) in [
+            isolated(5),
+            isolated(GROUP as usize + 5),
+            graph((1 << 18) + 5),
+        ] {
+            let entries: Vec<Entry> = w.entries().cloned().collect();
+            let index = AdjacencyIndex::parse(&e.index).unwrap();
+            let data = Bytes::of(w.sink(), &entries[0]);
+            let Ok((found, held)) = scan(&index, &data, None, &Memory::unlimited(), pass) else {
+                panic!("the scan failed");
+            };
+            let starts = group_starts(&index).len() as u64;
+            let need = 4 * starts + 32 * found.leaves.len() as u64;
+            assert!(held.bytes() >= need, "{} B held for {need} B", held.bytes());
+        }
+    }
+
     /// The leaves of a graph's identity are held in one block of their count, the bytes
     /// their reservation counts: a vector grown leaf by leaf would hold up to twice that.
     #[test]
