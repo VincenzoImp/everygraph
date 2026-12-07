@@ -484,7 +484,8 @@ fn distinct(sample: &Sample) -> Value {
 /// ([`BuildPlan::counted`]), at the transposition's cut the plan of the transposition
 /// ([`BuildPlan::transposed`]). When that plan fits, the build's claim on the process's
 /// ledger is lowered to it (at the cut only when no transposition follows); when it does
-/// not, the build ends there, and [`refusal`](Self::refusal) says why.
+/// not, the build ends there, and [`refusal`](Self::refusal) says why. A build whose plan
+/// does not fit its budget ends before its first read, with the plan's refusal.
 pub struct Checkpoint<'a> {
     plan: &'a BuildPlan,
     memory: &'a Memory,
@@ -517,12 +518,15 @@ impl<'a> Checkpoint<'a> {
         }
     }
 
-    /// The refusal at a checkpoint, when the build did not fit with what it counted.
+    /// The refusal at a checkpoint, when the build did not fit with what it counted; or
+    /// the refusal of the plan, before any work, when the build was run in a budget its
+    /// plan does not fit ([`Progress::admit`]).
     #[must_use]
     pub fn refusal(&self) -> Option<&Refusal> {
         (self.transposed.get().and_then(BuildPlan::refusal))
             .or_else(|| self.counted.get()?.refusal())
             .or_else(|| self.identified()?.refusal())
+            .or_else(|| self.plan.refusal())
     }
 
     /// The plan of the build with what its read found, once it has read its input; when
@@ -631,6 +635,13 @@ impl Progress for Checkpoint<'_> {
 
     fn settle(&self) {
         self.progress.settle();
+    }
+
+    fn admit(&self) -> Result<(), InsufficientBudget> {
+        if self.plan.fits() {
+            return Ok(());
+        }
+        Err(self.short(self.plan))
     }
 
     fn identifiers(&self, read: &Identifiers) -> Result<(), InsufficientBudget> {

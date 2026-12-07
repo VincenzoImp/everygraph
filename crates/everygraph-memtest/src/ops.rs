@@ -424,31 +424,12 @@ pub struct Known {
     /// The most bytes the counting allocator can find beyond the ledger and the
     /// reserve's part for the heap (`untracked`, `docs/ux-contract.md` P-21).
     pub untracked: u64,
-    /// Whether a budget below the declared minimum is refused only after the work has
-    /// begun, instead of before it.
-    pub refuses_late: bool,
     /// What is held, and the issue.
     pub why: &'static str,
 }
 
-/// The known findings. The entry of the first ingest covers every ingest: its untracked
-/// heap is within the limits of every operation (at most 213 kB before its first
-/// reservation, the text's first 64 KiB among it, and 4.7 MB beyond the ledger on 16
-/// threads, less the input, on `sparse text ids` at 2^20 nodes; exploratory, #754), but
-/// a budget below the plan's least is refused only once the input is sampled and read.
-pub const KNOWN: [Known; 1] = [Known {
-    op: Op::Ingest {
-        threads: THREADS,
-        directed: false,
-    },
-    phases: &[],
-    bound: 0,
-    untracked: 0,
-    refuses_late: true,
-    why: "a build compares its budget with its plan's least only after the sample, whose \
-        block buffers and identifiers come before any plan, and the first read \
-        (plan/issues/f1-39-ingest-holds-what-it-plans.md, `Sample::within`, `Plan::admit`)",
-}];
+/// The known findings: none today.
+pub const KNOWN: [Known; 0] = [];
 
 /// The known finding of `op`, if there is one: its own entry, or for an ingest the first
 /// ingest's.

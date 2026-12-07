@@ -272,6 +272,17 @@ pub trait Progress: Sync {
     /// that takes each event as it is sent has nothing to do.
     fn settle(&self) {}
 
+    /// The build starts: it has reserved nothing and read nothing of its input. Called
+    /// once, before the first read of [`keys`].
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the build's plan does not fit its budget: the build
+    /// ends with [`BuildError::Budget`] before any work.
+    fn admit(&self) -> Result<(), InsufficientBudget> {
+        Ok(())
+    }
+
     /// The build has read its input and collected its distinct identifiers, its first
     /// checkpoint (`docs/ux-contract.md` P-22): it has found what `read` gives, and holds
     /// nothing yet that depends on them beyond what it held to collect them. Called once,
@@ -802,6 +813,7 @@ where
     if let Some(name) = columns::clash(&columns) {
         return Err(BuildError::ColumnClash(name.to_owned()));
     }
+    progress.admit()?;
     progress.begin(Phase::Reading, Some(widen(blocks)));
     let fingerprints = rows::Fingerprints::new(memory, blocks)?;
     // Made at the start of each read of the dictionary, which takes what the budget

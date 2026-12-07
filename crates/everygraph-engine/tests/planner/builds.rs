@@ -482,6 +482,58 @@ fn a_build_its_cut_would_refuse_is_refused_before_any_work() {
     assert!(peak.low <= least);
 }
 
+/// A build run in a budget its plan does not fit, as a caller that does not admit it
+/// first would run it, ends before its first read (`Progress::admit`): it begins no phase,
+/// holds nothing, and its checkpoint gives the plan's refusal. At half the least and one
+/// byte below it, on one thread and on four, on one block and on several.
+#[test]
+fn a_build_below_its_least_is_refused_before_its_first_read() {
+    use everygraph_ingest::build::{BuildError, Phase, Progress, build};
+    use everygraph_ingest::hooks::open_with_chunk;
+    use everygraph_ingest::ids::MemoryScratch;
+    /// The phases begun.
+    #[derive(Default)]
+    struct Begun(Mutex<Vec<Phase>>);
+    impl Progress for Begun {
+        fn begin(&self, phase: Phase, _: Option<u64>) {
+            self.0.lock().unwrap().push(phase);
+        }
+    }
+    for (rows, nodes, block) in [(100_000, 300_000, 4 << 20), (20_000, 5_000, 1 << 14)] {
+        let (text, input) = build_input(rows, nodes, block, false);
+        for cores in [1, 4] {
+            let least = admitted_least(&input, cores);
+            for budget in [least / 2, least - 1] {
+                let m = Machine {
+                    cores: threads(cores),
+                    ..machine()
+                };
+                let plan = planner::build(&input, &m, &request(budget, Force::default())).unwrap();
+                assert!(!plan.fits(), "{cores} threads at {budget}");
+                let ledger = everygraph_core::ledger_within(budget, cores, 0);
+                let claim = Arc::new(Budget::new(ledger));
+                let memory = Memory::from(Arc::clone(&claim));
+                let begun = Begun::default();
+                let checkpoint = planner::Checkpoint::new(&plan, &memory, &begun);
+                let reader =
+                    open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block)
+                        .unwrap();
+                let built = par::with_threads(threads(cores), || {
+                    let sink = MemorySource::new(Vec::new());
+                    build(&reader, plan.options(), &memory, &MemoryScratch, sink, &checkpoint)
+                        .map(|_| ())
+                })
+                .unwrap();
+                let what = format!("{rows} rows, {cores} threads at {budget} of {least}");
+                assert!(matches!(built, Err(BuildError::Budget(_))), "{what}: {built:?}");
+                assert!(begun.0.lock().unwrap().is_empty(), "{what}");
+                assert_eq!(claim.peak(), 0, "{what}");
+                assert_eq!(checkpoint.refusal(), plan.refusal(), "{what}");
+            }
+        }
+    }
+}
+
 /// The smallest budget a build of `input` on `cores` threads is admitted in.
 fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
     let m = Machine {
