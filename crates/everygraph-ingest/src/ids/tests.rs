@@ -1956,3 +1956,51 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 16,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0),
+        ..ProptestConfig::default()
+    })]
+    /// Long keys and a sparse sample: up to 30,000 text keys, `long` of them of up to
+    /// `most` bytes (up to the longest key allowed), first in the order or spread over
+    /// it, the others of 1 to 12 bytes. Few keys leave the sample empty or with one key,
+    /// long or short, so that its average key says little of the others. The dictionary
+    /// builds in the least its model names before the read, in the least named once the
+    /// keys are collected, and in a room above each.
+    #[test]
+    fn long_keys_with_a_sparse_sample_build_in_the_least_named(
+        n in prop_oneof![1_u64..700, 700_u64..30_000],
+        (long, most, even, first) in (0_u64..1_200, 1_usize..=MAX_KEY_BYTES, any::<bool>(), any::<bool>()),
+        above in 0_u64..(64 << 20),
+        layout in prop_oneof![Just(Layout::Split), Just(Layout::SlotOrdered)],
+    ) {
+        let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n;
+        let name = |i: u64| {
+            let key = if first { i % n } else { spread(i) };
+            let mut bytes = format!("{key}").into_bytes();
+            if key < long {
+                let len = if even { most } else { 1 + usize::try_from(splitmix(key)).unwrap_or(0) % most };
+                bytes.resize(len.max(bytes.len()), b'.');
+            }
+            In::Bytes(bytes)
+        };
+        let options = BuildOptions::default().with_kind(KeyKind::Bytes).with_layout(layout);
+        let source = Told::new((0..n + n / 2).map(name).collect(), |_| false);
+        let before = build::hashed_least(&lengths_of(&source.keys.keys), build::Sampled::Unknown, layout, false);
+        let mut rooms = vec![before.collecting.max(before.building)];
+        for i in 0..4 {
+            if i == 1 {
+                let collecting = before.collecting;
+                rooms.push(source.first().needs().1.building.max(collecting));
+            }
+            let room = rooms[i / 2] + (i as u64 % 2) * above;
+            source.told.lock().unwrap().clear();
+            let budget = Budget::new(room);
+            let built = build_dictionary(&source, &options, &budget, &MemoryScratch);
+            prop_assert!(built.is_ok(), "{} keys in {} ({:?}): {:?}", n, room, rooms, built.err());
+            prop_assert_eq!(source.told().len(), 1);
+        }
+    }
+}

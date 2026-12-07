@@ -314,7 +314,7 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
             split,
             48 << 20,
         ),
-        ("long", Box::new(Long::new(600)), slot, 256 << 20),
+        ("long", Box::new(Long::new(600)), slot, 64 << 20),
         ("url", source(utf8, 200_000, url), slot, 48 << 20),
         ("hex", source(utf8, 200_000, hex), split, 16 << 20),
         (
@@ -690,6 +690,9 @@ struct Build {
     transpose_block: u64,
     /// Whether the mapped rows may be kept between passes.
     cache_rows: bool,
+    /// Bytes of a block of the text, of its longest line and three rows a piece
+    /// (`open_with_chunk`); 0 for the product's sizes.
+    chunk: usize,
 }
 
 const NODES: u64 = 50_000;
@@ -749,7 +752,12 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
             time: build.time.then(|| (2 + usize::from(build.weight)).into()),
             ..TextOptions::default()
         };
-        let reader = TextReader::open(MemorySource::new(text.as_bytes()), &text_options).unwrap();
+        let source = MemorySource::new(text.as_bytes());
+        let reader = match build.chunk {
+            0 => TextReader::open(source, &text_options),
+            chunk => everygraph_ingest::hooks::open_with_chunk(source, &text_options, chunk),
+        }
+        .unwrap();
         let graph = GraphOptions {
             directed: build.directed,
             duplicates: build.duplicates,
@@ -851,9 +859,15 @@ fn every_reservation_of_a_build_covers_its_heap() {
         resident_items: u64::MAX,
         transpose_block: 1 << 18,
         cache_rows: true,
+        chunk: 0,
     };
     let builds = [
         plain,
+        Build {
+            text: true,
+            chunk: 64 << 10,
+            ..plain
+        },
         Build {
             directed: true,
             cache_rows: false,
@@ -1208,6 +1222,7 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
             resident_items: u64::MAX,
             transpose_block: 1 << 18,
             cache_rows: true,
+            chunk: 0,
         };
         let text = edge_list(&build_case);
         let pool = std::num::NonZeroUsize::new(threads).unwrap();

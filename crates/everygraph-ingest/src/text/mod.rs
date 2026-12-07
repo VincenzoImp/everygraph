@@ -790,6 +790,20 @@ impl<S: ByteSource + Sync> TextReader<S> {
         self.tuning.piece_rows
     }
 
+    /// The most pieces of a block ([`Pieces`]) beyond one for each
+    /// [`piece_rows`](Self::piece_rows) of its rows: its last one, and those that end
+    /// where a column of strings has no room for the next line. Such a piece and the
+    /// one after it hold more text than the longest line, and a block holds at most
+    /// [`text_bytes`](Self::text_bytes).
+    #[must_use]
+    pub fn block_pieces(&self) -> usize {
+        if self.plan.string_columns() == 0 {
+            1
+        } else {
+            1 + 2 * (self.text_bytes().div_ceil(self.tuning.max_line) - 1)
+        }
+    }
+
     /// The bytes [`BlockBuffers`] hold: the most text of a block, and the rows of a
     /// piece, each column of strings with room for the longest line.
     #[must_use]
