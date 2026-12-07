@@ -754,6 +754,35 @@ fn arbitrary_bytes_do_not_panic() {
     }
 }
 
+/// A zstd frame that declares a content of 2^64 − 1 bytes in one segment, or a window of
+/// 2^41 bytes and more, is refused as damaged data, with a budget and without: the size
+/// it declares is not computed with, nor reserved.
+#[test]
+fn a_zstd_frame_that_declares_a_huge_window_is_refused() {
+    use everygraph_core::{Budget, Memory};
+    let mut one_segment = vec![0x28, 0xb5, 0x2f, 0xfd, 0xe0];
+    one_segment.extend_from_slice(&[0xff; 8]);
+    one_segment.extend_from_slice(&[1, 0, 0]);
+    let wide = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xff, 1, 0, 0];
+    for frame in [one_segment, wide] {
+        let options = TextOptions::default();
+        let opened = TextReader::open(MemorySource::new(frame.clone()), &options);
+        assert!(
+            matches!(opened, Err(TextError::Damaged { .. })),
+            "{opened:?}"
+        );
+        let budget = std::sync::Arc::new(Budget::new(1 << 30));
+        let memory = Memory::from(std::sync::Arc::clone(&budget));
+        let opened = TextReader::open_within(MemorySource::new(frame), &options, &memory);
+        assert!(
+            matches!(opened, Err(TextError::Damaged { .. })),
+            "{opened:?}"
+        );
+        assert!(budget.peak() < 4 << 20, "{} bytes reserved", budget.peak());
+        assert_eq!(budget.used(), 0);
+    }
+}
+
 #[test]
 fn damaged_compressed_data_is_an_error() {
     let text = b"1 2\n3 4\n".repeat(100);

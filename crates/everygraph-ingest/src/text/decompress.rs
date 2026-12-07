@@ -34,14 +34,20 @@ const GZIP_DECODER: u64 = 96 << 10;
 /// list that doubles, and its tables.
 const ZSTD_BLOCK: u64 = 2 << 20;
 
+/// The largest window of a frame the decoder takes (`ruzstd` 0.9.1 refuses a larger one).
+const MAX_WINDOW: u64 = 128 << 20;
+
 /// What a zstd decoder holds for a frame of window `window` (`ruzstd` 0.9.1): the
 /// window and a block in a ring that grows to a power of two and two blocks more, its
-/// old ring beside the new one while it grows, and the buffers of a block.
+/// old ring beside the new one while it grows, and the buffers of a block. A window
+/// above [`MAX_WINDOW`] is refused before the decoder holds any of it.
 const fn zstd_decoder(window: u64) -> u64 {
-    let ring = window.saturating_add(MAX_BLOCK).next_power_of_two();
-    (ring / 2)
-        .saturating_mul(3)
-        .saturating_add(4 * MAX_BLOCK + ZSTD_BLOCK)
+    let ring = if window > MAX_WINDOW {
+        0
+    } else {
+        (window + MAX_BLOCK).next_power_of_two()
+    };
+    ring / 2 * 3 + 4 * MAX_BLOCK + ZSTD_BLOCK
 }
 
 /// The compression of `source`, from its first four bytes.
