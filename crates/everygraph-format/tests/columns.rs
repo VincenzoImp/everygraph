@@ -1249,6 +1249,101 @@ fn the_writer_refuses_what_breaks_the_spec() {
     ));
 }
 
+/// A statistics range is a pair of canonical values in order (§ 5): a minimum above the
+/// maximum, a NaN or a −0.0 at either end is refused, the range as written is read.
+#[test]
+fn a_statistics_range_out_of_order_or_not_canonical_is_refused() {
+    let floats = |min: f64, max: f64| {
+        let mut r = [[0; 32]; 2];
+        r[0][..8].copy_from_slice(&min.to_le_bytes());
+        r[1][..8].copy_from_slice(&max.to_le_bytes());
+        r
+    };
+    let ints = |min: i32, max: i32| {
+        let mut r = [[0; 32]; 2];
+        r[0][..4].copy_from_slice(&min.to_le_bytes());
+        r[1][..4].copy_from_slice(&max.to_le_bytes());
+        r
+    };
+    let nan = f64::NAN;
+    let cases: [(ColumnType, Vec<[[u8; 32]; 2]>); 2] = [
+        (
+            ColumnType::Float64,
+            vec![
+                floats(nan, 1.0),
+                floats(-1.0, nan),
+                floats(-0.0, 1.0),
+                floats(-1.0, -0.0),
+                floats(2.0, 1.0),
+            ],
+        ),
+        (ColumnType::Int32, vec![ints(1, -1), ints(3, 2)]),
+    ];
+    for (ty, bad) in cases {
+        let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+        let spec = ColumnSpec::new("s", ty, 2);
+        match ty {
+            ColumnType::Float64 => write_column(&mut w, "t", &spec, &[-1.0_f64, 1.0][..], None),
+            _ => write_column(&mut w, "t", &spec, &[-1_i32, 1][..], None),
+        }
+        .unwrap();
+        let (_, layout, stats) = sections(&commit(w), "t", "s");
+        let (layout, stats) = (ColumnLayout::parse(&layout).unwrap(), stats.unwrap());
+        ColumnStats::parse(&stats, &layout).unwrap();
+        for [min, max] in bad {
+            let mut b = stats.clone();
+            b[48..80].copy_from_slice(&min);
+            b[80..112].copy_from_slice(&max);
+            assert!(
+                matches!(
+                    ColumnStats::parse(&b, &layout),
+                    Err(ColumnError::Invalid(_))
+                ),
+                "{ty:?} {:?} {:?}",
+                &min[..8],
+                &max[..8]
+            );
+        }
+    }
+}
+
+/// Each limit of the writer is its last accepted value (spec § 2, § 3.1): a name of 512
+/// bytes, 2^30 rows a batch, as many strings as the codes name. One past it is refused.
+#[test]
+fn each_limit_of_the_writer_is_accepted_and_one_past_it_refused() {
+    let mut w = Writer::create(Mem::new(Vec::new())).unwrap();
+    let begin = |spec: ColumnSpec<'_>, w: &mut Writer<Mem>| {
+        ColumnWriter::begin(w, "nodes", &spec, None).map(|_| ())
+    };
+    let (at, past) = ("n".repeat(512), "m".repeat(513));
+    begin(ColumnSpec::new(&at, ColumnType::Int32, 1), &mut w).unwrap();
+    assert!(input(begin(
+        ColumnSpec::new(&past, ColumnType::Int32, 1),
+        &mut w
+    )));
+    // Bits: a batch of 2^31 rows is well below 2 GiB, so only the row limit refuses it.
+    let bools = ColumnSpec::new("b", ColumnType::Bool, 1 << 32);
+    for (batch_rows, ok) in [(1 << 30, true), (1 << 31, false)] {
+        let spec = ColumnSpec {
+            batch_rows,
+            ..bools
+        };
+        assert_eq!(begin(spec, &mut w).is_ok(), ok, "{batch_rows} rows a batch");
+    }
+    let codes = ColumnType::Dictionary(CodeWidth::U8);
+    let names: Vec<String> = (0..256).map(|i| i.to_string()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (offsets, bytes) = Dictionary::parts(&names);
+    let spec = ColumnSpec {
+        dictionary: Some(Dictionary {
+            offsets: &offsets,
+            bytes: &bytes,
+        }),
+        ..ColumnSpec::new("k", codes, 1)
+    };
+    begin(spec, &mut w).unwrap();
+}
+
 /// A dictionary layout whose string bytes, added up by the reader, would pass 2^64
 /// is refused, not a panic or an inverted range.
 #[test]

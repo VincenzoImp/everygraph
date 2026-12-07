@@ -451,6 +451,7 @@ fn a_section_with_an_unknown_codec_is_listed_verified_and_copied_but_not_read() 
     let e = opened.get("x.unknown").unwrap();
     assert_eq!(e.codec, Codec::new(9));
     assert!(!e.codec.is_known());
+    assert!(Codec::NONE.is_known());
     opened.verify("x.unknown").unwrap();
     assert!(matches!(
         opened.section("x.unknown"),

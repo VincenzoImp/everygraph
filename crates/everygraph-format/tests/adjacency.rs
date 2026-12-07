@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use everygraph_core::{Budget, Memory, MemoryKind, NodeId, Reservation};
 use everygraph_format::adjacency::{
-    Adjacency, AdjacencyIndex, Batch, DecodeError, Decoder, Encoded, IndexBuilder, ListError,
-    append_record, encode, merge, union_degrees,
+    Adjacency, AdjacencyIndex, BLOCK_ENTRIES, BLOCK_NODES, Batch, DecodeError, Decoder, Encoded,
+    IndexBuilder, ListError, append_record, encode, merge, union_degrees,
 };
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
@@ -792,5 +792,36 @@ fn a_list_larger_than_the_budget_is_refused() {
         assert_eq!(budget.used(), held.bytes(), "{limit}");
         drop(held);
         assert_eq!(budget.used(), 0);
+    }
+}
+
+/// The block directory is greedy and node-aligned: a block ends before the list that
+/// would take it past `BLOCK_ENTRIES` entries, or at `BLOCK_NODES` nodes; a longer list,
+/// the first one included, is a block of its own.
+#[test]
+fn a_list_longer_than_a_block_is_a_block_of_its_own() {
+    let long = to_usize(BLOCK_ENTRIES) + 1;
+    let n = long + 3;
+    for at in [0, 1] {
+        let mut offsets = vec![0_u64];
+        let mut targets: Vec<u32> = Vec::new();
+        for v in 0..n {
+            if v == at {
+                targets.extend((0..n).filter(|&u| u != v).take(long).map(|u| id(u).get()));
+            } else if v < 3 {
+                targets.push(u32::from(v == 0));
+            }
+            offsets.push(targets.len() as u64);
+        }
+        let index = AdjacencyIndex::parse(&encode(&offsets, &targets).unwrap().index).unwrap();
+        let blocks: Vec<_> = (0..index.blocks()).map(|b| index.block_nodes(b)).collect();
+        // After the long list, the rest is cut only by the node count of a block.
+        let rest = at + 1;
+        let mut want: Vec<_> = (0..rest).map(|v| id(v).get()..id(v + 1).get()).collect();
+        want.extend([
+            id(rest).get()..id(rest + BLOCK_NODES).get(),
+            id(rest + BLOCK_NODES).get()..id(n).get(),
+        ]);
+        assert_eq!(blocks, want, "the long list at node {at}");
     }
 }

@@ -70,6 +70,7 @@ proptest! {
         let index = one_list_index(entries, true);
         let parsed = AdjacencyEvents::parse(&section, &index).unwrap();
         prop_assert_eq!(parsed.events(), events);
+        prop_assert_eq!(parsed.entries(), entries);
         prop_assert_eq!(parsed.multiplicities().unwrap().collect::<Vec<_>>(), multiplicities.clone());
         let mut start = 0;
         for (e, &m) in multiplicities.iter().enumerate() {
@@ -111,6 +112,11 @@ fn the_index_builder_refuses_what_encode_refuses() {
     assert!(matches!(index.push(1, 2), Err(EncodeError::Offsets(_))));
     let short = IndexBuilder::new(&memory, 2).unwrap();
     assert!(matches!(short.finish(false), Err(EncodeError::Offsets(_))));
+    // Offsets from 0 to the targets' length that decrease on the way.
+    assert!(matches!(
+        encode(&[0, 2, 1, 2], &[1, 2]),
+        Err(EncodeError::Offsets(_))
+    ));
     let mut data = Vec::new();
     assert_eq!(
         append_record(3, [4, 4], &mut data),
