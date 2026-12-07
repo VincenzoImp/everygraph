@@ -17,7 +17,7 @@ B=target/release/everygraph-bench
 $B list                      # what is registered, and what is on disk and verified
 $B fetch tier1               # the CI set: about 78 MB, plus the generated graphs
 $B fetch com-livejournal     # one dataset by name
-$B fetch tier2               # tiers 1 and 2: about 23 GB to download (mostly Friendster and Twitter) and 1 GB generated
+$B fetch tier2               # tiers 1 and 2: about 58 GB to download (mostly OpenAlex, Friendster, WDC and Twitter) and 1 GB generated
 $B verify tier1              # re-read the files and check them again
 $B path roadnet-ca           # where the files of a dataset are
 ```
@@ -59,12 +59,14 @@ downloads it from the source for their own measurements, nothing derived from it
 published as data, and CI does not download it. The registry refuses an entry whose
 licence is unverified and that is not `local only`.
 
-- **Open:** dblp (CC0), Wikimedia clickstream (CC0), the 9th DIMACS challenge road graphs
-  (U.S. Census TIGER/Line data, public domain), `europe-osm` (OpenStreetMap data, CC BY-SA
-  2.0 or ODbL: both allow use with attribution and share-alike), `sx-stackoverflow`
-  (derived from the Stack Exchange Data Dump, CC BY-SA 4.0), and every generated graph.
+- **Open:** dblp (CC0), Wikimedia clickstream (CC0), OpenAlex (CC0), the 9th DIMACS
+  challenge road graphs (U.S. Census TIGER/Line data, public domain), `europe-osm` and
+  `osm-italy-2026-01` (OpenStreetMap data, CC BY-SA 2.0 or ODbL: both allow use with
+  attribution and share-alike), `sx-stackoverflow` (derived from the Stack Exchange Data
+  Dump, CC BY-SA 4.0), and every generated graph.
 - **Local only:** SNAP and LAW state no licence and ask to be cited or acknowledged; LDBC
-  states none for its data sets. Absence of terms is not a licence.
+  states none for its data sets. Absence of terms is not a licence. `wdc-host-2012` falls
+  under the Common Crawl terms of use: a licence to use that cannot be passed on.
 - MovieLens is not registered: its terms allow research use only, with no
   redistribution.
 
@@ -75,9 +77,10 @@ section and marked † in the table.
 
 `everygraph ingest` reads text edge lists. [`to_edge_list.py`](to_edge_list.py) turns the
 other formats of the registry into one, on standard output: `dimacs-gr` (the DIMACS road
-graphs, with their weights), `mtx` (`europe-osm`, a SuiteSparse Matrix Market archive)
-and `dblp` (the author-paper graph).
-Run it with `python3 -I`. The LAW graphs (BVGraph) need a WebGraph reader (issue #42).
+graphs, with their weights), `mtx` (`europe-osm`, a SuiteSparse Matrix Market archive),
+`dblp` (the author-paper graph), `osm-pbf` (an OpenStreetMap extract: its roads, with
+their lengths) and `openalex` (a directory of OpenAlex works: their citations).
+Run it with `python3 -I`; it uses the standard library only. The LAW graphs (BVGraph) need a WebGraph reader (issue #42).
 
 ## Adding a dataset
 
@@ -102,6 +105,12 @@ the table says so, `--weight` and `--time` on the named columns (headerless file
 header line first), `--ids string` for the clickstream and dblp, and `--duplicates
 collapse` for the R-MAT graphs and `roadnet-ca` (SNAP lists each road twice).
 
+`osm-italy-2026-01`, `wdc-host-2012` and `openalex-2026-10-08` were ingested on
+2026-12-07 the same way, under `MemoryMax=32G` with `--memory 28GB`: `osm-italy-2026-01`
+with `--directed --weight metres` from the output of `to_edge_list.py osm-pbf`,
+`wdc-host-2012` with `--directed` from `sd-arc.gz` itself, and `openalex-2026-10-08` with
+`--directed` from the output of `to_edge_list.py openalex`.
+
 - **Nodes** are nodes with at least one edge. **Edges** are the edges of the `.eg`:
   self-loops are dropped (the default), and repeated rows are kept as events except where
   collapsed. **Components** are weakly connected components, with the size of the
@@ -120,11 +129,14 @@ collapse` for the R-MAT graphs and `roadnet-ca` (SNAP lists each road twice).
 | directed-social | `twitter-2010` | 2 | 41,652,230 | 1,468,364,884 | yes | no | 1 (41,652,230) | 6.1 GB |
 | web | `web-google` | 1 | 875,713 | 5,105,039 | yes | no | 2,746 (855,802) | 33.4 MB |
 | web | `sk-2005` | 2 | 50,636,073 | 1,930,292,948 | yes | no | 45 (50,634,118) | 5.7 GB |
+| web | `wdc-host-2012` | 2 | 89,247,739 | 2,043,203,933 | yes | no | 466,735 (88,145,163) | 10.5 GB |
 | road | `usa-road-d-ny` | 1 | 264,346 | 733,846 | yes | yes | 1 (264,346) | 27.7 MB |
 | road | `roadnet-ca` | 1 | 1,965,206 | 2,766,607 | no | no | 2,638 (1,957,027) | 18.9 MB |
 | road | `europe-osm` | 2 | 50,912,018 | 54,054,660 | no | no | 1 (50,912,018) | 453.9 MB |
 | road | `usa-road-d-usa` | 2 | 23,947,347 | 58,333,344 | yes | yes | 1 (23,947,347) | 2.3 GB |
+| road | `osm-italy-2026-01` | 2 | 30,934,483 | 59,197,354 | yes | yes | 30,492 (26,814,104) | 2.7 GB |
 | citation | `cit-patents` | 2 | 3,774,768 | 16,518,947 | yes | no | 3,627 (3,764,117) | 120.4 MB |
+| citation | `openalex-2026-10-08` | 2 | 42,368,014 | 186,798,487 | yes | no | 30,032 (42,263,717) | 1.8 GB |
 | bipartite | `synth-bipartite-300x200` | 1 | 500 | 3,000 | no | no | 1 (500) | 49.2 KB |
 | bipartite | `dblp-author-paper` | 2 | 13,024,681 | 30,398,180 | no | no | 201,156 (12,399,465) | 705.8 MB |
 | weighted | `synth-weighted-gnm-1000-5000` | 1 | 1,000 | 5,000 | no | yes | 1 (1,000) | 274.4 KB |
@@ -171,7 +183,8 @@ A constant or a model is fitted on the calibration subset and judged on the rest
 - **Validation:** every other graph of tiers 2 and 3: `com-orkut`, `twitter-2010`,
   `com-friendster`, `sk-2005`, `europe-osm`, `usa-road-d-usa`, `dblp-author-paper`,
   `sx-stackoverflow`, `rmat-20-a450`, `rmat-20-a700`, `path-1m`, `kron-25`, `forest-26`,
-  `ldbc-graph500-22`, `ldbc-dota-league`.
+  `ldbc-graph500-22`, `ldbc-dota-league`, `osm-italy-2026-01`, `wdc-host-2012`,
+  `openalex-2026-10-08`.
 - **CI:** tier 1, every family but citation, at 10^2 to 6 x 10^6 edges.
 - **Above 2^27 nodes:** no registered graph. A text edge list of an R-MAT graph at
   2^28 to 2^29 nodes would be hundreds of GB; it comes from a generator streamed into the
@@ -223,6 +236,9 @@ Values marked † are not verified against the source; see each dataset's notes.
 | `grid-1024x1024` | 2 | lattice | no | no | no | 1,048,576 | 2,095,104 | generated | SHA-256 | open | Generated by everygraph-bench; no third-party terms |
 | `path-1m` | 2 | lattice | no | no | no | 1,048,576 | 1,048,575 | generated | SHA-256 | open | Generated by everygraph-bench; no third-party terms |
 | `forest-20` | 2 | forest | no | no | no | 1,048,576 | 1,263,881 | generated | SHA-256 | open | Generated by everygraph-bench; no third-party terms |
+| [`osm-italy-2026-01`](https://download.geofabrik.de/europe/italy.html) | 2 | road | yes | yes | no | 30,934,483 | 59,197,354 | 2.1 GB | SHA-256 | open | [Open Database License (ODbL) 1.0: OpenStreetMap data, (c) OpenStreetMap contributors](https://www.openstreetmap.org/copyright) |
+| [`wdc-host-2012`](http://webdatacommons.org/hyperlinkgraph/2012-08/download.html) | 2 | web | yes | no | no | 89,247,739 | 2,043,203,933 | 9.2 GB | SHA-256 | local only | [The page: 'The extracted data is provided according the same terms of use, disclaimer of warranties and limitation of liabilities that apply to the Common Crawl corpus.' The Common Crawl terms of use grant 'a limited, non-assignable, non-transferable, non-sublicensable, non-exclusive, limited license to access and use' the data: use, but no right to pass the data on](https://commoncrawl.org/terms-of-use) |
+| [`openalex-2026-10-08`](https://help.openalex.org/access/snapshot/) | 2 | citation | yes | no | no | 42,368,014 | 186,798,487 | 23.2 GB | SHA-256 | open | [CC0 1.0 Universal: the snapshot bucket holds the CC0 legal code in LICENSE.txt, and OpenAlex states that its data is in the public domain](https://openalex.s3.amazonaws.com/LICENSE.txt) |
 | [`ldbc-test`](https://ldbcouncil.org/benchmarks/graphalytics/datasets/) | 1 | conformance | yes | yes | no | 212 | 523 | 10.1 kB | SHA-256 | local only | [No licence stated by LDBC for the data sets (checked on the data-sets page, 2026-11-26)](https://ldbcouncil.org/benchmarks/fair-use-policies/) † |
 | [`ldbc-graph500-22`](https://ldbcouncil.org/benchmarks/graphalytics/datasets/) | 2 | conformance | no | no | no | 2,396,657 | 64,155,735 | 212.2 MB | SHA-256 | local only | [No licence stated by LDBC for the data sets (checked on the data-sets page, 2026-11-26)](https://ldbcouncil.org/benchmarks/fair-use-policies/) † |
 | [`ldbc-dota-league`](https://ldbcouncil.org/benchmarks/graphalytics/datasets/) | 2 | conformance | no | yes | no | 61,170 | 50,870,313 | 119.8 MB | SHA-256 | local only | [No licence stated by LDBC for the data sets (checked on the data-sets page, 2026-11-26)](https://ldbcouncil.org/benchmarks/fair-use-policies/) † |
@@ -701,6 +717,69 @@ Forest of small components: 2^20 nodes, components of at most 10,000 nodes, seed
 - **Use:** open
 - **Notes:** Many components and no giant one.
 - **File:** `forest-20.txt` (generated), 17543695 bytes, SHA-256 `97255b8bf793d9b36d85ae9affe463afa62e8126e853be1eee86ed7e8183412b`
+
+### `osm-italy-2026-01`
+
+Italian road network with lengths, from the OpenStreetMap extract of Italy of 2026-01-01 (Geofabrik italy-260101)
+
+- **Format:** OpenStreetMap PBF (protobuf blocks, zlib), dense nodes and ways
+- **To an edge list:** `python3 -I datasets/to_edge_list.py osm-pbf italy-260101.osm.pbf` writes 'from\tto\tmetres': one arc per pair of consecutive nodes of each way whose highway tag is a road for cars (motorway to service, and their links), in each direction the oneway, junction and motorway tags allow, weighted by its great-circle length in metres. Ids are OpenStreetMap node ids (up to about 1.3 x 10^10). Ingest with --directed --weight metres.
+- **Counts:** Arcs and the nodes they touch, counted by `everygraph ingest` on the converter's output (no self-loop; 91 arcs repeat because two ways share a segment, kept). OpenStreetMap publishes no graph counts. The arcs sum to 1.45 million km; 468 have length 0 (two nodes at one position).
+- **Licence / terms:** Open Database License (ODbL) 1.0: OpenStreetMap data, (c) OpenStreetMap contributors. Use by anyone is allowed with attribution; a published derived database must be offered under the ODbL.
+- **Use:** open
+- **Cite:** Map data (c) OpenStreetMap contributors, https://www.openstreetmap.org/copyright. Extract by Geofabrik GmbH.
+- **Notes:** The natural-weights road graph from OpenStreetMap of the validation matrix; usa-road-d-usa is the one from TIGER/Line. Geofabrik keeps the extract of each 1 January (italy-YYMMDD.osm.pbf) beside the daily one; the published MD5 is in italy-260101.osm.pbf.md5. Every node of a road way is a node of the graph, as in the DIMACS road graphs, so most nodes have degree 2. Fetched 2026-12-07.
+- **File:** [`italy-260101.osm.pbf`](https://download.geofabrik.de/europe/italy/italy-260101.osm.pbf), 2144224195 bytes, SHA-256 `9d2b828fb2ae75c1bea253549a450e2dc4a42cb2abe20fcc9e13802458bf8d5b`
+
+### `wdc-host-2012`
+
+Host graph of the Web Data Commons hyperlink graph 2012, from the Common Crawl of 2012 (WDC sd-arc)
+
+- **Format:** Arc file, gzip: 'u\tv' per line (host indices from 0, sorted), no header. The index file sd-index.gz (871,791,708 bytes) names each host; it is not needed for the graph and is not registered.
+- **To an edge list:** None: `everygraph ingest sd-arc.gz --directed` reads it. Ingest reads gzip on one core; decompress once to read it faster.
+- **Counts:** Arcs and the hosts they touch, counted by `everygraph ingest` on the arc file (it holds no self-loop; repeated arcs are kept). The page gives 101 million hosts and 2,043 million arcs: its host count includes the hosts of the index file that have no arc.
+- **Licence / terms:** The page: 'The extracted data is provided according the same terms of use, disclaimer of warranties and limitation of liabilities that apply to the Common Crawl corpus.' The Common Crawl terms of use grant 'a limited, non-assignable, non-transferable, non-sublicensable, non-exclusive, limited license to access and use' the data: use, but no right to pass the data on.
+- **Use:** local only
+- **Cite:** R. Meusel, S. Vigna, O. Lehmberg, C. Bizer. Graph Structure in the Web - Revisited. WWW 2014 (Web Science Track).
+- **Notes:** The web graph of REPORT section 8.1 at host level (each node a host, an arc when a page of one host links a page of another); the page graph (128 billion arcs) is not registered. Local only: the terms allow each user to use the data but not to sublicense it. Fetched 2026-12-07; the server sent Last-Modified 2014-05-20.
+- **File:** [`sd-arc.gz`](https://data.dws.informatik.uni-mannheim.de/hyperlinkgraph/2012-08/sd-arc.gz), 9216059662 bytes, SHA-256 `75e42259997255927bdcd0967dbce915c2f57679f0b5297790dd8e82bd2e6863`
+
+### `openalex-2026-10-08`
+
+Citations made by the 8.46 million OpenAlex works of the snapshot partition updated_date=2026-10-08 (OpenAlex snapshot 2026-10-14)
+
+- **Format:** OpenAlex works, gzipped JSON lines: one work per line, with 'id' (https://openalex.org/W...) and 'referenced_works' (the ids it cites)
+- **To an edge list:** `python3 -I datasets/to_edge_list.py openalex DIR` reads every *.gz of DIR and writes 'from\tto', one arc per work and each of its referenced_works. Ids are the numbers of the OpenAlex ids (W2741809807 -> 2741809807). Ingest with --directed.
+- **Counts:** Arcs (citing -> cited) and the works they touch, counted by `everygraph ingest` on the converter's output (52,225 self-citations dropped; no repeated arc). The snapshot manifest gives 8,460,979 works in the 25 files; the cited works are mostly outside them.
+- **Licence / terms:** CC0 1.0 Universal: the snapshot bucket holds the CC0 legal code in LICENSE.txt, and OpenAlex states that its data is in the public domain.
+- **Use:** open
+- **Cite:** J. Priem, H. Piwowar, R. Orr. OpenAlex: A fully-open index of scholarly works, authors, venues, institutions, and concepts. arXiv:2205.01833, 2022.
+- **Notes:** The OpenAlex citation graph of REPORT section 8.1. The whole snapshot is 675 GB of works (464.8 million), partitioned by the date OpenAlex last updated each work, not by field or year; any topical slice needs it all, which is over the 50 GB a dataset may download here. This slice is one whole partition (23.2 GB, 25 files) with the complete reference list of each of its works, so out-degrees are exact and in-degrees count only citations from the slice. Its works span all years and fields (a sample of 6,000 had 13 references per work on average, two thirds of works none). Chosen over larger partitions (2026-09-29: 34.9 GB, 17.9 million works, about 175 million arcs) to stay in tier-2 size. Snapshot files are replaced at each release: the URLs hold until the partition is rewritten; the Internet Archive does not keep them. Fetched 2026-12-07 over plain HTTPS from the public bucket, without an account.
+- **File:** [`part_0000.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0000.gz), 928439480 bytes, SHA-256 `6ec17852a9ae673c76cbaa19c5c758f82294bdc024b9a9adc0f5556ad32deff2`
+- **File:** [`part_0001.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0001.gz), 928346816 bytes, SHA-256 `156e9a515558a8a55d917c5a484c6fad82b679666bbfc259e545708d135fdc40`
+- **File:** [`part_0002.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0002.gz), 928120634 bytes, SHA-256 `37e6907fbf9adf5a6f4a7632434f39106859f565e813ca97f99aa17164044ccd`
+- **File:** [`part_0003.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0003.gz), 930604098 bytes, SHA-256 `2f731cfdce3d83e10a080d215bb8ec9e1ab498b5b15ed0537770a85cd31dae94`
+- **File:** [`part_0004.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0004.gz), 926534996 bytes, SHA-256 `6ac69bbd2980934c41f0069ec86d5e20be7067417e80a162f52b6a0ee548a106`
+- **File:** [`part_0005.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0005.gz), 936450501 bytes, SHA-256 `4952c0351d8cf910aec0ed81c65e5547df5d7899a6a2d7f4cea16bbc074fced0`
+- **File:** [`part_0006.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0006.gz), 934367137 bytes, SHA-256 `a8d57a474b6619db1d5a66225008d37069f4d956b162a0ae89fac6a1290a23de`
+- **File:** [`part_0007.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0007.gz), 923199171 bytes, SHA-256 `2550653c259a740da38fbee2a0ca85a502a35cc5a860b51039c6a7bac487f6b0`
+- **File:** [`part_0008.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0008.gz), 926053680 bytes, SHA-256 `05b6a40414ee3367a100bbd54ccf3498b7ff038e0e13493eaa6a8bff369dabcc`
+- **File:** [`part_0009.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0009.gz), 923318865 bytes, SHA-256 `0d8dd3ead8b2f2c46e05093c023ca0422a87f5f2b6fdeb581087e4ffd959181d`
+- **File:** [`part_0010.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0010.gz), 925103363 bytes, SHA-256 `e56545fe1adf0cce66254f79e0131f055e3bc6fafaaee05d8814a350a529c901`
+- **File:** [`part_0011.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0011.gz), 922991532 bytes, SHA-256 `c18074f600b85509298c9340eba7bfa619b0be853942824a6583bc915c05c0e6`
+- **File:** [`part_0012.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0012.gz), 928085638 bytes, SHA-256 `aa15020d066bdcb650ed259095ac85438bfed5e3737fc5419417c894a03507a7`
+- **File:** [`part_0013.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0013.gz), 936192771 bytes, SHA-256 `a5fb1c9cf8920a8b48dd597f2219811d24b156766c627cbd50a38a8cd6aa79db`
+- **File:** [`part_0014.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0014.gz), 923734900 bytes, SHA-256 `793f6b7469e1567fa86cf5e7e1fff801f5edb9dbdbe31c5901049451da37f2e5`
+- **File:** [`part_0015.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0015.gz), 932974006 bytes, SHA-256 `0a44fc119f5fc2b20abd11eb1fc52b55f3e77698bff0d4747a7227e1a06465f2`
+- **File:** [`part_0016.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0016.gz), 929572597 bytes, SHA-256 `20634781cdc8fcc7e765f92b86d4f3e03f4ff23bd90113d114d56cfaa6f2c2cb`
+- **File:** [`part_0017.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0017.gz), 923058337 bytes, SHA-256 `f43b9245f693a8dfc1eaed03a02cc2036ceede6051663d4a422cedd60ae118e3`
+- **File:** [`part_0018.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0018.gz), 929288422 bytes, SHA-256 `a73d2a43a4628d0b0c59196c760ce4c6e9be40f58b984d47f99ebd5b158d1762`
+- **File:** [`part_0019.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0019.gz), 931642811 bytes, SHA-256 `9e738ef8cbe2c8fffcae2241149f31750351f00509cb1c4b802d8d888a237c9a`
+- **File:** [`part_0020.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0020.gz), 932272617 bytes, SHA-256 `d4a09ad84588610c52e5429367b0e8111887e4da6348481d8622ff58c958a619`
+- **File:** [`part_0021.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0021.gz), 927262822 bytes, SHA-256 `95e3a455784c5c7a40bd818b76089401fedf7d162c296a768fc1f3c71f3610a0`
+- **File:** [`part_0022.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0022.gz), 922619069 bytes, SHA-256 `135f6a4273a79a9264b06f6d68fd3ac635b9dc49caa9604f1f20d99de0218927`
+- **File:** [`part_0023.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0023.gz), 928702080 bytes, SHA-256 `ea69208be53451ac3c65353c82ab6309325f8fa453b563d35bb03e857e63c32b`
+- **File:** [`part_0024.gz`](https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0024.gz), 923330024 bytes, SHA-256 `b66e3f52e0fec2784468fd8d529099ba4ec1e1e1b265309824f1c83e9f93ddfb`
 
 ### `ldbc-test`
 

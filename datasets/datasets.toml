@@ -964,6 +964,227 @@ name = "forest-20.txt"
 size = 17543695
 sha256 = "97255b8bf793d9b36d85ae9affe463afa62e8126e853be1eee86ed7e8183412b"
 
+[[dataset]]
+name = "osm-italy-2026-01"
+title = "Italian road network with lengths, from the OpenStreetMap extract of Italy of 2026-01-01 (Geofabrik italy-260101)"
+family = "road"
+tier = 2
+directed = true
+weighted = true
+temporal = false
+nodes = 30934483
+edges = 59197354
+counts_note = "Arcs and the nodes they touch, counted by `everygraph ingest` on the converter's output (no self-loop; 91 arcs repeat because two ways share a segment, kept). OpenStreetMap publishes no graph counts. The arcs sum to 1.45 million km; 468 have length 0 (two nodes at one position)."
+format = "OpenStreetMap PBF (protobuf blocks, zlib), dense nodes and ways"
+to_edge_list = "`python3 -I datasets/to_edge_list.py osm-pbf italy-260101.osm.pbf` writes 'from\\tto\\tmetres': one arc per pair of consecutive nodes of each way whose highway tag is a road for cars (motorway to service, and their links), in each direction the oneway, junction and motorway tags allow, weighted by its great-circle length in metres. Ids are OpenStreetMap node ids (up to about 1.3 x 10^10). Ingest with --directed --weight metres."
+page = "https://download.geofabrik.de/europe/italy.html"
+licence = "Open Database License (ODbL) 1.0: OpenStreetMap data, (c) OpenStreetMap contributors. Use by anyone is allowed with attribution; a published derived database must be offered under the ODbL."
+licence_url = "https://www.openstreetmap.org/copyright"
+citation = "Map data (c) OpenStreetMap contributors, https://www.openstreetmap.org/copyright. Extract by Geofabrik GmbH."
+notes = "The natural-weights road graph from OpenStreetMap of the validation matrix; usa-road-d-usa is the one from TIGER/Line. Geofabrik keeps the extract of each 1 January (italy-YYMMDD.osm.pbf) beside the daily one; the published MD5 is in italy-260101.osm.pbf.md5. Every node of a road way is a node of the graph, as in the DIMACS road graphs, so most nodes have degree 2. Fetched 2026-12-07."
+
+[[dataset.file]]
+name = "italy-260101.osm.pbf"
+url = "https://download.geofabrik.de/europe/italy/italy-260101.osm.pbf"
+size = 2144224195
+sha256 = "9d2b828fb2ae75c1bea253549a450e2dc4a42cb2abe20fcc9e13802458bf8d5b"
+md5_published = "b1058774150ace61a7bd3c0a301e6af0"
+
+[[dataset]]
+name = "wdc-host-2012"
+title = "Host graph of the Web Data Commons hyperlink graph 2012, from the Common Crawl of 2012 (WDC sd-arc)"
+family = "web"
+tier = 2
+directed = true
+weighted = false
+temporal = false
+nodes = 89247739
+edges = 2043203933
+counts_note = "Arcs and the hosts they touch, counted by `everygraph ingest` on the arc file (it holds no self-loop; repeated arcs are kept). The page gives 101 million hosts and 2,043 million arcs: its host count includes the hosts of the index file that have no arc."
+format = "Arc file, gzip: 'u\\tv' per line (host indices from 0, sorted), no header. The index file sd-index.gz (871,791,708 bytes) names each host; it is not needed for the graph and is not registered."
+to_edge_list = "None: `everygraph ingest sd-arc.gz --directed` reads it. Ingest reads gzip on one core; decompress once to read it faster."
+page = "http://webdatacommons.org/hyperlinkgraph/2012-08/download.html"
+licence = "The page: 'The extracted data is provided according the same terms of use, disclaimer of warranties and limitation of liabilities that apply to the Common Crawl corpus.' The Common Crawl terms of use grant 'a limited, non-assignable, non-transferable, non-sublicensable, non-exclusive, limited license to access and use' the data: use, but no right to pass the data on."
+licence_url = "https://commoncrawl.org/terms-of-use"
+citation = "R. Meusel, S. Vigna, O. Lehmberg, C. Bizer. Graph Structure in the Web - Revisited. WWW 2014 (Web Science Track)."
+notes = "The web graph of REPORT section 8.1 at host level (each node a host, an arc when a page of one host links a page of another); the page graph (128 billion arcs) is not registered. Local only: the terms allow each user to use the data but not to sublicense it. Fetched 2026-12-07; the server sent Last-Modified 2014-05-20."
+local_only = true
+
+[[dataset.file]]
+name = "sd-arc.gz"
+url = "https://data.dws.informatik.uni-mannheim.de/hyperlinkgraph/2012-08/sd-arc.gz"
+size = 9216059662
+sha256 = "75e42259997255927bdcd0967dbce915c2f57679f0b5297790dd8e82bd2e6863"
+
+[[dataset]]
+name = "openalex-2026-10-08"
+title = "Citations made by the 8.46 million OpenAlex works of the snapshot partition updated_date=2026-10-08 (OpenAlex snapshot 2026-10-14)"
+family = "citation"
+tier = 2
+directed = true
+weighted = false
+temporal = false
+nodes = 42368014
+edges = 186798487
+counts_note = "Arcs (citing -> cited) and the works they touch, counted by `everygraph ingest` on the converter's output (52,225 self-citations dropped; no repeated arc). The snapshot manifest gives 8,460,979 works in the 25 files; the cited works are mostly outside them."
+format = "OpenAlex works, gzipped JSON lines: one work per line, with 'id' (https://openalex.org/W...) and 'referenced_works' (the ids it cites)"
+to_edge_list = "`python3 -I datasets/to_edge_list.py openalex DIR` reads every *.gz of DIR and writes 'from\\tto', one arc per work and each of its referenced_works. Ids are the numbers of the OpenAlex ids (W2741809807 -> 2741809807). Ingest with --directed."
+page = "https://help.openalex.org/access/snapshot/"
+licence = "CC0 1.0 Universal: the snapshot bucket holds the CC0 legal code in LICENSE.txt, and OpenAlex states that its data is in the public domain."
+licence_url = "https://openalex.s3.amazonaws.com/LICENSE.txt"
+citation = "J. Priem, H. Piwowar, R. Orr. OpenAlex: A fully-open index of scholarly works, authors, venues, institutions, and concepts. arXiv:2205.01833, 2022."
+notes = "The OpenAlex citation graph of REPORT section 8.1. The whole snapshot is 675 GB of works (464.8 million), partitioned by the date OpenAlex last updated each work, not by field or year; any topical slice needs it all, which is over the 50 GB a dataset may download here. This slice is one whole partition (23.2 GB, 25 files) with the complete reference list of each of its works, so out-degrees are exact and in-degrees count only citations from the slice. Its works span all years and fields (a sample of 6,000 had 13 references per work on average, two thirds of works none). Chosen over larger partitions (2026-09-29: 34.9 GB, 17.9 million works, about 175 million arcs) to stay in tier-2 size. Snapshot files are replaced at each release: the URLs hold until the partition is rewritten; the Internet Archive does not keep them. Fetched 2026-12-07 over plain HTTPS from the public bucket, without an account."
+
+[[dataset.file]]
+name = "part_0000.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0000.gz"
+size = 928439480
+sha256 = "6ec17852a9ae673c76cbaa19c5c758f82294bdc024b9a9adc0f5556ad32deff2"
+
+[[dataset.file]]
+name = "part_0001.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0001.gz"
+size = 928346816
+sha256 = "156e9a515558a8a55d917c5a484c6fad82b679666bbfc259e545708d135fdc40"
+
+[[dataset.file]]
+name = "part_0002.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0002.gz"
+size = 928120634
+sha256 = "37e6907fbf9adf5a6f4a7632434f39106859f565e813ca97f99aa17164044ccd"
+
+[[dataset.file]]
+name = "part_0003.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0003.gz"
+size = 930604098
+sha256 = "2f731cfdce3d83e10a080d215bb8ec9e1ab498b5b15ed0537770a85cd31dae94"
+
+[[dataset.file]]
+name = "part_0004.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0004.gz"
+size = 926534996
+sha256 = "6ac69bbd2980934c41f0069ec86d5e20be7067417e80a162f52b6a0ee548a106"
+
+[[dataset.file]]
+name = "part_0005.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0005.gz"
+size = 936450501
+sha256 = "4952c0351d8cf910aec0ed81c65e5547df5d7899a6a2d7f4cea16bbc074fced0"
+
+[[dataset.file]]
+name = "part_0006.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0006.gz"
+size = 934367137
+sha256 = "a8d57a474b6619db1d5a66225008d37069f4d956b162a0ae89fac6a1290a23de"
+
+[[dataset.file]]
+name = "part_0007.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0007.gz"
+size = 923199171
+sha256 = "2550653c259a740da38fbee2a0ca85a502a35cc5a860b51039c6a7bac487f6b0"
+
+[[dataset.file]]
+name = "part_0008.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0008.gz"
+size = 926053680
+sha256 = "05b6a40414ee3367a100bbd54ccf3498b7ff038e0e13493eaa6a8bff369dabcc"
+
+[[dataset.file]]
+name = "part_0009.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0009.gz"
+size = 923318865
+sha256 = "0d8dd3ead8b2f2c46e05093c023ca0422a87f5f2b6fdeb581087e4ffd959181d"
+
+[[dataset.file]]
+name = "part_0010.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0010.gz"
+size = 925103363
+sha256 = "e56545fe1adf0cce66254f79e0131f055e3bc6fafaaee05d8814a350a529c901"
+
+[[dataset.file]]
+name = "part_0011.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0011.gz"
+size = 922991532
+sha256 = "c18074f600b85509298c9340eba7bfa619b0be853942824a6583bc915c05c0e6"
+
+[[dataset.file]]
+name = "part_0012.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0012.gz"
+size = 928085638
+sha256 = "aa15020d066bdcb650ed259095ac85438bfed5e3737fc5419417c894a03507a7"
+
+[[dataset.file]]
+name = "part_0013.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0013.gz"
+size = 936192771
+sha256 = "a5fb1c9cf8920a8b48dd597f2219811d24b156766c627cbd50a38a8cd6aa79db"
+
+[[dataset.file]]
+name = "part_0014.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0014.gz"
+size = 923734900
+sha256 = "793f6b7469e1567fa86cf5e7e1fff801f5edb9dbdbe31c5901049451da37f2e5"
+
+[[dataset.file]]
+name = "part_0015.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0015.gz"
+size = 932974006
+sha256 = "0a44fc119f5fc2b20abd11eb1fc52b55f3e77698bff0d4747a7227e1a06465f2"
+
+[[dataset.file]]
+name = "part_0016.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0016.gz"
+size = 929572597
+sha256 = "20634781cdc8fcc7e765f92b86d4f3e03f4ff23bd90113d114d56cfaa6f2c2cb"
+
+[[dataset.file]]
+name = "part_0017.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0017.gz"
+size = 923058337
+sha256 = "f43b9245f693a8dfc1eaed03a02cc2036ceede6051663d4a422cedd60ae118e3"
+
+[[dataset.file]]
+name = "part_0018.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0018.gz"
+size = 929288422
+sha256 = "a73d2a43a4628d0b0c59196c760ce4c6e9be40f58b984d47f99ebd5b158d1762"
+
+[[dataset.file]]
+name = "part_0019.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0019.gz"
+size = 931642811
+sha256 = "9e738ef8cbe2c8fffcae2241149f31750351f00509cb1c4b802d8d888a237c9a"
+
+[[dataset.file]]
+name = "part_0020.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0020.gz"
+size = 932272617
+sha256 = "d4a09ad84588610c52e5429367b0e8111887e4da6348481d8622ff58c958a619"
+
+[[dataset.file]]
+name = "part_0021.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0021.gz"
+size = 927262822
+sha256 = "95e3a455784c5c7a40bd818b76089401fedf7d162c296a768fc1f3c71f3610a0"
+
+[[dataset.file]]
+name = "part_0022.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0022.gz"
+size = 922619069
+sha256 = "135f6a4273a79a9264b06f6d68fd3ac635b9dc49caa9604f1f20d99de0218927"
+
+[[dataset.file]]
+name = "part_0023.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0023.gz"
+size = 928702080
+sha256 = "ea69208be53451ac3c65353c82ab6309325f8fa453b563d35bb03e857e63c32b"
+
+[[dataset.file]]
+name = "part_0024.gz"
+url = "https://openalex.s3.amazonaws.com/data/jsonl/works/updated_date=2026-10-08/part_0024.gz"
+size = 923330024
+sha256 = "b66e3f52e0fec2784468fd8d529099ba4ec1e1e1b265309824f1c83e9f93ddfb"
+
 # ---------------------------------------------------------------- LDBC Graphalytics (issue #177)
 # Each archive holds <graph>.properties, <graph>.v, <graph>.e and the reference output of
 # each algorithm, <graph>-<ALGO> (BFS, CDLP, LCC, PR, SSSP, WCC). The oracle's `ldbc`
