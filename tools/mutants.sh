@@ -34,11 +34,19 @@ scope=(
     crates/everygraph-query/src/
 )
 
+# Off CI, one run at a time on the host: two runs at once drove the load to 100 on 32
+# threads and slowed both. A run waits for the lock and says so.
+lock=${EVERYGRAPH_MUTANTS_LOCK:-/home/tux/graphlab/scratch/mutants.lock}
 mutants() {
     local place=()
     [ "${CI:-}" = true ] && place=(--in-place)
     mkdir -p "$work"
-    (cd "$root" && cargo mutants "${place[@]}" --output "$work" "$@")
+    if [ "${CI:-}" != true ] && command -v flock >/dev/null; then
+        mkdir -p "$(dirname "$lock")"
+        exec 7>"$lock"
+        flock -n 7 || { echo "mutants: waiting for another run ($lock)" >&2; flock 7; }
+    fi
+    (cd "$root" && cargo mutants "${place[@]}" --output "$work" "$@") 7>&-
 }
 
 count() {
