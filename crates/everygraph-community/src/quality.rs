@@ -22,8 +22,6 @@ use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64};
 use everygraph_core::{Memory, NodeArray, par};
 use everygraph_kernels::edge_map::{Error, Plan, Settings, Source, all};
 
-#[cfg(test)]
-use crate::aggregate::Quotient;
 use crate::array::{GRAIN, Whole, array, settled};
 use crate::leiden::{Objective, Options};
 use crate::level::{Strengths, Weights, strengths};
@@ -307,28 +305,4 @@ pub fn modularity<S: Source>(
     gamma: f64,
 ) -> Result<f64, Error> {
     Ok(table(source, memory, settings, membership)?.modularity(gamma))
-}
-
-#[cfg(test)]
-impl Quotient {
-    /// The community table of the quotient's nodes, each alone: equal to the table of
-    /// the partition it was made from, row for row.
-    pub(crate) fn table(&self, memory: &Memory, settings: Settings) -> Result<Table, Error> {
-        let csr = self.csr()?;
-        let n = self.nodes();
-        let single = array(memory, "membership", n as usize, |v| {
-            u32::try_from(v).expect("a node id")
-        })?;
-        Plan::with(&csr, memory, settings, |plan| {
-            tally(
-                &plan,
-                memory,
-                Weights::Entries(self.weights.whole()),
-                None,
-                None,
-                single.whole(),
-                n,
-            )
-        })
-    }
 }

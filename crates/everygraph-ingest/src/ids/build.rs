@@ -278,13 +278,6 @@ impl<'a> Passes<'a> {
         ]
     }
 
-    /// The most the passes hold when they start with `room` bytes free: the build takes
-    /// its tasks from what the sample leaves of it.
-    #[cfg(test)]
-    fn needs(&self, room: u64) -> u64 {
-        self.held(self.split(task_bytes(room.saturating_sub(self.sample_bytes()))))
-    }
-
     /// The most the passes hold with phase C in `buckets` buckets, `between` keys of the
     /// sample between two of them, and phase D in `ranges` ranges of at most
     /// `range_keys` keys ([`split`](Self::split)).
@@ -2628,6 +2621,14 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    impl Passes<'_> {
+        /// The most the passes hold when they start with `room` bytes free: the build takes
+        /// its tasks from what the sample leaves of it.
+        fn needs(&self, room: u64) -> u64 {
+            self.held(self.split(task_bytes(room.saturating_sub(self.sample_bytes()))))
+        }
+    }
 
     /// A few groups of keys of one length each: 1 to 3,000,000 keys of 1 to 65,536
     /// bytes.

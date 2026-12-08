@@ -6,13 +6,64 @@
 //! graph under singletons, without weights and with real ones.
 
 use everygraph_core::Memory;
-use everygraph_kernels::edge_map::{Raw, Settings};
+use everygraph_kernels::edge_map::{Error, Plan, Raw, Settings, Source};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
 
-use crate::aggregate::quotient_of;
-use crate::array::Whole;
+use crate::aggregate::{Members, Quotient, dense, quotient};
+use crate::array::{Whole, array};
+use crate::level::Weights;
+use crate::quality::{Table, tally};
+use crate::table::Tables;
 use crate::{EdgeWeights, Options, leiden, leiden_weighted, weighted_table};
+
+/// The quotient graph of a partition of a graph with `weights` (`membership` as
+/// [`table`](crate::table) takes it). Node `c` of the quotient is the `c`-th community
+/// in the order of its smallest node.
+fn quotient_of<S: Source>(
+    source: &S,
+    weights: EdgeWeights<'_>,
+    memory: &Memory,
+    settings: Settings,
+    membership: &[u32],
+) -> Result<Quotient, Error> {
+    crate::quality::communities(source.nodes(), membership)?;
+    let w = crate::weights::scaled(source, weights)?.w;
+    Plan::with(source, memory, settings, |plan| {
+        let d = dense(&plan, memory, |v| membership[v.index()])?;
+        let members = Members::new(memory, d.parts())?;
+        let q = quotient(&plan, memory, w, d.parts(), &members, &Tables::new(memory))?;
+        Ok(q.0)
+    })
+}
+
+impl Quotient {
+    /// Its number of nodes.
+    fn nodes(&self) -> u32 {
+        u32::try_from(self.offsets.len() - 1).expect("below 2^32 nodes")
+    }
+
+    /// The community table of the quotient's nodes, each alone: equal to the table of
+    /// the partition it was made from, row for row.
+    fn table(&self, memory: &Memory, settings: Settings) -> Result<Table, Error> {
+        let csr = self.csr()?;
+        let n = self.nodes();
+        let single = array(memory, "membership", n as usize, |v| {
+            u32::try_from(v).expect("a node id")
+        })?;
+        Plan::with(&csr, memory, settings, |plan| {
+            tally(
+                &plan,
+                memory,
+                Weights::Entries(self.weights.whole()),
+                None,
+                None,
+                single.whole(),
+                n,
+            )
+        })
+    }
+}
 
 /// The undirected lists of `p`, a kept loop once in its node's list.
 fn lists(p: &Projection) -> (Vec<u64>, Vec<u32>) {

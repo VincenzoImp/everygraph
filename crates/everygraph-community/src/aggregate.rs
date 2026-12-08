@@ -155,12 +155,6 @@ pub(crate) struct Quotient {
 }
 
 impl Quotient {
-    /// Its number of nodes.
-    #[cfg(test)]
-    pub(crate) fn nodes(&self) -> u32 {
-        u32::try_from(self.offsets.len() - 1).expect("below 2^32 nodes")
-    }
-
     /// The graph as a source of the edge-map framework; the arrays are checked again.
     pub(crate) fn csr(&self) -> Result<Raw<'_>, Error> {
         Raw::new(self.offsets.whole(), self.targets.whole())
@@ -340,25 +334,4 @@ pub(crate) fn quotient<S: Source>(
             entries: Some(positive),
         },
     ))
-}
-
-/// The quotient graph of a partition of a graph with `weights` (`membership` as
-/// [`table`](crate::table) takes it). Node `c` of the quotient is the `c`-th community
-/// in the order of its smallest node.
-#[cfg(test)]
-pub(crate) fn quotient_of<S: Source>(
-    source: &S,
-    weights: crate::EdgeWeights<'_>,
-    memory: &Memory,
-    settings: everygraph_kernels::edge_map::Settings,
-    membership: &[u32],
-) -> Result<Quotient, Error> {
-    crate::quality::communities(source.nodes(), membership)?;
-    let w = crate::weights::scaled(source, weights)?.w;
-    Plan::with(source, memory, settings, |plan| {
-        let d = dense(&plan, memory, |v| membership[v.index()])?;
-        let members = Members::new(memory, d.parts())?;
-        let q = quotient(&plan, memory, w, d.parts(), &members, &Tables::new(memory))?;
-        Ok(q.0)
-    })
 }

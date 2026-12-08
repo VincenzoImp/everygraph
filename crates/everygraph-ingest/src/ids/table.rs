@@ -100,11 +100,6 @@ impl<'a> Credit<'a> {
     pub(crate) fn split_off(&mut self, bytes: u64) -> Reservation<'a> {
         self.reservation.split_off(bytes)
     }
-
-    #[cfg(test)]
-    pub(crate) fn reserved(&self) -> u64 {
-        self.reservation.bytes()
-    }
 }
 
 /// One distinct key.
@@ -331,14 +326,6 @@ impl Table {
         Ok(true)
     }
 
-    /// Empties the table, keeping its memory.
-    #[cfg(test)]
-    pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.arena.clear();
-        self.slots.fill(EMPTY);
-    }
-
     /// Groups the entries by `bucket` (below `buckets`) in place, in increasing order
     /// of bucket (an American flag sort), and returns where each bucket starts. The
     /// table can then only be read or dropped.
@@ -376,6 +363,21 @@ impl Table {
 mod tests {
     use super::*;
     use everygraph_core::Budget;
+
+    impl Credit<'_> {
+        fn reserved(&self) -> u64 {
+            self.reservation.bytes()
+        }
+    }
+
+    impl Table {
+        /// Empties the table, keeping its memory.
+        fn clear(&mut self) {
+            self.entries.clear();
+            self.arena.clear();
+            self.slots.fill(EMPTY);
+        }
+    }
 
     #[test]
     fn keys_are_kept_once_with_their_first_position() {

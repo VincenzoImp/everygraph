@@ -397,12 +397,6 @@ impl<'a> DenseBits<'a> {
         Ok(())
     }
 
-    /// Bytes the set holds.
-    #[cfg(test)]
-    fn bytes(&self) -> u64 {
-        lock(&self.held).bytes()
-    }
-
     /// Ends the setting of keys and returns the set to read: each group in turn gets
     /// two cells of 8 bytes a container, for its table or its bitmap, and gives back
     /// its cells of 16; a container that has its bitmap gives back its table, its keys
@@ -727,6 +721,13 @@ impl RankBitmap {
 mod tests {
     use super::*;
     use everygraph_core::Budget;
+
+    impl DenseBits<'_> {
+        /// Bytes the set holds.
+        fn bytes(&self) -> u64 {
+            lock(&self.held).bytes()
+        }
+    }
 
     /// Key sets that fill tables, to their last key and one past it, make bitmaps, and
     /// touch one group or many: `n` keys, `step` apart from `from`, and every 16th of
