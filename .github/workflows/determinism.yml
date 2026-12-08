@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # The determinism suite at full size (issue #54, DESIGN D14), nightly and by hand. The
-# pull-request part of the suite is the sampled grid, run by ci.yml's `test` jobs with
+# pull-request part of the suite is the sampled grid, run by ci.yml's job `gate (tests)` with
 # every other test.
 #
 # - `grid`: crates/everygraph-determinism with EVERYGRAPH_TIER=release (every
