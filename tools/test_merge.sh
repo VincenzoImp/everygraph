@@ -169,5 +169,12 @@ expect "main off the line of dev is refused, never forced" \
   "promote: refused: main $(git rev-parse side) is not an ancestor of $(git rev-parse dev)" \
   "$(GREEN=$(git rev-parse dev) tools/promote.sh || true)"
 
+# The merge worktree: $EVERYGRAPH_MERGE_WT, by default merge-wt beside $EVERYGRAPH_DATA.
+out=$(env -u EVERYGRAPH_MERGE_WT EVERYGRAPH_DATA="$tmp/data" tools/merge.sh --dry-run --head a 2>/dev/null || true)
+expect "the default merge worktree is beside EVERYGRAPH_DATA" "merge: tested a $tmp/merge-wt" \
+  "$(last <<<"$out") $(git worktree list --porcelain | sed -n "s|^worktree \($tmp/merge-wt\)$|\1|p")"
+out=$(env -u EVERYGRAPH_MERGE_WT -u EVERYGRAPH_DATA tools/merge.sh --dry-run --head a 2>&1 || true)
+expect "neither set is an error" 1 "$(grep -c 'set EVERYGRAPH_MERGE_WT or EVERYGRAPH_DATA' <<<"$out")"
+
 echo "test_merge: $fails failed"
 [ $fails = 0 ]

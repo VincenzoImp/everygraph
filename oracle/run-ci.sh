@@ -3,15 +3,23 @@
 #
 # The oracle suite that runs on every pull request (issue #6; job `oracle` in
 # .github/workflows/ci.yml). Needs cargo, uv, zstd and tar. The only download after
-# `uv sync` is the LDBC test graphs (registry dataset ldbc-test, 10 kB, checksums pinned).
+# `uv sync` is the LDBC test graphs (registry dataset ldbc-test, 10 kB, checksums pinned),
+# and none when $EVERYGRAPH_DATA/ldbc-test holds them: they are copied from there and
+# verified against the registry's checksums. They are not committed: LDBC states no
+# licence for them (datasets.toml, `local_only`).
 #
 #   oracle/run-ci.sh                      # work directory under $TMPDIR, removed at the end
 #   ORACLE_WORK=dir oracle/run-ci.sh      # keep the corpus and references in `dir`
 #   ORACLE_SKIP_RUST_TESTS=1 oracle/run-ci.sh   # when `cargo test --workspace` already ran
 #                                               # them (the CI `test` job does)
 #   ORACLE_PART=corpus oracle/run-ci.sh   # one of the two halves CI runs in parallel:
-#   ORACLE_PART=planner oracle/run-ci.sh  # `planner` is the planner and the seeded bugs,
-#                                         # `corpus` the rest (default: both)
+#   ORACLE_PART=planner oracle/run-ci.sh  # `planner` is the planner's corpus tests and
+#                                         # the seeded bugs, `corpus` the rest (default:
+#                                         # both)
+#
+# Of the planner's tests (everygraph-engine --test planner) only the three that take the
+# whole CI corpus in release run here, by name: nextest runs them all in every gate and CI
+# test job in a debug build, on a part of the corpus or not at all (minutes in debug).
 #
 # On a shared machine run it under a memory limit, for example
 #   systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 oracle/run-ci.sh
@@ -95,7 +103,12 @@ if part corpus; then
     step "Golden files (karate and the generated tier-1 datasets)"
     "$ORACLE" golden --dir "$ROOT/oracle/golden" --data-root "$WORK/data"
 
-    step "LDBC Graphalytics test graphs against their reference outputs (downloads 10 kB)"
+    step "LDBC Graphalytics test graphs against their reference outputs"
+    if [[ -n "${EVERYGRAPH_DATA:-}" && -d "$EVERYGRAPH_DATA/ldbc-test" ]]; then
+        mkdir -p "$WORK/data/ldbc-test"
+        cp "$EVERYGRAPH_DATA"/ldbc-test/*.tar.zst "$WORK/data/ldbc-test/"
+        chmod u+w "$WORK/data/ldbc-test"/*
+    fi
     ldbc_unpack "$RELEASE/everygraph-bench" "$WORK/data" "$WORK/ldbc" ldbc-test
     "$ORACLE" ldbc --graphs "$WORK/ldbc" --expect "$ROOT/oracle/ldbc-expected.json"
     EVERYGRAPH_LDBC_GRAPHS="$WORK/ldbc" cargo test -p everygraph-kernels --release --locked \
@@ -103,8 +116,14 @@ if part corpus; then
 fi
 
 if part planner; then
-    step "The planner's every choice against the in-memory run, and its smallest budgets (#45)"
-    cargo test -p everygraph-engine --release --locked --test planner -- --nocapture
+    step "The planner on the whole CI corpus: every choice's bits, pages and holders (#45)"
+    cargo test -p everygraph-engine --release --locked --test planner -- --exact \
+        bits::every_choice_gives_the_bits_of_the_in_memory_run_on_the_corpus \
+        choices::a_plan_counts_the_pages_its_arrays_are_rounded_to \
+        registry::exact_holders_equal_what_runs_reserve 2>&1 | tee "$WORK/planner.log"
+    # A renamed test would leave its filter matching nothing.
+    grep -q '^test result: ok. 3 passed' "$WORK/planner.log" ||
+        { echo "the three planner tests did not all run"; exit 1; }
 
     step "Seeded bugs, with the Python references"
     EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-oracle --release --locked \

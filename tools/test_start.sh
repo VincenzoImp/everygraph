@@ -24,7 +24,7 @@ cd "$tmp/repo"
 git config user.name test; git config user.email test@example.org
 mkdir -p tools plan crates/a crates/b crates/c
 cp "$src/tools/start.sh" "$src/tools/locks.txt" "$src/tools/merge.sh" "$src/tools/promote.sh" tools/
-echo '{"i-one": 101, "i-two": 102}' >plan/published.json
+echo '{"i-one": 101, "i-two": 102, "i-three": 103}' >plan/published.json
 for c in a b c; do echo "$c" >"crates/$c/lib.rs"; done
 git add -A; git commit -q -m base; git push -q origin dev
 
@@ -78,6 +78,18 @@ expect "merge.sh merges" "merge: merged 9" "$(tools/merge.sh 9 2>/dev/null | tai
 : >"$STUB/prs"
 expect "a merge releases" "" "$(tools/start.sh --list)"
 expect "the crate is free again" "start: i-two at $tmp/w2" "$(tools/start.sh 102 --crates a --worktree "$tmp/w2")"
+
+# Without --worktree: wt-BRANCH in $EVERYGRAPH_SCRATCH, by default the `scratch` beside
+# $EVERYGRAPH_DATA; neither set is an error before anything is made.
+out=$(env -u EVERYGRAPH_SCRATCH -u EVERYGRAPH_DATA tools/start.sh 103 --crates c 2>&1 || true)
+expect "without --worktree or a variable, start stops, says why and makes nothing" "1 no" \
+  "$(grep -c 'set EVERYGRAPH_SCRATCH or EVERYGRAPH_DATA' <<<"$out") $(git show-ref -q refs/heads/i-three && echo yes || echo no)"
+expect "the scratch beside EVERYGRAPH_DATA" "start: i-three at $tmp/scratch/wt-i-three" \
+  "$(env -u EVERYGRAPH_SCRATCH EVERYGRAPH_DATA="$tmp/data" tools/start.sh 103 --crates c)"
+tools/start.sh --release i-three >/dev/null
+git worktree remove "$tmp/scratch/wt-i-three"; git branch -q -D i-three
+expect "EVERYGRAPH_SCRATCH first" "start: i-three at $tmp/s2/wt-i-three" \
+  "$(EVERYGRAPH_SCRATCH=$tmp/s2 EVERYGRAPH_DATA="$tmp/data" tools/start.sh 103 --crates c)"
 
 echo "test_start: $fails failed"
 [ $fails = 0 ]

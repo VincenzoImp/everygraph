@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# The long-run queue of this host: the checks too slow for a gate, one job at a time, at
+# any hour, on the half of the cores of the host lock's class `long` (tools/host_lock.sh),
+# so that the gates go on beside it.
+#
+#   tools/longrun.sh add [@REF] JOB...   append a job to the queue
+#   tools/longrun.sh start               start the runner, detached, unless one runs
+#   tools/longrun.sh run                 the runner: runs the queue's first job until the
+#                                        queue is empty
+#   tools/longrun.sh list                the running job, the queue, the last results
+#
+# A job runs on origin/dev as fetched when it starts, or on origin's REF. Jobs:
+#
+#   sizes                      the no-OOM nightly sizes (memtest's ignored tests, release)
+#   fuzz TARGET [SECONDS]      tools/fuzz.sh run (default 1800 s); a find is copied to finds/
+#   mutants crate PACKAGE [k/n]  tools/mutants.sh crate
+#   mutants diff BASE          the mutants of the product-code diff since BASE
+#   tier TIER [ARGS...]        cargo nextest run --workspace at EVERYGRAPH_TIER=TIER
+#   gate ARGS...               tools/gate.sh ARGS, for example `gate full --miri`
+#   repeat PACKAGE TEST NAME N  N runs of test NAME of test binary TEST of PACKAGE
+#                              (release), as many at once as the half has CPUs
+#
+# Each job holds the class `long` (scripts inside it do not take it again) and runs under
+# systemd-run with MemoryMax=$EVERYGRAPH_LONGRUN_MEMORY (default 24G) and MemorySwapMax=0,
+# and at most $EVERYGRAPH_LONGRUN_TIMEOUT seconds (default 43200). Each ends with one line
+# of results.txt:
+#
+#   DATE COMMIT JOB...: ok|failed|empty EVIDENCE exit=N wall=Ns log=PATH
+#
+# `ok` is exit 0 with evidence that the job ran something: tests=, runs=, mutants= or
+# steps= above zero. `empty` is exit 0 without it: the job counts as not run. `failed` is
+# any other exit (a failed test or run, a fuzz find, a missed mutant, a build error). A job
+# stays first in the queue until its line is written, so a runner that dies leaves it for
+# the next one.
+#
+# The directory is $EVERYGRAPH_LONGRUN (default `longrun` in $EVERYGRAPH_SCRATCH, by
+# default the `scratch` beside $EVERYGRAPH_DATA): the queue (one job per line), results.txt,
+# logs/, finds/, the worktree wt/, the target directory target/ and tmp/.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+
+usage() { sed -n '8,23p' "$root/tools/longrun.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+dir=${EVERYGRAPH_LONGRUN:-}
+if [ -z "$dir" ]; then
+  dir=${EVERYGRAPH_SCRATCH:-$(dirname "${EVERYGRAPH_DATA:?set EVERYGRAPH_LONGRUN, EVERYGRAPH_SCRATCH or EVERYGRAPH_DATA}")/scratch}/longrun
+fi
+mkdir -p "$dir/logs" "$dir/finds" "$dir/tmp"
+queue=$dir/queue results=$dir/results.txt
+touch "$queue" "$results"
+
+# check JOB...: status 0 when the job's words are a job of the list above.
+check() {
+  case "${1:-} $#" in
+    "sizes 1" | "fuzz 2" | "fuzz 3" | "mutants 3" | "mutants 4" | "repeat 5") ;;
+    tier\ * | gate\ *) [ $# -ge 2 ] ;;
+    *) return 1 ;;
+  esac
+  case $1 in
+    fuzz) [ $# = 2 ] || [[ $3 =~ ^[1-9][0-9]*$ ]] ;;
+    mutants) [ "$2 $#" = "diff 3" ] || [ "$2" = crate ] ;;
+    repeat) [[ $5 =~ ^[1-9][0-9]*$ ]] ;;
+  esac
+}
+
+# The queue's first line; empty when there is none.
+first() { (flock 6; head -n 1 "$queue") 6>>"$dir/queue.lock"; }
+
+# result LINE TEXT: writes TEXT to results.txt and removes the first LINE from the queue.
+result() {
+  echo "$2" >>"$results"
+  (
+    flock 6
+    awk -v job="$1" '!done && $0 == job { done = 1; next } { print }' "$queue" >"$queue.new"
+    mv "$queue.new" "$queue"
+  ) 6>>"$dir/queue.lock"
+}
+
+# evidence KIND LOG: the job's evidence, as NAME=COUNT [more]; COUNT 0 when none.
+evidence() {
+  local log=$2
+  case $1 in
+    sizes) awk '/^test result:/ { p += $4; f += $6 } END { printf "tests=%d failed=%d", p + f, f }' "$log" ;;
+    # libFuzzer's status lines start with the run count (#N); "Done N runs" ends only a
+    # run that found nothing.
+    fuzz) awk '/^#[0-9]+[ \t]/ { n = substr($1, 2) + 0; if (n > r) r = n }
+      /^Done [0-9]+ runs/ { if ($2 > r) r = $2 } END { printf "runs=%d", r }' "$log" ;;
+    tier) sed -nE 's/.* ([0-9]+) tests? run: ([0-9]+) passed.*/tests=\1 passed=\2/p' "$log" | tail -n 1 | grep . ||
+      echo tests=0 ;;
+    gate) sed -nE 's/^\[gate\] [a-z]+: ([0-9]+) passed, ([0-9]+) failed.*/\1 \2/p' "$log" | tail -n 1 |
+      awk '{ printf "steps=%d failed=%d", $1 + $2, $2 } END { if (!NR) print "steps=0" }' ;;
+    mutants) local out=$wt/target/mutants/mutants.out n k t=0 s=""
+      for k in caught missed timeout unviable; do
+        n=0; [ ! -f "$out/$k.txt" ] || n=$(wc -l <"$out/$k.txt")
+        t=$((t + n)); s+=" $k=$n"
+      done
+      echo "mutants=$t$s" ;;
+    repeat) echo "tests=$(grep -c '^pass$' "$log" || true) failed=$(grep -c '^fail$' "$log" || true)" ;;
+  esac
+}
+
+# The job $@ in the worktree, its output on stdout: `tools/longrun.sh job WORKTREE JOB...`,
+# inside the job's memory scope.
+job() {
+  cd "$1"
+  local kind=$2; shift 2
+  case $kind in
+    sizes) cargo test --release -p everygraph-memtest --locked -- --ignored --test-threads 1 ;;
+    fuzz) CARGO_TARGET_DIR=$CARGO_TARGET_DIR/fuzz tools/fuzz.sh run "$1" "${2:-1800}" ;;
+    mutants)
+      rm -rf target/mutants/mutants.out  # the evidence of an earlier run
+      if [ "$1" = diff ]; then
+        echo "mutants of the diff since $2: $(tools/mutants.sh diff "$2")"
+        tools/mutants.sh pr 0/1
+      else
+        tools/mutants.sh crate "$2" ${3:+"$3"}
+      fi ;;
+    tier) EVERYGRAPH_TIER=$1 cargo nextest run --workspace --locked --no-fail-fast "${@:2}" ;;
+    gate) tools/gate.sh "$@" ;;
+    repeat)
+      local bin
+      bin=$(cargo test --release --locked -p "$1" --test "$2" --no-run --message-format=json |
+        jq -r --arg t "$2" 'select(.reason == "compiler-artifact" and .target.name == $t and .executable) | .executable' |
+        tail -n 1)
+      [ -x "$bin" ] || { echo "repeat: no test binary $2 of $1"; return 1; }
+      # Each run is `pass` only when its output says that the one test passed; the job
+      # fails when one run does.
+      # shellcheck disable=SC2016  # the arguments expand in the inner shell
+      seq "$4" | xargs -P "$(nproc)" -I{} sh -c '"$1" --exact "$2" 2>&1 | grep -q "^test result: ok. 1 passed" && echo pass || echo fail' \
+        sh "$bin" "$3" | tee "$TMPDIR/repeat"
+      ! grep -q '^fail$' "$TMPDIR/repeat" ;;
+  esac
+}
+
+case ${1:-} in
+  add)
+    shift
+    [ $# -gt 0 ] || usage
+    if [[ $1 == @* ]]; then check "${@:2}" || usage; else check "$@" || usage; fi
+    (flock 6; echo "$*" >>"$queue") 6>>"$dir/queue.lock"
+    echo "longrun: queued: $* ($(wc -l <"$queue") in the queue)" ;;
+  start)
+    [ $# = 1 ] || usage
+    exec 9>>"$dir/runner.lock"
+    flock -n 9 || { echo "longrun: a runner already runs ($(cat "$dir/running" 2>/dev/null || true))"; exit 0; }
+    exec 9>&-
+    setsid nohup "$root/tools/longrun.sh" run >>"$dir/runner.log" 2>&1 </dev/null &
+    echo "longrun: runner started, pid $!, log $dir/runner.log" ;;
+  list)
+    [ $# = 1 ] || usage
+    if [ -s "$dir/running" ] && read -r pid _ <"$dir/running" && [ -e "/proc/$pid" ]; then
+      echo "running: $(cut -d' ' -f2- "$dir/running")"
+    else
+      echo "running: nothing"
+    fi
+    echo "queue:"; sed 's/^/  /' "$queue"
+    echo "last results:"; tail -n 10 "$results" | sed 's/^/  /' ;;
+  run)
+    [ $# = 1 ] || usage
+    exec 9>>"$dir/runner.lock"
+    flock -n 9 || { echo "longrun: a runner already runs"; exit 75; }
+    # shellcheck source=tools/host_lock.sh
+    . tools/host_lock.sh
+    host_pin long
+    export EVERYGRAPH_HOST_CLASS=long CARGO_TARGET_DIR=$dir/target TMPDIR=$dir/tmp
+    wt=$dir/wt
+    [ -d "$wt" ] || git worktree add -q --detach "$wt" origin/dev
+    trap 'rm -f "$dir/running"' EXIT
+    while line=$(first) && [ -n "$line" ]; do
+      read -ra words <<<"$line"
+      ref=origin/dev
+      if [[ ${words[0]} == @* ]]; then ref=origin/${words[0]#@}; words=("${words[@]:1}"); fi
+      if ! check "${words[@]}"; then result "$line" "$(date +%FT%T) - $line: refused, not a job"; continue; fi
+      git -C "$wt" fetch -q origin || echo "longrun: fetch failed; $ref as last fetched"
+      if ! git -C "$wt" checkout -q -f --detach "$ref"; then
+        result "$line" "$(date +%FT%T) - $line: refused, no commit $ref"; continue
+      fi
+      commit=$(git -C "$wt" rev-parse --short HEAD)
+      log=$dir/logs/$(date +%Y%m%dT%H%M%S)-${words[0]}.log
+      echo "$$ $commit $line since $(date +%T)" >"$dir/running"
+      EVERYGRAPH_LOCK_WAIT_S=${EVERYGRAPH_LOCK_WAIT_S:-86400} take_host_lock long "[longrun] ${words[0]}" "tools/longrun.sh: $line" ||
+        { result "$line" "$(date +%FT%T) $commit $line: failed no long lock exit=75 wall=0s"; continue; }
+      t0=$SECONDS status=0
+      mark=$dir/tmp/start; touch "$mark"
+      # SIGINT back to its default: a runner started in the background ignores it, and the
+      # Python package's Ctrl-C tests then fail.
+      (EVERYGRAPH_LOCK_HELD=long systemd-run --user --scope -q \
+        -p MemoryMax="${EVERYGRAPH_LONGRUN_MEMORY:-24G}" -p MemorySwapMax=0 \
+        env --default-signal=INT timeout -k 60 "${EVERYGRAPH_LONGRUN_TIMEOUT:-43200}" "$root/tools/longrun.sh" job "$wt" "${words[@]}") \
+        8>&- 9>&- </dev/null >"$log" 2>&1 || status=$?
+      [ "$host_lock_taken" = 0 ] || exec 8>&-
+      if [ "${words[0]}" = fuzz ]; then
+        find "$wt"/crates/*/fuzz/artifacts -type f -newer "$mark" -exec cp {} "$dir/finds/" \; 2>/dev/null || true
+      fi
+      ev=$(evidence "${words[0]}" "$log")
+      if [ $status != 0 ]; then verdict=failed
+      elif [[ $ev =~ ^[a-z]+=[1-9] ]]; then verdict=ok
+      else verdict=empty; fi
+      result "$line" "$(date +%FT%T) $commit $line: $verdict $ev exit=$status wall=$((SECONDS - t0))s log=$log"
+    done ;;
+  job) shift; job "$@" ;;
+  *) usage ;;
+esac
