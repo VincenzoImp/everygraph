@@ -31,7 +31,7 @@ use super::dense::{DenseBits, PURPOSE as BITMAP};
 use super::dict::Dictionary;
 use super::hash::{FINE, index};
 use super::kind::{
-    Detector, IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_index,
+    Detector, IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, check_stored, dense_index,
 };
 pub(super) use super::lengths::SKETCH_BYTES;
 use super::scratch::{Reservation, Scratch, WRITE_BUFFER, filled};
@@ -313,8 +313,10 @@ pub struct Built<'a, S> {
 /// [`DictionaryError::Budget`] when even the smallest working set does not fit the
 /// accountant's budget (a bitmap's names the most it takes for the keys counted),
 /// [`DictionaryError::TooManyNodes`] at 2^32 distinct keys,
-/// [`DictionaryError::NoHashFunction`] when every seed failed, and read, scratch and
-/// input errors.
+/// [`DictionaryError::NoHashFunction`] when every seed failed,
+/// [`DictionaryError::Unsupported`] before a key is read for a column type or a kind
+/// the dictionary cannot store (a width outside 1 to 64 bytes) or a kind that does not
+/// fit the column, and read, scratch and input errors.
 pub fn build_dictionary<'a, Sc: Scratch>(
     source: &dyn KeySource,
     options: &BuildOptions,
@@ -322,6 +324,7 @@ pub fn build_dictionary<'a, Sc: Scratch>(
     scratch: &'a Sc,
 ) -> Result<Built<'a, Sc::Source>, DictionaryError> {
     let column = source.column();
+    check_stored(column, options.kind)?;
     let (kind, sample_dense) = match options.kind {
         Some(kind) if kind.fits_column(column) => (kind, true),
         Some(_) => {

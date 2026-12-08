@@ -1548,6 +1548,96 @@ fn the_cut_counts_what_the_ledger_held_before_it() {
     }
 }
 
+/// The dictionary's header stores fixed widths of 1 to 64 bytes (`ids`, "Header codes";
+/// `ids::tests` builds 64): a column or a kind outside them is refused before a key is
+/// read, by the dictionary's build and by a collector, and before any work by a graph's
+/// `keys`, which then begins no phase.
+#[test]
+fn widths_the_header_cannot_store_are_refused_before_a_key_is_read() {
+    use everygraph_ingest::ids::{
+        self, Collector, DictionaryError, Key, KeySource, build_dictionary,
+    };
+    struct Unread(IdColumnType);
+    impl KeySource for Unread {
+        fn column(&self) -> IdColumnType {
+            self.0
+        }
+        fn chunks(&self) -> usize {
+            1
+        }
+        fn read_chunk(
+            &self,
+            _: usize,
+            _: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+        ) -> Result<(), DictionaryError> {
+            panic!("a key was read before the refusal")
+        }
+    }
+    /// Counts the phases begun.
+    struct Begun(std::sync::Mutex<Vec<BuildPhase>>);
+    impl Progress for Begun {
+        fn begin(&self, phase: BuildPhase, _: Option<u64>) {
+            self.0.lock().unwrap().push(phase);
+        }
+    }
+    let budget = Budget::new(1 << 28);
+    let utf8 = IdColumnType::Utf8;
+    let fixed = |width| {
+        (
+            IdColumnType::FixedBinary { width },
+            KeyKind::Fixed { width },
+        )
+    };
+    let hex = |digits| KeyKind::Hex {
+        prefixed: false,
+        digits,
+    };
+    let refused = [
+        fixed(0),
+        fixed(65),
+        fixed(u8::MAX),
+        (utf8, hex(0)),
+        (utf8, hex(129)),
+        (utf8, hex(u8::MAX)),
+        (utf8, KeyKind::Base58 { width: 0 }),
+        (utf8, KeyKind::Base58 { width: 65 }),
+        (utf8, KeyKind::Base58 { width: u8::MAX }),
+        (IdColumnType::Int { bits: 7 }, KeyKind::Integers),
+    ];
+    let unsupported =
+        |r: Result<_, DictionaryError>| matches!(r, Err(DictionaryError::Unsupported(_)));
+    let text = b"a b\n";
+    let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default()).unwrap();
+    for (column, kind) in refused {
+        let options = ids::BuildOptions::default().with_kind(kind);
+        let built = build_dictionary(&Unread(column), &options, &budget, &MemoryScratch);
+        assert!(unsupported(built.map(|_| ())), "{kind:?}");
+        let collector = Collector::new(column, kind, &options, &budget, &MemoryScratch);
+        assert!(unsupported(collector.map(|_| ())), "{kind:?}");
+        if column == utf8 {
+            let mut graph = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+            graph.ids = options;
+            let begun = Begun(std::sync::Mutex::new(Vec::new()));
+            let memory = Memory::unlimited();
+            let keys = keys(&reader, &graph, &memory, &MemoryScratch, &begun);
+            assert!(
+                matches!(
+                    keys,
+                    Err(BuildError::Dictionary(DictionaryError::Unsupported(_)))
+                ),
+                "{kind:?}"
+            );
+            assert_eq!(*begun.0.lock().unwrap(), [], "{kind:?}");
+        } else {
+            // Refused before the sample is read to detect the kind.
+            let options = ids::BuildOptions::default();
+            let built = build_dictionary(&Unread(column), &options, &budget, &MemoryScratch);
+            assert!(unsupported(built.map(|_| ())), "{column:?}");
+        }
+    }
+    assert_eq!(budget.used(), 0, "nothing reserved");
+}
+
 /// A build is asked before each part reads its input whether its plan fits
 /// (`Progress::admit`): before `keys`, and before `lists` when the keys are kept from
 /// another run, as a job that resumes keeps them. Refused there, `lists` reads nothing

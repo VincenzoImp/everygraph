@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use super::DictionaryError;
+
 /// Longest normalized key of a fixed-width kind, in bytes.
 pub(crate) const MAX_FIXED_WIDTH: usize = 64;
 
@@ -150,12 +152,12 @@ pub enum KeyKind {
     /// have one length. Case-sensitive. Normalized: the decoded bytes, each leading `1`
     /// a zero byte.
     Base58 {
-        /// Length of the decoded bytes.
+        /// Length of the decoded bytes (1 to 64).
         width: u8,
     },
     /// The values of a fixed-size binary column, stored as they are.
     Fixed {
-        /// Length of every key.
+        /// Length of every key (1 to 64).
         width: u8,
     },
     /// Anything else: arbitrary text or bytes (at most [`MAX_KEY_BYTES`]), stored as
@@ -438,6 +440,29 @@ impl KeyKind {
             _ => false,
         }
     }
+}
+
+/// Refuses a column type or a kind that the dictionary's header cannot store (`ids`
+/// module, "Header codes"). Above all a fixed width outside 1 to [`MAX_FIXED_WIDTH`]
+/// bytes: the buffers of normalized keys could not hold it.
+pub(crate) fn check_stored(
+    column: IdColumnType,
+    kind: Option<KeyKind>,
+) -> Result<(), DictionaryError> {
+    const WIDTH: &str = "a key width outside 1 to 64 bytes";
+    let why = if IdColumnType::decode(column.encode()).is_some() {
+        kind.filter(|k| KeyKind::decode(k.encode()).is_none())
+            .map(|_| WIDTH)
+    } else {
+        match column {
+            IdColumnType::FixedBinary { .. } => Some(WIDTH),
+            IdColumnType::Int { .. } | IdColumnType::UInt { .. } => {
+                Some("an integer column of other than 8, 16, 32 or 64 bits")
+            }
+            IdColumnType::Utf8 | IdColumnType::Binary => unreachable!("always stored"),
+        }
+    };
+    why.map_or(Ok(()), |why| Err(DictionaryError::Unsupported(why)))
 }
 
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";

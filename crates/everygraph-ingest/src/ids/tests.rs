@@ -303,6 +303,13 @@ fn users(distinct: u64, len: u64) -> Vec<In> {
         .collect()
 }
 
+/// 64 bytes from `seed`.
+fn wide(seed: u64) -> Vec<u8> {
+    (0..8)
+        .flat_map(|j| splitmix(seed * 8 + j).to_le_bytes())
+        .collect()
+}
+
 const HEX40: KeyKind = KeyKind::Hex {
     prefixed: true,
     digits: 40,
@@ -379,6 +386,32 @@ fn every_kind_order_and_layout_matches_the_reference_and_survives_reopening() {
                 })
                 .collect(),
             KeyKind::Base58 { width: 25 },
+        ),
+        // The widest of each fixed-width kind: 64 bytes.
+        (
+            IdColumnType::FixedBinary { width: 64 },
+            (0..1000).map(|i| In::Bytes(wide(i % 300))).collect(),
+            KeyKind::Fixed { width: 64 },
+        ),
+        (
+            utf8,
+            (0..1000)
+                .map(|i| {
+                    let hex: String = wide(i % 300).iter().map(|b| format!("{b:02x}")).collect();
+                    text(hex)
+                })
+                .collect(),
+            KeyKind::Hex {
+                prefixed: false,
+                digits: 128,
+            },
+        ),
+        (
+            utf8,
+            (0..1000)
+                .map(|i| In::Bytes(super::kind::base58_encode(&wide(i % 300))))
+                .collect(),
+            KeyKind::Base58 { width: 64 },
         ),
     ];
     for (column, keys, kind) in &cases {

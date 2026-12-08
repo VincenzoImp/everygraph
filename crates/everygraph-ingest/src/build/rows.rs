@@ -79,11 +79,7 @@ impl<'r, S: ByteSource + Sync> TextKeys<'r, S> {
 
 impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
     fn column(&self) -> IdColumnType {
-        match self.reader.layout().ids {
-            IdType::String => IdColumnType::Utf8,
-            IdType::Signed => IdColumnType::Int { bits: 64 },
-            _ => IdColumnType::UInt { bits: 64 },
-        }
+        id_column(self.reader.layout().ids)
     }
 
     fn chunks(&self) -> usize {
@@ -869,6 +865,15 @@ impl ItemCounts {
                 .max()
                 .unwrap_or(0)
         })
+    }
+}
+
+/// The dictionary's column type for identifiers of `ids`.
+pub(super) const fn id_column(ids: IdType) -> IdColumnType {
+    match ids {
+        IdType::String => IdColumnType::Utf8,
+        IdType::Signed => IdColumnType::Int { bits: 64 },
+        _ => IdColumnType::UInt { bits: 64 },
     }
 }
 
