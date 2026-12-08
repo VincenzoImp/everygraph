@@ -137,6 +137,7 @@ fn child() {
         first <= at + 2,
         "held after step {at}, seen at step {first}: {seen:?}"
     );
+    assert!((1..=seen.steps - at).contains(&seen.drifts), "{seen:?}");
     // The kept blocks are unmapped; the written bytes wait for the drive as before.
     assert_eq!(seen.given_back, kept, "{seen:?}");
     assert_eq!(PAGES.kept(), written, "{seen:?}");
