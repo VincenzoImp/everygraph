@@ -1,5 +1,4 @@
 use super::*;
-use everygraph_oracle::tier::tier;
 
 // ---- Builds -------------------------------------------------------------------------
 
@@ -16,18 +15,51 @@ fn forced(m: &Machine) -> Force {
 /// The input of a build of `rows` random rows of `nodes` identifiers, read in blocks of
 /// `block` bytes, and its text.
 fn build_input(rows: u64, nodes: u64, block: usize, directed: bool) -> (Vec<u8>, BuildInput) {
-    build_keys(rows, nodes, block, directed, "")
+    build_keys(rows, nodes, block, directed, false)
+}
+
+/// How the identifiers of an input are named.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Names {
+    /// Integers from `from`: from 0, far from it, or at or above 2^32.
+    Integers { from: u64 },
+    /// Integers from 0, and a last row whose source is 5,000,000,000: the bitmap of
+    /// integer identifiers is tried, then given up for the hashed form.
+    Tail,
+    /// Integers from 0, `step` apart: the bitmap of integer identifiers holds them in
+    /// arrays or in bitmaps, a first block does not show how many, and the dense rule
+    /// keeps it or not; or it ends where they pass its limit.
+    Spread { step: u64 },
+    /// Text, `n<i>`; with `long` above 0, the first `long` rows name their ends
+    /// `l<pad><i>`, `pad` bytes longer, which come first in the identifiers' order.
+    Text { long: u64, pad: usize },
+}
+
+impl Names {
+    pub(super) const INTEGERS: Self = Self::Integers { from: 0 };
+    pub(super) const TEXT: Self = Self::Text { long: 0, pad: 0 };
 }
 
 /// What an input stores beside its pairs, and how its rows fall.
 #[derive(Clone, Copy, Debug)]
-struct InputShape {
+pub(super) struct InputShape {
+    /// A weight and a time column, named in a header.
     weight: bool,
     time: bool,
     duplicates: everygraph_ingest::build::Duplicates,
     /// The rows start at one of 8 nodes, whose out-lists are long; or end at node 0,
     /// whose in-list is long.
     hubs: Option<Hubs>,
+}
+
+impl InputShape {
+    /// Pairs alone, from random rows.
+    pub(super) const PLAIN: Self = Self {
+        weight: false,
+        time: false,
+        duplicates: everygraph_ingest::build::Duplicates::Events,
+        hubs: None,
+    };
 }
 
 /// Which lists of the 8 hubs of an input are long.
@@ -57,73 +89,125 @@ fn text_options(text: &[u8]) -> everygraph_ingest::text::TextOptions {
     }
 }
 
-/// The input of a build of `rows` rows of `nodes` identifiers, text ones (`n<i>`) or
-/// integers, read in blocks of `block` bytes, as `shape` says, and its text: a weight
-/// and a time column, named in a header, and rows from 8 nodes or into one.
-fn build_shaped(
-    rows: u64,
-    nodes: u64,
-    block: usize,
-    (directed, text_keys): (bool, bool),
-    shape: InputShape,
-) -> (Vec<u8>, BuildInput) {
-    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample};
-    use everygraph_ingest::hooks::open_with_chunk;
-    use everygraph_ingest::ids::KeyKind;
-    let prefix = if text_keys { "n" } else { "" };
-    let mut state = rows ^ nodes;
-    let mut next = || {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1);
-        (state >> 33) % nodes
-    };
-    let mut text = Vec::new();
-    if shape.weight || shape.time {
-        text.extend_from_slice(b"source target");
-        if shape.weight {
-            text.extend_from_slice(b" weight");
-        }
-        if shape.time {
-            text.extend_from_slice(b" time");
-        }
-        text.push(b'\n');
-    }
-    for row in 0..rows {
-        let (s, t) = match (next(), next(), shape.hubs) {
-            (s, t, Some(Hubs::Out)) => (s % 8, t),
-            (s, _, Some(Hubs::In)) => (s, 0),
-            (s, t, None) => (s, t),
-        };
-        let mut line = format!("{prefix}{s} {prefix}{t}");
-        if shape.weight {
-            line += &format!(" {}", (row % 64) as f64 / 16.0);
-        }
-        if shape.time {
-            line += &format!(" {}", row % 1_000);
-        }
-        line.push('\n');
-        text.extend_from_slice(line.as_bytes());
-    }
-    let reader =
-        open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), block).unwrap();
-    let sample = Sample::of(&reader).unwrap().unwrap();
-    let graph = GraphOptions {
-        directed,
-        duplicates: shape.duplicates,
-        ..GraphOptions::default()
-    };
-    let mut options = BuildOptions::new(graph, threads(1));
-    if text_keys {
-        options.ids = options.ids.with_kind(KeyKind::Bytes);
-    }
-    let input = BuildInput { sample, options };
-    (text, input)
+/// A build's input: `rows` random rows over `nodes` identifiers named as `names` says,
+/// as `shape` says, read in blocks of `block` bytes, built on `cores` threads.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Case {
+    pub(super) rows: u64,
+    pub(super) nodes: u64,
+    pub(super) block: usize,
+    pub(super) directed: bool,
+    pub(super) in_adjacency: bool,
+    pub(super) names: Names,
+    pub(super) shape: InputShape,
+    pub(super) cores: usize,
 }
 
-/// The shapes of the inputs of the build properties: no column, a weight, a time or
-/// both, under each `duplicates` option; rows from 8 hubs one time in three, and into
-/// one one time in three.
+impl Case {
+    /// The text and the input the planner reads.
+    pub(super) fn input(&self) -> (Vec<u8>, BuildInput) {
+        use everygraph_ingest::build::{BuildOptions, GraphOptions};
+        use everygraph_ingest::ids::KeyKind;
+        let shape = self.shape;
+        let mut state = self.rows ^ self.nodes;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) % self.nodes
+        };
+        // The weight and the time of row `row`, and the end of its line.
+        let columns = |row: u64| {
+            let mut line = String::new();
+            if shape.weight {
+                line += &format!(" {}", (row % 64) as f64 / 16.0);
+            }
+            if shape.time {
+                line += &format!(" {}", row % 1_000);
+            }
+            line + "\n"
+        };
+        let mut text = Vec::new();
+        if shape.weight || shape.time {
+            text.extend_from_slice(b"source target");
+            if shape.weight {
+                text.extend_from_slice(b" weight");
+            }
+            if shape.time {
+                text.extend_from_slice(b" time");
+            }
+            text.push(b'\n');
+        }
+        for row in 0..self.rows {
+            let (s, t) = match (next(), next(), shape.hubs) {
+                (s, t, Some(Hubs::Out)) => (s % 8, t),
+                (s, _, Some(Hubs::In)) => (s, 0),
+                (s, t, None) => (s, t),
+            };
+            let line = match self.names {
+                Names::Integers { from } => format!("{} {}", from + s, from + t),
+                Names::Tail => format!("{s} {t}"),
+                Names::Spread { step } => format!("{} {}", s * step, t * step),
+                Names::Text { long, pad } if row < long => {
+                    let pad = "x".repeat(pad);
+                    format!("l{pad}{s} l{pad}{t}")
+                }
+                Names::Text { .. } => format!("n{s} n{t}"),
+            };
+            text.extend_from_slice((line + &columns(row)).as_bytes());
+        }
+        if matches!(self.names, Names::Tail) {
+            let line = format!("5000000000 1{}", columns(self.rows));
+            text.extend_from_slice(line.as_bytes());
+        }
+        let graph = GraphOptions {
+            directed: self.directed,
+            duplicates: shape.duplicates,
+            ..GraphOptions::default()
+        };
+        let mut options = BuildOptions::new(graph, threads(1));
+        options.in_adjacency = self.in_adjacency;
+        if matches!(self.names, Names::Text { .. }) {
+            options.ids = options.ids.with_kind(KeyKind::Bytes);
+        }
+        let input = input_of(&text, self.block, options);
+        (text, input)
+    }
+}
+
+/// The input the planner reads of `text`, read in blocks of `block` bytes, built with
+/// `options`.
+fn input_of(
+    text: &[u8],
+    block: usize,
+    options: everygraph_ingest::build::BuildOptions,
+) -> BuildInput {
+    use everygraph_ingest::build::Sample;
+    use everygraph_ingest::hooks::open_with_chunk;
+    let reader = open_with_chunk(MemorySource::new(text), &text_options(text), block).unwrap();
+    BuildInput {
+        sample: Sample::of(&reader).unwrap().unwrap(),
+        options,
+    }
+}
+
+/// How the identifiers of a random input are named: integers from 0, from far above it
+/// or from at or above 2^32, with a last one at 5,000,000,000, or spread 2 to 5,000
+/// apart; text, with long names first.
+fn names() -> impl Strategy<Value = Names> {
+    prop_oneof![
+        3 => Just(Names::INTEGERS),
+        1 => (1_u64 << 30..1 << 40).prop_map(|from| Names::Integers { from }),
+        1 => Just(Names::Tail),
+        2 => prop_oneof![2_u64..64, 64_u64..5_000].prop_map(|step| Names::Spread { step }),
+        3 => Just(Names::TEXT),
+        1 => (1_u64..5_000, 50_usize..600).prop_map(|(long, pad)| Names::Text { long, pad }),
+    ]
+}
+
+/// The shapes of random inputs: no column, a weight, a time or both, under each
+/// `duplicates` option; rows from 8 hubs one time in three, and into one one time in
+/// three.
 fn shapes() -> impl Strategy<Value = InputShape> {
     use everygraph_ingest::build::Duplicates;
     let duplicates = prop_oneof![
@@ -140,6 +224,45 @@ fn shapes() -> impl Strategy<Value = InputShape> {
             hubs,
         }
     })
+}
+
+/// Random inputs: up to 300,000 rows in blocks of up to 4 MiB, or up to 2,500,000 rows
+/// in blocks of 4 to 24 MiB, which a few threads read 20 MiB or more at once; over up to
+/// 300,000 identifiers named as [`names`] says, shaped as [`shapes`] says, directed with
+/// and without the in-adjacency, on 1 to 8 threads. Rows into one identifier come by the
+/// 100,000 at least, with the in-adjacency that holds them: the transposition's cut
+/// binds.
+fn inputs() -> impl Strategy<Value = Case> {
+    (
+        prop_oneof![
+            6 => (1_u64..20_000, 4_096_usize..65_536),
+            2 => (40_000_u64..300_000, 65_536_usize..(4 << 20)),
+            1 => (1_000_000_u64..2_500_000, (4_usize << 20)..(24 << 20)),
+        ],
+        1_u64..300_000,
+        (any::<bool>(), any::<bool>()),
+        names(),
+        shapes(),
+        1_usize..9,
+    )
+        .prop_map(
+            |((rows, block), nodes, (directed, in_adjacency), names, shape, cores)| {
+                let (rows, directed, in_adjacency) = match shape.hubs {
+                    Some(Hubs::In) => (100_000 + rows % 200_000, true, true),
+                    _ => (rows, directed, in_adjacency),
+                };
+                Case {
+                    rows,
+                    nodes,
+                    block,
+                    directed,
+                    in_adjacency,
+                    names,
+                    shape,
+                    cores,
+                }
+            },
+        )
 }
 
 /// How a build ends, run as the command line runs it: planned, admitted into a process
@@ -173,6 +296,33 @@ struct Named {
     one: Option<u64>,
     /// What it says of that budget.
     one_note: Option<planner::WayNote>,
+    /// Whether the build was planned again with what holds whatever its identifiers, its
+    /// dictionary having failed on its budget ([`gated_replanning`]).
+    replanned: bool,
+}
+
+/// The checkpoint that refused a build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    /// Once its identifiers are read: it names a budget that reaches its cut.
+    Identifiers,
+    /// Once its dictionary failed on its budget, the identifiers read: planned again with
+    /// what holds whatever they are. Identifiers chosen against the hash end here, and
+    /// others only where they fall beyond a bound of the plan.
+    Replanned,
+    /// Its cut, or the transposition's.
+    Cut,
+}
+
+impl Named {
+    /// The checkpoint that made this refusal.
+    fn at(&self) -> At {
+        match (self.replanned, self.identifiers) {
+            (true, _) => At::Replanned,
+            (false, true) => At::Identifiers,
+            (false, false) => At::Cut,
+        }
+    }
 }
 
 /// The progress of a build that, each time the build's claim is lowered at a
@@ -238,11 +388,25 @@ fn gated_with(
     budget: u64,
     at_cut: &(dyn Fn(&everygraph_ingest::build::Cut<'_>) + Sync),
 ) -> Built {
-    measured(text, block, input, cores, budget, at_cut).0
+    measured(text, block, input, cores, budget, at_cut, false).0
+}
+
+/// [`gated`] of identifiers that may be chosen against the dictionary's hash: the
+/// dictionary may fail on its budget once they are read, and the build is planned again
+/// ([`Named::replanned`]).
+fn gated_replanning(
+    text: &[u8],
+    block: usize,
+    input: &BuildInput,
+    cores: usize,
+    budget: u64,
+) -> Built {
+    measured(text, block, input, cores, budget, &|_| {}, true).0
 }
 
 /// [`gated_with`], and the two figures a read's result compares (P-9): the most the
-/// build's own budget held, and what its plans counted for that budget.
+/// build's own budget held, and what its plans counted for that budget. Unless
+/// `replanning`, the dictionary never fails on its budget once the identifiers are read.
 fn measured(
     text: &[u8],
     block: usize,
@@ -250,6 +414,7 @@ fn measured(
     cores: usize,
     budget: u64,
     at_cut: &(dyn Fn(&everygraph_ingest::build::Cut<'_>) + Sync),
+    replanning: bool,
 ) -> (Built, u64, u64) {
     use everygraph_ingest::build::{Silent, build};
     use everygraph_ingest::hooks::open_with_chunk;
@@ -288,7 +453,7 @@ fn measured(
     })
     .unwrap();
     assert!(
-        !checkpoint.replanned(),
+        replanning || !checkpoint.replanned(),
         "at {budget}: the dictionary failed on its budget once the identifiers were read"
     );
     // What the plans of the checkpoints count for the build's own budget is what the
@@ -325,6 +490,7 @@ fn measured(
                 exact,
                 one,
                 one_note,
+                replanned: checkpoint.replanned(),
             })
         }
         (Err(e), None) if rival.others[0].get().is_some() => Built::Past(e.to_string()),
@@ -558,9 +724,8 @@ fn a_build_below_its_least_is_refused_before_its_first_read() {
 /// A build whose threads fell below those asked and that is refused at a checkpoint
 /// names those threads in its ways: each way followed as written, its budget and its
 /// threads as the most threads, completes, or is refused at the next checkpoint with a
-/// way that does. Before, a way named the budget alone, and the build planned again took
-/// more threads, which that budget did not hold (review of PR #788: 1, 2, then 3
-/// threads). 250,000 rows `i i+1000000` in one block, on up to 8 threads, at budgets
+/// way that does. A way that named the budget alone would let the build planned again
+/// take more threads, which that budget does not hold. 250,000 rows `i i+1000000` in one block, on up to 8 threads, at budgets
 /// between the least on one thread and the least on eight.
 #[test]
 fn a_way_of_a_build_whose_threads_fell_completes_as_written() {
@@ -685,128 +850,647 @@ fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
     admitted
 }
 
+/// A build of `case` admitted before any work is decided at its checkpoints (P-22): it
+/// completes, or it is refused with `when: "checkpoint"` and a smallest budget S, the
+/// same at every budget below S that reaches that checkpoint. At S and at any larger
+/// budget it completes, with the bytes of a build with no limit, in the plan of what
+/// it counted once another call holds the rest of the process's ledger; the least it
+/// names on one thread completes on one thread. At the cut, the plan of what was
+/// counted fits exactly the budgets from its smallest on: none below, every one
+/// above, also where the rows the counting pass keeps mapped are kept at one budget
+/// and not at a smaller one (the larger inputs). Below the smallest budget that
+/// reaches the cut it is refused before any work, but where the input has several
+/// blocks and the first has fewer identifiers than the input, where a holder those
+/// identifiers size may still be refused before the cut. With an in-adjacency to
+/// follow, whose transposition makes a cut of its own, the first cut names the least
+/// the out-adjacency needs and does not call it exact; at that least the build
+/// completes, or the transposition's cut refuses it with an exact S. A refusal once the
+/// identifiers are read names the least that reaches the cut, and its way on one thread
+/// reaches the cut on one thread. Identifiers not chosen against the hash never make the
+/// dictionary fail on its budget.
+fn decided_at_its_cut(case: &Case, (between, above): (u64, u64)) -> Result<(), TestCaseError> {
+    let (text, input) = case.input();
+    let (block, cores) = (case.block, case.cores);
+    let follows = case.directed && case.in_adjacency;
+    let m = Machine {
+        cores: threads(cores),
+        ..machine()
+    };
+    let admitted = admitted_least(&input, cores);
+    prop_assert_eq!(
+        gated(&text, block, &input, cores, admitted - 1),
+        Built::Before
+    );
+    let mut reach = admitted;
+    // What the plan of what was counted says at the cut, budget by budget, and the
+    // smallest budget it fits.
+    let swept: Mutex<(Vec<(u64, bool)>, u64)> = Mutex::new((Vec::new(), 0));
+    let named = loop {
+        let sweep = |cut: &everygraph_ingest::build::Cut<'_>| {
+            let plan = planner::build(&input, &m, &request(reach, forced(&m))).unwrap();
+            let at = |b: u64| {
+                let plan = planner::build(&input, &m, &request(b, forced(&m))).unwrap();
+                plan.counted(cut).fits()
+            };
+            let s = plan
+                .counted(cut)
+                .refusal()
+                .map_or(reach, |r| r.shortfall.as_ref().unwrap().needs_bytes);
+            let mut points: Vec<u64> = (0..=128)
+                .map(|i| reach + (s + (4 << 20) - reach) * i / 128)
+                .collect();
+            points.extend([s - 1, s, s + 1]);
+            points.retain(|&b| b >= reach);
+            *swept.lock().unwrap() = (points.into_iter().map(|b| (b, at(b))).collect(), s);
+        };
+        match gated_with(&text, block, &input, cores, reach, &sweep) {
+            // The least that reaches the cut, which the build reaches there.
+            Built::AtCut(named) if named.identifiers => {
+                prop_assert!(
+                    reach == admitted && named.needs > reach && !named.exact,
+                    "at {}: {:?}",
+                    reach,
+                    named
+                );
+                // The way on one thread reaches the cut there.
+                if let Some(one) = named.one {
+                    let alone = gated(&text, block, &input, 1, one);
+                    prop_assert!(
+                        matches!(alone, Built::Done(..))
+                            || matches!(alone, Built::AtCut(n) if !n.identifiers),
+                        "1 thread at {}: {:?}",
+                        one,
+                        alone
+                    );
+                }
+                reach = named.needs;
+            }
+            Built::AtCut(named) => break Some(named),
+            Built::Done(..) => break None,
+            Built::Failed(e) => prop_assert!(false, "refused before the cut at {}: {}", reach, e),
+            Built::Past(e) => prop_assert!(false, "refused past the cut at {}: {}", reach, e),
+            Built::Before => prop_assert!(false, "{} admitted, then not", reach),
+        }
+    };
+    // The plan of what was counted at the first cut fits from its smallest budget on,
+    // and nowhere below that the build reaches its cut. A refusal names it, but for
+    // the transposition's, which comes once the first cut fits.
+    let (points, first) = std::mem::take(&mut *swept.lock().unwrap());
+    for &(b, fits) in &points {
+        prop_assert_eq!(
+            fits,
+            b >= first,
+            "at {} the counted plan fits: {}; S = {}",
+            b,
+            fits,
+            first
+        );
+    }
+    match named {
+        Some(n) if follows && n.exact => prop_assert!(first <= reach, "{} {}", first, reach),
+        Some(n) => prop_assert_eq!(n.needs, first),
+        None => prop_assert_eq!(first, reach),
+    }
+    // The budgets from which the refusal that names S is made.
+    let (from, named) = match named {
+        Some(n) if !n.exact => {
+            prop_assert!(follows, "not exact without an in-adjacency: {:?}", n);
+            match gated(&text, block, &input, cores, n.needs) {
+                Built::AtCut(then) => {
+                    prop_assert!(then.exact, "at {}: {:?}", n.needs, then);
+                    (n.needs, Some(then))
+                }
+                Built::Done(..) => (n.needs, None),
+                other => return Err(TestCaseError::fail(format!("at {}: {other:?}", n.needs))),
+            }
+        }
+        named => (reach, named),
+    };
+    let least = named.map_or(from, |n| n.needs);
+    let at_least = match gated(&text, block, &input, cores, least) {
+        Built::Done(bytes) => bytes,
+        other => return Err(TestCaseError::fail(format!("at {least}: {other:?}"))),
+    };
+    let options = *planner::build(&input, &m, &request(least, forced(&m)))
+        .unwrap()
+        .options();
+    let with = BuildInput {
+        options,
+        ..input.clone()
+    };
+    let bytes = unlimited(&text, block, &with, cores);
+    prop_assert!(
+        at_least == bytes,
+        "the graph differs from the one built with no limit"
+    );
+    let larger = gated(&text, block, &input, cores, least + above);
+    prop_assert!(
+        larger == Built::Done(bytes),
+        "at {} + {}: {:?}",
+        least,
+        above,
+        larger
+    );
+    if let Some(named) = named {
+        // The same S at every budget below it that reaches its checkpoint.
+        for b in [least - 1, from + (least - from) * between / 1_000] {
+            let at = gated(&text, block, &input, cores, b);
+            prop_assert!(
+                matches!(at, Built::AtCut(n) if n.needs == least && n.exact),
+                "at {}: {:?}",
+                b,
+                at
+            );
+        }
+        if let Some(one) = named.one {
+            let alone = gated(&text, block, &input, 1, one);
+            prop_assert!(
+                matches!(alone, Built::Done(..)),
+                "1 thread at {}: {:?}",
+                one,
+                alone
+            );
+        }
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(everygraph_oracle::strategies::config(tier().pick(8, 24, 240)))]
 
-    /// A build admitted before any work is decided at its checkpoints (P-22): it
-    /// completes, or it is refused with `when: "checkpoint"` and a smallest budget S, the
-    /// same at every budget below S that reaches that checkpoint. At S and at any larger
-    /// budget it completes, with the bytes of a build with no limit, in the plan of what
-    /// it counted once another call holds the rest of the process's ledger; the least it
-    /// names on one thread completes on one thread. At the cut, the plan of what was
-    /// counted fits exactly the budgets from its smallest on: none below, every one
-    /// above, also where the rows the counting pass keeps mapped are kept at one budget
-    /// and not at a smaller one (the larger inputs). Below the smallest budget that
-    /// reaches the cut it is refused before any work, but where the input has several
-    /// blocks and the first has fewer identifiers than the input, where a holder those
-    /// identifiers size may still be refused before the cut. With an in-adjacency to
-    /// follow, whose transposition makes a cut of its own, the first cut names the least
-    /// the out-adjacency needs and does not call it exact; at that least the build
-    /// completes, or the transposition's cut refuses it with an exact S.
+    /// [`decided_at_its_cut`] on random inputs ([`inputs`]).
     #[test]
     fn a_build_is_decided_at_its_cut_with_the_exact_smallest_budget(
-        rows in prop_oneof![3 => 1_u64..20_000, 1 => 40_000_u64..300_000],
-        nodes in 1_u64..300_000,
-        block in prop_oneof![3 => 4_096_usize..65_536, 1 => 65_536_usize..(4 << 20)],
-        (directed, in_adjacency) in (any::<bool>(), any::<bool>()),
-        text_keys: bool,
-        shape in shapes(),
-        cores in 1_usize..9,
+        case in inputs(),
         (between, above) in (0_u64..1_000, 0_u64..(4 << 20)),
     ) {
-        // Rows into one node come by the 100,000, with the in-adjacency that holds them:
-        // the transposition's cut binds.
-        let (rows, directed, in_adjacency) = match shape.hubs {
-            Some(Hubs::In) => (100_000 + rows % 200_000, true, true),
-            _ => (rows, directed, in_adjacency),
+        decided_at_its_cut(&case, (between, above))?;
+    }
+}
+
+/// [`decided_at_its_cut`] on the inputs that failed it once: text identifiers on 5 threads
+/// and on 1, 150,708 rows in blocks of 316 KiB on 6 threads, 687 rows over 218,545
+/// integers, and one row on 2 threads.
+#[test]
+fn the_inputs_that_failed_once_are_decided_at_their_cut() {
+    let case = |rows, nodes, block, directed, names, cores| Case {
+        rows,
+        nodes,
+        block,
+        directed,
+        in_adjacency: false,
+        names,
+        shape: InputShape::PLAIN,
+        cores,
+    };
+    for c in [
+        case(6_776, 93_819, 4_096, false, Names::TEXT, 5),
+        case(7_125, 8_099, 4_096, false, Names::TEXT, 1),
+        case(150_708, 293_102, 323_569, true, Names::TEXT, 6),
+        case(687, 218_545, 8_931, false, Names::INTEGERS, 1),
+        case(1, 2, 4_096, false, Names::INTEGERS, 2),
+    ] {
+        decided_at_its_cut(&c, (0, 0)).unwrap();
+    }
+}
+
+/// Builds at the least the plan admits them in reach their cut, where each holder of the
+/// dictionary binds: its passes (integers in one block; text identifiers in one block
+/// and in many; integers too sparse for the bitmap, whose table is held while the hashed
+/// form is built), the bitmap's table, and the hash function's parts beside the item
+/// counts (text identifiers in one block); where the blocks read at once take 20 MiB or
+/// more, beside one worker of the dictionary (several blocks of 4 MiB on 4 and 8
+/// threads, one block of 24 MiB); and where the bitmap of integer identifiers is tried,
+/// then given up at an identifier of 5,000,000,000 (one block, on 1 and 3 threads).
+#[test]
+fn builds_reach_their_cut_at_the_least_they_are_admitted_in() {
+    let case = |rows, nodes, block, (directed, in_adjacency), names, cores| Case {
+        rows,
+        nodes,
+        block,
+        directed,
+        in_adjacency,
+        names,
+        shape: InputShape::PLAIN,
+        cores,
+    };
+    let (integers, text) = (Names::INTEGERS, Names::TEXT);
+    for c in [
+        case(687, 218_545, 8_931, (false, false), integers, 1),
+        case(19_575, 280_269, 35_956, (false, false), text, 4),
+        case(9_947, 91_532, 5_155, (true, false), text, 3),
+        case(2_832, 97_598, 42_835, (true, true), text, 2),
+        case(897, 146_775, 39_619, (true, false), integers, 4),
+        case(301, 201_986, 4_288, (true, false), integers, 5),
+        case(199_946, 295_661, 3_855_049, (true, true), text, 1),
+        case(2_000_000, 1_000, 4 << 20, (false, false), integers, 4),
+        case(2_000_000, 1_000, 4 << 20, (false, false), integers, 8),
+        case(2_000_000, 1_000, 24 << 20, (false, false), integers, 1),
+        case(5_000, 50_000, 1 << 20, (false, false), Names::Tail, 1),
+        case(5_000, 50_000, 1 << 20, (false, false), Names::Tail, 3),
+        case(3_000, 50_000, 1 << 20, (false, false), Names::Tail, 1),
+    ] {
+        let (text, input) = c.input();
+        let least = admitted_least(&input, c.cores);
+        let at = gated(&text, c.block, &input, c.cores, least);
+        assert!(
+            matches!(at, Built::Done(_) | Built::AtCut(_)),
+            "{c:?} at {least}: {at:?}"
+        );
+    }
+}
+
+/// A build whose first block counts far fewer identifiers than the input has is decided
+/// once its identifiers are read, before its dictionary is built: refused there with the
+/// least that reaches its cut, from where [`decided_at_its_cut`] holds. Admitted at their
+/// least on the first block's count, these inputs were refused inside the dictionary's
+/// passes ("id dictionary distinct keys"): text whose first rows name long identifiers
+/// (9,345 rows, 139 blocks, 340 identifiers estimated of 9,212), and plain text in 9
+/// blocks (19,382 estimated of 20,487).
+#[test]
+fn a_build_whose_first_block_undercounts_its_identifiers_is_decided_once_they_are_read() {
+    use everygraph_ingest::build::Duplicates;
+    let long_first = Case {
+        rows: 9_345,
+        nodes: 165_989,
+        block: 32_941,
+        directed: true,
+        in_adjacency: false,
+        names: Names::Text {
+            long: 4_781,
+            pad: 464,
+        },
+        shape: InputShape {
+            time: true,
+            duplicates: Duplicates::Sum,
+            hubs: Some(Hubs::Out),
+            ..InputShape::PLAIN
+        },
+        cores: 2,
+    };
+    let plain = Case {
+        rows: 15_151,
+        nodes: 36_267,
+        block: 22_562,
+        directed: false,
+        in_adjacency: true,
+        names: Names::TEXT,
+        shape: InputShape {
+            duplicates: Duplicates::Collapse,
+            ..InputShape::PLAIN
+        },
+        cores: 3,
+    };
+    for c in [long_first, plain] {
+        let (text, input) = c.input();
+        let least = admitted_least(&input, c.cores);
+        let at = gated(&text, c.block, &input, c.cores, least);
+        assert!(
+            matches!(at, Built::AtCut(n) if n.at() == At::Identifiers && !n.exact),
+            "{c:?} at {least}: {at:?}"
+        );
+        decided_at_its_cut(&c, (0, 0)).unwrap();
+    }
+}
+
+/// The checkpoints that refuse the builds of `text`, its identifiers text (`kind`) or
+/// detected, read in blocks of `block` bytes on `cores` threads, from the least they are
+/// admitted in: each budget a checkpoint names is larger and is built in turn, and the
+/// last completes with the bytes of a build with no limit. With `replanning`, the
+/// identifiers may be chosen against the dictionary's hash ([`gated_replanning`]).
+fn refused_from_its_least(
+    text: &[u8],
+    block: usize,
+    cores: usize,
+    kind: Option<everygraph_ingest::ids::KeyKind>,
+    replanning: bool,
+) -> Vec<At> {
+    use everygraph_ingest::build::{BuildOptions, GraphOptions};
+    let mut options = BuildOptions::new(GraphOptions::default(), threads(1));
+    options.ids.kind = kind;
+    let input = input_of(text, block, options);
+    let mut budget = admitted_least(&input, cores);
+    let mut refused = Vec::new();
+    while refused.len() < 4 {
+        let built = if replanning {
+            gated_replanning(text, block, &input, cores, budget)
+        } else {
+            gated(text, block, &input, cores, budget)
         };
-        let (text, mut input) = build_shaped(rows, nodes, block, (directed, text_keys), shape);
-        input.options.in_adjacency = in_adjacency;
-        let follows = directed && in_adjacency;
-        let m = Machine { cores: threads(cores), ..machine() };
-        let admitted = admitted_least(&input, cores);
-        prop_assert_eq!(gated(&text, block, &input, cores, admitted - 1), Built::Before);
-        let mut reach = admitted;
-        // What the plan of what was counted says at the cut, budget by budget, and the
-        // smallest budget it fits.
-        let swept: Mutex<(Vec<(u64, bool)>, u64)> = Mutex::new((Vec::new(), 0));
-        let named = loop {
-            let sweep = |cut: &everygraph_ingest::build::Cut<'_>| {
-                let plan = planner::build(&input, &m, &request(reach, forced(&m))).unwrap();
-                let at = |b: u64| {
-                    let plan = planner::build(&input, &m, &request(b, forced(&m))).unwrap();
-                    plan.counted(cut).fits()
-                };
-                let s = plan.counted(cut).refusal().map_or(reach, |r| {
-                    r.shortfall.as_ref().unwrap().needs_bytes
-                });
-                let mut points: Vec<u64> = (0..=128).map(|i| reach + (s + (4 << 20) - reach) * i / 128).collect();
-                points.extend([s - 1, s, s + 1]);
-                points.retain(|&b| b >= reach);
-                *swept.lock().unwrap() = (points.into_iter().map(|b| (b, at(b))).collect(), s);
-            };
-            match gated_with(&text, block, &input, cores, reach, &sweep) {
-                // The least that reaches the cut, which the build reaches there.
-                Built::AtCut(named) if named.identifiers => {
-                    prop_assert!(reach == admitted && named.needs > reach && !named.exact, "at {}: {:?}", reach, named);
-                    reach = named.needs;
-                }
-                Built::AtCut(named) => break Some(named),
-                Built::Done(..) => break None,
-                Built::Failed(e) => prop_assert!(false, "refused before the cut at {}: {}", reach, e),
-                Built::Past(e) => prop_assert!(false, "refused past the cut at {}: {}", reach, e),
-                Built::Before => prop_assert!(false, "{} admitted, then not", reach),
+        match built {
+            Built::Done(bytes) => {
+                assert!(
+                    bytes == unlimited(text, block, &input, cores),
+                    "at {budget}"
+                );
+                return refused;
             }
-        };
-        // The plan of what was counted at the first cut fits from its smallest budget on,
-        // and nowhere below that the build reaches its cut. A refusal names it, but for
-        // the transposition's, which comes once the first cut fits.
-        let (points, first) = std::mem::take(&mut *swept.lock().unwrap());
-        for &(b, fits) in &points {
-            prop_assert_eq!(fits, b >= first, "at {} the counted plan fits: {}; S = {}", b, fits, first);
-        }
-        match named {
-            Some(n) if follows && n.exact => prop_assert!(first <= reach, "{} {}", first, reach),
-            Some(n) => prop_assert_eq!(n.needs, first),
-            None => prop_assert_eq!(first, reach),
-        }
-        // The budgets from which the refusal that names S is made.
-        let (from, named) = match named {
-            Some(n) if !n.exact => {
-                prop_assert!(follows, "not exact without an in-adjacency: {:?}", n);
-                match gated(&text, block, &input, cores, n.needs) {
-                    Built::AtCut(then) => {
-                        prop_assert!(then.exact, "at {}: {:?}", n.needs, then);
-                        (n.needs, Some(then))
-                    }
-                    Built::Done(..) => (n.needs, None),
-                    other => return Err(TestCaseError::fail(format!("at {}: {other:?}", n.needs))),
-                }
+            Built::AtCut(named) if named.needs > budget => {
+                refused.push(named.at());
+                budget = named.needs;
             }
-            named => (reach, named),
-        };
-        let least = named.map_or(from, |n| n.needs);
-        let bytes = match gated(&text, block, &input, cores, least) {
-            Built::Done(bytes) => bytes,
-            other => return Err(TestCaseError::fail(format!("at {least}: {other:?}"))),
-        };
-        let options = *planner::build(&input, &m, &request(least, forced(&m))).unwrap().options();
-        let with = BuildInput { options, ..input.clone() };
-        prop_assert!(bytes == unlimited(&text, block, &with, cores), "the graph differs from the one built with no limit");
-        let larger = gated(&text, block, &input, cores, least + above);
-        prop_assert!(matches!(larger, Built::Done(..)), "at {} + {}: {:?}", least, above, larger);
-        if let Some(named) = named {
-            // The same S at every budget below it that reaches its checkpoint.
-            for b in [least - 1, from + (least - from) * between / 1_000] {
-                let at = gated(&text, block, &input, cores, b);
-                prop_assert!(matches!(at, Built::AtCut(n) if n.needs == least && n.exact), "at {}: {:?}", b, at);
-            }
-            if let Some(one) = named.one {
-                let alone = gated(&text, block, &input, 1, one);
-                prop_assert!(matches!(alone, Built::Done(..)), "1 thread at {}: {:?}", one, alone);
-            }
+            other => panic!("at {budget}: {other:?}"),
         }
     }
+    panic!("no budget named completes: {refused:?}");
+}
+
+/// Text of 300,000 identifiers `<prefix><i>`, one in 700 of them 60,000 bytes long (429):
+/// 100 short ones, then the long ones, then the rest, each in two rows.
+fn rare_long(prefix: &str) -> Vec<u8> {
+    let long = |i: &u64| i.is_multiple_of(700);
+    let all = 0..300_000_u64;
+    let short = all.clone().filter(|i| !long(i));
+    let order = (short.clone().take(100))
+        .chain(all.filter(long))
+        .chain(short.skip(100));
+    let keys: Vec<Vec<u8>> = order
+        .map(|i| {
+            let mut key = format!("{prefix}{i}").into_bytes();
+            if long(&i) {
+                key.resize(60_000, b'x');
+            }
+            key
+        })
+        .collect();
+    let mut text = Vec::new();
+    for pair in keys.windows(2) {
+        text.extend_from_slice(&pair.join(&b' '));
+        text.push(b'\n');
+    }
+    text
+}
+
+/// Identifiers not chosen against the hash complete at the budget named once they are
+/// read, and their dictionary never fails on its budget: a sketch of 4,096 identifiers
+/// keeps 6 of 429 long ones among 300,000 on average, and none with these prefixes (about
+/// one input in 350). The long ones come together in the identifiers' order, in one
+/// bucket of the dictionary's order, which holds them all: where a bin with none kept
+/// counts 4 in 4,096 of the identifiers, 317, the dictionary fails at the budget named
+/// ("57213970 bytes needed for id dictionary order bucket"). In blocks of 1 MiB on 2
+/// threads.
+#[test]
+fn long_identifiers_a_sketch_keeps_none_of_complete_at_the_budget_named() {
+    use everygraph_ingest::ids::KeyKind;
+    for prefix in ["n24_", "n468_"] {
+        let text = rare_long(prefix);
+        let refused = refused_from_its_least(&text, 1 << 20, 2, Some(KeyKind::Bytes), false);
+        assert_eq!(refused, [At::Identifiers], "{prefix}");
+    }
+}
+
+/// Text whose first block of 64 KiB names 2 identifiers (`a b` repeated), then the
+/// identifiers `k<i>` of `0..n` that `keep` keeps, `len(i)` bytes long, in rows of two.
+fn after_two(n: u64, len: impl Fn(u64) -> usize, mut keep: impl FnMut(&[u8]) -> bool) -> Vec<u8> {
+    let mut text = b"a b\n".repeat(16 << 10);
+    let mut row = Vec::new();
+    for i in 0..n {
+        let mut key = format!("k{i}").into_bytes();
+        key.resize(len(i).max(key.len()), b'x');
+        if keep(&key) {
+            row.push(key);
+        }
+        if row.len() == 2 {
+            text.extend_from_slice(&row.join(&b' '));
+            text.push(b'\n');
+            row.clear();
+        }
+    }
+    text
+}
+
+/// Identifiers chosen against the dictionary's hash with seed 0, whose first block names
+/// 2, end in a refusal at a checkpoint, and each budget named completes (2 threads,
+/// blocks of 64 KiB). A sketch that disagrees with its sample is read again with the
+/// next seed, and the build is decided once its identifiers are read, as any other:
+/// (a) 150,000 identifiers, those whose hash has its top bit set, which the sketch
+/// counts as 8,478; (b) 300,000, one in six of 1,000 bytes and those whose hash is in
+/// the lowest 1/32 left out, so that no long one is in the sketch. (c) 400,000, those
+/// whose hash has its top bit set with seeds 0 to 2: every seed disagrees, and the build
+/// is planned from the identifiers read, wherever they fall, and built with seed 3.
+/// (d) 230,000 against both halves of the hash: of those whose hash is below 2^61 the
+/// first 6,000, of the others those the sample leaves out. The sketch counts a quarter
+/// of them and agrees with its sample; the dictionary then fails on its budget, and the
+/// build is planned again from the identifiers read, wherever they fall: the one refusal
+/// of that kind, and the budget it names completes.
+#[test]
+fn identifiers_chosen_against_the_hash_complete_at_a_budget_named() {
+    use everygraph_ingest::hooks::key_hash;
+    use everygraph_ingest::ids::KeyKind;
+    let hi = |key: &[u8], seed| key_hash(key, seed).0;
+    let top = after_two(150_000, |_| 0, |k| hi(k, 0) >> 63 == 1);
+    let len = |i: u64| if i.is_multiple_of(6) { 1_000 } else { 0 };
+    let long_hidden = after_two(300_000, len, |k| k.len() < 1_000 || hi(k, 0) >> 59 != 0);
+    let every_seed = after_two(
+        400_000,
+        |_| 0,
+        |k| (0..3).all(|seed| hi(k, seed) >> 63 == 1),
+    );
+    let mut low = 0;
+    let both_halves = after_two(
+        230_000,
+        |_| 0,
+        |k| {
+            let (hi, lo) = key_hash(k, 0);
+            if hi >> 61 == 0 {
+                low += 1;
+                low <= 6_000
+            } else {
+                lo.trailing_zeros() < 10
+            }
+        },
+    );
+    let decided = [At::Identifiers];
+    for (text, refused) in [
+        (top, &decided[..]),
+        (long_hidden, &decided[..]),
+        (every_seed, &decided[..]),
+        (both_halves, &[At::Identifiers, At::Replanned][..]),
+    ] {
+        let from_its_least = refused_from_its_least(&text, 64 << 10, 2, Some(KeyKind::Bytes), true);
+        assert_eq!(from_its_least, refused);
+    }
+}
+
+/// Integer identifiers far above the keys the input can hold end the bitmap at once: the
+/// plan counts the set with no identifier, not a bitmap up to them. 1,000 rows over
+/// identifiers from 1,000,000,000 are admitted in the least of the same rows over
+/// identifiers from 2^32, which the bitmap never holds.
+#[test]
+fn far_integers_are_planned_as_the_hashed_form() {
+    let least = |from| {
+        let c = Case {
+            rows: 1_000,
+            nodes: 100_000,
+            block: 1 << 20,
+            directed: false,
+            in_adjacency: false,
+            names: Names::Integers { from },
+            shape: InputShape::PLAIN,
+            cores: 1,
+        };
+        let (text, input) = c.input();
+        let least = admitted_least(&input, 1);
+        let at = gated(&text, c.block, &input, 1, least);
+        assert!(matches!(at, Built::Done(_)), "{c:?} at {least}: {at:?}");
+        least
+    };
+    assert_eq!(least(1_000_000_000), least(1 << 32));
+}
+
+/// A random input of the sweep, from `seed`.
+fn sweep_case(seed: u64) -> Case {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut draw = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    let rows = if draw(4) == 0 {
+        40_000 + draw(260_000)
+    } else {
+        1 + draw(20_000)
+    };
+    let block = if draw(4) == 0 {
+        65_536 + usize::try_from(draw(4 << 20)).unwrap()
+    } else {
+        4_096 + usize::try_from(draw(61_440)).unwrap()
+    };
+    Case {
+        rows,
+        nodes: 1 + draw(300_000),
+        block,
+        directed: draw(2) == 0,
+        in_adjacency: draw(2) == 0,
+        names: match draw(3) {
+            0 => Names::TEXT,
+            1 => Names::INTEGERS,
+            _ => Names::Spread {
+                step: 2 + draw(5_000),
+            },
+        },
+        shape: InputShape::PLAIN,
+        cores: 1 + usize::try_from(draw(8)).unwrap(),
+    }
+}
+
+/// What builds at their admitted least do, input by input (`SWEEP=n` inputs): each
+/// budget a checkpoint names is built in turn, until one completes or fails.
+#[test]
+#[ignore = "a sweep that prints, for the record of a pull request"]
+fn sweep_at_the_admitted_least() {
+    let n: u64 = std::env::var("SWEEP")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(40);
+    let (mut before, mut after, mut replanned) = (0, 0, 0);
+    for seed in 0..n {
+        let c = sweep_case(seed);
+        let (text, input) = c.input();
+        let least = admitted_least(&input, c.cores);
+        let mut budget = least;
+        let mut what = String::new();
+        for _ in 0..4 {
+            match gated_replanning(&text, c.block, &input, c.cores, budget) {
+                Built::Done(_) => {
+                    what.push_str("done");
+                    break;
+                }
+                Built::AtCut(named) => {
+                    let (at, needs, exact, one) = (named.at(), named.needs, named.exact, named.one);
+                    what.push_str(&format!("at {at:?} {needs} exact {exact} one {one:?}; "));
+                    replanned += u64::from(at == At::Replanned);
+                    budget = needs;
+                }
+                Built::Failed(why) => {
+                    before += 1;
+                    what.push_str(&format!("FAILED before the cut at {budget}: {why}"));
+                    break;
+                }
+                Built::Past(why) => {
+                    after += 1;
+                    what.push_str(&format!("FAILED past the cut at {budget}: {why}"));
+                    break;
+                }
+                Built::Before => {
+                    what.push_str(&format!("FAILED: refused before any work at {budget}"));
+                    after += 1;
+                    break;
+                }
+            }
+        }
+        eprintln!(
+            "{seed:>4} {c:?} blocks {} least {least}: {what}",
+            input.sample.blocks
+        );
+    }
+    eprintln!(
+        "{n} inputs: {before} failed before the cut, {after} after it, {replanned} planned again"
+    );
+}
+
+/// Integer identifiers whose first block is dense (87,000 rows `2i 2i+1` in blocks of
+/// 1 MiB) and whose later blocks name 3,000 more, 65,536 apart (`0 k*65536` among 8 MiB
+/// of `5 7`), all below the bitmap's limit.
+fn sparse_after_a_dense_block() -> Vec<u8> {
+    let mut text = Vec::new();
+    for i in 0..87_000_u64 {
+        text.extend_from_slice(format!("{} {}\n", 2 * i, 2 * i + 1).as_bytes());
+    }
+    let filler = (8_usize << 20) / 4 / 3_000;
+    for k in 1..=3_000_u64 {
+        text.extend_from_slice(&b"5 7\n".repeat(filler));
+        text.extend_from_slice(format!("0 {}\n", k * 65_536).as_bytes());
+    }
+    text
+}
+
+/// Integer identifiers whose first block of 64 KiB names 2 (`0 1` repeated), then `n`
+/// more, `step` apart, in rows of two.
+fn integers_after_two(n: u64, step: u64) -> Vec<u8> {
+    let mut text = b"0 1\n".repeat(16 << 10);
+    for i in (0..n).step_by(2) {
+        text.extend_from_slice(format!("{} {}\n", i * step, (i + 1) * step).as_bytes());
+    }
+    text
+}
+
+/// The bitmap of integer identifiers takes what its identifiers give wherever they fall,
+/// 260 bytes for a range of 65,536 that has at most 96 of them, and a budget that does
+/// not hold it beside the blocks read is decided at a checkpoint, as any other.
+/// Identifiers 65,536 apart after a dense first block reach the cut at the admitted
+/// least on 1 and 4 threads. 2,000,000 identifiers after a first block that names 2,
+/// 48 apart (the dense rule keeps their bitmap, of 12 MB) and 1,000 apart (hashed, from
+/// a set of 9 MB), which the admitted least does not hold: the identifiers are counted
+/// without it and the build is refused once they are read, naming a budget that holds
+/// the bitmap and reaches the cut. And 6,000 identifiers 65,536 apart among 16 MiB of
+/// `5 7` after a first block of it, in blocks of 4 MiB on one thread: the budget named
+/// once they are read is the one that holds a block, their bitmap and one worker, with
+/// nothing to spare, and reaches the cut.
+#[test]
+fn a_bitmap_larger_than_the_first_block_gives_is_decided_at_a_checkpoint() {
+    for cores in [1, 4] {
+        let text = sparse_after_a_dense_block();
+        let refused = refused_from_its_least(&text, 1 << 20, cores, None, false);
+        assert_eq!(refused, [At::Cut], "{cores} threads");
+    }
+    for step in [48, 1_000] {
+        let text = integers_after_two(2_000_000, step);
+        let refused = refused_from_its_least(&text, 64 << 10, 2, None, false);
+        assert_eq!(refused, [At::Identifiers, At::Cut], "{step} apart");
+    }
+    let mut text = b"5 7\n".repeat(1 << 20);
+    for k in 1..=6_000_u64 {
+        text.extend_from_slice(&b"5 7\n".repeat(500));
+        text.extend_from_slice(format!("0 {}\n", k * 65_536).as_bytes());
+    }
+    let refused = refused_from_its_least(&text, 4 << 20, 1, None, false);
+    assert_eq!(
+        refused,
+        [At::Identifiers, At::Cut],
+        "one worker beside a block"
+    );
 }
 
 /// A budget above the machine is a usage error (P-16); where the system reports no
@@ -894,8 +1578,8 @@ fn a_build_is_admitted_in_one_reservation_and_gives_it_back() {
 /// exactly the least its cut names, on one thread and on several, and is refused one byte
 /// below it (P-22): the plan of what it counted holds the spill buffers the cut reserves.
 /// Where that least is the cut's own, the build fails one byte below it without its
-/// checkpoint too. The first input is the reviewer's of #689: 250,000 rows
-/// `i i+1000000`, 500,000 nodes.
+/// checkpoint too. The inputs: 250,000 rows `i i+1000000`, 500,000 nodes; and 20,000
+/// random rows, directed.
 #[test]
 fn a_single_block_build_completes_at_its_least_and_no_lower() {
     use everygraph_ingest::build::{Silent, build};
@@ -1078,8 +1762,8 @@ fn keeps_from(
 }
 
 /// Builds complete at the least they name and at every budget above it, where a rule of
-/// the cut binds (the inputs of the review of #704; each budget is counted from the
-/// least, so the test holds whatever the ingest's plan counts):
+/// the cut binds (each budget is counted from the least, so the test holds whatever the
+/// ingest's plan counts):
 /// - a larger budget never refuses what a smaller one completes: the rows the counting
 ///   pass keeps mapped are kept past the cut only where the plan fits with them. The
 ///   build completes a byte below, at and a byte above each switch the plan derives:
@@ -1102,7 +1786,7 @@ fn builds_complete_at_every_budget_from_their_least() {
         );
     };
     let block = 2_860_849;
-    let (text, mut input) = build_keys(165_279, 263_232, block, true, "n");
+    let (text, mut input) = build_keys(165_279, 263_232, block, true, true);
     input.options.in_adjacency = false;
     let switch = |text: &[u8], block, input: &BuildInput, cores| {
         let (named, reach) = first_cut(text, block, input, cores);
@@ -1142,7 +1826,7 @@ fn builds_complete_at_every_budget_from_their_least() {
     };
     switch(&text, block, &input, 4);
     let block = 1 << 20;
-    let (text, input) = build_keys(270_000, 540_000, block, false, "");
+    let (text, input) = build_keys(270_000, 540_000, block, false, false);
     let least = switch(&text, block, &input, 8);
     // The budget a refusal types is rounded up to two digits (P-14): past it.
     let typed = least.next_multiple_of(10_u64.pow(least.ilog10() - 1));
@@ -1153,7 +1837,7 @@ fn builds_complete_at_every_budget_from_their_least() {
     // The least a refusal names on one thread completes there, or reaches the cut and
     // is refused with an exact budget that completes.
     let block = 4096;
-    let (text, input) = build_keys(40_000, 16_133, block, false, "n");
+    let (text, input) = build_keys(40_000, 16_133, block, false, true);
     let at = gated(&text, block, &input, 4, admitted_least(&input, 4));
     let Built::AtCut(Named { one: Some(one), .. }) = at else {
         panic!("a lower bound on one thread: {at:?}");
@@ -1164,14 +1848,14 @@ fn builds_complete_at_every_budget_from_their_least() {
         other => panic!("1 thread at {one}: {other:?}"),
     }
 
-    // Text identifiers on one thread (a seed of the first round of #704).
+    // Text identifiers on one thread.
     let block = 4096;
-    let (text, input) = build_keys(12_538, 23_449, block, false, "n");
+    let (text, input) = build_keys(12_538, 23_449, block, false, true);
     let (named, reach) = first_cut(&text, block, &input, 1);
     done(&text, block, &input, 1, named.map_or(reach, |n| n.needs));
 
     let block = 1 << 20;
-    let (text, input) = build_keys(200_000, 50_000, block, false, "");
+    let (text, input) = build_keys(200_000, 50_000, block, false, false);
     let (named, reach) = first_cut(&text, block, &input, 1);
     let least = named.map_or(reach, |n| n.needs);
     for mib in [0, 2, 4, 6, 8, 10, 12, 16, 24, 32] {
@@ -1416,15 +2100,15 @@ fn a_build_whose_kth_reservation_is_refused_writes_no_graph() {
     std::fs::create_dir_all(&dir).unwrap();
     let block = 1 << 12;
     let (mut failed, mut went_on) = (0, 0);
-    for (case, (rows, nodes, directed, prefix, spill)) in [
-        (4000, 600, false, "", false),
-        (4000, 600, true, "n", false),
-        (30_000, 2000, true, "", true),
+    for (case, (rows, nodes, directed, text_keys, spill)) in [
+        (4000, 600, false, false, false),
+        (4000, 600, true, true, false),
+        (30_000, 2000, true, false, true),
     ]
     .into_iter()
     .enumerate()
     {
-        let (text, input) = build_keys(rows, nodes, block, directed, prefix);
+        let (text, input) = build_keys(rows, nodes, block, directed, text_keys);
         let expected = unlimited(&text, block, &input, 1);
         let m = Machine {
             cores: threads(1),
@@ -1557,7 +2241,8 @@ fn the_estimate_of_a_build_is_what_it_builds_not_its_budget() {
         let what = format!("{rows} rows of {nodes} nodes, directed: {directed}, {cores} threads");
         let (text, input) = build_input(rows, nodes, 1 << 16, directed);
         let at = |budget: u64| {
-            let (built, peak, estimate) = measured(&text, 1 << 16, &input, cores, budget, &|_| {});
+            let (built, peak, estimate) =
+                measured(&text, 1 << 16, &input, cores, budget, &|_| {}, false);
             assert!(matches!(built, Built::Done(_)), "{what} at {budget}");
             (peak, estimate)
         };
@@ -2059,8 +2744,7 @@ fn the_way_on_one_thread_at_a_cut_passes_the_checkpoints_before_it() {
         (260_000, true, 4_096, 8, false, false, Below::Completes),
         (2_000, false, 4_096, 8, true, false, Below::Completes),
     ] {
-        let prefix = if text_keys { "n" } else { "" };
-        let (text, mut input) = build_keys(140_000, nodes, block, transposed, prefix);
+        let (text, mut input) = build_keys(140_000, nodes, block, transposed, text_keys);
         input.options.in_adjacency = transposed;
         let what = format!("{nodes} nodes, text: {text_keys}, blocks of {block}, {cores} threads");
         // From the least the build is admitted in, the budgets its checkpoints name up
