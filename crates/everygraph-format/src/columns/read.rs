@@ -57,7 +57,7 @@ impl<'a, S: ByteSource> ColumnReader<'a, S> {
 
     /// The layout.
     #[must_use]
-    pub fn layout(&self) -> &'a ColumnLayout {
+    pub(crate) fn layout(&self) -> &'a ColumnLayout {
         self.layout
     }
 

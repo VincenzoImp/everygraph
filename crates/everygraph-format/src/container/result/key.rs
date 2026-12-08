@@ -129,7 +129,7 @@ impl ResultKey {
     /// # Errors
     ///
     /// As [`Descriptor::of`].
-    pub fn descriptor(&self) -> Result<Option<Descriptor>, ContainerError> {
+    pub(crate) fn descriptor(&self) -> Result<Option<Descriptor>, ContainerError> {
         Descriptor::of(&self.parameters)
     }
 

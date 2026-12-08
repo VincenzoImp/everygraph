@@ -22,7 +22,7 @@ const GRAPH_INDEX: &str = "adjacency.out.index";
 const GRAPH_SECTIONS: &str = "graph.sections";
 /// The algorithm a result's record gives an input that is a property column it read:
 /// the input's digest is then the column's [`ColumnDigest`] (spec § 6).
-pub const COLUMN_INPUT: &str = "eg-column";
+pub(crate) const COLUMN_INPUT: &str = "eg-column";
 /// The algorithm a result's record gives an input that is a section of the file (a
 /// result it read), by its section hash.
 pub const SECTION_INPUT: &str = "eg-section";
@@ -49,7 +49,7 @@ macro_rules! digest {
             /// The digest written as 64 lowercase hexadecimal digits, as a provenance
             /// record holds it; `None` for any other text.
             #[must_use]
-            pub fn parse(text: &str) -> Option<Self> {
+            pub(crate) fn parse(text: &str) -> Option<Self> {
                 let digit = |c: u8| match c {
                     b'0'..=b'9' => Some(c - b'0'),
                     b'a'..=b'f' => Some(c - b'a' + 10),

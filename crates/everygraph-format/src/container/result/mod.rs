@@ -14,7 +14,7 @@ use super::read::{Container, Section, read_record};
 use super::stored::{DOMAIN, Descriptor, FACTS};
 use super::write::Writer;
 use super::{ContainerError, Entry, Kind, Provenance, RESULTS};
-pub use digest::{COLUMN_INPUT, ColumnDigest, GraphIdentity, SECTION_INPUT};
+pub use digest::{ColumnDigest, GraphIdentity, SECTION_INPUT};
 use digest::{GRAPH, changed_inputs, recorded_digest, recorded_identity};
 pub use key::ResultKey;
 

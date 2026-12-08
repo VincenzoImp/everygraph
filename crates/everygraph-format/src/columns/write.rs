@@ -86,7 +86,7 @@ impl Dictionary<'_> {
 
     /// The number of strings.
     #[must_use]
-    pub fn values(&self) -> u64 {
+    pub(crate) fn values(&self) -> u64 {
         self.offsets.len().saturating_sub(1) as u64
     }
 

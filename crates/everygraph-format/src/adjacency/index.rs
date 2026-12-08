@@ -145,7 +145,7 @@ impl AdjacencyIndex {
     /// # Errors
     ///
     /// The errors of `part`, and a [`FormatError`] as [`parse`](Self::parse).
-    pub fn parse_parts<'b, E: From<FormatError>>(
+    pub(crate) fn parse_parts<'b, E: From<FormatError>>(
         len: u64,
         mut part: impl FnMut(u64, usize) -> Result<Cow<'b, [u8]>, E>,
     ) -> Result<Self, E> {

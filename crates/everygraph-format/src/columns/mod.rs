@@ -73,11 +73,11 @@ pub use write::{Bits, ColumnSpec, ColumnWriter, Dictionary, Values, write_column
 /// 400,000 batches (§ 3.1, § 4).
 pub const MAX_LAYOUT_BYTES: u64 = 16 << 20;
 /// The longest column name, in bytes of UTF-8.
-pub const MAX_NAME_BYTES: usize = 512;
+pub(crate) const MAX_NAME_BYTES: usize = 512;
 /// The largest batch row count: 2^30 rows (§ 3.1).
-pub const MAX_BATCH_ROWS: u64 = 1 << 30;
+pub(crate) const MAX_BATCH_ROWS: u64 = 1 << 30;
 /// A batch body, and the dictionary's, is below this: 2 GiB (§ 3.1).
-pub const MAX_BODY_BYTES: u64 = 1 << 31;
+pub(crate) const MAX_BODY_BYTES: u64 = 1 << 31;
 
 /// The unit of a timestamp column. Every timestamp column is in UTC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -95,7 +95,7 @@ pub enum TimeUnit {
 impl TimeUnit {
     /// The unit's code: 0 s, 1 ms, 2 us, 3 ns (Arrow's `TimeUnit`; spec § 2).
     #[must_use]
-    pub fn code(self) -> u8 {
+    pub(crate) fn code(self) -> u8 {
         match self {
             Self::Second => 0,
             Self::Millisecond => 1,
@@ -119,7 +119,7 @@ pub enum CodeWidth {
 impl CodeWidth {
     /// Bits per code: 8, 16 or 32.
     #[must_use]
-    pub fn bits(self) -> u8 {
+    pub(crate) fn bits(self) -> u8 {
         match self {
             Self::U8 => 8,
             Self::U16 => 16,
