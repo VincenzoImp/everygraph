@@ -15,6 +15,7 @@ mod scratch;
 mod conformance;
 mod container;
 mod enospc;
+mod faults;
 mod file_range;
 mod give_back;
 mod machine;
