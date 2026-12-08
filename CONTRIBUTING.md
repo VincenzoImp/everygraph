@@ -36,10 +36,11 @@ names the CI job that runs it, and hosted CI runs its steps with `--only`:
 
 ```sh
 tools/gate.sh fast            # fmt, the lint job, the Windows-target clippy, the nested crates
-tools/gate.sh changed         # the tests of the changed packages and of those that depend on them
+tools/gate.sh changed         # the tests of the changed packages and their dependents; the oracle's
+                              # seeded half when the oracle or a kernel crate changes
 tools/gate.sh merge           # fast, tests, doctests, the document checks, Python checks
 tools/gate.sh full            # merge and every other Linux x86_64 check of ci.yml and docs.yml
-tools/gate.sh merge --oracle  # and the correctness oracle (also with full)
+tools/gate.sh merge --oracle  # and the oracle's corpus half; with full, its seeded half too
 tools/gate.sh full --miri     # and the Miri and ThreadSanitizer runs, on the pinned nightly
 tools/gate.sh list            # each step: its tier, its CI job, its command
 ```
@@ -169,7 +170,7 @@ private items; shared helpers live once.
 **Performance changes: the paired-round gate.** A claim that a change is faster or
 slower comes from A and B run in paired, interleaved rounds inside one harness run, with
 one of three verdicts: faster, slower, or no detectable change (`run --interleave
---compare-by`, `bench/README.md` "The regression gate"; `gate.yml` on pushes to `dev`). Never compare against a stored
+--compare-by`, `bench/README.md` "The regression gate"; `gate.yml` nightly, `dev` against `main`). Never compare against a stored
 number from another day. `docs/WORKER.md` § 1 says which numbers are official.
 
 **The validation-matrix rule.** No default, constant or threshold rests on a few graphs
@@ -279,9 +280,9 @@ To add one, in a single pull request:
    on, and one unsafe operation per block (`undocumented_unsafe_blocks` and
    `multiple_unsafe_ops_per_block` are `deny`).
 4. Add tests that reach every `unsafe` block and pass under `cargo +nightly miri test`.
-5. If the module is outside the core, add its Miri run as a step of `tools/gate.sh`
-   (`--miri`), to a part of the sanitizers job of `ci.yml`, and its tests to that
-   workflow's `UNSAFE_PATHS`.
+5. Add its Miri run as a step of `tools/gate.sh` (`--miri`), to a part of the sanitizers
+   job of `ci.yml`, and to that workflow's `UNSAFE_PATHS` the module, the safe code its
+   SAFETY comments rely on, and its tests.
    The pull request gets the independent review that CLAUDE.md § 4 requires.
 
 `everygraph-core` has one `unsafe` module, `node_array/fill.rs` (the parallel first

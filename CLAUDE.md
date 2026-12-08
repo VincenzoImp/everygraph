@@ -52,11 +52,12 @@ by path, so that the subagent reads it.
 **Each tick** (a scheduled wake-up of the session) starts with `python3 plan/status.py`:
 read what finished (agents, the runs on `dev`, the long-run queue's results, so that a
 dead job is seen, and the reporter issues of every workflow); merge what is ready (§ 2);
-count the open defects (§ 4); queue what the long-run cadence has due (`docs/checks.md`,
-"The long-run queue and the host lock": the mutants of what merged once a day, the
-validation matrix once a week and after a merge that changes the planner, memory
-accounting or a kernel); start what is free (§ 6) and the sweep when it is due
-(`docs/WORKER.md` § 3).
+count the open defects (§ 4); queue what the cadence has due (`docs/checks.md`, "When
+each check runs"; `plan/status.py` marks it): daily, the mutants of what merged and the
+oracle's seeded half; the nightly sizes after a memory, planner or ingest merge; weekly,
+the validation matrix on `host` and `gate full --miri`; the matrix also after a merge
+that changes the planner, memory accounting or a kernel. Start what is free (§ 6) and the
+sweep when it is due (`docs/WORKER.md` § 3).
 
 Where the rules live: the coordinator's here; a worker's in `docs/WORKER.md`; the product
 principles and the coding and test rules in `CONTRIBUTING.md`; which check runs when and
@@ -102,8 +103,9 @@ records may be committed directly to `dev` under the merge lock
 - **One record commit per batch:** the rows of `design/DECISIONS.md` and `docs/DESIGN.md`
   § 4 from the pull request bodies, the boxes ticked, the plan republished, each issue left
   with no open box closed with a comment that says where its work went (then
-  `docs/tools/check_adrs.py`: an ADR or a DESIGN row that cites it names the open issue that
-  holds the rest), `docs/STATE.md`.
+  `docs/tools/check_adrs.py --github` and `docs/tools/check_drift.py --github`: an ADR, a
+  DESIGN row, code or an open issue that cites it names the open issue that holds the
+  rest; the gates check the tree only), `docs/STATE.md`.
   The owner reads the plan on GitHub: `plan/status.py`, "plan and GitHub", shows each
   difference, and one older than a tick is a defect of the process.
 - **Small tool fixes** found during a tick go together into one tools pull request per
@@ -251,7 +253,7 @@ the F1 close (2026-12-08: 30 pull requests in one day), as a guide, not a target
    lane that must not change the product keeps it equal. Before the lanes, fix every test
    or check that failed in the milestone without a defect: in F1, tests sensitive to the
    host's load caused 3 of the 8 red merge gates until lane D1 fixed them. Queue the full
-   mutant runs of the audited crates on the baseline commit now (step 8).
+   mutant runs of core, io, format and engine on the baseline commit now (step 8).
 3. **Lanes a, one per group of crates** (Opus medium or high, the coordinator's read;
    20 to 70 minutes from open to merge): moves, names, visibility and shared helpers, from
    the retrospective's plan and a reread of each module (can it be smaller, with fewer
@@ -276,8 +278,9 @@ the F1 close (2026-12-08: 30 pull requests in one day), as a guide, not a target
    `bench/results/matrix/`, and the other checks of the row "Milestone close" of
    `docs/checks.md`. The weekly runs mean that it
    confirms; a broken guarantee is a correctness box, fixed before the close.
-8. **Full mutants of the crates the milestone audits** (the long-run queue; 1 to 4 hours
-   a crate, the large crates in shards): `mutants crate` on the baseline commit and on the
+8. **Full mutants of core, io, format and engine** (the long-run queue; 1 to 4 hours a
+   crate, the large crates in shards; the kernels and community crates are the oracle's,
+   `docs/checks.md`, "Mutation testing"): `mutants crate` on the baseline commit and on the
    closing commit; the caught sets compared; each missed mutant killed or explained.
 9. **The dogfood pass** (Opus high; no files; beside the lanes, from the baseline on): an
    agent uses the product as a user would, through the command line and Python, on real
@@ -300,5 +303,5 @@ lane branches merged `dev` again and 6 twice. Merge in batches, one `tools/merge
 per tick (§ 2). Queue the long mutant baselines first and in shards: five whole-crate
 runs on the F1 baseline were killed before they ended. Post each review verdict (§ 4):
 the F1 report could not count them from GitHub. Check the guarantees during the phase
-(`docs/checks.md`, "Cadence"): a broken memory guarantee on a large graph was found only
+(`docs/checks.md`, "When each check runs"): a broken memory guarantee on a large graph was found only
 at the F1 close.

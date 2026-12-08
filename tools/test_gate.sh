@@ -8,7 +8,8 @@
 # go at once, each on its half of the cores. The lanes: steps of two lanes run at once,
 # and the messages, the log, the failed and the skipped lists keep the order of the list,
 # also when two steps fail at once. `changed`: the tests of the changed packages and of
-# their dependents, in a scratch repository.
+# their dependents, and the oracle's seeded half only when a kernel crate changed, in a
+# scratch repository.
 #
 #   tools/test_gate.sh
 set -euo pipefail
@@ -183,7 +184,10 @@ expect "--only takes a job's name for its steps" "deny ok,nested-crates ok" "$(m
 # arguments of nextest.
 repo=$tmp/repo
 mkdir -p "$repo/tools" "$repo/crates/a" "$repo/crates/b" "$repo/crates/c" "$repo/crates/d" "$repo/docs" \
-  "$repo/plan" "$tmp/changed"
+  "$repo/plan" "$repo/oracle" "$tmp/changed"
+# shellcheck disable=SC2016  # expands in the fake script
+printf '#!/bin/sh\necho "$ORACLE_PART" >>"%s/seeded"\n' "$tmp" >"$repo/oracle/run-ci.sh"
+chmod +x "$repo/oracle/run-ci.sh"
 cp "$src/tools/gate.sh" "$src/tools/host_lock.sh" "$src/tools/changed_crates.py" "$src/tools/nightly-toolchain" \
   "$repo/tools/"
 for c in a b c d; do echo "$c" >"$repo/crates/$c/lib.rs"; done
@@ -206,7 +210,7 @@ chmod +x "$tmp/changed/cargo"
   git update-ref refs/remotes/origin/dev HEAD
 )
 changed() {  # changed ID: tools/gate.sh changed in the scratch repository; prints its verdict
-  : >"$tmp/nextest"
+  : >"$tmp/nextest"; : >"$tmp/seeded"
   (cd "$repo" && PATH=$tmp/changed:$PATH EVERYGRAPH_GATE_LOG=$tmp/log-$1 tools/gate.sh changed 2>"$tmp/err-$1") |
     tail -n 1 | sed 's/ log=.*//; s/ [0-9a-f]\{7,\}//'
 }
@@ -222,5 +226,9 @@ expect "a new file counts" "pr --locked --no-tests=fail -p c" "$(changed m >/dev
 echo new >>"$repo/docs/x.md"
 expect "a file outside every package: the workspace" "pr --locked --no-tests=fail --workspace" \
   "$(changed n >/dev/null; cat "$tmp/nextest")"
+expect "no kernel crate changed: no seeded bugs" "" "$(cat "$tmp/seeded")"
+mkdir -p "$repo/crates/everygraph-kernels"; echo new >"$repo/crates/everygraph-kernels/lib.rs"
+expect "a kernel crate changed: the oracle's seeded half too" "gate: green changed seeded" \
+  "$(changed o) $(cat "$tmp/seeded")"
 
 if [ $fails = 0 ]; then echo "test_gate: all passed"; else echo "test_gate: $fails failed"; exit 1; fi

@@ -34,8 +34,10 @@ for b in a b bad d; do
   git switch -q -c "$b" dev; mkdir -p marker; echo "$b" >"marker/$b"
   git add -A; git commit -q -m "add $b"
 done
-git switch -q -c crate dev; mkdir -p crates/x; echo x >crates/x/lib.rs
-git add -A; git commit -q -m "add a crate file"
+git switch -q -c crate dev; mkdir -p crates/everygraph-kernels; echo x >crates/everygraph-kernels/lib.rs
+git add -A; git commit -q -m "add a file of a crate the oracle checks"
+git switch -q -c io dev; mkdir -p crates/everygraph-io; echo x >crates/everygraph-io/lib.rs
+git add -A; git commit -q -m "add a file of a crate the oracle does not check"
 for b in e f; do
   git switch -q -c "$b" dev; printf 'one\n%s\n' "$b" >base.txt; git commit -q -am "edit $b"
 done
@@ -78,14 +80,19 @@ tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" merge
 expect "a dirty work tree records nothing" none "$(if [ -s "$green" ]; then echo some; else echo none; fi)"
 rm untracked.txt
 tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge
-git switch -q crate
-tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge
+for b in crate io; do
+  git switch -q $b
+  tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge
+done
 git switch -q dev
 out=$(tools/merge.sh --dry-run --head a 2>&1 || true)
 expect "a tree recorded green skips the gate" "merge: tested a, 0 gate runs, reused" \
   "$(last <<<"$out"), $(wc -l <"$runs") gate runs, $(grep -o 'reused' <<<"$out")"
+out=$(tools/merge.sh --dry-run --head io 2>&1 || true)
+expect "a batch that changes a crate the oracle does not check needs no +oracle" \
+  "merge: tested io, 0 gate runs" "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
 out=$(tools/merge.sh --dry-run --head crate 2>&1 || true)
-expect "a tree green without +oracle does not satisfy a batch that changes a crate" \
+expect "a tree green without +oracle does not satisfy a batch that changes a crate the oracle checks" \
   "merge: tested crate, 1 gate runs" "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
 git switch -q crate
 tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge+full+miri+oracle

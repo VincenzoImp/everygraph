@@ -29,10 +29,11 @@ class Repo:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
 
-    def errors(self, closes=""):
+    def errors(self, closes="", closed=frozenset({5})):
+        """The findings with GitHub's closed issues `closed`; None checks the tree alone."""
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
-        return check_drift.check(self.root, closes, waiting={}, closed={5})[0]
+        return check_drift.check(self.root, closes, waiting={}, closed=closed)[0]
 
 
 class Drift(unittest.TestCase):
@@ -71,17 +72,26 @@ class Drift(unittest.TestCase):
         self.assertEqual(self.repo.errors(), [])
         self.assertFails("#7 is closed", closes="Fixes a bug.\n\nCloses #7")
 
-    def test_without_gh_the_issue_checks_are_skipped(self):
+    def test_the_tree_mode_reads_no_github_state(self):
+        # An issue that closes on GitHub turns no tree-only run red: the code, the open
+        # issues' line numbers and their citations wait for --github.
         self.repo.write("crates/a/src/y.rs", "// TODO(#5): grow the buffer\n")
+        self.repo.write("plan/issues/b-open.md", "In `x.rs:12`, the loop.\n")
         self.assertFails("#5 is closed")
-        real, check_drift.check_adrs.closed_issues = (check_drift.check_adrs.closed_issues,
-                                                      lambda root: None)
+        self.assertFails("cites a line number")
+        def no_github(root):
+            raise AssertionError("the tree mode asked GitHub")
+        real, check_drift.check_adrs.closed_issues = check_drift.check_adrs.closed_issues, no_github
         try:
             errors, summary = check_drift.check(self.repo.root, waiting={})
+            self.assertEqual(errors, [])
+            self.assertIn("the tree only", summary)
+            # A pull request's own "Closes #N" is part of its diff: it still counts.
+            self.assertEqual(self.repo.errors("Closes #5", closed=None),
+                             ["crates/a/src/y.rs:1: #5 is closed; name the open issue that "
+                              "holds the rest, or remove the reference"])
         finally:
             check_drift.check_adrs.closed_issues = real
-        self.assertEqual(errors, [])
-        self.assertIn("gh offline", summary)
 
     def test_line_number_in_an_open_issue(self):
         for text in ["The loop (`crates/a/src/x.rs` l. 12–14).",

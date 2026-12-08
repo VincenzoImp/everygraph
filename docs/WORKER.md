@@ -128,8 +128,6 @@ on one of these steps reads that step there.
 
 - the baseline unchanged (`tools/baseline.sh`, when the milestone has one) and the same
   product behaviour;
-- line coverage per crate before and after, each run from a clean state
-  (`cargo llvm-cov clean` first), not lower after;
 - a table from each deleted test to the kept test that kills its mutants;
 - a seeded bug, or a mutant, for each new test;
 - the test change proves itself: `tools/mutants.sh file` on the product files that the

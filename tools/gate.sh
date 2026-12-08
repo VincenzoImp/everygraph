@@ -8,12 +8,15 @@
 #                             (tools/hooks/pre-push)
 #   tools/gate.sh changed     the tests (nextest, EVERYGRAPH_TIER=pr) of the packages that
 #                             differ from origin/dev ($EVERYGRAPH_BASE) and of those that
-#                             depend on them (tools/changed_crates.py): before a pull request
+#                             depend on them (tools/changed_crates.py), and the oracle's
+#                             seeded half when the oracle or a kernel crate differs (about
+#                             200 s): before a pull request
 #   tools/gate.sh merge [--miri] [--oracle] [--only NAME[,NAME...]]
 #                             `fast` and the steps that catch a broken build or a wrong
 #                             result: the tests, the doctests, the golden transcripts, the
 #                             Python package and readers, the tests of these tools.
-#                             tools/merge.sh runs it on the merge result.
+#                             tools/merge.sh runs it on the merge result, with --oracle
+#                             when the batch changes what the oracle checks.
 #   tools/gate.sh full [--miri] [--oracle] [--only NAME[,NAME...]]
 #                             `merge` and every other Linux x86_64 check of `ci-ok` and of
 #                             docs.yml (release build, i686, wasm and MSRV targets, canary,
@@ -24,7 +27,9 @@
 #
 # Each step names its jobs; hosted CI (.github/workflows/ci.yml) runs the steps on clean
 # runners with `full --only`, a few jobs of steps per runner. `--miri` adds the jobs
-# sanitizers and miri-core, `--oracle` the job oracle. GitHub alone runs macOS, Windows,
+# sanitizers and miri-core, `--oracle` the oracle's corpus half (step `oracle`), and with
+# `full` its seeded half too (`oracle-seeded`; the long-run queue runs it daily as
+# `gate merge --only oracle-seeded`). GitHub alone runs macOS, Windows,
 # Linux aarch64 and the no-OOM nightly sizes. Run a gate under a hard memory limit:
 #
 #   systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 -p OOMPolicy=continue \
@@ -95,6 +100,14 @@ i686_libc() {
 }
 msrv_differs() { [ "$(rustc +1.100 -V)" != "$(rustc -V)" ]; }
 no_changed_crate() { [ ${#changed[@]} -gt 0 ] || echo "no package differs from ${EVERYGRAPH_BASE:-origin/dev}"; }
+# In `changed`, the seeded bugs run only when what they check differs (new files count):
+# the oracle or a kernel crate.
+oracle_or_kernel_changed() {
+  [ "$mode" = changed ] || return 0
+  local paths=(oracle crates/everygraph-oracle crates/everygraph-kernels crates/everygraph-community)
+  [ -n "$(git diff --name-only "$(git merge-base "${EVERYGRAPH_BASE:-origin/dev}" HEAD)" -- "${paths[@]}"
+    git ls-files --others --exclude-standard -- "${paths[@]}")" ]
+}
 
 pass=0 failed=() skipped=()
 tree=""
@@ -174,13 +187,14 @@ s() {
     run) [ "$lane" = "$run_lane" ] && [ -n "${chosen[$name]:-}" ] || return 0
       run_step "$name" $lock "$@"; return ;;
   esac
-  [ "$mode" != changed ] || [ "$tier" = changed ] || return 0
+  [ "$mode" != changed ] || [ "$tier" = changed ] || [ "$tier" = seeded ] || return 0
   case $tier in
     fast) ;; changed) [ "$mode" = changed ] || return 0 ;;
     merge) [ "$mode" = merge ] || [ "$mode" = full ] || return 0 ;;
     full) [ "$mode" = full ] || return 0 ;;
     miri) [ $miri = 1 ] || [ -n "$only" ] || return 0 ;;
     oracle) [ $oracle = 1 ] || [ -n "$only" ] || return 0 ;;
+    seeded) [ "$mode" = changed ] || { [ "$mode" = full ] && [ $oracle = 1 ]; } || [ -n "$only" ] || return 0 ;;
   esac
   [ -z "$only" ] || [[ ",$only," == *",$name,"* || ",$only," == *",$job,"* ]] || return 0
   if [ -n "$cond" ]; then
@@ -297,8 +311,8 @@ s miri miri-core miri-core-rayon env NEXTEST_PROFILE=$miri_profile MIRIFLAGS="$t
 s miri miri-core miri-core-rayon-doc env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri test -p everygraph-core --locked --doc
 
 s oracle oracle oracle env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=corpus oracle/run-ci.sh
-s oracle oracle oracle-seeded env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=seeded ORACLE_SKIP_RUST_TESTS=1 \
-  oracle/run-ci.sh
+s seeded oracle oracle-seeded if:oracle_or_kernel_changed env CARGO_TARGET_DIR="$target/oracle" \
+  ORACLE_PART=seeded ORACLE_SKIP_RUST_TESTS=1 oracle/run-ci.sh
 }
 
 phase=$mode

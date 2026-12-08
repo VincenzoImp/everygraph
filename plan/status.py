@@ -6,8 +6,8 @@ usage: python3 plan/status.py [OWNER/REPO]        (default: the repository of `g
 
 It prints `dev` and `main`, the merge lock, the open pull requests with their review
 state, the held crates and locks (tools/start.sh --list), the ready issues
-(plan/next.py), the long-run queue with the age of each cadence job (docs/checks.md, "The
-long-run queue and the host lock") and of the sweep (docs/WORKER.md § 3), and the open
+(plan/next.py), the long-run queue with the age of each job it runs by the cadence
+(docs/checks.md, "When each check runs") and of the sweep (docs/WORKER.md § 3), and the open
 defects found after a merge (CLAUDE.md § 4): reporter issues and boxes marked
 `(found after merge DATE: CHECK)`, each with its age. A part that cannot be read says so;
 the others still print.
@@ -139,23 +139,37 @@ def last_runs(results: list[str]) -> dict[str, tuple[dt.datetime, str, str]]:
             continue
         job = m.group(3)
         key = ("mutants diff" if job.startswith("mutants diff") else
+               "oracle seeded" if job == "gate merge --only oracle-seeded" else
+               "gate full --miri" if re.fullmatch(r"gate full --miri( --oracle)?", job) else
                "matrix validation (whole)" if re.fullmatch(r"matrix validation( --shapes host)?( --limit \S+)?", job) else
                "matrix" if job.startswith("matrix ") else job.split()[0])
         last[key] = (dt.datetime.fromisoformat(m.group(1)), m.group(2), m.group(4))
     return last
 
 
+# The paths whose merge makes the no-OOM nightly sizes due: memory accounting, the planner,
+# ingest, and the suite itself.
+SIZES_PATHS = ("crates/everygraph-core/src/memory", "crates/everygraph-core/src/memory.rs",
+               "crates/everygraph-engine/src/planner", "crates/everygraph-ingest", "crates/everygraph-memtest")
+
+
 def cadence(last: dict, now: dt.datetime, changed_since) -> list[str]:
-    """Each cadence job with its age, and `due` by docs/checks.md, "Cadence"."""
+    """Each queued job of docs/checks.md, "When each check runs", with its age and `due`:
+    a daily job a day after its last run when product code merged since, a weekly one a
+    week after, the nightly sizes when a merge reached SIZES_PATHS. `changed_since(commit,
+    paths)` says whether dev changed them since the commit."""
     out = []
-    for key, every in (("mutants diff", DAY), ("matrix validation (whole)", 7 * DAY), ("matrix", None),
-                       ("sizes", None)):
+    for key, every in (("mutants diff", DAY), ("oracle seeded", DAY), ("gate full --miri", 7 * DAY),
+                       ("matrix validation (whole)", 7 * DAY), ("matrix", None), ("sizes", None)):
         if key not in last:
-            out.append(f"  {key}: never on dev" + (" - due" if every else ""))
+            out.append(f"  {key}: never on dev" + (" - due" if every or key == "sizes" else ""))
             continue
         t, commit, verdict = last[key]
         a = (now - t).total_seconds()
-        due = every is not None and a > every and (key != "mutants diff" or changed_since(commit))
+        if key == "sizes":
+            due = changed_since(commit, SIZES_PATHS)
+        else:
+            due = every is not None and a > every and (every > DAY or changed_since(commit, ("crates/",)))
         out.append(f"  {key}: {age(a)} ago at {commit}, {verdict}" + (" - due" if due else ""))
     return out
 
@@ -290,9 +304,9 @@ def main() -> int:
         results = (d / "results.txt").read_text().splitlines()
         out += ["  " + re.sub(r"^\d{4}-| wall=\S+| log=\S+", "", x)[:120] for x in results[-4:]]
 
-        def changed_since(commit: str) -> bool:
+        def changed_since(commit: str, paths) -> bool:
             try:
-                return run("git", "rev-list", "--count", f"{commit}..origin/dev", "--", "crates/").strip() != "0"
+                return run("git", "rev-list", "--count", f"{commit}..origin/dev", "--", *paths).strip() != "0"
             except Failed:
                 return True
         return out + cadence(last_runs(results), now_local(now), changed_since)

@@ -4,14 +4,12 @@
 Checks:
   1. Code under crates/, tools/ and bench/ names no closed issue: a `TODO(#N)` tag, a #N
      in a string literal or an `issues/N` link fails when N is closed and the same line
-     names no open issue. Closed issues are those GitHub lists as closed (`gh`) and
-     those that --closes names ("Closes #N" in a pull request).
-  2. No open issue under plan/issues/ cites a line number of a file in the repository
-     ("l. 85", "lines 3-4", "path.rs:447", "#L12"): line numbers go stale after a
-     refactor, so cite the item (function, type, section) instead. A line of code
-     outside the repository (a cited paper's code) may keep its number.
-  Checks 1 and 2 need the closed issues: when `gh` is offline or not logged in, they are
-  skipped with a notice.
+     names no open issue. Closed issues are those that --closes names ("Closes #N" in a
+     pull request) and, with --github, those GitHub lists as closed.
+  2. With --github only: no open issue under plan/issues/ cites a line number of a file
+     in the repository ("l. 85", "lines 3-4", "path.rs:447", "#L12"): line numbers go
+     stale after a refactor, so cite the item (function, type, section) instead. A line
+     of code outside the repository (a cited paper's code) may keep its number.
   4. Every card id of the review of 2026-12 that a tracked text file cites names a card:
      a word shaped like an id (`zheng-2015-flashgraph`: a name, a year, a word) is a
      `## <id>` heading of some `docs/research/review-2026-12/*/cards.md`, unless
@@ -22,10 +20,10 @@ Checks:
      is possible). These files are the list of `unsafe` modules: --unsafe prints it.
   5. No document cites in backticks a repository path or a test that is gone. The
      documents are the tracked Markdown files outside the records (lab/, bench/results/,
-     docs/research/, docs/reports/, plan/) and the open issues under plan/issues/ (those
-     not yet published too; skipped with checks 1 and 2 when `gh` is offline). Only
-     inline code spans count: fenced blocks hold commands and outputs, and a ticked box
-     (`- [x]`) is a record of what was done.
+     docs/research/, docs/reports/, plan/) and, with --github, the open issues under
+     plan/issues/ (those not yet published too). Only inline code spans count: fenced
+     blocks hold commands and outputs, and a ticked box (`- [x]`) is a record of what was
+     done.
      - A path is a word of a span made of names joined by `/`, or one file name with a
        known extension (FILE_EXT). A word with a variable, a glob or a placeholder (`$`,
        `*`, `?`, `{`, `<`, `…`, `~`), an absolute path and a URL are not paths; a
@@ -42,11 +40,18 @@ Checks:
        that an open issue will add. A shallow clone sees less history, so it finds
        less, never more.
 
+Without --github the checks read the tree (and --closes) alone, so they fail only on a
+change of the tree: they run in every gate, in docs.yml and in the pre-commit hook. Which
+issues are closed changes with no change of the tree, so what depends on it (check 1 for
+GitHub's closed issues, check 2, check 5 on the open issues) runs only with --github: in
+the coordinator's record step after closing issues, and in plan/publish.py. The plan's
+issue files are the coordinator's, so their findings are fixed in that step.
+
 A finding that an open pull request fixes, in a file that pull request changes, is listed
 in WAITING with the pull request's number. An entry that no longer matches a finding
 fails, so the list empties as those pull requests merge.
 
-Usage: python3 docs/tools/check_drift.py [--root REPO] [--closes TEXT] [--unsafe]
+Usage: python3 docs/tools/check_drift.py [--root REPO] [--closes TEXT] [--github] [--unsafe]
 Exit status 0 when every check passes, 1 otherwise.
 """
 
@@ -59,7 +64,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import check_adrs  # noqa: E402  (the closed issues, from GitHub)
+import check_adrs  # noqa: E402  (the closed issues, from GitHub, with --github)
 
 # (path, issue number or cited text) -> the open pull request that removes it.
 # PR #827 adds check 5; the coordinator fixes these plan citations when it merges it.
@@ -111,12 +116,10 @@ def tracked(root):
 
 
 def issue_sets(root, closes, closed):
-    """The published issues, the closed ones (with those `closes` names) and the open ones;
-    the last two are None when `closed` is None."""
+    """The published issues, the closed ones (`closed`, None for none, with those `closes`
+    names) and the open ones."""
     published = json.loads((root / "plan" / "published.json").read_text())
-    if closed is None:
-        return published, None, None
-    closed = set(closed) | {int(n) for n in CLOSING.findall(closes or "")}
+    closed = set(closed or ()) | {int(n) for n in CLOSING.findall(closes or "")}
     open_ = {n for n in published.values() if n not in closed}
     return published, closed, open_
 
@@ -230,7 +233,7 @@ def check_card_ids(root, files):
 
 def documents(root, files, published, closed):
     """The documents of check 5: Markdown outside the records, and the open issues (none
-    when `closed` is None)."""
+    when `closed`, GitHub's closed issues, is None)."""
     out = [f for f in files if f.endswith(".md") and not f.startswith(DOC_RECORDS)]
     if closed is not None:
         out += [f for f in files if f.startswith("plan/issues/") and f.endswith(".md")
@@ -328,16 +331,17 @@ def check_citations(root, files, docs):
 
 
 def check(root, closes="", waiting=WAITING, closed=None):
-    """Errors and a summary. `closed` is the set of closed issues; None asks GitHub."""
+    """Errors and a summary. `closed` is GitHub's set of closed issues; None checks the
+    tree alone."""
     files = tracked(root)
-    if closed is None:
-        closed = check_adrs.closed_issues(root)
+    github = closed is not None
     published, closed, open_ = issue_sets(root, closes, closed)
-    findings = (check_unsafe(root, files) + check_card_ids(root, files)
-                + check_citations(root, files, documents(root, files, published, closed)))
-    if closed is not None:
-        findings = (check_code(root, files, closed, open_)
-                    + check_issue_lines(root, files, published, closed) + findings)
+    findings = check_code(root, files, closed, open_)
+    if github:
+        findings += check_issue_lines(root, files, published, closed)
+    findings += (check_unsafe(root, files) + check_card_ids(root, files)
+                 + check_citations(root, files, documents(root, files, published,
+                                                          closed if github else None)))
     errors, used = [], set()
     for path, line, key, msg in findings:
         if (path, key) in waiting:
@@ -345,10 +349,12 @@ def check(root, closes="", waiting=WAITING, closed=None):
             continue
         errors.append(f"{path}:{line}: {msg}" if line else f"{path}: {msg}")
     for path, key in sorted(waiting.keys() - used):
+        if not github and path.startswith("plan/issues/"):
+            continue  # an open issue's findings are checked with --github only
         errors.append(f"{path}: WAITING lists '{key}' (PR #{waiting[path, key]}), which is "
                       f"no longer found; remove the entry")
-    issues = (f"{len(open_)} open and {len(closed)} closed issues" if closed is not None
-              else "no issues (gh offline)")
+    issues = (f"{len(open_)} open and {len(closed)} closed issues" if github
+              else f"the tree only ({len(closed)} closed by --closes)")
     summary = f"{issues}, {len(used)} findings waiting on open pull requests"
     return errors, summary
 
@@ -360,13 +366,17 @@ def main():
                     help="repository root (default: two levels above this script)")
     ap.add_argument("--closes", default="",
                     help="text whose 'Closes #N' issues count as closed (a pull request body)")
+    ap.add_argument("--github", action="store_true",
+                    help="also the checks that read GitHub's closed issues")
     ap.add_argument("--unsafe", action="store_true",
                     help="print the Rust files that allow `unsafe_code`, and nothing else")
     args = ap.parse_args()
     if args.unsafe:
         print("\n".join(unsafe_modules(args.root.resolve(), tracked(args.root.resolve()))))
         return 0
-    errors, summary = check(args.root.resolve(), args.closes)
+    root = args.root.resolve()
+    closed = check_adrs.closed_issues(root) if args.github else None
+    errors, summary = check(root, args.closes, closed=closed)
     for e in errors:
         print(f"FAIL {e}")
     if errors:

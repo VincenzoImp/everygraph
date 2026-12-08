@@ -25,7 +25,7 @@
 #
 # EVERYGRAPH_MERGE_WT      the kept worktree (default merge-wt beside $EVERYGRAPH_DATA)
 # EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh merge,
-#                          with --oracle when the batch changes a file under crates/)
+#                          with --oracle when the batch changes a path of ORACLE_PATHS)
 # EVERYGRAPH_LOCK_WAIT     seconds that --lock waits for the lock (default 3600)
 #
 # The gate runs under systemd-run with MemoryMax=16G, on the cores of the host lock's
@@ -47,6 +47,11 @@ lockfile=$common/everygraph-merge.lock
 # The closing keywords of the body on stdin, each once. Only a keyword that starts a line
 # counts (after a list mark or bold): a body that quotes `Closes #N` as an example must not
 # close #N.
+# What a result of the oracle's corpus half can depend on: the crates whose code computes a
+# result it checks, and the oracle itself.
+ORACLE_PATHS=(crates/everygraph-core crates/everygraph-format crates/everygraph-kernels crates/everygraph-engine
+  crates/everygraph-community crates/everygraph-query crates/everygraph-oracle oracle)
+
 closing_keywords() {
   grep -iE '^[[:space:]]*([-*][[:space:]]+)?(\*\*)?((close[sd]?|fix(e[sd])?|resolve[sd]?)|part of) #[0-9]+' |
     grep -oiE '((close[sd]?|fix(e[sd])?|resolve[sd]?)|part of) #[0-9]+' | head -n 20 | awk '!seen[tolower($0)]++' || true
@@ -183,14 +188,15 @@ runs=0 last_log="" tested_tree=""
 run_gate() {
   runs=$((runs + 1))
   last_log=$logs/gate-$runs.log
-  # The oracle job checks every kernel's peak against its declaration; the default gate
-  # adds it when the batch changes a crate (about 8 minutes).
+  # The oracle's corpus half checks every kernel's answers and peak against its
+  # declaration; the default gate adds it when the batch changes what it checks (5 to 6
+  # minutes). Its seeded half runs daily in the long-run queue.
   local cmd=("${gate[@]}") need=merge tree
   [[ " ${cmd[*]} " != *" full "* ]] || need+=+full
   [[ " ${cmd[*]} " != *" --miri "* ]] || need+=+miri
   # Not `git diff | grep -q`: under pipefail, grep's early exit ends git with SIGPIPE on a
   # large diff, and the test is then false.
-  if [ -n "$(git -C "$wt" diff --name-only "$tip" HEAD -- crates/)" ]; then
+  if [ -n "$(git -C "$wt" diff --name-only "$tip" HEAD -- "${ORACLE_PATHS[@]}")" ]; then
     need+=+oracle
     [ -n "${EVERYGRAPH_MERGE_GATE:-}" ] || cmd+=(--oracle)
   elif [[ " ${cmd[*]} " == *" --oracle "* ]]; then

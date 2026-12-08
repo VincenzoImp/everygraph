@@ -7,11 +7,11 @@
 # is compared with a number from another run or another machine (REPORT § 8.3). The job
 # fails when a pair is slower by more than δ, or has too few rounds to judge.
 #
-# Called by ci.yml on each push to dev: the base is `main`, the last commit whose full
-# run passed, so the gate judges every commit not yet verified at once. With no branch
-# `main` yet, the base is the parent of the push's first commit; with no base, or a
-# base equal to the head, the gate is skipped with a notice. By hand it compares a branch
-# with dev: gh workflow run gate.yml --ref <branch>
+# Called by ci.yml each night and each week on dev: the base is `main`, the last commit
+# whose push run passed, so one run judges every commit merged since; with no `main`, or
+# `main` equal to dev, the gate is skipped with a notice. About 28 runner minutes, so it
+# does not run on each push. By hand it compares a branch with dev:
+# gh workflow run gate.yml --ref <branch>
 
 name: Gate
 
@@ -39,18 +39,16 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - name: main, the push's parent, or dev
+      - name: main, or dev by hand
         id: base
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$EVENT_NAME" != push ]; then base=origin/dev
-          elif git rev-parse -q --verify origin/main >/dev/null; then base=origin/main
-          else base=$BEFORE; fi
-          sha="$(git rev-parse -q --verify "${base:-none}^{commit}" || true)"
+          base=origin/main
+          [ "$EVENT_NAME" != workflow_dispatch ] || base=origin/dev
+          sha="$(git rev-parse -q --verify "$base^{commit}" || true)"
           if [ -z "$sha" ] || [ "$sha" = "$(git rev-parse HEAD)" ]; then
-            echo "::notice::No base to compare with (${base:-none}): the gate is skipped"
+            echo "::notice::No base to compare with ($base): the gate is skipped"
             sha=""
           else
             echo "base $base = $sha"

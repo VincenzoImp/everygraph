@@ -98,6 +98,10 @@ class Cadence(unittest.TestCase):
         "2026-12-09T12:00:00 - bogus: refused, not a job",
         "2026-12-01T12:00:00 ccc3 matrix validation --shapes host --limit 32G: ok cells=700 exit=0 wall=1s log=x",
         "2026-12-09T12:00:00 ddd4 matrix validation --shapes host --ops pagerank: ok cells=90 exit=0 wall=1s log=x",
+        "2026-12-09T11:00:00 eee5 gate merge --only oracle-seeded: ok steps=1 failed=0 exit=0 wall=1s log=x",
+        "2026-12-02T12:00:00 fff6 gate full --miri: ok steps=90 failed=0 exit=0 wall=1s log=x",
+        "2026-12-09T12:00:00 ggg7 sizes: ok tests=9 failed=0 exit=0 wall=1s log=x",
+        "2026-12-09T13:00:00 hhh8 fuzz text 600: ok runs=9 exit=0 wall=1s log=x",
     ]
 
     def test_the_last_run_on_dev_of_each_job_and_when_it_is_due(self):
@@ -106,12 +110,23 @@ class Cadence(unittest.TestCase):
         self.assertEqual(last["matrix validation (whole)"][1], "ccc3")
         self.assertEqual(last["matrix"][1], "ddd4")
         now = dt.datetime(2026, 12, 10, 12, 0)
-        self.assertEqual(status.cadence(last, now, lambda c: True), [
+        self.assertEqual(status.cadence(last, now, lambda c, paths: True), [
             "  mutants diff: 26h ago at aaa1, ok - due",
+            "  oracle seeded: 25h ago at eee5, ok - due",
+            "  gate full --miri: 8d ago at fff6, ok - due",
             "  matrix validation (whole): 9d ago at ccc3, ok - due",
             "  matrix: 24h ago at ddd4, ok",
-            "  sizes: never on dev"])
-        self.assertEqual(status.cadence(last, now, lambda c: False)[0], "  mutants diff: 26h ago at aaa1, ok")
+            "  sizes: 24h ago at ggg7, ok - due"])
+        # Daily jobs wait for product code to merge, the sizes for a memory, planner or
+        # ingest merge; weekly jobs do not wait.
+        self.assertEqual(status.cadence(last, now, lambda c, paths: False), [
+            "  mutants diff: 26h ago at aaa1, ok",
+            "  oracle seeded: 25h ago at eee5, ok",
+            "  gate full --miri: 8d ago at fff6, ok - due",
+            "  matrix validation (whole): 9d ago at ccc3, ok - due",
+            "  matrix: 24h ago at ddd4, ok",
+            "  sizes: 24h ago at ggg7, ok"])
+        self.assertEqual(status.cadence({}, now, lambda c, paths: False)[-1], "  sizes: never on dev - due")
 
     def test_a_sweep_is_due_after_six_hours_and_five_product_merges(self):
         def merged(n, head, t, path):
