@@ -139,7 +139,7 @@ broken check. On other systems the file cannot be dropped and the row says `cold
 of a grid subset runs 20, the work that the runner probe timed. The guarantees do not
 need 20. PageRank's holders (its rank arrays, a stream's readers, the graph's indexes)
 are sized by the graph and the plan, not by the count, so a plan's estimate and its
-ledger's peak are the same at 2 and at 20 (exploratory, pull request NNN: rmat-20-a450,
+ledger's peak are the same at 2 and at 20 (exploratory, pull request 856: rmat-20-a450,
 each regime forced on 1 and 16 threads, the same estimates and ledger peaks within
 6 KB; com-orkut, the 9 PageRank cells of `validation` that run: the ledger peaks within
 0.2 MB, the anonymous peaks at 20 iterations from 14.5 MiB below to 3.1 MiB above
@@ -293,7 +293,7 @@ through the product. Above 2^27 nodes the `scale` subset has run once (explorato
   subset, plus a recorded like-for-like comparison for every kernel.
 - The validation subset runs at the milestone close and at a release, on every graph:
   about 4 hours on this host for the `host` shape with `--jobs 8` and every bounded cell
-  cold (an extrapolation from com-orkut, pull request NNN: its cells took 1,100 s for
+  cold (an extrapolation from com-orkut, pull request 856: its cells took 1,100 s for
   each GiB of its file, so about 14 hours one cell at a time for the 46 GiB of the
   subset's files; a graph's cells run one at a time, so com-friendster and wdc-host-2012,
   about 3 hours each, set the wall time). The cells on one thread at a smallest budget
