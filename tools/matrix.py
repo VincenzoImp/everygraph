@@ -472,13 +472,20 @@ class Runner:
         ceiling = self.ceiling(shape)
         cells = [(t["bytes"] - 1, t, "refused") for t in s["thresholds"] if t["below"]]
         cells += [(t["bytes"], t, "runs") for t in s["thresholds"] if t["at"]]
-        cells = [c for c in cells if c[0] <= ceiling]
         say(f"{self.machine['shape']} {name} {op} t={first}: {len(cells)} threshold cells")
         for budget, t, expect in cells:
-            role = t["role"]
             check = {"threshold": t["name"], "threshold_bytes": t["bytes"], "expect": expect}
-            self.cell(base, shape, path, op, cap, budget, role, 1, 1, check)
-        top = max((b for b, t, e in cells if e == "runs" and t["role"] == "chosen"), default=None)
+            if expect == "runs":
+                check.update(threshold_regime=t["regime"], threshold_threads=t["threads"])
+            if budget > ceiling:
+                # A run whose limit is below a threshold does not check it: the report
+                # counts it, so that such a run does not look complete.
+                self.write({"kind": "skipped", "role": t["role"], "machine": self.machine,
+                            "matrix": {**base, "budget": str(budget), **check},
+                            "why": f"above the run's limit of {ceiling} bytes"})
+                continue
+            self.cell(base, shape, path, op, cap, budget, t["role"], 1, 1, check)
+        top = max((b for b, t, e in cells if e == "runs" and t["role"] == "chosen" and b <= ceiling), default=None)
         for threads in others if top else []:
             check = {"threshold": f"the largest of threads {first}", "threshold_bytes": top, "expect": "runs"}
             self.cell(self.base(subset, shape, name, op, threads), shape, path, op, thread_cap(shape, threads),

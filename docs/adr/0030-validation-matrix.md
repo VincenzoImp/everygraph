@@ -26,11 +26,9 @@ guarantees and by a like-for-like comparison with the best known implementation.
 **The cost of a grid.** The matrix first measured each graph on a grid: about 8 budgets
 from the sweep and 4 fixed ones, the chosen plan and each regime forced at each budget,
 3 rounds of 3 repetitions, both thread counts, 3 machine shapes. The validation subset
-was about 16,000 processes per shape. On this host (exploratory, the first validation
-pass of 2026-12-08, host shape, summed process time): path-1m took 660 processes and
-4.5 minutes; com-orkut 660 processes and 84 minutes; PageRank on twitter-2010 alone took
-114 processes and 129 minutes before the pass was stopped, most of them runs on one
-thread at the smallest budget. One shape would take 4 to 6 days. The guarantees do not
+was about 16,000 processes per shape: 660 for path-1m and 660 for com-orkut alone in
+the first validation pass of 2026-12-08, most of them repetitions and rounds of the same
+plan, and runs on one thread at small budgets. One shape took days. The guarantees do not
 need that grid, and the comparisons need a quiet machine and repetitions, which a
 milestone close does not have. This repository proves the guarantees with targeted
 checks; exhaustive grids and timing belong to a benchmark repository of their own
@@ -64,7 +62,12 @@ The thresholds are:
 - the smallest budget of the chosen plan, and the smallest budget of each regime forced
   (in memory, mapped, streamed);
 - of each regime the chosen plan changes to, the change on the fewest threads and the
-  change on the most, and the budget where the plan first takes its most threads.
+  change on the most, and the budget where the plan first takes its most threads. Each
+  is found to the byte, also where one thread's step is under the 1% between two points,
+  and carries the plan that starts there; the report counts a cell that ran another plan;
+- at the change into memory on the most threads, the in-memory plan and the regime it
+  changes from, both forced: there a stream's readers have the widest window the planner
+  gives them.
 
 Then one process per cell, each run once:
 
@@ -73,6 +76,7 @@ Then one process per cell, each run once:
 | One byte below each smallest budget, chosen and forced | The refusal comes before any work and names exactly that budget: the planner's arithmetic of the smallest budget (P-14) is exact, in every regime |
 | At each threshold | It runs, the operating system's peak within the budget, no OOM, where the budget is tightest: at a smallest budget the plan's estimate is the budget itself, and at a change the new plan's estimate is within one step of it |
 | Each regime forced, once, at its own smallest budget | Each regime runs at the budget where it is tightest, also when the planner would not choose it there |
+| The regime below memory, forced, at the change into memory | The part of a run that grows with the budget (a stream's window, the freed blocks the page backend keeps) at its largest |
 | Each other thread count (threads 1), once, at the largest threshold of the default | The same bits on one thread as on many |
 | A default budget, with another process holding half the limit | The default leaves the other process its memory, and runs |
 
@@ -80,28 +84,38 @@ Every cell's hash is compared with every other of its graph and operation: the s
 bits across budgets, regimes, read modes, thread counts and shapes.
 
 Why that suffices. A run exceeds its budget only where its ledger's peak plus what the
-ledger does not count (stacks, allocator overhead, the binary) is above the budget. The
-ledger never exceeds the budget: admission refuses a plan whose estimate does, and the
-holders reserve in the ledger. What the ledger does not count (stacks, allocator
-overhead, the binary, the small allocations that no holder reserves) depends on the
-threads, the graph and the platform, not on the budget. So the margin is smallest where the estimate is closest to
-the budget, and that is at a threshold: between two thresholds the same plan, of the
-same regime and threads, runs with more budget than it counts. Between the change on the
-fewest threads and the change on the most, the plans of a regime differ only in the
-thread count, whose part of the estimate grows by the same bytes with each thread; both
-ends run. The other guarantees need no run at all: the sweep checks at every budget it
+ledger does not count is above the budget. The ledger never exceeds the budget:
+admission refuses a plan whose estimate does, and the holders reserve in the ledger.
+What the ledger does not count (stacks, allocator overhead, the binary, the small
+allocations that no holder reserves) depends mostly on the threads, the graph and the
+platform. So for a plan whose memory does not grow with the budget, the margin is
+smallest where the estimate is closest to the budget, and that is at a threshold:
+between two thresholds the same plan, of the same regime and threads, runs with more
+budget than it counts. Between the change on the fewest threads and the change on the
+most, the plans of a regime differ only in the thread count, whose part of the estimate
+grows by the same bytes with each thread; both ends run. Two parts of a run do grow with
+the budget: a streamed plan's readers take a window sized from the budget (half of what
+the plan leaves, 4 KiB to 8 MiB a reader, `planner/cost.rs`), and the page backend keeps
+freed blocks in the room the limit leaves. A cell at a threshold runs them at their
+smallest; so the regime that the plan leaves for memory runs, forced, at the change into
+memory, the largest budget at which the planner gives it. On com-orkut PageRank, forced
+streamed on 16 threads (exploratory, the review of pull request 829), the anonymous peak
+less the ledger's grew from 7.4 MB at the threshold to 68–76 MB at 450 MB to 2 GB, and
+was above the plan's estimate by 8–20 MB from 380 MB; the budget held. The other guarantees need no run at all: the sweep checks at every budget it
 plans that the smallest budget fits and one byte less does not (chosen and forced), that
 a plan that fits still fits at a larger budget, that no estimate is above its budget,
-that the bytes read do not grow with the budget, and that two views of the graph (half
-its entries; half its nodes and a quarter of its entries, as masks over the open file)
-need no larger smallest budget and fit wherever their parent fits. The planner does not
+that the bytes read do not grow with the budget, that the plan at each threshold is the
+one it names and one byte below it is not, and that the estimates of two views of the
+graph (half its entries; half its nodes and a quarter of its entries, as masks over the
+open file) need no larger smallest budget and fit wherever their parent's fit. The planner does not
 count a mask's own bitsets today (`everygraph-query` holds them), so the view check is
 of the planner's estimates, not of a view's run.
 
 A process limited to a budget plans with what it holds of the limit at that moment,
-which varies by a few hundred KiB from one process to the next; so a cell at a change of
-regime can run the regime just below it. The cell still checks the guarantees at that
-budget, and each regime is run at its own smallest budget by its forced cell.
+which varies by up to about 800 KiB from one process to the next; so a cell at a change
+of regime can run the plan just below it. The report counts such cells; each still
+checks the guarantees at that budget, each regime runs at its own smallest budget in its
+forced cell, and the change into memory runs both of its plans forced.
 
 **What every cell records: the operating system's peaks.** The ledger's peak, and beside
 it the process's peak as the operating system counts it: the cgroup's `memory.peak` and

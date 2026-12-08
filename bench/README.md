@@ -508,17 +508,21 @@ each graph, operation, thread cap and machine shape of the subset:
    regime. It checks that the smallest budget fits and one byte less does not, for the
    chosen plan and for each regime forced; that a plan that fits still fits at a larger
    budget; that no estimated peak is above its budget; that the estimated bytes read do
-   not grow with the budget; and that two views of the graph (half its entries; half its
-   nodes and a quarter of its entries) need no larger smallest budget and fit wherever
-   the graph fits. It lists every switch of regime or thread count, each found to the
-   byte, and the thresholds (ADR 0030, "The thresholds"): the smallest budget of the
-   chosen plan and of each regime forced, and of each regime the chosen plan changes to,
-   the change on the fewest threads and on the most. A thread count that falls as the
-   budget grows is a finding.
+   not grow with the budget; and that the estimates of two views of the graph (half its
+   entries; half its nodes and a quarter of its entries) need no larger smallest budget
+   and fit wherever the graph's fit. It lists every switch of regime or thread count, each found to the
+   byte, and the thresholds (ADR 0030, "The thresholds"), each with the plan that starts
+   there: the smallest budget of the chosen plan and of each regime forced; of each
+   regime the chosen plan changes to, the change on the fewest threads and on the most;
+   and at the change into memory on the most threads, the in-memory plan and the regime
+   it changes from, both forced. It checks that the plan at each threshold is the one it
+   names and one byte below it is not. A thread count that falls as the budget grows is
+   a finding.
 2. A `thresholds` subset (`validation`) runs one process per cell, each once: one byte
    below each smallest budget (a refusal that must name it), at each threshold (a run),
    each other thread count once at the largest threshold of the first, and a
-   default-budget cell (step 4). Nothing is timed.
+   default-budget cell (step 4). Nothing is timed. A cell above the run's `--limit` is
+   written as a `skipped` row, which the report counts.
 3. A `grid` subset (`timing`, `calibration`, `runner`, `scale`) measures one byte below
    the smallest (a refusal), the chosen plan's thresholds, the in-memory need and twice
    it, and points spaced evenly in ratio between them up to the subset's count; then the
@@ -568,11 +572,12 @@ peak footprint on macOS, the peak commit charge on Windows; else the parent's pe
 the cell's own where the parent measured none.
 
 **Rows.** One JSON object per line, in `exploratory/matrix/` unless `--out` says
-otherwise: `kind` (`sweep`, `cell`, `absent`), `machine` (an id hashed from the host
+otherwise: `kind` (`sweep`, `cell`, `skipped`, `absent`), `machine` (an id hashed from the host
 name, the processor and the memory; the system, the architecture, the page size,
 the shape), `matrix` (subset and its kind, shape, graph, family, operation, thread cap,
 read mode, budget, whether the budget bounds the process; in a `thresholds` subset the
-threshold's name and bytes and what the cell must do there: `refused` or `runs`), `role` (`chosen`, `forced:<regime>`,
+threshold's name and bytes, what the cell must do there, `refused` or `runs`, and the
+plan the sweep found there), `role` (`chosen`, `forced:<regime>`,
 `default`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
 regime, threads and budget, the status and refusal, the hash, the times, the ledger's
 peak, the bytes read and their rate, and on the slow drive what was cached at the start
@@ -589,8 +594,10 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   smallest budget did not then run; a cell one byte below a threshold that was not
   refused naming it, or a cell at a threshold that did not run; two result hashes for
   one graph and operation, across budgets, thread counts, regimes, read modes and
-  machines; a sweep that is not monotone, or a view that needs more than its parent; an
-  anonymous (or, where only that is known, total) peak above the budget. With `--known bench/matrix.toml`, a guarantee broken on a cell of
+  machines; a sweep that is not monotone, or a view whose estimate needs more than its
+  parent's; an anonymous (or, where only that is known, total) peak above the budget.
+  It counts the cells at a threshold that ran another plan than the threshold's, and the
+  cells not run because they were above the run's limit. With `--known bench/matrix.toml`, a guarantee broken on a cell of
   the `[[known]]` list (a cause an issue tracks) names that issue and does not fail the
   report; `tools/matrix.py` and `matrix.yml` pass it;
 - from the timed rows only (a `grid` subset's), the regret of each cell, paired by round as the regression gate pairs its cases: in

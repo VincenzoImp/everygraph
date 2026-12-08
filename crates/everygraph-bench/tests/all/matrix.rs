@@ -16,7 +16,9 @@ use std::time::Instant;
 
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
-use everygraph_bench::matrix::report::{Known, guarantees, regrets, steps, text, verdict};
+use everygraph_bench::matrix::report::{
+    Known, guarantees, other_plans, regrets, steps, text, verdict,
+};
 use everygraph_bench::matrix::throttle::{Throttle, Wait};
 use everygraph_core::{ByteSource, Clock, MemorySource, ReadError};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
@@ -234,6 +236,11 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
                 if t["at"] == true {
                     let r = run(&graph, op, bytes, None, regime, None);
                     assert_eq!(r["status"], "ok", "{t}: {r}");
+                    assert_eq!(
+                        (&r["regime"], &r["threads"]),
+                        (&t["regime"], &t["threads"]),
+                        "{t}: {r}"
+                    );
                 }
             }
             let smallest = sweep["smallest_bytes"].as_u64().expect("a smallest budget");
@@ -316,6 +323,61 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
     }
 }
 
+/// The sweep's thresholds on a graph that gives work to several threads (300,000
+/// entries, about five tasks of `chunk_entries`), capped at 4: the smallest budget on
+/// one thread, and the change to the most threads, each where the plan it names starts.
+/// The cell planned at each budget is the source of truth.
+#[test]
+fn the_sweep_names_the_plan_that_runs_at_each_threshold() {
+    let dir = scratch("threads");
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let edges: Vec<(u32, u32)> = (0..150_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let a = u32::try_from(x % 60_000).expect("below n");
+            (a, u32::try_from((x >> 32) % 60_000).expect("below n"))
+        })
+        .collect();
+    let graph = graph_file(&dir, "wide", &edges, false);
+    let four = NonZeroUsize::new(4);
+    let sweep = cell::sweep(&graph, Op::Pagerank, four, None).expect("sweep");
+    assert_eq!(sweep["violations"], json!([]), "{sweep}");
+    let chosen: Vec<&Value> = sweep["thresholds"]
+        .as_array()
+        .expect("thresholds")
+        .iter()
+        .filter(|t| t["role"] == "chosen")
+        .collect();
+    let threads: Vec<u64> = chosen
+        .iter()
+        .filter_map(|t| t["threads"].as_u64())
+        .collect();
+    assert_eq!(
+        (threads.first(), threads.iter().max()),
+        (Some(&1), Some(&4)),
+        "{sweep}"
+    );
+    for t in chosen {
+        let bytes = t["bytes"].as_u64().expect("bytes");
+        let at = run(&graph, Op::Pagerank, bytes, Some(4), None, None);
+        assert_eq!(
+            (&at["regime"], &at["threads"]),
+            (&t["regime"], &t["threads"]),
+            "{t}: {at}"
+        );
+        if t["name"] != "smallest" {
+            let below = run(&graph, Op::Pagerank, bytes - 1, Some(4), None, None);
+            assert_ne!(
+                (&below["regime"], &below["threads"]),
+                (&t["regime"], &t["threads"]),
+                "{t}"
+            );
+        }
+    }
+}
+
 /// Rows in which every guarantee holds: a refusal and its smallest budget, the chosen
 /// plan and a forced one at two budgets, and a sweep.
 fn good_rows() -> Vec<Value> {
@@ -348,6 +410,8 @@ fn good_rows() -> Vec<Value> {
         m["threshold_bytes"] = json!(100);
         m["expect"] = json!(expect);
     }
+    rows[1]["matrix"]["threshold_regime"] = json!("mapped");
+    rows[1]["matrix"]["threshold_threads"] = Value::Null;
     rows
 }
 
@@ -436,7 +500,7 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
     assert_eq!(
         broken(&|r| r[5]["sweep"]["view_violations"] =
             json!([{"view": "edge view", "what": "x", "from": 1, "to": 1}])),
-        ["a view never above its parent"]
+        ["a view's estimate never above its parent's"]
     );
     // A refusal that names a budget one byte too small, as a seeded bug in the planner's
     // arithmetic would: the threshold that ran is not the one it names.
@@ -466,11 +530,18 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
             "runs at a threshold"
         ]
     );
+    // A cell at a threshold that ran another plan is counted, not broken.
+    assert!(other_plans(&good_rows()).is_empty());
+    let mut rows = good_rows();
+    rows[1]["cell"]["regime"] = json!("streamed");
+    assert_eq!(guarantees(&rows, &[]), vec![]);
+    assert_eq!(other_plans(&rows).len(), 1);
+    assert!(text(&rows, &[], &[]).contains("1 of 1 cells at a threshold ran another plan"));
     let (checked, _) = verdict(&good_rows(), &[]);
     assert_eq!(checked["refused one byte below a threshold, naming it"], 1);
     assert_eq!(checked["runs at a threshold"], 1);
     assert_eq!(checked["no OOM"], 5);
-    assert_eq!(checked["a view never above its parent"], 1);
+    assert_eq!(checked["a view's estimate never above its parent's"], 1);
 }
 
 #[test]

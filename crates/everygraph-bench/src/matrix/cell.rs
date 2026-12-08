@@ -597,10 +597,20 @@ fn views(g: &GraphFacts) -> [(&'static str, GraphFacts); 2] {
     [("edge view", view(1, 2)), ("node view", view(2, 4))]
 }
 
-/// One threshold of a sweep: a budget where the planner's choice changes. A cell runs
-/// at it when `at`, and one byte below it, refused, when `below`.
-fn threshold(name: String, role: &str, bytes: u64, below: bool, at: bool) -> Value {
-    json!({"name": name, "role": role, "bytes": bytes, "below": below, "at": at})
+/// One threshold of a sweep: a budget where the planner's choice changes, with the plan
+/// there. A cell runs at it when `at`, and one byte below it, refused, when `below`.
+fn threshold(name: String, role: &str, q: &Point, below: bool, at: bool) -> Value {
+    json!({"name": name, "role": role, "bytes": q.budget, "below": below, "at": at,
+           "regime": regime_name(q.regime), "threads": q.threads})
+}
+
+/// The forced regime of `r`.
+fn forced(r: Regime) -> Forced {
+    match r {
+        Regime::InMemory => Forced::InMemory,
+        Regime::Mapped => Forced::Mapped,
+        Regime::Streamed => Forced::Streamed,
+    }
 }
 
 /// Plans `op` on `graph` at budgets 1% apart, from the smallest that fits to twice the
@@ -609,11 +619,13 @@ fn threshold(name: String, role: &str, bytes: u64, below: bool, at: bool) -> Val
 /// budget and the bytes it reads do not grow. With `limited`, each budget is planned as
 /// a cell's process sees it under a memory limit of the budget plus `limited` bytes.
 ///
-/// Returns the smallest budget, the in-memory need, the switches of regime or thread
-/// count, and the thresholds: the smallest budget of the chosen plan and of each regime
-/// forced, each checked to be exact (it fits, one byte less does not), the exact budget
-/// of each switch of regime, and the budget where the plan first takes its most
-/// threads. Checks too that a view needs no more than its parent: no larger smallest
+/// Returns the smallest budget, the in-memory need and the thresholds, each with the
+/// plan there: the smallest budget of the chosen plan and of each regime forced, each
+/// checked to be exact (it fits, one byte less does not); of each regime the chosen plan
+/// changes to, the change on the fewest threads and the one on the most, each found to
+/// the byte and checked to be where the named plan starts; and at the change into memory
+/// on the most threads, the in-memory plan and the regime it changes from, both forced.
+/// Checks too that a view's estimate needs no more than its parent's: no larger smallest
 /// budget, and it fits at every budget where its parent fits. Returns every violation,
 /// and as findings the steps where the thread count falls.
 ///
@@ -678,15 +690,13 @@ pub fn sweep(
     if let Some(what) = p.inexact(smallest, None) {
         violations.push(json!({"from": smallest, "to": smallest, "what": what}));
     }
-    let most = points.iter().filter(|q| q.fits).map(|q| q.threads).max();
-    // Where the chosen plan changes regime or first takes its most threads, with the plan
-    // there; its smallest budget first.
-    let mut changes: Vec<(u64, Point)> =
-        points.first().map(|&q| (smallest, q)).into_iter().collect();
-    let mut switches = Vec::new();
+    // Every change of the chosen plan, to the byte, with the plan below it and the plan at
+    // it. Where one thread's step is under the 1% between two points, the changes between
+    // them are found one after the other.
+    let mut changes: Vec<(Point, Point)> = Vec::new();
     let mut findings = Vec::new();
     for w in points.windows(2) {
-        let (a, z) = (w[0], w[1]);
+        let (mut a, z) = (w[0], w[1]);
         let mut bad =
             |what: &str| violations.push(json!({"from": a.budget, "to": z.budget, "what": what}));
         if a.fits && !z.fits {
@@ -699,30 +709,39 @@ pub fn sweep(
         if a.fits && z.fits && z.read > a.read {
             bad("the bytes read grow with the budget");
         }
-        if a.choice() == z.choice() {
-            continue;
+        while a.choice() != z.choice() {
+            let Some(q) = p.point(p.change(a, z)) else {
+                break;
+            };
+            changes.push((a, q));
+            a = q;
         }
-        let at = p.change(a, z);
-        if z.fits && (a.regime != z.regime || (Some(z.threads) == most && a.threads != z.threads)) {
-            changes.push((at, z));
-        }
-        switches.push(json!({
-            "below": a.budget,
-            "above": z.budget,
-            "at": at,
-            "from": {"regime": regime_name(a.regime), "threads": a.threads, "fits": a.fits},
-            "to": {"regime": regime_name(z.regime), "threads": z.threads, "fits": z.fits},
-        }));
     }
-    // Of each regime, the change to it on the fewest threads and the one on the most:
-    // between them the plans differ in their thread count only, whose part of the
-    // estimate grows by the same bytes with each thread.
-    let mut chosen: Vec<(u64, Point)> = Vec::new();
+    let most = points
+        .iter()
+        .chain(changes.iter().map(|c| &c.1))
+        .filter(|q| q.fits)
+        .map(|q| q.threads)
+        .max();
+    // Where the chosen plan changes regime or first takes its most threads; its smallest
+    // budget first. Of each regime, the change to it on the fewest threads and the one on
+    // the most: between them the plans differ in their thread count only, whose part of
+    // the estimate grows by the same bytes with each thread.
+    let candidates: Vec<Point> = points
+        .first()
+        .copied()
+        .into_iter()
+        .chain(changes.iter().filter_map(|&(below, q)| {
+            let more = Some(q.threads) == most && below.threads != q.threads;
+            (q.fits && (below.regime != q.regime || more)).then_some(q)
+        }))
+        .collect();
+    let mut chosen: Vec<Point> = Vec::new();
     for r in [Regime::InMemory, Regime::Mapped, Regime::Streamed] {
-        let of = || changes.iter().copied().filter(|c| c.1.regime == r);
+        let of = || candidates.iter().copied().filter(|q| q.regime == r);
         let ends = [
-            of().min_by_key(|c| (c.1.threads, c.0)),
-            of().max_by_key(|c| (c.1.threads, std::cmp::Reverse(c.0))),
+            of().min_by_key(|q| (q.threads, q.budget)),
+            of().max_by_key(|q| (q.threads, std::cmp::Reverse(q.budget))),
         ];
         for end in ends.into_iter().flatten() {
             if !chosen.contains(&end) {
@@ -730,48 +749,80 @@ pub fn sweep(
             }
         }
     }
-    chosen.sort_by_key(|c| c.0);
-    let mut thresholds: Vec<Value> = chosen
-        .iter()
-        .map(|&(at, q)| {
-            let name = if at == smallest {
-                "smallest".to_owned()
-            } else {
-                format!("{} on {} threads", regime_name(q.regime), q.threads)
-            };
-            threshold(name, "chosen", at, at == smallest, true)
+    chosen.sort_by_key(|q| q.budget);
+    let mut thresholds = Vec::new();
+    for q in &chosen {
+        let name = if q.budget == smallest {
+            "smallest".to_owned()
+        } else {
+            format!("{} on {} threads", regime_name(q.regime), q.threads)
+        };
+        let at_smallest = q.budget == smallest;
+        thresholds.push(threshold(name, "chosen", q, at_smallest, true));
+        // The plan at a threshold is the one it names; one byte below, another.
+        let named = |b: u64| p.point(b).is_some_and(|o| o.choice() == q.choice());
+        if !named(q.budget) || (!at_smallest && named(q.budget - 1)) {
+            violations.push(json!({"from": q.budget - 1, "to": q.budget,
+                "what": "the plan at a threshold is not the one it names, or is one byte below"}));
+        }
+    }
+    let forced_point = |r: Forced, budget: u64| {
+        let plan = p.plan(&g.facts, budget, Some(r))?;
+        Some(Point {
+            budget,
+            fits: plan.fits(),
+            regime: r.regime(),
+            threads: plan.threads().get(),
+            peak: plan.peak_bytes(),
+            read: 0,
         })
-        .collect();
-    let mut forced = serde_json::Map::new();
+    };
     for r in [Forced::InMemory, Forced::Mapped, Forced::Streamed] {
         let name = regime_name(r.regime());
-        let value = match p.smallest(&g.facts, Some(r)) {
-            Ok(s) if s <= ceiling => {
-                if let Some(what) = p.inexact(s, Some(r)) {
-                    let what = format!("{what} ({name} forced)");
-                    violations.push(json!({"from": s, "to": s, "what": what}));
-                }
-                // A chosen threshold at the same budget in this regime runs the same plan.
-                let same = chosen
-                    .iter()
-                    .any(|&(at, q)| at == s && q.regime == r.regime());
-                let role = format!("forced:{name}");
-                thresholds.push(threshold("smallest".into(), &role, s, true, !same));
-                json!(s)
-            }
-            Ok(s) => json!({"smallest_budget_bytes": s, "beyond_machine": true}),
-            Err(refusal) => refusal,
+        let Some(s) = p.smallest(&g.facts, Some(r)).ok().filter(|&s| s <= ceiling) else {
+            continue;
         };
-        forced.insert(name.to_owned(), value);
+        if let Some(what) = p.inexact(s, Some(r)) {
+            let what = format!("{what} ({name} forced)");
+            violations.push(json!({"from": s, "to": s, "what": what}));
+        }
+        // A chosen threshold at the same budget in this regime runs the same plan.
+        let same = chosen
+            .iter()
+            .any(|q| q.budget == s && q.regime == r.regime());
+        if let Some(q) = forced_point(r, s) {
+            let role = format!("forced:{name}");
+            thresholds.push(threshold("smallest".into(), &role, &q, true, !same));
+        }
+    }
+    // At the change into memory on the most threads, the regime it changes from runs at
+    // the largest budget the planner gives it, where a stream's readers have their widest
+    // window; and the in-memory plan, forced, since a process's own memory decides which
+    // of the two the chosen plan is.
+    let into_memory = changes
+        .iter()
+        .filter(|(below, q)| q.fits && q.regime == Regime::InMemory && below.regime != q.regime)
+        .max_by_key(|(_, q)| (q.threads, std::cmp::Reverse(q.budget)));
+    if let Some(&(below, q)) = into_memory {
+        for r in [Forced::InMemory, forced(below.regime)] {
+            if let Some(f) = forced_point(r, q.budget) {
+                let name = format!("into memory on {} threads", q.threads);
+                let role = format!("forced:{}", regime_name(r.regime()));
+                thresholds.push(threshold(name, &role, &f, false, true));
+            }
+        }
     }
     for q in points.iter().filter(|q| q.fits && q.peak > q.budget) {
         violations.push(json!({"from": q.budget, "to": q.budget, "what": "the estimated peak is above the budget"}));
     }
     let mut view_violations = Vec::new();
     for (name, v) in views(&g.facts) {
-        if let Some(s) = p.smallest(&v, None).ok().filter(|&s| s > smallest) {
-            view_violations.push(json!({"view": name, "from": smallest, "to": s,
-                "what": "its smallest budget is above its parent's"}));
+        match p.smallest(&v, None) {
+            Ok(s) if s > smallest => view_violations.push(json!({"view": name,
+                "from": smallest, "to": s, "what": "its smallest budget is above its parent's"})),
+            Ok(_) => {}
+            Err(refusal) => view_violations.push(json!({"view": name, "from": smallest,
+                "to": null, "what": format!("it names no smallest budget: {refusal}")})),
         }
         if let Some(q) = points
             .iter()
@@ -785,8 +836,6 @@ pub fn sweep(
     record["in_memory_bytes"] = json!(in_memory);
     record["machine_bytes"] = json!(g.machine.memory.map(|m| m.total()));
     record["steps"] = json!(points.len());
-    record["switches"] = json!(switches);
-    record["forced"] = Value::Object(forced);
     record["thresholds"] = json!(thresholds);
     record["violations"] = json!(violations);
     record["view_violations"] = json!(view_violations);

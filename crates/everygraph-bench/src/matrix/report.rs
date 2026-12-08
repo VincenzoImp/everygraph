@@ -8,8 +8,8 @@
 //!   a smallest budget, and that budget then runs; one byte below a threshold of the
 //!   sweep the cell is refused and names that threshold, and at a threshold it runs; one
 //!   result hash per graph and operation across budgets, thread counts, regimes, read
-//!   modes and machines; the estimates of a sweep monotone in the budget, and a view
-//!   never needing more than its parent; the process's peak, as the operating system
+//!   modes and machines; the estimates of a sweep monotone in the budget, and a view's
+//!   estimate never needing more than its parent's; the process's peak, as the operating system
 //!   counts it, not above the budget (the part the budget covers: anonymous on Linux, the
 //!   footprint on macOS).
 //!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
@@ -360,7 +360,10 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
         );
         for (guarantee, list) in [
             ("estimates monotone in the budget", "violations"),
-            ("a view never above its parent", "view_violations"),
+            (
+                "a view's estimate never above its parent's",
+                "view_violations",
+            ),
         ] {
             let Some(found) = r["sweep"][list].as_array() else {
                 continue;
@@ -384,6 +387,34 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
         }
     }
     (checked, broken.into_iter().collect())
+}
+
+/// The cells at a threshold that ran another plan than the threshold's: the process
+/// planned with another share of its limit than the sweep's (ADR 0030, "The
+/// thresholds"). Each still checked the guarantees at that budget.
+#[must_use]
+pub fn other_plans(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .filter(|r| {
+            r["kind"] == "cell" && status(r) == "ok" && r["matrix"]["threshold_regime"].is_string()
+        })
+        .filter(|r| {
+            r["cell"]["regime"] != r["matrix"]["threshold_regime"]
+                || r["cell"]["threads"] != r["matrix"]["threshold_threads"]
+        })
+        .map(|r| {
+            format!(
+                "{} {} ({}): ran {} on {} threads, the threshold's is {} on {}",
+                cell_key(r),
+                r["role"].as_str().unwrap_or(""),
+                r["matrix"]["threshold"].as_str().unwrap_or("?"),
+                r["cell"]["regime"].as_str().unwrap_or("?"),
+                r["cell"]["threads"],
+                r["matrix"]["threshold_regime"].as_str().unwrap_or("?"),
+                r["matrix"]["threshold_threads"],
+            )
+        })
+        .collect()
 }
 
 /// Whether a row is timed: a row of a thresholds subset runs once and checks
@@ -716,6 +747,31 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
             "| {guarantee} | {n} | {} | {} |",
             of.clone().count(),
             of.filter(|b| b.known.is_some()).count()
+        );
+    }
+    let at = rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && r["matrix"]["threshold_regime"].is_string())
+        .count();
+    let other = other_plans(rows);
+    let skipped: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "skipped").collect();
+    let _ = writeln!(
+        out,
+        "\n{} of {at} cells at a threshold ran another plan than the threshold's; {} cells were not run, above the run's limit.\n",
+        other.len(),
+        skipped.len()
+    );
+    for o in &other {
+        let _ = writeln!(out, "- another plan: {o}");
+    }
+    for r in &skipped {
+        let _ = writeln!(
+            out,
+            "- not run: {} {} ({}): {}",
+            cell_key(r),
+            r["role"].as_str().unwrap_or(""),
+            r["matrix"]["threshold"].as_str().unwrap_or("?"),
+            r["why"].as_str().unwrap_or("?")
         );
     }
     let _ = writeln!(out);
