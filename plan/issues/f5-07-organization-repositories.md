@@ -29,6 +29,13 @@ user: the website, the benchmark, and a gallery of graphs if the site needs one.
   db-benchmark are repositories of their own; DuckDB keeps only its regression benchmarks
   in the engine repository.
 
+- Package names: `everygraph` is held as 0.0.0 on PyPI, crates.io and npm by the owner's
+  account. Practice (DuckDB, Polars, Pydantic): the owner stays an owner and the
+  organization becomes a co-owner; publishing goes through trusted publishers bound to the
+  organization's release workflow, with no stored token; two human owners once a second
+  trusted person exists (D-20). A PyPI Organization needs PyPI's approval, which can take
+  weeks: ask early.
+
 **Acceptance criteria**
 - [ ] The move is announced in `docs/STATE.md` one session before it is made; the coordinator
   runs it with the owner's token (scopes `repo`, `workflow`, `read:org`; admin of
@@ -38,5 +45,11 @@ user: the website, the benchmark, and a gallery of graphs if the site needs one.
 - [ ] The repository is in `everygraph-org`, its runs green, `main` protected as before
 - [ ] Each other repository starts with its job written in its README, a link from this
   repository, and its own session of work; none starts before it has a user
+
+- [ ] The registries name the organization beside the owner: the npm organization
+  `@everygraph` with write access to `everygraph`; on crates.io the team
+  `github:everygraph-org:maintainers` as co-owner; on PyPI the project in the PyPI
+  Organization `everygraph`; trusted publishers on all three; two-factor authentication on
+  every account (the owner's hands; the coordinator gives the exact steps)
 
 **Depends on** nothing.
