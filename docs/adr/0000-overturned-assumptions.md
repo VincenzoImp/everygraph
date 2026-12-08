@@ -27,23 +27,23 @@ new measurement that answers the evidence recorded here, and an ADR.
 **1. FST dictionary** (FINDINGS § F1; shared machine; 65 M keys; FST built with one thread
 after a 4-thread sort):
 - 20-byte binary random keys (Ethereum addresses as bytes): FST 2.48 GB = 1.91× the raw key
-  bytes, built in 113 s (`lab/f1-query/results/dict_fst_ethbin_65000000_t4.json`).
-- 42-byte hex text keys: 1.03× raw, 201 s (`lab/f1-query/results/dict_fst_eth_65000000_t4.json`).
+  bytes, built in 113 s (`9f0476a5d069:lab/f1-query/results/dict_fst_ethbin_65000000_t4.json`).
+- 42-byte hex text keys: 1.03× raw, 201 s (`9f0476a5d069:lab/f1-query/results/dict_fst_eth_65000000_t4.json`).
 - Against it, the minimal perfect hash on the same 65 M hex keys: 2.61 bits/key, built in
   2.1 s at 32 threads, 3.5 s with the key store
-  (`lab/f1-query/results/dict_mphf_eth_65000000_t32.json`).
+  (`9f0476a5d069:lab/f1-query/results/dict_mphf_eth_65000000_t32.json`).
 - Caveat kept on purpose: on URL-like string keys the FST was the smallest form measured,
-  0.28× raw (`lab/f1-query/results/dict_fst_user_65000000_t4.json`). The FST is rejected as
+  0.28× raw (`9f0476a5d069:lab/f1-query/results/dict_fst_user_65000000_t4.json`). The FST is rejected as
   the *default* (random keys, single-threaded build), not as a possible prefix index.
 
 **2. Raw by default** (FINDINGS § C, which says this result "overturns the 'raw by default,
 compressed when it does not fit' plan"; shared machine):
 - Delta + Stream VByte stores social graphs in 16.1–16.7 bits/edge against 32.8–33.1 raw
-  (`lab/c-compression/results/bakeoff.jsonl`, orkut and twitter-sym, 32 threads).
+  (`9f0476a5d069:lab/c-compression/results/bakeoff.jsonl`, orkut and twitter-sym, 32 threads).
 - At 32 threads it scans twitter-sym faster than raw: 21,688 vs 13,623 M edges/s (same file).
 - Under an 8 GB memory cap, twitter-sym, 6 threads: the compressed form (4.84 GB) stays
   resident and re-scans at 6,437 M edges/s; raw (9.95 GB) is re-read from disk at 1,232 M
-  edges/s — 5.2× (`lab/c-compression/results/dev6_cold8g.jsonl`).
+  edges/s — 5.2× (`9f0476a5d069:lab/c-compression/results/dev6_cold8g.jsonl`).
 - Not settled by this: raw PageRank was 2× faster on orkut (0.026 vs 0.051 s per
   iteration, 32 threads, `bakeoff.jsonl`), and no other kernel was run on the compressed
   form. *Settled 2026-11-25 by #118 (ADR 0004, "Result of #118"):* not reproduced — with batched

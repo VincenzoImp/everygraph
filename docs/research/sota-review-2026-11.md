@@ -56,7 +56,7 @@ D1–D25.
 | 5 | D14 and views: the sub-round count depends on `n`; draws use stored ids | `everygraph-community/src/level.rs` [C] |
 | 6 | D14 and reordered files: `compact --order` changes communities | as above [C] |
 | 7 | D14 and map history: super-level hysteresis between 56 and 72 | ADR 0016 [C] |
-| 8 | Quality cost of determinism undeclared (about 1 point of modularity on orkut) | `lab/m1-04-det-leiden-scaling/README.md` finding 7 [R] |
+| 8 | Quality cost of determinism undeclared (about 1 point of modularity on orkut) | `9f0476a5d069:lab/m1-04-det-leiden-scaling/README.md` finding 7 [R] |
 | 9 | Reference runs do not check outputs | `bench/specs/references.toml`, PR #250 [C] |
 | 10 | A "warm" benchmark under a limit smaller than the graph | `friendster-ooc` in `bench/specs/kernels.toml` [C]; no official result affected |
 | 11 | ADR 0029's `MADV_RANDOM` rule never fires; `NVME_BYTES_PER_SECOND = 3.9e9` is a PageRank throughput, not the drive's 7.07 GB/s | planner in PR #249 [C]; `bench/results/io/20261125T205022Z-21498df39590.jsonl` |

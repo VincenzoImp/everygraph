@@ -42,7 +42,7 @@ not serve both: its parents have up to hundreds of thousands of children (eviden
 
 Measured by #19 (FINDINGS § M1-05). Official rows are in `bench/results/hierarchy-shaping/`. The other records are
 exploratory-deterministic (shared machine, deterministic metrics) under
-`lab/m1-05-hierarchy-shaping/results/`.
+`9f0476a5d069:lab/m1-05-hierarchy-shaping/results/`.
 - **Fan-out** is at most 64. Parents with 4–64 children:
   - Friendster: 99.7% (official, `20261125T221248Z-4efe4bc4defe.jsonl` row 7);
   - lj, orkut, web-google, roadnet-ca: 90.7–99.9%.
@@ -150,10 +150,10 @@ Idle, 16 threads, async Leiden unless noted (FINDINGS § B2 "Hierarchy for the m
   modularity from 0.7494 to 0.7260 on lj (2.3 points) and from 0.6795 to 0.6297 on orkut
   (5.0 points). Fan-out is ≤ 64 on all but the top one or two levels (lj top level: max
   1,477 children); median fan-out is only 1–3 on most levels.
-- **The map shows the failure** (FINDINGS § E; shared; `lab/e-map/REPORT.md`): the layout
+- **The map shows the failure** (FINDINGS § E; shared; `9f0476a5d069:lab/e-map/REPORT.md`): the layout
   had to invent derived regions (identical "627 nodes" bubbles) and the top levels are
   star-shaped. A fallback hierarchy made the layout's median edge-length ratio 3× worse
-  (`lab/e-map/results/eval_lj_hcl_lpfallback.json`): hierarchy quality matters more than
+  (`9f0476a5d069:lab/e-map/results/eval_lj_hcl_lpfallback.json`): hierarchy quality matters more than
   layout tuning.
 - **Friendster, 2026-11-25** (#15, FINDINGS § M1-01; idle; Louvain async, 1 iteration,
   f32 weights, 32 threads;

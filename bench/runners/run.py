@@ -48,7 +48,7 @@ import time
 
 import numpy as np
 
-QUERY_SEED = 42  # the lab's query set (lab/f2-python/scripts/engines/make_queries.py)
+QUERY_SEED = 42  # the lab's query set (9f0476a5d069:lab/f2-python/scripts/engines/make_queries.py)
 
 
 # ----------------------------------------------------------------------------- input
@@ -333,7 +333,7 @@ def duckdb(task, csr, args):
 
     tasks = {
         "ingest": ("DuckDB SQL: read_csv -> dense ids (row_number) -> symmetric, deduplicated, sorted (src, dst) "
-                   "-> Parquet ZSTD (lab/a-baselines/duck_ingest.py)", ingest),
+                   "-> Parquet ZSTD (9f0476a5d069:lab/a-baselines/duck_ingest.py)", ingest),
     }
     return ddb.__version__, 0.0, tasks, f"text edge list {args.input}; memory_limit {args.memory_limit}", {}
 
@@ -539,8 +539,8 @@ def ldbc_csr(dataset, out):
 
 def convert(csr, kind, out):
     """`mtx`: MatrixMarket 'pattern symmetric', each edge once, 1-based (as
-    lab/a-baselines/csr2mtx.py, for GVE). `edges`: "u v" lines, each edge once, 0-based
-    (for igraph and rustworkx, as lab/f2-python). `sg`, `wsg`: GAP's (above), `wsg`
+    9f0476a5d069:lab/a-baselines/csr2mtx.py, for GVE). `edges`: "u v" lines, each edge once, 0-based
+    (for igraph and rustworkx, as 9f0476a5d069:lab/f2-python). `sg`, `wsg`: GAP's (above), `wsg`
     with entry costs (bench/specs/kernels.toml); `wsg-sym` and `wsg-sym64` with pair costs,
     int32 or f64 (for a GAP built with WeightT = double)."""
     kinds = {"sg": (None, False), "wsg": ("int32", False), "wsg-sym": ("int32", True), "wsg-sym64": ("f64", True)}

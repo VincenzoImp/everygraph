@@ -9,7 +9,7 @@ and result formats.
 |---|---|---|
 | `specs/*.toml` | Benchmark specs: what to run, on what, under which limits | yes |
 | `results/<spec>/<timestamp>-<revision>.jsonl` | Rows of **official** runs; [`results/README.md`](results/README.md) says how they are named and read | yes: every number quoted in a document cites one of these files |
-| `results/<spec>/<timestamp>-<revision>.program.jsonl` | What the program under test logged during an official run, collected next to its rows (`lab/m1-02-ooc-leiden/collect_program.py`) | yes |
+| `results/<spec>/<timestamp>-<revision>.program.jsonl` | What the program under test logged during an official run, collected next to its rows (`9f0476a5d069:lab/m1-02-ooc-leiden/collect_program.py`) | yes |
 | `results/<spec>/exploratory/…` | Exploratory rows that a pull request, an issue or an ADR cites as evidence | yes, only the cited ones |
 | `exploratory/<spec>/…` | Rows of exploratory runs | no (ignored) |
 | `matrix.toml` | The validation matrix: its subsets, machine shapes and graphs ([below](#the-validation-matrix)) | yes |
@@ -38,7 +38,7 @@ were deleted together, the last commit that holds them is
 | `headline` | the first lab's `glab` (`79446ebc88b2:lab/b1-core`): ingest, in-RAM kernels, larger than RAM | `build`, `kernels`, `components-kcore`, `semi-external` and `references` measure the product |
 | `tracer` | text to a map on Friendster through `glab`, `b2` and `gmap` (#15) | the map pipeline in the product is F4 (#458) |
 | `det-leiden` | the sub-round rule of deterministic Leiden on `b2` and `m102` (#18) | the rule is in the product; `leiden` measures it |
-| `ooc-leiden` | out-of-core Leiden in `lab/m1-02-ooc-leiden` (#16) | the product version is #60 |
+| `ooc-leiden` | out-of-core Leiden in `9f0476a5d069:lab/m1-02-ooc-leiden` (#16) | the product version is #60 |
 | `mmap-hints` | madvise hints on `gmap`, `pq`, `b2` and `m102` (#172) | ADR 0029; the product reads with `MADV_RANDOM` |
 | `hierarchy-order` | node orders against `b2` and the lab codec (#23) | BP ordering is #179 |
 | `hierarchy-shaping` | the map hierarchy in `m102` and `gmap` (#19) | the product's map hierarchy (#62); its Friendster run is #280 |

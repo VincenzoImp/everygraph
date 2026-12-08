@@ -20,7 +20,7 @@ with native loading. The backend was moved after v0.1 by an approved design choi
 ## Evidence
 
 From the backend prototype (FINDINGS § F2; shared machine; lj; 3 Rayon threads;
-`lab/f2-python/results/goalC_lj_dev.json`):
+`9f0476a5d069:lab/f2-python/results/goalC_lj_dev.json`):
 - **On an existing `nx.Graph`, conversion dominates**: converting took 23.4 s. PageRank
   (tol 1e-10) 61.5 s in NetworkX vs 30.4 s through the backend including conversion
   (2.0×); components 14.5 s vs 15.8 s including conversion (0.92× — slower).

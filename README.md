@@ -103,7 +103,7 @@ order; [docs/STATE.md](docs/STATE.md) has the current work.
 ![A map of com-Orkut, drawn by the lab prototype](docs/img/map-overview-orkut.png)
 
 <sub>com-Orkut (3,072,441 nodes, 117,185,083 edges) in the lab prototype's viewer
-(`lab/e-map`). Each circle is a community. This is research code, not the product's
+(`9f0476a5d069:lab/e-map`). Each circle is a community. This is research code, not the product's
 map.</sub>
 
 ## Build and test

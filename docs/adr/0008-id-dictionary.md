@@ -20,21 +20,21 @@ optional front-coded index gives prefix search. No FST by default (ADR 0000).
 
 From the identifier experiment (FINDINGS § F1; shared machine):
 - **MPHF at 500 M keys** (20-byte binary keys, 32 threads;
-  `lab/f1-query/results/dict_mphf_ethbin_500000000_t32.json`): MPHF built in 10.8 s; the
+  `9f0476a5d069:lab/f1-query/results/dict_mphf_ethbin_500000000_t32.json`): MPHF built in 10.8 s; the
   whole dictionary with its key store in 19.4 s; 2.61 bits/key (163 MB); warm forward
   lookup p50 0.56 µs; batch mapping in the ingest test 132 M lookups/s, unverified
   (FINDINGS § F1).
 - **FST at 65 M keys** (single-threaded build): 1.91× the raw key bytes on random binary
   keys (113 s), 1.03× on hex text (201 s), 0.28× on URL-like keys (53 s)
-  (`lab/f1-query/results/dict_fst_ethbin_65000000_t4.json`,
-  `lab/f1-query/results/dict_fst_eth_65000000_t4.json`,
-  `lab/f1-query/results/dict_fst_user_65000000_t4.json`). The FST is the smallest form on
+  (`9f0476a5d069:lab/f1-query/results/dict_fst_ethbin_65000000_t4.json`,
+  `9f0476a5d069:lab/f1-query/results/dict_fst_eth_65000000_t4.json`,
+  `9f0476a5d069:lab/f1-query/results/dict_fst_user_65000000_t4.json`). The FST is the smallest form on
   URL-like keys; it loses on random keys and on build time.
 - **Front-coded sorted blocks**: prefix search in about 3 µs at 18 bytes/key on URL-like
-  keys (FINDINGS § F1; `lab/f1-query/results/dict_fc_user_65000000_t4.json`).
+  keys (FINDINGS § F1; `9f0476a5d069:lab/f1-query/results/dict_fc_user_65000000_t4.json`).
 - **First dedupe pass**: about 15 M keys/s, which is about 4 minutes for 3.6 B endpoints —
   an extrapolation, not a measurement (FINDINGS § F1;
-  `lab/f1-query/results/dict_dedupe_eth_65000000_t32.json`). Spilling was not tested.
+  `9f0476a5d069:lab/f1-query/results/dict_dedupe_eth_65000000_t32.json`). Spilling was not tested.
 - **Integer keys through a rank bitmap**: not measured in the lab.
 
 ## Consequences
@@ -108,7 +108,7 @@ Consequences:
 
 Evidence (exploratory, shared machine, not to be quoted as performance): 2.61 bits per
 key for the hash function at 2 M, 65 M and 500 M keys, as the lab's `ptr_hash` (2.61,
-`lab/f1-query/results/dict_mphf_eth_65000000_t32.json`); 24.33 bytes per key for 20-byte
+`9f0476a5d069:lab/f1-query/results/dict_mphf_eth_65000000_t32.json`); 24.33 bytes per key for 20-byte
 keys in the split layout, the figure #34 expected; a single-thread solver speed of
 5.69 M keys/s on parts of 2^15 keys in the review (the lab's crate: about 1.45 M keys/s
 per thread at 32 threads, whole build).

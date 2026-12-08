@@ -12,8 +12,8 @@ Checks:
   4. The index in docs/adr/README.md links every ADR, with the status the ADR states.
   5. Every #N cited in docs/adr/ is an issue in plan/published.json.
   6. Every lab/... path cited in docs/adr/ exists in the repository. A path pinned to a
-     commit (`REV:lab/...`, git's revision syntax, for deleted lab code) is checked at that
-     commit when the clone has it.
+     commit (`REV:lab/...`, git's revision syntax, for deleted lab code and results) is
+     checked at that commit when the clone has it; a glob matches a file at that commit.
   7. With --github only: no closed issue is cited in an ADR's "Closed by" section, in the
      "Closed by" column of the index, or in the status cell of a DESIGN.md decision row:
      those name the work still to do.
@@ -31,6 +31,7 @@ Exit status 0 when every check passes, 1 otherwise.
 """
 
 import argparse
+import fnmatch
 import glob
 import json
 import pathlib
@@ -47,7 +48,7 @@ STATUS_LINE = re.compile(r"^- \*\*Status:\*\* (.+?)\s*$", re.M)
 ISSUE_REF = re.compile(r"(?<![\w/&#])#(\d+)\b")
 DECISION_LINE = re.compile(r"^- \*\*Decision:\*\* (?:D(\d+)\b|promise [1-3]\b|§ ?\d).*$", re.M)
 LAB_PATH = re.compile(r"(?<![\w/.:-])lab/[A-Za-z0-9_.*/-]+")
-PINNED_LAB_PATH = re.compile(r"(?<![\w/.:-])([0-9a-f]{7,40}):(lab/[A-Za-z0-9_./-]+)")
+PINNED_LAB_PATH = re.compile(r"(?<![\w/.:-])([0-9a-f]{7,40}):(lab/[A-Za-z0-9_.*/-]+)")
 
 
 def sections(text):
@@ -181,17 +182,25 @@ def check(root, closed=None):
         hits = glob.glob(str(root / path)) if "*" in path else [p for p in [root / path] if p.exists()]
         if not hits:
             errors.append(f"{name}: cited path {path} does not exist")
+    def git(*args):
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
     for name, rev, raw in pinned:
         path = raw.rstrip(".,;:/")
-        def git(*args):
-            return subprocess.run(["git", "-C", str(root), *args], capture_output=True).returncode == 0
-        if git("cat-file", "-e", f"{rev}^{{commit}}") and not git("cat-file", "-e", f"{rev}:{path}"):
+        if git("cat-file", "-e", f"{rev}^{{commit}}").returncode:
+            continue  # a shallow clone without the commit
+        if "*" in path:
+            names = git("ls-tree", "-r", "--name-only", rev, "--",
+                        path.split("*")[0].rsplit("/", 1)[0]).stdout.split()
+            found = any(fnmatch.fnmatchcase(n, path) for n in names)
+        else:
+            found = not git("cat-file", "-e", f"{rev}:{path}").returncode
+        if not found:
             errors.append(f"{name}: cited path {path} does not exist at commit {rev}")
 
     linked = len(re.findall(r"^\| \[D\d+\]\(adr/", design, re.M))
     summary = (f"{len(files)} ADRs, {linked} decision rows linked from DESIGN.md, "
                f"{len(index)} index entries, {len(issue_refs)} issue references, "
-               f"{len(lab_paths)} lab paths, "
+               f"{len(lab_paths)} lab paths, {len(pinned)} pinned lab paths, "
                + (f"{len(closed)} closed issues" if closed is not None else "the tree only"))
     return errors, summary
 

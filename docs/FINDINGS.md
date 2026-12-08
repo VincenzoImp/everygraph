@@ -48,7 +48,7 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § Memory and native I/O | What set the allocator, page backend, reserve, maps and direct reads of `everygraph-core` and `everygraph-io` | shared; exploratory |
 
 A new experiment adds a section at the end and a row here. Lab experiments without a
-section are reported in their own README (`lab/README.md` lists them).
+section are reported in their own README, in git at `9f0476a5d069:lab/<dir>/README.md`.
 
 ---
 
@@ -124,7 +124,7 @@ section are reported in their own README (`lab/README.md` lists them).
   optimizing tier forced.
 - **V8 tiering trap:** a kernel executed as one long call stays in the baseline compiler
   (4.6× slower: 25.3 s vs 5.5 s with the optimizing tier forced; lj, PageRank, 1 thread,
-  `lab/g-wasm/results/chromium.jsonl`; 25.3 s against native 2.81 s is 9.0×, which mixes
+  `9f0476a5d069:lab/g-wasm/results/chromium.jsonl`; 25.3 s against native 2.81 s is 9.0×, which mixes
   tiering with wasm-vs-native). Kernels must be many short calls;
   ship only the threaded build.
 - **Ceilings:** 4 GiB linear memory *and* no single allocation above 2 GiB. Two-pass build
@@ -160,7 +160,7 @@ Query bar on lj, 3 threads, warm (answers cross-checked against igraph):
   (4M-row result → table in 0.5–4.4 ms). GIL released; Python = native speed. One abi3
   wheel for CPython 3.10–3.14 (about 525 KB — estimate, not in a result file; free-threaded
   builds need separate wheels). Per-call cost 28–40 ns for an empty method call
-  (`lab/f2-python/results/goalB_lj_dev.json`, `goalB_lj_t32.json`): the API must be
+  (`9f0476a5d069:lab/f2-python/results/goalB_lj_dev.json`, `goalB_lj_t32.json`): the API must be
   bulk/columnar.
 - **NetworkX backend (~200 lines):** dispatch, fallback and zero-code-change routing work.
   On an existing `nx.Graph`, conversion dominates: lj PageRank 2.0× including conversion
@@ -168,7 +168,7 @@ Query bar on lj, 3 threads, warm (answers cross-checked against igraph):
   121× kernel-only (an earlier upper bound of 177× is not in the result file). With native
   loading (graph read by the engine, not converted), kernel time only: PageRank 15.6× at
   tol 1e-10 and 70× at the default tolerance, components 24–53×; with loading included,
-  9.0× and 5.9× (`lab/f2-python/results/goalC_lj_dev.json`, 3 threads). Semantic traps: PageRank `tol` scaled by N, default
+  9.0× and 5.9× (`9f0476a5d069:lab/f2-python/results/goalC_lj_dev.json`, 3 threads). Semantic traps: PageRank `tol` scaled by N, default
   `weight="weight"`, arbitrary hashable labels, insertion order. Coverage needed for a
   credible claim: ~100–150 of 797 functions (2–3 months for ~60, 6–9 for ~150).
 
@@ -228,7 +228,7 @@ Query bar on lj, 3 threads, warm (answers cross-checked against igraph):
   56–115 µs; bidirectional BFS 0.3 ms (lj), 0.6 ms (orkut), 1.5 ms (twitter). p99 tails
   on hubs: up to 15 ms (2-hop) and 113 ms (path).
   *Corrected 2026-11-25:* the same `f1-query` binary re-run unchanged on the idle machine
-  (§ M1-13, `lab/m1-13-compressed/results/summary.txt` § 10, files `baseline_f1_*.json`;
+  (§ M1-13, `9f0476a5d069:lab/m1-13-compressed/results/summary.txt` § 10, files `baseline_f1_*.json`;
   lj, orkut, twitter-2010 directed, p50) is 1.5–2.8× faster on bidirectional BFS:
   0.15 ms (lj), 0.40 ms (orkut), 0.53 ms (twitter); neighbors 0.14–0.22 µs, degree
   0.10–0.11 µs, common neighbors 0.27–0.54 µs, 3-hop with 10k budget 40–53 µs. The
@@ -409,7 +409,7 @@ plain Louvain under 16 GiB again (async, 1 iteration, f32 weights, `--lowmem`, 3
 as here; this time on an idle machine and with level compaction `--min-ratio 3`) gave
 Q 0.6038 with 33,306 communities, the largest 19.8 M nodes, against 35,682 and 33.4 M here
 (`bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` row 15;
-`lab/m1-01-tracer/results/b2_louvain_plain_16G.json`;
+`9f0476a5d069:lab/m1-01-tracer/results/b2_louvain_plain_16G.json`;
 `lab/b2-leiden/results/big/friendster_louvain_semiext16g.json`). Both runs are draws from one
 distribution, not a difference of flags or limits: § M1-03 (#17). Scaled-down semi-external test (orkut,
 limit ≈ edge array): 5.6× slower; below it, 51× slower or OOM. **Semi-external community
@@ -451,7 +451,7 @@ Heavily shared machine; 32T rows are official runs under the lock, 6T rows are n
 - **Social graphs barely compress** (13.5–16.7 bits/edge whatever the codec, on orkut and
   twitter-sym; *corrected 2026-11-25:* with the same byte codec lj takes 18.1 and Friendster
   23.2 bits/edge, so "16–17 bits/edge on social graphs" does not hold in general — § M1-13,
-  `lab/m1-13-compressed/results/encode.jsonl`); Stream VByte
+  `9f0476a5d069:lab/m1-13-compressed/results/encode.jsonl`); Stream VByte
   decodes 9.1–21.9× faster than BV for ~1–2 bits more (sequential scan, 1 and 32 threads;
   5.0–5.2× on uk-2005). **Web graphs need bit-level coding or
   inter-list copying** (2.1–2.4 bits/edge); byte codecs stay ≥ 9.5.
@@ -614,7 +614,7 @@ machine. What do the headline numbers become on the default format, and when sho
 planner decode it to raw arrays?
 
 **Setup.** Code: `79446ebc88b2:lab/m1-13-compressed/` (`bench.sh`, `summarize.py`); raw
-results: `lab/m1-13-compressed/results/`;
+results: `9f0476a5d069:lab/m1-13-compressed/results/`;
 every table below is in `results/summary.txt` (section numbers given), every row in
 `results/*.jsonl`, keyed by graph, algorithm, threads and configuration.
 
@@ -927,7 +927,7 @@ revision `3e764d1`, 2026-11-25 12:26–14:36 UTC:
 that file). The gate saw a 1-minute load of 0.85 and 59.2 GiB available; other processes
 used at most 0.40 cores during any row (gate 0.5); the per-row load average of 12–32 at
 start is the run's own previous stage. Verification, screenshots, the lab tools' own
-reports and the failure logs are in `lab/m1-01-tracer/results/`; bare file names below are
+reports and the failure logs are in `9f0476a5d069:lab/m1-01-tracer/results/`; bare file names below are
 relative to it.
 
 - *Tools:* the lab binaries glued by `79446ebc88b2:lab/m1-01-tracer/tracer.py`, no new algorithms: glab
@@ -957,7 +957,7 @@ relative to it.
 | tiles and viewer, plain-Louvain chain | no input, no layout exists (rows 24, 25, 30) | no input (row 28) |
 | viewer, on the 56 GiB tile file | ok, 18.2 s, anon 1.9 GiB; first view 163,184 B in 18 requests; session 5,624,158 B in 577 requests; cold search 289,056 B in 2 requests (row 31) | – |
 
-Verification (`lab/m1-01-tracer/results/verify_friendster.json`): the three ingest outputs
+Verification (`9f0476a5d069:lab/m1-01-tracer/results/verify_friendster.json`): the three ingest outputs
 (8 GB text, 8 GB gzip, 32 GB text) are byte-identical to the reference CSR
 `data/csr/friendster`. On Friendster, byte identity between the graph in the heap and
 memory-mapped is shown for the layout only (16 GiB mmap against 56 GiB heap, same SHA-256 of
@@ -1069,12 +1069,12 @@ Repetitions: 1 for the expected-OOM cases and for tiles, 2 for communities and l
 
 ## M1-02 — out-of-core Leiden (#16; 2026-11-25, idle machine)
 
-Code `lab/m1-02-ooc-leiden`; spec `79446ebc88b2:bench/specs/ooc-leiden.toml`; official runs
+Code `9f0476a5d069:lab/m1-02-ooc-leiden`; spec `79446ebc88b2:bench/specs/ooc-leiden.toml`; official runs
 `bench/results/ooc-leiden/20261125T160906Z-e501e2cf5727.jsonl` (25 rows, revision
 e501e2c) and `…20261125T174959Z-b61036e59740.jsonl` (the same-algorithm in-RAM reference,
 6 rows, revision b61036e, which differs from e501e2c only by the review fixes), each with
 its `.program.jsonl` (per-pass phases, bytes read and written, accountant report, hashes);
-0 disturbed rows. Exploratory records in `lab/m1-02-ooc-leiden/results/`. Times below are
+0 disturbed rows. Exploratory records in `9f0476a5d069:lab/m1-02-ooc-leiden/results/`. Times below are
 medians of the counted repetitions (1–3 per case).
 
 **Setup.** Friendster, async Leiden, 1 iteration, 16 threads, f64 weights, level 0 in the
@@ -1086,8 +1086,8 @@ Reference: the same algorithm in RAM (nothing spilled, warm, `--ooc --budget-gb 
 48 GiB): 74.8 s (74.4–75.5, 3 repetitions), Q 0.6038 (0.6034–0.6055), anonymous peak
 29.0 GiB, 27.3 GB of buckets held in RAM. The member-order `--lowmem` aggregation takes
 100.1 s (2 repetitions); M1-13's default member-order aggregation took 82.0 s with no
-limit (`lab/m1-13-compressed/results/leiden_big.jsonl`) and is OOM-killed under 48 GiB
-(exit 137, `lab/m1-02-ooc-leiden/results/default_agg_oom.jsonl`, exploratory).
+limit (`9f0476a5d069:lab/m1-13-compressed/results/leiden_big.jsonl`) and is OOM-killed under 48 GiB
+(exit 137, `9f0476a5d069:lab/m1-02-ooc-leiden/results/default_agg_oom.jsonl`, exploratory).
 
 **Results**, against the same-algorithm reference (in brackets: against `--lowmem` 100.1 s
 and against M1-13's 82.0 s):
@@ -1151,8 +1151,8 @@ disk is refused with exit 5, not planned for).
 Correctness only: **these are not LDBC Benchmark Results**, and no time below is a
 measurement (shared machine, load average about 20). Code: the oracle module
 `crates/everygraph-oracle/src/ldbc/` (`everygraph-oracle ldbc`), the lab tool
-`lab/m1-20-ldbc-graphalytics` (79446ebc88b2:lab/b1-core kernels); every row is in
-`lab/m1-20-ldbc-graphalytics/results/*.json`, reproduced by its `run.sh`. Data:
+`9f0476a5d069:lab/m1-20-ldbc-graphalytics` (79446ebc88b2:lab/b1-core kernels); every row is in
+`9f0476a5d069:lab/m1-20-ldbc-graphalytics/results/*.json`, reproduced by its `run.sh`. Data:
 registry datasets `ldbc-test` (14 graphs), `ldbc-graph500-22`, `ldbc-dota-league`,
 `ldbc-com-friendster`, SHA-256 pinned. Match rules of specification v1.0.5 § 2.4: exact
 (BFS, CDLP), equivalence (WCC), `|r − s| ≤ 1e-4 |r|` (PR, LCC, SSSP). 8 threads, 8 GB
@@ -1247,7 +1247,7 @@ something, in bounded memory? **Answer: recursive sub-clustering of the partitio
 the lab layout places it.
 
 **Code and records.** Lab driver `79446ebc88b2:lab/m1-05-hierarchy-shaping/shape.py` over
-`lab/m1-02-ooc-leiden` (`m102`: deterministic Leiden, one iteration, 16 threads, f64
+`9f0476a5d069:lab/m1-02-ooc-leiden` (`m102`: deterministic Leiden, one iteration, 16 threads, f64
 weights, level 0 in the D4 compressed store). Spec `79446ebc88b2:bench/specs/hierarchy-shaping.toml`.
 - Official, Friendster (idle machine; the gate's 1-minute load was 0.73–0.74 at the start
   of each run):
@@ -1258,12 +1258,12 @@ weights, level 0 in the D4 compressed store). Spec `79446ebc88b2:bench/specs/hie
   - `bench/results/hierarchy-shaping/20261126T035728Z-157b423f2463.jsonl`: the shape
     re-run, 3 rows, all ok.
 - Exploratory-deterministic (shared machine; the metrics are deterministic, the times and
-  memory are not quotable): `lab/m1-05-hierarchy-shaping/results/harness/exploratory-quality-capfix-stability.jsonl`
+  memory are not quotable): `9f0476a5d069:lab/m1-05-hierarchy-shaping/results/harness/exploratory-quality-capfix-stability.jsonl`
   (36 rows, spec groups `quality`, `capfix` and `stability`), `results/dev/*.json`,
   `results/dev/*.stab.jsonl`, `results/independence.jsonl`, `results/stopfix.jsonl`,
   `results/determinism.jsonl`. Screenshots: git history, `02ef002c:lab/m1-05-hierarchy-shaping/results/screens/`.
 
-Paths below without a directory are under `lab/m1-05-hierarchy-shaping/results/`.
+Paths below without a directory are under `9f0476a5d069:lab/m1-05-hierarchy-shaping/results/`.
 
 **Candidates.** All build on the plain deterministic partition T, except `capin`.
 - `capin`: the cap during coarsening (cap 64, compaction 3), as produced. `capin+agg`: the
@@ -1459,7 +1459,7 @@ nodes and 64 children each, of the subcommunity kind. Modularity inside regions,
 - **Regions binned:** every unsplit leaf of the table above: lj 107 (14,064 nodes), orkut
   101 (10,415), web-google 133 (17,451), roadnet-ca 0. The largest leaf with bins is 64
   nodes on all four; without bins it is over 384 on lj.
-- **The lab layout** (`lab/e-map/gmap layout --hier DIR` on `map_bench --export DIR`)
+- **The lab layout** (`9f0476a5d069:lab/e-map/gmap layout --hier DIR` on `map_bench --export DIR`)
   derives 29 groups on lj without bins and 0 with bins.
 - **Cost:** lj 238,194 → 238,480 regions, orkut 159,629 → 159,858, web-google 56,636 →
   56,993. Parents with 4–64 children fall a little, because a bin parent of 65–192 nodes
@@ -1491,7 +1491,7 @@ uncapped communities. Lowest levels on lj: 28,847 and 53,972 children. Fixed by 
 refined communities too: 71 / 68 / 66 (exploratory-deterministic, `capfix-lj` rows,
 `capfix_lj.jsonl`). In deterministic mode the fix also changes the one-iteration capped
 run slightly: lj Q 0.7293 → 0.7291, 75 → 78 top communities.
-`lab/m1-02-ooc-leiden/results/map_identity.jsonl` (orkut, deterministic, capped) is a
+`9f0476a5d069:lab/m1-02-ooc-leiden/results/map_identity.jsonl` (orkut, deterministic, capped) is a
 measurement of the old binary.
 
 **The super level** (exploratory-deterministic; `dev/<graph>.rec.json`, `.rec-up.json`;
@@ -1532,7 +1532,7 @@ published large-graph layout, on metrics that do not depend on our own hierarchy
 on lj and on orkut. Stress on the parent's quotient graph (sota-maps challenge 1,
 candidate (a)) closes part of the global gap on orkut, but none on lj.
 
-**Records.** `lab/m1-18-layout-baseline/results/`: `runs/*.json` (what ran, limit, time,
+**Records.** `9f0476a5d069:lab/m1-18-layout-baseline/results/`: `runs/*.json` (what ran, limit, time,
 memory), `metrics/*.json` (one script, `metrics.py`, for every layout), `crosslevel_*.json`,
 `ab_lj.jsonl`, `table.md`, and the write-up `README.md`. The metrics are deterministic
 (fixed seeds). Times and memory are exploratory: the load average was 14–62. The hierarchy
@@ -1592,8 +1592,8 @@ at 24G,** before either produced a layout.
 **Every timing in this section is exploratory** (load average 1–79). Q values are lab results.
 Async results depend on thread timing, so they are reported over many runs. Code: `lab/b2-leiden`
 (new flags `--trace`, `--dump-level1`, `--order-seed`, `--heavy`, `--rollback`, `--true-stop`;
-defaults unchanged, lj 1-thread hash `4614ee3ca1c6b9b1`) and `--heavy` in `lab/m1-02-ooc-leiden`.
-Write-up and every row: `lab/m1-03-louvain-collapse/` (README, `results/*.jsonl`). At most
+defaults unchanged, lj 1-thread hash `4614ee3ca1c6b9b1`) and `--heavy` in `9f0476a5d069:lab/m1-02-ooc-leiden`.
+Write-up and every row: `9f0476a5d069:lab/m1-03-louvain-collapse/` (README, `results/*.jsonl`). At most
 16 threads; limits 16G or 24G for Friendster, 8G for the rest.
 
 **Cause: concurrent moves of a few heavy vertices on the coarse levels.** After pass 0 on
@@ -1668,8 +1668,8 @@ the deterministic branch, θ other than 0.01 and 0.001, non-social graphs.
 
 **Every time and every det/async ratio here is exploratory** (load average 15–37; other
 processes kept 3–23 cores busy). Modularity, hashes, sub-round counts, iterations and work
-do not depend on load. Write-up and rows: `lab/m1-04-det-leiden-scaling/README.md` and
-`results/` (PR #208). Code: `lab/b2-leiden` (f64 weights) and `lab/m1-02-ooc-leiden` for
+do not depend on load. Write-up and rows: `9f0476a5d069:lab/m1-04-det-leiden-scaling/README.md` and
+`results/` (PR #208). Code: `lab/b2-leiden` (f64 weights) and `9f0476a5d069:lab/m1-02-ooc-leiden` for
 Friendster; the drivers are `79446ebc88b2:lab/m1-04-det-leiden-scaling/ab.py`,
 `counts.py` and `seeds.sh`. In-process kernel time, no `fsync`, 8 GiB limit (24 GiB for
 Friendster), at most 16 threads. Ratios are medians of in-block ratios over 5 rounds.
@@ -1711,7 +1711,7 @@ was never run and is owned by #259 (m4-12-performance-pass). No per-phase profil
 ## M1-06 — connections on the map with nothing selected (#20; 2026-11-26, shared machine)
 
 **Counts and checks are load-independent; frame-time ratios are exploratory** (load 1–55,
-states interleaved in one page). Sources: `lab/m1-06-edge-rendering/results/` and PR #275,
+states interleaved in one page). Sources: `9f0476a5d069:lab/m1-06-edge-rendering/results/` and PR #275,
 which holds the commands. Graphs: lj and orkut, the lab map (cap-64 hierarchy, lab tiles).
 The design choice is in `design/DECISIONS.md` (2026-11-26, "Connections with nothing
 selected").
@@ -1746,8 +1746,8 @@ prototyped; ego-edge bytes were not measured.
 ## M1-07 — layout area and the gap between top regions (#21; 2026-11-26, shared machine)
 
 **Quality metrics and areas are deterministic; times are exploratory** (load 6–147).
-Write-up and every row: `lab/m1-07-layout-area/results/README.md` (PR #258). Code:
-`lab/e-map/gmap`; lj and orkut, the m1-18 hierarchy, 8 threads, f32 positions.
+Write-up and every row: `9f0476a5d069:lab/m1-07-layout-area/results/README.md` (PR #258). Code:
+`9f0476a5d069:lab/e-map/gmap`; lj and orkut, the m1-18 hierarchy, 8 threads, f32 positions.
 
 | Measure (lj, orkut) | `hcls` (disc packing + stress) | `cells` (power-diagram cells) | `cellsd` (cells inside bubbles) |
 |---|---|---|---|
@@ -1776,7 +1776,7 @@ regions next to each other; any idle-machine time.
 
 **Sizes, log-gap costs and modularity are load-independent; kernel ratios are
 exploratory** interleaved A/B in one process (load 25–75; A/A rows within ±7% on CPU
-time, up to 0.64 on wall time). Write-up and rows: `lab/m1-09-hierarchy-order/results/README.md`
+time, up to 0.64 on wall time). Write-up and rows: `9f0476a5d069:lab/m1-09-hierarchy-order/results/README.md`
 (PR #241). Codec: `everygraph-format` codec 0, index included. Kernels: the edge-map proof
 kernels, 16 threads.
 
@@ -1808,9 +1808,9 @@ twitter-sym; the layout half of the issue; production kernels; any idle-machine 
 
 ## M1-12 — the lab viewer without a discrete GPU (#26; 2026-11-26, shared machine)
 
-**Every time is exploratory** (load 1–55, `lab/m1-12-viewer-no-gpu/results/load.txt`):
+**Every time is exploratory** (load 1–55, `9f0476a5d069:lab/m1-12-viewer-no-gpu/results/load.txt`):
 ratios within one run, or frames drawn per second. Bytes are load-independent. Sources:
-`lab/m1-12-viewer-no-gpu/results/` and PR #275, which holds the commands. Headless
+`9f0476a5d069:lab/m1-12-viewer-no-gpu/results/` and PR #275, which holds the commands. Headless
 Chromium 159 on the RTX 4090 and on SwiftShader; lj and orkut lab maps.
 
 - **On the GPU** a frame (draw + `readPixels`) stays at or below the 0.2 ms timer
@@ -1835,7 +1835,7 @@ with a display: this host has none. Moved to #77.
 
 ## M1-14 — seeded relabelling at ingest (#146; 2026-11-26, shared machine)
 
-**Answered in part** by the m1-09 runs (PR #241; `lab/m1-09-hierarchy-order/results/README.md`,
+**Answered in part** by the m1-09 runs (PR #241; `9f0476a5d069:lab/m1-09-hierarchy-order/results/README.md`,
 section "#146 (m1-14)"). Sizes and modularity are load-independent; kernel ratios are
 exploratory, as in § M1-09.
 
@@ -1867,9 +1867,9 @@ rests on lj only. The web and road families and three seeds were not run.
 ## M1-15 — mmap hints and a budgeted block cache (#172; 2026-11-26, shared machine)
 
 **Bytes read are load-independent; times are exploratory** (load 14–34). Write-up and rows:
-`lab/m1-15-mmap-hints-block-cache/results/README.md` (PR #221); decision in ADR 0029.
+`9f0476a5d069:lab/m1-15-mmap-hints-block-cache/results/README.md` (PR #221); decision in ADR 0029.
 Friendster, 16 threads; bytes are the process's `read_bytes`, page-fault reads included.
-Code: `lab/e-map/gmap`, `lab/m1-02-ooc-leiden` (`src/bcache.rs`), and
+Code: `9f0476a5d069:lab/e-map/gmap`, `9f0476a5d069:lab/m1-02-ooc-leiden` (`src/bcache.rs`), and
 `79446ebc88b2:lab/m1-15-mmap-hints-block-cache/cgprobe.py`.
 
 | Case | Default advice | `MADV_RANDOM` | Lab block cache, 4 KiB frames | Source |
@@ -1978,7 +1978,7 @@ other graph families, sizes, budgets and machines.
 ## M1-17 — chunked hub records before the `.eg` freeze (#174; 2026-12-01, shared machine)
 
 **Counts are load-independent; times are interleaved A/B ratios** (load average 4–74).
-Write-up, commands and tables: `lab/m1-17-chunked-hub-records/README.md`; raw rows in its
+Write-up, commands and tables: `9f0476a5d069:lab/m1-17-chunked-hub-records/README.md`; raw rows in its
 `results/`. Decision: `docs/spec/eg-adjacency.md` § 4. Product kernels at `main` b84efff3
 on the compressed adjacency, 16 threads unless said, `MemoryMax=16G`.
 
@@ -2111,7 +2111,7 @@ max] of modularity; "against the spread" places the median of after in before's 
 
 **Every time ratio here is exploratory** (load 3–52; other agents ran builds and
 benchmarks). Modularity, hashes, counts and bytes read do not depend on load. Lab arms on
-the product's schedule (`lab/f3-05-refinement-ooc/`, `arms.patch`, chosen by
+the product's schedule (`9f0476a5d069:lab/f3-05-refinement-ooc/`, `arms.patch`, chosen by
 `EG_REFINE`): `today` (a refinement sub-round per node), `b` (option B: a sub-round per
 block of local moving, block-sequential with a per-block overlay, frozen state across
 blocks), `d` (option D, pLeidenR: one drawn neighbour per node, a forest, prefix of

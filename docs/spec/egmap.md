@@ -558,7 +558,7 @@ panel names every row, also of children that no loaded tile holds. Ranks fit 16 
 #63 bounds a parent to 64 children, and a map tree with a parent of more than 65,535
 children has no matrix for it. The lab
 measured the matrices at 11.2 MB of gzip on lj (1.3% of its map; 8.5 MB on orkut), with
-the largest parent's block at 11.9 KB (`lab/m1-06-edge-rendering/results/overview_lj.json`).
+the largest parent's block at 11.9 KB (`9f0476a5d069:lab/m1-06-edge-rendering/results/overview_lj.json`).
 
 Search arrays (`search.*`) are #70's; attribute summaries (`attributes.*`) are optional
 and come with #79.
@@ -635,7 +635,7 @@ fetches — what breaks § 3:
 The target for a built map is zero on each count, over the whole pyramid (#69 checks
 lj and orkut). For scale: the lab's per-tile top-k selection makes 36,293 lj nodes pop
 (0.91%) and 20,544 orkut nodes (0.67%), almost all from zoom 7 to 8
-(`lab/m1-06-edge-rendering/results/popping_lj.json`, `popping_orkut.json`).
+(`9f0476a5d069:lab/m1-06-edge-rendering/results/popping_lj.json`, `popping_orkut.json`).
 
 ## 7. Summary maps
 
@@ -691,7 +691,7 @@ A map file comes from anywhere: a URL, a mail. What bounds a reader's work and m
   (decided 2026-11-26, `docs/research/sota-review-2026-11.md` S12).
 - **The custom payload, not MapLibre Tile (MLT) or Arrow IPC.** The three payloads were
   compared on the content of every lab tile of lj (203,941 tiles) and orkut (142,710),
-  each converted to the records of § 4 (`lab/m5-02-tile-format/README.md`).
+  each converted to the records of § 4 (`9f0476a5d069:lab/m5-02-tile-format/README.md`).
   Exploratory, load-independent byte counts, gzip level 6:
 
   | Graph | Payload | Gzip total | Median tile | Largest tile |
@@ -715,9 +715,9 @@ A map file comes from anywhere: a URL, a mail. What bounds a reader's work and m
   of children no tile holds; tiles need not carry ancestors. The table is 8.25 MB of
   gzip on lj (1,637,273 regions) and 4.95 MB on orkut (872,753); with it, the tiles and
   the table together are 15% (lj) and 14% (orkut) smaller than tiles that carry the
-  facts and the ancestors themselves (`lab/m5-02-tile-format/README.md`).
+  facts and the ancestors themselves (`9f0476a5d069:lab/m5-02-tile-format/README.md`).
 - **No edges in tiles** (§ 3.7): they were most of the lab's bytes (830.6 MB of gzip
-  tiles on lj with edges and 721.1 MB on orkut, `lab/m5-02-tile-format/README.md`).
+  tiles on lj with edges and 721.1 MB on orkut, `9f0476a5d069:lab/m5-02-tile-format/README.md`).
 - **A region that covers a tile is not in it** (§ 3.5): at deep zooms the large regions
   would otherwise be repeated in every tile inside them. On the lab's tiles this drops
   567,871 region records on lj and 496,654 on orkut.

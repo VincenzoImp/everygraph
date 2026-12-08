@@ -53,14 +53,14 @@ timings, carry the argument):
   two-pass build, Chromium (16 threads) built and ran PageRank and components on a
   generated graph of 265 M undirected edges (529 M entries); two other Chromium runs in
   the same file failed with `RuntimeError: unreachable`, their input size not recorded
-  (`lab/g-wasm/results/ceiling.jsonl`). wasm64 in Node went to 300 M edges (5.5 GB).
+  (`9f0476a5d069:lab/g-wasm/results/ceiling.jsonl`). wasm64 in Node went to 300 M edges (5.5 GB).
 - Two-pass ingest halves peak memory on lj in Chromium: wasm memory 850 MB with the
   one-pass text build against 438–505 MB with the two-pass build
-  (`lab/g-wasm/results/chromium.jsonl`, `wasm_mem_bytes`, modes `text` and
+  (`9f0476a5d069:lab/g-wasm/results/chromium.jsonl`, `wasm_mem_bytes`, modes `text` and
   `text-2pass`). One graph.
 - memory64 is not a way out: PageRank was 3.1× slower in wasm64 than in wasm32 in Node
   with the optimizing tier forced (8.15 vs 2.59 s, lj, 1 thread,
-  `lab/g-wasm/results/node.jsonl`), and Safari has no memory64 (FINDINGS § G).
+  `9f0476a5d069:lab/g-wasm/results/node.jsonl`), and Safari has no memory64 (FINDINGS § G).
 - The constraint list itself is FINDINGS § G "Constraints on the core from day one".
 
 What is not measured: the cost of the `ByteSource` indirection on native kernels. The

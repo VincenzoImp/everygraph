@@ -36,7 +36,7 @@ a reused id would silently change what an old result describes (r9 R4).
   targets vs 0.375 s with u32 (+87%); f64 state
   0.80 vs 0.47 s (+71%). One kernel, one graph.
 - **The compressed form does not care** (FINDINGS § C; shared): gap codes give identical
-  bits/edge with ids shifted by 2^33 (`lab/c-compression/results/idwidth.json`); offsets
+  bits/edge with ids shifted by 2^33 (`9f0476a5d069:lab/c-compression/results/idwidth.json`); offsets
   must be u64 or Elias–Fano, which cost 0.13–0.16 bits/edge (FINDINGS § C).
 - wasm32 addresses 4 GiB in total (ADR 0002), which u64 ids would fill twice as fast.
 

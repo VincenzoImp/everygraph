@@ -65,8 +65,8 @@ What the first lab measured on the compressed form — all in the codec bench of
 experiment C, on a shared machine (FINDINGS § C: "32T rows are official runs under the
 lock", which serialised official runs while other work kept running):
 - **Size**: 16.66 bits/edge on orkut and 16.11 on twitter-sym against 32.84 and 33.11 raw
-  (index included); 11.43 against 34.70 on uk-2005 (`lab/c-compression/results/bakeoff.jsonl`,
-  `lab/c-compression/results/summary.txt`).
+  (index included); 11.43 against 34.70 on uk-2005 (`9f0476a5d069:lab/c-compression/results/bakeoff.jsonl`,
+  `9f0476a5d069:lab/c-compression/results/summary.txt`).
 - **Sequential scan, 32 threads**: twitter-sym 21,688 vs 13,623 M edges/s raw; uk-2005
   21,744 vs 12,347; orkut 9,773 vs 12,734. At 1 thread raw is faster on all three
   (orkut 4,715 vs 1,757). Same files.
@@ -77,21 +77,21 @@ lock", which serialised official runs while other work kept running):
 - **Random access to one list**: 300–369 ns vs 93–113 ns raw (orkut, twitter-sym).
 - **Under an 8 GB cap**, twitter-sym, 6 threads, repeated scan: compressed (4.84 GB, stays
   resident) 6,437 M edges/s vs raw (9.95 GB, re-read from disk) 1,232 M edges/s — 5.2×
-  (`lab/c-compression/results/dev6_cold8g.jsonl`).
+  (`9f0476a5d069:lab/c-compression/results/dev6_cold8g.jsonl`).
 
 The end-to-end measurement is in the next section and in FINDINGS § M1-13.
 
 ## Result of #118
 
-**Done (2026-11-25, idle machine, `lab/m1-13-compressed/results/`, pull request 133).**
+**Done (2026-11-25, idle machine, `9f0476a5d069:lab/m1-13-compressed/results/`, pull request 133).**
 The store was measured as specified — per-node records of delta + Stream VByte in
 node-aligned ~64K-entry blocks, Elias–Fano byte offsets — on lj, orkut, twitter-sym and
 Friendster, against raw arrays in the same binary, at 1 and 16 threads, graphs in RAM
 (anonymous memory, warm, kernel time only, best of 3 unless FINDINGS § M1-13 notes fewer
 repetitions). Before every row, foreign CPU use was at most 0.48 CPUs and free memory at
 least 57.3 GiB (`busy_cpus_before`, `mem_available_gb_before`; stage log
-`lab/m1-13-compressed/results/stages.jsonl`). Outputs are identical in every configuration
-(`lab/m1-13-compressed/results/verify.jsonl`, summary §§ 2–4).
+`9f0476a5d069:lab/m1-13-compressed/results/stages.jsonl`). Outputs are identical in every configuration
+(`9f0476a5d069:lab/m1-13-compressed/results/verify.jsonl`, summary §§ 2–4).
 
 **Size** (`encode.jsonl`): 18.11, 16.66, 16.11 and 23.19 bits/edge on lj, orkut,
 twitter-sym and Friendster (raw 35.7, 32.8, 33.1, 33.2). Friendster's ids have no

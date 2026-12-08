@@ -26,9 +26,9 @@
 #
 # Lab references (shared machine; FINDINGS § F1): MPHF at 500 M 20-byte keys built in
 # 10.8 s at 32 threads, the whole dictionary with its key store in 19.4 s
-# (lab/f1-query/results/dict_mphf_ethbin_500000000_t32.json); 65 M 42-byte hex keys in
+# (9f0476a5d069:lab/f1-query/results/dict_mphf_ethbin_500000000_t32.json); 65 M 42-byte hex keys in
 # 3.45 s at 32 threads, warm forward p50 0.52 µs, all in RAM with no dedupe and no
-# budget (lab/f1-query/results/dict_mphf_eth_65000000_t32.json). Not like for like with
+# budget (9f0476a5d069:lab/f1-query/results/dict_mphf_eth_65000000_t32.json). Not like for like with
 # this spec: the lab built from distinct keys already in memory, with no dedupe and no
 # memory accounting; its "build" did not include assigning ids. No reference is gated.
 #
@@ -40,7 +40,7 @@
 schema = 1
 name = "id-dictionary"
 description = "Identifier dictionary build, look-ups and mapping; split and slot-ordered layouts"
-reference = "docs/FINDINGS.md § F1; lab/f1-query/results/dict_mphf_*"
+reference = "docs/FINDINGS.md § F1; 9f0476a5d069:lab/f1-query/results/dict_mphf_*"
 
 binaries = ["{bin}"]
 

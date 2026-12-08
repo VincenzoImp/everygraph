@@ -19,18 +19,18 @@ proportional to its node count, a small force solve per parent), deterministic.
 
 ## Evidence
 
-From the map experiment (FINDINGS § E; shared machine; `lab/e-map/results/`):
+From the map experiment (FINDINGS § E; shared machine; `9f0476a5d069:lab/e-map/results/`):
 - **Cost**: lj (4.0 M nodes) 3.3 s at 32 threads, 23.1 s at 1 thread (7×); orkut 8.1 s and
-  51.3 s; peak RSS 0.88 and 2.1 GB (`lab/e-map/results/layout_lj_t32.json`,
-  `lab/e-map/results/layout_lj_t1.json`, `lab/e-map/results/layout_orkut_t32.json`).
+  51.3 s; peak RSS 0.88 and 2.1 GB (`9f0476a5d069:lab/e-map/results/layout_lj_t32.json`,
+  `9f0476a5d069:lab/e-map/results/layout_lj_t1.json`, `9f0476a5d069:lab/e-map/results/layout_orkut_t32.json`).
 - **Edge length** (median edge length ÷ median random-pair distance; lower is better):
   0.014 for disc packing on lj against 0.244 for a FastRP-like embedding with PCA, a
-  featureless blob (`lab/e-map/results/eval_lj_hcl.json`,
-  `lab/e-map/results/eval_lj_fastrp.json`). On orkut disc packing gives 0.074
-  (`lab/e-map/results/eval_orkut_hcl.json`), which DESIGN does not quote.
+  featureless blob (`9f0476a5d069:lab/e-map/results/eval_lj_hcl.json`,
+  `9f0476a5d069:lab/e-map/results/eval_lj_fastrp.json`). On orkut disc packing gives 0.074
+  (`9f0476a5d069:lab/e-map/results/eval_orkut_hcl.json`), which DESIGN does not quote.
 - **Determinism**: positions byte-identical across thread counts on lj and orkut after one
-  fix (`lab/e-map/results/determinism_orkut.json`).
-- **Wasted area**: node discs cover "about 1–3%" of the map (`lab/e-map/REPORT.md`, an
+  fix (`9f0476a5d069:lab/e-map/results/determinism_orkut.json`).
+- **Wasted area**: node discs cover "about 1–3%" of the map (`9f0476a5d069:lab/e-map/REPORT.md`, an
   estimate).
 - "Readable" is the experiment's visual judgment, not a metric.
 - **At 10^9 edges**: 2–4 minutes and about 20 GB of RAM — an extrapolation, not measured
@@ -48,7 +48,7 @@ From the map experiment (FINDINGS § E; shared machine; `lab/e-map/results/`):
 
 - #67 builds the layout; it needs a good hierarchy first (ADR 0016).
 - The "pull towards external neighbours" term showed no measurable gain (mean ratio 0.226
-  with it, 0.223 without; `lab/e-map/results/eval_lj_hcl_noext.json`) and is redesigned or
+  with it, 0.223 without; `9f0476a5d069:lab/e-map/results/eval_lj_hcl_noext.json`) and is redesigned or
   dropped in #21.
 - #15 measured the 1.8 B-edge layout end to end (above); no claim about it goes beyond
   that run until #67 bounds its memory.
@@ -67,7 +67,7 @@ From the map experiment (FINDINGS § E; shared machine; `lab/e-map/results/`):
 The decision stays: hierarchy-constrained disc packing. Four things change.
 
 **1. The evidence now includes published layouts** (FINDINGS § M1-18;
-`lab/m1-18-layout-baseline/results/README.md`, `lab/m1-18-layout-baseline/results/table.md`).
+`9f0476a5d069:lab/m1-18-layout-baseline/results/README.md`, `9f0476a5d069:lab/m1-18-layout-baseline/results/table.md`).
 Same hierarchy (`data/hier/<g>`), lj and orkut, 8 threads unless stated, hard memory
 limits. The baselines are DRGraph@4f3fda2 with its README options, and ForceAtlas2 in
 cuGraph 26.10 on the GPU (a reference only; the product needs no GPU). The metrics are
@@ -96,9 +96,9 @@ little meaning. The map's text and legend must not suggest otherwise. Do not jud
 layout on the mean or p90 edge ratio alone.
 
 **3. The per-parent solve becomes stress on the quotient graph** (`--solve stress`,
-`lab/e-map/gmap/src/stress.rs`). It is deterministic: the output is byte-identical at 3
+`9f0476a5d069:lab/e-map/gmap/src/stress.rs`). It is deterministic: the output is byte-identical at 3
 and 8 threads on lj. It costs about 1.8× the solve CPU (interleaved A/B on lj,
-`lab/m1-18-layout-baseline/results/ab_lj.jsonl`). It raises NP₁ and NP@10 on both graphs.
+`9f0476a5d069:lab/m1-18-layout-baseline/results/ab_lj.jsonl`). It raises NP₁ and NP@10 on both graphs.
 On orkut it brings Spearman from 0.03 to 0.33 and the top crossing edges from 1.27 to 0.88
 of a random pair. On lj, where each top region links to 44 of the other 70, it gives no
 global gain. #67 adopts it.
@@ -107,7 +107,7 @@ global gain. #67 adopts it.
 measures, each against DRGraph: NP@10 per quotient level, ground-truth 10-NN agreement,
 Spearman, and the length of edges between top regions.
 
-**Area and the global gap (m1-07, `lab/m1-07-layout-area/results/README.md`,
+**Area and the global gap (m1-07, `9f0476a5d069:lab/m1-07-layout-area/results/README.md`,
 exploratory).** Power-diagram cells give node discs 39–40× the area of nested discs and
 3.1–3.4× smaller tile sets, but cost 2.4–2.9× the time at 1 thread and lower NP₁, NP@10
 and 10-NN on lj and orkut; they do not fit the approved bubble style. The global gap does

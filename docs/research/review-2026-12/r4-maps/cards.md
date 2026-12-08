@@ -2425,7 +2425,7 @@ result depends on the start positions and the iteration order. No parallel schem
 "levels below the top can run in parallel". No numbers for deep hierarchies.
 
 **Takeaways for Everygraph.**
-- The lab `cells` code (`lab/e-map/gmap/src/cells.rs`) clips with O(k² · vertices) per
+- The lab `cells` code (`9f0476a5d069:lab/e-map/gmap/src/cells.rs`) clips with O(k² · vertices) per
   Lloyd step and was 2.4–2.9× `hcls` (lab m1-07). The O(k log k) hull method and the
   displacement heuristic would remove most of that cost. So the m1-07 time penalty of
   cells is a property of the lab code, not of the method. This weakens one of the three

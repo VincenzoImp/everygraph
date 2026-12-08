@@ -52,10 +52,10 @@ operation adds an arm to a central `match`.
   stream. No framework was built. Components used two different algorithms (Afforest in
   RAM, streaming union-find out of core), so for them "one body" was not shown.
 - **WebAssembly tiering** (FINDINGS § G; shared; lj, PageRank 20 iterations, 1 thread,
-  one long call; `lab/g-wasm/results/chromium.jsonl`): 25.3 s with Chromium's defaults
+  one long call; `9f0476a5d069:lab/g-wasm/results/chromium.jsonl`): 25.3 s with Chromium's defaults
   against 5.5 s with the optimizing tier forced (`--no-liftoff`) — 4.6×. 25.3 s against
   native single-threaded 2.81 s
-  (`lab/g-wasm/results/native.jsonl`) is 9.0×, but that mixes tiering with wasm-vs-native.
+  (`9f0476a5d069:lab/g-wasm/results/native.jsonl`) is 9.0×, but that mixes tiering with wasm-vs-native.
 - Not measured: the overhead of a generic framework over hand-written kernels; compressed
   blocks as a source.
 

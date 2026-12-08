@@ -352,5 +352,5 @@ Traag et al.'s 0.7739 is the best of 10 replications × 10 iterations on their m
 - *Kernels against the best known implementation* (orkut, 16 threads, official,
   `bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`): PageRank 1.11× GAP,
   components 1.43× GAP, SSSP 1.25× GAP, k-core 1.26× of Parallel-KCore, BFS with parents
-  5.4× GAP (a third pass, since removed: `lab/f2-04-bfs-parents/README.md`; the new
+  5.4× GAP (a third pass, since removed: `9f0476a5d069:lab/f2-04-bfs-parents/README.md`; the new
   official number is in the window of `f2-99-close`). One graph, one host.

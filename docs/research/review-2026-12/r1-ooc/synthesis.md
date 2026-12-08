@@ -441,7 +441,7 @@ spilling in blocks when asked, not draining everything at once.
 **Smallest experiment:** out-of-core Leiden, level 0 then aggregation, at 8 GiB: a static
 split (today) against moving the block cache's frames to the aggregation buckets when
 level 0 ends. Count spill bytes, re-read bytes and time; run both eviction orders. It needs #60's production code; until then the
-lab (`lab/m1-02-ooc-leiden`) can do it by hand.
+lab (`9f0476a5d069:lab/m1-02-ooc-leiden`) can do it by hand.
 
 ---
 
