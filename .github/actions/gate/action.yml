@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Steps of tools/gate.sh on a clean runner: `tools/gate.sh full --only ONLY`, after the
+# checkout and the tools that these steps need. ci.yml calls it from each Linux job, so
+# the gate is the one list of the Linux checks. The job fails when a name of ONLY is no
+# step or job of the gate (it would select nothing and pass) or when a step is skipped
+# (a missing tool, such as the 32-bit C runtime). On a failure the whole log of the gate
+# follows its messages.
+
+name: Steps of the gate
+description: Runs tools/gate.sh full --only ONLY and fails on a skipped step.
+inputs:
+  only:
+    description: Steps or jobs of tools/gate.sh, comma-separated (`tools/gate.sh list`)
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ONLY: ${{ inputs.only }}
+        EVERYGRAPH_GATE_LOG: ${{ runner.temp }}/gate.log
+      run: |
+        set -euo pipefail
+        tools/gate.sh list > "$RUNNER_TEMP/gate-steps.txt"
+        for name in ${ONLY//,/ }; do
+          awk -v n="$name" '$3 == n || index("," $2 ",", "," n ",") { found = 1 } END { exit !found }' \
+            "$RUNNER_TEMP/gate-steps.txt" || { echo "::error::$name is no step or job of tools/gate.sh"; exit 1; }
+        done
+        status=0
+        tools/gate.sh full --only "$ONLY" > "$RUNNER_TEMP/gate.out" || status=$?
+        cat "$RUNNER_TEMP/gate.out"
+        if [ "$status" != 0 ]; then
+          echo "::group::The log of the gate"
+          cat "$EVERYGRAPH_GATE_LOG"
+          echo "::endgroup::"
+          exit "$status"
+        fi
+        if grep -q ' skipped=' "$RUNNER_TEMP/gate.out"; then
+          echo "::error::a step of the gate was skipped"
+          exit 1
+        fi
