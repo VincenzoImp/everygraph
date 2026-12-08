@@ -103,15 +103,67 @@ fn failed(purpose: &'static str, bytes: u64) -> MemoryError {
     MemoryError::AllocationFailed { purpose, bytes }
 }
 
+/// A container made new under a refusing allocator gives the purpose and the bytes of
+/// the request refused, and leaves nothing allocated or reserved: a vector, an array
+/// in one segment or refused at its second, a pool refused at its second buffer or at
+/// its vector of slots.
 #[test]
-fn a_refused_new_vector_holds_nothing() {
+fn a_refused_new_container_holds_nothing() {
+    type Make = fn(&Memory) -> Result<(), MemoryError>;
+    let cases: [(usize, usize, Make, MemoryError); 5] = [
+        (
+            1000,
+            0,
+            |memory| SegVec::new(memory, "ranks").try_resize(4096, 0_u8),
+            failed("ranks", 4096),
+        ),
+        (
+            256,
+            1,
+            |memory| NodeArray::try_from_fn_segmented(memory, "bytes", 600, 8, |_| 1_u8).map(drop),
+            failed("bytes", 256),
+        ),
+        (
+            256,
+            0,
+            |memory| NodeArray::try_from_fn(memory, "bytes", 600, |_| 1_u8).map(drop),
+            failed("bytes", 600),
+        ),
+        (
+            4096,
+            1,
+            |memory| ScratchPool::try_new(memory, "tables", 2, 4096, 0_u8).map(drop),
+            failed("tables", 4096),
+        ),
+        // The vector of 1000 slots itself.
+        (
+            8000,
+            0,
+            |memory| ScratchPool::try_new(memory, "flags", 1000, 1, 0_u8).map(drop),
+            failed("flags", 0),
+        ),
+    ];
     let (budget, memory) = budget();
-    let result = refusing(1000, 0, || {
-        let mut vec = SegVec::new(&memory, "ranks");
-        vec.try_resize(4096, 0_u8).map(|()| vec)
-    });
-    assert_eq!(result.unwrap_err(), failed("ranks", 4096));
-    assert_eq!(budget.used(), 0);
+    // An array is filled on the thread pool, which allocates when it starts: start it
+    // first.
+    drop(NodeArray::try_from_fn(&memory, "pool", 1 << 16, |_| 0_u8));
+    for (from, granted, make, expected) in cases {
+        let got = refusing(from, granted, || make(&memory)).unwrap_err();
+        // The pool's slots are refused inside `Vec`, which does not say how many bytes.
+        let same = match (got, expected) {
+            (
+                MemoryError::AllocationFailed {
+                    purpose: "flags", ..
+                },
+                MemoryError::AllocationFailed {
+                    purpose: "flags", ..
+                },
+            ) => true,
+            (got, expected) => got == expected,
+        };
+        assert!(same, "{got:?}, expected {expected:?}");
+        assert_eq!(budget.used(), 0, "{expected:?}");
+    }
 }
 
 /// The last segment is reallocated and the allocator refuses: the old buffer, its
@@ -143,25 +195,6 @@ fn a_refused_segment_keeps_those_already_allocated() {
     assert_eq!(budget.used(), 600);
 }
 
-/// A new array in three segments: the first is granted, the second refused. Nothing is
-/// left allocated or reserved.
-#[test]
-fn a_refused_array_holds_nothing() {
-    let (budget, memory) = budget();
-    // The fill runs on the thread pool, which allocates when it starts: start it first.
-    drop(NodeArray::try_from_fn(&memory, "pool", 1 << 16, |_| 0_u8));
-    let result = refusing(256, 1, || {
-        NodeArray::try_from_fn_segmented(&memory, "bytes", 600, 8, |_| 1_u8)
-    });
-    assert_eq!(result.unwrap_err(), failed("bytes", 256));
-    assert_eq!(budget.used(), 0);
-    let result = refusing(256, 0, || {
-        NodeArray::try_from_fn(&memory, "bytes", 600, |_| 1_u8)
-    });
-    assert_eq!(result.unwrap_err(), failed("bytes", 600));
-    assert_eq!(budget.used(), 0);
-}
-
 #[test]
 fn a_refused_clone_holds_nothing() {
     let (budget, memory) = budget();
@@ -170,30 +203,6 @@ fn a_refused_clone_holds_nothing() {
     let result = refusing(4000, 0, || vec.try_clone());
     assert_eq!(result.unwrap_err(), failed("ids", 8000));
     assert_eq!(budget.used(), 8000);
-}
-
-#[test]
-fn a_refused_pool_holds_nothing() {
-    let (budget, memory) = budget();
-    // The second buffer is refused.
-    let result = refusing(4096, 1, || {
-        ScratchPool::try_new(&memory, "tables", 2, 4096, 0_u8)
-    });
-    assert_eq!(result.unwrap_err(), failed("tables", 4096));
-    assert_eq!(budget.used(), 0);
-
-    // The vector of slots itself is refused (1000 slots of one byte each).
-    let result = refusing(8000, 0, || {
-        ScratchPool::try_new(&memory, "flags", 1000, 1, 0_u8)
-    });
-    assert!(matches!(
-        result,
-        Err(MemoryError::AllocationFailed {
-            purpose: "flags",
-            ..
-        })
-    ));
-    assert_eq!(budget.used(), 0);
 }
 
 /// Every slot is in use by another thread; the temporary buffer is refused by the

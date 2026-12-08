@@ -529,7 +529,7 @@ impl<D> fmt::Debug for Sink<'_, D> {
 /// sends only the items whose bucket is in the wave, numbered from the wave's first
 /// bucket, and `out` holds only those items. Each wave reads the input twice.
 ///
-/// **A CSR build** (#35, pass 2) can use it this way. Buckets are ranges of source
+/// **A CSR build** (its second pass) can use it this way. Buckets are ranges of source
 /// nodes. `out` is the wave's part of the final targets array (4 bytes per edge) and a
 /// column of source ids local to the bucket (2 to 4 bytes per edge, for the edges of the
 /// wave only), paired with [`zip_pieces`]. Then a ranged write over the buckets moves

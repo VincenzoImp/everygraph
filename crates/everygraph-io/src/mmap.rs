@@ -185,9 +185,9 @@ impl MmapSource {
 }
 
 /// Bytes [`MmapSource::read_at`] reads in and copies out of the map at a time. Small
-/// enough that the pages read in are still there when the copy reaches them; large
-/// enough that the copy runs at the speed of one `memcpy` (exploratory, #589: 64 KiB
-/// pieces copied a warm map at 0.83× of one copy, 256 KiB at 0.96×).
+/// enough that the pages read in are still there when the copy reaches them; large enough
+/// that the copy runs at about the speed of one `memcpy` (`docs/FINDINGS.md`, "Memory and
+/// native I/O").
 const COPY_PIECE: usize = 1 << 20;
 
 impl ByteSource for MmapSource {
@@ -203,9 +203,9 @@ impl ByteSource for MmapSource {
             // One `memcpy` may run back to front: glibc's does when both ranges start at
             // about the same offset in a page, as a page-aligned buffer and a piece of
             // the file do. The kernel reads nothing ahead of a descending read of a map,
-            // so a cold copy then takes many more major faults: the check of a 2.2 GB
-            // graph took 8 s against 2 s (exploratory, PR #576). A copy a page at a time
-            // reads ahead too, but copies a warm map at 0.4× of one `memcpy` (#589).
+            // so a cold copy then takes many more major faults. A copy a page at a time
+            // reads ahead too, but copies a warm map at less than half the speed
+            // (`docs/FINDINGS.md`, "Memory and native I/O").
             for (to, from) in buf.chunks_mut(COPY_PIECE).zip(bytes.chunks(COPY_PIECE)) {
                 for byte in from.iter().step_by(PAGE) {
                     std::hint::black_box(*byte);

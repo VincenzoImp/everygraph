@@ -13,8 +13,15 @@
 mod budget;
 mod byte_source;
 mod exact_sum;
+mod helpers;
+mod ids;
+mod math;
+mod memory;
 mod numerics_golden;
+mod rng;
+mod scratch;
 mod seg_vec;
+mod segment;
 #[path = "../support/mod.rs"]
 mod support;
 mod system_memory;

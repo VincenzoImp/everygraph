@@ -517,7 +517,9 @@ dependencies = [
 name = "everygraph-core"
 version = "0.0.0"
 dependencies = [
+ "everygraph-oracle",
  "libm",
+ "proptest",
  "rayon",
  "xsum",
 ]

@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{
     Budget, Held, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages,
-    ScratchPool, ledger_within, par, reserve,
+    ledger_within, par, reserve,
 };
 use everygraph_core::{MemoryAccountant, Reservation};
 
@@ -504,7 +504,6 @@ fn raising_a_limit_never_lowers_it() {
     assert_eq!(root.limit(), 4_000);
 }
 
-/// A reservation resized up or down holds exactly the size asked for.
 /// A [`Held`] value is freed while its reservation still covers it: the ledger shows the
 /// bytes as free only after they are.
 #[test]
@@ -525,33 +524,4 @@ fn a_held_value_is_freed_before_its_reservation_is_given_back() {
     drop(held);
     assert_eq!(available_at_free.load(Ordering::Relaxed), 400);
     assert_eq!(memory.available(), 1_000);
-}
-
-#[test]
-fn a_resized_reservation_holds_the_new_size() {
-    let budget = Arc::new(Budget::new(1_000));
-    let memory = Memory::from(Arc::clone(&budget));
-    let mut held = memory.reserve("ranks", ANON, 100).unwrap();
-    for bytes in [300, 300, 40, 0, 1_000] {
-        held.try_resize(bytes).unwrap();
-        assert_eq!((held.bytes(), budget.used()), (bytes, bytes));
-    }
-}
-
-/// A scratch pool reserves its buffers whole, and lends each one filled.
-#[test]
-fn a_scratch_pool_reserves_every_slot() {
-    for (slots, len) in [(3, 100), (1, 0)] {
-        let budget = Arc::new(Budget::new(10_000));
-        let memory = Memory::from(Arc::clone(&budget));
-        let pool = ScratchPool::try_new(&memory, "tables", slots, len, 7_u32).unwrap();
-        assert_eq!(
-            (pool.slots(), pool.len(), pool.is_empty()),
-            (slots, len, len == 0)
-        );
-        assert_eq!(budget.used(), (slots * len * 4) as u64);
-        assert_eq!(pool.reserved_bytes(), budget.used());
-        let seen = pool.with(|buffer| buffer.to_vec()).unwrap();
-        assert_eq!(seen, vec![7; len]);
-    }
 }

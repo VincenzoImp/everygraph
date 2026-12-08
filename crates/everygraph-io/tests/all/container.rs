@@ -17,13 +17,13 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use crate::bytes::bytes;
 use crate::scratch::scratch;
 use everygraph_core::{ByteSource, WriteError};
 use everygraph_format::container::{
     Container, ContainerError, Kind, Provenance, ResultKey, Writer,
 };
 use everygraph_io::{FileSink, FileSource, MmapSource, persist};
+use everygraph_oracle::rng::SplitMix64;
 
 /// Set in the child process of the kill test, to the file it writes.
 const CHILD: &str = "EVERYGRAPH_TEST_KILL_CHILD";
@@ -46,7 +46,7 @@ fn kind() -> Kind {
 fn create_graph(path: &Path) {
     let partial = path.with_extension("eg.partial");
     let mut w = Writer::create(FileSink::create(&partial).unwrap()).unwrap();
-    w.add_section("base", kind(), &bytes(0, 10_000), None)
+    w.add_section("base", kind(), &SplitMix64::new(0).bytes(10_000), None)
         .unwrap();
     w.commit().unwrap();
     drop(w);
@@ -67,9 +67,13 @@ fn check_file(path: &Path) -> u64 {
         section.read_at(0, &mut buf).unwrap();
         buf
     };
-    assert_eq!(read("base"), bytes(0, 10_000));
+    assert_eq!(read("base"), SplitMix64::new(0).bytes(10_000));
     for i in 1..generation {
-        assert_eq!(read(&format!("s{i}")), bytes(i, len_of(i)), "section s{i}");
+        assert_eq!(
+            read(&format!("s{i}")),
+            SplitMix64::new(i).bytes(len_of(i)),
+            "section s{i}"
+        );
     }
     generation
 }
@@ -161,7 +165,7 @@ fn a_container_written_to_a_file_reads_back_through_every_source() {
     create_graph(&path);
     // An update through a new sink on the same file.
     let mut w = Writer::update(FileSink::open(&path).unwrap()).unwrap();
-    w.add_section("s1", kind(), &bytes(1, len_of(1)), None)
+    w.add_section("s1", kind(), &SplitMix64::new(1).bytes(len_of(1)), None)
         .unwrap();
     w.commit().unwrap();
     drop(w);
@@ -169,13 +173,16 @@ fn a_container_written_to_a_file_reads_back_through_every_source() {
     let mapped = Container::open(MmapSource::open(&path).unwrap()).unwrap();
     mapped.verify_all().unwrap();
     let section = mapped.section("base").unwrap();
-    assert_eq!(section.as_slice().unwrap(), &bytes(0, 10_000)[..]);
+    assert_eq!(
+        section.as_slice().unwrap(),
+        &SplitMix64::new(0).bytes(10_000)[..]
+    );
     // While the whole file is mapped, this process cannot commit to it: the header
     // write is refused, and the file reads as before (the guard is Unix only,
     // `src/claim.rs`).
     if cfg!(unix) {
         let mut w = Writer::update(FileSink::open(&path).unwrap()).unwrap();
-        w.add_section("s2", kind(), &bytes(2, len_of(2)), None)
+        w.add_section("s2", kind(), &SplitMix64::new(2).bytes(len_of(2)), None)
             .unwrap();
         match w.commit() {
             Err(ContainerError::Write(WriteError::Backend(e))) => assert_eq!(
@@ -203,15 +210,19 @@ fn map_by_range(path: &Path) -> Container<MmapSource> {
 /// Commits one section `s{i}` to the graph at `path`.
 fn commit_one(path: &Path, i: u64) {
     let mut w = Writer::update(FileSink::open(path).unwrap()).unwrap();
-    w.add_section(&format!("s{i}"), kind(), &bytes(i, len_of(i)), None)
-        .unwrap();
+    w.add_section(
+        &format!("s{i}"),
+        kind(),
+        &SplitMix64::new(i).bytes(len_of(i)),
+        None,
+    )
+    .unwrap();
     w.commit().unwrap();
 }
 
 /// The recipe of spec § 11 reads the commit it probed, whatever is committed between
 /// the probe and the map: one commit could make the second header read fall back
-/// (the file then looks damaged), two could put the table past the map (review of
-/// PR #216).
+/// (the file then looks damaged), two could put the table past the map.
 #[test]
 fn a_range_map_reads_the_commit_it_probed_even_after_more_commits() {
     for between in [1, 2] {
@@ -230,7 +241,7 @@ fn a_range_map_reads_the_commit_it_probed_even_after_more_commits() {
         assert_eq!(graph.recovered_from(), None);
         graph.verify_all().unwrap();
         let base = graph.section("base").unwrap();
-        assert!(base.as_slice().expect("mapped") == bytes(0, 10_000));
+        assert!(base.as_slice().expect("mapped") == SplitMix64::new(0).bytes(10_000));
         drop(graph);
         assert_eq!(check_file(&path), 1 + between);
         fs::remove_dir_all(dir).unwrap();
@@ -344,7 +355,7 @@ fn a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9() {
     child.kill().unwrap();
     child.wait().unwrap();
     let mut w = Writer::update(FileSink::open(&path).unwrap()).unwrap();
-    w.add_section("s1", kind(), &bytes(1, len_of(1)), None)
+    w.add_section("s1", kind(), &SplitMix64::new(1).bytes(len_of(1)), None)
         .unwrap();
     w.commit().unwrap();
     drop(w);
@@ -364,13 +375,23 @@ fn child_committer(path: &Path) {
     for i in 1..=100 {
         let mut w = Writer::update(FileSink::open(path).unwrap()).unwrap();
         if i % 10 == 0 {
-            w.add_section("abandoned", kind(), &bytes(999, 50_000), None)
-                .unwrap();
+            w.add_section(
+                "abandoned",
+                kind(),
+                &SplitMix64::new(999).bytes(50_000),
+                None,
+            )
+            .unwrap();
             drop(w);
             w = Writer::update(FileSink::open(path).unwrap()).unwrap();
         }
-        w.add_section(&format!("s{i}"), kind(), &bytes(i, len_of(i)), None)
-            .unwrap();
+        w.add_section(
+            &format!("s{i}"),
+            kind(),
+            &SplitMix64::new(i).bytes(len_of(i)),
+            None,
+        )
+        .unwrap();
         w.commit().unwrap();
     }
 }
@@ -393,7 +414,7 @@ fn another_process_commits_100_times_to_a_file_this_one_maps_by_range() {
     while child.try_wait().unwrap().is_none() {
         // A SIGBUS here would end the test process.
         assert!(map.mapped() == before, "the mapped bytes changed");
-        assert!(base.as_slice().expect("mapped") == bytes(0, 10_000));
+        assert!(base.as_slice().expect("mapped") == SplitMix64::new(0).bytes(10_000));
         reads += 1;
     }
     assert!(child.wait().unwrap().success());
@@ -410,7 +431,7 @@ fn child_writer(path: &Path) {
     let mut w = Writer::update(FileSink::open(path).unwrap()).unwrap();
     let mut out = std::io::stdout().lock();
     for i in w.generation()..100_000 {
-        let data = bytes(i, len_of(i));
+        let data = SplitMix64::new(i).bytes(len_of(i));
         let mut section = w.begin_section(&format!("s{i}"), kind(), None).unwrap();
         for piece in data.chunks(4096) {
             section.write(piece).unwrap();
@@ -472,8 +493,13 @@ fn a_writer_killed_at_any_moment_leaves_a_valid_file_with_every_acknowledged_com
         // The file can be written again after the kill.
         let mut w = Writer::update(FileSink::open(&path).unwrap()).unwrap();
         let i = w.generation();
-        w.add_section(&format!("s{i}"), kind(), &bytes(i, len_of(i)), None)
-            .unwrap();
+        w.add_section(
+            &format!("s{i}"),
+            kind(),
+            &SplitMix64::new(i).bytes(len_of(i)),
+            None,
+        )
+        .unwrap();
         w.commit().unwrap();
         drop(w);
         assert_eq!(check_file(&path), generation + 1);

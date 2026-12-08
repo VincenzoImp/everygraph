@@ -2,7 +2,7 @@
 
 //! The reserve: the memory a process holds that no ledger counts (`docs/ux-contract.md`,
 //! P-21). A budget is the process's; its ledger gets the budget less the reserve. The
-//! measurements are in PR #546 and its result files.
+//! measurements are in `docs/FINDINGS.md`, "Memory and native I/O".
 
 /// The process before any work: the runtime's data, the main thread's stack, the
 /// allocator's first arena, and what the kernel holds for the process. A process holds
@@ -20,9 +20,8 @@ pub const PROCESS_ITSELF: &str = "the process itself";
 /// leaves (`everygraph_io::WRITE_PIECE`), and the heap it holds beyond the ledger. The
 /// heap part is a count
 /// ([`untracked`](crate::untracked)), which the no-OOM suite checks against
-/// `reserve(threads, 0, 0)`. The validation matrix checks the whole, with no kill and no
-/// anonymous peak above the budget, at 1 to 16 threads on one host and 1 to 4 threads on
-/// the GitHub runners, every graph read through the page cache (PR #546).
+/// `reserve(threads, 0, 0)`. The validation matrix checks the whole: no kill and no
+/// anonymous peak above the budget (`docs/FINDINGS.md`, "Memory and native I/O").
 const PER_THREAD: u64 = 2 << 20;
 
 /// Bytes of memory per byte of page table: an 8-byte entry for each 4 KiB page, of a

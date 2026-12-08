@@ -106,10 +106,9 @@ fn rounds_once_at_the_edges() {
     assert_eq!(exact(&[1.0, -f64::NAN]).to_bits(), nan);
 }
 
-/// The acceptance test of issue #187: the rank held by dangling nodes (here, a
-/// random third of the nodes) has the same bits for chunks of 64 and
-/// 65,536 and for one sequential pass, while a plain `f64` fold over the same
-/// chunks does not.
+/// The rank held by dangling nodes (here, a random third of the nodes) has the same bits
+/// for chunks of 64 and 65,536 and for one sequential pass, while a plain `f64` fold over
+/// the same chunks does not.
 #[test]
 fn dangling_mass_is_the_same_for_any_chunking_full_size() {
     let ranks: Vec<f64> = (0..70_000)

@@ -12,6 +12,7 @@
 
 use std::num::NonZeroUsize;
 use std::ops::Range;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -19,7 +20,7 @@ mod support;
 
 use everygraph_core::par::*;
 use everygraph_core::{Budget, InsufficientBudget, Memory, MemoryError, SegColumns, SegVec, widen};
-use support::Lcg;
+use support::Rng;
 
 fn grain(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).unwrap()
@@ -52,37 +53,26 @@ const CASES: &[(usize, usize)] = &[
     (1000, usize::MAX),
 ];
 
+/// Every chunking helper cuts `0..len` at the boundaries the module documents, for
+/// every case of [`CASES`]: `map_ranges` returns the chunks in order, `for_each_range`
+/// and `for_each_chunk_mut` visit each once, and `collect` puts each element at its
+/// index.
 #[test]
-fn map_ranges_returns_every_chunk_in_order() {
+fn every_helper_cuts_at_the_documented_boundaries() {
     for &(len, g) in CASES {
-        let ranges = map_ranges(len, grain(g), |range| range);
-        assert_eq!(ranges, expected_ranges(len, g), "len {len}, grain {g}");
-    }
-}
+        let expected = expected_ranges(len, g);
+        assert_eq!(
+            map_ranges(len, grain(g), |range| range),
+            expected,
+            "len {len}, grain {g}"
+        );
 
-#[test]
-fn for_each_range_visits_the_same_chunks_once_each() {
-    for &(len, g) in CASES {
         let seen = Mutex::new(Vec::new());
         for_each_range(len, grain(g), |range| seen.lock().unwrap().push(range));
         let mut seen = seen.into_inner().unwrap();
         seen.sort_unstable_by_key(|range| range.start);
-        assert_eq!(seen, expected_ranges(len, g), "len {len}, grain {g}");
-    }
-}
+        assert_eq!(seen, expected, "len {len}, grain {g}");
 
-#[test]
-fn collect_puts_every_element_at_its_index() {
-    for &(len, g) in CASES {
-        let v = collect(len.min(5000), grain(g), |i| 3 * i + 1);
-        assert!(v.iter().enumerate().all(|(i, &x)| x == 3 * i + 1));
-        assert_eq!(v.len(), len.min(5000), "len {len}, grain {g}");
-    }
-}
-
-#[test]
-fn for_each_chunk_mut_hands_out_every_element_once_with_its_position() {
-    for &(len, g) in CASES {
         let mut data = vec![0_usize; len];
         let calls = AtomicU64::new(0);
         for_each_chunk_mut(&mut data, grain(g), |start, chunk| {
@@ -92,12 +82,15 @@ fn for_each_chunk_mut_hands_out_every_element_once_with_its_position() {
                 *slot += start + i + 1;
             }
         });
-        let expected: Vec<usize> = (1..=len).collect();
-        assert_eq!(data, expected, "len {len}, grain {g}");
-        assert_eq!(
-            calls.into_inner(),
-            u64::try_from(expected_ranges(len, g).len()).unwrap()
+        assert!(
+            data.iter().enumerate().all(|(i, &x)| x == i + 1),
+            "len {len}, grain {g}"
         );
+        assert_eq!(calls.into_inner(), to_u64(expected.len()));
+
+        let v = collect(len.min(5000), grain(g), |i| 3 * i + 1);
+        assert_eq!(v.len(), len.min(5000), "len {len}, grain {g}");
+        assert!(v.iter().enumerate().all(|(i, &x)| x == 3 * i + 1));
     }
 }
 
@@ -272,7 +265,7 @@ fn to_u32(value: usize) -> u32 {
 
 /// Random non-decreasing offsets within data of `len` rows, with empty ranges, a
 /// first offset above zero and a last one below `len` among the cases.
-fn random_offsets(rng: &mut Lcg, len: usize) -> Vec<usize> {
+fn random_offsets(rng: &mut Rng, len: usize) -> Vec<usize> {
     let begin = rng.below(len + 1);
     let end = begin + rng.below(len - begin + 1);
     let ranges = rng.below(24);
@@ -382,7 +375,7 @@ const GRAINS: [usize; 6] = [1, 2, 3, 7, 64, usize::MAX];
 
 #[test]
 fn ranged_writes_hand_out_each_range_once_flat_and_segmented() {
-    let mut rng = Lcg(28);
+    let mut rng = Rng::new(28);
     for case in 0..18 {
         let len = rng.below(48);
         let offsets = random_offsets(&mut rng, len);
@@ -405,44 +398,120 @@ fn ranged_writes_take_offsets_of_any_width() {
     assert_eq!((a, b), (expected.clone(), expected));
 }
 
+/// Every misuse of the write helpers panics with a message that names it, before or
+/// instead of a wrong write: offsets that decrease (inside a task and at a task
+/// boundary, flat and segmented, checked before any call), offsets beyond the data,
+/// columns or pieces of different lengths, a bucket out of range, an output shorter or
+/// longer than the items sent, and a block that sends other items in its second pass.
 #[test]
-#[should_panic(expected = "below the offset before it")]
-fn decreasing_offsets_are_rejected() {
-    let mut data = [0_u8; 10];
-    for_each_range_mut(&mut data[..], &[0_usize, 6, 3, 8], grain(64), |_, _| {});
-}
-
-#[test]
-#[should_panic(expected = "below the offset before it")]
-fn decreasing_offsets_are_rejected_at_a_task_boundary() {
-    let mut data = [0_u8; 10];
-    let offsets = [0_usize, 2, 9, 4, 5, 8];
-    for_each_range_mut(&mut data[..], &offsets, grain(2), |_, _| {});
-}
-
-#[test]
-#[should_panic(expected = "do not lie within data")]
-fn offsets_beyond_the_data_are_rejected() {
-    let mut data = [0_u8; 10];
-    for_each_range_mut(&mut data[..], &[2_u64, 11], grain(1), |_, _| {});
-}
-
-#[test]
-#[should_panic(expected = "columns of different lengths")]
-fn columns_of_different_lengths_are_rejected() {
-    let (mut a, mut b) = ([0_u8; 4], [0_u8; 5]);
-    for_each_range_mut((&mut a[..], &mut b[..]), &[0_usize, 4], grain(1), |_, _| {});
-}
-
-#[test]
-#[should_panic(expected = "offsets decrease")]
-fn segmented_ranges_check_the_offsets_before_calling() {
-    let memory = Memory::unlimited();
-    let mut vec = SegVec::new(&memory, "x");
-    vec.try_resize(10, 0_u8).unwrap();
-    let _ = vec.for_each_range_mut(&[0_usize, 6, 3, 8], grain(1), |_, _| {
-        panic!("called before the offsets were checked")
-    });
+fn every_misuse_of_the_write_helpers_panics_with_its_message() {
+    type Misuse = Box<dyn FnOnce()>;
+    let cases: Vec<(&str, Misuse)> = vec![
+        (
+            "below the offset before it",
+            Box::new(|| {
+                let mut data = [0_u8; 10];
+                for_each_range_mut(&mut data[..], &[0_usize, 6, 3, 8], grain(64), |_, _| {});
+            }),
+        ),
+        (
+            "below the offset before it",
+            Box::new(|| {
+                let mut data = [0_u8; 10];
+                let offsets = [0_usize, 2, 9, 4, 5, 8];
+                for_each_range_mut(&mut data[..], &offsets, grain(2), |_, _| {});
+            }),
+        ),
+        (
+            "do not lie within data",
+            Box::new(|| {
+                let mut data = [0_u8; 10];
+                for_each_range_mut(&mut data[..], &[2_u64, 11], grain(1), |_, _| {});
+            }),
+        ),
+        (
+            "columns of different lengths",
+            Box::new(|| {
+                let (mut a, mut b) = ([0_u8; 4], [0_u8; 5]);
+                for_each_range_mut((&mut a[..], &mut b[..]), &[0_usize, 4], grain(1), |_, _| {});
+            }),
+        ),
+        (
+            "offsets decrease",
+            Box::new(|| {
+                let memory = Memory::unlimited();
+                let mut vec = SegVec::new(&memory, "x");
+                vec.try_resize(10, 0_u8).unwrap();
+                let _ = vec.for_each_range_mut(&[0_usize, 6, 3, 8], grain(1), |_, _| {
+                    panic!("called before the offsets were checked")
+                });
+            }),
+        ),
+        (
+            "pieces of different total lengths",
+            Box::new(|| {
+                let (mut a, mut b) = ([0_u8; 5], [0_u8; 4]);
+                let (x, y) = a.split_at_mut(2);
+                let _ = zip_pieces([x, y], [&mut b[..]]).count();
+            }),
+        ),
+        (
+            "bucket 3 is not below 3",
+            Box::new(|| {
+                scatter_bytes(4, 3, 4, |i| i);
+            }),
+        ),
+        (
+            "fewer rows than the items sent",
+            Box::new(|| {
+                scatter_bytes(5, 1, 4, |_| 0);
+            }),
+        ),
+        (
+            "more rows than the items sent",
+            Box::new(|| {
+                scatter_bytes(3, 1, 4, |_| 0);
+            }),
+        ),
+        (
+            "more items to bucket 1",
+            Box::new(|| {
+                let calls = AtomicU64::new(0);
+                scatter_bytes(2, 2, 2, |i| {
+                    let second_pass = calls.fetch_add(1, Ordering::Relaxed) >= 2;
+                    usize::from(i == 0 && second_pass)
+                });
+            }),
+        ),
+        (
+            "sent fewer items than in the first pass",
+            Box::new(|| {
+                let calls = AtomicU64::new(0);
+                let mut out = [0_u8; 2];
+                let emit = |_: usize, sink: &mut Sink<'_, &mut [u8]>| {
+                    let first_pass = calls.fetch_add(1, Ordering::Relaxed) == 0;
+                    for _ in 0..if first_pass { 2 } else { 1 } {
+                        sink.push(0, 0);
+                    }
+                    Ok::<_, MemoryError>(())
+                };
+                let _ = scatter(&Memory::unlimited(), "x", 1, grain(1), emit, [&mut out[..]]);
+            }),
+        ),
+    ];
+    for (expected, misuse) in cases {
+        let payload = std::panic::catch_unwind(AssertUnwindSafe(misuse))
+            .expect_err(&format!("no panic, expected one with {expected:?}"));
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(ToString::to_string))
+            .unwrap_or_default();
+        assert!(
+            message.contains(expected),
+            "{message:?} does not say {expected:?}"
+        );
+    }
 }
 
 /// A range that crosses a segment end is copied into scratch reserved first: when
@@ -492,7 +561,7 @@ fn a_range_longer_than_a_segment_is_refused() {
 /// Items with a bucket and a value that records where they came from; one case in
 /// three puts most items in bucket 0.
 fn items(seed: u64, len: usize, buckets: usize) -> Vec<(usize, u64)> {
-    let mut rng = Lcg(seed);
+    let mut rng = Rng::new(seed);
     let skewed = rng.below(3) == 0;
     (0..len)
         .map(|i| {
@@ -605,7 +674,7 @@ fn scattered_by_facade(
 
 #[test]
 fn scatter_is_a_stable_counting_sort_flat_and_segmented() {
-    let mut rng = Lcg(189);
+    let mut rng = Rng::new(189);
     for case in 0..18 {
         let (len, buckets) = (rng.below(48), 1 + rng.below(9));
         let g = GRAINS[case % GRAINS.len()];
@@ -676,57 +745,6 @@ fn scatter_bytes(
     let _ = scatter(&memory, "x", blocks, grain(buckets), emit, [&mut out[..]]);
 }
 
-#[test]
-#[should_panic(expected = "pieces of different total lengths")]
-fn zip_pieces_rejects_pieces_of_different_lengths() {
-    let (mut a, mut b) = ([0_u8; 5], [0_u8; 4]);
-    let (x, y) = a.split_at_mut(2);
-    let _ = zip_pieces([x, y], [&mut b[..]]).count();
-}
-
-#[test]
-#[should_panic(expected = "bucket 3 is not below 3")]
-fn scatter_rejects_a_bucket_out_of_range() {
-    scatter_bytes(4, 3, 4, |i| i);
-}
-
-#[test]
-#[should_panic(expected = "fewer rows than the items sent")]
-fn scatter_rejects_a_short_output() {
-    scatter_bytes(5, 1, 4, |_| 0);
-}
-
-#[test]
-#[should_panic(expected = "more rows than the items sent")]
-fn scatter_rejects_a_long_output() {
-    scatter_bytes(3, 1, 4, |_| 0);
-}
-
-#[test]
-#[should_panic(expected = "more items to bucket 1")]
-fn scatter_rejects_a_block_that_sends_more_in_the_second_pass() {
-    let calls = AtomicU64::new(0);
-    scatter_bytes(2, 2, 2, |i| {
-        let second_pass = calls.fetch_add(1, Ordering::Relaxed) >= 2;
-        usize::from(i == 0 && second_pass)
-    });
-}
-
-#[test]
-#[should_panic(expected = "sent fewer items than in the first pass")]
-fn scatter_rejects_a_block_that_sends_fewer_in_the_second_pass() {
-    let calls = AtomicU64::new(0);
-    let mut out = [0_u8; 2];
-    let emit = |_: usize, sink: &mut Sink<'_, &mut [u8]>| {
-        let first_pass = calls.fetch_add(1, Ordering::Relaxed) == 0;
-        for _ in 0..if first_pass { 2 } else { 1 } {
-            sink.push(0, 0);
-        }
-        Ok::<_, MemoryError>(())
-    };
-    let _ = scatter(&Memory::unlimited(), "x", 1, grain(1), emit, [&mut out[..]]);
-}
-
 /// An emitter that fails, in either pass, ends the call with the error of the first
 /// failed block, without the checks that only a complete pass can pass.
 #[test]
@@ -766,12 +784,12 @@ fn scatter_returns_the_first_error_of_the_emitter() {
     }
 }
 
-/// The acceptance property of issue #189: each write helper gives the same bytes at
-/// 1, 3 and 8 threads, flat and segmented, equal to the sequential model.
+/// Each write helper gives the same bytes at 1, 3 and 8 threads, flat and segmented,
+/// equal to the sequential model.
 #[cfg(feature = "parallel")]
 #[test]
 fn writes_do_not_depend_on_the_thread_count() {
-    let mut rng = Lcg(3);
+    let mut rng = Rng::new(3);
     let len = 96;
     let mut offsets: Vec<usize> = (0..24).map(|_| rng.below(len + 1)).collect();
     offsets.sort_unstable();

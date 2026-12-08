@@ -94,7 +94,7 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
     PAGES.give_back(u64::MAX);
     assert_eq!(PAGES.kept(), 0);
 
-    // Inside a call's claim too (review of PR #546): a root of 10 MiB, a call that
+    // Inside a call's claim too: a root of 10 MiB, a call that
     // claims 9; 4 MiB reserved, allocated, freed and released, then 8 MiB. The 4 MiB
     // block is kept when it is freed, and must be given back before the 8 MiB block is
     // mapped beside it.

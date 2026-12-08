@@ -2,8 +2,8 @@
 
 //! `MmapSource::read_at` out of a cold file into a page-aligned buffer keeps the
 //! kernel's read-ahead: it takes about as many major faults as a walk over the pages
-//! front to back. A copy that runs back to front takes many more: one `memcpy` per
-//! read took 960 here where the walk took 1 (exploratory, #589).
+//! front to back. A copy that runs back to front takes many more (`docs/FINDINGS.md`,
+//! "Memory and native I/O").
 //!
 //! Why safe code is not enough: dropping a file's pages from the page cache is
 //! `posix_fadvise`, a foreign call, and a buffer that starts on a page is an allocation

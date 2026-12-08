@@ -28,6 +28,10 @@ rayon = { workspace = true, optional = true }
 libm = { version = "=0.2.16", default-features = false }
 
 [dev-dependencies]
+# Random inputs (`rng`) and the property test configuration that saves failures
+# (`strategies::config`). The oracle does not depend on this crate.
+everygraph-oracle = { path = "../everygraph-oracle" }
+proptest = { version = "1.7", default-features = false, features = ["std"] }
 # The oracle for `ExactSum`: Neal's exact summation, written independently.
 xsum = "0.1.6"
 

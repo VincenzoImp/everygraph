@@ -3,26 +3,24 @@
 //! [`PAGES`]: buffers of [`LARGE_BLOCK`] bytes or more get pages of their own.
 //!
 //! A general allocator keeps blocks that were freed and hands them out again. glibc does
-//! that for every block below its mmap threshold, which starts at 128 KiB and rises
-//! after each free of a mapped block, up to 32 MiB (mallopt(3)). In the dictionary
-//! builds of PR #158 and PR #203 the process held 1.2–2.3× the budget while the ledger
-//! stayed within it (exploratory runs). Here a large block is mapped on its own, so what
-//! the process keeps of freed blocks is a choice this module makes and a ledger can see.
-//! Smaller blocks go to the global allocator; glibc maps none of them, so the blocks that
-//! come through here never raise its threshold. Blocks that other code takes from the
-//! global allocator directly still can, unless that allocator is [`Heap`](crate::Heap),
-//! which maps them as this module does.
+//! that for every block below its mmap threshold, which starts at 128 KiB and rises after
+//! each free of a mapped block, up to 32 MiB (mallopt(3)), and a process then holds more
+//! than its ledger (`docs/FINDINGS.md`, "Memory and native I/O"). Here a large block is
+//! mapped on its own, so what the process keeps of freed blocks is a choice this module
+//! makes and a ledger can see. Smaller blocks go to the global allocator; glibc maps none
+//! of them, so the blocks that come through here never raise its threshold. Blocks that
+//! other code takes from the global allocator directly still can, unless that allocator
+//! is [`Heap`](crate::Heap), which maps them as this module does.
 //!
 //! **Freed blocks are kept for reuse** (`Kept`), at most [`KEPT_BLOCKS`] of them. A
 //! kernel called again, or one that makes and drops its arrays at every level, then gets
-//! pages that are already faulted in. Unmapping every freed block made `wcc` called 9
-//! times on orkut 1.10× slower than with glibc's reuse, and Leiden on roadNet-CA 1.08×
-//! slower, with 116,155 minor page faults against 18,225 (exploratory A/B, PR #527 and
-//! the review of PR #536). A request takes the smallest kept block that holds it, and
-//! the tail it does not need is unmapped. A root [`Budget`](everygraph_core::Budget)
-//! counts the kept bytes as held: after every reservation made in it, by itself or by a
-//! budget inside it (a call's claim included), it has blocks given back until the ledger
-//! and the kept blocks together are within its limit. A block is mapped only after the
+//! pages that are already faulted in: unmapping every freed block made kernels called
+//! again slower, with several times the minor page faults (`docs/FINDINGS.md`, "Memory
+//! and native I/O"). A request takes the smallest kept block that holds it, and the tail
+//! it does not need is unmapped. A root [`Budget`](everygraph_core::Budget) counts the
+//! kept bytes as held: after every reservation made in it, by itself or by a budget
+//! inside it (a call's claim included), it has blocks given back until the ledger and the
+//! kept blocks together are within its limit. A block is mapped only after the
 //! reservation that pays for it, and a free turns a live block into a kept one, so what
 //! the process maps stays within the root's limit, as long as every budget that uses
 //! these pages is the process's one root or inside it.
@@ -66,8 +64,8 @@ use crate::written;
 
 /// Blocks of this size or more are mapped on their own: 128 KiB, glibc's own mmap
 /// threshold before it rises. At 1 MiB the blocks between the two stayed in glibc's
-/// arenas, and the 500 M-key dictionary build held 1.08–1.10× its ledger against 0.95×
-/// at 128 KiB (exploratory A/B, PR #219).
+/// arenas, and a dictionary build held more than its ledger (`docs/FINDINGS.md`, "Memory
+/// and native I/O").
 pub const LARGE_BLOCK: usize = 128 << 10;
 
 /// Freed blocks kept for reuse, at most. A kernel makes a few dozen per-node arrays and
@@ -587,28 +585,24 @@ pub(crate) mod sys {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(all(test, unix))]
+mod tests {
     use super::*;
-    #[cfg(unix)]
     use std::sync::atomic::AtomicBool;
 
-    /// Held by each test of the crate that maps blocks (here and in `heap`), so that
-    /// the counts move only with its own.
+    /// Held by each test here that maps blocks, so that the counts move only with its
+    /// own.
     static ALONE: Mutex<()> = Mutex::new(());
 
-    pub(crate) fn alone() -> MutexGuard<'static, ()> {
+    fn alone() -> MutexGuard<'static, ()> {
         ALONE.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    #[cfg(unix)]
     static WATCHING: AtomicBool = AtomicBool::new(false);
-    #[cfg(unix)]
     static HIGHEST: AtomicU64 = AtomicU64::new(0);
 
     /// Called by `sys::unmap` before each `munmap`: what an allocation on another thread
     /// would count at that moment.
-    #[cfg(unix)]
     pub(super) fn unmapping() {
         if WATCHING.load(Ordering::Relaxed) {
             HIGHEST.fetch_max(maps_in_use(), Ordering::Relaxed);
@@ -616,7 +610,6 @@ pub(crate) mod tests {
     }
 
     /// The highest count of maps in use seen while `run` unmaps.
-    #[cfg(unix)]
     fn highest_while(run: impl FnOnce()) -> u64 {
         HIGHEST.store(0, Ordering::Relaxed);
         WATCHING.store(true, Ordering::Relaxed);
@@ -630,7 +623,6 @@ pub(crate) mod tests {
     /// only once they have left the maps. The source of truth is the count when no unmap
     /// runs.
     #[test]
-    #[cfg(unix)]
     fn an_unmap_never_raises_the_maps_in_use() {
         let _alone = alone();
         let pages = PAGES.allocator();
@@ -670,7 +662,6 @@ pub(crate) mod tests {
     /// Maps of 2 MiB or more start on a 2 MiB boundary, where huge pages can back them;
     /// a block aligned to more than a page is not mapped and still aligned.
     #[test]
-    #[cfg(unix)]
     #[cfg_attr(miri, ignore = "Miri's maps are page-aligned only")]
     fn large_maps_are_aligned_for_huge_pages() {
         let _alone = alone();
@@ -687,112 +678,5 @@ pub(crate) mod tests {
         assert_eq!(block.cast::<u8>().as_ptr().addr() % (1 << 16), 0);
         // SAFETY: allocated above with `wide`, and not used again.
         unsafe { pages().deallocate(block.cast(), wide) };
-    }
-
-    /// The core's containers allocate from the accountant's pages: their large buffers
-    /// start on a 2 MiB boundary, which glibc's `malloc` never gives (its blocks start
-    /// 16 bytes into a page).
-    #[test]
-    #[cfg(unix)]
-    #[cfg_attr(miri, ignore = "Miri's maps are page-aligned only")]
-    fn the_core_containers_allocate_from_the_budget_s_pages() {
-        let _alone = alone();
-        use everygraph_core::{Budget, Memory, NodeArray, ScratchPool};
-        use std::sync::Arc;
-        use sys::HUGE_PAGE;
-
-        let memory = Memory::from(Arc::new(Budget::unlimited().with_pages(PAGES)));
-        assert_eq!(memory.pages().name(), PAGES.name());
-        let ranks = NodeArray::try_from_fn(&memory, "ranks", 1 << 20, |_| 0_u32).unwrap();
-        assert_eq!(ranks.as_slice().unwrap().as_ptr().addr() % HUGE_PAGE, 0);
-        let pool = ScratchPool::try_new(&memory, "tables", 2, 1 << 20, 0_u32).unwrap();
-        let lent = pool.with(|buffer| buffer.as_ptr().addr()).unwrap();
-        assert_eq!(lent % HUGE_PAGE, 0);
-    }
-
-    /// A backend with pages of a forced size, larger than any host's: each block is
-    /// its size rounded up to whole pages, and it counts the bytes it holds.
-    struct Forced;
-
-    const FORCED_PAGE: u64 = 1 << 16;
-
-    static HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-    fn forced() -> Rounding {
-        Rounding {
-            from: 1,
-            page: FORCED_PAGE,
-        }
-    }
-
-    fn whole_pages(layout: Layout) -> Layout {
-        let size = usize::try_from(forced().block(layout.size() as u64)).unwrap();
-        Layout::from_size_align(size, layout.align()).unwrap()
-    }
-
-    // SAFETY: every block comes from `Global` with the rounded layout, and goes back to
-    // it with the same rounded layout.
-    unsafe impl Allocator for Forced {
-        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-            let block = Global.allocate(whole_pages(layout))?;
-            HELD.fetch_add(block.len() as u64, std::sync::atomic::Ordering::Relaxed);
-            Ok(NonNull::slice_from_raw_parts(block.cast(), layout.size()))
-        }
-
-        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
-            let whole = whole_pages(layout);
-            HELD.fetch_sub(whole.size() as u64, std::sync::atomic::Ordering::Relaxed);
-            // SAFETY: `allocate` took the block from `Global` with `whole`.
-            unsafe { Global.deallocate(ptr, whole) };
-        }
-    }
-
-    /// The ledger counts page rounding: with pages of a forced size, a `NodeArray`'s
-    /// reservation is at least the bytes its segments hold, and a budget that has
-    /// room for the elements but not for their pages refuses the array.
-    #[test]
-    fn the_ledger_counts_whole_pages() {
-        let _alone = alone();
-        use everygraph_core::{Budget, Memory, MemoryError, NodeArray};
-        use std::sync::Arc;
-        use std::sync::atomic::Ordering::Relaxed;
-
-        static FORCED: Forced = Forced;
-        let pages = Pages::new("forced", &FORCED).with_rounding(forced);
-        // Every length up to three segments, at segment sizes below, at and above a page.
-        let shapes = [10, 13, 15].into_iter().flat_map(|bits: u32| {
-            let lens = (0..=3 << bits).step_by((1 << bits) / 16 + 1);
-            lens.chain([1 << bits, (1 << bits) + 1, 3 << bits])
-                .map(move |len| (len, bits))
-        });
-        // Miri interprets every byte written: a few shapes there.
-        for (len, bits) in shapes.take(if cfg!(miri) { 6 } else { usize::MAX }) {
-            let budget = Arc::new(Budget::unlimited().with_pages(pages));
-            let memory = Memory::from(Arc::clone(&budget));
-            let before = HELD.load(Relaxed);
-            let array =
-                NodeArray::try_from_fn_segmented(&memory, "test", len, bits, |_| 0_u64).unwrap();
-            let held = HELD.load(Relaxed) - before;
-            let rounded = array.reserved_bytes() > 8 * len as u64;
-            assert!(array.reserved_bytes() >= held, "{len} in 2^{bits}");
-            assert_eq!(rounded, held > 8 * len as u64, "{len} in 2^{bits}");
-            drop(array);
-
-            let tight = Memory::from(Arc::new(Budget::new(8 * len as u64).with_pages(pages)));
-            let made = NodeArray::try_from_fn_segmented(&tight, "test", len, bits, |_| 0_u64);
-            assert_eq!(matches!(made, Err(MemoryError::Budget(_))), rounded);
-        }
-
-        // The page backend of a native build: a block below `LARGE_BLOCK` holds its
-        // size, a mapped one whole pages.
-        let memory = Memory::from(Arc::new(Budget::unlimited().with_pages(PAGES)));
-        let small = NodeArray::try_from_fn(&memory, "small", 3, |_| 0_u8).unwrap();
-        assert_eq!(small.reserved_bytes(), 3);
-        let large = NodeArray::try_from_fn(&memory, "large", LARGE_BLOCK + 1, |_| 0_u8).unwrap();
-        let page = if cfg!(unix) { sys::page() } else { 1 };
-        assert_eq!(
-            large.reserved_bytes(),
-            (LARGE_BLOCK + 1).next_multiple_of(page) as u64
-        );
     }
 }

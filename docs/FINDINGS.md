@@ -44,6 +44,7 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § F3-05 | Refinement out of core: options B and D (#532) | shared; exploratory |
 | § F2-22 | SSSP's relaxation waited on a row copy (#553) | shared; counts and interleaved A/B |
 | § F2-25 | `Buckets` at 16 threads: one key read per move (#564) | shared; counts and interleaved A/B |
+| § Memory and native I/O | What set the allocator, page backend, reserve, maps and direct reads of `everygraph-core` and `everygraph-io` | shared; exploratory |
 
 A new experiment adds a section at the end and a row here. Lab experiments without a
 section are reported in their own README (`lab/README.md` lists them).
@@ -2282,3 +2283,46 @@ time, median of 3 iterations per process), 8 GiB scope. "Base" is the near/far S
   main's ([0.94, 2.38], 10 rounds at load 25–125). Tasks cut
   by marked words rather than by node ranges would serve both; not done here (the node
   set is shared by every frontier kernel).
+
+---
+
+## Memory and native I/O — what set the choices of `everygraph-core` and `everygraph-io` (shared machine)
+
+Exploratory numbers, taken in the pull requests named, on this host while other work
+ran. Ratios are interleaved A/B; byte and fault counts do not depend on load. The code
+cites this section where a choice rests on one of them.
+
+- **glibc keeps freed blocks outside the ledger.** In the dictionary builds of PR #158
+  and PR #203 the process held 1.2–2.3× the budget while the ledger stayed within it:
+  glibc raises its mmap threshold after each free of a mapped block, up to 32 MiB
+  (mallopt(3)), and keeps the blocks below it. Hence the page backend (`PAGES`) that maps
+  large blocks on their own.
+- **Large blocks from 128 KiB.** With the threshold of `PAGES` at 1 MiB, the 500 M-key
+  dictionary build held 1.08–1.10× its ledger; at 128 KiB, glibc's own first threshold,
+  0.95× (PR #219).
+- **Freed blocks kept for reuse.** Unmapping every freed block made `wcc` called 9 times
+  on orkut 1.10× slower than glibc's reuse, and Leiden on roadNet-CA 1.08× slower, with
+  116,155 minor page faults against 18,225 (PR #527 and its review in PR #536).
+- **The parallel fill of a per-node array.** Safe code writes a `Vec` in parallel only
+  after its elements exist; that second pass costs 1.70× the parallel fill at 2^24
+  four-byte elements and 2.12× at 2^27, at 16 threads; at 3 M elements the two are within
+  noise (PR #527).
+- **Thread heaps outside every ledger.** A directed ingest on 16 threads held 64 MiB in
+  glibc's thread heaps and was killed at a budget it fits (PR #576). Hence `Heap`, the
+  global allocator of the command line and of the Python module, which maps large blocks
+  as `PAGES` does.
+- **`Heap` is not inlined.** Inlined at every allocation site, it made the Python
+  extension 2.0 MB larger than the system allocator; called, 0.2 MB (stripped, PR #582).
+- **The reserve.** The terms of `everygraph_core::reserve` and the validation matrix runs
+  that check them (no kill and no anonymous peak above the budget, 1 to 16 threads on this
+  host, 1 to 4 on the GitHub runners, every graph read through the page cache) are in
+  PR #546 and its result files.
+- **Copies out of a map.** One `memcpy` may run back to front, and the kernel reads
+  nothing ahead of a descending read of a map: the check of a 2.2 GB graph took four
+  times as long as when each piece was first touched front to back (PR #576). Pieces of 64 KiB
+  copied a warm map at 0.83× the speed of one copy, 256 KiB at 0.96×, a page at a time at
+  0.4× (PR #589).
+- **Direct reads in flight.** orkut `targets.u32` read with `O_DIRECT`, one 8 MiB read
+  per segment per thread, with no bound: 8 threads read at 0.74–0.81 of the rate of 4
+  threads, 32 threads at 0.68–0.76 (PR #151). The official numbers, on Friendster, are in
+  `bench/results/io/20261125T205022Z-21498df39590.jsonl`.
