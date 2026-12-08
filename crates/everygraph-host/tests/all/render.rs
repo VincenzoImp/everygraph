@@ -524,6 +524,15 @@ Nothing was changed.
 /// (E11 of `design/preview/explain.md`). No refusal names a smallest budget.
 #[test]
 fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
+    /// Threads, the container in MiB, the budget given, then the first line of why and
+    /// each way forward: what it types, its note and the bytes it needs.
+    type Case<'a> = (
+        usize,
+        u64,
+        Option<u64>,
+        &'a str,
+        &'a [(&'a str, &'a str, Option<u64>)],
+    );
     let mib = 1_u64 << 20;
     let (one, all) = (reserve(1, 0, 0), reserve(16, 0, 0));
     let at_least = "at least this; the whole run may need more";
@@ -543,7 +552,7 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
             default: default.as_deref(),
         })
     };
-    let cases: [(usize, u64, Option<u64>, &str, &[(&str, &str, Option<u64>)]); 6] = [
+    let cases: [Case<'_>; 6] = [
         (
             1,
             16,

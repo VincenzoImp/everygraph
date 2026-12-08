@@ -8,6 +8,7 @@
 
 use std::io::Write;
 use std::path::Path;
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
 use everygraph_format::container::{Container, Kind};
