@@ -20,7 +20,8 @@ use everygraph_core::{Budget, Memory, MemorySource};
 use everygraph_format::container::{Input, Provenance};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
-    self, BuildError, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
+    self, BuildError, BuildOptions, BuildPhase, Duplicates, GraphOptions, Progress, Report,
+    SelfLoops,
 };
 use everygraph_ingest::native::{
     self, Disk, Job, JobError, Output, Restart, Spec, Store, WriteError, others,
@@ -67,25 +68,25 @@ fn spec(text: &[u8], graph: GraphOptions, out: &Path, budget: u64, threads: usiz
 
 /// Stops the build once phase `at` has begun: at its first check.
 struct StopAt {
-    at: Option<Phase>,
+    at: Option<BuildPhase>,
     asked: AtomicBool,
 }
 
 impl StopAt {
-    fn new(at: Option<Phase>) -> Self {
+    fn new(at: Option<BuildPhase>) -> Self {
         Self {
-            asked: AtomicBool::new(at == Some(Phase::Reading)),
+            asked: AtomicBool::new(at == Some(BuildPhase::Reading)),
             at,
         }
     }
 }
 
 impl Progress for StopAt {
-    fn end(&self, phase: Phase, _: u64) {
+    fn end(&self, phase: BuildPhase, _: u64) {
         let next = match phase {
-            Phase::Reading => Phase::Identifiers,
-            Phase::Identifiers => Phase::Building,
-            _ => Phase::Checking,
+            BuildPhase::Reading => BuildPhase::Identifiers,
+            BuildPhase::Identifiers => BuildPhase::Building,
+            _ => BuildPhase::Checking,
         };
         if self.at == Some(next) {
             self.asked.store(true, Ordering::Relaxed);
@@ -125,11 +126,11 @@ impl Late {
 }
 
 impl Progress for Late {
-    fn begin(&self, _: Phase, _: Option<u64>) {
+    fn begin(&self, _: BuildPhase, _: Option<u64>) {
         self.take();
     }
 
-    fn end(&self, _: Phase, _: u64) {
+    fn end(&self, _: BuildPhase, _: u64) {
         self.take();
     }
 
@@ -145,7 +146,10 @@ impl Progress for Late {
 }
 
 /// What one run made, or why it did not; and the phases it found kept.
-type Ran = (Result<(Vec<u8>, Report), WriteError>, Option<Vec<Phase>>);
+type Ran = (
+    Result<(Vec<u8>, Report), WriteError>,
+    Option<Vec<BuildPhase>>,
+);
 
 /// One run of the job: the file's bytes and the report, or the error.
 fn run_on<F: Store>(
@@ -197,11 +201,11 @@ fn run_on<F: Store>(
     }
 }
 
-const PHASES: [Phase; 4] = [
-    Phase::Reading,
-    Phase::Identifiers,
-    Phase::Building,
-    Phase::Checking,
+const PHASES: [BuildPhase; 4] = [
+    BuildPhase::Reading,
+    BuildPhase::Identifiers,
+    BuildPhase::Building,
+    BuildPhase::Checking,
 ];
 
 /// R-1 – R-3, R-8, C-3 and the identities of `docs/spec/graph-semantics.md` § 2.8: on
@@ -251,9 +255,13 @@ fn a_stop_at_each_phase_continues_to_the_same_bytes_on_every_oracle_graph() {
             let (again, kept) =
                 run_on(Quick, &text, options, &root, budgets[1], &StopAt::new(None));
             let expected = match at {
-                Phase::Reading | Phase::Identifiers => vec![],
-                Phase::Building => vec![Phase::Reading, Phase::Identifiers],
-                Phase::Checking => vec![Phase::Reading, Phase::Identifiers, Phase::Building],
+                BuildPhase::Reading | BuildPhase::Identifiers => vec![],
+                BuildPhase::Building => vec![BuildPhase::Reading, BuildPhase::Identifiers],
+                BuildPhase::Checking => vec![
+                    BuildPhase::Reading,
+                    BuildPhase::Identifiers,
+                    BuildPhase::Building,
+                ],
             };
             assert_eq!(kept, Some(expected), "{case}");
             let (bytes, again) = again.unwrap_or_else(|e| panic!("{case}: {e:?}"));
@@ -308,7 +316,7 @@ fn a_late_stop_at_any_event_keeps_the_phases_ended_before_it() {
         if !expected.is_empty() {
             assert!(left.remove(0).starts_with(".everygraph-"), "event {k}");
         }
-        let partial = expected.contains(&Phase::Building);
+        let partial = expected.contains(&BuildPhase::Building);
         assert_eq!(left, ["g.eg.partial"][..usize::from(partial)], "event {k}");
         let (again, kept) = run_on(Quick, &text, graph, &root, budget, &StopAt::new(None));
         assert_eq!(kept, Some(expected), "event {k}");
@@ -346,7 +354,7 @@ fn stopped_in_building(root: &Path) {
         GraphOptions::default(),
         root,
         (64 << 20, 1),
-        &StopAt::new(Some(Phase::Building)),
+        &StopAt::new(Some(BuildPhase::Building)),
     );
     assert!(matches!(
         stopped,
@@ -446,7 +454,10 @@ fn each_check_of_r7_decides_what_is_kept() {
     let root = dir("r7-kept");
     stopped_in_building(&root);
     let job = open(&root, &small(), 1 << 20).unwrap();
-    assert_eq!(job.found().kept, [Phase::Reading, Phase::Identifiers]);
+    assert_eq!(
+        job.found().kept,
+        [BuildPhase::Reading, BuildPhase::Identifiers]
+    );
     assert!(job.found().restarts.is_empty() && job.found().stopped.is_some());
     let _ = job.stop();
 
@@ -473,7 +484,7 @@ fn each_check_of_r7_decides_what_is_kept() {
             "version",
             // Version 1, as a build before the digests of version 2 kept it.
             &|root| edit(root, &|m| m["phase_versions"]["identifiers"] = 1.into()),
-            Restart::Version(Phase::Reading),
+            Restart::Version(BuildPhase::Reading),
         ),
         (
             "layout",
@@ -482,12 +493,12 @@ fn each_check_of_r7_decides_what_is_kept() {
                     m["phases"][1]["layout"]["memory_bytes"] = (1_u64 << 40).into();
                 });
             },
-            Restart::Layout(Phase::Reading),
+            Restart::Layout(BuildPhase::Reading),
         ),
         (
             "missing",
             &|root| std::fs::remove_file(job_dir(root).join("blocks")).unwrap(),
-            Restart::Missing(Phase::Reading),
+            Restart::Missing(BuildPhase::Reading),
         ),
     ];
     for (name, damage, restart) in cases {
@@ -509,7 +520,10 @@ fn each_check_of_r7_decides_what_is_kept() {
     });
     let job = open(&root, &small(), 1 << 30).unwrap();
     assert!(job.found().restarts.is_empty());
-    assert_eq!(job.found().kept, [Phase::Reading, Phase::Identifiers]);
+    assert_eq!(
+        job.found().kept,
+        [BuildPhase::Reading, BuildPhase::Identifiers]
+    );
     drop(job);
 
     // A damaged partial graph: `building` again, the dictionary kept.
@@ -520,7 +534,7 @@ fn each_check_of_r7_decides_what_is_kept() {
         graph,
         &root,
         (64 << 20, 1),
-        &StopAt::new(Some(Phase::Checking)),
+        &StopAt::new(Some(BuildPhase::Checking)),
     );
     assert!(matches!(
         stopped,
@@ -535,8 +549,14 @@ fn each_check_of_r7_decides_what_is_kept() {
         .set_len(len - 1)
         .unwrap();
     let job = open(&root, &small(), 1 << 30).unwrap();
-    assert_eq!(job.found().restarts, [Restart::Missing(Phase::Building)]);
-    assert_eq!(job.found().kept, [Phase::Reading, Phase::Identifiers]);
+    assert_eq!(
+        job.found().restarts,
+        [Restart::Missing(BuildPhase::Building)]
+    );
+    assert_eq!(
+        job.found().kept,
+        [BuildPhase::Reading, BuildPhase::Identifiers]
+    );
     // The damaged partial graph is not used, so it is removed (C-3).
     assert!(!partial.exists());
 }
@@ -642,7 +662,7 @@ fn a_kept_file_is_used_exactly_when_it_has_the_recorded_hash() {
         let job = open(&root);
         assert_eq!(
             job.found().kept,
-            [Phase::Reading, Phase::Identifiers],
+            [BuildPhase::Reading, BuildPhase::Identifiers],
             "{len}"
         );
         assert!(job.found().restarts.is_empty(), "{len}");
@@ -656,7 +676,7 @@ fn a_kept_file_is_used_exactly_when_it_has_the_recorded_hash() {
             let job = open(&root);
             assert_eq!(
                 job.found().restarts,
-                [Restart::Missing(Phase::Reading)],
+                [Restart::Missing(BuildPhase::Reading)],
                 "{len} {at}"
             );
             assert!(job.found().kept.is_empty(), "{len} {at}");
@@ -890,7 +910,7 @@ fn what_success_failure_and_a_full_disk_leave() {
     );
     assert!(native::disk_full(&failed), "{failed:?}");
     let left = job.fail(native::disk_full(&failed));
-    assert_eq!(left.kept, [Phase::Reading, Phase::Identifiers]);
+    assert_eq!(left.kept, [BuildPhase::Reading, BuildPhase::Identifiers]);
     drop(job);
     let mut kept = names(&job_dir(&root));
     kept.retain(|n| n.starts_with("ids.") || n == "blocks");
@@ -904,7 +924,10 @@ fn what_success_failure_and_a_full_disk_leave() {
         &StopAt::new(None),
     );
     built.unwrap();
-    assert_eq!(found, Some(vec![Phase::Reading, Phase::Identifiers]));
+    assert_eq!(
+        found,
+        Some(vec![BuildPhase::Reading, BuildPhase::Identifiers])
+    );
     assert_eq!(names(&root), ["g.eg"]);
 }
 
@@ -1033,7 +1056,7 @@ fn a_second_run_of_a_job_is_refused_from_its_first_instant() {
 fn an_unused_kept_partial_graph_is_removed() {
     let root = dir("unused-partial");
     let graph = GraphOptions::default();
-    let at_checking = StopAt::new(Some(Phase::Checking));
+    let at_checking = StopAt::new(Some(BuildPhase::Checking));
     let (stopped, _) = run_on(Quick, &small(), graph, &root, (64 << 20, 1), &at_checking);
     assert!(matches!(
         stopped,
@@ -1058,7 +1081,7 @@ fn an_unused_kept_partial_graph_is_removed() {
 fn a_damaged_section_of_the_kept_graph_makes_building_again() {
     let root = dir("damaged-section");
     let graph = GraphOptions::default();
-    let at_checking = StopAt::new(Some(Phase::Checking));
+    let at_checking = StopAt::new(Some(BuildPhase::Checking));
     let (stopped, _) = run_on(Quick, &small(), graph, &root, (64 << 20, 1), &at_checking);
     assert!(matches!(
         stopped,
@@ -1082,7 +1105,10 @@ fn a_damaged_section_of_the_kept_graph_makes_building_again() {
         (64 << 20, 1),
         &StopAt::new(None),
     );
-    assert_eq!(kept, Some(vec![Phase::Reading, Phase::Identifiers]));
+    assert_eq!(
+        kept,
+        Some(vec![BuildPhase::Reading, BuildPhase::Identifiers])
+    );
     let (reference, _) = run_on(
         Quick,
         &small(),
@@ -1109,11 +1135,11 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
         1 << 30,
         1,
     );
-    let stopped = Job::open_in(Quick, &root, &spec, &StopAt::new(Some(Phase::Reading)));
+    let stopped = Job::open_in(Quick, &root, &spec, &StopAt::new(Some(BuildPhase::Reading)));
     let Err(JobError::Stopped(left)) = stopped else {
         panic!("{stopped:?}")
     };
-    assert_eq!(left.kept, [Phase::Reading, Phase::Identifiers]);
+    assert_eq!(left.kept, [BuildPhase::Reading, BuildPhase::Identifiers]);
     assert_eq!(names(&job_dir(&root)), before);
     assert_eq!(
         std::fs::read(job_dir(&root).join("manifest.json")).unwrap(),
@@ -1129,7 +1155,7 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
         GraphOptions::default(),
         &root,
         (64 << 20, 1),
-        &StopAt::new(Some(Phase::Checking)),
+        &StopAt::new(Some(BuildPhase::Checking)),
     );
     assert!(matches!(
         stopped,
@@ -1139,7 +1165,7 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
         output: root.join("g.eg").display().to_string(),
         ..spec.clone()
     };
-    let stopped = Job::open_in(Quick, &root, &here, &StopAt::new(Some(Phase::Reading)));
+    let stopped = Job::open_in(Quick, &root, &here, &StopAt::new(Some(BuildPhase::Reading)));
     let Err(JobError::Stopped(left)) = stopped else {
         panic!("{stopped:?}")
     };
@@ -1166,7 +1192,7 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
     let copied = job.plain(
         &reader,
         &TextOptions::default(),
-        &StopAt::new(Some(Phase::Reading)),
+        &StopAt::new(Some(BuildPhase::Reading)),
     );
     assert!(
         matches!(copied, Err(WriteError::Build(BuildError::Stopped))),

@@ -10,7 +10,7 @@ use everygraph_core::rng::{Purpose, draw};
 use everygraph_core::{ByteSource, Memory, MemoryError, MemoryKind, NodeArray, Reservation};
 use everygraph_format::adjacency::{Adjacency, ListError};
 use everygraph_format::container::{Container, Provenance, StoredResult};
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source, all};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Settings, Source, all};
 
 use super::Kind;
 use super::read::StoredMap;
@@ -203,7 +203,7 @@ pub(crate) fn check<S: ByteSource>(
         (a, b)
     };
     let made_h = array(memory, "map check", r, |_| AtomicU64::new(0))?;
-    let leaves = Plan::with(&source, memory, Settings::default(), |plan| {
+    let leaves = EdgeMap::with(&source, memory, Settings::default(), |plan| {
         plan.scan((), all, |(): &mut (), (), _, row, _| {
             let lu = membership[row.node.index()];
             for &v in row.list {

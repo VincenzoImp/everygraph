@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use everygraph_core::{ByteSource, Memory, MemoryKind, NodeArray, NodeId, Reservation};
 use everygraph_engine::run::{Column, Table, Validity};
-use everygraph_ingest::ids::{ColumnType, Dictionary, DictionaryError, KeyKind};
+use everygraph_ingest::ids::{Dictionary, DictionaryError, IdColumnType, KeyKind};
 use everygraph_io::table::{Format, TableWriter, Type, Values};
 use everygraph_kernels::result::Ranked;
 use everygraph_kernels::result::is_valid;
@@ -87,7 +87,7 @@ pub(crate) struct Nodes<'a, S> {
 impl<'a, S: ByteSource> Nodes<'a, S> {
     pub(crate) fn new(dictionary: Dictionary<'a, S>) -> Self {
         let kind = match (dictionary.kind(), dictionary.column()) {
-            (KeyKind::Integers, ColumnType::Int { .. }) => Kind::Signed,
+            (KeyKind::Integers, IdColumnType::Int { .. }) => Kind::Signed,
             (KeyKind::Integers, _) => Kind::Unsigned,
             _ => Kind::Text,
         };

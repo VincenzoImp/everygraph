@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use everygraph_core::rng::{Purpose, below, draw};
 use everygraph_core::{Memory, MemoryKind, NodeArray, par};
 
-use crate::edge_map::{Error, Node, NodeCells, Plan, Source, ix, one_segment, one_segment_mut};
+use crate::edge_map::{EdgeMap, Error, Node, NodeCells, Source, ix, one_segment, one_segment_mut};
 
 pub(crate) mod entry;
 pub(crate) use entry::ENTRY;
@@ -65,7 +65,7 @@ impl Default for WccOptions {
 
 /// The most frequent label among 1,024 drawn nodes; of equally frequent ones the
 /// smallest.
-fn giant<'g, S: Source>(plan: &Plan<'_, 'g, S>, parent: &NodeCells<'g>) -> Option<Node<'g>> {
+fn giant<'g, S: Source>(plan: &EdgeMap<'_, 'g, S>, parent: &NodeCells<'g>) -> Option<Node<'g>> {
     let n = u64::from(plan.nodes());
     let mut labels: Vec<Node<'g>> = (0..1024)
         .filter_map(|i| {
@@ -93,7 +93,7 @@ fn giant<'g, S: Source>(plan: &Plan<'_, 'g, S>, parent: &NodeCells<'g>) -> Optio
 ///
 /// From the plan's source, or the labels do not fit in the budget.
 pub fn wcc<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     options: WccOptions,
 ) -> Result<NodeArray<AtomicU32>, Error> {

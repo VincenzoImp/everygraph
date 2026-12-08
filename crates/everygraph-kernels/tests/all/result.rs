@@ -9,11 +9,12 @@
 use everygraph_core::{Budget, Memory, NodeArray, ReadMode};
 use everygraph_kernels::operation::Regime;
 use everygraph_kernels::result::{
-    Adaptation, Column, ColumnSpec, ColumnType, Domain, Fact, FactSpec, FactType, Output, RunFacts,
-    Schema, Table, Validity,
+    Adaptation, Column, ColumnSpec, Domain, Fact, FactSpec, FactType, Output, ResultColumnType,
+    RunFacts, Schema, Table, Validity,
 };
 
-static SCORE: [ColumnSpec; 1] = [ColumnSpec::new("score", ColumnType::U32, "a score").nullable()];
+static SCORE: [ColumnSpec; 1] =
+    [ColumnSpec::new("score", ResultColumnType::U32, "a score").nullable()];
 static FACTS: [FactSpec; 1] = [FactSpec::new("rounds", FactType::Count, "rounds")];
 
 /// A table of the scores `values`, `None` for a null.

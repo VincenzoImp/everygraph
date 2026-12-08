@@ -39,13 +39,13 @@ fn text(s: impl Into<String>) -> In {
 
 /// Keys in chunks of `chunk`; the position of a key is its index.
 struct Keys {
-    column: ColumnType,
+    column: IdColumnType,
     keys: Vec<In>,
     chunk: usize,
 }
 
 impl KeySource for Keys {
-    fn column(&self) -> ColumnType {
+    fn column(&self) -> IdColumnType {
         self.column
     }
 
@@ -132,7 +132,7 @@ fn spills<S: ByteSource + Sync>(dict: &Dictionary<'_, S>, keys: &[In], budget: u
         }
     };
     let bytes = u64::try_from(bytes).unwrap();
-    let grown = table::Table::bytes_for(u64::from(dict.len()), bytes).1;
+    let grown = table::KeyTable::bytes_for(u64::from(dict.len()), bytes).1;
     build::worker_cap(budget) == 1 && grown > budget
 }
 
@@ -140,7 +140,7 @@ fn spills<S: ByteSource + Sync>(dict: &Dictionary<'_, S>, keys: &[In], budget: u
 /// the kind are left out): normalized key -> id.
 fn reference(
     kind: KeyKind,
-    column: ColumnType,
+    column: IdColumnType,
     keys: &[In],
     order: IdOrder,
 ) -> BTreeMap<Vec<u8>, u32> {
@@ -165,7 +165,7 @@ fn reference(
 /// Checks every key and every id of `dict` against the reference.
 fn check<S: ByteSource + Sync>(
     dict: &Dictionary<'_, S>,
-    column: ColumnType,
+    column: IdColumnType,
     keys: &[In],
     order: IdOrder,
 ) {
@@ -207,7 +207,7 @@ fn check<S: ByteSource + Sync>(
 }
 
 fn build_all<'a, Sc: Scratch>(
-    column: ColumnType,
+    column: IdColumnType,
     keys: &[In],
     options: BuildOptions,
     budget: &'a Budget,
@@ -222,7 +222,7 @@ fn build_all<'a, Sc: Scratch>(
 }
 
 fn build<'a, Sc: Scratch>(
-    column: ColumnType,
+    column: IdColumnType,
     keys: &[In],
     options: BuildOptions,
     budget: &'a Budget,
@@ -310,26 +310,26 @@ const HEX40: KeyKind = KeyKind::Hex {
 
 #[test]
 fn every_kind_order_and_layout_matches_the_reference_and_survives_reopening() {
-    let utf8 = ColumnType::Utf8;
-    let cases: Vec<(ColumnType, Vec<In>, KeyKind)> = vec![
+    let utf8 = IdColumnType::Utf8;
+    let cases: Vec<(IdColumnType, Vec<In>, KeyKind)> = vec![
         (utf8, addresses(3000, 9000), HEX40),
         (utf8, users(3000, 9000), KeyKind::Bytes),
         (
-            ColumnType::Int { bits: 64 },
+            IdColumnType::Int { bits: 64 },
             (0..5000)
                 .map(|i| In::Int(i64::try_from(splitmix(i) % 4000).unwrap()))
                 .collect(),
             KeyKind::Integers,
         ),
         (
-            ColumnType::Int { bits: 64 },
+            IdColumnType::Int { bits: 64 },
             (0..5000)
                 .map(|i| In::Int(i64::from_ne_bytes(splitmix(i % 1500).to_ne_bytes())))
                 .collect(),
             KeyKind::Integers,
         ),
         (
-            ColumnType::UInt { bits: 32 },
+            IdColumnType::UInt { bits: 32 },
             (0..5000).map(|i| In::UInt(splitmix(i) % 100)).collect(),
             KeyKind::Integers,
         ),
@@ -358,7 +358,7 @@ fn every_kind_order_and_layout_matches_the_reference_and_survives_reopening() {
             KeyKind::Uuid,
         ),
         (
-            ColumnType::FixedBinary { width: 5 },
+            IdColumnType::FixedBinary { width: 5 },
             (0..3000)
                 .map(|i| In::Bytes(splitmix(i % 800).to_le_bytes()[..5].to_vec()))
                 .collect(),
@@ -416,7 +416,7 @@ fn hexadecimal_keys_are_found_in_any_case_and_come_back_lowercase_with_0x() {
     ];
     let budget = Budget::new(1 << 28);
     let dict = build(
-        ColumnType::Utf8,
+        IdColumnType::Utf8,
         &keys,
         BuildOptions::default(),
         &budget,
@@ -451,7 +451,7 @@ fn a_stray_key_is_an_invalid_row_and_changes_no_other_node() {
     let clean = addresses(150_000, 200_000);
     let budget = Budget::new(1 << 30);
     let reference = build(
-        ColumnType::Utf8,
+        IdColumnType::Utf8,
         &clean,
         BuildOptions::default(),
         &budget,
@@ -462,7 +462,7 @@ fn a_stray_key_is_an_invalid_row_and_changes_no_other_node() {
     dirty.push(text("not-an-address"));
     dirty.push(text(""));
     let built = build_all(
-        ColumnType::Utf8,
+        IdColumnType::Utf8,
         &dirty,
         BuildOptions::default(),
         &budget,
@@ -476,13 +476,13 @@ fn a_stray_key_is_an_invalid_row_and_changes_no_other_node() {
     assert_eq!(built.invalid.first[0].key, "0x");
     check(
         &built.dictionary,
-        ColumnType::Utf8,
+        IdColumnType::Utf8,
         &dirty,
         IdOrder::Natural,
     );
     // `ids="string"` keeps every key as text: case matters, nothing is invalid.
     let as_text = build_all(
-        ColumnType::Utf8,
+        IdColumnType::Utf8,
         &dirty,
         BuildOptions::default().with_kind(KeyKind::Bytes),
         &budget,
@@ -493,7 +493,7 @@ fn a_stray_key_is_an_invalid_row_and_changes_no_other_node() {
     assert!(as_text.dictionary.len() > reference.len());
     // A kind that cannot hold the column is refused.
     let source = Keys {
-        column: ColumnType::Utf8,
+        column: IdColumnType::Utf8,
         keys: dirty,
         chunk: 100,
     };
@@ -513,7 +513,7 @@ fn sparse_integers_below_2_to_the_32_take_the_hashed_form() {
         .collect();
     let budget = Budget::new(64 << 20);
     let dict = build(
-        ColumnType::UInt { bits: 64 },
+        IdColumnType::UInt { bits: 64 },
         &keys,
         BuildOptions::default(),
         &budget,
@@ -525,7 +525,7 @@ fn sparse_integers_below_2_to_the_32_take_the_hashed_form() {
     assert!(budget.peak() < 32 << 20, "{}", budget.peak());
     check(
         &dict,
-        ColumnType::UInt { bits: 64 },
+        IdColumnType::UInt { bits: 64 },
         &keys,
         IdOrder::Natural,
     );
@@ -536,7 +536,7 @@ fn sparse_integers_below_2_to_the_32_take_the_hashed_form() {
 /// form.
 #[test]
 fn dense_integers_keep_the_bitmap_and_the_same_ids_either_way() {
-    let u = ColumnType::UInt { bits: 64 };
+    let u = IdColumnType::UInt { bits: 64 };
     let keys: Vec<In> = (0..50_000)
         .map(|i| In::UInt(splitmix(i) % 100_000))
         .collect();
@@ -571,7 +571,7 @@ fn dense_integers_keep_the_bitmap_and_the_same_ids_either_way() {
 /// and a small budget really spills.
 #[test]
 fn ids_do_not_depend_on_the_budget_and_a_small_budget_spills() {
-    let utf8 = ColumnType::Utf8;
+    let utf8 = IdColumnType::Utf8;
     for (keys, order, layout) in [
         (
             addresses(160_000, 200_000),
@@ -626,7 +626,7 @@ fn a_budget_that_cannot_hold_the_work_is_refused() {
     let keys = addresses(1000, 2000);
     let budget = Budget::new(4096);
     let source = Keys {
-        column: ColumnType::Utf8,
+        column: IdColumnType::Utf8,
         keys,
         chunk: 100,
     };
@@ -650,7 +650,7 @@ fn reaching_2_to_the_32_nodes_is_refused_naming_the_issue() {
 #[test]
 fn an_empty_input_gives_an_empty_dictionary() {
     let budget = Budget::new(1 << 24);
-    for column in [ColumnType::Utf8, ColumnType::Int { bits: 32 }] {
+    for column in [IdColumnType::Utf8, IdColumnType::Int { bits: 32 }] {
         let dict = build(
             column,
             &[],
@@ -669,10 +669,10 @@ fn an_empty_input_gives_an_empty_dictionary() {
 #[test]
 fn renumbering_changes_ids_and_keeps_keys_and_graph_order() {
     let cases = [
-        (ColumnType::Utf8, users(2000, 5000)),
-        (ColumnType::Utf8, addresses(2000, 5000)),
+        (IdColumnType::Utf8, users(2000, 5000)),
+        (IdColumnType::Utf8, addresses(2000, 5000)),
         (
-            ColumnType::UInt { bits: 64 },
+            IdColumnType::UInt { bits: 64 },
             (0..5000).map(|i| In::UInt(splitmix(i) % 3000)).collect(),
         ),
     ];
@@ -730,7 +730,7 @@ fn prefix_search_agrees_with_a_scan() {
     let keys = users(5000, 8000);
     let budget = Budget::new(1 << 30);
     let dict = build(
-        ColumnType::Utf8,
+        IdColumnType::Utf8,
         &keys,
         BuildOptions::default(),
         &budget,
@@ -765,7 +765,7 @@ fn prefix_search_agrees_with_a_scan() {
     }
     assert!(dict.resident_bytes() > 0);
     let hex = build(
-        ColumnType::Utf8,
+        IdColumnType::Utf8,
         &addresses(10, 10),
         BuildOptions::default(),
         &budget,
@@ -831,7 +831,7 @@ fn probe_lookups<S: ByteSource>(
 #[test]
 fn hostile_sections_are_refused_without_aborting() {
     let budget = Budget::new(1 << 30);
-    let utf8 = ColumnType::Utf8;
+    let utf8 = IdColumnType::Utf8;
     let keys = users(100, 300);
     let split = build(
         utf8,
@@ -849,7 +849,7 @@ fn hostile_sections_are_refused_without_aborting() {
     );
     let ints: Vec<In> = (0..300).map(|i| In::UInt(i % 100)).collect();
     let dense = build(
-        ColumnType::UInt { bits: 64 },
+        IdColumnType::UInt { bits: 64 },
         &ints,
         BuildOptions::default(),
         &budget,
@@ -954,7 +954,7 @@ fn hostile_sections_are_refused_without_aborting() {
 fn damaged_sections_are_refused() {
     let budget = Budget::new(1 << 28);
     let dict = build(
-        ColumnType::Utf8,
+        IdColumnType::Utf8,
         &users(100, 200),
         BuildOptions::default(),
         &budget,
@@ -1016,7 +1016,7 @@ fn verify_finds_ids_and_keys_that_are_not_a_bijection() {
         (Layout::SlotOrdered, "ids.id_to_slot"),
     ] {
         let dict = build(
-            ColumnType::Utf8,
+            IdColumnType::Utf8,
             &users(100, 200),
             BuildOptions::default().with_layout(layout),
             &budget,
@@ -1048,7 +1048,7 @@ fn digest_probe() {
             let budget = Budget::new(budget);
             let scratch = CountingScratch::default();
             let dict = build(
-                ColumnType::Utf8,
+                IdColumnType::Utf8,
                 &keys,
                 BuildOptions::default().with_layout(layout),
                 &budget,
@@ -1123,7 +1123,7 @@ fn a_thread_holding_a_worker_is_not_made_to_wait_for_itself() {
     let budget = Budget::new(4 << 20);
     let options = BuildOptions::default();
     let c = Collector::new(
-        ColumnType::Utf8,
+        IdColumnType::Utf8,
         KeyKind::Bytes,
         &options,
         &budget,
@@ -1156,7 +1156,7 @@ fn threshold_input() -> Vec<In> {
 /// Whether the threshold input builds under `budget` (bytes), in this process.
 fn builds_under(budget: u64, layout: Layout) -> bool {
     let source = Keys {
-        column: ColumnType::Utf8,
+        column: IdColumnType::Utf8,
         keys: threshold_input(),
         chunk: 97,
     };
@@ -1260,10 +1260,10 @@ proptest! {
         order in prop_oneof![Just(IdOrder::Natural), Just(IdOrder::FirstAppearance), Just(IdOrder::SortedKey)],
         layout in prop_oneof![Just(Layout::Split), Just(Layout::SlotOrdered)],
     ) {
-        let (column, keys): (ColumnType, Vec<In>) = if text_keys {
-            (ColumnType::Utf8, raw.iter().map(|&(v, f)| text("k".repeat(usize::from(f) + 1) + &v.to_string())).collect())
+        let (column, keys): (IdColumnType, Vec<In>) = if text_keys {
+            (IdColumnType::Utf8, raw.iter().map(|&(v, f)| text("k".repeat(usize::from(f) + 1) + &v.to_string())).collect())
         } else {
-            (ColumnType::Int { bits: 64 }, raw.iter().map(|&(v, f)| In::Int(i64::try_from(v).unwrap() - if f == 0 { 1000 } else { 0 })).collect())
+            (IdColumnType::Int { bits: 64 }, raw.iter().map(|&(v, f)| In::Int(i64::try_from(v).unwrap() - if f == 0 { 1000 } else { 0 })).collect())
         };
         let budget = Budget::new(1 << 28);
         let dict = build(column, &keys, BuildOptions::default().with_order(order).with_layout(layout), &budget, &MemoryScratch);
@@ -1287,7 +1287,7 @@ proptest! {
         let keys: Vec<In> = raw.iter().map(|r| In::Bytes(make(r))).collect();
         let layout = if slot_ordered { Layout::SlotOrdered } else { Layout::Split };
         let budget = Budget::new(1 << 28);
-        let column = ColumnType::Binary;
+        let column = IdColumnType::Binary;
         let dict = build(column, &keys, BuildOptions::default().with_layout(layout), &budget, &MemoryScratch);
         check(&dict, column, &keys, IdOrder::Natural);
         let expected = reference(KeyKind::Bytes, column, &keys, IdOrder::Natural);
@@ -1330,7 +1330,7 @@ proptest! {
         edits in proptest::collection::vec((0_usize..14, any::<u32>(), any::<u8>(), 0_u8..3), 1..8),
     ) {
         let budget = Budget::new(1 << 28);
-        let utf8 = ColumnType::Utf8;
+        let utf8 = IdColumnType::Utf8;
         let ints: Vec<In> = (0..120).map(|i| In::UInt(i % 40)).collect();
         let keys = users(40, 120);
         let slot = BuildOptions::default().with_layout(Layout::SlotOrdered);
@@ -1338,7 +1338,7 @@ proptest! {
             0 => (utf8, keys, BuildOptions::default()),
             1 => (utf8, keys, slot),
             2 => (utf8, addresses(40, 120), slot),
-            _ => (ColumnType::UInt { bits: 64 }, ints, BuildOptions::default()),
+            _ => (IdColumnType::UInt { bits: 64 }, ints, BuildOptions::default()),
         };
         let built = build(column, &input, options, &budget, &MemoryScratch);
         // Cases 4 to 7: the same, renumbered.
@@ -1406,7 +1406,7 @@ fn builds_in_its_least(keys: Vec<In>) -> Result<(), String> {
     let least = hashed_least(&lengths_of(&keys));
     let budget = Budget::new(least.collecting.max(least.building));
     let source = Keys {
-        column: ColumnType::Utf8,
+        column: IdColumnType::Utf8,
         keys,
         chunk: 4096,
     };
@@ -1462,7 +1462,7 @@ impl Told {
     fn new(keys: Vec<In>, refuse: fn(&Collected) -> bool) -> Self {
         Self {
             keys: Keys {
-                column: ColumnType::Utf8,
+                column: IdColumnType::Utf8,
                 keys,
                 chunk: 4096,
             },
@@ -1484,7 +1484,7 @@ impl Told {
 }
 
 impl KeySource for Told {
-    fn column(&self) -> ColumnType {
+    fn column(&self) -> IdColumnType {
         self.keys.column()
     }
 
@@ -1616,7 +1616,7 @@ fn sparse_integers_chosen_against_the_hash_build_in_the_least_their_bitmap_names
         .collect();
     assert_eq!(keys.len(), n);
     let mut source = Told::new(keys, |_| false);
-    source.keys.column = ColumnType::UInt { bits: 64 };
+    source.keys.column = IdColumnType::UInt { bits: 64 };
     let options = BuildOptions::default();
     build_dictionary(&source, &options, &Budget::unlimited(), &MemoryScratch).unwrap();
     let exact = source.first();
@@ -1639,7 +1639,7 @@ struct Blocks<'b> {
 }
 
 impl KeySource for Blocks<'_> {
-    fn column(&self) -> ColumnType {
+    fn column(&self) -> IdColumnType {
         self.told.column()
     }
 
@@ -1703,7 +1703,7 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
         let build = |keys: &[u64], room: u64, beside: u64, refuse| {
             let budget = Budget::new(room);
             let mut told = Told::new(keys.iter().copied().map(In::UInt).collect(), refuse);
-            told.keys.column = ColumnType::UInt { bits: 64 };
+            told.keys.column = IdColumnType::UInt { bits: 64 };
             let source = Blocks {
                 told,
                 budget: &budget,
@@ -1811,7 +1811,7 @@ struct Together<'a> {
 }
 
 impl KeySource for Together<'_> {
-    fn column(&self) -> ColumnType {
+    fn column(&self) -> IdColumnType {
         self.blocks.column()
     }
 
@@ -1863,7 +1863,7 @@ fn the_workers_of_a_bitmap_beyond_its_base_give_their_room_back() {
     let (built, told) = everygraph_core::par::with_threads(threads, || {
         let budget = Budget::new(room);
         let mut told = Told::new(keys.iter().copied().map(In::UInt).collect(), |_| false);
-        told.keys.column = ColumnType::UInt { bits: 64 };
+        told.keys.column = IdColumnType::UInt { bits: 64 };
         told.keys.chunk = 64;
         let source = Together {
             blocks: Blocks {
@@ -1967,7 +1967,7 @@ fn a_worker_beyond_the_base_keeps_its_room_until_it_ends() {
         short: AtomicBool::new(false),
         go: (Mutex::new(false), std::sync::Condvar::new()),
     };
-    let column = ColumnType::UInt { bits: 64 };
+    let column = IdColumnType::UInt { bits: 64 };
     let options = BuildOptions::default().with_kind(KeyKind::Integers);
     let collector = Collector::new(
         column,
@@ -2011,7 +2011,7 @@ fn a_worker_beyond_the_base_keeps_its_room_until_it_ends() {
 fn a_thread_that_holds_workers_beyond_the_base_does_not_wait_for_their_room() {
     let budget = Budget::new(64 << 20);
     let options = BuildOptions::default().with_kind(KeyKind::Integers);
-    let column = ColumnType::UInt { bits: 64 };
+    let column = IdColumnType::UInt { bits: 64 };
     let collector =
         Collector::new(column, KeyKind::Integers, &options, &budget, &MemoryScratch).unwrap();
     let held: Vec<_> = (0..build::BITMAP_WORKERS + 2)
@@ -2050,7 +2050,7 @@ fn two_threads_that_hold_workers_beyond_the_base_do_not_wait_for_each_other() {
         let options = Box::leak(Box::new(
             BuildOptions::default().with_kind(KeyKind::Integers),
         ));
-        let column = ColumnType::UInt { bits: 64 };
+        let column = IdColumnType::UInt { bits: 64 };
         let collector: &'static Collector<'static, MemoryScratch> = Box::leak(Box::new(
             Collector::new(column, KeyKind::Integers, options, budget, &MemoryScratch).unwrap(),
         ));
@@ -2138,10 +2138,10 @@ proptest! {
             let pad = if spread(i) < long { 200 } else { 0 };
             text(format!("{:0>w$}", spread(i), w = width + pad))
         };
-        let (column, keys): (ColumnType, Vec<In>) = match form {
-            0 => (ColumnType::Utf8, (0..2 * n).map(name).collect()),
-            1 => (ColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i) * 1_000_003)).collect()),
-            _ => (ColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i) * step)).collect()),
+        let (column, keys): (IdColumnType, Vec<In>) = match form {
+            0 => (IdColumnType::Utf8, (0..2 * n).map(name).collect()),
+            1 => (IdColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i) * 1_000_003)).collect()),
+            _ => (IdColumnType::UInt { bits: 64 }, (0..2 * n).map(|i| In::UInt(spread(i) * step)).collect()),
         };
         // Text of digits may be detected as integers, of 8 bytes once normalized.
         let least = match form {

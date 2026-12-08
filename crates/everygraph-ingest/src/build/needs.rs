@@ -13,7 +13,7 @@ use everygraph_core::{
 use super::columns::{FromRow, Tagged};
 use super::fill::SPILL_BUFFER;
 use super::keys_at_most;
-use super::layout::{Costs, Holders, Layout, Work};
+use super::layout::{Costs, CutMemory, Holders, Layout};
 use super::lists::{INDEX_BYTES, batch_bytes, list_buffers};
 use super::rows::{Ends, ItemCounts, cache_bytes_per_row, keeps_rows, kept_bytes};
 use super::{BuildOptions, Duplicates, SLACK_SHIFT, TUNING, Tuning};
@@ -768,7 +768,7 @@ pub struct Cut<'a> {
     pub(super) directed: bool,
     pub(super) in_adjacency: bool,
     /// The columns the transposition reads, when the in-adjacency follows, and what the
-    /// in pass's bucket of its longest list takes (`layout::Work::transposition`).
+    /// in pass's bucket of its longest list takes (`layout::CutMemory::transposition`).
     pub(super) transposition: Option<(u64, u64)>,
     /// The most the digest of a column holds once the lists are written.
     pub(super) digest: u64,
@@ -930,7 +930,7 @@ impl Cut<'_> {
             held.digests + held.dictionary + index + mapped + shape.reading(threads, sizes),
         );
         let pages = self.text_bytes + pieces + shape.rounding.most(2);
-        let work = Work {
+        let work = CutMemory {
             reading,
             after: reading + sets * pages + mapped,
             batches: widen(threads) * sizes.batch,

@@ -12,14 +12,14 @@ use everygraph_format::adjacency::{
     IndexBuilder, append_record, encode_events, events_section_bytes, record_bound,
 };
 use everygraph_format::container::{Kind, Provenance, ResultKey, Writer};
-use everygraph_kernels::edge_map::{Error, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{EdgeMap, Error, Settings, Source};
 
 use super::{HierarchyError, INTERNAL, MEMBERSHIP, NODES, PARENT, QUOTIENT, VOLUME, part};
 use crate::Communities;
-use crate::aggregate::{Members, Parts, Quotient, ix, quotient};
+use crate::aggregate::{DenseRef, Members, Quotient, ix, quotient};
 use crate::array::{GRAIN, Whole, array};
 use crate::level::Weights;
-use crate::quality::{Table, tally};
+use crate::quality::{CommunityTable, tally};
 use crate::table::Tables;
 
 /// Entries of a quotient encoded at a time, about: the window's buffers hold about 30
@@ -28,7 +28,7 @@ const WINDOW: u64 = 1 << 21;
 
 /// One level, finest first: the map from the level below and its numbering.
 struct Level<'c> {
-    parts: Parts<'c>,
+    parts: DenseRef<'c>,
     /// Input nodes in each community.
     size: NodeArray<u32>,
     /// The community of each new id, and the new id of each community.
@@ -90,7 +90,7 @@ pub fn store_levels<G: Source, K: ByteSink>(
     settings: Settings,
     maps: &[&[u32]],
 ) -> Result<(), HierarchyError> {
-    let run = Run {
+    let run = StoreInput {
         source,
         memory,
         settings,
@@ -100,7 +100,7 @@ pub fn store_levels<G: Source, K: ByteSink>(
 }
 
 /// The graph a hierarchy is stored from, and how.
-pub(crate) struct Run<'a, G> {
+pub(crate) struct StoreInput<'a, G> {
     pub(crate) source: &'a G,
     pub(crate) memory: &'a Memory,
     pub(crate) settings: Settings,
@@ -113,7 +113,7 @@ pub(crate) fn store_with<G: Source, K: ByteSink>(
     writer: &mut Writer<K>,
     key: &ResultKey,
     about: &Provenance,
-    run: &Run<'_, G>,
+    run: &StoreInput<'_, G>,
     maps: &[&[u32]],
 ) -> Result<(), HierarchyError> {
     let n = run.source.nodes();
@@ -133,7 +133,7 @@ fn write_levels<G: Source, K: ByteSink>(
     writer: &mut Writer<K>,
     key: &ResultKey,
     about: &Provenance,
-    run: &Run<'_, G>,
+    run: &StoreInput<'_, G>,
     levels: &[Level<'_>],
 ) -> Result<(), HierarchyError> {
     let (n, memory, settings) = (run.source.nodes(), run.memory, run.settings);
@@ -150,12 +150,12 @@ fn write_levels<G: Source, K: ByteSink>(
     let mut total = None;
     for ((j, at), level) in levels.iter().enumerate().zip((1..=top).rev()) {
         let (q, table) = match &below {
-            None => Plan::with(run.source, memory, settings, |plan| {
+            None => EdgeMap::with(run.source, memory, settings, |plan| {
                 aggregate(&plan, memory, Weights::Unit, at.parts)
             }),
             Some(b) => {
                 let csr = b.csr()?;
-                Plan::with(&csr, memory, settings, |plan| {
+                EdgeMap::with(&csr, memory, settings, |plan| {
                     aggregate(&plan, memory, Weights::Entries(b.weights.whole()), at.parts)
                 })
             }
@@ -202,7 +202,7 @@ fn levels_of(n: u32, c: &Communities) -> Vec<&[u32]> {
 
 /// The maps of the levels, finest first, checked: each a partition of the level below
 /// numbered by smallest node.
-fn chain<'c>(n: u32, maps: &[&'c [u32]]) -> Result<Vec<Parts<'c>>, HierarchyError> {
+fn chain<'c>(n: u32, maps: &[&'c [u32]]) -> Result<Vec<DenseRef<'c>>, HierarchyError> {
     let mut len = n as usize;
     let mut out = Vec::new();
     for &map in maps {
@@ -220,7 +220,7 @@ fn chain<'c>(n: u32, maps: &[&'c [u32]]) -> Result<Vec<Parts<'c>>, HierarchyErro
             }
             next = next.max(x + 1);
         }
-        out.push(Parts { map, count: next });
+        out.push(DenseRef { map, count: next });
         len = next as usize;
     }
     Ok(out)
@@ -229,7 +229,7 @@ fn chain<'c>(n: u32, maps: &[&'c [u32]]) -> Result<Vec<Parts<'c>>, HierarchyErro
 /// The node counts and the numbering of every level: by decreasing node count, then by
 /// smallest node. Numbering by smallest node orders the communities of a level as their
 /// smallest input nodes, so the old number breaks ties.
-fn numbered<'c>(memory: &Memory, maps: &[Parts<'c>]) -> Result<Vec<Level<'c>>, HierarchyError> {
+fn numbered<'c>(memory: &Memory, maps: &[DenseRef<'c>]) -> Result<Vec<Level<'c>>, HierarchyError> {
     let mut levels: Vec<Level<'c>> = Vec::new();
     for &parts in maps {
         let count = parts.count as usize;
@@ -265,11 +265,11 @@ fn numbered<'c>(memory: &Memory, maps: &[Parts<'c>]) -> Result<Vec<Level<'c>>, H
 /// The quotient graph of `parts` and its table, checked against each other: the
 /// volume and the internal weight of every community, by two separate passes.
 fn aggregate<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     w: Weights<'_>,
-    parts: Parts<'_>,
-) -> Result<(Quotient, Table), Error> {
+    parts: DenseRef<'_>,
+) -> Result<(Quotient, CommunityTable), Error> {
     let table = tally(plan, memory, w, None, None, parts.map, parts.count)?;
     let members = Members::new(memory, parts)?;
     let (q, k) = quotient(plan, memory, w, parts, &members, &Tables::new(memory))?;
@@ -300,7 +300,7 @@ fn write_level<K: ByteSink>(
     level: u32,
     at: &Level<'_>,
     up: Option<&Level<'_>>,
-    table: &Table,
+    table: &CommunityTable,
 ) -> Result<(), HierarchyError> {
     let old = |r: &u32| *r as usize;
     writer.add_result_part(
@@ -378,11 +378,11 @@ fn encode(
 fn write_quotient<G, K: ByteSink>(
     writer: &mut Writer<K>,
     key: &ResultKey,
-    run: &Run<'_, G>,
+    run: &StoreInput<'_, G>,
     level: u32,
     q: &Quotient,
     at: &Level<'_>,
-    table: &Table,
+    table: &CommunityTable,
 ) -> Result<(), HierarchyError> {
     let (memory, window) = (run.memory, run.window);
     let count = at.parts.count;

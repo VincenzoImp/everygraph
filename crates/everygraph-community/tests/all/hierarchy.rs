@@ -40,7 +40,7 @@ use everygraph_format::container::{
     Container, ContainerError, Kind, Provenance, ResultKey, Writer,
 };
 use everygraph_format::verify::{Depth, Report, verify};
-use everygraph_io::faults::{Faulty, Plan};
+use everygraph_io::faults::{FaultPlan, Faulty};
 use everygraph_kernels::edge_map::{Raw, Settings};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::kernel::Output;
@@ -778,12 +778,12 @@ fn a_failing_write_leaves_no_result_or_all_of_it() {
     work(&mut whole, &lists, &c, &key).unwrap();
     let whole = whole.into_inner();
     let ops = {
-        let mut counter = Faulty::new(MemorySource::new(base.clone()), Plan::NONE);
+        let mut counter = Faulty::new(MemorySource::new(base.clone()), FaultPlan::NONE);
         work(&mut counter, &lists, &c, &key).unwrap();
         counter.ops()
     };
     for k in 0..ops {
-        let mut sink = Faulty::new(MemorySource::new(base.clone()), Plan::at(k));
+        let mut sink = Faulty::new(MemorySource::new(base.clone()), FaultPlan::at(k));
         let outcome = work(&mut sink, &lists, &c, &key);
         for bytes in [sink.durable().to_vec(), sink.into_inner().into_inner()] {
             let file = Container::open(MemorySource::new(&bytes[..])).unwrap();

@@ -27,8 +27,8 @@ use everygraph_core::{Memory, NodeArray, par};
 use everygraph_format::adjacency::{AdjacencyIndex, encode};
 use everygraph_io::FileSource;
 use everygraph_kernels::components::{WccOptions, wcc};
-use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
-use everygraph_kernels::pagerank::{Graph, PageRank, pagerank, strength};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Raw, Settings, Source};
+use everygraph_kernels::pagerank::{PageRank, PullLists, pagerank, strength};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_kernels::traversal::{Bfs, UNREACHED, bfs};
 use everygraph_kernels::triangles::{directed_clustering, triangles};
@@ -68,7 +68,7 @@ fn run_on<S: Source>(
     };
     let threads = NonZeroUsize::new(threads).expect("threads > 0");
     let directed = g.directed;
-    let result = Plan::with_pair(out, inn, &memory, settings, |po, pi| {
+    let result = EdgeMap::with_pair(out, inn, &memory, settings, |po, pi| {
         par::with_threads(threads, || match a {
             Algorithm::Bfs => {
                 let hops = bfs(&po, Some(&pi), source()?, &Bfs::default(), &memory).map_err(e)?;
@@ -91,7 +91,7 @@ fn run_on<S: Source>(
             }
             Algorithm::Pr => {
                 let s = strength(&po, None, directed, &memory).map_err(e)?;
-                let graph = Graph {
+                let graph = PullLists {
                     lists: &pi,
                     weights: None,
                     directed,

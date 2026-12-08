@@ -7,29 +7,29 @@
 //!
 //! # Drivers
 //!
-//! A [`Plan`] binds a source to the work partition and to a pool of per-worker readers.
+//! A [`EdgeMap`] binds a source to the work partition and to a pool of per-worker readers.
 //! Its drivers call the body:
 //!
-//! - [`Plan::scan`] calls it for every node that passes a filter, with the node's list
+//! - [`EdgeMap::scan`] calls it for every node that passes a filter, with the node's list
 //!   (pull, scan-shaped). Lists are decoded or read in batches of about
 //!   [`Settings::batch_entries`] entries before the body runs on them. A compressed
 //!   source decodes only the records of the nodes that pass.
-//! - [`Plan::vertices`] calls it for every node, with its degree, without its list.
-//! - [`Plan::scan_until`] is a scan whose body reads each list from its start, in
+//! - [`EdgeMap::vertices`] calls it for every node, with its degree, without its list.
+//! - [`EdgeMap::scan_until`] is a scan whose body reads each list from its start, in
 //!   pieces, and may stop early (bottom-up BFS stops at the first parent). A compressed
 //!   source then decodes a prefix of each list, and the rest only when the body asks.
-//! - [`Plan::frontier`] calls it for the nodes of a frontier, with their lists, by random
+//! - [`EdgeMap::frontier`] calls it for the nodes of a frontier, with their lists, by random
 //!   access (push, traversal-shaped). Consecutive nodes are decoded together. If
 //!   [`Settings::prefetch`] is set, the frontier's byte ranges are advised first.
-//!   [`Plan::frontier_serial_with`] runs on the calling thread. `Plan::frontier_set`
+//!   [`EdgeMap::frontier_serial_with`] runs on the calling thread. `EdgeMap::frontier_set`
 //!   reads the frontier straight from a [`NodeSet`], in tasks cut by its marked words;
-//!   `Plan::push_set` may also cut a long list into parts that run in parallel, for
+//!   `EdgeMap::push_set` may also cut a long list into parts that run in parallel, for
 //!   bodies whose updates commute.
 //!
 //! The body of a scan receives a [`Row`]: the node, its list, and the list's first entry,
 //! which indexes per-entry columns (weights) with [`Row::entries`]. It receives a
-//! [`Worker`] too: the kernel's per-worker scratch ([`Plan::scan_with`]), and random
-//! access to the list of another node ([`Lists::get`]).
+//! [`Worker`] too: the kernel's per-worker scratch ([`EdgeMap::scan_with`]), and random
+//! access to the list of another node ([`ListAccess::get`]).
 //!
 //! The body writes per-node outputs through `out`, any [`Split`]: a `&mut [T]` of one
 //! value per node, or a tuple of them. Each task gets the part of `out` for its own
@@ -54,7 +54,7 @@
 //!
 //! # Nodes
 //!
-//! A plan exists only inside [`Plan::with`]. Its node ids are [`Node`]s of its own
+//! A plan exists only inside [`EdgeMap::with`]. Its node ids are [`Node`]s of its own
 //! brand. Every list is checked to be in range when it is decoded or read. Per-node state
 //! made from the plan ([`PerNode`], [`NodeCells`], [`NodeSet`]) is indexed by these nodes
 //! without bounds checks. Module `node` gives the proof.
@@ -66,24 +66,24 @@
 //! size or the source (DESIGN D14):
 //!
 //! - **Reduction blocks.** The nodes are cut into fixed blocks of at most
-//!   [`Plan::block_nodes`] nodes, which end early past the entries of four times that
+//!   [`EdgeMap::block_nodes`] nodes, which end early past the entries of four times that
 //!   many nodes of average degree: a function of the graph's offsets alone, the same for every source.
 //!   One worker adds the values of one block in node order, from [`Reduce::ZERO`]. The
 //!   calling thread then adds the blocks' values in block order. A parallel task holds
 //!   whole blocks (about [`Settings::chunk_entries`] entries). So no reduction follows a
 //!   task, a batch or a thread, and a block of hubs is no longer than its share of the
 //!   entries and one list (GBBS and Ligra cut their tasks by edges too).
-//! - **Frontiers.** [`Plan::frontier`] cuts the frontier into groups of
+//! - **Frontiers.** [`EdgeMap::frontier`] cuts the frontier into groups of
 //!   [`FRONTIER_GRAIN`] nodes, and each group into runs of about [`RUN_ENTRIES`] entries
-//!   by the degrees of its nodes. `Plan::frontier_set` cuts a set into tasks of
-//!   `TASK_WORDS` marked words, each a frontier of its own. `Plan::push_set` also makes
+//!   by the degrees of its nodes. `EdgeMap::frontier_set` cuts a set into tasks of
+//!   `TASK_WORDS` marked words, each a frontier of its own. `EdgeMap::push_set` also makes
 //!   a list of more than [`PART_ENTRIES`] entries a run of its own, read after the
 //!   tasks, cut into parts at multiples of [`PART_ENTRIES`]. The cuts depend on the
 //!   frontier and the degrees alone; the values of parts, runs, groups and tasks add in
-//!   frontier order, the long lists of `Plan::push_set` last.
+//!   frontier order, the long lists of `EdgeMap::push_set` last.
 //! - **Outputs.** The one task that owns a node writes its outputs.
-//! - **Lists are whole**, except in the parts of `Plan::push_set` and the pieces of
-//!   [`Plan::scan_until`]. A batch, a read buffer or a task never cuts a list. So a
+//! - **Lists are whole**, except in the parts of `EdgeMap::push_set` and the pieces of
+//!   [`EdgeMap::scan_until`]. A batch, a read buffer or a task never cuts a list. So a
 //!   node's own sum over its list runs in one call of the body.
 //! - **Floats.** A body's own sums start from `+0.0`; `Iterator::sum` starts from
 //!   `-0.0`. A body with several lanes (the four of the `PageRank` gather)
@@ -105,7 +105,7 @@
 //!
 //! # Work counters
 //!
-//! [`Plan::work`] counts the lists and entries that the drivers and [`Lists::get`]
+//! [`EdgeMap::work`] counts the lists and entries that the drivers and [`ListAccess::get`]
 //! handed to bodies. The counts depend only on the graph, the kernel and its filters,
 //! if the filters read only state that is fixed during the step (BFS: a node's own
 //! depth). A filter that reads state other tasks change (Afforest's giant component)
@@ -178,7 +178,7 @@ pub use view::{View, ViewReader};
 
 use node::{Brand, Taker, as_nodes};
 
-/// Nodes of a frontier per group of [`Plan::frontier`]: a group is cut into runs by
+/// Nodes of a frontier per group of [`EdgeMap::frontier`]: a group is cut into runs by
 /// entries, and the frontier's partial reductions are taken over its runs.
 pub const FRONTIER_GRAIN: usize = GRAIN.get();
 const GRAIN: NonZeroUsize = NonZeroUsize::new(256).expect("non-zero");
@@ -186,14 +186,14 @@ const GRAIN: NonZeroUsize = NonZeroUsize::new(256).expect("non-zero");
 /// The most that the tasks of the passes over `sets` node sets of the `nodes` nodes of a
 /// graph hold, under "node set tasks": the list of tasks each set keeps (a start and a
 /// sum per `TASK_WORDS` words of the set, and one more), and the values of the tasks of
-/// one call of `Plan::frontier_set` or `Plan::push_set` with a sum of type `A`.
+/// one call of `EdgeMap::frontier_set` or `EdgeMap::push_set` with a sum of type `A`.
 #[must_use]
 pub fn set_tasks_bytes<A>(nodes: u32, sets: u64) -> u64 {
     sets * NodeSet::task_list_bytes(nodes)
         + NodeSet::task_bytes(nodes, size_of::<(Result<A, Error>, u64)>())
 }
 
-/// The group of [`Plan::frontier_set`] over a set of at most this many nodes: no larger,
+/// The group of [`EdgeMap::frontier_set`] over a set of at most this many nodes: no larger,
 /// so that a level of a few nodes fills a buffer of a few nodes.
 const SMALL_GROUP: usize = 16;
 
@@ -203,20 +203,20 @@ enum Take {
     /// Reads every node, and takes it.
     All,
     /// Reads the nodes of at most [`PART_ENTRIES`] entries, and takes them; leaves the
-    /// others ([`Plan::push_set`]).
+    /// others ([`EdgeMap::push_set`]).
     Short,
     /// Reads every node, and takes none.
     Nothing,
 }
 
-/// Entries of a frontier run, about: a run of [`Plan::frontier`] ends before the node
+/// Entries of a frontier run, about: a run of [`EdgeMap::frontier`] ends before the node
 /// that would take it past this many entries (a node counts its degree plus one). A run
 /// is one task, so a body that does little per entry keeps the work per task of a group
 /// of [`FRONTIER_GRAIN`] nodes of degree up to 127: a fork costs more than such a body
 /// (`frontier` on orkut, 300 nodes per call: PR #291).
 pub const RUN_ENTRIES: usize = 1 << 15;
 
-/// Entries of a part of a long list: `Plan::push_set` cuts a list of more entries into
+/// Entries of a part of a long list: `EdgeMap::push_set` cuts a list of more entries into
 /// parts at multiples of it. `PASGAL` cuts lists at 1,024 entries, Parallel-KCore at 128
 /// (`docs/research/sota-review-2026-11.md`, S3). Under Miri 64, so that a test graph
 /// small enough to interpret still has lists of several parts.
@@ -227,11 +227,11 @@ const PART: NonZeroUsize = NonZeroUsize::new(if cfg!(miri) { 64 } else { 1024 })
 /// thread.
 const CUT_ALONE: usize = 16;
 
-/// Entries of the first piece of a list in [`Plan::scan_until`], or all of them if the
+/// Entries of the first piece of a list in [`EdgeMap::scan_until`], or all of them if the
 /// list is shorter. A multiple of four, the codec's group of words.
 pub const PREFIX: usize = 16;
 
-/// How much longer each piece of [`Plan::scan_until`] after the first ends than the one
+/// How much longer each piece of [`EdgeMap::scan_until`] after the first ends than the one
 /// before: a piece decoded past the entry a body stops at is at most this many times
 /// what it read.
 const GROWTH: usize = 4;
@@ -248,11 +248,11 @@ const BLOCKS: u32 = 4096;
 /// measured (#531).
 const HUB_BLOCKS: u32 = 4;
 
-/// Entries of the long lists that `Plan::push_set` holds copied out at a time, if the
+/// Entries of the long lists that `EdgeMap::push_set` holds copied out at a time, if the
 /// longest list of the frontier is shorter: 256 KiB of nodes.
 pub const WAVE: usize = 1 << 16;
 
-/// The runs of a frontier ([`Plan::frontier_with`]).
+/// The runs of a frontier ([`EdgeMap::frontier_with`]).
 struct Cuts {
     /// Positions in the frontier, in order.
     runs: NodeArray<Range<usize>>,
@@ -459,16 +459,16 @@ impl From<InsufficientBudget> for Error {
     }
 }
 
-/// What a [`Plan`] handed to kernel bodies: [`Plan::work`].
+/// What a [`EdgeMap`] handed to kernel bodies: [`EdgeMap::work`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Work {
+pub struct Traversed {
     /// Lists, one per row handed out.
     pub lists: u64,
     /// Their entries: the edges traversed.
     pub entries: u64,
 }
 
-impl Reduce for Work {
+impl Reduce for Traversed {
     const ZERO: Self = Self {
         lists: 0,
         entries: 0,
@@ -481,7 +481,7 @@ impl Reduce for Work {
     }
 }
 
-/// How a [`Plan`] cuts and reads. None of it changes a result.
+/// How a [`EdgeMap`] cuts and reads. None of it changes a result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Entries per parallel task, about. A task is at least one reduction block.
@@ -595,7 +595,7 @@ pub fn all(_: Node<'_>) -> bool {
 }
 
 /// What the body of a scan or a frontier driver returns: `()`, or [`ControlFlow<Error>`]
-/// for a body that can fail, as one that reads other lists through [`Lists::get`]. A body
+/// for a body that can fail, as one that reads other lists through [`ListAccess::get`]. A body
 /// that breaks with an error stops the pass: the driver calls no more bodies, and
 /// returns the error (of several that broke at once, one of them).
 pub trait Flow {
@@ -671,29 +671,29 @@ impl Row<'_, '_> {
 /// to other lists. The two are separate fields, so a body can use both at once.
 #[derive(Debug)]
 pub struct Worker<'w, 'g, S: Source, W> {
-    /// The scratch of this worker, made by the `init` of [`Plan::scan_with`] or
-    /// [`Plan::frontier_with`] and kept from task to task of one call.
+    /// The scratch of this worker, made by the `init` of [`EdgeMap::scan_with`] or
+    /// [`EdgeMap::frontier_with`] and kept from task to task of one call.
     pub scratch: &'w mut W,
     /// Random access to the lists of other nodes.
-    pub lists: Lists<'w, 'g, S>,
+    pub lists: ListAccess<'w, 'g, S>,
 }
 
 /// Random access to lists from inside a body: [`Worker::lists`].
-pub struct Lists<'w, 'g, S: Source> {
+pub struct ListAccess<'w, 'g, S: Source> {
     reader: &'w mut Option<S::Reader>,
     /// What this task read, added to the plan's counters when the task ends: one shared
     /// counter per read would be taken by every worker at once.
-    work: &'w mut Work,
-    plan: &'w Plan<'w, 'g, S>,
+    work: &'w mut Traversed,
+    plan: &'w EdgeMap<'w, 'g, S>,
 }
 
-impl<S: Source> fmt::Debug for Lists<'_, '_, S> {
+impl<S: Source> fmt::Debug for ListAccess<'_, '_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Lists").finish_non_exhaustive()
     }
 }
 
-impl<'g, S: Source> Lists<'_, 'g, S> {
+impl<'g, S: Source> ListAccess<'_, 'g, S> {
     /// The row of `v`, by random access, while the body's own row stays valid. It is
     /// decoded or read into a second reader of this worker.
     ///
@@ -720,15 +720,15 @@ impl<'g, S: Source> Lists<'_, 'g, S> {
     }
 }
 
-/// A reader of the pool, and the second reader for [`Lists::get`].
+/// A reader of the pool, and the second reader for [`ListAccess::get`].
 struct Slot<R> {
     reader: R,
     side: Option<R>,
 }
 
 /// A source with its work partition and its pool of readers: what the drivers run on.
-/// Made by [`Plan::with`]; `'g` is its brand (see [`Node`]).
-pub struct Plan<'s, 'g, S: Source> {
+/// Made by [`EdgeMap::with`]; `'g` is its brand (see [`Node`]).
+pub struct EdgeMap<'s, 'g, S: Source> {
     source: &'s S,
     brand: Brand<'g>,
     block: u32,
@@ -745,16 +745,16 @@ pub struct Plan<'s, 'g, S: Source> {
     lists: usize,
     prefetch: bool,
     alternate: bool,
-    /// Scans run so far: [`Plan::scans`], and [`Settings::alternate`].
+    /// Scans run so far: [`EdgeMap::scans`], and [`Settings::alternate`].
     scans: AtomicU64,
     /// Readers that no task holds. A task takes one or makes one, and gives it back.
     pool: Mutex<Vec<Slot<S::Reader>>>,
     memory: Memory,
-    /// [`Work`]: lists, entries.
+    /// [`Traversed`]: lists, entries.
     work: [AtomicU64; 2],
 }
 
-impl<S: Source> fmt::Debug for Plan<'_, '_, S> {
+impl<S: Source> fmt::Debug for EdgeMap<'_, '_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Plan")
             .field("nodes", &self.source.nodes())
@@ -849,7 +849,7 @@ fn give<T>(pool: &Mutex<Vec<T>>, value: T) {
         .push(value);
 }
 
-impl<'s, S: Source> Plan<'s, '_, S> {
+impl<'s, S: Source> EdgeMap<'s, '_, S> {
     /// Cuts `source` into tasks and calls `f` with the plan. Readers are made when they
     /// are first needed, each reserved against `memory`.
     ///
@@ -966,9 +966,9 @@ impl<'s, S: Source> Plan<'s, '_, S> {
         source: &'s S,
         memory: &Memory,
         settings: Settings,
-        f: impl for<'g> FnOnce(Plan<'s, 'g, S>) -> R,
+        f: impl for<'g> FnOnce(EdgeMap<'s, 'g, S>) -> R,
     ) -> R {
-        f(Plan::new(source, memory, settings))
+        f(EdgeMap::new(source, memory, settings))
     }
 
     /// As [`with`](Self::with), with two sources over the same nodes, such as the out-
@@ -983,19 +983,19 @@ impl<'s, S: Source> Plan<'s, '_, S> {
         other: &'s T,
         memory: &Memory,
         settings: Settings,
-        f: impl for<'g> FnOnce(Plan<'s, 'g, S>, Plan<'s, 'g, T>) -> R,
+        f: impl for<'g> FnOnce(EdgeMap<'s, 'g, S>, EdgeMap<'s, 'g, T>) -> R,
     ) -> Result<R, Error> {
         if source.nodes() != other.nodes() {
             return Err(Error::Invalid("two adjacencies with different node counts"));
         }
         Ok(f(
-            Plan::new(source, memory, settings),
-            Plan::new(other, memory, settings),
+            EdgeMap::new(source, memory, settings),
+            EdgeMap::new(other, memory, settings),
         ))
     }
 }
 
-impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
+impl<'s, 'g, S: Source> EdgeMap<'s, 'g, S> {
     fn new(source: &'s S, memory: &Memory, settings: Settings) -> Self {
         let n = source.nodes();
         let (block, most) = (block_nodes(n), block_entries(source));
@@ -1054,11 +1054,11 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         self.tasks.last().map_or(0, |t| t.1)
     }
 
-    /// What the drivers and [`Lists::get`] handed to bodies so far (module
+    /// What the drivers and [`ListAccess::get`] handed to bodies so far (module
     /// documentation, "Work counters").
     #[must_use]
-    pub fn work(&self) -> Work {
-        Work {
+    pub fn work(&self) -> Traversed {
+        Traversed {
             lists: self.work[0].load(Ordering::Relaxed),
             entries: self.work[1].load(Ordering::Relaxed),
         }
@@ -1071,7 +1071,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         self.scans.load(Ordering::Relaxed)
     }
 
-    fn count(&self, work: Work) {
+    fn count(&self, work: Traversed) {
         self.work[0].fetch_add(work.lists, Ordering::Relaxed);
         self.work[1].fetch_add(work.entries, Ordering::Relaxed);
     }
@@ -1288,7 +1288,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
             let mut w = take(&scratch, &init);
             let result = self.with_slot(|Slot { reader, side }| {
                 self.source.begin_task(reader, task.clone());
-                let (mut lists, mut entries, mut work) = (0, 0, Work::default());
+                let (mut lists, mut entries, mut work) = (0, 0, Traversed::default());
                 let mut failed = None;
                 for (b, sum) in ranges(starts).zip(sums) {
                     let mut acc = A::ZERO;
@@ -1315,7 +1315,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                             };
                             let mut worker = Worker {
                                 scratch: &mut w,
-                                lists: Lists {
+                                lists: ListAccess {
                                     reader: &mut *side,
                                     work: &mut work,
                                     plan: self,
@@ -1326,7 +1326,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                         })?;
                     *sum = acc;
                 }
-                self.count(work.add(Work { lists, entries }));
+                self.count(work.add(Traversed { lists, entries }));
                 failed.map_or(Ok(()), Err)
             });
             give(&scratch, w);
@@ -1639,20 +1639,20 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         let frontier = ids(frontier);
         let stop = Stop::default();
         // One call of the body with a worker's scratch and a slot's side reader, unless
-        // a body broke; returns what the body read through `Lists::get`, and keeps its
+        // a body broke; returns what the body read through `ListAccess::get`, and keeps its
         // error in `failed`.
         let call = |acc: &mut A,
                     row: Row<'_, 'g>,
                     w: &mut W,
                     side: &mut Option<S::Reader>,
                     failed: &mut Option<Error>| {
-            let mut work = Work::ZERO;
+            let mut work = Traversed::ZERO;
             if stop.stopped::<F>() {
                 return work;
             }
             let mut worker = Worker {
                 scratch: w,
-                lists: Lists {
+                lists: ListAccess {
                     reader: side,
                     work: &mut work,
                     plan: self,
@@ -1669,7 +1669,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     self.source.prefetch(nodes);
                 }
                 let (mut acc, mut failed) = (A::ZERO, None);
-                let mut work = Work {
+                let mut work = Traversed {
                     lists: nodes.len() as u64,
                     entries: 0,
                 };
@@ -1712,7 +1712,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         let long = |t: &Range<usize>| {
             mode == Mode::Parts && t.len() == 1 && degree(t.start) > PART_ENTRIES
         };
-        let finish = |(acc, work): (A, Work)| {
+        let finish = |(acc, work): (A, Traversed)| {
             self.count(work);
             acc
         };
@@ -1720,7 +1720,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         // forks its runs if it has more than one; it holds no slot while it waits. In
         // `Mode::Parts`, a group with a long list waits for the waves below (`None`). On
         // the calling thread, the runs add as they end.
-        let group = |i: usize| -> Option<Result<(A, Work), Error>> {
+        let group = |i: usize| -> Option<Result<(A, Traversed), Error>> {
             let g = i * FRONTIER_GRAIN..((i + 1) * FRONTIER_GRAIN).min(frontier.len());
             let mut runs = self.group_runs(frontier, g, mode);
             let first = runs.next().expect("a group is at least one run");
@@ -1741,7 +1741,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                 return None;
             }
             Some(
-                self.hold::<Result<(A, Work), Error>>(count)
+                self.hold::<Result<(A, Traversed), Error>>(count)
                     .and_then(|_held| {
                         add_all(par::map_ranges(count, NonZeroUsize::MIN, |r| {
                             run(&frontier[cuts[r.start].clone()])
@@ -1751,7 +1751,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         };
         let groups = frontier.len().div_ceil(FRONTIER_GRAIN).max(1);
         if mode == Mode::Serial {
-            let mut total = <(A, Work)>::ZERO;
+            let mut total = <(A, Traversed)>::ZERO;
             for i in 0..groups {
                 total = total.add(group(i).expect("lists whole: no group waits")?);
             }
@@ -1762,7 +1762,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                 return Ok(finish(value?));
             }
         }
-        let _held = self.hold::<Option<Result<(A, Work), Error>>>(groups)?;
+        let _held = self.hold::<Option<Result<(A, Traversed), Error>>>(groups)?;
         let done = par::map_ranges(groups, NonZeroUsize::MIN, |r| group(r.start));
         let waiting = done.iter().filter(|d| d.is_none()).count();
         if waiting == 0 {
@@ -1778,7 +1778,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
         let (acc, work) = {
             // A result per run, and the first error apart: the results stay small.
             let failed = Mutex::new(None);
-            let keep = |r: Result<(A, Work), Error>| match r {
+            let keep = |r: Result<(A, Traversed), Error>| match r {
                 Ok(x) => Some(x),
                 Err(e) => {
                     let mut f = failed.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1786,8 +1786,8 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     None
                 }
             };
-            let _held = self.hold::<Option<(A, Work)>>(runs.len())?;
-            let mut results: Vec<Option<(A, Work)>> = (0..runs.len()).map(|_| None).collect();
+            let _held = self.hold::<Option<(A, Traversed)>>(runs.len())?;
+            let mut results: Vec<Option<(A, Traversed)>> = (0..runs.len()).map(|_| None).collect();
             let hubs: Vec<usize> = (0..runs.len()).filter(|&i| long(&runs[i])).collect();
             // The long lists, a wave at a time: copied out, then their parts in parallel,
             // those of the first wave with the other runs. A wave holds no more entries
@@ -1868,7 +1868,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     })
                     .collect();
                 let others = if first { runs.len() } else { 0 };
-                let _parts = self.hold::<Option<(A, Work)>>(others + pieces.len())?;
+                let _parts = self.hold::<Option<(A, Traversed)>>(others + pieces.len())?;
                 let done = mode.map_ranges(others + pieces.len(), NonZeroUsize::MIN, |r| {
                     let Some((h, range)) = r.start.checked_sub(others).map(|p| &pieces[p]) else {
                         let t = &runs[r.start];
@@ -1892,7 +1892,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
                     results[i] = r;
                 }
                 for (h, (_, list)) in copies.iter().enumerate() {
-                    let whole = Work {
+                    let whole = Traversed {
                         lists: 1,
                         entries: list.len() as u64,
                     };
@@ -1910,14 +1910,14 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
             // Runs add in order within their group, the groups in order.
             let mut results = results.into_iter().map(|r| r.expect("every run is done"));
             let mut counts = cuts.groups.iter();
-            let mut total = <(A, Work)>::ZERO;
+            let mut total = <(A, Traversed)>::ZERO;
             for value in done {
                 let group = match value {
                     Some(value) => value?,
                     None => results
                         .by_ref()
                         .take(*counts.next().expect("a count per waiting group"))
-                        .fold(<(A, Work)>::ZERO, Reduce::add),
+                        .fold(<(A, Traversed)>::ZERO, Reduce::add),
                 };
                 total = total.add(group);
             }
@@ -2072,7 +2072,7 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
             let task = span(starts);
             self.with_slot(|Slot { reader, side }| {
                 self.source.begin_task(reader, task.clone());
-                let (mut work, mut failed) = (Work::ZERO, None);
+                let (mut work, mut failed) = (Traversed::ZERO, None);
                 for (b, sum) in ranges(starts).zip(sums) {
                     let mut acc = A::ZERO;
                     let filter = |v| {

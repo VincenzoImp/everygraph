@@ -13,7 +13,7 @@
 
 use everygraph_core::{ByteSink, ByteSource, MemorySource, ReadError, WriteError};
 use everygraph_format::columns::{
-    Bits, CodeWidth, Column, ColumnError, ColumnLayout, ColumnSpec, ColumnStats, ColumnType,
+    Bits, CodeWidth, ColumnError, ColumnLayout, ColumnReader, ColumnSpec, ColumnStats, ColumnType,
     ColumnWriter, Dictionary, SectionNames, TimeUnit, Values, write_column,
 };
 use everygraph_format::container::{Container, ContainerError, Writer};
@@ -81,7 +81,7 @@ fn round_trip(spec: &ColumnSpec<'_>, batches: &[(Vec<Values<'_>>, Vec<Bits<'_>>)
     let file = commit(w);
     let (column, layout_bytes, stats_bytes) = sections(&file, "t", spec.name);
     let layout = ColumnLayout::parse(&layout_bytes).unwrap();
-    let opened = Column::open(&layout, Mem::new(column.clone()));
+    let opened = ColumnReader::open(&layout, Mem::new(column.clone()));
     assert!(opened.is_ok(), "{opened:?}");
     let stats = stats_bytes.map(|b| ColumnStats::parse(&b, &layout).unwrap());
     assert_eq!(stats.as_ref().map(key), returned.as_ref().map(key));
@@ -652,7 +652,7 @@ proptest! {
         }
         prop_assert_eq!(read.stats.as_ref().map(key), oracle(ty, &case).as_ref().map(key));
         if let Some(d) = read.layout.dictionary() {
-            let column = Column::open(&read.layout, Mem::new(read.column.clone())).unwrap();
+            let column = ColumnReader::open(&read.layout, Mem::new(read.column.clone())).unwrap();
             let mut buf = Vec::new();
             for (code, s) in (0..d.values).zip(&case.strings) {
                 prop_assert_eq!(column.dictionary_entry(code, &mut buf).unwrap(), s.as_str());
@@ -685,7 +685,7 @@ proptest! {
             .flat_map(|b| [&b.validity, &b.values])
             .chain(layout.dictionary().iter().flat_map(|d| [&d.offsets, &d.data]))
             .any(|range| range.contains(&i));
-        prop_assert_eq!(Column::open(layout, Mem::new(column)).is_ok(), in_buffer);
+        prop_assert_eq!(ColumnReader::open(layout, Mem::new(column)).is_ok(), in_buffer);
     }
 
     /// A damaged layout is refused by its parser or by the column check, or reads the
@@ -707,7 +707,7 @@ proptest! {
         let refused = match ColumnLayout::parse(&bytes) {
             Err(_) => true,
             Ok(layout) => {
-                let opened = Column::open(&layout, Mem::new(read.column.clone())).is_ok();
+                let opened = ColumnReader::open(&layout, Mem::new(read.column.clone())).is_ok();
                 let same = layout.batches().len() == 1
                     && layout.batches() == read.layout.batches()
                     && stored_rows(&layout, &read.column) == read.rows;
@@ -761,7 +761,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
-    /// What `verify --deep` reads of every value (`Column::check_values`) does not
+    /// What `verify --deep` reads of every value (`ColumnReader::check_values`) does not
     /// depend on how the rows are cut: in batches of 2^15 rows, read 2^13 rows at a
     /// time, a column gives the statistics computed here and the digest of the same
     /// column in batches of 2^10.
@@ -775,7 +775,7 @@ proptest! {
         let ty = TYPES[t];
         let checked = |batch_rows| {
             let (case, read) = run_case(ty, rows, batch_rows, nullable, seed, false);
-            let column = Column::open(&read.layout, Mem::new(read.column)).unwrap();
+            let column = ColumnReader::open(&read.layout, Mem::new(read.column)).unwrap();
             let (stats, digest) = column.check_values().unwrap();
             (case, stats.as_ref().map(key), digest)
         };
@@ -802,7 +802,7 @@ proptest! {
         let ty = TYPES[TYPES.len() - 3 + t];
         let (case, read) = run_case(ty, rows, 1 << r, nullable, seed, false);
         let check = |column: Vec<u8>| {
-            Column::open(&read.layout, Mem::new(column)).unwrap().check_values().map(|_| ())
+            ColumnReader::open(&read.layout, Mem::new(column)).unwrap().check_values().map(|_| ())
         };
         prop_assert!(check(read.column.clone()).is_ok());
         let valid: Vec<usize> = (0..rows).filter(|&i| case.valid[i]).collect();
@@ -1410,13 +1410,13 @@ fn dictionary_offsets_out_of_order_or_past_the_strings_are_refused() {
     let layout = ColumnLayout::parse(&layout).unwrap();
     let at = usize::try_from(layout.dictionary().unwrap().offsets.start).unwrap();
     let mut buf = Vec::new();
-    let sound = Column::open(&layout, Mem::new(column.clone())).unwrap();
+    let sound = ColumnReader::open(&layout, Mem::new(column.clone())).unwrap();
     assert_eq!(sound.dictionary_entry(1, &mut buf).unwrap(), "cde");
     // Offsets 0, 2, 5, 6: the second becomes 6, past the third; the fourth 7.
     for (i, offset, code) in [(1, 6_i32, 1), (3, 7, 2)] {
         let mut damaged = column.clone();
         damaged[at + 4 * i..at + 4 * i + 4].copy_from_slice(&offset.to_le_bytes());
-        let read = Column::open(&layout, Mem::new(damaged)).unwrap();
+        let read = ColumnReader::open(&layout, Mem::new(damaged)).unwrap();
         assert!(
             matches!(
                 read.dictionary_entry(code, &mut buf),
@@ -1874,8 +1874,8 @@ fn values_read_back_from_any_row() {
     };
     let (flag_layout, flag_section) = open("flag");
     let (number_layout, number_section) = open("number");
-    let flag = Column::open(&flag_layout, &flag_section).unwrap();
-    let number = Column::open(&number_layout, &number_section).unwrap();
+    let flag = ColumnReader::open(&flag_layout, &flag_section).unwrap();
+    let number = ColumnReader::open(&number_layout, &number_section).unwrap();
     for (first, len) in [
         (0, ROWS),
         (1, 600_000),

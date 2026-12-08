@@ -36,9 +36,9 @@ use std::cmp::Reverse;
 use std::ops::RangeInclusive;
 
 use everygraph_core::{Memory, MemoryError, NodeArray, SegVec};
-use everygraph_kernels::edge_map::{Error, Plan, Settings, Source, all};
+use everygraph_kernels::edge_map::{EdgeMap, Error, Settings, Source, all};
 
-use crate::aggregate::{Members, Parts, ix};
+use crate::aggregate::{DenseRef, Members, ix};
 use crate::array::{Whole, array};
 use crate::quality::communities;
 use crate::{Objective, Options, modularity};
@@ -313,7 +313,7 @@ pub fn build<S: Source>(
     let count = communities(n, partition)?;
     let t = Members::new(
         memory,
-        Parts {
+        DenseRef {
             map: partition,
             count,
         },
@@ -452,7 +452,7 @@ fn edgeless<S: Source>(
         source.nodes() as usize,
         |_| false,
     )?;
-    Plan::with(source, memory, settings, |plan| {
+    EdgeMap::with(source, memory, settings, |plan| {
         plan.scan(lonely.whole_mut(), all, |(): &mut (), out, i, row, _| {
             out[i] = row.list.iter().all(|&w| w == row.node);
         })

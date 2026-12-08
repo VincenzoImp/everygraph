@@ -7,8 +7,9 @@ use everygraph_core::Memory;
 use super::{Sampler, kcore};
 use crate::edge_map::{Buckets, Error, Source, set_tasks_bytes};
 use crate::operation::{
-    Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec, FactType,
-    Holder, Kernel, Lanes, Needs, Output, Pass, Rep, Returns, Schema, Sheet, Times, Use, Work,
+    Args, Bytes, Capabilities, Category, Column, ColumnSpec, Counts, Entry, Fact, FactSpec,
+    FactType, Holder, Kernel, KernelInput, Needs, Output, Pass, Representation, ResultColumnType,
+    Returns, Schema, Times, Usage, Work,
 };
 
 /// Core numbers. A directed graph's core numbers are those of its undirected projection.
@@ -19,7 +20,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
     Returns::Fixed(
         Schema::nodes(&[ColumnSpec::new(
             "core",
-            ColumnType::U32,
+            ResultColumnType::U32,
             "the core number of the node",
         )])
         .facts(&[FactSpec::new(
@@ -33,8 +34,8 @@ pub(crate) static ENTRY: Entry = Entry::new(
     work,
     &Cores,
 )
-.sheet(Sheet::STABLE)
-.needs(|_, _| Ok(Needs::OUT.with(Rep::Projection, Use::Needs)));
+.sheet(Capabilities::STABLE)
+.needs(|_, _| Ok(Needs::OUT.with(Representation::Projection, Usage::Needs)));
 
 /// Degrees and core numbers (8), and the node sets of the buckets, of the frontier (two)
 /// and of the hubs to count again: all made before the peel, whatever the graph's shape.
@@ -81,7 +82,7 @@ impl Kernel for Cores {
     fn run<S: Source>(
         &self,
         _: &Args,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         let core = kcore(lanes.out, memory)?;

@@ -21,8 +21,8 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use everygraph_core::{Budget, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_kernels::edge_map::{
-    Compressed, Error, FRONTIER_GRAIN, Node, NodeList, PREFIX, Plan, RUN_ENTRIES, Raw, Reduce,
-    Settings, Source, Traversal, Work, all, ids,
+    Compressed, EdgeMap, Error, FRONTIER_GRAIN, Node, NodeList, PREFIX, RUN_ENTRIES, Raw, Reduce,
+    Settings, Source, Traversal, Traversed, all, ids,
 };
 use everygraph_kernels::{pagerank, proof, traversal};
 
@@ -144,7 +144,7 @@ fn probe<S: Source>(source: &S, settings: Settings, threads: usize) -> Seen {
     let memory = Memory::unlimited();
     let weights: Vec<f64> = (0..source.entries() as usize).map(weight).collect();
     let threads = NonZeroUsize::new(threads).unwrap();
-    Plan::with(source, &memory, settings, |plan| {
+    EdgeMap::with(source, &memory, settings, |plan| {
         par::with_threads(threads, || {
             let mut out = vec![0_u64; plan.nodes() as usize];
             let sum: Tree = plan
@@ -181,8 +181,10 @@ fn probe<S: Source>(source: &S, settings: Settings, threads: usize) -> Seen {
                     *acc += u64::from(d) * u64::from(v.get());
                 })
                 .unwrap();
-            let frontier: Vec<Node<'_>> =
-                (0..plan.nodes()).filter_map(|v| plan.node(v)).filter(|v| in_frontier(v.get())).collect();
+            let frontier: Vec<Node<'_>> = (0..plan.nodes())
+                .filter_map(|v| plan.node(v))
+                .filter(|v| in_frontier(v.get()))
+                .collect();
             let pushed: Tree = plan
                 .frontier(&frontier, |acc: &mut Tree, row, _| {
                     acc.0 += value(row.node.get(), ids(row.list));
@@ -331,7 +333,7 @@ fn every_source_thread_count_chunk_and_batch_give_the_same_bits() {
         let mapped = Compressed::mapped(s.stored.index(), s.stored.map()).unwrap();
         let small = Compressed::streamed(s.stored.index(), s.stored.file(), 0).unwrap();
         let large = Compressed::streamed(s.stored.index(), s.stored.file(), 1 << 16).unwrap();
-        let block = Plan::with(&csr, &Memory::unlimited(), Settings::default(), |p| {
+        let block = EdgeMap::with(&csr, &Memory::unlimited(), Settings::default(), |p| {
             p.block_nodes()
         });
         let expected = probe(&csr, Settings::default(), 1);
@@ -369,7 +371,7 @@ fn node_set_lists_in_order(n: usize) {
     let memory = Memory::unlimited();
     let (offsets, targets) = (vec![0_u64; n + 1], Vec::new());
     let csr = Raw::new(&offsets, &targets).unwrap();
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let mut set = plan.node_set(&memory).unwrap();
         let mut nodes: Vec<Node<'_>> = (0..plan.nodes())
             .filter_map(|v| plan.node(v))
@@ -414,7 +416,7 @@ fn node_sets_retain_as_a_set_of_ids() {
         let memory = Memory::unlimited();
         let (offsets, targets) = (vec![0_u64; n + 1], Vec::new());
         let csr = Raw::new(&offsets, &targets).unwrap();
-        Plan::with(&csr, &memory, Settings::default(), |plan| {
+        EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
             let mut set = plan.node_set(&memory).unwrap();
             let members: Vec<u32> = (0..u32::try_from(n).unwrap())
                 .filter(|&v| hash(v).is_multiple_of(every) || v + 1 == n as u32)
@@ -450,18 +452,18 @@ fn node_sets_retain_as_a_set_of_ids() {
 /// driver, before any body sees the list.
 #[test]
 fn a_target_outside_the_graph_is_an_error_not_a_panic() {
-    fn scan<S: Source>(p: &Plan<'_, '_, S>) -> Error {
+    fn scan<S: Source>(p: &EdgeMap<'_, '_, S>) -> Error {
         p.scan((), all, |(): &mut (), (), _, row, _| {
             assert!(row.list.iter().all(|t| t.get() < 4));
         })
         .unwrap_err()
     }
-    fn frontier<S: Source>(p: &Plan<'_, '_, S>, f: &[u32]) -> Error {
+    fn frontier<S: Source>(p: &EdgeMap<'_, '_, S>, f: &[u32]) -> Error {
         let f: Vec<Node<'_>> = f.iter().map(|&v| p.node(v).unwrap()).collect();
         p.frontier(&f, |(): &mut (), _, _| ()).unwrap_err()
     }
     // A body returns the error of a list it reads, and the driver returns it.
-    fn side<S: Source>(p: &Plan<'_, '_, S>) -> Error {
+    fn side<S: Source>(p: &EdgeMap<'_, '_, S>) -> Error {
         let (zero, three) = (p.node(0).unwrap(), p.node(3).unwrap());
         p.frontier(&[zero], |(): &mut (), _, w| match w.lists.get(three) {
             Ok(_) => ControlFlow::Continue(()),
@@ -479,16 +481,16 @@ fn a_target_outside_the_graph_is_an_error_not_a_panic() {
     let memory = Memory::unlimited();
     let s0 = Settings::default();
     for e in [
-        Plan::with(&heap, &memory, s0, |p| scan(&p)),
-        Plan::with(&streamed, &memory, s0, |p| scan(&p)),
-        Plan::with(&heap, &memory, s0, |p| frontier(&p, &[3])),
-        Plan::with(&streamed, &memory, s0, |p| frontier(&p, &[1, 3])),
+        EdgeMap::with(&heap, &memory, s0, |p| scan(&p)),
+        EdgeMap::with(&streamed, &memory, s0, |p| scan(&p)),
+        EdgeMap::with(&heap, &memory, s0, |p| frontier(&p, &[3])),
+        EdgeMap::with(&streamed, &memory, s0, |p| frontier(&p, &[1, 3])),
     ] {
         assert!(matches!(e, Error::Target { node: 3, target: 9 }), "{e}");
     }
     for e in [
-        Plan::with(&heap, &memory, s0, |p| side(&p)),
-        Plan::with(&streamed, &memory, s0, |p| side(&p)),
+        EdgeMap::with(&heap, &memory, s0, |p| side(&p)),
+        EdgeMap::with(&streamed, &memory, s0, |p| side(&p)),
     ] {
         assert!(matches!(e, Error::Target { node: 3, target: 9 }), "{e}");
     }
@@ -512,7 +514,7 @@ fn peaks<S: Source>(source: &S, hub: u32) -> (u64, u64, u64) {
         batch_entries: 16,
         ..Settings::default()
     };
-    Plan::with(source, &memory, s, |plan| {
+    EdgeMap::with(source, &memory, s, |plan| {
         let small: Vec<Node<'_>> = (0..8).filter_map(|v| plan.node(v)).collect();
         plan.frontier(&small, |(): &mut (), _, _| ()).unwrap();
         let low = budget.peak();
@@ -530,7 +532,7 @@ fn under<S: Source>(source: &S, hub: u32, limit: u64) -> (Result<(), Error>, Res
         batch_entries: 16,
         ..Settings::default()
     };
-    Plan::with(source, &memory, s, |plan| {
+    EdgeMap::with(source, &memory, s, |plan| {
         let small: Vec<Node<'_>> = (0..8).filter_map(|v| plan.node(v)).collect();
         let a = plan.frontier(&small, |(): &mut (), _, _| ());
         let b = plan.frontier(&[plan.node(hub).unwrap()], |(): &mut (), _, _| ());
@@ -580,12 +582,12 @@ fn kernels<S: Source>(
     source: &S,
     settings: Settings,
     threads: usize,
-) -> (Vec<u64>, Vec<u32>, Vec<u32>, Work) {
+) -> (Vec<u64>, Vec<u32>, Vec<u32>, Traversed) {
     let memory = Memory::unlimited();
-    Plan::with(source, &memory, settings, |plan| {
+    EdgeMap::with(source, &memory, settings, |plan| {
         par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
             let load = |a: &AtomicU32| a.load(Relaxed);
-            let g = pagerank::Graph {
+            let g = pagerank::PullLists {
                 lists: &plan,
                 weights: None,
                 directed: false,
@@ -606,7 +608,7 @@ fn kernels<S: Source>(
                 .unwrap()
                 .distance;
             let after = plan.work();
-            let work = Work {
+            let work = Traversed {
                 lists: after.lists - before.lists,
                 entries: after.entries - before.entries,
             };
@@ -687,7 +689,7 @@ fn an_alternating_scan_reports_the_first_corrupt_list_in_node_order() {
         ..Settings::default()
     };
     for threads in [1, 4] {
-        Plan::with(&heap, &Memory::unlimited(), settings, |plan| {
+        EdgeMap::with(&heap, &Memory::unlimited(), settings, |plan| {
             par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
                 for scan in 0..2 {
                     let e = plan
@@ -712,7 +714,7 @@ fn a_body_that_breaks_stops_the_pass() {
     let (offsets, targets) = graph(n, 11, false);
     let raw = Raw::new(&offsets, &targets).unwrap();
     let stop = 5000;
-    Plan::with(&raw, &Memory::unlimited(), settings(255, 64), |plan| {
+    EdgeMap::with(&raw, &Memory::unlimited(), settings(255, 64), |plan| {
         let every: Vec<Node<'_>> = (0..plan.nodes()).filter_map(|v| plan.node(v)).collect();
         for threads in [1, 4] {
             par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
@@ -785,7 +787,7 @@ fn a_traversal_claims_the_same_nodes_pushing_and_pulling() {
         let out = Raw::new(&offsets, &targets).unwrap();
         let inn = Raw::new(&inn_offsets, &inn_targets).unwrap();
         let memory = Memory::unlimited();
-        Plan::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
+        EdgeMap::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
             for (threads, pull) in [(1, false), (1, true), (4, true)] {
                 let step = (0..n).map(|_| AtomicU32::new(u32::MAX)).collect::<Vec<_>>();
                 par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
@@ -829,8 +831,8 @@ fn a_traversal_claims_the_same_nodes_pushing_and_pulling() {
 /// pushed (read lists of `out`) and pulled (of `inn`).
 fn search<'g, S: Source>(
     walk: &mut Traversal<'_, 'g, S>,
-    out: &Plan<'_, 'g, S>,
-    inn: &Plan<'_, 'g, S>,
+    out: &EdgeMap<'_, 'g, S>,
+    inn: &EdgeMap<'_, 'g, S>,
     start: u32,
     steps: u32,
 ) -> (Vec<u32>, Vec<(bool, bool)>) {
@@ -881,7 +883,7 @@ fn a_traversal_pushes_after_pulling_and_starts_again() {
     }
     let raw = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
-    Plan::with_pair(&raw, &raw, &memory, Settings::default(), |po, pi| {
+    EdgeMap::with_pair(&raw, &raw, &memory, Settings::default(), |po, pi| {
         let mut walk = Traversal::new(&po, Some(&pi), &memory).unwrap();
         // Hops from the hub: 1 for the leaves, then along the path.
         let (got, ways) = search(&mut walk, &po, &pi, 0, u32::MAX);

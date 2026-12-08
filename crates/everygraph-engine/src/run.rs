@@ -34,25 +34,25 @@ use everygraph_core::{
 };
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::columns::{
-    Bits, Column as Stored, ColumnSpec as StoredSpec, ColumnType as StoredType, Fixed, Values,
+    Bits, ColumnReader as Stored, ColumnSpec as StoredSpec, ColumnType as StoredType, Fixed, Values,
 };
 use everygraph_format::container::{
     Container, ContainerError, FACTS, GraphIdentity, Provenance, ResultColumns, ResultKey, Section,
     Writer,
 };
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Raw, Settings};
 pub use everygraph_kernels::operation::Unsupported;
-pub use everygraph_kernels::operation::{Call, Lanes};
+pub use everygraph_kernels::operation::{Call, KernelInput};
 use everygraph_kernels::operation::{
-    Checkpoint, Counted, DETERMINISTIC, Lists as Source, Rep, Shape,
+    Checkpoint, Counted, DETERMINISTIC, KernelSource as Source, Representation, Shape,
 };
 pub use everygraph_kernels::result::{
     Column, ColumnSpec, Output, RunFacts, Schema, Table, Validity,
 };
-use everygraph_kernels::result::{ColumnType, Domain, regime_name};
+use everygraph_kernels::result::{Domain, ResultColumnType, regime_name};
 use serde_json::{Value, json};
 
-use crate::planner::{self, Cannot, Request, Supply, Tier};
+use crate::planner::{self, CannotRun, Request, Supply, Tier};
 use crate::represent::{self, Encoded};
 
 /// Why an operation did not run, as data: `everygraph-host` words it.
@@ -61,11 +61,11 @@ pub enum RunError {
     /// The kernel failed.
     Kernel(Error),
     /// The operation cannot run on this graph; why.
-    Unsupported(Cannot),
+    Unsupported(CannotRun),
     /// A stored result could not be read: the file is damaged.
     Stored(ContainerError),
     /// The plan does not fit its budget, or cannot run: [`execute`] did no work. Or the
-    /// run does not fit with what it counted at its checkpoint ([`planner::When`]): it
+    /// run does not fit with what it counted at its checkpoint ([`planner::RefusedAt`]): it
     /// holds nothing more, its session keeps what it kept before the run and nothing the
     /// run built, and the graph file is unchanged.
     Refused(Box<planner::Refusal>),
@@ -162,7 +162,7 @@ fn kept_schema(call: &Call, directed: bool) -> Schema {
     missing_debug_implementations,
     reason = "a set of borrows; the data parts have no `Debug`"
 )]
-pub struct Lists<'a, S: ByteSource> {
+pub struct FileAdjacency<'a, S: ByteSource> {
     /// The graph file: its identity, and its kept results.
     pub file: &'a Container<S>,
     /// The index of its out-adjacency.
@@ -205,7 +205,11 @@ impl Session {
     /// `lists`: the bytes each representation it keeps holds, of this graph or of
     /// another.
     #[must_use]
-    pub fn request<S: ByteSource>(&self, lists: &Lists<'_, S>, request: Request) -> Request {
+    pub fn request<S: ByteSource>(
+        &self,
+        lists: &FileAdjacency<'_, S>,
+        request: Request,
+    ) -> Request {
         let same = self.graph.is_some() && self.graph == lists.file.graph_identity().ok();
         let held = self.held().map(|(rep, bytes)| planner::Held {
             rep,
@@ -219,13 +223,16 @@ impl Session {
     }
 
     /// What it keeps, and the bytes of each.
-    pub fn held(&self) -> impl Iterator<Item = (Rep, u64)> + '_ {
-        let raw = self.raw.as_ref().map(|r| (Rep::Raw, r.held()));
-        let inn = self.inn.as_ref().map(|e| (Rep::InLists, e.held()));
+    pub fn held(&self) -> impl Iterator<Item = (Representation, u64)> + '_ {
+        let raw = self.raw.as_ref().map(|r| (Representation::Raw, r.held()));
+        let inn = self
+            .inn
+            .as_ref()
+            .map(|e| (Representation::InLists, e.held()));
         let projection = self
             .projection
             .as_ref()
-            .map(|e| (Rep::Projection, e.held()));
+            .map(|e| (Representation::Projection, e.held()));
         raw.into_iter().chain(inn).chain(projection)
     }
 
@@ -249,13 +256,13 @@ impl Session {
 
     /// Drops what `plan` drops.
     pub(crate) fn drop_for(&mut self, plan: &planner::Plan) {
-        if plan.drops(Rep::Raw) {
+        if plan.drops(Representation::Raw) {
             self.raw = None;
         }
-        if plan.drops(Rep::InLists) {
+        if plan.drops(Representation::InLists) {
             self.inn = None;
         }
-        if plan.drops(Rep::Projection) {
+        if plan.drops(Representation::Projection) {
             self.projection = None;
         }
     }
@@ -263,13 +270,13 @@ impl Session {
     /// Drops what it keeps beside the run of `plan`: every representation the run does
     /// not read.
     fn drop_beside(&mut self, plan: &planner::Plan) {
-        if !plan.reads_kept(Rep::Raw) {
+        if !plan.reads_kept(Representation::Raw) {
             self.raw = None;
         }
-        if !plan.reads_kept(Rep::InLists) {
+        if !plan.reads_kept(Representation::InLists) {
             self.inn = None;
         }
-        if !plan.reads_kept(Rep::Projection) {
+        if !plan.reads_kept(Representation::Projection) {
             self.projection = None;
         }
     }
@@ -334,7 +341,7 @@ impl Session {
 /// it; the errors of [`run`] and [`stored`].
 pub fn execute<S: ByteSource + Sync>(
     plan: &planner::Plan,
-    lists: &Lists<'_, S>,
+    lists: &FileAdjacency<'_, S>,
     memory: &Memory,
     session: &mut Session,
     begin: &(dyn Fn(&planner::Phase) + Sync),
@@ -352,7 +359,7 @@ pub fn execute<S: ByteSource + Sync>(
 /// Those of [`execute`], and the error of `finish`.
 pub fn execute_then<S: ByteSource + Sync, T>(
     plan: &planner::Plan,
-    lists: &Lists<'_, S>,
+    lists: &FileAdjacency<'_, S>,
     memory: &Memory,
     session: &mut Session,
     begin: &(dyn Fn(&planner::Phase) + Sync),
@@ -669,8 +676,8 @@ fn single<S: Source>(
     settings: Settings,
     gate: &Gate<'_>,
 ) -> Result<(Output, u64), RunError> {
-    Plan::with(source, memory, settings, |p| {
-        let lanes = Lanes::out(&p, directed)
+    EdgeMap::with(source, memory, settings, |p| {
+        let lanes = KernelInput::out(&p, directed)
             .with_settings(settings)
             .with_checkpoint(gate)
             .weighted([weights, None]);
@@ -685,7 +692,7 @@ fn single<S: Source>(
 /// by `clock`; the kernel says what it counted to `gate`.
 fn compute<S: ByteSource + Sync>(
     plan: &planner::Plan,
-    lists: &Lists<'_, S>,
+    lists: &FileAdjacency<'_, S>,
     memory: &Memory,
     session: &mut Session,
     begin: &mut dyn FnMut(&planner::Phase),
@@ -693,7 +700,7 @@ fn compute<S: ByteSource + Sync>(
     gate: &Gate<'_>,
 ) -> Result<Ran, RunError> {
     let (call, directed, settings) = (plan.call(), lists.directed, plan.settings());
-    let counted = plan.needs().reads(Rep::Events);
+    let counted = plan.needs().reads(Representation::Events);
     let file_inn = lists.inn.filter(|_| plan.in_lists() == Some(Supply::File));
     let advise = |hint| {
         lists.data.advise(0..lists.data.len(), hint);
@@ -830,19 +837,22 @@ fn compute<S: ByteSource + Sync>(
                 Some((index, data)) => Compressed::mapped(index, data)?,
                 None => Compressed::new(*inn),
             };
-            let (mut output, passes) = Plan::with_pair(&out, &back, memory, settings, |o, i| {
-                let lanes = Lanes {
-                    inn: Some(&i),
-                    ..Lanes::out(&o, directed)
-                        .with_settings(settings)
-                        .with_checkpoint(gate)
-                        .weighted([weights[0].as_ref(), weights[1].as_ref()])
-                };
-                run(call, &lanes, memory).map(|output| (output, o.scans() + i.scans()))
-            })??;
-            if plan.needs().reads(Rep::Degrees) {
+            let (mut output, passes) =
+                EdgeMap::with_pair(&out, &back, memory, settings, |o, i| {
+                    let lanes = KernelInput {
+                        inn: Some(&i),
+                        ..KernelInput::out(&o, directed)
+                            .with_settings(settings)
+                            .with_checkpoint(gate)
+                            .weighted([weights[0].as_ref(), weights[1].as_ref()])
+                    };
+                    run(call, &lanes, memory).map(|output| (output, o.scans() + i.scans()))
+                })??;
+            if plan.needs().reads(Representation::Degrees) {
                 let degrees = represent::projection_degrees(&out_lists, inn, memory)?;
-                output.columns.push((Rep::DEGREE, Column::U32(degrees)));
+                output
+                    .columns
+                    .push((Representation::DEGREE, Column::U32(degrees)));
             }
             (output, passes)
         }
@@ -917,20 +927,20 @@ fn edge_weights(
 /// the projection or the edge property the call needs; the kernel's errors.
 pub fn run<S: Source>(
     call: &Call,
-    lanes: &Lanes<'_, '_, '_, S>,
+    lanes: &KernelInput<'_, '_, '_, S>,
     memory: &Memory,
 ) -> Result<Output, RunError> {
     let needs = call
         .needs(lanes.directed)
-        .map_err(|u| RunError::Unsupported(Cannot::Declared(u)))?;
+        .map_err(|u| RunError::Unsupported(CannotRun::Declared(u)))?;
     if lanes.directed && needs.requires_in() && lanes.inn.is_none() {
-        return Err(RunError::Unsupported(Cannot::LacksInLists));
+        return Err(RunError::Unsupported(CannotRun::LacksInLists));
     }
-    if lanes.directed && needs.reads(Rep::Projection) {
-        return Err(RunError::Unsupported(Cannot::LacksProjection));
+    if lanes.directed && needs.reads(Representation::Projection) {
+        return Err(RunError::Unsupported(CannotRun::LacksProjection));
     }
-    if needs.reads(Rep::Property) && lanes.weights[0].is_none() {
-        return Err(RunError::Unsupported(Cannot::LacksProperty));
+    if needs.reads(Representation::Property) && lanes.weights[0].is_none() {
+        return Err(RunError::Unsupported(CannotRun::LacksProperty));
     }
     Ok(call.run(lanes, memory)?)
 }
@@ -961,7 +971,7 @@ pub fn stored<S: ByteSource>(
     for spec in schema.columns {
         let column = found.column(spec.name)?;
         let layout = column.layout();
-        let wide_nodes = spec.ty == ColumnType::Node && layout.ty() == StoredType::UInt64;
+        let wide_nodes = spec.ty == ResultColumnType::Node && layout.ty() == StoredType::UInt64;
         if (layout.ty() != stored_type(spec.ty) && !wide_nodes)
             || layout.nullable() != spec.nullable
         {
@@ -974,7 +984,7 @@ pub fn stored<S: ByteSource>(
             .map_err(|_| Error::Invalid("a result longer than the address space"))?;
         let read = column.open()?;
         let values = match spec.ty {
-            ColumnType::Node if wide_nodes => {
+            ResultColumnType::Node if wide_nodes => {
                 let wide: NodeArray<u64> = read_values(&read, rows, memory)?;
                 // A null row stores 0; every other is a node of the graph.
                 if wide.iter().any(|&v| v >= u64::from(nodes)) && nodes > 0 {
@@ -988,13 +998,13 @@ pub fn stored<S: ByteSource>(
                     narrow,
                 )?)
             }
-            ColumnType::Node => Column::Node(read_values(&read, rows, memory)?),
-            ColumnType::U32 => Column::U32(read_values(&read, rows, memory)?),
-            ColumnType::U64 => Column::U64(read_values(&read, rows, memory)?),
-            ColumnType::I64 => Column::I64(read_values(&read, rows, memory)?),
-            ColumnType::F32 => Column::F32(read_values(&read, rows, memory)?),
-            ColumnType::F64 => Column::F64(read_values(&read, rows, memory)?),
-            ColumnType::Bool => Column::Bool(read_bools(&read, rows, memory)?),
+            ResultColumnType::Node => Column::Node(read_values(&read, rows, memory)?),
+            ResultColumnType::U32 => Column::U32(read_values(&read, rows, memory)?),
+            ResultColumnType::U64 => Column::U64(read_values(&read, rows, memory)?),
+            ResultColumnType::I64 => Column::I64(read_values(&read, rows, memory)?),
+            ResultColumnType::F32 => Column::F32(read_values(&read, rows, memory)?),
+            ResultColumnType::F64 => Column::F64(read_values(&read, rows, memory)?),
+            ResultColumnType::Bool => Column::Bool(read_bools(&read, rows, memory)?),
         };
         if spec.nullable {
             output
@@ -1012,14 +1022,14 @@ const VALID_ROWS: usize = 1 << 12;
 
 /// The format's type of a column of `ty`: node ids are written `uint32` below 2^32
 /// nodes, which every graph of this version has.
-fn stored_type(ty: ColumnType) -> StoredType {
+fn stored_type(ty: ResultColumnType) -> StoredType {
     match ty {
-        ColumnType::Node | ColumnType::U32 => StoredType::UInt32,
-        ColumnType::U64 => StoredType::UInt64,
-        ColumnType::I64 => StoredType::Int64,
-        ColumnType::F32 => StoredType::Float32,
-        ColumnType::F64 => StoredType::Float64,
-        ColumnType::Bool => StoredType::Bool,
+        ResultColumnType::Node | ResultColumnType::U32 => StoredType::UInt32,
+        ResultColumnType::U64 => StoredType::UInt64,
+        ResultColumnType::I64 => StoredType::Int64,
+        ResultColumnType::F32 => StoredType::Float32,
+        ResultColumnType::F64 => StoredType::Float64,
+        ResultColumnType::Bool => StoredType::Bool,
     }
 }
 
@@ -1081,8 +1091,8 @@ fn stored_error(e: everygraph_format::columns::ColumnError) -> RunError {
 
 /// The facts of the run that made the result [`stored`] serves of `call` on the graph
 /// of `file`, of `nodes` nodes and `directed` or not, if it serves one, without reading
-/// its values: whether there is one is what [`planner::Graph::kept`] must be, and the facts are
-/// what [`planner::Plan::with_measured`] shows.
+/// its values: whether there is one is what [`planner::GraphFacts::kept`] must be, and the
+/// facts are what [`planner::Plan::with_measured`] shows.
 ///
 /// # Errors
 ///

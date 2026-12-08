@@ -28,7 +28,7 @@ use std::sync::Mutex;
 use everygraph_core::Budget;
 use everygraph_core::widen;
 use everygraph_ingest::ids::{
-    BuildOptions, ColumnType, Dictionary, DictionaryError, IdOrder, Key, KeySource, Layout,
+    BuildOptions, Dictionary, DictionaryError, IdColumnType, IdOrder, Key, KeySource, Layout,
     MAX_KEY_BYTES, build_dictionary,
 };
 use support::dictionary::{
@@ -59,7 +59,7 @@ static MEASURING: Mutex<()> = Mutex::new(());
 
 struct Case {
     name: &'static str,
-    column: ColumnType,
+    column: IdColumnType,
     make: fn(u64, &mut Vec<u8>) -> Option<u64>,
     n: u64,
     budget: u64,
@@ -118,7 +118,7 @@ fn check(cases: &[Case]) {
 }
 
 fn cases(scale: u64) -> Vec<Case> {
-    let utf8 = ColumnType::Utf8;
+    let utf8 = IdColumnType::Utf8;
     vec![
         Case {
             name: "short-sorted-split",
@@ -167,7 +167,7 @@ fn cases(scale: u64) -> Vec<Case> {
         },
         Case {
             name: "binary20",
-            column: ColumnType::FixedBinary { width: 20 },
+            column: IdColumnType::FixedBinary { width: 20 },
             make: binary20,
             n: 500_000 * scale,
             budget: (16 << 20) * scale,
@@ -176,7 +176,7 @@ fn cases(scale: u64) -> Vec<Case> {
         },
         Case {
             name: "sparse-int",
-            column: ColumnType::UInt { bits: 64 },
+            column: IdColumnType::UInt { bits: 64 },
             make: sparse_int,
             n: 500_000 * scale,
             budget: (16 << 20) * scale,
@@ -228,8 +228,8 @@ impl Long {
 }
 
 impl KeySource for Long {
-    fn column(&self) -> ColumnType {
-        ColumnType::Binary
+    fn column(&self) -> IdColumnType {
+        IdColumnType::Binary
     }
     fn chunks(&self) -> usize {
         usize::try_from(self.n.div_ceil(64)).unwrap()
@@ -314,8 +314,8 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
             make,
         })
     };
-    let (utf8, split, slot) = (ColumnType::Utf8, Layout::Split, Layout::SlotOrdered);
-    let integers = |n, make| source(ColumnType::UInt { bits: 64 }, n, make);
+    let (utf8, split, slot) = (IdColumnType::Utf8, Layout::Split, Layout::SlotOrdered);
+    let integers = |n, make| source(IdColumnType::UInt { bits: 64 }, n, make);
     let cases = [
         (
             "short",
@@ -328,13 +328,13 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
         ("hex", source(utf8, 200_000, hex), split, 16 << 20),
         (
             "sparse-int",
-            source(ColumnType::UInt { bits: 64 }, 200_000, sparse_int),
+            source(IdColumnType::UInt { bits: 64 }, 200_000, sparse_int),
             split,
             16 << 20,
         ),
         (
             "binary20",
-            source(ColumnType::FixedBinary { width: 20 }, 200_000, binary20),
+            source(IdColumnType::FixedBinary { width: 20 }, 200_000, binary20),
             slot,
             16 << 20,
         ),
@@ -411,17 +411,17 @@ fn the_prefix_index_reserves_what_it_holds() {
     everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
     let n = if cfg!(miri) { 300 } else { 300_000 };
     type Make = fn(u64, &mut Vec<u8>) -> Option<u64>;
-    let kinds: [(&str, ColumnType, Make, &[u8]); 3] = [
-        ("short", ColumnType::Utf8, short, b"u12"),
+    let kinds: [(&str, IdColumnType, Make, &[u8]); 3] = [
+        ("short", IdColumnType::Utf8, short, b"u12"),
         (
             "url",
-            ColumnType::Utf8,
+            IdColumnType::Utf8,
             url,
             b"https://www.example-social-network.com/profiles/user-12",
         ),
         (
             "binary20",
-            ColumnType::FixedBinary { width: 20 },
+            IdColumnType::FixedBinary { width: 20 },
             binary20,
             b"",
         ),
@@ -475,7 +475,7 @@ fn a_dictionary_above_2_26_keys_builds_and_searches_by_prefix() {
     let ledger = Budget::new(budget);
     let n = 96_000_000;
     let source = Synthetic {
-        column: ColumnType::Utf8,
+        column: IdColumnType::Utf8,
         n,
         stream: 2 * n,
         make: short,
@@ -1282,7 +1282,7 @@ fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
 fn parquet_sizes_a_file_declares_are_not_allocated() {
     use everygraph_core::{Memory, MemorySource};
     use everygraph_ingest::parquet::{ParquetError, ParquetOptions, ParquetReader};
-    use everygraph_ingest::text::Column;
+    use everygraph_ingest::text::ColumnSelector;
     use support::parquet::Crafted;
 
     if cfg!(miri) {
@@ -1309,8 +1309,8 @@ fn parquet_sizes_a_file_declares_are_not_allocated() {
         });
     }
     let options = ParquetOptions {
-        source: Some(Column::Index(0)),
-        target: Some(Column::Index(0)),
+        source: Some(ColumnSelector::Index(0)),
+        target: Some(ColumnSelector::Index(0)),
         ..ParquetOptions::default()
     };
     for crafted in hostile {
@@ -1344,7 +1344,7 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
 
     use everygraph_core::{Memory, MemorySource, Pages};
     use everygraph_ingest::parquet::{ParquetOptions, ParquetReader};
-    use everygraph_ingest::text::{Batch, Column, OnInvalid};
+    use everygraph_ingest::text::{Batch, ColumnSelector, OnInvalid};
     use parquet::basic::Compression;
     use support::parquet::{Ids, Table, TimeType, Writing, gzip};
 
@@ -1410,9 +1410,9 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
                 ..Writing::default()
             };
             let options = ParquetOptions {
-                weight: table.weight.as_ref().map(|_| Column::from("w")),
-                time: table.time.as_ref().map(|_| Column::from("t")),
-                kind: table.kind.as_ref().map(|_| Column::from("k")),
+                weight: table.weight.as_ref().map(|_| ColumnSelector::from("w")),
+                time: table.time.as_ref().map(|_| ColumnSelector::from("t")),
+                kind: table.kind.as_ref().map(|_| ColumnSelector::from("k")),
                 on_invalid: OnInvalid::Skip,
                 ..ParquetOptions::default()
             };
@@ -1435,9 +1435,9 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
             ..Writing::default()
         }),
         ParquetOptions {
-            weight: Some(Column::from("w")),
-            time: Some(Column::from("t")),
-            kind: Some(Column::from("k")),
+            weight: Some(ColumnSelector::from("w")),
+            time: Some(ColumnSelector::from("t")),
+            kind: Some(ColumnSelector::from("k")),
             on_invalid: OnInvalid::Skip,
             ..ParquetOptions::default()
         },
@@ -1480,11 +1480,11 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
         "duckdb-strings-v2.parquet",
     ] {
         let options = ParquetOptions {
-            source: Some(Column::from("src")),
-            target: Some(Column::from("dst")),
-            weight: Some(Column::from("w")),
-            time: Some(Column::from("t")),
-            kind: Some(Column::from("name")),
+            source: Some(ColumnSelector::from("src")),
+            target: Some(ColumnSelector::from("dst")),
+            weight: Some(ColumnSelector::from("w")),
+            time: Some(ColumnSelector::from("t")),
+            kind: Some(ColumnSelector::from("name")),
             on_invalid: OnInvalid::Skip,
             ..ParquetOptions::default()
         };

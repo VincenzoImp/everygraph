@@ -10,11 +10,12 @@
 use everygraph_core::Memory;
 use everygraph_kernels::edge_map::{Error, Source};
 use everygraph_kernels::operation::{
-    Arg, Args, Bytes, Category, ColumnSpec, ColumnType, Entry, Holder, Kernel, Lanes, Needs,
-    Output, Param, Pass, Rep, Returns, Schema, Sheet, Times, Use, Work, kind,
+    Arg, Args, Bytes, Capabilities, Category, ColumnSpec, Entry, Holder, Kernel, KernelInput,
+    Needs, Output, Param, Pass, Representation, ResultColumnType, Returns, Schema, Times, Usage,
+    Work, kind,
 };
 
-static RANKS: [ColumnSpec; 1] = [ColumnSpec::new("rank", ColumnType::F64, "a rank")];
+static RANKS: [ColumnSpec; 1] = [ColumnSpec::new("rank", ResultColumnType::F64, "a rank")];
 
 static RANKING_PARAMS: [Param; 2] = [
     Param::real(
@@ -49,16 +50,16 @@ pub static RANKING: Entry = Entry::new(
     &Planned,
 )
 .params(&RANKING_PARAMS)
-.sheet(Sheet::STABLE)
+.sheet(Capabilities::STABLE)
 .needs(|_, directed| {
     Ok(if directed {
-        Needs::OUT.with(Rep::InLists, Use::Needs)
+        Needs::OUT.with(Representation::InLists, Usage::Needs)
     } else {
         Needs::OUT
     })
 });
 
-static LABELS: [ColumnSpec; 1] = [ColumnSpec::new("label", ColumnType::U32, "a label")];
+static LABELS: [ColumnSpec; 1] = [ColumnSpec::new("label", ResultColumnType::U32, "a label")];
 
 /// A stable entry of one exact holder, 12 bytes a node and 24 besides, that reads the
 /// lists once.
@@ -79,9 +80,9 @@ pub static JOINING: Entry = Entry::new(
     },
     &Planned,
 )
-.sheet(Sheet::STABLE);
+.sheet(Capabilities::STABLE);
 
-static GROUPS: [ColumnSpec; 1] = [ColumnSpec::new("group", ColumnType::U32, "a group")];
+static GROUPS: [ColumnSpec; 1] = [ColumnSpec::new("group", ResultColumnType::U32, "a group")];
 
 /// An experimental entry whose holders are upper bounds: 36 bytes a node, 24 an entry,
 /// and a table of 200 MB for each thread, with two readers a thread.
@@ -110,7 +111,7 @@ impl Kernel for Planned {
     fn run<S: Source>(
         &self,
         _: &Args,
-        _: &Lanes<'_, '_, '_, S>,
+        _: &KernelInput<'_, '_, '_, S>,
         _: &Memory,
     ) -> Result<Output, Error> {
         unreachable!("a declared entry is planned, never run")
@@ -134,9 +135,9 @@ pub mod counting {
     use everygraph_core::{Memory, NodeArray};
     use everygraph_kernels::edge_map::{Error, Source, all, one_segment_mut};
     use everygraph_kernels::operation::{
-        Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counted, Counts, Entry, Holder,
-        Kernel, Lanes, ListCounts, Needs, Output, Param, Pass, Rep, Returns, Schema, Times, Use,
-        Work, kind,
+        Arg, Args, Bytes, Category, Column, ColumnSpec, Counted, Counts, Entry, Holder, Kernel,
+        KernelInput, ListCounts, Needs, Output, Param, Pass, Representation, ResultColumnType,
+        Returns, Schema, Times, Usage, Work, kind,
     };
 
     static PARAMS: [Param; 1] = [Param::choice(
@@ -151,8 +152,11 @@ pub mod counting {
     /// The kept entries, 8 bytes each and 8 bytes a node: a name too long for its column.
     pub const KEPT: &str = "kept entries, 8 bytes each and a node";
 
-    static COLUMNS: [ColumnSpec; 1] =
-        [ColumnSpec::new("kept", ColumnType::U64, "the entries kept")];
+    static COLUMNS: [ColumnSpec; 1] = [ColumnSpec::new(
+        "kept",
+        ResultColumnType::U64,
+        "the entries kept",
+    )];
 
     /// The entry `name` whose work is `work`.
     const fn entry(name: &'static str, work: fn(&Args, &Counts) -> Work) -> Entry {
@@ -167,7 +171,7 @@ pub mod counting {
         .params(&PARAMS)
         .needs(|_, directed| {
             Ok(if directed {
-                Needs::OUT.with(Rep::InLists, Use::Needs)
+                Needs::OUT.with(Representation::InLists, Usage::Needs)
             } else {
                 Needs::OUT
             })
@@ -224,7 +228,7 @@ pub mod counting {
         fn run<S: Source>(
             &self,
             args: &Args,
-            lanes: &Lanes<'_, '_, '_, S>,
+            lanes: &KernelInput<'_, '_, '_, S>,
             memory: &Memory,
         ) -> Result<Output, Error> {
             let n = lanes.out.nodes() as usize;

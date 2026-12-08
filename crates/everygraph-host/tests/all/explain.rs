@@ -22,10 +22,10 @@ use std::num::NonZeroUsize;
 
 use everygraph_core::{Rounding, Storage, SystemMemory};
 use everygraph_engine::hints::Hints;
-use everygraph_engine::planner::{self, Force, Graph, Machine, Origin, Plan, Request};
+use everygraph_engine::planner::{self, Force, GraphFacts, Machine, Origin, Plan, Request};
 use everygraph_engine::run::{Call, RunFacts};
 use everygraph_host::explain::explain;
-use everygraph_host::message::{self, Asked};
+use everygraph_host::message::{self, PythonCall};
 use everygraph_host::render::Surface;
 use everygraph_kernels::operation::{Counted, ListCounts, Value as Arg};
 use serde_json::Value;
@@ -43,7 +43,7 @@ fn text(plan: &Plan, surface: Surface) -> String {
 
 /// The error document of the refusal of `plan`, with its words.
 fn refusal(plan: &Plan) -> Value {
-    message::refused_document(plan.refusal().unwrap(), Asked::Call(plan.call()))
+    message::refused_document(plan.refusal().unwrap(), PythonCall::Call(plan.call()))
 }
 
 /// The text of `key` of a document.
@@ -87,9 +87,9 @@ fn file(
     (nodes, entries, longest): (u32, u64, u32),
     data: u64,
     directed: bool,
-) -> Graph {
+) -> GraphFacts {
     let n = u64::from(nodes);
-    Graph {
+    GraphFacts {
         path: Some(format!("graphs/{name}")),
         bytes: data + 13 * n,
         nodes,
@@ -113,7 +113,7 @@ fn file(
 }
 
 /// com-orkut: 3,072,441 nodes, 117,185,083 edges, edges 481 MB (PR #625).
-fn orkut() -> Graph {
+fn orkut() -> GraphFacts {
     file(
         "com-orkut.eg",
         (3_072_441, 234_370_166, 33_313),
@@ -123,7 +123,7 @@ fn orkut() -> Graph {
 }
 
 /// twitter-2010, directed, without its in-lists (`docs/FINDINGS.md`).
-fn twitter() -> Graph {
+fn twitter() -> GraphFacts {
     file(
         "twitter-2010.eg",
         (41_652_230, 1_468_365_182, 2_997_469),
@@ -150,12 +150,12 @@ fn typed_bytes(text: &str) -> u64 {
 }
 
 /// The plan of `name` on `graph`, with the budget `memory` given, else the default.
-fn plan(name: &str, graph: &Graph, limit: Option<u64>, memory: Option<u64>) -> Plan {
+fn plan(name: &str, graph: &GraphFacts, limit: Option<u64>, memory: Option<u64>) -> Plan {
     plan_of(&call(name), graph, limit, memory)
 }
 
 /// The plan of `call` on `graph`, with the budget `memory` given, else the default.
-fn plan_of(call: &Call, graph: &Graph, limit: Option<u64>, memory: Option<u64>) -> Plan {
+fn plan_of(call: &Call, graph: &GraphFacts, limit: Option<u64>, memory: Option<u64>) -> Plan {
     let request = Request {
         memory: memory.map(|m| (m, Origin::Argument)),
         ..Request::default()
@@ -986,7 +986,7 @@ fn the_why_lines_say_what_holds_the_edges_and_why_the_budget() {
 /// in a container of 32 GB.
 #[test]
 fn the_text_of_a_plan_and_of_a_refusal_whole() {
-    let graph = Graph {
+    let graph = GraphFacts {
         path: Some("graphs/test.eg".into()),
         bytes: 20,
         nodes: 7,
@@ -1080,7 +1080,7 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
     let op = declared::counting::COUNTING.call([]).unwrap();
     let (nodes, entries) = (1_u64 << 20, 1_u64 << 24);
     let data_bytes = 2 * entries + nodes;
-    let g = Graph {
+    let g = GraphFacts {
         path: Some("graphs/counts.eg".into()),
         bytes: 2 * data_bytes + nodes,
         nodes: 1 << 20,
@@ -1304,7 +1304,7 @@ fn the_forms_of_section_10() {
     let damped = declared::RANKING
         .call([("damping", Arg::Real(0.9))])
         .unwrap();
-    let headline = |call: &Call, graph: &Graph| {
+    let headline = |call: &Call, graph: &GraphFacts| {
         let p = planner::plan(call, graph, &machine(None), &Request::default()).unwrap();
         let text = text(&p, Surface::Python);
         text.lines()

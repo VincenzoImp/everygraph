@@ -40,7 +40,8 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use everygraph_core::{Memory, MemoryKind, NodeArray, Reservation, usize_of};
 
 use crate::edge_map::{
-    Buckets, Error, Frontier, Node, NodeSet, PART_ENTRIES, PerNode, Plan, Row, Source, one_segment,
+    Buckets, EdgeMap, Error, Frontier, Node, NodeSet, PART_ENTRIES, PerNode, Row, Source,
+    one_segment,
 };
 use crate::weights;
 
@@ -90,7 +91,7 @@ impl Distances {
 ///
 /// If `costs` is shorter than the entries of `plan`'s source.
 #[must_use]
-pub fn delta<S: Source>(plan: &Plan<'_, '_, S>, costs: &[f64]) -> f64 {
+pub fn delta<S: Source>(plan: &EdgeMap<'_, '_, S>, costs: &[f64]) -> f64 {
     let m = plan.source().entries();
     let k = m.min(SAMPLES);
     let at = |i: u64| usize::try_from(u128::from(i) * u128::from(m) / u128::from(k));
@@ -134,7 +135,7 @@ pub fn delta<S: Source>(plan: &Plan<'_, '_, S>, costs: &[f64]) -> f64 {
 /// [`Error::Weight`] for a negative, NaN or infinite cost; [`Error::Argument`] if
 /// `source` is not a node.
 pub fn sssp<'g, S: Source>(
-    out: &Plan<'_, 'g, S>,
+    out: &EdgeMap<'_, 'g, S>,
     costs: &[f64],
     source: u32,
     p: &Sssp,
@@ -253,7 +254,7 @@ impl Queue<'_> {
 
 /// What a relaxation reads and writes in one round of [`sssp`].
 struct Step<'a, 'p, 'g, S: Source> {
-    plan: &'a Plan<'p, 'g, S>,
+    plan: &'a EdgeMap<'p, 'g, S>,
     dist: PerNode<'a, 'g, AtomicU64>,
     costs: &'a [f64],
     per_width: f64,
@@ -340,7 +341,7 @@ mod tests {
         let csr = Raw::new(&offsets, &targets).unwrap();
         let costs: Vec<f64> = targets.iter().map(|_| 0.0).collect();
         let memory = Memory::unlimited();
-        Plan::with(&csr, &memory, Settings::default(), |plan| {
+        EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
             let bits: Vec<AtomicU64> = (0..n)
                 .map(|_| AtomicU64::new(f64::INFINITY.to_bits()))
                 .collect();

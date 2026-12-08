@@ -23,7 +23,7 @@ use super::dense::{DenseBits, Near, PURPOSE as BITMAP, RankBitmap, SetBytes, Set
 use super::dict::{Dictionary, Header, Repr, SectionWriters};
 use super::hash::{FINE, FINE_BITS, KeyHash, index, top_bits};
 use super::kind::{
-    ColumnType, Detector, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
+    Detector, IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
 };
 pub(super) use super::lengths::SKETCH_BYTES;
 use super::lengths::{KeyLengths, KeySketch};
@@ -31,7 +31,7 @@ use super::mphf::{Mphf, Part, PartError, build_part, part_bits_for};
 use super::scratch::{
     Buf, Reservation, Scatter, Scratch, Spill, WRITE_BUFFER, buf, filled, in_rounds, read_all,
 };
-use super::table::{Credit, Inserted, Table};
+use super::table::{Credit, Inserted, KeyTable};
 use super::{DictionaryError, IdOrder, Layout, check_node_count};
 
 /// One key in 2^`SAMPLE_BITS` (by hash) is kept in the sample that sizes the phases.
@@ -296,7 +296,7 @@ impl<'a> Passes<'a> {
         let finish = SKETCHED_BASE
             + SKETCH_BYTES
             + widen(READ_WINDOW)
-            + Table::bytes_for(sampled, sampled_bytes).1
+            + KeyTable::bytes_for(sampled, sampled_bytes).1
             + sample;
         // Phase B: the parts of each unit solved, the keys sent to their buckets. The
         // fewer parts a smaller sample gives make the larger units.
@@ -314,7 +314,7 @@ impl<'a> Passes<'a> {
         let (unit_keys, unit_bytes) = placed(units);
         let part_keys = u32::try_from(part_keys).unwrap_or(u32::MAX);
         let header = widen(located_header(IdOrder::FirstAppearance, None));
-        let (table, growing) = Table::bytes_for(unit_keys, unit_bytes);
+        let (table, growing) = KeyTable::bytes_for(unit_keys, unit_bytes);
         let solved = unit_keys * 16
             + per_unit * 24
             + Part::solver_bytes(part_keys)
@@ -474,7 +474,7 @@ impl BuildOptions {
 /// key.
 pub trait KeySource: Sync {
     /// The Arrow type of the identifier column.
-    fn column(&self) -> ColumnType;
+    fn column(&self) -> IdColumnType;
 
     /// Number of chunks.
     fn chunks(&self) -> usize;
@@ -869,7 +869,7 @@ struct Spilled<W: Write> {
 
 /// What a worker holds between its uses: its table, its memory and what it spilled.
 struct WorkerState<'a, W: Write> {
-    table: Table,
+    table: KeyTable,
     /// The table's memory, never below [`TABLE_BASE`].
     credit: Credit<'a>,
     /// What a spill needs ([`FLUSH_BYTES`]), held throughout.
@@ -928,7 +928,7 @@ struct Pool<'a, W: Write> {
 /// and the block waits for them: none keeps room the bitmap needs, and none holds
 /// anything outside its room.
 pub struct Collector<'a, Sc: Scratch> {
-    column: ColumnType,
+    column: IdColumnType,
     kind: KeyKind,
     order: IdOrder,
     layout: Layout,
@@ -1112,7 +1112,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
     ///
     /// [`DictionaryError::Budget`] if the first worker's base does not fit the budget.
     pub fn new(
-        column: ColumnType,
+        column: IdColumnType,
         kind: KeyKind,
         options: &BuildOptions,
         accountant: &'a dyn MemoryAccountant,
@@ -1236,7 +1236,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
             Some(_) => (base.split_off(0), (KeySketch::default(), base.split_off(0))),
         };
         Ok(self.lend(WorkerState {
-            table: Table::new(self.accountant.pages()),
+            table: KeyTable::new(self.accountant.pages()),
             credit: Credit::from_reservation(base),
             _flush: flush,
             spilled: None,
@@ -1392,7 +1392,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         runs.write_le(&starts, u64::to_le_bytes)?;
         runs.write(&last.to_le_bytes())?;
         *last = index_at;
-        st.table = Table::new(self.accountant.pages());
+        st.table = KeyTable::new(self.accountant.pages());
         st.credit.reset();
         Ok(())
     }
@@ -1453,7 +1453,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         let mut credit = Credit::new(self.accountant, "id dictionary sample", 0)?;
         credit.require(widen(READ_WINDOW))?;
         let mut window = filled(self.accountant.pages(), READ_WINDOW, 0_u8)?;
-        let mut table = Table::new(self.accountant.pages());
+        let mut table = KeyTable::new(self.accountant.pages());
         for run in samples {
             for_each_record(&run, 0, run.len(), fixed, &mut window, |hash, pos, key| {
                 if table.insert(hash, pos, key, Some(&mut credit))? == Inserted::Full {
@@ -1668,7 +1668,7 @@ impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
 /// The distinct keys of an input, spilled; [`Distinct::build`] turns them into a
 /// dictionary.
 pub struct Distinct<'a, Sc: Scratch> {
-    column: ColumnType,
+    column: IdColumnType,
     kind: KeyKind,
     order: IdOrder,
     layout: Layout,
@@ -2300,7 +2300,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         // defers the task to a smaller round (`in_rounds`).
         let mut credit = Credit::from_reservation(grant);
         let pages = self.accountant.pages();
-        let mut table = Table::new(pages);
+        let mut table = KeyTable::new(pages);
         credit.require(widen(READ_WINDOW))?;
         let mut window = filled(pages, READ_WINDOW, 0_u8)?;
         for runs in &self.runs {
@@ -2451,7 +2451,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         reason = "the fields of a consumed Distinct"
     )]
     fn rehash(
-        column: ColumnType,
+        column: IdColumnType,
         kind: KeyKind,
         layout: Layout,
         seed: u64,
@@ -2676,8 +2676,8 @@ mod tests {
     struct Told(Mutex<Vec<Collected>>);
 
     impl KeySource for Told {
-        fn column(&self) -> ColumnType {
-            ColumnType::Utf8
+        fn column(&self) -> IdColumnType {
+            IdColumnType::Utf8
         }
 
         fn chunks(&self) -> usize {

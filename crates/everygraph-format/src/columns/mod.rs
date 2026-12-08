@@ -15,7 +15,7 @@
 //!   NaNs, minimum, maximum and the exact sum rounded once (`graph-semantics.md` § 2.7).
 //!
 //! [`ColumnWriter`] writes all three into a container [`Writer`]; [`ColumnLayout`],
-//! [`Column`] and [`ColumnStats`] read them. The reader checks that the column's framing
+//! [`ColumnReader`] and [`ColumnStats`] read them. The reader checks that the column's framing
 //! is exactly the one its layout implies, so what an Arrow reader sees and what
 //! Everygraph reads are the same values.
 //!
@@ -65,7 +65,7 @@ use crate::container::ContainerError;
 use crate::container::{Kind, Writer};
 
 pub use layout::{BatchLayout, ColumnLayout, DictionaryLayout};
-pub use read::{Column, Fixed};
+pub use read::{ColumnReader, Fixed};
 pub use stats::ColumnStats;
 pub use write::{Bits, ColumnSpec, ColumnWriter, Dictionary, Values, write_column};
 

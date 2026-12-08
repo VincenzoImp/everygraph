@@ -16,11 +16,11 @@ use std::ops::ControlFlow;
 
 use everygraph_core::Memory;
 
-use super::{Error, Node, NodeSet, Plan, Source, set_tasks_bytes};
+use super::{EdgeMap, Error, Node, NodeSet, Source, set_tasks_bytes};
 
 /// The nodes of one round of a frontier kernel, and those of the next, in two node
 /// sets. Made by [`Frontier::new`], empty. A round reads its nodes straight from its set,
-/// through a driver that empties it (`Plan::frontier_set`, `Plan::push_set`), so no pass
+/// through a driver that empties it (`EdgeMap::frontier_set`, `EdgeMap::push_set`), so no pass
 /// lists them on the calling thread; then the two sets swap. The frontier holds two
 /// node sets, whatever the rounds.
 #[derive(Debug)]
@@ -36,7 +36,7 @@ impl<'g> Frontier<'g> {
     /// # Errors
     ///
     /// [`Error::Memory`] if its sets do not fit in the budget.
-    pub fn new<S: Source>(plan: &Plan<'_, 'g, S>, memory: &Memory) -> Result<Self, Error> {
+    pub fn new<S: Source>(plan: &EdgeMap<'_, 'g, S>, memory: &Memory) -> Result<Self, Error> {
         Ok(Self {
             sets: [plan.node_set(memory)?, plan.node_set(memory)?],
             flip: false,
@@ -109,7 +109,7 @@ const BETA: u64 = 18;
 type Push = (u64, u64);
 
 /// The most that a [`Traversal`] holds besides its two sets, on a graph of `nodes`
-/// nodes: the tasks of its sets' passes and of a push step (`Plan::frontier_set`).
+/// nodes: the tasks of its sets' passes and of a push step (`EdgeMap::frontier_set`).
 pub(crate) fn traversal_tasks(nodes: u32) -> u64 {
     set_tasks_bytes::<Push>(nodes, 2)
 }
@@ -131,16 +131,16 @@ pub(crate) fn traversal_tasks(nodes: u32) -> u64 {
 ///
 /// `inn` holds the in-lists of `out`'s graph: those of a directed graph, or `out` itself
 /// on an undirected one. Without `inn` every step pushes. The two plans share their
-/// brand ([`Plan::with_pair`]).
+/// brand ([`EdgeMap::with_pair`]).
 ///
 /// The frontier is a [`Frontier`]'s two node sets: a push step reads the frontier
-/// straight from its set (`Plan::frontier_set`), and a pull step asks it whether a node
+/// straight from its set (`EdgeMap::frontier_set`), and a pull step asks it whether a node
 /// is in it. So no step lists the set's nodes on the calling thread; the task cut of a
 /// push step walks the marks there, and so does a pull step's `clear` of a sparse set.
 #[derive(Debug)]
 pub struct Traversal<'p, 'g, S: Source> {
-    out: &'p Plan<'p, 'g, S>,
-    inn: Option<&'p Plan<'p, 'g, S>>,
+    out: &'p EdgeMap<'p, 'g, S>,
+    inn: Option<&'p EdgeMap<'p, 'g, S>>,
     /// This round's nodes, and the next round's, which is empty between steps.
     frontier: Frontier<'g>,
     pulling: bool,
@@ -162,8 +162,8 @@ impl<'p, 'g, S: Source> Traversal<'p, 'g, S> {
     ///
     /// [`Error::Memory`] if its sets do not fit in the budget.
     pub fn new(
-        out: &'p Plan<'p, 'g, S>,
-        inn: Option<&'p Plan<'p, 'g, S>>,
+        out: &'p EdgeMap<'p, 'g, S>,
+        inn: Option<&'p EdgeMap<'p, 'g, S>>,
         memory: &Memory,
     ) -> Result<Self, Error> {
         Ok(Self {

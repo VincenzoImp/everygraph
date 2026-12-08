@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use everygraph_core::MemorySource;
 use everygraph_ingest::text::{
-    Batch, Column, Header, IdType, OnInvalid, TextError, TextOptions, TextReader, TimeUnit,
+    Batch, ColumnSelector, Header, IdType, OnInvalid, TextError, TextOptions, TextReader, TimeUnit,
 };
 use support::gzip;
 
@@ -28,10 +28,11 @@ struct Entry {
     problems: Vec<String>,
 }
 
-fn column(value: &str) -> Column {
-    value
-        .parse()
-        .map_or_else(|_| Column::Name(value.to_owned()), Column::Index)
+fn column(value: &str) -> ColumnSelector {
+    value.parse().map_or_else(
+        |_| ColumnSelector::Name(value.to_owned()),
+        ColumnSelector::Index,
+    )
 }
 
 /// The keys of an `@` line.

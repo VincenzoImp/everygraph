@@ -17,7 +17,7 @@
 
 use everygraph_core::{ByteSource, MemorySource};
 use everygraph_format::columns::{
-    Bits, CodeWidth, Column, ColumnLayout, ColumnSpec, ColumnStats, ColumnType, ColumnWriter,
+    Bits, CodeWidth, ColumnLayout, ColumnReader, ColumnSpec, ColumnStats, ColumnType, ColumnWriter,
     Dictionary, SectionNames, Values,
 };
 use everygraph_format::container::{Container, Writer};
@@ -73,7 +73,7 @@ fn checked(layout: &[u8], stats: &[u8], column: &[u8], seen: &mut Outcome) -> (b
         assert!(d.offsets.start <= d.offsets.end && d.data.start <= d.data.end);
     }
     let stored = ColumnStats::parse(stats, &layout);
-    let Ok(column) = Column::open(&layout, Mem::new(column.to_vec())) else {
+    let Ok(column) = ColumnReader::open(&layout, Mem::new(column.to_vec())) else {
         return (false, None);
     };
     let agree = match (column.check_values().map(|(stats, _digest)| stats), stored) {

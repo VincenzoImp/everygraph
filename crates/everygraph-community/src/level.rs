@@ -86,12 +86,12 @@ use everygraph_core::rng::{Purpose, draw, unit_f64};
 use everygraph_core::{Held, Memory, MemoryKind, NodeArray, Reservation, math, par};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_kernels::edge_map::{
-    Error, Node, NodeCells, Plan, Reduce, Row, Source, Worker, all,
+    EdgeMap, Error, Node, NodeCells, Reduce, Row, Source, Worker, all,
 };
 
 use crate::array::{GRAIN, Whole, array, settled};
 use crate::leiden::{Mode, Objective, Options, Refinement};
-use crate::table::{Lent, Table, Tables};
+use crate::table::{Lent, SumTable, Tables};
 use crate::weights::{power_of_two, quantize};
 
 /// Sweeps of local moving per level, at most.
@@ -186,8 +186,8 @@ impl Weights<'_> {
 
 /// A level's graph: its plan, its weights, its strengths, and its nodes' masses and
 /// skews (see "Objectives").
-pub(crate) struct Graph<'a, 's, 'g, S: Source> {
-    pub(crate) plan: &'a Plan<'s, 'g, S>,
+pub(crate) struct LevelGraph<'a, 's, 'g, S: Source> {
+    pub(crate) plan: &'a EdgeMap<'s, 'g, S>,
     pub(crate) w: Weights<'a>,
     pub(crate) k: &'a [u64],
     mass: &'a [u64],
@@ -195,16 +195,16 @@ pub(crate) struct Graph<'a, 's, 'g, S: Source> {
     entries: Option<&'a [u32]>,
 }
 
-impl<S: Source> Clone for Graph<'_, '_, '_, S> {
+impl<S: Source> Clone for LevelGraph<'_, '_, '_, S> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<S: Source> Copy for Graph<'_, '_, '_, S> {}
+impl<S: Source> Copy for LevelGraph<'_, '_, '_, S> {}
 
-impl<'a, 's, 'g, S: Source> Graph<'a, 's, 'g, S> {
-    pub(crate) fn new(plan: &'a Plan<'s, 'g, S>, w: Weights<'a>, k: &'a Strengths) -> Self {
+impl<'a, 's, 'g, S: Source> LevelGraph<'a, 's, 'g, S> {
+    pub(crate) fn new(plan: &'a EdgeMap<'s, 'g, S>, w: Weights<'a>, k: &'a Strengths) -> Self {
         Self {
             plan,
             w,
@@ -386,7 +386,7 @@ fn signed(x: i64) -> f64 {
 }
 
 /// The node of id `v` of a plan: a community label is always one.
-fn node<'g, S: Source>(plan: &Plan<'_, 'g, S>, v: u32) -> Node<'g> {
+fn node<'g, S: Source>(plan: &EdgeMap<'_, 'g, S>, v: u32) -> Node<'g> {
     plan.node(v).expect("a community label is a node")
 }
 
@@ -416,7 +416,7 @@ impl Strengths {
     /// `count`), with the summed masses and skews of its communities.
     pub(crate) fn above<S: Source>(
         &self,
-        plan: &Plan<'_, '_, S>,
+        plan: &EdgeMap<'_, '_, S>,
         memory: &Memory,
         map: &[u32],
         count: u32,
@@ -448,7 +448,7 @@ impl Strengths {
 /// The strengths of a level; for the Constant Potts Model also the node counts, and
 /// with `use_direction` the skews of the directed weights `w`.
 pub(crate) fn strengths<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     w: Weights<'_>,
     options: &Options,
@@ -527,7 +527,7 @@ impl<'g> Moving<'g> {
     /// Every node in the community of `bound` (its own when `None`), named by its
     /// smallest node, and every node active.
     pub(crate) fn new<S: Source>(
-        plan: &Plan<'_, 'g, S>,
+        plan: &EdgeMap<'_, 'g, S>,
         memory: &Memory,
         k: &Strengths,
         ranks: &Ranks<'_>,
@@ -569,7 +569,7 @@ impl<'g> Moving<'g> {
     }
 
     /// Adds each node's mass, skew and size to its community's.
-    fn count<S: Source>(&self, plan: &Plan<'_, 'g, S>, k: &Strengths) -> Result<(), Error> {
+    fn count<S: Source>(&self, plan: &EdgeMap<'_, 'g, S>, k: &Strengths) -> Result<(), Error> {
         let det = !self.size.is_empty();
         let (sigma, delta, size) = (self.sigma.whole(), self.delta.whole(), self.size.whole());
         let mass = k.mass();
@@ -588,7 +588,7 @@ impl<'g> Moving<'g> {
     /// Replaces the communities by `comm`, and their masses, skews and sizes with them.
     pub(crate) fn relabel<S: Source>(
         &mut self,
-        plan: &Plan<'_, 'g, S>,
+        plan: &EdgeMap<'_, 'g, S>,
         k: &Strengths,
         comm: NodeCells<'g>,
     ) -> Result<(), Error> {
@@ -623,7 +623,7 @@ impl Schedule {
     /// block of entries (module documentation) and leaves out the nodes without an
     /// entry.
     pub(crate) fn moving<S: Source>(
-        g: Graph<'_, '_, '_, S>,
+        g: LevelGraph<'_, '_, '_, S>,
         ranks: &Ranks<'_>,
         memory: &Memory,
         ctx: &Ctx<'_>,
@@ -761,7 +761,7 @@ pub(crate) struct Moved {
 
 /// The nodes of `ids` that pass `keep`, in order, filtered in parallel.
 fn take<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     tables: &Tables,
     ids: &[u32],
     keep: impl Fn(Node<'g>) -> bool + Send + Sync,
@@ -789,7 +789,7 @@ fn take<'g, S: Source>(
 /// Runs `body` on the rows of `frontier` and adds up its values. Fewer than [`SERIAL`]
 /// nodes run on the calling thread.
 fn drive<'g, 't, S: Source, A: Reduce>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     frontier: &[Node<'g>],
     tables: &'t Tables,
     body: impl Fn(&mut A, Row<'_, 'g>, &mut Worker<'_, 'g, S, Lent<'t>>) -> ControlFlow<Error> + Sync,
@@ -850,7 +850,11 @@ impl Reduce for Moves {
 
 /// Commits `moves`, sorted by pair, with swap prevention (module documentation), and
 /// returns the gain and the number of the moves made. A cancelled node stays active.
-fn commit<'g, S: Source>(g: Graph<'_, '_, 'g, S>, st: &Moving<'g>, moves: &[Move]) -> (Gain, u64) {
+fn commit<'g, S: Source>(
+    g: LevelGraph<'_, '_, 'g, S>,
+    st: &Moving<'g>,
+    moves: &[Move],
+) -> (Gain, u64) {
     // The gain of each pair's moves; at most one entry per move, within the moves'
     // reservation.
     let mut sums: Vec<(u64, Gain)> = Vec::new();
@@ -908,10 +912,10 @@ fn wake(active: &[AtomicBool], list: &[Node<'_>]) {
 /// on that state; `None` to stay.
 #[inline]
 fn decide<'g, S: Source>(
-    g: Graph<'_, '_, 'g, S>,
+    g: LevelGraph<'_, '_, 'g, S>,
     row: &Row<'_, 'g>,
     st: &Moving<'g>,
-    table: &mut Table,
+    table: &mut SumTable,
     ctx: &Ctx<'_>,
 ) -> Option<(Node<'g>, f64)> {
     let u = row.node;
@@ -980,7 +984,7 @@ fn decide<'g, S: Source>(
 
 /// Moves `u` from its community to `d`.
 fn relocate<'g, S: Source>(
-    g: Graph<'_, '_, 'g, S>,
+    g: LevelGraph<'_, '_, 'g, S>,
     st: &Moving<'g>,
     u: Node<'g>,
     d: Node<'g>,
@@ -1007,7 +1011,7 @@ fn relocate<'g, S: Source>(
 /// hold the other, and lose `2·k_u·k_v / (2W)²` together; on Friendster's coarse levels
 /// such pairs cycled until the sweep cap and made the asynchronous result collapse
 /// (#17, `lab/m1-03-louvain-collapse`).
-fn heavy<'g, S: Source>(g: Graph<'_, '_, 'g, S>, total: u64) -> Vec<Node<'g>> {
+fn heavy<'g, S: Source>(g: LevelGraph<'_, '_, 'g, S>, total: u64) -> Vec<Node<'g>> {
     let n = g.plan.nodes() as usize;
     let parts = par::map_ranges(n, GRAIN, |r| {
         r.filter_map(|v| u32::try_from(v).ok().and_then(|v| g.plan.node(v)))
@@ -1024,7 +1028,7 @@ fn heavy<'g, S: Source>(g: Graph<'_, '_, 'g, S>, total: u64) -> Vec<Node<'g>> {
 /// nodes are heavy, and the order carries the quality, ADR 0015), each move applied
 /// before the next decision.
 pub(crate) fn local_move<'g, S: Source>(
-    g: Graph<'_, '_, 'g, S>,
+    g: LevelGraph<'_, '_, 'g, S>,
     st: &Moving<'g>,
     schedule: &Schedule,
     tables: &Tables,
@@ -1166,7 +1170,7 @@ pub(crate) struct Refining<'g> {
 /// counts twice the weight between two nodes that join it in the same sub-round
 /// (deterministic mode) or at the same time (fast mode).
 pub(crate) fn refine<'g, S: Source>(
-    g: Graph<'_, '_, 'g, S>,
+    g: LevelGraph<'_, '_, 'g, S>,
     memory: &Memory,
     ranks: &Ranks<'_>,
     st: &Moving<'g>,
@@ -1310,11 +1314,11 @@ pub(crate) fn refine<'g, S: Source>(
 /// `None` to stay alone.
 #[inline]
 fn pick<'g, S: Source>(
-    g: Graph<'_, '_, 'g, S>,
+    g: LevelGraph<'_, '_, 'g, S>,
     row: &Row<'_, 'g>,
     st: &Moving<'g>,
     r: &Refining<'g>,
-    table: &mut Table,
+    table: &mut SumTable,
     ctx: &Ctx<'_>,
     theta: Option<f64>,
 ) -> Option<(Node<'g>, i64)> {
@@ -1412,7 +1416,7 @@ fn pick<'g, S: Source>(
 /// positive weight: each node's label becomes the smallest node of its component,
 /// whatever order the joins land in.
 pub(crate) fn split<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     memory: &Memory,
     w: Weights<'_>,
     label: &NodeCells<'g>,

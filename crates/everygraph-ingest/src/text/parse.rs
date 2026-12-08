@@ -424,7 +424,7 @@ impl Partial {
 
 /// A [`Layout`] compiled for the parsing loop.
 #[derive(Debug)]
-pub(super) struct Plan {
+pub(super) struct CompiledLayout {
     delimiter: Option<u8>,
     comments: Vec<u8>,
     expected: Expected,
@@ -448,7 +448,7 @@ pub(super) struct Plan {
 /// A rejected field: what, in which column, where.
 type Reject = (ProblemKind, Option<usize>, Option<Range<usize>>);
 
-impl Plan {
+impl CompiledLayout {
     pub(super) fn new(layout: &Layout, options: &TextOptions, max_line: usize) -> Self {
         let used = [layout.source, layout.target]
             .into_iter()

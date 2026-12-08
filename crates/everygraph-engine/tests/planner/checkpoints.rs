@@ -28,11 +28,11 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
     let s = r.shortfall.as_ref().unwrap();
     assert_eq!(
         (r.cause, r.when, &s.parts),
-        (Cause::Budget, When::Checkpoint, &None)
+        (Cause::Budget, RefusedAt::Checkpoint, &None)
     );
     assert_eq!(s.smallest_budget_bytes, Some(s.needs_bytes));
-    let ways: Vec<(Change, Note)> = r.ways_forward.iter().map(|w| (w.change, w.note)).collect();
-    let smallest = Note::Smallest {
+    let ways: Vec<(Change, WayNote)> = r.ways_forward.iter().map(|w| (w.change, w.note)).collect();
+    let smallest = WayNote::Smallest {
         counted: true,
         threads: None,
     };
@@ -73,19 +73,19 @@ fn a_refusal_at_the_checkpoint_offers_the_budget_for_all_threads() {
     let s = r.shortfall.as_ref().unwrap();
     // What it needs is on its one thread; the call would take 16.
     let needs = (r.when, s.needs_bytes, s.threads);
-    assert_eq!(needs, (When::Checkpoint, refused.peak_bytes(), 16));
-    let ways: Vec<(u64, Note)> = r
+    assert_eq!(needs, (RefusedAt::Checkpoint, refused.peak_bytes(), 16));
+    let ways: Vec<(u64, WayNote)> = r
         .ways_forward
         .iter()
         .map(|w| (planner::rounded(w.needs_bytes.unwrap()), w.note))
         .collect();
-    let smallest = Note::Smallest {
+    let smallest = WayNote::Smallest {
         counted: true,
         threads: Some(1),
     };
     assert_eq!(
         ways,
-        [(300_000_000, smallest), (600_000_000, Note::ForAll(16))]
+        [(300_000_000, smallest), (600_000_000, WayNote::ForAll(16))]
     );
 }
 
@@ -287,7 +287,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
 
             // The least above the budget: refused before any work.
             let refused = admitted(&s, &op, (least - 1, force), &root).err().unwrap();
-            assert_eq!(refused.when, planner::When::Before, "{what}");
+            assert_eq!(refused.when, planner::RefusedAt::Before, "{what}");
             let named = refused.shortfall.as_ref().unwrap().smallest_budget_bytes;
             assert_eq!(named, Some(high), "{what}");
             assert!(!refused.to_json().contains("\"when\""), "{what}");
@@ -337,7 +337,7 @@ fn a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_tra
                         decided[0] += 1;
                     }
                     Err(RunError::Refused(r)) => {
-                        assert_eq!(r.when, planner::When::Checkpoint, "{what} at {b}");
+                        assert_eq!(r.when, planner::RefusedAt::Checkpoint, "{what} at {b}");
                         // The session keeps nothing the run built.
                         assert_eq!((run.left, run.counted), (0, None), "{what} at {b}");
                         let doc = json(&r.to_json());
@@ -416,7 +416,7 @@ fn a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted() {
             let expected = wide.out.unwrap();
 
             let refused = admitted(&s, &op, (least - 1, force), &root).err().unwrap();
-            assert_eq!(refused.when, planner::When::Before, "{what}");
+            assert_eq!(refused.when, planner::RefusedAt::Before, "{what}");
             assert_eq!(
                 refused.shortfall.as_ref().unwrap().smallest_budget_bytes,
                 None
@@ -428,7 +428,7 @@ fn a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted() {
                 let Err(RunError::Refused(r)) = run.out else {
                     panic!("{what}: ran at {b}, below {exact}");
                 };
-                assert_eq!(r.when, planner::When::Checkpoint, "{what} at {b}");
+                assert_eq!(r.when, planner::RefusedAt::Checkpoint, "{what} at {b}");
                 let named = r.shortfall.as_ref().unwrap().smallest_budget_bytes;
                 assert_eq!(named, Some(exact), "{what} at {b}");
                 assert_eq!((run.left, root.used()), (0, baseline), "{what} at {b}");
@@ -570,7 +570,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
         .find(|c| c.parameters().contains(&("keep", "all".to_owned())))
         .unwrap();
     let truth = s.graph();
-    let lying = Graph {
+    let lying = GraphFacts {
         entries: truth.entries / 4,
         ..truth.clone()
     };
@@ -619,7 +619,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
         session
     };
     let name = |r: &Refusal| {
-        assert_eq!(r.when, planner::When::Checkpoint);
+        assert_eq!(r.when, planner::RefusedAt::Checkpoint);
         r.shortfall.as_ref().unwrap().smallest_budget_bytes.unwrap()
     };
     // The run alone: what it gives, and its exact smallest budget, which its own
@@ -687,9 +687,9 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
                 } else {
                     // A budget that works: not called the smallest, by the key or by
                     // the way.
-                    assert_eq!(r.when, planner::When::Checkpoint);
+                    assert_eq!(r.when, planner::RefusedAt::Checkpoint);
                     assert_eq!(shortfall.smallest_budget_bytes, None, "at {budget}");
-                    assert_eq!(r.ways_forward[0].note, planner::Note::Works(1));
+                    assert_eq!(r.ways_forward[0].note, planner::WayNote::Works(1));
                     assert_eq!(named, beside_copy, "at {budget}");
                     assert!(json(&r.to_json())["smallest_budget_bytes"].is_null());
                     between += 1;
@@ -728,7 +728,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
         .request(&s.lists(false), request(PLENTY, raw_tier()))
         .within(&root, truth.held + copy);
     let planned = planner::plan(&op, &lying, &machine(), &on_copy).unwrap();
-    assert!(planned.reads_kept(Rep::Raw) && beside(&planned).is_empty());
+    assert!(planned.reads_kept(Representation::Raw) && beside(&planned).is_empty());
     let (out, _) = call_with(&mut session, planned.peak_bytes(), raw_tier());
     let Err(RunError::Refused(r)) = out else {
         panic!("the run on the copy fits its plan");

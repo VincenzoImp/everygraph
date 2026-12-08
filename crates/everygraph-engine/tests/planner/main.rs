@@ -47,11 +47,11 @@ use everygraph_core::{
     reserve,
 };
 use everygraph_engine::planner::{
-    self, Band, BuildInput, Cause, Change, Force, Graph, InLists, Machine, Note, Origin, Plan,
-    Refusal, Regime, Request, Stage, Then, Tier, When, advice,
+    self, Band, BuildInput, Cause, Change, Force, GraphFacts, InLists, Machine, Origin, Plan,
+    Refusal, RefusedAt, Regime, Request, Stage, StillNeeds, Tier, WayNote, advice,
 };
 use everygraph_engine::run::{
-    self, Call, Column, Lists, Output, RunError, Session, Table, execute, execute_then,
+    self, Call, Column, FileAdjacency, Output, RunError, Session, Table, execute, execute_then,
 };
 use everygraph_format::adjacency::{
     AdjacencyEvents, AdjacencyIndex, DegreeProfile, Encoded, IndexBuilder, append_record, encode,
@@ -60,8 +60,8 @@ use everygraph_format::adjacency::{
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_io::{FileRange, MmapSource};
-use everygraph_kernels::edge_map::{Plan as Lanes, Raw, Settings};
-use everygraph_kernels::operation::{Fact, Rep, Shape, Use, Value as Arg};
+use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
+use everygraph_kernels::operation::{Fact, Representation, Shape, Usage, Value as Arg};
 use everygraph_oracle::corpus::{Tier as Corpus, entries};
 use everygraph_oracle::projection::Projection;
 use proptest::prelude::*;
@@ -94,7 +94,10 @@ mod sessions;
 
 /// Bytes the session's raw copy holds, if it has one.
 fn raw_bytes(session: &Session) -> Option<u64> {
-    session.held().find(|&(rep, _)| rep == Rep::Raw).map(|(_, bytes)| bytes)
+    session
+        .held()
+        .find(|&(rep, _)| rep == Representation::Raw)
+        .map(|(_, bytes)| bytes)
 }
 
 fn threads(n: usize) -> NonZeroUsize {
@@ -369,8 +372,8 @@ impl Stored {
     }
 
     /// The lists, their data parts in the heap or `mapped` from the files.
-    fn lists(&self, mapped: bool) -> Lists<'_, MemorySource<Vec<u8>>> {
-        Lists {
+    fn lists(&self, mapped: bool) -> FileAdjacency<'_, MemorySource<Vec<u8>>> {
+        FileAdjacency {
             file: &self.file,
             index: &self.out.index,
             data: self.out.data(mapped),
@@ -381,12 +384,12 @@ impl Stored {
         }
     }
 
-    fn graph(&self) -> Graph {
+    fn graph(&self) -> GraphFacts {
         let bytes = self.out.index.data_bytes();
-        let graph = Graph {
+        let graph = GraphFacts {
             directed: self.directed,
             in_size: self.in_size,
-            ..Graph::of(
+            ..GraphFacts::of(
                 &self.out.index,
                 &DegreeProfile::of(&self.out.index),
                 Some("graphs/test.eg".into()),
@@ -416,7 +419,9 @@ impl Stored {
 
     /// The weights of the entries of each adjacency, for `op` if it counts edges.
     fn weights(&self, op: &Call) -> [Option<&everygraph_core::NodeArray<f64>>; 2] {
-        let counts = op.needs(self.directed).is_ok_and(|n| n.reads(Rep::Events));
+        let counts = op
+            .needs(self.directed)
+            .is_ok_and(|n| n.reads(Representation::Events));
         [0, 1].map(|i| {
             self.events[i]
                 .as_ref()
@@ -449,8 +454,8 @@ impl Stored {
         let memory = Memory::unlimited();
         let alone = |side: &Side, op: &Call, directed, weights| {
             let csr = side.csr();
-            Lanes::with(&csr, &memory, Settings::default(), |p| {
-                let lanes = run::Lanes::out(&p, directed).weighted([weights, None]);
+            EdgeMap::with(&csr, &memory, Settings::default(), |p| {
+                let lanes = run::KernelInput::out(&p, directed).weighted([weights, None]);
                 run::run(op, &lanes, &memory)
             })
         };
@@ -461,22 +466,25 @@ impl Stored {
             };
             let needs = op
                 .needs(true)
-                .map_err(|u| RunError::Unsupported(planner::Cannot::Declared(u)))?;
-            if needs.reads(Rep::Projection) {
+                .map_err(|u| RunError::Unsupported(planner::CannotRun::Declared(u)))?;
+            if needs.reads(Representation::Projection) {
                 return alone(&self.projection(inn), op, false, None);
             }
             let (out, back) = (self.out.csr(), inn.csr());
-            let mut output = Lanes::with_pair(&out, &back, &memory, Settings::default(), |o, i| {
-                let lanes = run::Lanes {
-                    inn: Some(&i),
-                    ..run::Lanes::out(&o, true).weighted(weights)
-                };
-                run::run(op, &lanes, &memory)
-            })
-            .unwrap()?;
-            if needs.reads(Rep::Degrees) {
+            let mut output =
+                EdgeMap::with_pair(&out, &back, &memory, Settings::default(), |o, i| {
+                    let lanes = run::KernelInput {
+                        inn: Some(&i),
+                        ..run::KernelInput::out(&o, true).weighted(weights)
+                    };
+                    run::run(op, &lanes, &memory)
+                })
+                .unwrap()?;
+            if needs.reads(Representation::Degrees) {
                 let mut both = alone(&self.projection(inn), &degrees(), false, None)?;
-                output.columns.push((Rep::DEGREE, both.columns.remove(0).1));
+                output
+                    .columns
+                    .push((Representation::DEGREE, both.columns.remove(0).1));
             }
             Ok(output)
         })
@@ -893,7 +901,7 @@ fn check_stages(plan: &Plan, accountant: &Apart, held: u64, what: &str) {
         .zip(plan.stages().iter().filter(|s| s.name != "opening"))
     {
         let (_, ledger) = stage.holders.split_last().unwrap();
-        let counted: u64 = ledger.iter().map(planner::Holder::planned).sum();
+        let counted: u64 = ledger.iter().map(planner::PlanHolder::planned).sum();
         assert!(
             peak + held <= counted,
             "{what}: stage {name} reserved {peak} beside {held}, planned {counted}"
@@ -917,7 +925,7 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
     for op in operations(s.nodes()) {
         let gives_more = op
             .needs(s.directed)
-            .is_ok_and(|n| n.get(Rep::InLists) == Use::Reads);
+            .is_ok_and(|n| n.get(Representation::InLists) == Usage::Reads);
         let reference = if gives_more {
             s.in_memory(&op)
         } else {
@@ -945,7 +953,7 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
         let builds = s.directed && s.inn.is_none() && needs.requires_in();
         let no_raw = (s.inn.is_some() && needs.reads_in()) || builds;
         let no_stream = (s.inn.is_some()
-            && (needs.reads(Rep::Projection) || needs.reads(Rep::InLists)))
+            && (needs.reads(Representation::Projection) || needs.reads(Representation::InLists)))
             || builds;
         for tier in [Tier::Compressed, Tier::Raw] {
             for regime in [Regime::InMemory, Regime::Mapped, Regime::Streamed] {
@@ -1129,13 +1137,13 @@ fn built(text: &str, directed: bool, in_adjacency: bool) -> [Vec<u8>; 2] {
 
 /// The planner's view of the open graph file `file` of `bytes` bytes, as Python opens
 /// it: its indexes and the statistics of its adjacencies.
-fn view<S: ByteSource + Sync>(file: &everygraph_ingest::graph::Graph<S>, bytes: u64) -> Graph {
+fn view<S: ByteSource + Sync>(file: &everygraph_ingest::graph::Graph<S>, bytes: u64) -> GraphFacts {
     let memory = Memory::unlimited();
     let stats = file.stats(&memory).unwrap();
-    let mut graph = Graph {
+    let mut graph = GraphFacts {
         directed: file.directed(),
         in_size: stats.in_lists,
-        ..Graph::of(
+        ..GraphFacts::of(
             file.index(),
             &stats.profile,
             Some("graphs/built.eg".into()),
@@ -1254,14 +1262,14 @@ fn counted_graph(
     max_degree: u32,
     directed: bool,
     in_lists: bool,
-) -> Graph {
+) -> GraphFacts {
     let n = u64::from(nodes);
     let data_bytes = entries.saturating_mul(2).saturating_add(n);
     let in_lists = (directed && in_lists).then_some(planner::InLists {
         data_bytes,
         max_degree,
     });
-    Graph {
+    GraphFacts {
         path: Some("graphs/counts.eg".into()),
         bytes: data_bytes.saturating_mul(2).saturating_add(n),
         nodes,
@@ -1283,7 +1291,7 @@ fn counted_graph(
 
 /// Graphs of up to 2^32 − 1 nodes and 2^40 entries, with a longest list between the
 /// average and every node, and a file that holds its in-lists or not.
-fn counts() -> impl Strategy<Value = Graph> {
+fn counts() -> impl Strategy<Value = GraphFacts> {
     let nodes = prop_oneof![1..200_u32, 1..=u32::MAX];
     (
         nodes,
@@ -1299,7 +1307,7 @@ fn counts() -> impl Strategy<Value = Graph> {
             let average = entries.div_ceil(n);
             let most = entries.min(n);
             let max_degree = average + (most - average) * longest / 1024;
-            Graph {
+            GraphFacts {
                 repeats,
                 ..counted_graph(nodes, entries, max_degree as u32, directed, in_lists)
             }
@@ -1327,7 +1335,7 @@ fn raw_tier() -> Force {
 
 /// The representations a session keeps that `plan` counts beside its run.
 fn beside(plan: &Plan) -> Vec<&'static str> {
-    let kept = |h: &&planner::Holder| h.reclaimable && !h.elastic;
+    let kept = |h: &&planner::PlanHolder| h.reclaimable && !h.elastic;
     let phase = plan.stages().last().into_iter();
     phase
         .flat_map(|s| s.holders.iter().filter(kept).map(|h| h.name))

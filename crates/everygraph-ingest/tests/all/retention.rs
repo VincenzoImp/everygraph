@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use everygraph_core::{Budget, Pages};
-use everygraph_ingest::ids::{BuildOptions, ColumnType, build_dictionary};
+use everygraph_ingest::ids::{BuildOptions, IdColumnType, build_dictionary};
 use support::dictionary::{Files, Synthetic, url};
 
 /// The budget of every build.
@@ -144,7 +144,7 @@ fn one_build() {
             .join(format!("everygraph-retention-{}", std::process::id())),
     );
     let source = Synthetic {
-        column: ColumnType::Utf8,
+        column: IdColumnType::Utf8,
         n,
         stream: n + n / 2,
         make: url,

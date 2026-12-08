@@ -38,7 +38,7 @@ use std::sync::{Mutex, PoisonError};
 use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
 use crate::edge_map::{
-    Error, Plan, Raw, Settings, Source, all, ids, ix, one_segment, one_segment_mut,
+    EdgeMap, Error, Raw, Settings, Source, all, ids, ix, one_segment, one_segment_mut,
 };
 
 mod entry;
@@ -81,7 +81,7 @@ pub struct Triangles {
 ///
 /// From the plan's source, or the state does not fit in the budget.
 pub fn triangles<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     settings: Settings,
 ) -> Result<Triangles, Error> {
@@ -124,8 +124,8 @@ pub fn triangles<S: Source>(
 ///
 /// From the plans' sources, or the state does not fit in the budget.
 pub fn directed_clustering<'s, 'g, S: Source>(
-    out: &Plan<'s, 'g, S>,
-    inn: &Plan<'s, 'g, S>,
+    out: &EdgeMap<'s, 'g, S>,
+    inn: &EdgeMap<'s, 'g, S>,
     memory: &Memory,
     settings: Settings,
 ) -> Result<NodeArray<f64>, Error> {
@@ -185,8 +185,8 @@ struct Forward {
 /// that a triangle's third node is looked for only among the nodes of higher rank than
 /// its second, as GAP does after it relabels the graph by degree.
 fn orient<'s, 'g, S: Source>(
-    out: &Plan<'s, 'g, S>,
-    inn: Option<&Plan<'s, 'g, S>>,
+    out: &EdgeMap<'s, 'g, S>,
+    inn: Option<&EdgeMap<'s, 'g, S>>,
     memory: &Memory,
     batch: usize,
 ) -> Result<(Forward, NodeArray<u32>), Error> {
@@ -277,8 +277,8 @@ fn orient<'s, 'g, S: Source>(
 /// Each node's rank, and the node of each rank: by degree, then id, a counting sort.
 /// The degree is that of `out`, plus that of `inn` when given, at most `n`.
 fn ranks<'s, 'g, S: Source>(
-    out: &Plan<'s, 'g, S>,
-    inn: Option<&Plan<'s, 'g, S>>,
+    out: &EdgeMap<'s, 'g, S>,
+    inn: Option<&EdgeMap<'s, 'g, S>>,
     memory: &Memory,
 ) -> Result<(NodeArray<u32>, NodeArray<u32>), Error> {
     let n = out.nodes();
@@ -335,8 +335,8 @@ impl Rows for (&mut [u32], &mut [u8]) {
 
 /// The lists [`orient`] reads, in chunks of nodes `cuts[i]..cuts[i + 1]`.
 struct Read<'a, 'p, 's, 'g, S: Source> {
-    out: &'p Plan<'s, 'g, S>,
-    inn: Option<&'p Plan<'s, 'g, S>>,
+    out: &'p EdgeMap<'s, 'g, S>,
+    inn: Option<&'p EdgeMap<'s, 'g, S>>,
     memory: &'a Memory,
     batch: usize,
     cuts: &'a [u32],
@@ -472,7 +472,7 @@ fn count(
     let n = at.len() - 1;
     let counts = NodeArray::try_from_fn(memory, "triangle counts", n, |_| AtomicU64::new(0))?;
     let longest = ix(forward.longest);
-    let total = Plan::with(&raw, memory, settings, |plan| {
+    let total = EdgeMap::with(&raw, memory, settings, |plan| {
         let counter = plan.per_node(one_segment(&counts)?)?;
         let by_rank = plan.per_node(one_segment(&forward.nodes)?)?;
         let arc = |e: usize| arcs.map_or(1, |a| u64::from(a[e]));

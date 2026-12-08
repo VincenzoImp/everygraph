@@ -66,7 +66,7 @@ mod weights;
 #[cfg(feature = "arms")]
 pub use leiden::{Arms, Refinement, SplitAt};
 pub use leiden::{Communities, LevelStats, Mode, Objective, Options, leiden, leiden_weighted};
-pub use quality::{Table, modularity, table, weighted_table};
+pub use quality::{CommunityTable, modularity, table, weighted_table};
 pub use weights::EdgeWeights;
 
 /// The operations of this crate, each declared beside its kernel.

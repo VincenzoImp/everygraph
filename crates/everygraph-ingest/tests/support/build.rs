@@ -16,7 +16,7 @@ use everygraph_ingest::build::{
     SelfLoops, Silent, check,
 };
 use everygraph_ingest::hooks::BuildTuning;
-use everygraph_ingest::ids::{ColumnType, Dictionary, OwnedKey};
+use everygraph_ingest::ids::{Dictionary, IdColumnType, OwnedKey};
 
 pub const SMALL: BuildTuning = BuildTuning {
     segment_bits: 12,
@@ -37,7 +37,7 @@ pub const SPILLING: BuildTuning = BuildTuning {
 /// events) in the out-adjacency and, when the file holds one, in the in-adjacency.
 pub struct Stored {
     pub keys: Vec<String>,
-    pub column: ColumnType,
+    pub column: IdColumnType,
     pub lists: Vec<Vec<(u32, u64)>>,
     pub in_lists: Option<Vec<Vec<(u32, u64)>>>,
     pub events_section: bool,

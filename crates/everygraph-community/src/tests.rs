@@ -6,14 +6,14 @@
 //! graph under singletons, without weights and with real ones.
 
 use everygraph_core::Memory;
-use everygraph_kernels::edge_map::{Error, Plan, Raw, Settings, Source};
+use everygraph_kernels::edge_map::{EdgeMap, Error, Raw, Settings, Source};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
 
 use crate::aggregate::{Members, Quotient, dense, quotient};
 use crate::array::{Whole, array};
 use crate::level::Weights;
-use crate::quality::{Table, tally};
+use crate::quality::{CommunityTable, tally};
 use crate::table::Tables;
 use crate::{EdgeWeights, Options, leiden, leiden_weighted, weighted_table};
 
@@ -29,7 +29,7 @@ fn quotient_of<S: Source>(
 ) -> Result<Quotient, Error> {
     crate::quality::communities(source.nodes(), membership)?;
     let w = crate::weights::scaled(source, weights)?.w;
-    Plan::with(source, memory, settings, |plan| {
+    EdgeMap::with(source, memory, settings, |plan| {
         let d = dense(&plan, memory, |v| membership[v.index()])?;
         let members = Members::new(memory, d.parts())?;
         let q = quotient(&plan, memory, w, d.parts(), &members, &Tables::new(memory))?;
@@ -45,13 +45,13 @@ impl Quotient {
 
     /// The community table of the quotient's nodes, each alone: equal to the table of
     /// the partition it was made from, row for row.
-    fn table(&self, memory: &Memory, settings: Settings) -> Result<Table, Error> {
+    fn table(&self, memory: &Memory, settings: Settings) -> Result<CommunityTable, Error> {
         let csr = self.csr()?;
         let n = self.nodes();
         let single = array(memory, "membership", n as usize, |v| {
             u32::try_from(v).expect("a node id")
         })?;
-        Plan::with(&csr, memory, settings, |plan| {
+        EdgeMap::with(&csr, memory, settings, |plan| {
             tally(
                 &plan,
                 memory,
@@ -147,7 +147,7 @@ fn stored(csr: &Raw<'_>, c: &crate::Communities, window: u64) -> Vec<u8> {
     let memory = Memory::unlimited();
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
     let k = key(w.graph_identity().unwrap(), &Options::default()).unwrap();
-    let run = write::Run {
+    let run = write::StoreInput {
         source: csr,
         memory: &memory,
         settings: Settings::default(),

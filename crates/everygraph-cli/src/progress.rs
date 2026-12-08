@@ -9,8 +9,8 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use everygraph_host::render::{Event, Made, Surface, render};
-use everygraph_ingest::build::{Phase, Progress};
+use everygraph_host::render::{Event, MadeReport, Surface, render};
+use everygraph_ingest::build::{BuildPhase, Progress};
 
 use crate::render::{Style, WIDTH, counted};
 
@@ -22,13 +22,13 @@ pub(crate) const LONG_SECONDS: f64 = 5.0;
 /// The first line of the result block (G-11), on standard error: `✓`, the name of the
 /// file made, `facts`, and the time.
 pub(crate) fn made(path: &Path, facts: &[String], seconds: f64) {
-    let made = Made {
+    let made = MadeReport {
         name: path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         facts: facts.to_vec(),
         seconds,
-        ..Made::default()
+        ..MadeReport::default()
     };
     print(crate::render::stderr(), Event::Made(&made));
 }
@@ -119,13 +119,13 @@ impl Lines {
 }
 
 impl Progress for Lines {
-    fn begin(&self, phase: Phase, total: Option<u64>) {
+    fn begin(&self, phase: BuildPhase, total: Option<u64>) {
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((phase.name(), total, 0));
         self.start(phase.name());
     }
 
-    fn advance(&self, _phase: Phase, done: u64) {
+    fn advance(&self, _phase: BuildPhase, done: u64) {
         if let Some(running) = self
             .running
             .lock()
@@ -140,13 +140,13 @@ impl Progress for Lines {
         crate::stop::requested().is_some()
     }
 
-    fn end(&self, phase: Phase, done: u64) {
+    fn end(&self, phase: BuildPhase, done: u64) {
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let detail = match phase {
-            Phase::Reading => counted(done, "row", "rows"),
-            Phase::Identifiers => counted(done, "identifier", "identifiers"),
-            Phase::Building => counted(done, "part", "parts"),
-            Phase::Checking => format!("{} verified", counted(done, "section", "sections")),
+            BuildPhase::Reading => counted(done, "row", "rows"),
+            BuildPhase::Identifiers => counted(done, "identifier", "identifiers"),
+            BuildPhase::Building => counted(done, "part", "parts"),
+            BuildPhase::Checking => format!("{} verified", counted(done, "section", "sections")),
         };
         self.done(phase.name(), &detail);
     }

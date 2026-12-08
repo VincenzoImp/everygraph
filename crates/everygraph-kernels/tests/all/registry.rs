@@ -33,9 +33,10 @@ use std::num::NonZeroUsize;
 
 use everygraph_core::{Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Raw, Settings};
 use everygraph_kernels::operation::{
-    Call, Entry, Fact, Lanes, Lists as Runs, Needs, Output, Rep, Use, Value,
+    Call, Entry, Fact, KernelInput, KernelSource as Runs, Needs, Output, Representation, Usage,
+    Value,
 };
 use everygraph_kernels::result::is_valid;
 use everygraph_oracle::compare::{Tolerance, tolerance};
@@ -458,7 +459,7 @@ struct Supply {
 /// The supplies a call gets on a graph that is `directed` or not: both ways when it
 /// reads the in-lists without needing them.
 fn supplies(needs: &Needs, directed: bool) -> Vec<Supply> {
-    let weights = needs.reads(Rep::Events);
+    let weights = needs.reads(Representation::Events);
     let supply = |projection, in_lists| Supply {
         projection,
         in_lists,
@@ -467,13 +468,13 @@ fn supplies(needs: &Needs, directed: bool) -> Vec<Supply> {
     if !directed {
         return vec![supply(false, false)];
     }
-    if needs.reads(Rep::Projection) {
+    if needs.reads(Representation::Projection) {
         return vec![supply(true, false)];
     }
-    match needs.get(Rep::InLists) {
-        Use::Needs => vec![supply(false, true)],
-        Use::Reads | Use::Helps => vec![supply(false, true), supply(false, false)],
-        Use::Never => vec![supply(false, false)],
+    match needs.get(Representation::InLists) {
+        Usage::Needs => vec![supply(false, true)],
+        Usage::Reads | Usage::Helps => vec![supply(false, true), supply(false, false)],
+        Usage::Never => vec![supply(false, false)],
     }
 }
 
@@ -535,10 +536,10 @@ fn on<S: Runs>(
     };
     let threads = NonZeroUsize::new(config.threads).unwrap();
     let ran = par::with_threads(threads, || match inn {
-        Some(inn) => Plan::with_pair(out, inn, &memory, settings, |o, i| {
-            let lanes = Lanes {
+        Some(inn) => EdgeMap::with_pair(out, inn, &memory, settings, |o, i| {
+            let lanes = KernelInput {
                 inn: Some(&i),
-                ..Lanes::out(&o, directed)
+                ..KernelInput::out(&o, directed)
                     .with_settings(settings)
                     .weighted(weights)
             };
@@ -546,8 +547,8 @@ fn on<S: Runs>(
         })
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string()),
-        None => Plan::with(out, &memory, settings, |o| {
-            let lanes = Lanes::out(&o, directed)
+        None => EdgeMap::with(out, &memory, settings, |o| {
+            let lanes = KernelInput::out(&o, directed)
                 .with_settings(settings)
                 .weighted(weights);
             call.run(&lanes, &memory).map_err(|e| e.to_string())
@@ -666,7 +667,7 @@ fn every_operation(g: &Graph, knobs: &Knobs) -> Result<(), String> {
                 if call.deterministic() && !first.same(&second) {
                     return Err(format!("{}: {first:?} against {second:?}", what(&supply)));
                 }
-                if needs.get(Rep::InLists) == Use::Helps {
+                if needs.get(Representation::InLists) == Usage::Helps {
                     if let Some(h) = &helped {
                         if !h.same(&first) {
                             return Err(format!("{}: changes without the in-lists", what(&supply)));

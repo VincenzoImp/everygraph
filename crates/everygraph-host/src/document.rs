@@ -8,7 +8,7 @@
 use everygraph_engine::planner::{BuildPlan, BuildSite, Plan};
 use serde_json::{Map, Value};
 
-use crate::message::{self, Asked};
+use crate::message::{self, PythonCall};
 
 /// The plan document of `plan`, with its words.
 ///
@@ -18,7 +18,7 @@ use crate::message::{self, Asked};
 #[must_use]
 pub fn plan(plan: &Plan) -> Value {
     let engine = serde_json::from_str(&plan.to_json()).expect("a plan document is JSON");
-    worded(engine, Asked::Call(plan.call()))
+    worded(engine, PythonCall::Call(plan.call()))
 }
 
 /// `doc` with the nodes `nodes` gives, by parameter, as the caller gave them, in place of
@@ -40,15 +40,15 @@ pub fn typed<'a>(doc: &mut Value, nodes: impl IntoIterator<Item = (&'a str, Valu
 #[must_use]
 pub fn build(plan: &BuildPlan, site: &BuildSite<'_>) -> Value {
     let engine = serde_json::from_str(&plan.to_json(site)).expect("a plan document is JSON");
-    worded(engine, Asked::Read(site.python))
+    worded(engine, PythonCall::Read(site.python))
 }
 
 /// The engine's plan document `engine`, with its words, for a call asked as `asked`.
 #[must_use]
-pub fn worded(mut engine: Value, asked: Asked<'_>) -> Value {
+pub fn worded(mut engine: Value, asked: PythonCall<'_>) -> Value {
     let regime = &engine["regime"];
     let ratio = regime["ratio"].as_f64().unwrap_or(0.0);
-    let build = matches!(asked, Asked::Read(_));
+    let build = matches!(asked, PythonCall::Read(_));
     let reason = message::regime_because(&regime["because"], ratio, build);
     let read = message::read_because(&regime["read_mode_because"]);
     engine["regime"] = after(&engine["regime"], "name", "reason", reason.into());

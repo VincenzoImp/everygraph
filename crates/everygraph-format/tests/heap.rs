@@ -27,7 +27,8 @@ use everygraph_format::adjacency::{
     index_bytes_bound, merge,
 };
 use everygraph_format::columns::{
-    CodeWidth, Column, ColumnLayout, ColumnSpec, ColumnType, Dictionary, SectionNames, write_column,
+    CodeWidth, ColumnLayout, ColumnReader, ColumnSpec, ColumnType, Dictionary, SectionNames,
+    write_column,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity::{compute, seal};
@@ -364,7 +365,7 @@ fn dictionary_entries(bytes: &Mem) {
     let mut layout_bytes = vec![0; usize::try_from(layout.len()).unwrap()];
     layout.read_at(0, &mut layout_bytes).unwrap();
     let layout = ColumnLayout::parse(&layout_bytes).unwrap();
-    let column = Column::open(&layout, container.section(&names.column).unwrap()).unwrap();
+    let column = ColumnReader::open(&layout, container.section(&names.column).unwrap()).unwrap();
     let mut buf = Vec::new();
     for (code, len) in [(4, 16_000), (5, 100_000), (6, 100_001), (0, 4)] {
         let before = buf.capacity();

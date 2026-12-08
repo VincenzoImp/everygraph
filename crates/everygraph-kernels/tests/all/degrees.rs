@@ -12,7 +12,7 @@ use std::num::NonZeroUsize;
 
 use everygraph_core::{Memory, par};
 use everygraph_kernels::degrees::{Loop, degrees, strengths};
-use everygraph_kernels::edge_map::{Plan, Raw, Settings};
+use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
 use everygraph_oracle::projection::{Adjacency, Projection};
 use everygraph_oracle::strategies::arb_graph;
 use proptest::prelude::*;
@@ -40,7 +40,7 @@ fn run(lists: &(Vec<u64>, Vec<u32>, Vec<f64>), own: Loop, threads: usize) -> (Ve
     let csr = Raw::new(&lists.0, &lists.1).unwrap();
     let memory = Memory::unlimited();
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-        Plan::with(
+        EdgeMap::with(
             &csr,
             &memory,
             Settings {

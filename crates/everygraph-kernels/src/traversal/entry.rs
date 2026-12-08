@@ -7,9 +7,9 @@ use everygraph_core::Memory;
 use super::{Bfs, UNREACHED, bfs};
 use crate::edge_map::{Error, Source, traversal_tasks};
 use crate::operation::{
-    Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec,
-    FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Rep, Returns, Schema,
-    Sheet, Times, Unsupported, Use, Work, kind,
+    Arg, Args, Bytes, Capabilities, Category, Column, ColumnSpec, Counts, Entry, Fact, FactSpec,
+    FactType, Holder, Kernel, KernelInput, Literal, Needs, Output, Param, Pass, Representation,
+    ResultColumnType, Returns, Schema, Times, Unsupported, Usage, Work, kind,
 };
 use crate::result::Validity;
 
@@ -39,13 +39,13 @@ pub(crate) static ENTRY: Entry = Entry::new(
         Schema::nodes(&[
             ColumnSpec::new(
                 "distance",
-                ColumnType::U32,
+                ResultColumnType::U32,
                 "hops from the source; null where unreachable",
             )
             .nullable(),
             ColumnSpec::new(
                 "parent",
-                ColumnType::Node,
+                ResultColumnType::Node,
                 "the earliest node in graph order one hop closer to the source; null at the source \
                  and where unreachable",
             )
@@ -65,7 +65,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
     &Search,
 )
 .params(&PARAMS)
-.sheet(Sheet::STABLE)
+.sheet(Capabilities::STABLE)
 .needs(needs);
 
 /// A search along the out-lists steps bottom-up along the in-lists when the file holds
@@ -73,12 +73,12 @@ pub(crate) static ENTRY: Entry = Entry::new(
 /// projection. A search of the whole graph reads a raw copy the session holds.
 fn needs(args: &Args, _: bool) -> Result<Needs, Unsupported> {
     let needs = match args.get(DIRECTION) {
-        "in" => Needs::OUT.with(Rep::InLists, Use::Needs),
-        "both" => Needs::OUT.with(Rep::Projection, Use::Needs),
-        _ => Needs::OUT.with(Rep::InLists, Use::Helps),
+        "in" => Needs::OUT.with(Representation::InLists, Usage::Needs),
+        "both" => Needs::OUT.with(Representation::Projection, Usage::Needs),
+        _ => Needs::OUT.with(Representation::InLists, Usage::Helps),
     };
     Ok(if args.get(MAX_HOPS).is_none() {
-        needs.with(Rep::Raw, Use::Helps)
+        needs.with(Representation::Raw, Usage::Helps)
     } else {
         needs
     })
@@ -113,7 +113,7 @@ impl Kernel for Search {
     fn run<S: Source>(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         let (out, inn) = (lanes.out, lanes.inn);

@@ -21,7 +21,7 @@ use everygraph_core::{
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded, encode};
 use everygraph_io::FileRange;
 use everygraph_kernels::components::{WccOptions, wcc};
-use everygraph_kernels::edge_map::{Compressed, FRONTIER_GRAIN, Node, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, FRONTIER_GRAIN, Node, Settings, Source};
 
 /// A data part in memory that counts the bytes read from it. It is read as a file is:
 /// a stream reads it in windows, unless it is made [`in_memory`](Self::in_memory).
@@ -131,7 +131,7 @@ fn scan_reads(
     let memory = Memory::unlimited();
     data.map(Counted::take);
     let before = stream.bytes_read();
-    Plan::with(stream, &memory, stream.settings(), |plan| {
+    EdgeMap::with(stream, &memory, stream.settings(), |plan| {
         par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
             plan.scan(
                 (),
@@ -200,7 +200,7 @@ fn components_read_one_pass_and_the_small_components() {
     };
     let options = WccOptions::default();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    let expected = Plan::with(&heap, &memory, Settings::default(), |plan| {
+    let expected = EdgeMap::with(&heap, &memory, Settings::default(), |plan| {
         load(wcc(&plan, &memory, options).unwrap())
     });
     assert!(expected.iter().zip(0..).filter(|&(&l, v)| l == v).count() > 100);
@@ -209,7 +209,7 @@ fn components_read_one_pass_and_the_small_components() {
     let size = encoded.data.len() as f64;
     for threads in [1, 4] {
         data.take();
-        let labels = Plan::with(&stream, &memory, stream.settings(), |plan| {
+        let labels = EdgeMap::with(&stream, &memory, stream.settings(), |plan| {
             par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
                 load(wcc(&plan, &memory, options).unwrap())
             })
@@ -279,7 +279,7 @@ fn a_stream_of_bytes_in_memory_reads_nothing() {
     let memory = Memory::unlimited();
     let options = WccOptions::default();
     let components = |source: &Compressed<'_>, settings| {
-        Plan::with(source, &memory, settings, |plan| {
+        EdgeMap::with(source, &memory, settings, |plan| {
             let labels = wcc(&plan, &memory, options).unwrap();
             labels.iter().map(|l| l.load(Relaxed)).collect::<Vec<u32>>()
         })

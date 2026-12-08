@@ -21,9 +21,9 @@ use everygraph_ingest::parquet::{
     ParquetError, ParquetOptions, ParquetReader, ProblemKind, Summary,
 };
 use everygraph_ingest::text::{
-    Batch, Column, Header, IdType, Ids, OnInvalid, TextOptions, TextReader, TimeUnit,
+    Batch, ColumnSelector, Header, IdType, Ids, OnInvalid, TextOptions, TextReader, TimeUnit,
 };
-use everygraph_io::faults::{Faulty, Plan};
+use everygraph_io::faults::{FaultPlan, Faulty};
 use parquet::basic::Compression;
 use proptest::prelude::*;
 use support::parquet::{
@@ -66,9 +66,9 @@ fn rows_of(batch: &Batch) -> Vec<Row> {
 
 fn options_for(table: &Table) -> ParquetOptions {
     ParquetOptions {
-        weight: table.weight.as_ref().map(|_| Column::from("w")),
-        time: table.time.as_ref().map(|_| Column::from("t")),
-        kind: table.kind.as_ref().map(|_| Column::from("k")),
+        weight: table.weight.as_ref().map(|_| ColumnSelector::from("w")),
+        time: table.time.as_ref().map(|_| ColumnSelector::from("t")),
+        kind: table.kind.as_ref().map(|_| ColumnSelector::from("k")),
         on_invalid: OnInvalid::Skip,
         ..ParquetOptions::default()
     }
@@ -208,9 +208,9 @@ fn text_rows(table: &Table) -> (Vec<Row>, Summary) {
     let options = TextOptions {
         delimiter: everygraph_ingest::text::Delimiter::Byte(b','),
         header: Header::Present,
-        weight: table.weight.as_ref().map(|_| Column::from("w")),
-        time: table.time.as_ref().map(|_| Column::from("t")),
-        kind: table.kind.as_ref().map(|_| Column::from("k")),
+        weight: table.weight.as_ref().map(|_| ColumnSelector::from("w")),
+        time: table.time.as_ref().map(|_| ColumnSelector::from("t")),
+        kind: table.kind.as_ref().map(|_| ColumnSelector::from("k")),
         ids: match table.ids {
             TableIds::Strings(..) => IdType::String,
             TableIds::Int64(..) => IdType::Signed,
@@ -411,11 +411,11 @@ fn fixture_rows(strings: bool) -> (Vec<Row>, u64) {
 fn files_of_production_writers_read_as_written() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parquet");
     let options = ParquetOptions {
-        source: Some(Column::from("src")),
-        target: Some(Column::from("dst")),
-        weight: Some(Column::from("w")),
-        time: Some(Column::from("t")),
-        kind: Some(Column::from("name")),
+        source: Some(ColumnSelector::from("src")),
+        target: Some(ColumnSelector::from("dst")),
+        weight: Some(ColumnSelector::from("w")),
+        time: Some(ColumnSelector::from("t")),
+        kind: Some(ColumnSelector::from("name")),
         on_invalid: OnInvalid::Skip,
         ..ParquetOptions::default()
     };
@@ -447,8 +447,8 @@ fn files_of_production_writers_read_as_written() {
 
 fn open(bytes: Vec<u8>) -> Result<ParquetReader<MemorySource<Vec<u8>>>, ParquetError> {
     let options = ParquetOptions {
-        source: Some(Column::Index(0)),
-        target: Some(Column::Index(0)),
+        source: Some(ColumnSelector::Index(0)),
+        target: Some(ColumnSelector::Index(0)),
         ..ParquetOptions::default()
     };
     ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited())
@@ -717,8 +717,8 @@ fn a_file_rewritten_while_it_is_read_is_refused() {
         swapped: Arc::clone(&swapped),
     };
     let options = ParquetOptions {
-        source: Some(Column::Index(0)),
-        target: Some(Column::Index(0)),
+        source: Some(ColumnSelector::Index(0)),
+        target: Some(ColumnSelector::Index(0)),
         ..ParquetOptions::default()
     };
     let reader = ParquetReader::open(source, &options, &Memory::unlimited()).unwrap();
@@ -871,13 +871,13 @@ fn every_failed_read_is_an_error() {
         ..Writing::default()
     });
     let options = options_for(&table);
-    let run = |plan: Plan| {
+    let run = |plan: FaultPlan| {
         let source = Faulty::new(MemorySource::new(bytes.clone()), plan);
         let memory = Memory::unlimited();
         ParquetReader::open(source, &options, &memory)
             .and_then(|reader| reader.read(&memory, Batch::len).map(|o| o.summary.rows))
     };
-    let clean = Faulty::new(MemorySource::new(bytes.clone()), Plan::NONE);
+    let clean = Faulty::new(MemorySource::new(bytes.clone()), FaultPlan::NONE);
     let memory = Memory::unlimited();
     let reader = ParquetReader::open(clean, &options, &memory).unwrap();
     assert_eq!(reader.read(&memory, Batch::len).unwrap().summary.rows, 300);
@@ -885,9 +885,9 @@ fn every_failed_read_is_an_error() {
     assert!(ops > 10);
     for k in 0..ops {
         for short_read in [false, true] {
-            match run(Plan {
+            match run(FaultPlan {
                 short_read,
-                ..Plan::at(k)
+                ..FaultPlan::at(k)
             }) {
                 Err(ParquetError::Read(_)) => {}
                 other => panic!("read {k} failed (short: {short_read}): {other:?}"),
@@ -898,7 +898,10 @@ fn every_failed_read_is_an_error() {
 
 /// Reads of a clean run of `bytes`.
 fn reader_ops(bytes: &[u8], options: &ParquetOptions) -> u64 {
-    let source = std::sync::Arc::new(Faulty::new(MemorySource::new(bytes.to_vec()), Plan::NONE));
+    let source = std::sync::Arc::new(Faulty::new(
+        MemorySource::new(bytes.to_vec()),
+        FaultPlan::NONE,
+    ));
     let memory = Memory::unlimited();
     let shared = Shared(std::sync::Arc::clone(&source));
     let reader = ParquetReader::open(shared, options, &memory).unwrap();

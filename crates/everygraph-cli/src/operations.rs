@@ -213,7 +213,7 @@ pub(crate) enum Weight {
 
 /// What was asked of an operation.
 #[derive(Clone, Debug)]
-pub(crate) struct Asked {
+pub(crate) struct ParsedCall {
     /// Its name.
     pub(crate) name: &'static str,
     /// The values given, by parameter, each of its type; flags that select an entry
@@ -228,9 +228,9 @@ pub(crate) struct Asked {
 }
 
 /// What `matches`, the matches of the subcommand `name` of `listing`, ask.
-pub(crate) fn asked(listing: &[Listed], name: &str, matches: &ArgMatches) -> Option<Asked> {
+pub(crate) fn asked(listing: &[Listed], name: &str, matches: &ArgMatches) -> Option<ParsedCall> {
     let listed = listing.iter().find(|l| l.entry.name == name)?;
-    let mut asked = Asked {
+    let mut asked = ParsedCall {
         name: listed.entry.name,
         given: Vec::new(),
         nodes: Vec::new(),

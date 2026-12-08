@@ -17,7 +17,7 @@ use everygraph_ingest::ids::{Key, MemoryScratch, OwnedKey};
 use everygraph_ingest::text::{Header, TextOptions, TextReader};
 use everygraph_kernels::edge_map::Compressed;
 use everygraph_query::ids::resolve;
-use everygraph_query::{Columns, Direction, Graph};
+use everygraph_query::{Columns, Direction, QueryGraph};
 use proptest::prelude::*;
 
 /// The bytes of the directed graph of the edge list `text`, loops kept, every row an
@@ -70,7 +70,7 @@ fn queries_read_a_built_file() {
         events: Some(e),
         ..Columns::default()
     };
-    let g = Graph::directed(&out, Some(&inn))
+    let g = QueryGraph::directed(&out, Some(&inn))
         .unwrap()
         .with_columns(columns(&events), columns(&in_events))
         .unwrap();

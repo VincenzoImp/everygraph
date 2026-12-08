@@ -8,9 +8,9 @@ mod toy {
     use everygraph_core::{Memory, NodeArray};
     use everygraph_kernels::edge_map::{Error, Source, all, one_segment, one_segment_mut};
     use everygraph_kernels::operation::{
-        Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel,
-        Lanes, Needs, Output, Param, Pass, Range, Rep, Returns, Schema, Sheet, Times, Use, Work,
-        kind,
+        Arg, Args, Bytes, Capabilities, Category, Column, ColumnSpec, Counts, Entry, Holder,
+        Kernel, KernelInput, Needs, Output, Param, Pass, Range, Representation, ResultColumnType,
+        Returns, Schema, Times, Usage, Work, kind,
     };
 
     /// Bytes the toy declares per worker.
@@ -33,7 +33,7 @@ mod toy {
         "each node's weighted degree, plus a number",
         Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
             "toy",
-            ColumnType::F64,
+            ResultColumnType::F64,
             "a toy",
         )])),
         work,
@@ -42,7 +42,7 @@ mod toy {
     .params(&PARAMS)
     .needs(|args, _| {
         Ok(match args.get(WEIGHT) {
-            Some(_) => Needs::OUT.with(Rep::Property, Use::Needs),
+            Some(_) => Needs::OUT.with(Representation::Property, Usage::Needs),
             None => Needs::OUT,
         })
     });
@@ -54,7 +54,7 @@ mod toy {
         "the toy, with state of no bound",
         Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
             "toy",
-            ColumnType::F64,
+            ResultColumnType::F64,
             "a toy",
         )])),
         |_, _| Work {
@@ -63,7 +63,7 @@ mod toy {
         },
         &Toy,
     )
-    .sheet(Sheet::STABLE);
+    .sheet(Capabilities::STABLE);
 
     /// The toy with an elastic holder: 4 bytes a node at least, 40 in memory at most,
     /// 400 on scratch at most.
@@ -73,7 +73,7 @@ mod toy {
         "the toy, with an elastic holder",
         Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
             "toy",
-            ColumnType::F64,
+            ResultColumnType::F64,
             "a toy",
         )])),
         |_, _| Work {
@@ -111,7 +111,7 @@ mod toy {
         fn run<S: Source>(
             &self,
             args: &Args,
-            lanes: &Lanes<'_, '_, '_, S>,
+            lanes: &KernelInput<'_, '_, '_, S>,
             memory: &Memory,
         ) -> Result<Output, Error> {
             let n = lanes.out.nodes() as usize;
@@ -186,8 +186,8 @@ fn a_toy_operation_is_listed_planned_and_run_from_its_entry() {
     .unwrap();
     let run_with = |weights| {
         par::with_threads(threads(1), || {
-            Lanes::with(&csr, &memory, Settings::default(), |p| {
-                let lanes = run::Lanes::out(&p, false).weighted([weights, None]);
+            EdgeMap::with(&csr, &memory, Settings::default(), |p| {
+                let lanes = run::KernelInput::out(&p, false).weighted([weights, None]);
                 run::run(&weighed, &lanes, &memory).map(|o| bits(&o))
             })
         })
@@ -223,7 +223,7 @@ fn holders_plan_as_their_range_says() {
     let refused = plan(&toy::UNBOUNDED, PLENTY);
     let r = refused.refusal().unwrap();
     assert_eq!(r.error, "Unsupported");
-    assert_eq!(r.cause, Cause::Cannot(planner::Cannot::NoBound));
+    assert_eq!(r.cause, Cause::Cannot(planner::CannotRun::NoBound));
     let toy = plan(&toy::TOY, PLENTY);
     let spilling = plan(&toy::SPILLING, PLENTY);
     assert!(spilling.fits() && spilling.bounded());
@@ -316,7 +316,7 @@ fn holders_plan_as_their_range_says() {
 fn the_peak_is_the_largest_stage() {
     let s = small();
     let n = u64::from(s.graph().nodes);
-    let at = |g: &Graph, op: &Call, budget| {
+    let at = |g: &GraphFacts, op: &Call, budget| {
         planner::plan(op, g, &machine(), &request(budget, Force::default())).unwrap()
     };
     let names = |p: &Plan| p.stages().iter().map(|s| s.name).collect::<Vec<_>>();
@@ -326,7 +326,7 @@ fn the_peak_is_the_largest_stage() {
     let least = plain.peak_bytes() - plain.reserve();
     // The kernel's phase holds 4 bytes a node of runs at least, 40 at most.
     for (opened, opening_wins) in [(least + 10 * n, false), (least + 100 * n, true)] {
-        let g = Graph {
+        let g = GraphFacts {
             opened,
             ..s.graph()
         };
@@ -349,14 +349,14 @@ fn the_peak_is_the_largest_stage() {
         assert_eq!(high == opening.most(), opening_wins);
     }
     let d = directed(40, 160, 3);
-    let g = Graph {
+    let g = GraphFacts {
         opened: 1 << 24,
         ..d.graph()
     };
     let p = at(&g, &strong(), 1 << 30);
     assert_eq!(p.stages()[0].name, "opening");
     assert!(!p.bounded() && p.fits());
-    let kept = Graph {
+    let kept = GraphFacts {
         kept: true,
         ..d.graph()
     };
@@ -445,7 +445,7 @@ fn the_peak_is_the_largest_stage() {
     let p = planner::plan(&pagerank("full"), &g, &machine(), &request(PLENTY, one)).unwrap();
     let ledger = |s: &Stage| -> u64 {
         let (_, ledger) = s.holders.split_last().unwrap();
-        ledger.iter().map(planner::Holder::planned).sum()
+        ledger.iter().map(planner::PlanHolder::planned).sum()
     };
     let [transposing, phase] = p.stages() else {
         unreachable!()
@@ -454,12 +454,12 @@ fn the_peak_is_the_largest_stage() {
     assert!(t > k, "{t} {k}");
     let mut kept = request(p.peak_bytes(), one);
     kept.held = vec![planner::Held {
-        rep: Rep::Raw,
+        rep: Representation::Raw,
         bytes: (t - k) / 2,
         usable: true,
     }];
     let p = planner::plan(&pagerank("full"), &g, &machine(), &kept).unwrap();
-    assert!(p.fits() && p.drops(Rep::Raw), "{p:?}");
+    assert!(p.fits() && p.drops(Representation::Raw), "{p:?}");
 }
 
 /// What every entry declares: a unique name and flag, the name a phase name, parameters
@@ -471,16 +471,16 @@ fn every_entry_declares_what_the_engine_reads() {
     use everygraph_engine::represent::builder;
     use everygraph_kernels::operation::{Counts, Stability, Type};
     // A new representation fails to compile here until it is placed.
-    let place = |rep: Rep| match rep {
-        Rep::Raw => (0, true),
-        Rep::InLists => (1, true),
-        Rep::Projection => (2, true),
-        Rep::Degrees => (3, false),
-        Rep::Events => (4, false),
-        Rep::Property => (5, false),
+    let place = |rep: Representation| match rep {
+        Representation::Raw => (0, true),
+        Representation::InLists => (1, true),
+        Representation::Projection => (2, true),
+        Representation::Degrees => (3, false),
+        Representation::Events => (4, false),
+        Representation::Property => (5, false),
     };
-    assert_eq!(Rep::ALL.len(), 6);
-    for (i, rep) in Rep::ALL.into_iter().enumerate() {
+    assert_eq!(Representation::ALL.len(), 6);
+    for (i, rep) in Representation::ALL.into_iter().enumerate() {
         let (at, kept) = place(rep);
         assert_eq!(at, i);
         assert_eq!(builder(rep).map(|b| b.rep), kept.then_some(rep));
@@ -615,7 +615,7 @@ fn exact_holders_equal_what_runs_reserve() {
                 max_degree: g.max_degree,
                 directed: g.directed,
                 in_lists: plan.in_lists().is_some(),
-                repeats: g.repeats && plan.needs().reads(Rep::Events),
+                repeats: g.repeats && plan.needs().reads(Representation::Events),
                 workers: 1,
             };
             let report = budget.report();

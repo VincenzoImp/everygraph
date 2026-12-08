@@ -26,9 +26,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use everygraph_core::{Budget, Memory, MemorySource, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Raw, Settings, Source};
 use everygraph_kernels::pagerank::{
-    self, Eigenvector, Graph, PageRank, Real, eigenvector, strength,
+    self, Eigenvector, PageRank, PullLists, Real, eigenvector, strength,
 };
 use everygraph_kernels::sssp::{self, Sssp, sssp};
 use everygraph_kernels::traversal::{BATCH, Bfs, UNREACHED, bfs, multi_bfs};
@@ -194,10 +194,10 @@ fn run_all<S: Source>(
     threads: usize,
 ) -> All {
     let seeds = [1, 2, 2, g.n - 1];
-    Plan::with_pair(out, inn, memory, settings, |po, pi| {
+    EdgeMap::with_pair(out, inn, memory, settings, |po, pi| {
         par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
             let s = strength(&po, Some(&g.out.weight), g.directed, memory).unwrap();
-            let graph = Graph {
+            let graph = PullLists {
                 lists: &pi,
                 weights: Some(&g.inn.weight),
                 directed: g.directed,
@@ -263,7 +263,7 @@ fn results_do_not_depend_on_threads_chunks_sources_or_budget() {
             .collect();
         let data: Vec<Faulty<MemorySource>> = encoded
             .iter()
-            .map(|e| Faulty::new(MemorySource::new(e.data.clone()), faults::Plan::NONE))
+            .map(|e| Faulty::new(MemorySource::new(e.data.clone()), faults::FaultPlan::NONE))
             .collect();
         let streamed: Vec<Compressed<'_>> = (0..2)
             .map(|k| Compressed::streamed(&index[k], &data[k], 0).unwrap())
@@ -319,14 +319,14 @@ fn ranks(g: &G, weighted: bool, personalize: Option<&[u32]>) -> Vec<f64> {
     let memory = Memory::unlimited();
     let w = |l: &Lists| weighted.then_some(&l.weight[..]).map(<[f64]>::to_vec);
     let (w_out, w_in) = (w(&g.out), w(&g.inn));
-    Plan::with_pair(
+    EdgeMap::with_pair(
         &g.out.csr(),
         &g.inn.csr(),
         &memory,
         Settings::default(),
         |po, pi| {
             let s = strength(&po, w_out.as_deref(), g.directed, &memory).unwrap();
-            let graph = Graph {
+            let graph = PullLists {
                 lists: &pi,
                 weights: w_in.as_deref(),
                 directed: g.directed,
@@ -441,8 +441,8 @@ fn results_on_a_disjoint_union() {
 
 fn eigen(g: &G) -> Vec<f64> {
     let memory = Memory::unlimited();
-    Plan::with(&g.inn.csr(), &memory, Settings::default(), |pi| {
-        let graph = Graph {
+    EdgeMap::with(&g.inn.csr(), &memory, Settings::default(), |pi| {
+        let graph = PullLists {
             lists: &pi,
             weights: Some(&g.inn.weight),
             directed: g.directed,
@@ -463,7 +463,7 @@ struct Traversals {
 
 fn traversals(g: &G, source: u32) -> Traversals {
     let memory = Memory::unlimited();
-    Plan::with_pair(
+    EdgeMap::with_pair(
         &g.out.csr(),
         &g.inn.csr(),
         &memory,
@@ -512,7 +512,7 @@ fn sssp_equals_dijkstra_for_every_bucket_width() {
         let g = G::random(2000, 9000, 4, directed);
         let want = dijkstra(&g.out, g.n, 0);
         let memory = Memory::unlimited();
-        Plan::with(&g.out.csr(), &memory, Settings::default(), |plan| {
+        EdgeMap::with(&g.out.csr(), &memory, Settings::default(), |plan| {
             let rule = sssp::delta(&plan, &g.out.weight);
             assert!(rule > 0.0 && rule.is_finite());
             for width in [None, Some(1e-12), Some(rule / 8.0), Some(1e12)] {
@@ -542,7 +542,7 @@ fn multi_source_bfs_equals_one_bfs_per_source() {
         sources[69] = sources[3];
         assert!(sources.len() > BATCH);
         let memory = Memory::unlimited();
-        Plan::with_pair(
+        EdgeMap::with_pair(
             &g.out.csr(),
             &g.inn.csr(),
             &memory,
@@ -583,7 +583,7 @@ fn bfs_variants_agree() {
     for directed in [false, true] {
         let g = G::random(4000, 30_000, 6, directed);
         let memory = Memory::unlimited();
-        Plan::with_pair(
+        EdgeMap::with_pair(
             &g.out.csr(),
             &g.inn.csr(),
             &memory,
@@ -653,7 +653,7 @@ fn bfs_parents_do_not_depend_on_which_claim_lands_first() {
     // Repeated, so that some search runs while the workers are awake at once.
     for threads in [1, 4, 4, 4, 4, 16, 16, 16, 16] {
         par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-            Plan::with(&csr, &memory, Settings::default(), |plan| {
+            EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
                 for _ in 0..8 {
                     let parent = bfs(&plan, None, 0, &p, &memory).unwrap().parent.unwrap();
                     let wrong = (0..H).filter(|&j| parent[(N + 1 + j) as usize] != H - j);
@@ -671,13 +671,13 @@ fn refusals() {
     let g = G::random(50, 200, 3, true);
     let memory = Memory::unlimited();
     let csr = g.out.csr();
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         for bad in [-1.0, f64::NAN, f64::INFINITY] {
             let mut w = g.out.weight.clone();
             w[17] = bad;
             let e = strength(&plan, Some(&w), true, &memory).unwrap_err();
             assert!(matches!(e, Error::Weight { entry: 17, .. }), "{e}");
-            let graph = Graph {
+            let graph = PullLists {
                 lists: &plan,
                 weights: Some(&w),
                 directed: true,
@@ -689,7 +689,7 @@ fn refusals() {
             let e = sssp(&plan, &w, 0, &Sssp::default(), &memory).unwrap_err();
             assert!(matches!(e, Error::Weight { entry: 17, .. }), "{e}");
         }
-        let graph = Graph {
+        let graph = PullLists {
             lists: &plan,
             weights: None,
             directed: true,
@@ -740,7 +740,7 @@ fn bfs_refuses_in_lists_of_another_graph() {
     let (a, b) = (G::random(50, 200, 3, true), G::random(50, 300, 4, true));
     let memory = Memory::unlimited();
     let (out, inn) = (a.out.csr(), b.inn.csr());
-    Plan::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
+    EdgeMap::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
         let e = bfs(&po, Some(&pi), 0, &Bfs::default(), &memory).unwrap_err();
         assert!(matches!(e, Error::Invalid(_)), "{e}");
     })
@@ -752,9 +752,9 @@ fn cycle<F: Real>(w: f64, u: f64) -> Result<Vec<f64>, Error> {
     let g = G::new(3, true, vec![(0, 1, w), (0, 2, w), (1, 2, u), (2, 0, 1.0)]);
     let memory = Memory::unlimited();
     let (out, inn) = (g.out.csr(), g.inn.csr());
-    Plan::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
+    EdgeMap::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
         let s = strength(&po, Some(&g.out.weight), true, &memory)?;
-        let graph = Graph {
+        let graph = PullLists {
             lists: &pi,
             weights: Some(&g.inn.weight),
             directed: true,
@@ -801,14 +801,14 @@ fn fixed_iterations_keep_the_last_iterate() {
     let g = G::random(400, 2000, 12, true);
     let memory = Memory::unlimited();
     let run = |tol: f64, max_iter: u32| -> Vec<u64> {
-        Plan::with_pair(
+        EdgeMap::with_pair(
             &g.out.csr(),
             &g.inn.csr(),
             &memory,
             Settings::default(),
             |po, pi| {
                 let s = strength(&po, Some(&g.out.weight), true, &memory).unwrap();
-                let graph = Graph {
+                let graph = PullLists {
                     lists: &pi,
                     weights: Some(&g.inn.weight),
                     directed: true,

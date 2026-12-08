@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use everygraph_core::{Budget, Memory, MemorySource, NodeArray, Pages};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
-use everygraph_kernels::edge_map::{Compressed, Node, Plan, Raw, Settings, Source, View, all};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Node, Raw, Settings, Source, View, all};
 use everygraph_memtest::counting::{self, Counting};
 use everygraph_memtest::ledger::Ledger;
 use everygraph_memtest::probe::alone;
@@ -92,7 +92,7 @@ fn excess<S: Source>(source: &S) -> usize {
         let used = usize::try_from(budget.used()).unwrap();
         worst.fetch_max(over.saturating_sub(used), Relaxed);
     };
-    Plan::with(source, &memory, settings, |plan| {
+    EdgeMap::with(source, &memory, settings, |plan| {
         plan.scan((), all, |(): &mut (), (), _, _, _| seen())
             .unwrap();
         let run: Vec<Node<'_>> = (0..256).filter_map(|v| plan.node(v)).collect();
@@ -116,7 +116,7 @@ fn grown<S: Source>(source: &S) -> u64 {
     let ledger = Arc::new(Ledger::new(None, Pages::HEAP, None));
     let memory = Memory::from(Arc::clone(&ledger));
     counting::start();
-    Plan::with(source, &memory, Settings::default(), |plan| {
+    EdgeMap::with(source, &memory, Settings::default(), |plan| {
         let long = plan.node(0).expect("node 0");
         plan.frontier(&[long], |(): &mut (), _, _| ()).unwrap();
     });
@@ -136,7 +136,10 @@ fn readers_hold_no_more_heap_than_they_reserve() {
         let encoded = encode(&offsets, &targets).unwrap();
         let index = AdjacencyIndex::parse(&encoded.index).unwrap();
         let compressed = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-        let data = Faulty::new(MemorySource::new(&encoded.data[..]), faults::Plan::NONE);
+        let data = Faulty::new(
+            MemorySource::new(&encoded.data[..]),
+            faults::FaultPlan::NONE,
+        );
         let streamed = Compressed::streamed(&index, &data, 0).unwrap();
         let csr = Raw::new(&offsets, &targets).unwrap();
         let (csr_view, compressed_view) = (view(&csr), view(&compressed));

@@ -7,7 +7,7 @@
 //!
 //! What lives here:
 //!
-//! - [`Graph`]: the lists a query reads — the out-adjacency, and the in-adjacency of a
+//! - [`QueryGraph`]: the lists a query reads — the out-adjacency, and the in-adjacency of a
 //!   directed graph — from any [`Source`](everygraph_kernels::edge_map::Source) of the
 //!   edge-map framework (the compressed lists, a raw copy, a stream), with the per-entry
 //!   [`Columns`] that rows report. Every source gives the same rows.
@@ -63,11 +63,11 @@ mod pairs;
 mod seen;
 pub mod views;
 
-pub use graph::{Columns, Graph, Reader};
+pub use graph::{Columns, QueryGraph, Reader};
 pub use khop::Hops;
 pub use neighbors::{Degrees, EdgeRows};
 pub use pairs::Common;
-pub use views::{Column, Filtered, Predicate, Scalar, Test, Values, ViewSpec};
+pub use views::{ColumnView, Filtered, Predicate, Scalar, Test, Values, ViewSpec};
 
 /// Which lists a query follows (`docs/api-sketch.md` § 2.4). On an undirected graph
 /// every value means the same: all neighbours.
