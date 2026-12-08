@@ -115,7 +115,7 @@ pub(super) struct On<'a> {
 impl Cost {
     /// The cost of `call`, which `needs` what it says, on what `on` says, with the
     /// in-lists and the projection of `supplies`.
-    pub fn of(call: &Call, needs: &Needs, on: &On<'_>, supplies: Supplies) -> Self {
+    pub(super) fn of(call: &Call, needs: &Needs, on: &On<'_>, supplies: Supplies) -> Self {
         let On {
             graph,
             threads,
@@ -348,12 +348,12 @@ impl Cost {
     }
 
     /// What the plan counts for the kernel's holders ([`PlanHolder::planned`]).
-    pub fn kernel_bytes(&self) -> u64 {
+    pub(super) fn kernel_bytes(&self) -> u64 {
         self.kernel.iter().map(PlanHolder::planned).sum()
     }
 
     /// What the elastic holders take beyond their least when the budget has room.
-    pub fn more(&self) -> u64 {
+    pub(super) fn more(&self) -> u64 {
         self.kernel
             .iter()
             .filter(|h| h.elastic)
@@ -363,7 +363,7 @@ impl Cost {
 
     /// The state: the kernel's, the raw copy and the representations built, with the
     /// pages their arrays are rounded to.
-    pub fn state(&self) -> u64 {
+    pub(super) fn state(&self) -> u64 {
         self.kernel_bytes()
             + self.raw.planned()
             + self.inn.planned()
@@ -373,7 +373,7 @@ impl Cost {
 
     /// What the kernel's phase holds in the ledger: the kernel's holders, the readers'
     /// buffers, the representations it reads, and the pages their arrays are rounded to.
-    pub fn holders(&self) -> Vec<PlanHolder> {
+    pub(super) fn holders(&self) -> Vec<PlanHolder> {
         let mut phase = self.kernel.clone();
         phase.extend([
             PlanHolder::upper("read buffers", self.buffers)
