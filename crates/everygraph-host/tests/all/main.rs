@@ -4,5 +4,6 @@
 //! (CONTRIBUTING.md, "Tests").
 
 mod explain;
+mod graph;
 mod render;
 mod text;

@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! A graph file as both surfaces open it: [`map`] holds the committed part, so a later
+//! commit changes no mapped byte; [`GraphFile`] knows its path, its data part and the
+//! file for the results committed after it was mapped; [`keep`] commits a result under
+//! the identity of the graph it was computed on, and refuses a file that holds another
+//! graph or another writer, at once. The source of truth is the container read again
+//! from the file.
+
+use std::path::{Path, PathBuf};
+
+use everygraph_core::{ByteSource, Memory, MemorySource, ReadMode, ReadModes};
+use everygraph_engine::planner::{self, Request};
+use everygraph_engine::run::{self, Call, Session, Table};
+use everygraph_format::container::{Container, Kind, RESULTS, Writer};
+use everygraph_host::{GraphFile, MapError, keep, map};
+use everygraph_io::{FileSink, MmapSource};
+
+/// A ring of `n` nodes, as the bytes of a committed graph file.
+fn ring(n: u32) -> Vec<u8> {
+    let offsets: Vec<u64> = (0..=u64::from(n)).map(|i| 2 * i).collect();
+    let targets: Vec<u32> = (0..n)
+        .flat_map(|i| {
+            let (a, b) = ((i + n - 1) % n, (i + 1) % n);
+            [a.min(b), a.max(b)]
+        })
+        .collect();
+    everygraph_fixtures::file::undirected(&offsets, &targets)
+        .into_sink()
+        .into_inner()
+}
+
+/// The ring of `n` nodes written to `name` in a fresh directory of the test `test`.
+fn ring_file(test: &str, n: u32) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("graph")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("g.eg");
+    std::fs::write(&path, ring(n)).unwrap();
+    path
+}
+
+/// The graph file at `path`, opened for calls.
+fn open(path: &Path) -> GraphFile<MmapSource> {
+    let (handle, map) = map(path).unwrap();
+    GraphFile::open(
+        map,
+        Some((path.to_path_buf(), handle)),
+        &Memory::unlimited(),
+    )
+    .unwrap()
+}
+
+/// Commits a section `name` of `bytes` to the file at `path`, as another writer would.
+fn commit_section(path: &Path, name: &str, bytes: &[u8]) {
+    let mut w = Writer::update(FileSink::open(path).unwrap()).unwrap();
+    w.add_section(name, Kind::RESULT, bytes, None).unwrap();
+    w.commit().unwrap();
+}
+
+/// The result of `op` on `file`, computed in memory.
+fn computed<S: ByteSource + Sync>(file: &GraphFile<S>, op: &Call) -> Table {
+    let memory = Memory::unlimited();
+    let parts = everygraph_host::DataParts::of(file, None, op, &memory).unwrap();
+    let root = planner::process_ledger(1 << 40, everygraph_io::PAGES).unwrap();
+    let mut session = Session::new();
+    let machine = everygraph_host::machine(None);
+    let plan = parts
+        .plan(op, &session, Request::default(), (&root, 0), &machine)
+        .unwrap();
+    let grant = plan.admit(&root, &mut session).unwrap();
+    run::execute(
+        grant.plan(),
+        &parts.lists(),
+        &grant.memory(),
+        &mut session,
+        &|_| {},
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_map_holds_the_committed_part_and_a_later_commit_changes_none_of_it() {
+    let path = ring_file("map", 64);
+    let (_, mapped) = map(&path).unwrap();
+    let before = mapped.mapped().to_vec();
+    let bytes = std::fs::read(&path).unwrap();
+    let range = Container::open(MemorySource::new(bytes.clone()))
+        .unwrap()
+        .stable_range();
+    let range = usize::try_from(range.start).unwrap()..usize::try_from(range.end).unwrap();
+    assert_eq!(before, bytes[range], "the map holds the stable range");
+    commit_section(&path, "test/later", &[7; 4096]);
+    assert_eq!(mapped.mapped(), before, "a mapped byte changed");
+    let (_, again) = map(&path).unwrap();
+    assert!(
+        again.mapped().len() > before.len(),
+        "the new commit is mapped"
+    );
+    let container = Container::open(again).unwrap();
+    assert!(container.entries().iter().any(|e| &*e.name == "test/later"));
+}
+
+/// Whether a map error is the one a case expects.
+type Expected = fn(&MapError) -> bool;
+
+#[test]
+fn what_is_not_a_committed_container_is_not_mapped() {
+    let dir = ring_file("not-mapped", 4);
+    let dir = dir.parent().unwrap();
+    let text = dir.join("edges.txt");
+    std::fs::write(&text, "a b\n").unwrap();
+    let cases: [(&Path, Expected); 3] = [
+        (
+            dir,
+            |e| matches!(e, MapError::Io(e) if e.kind() == std::io::ErrorKind::IsADirectory),
+        ),
+        (
+            &dir.join("missing.eg"),
+            |e| matches!(e, MapError::Io(e) if e.kind() == std::io::ErrorKind::NotFound),
+        ),
+        (&text, |e| matches!(e, MapError::Container(_))),
+    ];
+    for (path, expected) in cases {
+        let e = map(path).err().unwrap();
+        assert!(expected(&e), "{}: {e:?}", path.display());
+    }
+}
+
+#[test]
+fn a_graph_file_knows_its_path_its_data_part_and_reads_later_commits() {
+    let path = ring_file("graph-file", 100);
+    let file = open(&path);
+    assert_eq!(file.path(), Some(path.as_path()));
+    assert_eq!(file.facts().nodes, 100);
+    assert_eq!(file.facts().edges, 100);
+    assert!(!file.facts().directed);
+    let data = file.graph().data().unwrap();
+    let (stream, _) = file.stream().unwrap().stream(ReadMode::Buffered);
+    let bytes = |s: &dyn ByteSource| {
+        let mut buf = vec![0; usize::try_from(s.len()).unwrap()];
+        s.read_at(0, &mut buf).unwrap();
+        buf
+    };
+    assert_eq!(
+        bytes(stream),
+        bytes(&data),
+        "the stream reads the data part"
+    );
+    commit_section(&path, "test/later", &[1; 16]);
+    let reread = Container::open(file.reread().unwrap()).unwrap();
+    assert!(reread.entries().iter().any(|e| &*e.name == "test/later"));
+    // A graph in memory has no file.
+    let bytes = MemorySource::new(ring(100));
+    let memory = GraphFile::open(bytes, None, &Memory::unlimited()).unwrap();
+    assert_eq!(memory.path(), None);
+    assert!(memory.stream().is_none() && memory.reread().is_none());
+    assert_eq!(memory.facts().nodes, 100);
+}
+
+#[test]
+fn a_kept_result_is_found_again_under_its_graph_with_this_engine_named() {
+    let path = ring_file("keep", 50);
+    let file = open(&path);
+    let op = everygraph_engine::call("pagerank", []).unwrap();
+    let output = computed(&file, &op);
+    keep(&file, &op, &output, Some(1), &Memory::unlimited()).unwrap();
+    let kept = Container::open(map(&path).unwrap().1).unwrap();
+    assert!(
+        run::kept(&kept, &op, false, 50).unwrap().is_some(),
+        "the result is served"
+    );
+    let record = kept
+        .entries()
+        .iter()
+        .find(|e| e.name.starts_with(RESULTS) && e.kind == Kind::COLUMN)
+        .unwrap();
+    let record = kept.provenance(&record.name).unwrap().unwrap();
+    assert_eq!(
+        record.engine,
+        format!("everygraph {}", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(record.started, Some(1));
+    assert!(record.finished.is_some());
+}
+
+#[test]
+fn a_result_is_not_kept_without_its_graph_file() {
+    let op = everygraph_engine::call("pagerank", []).unwrap();
+    // A graph in memory.
+    let memory = GraphFile::open(MemorySource::new(ring(10)), None, &Memory::unlimited());
+    let memory = memory.unwrap();
+    let output = computed(&memory, &op);
+    let refused = keep(&memory, &op, &output, None, &Memory::unlimited());
+    assert_eq!(refused.unwrap_err(), "the graph is not in a file");
+
+    // A file replaced by another graph while the result was computed. Windows does not
+    // rename over a file that is mapped.
+    if cfg!(unix) {
+        let path = ring_file("replaced", 10);
+        let file = open(&path);
+        let other = path.with_extension("new");
+        std::fs::write(&other, ring(11)).unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        let refused = keep(&file, &op, &output, None, &Memory::unlimited()).unwrap_err();
+        assert_eq!(
+            refused,
+            format!(
+                "{} was replaced by another graph while the result was computed",
+                path.display()
+            )
+        );
+        let unchanged = Container::open(map(&path).unwrap().1).unwrap();
+        assert!(
+            !unchanged
+                .entries()
+                .iter()
+                .any(|e| e.name.starts_with(RESULTS))
+        );
+    }
+
+    // A file that another writer holds: refused at once, with what the sink says.
+    let path = ring_file("held", 10);
+    let file = open(&path);
+    let held = FileSink::open(&path).unwrap();
+    let expected = FileSink::open(&path).err().unwrap().to_string();
+    let refused = keep(&file, &op, &output, None, &Memory::unlimited()).unwrap_err();
+    assert_eq!(refused, expected);
+    drop(held);
+    keep(&file, &op, &output, None, &Memory::unlimited()).unwrap();
+}
