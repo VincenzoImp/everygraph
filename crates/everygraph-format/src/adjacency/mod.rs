@@ -59,6 +59,7 @@ mod encode;
 mod events;
 mod index;
 mod merge;
+mod reader;
 mod simd;
 mod stats;
 mod stream;
@@ -69,11 +70,12 @@ use std::fmt;
 
 use everygraph_core::InsufficientBudget;
 
-pub use decode::{Adjacency, Batch};
+pub use decode::{Batch, SLACK};
 pub use encode::{BLOCK_ENTRIES, BLOCK_NODES, Encoded, encode};
 pub use events::AdjacencyEvents;
 pub use index::AdjacencyIndex;
 pub use merge::{merge, union_degrees};
+pub use reader::Adjacency;
 pub use simd::Decoder;
 pub use stats::{
     AdjacencyStats, DEGREE_BUCKETS, DegreeProfile, InLists, InListsCounter, LINE_SHIFT, ListCounts,

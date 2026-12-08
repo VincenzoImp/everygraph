@@ -532,7 +532,9 @@ impl<'w, S: ByteSink> SectionWriter<'w, S> {
     /// # Errors
     ///
     /// As [`finish`](Self::finish).
-    pub fn finish_into_writer(mut self) -> Result<(Entry, &'w mut Writer<S>), ContainerError> {
+    pub(crate) fn finish_into_writer(
+        mut self,
+    ) -> Result<(Entry, &'w mut Writer<S>), ContainerError> {
         if self.writer.poisoned {
             return Err(ContainerError::Poisoned);
         }
