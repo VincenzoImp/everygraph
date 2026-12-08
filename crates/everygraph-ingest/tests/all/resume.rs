@@ -567,10 +567,12 @@ fn each_check_of_r7_decides_what_is_kept() {
 /// the stop the manifest records, else the end of its last phase, else its start.
 #[test]
 fn the_time_a_job_stopped_is_its_stop_its_last_phase_or_its_start() {
-    let cases: [(serde_json::Value, [i64; 2], i64); 3] = [
-        (7_000.into(), [3_000, 2_000], 7_000),
-        (serde_json::Value::Null, [3_000, 2_000], 3_000),
-        (serde_json::Value::Null, [2_000, 3_000], 3_000),
+    // The job started at 1,000; its two phases finished at the times given, or none did.
+    let cases: [(serde_json::Value, Option<[i64; 2]>, i64); 4] = [
+        (7_000.into(), Some([3_000, 2_000]), 7_000),
+        (serde_json::Value::Null, Some([3_000, 2_000]), 3_000),
+        (serde_json::Value::Null, Some([2_000, 3_000]), 3_000),
+        (serde_json::Value::Null, None, 1_000),
     ];
     for (i, (stop, finished, expected)) in cases.into_iter().enumerate() {
         let held = dir(&format!("stopped-at-{i}"));
@@ -581,9 +583,14 @@ fn the_time_a_job_stopped_is_its_stop_its_last_phase_or_its_start() {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         m["started"] = 1_000.into();
         m["stopped"] = stop;
-        for (phase, at) in finished.into_iter().enumerate() {
-            assert_eq!(m["phases"][phase]["state"], "done");
-            m["phases"][phase]["finished"] = at.into();
+        match finished {
+            Some(finished) => {
+                for (phase, at) in finished.into_iter().enumerate() {
+                    assert_eq!(m["phases"][phase]["state"], "done");
+                    m["phases"][phase]["finished"] = at.into();
+                }
+            }
+            None => m["phases"] = serde_json::json!([]),
         }
         std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
         let listed = others(root, &root.join("none"));
@@ -604,17 +611,6 @@ fn the_time_a_job_stopped_is_its_stop_its_last_phase_or_its_start() {
         .unwrap();
         assert_eq!(job.found().stopped, Some(expected), "{i}");
     }
-    // No phase done and no stop: its start.
-    let held = dir("stopped-at-start");
-    let root = held.path();
-    stopped_in_building(root);
-    let path = job_dir(root).join("manifest.json");
-    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    m["started"] = 1_000.into();
-    m["stopped"] = serde_json::Value::Null;
-    m["phases"] = serde_json::json!([]);
-    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
-    assert_eq!(others(root, &root.join("none"))[0].stopped, Some(1_000));
 }
 
 /// R-7, a kept file: it is used exactly when its length and XXH3-128 are those its
