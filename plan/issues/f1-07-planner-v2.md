@@ -5,7 +5,7 @@ labels: type:feature, area:engine, P0, risk:high, size:L
 ---
 **Goal.** The planner admits a run, in the order production systems use: feasibility from the holders each stage declares, admission in three bands (run, refuse before any work, or run to the first checkpoint and decide there with the exact smallest budget), then the obvious choice of regime and read mode. The ledger's enforcement at allocation is the guarantee against OOM; the plan is admission (ADR 0031, amended 2026-12-01). Ingest plans through the same stages and holders, and the engine owns admission for every caller. The default budget is the smaller of a share of the memory the process may use and the memory available at run start, minus a reserve; on Windows it is also at most the commit charge available. `explain` shows holders, bytes, regime, read mode with its reason, and counted passes. It shows no predicted seconds. Adaptation at pass boundaries is {{#f2-14-planner-adaptation}}'s; the frontier regime is {{#f2-15-frontier-out-of-core}}'s.
 
-**Tracking issue.** The open work of planner v2 is split into one issue per open slice (directive of 2026-12-05, `docs/research/process-review-2026-12/directive.md` § 3 E). This issue closes when they close:
+**Tracking issue.** The open work of planner v2 is split into one issue per open slice. This issue closes when they close:
 - slice 6, `explain` and the refusal's text to the approved preview: {{#f1-34-explain}};
 - slice 7, ingest through the same planner: {{#f1-35-ingest-planner}};
 - the leftovers of slices 2 to 5 and the checks of the whole planner (with the Context and the Design steps 1 to 5 of this issue): {{#f1-36-planner-v2-leftovers}};

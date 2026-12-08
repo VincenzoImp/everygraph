@@ -3,7 +3,7 @@ title: Tests build and run faster with the same coverage: one binary per crate, 
 milestone: F1 · Foundations
 labels: type:infra, area:foundations, P1, risk:low, size:M
 ---
-**Goal.** Tests cost less to build and run, with the same coverage: one test binary per crate, one size switch, one fixture crate, no duplicate tests. Each change is kept on a measured gain in the time of `tools/gate.sh full` and of the CI jobs (directive § F, `docs/research/process-review-2026-12/directive.md`).
+**Goal.** Tests cost less to build and run, with the same coverage: one test binary per crate, one size switch, one fixture crate, no duplicate tests. Each change is kept on a measured gain in the time of `tools/gate.sh full` and of the CI jobs.
 
 **Context.** Build and test cost now sets the speed of the local gate: every merge runs `tools/gate.sh full` on the merge result, and the hosted CI runs every job on pushes to `dev` (CLAUDE.md § 2 and § 4). The CI audit of 2026-11-27 found the build bound by the CPU: 3,331 s of CPU in 847 s of wall time on four cores, with a few units taking most of it (the `everygraph-memtest` library 330 s, the determinism suite's test 293 s, the Leiden test of `everygraph-community` 230 s, the examples 565 s in all). `sccache` is already in `ci.yml`. The 37 tests over 10 s take 77% of test CPU, and the corpus, the stored-graph fixture and the generator have 42 test-side copies.
 
