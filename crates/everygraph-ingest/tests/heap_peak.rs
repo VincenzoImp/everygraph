@@ -23,7 +23,7 @@
 mod support;
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::num::NonZeroUsize;
 
 use everygraph_core::Budget;
 use everygraph_core::widen;
@@ -53,9 +53,12 @@ mod ledger;
 #[global_allocator]
 static HEAP: counting::Counting = counting::Counting;
 
-/// Held by a test from its first allocation to its last: the tests of a binary share
-/// one allocator, and what one allocates while another measures is counted there.
-static MEASURING: Mutex<()> = Mutex::new(());
+/// Runs `test` in a scope of the counting allocator, where only its threads count, on a
+/// pool of as many threads as rayon's global pool has by default.
+fn scope<R: Send>(test: impl FnOnce() -> R + Send) -> R {
+    let threads = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+    counting::scope(threads, test)
+}
 
 struct Case {
     name: &'static str,
@@ -94,8 +97,6 @@ fn measure(case: &Case) -> (u64, u64) {
 }
 
 fn check(cases: &[Case]) {
-    // Threads exist before the first measurement (rayon's pool allocates once).
-    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
     for case in cases {
         let (heap, ledger) = measure(case);
         #[expect(clippy::print_stderr, reason = "the ratios are the test's report")]
@@ -188,26 +189,28 @@ fn cases(scale: u64) -> Vec<Case> {
 
 #[test]
 fn the_heap_stays_within_the_budget() {
-    let _measuring = MEASURING.lock().unwrap();
-    if cfg!(miri) {
-        // Miri checks the allocator's `unsafe`, on a few hundred keys.
-        let mut tiny = cases(1);
-        tiny.truncate(2);
-        for c in &mut tiny {
-            c.n = 300;
+    scope(|| {
+        if cfg!(miri) {
+            // Miri checks the allocator's `unsafe`, on a few hundred keys.
+            let mut tiny = cases(1);
+            tiny.truncate(2);
+            for c in &mut tiny {
+                c.n = 300;
+            }
+            check(&tiny);
+        } else {
+            check(&cases(1));
         }
-        check(&tiny);
-    } else {
-        check(&cases(1));
-    }
+    });
 }
 
 /// Large sizes: 15.5 M short keys under 256 MiB, and the others scaled alike.
 #[test]
 #[ignore = "minutes in a release build: cargo test --release -p everygraph-ingest --test heap_peak -- --ignored"]
 fn the_heap_stays_within_the_budget_at_large_sizes() {
-    let _measuring = MEASURING.lock().unwrap();
-    check(&cases(16));
+    scope(|| {
+        check(&cases(16));
+    });
 }
 
 /// Keys of 1 to 65,537 bytes, slices of one random text made before the measurement,
@@ -305,7 +308,6 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
     let source = |column, n: u64, make| -> Box<dyn KeySource> {
         Box::new(Synthetic {
             column,
@@ -359,14 +361,9 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
     ];
     let mut failures = Vec::new();
     for (name, source, layout, budget) in cases {
-        // On a pool whose threads have all started: a thread that starts during the
-        // measurement allocates its own state.
-        let threads = std::num::NonZeroUsize::new(4).unwrap();
-        let phases = everygraph_core::par::with_threads(threads, || {
-            warm_up(threads.get());
+        let phases = counting::scope(NonZeroUsize::new(4).unwrap(), || {
             untracked_in_dictionary(source.as_ref(), layout, budget)
-        })
-        .unwrap();
+        });
         #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
         {
             eprintln!("{name}: beyond the ledger by phase {phases:?}");
@@ -407,56 +404,57 @@ fn prefix_index_peaks(built: &Dictionary<'_, Sealed>, prefix: &[u8], budget: u64
 /// exact sizes.
 #[test]
 fn the_prefix_index_reserves_what_it_holds() {
-    let _measuring = MEASURING.lock().unwrap();
-    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
-    let n = if cfg!(miri) { 300 } else { 300_000 };
-    type Make = fn(u64, &mut Vec<u8>) -> Option<u64>;
-    let kinds: [(&str, IdColumnType, Make, &[u8]); 3] = [
-        ("short", IdColumnType::Utf8, short, b"u12"),
-        (
-            "url",
-            IdColumnType::Utf8,
-            url,
-            b"https://www.example-social-network.com/profiles/user-12",
-        ),
-        (
-            "binary20",
-            IdColumnType::FixedBinary { width: 20 },
-            binary20,
-            b"",
-        ),
-    ];
-    for (name, column, make, prefix) in kinds {
-        let scratch = Files::new(
-            std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-                .join(format!("heap-{}-prefix-{name}", std::process::id())),
-        );
-        let source = Synthetic {
-            column,
-            n,
-            stream: n + n / 2,
-            make,
-        };
-        let ledger = Budget::new(1 << 30);
-        let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
-        let (heap, reserved) = prefix_index_peaks(&built.dictionary, prefix, 1 << 30);
-        #[expect(clippy::print_stderr, reason = "the ratio is the test's report")]
-        {
-            eprintln!(
-                "{name}: prefix index heap peak {heap} B, reserved {reserved} B ({:.3})",
-                reserved as f64 / heap as f64
+    scope(|| {
+        let n = if cfg!(miri) { 300 } else { 300_000 };
+        type Make = fn(u64, &mut Vec<u8>) -> Option<u64>;
+        let kinds: [(&str, IdColumnType, Make, &[u8]); 3] = [
+            ("short", IdColumnType::Utf8, short, b"u12"),
+            (
+                "url",
+                IdColumnType::Utf8,
+                url,
+                b"https://www.example-social-network.com/profiles/user-12",
+            ),
+            (
+                "binary20",
+                IdColumnType::FixedBinary { width: 20 },
+                binary20,
+                b"",
+            ),
+        ];
+        for (name, column, make, prefix) in kinds {
+            let scratch = Files::new(
+                std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+                    .join(format!("heap-{}-prefix-{name}", std::process::id())),
+            );
+            let source = Synthetic {
+                column,
+                n,
+                stream: n + n / 2,
+                make,
+            };
+            let ledger = Budget::new(1 << 30);
+            let built =
+                build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
+            let (heap, reserved) = prefix_index_peaks(&built.dictionary, prefix, 1 << 30);
+            #[expect(clippy::print_stderr, reason = "the ratio is the test's report")]
+            {
+                eprintln!(
+                    "{name}: prefix index heap peak {heap} B, reserved {reserved} B ({:.3})",
+                    reserved as f64 / heap as f64
+                );
+            }
+            // Unreserved: the key being read and the result list, a few hundred bytes here.
+            assert!(
+                heap <= reserved + (4 << 10),
+                "{name}: heap {heap} above its reservation {reserved}"
+            );
+            assert!(
+                reserved <= heap + heap / 4,
+                "{name}: reserved {reserved} for a heap of {heap}"
             );
         }
-        // Unreserved: the key being read and the result list, a few hundred bytes here.
-        assert!(
-            heap <= reserved + (4 << 10),
-            "{name}: heap {heap} above its reservation {reserved}"
-        );
-        assert!(
-            reserved <= heap + heap / 4,
-            "{name}: reserved {reserved} for a heap of {heap}"
-        );
-    }
+    });
 }
 
 /// More text keys than one 1 GiB allocation of 16-byte spans holds (2^26), built and
@@ -465,41 +463,41 @@ fn the_prefix_index_reserves_what_it_holds() {
 #[test]
 #[ignore = "minutes, about 5 GB and 8 GB of scratch: cargo test --release -p everygraph-ingest --test heap_peak -- --ignored above_2_26"]
 fn a_dictionary_above_2_26_keys_builds_and_searches_by_prefix() {
-    let _measuring = MEASURING.lock().unwrap();
-    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
-    let scratch = Files::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("heap-{}-above-2-26", std::process::id())),
-    );
-    let budget = 4_u64 << 30;
-    let ledger = Budget::new(budget);
-    let n = 96_000_000;
-    let source = Synthetic {
-        column: IdColumnType::Utf8,
-        n,
-        stream: 2 * n,
-        make: short,
-    };
-    let start = counting::start();
-    let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
-    let dict = built.dictionary;
-    assert!(dict.len() > 1 << 26, "{} keys", dict.len());
-    // `u1234567` and `u12345670`..`u12345679` are below `n`; most of them were drawn.
-    let prefix = b"u1234567";
-    assert!(dict.prefix_search(prefix, 100).unwrap().len() > 1);
-    let heap = u64::try_from(counting::peak() - start).unwrap();
-    let (index_heap, index_reserved) = prefix_index_peaks(&dict, prefix, budget);
-    #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
-    {
-        eprintln!(
-            "{} keys: build and index heap peak {heap} B, ledger peak {} B, budget {budget} B; \
-             index alone: heap peak {index_heap} B, reserved {index_reserved} B",
-            dict.len(),
-            ledger.peak()
+    scope(|| {
+        let scratch = Files::new(
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .join(format!("heap-{}-above-2-26", std::process::id())),
         );
-    }
-    assert!(heap <= budget, "heap {heap} above the budget {budget}");
-    assert!(index_heap <= index_reserved + (4 << 10));
+        let budget = 4_u64 << 30;
+        let ledger = Budget::new(budget);
+        let n = 96_000_000;
+        let source = Synthetic {
+            column: IdColumnType::Utf8,
+            n,
+            stream: 2 * n,
+            make: short,
+        };
+        let start = counting::start();
+        let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
+        let dict = built.dictionary;
+        assert!(dict.len() > 1 << 26, "{} keys", dict.len());
+        // `u1234567` and `u12345670`..`u12345679` are below `n`; most of them were drawn.
+        let prefix = b"u1234567";
+        assert!(dict.prefix_search(prefix, 100).unwrap().len() > 1);
+        let heap = u64::try_from(counting::peak() - start).unwrap();
+        let (index_heap, index_reserved) = prefix_index_peaks(&dict, prefix, budget);
+        #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
+        {
+            eprintln!(
+                "{} keys: build and index heap peak {heap} B, ledger peak {} B, budget {budget} B; \
+                 index alone: heap peak {index_heap} B, reserved {index_reserved} B",
+                dict.len(),
+                ledger.peak()
+            );
+        }
+        assert!(heap <= budget, "heap {heap} above the budget {budget}");
+        assert!(index_heap <= index_reserved + (4 << 10));
+    });
 }
 
 /// A zstd frame (RFC 8878 § 3.1.1) holding `text` in raw blocks of 128 KiB, with the
@@ -545,38 +543,40 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
-    let one = frame_with_a_large_window(b"1 2\n");
-    // What ruzstd does, pinned: if this changes, the reasoning above is to be redone.
-    let fresh = peak_of(|| {
-        let mut text = Vec::new();
-        StreamingDecoder::new(one.as_slice())
-            .unwrap()
-            .read_to_end(&mut text)
-            .unwrap();
-        assert_eq!(text, b"1 2\n");
+    scope(|| {
+        let one = frame_with_a_large_window(b"1 2\n");
+        // What ruzstd does, pinned: if this changes, the reasoning above is to be redone.
+        let fresh = peak_of(|| {
+            let mut text = Vec::new();
+            StreamingDecoder::new(one.as_slice())
+                .unwrap()
+                .read_to_end(&mut text)
+                .unwrap();
+            assert_eq!(text, b"1 2\n");
+        });
+        let reused = peak_of(|| {
+            let mut decoder = FrameDecoder::new();
+            decoder.reset(one.as_slice()).unwrap();
+            decoder.reset(one.as_slice()).unwrap();
+        });
+        assert!(fresh < 1 << 20, "a new decoder took {fresh} bytes");
+        assert!(
+            reused >= 128 << 20,
+            "a reused decoder took only {reused} bytes"
+        );
+        // The reader, on many such frames, which it decodes in parallel groups.
+        let frames: Vec<u8> = (0..64)
+            .flat_map(|i| frame_with_a_large_window(format!("{i} {}\n", i + 1).as_bytes()))
+            .collect();
+        let mut rows = 0;
+        let reader = peak_of(|| {
+            let text =
+                TextReader::open(MemorySource::new(frames), &TextOptions::default()).unwrap();
+            rows = text.read(|batch| batch.len()).unwrap().summary.rows;
+        });
+        assert_eq!(rows, 64);
+        assert!(reader < 16 << 20, "the reader took {reader} bytes");
     });
-    let reused = peak_of(|| {
-        let mut decoder = FrameDecoder::new();
-        decoder.reset(one.as_slice()).unwrap();
-        decoder.reset(one.as_slice()).unwrap();
-    });
-    assert!(fresh < 1 << 20, "a new decoder took {fresh} bytes");
-    assert!(
-        reused >= 128 << 20,
-        "a reused decoder took only {reused} bytes"
-    );
-    // The reader, on many such frames, which it decodes in parallel groups.
-    let frames: Vec<u8> = (0..64)
-        .flat_map(|i| frame_with_a_large_window(format!("{i} {}\n", i + 1).as_bytes()))
-        .collect();
-    let mut rows = 0;
-    let reader = peak_of(|| {
-        let text = TextReader::open(MemorySource::new(frames), &TextOptions::default()).unwrap();
-        rows = text.read(|batch| batch.len()).unwrap().summary.rows;
-    });
-    assert_eq!(rows, 64);
-    assert!(reader < 16 << 20, "the reader took {reader} bytes");
 }
 
 /// A read of the whole text parses each piece in batches of at most a piece's rows, and
@@ -593,30 +593,32 @@ fn a_read_reserves_rows_for_the_lines_that_hold_them_a_batch_at_a_time() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
-    let mut blank = b"1 2\n".to_vec();
-    blank.resize(3 << 20, b'\n');
-    blank.extend_from_slice(b"3 4\n");
-    let short = b"1 2\n".repeat(1 << 20);
-    for (what, text, compressed) in [
-        ("blank lines", blank.clone(), false),
-        ("blank lines in a zstd frame", raw_frame(0x88, &blank), true),
-        ("short rows", short, false),
-    ] {
-        let plain = if compressed { blank.len() } else { text.len() };
-        let mut rows = 0;
-        let held = peak_of(|| {
-            let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default());
-            rows = reader.unwrap().read(|b| b.len()).unwrap().summary.rows;
-        });
-        assert!(rows >= 2, "{what}");
-        // The decoder of a frame keeps up to its content in a ring that grows by doubling.
-        let decoder = if compressed { 8 << 20 } else { 0 };
-        assert!(
-            held < 2 * plain + decoder,
-            "{what}: {held} bytes held for {plain} bytes of text"
-        );
-    }
+    scope(|| {
+        let mut blank = b"1 2\n".to_vec();
+        blank.resize(3 << 20, b'\n');
+        blank.extend_from_slice(b"3 4\n");
+        let short = b"1 2\n".repeat(1 << 20);
+        for (what, text, compressed) in [
+            ("blank lines", blank.clone(), false),
+            ("blank lines in a zstd frame", raw_frame(0x88, &blank), true),
+            ("short rows", short, false),
+        ] {
+            let plain = if compressed { blank.len() } else { text.len() };
+            let mut rows = 0;
+            let held = peak_of(|| {
+                let reader =
+                    TextReader::open(MemorySource::new(&text[..]), &TextOptions::default());
+                rows = reader.unwrap().read(|b| b.len()).unwrap().summary.rows;
+            });
+            assert!(rows >= 2, "{what}");
+            // The decoder of a frame keeps up to its content in a ring that grows by doubling.
+            let decoder = if compressed { 8 << 20 } else { 0 };
+            assert!(
+                held < 2 * plain + decoder,
+                "{what}: {held} bytes held for {plain} bytes of text"
+            );
+        }
+    });
 }
 
 /// The sample a text's layout is settled from is held within the ledger that
@@ -641,98 +643,99 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
-    let long = |first: &str| format!("{first}{}\n", "7".repeat(700_000));
-    let short: String = (0..40_000).map(|i| format!("{i} {}\n", i + 1)).collect();
-    let long = [long("1 2"), long("2 3"), long("3 4")].concat();
-    let blank = format!("1 2\n{}", "\n".repeat(3 << 20));
-    let gzip = |text: &str| {
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-        encoder.write_all(text.as_bytes()).unwrap();
-        encoder.finish().unwrap()
-    };
-    let zstd = |text: &str| {
-        ruzstd::encoding::compress_to_vec(
-            text.as_bytes(),
-            ruzstd::encoding::CompressionLevel::Fastest,
-        )
-    };
-    let long_header = {
-        let longest = |b: u8| vec![b; usize::from(u16::MAX)];
-        let mut encoder = GzBuilder::new()
-            .extra(longest(7))
-            .filename(longest(b'n'))
-            .comment(longest(b'c'))
-            .write(Vec::new(), Compression::fast());
-        encoder.write_all(long.as_bytes()).unwrap();
-        encoder.finish().unwrap()
-    };
-    // A header of 500,000 names, the edge from the first column to the last, and two
-    // rows of as many fields: the reader keeps the names of the two columns used.
-    let header = format!("from,{}to\n", "a,".repeat(499_998));
-    let line = |field: &str| format!("{}{field}\n", format!("{field},").repeat(499_999));
-    let wide = [header, line("7"), line("7")].concat();
-    let two_windows = [raw_frame(0x00, b"1 2\n"), raw_frame(0x68, long.as_bytes())].concat();
-    let cases = [
-        ("a header of many columns", wide.into_bytes(), 0),
-        ("short lines", short.clone().into_bytes(), (64 << 10) + 1),
-        ("long lines", long.clone().into_bytes(), (3 << 20) + 2),
-        // One row in the sample at its largest: the layout keeps no list of its lines
-        // (75 MB of them in the fuzz input of issue #769, a zstd frame of 155 bytes).
-        ("a row and line ends", blank.into_bytes(), (3 << 20) + 2),
-        ("gzip, short lines", gzip(&short), 0),
-        ("gzip, long lines", gzip(&long), 0),
-        ("zstd, short lines", zstd(&short), 0),
-        ("zstd, long lines", zstd(&long), 0),
-        ("zstd, a small window then a large one", two_windows, 0),
-        ("gzip, the longest header fields", long_header, 0),
-    ];
-    for (name, bytes, exact) in cases {
-        let open = |limit: Option<u64>| {
-            let ledger = std::sync::Arc::new(ledger::Ledger::new(limit, Pages::HEAP, None));
-            let memory = Memory::from(ledger.clone());
-            counting::start();
-            let opened = TextReader::open_within(
-                MemorySource::new(bytes.as_slice()),
-                &TextOptions::default(),
-                &memory,
-            );
-            let phases = counting::untracked_by_phase();
-            assert_eq!(ledger.budget().used(), 0, "{name}");
-            (opened, ledger.budget().peak(), phases)
+    scope(|| {
+        let long = |first: &str| format!("{first}{}\n", "7".repeat(700_000));
+        let short: String = (0..40_000).map(|i| format!("{i} {}\n", i + 1)).collect();
+        let long = [long("1 2"), long("2 3"), long("3 4")].concat();
+        let blank = format!("1 2\n{}", "\n".repeat(3 << 20));
+        let gzip = |text: &str| {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+            encoder.write_all(text.as_bytes()).unwrap();
+            encoder.finish().unwrap()
         };
-        let (opened, peak, phases) = open(None);
-        // The names of a header, which the reader keeps once its reservation is given
-        // back.
-        let kept = opened.unwrap().layout().header.as_ref().map_or(0, |names| {
-            names.capacity() * size_of::<String>()
-                + names.iter().map(String::capacity).sum::<usize>()
-        });
-        #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
-        {
-            eprintln!(
-                "{name}: ledger peak {peak} B, beyond the ledger by phase {phases:?}, kept {kept} B"
-            );
-        }
-        for (phase, beyond) in phases {
+        let zstd = |text: &str| {
+            ruzstd::encoding::compress_to_vec(
+                text.as_bytes(),
+                ruzstd::encoding::CompressionLevel::Fastest,
+            )
+        };
+        let long_header = {
+            let longest = |b: u8| vec![b; usize::from(u16::MAX)];
+            let mut encoder = GzBuilder::new()
+                .extra(longest(7))
+                .filename(longest(b'n'))
+                .comment(longest(b'c'))
+                .write(Vec::new(), Compression::fast());
+            encoder.write_all(long.as_bytes()).unwrap();
+            encoder.finish().unwrap()
+        };
+        // A header of 500,000 names, the edge from the first column to the last, and two
+        // rows of as many fields: the reader keeps the names of the two columns used.
+        let header = format!("from,{}to\n", "a,".repeat(499_998));
+        let line = |field: &str| format!("{}{field}\n", format!("{field},").repeat(499_999));
+        let wide = [header, line("7"), line("7")].concat();
+        let two_windows = [raw_frame(0x00, b"1 2\n"), raw_frame(0x68, long.as_bytes())].concat();
+        let cases = [
+            ("a header of many columns", wide.into_bytes(), 0),
+            ("short lines", short.clone().into_bytes(), (64 << 10) + 1),
+            ("long lines", long.clone().into_bytes(), (3 << 20) + 2),
+            // One row in the sample at its largest: the layout keeps no list of its lines
+            // (75 MB of them in the fuzz input of issue #769, a zstd frame of 155 bytes).
+            ("a row and line ends", blank.into_bytes(), (3 << 20) + 2),
+            ("gzip, short lines", gzip(&short), 0),
+            ("gzip, long lines", gzip(&long), 0),
+            ("zstd, short lines", zstd(&short), 0),
+            ("zstd, long lines", zstd(&long), 0),
+            ("zstd, a small window then a large one", two_windows, 0),
+            ("gzip, the longest header fields", long_header, 0),
+        ];
+        for (name, bytes, exact) in cases {
+            let open = |limit: Option<u64>| {
+                let ledger = std::sync::Arc::new(ledger::Ledger::new(limit, Pages::HEAP, None));
+                let memory = Memory::from(ledger.clone());
+                counting::start();
+                let opened = TextReader::open_within(
+                    MemorySource::new(bytes.as_slice()),
+                    &TextOptions::default(),
+                    &memory,
+                );
+                let phases = counting::untracked_by_phase();
+                assert_eq!(ledger.budget().used(), 0, "{name}");
+                (opened, ledger.budget().peak(), phases)
+            };
+            let (opened, peak, phases) = open(None);
+            // The names of a header, which the reader keeps once its reservation is given
+            // back.
+            let kept = opened.unwrap().layout().header.as_ref().map_or(0, |names| {
+                names.capacity() * size_of::<String>()
+                    + names.iter().map(String::capacity).sum::<usize>()
+            });
+            #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
+            {
+                eprintln!(
+                    "{name}: ledger peak {peak} B, beyond the ledger by phase {phases:?}, kept {kept} B"
+                );
+            }
+            for (phase, beyond) in phases {
+                assert!(
+                    beyond <= UNRESERVED + widen(kept),
+                    "{name}: {beyond} B beyond the ledger in {phase:?}"
+                );
+            }
             assert!(
-                beyond <= UNRESERVED + widen(kept),
-                "{name}: {beyond} B beyond the ledger in {phase:?}"
+                widen(kept) <= peak,
+                "{name}: the names kept were not reserved"
+            );
+            if exact > 0 {
+                assert_eq!(peak, exact, "{name}");
+            }
+            assert!(open(Some(peak)).0.is_ok(), "{name}");
+            assert!(
+                matches!(open(Some(peak - 1)).0, Err(TextError::Budget(_))),
+                "{name}"
             );
         }
-        assert!(
-            widen(kept) <= peak,
-            "{name}: the names kept were not reserved"
-        );
-        if exact > 0 {
-            assert_eq!(peak, exact, "{name}");
-        }
-        assert!(open(Some(peak)).0.is_ok(), "{name}");
-        assert!(
-            matches!(open(Some(peak - 1)).0, Err(TextError::Budget(_))),
-            "{name}"
-        );
-    }
+    });
 }
 
 /// A block is parsed in the buffers made for it, whatever its lines
@@ -746,24 +749,25 @@ fn a_line_of_many_fields_is_parsed_in_the_buffers_of_its_block() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
-    let row: Vec<String> = (0..200_000).map(|i| (i % 10).to_string()).collect();
-    let row = row.join(" ");
-    let text = format!("{row}\n{row}\n{row}\n");
-    let reader =
-        TextReader::open(MemorySource::new(text.as_bytes()), &TextOptions::default()).unwrap();
-    let mut buffers = reader.block_buffers(Pages::HEAP);
-    let mut rows = 0;
-    let heap = peak_of(|| {
-        for block in 0..reader.blocks().unwrap().unwrap() {
-            let mut pieces = reader.read_block_into(block, &mut buffers).unwrap();
-            while let Some(batch) = pieces.next() {
-                rows += batch.len();
+    scope(|| {
+        let row: Vec<String> = (0..200_000).map(|i| (i % 10).to_string()).collect();
+        let row = row.join(" ");
+        let text = format!("{row}\n{row}\n{row}\n");
+        let reader =
+            TextReader::open(MemorySource::new(text.as_bytes()), &TextOptions::default()).unwrap();
+        let mut buffers = reader.block_buffers(Pages::HEAP);
+        let mut rows = 0;
+        let heap = peak_of(|| {
+            for block in 0..reader.blocks().unwrap().unwrap() {
+                let mut pieces = reader.read_block_into(block, &mut buffers).unwrap();
+                while let Some(batch) = pieces.next() {
+                    rows += batch.len();
+                }
             }
-        }
+        });
+        assert_eq!(rows, 3);
+        assert!(heap < 4 << 10, "{heap} bytes beyond the buffers");
     });
-    assert_eq!(rows, 3);
-    assert!(heap < 4 << 10, "{heap} bytes beyond the buffers");
 }
 
 /// The tallies of a first pass hold no more heap than the plan counts for them
@@ -780,45 +784,47 @@ fn the_tallies_hold_no_more_heap_than_they_count() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
-    let name = |c: char| c.to_string().repeat(1_000);
-    let mut text = format!("{}\t{}\n", name('a'), name('b'));
-    for i in 0..600 {
-        // The target is not a number: a problem in the column named `bbb…`.
-        text.push_str(&format!("{i}\t{}\n", "z".repeat(300)));
-    }
-    let options = TextOptions {
-        header: Header::Present,
-        ids: IdType::Integer,
-        on_invalid: OnInvalid::Skip,
-        ..TextOptions::default()
-    };
-    let reader = open_with_chunk(MemorySource::new(text.into_bytes()), &options, 1 << 12).unwrap();
-    let blocks = reader.blocks().unwrap().expect("plain text");
-    assert!(blocks > 8, "{blocks} blocks");
-    let mut buffers = reader.block_buffers(Pages::HEAP);
-    let (tally, problems) = (reader.tally_bytes(), reader.problems_bytes());
-    // And the fields of a line that each piece read lists: 8 of 24 bytes.
-    let counts = widen(blocks) * tally + 8 * 24;
-    let start = counting::start();
-    let mut tallies = reader.tallies(blocks);
-    for block in (0..blocks).rev().chain(0..blocks) {
-        let read = reader.read_block_into(block, &mut buffers).unwrap().tally();
-        tallies.record(block, read);
-    }
-    let recorded = widen(counting::peak() - start);
-    let summary = reader.summarize(tallies.into_tallies()).unwrap();
-    let summarized = widen(counting::peak() - start);
-    assert_eq!(summary.invalid_rows, 600);
-    assert_eq!(summary.problems.len(), 10);
-    assert!(
-        recorded <= counts + 2 * problems,
-        "recorded: {recorded} bytes, counted {counts} + 2 × {problems}"
-    );
-    assert!(
-        summarized <= counts + 4 * problems,
-        "summarized: {summarized} bytes, counted {counts} + 4 × {problems}"
-    );
+    scope(|| {
+        let name = |c: char| c.to_string().repeat(1_000);
+        let mut text = format!("{}\t{}\n", name('a'), name('b'));
+        for i in 0..600 {
+            // The target is not a number: a problem in the column named `bbb…`.
+            text.push_str(&format!("{i}\t{}\n", "z".repeat(300)));
+        }
+        let options = TextOptions {
+            header: Header::Present,
+            ids: IdType::Integer,
+            on_invalid: OnInvalid::Skip,
+            ..TextOptions::default()
+        };
+        let reader =
+            open_with_chunk(MemorySource::new(text.into_bytes()), &options, 1 << 12).unwrap();
+        let blocks = reader.blocks().unwrap().expect("plain text");
+        assert!(blocks > 8, "{blocks} blocks");
+        let mut buffers = reader.block_buffers(Pages::HEAP);
+        let (tally, problems) = (reader.tally_bytes(), reader.problems_bytes());
+        // And the fields of a line that each piece read lists: 8 of 24 bytes.
+        let counts = widen(blocks) * tally + 8 * 24;
+        let start = counting::start();
+        let mut tallies = reader.tallies(blocks);
+        for block in (0..blocks).rev().chain(0..blocks) {
+            let read = reader.read_block_into(block, &mut buffers).unwrap().tally();
+            tallies.record(block, read);
+        }
+        let recorded = widen(counting::peak() - start);
+        let summary = reader.summarize(tallies.into_tallies()).unwrap();
+        let summarized = widen(counting::peak() - start);
+        assert_eq!(summary.invalid_rows, 600);
+        assert_eq!(summary.problems.len(), 10);
+        assert!(
+            recorded <= counts + 2 * problems,
+            "recorded: {recorded} bytes, counted {counts} + 2 × {problems}"
+        );
+        assert!(
+            summarized <= counts + 4 * problems,
+            "summarized: {summarized} bytes, counted {counts} + 4 × {problems}"
+        );
+    });
 }
 
 /// The heap of whole builds, against their budget: a directed and an undirected random
@@ -836,44 +842,44 @@ fn the_heap_of_a_build_stays_within_its_budget() {
     use everygraph_ingest::ids::MemoryScratch;
     use everygraph_ingest::text::{TextOptions, TextReader};
 
-    let _measuring = MEASURING.lock().unwrap();
-    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
-    let nodes = 50_000_u64;
-    let text: String = (0..400_000_u64)
-        .map(|i| {
-            let (u, v) = (splitmix(2 * i) % nodes, splitmix(2 * i + 1) % nodes);
-            format!("{u} {v}\n")
-        })
-        .collect();
-    for directed in [false, true] {
-        let budget = 256_u64 << 20;
-        let ledger = std::sync::Arc::new(Budget::new(budget));
-        let memory = Memory::from(ledger.clone());
-        let source = MemorySource::new(text.as_bytes());
-        let reader = TextReader::open(source, &TextOptions::default()).unwrap();
-        let graph = GraphOptions {
-            directed,
-            ..GraphOptions::default()
-        };
-        let options = BuildOptions::new(graph, std::num::NonZeroUsize::new(4).unwrap());
-        let start = counting::start();
-        let sink = MemorySource::new(Vec::with_capacity(16 << 20));
-        let built = build(&reader, &options, &memory, &MemoryScratch, sink, &Silent).unwrap();
-        let (sink, _) = built.commit(Provenance::default()).unwrap();
-        let heap = counting::peak() - start;
-        #[expect(clippy::print_stderr, reason = "the peak is the test's report")]
-        {
-            eprintln!(
-                "build, directed {directed}: heap peak {heap} B, ledger peak {} B, file {} B",
-                ledger.peak(),
-                sink.into_inner().len()
+    scope(|| {
+        let nodes = 50_000_u64;
+        let text: String = (0..400_000_u64)
+            .map(|i| {
+                let (u, v) = (splitmix(2 * i) % nodes, splitmix(2 * i + 1) % nodes);
+                format!("{u} {v}\n")
+            })
+            .collect();
+        for directed in [false, true] {
+            let budget = 256_u64 << 20;
+            let ledger = std::sync::Arc::new(Budget::new(budget));
+            let memory = Memory::from(ledger.clone());
+            let source = MemorySource::new(text.as_bytes());
+            let reader = TextReader::open(source, &TextOptions::default()).unwrap();
+            let graph = GraphOptions {
+                directed,
+                ..GraphOptions::default()
+            };
+            let options = BuildOptions::new(graph, NonZeroUsize::new(4).unwrap());
+            let start = counting::start();
+            let sink = MemorySource::new(Vec::with_capacity(16 << 20));
+            let built = build(&reader, &options, &memory, &MemoryScratch, sink, &Silent).unwrap();
+            let (sink, _) = built.commit(Provenance::default()).unwrap();
+            let heap = counting::peak() - start;
+            #[expect(clippy::print_stderr, reason = "the peak is the test's report")]
+            {
+                eprintln!(
+                    "build, directed {directed}: heap peak {heap} B, ledger peak {} B, file {} B",
+                    ledger.peak(),
+                    sink.into_inner().len()
+                );
+            }
+            assert!(
+                widen(heap) <= budget,
+                "heap {heap} above the budget {budget}"
             );
         }
-        assert!(
-            widen(heap) <= budget,
-            "heap {heap} above the budget {budget}"
-        );
-    }
+    });
 }
 
 /// One build of [`every_reservation_of_a_build_covers_its_heap`].
@@ -935,9 +941,9 @@ fn edge_list(build: &Build) -> String {
     text
 }
 
-/// Runs `build` under a ledger on a pool of its threads: returns the heap beyond the
-/// ledger by phase, and the purposes whose reservations the build's plan
-/// (`everygraph_ingest::build::needs`) left out.
+/// Runs `build` under a ledger in a scope of the counting allocator, on a pool of its
+/// threads: returns the heap beyond the ledger by phase, and the purposes whose
+/// reservations the build's plan (`everygraph_ingest::build::needs`) left out.
 fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<String>) {
     use everygraph_core::{Memory, MemorySource, Pages};
     use everygraph_format::container::Provenance;
@@ -946,9 +952,8 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
     use everygraph_ingest::hooks::{BUILD_TUNING, build_tuned};
     use everygraph_ingest::text::{TextOptions, TextReader};
 
-    let threads = std::num::NonZeroUsize::new(build.threads).unwrap();
-    let measured = everygraph_core::par::with_threads(threads, || {
-        warm_up(build.threads);
+    let threads = NonZeroUsize::new(build.threads).unwrap();
+    counting::scope(threads, || {
         let scratch = Files::new(
             std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
                 .join(format!("heap-{}-reservations", std::process::id())),
@@ -1015,23 +1020,7 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
         let unplanned = (planned.iter().map(|p| peak(p)).sum::<u64>() > least)
             .then(|| format!("{planned:?} above the least of the plan, {least}"));
         (phases, unplanned.into_iter().collect())
-    });
-    measured.unwrap()
-}
-
-/// Has the threads of the current pool start, so that what they allocate once is not
-/// counted. The bound only ends a pool that never starts all its threads.
-fn warm_up(threads: usize) {
-    let begun = std::sync::atomic::AtomicUsize::new(0);
-    everygraph_core::par::for_each_range(threads, std::num::NonZeroUsize::MIN, |_| {
-        begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let start = std::time::Instant::now();
-        while begun.load(std::sync::atomic::Ordering::Relaxed) < threads
-            && start.elapsed() < std::time::Duration::from_secs(60)
-        {
-            std::thread::yield_now();
-        }
-    });
+    })
 }
 
 /// Every reservation of a build covers the heap it is for: in every phase, the heap the
@@ -1053,7 +1042,6 @@ fn every_reservation_of_a_build_covers_its_heap() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
     let plain = Build {
         text: false,
         hubs: false,
@@ -1163,7 +1151,6 @@ fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
     let case = Build {
         text: false,
         hubs: false,
@@ -1178,7 +1165,7 @@ fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
         chunk: 0,
     };
     let text = edge_list(&case);
-    let threads = std::num::NonZeroUsize::new(case.threads).unwrap();
+    let threads = NonZeroUsize::new(case.threads).unwrap();
     let tuning = everygraph_ingest::hooks::BuildTuning {
         transpose_block: case.transpose_block,
         ..BUILD_TUNING
@@ -1212,8 +1199,7 @@ fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
             .into_inner()
     };
     let add = |limit: Option<u64>| {
-        let measured = everygraph_core::par::with_threads(threads, || {
-            warm_up(case.threads);
+        counting::scope(threads, || {
             let ledger = std::sync::Arc::new(ledger::Ledger::new(limit, Pages::HEAP, None));
             let memory = Memory::from(ledger.clone());
             // Room for the file with its in-adjacency: the sink does not grow.
@@ -1230,8 +1216,7 @@ fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
             );
             let phases = counting::untracked_by_phase();
             (added.map(|_| ()), ledger.budget().peak(), phases)
-        });
-        measured.unwrap()
+        })
     };
     // Whether a ledger of `limit` holds the transposition: then with no heap beyond it.
     let holds = |limit: u64| {
@@ -1288,44 +1273,44 @@ fn parquet_sizes_a_file_declares_are_not_allocated() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
-    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
-    let file = Crafted::of(&(0..100).collect::<Vec<i64>>());
-    let mut hostile = vec![
-        Crafted {
-            dictionary: Some((vec![0; 16], i32::MAX)),
-            ..file.clone()
-        },
-        Crafted {
-            declared_groups: Some(1 << 40),
-            ..file.clone()
-        },
-    ];
-    for codec in [0, 1, 2, 6] {
-        hostile.push(Crafted {
-            codec,
-            declared_uncompressed: i32::MAX,
-            ..file.clone()
-        });
-    }
-    let options = ParquetOptions {
-        source: Some(ColumnSelector::Index(0)),
-        target: Some(ColumnSelector::Index(0)),
-        ..ParquetOptions::default()
-    };
-    for crafted in hostile {
-        let bytes = crafted.bytes();
-        let mut result = None;
-        let peak = peak_of(|| {
-            let opened =
-                ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited());
-            result = Some(matches!(opened, Err(ParquetError::InvalidInput(_))));
-        });
-        assert_eq!(result, Some(true), "{crafted:?}");
-        // Each declares 2 GiB or more; threads of the pool that first take part hold a
-        // little.
-        assert!(peak < 1 << 20, "{crafted:?}: {peak} bytes");
-    }
+    scope(|| {
+        let file = Crafted::of(&(0..100).collect::<Vec<i64>>());
+        let mut hostile = vec![
+            Crafted {
+                dictionary: Some((vec![0; 16], i32::MAX)),
+                ..file.clone()
+            },
+            Crafted {
+                declared_groups: Some(1 << 40),
+                ..file.clone()
+            },
+        ];
+        for codec in [0, 1, 2, 6] {
+            hostile.push(Crafted {
+                codec,
+                declared_uncompressed: i32::MAX,
+                ..file.clone()
+            });
+        }
+        let options = ParquetOptions {
+            source: Some(ColumnSelector::Index(0)),
+            target: Some(ColumnSelector::Index(0)),
+            ..ParquetOptions::default()
+        };
+        for crafted in hostile {
+            let bytes = crafted.bytes();
+            let mut result = None;
+            let peak = peak_of(|| {
+                let opened =
+                    ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited());
+                result = Some(matches!(opened, Err(ParquetError::InvalidInput(_))));
+            });
+            assert_eq!(result, Some(true), "{crafted:?}");
+            // Each declares 2 GiB or more; threads of the pool that first take part hold a
+            // little.
+            assert!(peak < 1 << 20, "{crafted:?}: {peak} bytes");
+        }
+    });
 }
 
 /// The heap of Parquet reads against their ledger, at every allocation: what the reader
@@ -1351,172 +1336,172 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
-    everygraph_core::par::for_each_range(64, std::num::NonZeroUsize::MIN, |_| {});
-    let n = 50_000_u64;
-    let key = |i: u64| Some(format!("node-{}", splitmix(i) % 20_000).into_bytes());
-    let strings = Table {
-        ids: Ids::Strings(
-            (0..n).map(|i| key(2 * i)).collect(),
-            (0..n).map(|i| key(2 * i + 1)).collect(),
-        ),
-        weight: Some((0..n).map(|i| (i % 13 != 0).then_some(i as f64)).collect()),
-        time: Some((
-            TimeType::Nanos,
-            (0..n)
-                .map(|i| Some(i.cast_signed() * 1_000_000_007))
-                .collect(),
-        )),
-        kind: Some(
-            (0..n)
-                .map(|i| Some(vec![b'a' + (i % 3) as u8; 1 + (i % 50) as usize]))
-                .collect(),
-        ),
-        optional: true,
-    };
-    let numbers = Table {
-        ids: Ids::Int64(
-            (0..n)
-                .map(|i| Some((splitmix(i) % 1_000_000).cast_signed()))
-                .collect(),
-            (0..n).map(|i| Some(i.cast_signed())).collect(),
-        ),
-        weight: None,
-        time: None,
-        kind: None,
-        optional: false,
-    };
-    let mut files = Vec::new();
-    for (table, delta) in [
-        (&strings, false),
-        (&strings, true),
-        (&numbers, true),
-        (&numbers, false),
-    ] {
-        for (compression, v2, dictionary) in [
-            (Compression::UNCOMPRESSED, false, true),
-            (Compression::SNAPPY, true, false),
-            (gzip(), false, false),
-            (Compression::SNAPPY, false, true),
+    scope(|| {
+        let n = 50_000_u64;
+        let key = |i: u64| Some(format!("node-{}", splitmix(i) % 20_000).into_bytes());
+        let strings = Table {
+            ids: Ids::Strings(
+                (0..n).map(|i| key(2 * i)).collect(),
+                (0..n).map(|i| key(2 * i + 1)).collect(),
+            ),
+            weight: Some((0..n).map(|i| (i % 13 != 0).then_some(i as f64)).collect()),
+            time: Some((
+                TimeType::Nanos,
+                (0..n)
+                    .map(|i| Some(i.cast_signed() * 1_000_000_007))
+                    .collect(),
+            )),
+            kind: Some(
+                (0..n)
+                    .map(|i| Some(vec![b'a' + (i % 3) as u8; 1 + (i % 50) as usize]))
+                    .collect(),
+            ),
+            optional: true,
+        };
+        let numbers = Table {
+            ids: Ids::Int64(
+                (0..n)
+                    .map(|i| Some((splitmix(i) % 1_000_000).cast_signed()))
+                    .collect(),
+                (0..n).map(|i| Some(i.cast_signed())).collect(),
+            ),
+            weight: None,
+            time: None,
+            kind: None,
+            optional: false,
+        };
+        let mut files = Vec::new();
+        for (table, delta) in [
+            (&strings, false),
+            (&strings, true),
+            (&numbers, true),
+            (&numbers, false),
         ] {
-            let writing = Writing {
-                compression,
-                v2,
-                dictionary,
-                delta,
-                split: true,
-                rows_per_page: 3000,
-                rows_per_group: 20_000,
+            for (compression, v2, dictionary) in [
+                (Compression::UNCOMPRESSED, false, true),
+                (Compression::SNAPPY, true, false),
+                (gzip(), false, false),
+                (Compression::SNAPPY, false, true),
+            ] {
+                let writing = Writing {
+                    compression,
+                    v2,
+                    dictionary,
+                    delta,
+                    split: true,
+                    rows_per_page: 3000,
+                    rows_per_group: 20_000,
+                    ..Writing::default()
+                };
+                let options = ParquetOptions {
+                    weight: table.weight.as_ref().map(|_| ColumnSelector::from("w")),
+                    time: table.time.as_ref().map(|_| ColumnSelector::from("t")),
+                    kind: table.kind.as_ref().map(|_| ColumnSelector::from("k")),
+                    on_invalid: OnInvalid::Skip,
+                    ..ParquetOptions::default()
+                };
+                files.push((
+                    format!("{compression:?} v2 {v2} dictionary {dictionary} delta {delta}"),
+                    table.write(&writing),
+                    options,
+                ));
+            }
+        }
+        // Pages of 40,000 strings in `DELTA_BYTE_ARRAY`: the lengths of a page's values, which
+        // the decoder reads at once, are most of what it holds.
+        files.push((
+            "delta, pages of 40,000 strings".to_owned(),
+            strings.write(&Writing {
+                delta: true,
+                dictionary: false,
+                rows_per_page: 40_000,
+                rows_per_group: 50_000,
                 ..Writing::default()
-            };
+            }),
+            ParquetOptions {
+                weight: Some(ColumnSelector::from("w")),
+                time: Some(ColumnSelector::from("t")),
+                kind: Some(ColumnSelector::from("k")),
+                on_invalid: OnInvalid::Skip,
+                ..ParquetOptions::default()
+            },
+        ));
+        // 700,000 ids from 4,000 keys, a dictionary page of 48 KB and indices of 12 bits in
+        // a page of 1.05 MB; then distinct ids, past the dictionary's 64 KiB, in plain pages
+        // of 1.5 MB.
+        let fallback = |i: u64| {
+            Some(if i < 700_000 {
+                format!("k{:07}", splitmix(i) % 4000).into_bytes()
+            } else {
+                format!("u{i:011}").into_bytes()
+            })
+        };
+        let fallback = Table {
+            ids: Ids::Strings(
+                (0..920_000).map(fallback).collect(),
+                (0..920_000).map(|i| fallback(i ^ 1)).collect(),
+            ),
+            weight: None,
+            time: None,
+            kind: None,
+            optional: false,
+        };
+        files.push((
+            "dictionary, then plain pages of 1.5 MB".to_owned(),
+            fallback.write(&Writing {
+                dictionary: true,
+                dictionary_bytes: 64 << 10,
+                page_bytes: 1_500_000,
+                ..Writing::default()
+            }),
+            ParquetOptions::default(),
+        ));
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parquet");
+        for name in [
+            "duckdb-zstd.parquet",
+            "polars-zstd.parquet",
+            "pyarrow-zstd-v2.parquet",
+            "duckdb-strings-v2.parquet",
+        ] {
             let options = ParquetOptions {
-                weight: table.weight.as_ref().map(|_| ColumnSelector::from("w")),
-                time: table.time.as_ref().map(|_| ColumnSelector::from("t")),
-                kind: table.kind.as_ref().map(|_| ColumnSelector::from("k")),
+                source: Some(ColumnSelector::from("src")),
+                target: Some(ColumnSelector::from("dst")),
+                weight: Some(ColumnSelector::from("w")),
+                time: Some(ColumnSelector::from("t")),
+                kind: Some(ColumnSelector::from("name")),
                 on_invalid: OnInvalid::Skip,
                 ..ParquetOptions::default()
             };
             files.push((
-                format!("{compression:?} v2 {v2} dictionary {dictionary} delta {delta}"),
-                table.write(&writing),
+                name.to_owned(),
+                std::fs::read(dir.join(name)).unwrap(),
                 options,
             ));
         }
-    }
-    // Pages of 40,000 strings in `DELTA_BYTE_ARRAY`: the lengths of a page's values, which
-    // the decoder reads at once, are most of what it holds.
-    files.push((
-        "delta, pages of 40,000 strings".to_owned(),
-        strings.write(&Writing {
-            delta: true,
-            dictionary: false,
-            rows_per_page: 40_000,
-            rows_per_group: 50_000,
-            ..Writing::default()
-        }),
-        ParquetOptions {
-            weight: Some(ColumnSelector::from("w")),
-            time: Some(ColumnSelector::from("t")),
-            kind: Some(ColumnSelector::from("k")),
-            on_invalid: OnInvalid::Skip,
-            ..ParquetOptions::default()
-        },
-    ));
-    // 700,000 ids from 4,000 keys, a dictionary page of 48 KB and indices of 12 bits in
-    // a page of 1.05 MB; then distinct ids, past the dictionary's 64 KiB, in plain pages
-    // of 1.5 MB.
-    let fallback = |i: u64| {
-        Some(if i < 700_000 {
-            format!("k{:07}", splitmix(i) % 4000).into_bytes()
-        } else {
-            format!("u{i:011}").into_bytes()
-        })
-    };
-    let fallback = Table {
-        ids: Ids::Strings(
-            (0..920_000).map(fallback).collect(),
-            (0..920_000).map(|i| fallback(i ^ 1)).collect(),
-        ),
-        weight: None,
-        time: None,
-        kind: None,
-        optional: false,
-    };
-    files.push((
-        "dictionary, then plain pages of 1.5 MB".to_owned(),
-        fallback.write(&Writing {
-            dictionary: true,
-            dictionary_bytes: 64 << 10,
-            page_bytes: 1_500_000,
-            ..Writing::default()
-        }),
-        ParquetOptions::default(),
-    ));
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parquet");
-    for name in [
-        "duckdb-zstd.parquet",
-        "polars-zstd.parquet",
-        "pyarrow-zstd-v2.parquet",
-        "duckdb-strings-v2.parquet",
-    ] {
-        let options = ParquetOptions {
-            source: Some(ColumnSelector::from("src")),
-            target: Some(ColumnSelector::from("dst")),
-            weight: Some(ColumnSelector::from("w")),
-            time: Some(ColumnSelector::from("t")),
-            kind: Some(ColumnSelector::from("name")),
-            on_invalid: OnInvalid::Skip,
-            ..ParquetOptions::default()
-        };
-        files.push((
-            name.to_owned(),
-            std::fs::read(dir.join(name)).unwrap(),
-            options,
-        ));
-    }
-    for (name, bytes, options) in files {
-        let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
-        let memory = Memory::from(ledger.clone());
-        let source = MemorySource::new(bytes);
-        counting::start();
-        let reader = ParquetReader::open(source, &options, &memory).unwrap();
-        let rows = reader.read(&memory, Batch::len).unwrap().summary.rows;
-        let phases = counting::untracked_by_phase();
-        #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
-        {
-            eprintln!(
-                "{name}: {rows} rows, ledger peak {} B, beyond it {phases:?}",
-                ledger.budget().peak()
+        for (name, bytes, options) in files {
+            let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+            let memory = Memory::from(ledger.clone());
+            let source = MemorySource::new(bytes);
+            counting::start();
+            let reader = ParquetReader::open(source, &options, &memory).unwrap();
+            let rows = reader.read(&memory, Batch::len).unwrap().summary.rows;
+            let phases = counting::untracked_by_phase();
+            #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
+            {
+                eprintln!(
+                    "{name}: {rows} rows, ledger peak {} B, beyond it {phases:?}",
+                    ledger.budget().peak()
+                );
+            }
+            assert!(rows > 0);
+            assert!(
+                phases.iter().all(|p| p.1 <= UNRESERVED),
+                "{name}: beyond the ledger {phases:?}"
             );
+            drop(reader);
+            assert_eq!(ledger.budget().used(), 0, "{name}");
         }
-        assert!(rows > 0);
-        assert!(
-            phases.iter().all(|p| p.1 <= UNRESERVED),
-            "{name}: beyond the ledger {phases:?}"
-        );
-        drop(reader);
-        assert_eq!(ledger.budget().used(), 0, "{name}");
-    }
+    });
 }
 
 /// A build at the least its cut names holds no heap beyond its ledger: the plan of what
@@ -1574,7 +1559,6 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
     if cfg!(miri) {
         return;
     }
-    let _measuring = MEASURING.lock().unwrap();
     for (text_keys, directed, threads) in [(false, false, 1), (true, true, 4), (false, true, 2)] {
         let build_case = Build {
             text: text_keys,
@@ -1590,10 +1574,9 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
             chunk: 0,
         };
         let text = edge_list(&build_case);
-        let pool = std::num::NonZeroUsize::new(threads).unwrap();
+        let pool = NonZeroUsize::new(threads).unwrap();
         let run = |ledger: Option<u64>| {
-            everygraph_core::par::with_threads(pool, || {
-                warm_up(threads);
+            counting::scope(pool, || {
                 let reader =
                     TextReader::open(MemorySource::new(text.as_bytes()), &TextOptions::default())
                         .unwrap();
@@ -1627,7 +1610,6 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
                     least.least.get().copied(),
                 )
             })
-            .unwrap()
         };
         let (_, _, least) = run(None);
         let least = least.expect("the build reached its cut");

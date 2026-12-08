@@ -8,8 +8,8 @@
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use everygraph_core::{Memory, Pages, par};
@@ -94,36 +94,15 @@ fn signed(bytes: u64) -> i64 {
     i64::try_from(bytes).unwrap_or(i64::MAX)
 }
 
-static ONE: Mutex<()> = Mutex::new(());
-
-/// Runs a test's work `f` alone, on a pool of [`THREADS`] threads that have all started
-/// ([`alone_on`]).
+/// Runs a test's work `f` alone, in a [`scope`](counting::scope) of [`THREADS`]
+/// threads: only its threads count, and they have all started (a thread allocates its
+/// state, its queue and its thread-local data, when it first runs).
 ///
 /// # Panics
 ///
 /// If the pool cannot be made.
 pub fn alone<R: Send>(f: impl FnOnce() -> R + Send) -> R {
-    alone_on(THREADS, f)
-}
-
-/// Runs a test's work `f` alone, on a pool of `threads` threads that have all started.
-///
-/// Alone: the counters are global, so nothing else may allocate while a run is
-/// measured, and the tests of a binary run on several threads under `cargo test`.
-/// Started: a thread allocates its state (its queue, its thread-local data) when it
-/// first runs, and a measurement during which threads start counts that against the
-/// operation, more or less of it as the threads are fast or slow to start.
-///
-/// # Panics
-///
-/// If the pool cannot be made.
-pub fn alone_on<R: Send>(threads: NonZeroUsize, f: impl FnOnce() -> R + Send) -> R {
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    par::with_threads(threads, || {
-        warm_up(threads.get());
-        f()
-    })
-    .expect("a pool of threads")
+    counting::scope(THREADS, f)
 }
 
 /// Lets each of the `threads` threads of the current pool run a task: each task waits
