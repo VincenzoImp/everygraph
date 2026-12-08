@@ -2733,20 +2733,73 @@ fn the_way_on_one_thread_at_a_cut_passes_the_checkpoints_before_it() {
         Before,
         Completes,
     }
-    for (nodes, text_keys, block, cores, transposed, smallest, below) in [
+    for ((rows, nodes), text_keys, block, cores, transposed, smallest, below) in [
         // The cut binds on one thread too.
-        (2_000, false, 4 << 20, 2, false, true, Below::Cut),
-        (260_000, true, 4 << 20, 8, false, true, Below::Cut),
+        ((140_000, 2_000), false, 4 << 20, 2, false, true, Below::Cut),
+        (
+            (140_000, 260_000),
+            true,
+            4 << 20,
+            8,
+            false,
+            true,
+            Below::Cut,
+        ),
         // The admission, then the identifiers, bind on one thread.
-        (40_000, false, 4_096, 8, false, true, Below::Before),
-        (40_000, true, 4_096, 8, false, true, Below::Before),
+        (
+            (140_000, 40_000),
+            false,
+            4_096,
+            8,
+            false,
+            true,
+            Below::Before,
+        ),
+        (
+            (140_000, 40_000),
+            true,
+            4_096,
+            8,
+            false,
+            true,
+            Below::Before,
+        ),
+        // The identifiers' stage is the largest on one thread, below the way: the
+        // dictionary's working set is not what binds.
+        (
+            (160_539, 269_269),
+            true,
+            38_948,
+            5,
+            false,
+            true,
+            Below::Before,
+        ),
         // The dictionary's working set; the budget given at the transposition's cut.
-        (260_000, true, 4_096, 8, false, false, Below::Completes),
-        (2_000, false, 4_096, 8, true, false, Below::Completes),
+        (
+            (140_000, 260_000),
+            true,
+            4_096,
+            8,
+            false,
+            false,
+            Below::Completes,
+        ),
+        (
+            (140_000, 2_000),
+            false,
+            4_096,
+            8,
+            true,
+            false,
+            Below::Completes,
+        ),
     ] {
-        let (text, mut input) = build_keys(140_000, nodes, block, transposed, text_keys);
+        let (text, mut input) = build_keys(rows, nodes, block, transposed, text_keys);
         input.options.in_adjacency = transposed;
-        let what = format!("{nodes} nodes, text: {text_keys}, blocks of {block}, {cores} threads");
+        let what = format!(
+            "{rows} rows of {nodes} nodes, text: {text_keys}, blocks of {block}, {cores} threads"
+        );
         // From the least the build is admitted in, the budgets its checkpoints name up
         // to the first refusal that names one thread apart.
         let mut budget = admitted_least(&input, cores);

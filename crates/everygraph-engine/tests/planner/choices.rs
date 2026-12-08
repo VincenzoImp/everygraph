@@ -95,12 +95,26 @@ fn threads_are_the_physical_cores_and_fewer_for_a_small_graph() {
     assert_eq!(plan(asked).threads(), threads(4));
 }
 
-#[test]
-fn advice_is_random_only_for_random_access_over_its_budget() {
-    assert_eq!(advice(true, Regime::Mapped, 10, 9), AccessHint::Random);
-    assert_eq!(advice(true, Regime::Mapped, 9, 9), AccessHint::Normal);
-    assert_eq!(advice(false, Regime::Mapped, 10, 9), AccessHint::Normal);
-    assert_eq!(advice(true, Regime::InMemory, 10, 9), AccessHint::WillNeed);
+proptest! {
+    /// The advice of a phase (ADR 0029), for every regime and on each side of its room:
+    /// a graph in memory is warmed, a stream reads in order, and a mapped phase is random
+    /// only when it reads at random and its working set is above the room.
+    #[test]
+    fn advice_is_random_only_for_random_access_over_its_budget(
+        random: bool,
+        regime in prop_oneof![Just(Regime::InMemory), Just(Regime::Mapped), Just(Regime::Streamed)],
+        room in prop_oneof![Just(0_u64), Just(u64::MAX - 1), any::<u64>()],
+        apart in -2_i64..=2,
+    ) {
+        let working_set = room.saturating_add_signed(apart);
+        let expected = match regime {
+            Regime::InMemory => AccessHint::WillNeed,
+            Regime::Streamed => AccessHint::Sequential,
+            _ if random && working_set > room => AccessHint::Random,
+            _ => AccessHint::Normal,
+        };
+        prop_assert_eq!(advice(random, regime, working_set, room), expected);
+    }
 }
 
 /// Where the system gives no memory figure, the budget stands for the memory the page
