@@ -13,7 +13,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod support;
@@ -827,7 +827,7 @@ fn scatter_returns_the_first_error_of_the_emitter() {
         thread_local! {
             static STARTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         }
-        let second = AtomicBool::new(false);
+        let second = std::sync::atomic::AtomicBool::new(false);
         let mut out = [0_u8; 0];
         let emit = |block: usize, _: &mut Sink<'_, &mut [u8]>| {
             if block == 0 {
