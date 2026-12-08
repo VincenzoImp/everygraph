@@ -324,7 +324,10 @@ fn results_on_a_disjoint_union() {
             // The other part's start decays by α per iteration, to the stopping rule.
             assert!(joint[300..].iter().all(|&x| x < 1e-12));
         }
-        let (ta, tu) = (traversals(&a, 4, Read::Plain), traversals(&u, 4, Read::Spread));
+        let (ta, tu) = (
+            traversals(&a, 4, Read::Plain),
+            traversals(&u, 4, Read::Spread),
+        );
         assert_eq!(tu.depth[..300], ta.depth[..]);
         assert!(tu.depth[300..].iter().all(|&d| d == UNREACHED));
         assert_eq!(
@@ -641,7 +644,11 @@ fn refusals() {
                 personalize: Some(seeds),
                 ..PageRank::default()
             };
-            cases.push((format!("pagerank, seeds {seeds:?}"), rank(None, &s, &p), argument));
+            cases.push((
+                format!("pagerank, seeds {seeds:?}"),
+                rank(None, &s, &p),
+                argument,
+            ));
         }
         for tol in [f64::NAN, -1e-9] {
             let p = PageRank {

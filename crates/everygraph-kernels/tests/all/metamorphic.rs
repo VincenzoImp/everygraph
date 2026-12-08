@@ -25,9 +25,9 @@ use everygraph_kernels::degrees::{Loop, degrees};
 use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
 use everygraph_kernels::kcore::kcore;
 use everygraph_oracle::projection::Projection;
+use everygraph_oracle::rng::SplitMix64;
 use everygraph_oracle::strategies::arb_undirected_graph;
 use proptest::prelude::*;
-use everygraph_oracle::rng::SplitMix64;
 
 /// Symmetric lists, sorted, with a node's own entry where it has a kept loop.
 #[derive(Clone, Debug)]

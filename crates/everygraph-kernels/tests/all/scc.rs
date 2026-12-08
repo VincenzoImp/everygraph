@@ -28,8 +28,8 @@ use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Raw, Settings, So
 use everygraph_kernels::scc::scc;
 use everygraph_oracle::projection::Adjacency as Analytic;
 use everygraph_oracle::reference;
-use proptest::prelude::*;
 use everygraph_oracle::rng::SplitMix64;
+use proptest::prelude::*;
 
 /// A directed graph as its arcs; repeats and loops allowed.
 #[derive(Clone, Debug)]
