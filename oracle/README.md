@@ -128,9 +128,9 @@ target/release/everygraph-oracle golden --dir oracle/golden --data-root ROOT   #
 **What runs where.**
 
 - **CI**, job `gate (oracle)` of `.github/workflows/ci.yml`, which runs `run-ci.sh` in two
-  parallel parts (`ORACLE_PART=corpus`, and `ORACLE_PART=seeded`: the seeded bugs and the
-  three planner tests that take the whole CI corpus in release; the other planner tests
-  run in the job `gate (tests)`):
+  parallel parts (`ORACLE_PART=corpus`, and `ORACLE_PART=seeded`: the seeded bugs; the
+  planner's tests on the CI corpus run in the job `gate (tests)`, on the part of the
+  corpus that `EVERYGRAPH_TIER` sets):
   - the CI corpus through the Python references, the in-process references, the toy and
     the seeded bugs;
   - the semantics probe;

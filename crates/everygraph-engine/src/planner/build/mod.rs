@@ -146,8 +146,7 @@ pub fn build(
         (Some((bytes, _)), _) => bytes,
         (None, Some(m)) => m.default_budget(first.get()),
         // Where the system reports no memory figure, the default is the least the build
-        // needs on its threads. The command line asks for its own default there until
-        // the cut decides the build (`f1-08-cli-planner`).
+        // needs on its threads: it is admitted there, and its cut decides it.
         (None, None) => least(input, machine, request, first).peak_bytes(),
     };
     let budget = request.room.map_or(budget, |room| budget.min(room));

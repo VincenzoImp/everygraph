@@ -14,6 +14,7 @@ labels: type:feature, area:engine, P1, risk:medium, size:M
 **Design.** Neo4j GDS estimates memory per algorithm from node and relationship counts and refuses before running; ours is the same, exact where possible.
 
 **Scope**
+- [ ] `Cost::lists` counts `readers` with an in-lists factor no plan reads (only `streamed` reads it, and a call with in-lists never streams): drop the factor or stream such calls (review of PR #816)
 - [ ] Reserve, or remove, each allocation above; a pool's thread stacks counted once per pool.
 - [x] `components::number` in memory that does not grow with the component count (PR #596: `components.rs::number` writes the roots and the size counts into the numbers' array; its holder is exact, `exact_holders_equal_what_runs_reserve`).
 - [x] k-core's buckets and frontiers bounded by what they hold together, not each by every node (PRs #595, #662 and #706: `kcore/entry.rs` has one exact holder, "degrees, cores, frontier and buckets", `8n + (Buckets::NODE_SETS + 3) · node_set`).

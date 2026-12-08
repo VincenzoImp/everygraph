@@ -43,16 +43,16 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
     // The plan of a build, admitted or refused before any work, on integer and text
     // identifiers: its holders are its own, its basis is the sample's, and it reads no
     // graph file.
-    for (directed, prefix, budget) in [
-        (false, "", 1 << 30),
-        (true, "n", 1 << 30),
-        (true, "", 40 << 20),
-        (false, "n", 1 << 20),
+    for (directed, text_keys, budget) in [
+        (false, false, 1 << 30),
+        (true, true, 1 << 30),
+        (true, false, 40 << 20),
+        (false, true, 1 << 20),
     ] {
         use everygraph_ingest::build::DirectedFrom;
         use everygraph_ingest::hooks::open_with_chunk;
         use everygraph_ingest::text::TextOptions;
-        let (text, input) = build_keys(5_000, 1_000, 4_096, directed, prefix);
+        let (text, input) = build_keys(5_000, 1_000, 4_096, directed, text_keys);
         let reader =
             open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), 4_096).unwrap();
         let site = planner::BuildSite {
@@ -106,7 +106,7 @@ fn plans_and_refusals_are_valid_against_the_closed_schemas() {
         assert!(regime["read_mode"].is_null() && regime["read_mode_because"].is_null());
         assert_eq!(regime["resident_share"], 0);
         assert_eq!(doc["detected"]["edges"]["directed"], directed);
-        let kind = if prefix.is_empty() { "integer" } else { "text" };
+        let kind = if text_keys { "text" } else { "integer" };
         assert_eq!(doc["detected"]["ids"]["kind"], kind);
         assert_eq!(doc["fits"], budget == 1 << 30, "{doc}");
     }

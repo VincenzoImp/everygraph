@@ -402,7 +402,7 @@ pub enum Op {
         /// Whether the graph is directed, with an in-adjacency.
         directed: bool,
     },
-    /// The identifier dictionary of the edge list's keys (#34).
+    /// The identifier dictionary of the edge list's keys.
     Dictionary,
     /// A kernel over the graph file.
     Kernel(Kernel, Regime),
