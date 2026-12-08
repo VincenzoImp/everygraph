@@ -23,13 +23,14 @@
 # tested tree, or the script stops and runs the gate on origin/dev. Red: a batch is
 # tested again as halves, so that only the failing pull requests stay out.
 #
-# EVERYGRAPH_MERGE_WT      the kept worktree (default /home/tux/graphlab/merge-wt)
+# EVERYGRAPH_MERGE_WT      the kept worktree (default merge-wt beside $EVERYGRAPH_DATA)
 # EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh merge,
 #                          with --oracle when the batch changes a file under crates/)
 # EVERYGRAPH_LOCK_WAIT     seconds that --lock waits for the lock (default 3600)
 #
-# The gate runs under systemd-run with MemoryMax=16G, and its test steps take the host's
-# test lock of tools/gate.sh, as every other gate of the host does. Logs go to
+# The gate runs under systemd-run with MemoryMax=16G, on the cores of the host lock's
+# class `gate`, and its test steps take that class's lock, as every other gate of the
+# host does (tools/host_lock.sh). Logs go to
 # <common git dir>/everygraph-merge-logs/. The last line is one of
 #   merge: merged N... | merge: tested N... (dry run)    then any of
 #   red N log=PATH | conflict N... | refused N...
@@ -82,7 +83,7 @@ fi
 exec 9>>"$lockfile"
 flock -n 9 || { echo "merge: busy"; exit 75; }
 
-wt=${EVERYGRAPH_MERGE_WT:-/home/tux/graphlab/merge-wt}
+wt=${EVERYGRAPH_MERGE_WT:-$(dirname "${EVERYGRAPH_DATA:?set EVERYGRAPH_MERGE_WT or EVERYGRAPH_DATA}")/merge-wt}
 read -ra gate <<<"${EVERYGRAPH_MERGE_GATE:-tools/gate.sh merge}"
 scope=()
 command -v systemd-run >/dev/null && scope=(systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0)

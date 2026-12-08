@@ -4,7 +4,11 @@
 # The local gate: the Linux x86_64 checks of CI's `ci-ok`, in one list.
 #
 #   tools/gate.sh fast        fmt, the commands of the lint job, the Windows-target clippy,
-#                             the nested crates: before every push (tools/hooks/pre-push)
+#                             the nested crates, the host-path check: before every push
+#                             (tools/hooks/pre-push)
+#   tools/gate.sh changed     the tests (nextest, EVERYGRAPH_TIER=pr) of the packages that
+#                             differ from origin/dev ($EVERYGRAPH_BASE) and of those that
+#                             depend on them (tools/changed_crates.py): before a pull request
 #   tools/gate.sh merge [--miri] [--oracle] [--only NAME[,NAME...]]
 #                             `fast` and the steps that catch a broken build or a wrong
 #                             result: the tests, the doctests, the golden transcripts, the
@@ -29,11 +33,14 @@
 # records its tree with tools/green_tree.sh (flags `merge` or `merge+full`, then `+miri`,
 # `+oracle`); tools/merge.sh then skips the gate on that tree.
 #
-# The test steps that use every core (nextest, the doctests, MSRV) take the host's lock of
-# tools/host_lock.sh, which every gate of this user takes, from any worktree,
-# tools/merge.sh's included, and tools/mutants.sh: runs at once take turns instead of each
-# taking every core. `fast` takes no lock. The oracle and the Python package do not take
-# it: they use a few cores at a time, and other steps fill the rest.
+# `merge`, `full` and `changed` run on the half of the cores of the host lock's class `gate`
+# (tools/host_lock.sh), so a long run (a mutant run, the nightly sizes) on the other half
+# never holds them up. Their test steps that use the whole half (nextest, the doctests,
+# MSRV) take the class's lock, which every gate of this user takes, from any worktree,
+# tools/merge.sh's included: gates at once take turns. `fast` takes no lock and keeps every
+# core. The oracle and the Python package do not take it: they use a few cores at a time,
+# and other steps fill the rest. Inside a long run (tools/longrun.sh) the gate takes the
+# class `long` instead, which that run already holds.
 #
 # The steps run in lanes: the steps of one lane one after the other, in the order of the
 # list, and the lanes at once. A step's lane is its first job, except lane `tests`. It
@@ -44,7 +51,8 @@
 # parts, as CI splits them, have a lane each. The fuzz replay builds in one of its own too:
 # it shares no build with the other steps, and so does not wait for their cargo locks.
 # Every cargo of the gate takes its jobs from one jobserver of $CARGO_BUILD_JOBS tokens
-# (default: one per core), so steps at once compile on no more cores than one step alone.
+# (default and most: one per core it may use), so steps at once compile on no more cores
+# than one step alone.
 # The messages and the log keep the order of the list: the lines of a step come once it
 # and every step before it have ended.
 #
@@ -55,9 +63,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { echo "usage: tools/gate.sh fast | merge | full [--miri] [--oracle] [--only NAME[,NAME...]] | list" >&2; exit 2; }
+usage() { echo "usage: tools/gate.sh fast | changed | merge | full [--miri] [--oracle] [--only NAME[,NAME...]] | list" >&2; exit 2; }
 mode=${1:-}; [ $# -gt 0 ] && shift
-case $mode in fast | merge | full | list) ;; *) usage ;; esac
+case $mode in fast | changed | merge | full | list) ;; *) usage ;; esac
 miri=0 oracle=0 only=""
 while [ $# -gt 0 ]; do
   case $1 in
@@ -68,6 +76,14 @@ while [ $# -gt 0 ]; do
   shift
 done
 . tools/host_lock.sh
+class=${EVERYGRAPH_HOST_CLASS:-gate}
+[ "$mode" = fast ] || [ "$mode" = list ] || host_pin "$class"
+# The arguments of the step `changed`: `-p NAME` for each package, or `--workspace`.
+changed=()
+if [ "$mode" = changed ]; then
+  packages=$(python3 tools/changed_crates.py "${EVERYGRAPH_BASE:-origin/dev}")
+  read -ra changed <<<"${packages//$'\n'/ }"
+fi
 
 # A condition of a step: status 0 and no output runs it. A reason on the output skips it
 # and lists it as skipped; a failure with no output leaves it out as not needed.
@@ -76,10 +92,11 @@ i686_libc() {
     echo "no 32-bit C runtime (gcc-multilib)"
 }
 msrv_differs() { [ "$(rustc +1.100 -V)" != "$(rustc -V)" ]; }
+no_changed_crate() { [ ${#changed[@]} -gt 0 ] || echo "no package differs from ${EVERYGRAPH_BASE:-origin/dev}"; }
 
 pass=0 failed=() skipped=()
 tree=""
-[ "$mode" = fast ] || [ "$mode" = list ] || [ -n "$only" ] || tree=$(tools/green_tree.sh tree)
+[ "$mode" = fast ] || [ "$mode" = changed ] || [ "$mode" = list ] || [ -n "$only" ] || tree=$(tools/green_tree.sh tree)
 lanes=() lane_pids=()
 if [ "$mode" != list ]; then
   log=${EVERYGRAPH_GATE_LOG:-}
@@ -100,7 +117,9 @@ if [ "$mode" != list ]; then
   trap stop EXIT
   trap 'exit 130' INT TERM
   # The jobserver: cargo and rustc take a token for each job past their first.
-  jobs=$(nproc); [[ ${CARGO_BUILD_JOBS:-} =~ ^[1-9][0-9]*$ ]] && jobs=$CARGO_BUILD_JOBS
+  jobs=$(nproc)
+  [[ ${CARGO_BUILD_JOBS:-} =~ ^[1-9][0-9]*$ ]] && [ "$CARGO_BUILD_JOBS" -lt "$jobs" ] && jobs=$CARGO_BUILD_JOBS
+  export CARGO_BUILD_JOBS=$jobs
   mkfifo "$dir/jobserver"; exec 7<>"$dir/jobserver"
   head -c $((jobs - 1)) /dev/zero | tr '\0' + >&7
   export MAKEFLAGS="-j$jobs --jobserver-auth=fifo:$dir/jobserver"
@@ -111,12 +130,12 @@ run_step() {
   local name=$1 lock=$2 t0 status=0 env=(); shift 2
   # A step under the lock does not take it again (a nested flock deadlocks), and its
   # children do not inherit it: a daemon it starts (the sccache server) would keep it.
-  if [ "$lock" = 1 ] && [ "${EVERYGRAPH_GATE_LOCKED:-}" != 1 ]; then
-    if ! take_host_lock "[gate] $name" "step $name of the gate"; then
-      echo "[gate] $name FAILED: no test lock" >"$dir/$name.msg"; echo 1 >"$dir/$name.status"
+  if [ "$lock" = 1 ]; then
+    if ! take_host_lock "$class" "[gate] $name" "step $name of the gate"; then
+      echo "[gate] $name FAILED: no $class lock" >"$dir/$name.msg"; echo 1 >"$dir/$name.status"
       return 0
     fi
-    env=(env EVERYGRAPH_GATE_LOCKED=1)
+    [ "$host_lock_taken" = 0 ] || env=(env EVERYGRAPH_LOCK_HELD="$class")
   fi
   t0=$SECONDS
   "${env[@]}" "$@" 7>&- 8>&- </dev/null >"$dir/$name.out" 2>&1 || status=$?
@@ -139,7 +158,7 @@ s() {
   if [[ $1 == if:* ]]; then cond=${1#if:}; shift; fi
   if [ "$1" = locked ]; then lock=1; shift; fi
   case $job in
-    test,build | doctests | readers | fuzz-release | msrv | sanitizers | miri-core) lane=tests ;;
+    test,build | gate,test | doctests | readers | fuzz-release | msrv | sanitizers | miri-core) lane=tests ;;
     oracle) lane=$name ;;
     *) lane=${job%%,*} ;;
   esac
@@ -148,8 +167,11 @@ s() {
     run) [ "$lane" = "$run_lane" ] && [ -n "${chosen[$name]:-}" ] || return 0
       run_step "$name" $lock "$@"; return ;;
   esac
+  [ "$mode" != changed ] || [ "$tier" = changed ] || return 0
   case $tier in
-    fast) ;; merge) [ "$mode" != fast ] || return 0 ;; full) [ "$mode" = full ] || return 0 ;;
+    fast) ;; changed) [ "$mode" = changed ] || return 0 ;;
+    merge) [ "$mode" = merge ] || [ "$mode" = full ] || return 0 ;;
+    full) [ "$mode" = full ] || return 0 ;;
     miri) [ $miri = 1 ] || [ -n "$only" ] || return 0 ;;
     oracle) [ $oracle = 1 ] || [ -n "$only" ] || return 0 ;;
   esac
@@ -181,6 +203,7 @@ s fast lint clippy-engine-i686 cargo clippy -p everygraph-engine --target i686-u
 s fast lint portability python3 tools/check_core_portability.py
 s fast lint lint-lists python3 tools/lints.py --check
 s fast lint deny cargo deny --locked check
+s fast lint host-paths python3 tools/check_host_paths.py
 s fast lint machete cargo machete crates tools bench/references
 s fast lint doc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 # The lint job's check that the nested lock files are current: check_nested_crates.sh
@@ -192,6 +215,7 @@ s merge gate gate-coverage python3 tools/check_gate_coverage.py
 s merge gate merge-test tools/test_merge.sh
 s merge gate start-test tools/test_start.sh
 s merge gate gate-test tools/test_gate.sh
+s merge gate longrun-test tools/test_longrun.sh
 s full docs docs-adrs python3 docs/tools/check_adrs.py
 s full docs docs-drift python3 docs/tools/check_drift.py
 s full docs docs-drift-tests python3 docs/tools/test_check_drift.py
@@ -203,6 +227,8 @@ s full docs plan-publish python3 plan/publish.py VincenzoImp/everygraph --dry-ru
 s full docs design-build python3 design/system/tools/build.py --check
 s full docs design-measure node design/system/tools/measure.mjs
 s full docs design-colours python3 design/system/tools/lint_colours.py
+s changed gate,test changed if:no_changed_crate locked env EVERYGRAPH_TIER=pr \
+  cargo nextest run --locked --no-tests=warn "${changed[@]}"
 s merge test,build nextest locked cargo nextest run --workspace --locked
 s merge doctests doctest locked cargo test --workspace --doc --locked
 s merge doctests test-core-nodefault cargo test -p everygraph-core --no-default-features --locked
@@ -241,19 +267,19 @@ s miri sanitizers miri-io-allocation cargo "+$nightly" miri test -p everygraph-i
 s miri sanitizers miri-io-pages-lib cargo "+$nightly" miri test -p everygraph-io --lib --locked pages::
 s miri sanitizers miri-io-pages cargo "+$nightly" miri test -p everygraph-io --test pages --locked
 s miri sanitizers miri-io-page-blocks cargo "+$nightly" miri test -p everygraph-io --test page_blocks --locked
-s miri sanitizers miri-codec-scalar cargo "+$nightly" miri nextest run -p everygraph-format --locked --lib --test adjacency --test adjacency_index -E 'binary(adjacency) | binary(adjacency_index) | test(/^adjacency::/)'
-s miri sanitizers miri-codec-ssse3 env RUSTFLAGS="-C target-feature=+ssse3" cargo "+$nightly" miri nextest run -p everygraph-format --locked --test adjacency
-s miri sanitizers miri-ingest-heap env MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-disable-isolation -Zmiri-ignore-leaks" cargo "+$nightly" miri nextest run -p everygraph-ingest --test heap_peak --locked
-s miri sanitizers miri-fill env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --test node_array --locked
-s miri sanitizers miri-edge-map env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-kernels --lib --locked -E 'test(/^edge_map::/)'
-s miri sanitizers miri-memtest env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-memtest --test counting --test readers --locked
+s miri sanitizers miri-codec-scalar env NEXTEST_PROFILE=miri-local cargo "+$nightly" miri nextest run -p everygraph-format --locked --lib --test adjacency --test adjacency_index -E 'binary(adjacency) | binary(adjacency_index) | test(/^adjacency::/)'
+s miri sanitizers miri-codec-ssse3 env NEXTEST_PROFILE=miri-local RUSTFLAGS="-C target-feature=+ssse3" cargo "+$nightly" miri nextest run -p everygraph-format --locked --test adjacency
+s miri sanitizers miri-ingest-heap env NEXTEST_PROFILE=miri-local MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-disable-isolation -Zmiri-ignore-leaks" cargo "+$nightly" miri nextest run -p everygraph-ingest --test heap_peak --locked
+s miri sanitizers miri-fill env NEXTEST_PROFILE=miri-local MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --test node_array --locked
+s miri sanitizers miri-edge-map env NEXTEST_PROFILE=miri-local MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-kernels --lib --locked -E 'test(/^edge_map::/)'
+s miri sanitizers miri-memtest env NEXTEST_PROFILE=miri-local MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-memtest --test counting --test readers --locked
 s miri sanitizers kernels-doc-nightly cargo "+$nightly" test -p everygraph-kernels --doc --locked
 s miri sanitizers tsan python3 tools/check_tsan.py
-s miri miri-core miri-core-nodefault cargo "+$nightly" miri nextest run -p everygraph-core --no-default-features --locked -E 'not test(full_size)'
+s miri miri-core miri-core-nodefault env NEXTEST_PROFILE=miri-local cargo "+$nightly" miri nextest run -p everygraph-core --no-default-features --locked -E 'not test(full_size)'
 s miri miri-core miri-core-nodefault-doc cargo "+$nightly" miri test -p everygraph-core --no-default-features --locked --doc
-s miri miri-core miri-core-i686 cargo "+$nightly" miri nextest run -p everygraph-core --no-default-features --target i686-unknown-linux-gnu --locked -E 'not test(full_size)'
+s miri miri-core miri-core-i686 env NEXTEST_PROFILE=miri-local cargo "+$nightly" miri nextest run -p everygraph-core --no-default-features --target i686-unknown-linux-gnu --locked -E 'not test(full_size)'
 s miri miri-core miri-core-i686-doc cargo "+$nightly" miri test -p everygraph-core --no-default-features --target i686-unknown-linux-gnu --locked --doc
-s miri miri-core miri-core-rayon env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --locked -E 'not test(full_size)'
+s miri miri-core miri-core-rayon env NEXTEST_PROFILE=miri-local MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --locked -E 'not test(full_size)'
 s miri miri-core miri-core-rayon-doc env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri test -p everygraph-core --locked --doc
 
 s oracle oracle oracle env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=corpus oracle/run-ci.sh
