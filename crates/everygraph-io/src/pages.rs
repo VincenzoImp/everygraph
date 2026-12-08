@@ -583,28 +583,24 @@ pub(crate) mod sys {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(all(test, unix))]
+mod tests {
     use super::*;
-    #[cfg(unix)]
     use std::sync::atomic::AtomicBool;
 
-    /// Held by each test of the crate that maps blocks (here and in `heap`), so that
-    /// the counts move only with its own.
+    /// Held by each test here that maps blocks, so that the counts move only with its
+    /// own.
     static ALONE: Mutex<()> = Mutex::new(());
 
-    pub(crate) fn alone() -> MutexGuard<'static, ()> {
+    fn alone() -> MutexGuard<'static, ()> {
         ALONE.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    #[cfg(unix)]
     static WATCHING: AtomicBool = AtomicBool::new(false);
-    #[cfg(unix)]
     static HIGHEST: AtomicU64 = AtomicU64::new(0);
 
     /// Called by `sys::unmap` before each `munmap`: what an allocation on another thread
     /// would count at that moment.
-    #[cfg(unix)]
     pub(super) fn unmapping() {
         if WATCHING.load(Ordering::Relaxed) {
             HIGHEST.fetch_max(maps_in_use(), Ordering::Relaxed);
@@ -612,7 +608,6 @@ pub(crate) mod tests {
     }
 
     /// The highest count of maps in use seen while `run` unmaps.
-    #[cfg(unix)]
     fn highest_while(run: impl FnOnce()) -> u64 {
         HIGHEST.store(0, Ordering::Relaxed);
         WATCHING.store(true, Ordering::Relaxed);
@@ -626,7 +621,6 @@ pub(crate) mod tests {
     /// only once they have left the maps. The source of truth is the count when no unmap
     /// runs.
     #[test]
-    #[cfg(unix)]
     fn an_unmap_never_raises_the_maps_in_use() {
         let _alone = alone();
         let pages = PAGES.allocator();
@@ -666,7 +660,6 @@ pub(crate) mod tests {
     /// Maps of 2 MiB or more start on a 2 MiB boundary, where huge pages can back them;
     /// a block aligned to more than a page is not mapped and still aligned.
     #[test]
-    #[cfg(unix)]
     #[cfg_attr(miri, ignore = "Miri's maps are page-aligned only")]
     fn large_maps_are_aligned_for_huge_pages() {
         let _alone = alone();

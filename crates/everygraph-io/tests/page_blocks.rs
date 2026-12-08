@@ -21,10 +21,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
 
-use everygraph_core::{Budget, Memory, MemoryError, NodeArray, Pages, Rounding, ScratchPool};
+use everygraph_core::{Budget, Memory, MemoryError, NodeArray, Pages, Rounding};
 use everygraph_io::{Heap, LARGE_BLOCK, PAGES};
 
 /// Where huge pages can back a map: 2 MiB.
+#[cfg(unix)]
 const HUGE_PAGE: usize = 2 << 20;
 
 fn pages() -> &'static (dyn Allocator + Sync) {
@@ -95,6 +96,8 @@ fn growth_and_shrinking_cross_the_threshold() {
 #[cfg(unix)]
 #[cfg_attr(miri, ignore = "Miri's maps are page-aligned only")]
 fn the_core_containers_allocate_from_the_budget_s_pages() {
+    use everygraph_core::ScratchPool;
+
     let memory = Memory::from(Arc::new(Budget::unlimited().with_pages(PAGES)));
     assert_eq!(memory.pages().name(), PAGES.name());
     let ranks = NodeArray::try_from_fn(&memory, "ranks", 1 << 20, |_| 0_u32).unwrap();

@@ -174,6 +174,14 @@ pub fn config(cases: u32) -> ProptestConfig {
     }
 }
 
+/// [`config`] with `native` cases, or `miri` cases under Miri, which interprets every
+/// instruction. For the test crates that may not write `cfg(miri)` themselves
+/// (`everygraph-core`: `tools/check_core_portability.py`).
+#[must_use]
+pub fn config_with_miri(native: u32, miri: u32) -> ProptestConfig {
+    config(if cfg!(miri) { miri } else { native })
+}
+
 /// Where the failing cases are kept: beside the source file, which works for an
 /// integration test in `tests/` as well as for a unit test in `src/`.
 const FILE: FileFailurePersistence = FileFailurePersistence::WithSource("proptest-regressions");

@@ -17,9 +17,9 @@ pub fn budget(limit: u64) -> (Arc<Budget>, Memory) {
     (budget, memory)
 }
 
-/// Few cases under Miri, which interprets every instruction.
+/// The property tests' configuration: few cases under Miri.
 pub fn config() -> ProptestConfig {
-    everygraph_oracle::strategies::config(if cfg!(miri) { 4 } else { 256 })
+    everygraph_oracle::strategies::config_with_miri(256, 4)
 }
 
 /// Indexes from the oracle's generator, whose stream is fixed.
