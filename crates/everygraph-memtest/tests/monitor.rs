@@ -127,14 +127,16 @@ fn child() {
     let beyond = untracked(reserve - reserve / 2 + 64 * MIB);
     let held = Instant::now();
     let at = monitor.seen().steps;
-    let seen = until(&monitor, |s| s.first_drift.is_some());
+    // A step may read the process's memory while it is still being written, and under
+    // load the kernel's count of it lags (it is kept per processor): the size is
+    // checked at the step that sees it all, the time at the first step that sees any.
+    let seen = until(&monitor, |s| s.largest_drift >= 64 * MIB - 8 * MIB);
     let waited = held.elapsed();
     let first = seen.first_drift.unwrap();
     assert!(
         first <= at + 2,
-        "held after step {at}, seen at step {first}"
+        "held after step {at}, seen at step {first}: {seen:?}"
     );
-    assert!(seen.largest_drift >= 64 * MIB - 8 * MIB, "{seen:?}");
     // The kept blocks are unmapped; the written bytes wait for the drive as before.
     assert_eq!(seen.given_back, kept, "{seen:?}");
     assert_eq!(PAGES.kept(), written, "{seen:?}");
