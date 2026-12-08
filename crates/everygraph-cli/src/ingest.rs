@@ -8,7 +8,6 @@
 //! renamed (C-1): a stop at any moment leaves no `NAME.eg` that is not whole. The job
 //! keeps its finished phases, and the same command again continues from them (§ 5).
 
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
@@ -19,12 +18,12 @@ use std::time::Instant;
 use everygraph_core::{Budget, ByteSource, Memory, par, untracked};
 use everygraph_engine::planner;
 use everygraph_engine::run::run_json;
-use everygraph_format::container::{Container, Input, Provenance};
+use everygraph_format::container::{Container, Provenance};
+use everygraph_host::build::{self, PrepareError, Prepared};
 use everygraph_host::message::{self, PythonCall};
 use everygraph_host::render::{Event, MadeReport, Surface, render};
 use everygraph_ingest::build::{
-    self, BuildError, BuildOptions, BuildPhase, Duplicates, GraphOptions, Progress, Report,
-    SelfLoops,
+    BuildError, BuildOptions, BuildPhase, Duplicates, GraphOptions, Progress, Report, SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
 use everygraph_ingest::native::{
@@ -129,8 +128,6 @@ Short forms: -o for --out, -m for --memory, -t for --threads.
 fn run(args: &Args) -> Result<u8, Failure> {
     let started = Instant::now();
     let started_at = everygraph_io::now_ns();
-    let (source, input) =
-        native::open_input(&args.input).map_err(|e| failure::io("read", &args.input, &e))?;
     let options = TextOptions {
         source: args.source.as_deref().map(ColumnSelector::from),
         target: args.target.as_deref().map(ColumnSelector::from),
@@ -139,46 +136,45 @@ fn run(args: &Args) -> Result<u8, Failure> {
         ids: args.ids,
         ..TextOptions::default()
     };
-    let reader = TextReader::open(source, &options).map_err(|e| failure::text(&args.input, e))?;
-    let directed = build::infer_direction(reader.layout(), args.directed());
+    let prepared = build::prepare(
+        &args.input,
+        &options,
+        args.directed(),
+        args.self_loops,
+        args.duplicates,
+    )
+    .map_err(|e| match e {
+        PrepareError::Open(e) => failure::io("read", &args.input, &e),
+        PrepareError::Text(e) => failure::text(&args.input, e),
+    })?;
+    let reader = &prepared.reader;
     let output = args
         .common
         .out
         .clone()
         .unwrap_or_else(|| native::default_output(&args.input));
-    let graph = GraphOptions {
-        directed: directed.0,
-        self_loops: args.self_loops,
-        duplicates: args.duplicates,
-    };
-    let parameters = build::parameters(&graph, reader.layout());
     // A graph built from this input, unchanged, with these parameters is opened; anything
     // else in the way is refused unless `--overwrite` (`docs/api-sketch.md` § 2.7).
     if !args.common.overwrite {
-        match native::held(&output, &input, &parameters) {
+        match prepared.held(&output) {
             Held::Nothing => {}
-            Held::Same => return up_to_date(args, &output, &input, parameters, started),
+            Held::Same => return up_to_date(args, &output, &prepared, started),
             held => return Err(failure::output_exists(&output, held == Held::OtherGraph)),
         }
     }
-    let root = match &args.temp_dir {
-        Some(dir) => dir.clone(),
-        None => output
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
-    };
+    let root = build::scratch_root(args.temp_dir.as_deref(), &output);
     let machine = everygraph_host::machine(None);
-    let plan = IngestPlan::new(args, &reader, &machine, directed, (&output, &root))?;
+    let directed = (prepared.graph.directed, prepared.from);
+    let plan = IngestPlan::new(args, reader, &machine, directed, (&output, &root))?;
     if args.dry_run {
-        return Ok(dry_run(args, &reader, &plan, &output));
+        return Ok(dry_run(args, reader, &plan, &output));
     }
     let err = crate::render::stderr();
     if !plan.fits() {
         let _ = writeln!(
             io::stderr(),
             "{}",
-            plan.text(args, &reader, err, plan.long(args, &reader))
+            plan.text(args, reader, err, plan.long(args, reader))
         );
         return Err(plan.refusal(args));
     }
@@ -188,20 +184,17 @@ fn run(args: &Args) -> Result<u8, Failure> {
         planner::process_ledger(plan.budget(), everygraph_io::PAGES).map_err(|refused| {
             failure::process(plan.budget(), plan.machine_memory(), &refused, None)
         })?;
-    let (admitted, budget) = plan.build.admit(&ledger).map_err(|p| {
-        let refusal = p.refusal().expect("a plan that was not admitted");
-        failure::refused(refusal, PythonCall::Read(&call(args).python), &args.input)
+    let (admitted, budget) = build::admit(&plan.build, &ledger).map_err(|refused| {
+        let python = call(args).python;
+        failure::refused(&refused.refusal, PythonCall::Read(&python), &args.input)
     })?;
     let untracked = untracked::Measure::start();
     let threads = admitted.threads();
     let spec = Spec {
-        operation: "ingest",
-        input,
-        output: native::canonical(&output).display().to_string(),
-        parameters,
         call: call(args),
         budget_bytes: plan.budget(),
         threads: threads.get(),
+        ..prepared.spec(native::canonical(&output).display().to_string())
     };
     stop::handle().map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
     let lines = Lines::new(err.progress(args.common.plain()));
@@ -211,7 +204,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
         // Stopped while the kept work was checked: nothing changed.
         JobError::Stopped(left) => {
             let reason = stop::requested().unwrap_or(Reason::Interrupt);
-            let id = format!("{:016x}", spec.fingerprint() >> 64);
+            let id = build::job_id(&spec);
             let stop = Stop {
                 args,
                 output: &output,
@@ -222,11 +215,11 @@ fn run(args: &Args) -> Result<u8, Failure> {
             Failure::stopped(reason.status())
         }
     })?;
-    let long = plan.long(args, &reader);
+    let long = plan.long(args, reader);
     if long {
         old_scratch(&root, job.dir());
     }
-    let text = plan.text(args, &reader, err, long);
+    let text = plan.text(args, reader, err, long);
     let found = job.found();
     let headline = text.lines().next().unwrap_or_default();
     let since = found.stopped.map_or(0, seconds_since);
@@ -265,7 +258,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
         started,
         started_at,
         style: err,
-        graph,
+        graph: prepared.graph,
         job: &job,
         lines,
     };
@@ -274,14 +267,14 @@ fn run(args: &Args) -> Result<u8, Failure> {
     }
     let blocks = reader.blocks().map_err(|e| failure::text(&args.input, e))?;
     let written = if blocks.is_some() {
-        in_pool(threads, || run.write(&reader))
+        in_pool(threads, || run.write(reader))
     } else {
         // A compressed input is read once into a plain copy in the scratch directory.
         in_pool(threads, || {
             if !job.kept(BuildPhase::Reading) {
                 run.lines.begin(BuildPhase::Reading, None);
             }
-            let plain = job.plain(&reader, &options, &run.lines)?;
+            let plain = job.plain(reader, &options, &run.lines)?;
             run.write(&plain)
         })
     };
@@ -291,14 +284,13 @@ fn run(args: &Args) -> Result<u8, Failure> {
     }
 }
 
-/// Opens `output`, the graph a build of `input` with `parameters` would make, prints the
-/// notice of `docs/ux-contract.md` § 6.3 and, with `--json`, the file document of
-/// § 4.7 with every phase kept; returns the exit status.
+/// Opens `output`, the graph that the build `prepared` would make, prints the notice of
+/// `docs/ux-contract.md` § 6.3 and, with `--json`, the file document of § 4.7 with every
+/// phase kept; returns the exit status.
 fn up_to_date(
     args: &Args,
     output: &Path,
-    input: &Input,
-    parameters: BTreeMap<String, String>,
+    prepared: &Prepared,
     started: Instant,
 ) -> Result<u8, Failure> {
     let machine = Machine::probe();
@@ -315,13 +307,7 @@ fn up_to_date(
     );
     let _ = writeln!(io::stderr(), "{}", wrap("", 0, &notice, WIDTH));
     if args.common.json {
-        let spec = Spec {
-            operation: "ingest",
-            input: input.clone(),
-            output: native::canonical(output).display().to_string(),
-            parameters,
-            ..Spec::default()
-        };
+        let spec = prepared.spec(native::canonical(output).display().to_string());
         let kept = [
             BuildPhase::Reading,
             BuildPhase::Identifiers,
@@ -331,7 +317,7 @@ fn up_to_date(
         .map(BuildPhase::name);
         let document = json!({
             "schema": 1,
-            "job": format!("{:016x}", spec.fingerprint() >> 64),
+            "job": build::job_id(&spec),
             "operation": "ingest",
             "made": {
                 "path": output.display().to_string(),

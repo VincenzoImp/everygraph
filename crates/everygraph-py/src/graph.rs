@@ -24,6 +24,7 @@ use everygraph_core::ByteSource;
 use everygraph_core::{Budget, Memory, MemorySource, NodeId};
 use everygraph_engine::planner;
 use everygraph_engine::run::{Call, Session};
+use everygraph_host::budget::NO_LIMIT;
 use everygraph_host::explain::explain;
 use everygraph_host::render::Surface;
 use everygraph_host::{FileError, GraphFile, MapError};
@@ -57,10 +58,6 @@ pub(crate) fn root() -> &'static Arc<Budget> {
     ROOT.get()
         .expect("the package sets the process budget first")
 }
-
-/// The limit of a ledger that has none ([`everygraph_host::NO_LIMIT`]): a graph that is
-/// opened then holds its indexes only, and a build asks for a budget (P-11).
-pub(crate) const NO_LIMIT: u64 = everygraph_host::NO_LIMIT;
 
 /// Sets the process budget, the first time only: `bytes` (`EVERYGRAPH_MEMORY`, which
 /// the package reads and passes), or the default now (P-11, `crate::machine_memory`).

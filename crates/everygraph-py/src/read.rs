@@ -8,26 +8,22 @@
 //! from the same input with the same options is the cache and is opened; any other file
 //! in the way is never replaced unless `overwrite` says so (§ 2.7).
 
-use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use everygraph_core::{Budget, ByteSource, Memory, MemoryKind};
-use everygraph_engine::planner::{self, BuildInput, Origin, RefusedAt, Request};
-use everygraph_format::container::{Input, Provenance};
-use everygraph_host::MODEL_COMPRESSION_RATIO;
+use everygraph_engine::planner::{self, Origin, RefusedAt, Request};
+use everygraph_format::container::Provenance;
+use everygraph_host::build::{self, MODEL_COMPRESSION_RATIO, PrepareError, Prepared};
 use everygraph_host::message::PythonCall;
 use everygraph_host::render;
-use everygraph_ingest::build::BuildError;
 use everygraph_ingest::build::{
-    self, BuildOptions, BuildPhase, DirectedFrom, Duplicates, GraphOptions, Report, Sample,
-    SelfLoops,
+    BuildError, BuildOptions, BuildPhase, Duplicates, Report, Sample, SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
 use everygraph_ingest::native::{self, Call, Held, Leftover, Output, Spec, WriteError, Written};
 use everygraph_ingest::text::{ColumnSelector, Compression, IdType, TextOptions, TextReader};
-use everygraph_io::FileSource;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -156,16 +152,9 @@ enum Target {
     Memory,
 }
 
-/// The input opened, and what follows from its first lines.
+/// The input prepared, and where its graph goes.
 struct Opened {
-    reader: TextReader<FileSource>,
-    graph: GraphOptions,
-    from: DirectedFrom,
-    /// The parameters its build records (`build::parameters`): the cache's key, with
-    /// the input's identity.
-    parameters: BTreeMap<String, String>,
-    /// The input's identity (R-6), taken once, now.
-    identity: Input,
+    input: Prepared,
     target: Target,
     /// The job's identifier (`docs/ux-contract.md` R-4, G-19): the input, the output and
     /// every option that changes the graph, never the budget or the threads.
@@ -175,48 +164,33 @@ struct Opened {
 }
 
 fn open_input(ask: &Ask) -> Result<Opened, Fail> {
-    let input = &ask.path;
-    let os = |e| Fail::Os(e, input.display().to_string());
-    let (source, identity) = native::open_input(input).map_err(os)?;
-    let reader = TextReader::open(source, &ask.text).map_err(|e| error::text(input, e))?;
-    let layout = reader.layout();
-    let (directed, from) = build::infer_direction(layout, ask.directed);
-    let graph = GraphOptions {
-        directed,
-        self_loops: ask.self_loops,
-        duplicates: ask.duplicates,
-    };
-    let parameters = build::parameters(&graph, layout);
-    let plain = match layout.compression {
-        Compression::None => identity.bytes,
-        _ => identity.bytes.saturating_mul(MODEL_COMPRESSION_RATIO),
+    let path = &ask.path;
+    let (directed, self_loops, duplicates) = (ask.directed, ask.self_loops, ask.duplicates);
+    let input =
+        build::prepare(path, &ask.text, directed, self_loops, duplicates).map_err(|e| match e {
+            PrepareError::Open(e) => Fail::Os(e, path.display().to_string()),
+            PrepareError::Text(e) => error::text(path, e),
+        })?;
+    let bytes = input.identity.bytes;
+    let plain = match input.reader.layout().compression {
+        Compression::None => bytes,
+        _ => bytes.saturating_mul(MODEL_COMPRESSION_RATIO),
     };
     let target = match &ask.out {
         Some(out) => Target::File(native::canonical(out)),
         None if plain < FILE_FROM_BYTES => Target::Memory,
-        None => Target::File(native::default_output(input)),
+        None => Target::File(native::default_output(path)),
     };
     let output = match &target {
         Target::File(out) => native::canonical(out).display().to_string(),
         Target::Memory => "memory".into(),
     };
-    let spec = Spec {
-        operation: "ingest",
-        input: identity.clone(),
-        output: output.clone(),
-        parameters: parameters.clone(),
-        ..Spec::default()
-    };
-    let job = format!("{:016x}", spec.fingerprint() >> 64);
+    let job = build::job_id(&input.spec(output.clone()));
     Ok(Opened {
-        output,
-        reader,
-        graph,
-        from,
-        parameters,
-        identity,
+        input,
         target,
         job,
+        output,
     })
 }
 
@@ -491,24 +465,24 @@ fn make(
     if events.stopped() {
         return Err(stopped());
     }
-    let reader = &opened.reader;
+    let reader = &opened.input.reader;
     // The input is sampled once: for its summary, which a read always prints (P-3), and
     // for the plan of its build. A compressed input has no blocks to sample before its
     // plain copy is written: its plan takes the model's guess, as the command's does.
     let sampled = Sample::of(reader).map_err(|e| error::text(input, e))?;
     let compressed = sampled.is_none();
-    let (sample, exact) = everygraph_host::rows(reader, sampled);
+    let (sample, exact) = build::rows(reader, sampled);
     if run.summary {
         let name = input
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let summary = render::Input::of(
             name,
-            opened.identity.bytes,
+            opened.input.identity.bytes,
             reader.layout(),
             (sample.rows, exact),
-            &opened.graph,
-            opened.from,
+            &opened.input.graph,
+            opened.input.from,
         );
         events.send(Event::Input(crate::text::python(&[render::Event::Input(
             &summary,
@@ -516,16 +490,13 @@ fn make(
     }
     let root = match (&run.temp_dir, &opened.target) {
         (Some(dir), _) => dir.clone(),
-        (None, Target::File(out)) => out
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+        (None, Target::File(out)) => build::directory(out).to_path_buf(),
         // Not a shared directory: another user could name the job's scratch there.
         (None, Target::Memory) => native::user_root()
             .map_err(|e| Fail::Os(e, std::env::temp_dir().display().to_string()))?,
     };
-    let mut options = BuildOptions::new(opened.graph, run.threads);
-    if opened.parameters["ids"] == "string" {
+    let mut options = BuildOptions::new(opened.input.graph, run.threads);
+    if opened.input.parameters["ids"] == "string" {
         options.ids = options.ids.with_kind(KeyKind::Bytes);
     }
     let build = Build {
@@ -543,7 +514,7 @@ fn make(
         let held = if run.overwrite {
             Held::Nothing
         } else {
-            native::held(out, &opened.identity, &opened.parameters)
+            opened.input.held(out)
         };
         match held {
             Held::Same => {
@@ -556,13 +527,10 @@ fn make(
         }
     }
     let spec = Spec {
-        operation: "ingest",
-        input: opened.identity.clone(),
-        output: opened.output.clone(),
-        parameters: opened.parameters.clone(),
         call: ask.call.clone(),
         budget_bytes: limit,
         threads: run.threads.get(),
+        ..opened.input.spec(opened.output.clone())
     };
     // The build is planned and admitted before any work, and its plan is sent once its
     // job says which phases it keeps (G-16, P-12). The plan of a compressed input holds
@@ -663,17 +631,18 @@ impl Build<'_> {
     /// The plan of the build of the plain text sampled as `sample` (`planner::build`).
     fn plan(&self, sample: &Sample) -> Result<planner::BuildPlan, Fail> {
         let run = self.run;
-        let input = BuildInput {
-            sample: *sample,
-            options: *self.options,
-        };
         let request = Request {
             memory: Some(run.memory),
             threads: Some((run.threads, Origin::Argument)),
             ..Request::default()
         };
-        planner::build(&input, &everygraph_host::machine(None), &request)
-            .map_err(|r| crate::kernels::refused(&r, self.asked(), 0).into())
+        build::plan(
+            *sample,
+            *self.options,
+            &everygraph_host::machine(None),
+            &request,
+        )
+        .map_err(|r| crate::kernels::refused(&r, self.asked(), 0).into())
     }
 
     /// Plans the build of the plain text sampled as `sample` and takes its budget from
@@ -692,22 +661,19 @@ impl Build<'_> {
         let elsewhere = graph::root()
             .used()
             .saturating_sub(everygraph_core::PROCESS_RESERVE + run.budget.used());
-        let (plan, budget) = match plan.admit(graph::root()) {
+        let (plan, budget) = match build::admit(&plan, graph::root()) {
             Ok(admitted) => admitted,
             Err(refused) => {
                 let when = match first {
                     Some(target) => {
-                        self.send(&refused, target, &[]);
+                        self.send(&refused.plan, target, &[]);
                         RefusedAt::Before
                     }
                     None => RefusedAt::Checkpoint,
                 };
                 let refusal = planner::Refusal {
                     when,
-                    ..refused
-                        .refusal()
-                        .expect("a plan that was not admitted")
-                        .clone()
+                    ..refused.refusal
                 };
                 return Err(crate::kernels::refused(&refusal, self.asked(), elsewhere).into());
             }
@@ -763,10 +729,10 @@ impl Build<'_> {
             python: &self.ask.call.python,
             command: &self.ask.call.command,
             input: &self.ask.path,
-            input_bytes: self.opened.identity.bytes,
-            layout: self.opened.reader.layout(),
+            input_bytes: self.opened.input.identity.bytes,
+            layout: self.opened.input.reader.layout(),
             kept,
-            directed_from: self.opened.from,
+            directed_from: self.opened.input.from,
             scratch: self.root,
             scratch_from: if self.run.temp_dir.is_some() {
                 self.run.temp_from
@@ -776,14 +742,7 @@ impl Build<'_> {
             scratch_storage: everygraph_io::storage(self.root),
             output,
             output_storage: output
-                .and_then(Path::parent)
-                .map(|p| {
-                    if p.as_os_str().is_empty() {
-                        Path::new(".")
-                    } else {
-                        p
-                    }
-                })
+                .map(build::directory)
                 .and_then(everygraph_io::storage),
         }
     }
@@ -807,7 +766,7 @@ impl Build<'_> {
         let provenance = Provenance {
             engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
             started: everygraph_io::now_ns(),
-            inputs: vec![self.opened.identity.clone()],
+            inputs: vec![self.opened.input.identity.clone()],
             ..Provenance::default()
         };
         let keep = || !self.events.stopped();

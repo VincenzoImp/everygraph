@@ -9,16 +9,17 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_core::{ByteSource, Storage};
-use everygraph_engine::planner::{self, BuildInput, BuildPlan, BuildSite, Origin, Request};
+use everygraph_engine::planner::{self, BuildPlan, BuildSite, Origin, Request};
 use everygraph_host::message::PythonCall;
 use everygraph_host::render::{Event, Input, Surface, render};
-use everygraph_ingest::build::{self, DirectedFrom, GraphOptions};
+use everygraph_host::{budget, build};
+use everygraph_ingest::build::{BuildOptions, DirectedFrom, GraphOptions, Sample};
 use everygraph_ingest::text::TextReader;
 use serde_json::Value;
 
 use crate::failure::{self, Failure};
 use crate::ingest::Args;
-use crate::machine::{Machine, UNKNOWN_FREE_BUDGET};
+use crate::machine::Machine;
 use crate::render::{Style, WIDTH};
 
 /// The plan of one ingest.
@@ -26,7 +27,7 @@ pub(crate) struct IngestPlan {
     pub(crate) build: BuildPlan,
     machine: Machine,
     /// The build's sample, and whether its count of rows is exact.
-    sample: (build::Sample, bool),
+    sample: (Sample, bool),
     directed: (bool, DirectedFrom),
     scratch_root: PathBuf,
     scratch: Option<Storage>,
@@ -44,16 +45,13 @@ impl IngestPlan {
         directed: (bool, DirectedFrom),
         (output, scratch_root): (&Path, &Path),
     ) -> Result<Self, Failure> {
-        let sample = everygraph_host::sample(reader).map_err(|e| failure::text(&args.input, e))?;
-        let graph = build::GraphOptions {
+        let sample = build::sample(reader).map_err(|e| failure::text(&args.input, e))?;
+        let graph = GraphOptions {
             directed: directed.0,
             self_loops: args.self_loops,
             duplicates: args.duplicates,
         };
-        let input = BuildInput {
-            sample: sample.0,
-            options: build::BuildOptions::new(graph, NonZeroUsize::MIN),
-        };
+        let options = BuildOptions::new(graph, NonZeroUsize::MIN);
         let asked = args.common.memory.as_ref();
         let threads = args.common.threads.unwrap_or(machine.cores).get();
         crate::machine::within(asked, machine.memory.as_ref(), threads)?;
@@ -62,7 +60,7 @@ impl IngestPlan {
             // Where the system reports no memory figure, the least of a build is not a
             // budget it is known to work in before its cut: the command line keeps its
             // own default there (`f1-08-cli-planner`).
-            (None, None) => Some((UNKNOWN_FREE_BUDGET, Origin::Default)),
+            (None, None) => Some((budget::UNKNOWN_FREE_BUDGET, Origin::Default)),
             (None, Some(_)) => None,
         };
         let request = Request {
@@ -71,7 +69,7 @@ impl IngestPlan {
             ..Request::default()
         };
         let python = crate::ingest::call(args).python;
-        let build = planner::build(&input, machine, &request)
+        let build = build::plan(sample.0, options, machine, &request)
             .map_err(|r| failure::refused(&r, PythonCall::Read(&python), &args.input))?;
         Ok(Self {
             build,
@@ -80,7 +78,7 @@ impl IngestPlan {
             directed,
             scratch: everygraph_io::storage(scratch_root),
             scratch_root: scratch_root.to_path_buf(),
-            output_disk: everygraph_io::storage(output_dir(output)),
+            output_disk: everygraph_io::storage(build::directory(output)),
             output: output.to_path_buf(),
         })
     }
@@ -175,14 +173,6 @@ impl IngestPlan {
     }
 }
 
-/// The directory a graph file goes in.
-fn output_dir(output: &Path) -> &Path {
-    match output.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     /// Where the system reports no memory figure, `ingest` takes the command line's own
@@ -200,7 +190,7 @@ mod tests {
 
         use super::IngestPlan;
         use crate::args::{Command, parse};
-        use crate::machine::UNKNOWN_FREE_BUDGET;
+        use everygraph_host::budget::UNKNOWN_FREE_BUDGET;
 
         let text: Vec<u8> = (0..3_000_u64)
             .flat_map(|i| format!("{i} {}\n", i + 1).into_bytes())
