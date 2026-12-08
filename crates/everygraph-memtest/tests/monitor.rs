@@ -147,8 +147,8 @@ fn child() {
     assert!(reading.anon >= outside, "{reading:?}");
     assert!(reading.current >= reading.anon, "{reading:?}");
     eprintln!(
-        "monitor: seen at step {first}, {} after step {at}, {} ms after the memory was \
-         held (exploratory); largest drift {} MiB; {} MiB given back; group {}: {reading:?}",
+        "monitor: seen at step {first}, {} after step {at}; all of it seen {} ms after the \
+         memory was held (exploratory); largest drift {} MiB; {} MiB given back; group {}: {reading:?}",
         first - at,
         waited.as_millis(),
         seen.largest_drift / MIB,

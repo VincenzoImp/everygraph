@@ -97,17 +97,19 @@ fn only_the_threads_of_a_scope_count() {
         let step = Arc::clone(&step);
         let memory = Memory::from(Arc::new(Ledger::new(None, Pages::HEAP, None)));
         std::thread::spawn(move || {
-            drop(std::hint::black_box(vec![0_u8; 1]));
+            let mut grown = std::hint::black_box(vec![0_u8; 1]);
             step.wait();
-            // In the scope: a block and a reservation.
+            // In the scope: a block, a zeroed block, a grown one and a reservation.
             step.wait();
             let block = vec![1_u8; OUTSIDE];
+            let zeroed = vec![0_u8; OUTSIDE];
+            grown.reserve_exact(OUTSIDE);
             let held = memory
                 .reserve("outside", MemoryKind::Anonymous, 1 << 30)
                 .unwrap();
             step.wait();
             step.wait();
-            drop((block, held));
+            drop((block, zeroed, grown, held));
             step.wait();
             // After it: a block.
             step.wait();
@@ -133,7 +135,7 @@ fn only_the_threads_of_a_scope_count() {
         });
         let started = std::thread::scope(|s| s.spawn(|| vec![3_u8; 3000]).join().unwrap());
         assert_eq!(counting::live() - base, 2000 + 3000);
-        assert!(counting::peak() - base < OUTSIDE);
+        assert!(counting::peak() - base < OUTSIDE.cast_signed());
         let phases = counting::untracked_by_phase();
         assert!(
             phases
@@ -143,13 +145,16 @@ fn only_the_threads_of_a_scope_count() {
         );
         step.wait();
         step.wait();
+        // Its frees of 3 MiB do not count either; the pool's idle threads may have
+        // allocated a little meanwhile.
+        assert!((counting::live() - base).abs_diff(2000 + 3000) < 64 << 10);
         drop((slots, started));
     });
     // The threads of the scope's pool may still free their state as they end.
     let base = counting::start();
     step.wait();
     step.wait();
-    assert!(counting::peak() - base >= OUTSIDE - (64 << 10));
+    assert!(counting::peak() - base >= (OUTSIDE - (64 << 10)).cast_signed());
     step.wait();
     outsider.join().unwrap();
 }

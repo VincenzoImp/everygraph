@@ -90,10 +90,6 @@ impl Run {
     }
 }
 
-fn signed(bytes: u64) -> i64 {
-    i64::try_from(bytes).unwrap_or(i64::MAX)
-}
-
 /// Runs a test's work `f` alone, in a [`scope`](counting::scope) of [`THREADS`]
 /// threads: only its threads count, and they have all started (a thread allocates its
 /// state, its queue and its thread-local data, when it first runs).
@@ -141,8 +137,8 @@ pub fn measure(
     let memory = Memory::from(Arc::clone(&ledger));
     let base = counting::start();
     let result = catch_unwind(AssertUnwindSafe(|| op(&memory, scratch)));
-    let heap_peak = counting::peak() - base;
-    let heap_left = i64::try_from(counting::live()).unwrap_or(i64::MAX) - signed(base as u64);
+    let heap_peak = u64::try_from(counting::peak() - base).unwrap_or(0);
+    let heap_left = i64::try_from(counting::live() - base).unwrap_or(i64::MAX);
     let phases = counting::untracked_by_phase();
     let outcome = match result {
         Ok(Ok(())) => Outcome::Done,
@@ -159,7 +155,7 @@ pub fn measure(
     let scratch_left = std::fs::read_dir(scratch).map_or(0, Iterator::count);
     Run {
         outcome,
-        heap_peak: heap_peak as u64,
+        heap_peak,
         ledger_peak: ledger.budget().peak(),
         heap_left,
         ledger_left: ledger.budget().used(),

@@ -24,6 +24,7 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use everygraph_core::Budget;
 use everygraph_core::widen;
@@ -54,6 +55,16 @@ use counting::peak_of;
 
 #[global_allocator]
 static HEAP: counting::Counting = counting::Counting;
+
+/// Held over each whole test: under `cargo test` the tests of this binary run in one
+/// process, and a thread another test starts, or the global pool its unscoped work
+/// starts, while a scope is open counts in that scope.
+static MEASURING: Mutex<()> = Mutex::new(());
+
+/// [`MEASURING`], also after a test that failed while it held it.
+fn alone() -> MutexGuard<'static, ()> {
+    MEASURING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Runs `test` in a scope of the counting allocator, where only its threads count, on a
 /// pool of as many threads as rayon's global pool has by default.
@@ -191,6 +202,7 @@ fn cases(scale: u64) -> Vec<Case> {
 
 #[test]
 fn the_heap_stays_within_the_budget() {
+    let _alone = alone();
     scope(|| {
         if cfg!(miri) {
             // Miri checks the allocator's `unsafe`, on a few hundred keys.
@@ -210,6 +222,7 @@ fn the_heap_stays_within_the_budget() {
 #[test]
 #[ignore = "minutes in a release build: cargo test --release -p everygraph-ingest --test heap_peak -- --ignored"]
 fn the_heap_stays_within_the_budget_at_large_sizes() {
+    let _alone = alone();
     scope(|| {
         check(&cases(16));
     });
@@ -300,6 +313,7 @@ fn untracked_in_dictionary(
 /// hashed from it; and so does the prefix index and the look-ups that follow.
 #[test]
 fn every_reservation_of_a_dictionary_covers_its_heap() {
+    let _alone = alone();
     /// The small vectors of the control flow: the runs and workers listed, the invalid
     /// keys kept as examples (at most 10.6 KiB in these builds, exploratory, #445).
     const UNRESERVED: u64 = 32 << 10;
@@ -406,6 +420,7 @@ fn prefix_index_peaks(built: &Dictionary<'_, Sealed>, prefix: &[u8], budget: u64
 /// exact sizes.
 #[test]
 fn the_prefix_index_reserves_what_it_holds() {
+    let _alone = alone();
     scope(|| {
         let n = if cfg!(miri) { 300 } else { 300_000 };
         type Make = fn(u64, &mut Vec<u8>) -> Option<u64>;
@@ -465,6 +480,7 @@ fn the_prefix_index_reserves_what_it_holds() {
 #[test]
 #[ignore = "minutes, about 5 GB and 8 GB of scratch: cargo test --release -p everygraph-ingest --test heap_peak -- --ignored above_2_26"]
 fn a_dictionary_above_2_26_keys_builds_and_searches_by_prefix() {
+    let _alone = alone();
     scope(|| {
         let scratch = Files::new(
             std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -529,6 +545,7 @@ fn frame_with_a_large_window(text: &[u8]) -> Vec<u8> {
 /// one.
 #[test]
 fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
+    let _alone = alone();
     use std::io::Read;
 
     use everygraph_core::MemorySource;
@@ -582,6 +599,7 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
 /// decoder.
 #[test]
 fn a_read_reserves_rows_for_the_lines_that_hold_them_a_batch_at_a_time() {
+    let _alone = alone();
     use everygraph_core::MemorySource;
     use everygraph_ingest::text::{TextOptions, TextReader};
 
@@ -626,6 +644,7 @@ fn a_read_reserves_rows_for_the_lines_that_hold_them_a_batch_at_a_time() {
 /// a header of 500,000 columns, which the reader keeps.
 #[test]
 fn the_layout_sample_of_a_text_stays_within_its_ledger() {
+    let _alone = alone();
     use everygraph_core::{Memory, MemorySource, Pages};
     use everygraph_ingest::text::{TextError, TextOptions, TextReader};
     use flate2::write::GzEncoder;
@@ -738,6 +757,7 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
 /// highest column used, not a place for each (4.8 MB a line).
 #[test]
 fn a_line_of_many_fields_is_parsed_in_the_buffers_of_its_block() {
+    let _alone = alone();
     use everygraph_core::{MemorySource, Pages};
     use everygraph_ingest::text::{TextOptions, TextReader};
 
@@ -772,6 +792,7 @@ fn a_line_of_many_fields_is_parsed_in_the_buffers_of_its_block() {
 /// and a long column name, the blocks recorded last to first and then again.
 #[test]
 fn the_tallies_hold_no_more_heap_than_they_count() {
+    let _alone = alone();
     use everygraph_core::{MemorySource, Pages};
     use everygraph_ingest::hooks::open_with_chunk;
     use everygraph_ingest::text::{Header, IdType, OnInvalid, TextOptions};
@@ -806,9 +827,9 @@ fn the_tallies_hold_no_more_heap_than_they_count() {
             let read = reader.read_block_into(block, &mut buffers).unwrap().tally();
             tallies.record(block, read);
         }
-        let recorded = widen(counting::peak() - start);
+        let recorded = u64::try_from(counting::peak() - start).unwrap();
         let summary = reader.summarize(tallies.into_tallies()).unwrap();
-        let summarized = widen(counting::peak() - start);
+        let summarized = u64::try_from(counting::peak() - start).unwrap();
         assert_eq!(summary.invalid_rows, 600);
         assert_eq!(summary.problems.len(), 10);
         assert!(
@@ -827,6 +848,7 @@ fn the_tallies_hold_no_more_heap_than_they_count() {
 /// (the peak change of the `.stats` sections, #422).
 #[test]
 fn the_heap_of_a_build_stays_within_its_budget() {
+    let _alone = alone();
     // Miri checks the counting allocator in `the_heap_stays_within_the_budget`.
     if cfg!(miri) {
         return;
@@ -870,7 +892,7 @@ fn the_heap_of_a_build_stays_within_its_budget() {
                 );
             }
             assert!(
-                widen(heap) <= budget,
+                u64::try_from(heap).unwrap() <= budget,
                 "heap {heap} above the budget {budget}"
             );
         }
@@ -1026,6 +1048,7 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
 /// shows here, at the sizes below, as the buffer's bytes beyond the ledger.
 #[test]
 fn every_reservation_of_a_build_covers_its_heap() {
+    let _alone = alone();
     use everygraph_ingest::build::Duplicates::{Collapse, Events, Sum};
 
     /// What a build may hold without a reservation: small vectors of the control flow
@@ -1136,6 +1159,7 @@ fn every_reservation_of_a_build_covers_its_heap() {
 /// then from the least that holds it up, 48 KiB at a time.
 #[test]
 fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
+    let _alone = alone();
     use everygraph_core::{Memory, MemorySource, Pages};
     use everygraph_format::container::Provenance;
     use everygraph_ingest::build::{BuildError, BuildOptions, GraphOptions, Silent};
@@ -1260,6 +1284,7 @@ fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
 /// reader refuses them before it allocates anything of the declared size.
 #[test]
 fn parquet_sizes_a_file_declares_are_not_allocated() {
+    let _alone = alone();
     use everygraph_core::{Memory, MemorySource};
     use everygraph_ingest::parquet::{ParquetError, ParquetOptions, ParquetReader};
     use everygraph_ingest::text::ColumnSelector;
@@ -1316,6 +1341,7 @@ fn parquet_sizes_a_file_declares_are_not_allocated() {
 /// reads), and for the files of production writers (`tests/parquet/`).
 #[test]
 fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
+    let _alone = alone();
     /// What a read may hold without a reservation: 2.4 KiB at most in these reads
     /// (exploratory, #33).
     const UNRESERVED: u64 = 8 << 10;
@@ -1510,6 +1536,7 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
 /// whose transposition makes a cut of its own.
 #[test]
 fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
+    let _alone = alone();
     use everygraph_core::{InsufficientBudget, Memory, MemorySource, Pages};
     use everygraph_format::container::Provenance;
     use everygraph_ingest::build::{BuildOptions, Cut, GraphOptions, MappedRows, Progress, build};

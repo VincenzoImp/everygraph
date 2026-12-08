@@ -22,17 +22,18 @@
 //! when the core is built without its `parallel` feature, and every thread that first
 //! uses the allocator while it is open: the threads of the pool it makes, on which the
 //! measured call runs otherwise, and the threads that call starts (a pool of its own, a
-//! scoped thread). A thread that used the allocator before the scope opened does not
-//! count in it: the test harness's threads, other tests' threads, and the threads of an
-//! earlier scope's pool that still exit while the next one measures. Under `cargo
-//! test`, which runs several tests in one process, a test thread that the harness
-//! starts while a scope is open counts in it; `cargo nextest` runs each test in a
-//! process of its own.
+//! scoped thread). A pool or a thread that used the allocator before the scope opened
+//! does not count in it: the test harness's threads, other tests' threads, and the
+//! threads of an earlier scope's pool that still exit while the next one measures.
 //!
 //! A block allocated by a thread of the scope and freed by another thread stays counted,
 //! and a block allocated by another thread and freed by one of the scope lowers the
-//! count. Both are rare (memory that a parallel step frees later, on any thread) and
-//! small.
+//! count. With one test per process (`cargo nextest`) both are rare (memory that a
+//! parallel step frees later, on any thread) and small. Under `cargo test`, which runs
+//! several tests in one process, a thread that another test starts while a scope is
+//! open counts in it, and a block another test made can be freed in it: a binary whose
+//! tests measure holds one lock over each whole test, so that no other test runs while
+//! one measures.
 //!
 //! A phase is the purpose of the last reservation made on the thread that allocates, or,
 //! on a thread that made none since [`start`], the last purpose reserved on any thread
@@ -74,8 +75,10 @@ const NONE: &str = "(before any reservation)";
 /// finding exempts it.
 const OTHER: &str = "(other phases)";
 
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// Bytes in use, signed as [`BEYOND`] is: in a scope, a free of a block allocated outside
+/// it takes the count below the true value, even below zero.
+static LIVE: AtomicIsize = AtomicIsize::new(0);
+static PEAK: AtomicIsize = AtomicIsize::new(0);
 /// Bytes in use less the anonymous bytes the ledgers hold.
 static BEYOND: AtomicIsize = AtomicIsize::new(0);
 /// [`BEYOND`] at [`start`].
@@ -156,13 +159,13 @@ fn counts() -> bool {
         .unwrap_or(open == NO_SCOPE)
 }
 
-/// Bytes in use now.
-pub fn live() -> usize {
+/// Bytes in use now ([`LIVE`]).
+pub fn live() -> isize {
     LIVE.load(Relaxed)
 }
 
 /// The most bytes in use since [`start`].
-pub fn peak() -> usize {
+pub fn peak() -> isize {
     PEAK.load(Relaxed)
 }
 
@@ -175,7 +178,7 @@ pub fn installed() -> bool {
 
 /// Starts a measurement: the peak and the per-phase maxima restart from the bytes in
 /// use now, which are returned.
-pub fn start() -> usize {
+pub fn start() -> isize {
     let now = live();
     BASE.store(BEYOND.load(Relaxed), Relaxed);
     PEAK.store(now, Relaxed);
@@ -192,8 +195,7 @@ pub fn start() -> usize {
 pub fn peak_of<R>(f: impl FnOnce() -> R) -> (R, u64) {
     let start = start();
     let result = f();
-    let gained = peak() - start;
-    (result, u64::try_from(gained).unwrap_or(u64::MAX))
+    (result, u64::try_from(peak() - start).unwrap_or(0))
 }
 
 /// The most bytes in use above the start and beyond the ledger, by phase, for each
@@ -257,8 +259,9 @@ fn this_phase() -> usize {
 }
 
 fn freed(bytes: usize) {
+    let bytes = bytes.cast_signed();
     LIVE.fetch_sub(bytes, Relaxed);
-    BEYOND.fetch_sub(bytes.cast_signed(), Relaxed);
+    BEYOND.fetch_sub(bytes, Relaxed);
 }
 
 /// Makes `purpose` the phase of this thread, and the last phase.
@@ -288,11 +291,10 @@ fn phase_of(purpose: &'static str) -> usize {
 }
 
 fn grew(bytes: usize) {
-    // Wrapping: a panic in the allocator would hang the program, and frees in a scope
-    // of blocks allocated outside it can take the count below its true value.
-    let now = LIVE.fetch_add(bytes, Relaxed).wrapping_add(bytes);
-    PEAK.fetch_max(now, Relaxed);
     let bytes = bytes.cast_signed();
+    // Saturating: a panic in the allocator would hang the program.
+    let now = LIVE.fetch_add(bytes, Relaxed).saturating_add(bytes);
+    PEAK.fetch_max(now, Relaxed);
     let beyond = BEYOND.fetch_add(bytes, Relaxed).saturating_add(bytes);
     record(this_phase(), beyond);
 }
