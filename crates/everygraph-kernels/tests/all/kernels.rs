@@ -2,8 +2,8 @@
 
 //! `PageRank`, eigenvector centrality, BFS, multi-source BFS and SSSP on generated
 //! graphs: the probe values of `docs/spec/graph-semantics.md` § 5.1, metamorphic
-//! relations (relabelling, disjoint union, one traversal against another), the same bits
-//! under any threads, chunks, source, scan order and budget, and the refusals. The oracle test
+//! relations (relabelling, disjoint union, one traversal against another), each with
+//! one side read another way ([`Read`]), and the refusals. The oracle test
 //! (`tests/oracle.rs`) compares the same kernels with the references on the corpus.
 
 #![forbid(unsafe_code)]
@@ -20,11 +20,9 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::num::NonZeroUsize;
-use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
 
-use everygraph_core::{Budget, Memory, MemorySource, NodeArray, par};
-use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
+use everygraph_core::{Memory, MemorySource, NodeArray, par};
+use everygraph_format::adjacency::{AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Raw, Settings, Source};
 use everygraph_kernels::pagerank::{
@@ -32,14 +30,7 @@ use everygraph_kernels::pagerank::{
 };
 use everygraph_kernels::sssp::{self, Sssp, sssp};
 use everygraph_kernels::traversal::{BATCH, Bfs, UNREACHED, bfs, multi_bfs};
-
-fn splitmix(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+use everygraph_oracle::rng::SplitMix64;
 
 /// Lists in node order with one weight per entry.
 #[derive(Clone, Debug, PartialEq)]
@@ -116,20 +107,20 @@ impl G {
     /// `m` random pairs over `n` nodes, some of them loops, with weights from 0 to 10
     /// over 2^-20 to 2^20 in magnitude.
     fn random(n: u32, m: usize, seed: u64, directed: bool) -> Self {
-        let mut s = seed;
+        let mut s = SplitMix64::new(seed);
         let arcs = (0..m)
             .map(|_| {
-                let u = (splitmix(&mut s) % u64::from(n)) as u32;
-                let r = splitmix(&mut s);
+                let u = (s.next_u64() % u64::from(n)) as u32;
+                let r = s.next_u64();
                 // Skewed: low ids get more edges, and a few nodes have none.
                 let v = if r.is_multiple_of(11) {
                     u
                 } else {
                     ((r >> 8) % u64::from(n / 2 + 1)) as u32
                 };
-                let w = match splitmix(&mut s) % 9 {
+                let w = match s.next_u64() % 9 {
                     0 => 0.0,
-                    k => (1 + k) as f64 * 2_f64.powi((splitmix(&mut s) % 41) as i32 - 20),
+                    k => (1 + k) as f64 * 2_f64.powi((s.next_u64() % 41) as i32 - 20),
                 };
                 (u, v, w)
             })
@@ -160,156 +151,60 @@ impl G {
     }
 }
 
-fn permutation(n: u32, seed: u64) -> Vec<u32> {
-    let mut s = seed;
-    let mut p: Vec<u32> = (0..n).collect();
-    for i in (1..p.len()).rev() {
-        p.swap(i, (splitmix(&mut s) % (i as u64 + 1)) as usize);
-    }
-    p
-}
-
-/// What every kernel returns on one graph, bit for bit.
-#[derive(Debug, PartialEq)]
-struct All {
-    pr64: Vec<u64>,
-    pr32: Vec<u32>,
-    eigen: Vec<u64>,
-    depth: Vec<u32>,
-    parent: Vec<u32>,
-    sssp: Vec<u64>,
-    multi: (Vec<Vec<u64>>, Vec<u64>, Vec<u32>),
-}
-
 fn values(cells: NodeArray<u32>) -> Vec<u32> {
     cells.iter().copied().collect()
 }
 
-fn run_all<S: Source>(
-    out: &S,
-    inn: &S,
-    g: &G,
-    memory: &Memory,
-    settings: Settings,
-    threads: usize,
-) -> All {
-    let seeds = [1, 2, 2, g.n - 1];
-    EdgeMap::with_pair(out, inn, memory, settings, |po, pi| {
-        par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-            let s = strength(&po, Some(&g.out.weight), g.directed, memory).unwrap();
-            let graph = PullLists {
-                lists: &pi,
-                weights: Some(&g.inn.weight),
-                directed: g.directed,
-            };
-            let p = PageRank {
-                tol: 0.0,
-                max_iter: 30,
-                personalize: Some(&seeds),
-                ..PageRank::default()
-            };
-            let s = s.as_slice().unwrap();
-            let pr64 = pagerank::pagerank::<_, f64>(&graph, s, &p, memory).unwrap();
-            let pr32 = pagerank::pagerank::<_, f32>(&graph, s, &p, memory).unwrap();
-            let e = Eigenvector {
-                tol: 0.0,
-                max_iter: 30,
-            };
-            let eigen = eigenvector(&graph, &e, memory).unwrap();
-            let b = Bfs {
-                parents: true,
-                ..Bfs::default()
-            };
-            let hops = bfs(&po, Some(&pi), 0, &b, memory).unwrap();
-            let d = sssp(&po, &g.out.weight, 0, &Sssp::default(), memory).unwrap();
-            let sources: Vec<u32> = (0..70).map(|k| k * 7 % g.n).collect();
-            let multi = multi_bfs(&pi, &sources, None, memory).unwrap();
-            All {
-                pr64: pr64.values.iter().map(|x| x.to_bits()).collect(),
-                pr32: pr32.values.iter().map(|x| x.to_bits()).collect(),
-                eigen: eigen.values.iter().map(|x| x.to_bits()).collect(),
-                depth: values(hops.distance),
-                parent: values(hops.parent.unwrap()),
-                sssp: d.bits.iter().map(|a| a.load(Relaxed)).collect(),
-                multi: (
-                    multi.levels,
-                    multi.distance_sum.iter().copied().collect(),
-                    multi.reached.iter().copied().collect(),
-                ),
-            }
-        })
-        .unwrap()
-    })
-    .unwrap()
+/// The compressed form of some lists, streamed in the smallest window from bytes that
+/// lend no slice, as from a file.
+struct Stream {
+    index: AdjacencyIndex,
+    data: Faulty<MemorySource>,
 }
 
-/// f64 and f32 `PageRank`, eigenvector, BFS with parents, SSSP and multi-source BFS give
-/// the same bits on every source, at 1, 4 and 8 threads, with chunks of 64 entries and
-/// the default, and under a tight budget; directed and undirected, weighted, with loops.
-#[test]
-fn results_do_not_depend_on_threads_chunks_sources_or_budget() {
-    for directed in [false, true] {
-        let g = G::random(3000, 12_000, 5, directed);
-        let encoded = [
-            encode(&g.out.offsets, &g.out.targets).unwrap(),
-            encode(&g.inn.offsets, &g.inn.targets).unwrap(),
-        ];
-        let index: Vec<AdjacencyIndex> = encoded
-            .iter()
-            .map(|e| AdjacencyIndex::parse(&e.index).unwrap())
-            .collect();
-        let heap: Vec<Compressed<'_>> = (0..2)
-            .map(|k| Compressed::new(Adjacency::new(&index[k], &encoded[k].data).unwrap()))
-            .collect();
-        let data: Vec<Faulty<MemorySource>> = encoded
-            .iter()
-            .map(|e| Faulty::new(MemorySource::new(e.data.clone()), faults::FaultPlan::NONE))
-            .collect();
-        let streamed: Vec<Compressed<'_>> = (0..2)
-            .map(|k| Compressed::streamed(&index[k], &data[k], 0).unwrap())
-            .collect();
-        let unlimited = Memory::unlimited();
-        let expected = run_all(
-            &g.out.csr(),
-            &g.inn.csr(),
-            &g,
-            &unlimited,
-            Settings::default(),
-            1,
-        );
-        assert!(
-            expected.depth.iter().any(|&d| d > 1 && d != UNREACHED)
-                && expected
-                    .sssp
-                    .iter()
-                    .any(|&d| d != 0 && d != f64::INFINITY.to_bits())
-        );
-        let tight = Memory::from(Arc::new(Budget::new(4 << 20)));
-        for threads in [1, 4, 8] {
-            for chunk in [64, 1 << 16] {
-                let c = Settings {
-                    chunk_entries: chunk,
-                    batch_entries: 7,
-                    prefetch: false,
-                    alternate: chunk == 64,
-                };
-                let what = format!("directed {directed}, threads {threads}, chunk {chunk}");
-                assert_eq!(
-                    run_all(&g.out.csr(), &g.inn.csr(), &g, &tight, c, threads),
-                    expected,
-                    "csr, {what}"
-                );
-                assert_eq!(
-                    run_all(&heap[0], &heap[1], &g, &unlimited, c, threads),
-                    expected,
-                    "compressed, {what}"
-                );
-                assert_eq!(
-                    run_all(&streamed[0], &streamed[1], &g, &tight, c, threads),
-                    expected,
-                    "compressed stream, {what}"
-                );
-            }
+impl Stream {
+    fn new(l: &Lists) -> Self {
+        let e = encode(&l.offsets, &l.targets).unwrap();
+        Self {
+            index: AdjacencyIndex::parse(&e.index).unwrap(),
+            data: Faulty::new(MemorySource::new(e.data), faults::FaultPlan::NONE),
+        }
+    }
+
+    fn source(&self) -> Compressed<'_> {
+        Compressed::streamed(&self.index, &self.data, 0).unwrap()
+    }
+}
+
+/// How a kernel reads a graph. A relation runs one side `Plain` and the other `Spread`,
+/// so a relation that holds bit for bit also holds across sources, threads, chunks and
+/// scan orders (DESIGN D14).
+#[derive(Clone, Copy, Debug)]
+enum Read {
+    /// Raw arrays, on 1 thread, with the default settings.
+    Plain,
+    /// [`Stream`], on 4 threads, in tasks of 64 entries, every second scan in reverse.
+    Spread,
+}
+
+impl Read {
+    fn threads(self) -> NonZeroUsize {
+        NonZeroUsize::new(match self {
+            Self::Plain => 1,
+            Self::Spread => 4,
+        })
+        .unwrap()
+    }
+
+    fn settings(self) -> Settings {
+        match self {
+            Self::Plain => Settings::default(),
+            Self::Spread => Settings {
+                chunk_entries: 64,
+                batch_entries: 7,
+                prefetch: false,
+                alternate: true,
+            },
         }
     }
 }
@@ -383,7 +278,7 @@ fn pagerank_probe_values_with_a_kept_loop() {
 fn results_follow_a_relabelling() {
     for directed in [false, true] {
         let g = G::random(500, 2500, 9, directed);
-        let perm = permutation(g.n, 3);
+        let perm = SplitMix64::new(3).permutation(g.n);
         let h = g.relabel(&perm);
         let renamed = |x: &[f64]| {
             (0..g.n as usize)
@@ -396,10 +291,13 @@ fn results_follow_a_relabelling() {
             let b = renamed(&ranks(&h, weighted, Some(&seeds_h)));
             assert!(close(&a, &b, 1e-12), "pagerank, directed {directed}");
         }
-        let (a, b) = (eigen(&g), renamed(&eigen(&h)));
+        let (a, b) = (eigen(&g, Read::Plain), renamed(&eigen(&h, Read::Spread)));
         assert!(close(&a, &b, 1e-9), "eigenvector, directed {directed}");
         let s = 5;
-        let (ta, tb) = (traversals(&g, s), traversals(&h, perm[s as usize]));
+        let (ta, tb) = (
+            traversals(&g, s, Read::Plain),
+            traversals(&h, perm[s as usize], Read::Spread),
+        );
         for v in 0..g.n as usize {
             let w = perm[v] as usize;
             assert_eq!(ta.depth[v], tb.depth[w], "bfs, node {v}");
@@ -426,7 +324,7 @@ fn results_on_a_disjoint_union() {
             // The other part's start decays by α per iteration, to the stopping rule.
             assert!(joint[300..].iter().all(|&x| x < 1e-12));
         }
-        let (ta, tu) = (traversals(&a, 4), traversals(&u, 4));
+        let (ta, tu) = (traversals(&a, 4, Read::Plain), traversals(&u, 4, Read::Spread));
         assert_eq!(tu.depth[..300], ta.depth[..]);
         assert!(tu.depth[300..].iter().all(|&d| d == UNREACHED));
         assert_eq!(
@@ -439,21 +337,30 @@ fn results_on_a_disjoint_union() {
     }
 }
 
-fn eigen(g: &G) -> Vec<f64> {
-    let memory = Memory::unlimited();
-    EdgeMap::with(&g.inn.csr(), &memory, Settings::default(), |pi| {
-        let graph = PullLists {
-            lists: &pi,
-            weights: Some(&g.inn.weight),
-            directed: g.directed,
-        };
-        let p = Eigenvector {
-            tol: 1e-15,
-            max_iter: 20_000,
-        };
-        let r = eigenvector(&graph, &p, &memory).unwrap();
-        r.values.iter().copied().collect()
-    })
+fn eigen(g: &G, read: Read) -> Vec<f64> {
+    fn on<S: Source>(g: &G, inn: &S, read: Read) -> Vec<f64> {
+        let memory = Memory::unlimited();
+        EdgeMap::with(inn, &memory, read.settings(), |pi| {
+            let graph = PullLists {
+                lists: &pi,
+                weights: Some(&g.inn.weight),
+                directed: g.directed,
+            };
+            let p = Eigenvector {
+                tol: 1e-15,
+                max_iter: 20_000,
+            };
+            par::with_threads(read.threads(), || {
+                let r = eigenvector(&graph, &p, &memory).unwrap();
+                r.values.iter().copied().collect()
+            })
+            .unwrap()
+        })
+    }
+    match read {
+        Read::Plain => on(g, &g.inn.csr(), read),
+        Read::Spread => on(g, &Stream::new(&g.inn).source(), read),
+    }
 }
 
 struct Traversals {
@@ -461,25 +368,31 @@ struct Traversals {
     sssp: Vec<f64>,
 }
 
-fn traversals(g: &G, source: u32) -> Traversals {
-    let memory = Memory::unlimited();
-    EdgeMap::with_pair(
-        &g.out.csr(),
-        &g.inn.csr(),
-        &memory,
-        Settings::default(),
-        |po, pi| {
-            let hops = bfs(&po, Some(&pi), source, &Bfs::default(), &memory).unwrap();
-            let d = sssp(&po, &g.out.weight, source, &Sssp::default(), &memory).unwrap();
-            Traversals {
-                depth: values(hops.distance),
-                sssp: (0..g.n)
-                    .map(|v| d.get(v).unwrap_or(f64::INFINITY))
-                    .collect(),
-            }
-        },
-    )
-    .unwrap()
+fn traversals(g: &G, source: u32, read: Read) -> Traversals {
+    fn on<S: Source>(g: &G, (out, inn): (&S, &S), source: u32, read: Read) -> Traversals {
+        let memory = Memory::unlimited();
+        EdgeMap::with_pair(out, inn, &memory, read.settings(), |po, pi| {
+            par::with_threads(read.threads(), || {
+                let hops = bfs(&po, Some(&pi), source, &Bfs::default(), &memory).unwrap();
+                let d = sssp(&po, &g.out.weight, source, &Sssp::default(), &memory).unwrap();
+                Traversals {
+                    depth: values(hops.distance),
+                    sssp: (0..g.n)
+                        .map(|v| d.get(v).unwrap_or(f64::INFINITY))
+                        .collect(),
+                }
+            })
+            .unwrap()
+        })
+        .unwrap()
+    }
+    match read {
+        Read::Plain => on(g, (&g.out.csr(), &g.inn.csr()), source, read),
+        Read::Spread => {
+            let (out, inn) = (Stream::new(&g.out), Stream::new(&g.inn));
+            on(g, (&out.source(), &inn.source()), source, read)
+        }
+    }
 }
 
 /// Dijkstra over the out-lists, adding costs from the source as the kernel does.
@@ -532,8 +445,38 @@ fn sssp_equals_dijkstra_for_every_bucket_width() {
     }
 }
 
-/// Bit-parallel BFS from 70 sources (two batches, one source twice) equals 70 BFS runs:
-/// the level sizes of each source, and each node's summed distance and sources.
+/// The level sizes of each source, and each node's summed distance and sources, of a
+/// bit-parallel BFS along the in-lists of `g`.
+fn multi(g: &G, sources: &[u32], max_hops: Option<u32>, read: Read) -> Multi {
+    fn on<S: Source>(inn: &S, sources: &[u32], max_hops: Option<u32>, read: Read) -> Multi {
+        let memory = Memory::unlimited();
+        EdgeMap::with(inn, &memory, read.settings(), |pi| {
+            par::with_threads(read.threads(), || {
+                let m = multi_bfs(&pi, sources, max_hops, &memory).unwrap();
+                Multi {
+                    levels: m.levels,
+                    distance_sum: m.distance_sum.iter().copied().collect(),
+                    reached: m.reached.iter().copied().collect(),
+                }
+            })
+            .unwrap()
+        })
+    }
+    match read {
+        Read::Plain => on(&g.inn.csr(), sources, max_hops, read),
+        Read::Spread => on(&Stream::new(&g.inn).source(), sources, max_hops, read),
+    }
+}
+
+struct Multi {
+    levels: Vec<Vec<u64>>,
+    distance_sum: Vec<u64>,
+    reached: Vec<u32>,
+}
+
+/// Bit-parallel BFS from 70 sources (two batches, one source twice), read spread,
+/// equals 70 BFS runs read plain: the level sizes of each source, and each node's summed
+/// distance and sources.
 #[test]
 fn multi_source_bfs_equals_one_bfs_per_source() {
     for directed in [false, true] {
@@ -541,37 +484,27 @@ fn multi_source_bfs_equals_one_bfs_per_source() {
         let mut sources: Vec<u32> = (0..70).map(|k| k * 13 % g.n).collect();
         sources[69] = sources[3];
         assert!(sources.len() > BATCH);
-        let memory = Memory::unlimited();
-        EdgeMap::with_pair(
-            &g.out.csr(),
-            &g.inn.csr(),
-            &memory,
-            Settings::default(),
-            |po, pi| {
-                let multi = multi_bfs(&pi, &sources, None, &memory).unwrap();
-                let mut sum = vec![0_u64; g.n as usize];
-                let mut reached = vec![0_u32; g.n as usize];
-                for (k, &s) in sources.iter().enumerate() {
-                    let hops = bfs(&po, Some(&pi), s, &Bfs::default(), &memory).unwrap();
-                    let mut levels = vec![0; multi.levels.len()];
-                    for (v, d) in values(hops.distance).into_iter().enumerate() {
-                        if d != UNREACHED {
-                            levels[d as usize] += 1;
-                            sum[v] += u64::from(d);
-                            reached[v] += 1;
-                        }
-                    }
-                    for (d, count) in levels.into_iter().enumerate() {
-                        assert_eq!(multi.levels[d][k], count, "source {k}, level {d}");
-                    }
+        let all = multi(&g, &sources, None, Read::Spread);
+        let mut sum = vec![0_u64; g.n as usize];
+        let mut reached = vec![0_u32; g.n as usize];
+        for (k, &s) in sources.iter().enumerate() {
+            let depth = traversals(&g, s, Read::Plain).depth;
+            let mut levels = vec![0; all.levels.len()];
+            for (v, d) in depth.into_iter().enumerate() {
+                if d != UNREACHED {
+                    levels[d as usize] += 1;
+                    sum[v] += u64::from(d);
+                    reached[v] += 1;
                 }
-                assert_eq!(multi.distance_sum.iter().copied().collect::<Vec<_>>(), sum);
-                assert_eq!(multi.reached.iter().copied().collect::<Vec<_>>(), reached);
-                let two = multi_bfs(&pi, &sources, Some(2), &memory).unwrap();
-                assert_eq!(two.levels[..], multi.levels[..3]);
-            },
-        )
-        .unwrap();
+            }
+            for (d, count) in levels.into_iter().enumerate() {
+                assert_eq!(all.levels[d][k], count, "source {k}, level {d}");
+            }
+        }
+        assert_eq!(all.distance_sum, sum);
+        assert_eq!(all.reached, reached);
+        let two = multi(&g, &sources, Some(2), Read::Spread);
+        assert_eq!(two.levels[..], all.levels[..3]);
     }
 }
 

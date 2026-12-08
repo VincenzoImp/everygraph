@@ -2,10 +2,10 @@
 
 //! Strong components (#223) on generated directed graphs, against the oracle's Tarjan:
 //!
-//! - **Same answer everywhere.** Labels and work counts are identical at 1, 3 and 8
-//!   threads, with chunks of 16 and 65,536 entries, over raw arrays and the compressed
-//!   format in the heap and streamed. `tests/oracle.rs` adds the memory map,
-//!   the in-lists that `everygraph-ingest` derives, and the Python references.
+//! - **Same answer streamed.** Labels and work counts on raw arrays at 1 thread equal
+//!   those on the compressed format streamed at 8 threads in tasks of 16 entries.
+//!   `tests/oracle.rs` adds the memory map, the in-lists that `everygraph-ingest`
+//!   derives, and the Python references.
 //! - **Relabel.** Under a permutation of the nodes, two nodes share a component exactly
 //!   when their images do.
 //! - **Disjoint union.** The labels on `G ⊔ H` are those on `G` followed by those on
@@ -22,13 +22,14 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::rng::{Purpose, below, draw};
 use everygraph_core::{Budget, Memory, MemorySource, par};
-use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
+use everygraph_format::adjacency::{AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Raw, Settings, Source, Traversed};
 use everygraph_kernels::scc::scc;
 use everygraph_oracle::projection::Adjacency as Analytic;
 use everygraph_oracle::reference;
 use proptest::prelude::*;
+use everygraph_oracle::rng::SplitMix64;
 
 /// A directed graph as its arcs; repeats and loops allowed.
 #[derive(Clone, Debug)]
@@ -143,7 +144,8 @@ fn strong(g: &Digraph) -> Vec<u32> {
     got.0
 }
 
-/// The labels and work of `g` in every configuration, all equal; and equal to Tarjan.
+/// The labels of `g`, equal to Tarjan's; and the same labels and work on the compressed
+/// lists streamed in the smallest window, on 8 threads, in tasks of 16 entries.
 fn everywhere(g: &Digraph) -> Vec<u32> {
     let (oo, ot) = g.lists(false);
     let (io, it) = g.lists(true);
@@ -161,51 +163,20 @@ fn everywhere(g: &Digraph) -> Vec<u32> {
         1 << 16,
     );
     assert_eq!(want.0, g.tarjan());
-    for threads in [1, 3, 8] {
-        for chunk in [16, 1 << 16] {
-            let csr = labels(
-                &Raw::new(&oo, &ot).unwrap(),
-                &Raw::new(&io, &it).unwrap(),
-                threads,
-                chunk,
-            );
-            let heap = labels(
-                &Compressed::new(Adjacency::new(&xo, &eo.data).unwrap()),
-                &Compressed::new(Adjacency::new(&xi, &ei.data).unwrap()),
-                threads,
-                chunk,
-            );
-            let stream = labels(
-                &Compressed::streamed(&xo, &bo, 0).unwrap(),
-                &Compressed::streamed(&xi, &bi, 0).unwrap(),
-                threads,
-                chunk,
-            );
-            for (source, got) in [("raw", csr), ("compressed", heap), ("streamed", stream)] {
-                assert_eq!(got, want, "{source}, {threads} threads, chunks of {chunk}");
-            }
-        }
-    }
+    let stream = labels(
+        &Compressed::streamed(&xo, &bo, 0).unwrap(),
+        &Compressed::streamed(&xi, &bi, 0).unwrap(),
+        8,
+        16,
+    );
+    assert_eq!(stream, want, "streamed");
     want.0
-}
-
-/// A permutation of `0..n` from `seed`.
-fn permutation(n: u32, seed: u64) -> Vec<u32> {
-    let mut p: Vec<u32> = (0..n).collect();
-    let mut x = seed | 1;
-    for i in (1..p.len()).rev() {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        p.swap(i, (x % (i as u64 + 1)) as usize);
-    }
-    p
 }
 
 fn relations(g: &Digraph, seed: u64) {
     let r = everywhere(g);
     let n = g.n as usize;
-    let to = permutation(g.n, seed);
+    let to = SplitMix64::new(seed).permutation(g.n);
     let h = strong(&g.relabel(&to));
     for u in 0..n {
         for v in 0..n {

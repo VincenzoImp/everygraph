@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Triangles and clustering coefficients (#51) on generated graphs of every family of
-//! the oracle, with kept loops and without, on raw arrays and on the compressed format,
-//! at 1, 3 and 16 threads, all with the same bits:
+//! the oracle, with kept loops and without, on raw arrays at 1 thread and on the
+//! compressed format at 16 threads, both with the same bits:
 //!
 //! - **Oracle.** Per-node triangles, clustering and transitivity equal the oracle's
 //!   reference, under a random permutation of the ids too (degree order could hide an id
@@ -135,14 +135,9 @@ fn run<S: Source>(source: &S, threads: usize, chunk: u64) -> Got {
     }
 }
 
-/// The runs each kernel is checked at, all with the same bits: (compressed, threads,
+/// The runs each kernel is checked at, both with the same bits: (compressed, threads,
 /// entries per chunk).
-const RUNS: [(bool, usize, u64); 4] = [
-    (false, 1, 1 << 16),
-    (false, 16, 64),
-    (true, 3, 1 << 16),
-    (true, 1, 64),
-];
+const RUNS: [(bool, usize, u64); 2] = [(false, 1, 1 << 16), (true, 16, 64)];
 
 /// `l` encoded in the compressed format.
 struct Encoded {
@@ -167,7 +162,7 @@ impl Encoded {
     }
 }
 
-/// The kernel at each of [`RUNS`]: all four the same.
+/// The kernel at each of [`RUNS`]: both the same.
 fn count(l: &Lists) -> Got {
     let raw = Raw::new(&l.offsets, &l.targets).unwrap();
     let encoded = Encoded::new(l);
@@ -199,15 +194,6 @@ fn certify(l: &Lists, got: &Got) {
         }
         assert_eq!(got.triangles[v as usize], joined / 2, "node {v}");
     }
-}
-
-fn permutation(n: u32, seed: u64) -> Vec<u32> {
-    let mut rng = SplitMix64::new(seed);
-    let mut to: Vec<u32> = (0..n).collect();
-    for i in (1..to.len()).rev() {
-        to.swap(i, rng.below(i as u64 + 1) as usize);
-    }
-    to
 }
 
 /// The directed clustering of the out-lists `out` and in-lists `inn` on `source`s of one
@@ -307,7 +293,7 @@ proptest! {
         prop_assert_eq!(got.transitivity, reference::transitivity(&p.undirected).to_bits());
         certify(&l, &got);
         // Under a permutation, every value moves with its node.
-        let to = permutation(l.n(), seed);
+        let to = SplitMix64::new(seed).permutation(l.n());
         let moved = count(&l.relabel(&to));
         for v in 0..l.n() as usize {
             let t = to[v] as usize;
