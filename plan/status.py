@@ -214,6 +214,33 @@ def defects(found: list[tuple[float, str]]) -> list[str]:
 
 # --------------------------------------------------------------------- the screen
 
+def plan_and_github(issue_dir: pathlib.Path, numbers: dict[str, int],
+                    states: dict[int, str]) -> list[str]:
+    """Where `plan/` and GitHub differ: a file not published, an open issue whose file has no
+    open box (to close, with where its work went), a closed issue whose file has one."""
+    unpublished, to_close, reopen = [], [], []
+    for f in sorted(issue_dir.glob("*.md")):
+        n = numbers.get(f.stem)
+        if n is None:
+            unpublished.append(f.stem)
+            continue
+        text = f.read_text()
+        state = states.get(n)
+        if state == "OPEN" and "- [" in text and "- [ ]" not in text:
+            to_close.append(f"#{n} {f.stem}")
+        elif state == "CLOSED" and "- [ ]" in text:
+            reopen.append(f"#{n} {f.stem}")
+    out = []
+    if unpublished:
+        out.append(f"  not published ({len(unpublished)}): {', '.join(unpublished[:6])}"
+                   f"{' ...' if len(unpublished) > 6 else ''} - run plan/publish.py")
+    if to_close:
+        out.append(f"  open with no open box ({len(to_close)}): {', '.join(to_close[:6])} - close them")
+    if reopen:
+        out.append(f"  closed with an open box ({len(reopen)}): {', '.join(reopen[:6])}")
+    return out or ["  the same"]
+
+
 def part(title: str, make) -> list[str]:
     try:
         return [title] + make()
@@ -281,12 +308,19 @@ def main() -> int:
         numbers = json.loads((ROOT / "plan" / "published.json").read_text())
         return defects(reporter_issues(issues, owner, now) + boxes(ROOT / "plan" / "issues", numbers, now))
 
+    def github_plan():
+        issues = gh_json("issue", "list", *R, "--state", "all", "-L", "1000", "--json", "number,state")
+        numbers = json.loads((ROOT / "plan" / "published.json").read_text())
+        return plan_and_github(ROOT / "plan" / "issues", numbers,
+                               {i["number"]: i["state"] for i in issues})
+
     screen += part("dev and main", branches)
     screen += part("merge lock", merge_lock)
     screen += part(f"open pull requests ({len(prs)})", lambda: pull_requests(prs, owner, now))
     screen += part("held crates and locks", lambda: held(
         run(str(ROOT / "tools" / "start.sh"), "--list").splitlines(), authors, owner))
     screen += part("ready issues", lambda: ready(run(sys.executable, str(ROOT / "plan" / "next.py"), repo)))
+    screen += part("plan and GitHub", github_plan)
     screen += part("long-run queue", queue)
     screen += part("sweep", the_sweep)
     screen += part("open defects found after a merge", found_after_merge)
