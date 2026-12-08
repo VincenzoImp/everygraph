@@ -74,14 +74,9 @@ waits). It deletes what has no reader, fixes or files what is behind, and opens 
 request. Its report says what kind of drift recurs and why, and each inefficiency it
 measured with the process change that would remove it.
 
-**Every milestone ends with** its close issue: a **dogfood pass** (an agent uses the
-product as a user would, through the command line and Python, on real datasets and the
-user stories of `docs/api-sketch.md`, and files what is wrong or awkward as issues), a
-**simplification pass** (each module reread: can it be smaller, with fewer types or
-variants, without losing a needed feature), a **retrospective by Fable** (what was built
-badly or could be done better, in design, code and process; each finding fixed or
-filed), the checks of the milestone close (`docs/checks.md`), the official window and the
-report (`CLAUDE.md` § 10).
+**Every milestone ends with** its close issue, done as the steps of `CLAUDE.md` § 10
+(retrospective, baseline, lanes, rules, sweep, matrix, mutants, dogfood, report). A worker
+on one of these steps reads that step there.
 
 ## 4. This machine
 
@@ -137,8 +132,11 @@ report (`CLAUDE.md` § 10).
   (`cargo llvm-cov clean` first), not lower after;
 - a table from each deleted test to the kept test that kills its mutants;
 - a seeded bug, or a mutant, for each new test;
-- `tools/mutants.sh file` on the files whose tests changed, when it runs in 10 minutes;
-  the full mutant run of each crate, before and after, goes to the long-run queue.
+- the test change proves itself: `tools/mutants.sh file` on the product files that the
+  changed tests cover, on the base and on the branch, when each run fits in 10 minutes,
+  with the caught counts before and after and no mutant caught before and missed after.
+  A larger set goes to the long-run queue as `mutants crate` runs (in shards), before and
+  after. Seeding a bug stays the reviewer's tool.
 
 ## 6. Pull requests
 

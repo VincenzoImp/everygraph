@@ -16,7 +16,12 @@
 #   sizes                      the no-OOM nightly sizes (memtest's ignored tests, release)
 #   fuzz TARGET [SECONDS]      tools/fuzz.sh run (default 1800 s); a find is copied to finds/
 #   mutants crate PACKAGE [k/n]  tools/mutants.sh crate
-#   mutants diff BASE          the mutants of the product-code diff since BASE
+#   mutants diff BASE          the mutants of the product-code diff since BASE; BASE `last`
+#                              is the commit of the last `mutants diff` on dev that tested
+#                              its mutants (ok, empty, or failed with missed or timed-out
+#                              mutants)
+#   matrix SUBSET [ARGS...]    tools/matrix.py run SUBSET --check ARGS on release builds;
+#                              the rows go to matrix/<date>-SUBSET.jsonl
 #   tier TIER [ARGS...]        cargo nextest run --workspace at EVERYGRAPH_TIER=TIER
 #   gate ARGS...               tools/gate.sh ARGS, for example `gate full --miri`
 #   repeat PACKAGE TEST NAME N  N runs of test NAME of test binary TEST of PACKAGE
@@ -35,19 +40,23 @@
 # stays first in the queue until its line is written, so a runner that dies leaves it for
 # the next one.
 #
+# `ok` for a matrix job is exit 0 with cells= above zero; `failed` includes a broken
+# guarantee outside the known list of bench/matrix.toml (--check).
+#
 # The directory is $EVERYGRAPH_LONGRUN (default `longrun` in $EVERYGRAPH_SCRATCH, by
 # default the `scratch` beside $EVERYGRAPH_DATA): the queue (one job per line), results.txt,
-# logs/, finds/, the worktree wt/, the target directory target/ and tmp/.
+# logs/, finds/, matrix/ (the matrix rows), the worktree wt/, the target directory target/
+# and tmp/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 
-usage() { sed -n '8,23p' "$root/tools/longrun.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '8,29p' "$root/tools/longrun.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 dir=${EVERYGRAPH_LONGRUN:-}
 if [ -z "$dir" ]; then
   dir=${EVERYGRAPH_SCRATCH:-$(dirname "${EVERYGRAPH_DATA:?set EVERYGRAPH_LONGRUN, EVERYGRAPH_SCRATCH or EVERYGRAPH_DATA}")/scratch}/longrun
 fi
-mkdir -p "$dir/logs" "$dir/finds" "$dir/tmp"
+mkdir -p "$dir/logs" "$dir/finds" "$dir/matrix" "$dir/tmp"
 queue=$dir/queue results=$dir/results.txt
 touch "$queue" "$results"
 
@@ -55,7 +64,7 @@ touch "$queue" "$results"
 check() {
   case "${1:-} $#" in
     "sizes 1" | "fuzz 2" | "fuzz 3" | "mutants 3" | "mutants 4" | "repeat 5") ;;
-    tier\ * | gate\ *) [ $# -ge 2 ] ;;
+    tier\ * | gate\ * | matrix\ *) [ $# -ge 2 ] ;;
     *) return 1 ;;
   esac
   case $1 in
@@ -98,6 +107,13 @@ evidence() {
       done
       echo "mutants=$t$s" ;;
     repeat) echo "tests=$(grep -c '^pass$' "$log" || true) failed=$(grep -c '^fail$' "$log" || true)" ;;
+    matrix) local rows k n s=""
+      rows=$(sed -n 's/^matrix rows: //p' "$log" | tail -n 1)
+      for k in cells:cell skipped:skipped absent:absent; do
+        n=0; [ ! -f "$rows" ] || n=$(grep -c "^{\"kind\": \"${k#*:}\"" "$rows" || true)
+        s+=" ${k%%:*}=$n"
+      done
+      echo "${s# } rows=${rows:-none}" ;;
   esac
 }
 
@@ -112,13 +128,26 @@ job() {
     mutants)
       rm -rf target/mutants/mutants.out  # the evidence of an earlier run
       if [ "$1" = diff ]; then
-        echo "mutants of the diff since $2: $(tools/mutants.sh diff "$2")"
+        local base=$2
+        if [ "$base" = last ]; then
+          # The line is `DATE COMMIT mutants diff BASE: VERDICT ...`; a job on @REF has the
+          # ref as its third word, a refused job `-` as its commit.
+          base=$(awk '$3 == "mutants" && $4 == "diff" && $2 != "-" &&
+            (/: (ok|empty) / || /: failed .* exit=[23] /) { c = $2 } END { print c }' "$results")
+          [ -n "$base" ] || { echo "mutants diff last: no earlier mutants diff on dev; queue one with a BASE"; return 1; }
+        fi
+        echo "mutants of the diff since $base: $(tools/mutants.sh diff "$base")"
         tools/mutants.sh pr 0/1
       else
         tools/mutants.sh crate "$2" ${3:+"$3"}
       fi ;;
     tier) EVERYGRAPH_TIER=$1 cargo nextest run --workspace --locked --no-fail-fast "${@:2}" ;;
     gate) tools/gate.sh "$@" ;;
+    matrix)
+      local rows; rows=$dir/matrix/$(date +%Y%m%dT%H%M%S)-$1.jsonl
+      cargo build --release --locked -p everygraph-cli -p everygraph-bench
+      echo "matrix rows: $rows"
+      python3 -I tools/matrix.py run "$1" --check --out "$rows" "${@:2}" ;;
     repeat)
       local bin
       bin=$(cargo test --release --locked -p "$1" --test "$2" --no-run --message-format=json |

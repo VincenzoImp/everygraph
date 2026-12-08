@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Tests of tools/longrun.sh in a scratch repository with a local origin, a fake `cargo`, a
-# fake tools/fuzz.sh and a `systemd-run` that only runs its command: no network. The queue
-# runs one job at a time, each holding the host lock's class `long`, each with one result
-# line; a job stays in the queue until then. A job that exits 0 and shows no tests or runs
-# is `empty`; any other exit is `failed`.
+# Tests of tools/longrun.sh in a scratch repository with a local origin, a fake `cargo`,
+# fake tools/fuzz.sh, tools/mutants.sh and tools/matrix.py, and a `systemd-run` that only
+# runs its command: no network. The queue runs one job at a time, each holding the host
+# lock's class `long`, each with one result line; a job stays in the queue until then. A
+# job that exits 0 and shows no tests or runs is `empty`; any other exit is `failed`.
 #
 #   tools/test_longrun.sh
 set -euo pipefail
@@ -35,7 +35,27 @@ mkdir tools
 cp "$src/tools/longrun.sh" "$src/tools/host_lock.sh" tools/
 # The fake fuzz.sh: a find (status 1) after 100 runs. libFuzzer then prints no Done line.
 printf '#!/bin/sh\nprintf "\\n#2\\tINITED cov: 5\\n#100\\tpulse  cov: 9\\n==1== ERROR: deadly signal\\n"\nexit 1\n' >tools/fuzz.sh
-chmod +x tools/fuzz.sh
+# The fake mutants.sh: `diff BASE` records BASE; `pr` writes two caught mutants and exits
+# with the status in $tmp/status-mutants.
+cat >tools/mutants.sh <<EOF
+#!/bin/sh
+case \$1 in
+  diff) echo "\$2" >>"$tmp/bases"; echo 2 ;;
+  pr) mkdir -p target/mutants/mutants.out; printf 'a\\nb\\n' >target/mutants/mutants.out/caught.txt
+    exit \$(cat "$tmp/status-mutants" 2>/dev/null || echo 0) ;;
+esac
+EOF
+# The fake matrix.py: records its arguments, then the row file on a line of its own, writes four rows there and
+# exits with the status in $tmp/status-matrix.
+cat >tools/matrix.py <<EOF
+import os, sys
+a = sys.argv[1:]
+out = a[a.index("--out") + 1]
+open("$tmp/matrix-args", "w").write(" ".join(x for x in a if x not in ("--out", out)) + "\n" + out + "\n")
+open(out, "w").write("".join('{"kind": "%s"}\n' % k for k in ("sweep", "cell", "cell", "skipped")))
+sys.exit(int(open("$tmp/status-matrix").read()) if os.path.exists("$tmp/status-matrix") else 0)
+EOF
+chmod +x tools/fuzz.sh tools/mutants.sh
 git add -A; git commit -q -m base; git push -q origin dev
 
 # The fake cargo prints the lines of $tmp/say-WORD (WORD: its first argument) and exits
@@ -137,6 +157,41 @@ expect "@REF runs on origin's REF" "$(git rev-parse --short side) @side sizes" \
   "$(cut -d' ' -f2-4 "$tmp/lr/results.txt" | sed 's/:$//')"
 expect "list says what runs, the queue and the last results" "running: nothing|queue:|last results:" \
   "$($lr list | grep -v '^  ' | paste -sd'|')"
+
+# mutants diff last: the diff since the last `mutants diff` on dev that tested its mutants.
+: >"$tmp/lr/results.txt"
+git switch -q dev
+$lr add mutants diff last >/dev/null
+$lr run >/dev/null 2>&1
+first=$(git rev-parse --short HEAD)
+$lr add mutants diff "$first" >/dev/null
+$lr run >/dev/null 2>&1
+echo two >two.txt; git add two.txt; git commit -q -m two; git push -q origin dev
+echo 101 >"$tmp/status-mutants"; $lr add mutants diff last >/dev/null
+$lr run >/dev/null 2>&1
+echo 2 >"$tmp/status-mutants"; $lr add mutants diff last >/dev/null
+$lr run >/dev/null 2>&1
+$lr add mutants diff last >/dev/null
+$lr run >/dev/null 2>&1
+m="mutants=2 caught=2 missed=0 timeout=0 unviable=0"
+expect "mutants diff last: failed with no earlier run, then counted from what ran" \
+  "mutants diff last: failed mutants=0 caught=0 missed=0 timeout=0 unviable=0 exit=1|mutants diff $first: ok $m exit=0|mutants diff last: failed $m exit=101|mutants diff last: failed $m exit=2|mutants diff last: failed $m exit=2" \
+  "$(results)"
+expect "a run that did not test its mutants is no base; one with missed mutants is" \
+  "$first $first $first $(git rev-parse --short HEAD)" "$(paste -sd' ' "$tmp/bases")"
+
+# matrix: release builds, then the subset with --check; its rows under matrix/.
+: >"$tmp/lr/results.txt"; : >"$tmp/ran"
+$lr add matrix validation --ops pagerank >/dev/null
+$lr run >/dev/null 2>&1
+echo 1 >"$tmp/status-matrix"; $lr add matrix validation >/dev/null
+$lr run >/dev/null 2>&1
+expect "matrix: its cells counted; a broken guarantee fails" \
+  "matrix validation --ops pagerank: ok cells=2 skipped=1 absent=0|matrix validation: failed cells=2 skipped=1 absent=0" \
+  "$(results | sed -E 's/ rows=[^ |]+//g; s/ exit=[0-9]+//g')"
+expect "the matrix job builds first" "build long none,build long none" "$(paste -sd, "$tmp/ran")"
+expect "its arguments, and its rows under the queue's matrix/" "run validation --check 1" \
+  "$(head -n 1 "$tmp/matrix-args") $(sed -n 2p "$tmp/matrix-args" | grep -c "^$tmp/lr/matrix/.*-validation\.jsonl$")"
 
 echo "test_longrun: $fails failed"
 [ $fails = 0 ]

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """Runs a subset of the validation matrix (bench/matrix.toml; ADR 0030) on this machine.
 
-    python3 -I tools/matrix.py run SUBSET [--ingest] [--only GRAPH ...] [--out FILE]
+    python3 -I tools/matrix.py run SUBSET [--ingest] [--only GRAPH ...] [--ops OP ...] [--out FILE]
     python3 -I tools/matrix.py laptop          # build, fetch, ingest, run `runner`, report
 
 For each graph and operation of the subset it asks `everygraph-bench matrix sweep`
@@ -430,6 +430,8 @@ class Runner:
                                 "machine": self.machine})
                     continue
                 for op in subset["ops"]:
+                    if self.args.ops and op not in self.args.ops:
+                        continue
                     if subset.get("kind") == "thresholds":
                         self.thresholds(subset, shape, name, path, op)
                     else:
@@ -622,6 +624,7 @@ def main() -> int:
         c.add_argument("--work", default=str(REPO / "bench" / "work" / "matrix"))
         c.add_argument("--out", help="the row file (default: bench/exploratory/matrix/<time>-<machine>.jsonl)")
         c.add_argument("--only", nargs="*", help="these graphs of the subset only")
+        c.add_argument("--ops", nargs="*", help="these operations of the subset only")
         c.add_argument("--shapes", nargs="*", help="these shapes instead of the subset's")
         c.add_argument("--ingest", action="store_true", help="fetch and ingest a graph whose .eg is missing")
         c.add_argument("--limit", help="the most memory any run may have (default: the machine's)")
