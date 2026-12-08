@@ -655,6 +655,81 @@ fn every_failure_has_its_exit_status_and_one_document() {
     }
 }
 
+/// A file that is not a graph is named with the way that fits it, on every command that
+/// opens a graph: a file of edges is offered `ingest`, a `.eg` file `verify`. A container
+/// that holds no graph, and a graph whose index is damaged, are damaged files whose way
+/// is `verify`. A budget that holds the process but not the open graph is refused as
+/// memory.
+#[test]
+fn a_file_that_is_not_a_graph_is_named_with_the_way_that_fits() {
+    use everygraph_core::MemorySource;
+    use everygraph_format::container::{Container, Kind, Writer};
+
+    let dir = graph("commands", "not-a-graph");
+    std::fs::write(dir.join("edges.txt"), EDGES).unwrap();
+    std::fs::write(dir.join("notes.eg"), "not a graph").unwrap();
+    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
+    w.add_section("notes", Kind::COLUMN, b"x", None).unwrap();
+    w.commit().unwrap();
+    std::fs::write(dir.join("empty.eg"), w.into_sink().into_inner()).unwrap();
+    // The graph with the bytes of its out-index overwritten.
+    let mut bytes = std::fs::read(dir.join("g.eg")).unwrap();
+    let file = Container::open(MemorySource::new(bytes.clone())).unwrap();
+    let index = file.get("adjacency.out.index").unwrap();
+    let start = usize::try_from(index.offset).unwrap();
+    bytes[start..start + usize::try_from(index.len).unwrap()].fill(0xFF);
+    std::fs::write(dir.join("cut.eg"), bytes).unwrap();
+    let cases = [
+        (
+            "edges.txt",
+            5,
+            "edges.txt is not an Everygraph graph file.",
+            "everygraph ingest edges.txt",
+        ),
+        (
+            "notes.eg",
+            5,
+            "notes.eg is not an Everygraph graph file.",
+            "everygraph verify notes.eg",
+        ),
+        ("empty.eg", 5, "", "everygraph verify empty.eg"),
+        ("cut.eg", 5, "", "everygraph verify cut.eg"),
+    ];
+    for (file, status, message, way) in cases {
+        for command in [
+            &["run", "degrees", file][..],
+            &["explain", "degrees", file],
+            &["info", file],
+            &["export", file, "--out", "x.csv"],
+        ] {
+            let out = run(&dir, &[command, &["--json"]].concat());
+            assert_eq!(out.status.code(), Some(status), "{command:?}");
+            let doc = document(&out);
+            assert_eq!(doc["error"], "CorruptFile", "{command:?}: {doc}");
+            if !message.is_empty() {
+                assert_eq!(doc["message"], message, "{command:?}");
+            }
+            assert_eq!(doc["ways_forward"][0]["command"], way, "{command:?}");
+        }
+    }
+    // A budget of one byte more than the reserve of `info`, which holds the process but
+    // not the open graph's index.
+    let info = |budget: &str| {
+        run_with(
+            &dir,
+            &["info", "g.eg", "--json"],
+            &[("EVERYGRAPH_MEMORY", budget)],
+        )
+    };
+    let reserve = document(&info("1MB"))["needs_bytes"].as_u64().unwrap();
+    let out = info(&(reserve + 1).to_string());
+    assert_eq!(out.status.code(), Some(4));
+    let doc = document(&out);
+    let why = doc["why"].as_str().unwrap();
+    assert!(why.starts_with("Opening the graph needs "), "{doc}");
+    assert_eq!(doc["error"], "InsufficientBudget", "{doc}");
+}
+
 #[test]
 fn the_schemas_of_the_docs_are_closed_to_a_misspelt_key() {
     let dir = graph("commands", "closed");
