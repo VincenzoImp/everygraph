@@ -19,7 +19,7 @@
 #
 # Run (about 6 minutes, an estimate from exploratory runs on lj and orkut scaled by entries;
 # the stores are prepared once under {work}/stores, about 1 minute more):
-#   everygraph-bench run codec --official --data /home/tux/graphlab/data
+#   everygraph-bench run codec --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "codec"

@@ -68,12 +68,12 @@
 # Ratios between tools are read only from an official run (CLAUDE.md § 3; #265). The
 # official window, each command after the one before (preparation first: builds,
 # conversions, downloads; then validation; then the timed cases without preparation):
-#   everygraph-bench run references --prepare-only --data /home/tux/graphlab/data
-#   everygraph-bench run references --official --skip-prepare --only validate --data /home/tux/graphlab/data
-#   everygraph-bench run references --official --skip-prepare --only graph= --repetitions 6 --data /home/tux/graphlab/data
-#   everygraph-bench run references --official --skip-prepare --only friendster- --data /home/tux/graphlab/data
-#   everygraph-bench run references --official --skip-prepare --only native- --interleave --compare-by flavour=generic --data /home/tux/graphlab/data
-#   everygraph-bench run references --official --skip-prepare --only capacity- --data /home/tux/graphlab/data
+#   everygraph-bench run references --prepare-only --data "$EVERYGRAPH_DATA"
+#   everygraph-bench run references --official --skip-prepare --only validate --data "$EVERYGRAPH_DATA"
+#   everygraph-bench run references --official --skip-prepare --only graph= --repetitions 6 --data "$EVERYGRAPH_DATA"
+#   everygraph-bench run references --official --skip-prepare --only friendster- --data "$EVERYGRAPH_DATA"
+#   everygraph-bench run references --official --skip-prepare --only native- --interleave --compare-by flavour=generic --data "$EVERYGRAPH_DATA"
+#   everygraph-bench run references --official --skip-prepare --only capacity- --data "$EVERYGRAPH_DATA"
 # The order check (#265): the orkut cases of `lab/m3-12-reference-runs/README.md`,
 # consecutive and then interleaved, in the same window.
 # The orkut cases alone took about 3 h at 6 repetitions (the window of
@@ -968,7 +968,7 @@ metric = [{ name = "seconds", json = "/seconds", unit = "s" }]
 # guarantee as promised), the planner's choice of regime; a refusal is a row with its
 # status (`recorded`). The heap tools need the whole graph in memory (GAP and the
 # COST line: about 15 GiB of arrays); GBBS maps its file.
-#   everygraph-bench run references --only capacity- --data /home/tux/graphlab/data
+#   everygraph-bench run references --only capacity- --data "$EVERYGRAPH_DATA"
 
 [[benchmark]]
 name = "capacity-eg"

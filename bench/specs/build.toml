@@ -16,7 +16,7 @@
 #
 # Run (an estimate, not measured: about 30 minutes, plus a release build and about
 # 2 minutes to decompress the inputs the first time):
-#   everygraph-bench run build --official --data /home/tux/graphlab/data
+#   everygraph-bench run build --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "build"

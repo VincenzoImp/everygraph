@@ -14,7 +14,7 @@
 #
 # Run (an estimate, not measured: about 12 minutes with the checks, plus a release build and about
 # 1 minute to encode the base file the first time):
-#   everygraph-bench run transpose --official --data /home/tux/graphlab/data
+#   everygraph-bench run transpose --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "transpose"
