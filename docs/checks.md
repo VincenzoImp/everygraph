@@ -73,6 +73,26 @@ The gate and CI run Miri on the nightly named in `tools/nightly-toolchain` (with
 regression upstream does not turn every run red. Moving the pin is a pull
 request of its own.
 
+A Miri job on a CI runner has 45 minutes for all of its binaries, and a runner takes 2 to
+3 times as long as this host. So a test added to a binary that Miri runs is timed under
+Miri before its pull request opens (`docs/WORKER.md` § 5), alone, with the flags of its
+step in `tools/gate.sh`:
+
+    NEXTEST_PROFILE=miri-local cargo "+$(cat tools/nightly-toolchain)" miri nextest run \
+        -p CRATE --test BINARY -E 'test(=NAME)'
+
+The pull request states the time. A test that takes more than a minute here gets a
+smaller size under Miri (`cfg!(miri)`), unless only that size reaches its `unsafe` code.
+The Miri profiles of `.config/nextest.toml` fail a test after 8 minutes here and 20 on a
+runner, and end each run with the tests that took longer than a minute here (two on a
+runner) and their times; the gate shows that list under each Miri step that passes.
+
+`tools/check_test_names.py`, a step of `merge`, checks that every test a tool names
+exists, from the list of `cargo nextest list`: the test targets (`--test`) and the
+nextest filters of `tools/gate.sh`, `oracle/run-ci.sh`, the workflows and
+`.config/nextest.toml`, and the tests that `tools/check_tsan.py` and `oracle/run-ci.sh`
+name. A renamed or moved test fails the merge, not a later job that names it.
+
 ## Fuzzing
 
 Code that parses bytes has a fuzz target (`CONTRIBUTING.md`, "Clean code and honest

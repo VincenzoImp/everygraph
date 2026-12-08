@@ -13,7 +13,7 @@ races):
    threads; the oracle test is left to the oracle job), and three tests of Leiden
    (everygraph-community): deterministic sub-rounds run on several threads (10,000
    nodes, 1-16 threads), the fast mode on 120,000 nodes at 16 threads, and both modes
-   on small graphs. They must pass with no report.
+   on small graphs. They must pass with no report, and each test named must run.
 2. The canary under tools/canary/tsan: a toy kernel on the same facade with a
    deliberate data race. It must FAIL, with "ThreadSanitizer: data race" in its
    output. If it passes, ThreadSanitizer is not actually watching (wrong flags, a
@@ -30,6 +30,7 @@ Exit status 0 if both runs behave as required, 1 otherwise.
 
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -81,7 +82,15 @@ def main():
         package = tests[tests.index("--package") + 1]
         status, output = run(tests)
         races = output.count(RACE)
-        if status == 0 and races == 0:
+        # A filter that names no test would pass with nothing run.
+        words = tests[tests.index("--") + 1:] if "--" in tests else []
+        filters = [w for w in words if not w.startswith("-")]
+        ran = re.findall(r"^test (\S+) \.\.\. ", output, re.M)
+        unmatched = [f for f in filters if not any(f in name for name in ran)]
+        if unmatched:
+            failed = True
+            print(f"FAILED: no test of {package} ran for {', '.join(unmatched)}")
+        elif status == 0 and races == 0:
             print(f"ok: the tests of {package} pass under ThreadSanitizer, no race reported")
         else:
             failed = True

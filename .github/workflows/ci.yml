@@ -493,7 +493,7 @@ jobs:
       # arm64). nextest does not run doc tests, hence the second command.
       - name: nextest
         run: |
-          cargo nextest run $PACKAGES --no-tests=warn --locked
+          cargo nextest run $PACKAGES --no-tests=warn --locked --profile platforms
           cargo test $PACKAGES --doc --locked
       - name: cargo test (core, no default features)
         run: cargo test -p everygraph-core --no-default-features --locked
