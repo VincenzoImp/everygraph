@@ -515,6 +515,107 @@ Nothing was changed.
     assert!(text.contains("--memory 100MB "), "{text}");
 }
 
+/// A command that does not plan (`info`, `export`, `verify`) and whose budget cannot hold
+/// its reserve says the reserve, a lower bound: on one thread as the process's own, on
+/// more with their count, never as the process's own. On several threads one thread is
+/// the first way forward, with its budget where the budget is below its reserve and
+/// alone where it holds it; then the budget for all of them, where the machine has it;
+/// below the reserve of one thread, the machine it needs. A default of 0 says why
+/// (E11 of `design/preview/explain.md`). No refusal names a smallest budget.
+#[test]
+fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
+    let mib = 1_u64 << 20;
+    let (one, all) = (reserve(1, 0, 0), reserve(16, 0, 0));
+    let at_least = "at least this; the whole run may need more";
+    // A container of `limit` MiB with all of it free; the budget given, else the default.
+    let refused = |threads: usize, limit: u64, given: Option<u64>| {
+        let memory = SystemMemory::new(64 << 30, 60 << 30, Some(limit * mib), Some(limit * mib));
+        let default = given
+            .is_none()
+            .then(|| message::default_zero(&memory, threads))
+            .flatten();
+        message::below_reserve(&message::Reserve {
+            needs: reserve(threads, 0, 0),
+            on_one: one,
+            threads,
+            budget: given.unwrap_or_else(|| memory.default_budget(threads)),
+            machine: Some(memory.total()),
+            default: default.as_deref(),
+        })
+    };
+    let cases: [(usize, u64, Option<u64>, &str, &[(&str, &str, Option<u64>)]); 6] = [
+        (
+            1,
+            16,
+            None,
+            "Everygraph needs 18.9 MB for the process's reserve on 1 thread. The default \
+             budget is 0 B: the 17 MB free now is less than the process's reserve.",
+            &[("a machine with at least 100 MB of memory", "", None)],
+        ),
+        (
+            1,
+            45,
+            Some(17_000_000),
+            "Everygraph needs 18.9 MB for the process itself.",
+            &[("--memory 19MB", at_least, Some(one))],
+        ),
+        (
+            16,
+            60,
+            None,
+            "Everygraph needs 50.3 MB for the process's reserve on 16 threads. The budget \
+             is 12.6 MB.",
+            &[
+                ("--memory 19MB --threads 1", at_least, Some(one)),
+                ("--memory 51MB", at_least, Some(all)),
+            ],
+        ),
+        (
+            16,
+            30,
+            None,
+            "Everygraph needs 50.3 MB for the process's reserve on 16 threads. The default \
+             budget is 0 B: the 31 MB free now is less than the process's reserve.",
+            &[("--memory 19MB --threads 1", at_least, Some(one))],
+        ),
+        (
+            16,
+            200,
+            Some(30_000_000),
+            "Everygraph needs 50.3 MB for the process's reserve on 16 threads. The budget \
+             is 30.0 MB.",
+            &[
+                (
+                    "--threads 1",
+                    "the least it needs on 1 thread is 18.9 MB",
+                    Some(one),
+                ),
+                ("--memory 100MB", at_least, Some(all)),
+            ],
+        ),
+        (
+            16,
+            17,
+            None,
+            "Everygraph needs 50.3 MB for the process's reserve on 16 threads. The default \
+             budget is 0 B: the 18 MB free now is less than the process's reserve.",
+            &[("a machine with at least 100 MB of memory", "", None)],
+        ),
+    ];
+    for (threads, limit, given, why, ways) in cases {
+        let message = refused(threads, limit, given);
+        let case = format!("{threads} threads in {limit} MiB, given {given:?}");
+        assert_eq!(message.why[0], why, "{case}");
+        let said: Vec<_> = message
+            .ways
+            .iter()
+            .map(|w| (w.command.as_str(), w.note.as_str(), w.needs_bytes))
+            .collect();
+        assert_eq!(said, ways, "{case}");
+        assert!(message.keys["smallest_budget_bytes"].is_null(), "{case}");
+    }
+}
+
 /// P-16 for a budget from `EVERYGRAPH_MEMORY` names the variable as it was set; its
 /// ways are those of `--memory` and `memory=`, which win over it.
 #[test]
