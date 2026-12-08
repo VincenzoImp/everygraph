@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The phases of a build, and where it says how far it is ([`Progress`]).
+
+use everygraph_core::InsufficientBudget;
+
+#[cfg(doc)]
+use super::{BuildError, check, keys, lists};
+use super::{Cut, Identifiers, MappedRows, Transposition};
+
+/// The phases of a build (`docs/ux-contract.md` § 4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BuildPhase {
+    /// The input read once, for the identifier dictionary. Counts blocks.
+    Reading,
+    /// The dictionary built. No count.
+    Identifiers,
+    /// The items, the buckets and the lists. Counts rounds.
+    Building,
+    /// The written file read back and checked ([`check`]). Counts sections.
+    Checking,
+}
+
+impl BuildPhase {
+    /// The name printed in progress lines.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Reading => "reading",
+            Self::Identifiers => "identifiers",
+            Self::Building => "building",
+            Self::Checking => "checking",
+        }
+    }
+}
+
+/// Where a build says how far it is. Called from any thread.
+pub trait Progress: Sync {
+    /// `phase` starts; `total` is its count when known.
+    fn begin(&self, phase: BuildPhase, total: Option<u64>) {
+        let _ = (phase, total);
+    }
+
+    /// `done` more of `phase`'s count are done.
+    fn advance(&self, phase: BuildPhase, done: u64) {
+        let _ = (phase, done);
+    }
+
+    /// `phase` ended, having made `made`: rows read, identifiers, buckets, sections
+    /// checked.
+    fn end(&self, phase: BuildPhase, made: u64) {
+        let _ = (phase, made);
+    }
+
+    /// Whether the caller asked the build to stop. Asked once per block of input and
+    /// once per round of lists; the build then ends with [`BuildError::Stopped`].
+    fn stopped(&self) -> bool {
+        false
+    }
+
+    /// Returns once the caller has taken every event sent before, so that a stop it
+    /// asks for in answer to one of them is seen by the next [`Progress::stopped`].
+    /// Asked before a phase ends, since what follows keeps the phase's result. A caller
+    /// that takes each event as it is sent has nothing to do.
+    fn settle(&self) {}
+
+    /// The build starts a part: it has reserved nothing for it and read nothing of its
+    /// input. Called before [`keys`] reads the input, and again before [`lists`] does,
+    /// whose keys may come from another run.
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the build's plan does not fit its budget: the build
+    /// ends with [`BuildError::Budget`] before any work.
+    fn admit(&self) -> Result<(), InsufficientBudget> {
+        Ok(())
+    }
+
+    /// The build has read its input and collected its distinct identifiers, its first
+    /// checkpoint (`docs/ux-contract.md` P-22): it has found what `read` gives, and holds
+    /// nothing yet that depends on them beyond what it held to collect them. Called once,
+    /// during [`BuildPhase::Identifiers`], before the dictionary is built; and once more, with
+    /// figures that hold whatever the identifiers, when the dictionary then fails on its
+    /// budget after `read` gave figures that rest on the identifiers' hashes
+    /// ([`crate::ids::Collected::likely`]): its refusal then ends the build in place of
+    /// that failure. A budget that did not hold the bitmap of integer identifiers beside
+    /// the blocks read comes here too, the identifiers counted without it: `read` then
+    /// gives what the build takes in a budget that holds the bitmap, which this one does
+    /// not.
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the build does not reach its cut in its budget with
+    /// what it found: it ends with [`BuildError::Budget`], having reserved nothing more.
+    fn identifiers(&self, read: &Identifiers) -> Result<(), InsufficientBudget> {
+        let _ = read;
+        Ok(())
+    }
+
+    /// The build is at its cut, its checkpoint (`docs/ux-contract.md` P-22): it has
+    /// counted what `cut` gives, and holds nothing yet that depends on its budget beyond
+    /// what it held to count. Called once, during [`BuildPhase::Building`]. The answer says
+    /// what the build does with the rows its counting pass kept mapped.
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the build does not fit its budget with what it
+    /// counted: it ends with [`BuildError::Budget`], having reserved nothing more.
+    fn checkpoint(&self, cut: &Cut<'_>) -> Result<MappedRows, InsufficientBudget> {
+        let _ = cut;
+        Ok(MappedRows::Keep)
+    }
+
+    /// The transposition that writes the in-adjacency of a directed graph is at its cut,
+    /// the build's second checkpoint: it has read the out-adjacency and counted what
+    /// `cut` gives, and holds nothing yet that depends on its budget beyond what it held
+    /// to count. Called once, during [`BuildPhase::Building`], after
+    /// [`checkpoint`](Self::checkpoint).
+    ///
+    /// # Errors
+    ///
+    /// [`InsufficientBudget`] when the transposition does not fit the budget with what it
+    /// counted: the build ends with [`BuildError::Budget`], having reserved nothing more.
+    fn transposition(&self, cut: &Transposition<'_>) -> Result<(), InsufficientBudget> {
+        let _ = cut;
+        Ok(())
+    }
+}
+
+/// A [`Progress`] that ignores everything.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Silent;
+
+impl Progress for Silent {}
