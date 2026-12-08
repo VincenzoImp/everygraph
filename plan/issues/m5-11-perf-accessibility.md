@@ -6,7 +6,7 @@ labels: type:infra, area:viewer, P1, risk:medium, size:M, lab-evidence, later
 **Goal.** Frame time, selection latency and bundle size are measured on named configurations and tracked against regressions; accessibility is checked by named probes, and the docs claim only what the probes checked.
 
 **Context.**
-- Lab frame times (`lab/m1-12-viewer-no-gpu`): 16.67 ms on an RTX 4090 (vsync-capped, so no headroom figure), 29–136 ms mean and 567 ms worst with software rendering.
+- Lab frame times (`9f0476a5d069:lab/m1-12-viewer-no-gpu`): 16.67 ms on an RTX 4090 (vsync-capped, so no headroom figure), 29–136 ms mean and 567 ms worst with software rendering.
 - axe-core cannot carry the list: in Deque's own audit data automated tests found 57.38% of issues by count but covered only 16 of 50 WCAG 2.1 AA criteria (deque-2021-coverage Tables 1–3); the canvas is one element to axe (r10 A1).
 - Two labels in the old text are wrong (w3c-2023-wcag22): 2.3.3 is AAA, not AA; text drawn in the canvas is exempt from 1.4.3, and 1.4.4 does not apply to it. 1.4.10 exempts the map but not its panels (r10 A2).
 - Magnifier users lose legend, units and overview; a 0.2-alpha line is about 1.6:1, and a 1.5 px outline at 12% tint is thin for them (r10 A3; wang-2024-lowvision, sechayk-2026-oncursor).
@@ -25,7 +25,7 @@ labels: type:infra, area:viewer, P1, risk:medium, size:M, lab-evidence, later
 - **Agent pass (A5)**: Chartability (elavsky-2022-chartability) as the fixed checklist beside Nielsen's heuristics; the agent's agreement with itself across runs reported.
 - **Wording (A2)**: the docs say "passes axe-core X.Y and these listed checks", never "WCAG 2.2 AA conformant" unless every A and AA criterion was checked; "the palette passes simulated colour-vision-deficiency floors", not "colour-blind safe"; cognitive access is not evaluated in 0.1, and the docs say so.
 - **Browser matrix**: Chromium and Firefox headless, mobile by device emulation; WebKit through Playwright if its libraries are present on this host, otherwise {{#v02-06-viewer-webkit-integrated-gpu}} (0.2).
-- The measurements {{#m1-12-viewer-no-gpu}} could not take: frame cost at the two bounds and on the throttled configurations, with `lab/m1-12-viewer-no-gpu/measure_viewer.mjs`; confirm or change the caps found on SwiftShader. A real integrated-GPU or Apple-silicon machine is {{#v02-06-viewer-webkit-integrated-gpu}}'s (owner's hardware).
+- The measurements {{#m1-12-viewer-no-gpu}} could not take: frame cost at the two bounds and on the throttled configurations, with `9f0476a5d069:lab/m1-12-viewer-no-gpu/measure_viewer.mjs`; confirm or change the caps found on SwiftShader. A real integrated-GPU or Apple-silicon machine is {{#v02-06-viewer-webkit-integrated-gpu}}'s (owner's hardware).
 
 **Acceptance criteria**
 - [ ] Frame times and selection-to-panel latency on every configuration are in a result file; the paired-round gate runs on viewer pull requests.

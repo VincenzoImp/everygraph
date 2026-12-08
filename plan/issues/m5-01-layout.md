@@ -6,7 +6,7 @@ labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence, later
 **Goal.** Production layout of the map tree: positions and discs for every region and node, stored as a derived artifact, byte-identical at any thread count and budget, built under a budget on graphs whose adjacency does not fit in RAM.
 
 **Context.**
-- Chosen by the lab: nested disc packing (`lab/m1-07-layout-area/results/README.md`; power-diagram cells lost on cost and local quality; ADR 0017). Siblings placed by stress on the parent's quotient graph, then packed (ADR 0017 amendment, {{#m1-18-layout-baseline}}; `lab/e-map/gmap/src/stress.rs`): it raised NP₁ and NP@10 on lj and orkut, brought orkut's Spearman (layout against hop distance) from 0.03 to 0.33, cost about 1.8× the force solve's CPU, and was byte-identical at 3 and 8 threads on lj (`lab/m1-18-layout-baseline/results/README.md`, `ab_lj.jsonl`). An external-neighbour pull gave no gain (m1-07).
+- Chosen by the lab: nested disc packing (`9f0476a5d069:lab/m1-07-layout-area/results/README.md`; power-diagram cells lost on cost and local quality; ADR 0017). Siblings placed by stress on the parent's quotient graph, then packed (ADR 0017 amendment, {{#m1-18-layout-baseline}}; `9f0476a5d069:lab/e-map/gmap/src/stress.rs`): it raised NP₁ and NP@10 on lj and orkut, brought orkut's Spearman (layout against hop distance) from 0.03 to 0.33, cost about 1.8× the force solve's CPU, and was byte-identical at 3 and 8 threads on lj (`9f0476a5d069:lab/m1-18-layout-baseline/results/README.md`, `ab_lj.jsonl`). An external-neighbour pull gave no gain (m1-07).
 - "Disc packing with compaction" was a candidate of m1-07 that was never run (audit `issues.md`, #21).
 - The lab layout on Friendster: killed under 16 GiB with the graph in the heap; with it memory-mapped it fit (3.7 GiB anonymous) but took 405.1 s against 69.6 s with 56 GiB and re-read 733 GB with default readahead (`bench/results/tracer/20261125T122609Z-3e764d115d86.jsonl` rows 18–19, 22–23). A parent with 18.7 M children (plain Louvain) killed it at 56 GiB (rows 17, 20–21); the map tree's hard child bound ({{#m4-07-map-hierarchy}}) prevents that input.
 - The cost is `O(m·D + Σk²)` with bounded fan-out; the lab's serial apply pass scaled 6–7× at 32 threads.
@@ -23,7 +23,7 @@ labels: type:feature, area:map, P0, risk:medium, size:L, lab-evidence, later
 - A registry-style counted work for the planner: state bytes per node and per region, sort scratch, passes per depth.
 
 **Acceptance criteria**
-- [ ] ADR 0017's four measures (NP@10 per quotient level, ground-truth 10-NN agreement, Spearman, length of edges between top regions) on lj, orkut, roadNet-CA and web-google, compared with DRGraph and with the lab's `hcls` row (`lab/m1-18-layout-baseline/results/table.md`); each gap recorded.
+- [ ] ADR 0017's four measures (NP@10 per quotient level, ground-truth 10-NN agreement, Spearman, length of edges between top regions) on lj, orkut, roadNet-CA and web-google, compared with DRGraph and with the lab's `hcls` row (`9f0476a5d069:lab/m1-18-layout-baseline/results/table.md`); each gap recorded.
 - [ ] Byte-identical coordinates at 1, 4 and 16 threads and at two budgets.
 - [ ] Friendster under a budget below the lab's need, cold, under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`: completes; time, peak and bytes read recorded against the lab's 405.1 s and 733 GB. Below the smallest feasible budget the build is refused with that budget named.
 - [ ] Thread scaling from 1 to 16 threads recorded on orkut (interleaved).

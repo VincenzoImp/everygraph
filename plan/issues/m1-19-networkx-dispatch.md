@@ -10,7 +10,7 @@ labels: type:experiment, area:python, P2, risk:low, size:S, lab-evidence, later
 - A backend that falls back for an unimplemented function converts back to dicts: the conversion moves, it does not vanish. nx-cugraph answers with a lazy `nx.Graph` subclass that builds the dict view only when a fallback needs it (r12 T1, `docs/research/review-2026-12/r12-interfaces/synthesis.md`). nx-cugraph is deprecated; RAPIDS 26.12 is its last release (its README).
 - NetworkX 3.5–3.6 dispatch readers and constructors (`returns_graph=True`; `backend_priority.generators`), so loading can return a backend graph directly (`docs/research/sota-ingest-query.md` § 2.5; read, not run).
 
-**Design.** Lab only (`lab/f2-python`), about two days; anything that loads lj under `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`.
+**Design.** Lab only (`9f0476a5d069:lab/f2-python`), about two days; anything that loads lj under `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`.
 - A lazy subclass of `nx.Graph` backed by an Everygraph graph: the adjacency dicts are built on first access only.
 - Measure three scripts from file to result, with time and peak memory: (a) every call implemented by the backend; (b) one unimplemented call in the middle; (c) a script that mutates the graph after loading. Each with the lazy subclass, with plain dispatch, and with plain NetworkX.
 - List the call sites that still convert.

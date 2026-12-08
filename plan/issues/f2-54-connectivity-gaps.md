@@ -9,7 +9,7 @@ labels: type:experiment, area:algorithms, P1, risk:medium, size:M, lab-evidence
 
 **Arms.** Each is a lab copy of the product kernel, an interleaved A/B against the product kernel and the best known code on the same graphs and threads, with result hashes compared. An arm whose gain does not hold across the graphs is dropped and the result recorded.
 - [ ] **Components, after FastCC** (r2 T18, P9): max-degree root from stored degrees, one edge-split push, per-worker pull with early exit, union–find on the rest, canonical labels. orkut, twitter-sym, Friendster; against `components.rs` and GAP Afforest.
-- [ ] **Components on community orders**: WCC was 1.2–2.0× slower on community orders than on input ids (`lab/m1-09-hierarchy-order/results/README.md`); find the cause, and compare first-neighbour against hybrid k-out sampling on a web graph in crawl order (uk-2005, once in the registry).
+- [ ] **Components on community orders**: WCC was 1.2–2.0× slower on community orders than on input ids (`9f0476a5d069:lab/m1-09-hierarchy-order/results/README.md`); find the cause, and compare first-neighbour against hybrid k-out sampling on a web graph in crawl order (uk-2005, once in the registry).
 - [ ] **Strong components** (PR #277): BGSS without vertical granularity control and hash bags; against GBBS and PASGAL SCC on web-google, roadNet-CA, twitter-2010.
 
 **Acceptance criteria**
