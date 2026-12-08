@@ -24,7 +24,7 @@ use std::io::Write as _;
 use std::path::Path;
 
 use everygraph_core::{ByteSource as _, ReadModes as _, reserve};
-use everygraph_io::{FileRange, MmapSource, Reading};
+use everygraph_io::{FileRange, MmapSource};
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
 use everygraph_memtest::ops::{DIRECTED_INGESTS, Input, OPS, Op, THREADS, WIDE_INGEST, known};
@@ -280,25 +280,26 @@ fn a_dictionary_at_one_worker_of_a_large_input_stays_within_its_budget() {
 const COLD: &str = "a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve";
 /// The file the child reads; set in the child.
 const COLD_FILE: &str = "EVERYGRAPH_MEMTEST_COLD_FILE";
-/// The file: its index is 2,081 nodes, 1.2 MB, beside 1 MiB of page tables.
-const COLD_BYTES: u64 = 512 << 20;
+/// The file: large enough that an index term 1.4 % too small (a node counted at 584
+/// bytes, not 592) is 56 kB short, more than [`COLD_SLACK`].
+const COLD_BYTES: u64 = 2 << 30;
 /// Twice the file, so that the group keeps every page it reads and the kernel frees no
 /// node: the whole index is measured. (Of a dropped page the node stays, until such
 /// nodes are many against the group's memory.)
 const COLD_SCOPE: u64 = 2 * COLD_BYTES;
-/// What the kernel may hold for the read beyond the reserve's two terms: the upper
-/// levels of the page tables, the file's inode and mapping, and the counts that
-/// `memory.stat` has not added yet (a few pages for each processor the reader ran on).
-const COLD_SLACK: u64 = 256 << 10;
+/// What the kernel may hold for the read beyond each term of the reserve: the upper
+/// levels of the page tables (a page for each GiB and one above them, 12 KiB here), a
+/// page of tables for what the reader itself touches, and the file's inode and mapping.
+const COLD_SLACK: u64 = 32 << 10;
 
-/// The memory the kernel holds for a file that a process reads through its map (the
-/// file's page tables, and the page cache's index of its pages) is within the reserve's
-/// terms for a mapped file (`docs/ux-contract.md` P-21). The file is not in the page
-/// cache before, so the reader's group is charged for the whole index, as a run is on a
-/// graph that no process read before. The source of truth is `kernel` of the group's
-/// `memory.stat`. With the page tables alone in the reserve, `PageRank` on a graph file
-/// of 10.7 GB was killed at the smallest budget its plan named: the index held 24 MB
-/// that no term counted (`docs/FINDINGS.md`, "Memory and native I/O").
+/// The memory the kernel holds for a file that a process reads through its map is
+/// within the reserve's terms for a mapped file (`docs/ux-contract.md` P-21), each on
+/// its own: the file's page tables, and the page cache's index of its pages. The file is
+/// not in the page cache before, so the reader's group is charged for the whole index,
+/// as a run is on a graph that no process read before. The source of truth is the
+/// group's `memory.stat`: `pagetables` and `slab_reclaimable`. A run was killed at
+/// the smallest budget its plan named while the reserve had no term for the index
+/// (`docs/FINDINGS.md`, "Memory and native I/O").
 #[test]
 fn a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve() {
     if let Some(path) = std::env::var_os(COLD_FILE) {
@@ -348,15 +349,16 @@ fn a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve() {
 }
 
 /// In the scope: maps the file at `path`, reads each of its pages, and checks the kernel
-/// memory the group gained against the reserve of the map.
+/// memory the group gained against the two terms of the reserve of the map.
 fn read_cold(path: &Path) {
     let group = everygraph_io::own_group().expect("a cgroup v2 membership");
-    let kernel = || {
+    let held = || {
         // A read of `cpu.stat` makes the kernel add the counts it keeps per processor.
         let _ = std::fs::read_to_string(group.join("cpu.stat"));
-        Reading::of(&group).expect("the group's memory")
+        let stat = cgroup::stat(&group);
+        ["pagetables", "slab_reclaimable"].map(|key| stat[key])
     };
-    let before = kernel();
+    let before = held();
     let map = MmapSource::open(path).expect("the file");
     let touched: u64 = map
         .as_slice()
@@ -364,20 +366,28 @@ fn read_cold(path: &Path) {
         .chunks(4 << 10)
         .map(|page| u64::from(page[0]))
         .sum();
-    let after = kernel();
+    let after = held();
     assert_eq!(touched, u64::from(b'c') * (COLD_BYTES >> 12));
-    let held = after.kernel - before.kernel;
-    let terms = reserve(1, map.len(), 0) - reserve(1, 0, 0);
+    let len = map.len();
+    // A byte of a ledger holds its page table alone; a mapped byte its part of the index
+    // too.
+    let tables = reserve(1, 0, len) - reserve(1, 0, 0);
+    let index = reserve(1, len, 0) - reserve(1, 0, len);
+    let [held_tables, held_index] = [0, 1].map(|i| after[i].saturating_sub(before[i]));
     eprintln!(
-        "cold: a map of {} bytes read under MemoryMax={COLD_SCOPE}: kernel memory {held} \
-         bytes, page tables {} of them; the reserve's terms for the map {terms}",
-        map.len(),
-        after.pagetables - before.pagetables,
+        "cold: a map of {len} bytes read under MemoryMax={COLD_SCOPE}: page tables \
+         {held_tables} bytes, {tables} in the reserve; slab {held_index} bytes, {index} \
+         in the reserve for the index"
     );
     assert!(
-        held <= terms + COLD_SLACK,
-        "the kernel holds {held} bytes for a map of {} bytes; the reserve counts {terms}",
-        map.len()
+        held_tables <= tables + COLD_SLACK,
+        "the kernel holds {held_tables} bytes of page tables for a map of {len} bytes; \
+         the reserve counts {tables}"
+    );
+    assert!(
+        held_index <= index + COLD_SLACK,
+        "the kernel holds {held_index} bytes of slab for a map of {len} bytes; the \
+         reserve counts {index} for the index"
     );
 }
 

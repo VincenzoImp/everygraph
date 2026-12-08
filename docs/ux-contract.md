@@ -522,7 +522,7 @@ Rules for the lines:
   budget include the reserve, so a run at its smallest budget fits under a hard limit
   equal to the budget (Linux `MemoryMax`). The reserve of a call on `t` threads that
   maps `m` bytes of files and holds `l` bytes in its ledger is
-  `16 MiB + t × 2 MiB + (m + l) / 512 + m / 441`:
+  `16 MiB + t × 2 MiB + (m + l) / 512 + m / 435`:
   - *16 MiB, the process.* The runtime's data, the main thread's stack, the
     allocator's first arena and the kernel's memory for the process. A process holds
     it once, whatever number of calls it makes at a time.
@@ -558,16 +558,19 @@ Rules for the lines:
   anonymous peaks check them.
   - *`(m + l) / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped
     graph file and of the ledger's memory; fewer with larger pages.
-  - *`m / 441`, the page cache's index.* On Linux the page cache keeps a node for each
-    64 pages of a file that were read, and a node above each 64 nodes. The control
-    group that reads a page first is charged 584 bytes for its node, as kernel memory.
-    The charge stays when the kernel drops the page, until such nodes are many against
-    the group's memory. So a run that reads its graph file cold under a hard limit
-    holds the whole index beside its ledger; a run on a file that another group read
-    holds none. Measured (exploratory, PR #846): PageRank on com-friendster, a file of
-    10.7 GB, on one thread under `MemoryMax` = budget held 24.0 MB of it beside 25.0 MB
-    of page tables, and was killed at the smallest budget of its plan in 12 runs of 12
-    while the reserve counted the page tables alone.
+  - *`m / 435`, the page cache's index, at the most.* On Linux the page cache keeps a
+    node for each 64 pages of a file that were read, and a node above each 64 nodes.
+    The control group that reads a page first through the page cache is charged 592
+    bytes for its node, as kernel memory. The charge stays when the kernel drops the
+    page, until such nodes are many against the group's memory. The term is a bound:
+    a run that reads its graph file cold through its map under a hard limit can hold
+    the whole index beside its ledger; under a small limit the kernel frees part of
+    it; a direct read, and a run on a file that another group read first, hold none
+    (`docs/FINDINGS.md`, "Memory and native I/O"). Measured (exploratory, PR #846):
+    PageRank on com-friendster, a file of 10.7 GB, on one thread under `MemoryMax` =
+    budget held 24.0 MB of it beside 25.0 MB of page tables, and was killed at the
+    smallest budget of its plan in 12 runs of 12 while the reserve counted the page
+    tables alone.
 
   Measured on the validation matrix's runner subset under `MemoryMax` = budget
   (exploratory; rows in `bench/results/matrix/exploratory/`, files

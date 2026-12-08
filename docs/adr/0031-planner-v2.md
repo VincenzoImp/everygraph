@@ -62,8 +62,8 @@ documentation):
 - **Linux.** A cgroup `MemoryMax` makes the budget enforceable for the command line when
   it is the only tenant of its cgroup. Memory outside the ledger remains: page tables of
   mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), the
-  page cache's index of the files that the process is the first to read (a node of 584
-  bytes for each 64 pages and a node above each 64 nodes, about 2.4 MB per GiB; it stays
+  page cache's index of the files that the process is the first to read (a node of 592
+  bytes for each 64 pages and a node above each 64 nodes, about 2.5 MB per GiB; it stays
   when the pages are dropped), the
   rounding of transparent huge pages, and the dirty pages of a direct (`O_DIRECT`) write
   that the file system silently routes through the page cache (ext4 with `data=journal`
@@ -220,11 +220,15 @@ documents, nothing run):
   killed in 12 runs of 12 that started with the file out of the page cache. At the kill
   the group held 2,259.2 MB of anonymous memory, 25.0 MB of page tables, 24.0 MB of the
   index and no file page; the reserve was 44.3 MB, with nothing for the index. With the
-  term the smallest budget is 2,332,945,125 bytes: 5 cold runs of 5 passed the point of
-  the kill, and one byte less is refused (exploratory, PR 846). The term counts the
-  whole file in every regime, as the page tables' term does, also where a direct stream
-  reads the data part around the page cache. A file that another group read first
-  charges the run nothing, so the term is the cold case.
+  term the smallest budget is 2,333,280,984 bytes: 3 cold runs of 3 passed the point of
+  the kill, and one byte less is refused (exploratory, PR 846). The term is a bound of
+  what the kernel charges, not a count of it: `m / 435` is the whole index of the file
+  at 592 bytes a node. A run holds that much when it reads the whole file cold through
+  its map and its limit is large against the index; it holds less when the kernel frees
+  nodes under a smaller limit, and nothing for a part it reads direct or for a file that
+  another group read first (`docs/FINDINGS.md`, "Memory and native I/O"). The plan
+  counts the bound in every regime, as it counts the page tables: before a run nothing
+  says which pages another group has read.
 - **Allocators.** Large blocks come from the page backend on every platform. The command
   line and the Python module have one global allocator, `everygraph_io::Heap`, declared
   in each artifact; it sets no process-wide option (no `mallopt`), so the Python module
