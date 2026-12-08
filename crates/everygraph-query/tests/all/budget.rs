@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{InsufficientBudget, Memory, MemoryAccountant, MemoryKind};
 use everygraph_kernels::edge_map::Source;
-use everygraph_query::{Direction, Graph, Never, QueryError};
+use everygraph_query::{Direction, Never, QueryError, QueryGraph};
 use support::{Fixture, Model, Stored};
 
 use crate::support;
@@ -77,7 +77,10 @@ fn fixture(directed: bool) -> Fixture {
 }
 
 /// Every query, as one outcome: rows as text, so that answers compare.
-fn every_query<S: Source>(g: &Graph<'_, S>, memory: &Memory) -> Vec<Result<String, QueryError>> {
+fn every_query<S: Source>(
+    g: &QueryGraph<'_, S>,
+    memory: &Memory,
+) -> Vec<Result<String, QueryError>> {
     let Ok(mut r) = g.reader(memory) else {
         return vec![Err(QueryError::Invalid("no reader"))];
     };

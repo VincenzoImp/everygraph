@@ -37,9 +37,9 @@ use std::sync::atomic::Ordering;
 
 use everygraph_community::{Communities, EdgeWeights, Options, leiden, leiden_weighted};
 use everygraph_core::{Memory, ReadMode, par};
-use everygraph_engine::run::{self, Call, Column, Lanes, RunError};
-use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
-use everygraph_kernels::operation::{Lists as Dispatched, Value};
+use everygraph_engine::run::{self, Call, Column, KernelInput, RunError};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Raw, Settings, Source};
+use everygraph_kernels::operation::{KernelSource as Dispatched, Value};
 use everygraph_kernels::pagerank::{self, Eigenvector, PageRank};
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_oracle::corpus::{Tier, entries};
@@ -464,13 +464,13 @@ pub fn kernels<S: Dispatched>(
         ..PageRank::default()
     };
     let calls = calls();
-    Plan::with(source, &memory, settings, |plan| {
+    EdgeMap::with(source, &memory, settings, |plan| {
         let mut out = Vec::new();
         if plan.nodes() == 0 {
             return out;
         }
         for call in &calls {
-            let lanes = Lanes::out(&plan, false).with_settings(settings);
+            let lanes = KernelInput::out(&plan, false).with_settings(settings);
             match run::run(call, &lanes, &memory) {
                 Ok(output) => {
                     for (name, column) in &output.columns {
@@ -482,7 +482,7 @@ pub fn kernels<S: Dispatched>(
             }
         }
         let s = pagerank::strength(&plan, Some(weights), false, &memory).unwrap();
-        let g = pagerank::Graph {
+        let g = pagerank::PullLists {
             lists: &plan,
             weights: Some(weights),
             directed: false,

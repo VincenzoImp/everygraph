@@ -22,7 +22,7 @@ use everygraph_ingest::build::*;
 use everygraph_ingest::hooks::{
     BUILD_TUNING, BuildTuning, add_tuned, build_tuned, open_with_chunk, transpose_block_runs,
 };
-use everygraph_ingest::ids::{ColumnType, KeyKind, MemoryScratch};
+use everygraph_ingest::ids::{IdColumnType, KeyKind, MemoryScratch};
 use everygraph_ingest::text::{Delimiter, Header, IdType, TextError, TextOptions, TextReader};
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
@@ -352,7 +352,7 @@ fn shifted_negative_identifiers_build_the_same_graph() {
             };
             let (bytes, _) = run.bytes(&text_of(&g)).unwrap();
             let unsigned = read_back(&bytes);
-            assert_eq!(unsigned.column, ColumnType::UInt { bits: 64 });
+            assert_eq!(unsigned.column, IdColumnType::UInt { bits: 64 });
             let Some(&first) = g.src.first() else {
                 continue;
             };
@@ -379,7 +379,7 @@ fn shifted_negative_identifiers_build_the_same_graph() {
                     verified.problems
                 );
                 let signed = read_back(&bytes);
-                assert_eq!(signed.column, ColumnType::Int { bits: 64 });
+                assert_eq!(signed.column, IdColumnType::Int { bits: 64 });
                 let keys: Vec<String> = unsigned
                     .keys
                     .iter()
@@ -402,7 +402,7 @@ fn a_negative_identifier_gives_int64_nodes() {
     };
     let (bytes, _) = run.bytes(b"-1\t5\n5\t6\n").unwrap();
     let stored = read_back(&bytes);
-    assert_eq!(stored.column, ColumnType::Int { bits: 64 });
+    assert_eq!(stored.column, IdColumnType::Int { bits: 64 });
     assert_eq!(stored.keys, ["-1", "5", "6"]);
     assert_eq!(stored.parameters["ids"], "integer");
 }
@@ -423,7 +423,7 @@ fn mixed_sign_identifiers_are_all_kept_as_text() {
     let (bytes, _) = run.bytes(text.as_bytes()).unwrap();
     let stored = read_back(&bytes);
     assert_eq!(stored.keys.len(), 302);
-    assert_eq!(stored.column, ColumnType::Utf8);
+    assert_eq!(stored.column, IdColumnType::Utf8);
     assert_eq!(stored.keys[0], "-5");
     assert_eq!(stored.parameters["ids"], "string");
 }
@@ -519,7 +519,7 @@ fn a_first_row_longer_than_the_layout_sample_builds() {
             .commit(Provenance::default())
             .unwrap();
             let stored = read_back(&sink.into_inner());
-            assert_eq!(stored.column, ColumnType::Utf8, "{kind:?}");
+            assert_eq!(stored.column, IdColumnType::Utf8, "{kind:?}");
             let mut found = stored.keys.clone();
             found.sort_unstable();
             assert_eq!(found, expected, "{kind:?}");
@@ -766,17 +766,17 @@ impl ByteSource for Changing {
 /// Switches the source when `phase` begins, or at the first block read.
 struct SwitchAt<'s> {
     source: &'s Changing,
-    phase: Phase,
+    phase: BuildPhase,
 }
 
 impl Progress for SwitchAt<'_> {
-    fn begin(&self, phase: Phase, _total: Option<u64>) {
-        if phase == self.phase && phase != Phase::Reading {
+    fn begin(&self, phase: BuildPhase, _total: Option<u64>) {
+        if phase == self.phase && phase != BuildPhase::Reading {
             self.source.switched.store(true, Ordering::Relaxed);
         }
     }
 
-    fn advance(&self, phase: Phase, _done: u64) {
+    fn advance(&self, phase: BuildPhase, _done: u64) {
         if phase == self.phase {
             self.source.switched.store(true, Ordering::Relaxed);
         }
@@ -794,7 +794,7 @@ fn an_input_that_changes_while_it_is_read_is_refused() {
     let cut = before[..before.len() / 2].to_vec();
     for after in [&shifted, &cut] {
         for ids in [IdType::Integer, IdType::String] {
-            for phase in [Phase::Reading, Phase::Identifiers] {
+            for phase in [BuildPhase::Reading, BuildPhase::Identifiers] {
                 for tuning in [&BUILD_TUNING, &SMALL] {
                     let source = Changing {
                         before: before.clone(),
@@ -1591,9 +1591,9 @@ fn the_cut_counts_what_the_ledger_held_before_it() {
 #[test]
 fn a_build_resumed_from_its_keys_is_refused_before_it_reads_again() {
     /// Refuses to start, and counts the phases begun.
-    struct Refusing(std::sync::Mutex<Vec<Phase>>);
+    struct Refusing(std::sync::Mutex<Vec<BuildPhase>>);
     impl Progress for Refusing {
-        fn begin(&self, phase: Phase, _: Option<u64>) {
+        fn begin(&self, phase: BuildPhase, _: Option<u64>) {
             self.0.lock().unwrap().push(phase);
         }
         fn admit(&self) -> Result<(), everygraph_core::InsufficientBudget> {

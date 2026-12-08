@@ -54,7 +54,7 @@ struct Site {
     force: Force,
     /// Each representation the session keeps: its bytes in units, and whether it is of
     /// this graph.
-    held: Vec<(Rep, u64, bool)>,
+    held: Vec<(Representation, u64, bool)>,
     /// Units the process's ledger holds for other calls.
     elsewhere: u64,
     /// Units the machine has available and a limit leaves, beside the memory outside the
@@ -92,7 +92,11 @@ fn sites() -> impl Strategy<Value = Site> {
             read_mode,
             ..Force::default()
         });
-    let rep = prop_oneof![Just(Rep::Raw), Just(Rep::InLists), Just(Rep::Projection)];
+    let rep = prop_oneof![
+        Just(Representation::Raw),
+        Just(Representation::InLists),
+        Just(Representation::Projection)
+    ];
     let held = prop::collection::vec((rep, 0..512_u64, prop::bool::weighted(0.8)), 0..3);
     let memory = prop::option::of((0..1024_u64, prop::option::of(0..1024_u64)));
     let stored = prop::option::of((prop::option::of(0..=1024_u64), any::<bool>()));
@@ -129,8 +133,8 @@ fn sites() -> impl Strategy<Value = Site> {
 impl Site {
     /// The graph of the counts `g`, the machine and the request without its budget that
     /// this says, when a unit is `unit` bytes and the memory outside the ledger `outside`.
-    fn of(&self, g: &Graph, unit: u64, outside: u64) -> (Graph, Machine, Request) {
-        let graph = Graph {
+    fn of(&self, g: &GraphFacts, unit: u64, outside: u64) -> (GraphFacts, Machine, Request) {
+        let graph = GraphFacts {
             stored: self.stored.map(|(cached, direct)| planner::Stored {
                 cached: cached.map(|c| g.data_bytes / 1024 * c),
                 direct: if direct {
@@ -202,7 +206,12 @@ impl Site {
 /// - every budget a refusal offers admits the plan, on the threads it says.
 ///
 /// Returns S, when a refusal named it.
-fn sweep(op: &Call, g: &Graph, m: &Machine, ask: &Request) -> Result<Option<u64>, TestCaseError> {
+fn sweep(
+    op: &Call,
+    g: &GraphFacts,
+    m: &Machine,
+    ask: &Request,
+) -> Result<Option<u64>, TestCaseError> {
     let plan = |b: u64| {
         let request = Request {
             memory: Some((b, Origin::Argument)),
@@ -248,7 +257,7 @@ fn sweep(op: &Call, g: &Graph, m: &Machine, ask: &Request) -> Result<Option<u64>
             prop_assert!(least <= stage.bytes && most.is_none_or(|m| stage.bytes <= m));
             prop_assert!(stage.counting <= stage.bytes);
             let (outside, ledger) = stage.holders.split_last().unwrap();
-            let planned: u64 = ledger.iter().map(planner::Holder::planned).sum();
+            let planned: u64 = ledger.iter().map(planner::PlanHolder::planned).sum();
             let beside = reserve(p.threads().get(), g.bytes, planned);
             prop_assert_eq!(
                 (outside.name, stage.bytes),
@@ -308,7 +317,7 @@ fn sweep(op: &Call, g: &Graph, m: &Machine, ask: &Request) -> Result<Option<u64>
                     };
                     let admitted = plan(offered);
                     prop_assert!(admitted.fits(), "{}: offered {offered}", what(b));
-                    if let Note::ForAll(all) = way.note {
+                    if let WayNote::ForAll(all) = way.note {
                         prop_assert_eq!(admitted.threads().get(), all, "{}", what(b));
                     }
                 }
@@ -408,8 +417,8 @@ proptest! {
         let ledger = alone.peak_bytes() - alone.reserve();
         let unit = ledger.saturating_add(g.data_bytes) / 256 + 1;
         let mut site = site;
-        site.held.retain(|h| h.0 != Rep::Raw);
-        site.held.insert(0, (Rep::Raw, copy, true));
+        site.held.retain(|h| h.0 != Representation::Raw);
+        site.held.insert(0, (Representation::Raw, copy, true));
         let (g, m, ask) = site.of(&g, unit, alone.reserve());
         let plan = |tier, b| {
             let request = Request {
@@ -440,7 +449,7 @@ proptest! {
 fn the_sweep_holds_on_the_cases_that_failed_it() {
     let copy = |bytes| {
         vec![planner::Held {
-            rep: Rep::Raw,
+            rep: Representation::Raw,
             bytes,
             usable: true,
         }]
@@ -472,7 +481,7 @@ fn the_sweep_holds_on_the_cases_that_failed_it() {
 /// validation matrix once recorded `smallest_budget_bytes: null` for this cell.)
 #[test]
 fn pagerank_on_friendsters_counts_names_its_smallest_budget() {
-    let friendster = Graph {
+    let friendster = GraphFacts {
         stored: Some(planner::Stored {
             cached: Some(0),
             direct: Ok(()),
@@ -520,7 +529,7 @@ proptest! {
         let scale = unknown.peak_bytes().max(1);
         let unit = scale.saturating_add(g.data_bytes) / 2048;
         let cached = g.data_bytes / 1024 * share;
-        let g = Graph {
+        let g = GraphFacts {
             stored: written.then_some(planner::Stored { cached: Some(cached), direct: Ok(()) }),
             ..g
         };
@@ -591,7 +600,7 @@ proptest! {
     ) {
         let ops = operations(g.nodes);
         let op = &ops[pick.index(ops.len())];
-        let g = Graph {
+        let g = GraphFacts {
             stored: written.then_some(planner::Stored { cached: Some(0), direct: Ok(()) }),
             ..g
         };
@@ -641,7 +650,7 @@ fn plans_do_not_saturate_at_the_largest_counts() {
         let large = counted_graph(u32::MAX, 1 << 40, u32::MAX, directed, true);
         let half = counted_graph(u32::MAX / 2, 1 << 39, u32::MAX / 2, directed, true);
         for op in operations(u32::MAX) {
-            let plan = |g: &Graph| {
+            let plan = |g: &GraphFacts| {
                 planner::plan(&op, g, &machine(), &request(1, Force::default())).unwrap()
             };
             let (p, q) = (plan(&large), plan(&half));

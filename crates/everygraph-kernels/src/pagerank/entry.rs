@@ -4,12 +4,12 @@
 
 use everygraph_core::{Memory, NodeArray};
 
-use super::{Graph, PageRank, pagerank, strength};
+use super::{PageRank, PullLists, pagerank, strength};
 use crate::edge_map::{Error, Source, one_segment};
 use crate::operation::{
-    Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec,
-    FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Range, Rep, Returns,
-    Schema, Shape, Sheet, Times, Use, Work, kind,
+    Arg, Args, Bytes, Capabilities, Category, Column, ColumnSpec, Counts, Entry, Fact, FactSpec,
+    FactType, Holder, Kernel, KernelInput, Literal, Needs, Output, Param, Pass, Range,
+    Representation, ResultColumnType, Returns, Schema, Shape, Times, Usage, Work, kind,
 };
 
 static PARAMS: [Param; 6] = [
@@ -63,12 +63,12 @@ pub(crate) static ENTRY: Entry = Entry::new(
     &Ranks,
 )
 .params(&PARAMS)
-.sheet(Sheet::STABLE)
+.sheet(Capabilities::STABLE)
 // A directed graph's ranks pull along its in-lists.
 .needs(|args, _| {
-    let needs = Needs::OUT.with(Rep::InLists, Use::Needs);
+    let needs = Needs::OUT.with(Representation::InLists, Usage::Needs);
     Ok(if edges(args) {
-        needs.with(Rep::Events, Use::Needs)
+        needs.with(Representation::Events, Usage::Needs)
     } else {
         needs
     })
@@ -76,8 +76,8 @@ pub(crate) static ENTRY: Entry = Entry::new(
 
 fn result(args: &Args, _: Shape) -> Schema {
     const DOC: &str = "the PageRank of the node";
-    const FULL: [ColumnSpec; 1] = [ColumnSpec::new("pagerank", ColumnType::F64, DOC)];
-    const LOW: [ColumnSpec; 1] = [ColumnSpec::new("pagerank", ColumnType::F32, DOC)];
+    const FULL: [ColumnSpec; 1] = [ColumnSpec::new("pagerank", ResultColumnType::F64, DOC)];
+    const LOW: [ColumnSpec; 1] = [ColumnSpec::new("pagerank", ResultColumnType::F32, DOC)];
     const FACTS: [FactSpec; 2] = [
         FactSpec::new("iterations", FactType::Count, "the iterations run")
             .phrase("{} iteration", "{} iterations"),
@@ -158,7 +158,7 @@ impl Kernel for Ranks {
     fn run<S: Source>(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         let params = PageRank {
@@ -171,7 +171,7 @@ impl Kernel for Ranks {
             Some(inn) => (inn, lanes.weights[1]),
             None => (lanes.out, lanes.weights[0]),
         };
-        let g = Graph {
+        let g = PullLists {
             lists: pull,
             weights: one(pull_weights)?,
             directed: lanes.directed,

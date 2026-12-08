@@ -18,14 +18,15 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::{Memory, NodeArray};
-use everygraph_kernels::edge_map::{Error, NodeCells, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{EdgeMap, Error, NodeCells, Settings, Source};
 
 use crate::aggregate::{Dense, Members, Quotient, dense, quotient};
 use crate::array::{Whole, array};
 use crate::level::{
-    Ctx, Graph, Moving, Ranks, Schedule, Strengths, Weights, local_move, refine, split, strengths,
+    Ctx, LevelGraph, Moving, Ranks, Schedule, Strengths, Weights, local_move, refine, split,
+    strengths,
 };
-use crate::quality::{Table, tally};
+use crate::quality::{CommunityTable, tally};
 use crate::table::Tables;
 use crate::weights::{EdgeWeights, Scaled, power_of_two, scaled};
 
@@ -281,7 +282,7 @@ struct Level {
 }
 
 /// The modularity and the quality of `table` (see [`Communities`]).
-fn score(table: &Table, options: &Options) -> (f64, f64) {
+fn score(table: &CommunityTable, options: &Options) -> (f64, f64) {
     let quality = table.objective(options);
     match options.objective {
         Objective::Modularity => (quality, quality),
@@ -291,7 +292,7 @@ fn score(table: &Table, options: &Options) -> (f64, f64) {
 
 /// The labels of `cells`, as a column.
 fn labels<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     memory: &Memory,
     cells: &NodeCells<'g>,
 ) -> Result<NodeArray<u32>, Error> {
@@ -305,7 +306,7 @@ fn labels<'g, S: Source>(
 /// One level: local moving, refinement, and either the aggregation into the next level
 /// or the end of the iteration.
 fn level<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     w: Weights<'_>,
     k: &Strengths,
@@ -322,7 +323,7 @@ fn level<S: Source>(
     };
     let tables = Tables::new(memory);
     let ranks = Ranks::new(k.of.whole());
-    let g = Graph::new(plan, w, k);
+    let g = LevelGraph::new(plan, w, k);
     let schedule = Schedule::moving(g, &ranks, memory, ctx)?;
     let mut st = Moving::new(plan, memory, k, &ranks, bound, ctx)?;
     let tol = TOLERANCE[(ctx.iteration + ctx.level).min(11) as usize];
@@ -389,7 +390,7 @@ fn level<S: Source>(
 /// The starting community of each node of the next level: the community of local
 /// moving its members were in, named by the smallest next-level node inside it.
 fn next_bound<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     memory: &Memory,
     st: &Moving<'g>,
     d: &Dense,
@@ -411,7 +412,7 @@ fn next_bound<'g, S: Source>(
 /// Local moving on a level from the communities `start`, and the split of the result:
 /// one step of prolongation.
 fn polish<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     w: Weights<'_>,
     k: &Strengths,
@@ -421,7 +422,7 @@ fn polish<S: Source>(
     let n = plan.nodes();
     let tables = Tables::new(memory);
     let ranks = Ranks::new(k.of.whole());
-    let g = Graph::new(plan, w, k);
+    let g = LevelGraph::new(plan, w, k);
     let schedule = Schedule::moving(g, &ranks, memory, ctx)?;
     let st = Moving::new(plan, memory, k, &ranks, Some(start), ctx)?;
     let tol = TOLERANCE[(ctx.iteration + ctx.level).min(11) as usize];
@@ -556,7 +557,7 @@ pub(crate) fn leiden_with<S: Source>(
     } = scaled(source, weights)?;
     check(options, w0)?;
     let n = source.nodes();
-    let k0 = Plan::with(source, memory, settings, |plan| {
+    let k0 = EdgeMap::with(source, memory, settings, |plan| {
         strengths(&plan, memory, w0, options)
     })?;
     let total = k0.total;
@@ -602,7 +603,7 @@ pub(crate) fn leiden_with<S: Source>(
             coarsening,
         };
         let bound = previous.as_ref().map(|p| p.0.whole());
-        let mut out = Plan::with(source, memory, settings, |plan| {
+        let mut out = EdgeMap::with(source, memory, settings, |plan| {
             level(&plan, memory, w0, &k0, bound, &ctx)
         })?;
         loop {
@@ -614,7 +615,7 @@ pub(crate) fn leiden_with<S: Source>(
             ctx.level += 1;
             let csr = q.csr()?;
             let w = Weights::Entries(q.weights.whole());
-            out = Plan::with(&csr, memory, settings, |plan| {
+            out = EdgeMap::with(&csr, memory, settings, |plan| {
                 level(&plan, memory, w, &kq, Some(bound.whole()), &ctx)
             })?;
             if arms.prolong {
@@ -639,18 +640,18 @@ pub(crate) fn leiden_with<S: Source>(
                 let (q, kq) = &graphs[at - 1];
                 let csr = q.csr()?;
                 let w = Weights::Entries(q.weights.whole());
-                let (labels, s) = Plan::with(&csr, memory, settings, |plan| {
+                let (labels, s) = EdgeMap::with(&csr, memory, settings, |plan| {
                     polish(&plan, memory, w, kq, above.whole(), &ctx)
                 })?;
                 stats.push(s);
                 above = project(memory, levels[at - 1].whole(), labels.whole())?;
             }
             ctx.level = 0;
-            let (labels, s) = Plan::with(source, memory, settings, |plan| {
+            let (labels, s) = EdgeMap::with(source, memory, settings, |plan| {
                 polish(&plan, memory, w0, &k0, above.whole(), &ctx)
             })?;
             stats.push(s);
-            let (m, c, r) = Plan::with(source, memory, settings, |plan| {
+            let (m, c, r) = EdgeMap::with(source, memory, settings, |plan| {
                 let d = dense(&plan, memory, |v| labels[v.index()])?;
                 let table = tally(
                     &plan,

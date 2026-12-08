@@ -32,8 +32,8 @@ use everygraph_core::{
     Storage,
 };
 use everygraph_engine::call;
-use everygraph_engine::planner::{self, Force, Graph, Machine, Origin, Regime, Request};
-use everygraph_engine::run::{self, Call, Lists, RunFacts, Session, Table, execute};
+use everygraph_engine::planner::{self, Force, GraphFacts, Machine, Origin, Regime, Request};
+use everygraph_engine::run::{self, Call, FileAdjacency, RunFacts, Session, Table, execute};
 use everygraph_fixtures::file;
 use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile};
 use everygraph_format::container::{Container, Provenance, Writer};
@@ -205,10 +205,10 @@ fn operations() -> [Call; 2] {
 /// its data part in several windows, on the graph of `index` whose data part is `part`,
 /// with `kept` saying whether the file serves its result.
 fn plan(op: &Call, index: &AdjacencyIndex, part: &dyn ReadModes, kept: bool) -> planner::Plan {
-    let graph = Graph {
+    let graph = GraphFacts {
         stored: Some(planner::Stored::of(part)),
         kept,
-        ..Graph::of(
+        ..GraphFacts::of(
             index,
             &DegreeProfile::of(index),
             Some("graphs/test.eg".into()),
@@ -244,7 +244,7 @@ fn streamed(op: &Call, file: &File<'_>, part: &dyn ReadModes, clock: &dyn Clock)
     let data = file.section("adjacency.out.data").unwrap();
     let plan = plan(op, &index, part, false);
     assert_eq!(plan.regime(), Regime::Streamed);
-    let lists = Lists {
+    let lists = FileAdjacency {
         file,
         index: &index,
         data: &data,
@@ -357,7 +357,7 @@ fn nothing_is_measured_without_a_run_or_a_clock() {
     };
     let [op, _] = operations();
     let plan = plan(&op, &index, &disk, false);
-    let lists = Lists {
+    let lists = FileAdjacency {
         file: &file,
         index: &index,
         data: &data,

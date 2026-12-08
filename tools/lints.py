@@ -83,7 +83,7 @@ def target(crate):
 
 
 PRODUCT = ("core", "format", "io", "ingest", "kernels", "engine", "community", "map", "query",
-           "cli", "py", "wasm")
+           "cli", "py")
 REDUCE_IMPL = re.compile(r"impl\s*(?:<[^>{]*>)?\s*(?:[\w:]+::)?Reduce\s+for\s+([^{]+?)\s*\{")
 FLOAT = re.compile(r"\bf(?:32|64)\b")
 

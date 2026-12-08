@@ -14,8 +14,8 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use super::columns::FromRow;
 use super::needs::{Identifiers, TALLIES, tallies_bytes};
-use super::{BuildError, GraphOptions, ONE, Phase, Progress, SelfLoops, buffer};
-use crate::ids::{Buf, Collected, ColumnType, Dictionary, DictionaryError, Key, KeySource};
+use super::{BuildError, BuildPhase, GraphOptions, ONE, Progress, SelfLoops, buffer};
+use crate::ids::{Buf, Collected, Dictionary, DictionaryError, IdColumnType, Key, KeySource};
 use crate::text::{
     Batch, BlockBuffers, IdType, Ids, OnInvalid, Summary, Tallies, TextError, TextReader,
 };
@@ -78,11 +78,11 @@ impl<'r, S: ByteSource + Sync> TextKeys<'r, S> {
 }
 
 impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
-    fn column(&self) -> ColumnType {
+    fn column(&self) -> IdColumnType {
         match self.reader.layout().ids {
-            IdType::String => ColumnType::Utf8,
-            IdType::Signed => ColumnType::Int { bits: 64 },
-            _ => ColumnType::UInt { bits: 64 },
+            IdType::String => IdColumnType::Utf8,
+            IdType::Signed => IdColumnType::Int { bits: 64 },
+            _ => IdColumnType::UInt { bits: 64 },
         }
     }
 
@@ -149,10 +149,10 @@ impl<S: ByteSource + Sync> KeySource for TextKeys<'_, S> {
             .record(chunk, tally);
         if first {
             let total = self.rows.fetch_add(rows, Ordering::Relaxed) + rows;
-            self.progress.advance(Phase::Reading, 1);
+            self.progress.advance(BuildPhase::Reading, 1);
             if self.first_reads.fetch_add(1, Ordering::Relaxed) + 1 == self.blocks {
-                self.progress.end(Phase::Reading, total);
-                self.progress.begin(Phase::Identifiers, None);
+                self.progress.end(BuildPhase::Reading, total);
+                self.progress.begin(BuildPhase::Identifiers, None);
             }
         }
         Ok(())

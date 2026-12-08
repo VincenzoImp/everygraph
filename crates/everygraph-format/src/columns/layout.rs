@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use everygraph_core::le::{u32_at, u64_at};
 
-use super::arrow::{Plan, Shape};
+use super::arrow::{Framing, Shape};
 use super::{CodeWidth, ColumnError, ColumnType, MAX_LAYOUT_BYTES, MAX_NAME_BYTES, TimeUnit};
 
 const MAGIC: &[u8; 8] = b"EGCOLLAY";
@@ -59,7 +59,7 @@ impl ColumnLayout {
         if nulls.len() as u64 != shape.batches() {
             return Err(ColumnError::Input("one null count per batch"));
         }
-        let (mut plan, _) = Plan::new(shape.clone());
+        let (mut plan, _) = Framing::new(shape.clone());
         let dictionary = shape.dictionary.map(|(values, _)| {
             let mut frame = plan.dictionary();
             let data = frame.buffers.pop().unwrap_or_default();

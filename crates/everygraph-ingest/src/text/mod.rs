@@ -109,20 +109,20 @@ pub enum Header {
 
 /// A column, by position or by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Column {
+pub enum ColumnSelector {
     /// Position, from 0.
     Index(usize),
     /// Name in the header. An exact match wins; otherwise the match ignores ASCII case.
     Name(String),
 }
 
-impl From<usize> for Column {
+impl From<usize> for ColumnSelector {
     fn from(index: usize) -> Self {
         Self::Index(index)
     }
 }
 
-impl From<&str> for Column {
+impl From<&str> for ColumnSelector {
     fn from(name: &str) -> Self {
         Self::Name(name.to_owned())
     }
@@ -207,18 +207,18 @@ pub struct TextOptions {
     pub comments: Vec<u8>,
     /// The source column. Default: the column named `from` or `source` if the header
     /// has the pair `from`/`to` or `source`/`target`, else the first.
-    pub source: Option<Column>,
+    pub source: Option<ColumnSelector>,
     /// The target column. Default: `to` or `target` as for the source, else the second.
-    pub target: Option<Column>,
+    pub target: Option<ColumnSelector>,
     /// A weight column, read as a 64-bit float.
-    pub weight: Option<Column>,
+    pub weight: Option<ColumnSelector>,
     /// A time column: a number in [`TextOptions::time_unit`] since the epoch, or ISO
     /// 8601 (`2024-03-02`, `2024-03-02T11:04:35Z`, `2024-03-02 11:04:35.25+01:00`).
-    pub time: Option<Column>,
+    pub time: Option<ColumnSelector>,
     /// An edge-type column, kept as bytes.
-    pub kind: Option<Column>,
+    pub kind: Option<ColumnSelector>,
     /// Other columns to keep, as bytes, in this order.
-    pub extra: Vec<Column>,
+    pub extra: Vec<ColumnSelector>,
     /// How ids are read.
     pub ids: IdType,
     /// The unit of numeric times.
@@ -551,7 +551,7 @@ const ONE: NonZeroUsize = NonZeroUsize::MIN;
 pub struct TextReader<S> {
     source: S,
     layout: Layout,
-    plan: parse::Plan,
+    plan: parse::CompiledLayout,
     /// Offset, in the decompressed text, of the first line after the header.
     data_start: u64,
     /// Lines before it.
@@ -677,7 +677,7 @@ impl<S: ByteSource + Sync> TextReader<S> {
             compression,
             ..found.layout
         };
-        let plan = parse::Plan::new(&layout, options, tuning.max_line);
+        let plan = parse::CompiledLayout::new(&layout, options, tuning.max_line);
         Ok(Self {
             source,
             layout,
@@ -795,7 +795,7 @@ impl<S: ByteSource + Sync> TextReader<S> {
         Ok(self.parse(&buf[segment], tail.map(|t| &buf[t]), f))
     }
 
-    /// The parts of `text` and `overlong` ([`parse::Plan::parse`]), in batches of at most
+    /// The parts of `text` and `overlong` ([`parse::CompiledLayout::parse`]), in batches of at most
     /// a piece's rows, `f` called on each.
     fn parse<T>(
         &self,
@@ -1179,7 +1179,7 @@ impl BlockBuffers {
 /// The rows of one block, piece by piece ([`TextReader::read_block_into`]).
 #[derive(Debug)]
 pub struct Pieces<'r, 'b> {
-    plan: &'r parse::Plan,
+    plan: &'r parse::CompiledLayout,
     buffers: &'b mut BlockBuffers,
     /// The text not parsed yet.
     segment: Range<usize>,
@@ -1361,7 +1361,7 @@ impl<T> Collector<T> {
 }
 
 /// Makes room in `v` for `more` items, `len + more` at most `most`: twice the room it had,
-/// at least 4, and never more than `most` (`parse::Plan::problems_bytes` counts it).
+/// at least 4, and never more than `most` (`parse::CompiledLayout::problems_bytes` counts it).
 fn grow_within<T>(v: &mut Vec<T>, more: usize, most: usize) {
     let needed = v.len() + more;
     if needed > v.capacity() {

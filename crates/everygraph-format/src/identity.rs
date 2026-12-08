@@ -34,7 +34,7 @@ use crate::adjacency::{
     AdjacencyEvents, AdjacencyIndex, Decoder, FormatError, InLists, InListsCounter, ListCounts,
     events_section_bytes, index_bytes_bound, record_bound,
 };
-use crate::columns::{Column, ColumnError, ColumnLayout, MAX_LAYOUT_BYTES};
+use crate::columns::{ColumnError, ColumnLayout, ColumnReader, MAX_LAYOUT_BYTES};
 use crate::container::layout::small;
 use crate::container::{
     ColumnDigest, ContainerError, Entry, GRAPH_ADJACENCY, GraphIdentity, IN_ADJACENCY, Kind,
@@ -297,7 +297,7 @@ fn compute_within<'a, S: ByteSource + Sync>(
             .map_err(DigestError::Budget)?;
         let bytes = read_part(source, layout_entry, 0, small(layout_entry.len), limit)?;
         let layout = ColumnLayout::parse(&bytes)?;
-        let column = Column::open(&layout, Section::of(source, entry))?;
+        let column = ColumnReader::open(&layout, Section::of(source, entry))?;
         held.try_grow(column.check_bytes())
             .map_err(DigestError::Budget)?;
         let (_, digest) = column.check_values()?;

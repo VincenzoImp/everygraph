@@ -31,7 +31,7 @@ use everygraph_ingest::native::{
     self, Call, Disk, Job, JobScratch, Output, Spec, Store, WriteError,
 };
 use everygraph_ingest::text::{TextOptions, TextReader};
-use everygraph_io::faults::{Faults, Faulty, FaultyWriter, Op, Plan};
+use everygraph_io::faults::{FaultPlan, Faults, Faulty, FaultyWriter, Op};
 use everygraph_io::{FileSource, MmapSource, ScratchFile};
 use everygraph_oracle::rng::SplitMix64;
 
@@ -128,7 +128,7 @@ fn build(
     text: &str,
     root: &Path,
     output: &Path,
-    plan: Plan,
+    plan: FaultPlan,
     store: bool,
 ) -> (Result<(), WriteError>, Arc<Faults>) {
     let reader = TextReader::open(
@@ -154,7 +154,7 @@ fn build(
     let store = FaultyStore(if store {
         Arc::clone(&faults)
     } else {
-        Faults::new(Plan::NONE)
+        Faults::new(FaultPlan::NONE)
     });
     let job = match Job::open_in(store, root, &spec, &Silent) {
         Ok(job) => job,
@@ -199,7 +199,7 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
     let output = root.join("g.eg");
     let text = edges();
     // The previous graph at the output, and the count of a clean run.
-    let (clean, faults) = build(&text, &root, &output, Plan::NONE, true);
+    let (clean, faults) = build(&text, &root, &output, FaultPlan::NONE, true);
     clean.unwrap();
     let ops = faults.ops();
     assert!(ops > 10, "the build used the scratch {ops} times");
@@ -213,9 +213,9 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
             (0..ops).collect()
         };
         for k in ks {
-            let plan = Plan {
+            let plan = FaultPlan {
                 short_read,
-                ..Plan::at(k)
+                ..FaultPlan::at(k)
             };
             let (outcome, faults) = build(&text, &root, &output, plan, true);
             runs += 1;
@@ -273,14 +273,14 @@ fn a_failed_scratch_read_is_a_scratch_error() {
     std::fs::create_dir_all(&root).unwrap();
     let output = root.join("g.eg");
     let text = edges();
-    let (clean, faults) = build(&text, &root, &output, Plan::NONE, false);
+    let (clean, faults) = build(&text, &root, &output, FaultPlan::NONE, false);
     clean.unwrap();
     let mut scratch = 0;
     for k in 0..faults.ops() {
         for short_read in [false, true] {
-            let plan = Plan {
+            let plan = FaultPlan {
                 short_read,
-                ..Plan::at(k)
+                ..FaultPlan::at(k)
             };
             let (outcome, faults) = build(&text, &root, &output, plan, false);
             if faults.failed() != Some(Op::Read) {
@@ -338,7 +338,7 @@ fn a_build_refused_at_its_cut_leaves_no_trace() {
     std::fs::create_dir_all(&root).unwrap();
     let output = root.join("g.eg");
     let text = edges();
-    let (clean, _) = build(&text, &root, &output, Plan::NONE, false);
+    let (clean, _) = build(&text, &root, &output, FaultPlan::NONE, false);
     clean.unwrap();
     let previous = std::fs::read(&output).unwrap();
     let reader = TextReader::open(

@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use everygraph_core::{ByteSource, Memory, MemorySource, NodeArray, NodeId, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Raw, Settings, Source};
 use everygraph_kernels::{pagerank, proof, traversal};
 
 /// The golden vectors of the core's numerics, from the core's own test file, so that
@@ -126,8 +126,8 @@ fn kernels_on<S: Source>(source: &S) -> u64 {
         batch_entries: 1 << 10,
         ..Settings::default()
     };
-    Plan::with(source, &memory, settings, |plan| {
-        let g = pagerank::Graph {
+    EdgeMap::with(source, &memory, settings, |plan| {
+        let g = pagerank::PullLists {
             lists: &plan,
             weights: None,
             directed: false,

@@ -8,9 +8,9 @@ use std::num::NonZeroU32;
 use everygraph_core::Memory;
 use everygraph_kernels::edge_map::{Error, Source, one_segment};
 use everygraph_kernels::operation::{
-    Arg, Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, DETERMINISTIC, Entry, Fact,
-    FactSpec, FactType, Holder, Kernel, Lanes, Literal, Needs, Output, Param, Pass, Range, Rep,
-    Returns, Schema, Times, Unsupported, Use, Work, kind,
+    Arg, Args, Bytes, Category, Column, ColumnSpec, Counts, DETERMINISTIC, Entry, Fact, FactSpec,
+    FactType, Holder, Kernel, KernelInput, Literal, Needs, Output, Param, Pass, Range,
+    Representation, ResultColumnType, Returns, Schema, Times, Unsupported, Usage, Work, kind,
 };
 
 use crate::leiden::{Coarsening, MAX_RESOLUTION, Mode, Objective, Options, leiden_weighted};
@@ -103,7 +103,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
     Returns::Fixed(
         Schema::nodes(&[ColumnSpec::new(
             "community",
-            ColumnType::U32,
+            ResultColumnType::U32,
             "the number of the node's community, from 0 in the order of each community's \
              smallest node",
         )])
@@ -115,10 +115,10 @@ pub(crate) static ENTRY: Entry = Entry::new(
 )
 .params(&PARAMS)
 .needs(|args, directed| {
-    let needs = Needs::OUT.with(Rep::Projection, Use::Needs);
+    let needs = Needs::OUT.with(Representation::Projection, Usage::Needs);
     match (edges(args), directed) {
         (false, _) => Ok(needs),
-        (true, false) => Ok(needs.with(Rep::Events, Use::Needs)),
+        (true, false) => Ok(needs.with(Representation::Events, Usage::Needs)),
         (true, true) => Err(Unsupported {
             reason: "the projection of a directed graph does not count the edges of a pair yet",
             instead: &[("weight", Literal::Choice("pairs"))],
@@ -248,7 +248,7 @@ impl Kernel for Communities {
     fn run<S: Source>(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         let options = Options {

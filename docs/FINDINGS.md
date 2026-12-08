@@ -1390,7 +1390,8 @@ instead of m102, another drop hash, and per-region jobs. `modularity` and `cpm` 
 map's `region_objective`: modularity on the region's subgraph, or CPM at the region's
 edge density.
 - **Commands** (each under `systemd-run --user --scope -p MemoryMax=8G
-  -p MemorySwapMax=0`; `G` is `$EVERYGRAPH_DATA/csr/<graph>`):
+  -p MemorySwapMax=0`; `G` is `$EVERYGRAPH_DATA/csr/<graph>`; the example `map_bench`
+  was deleted in the F1 close, and is at `84051b6d:crates/everygraph-community/examples/map_bench.rs`):
   - fan-out and hash: `map_bench --graph G --threads 16 [--region-objective cpm]`;
   - independence: `map_bench --graph G --threads 16 [--region-objective cpm] --alone 5`;
   - stability: `map_bench --graph G --threads 16 [--region-objective cpm] --labels L`

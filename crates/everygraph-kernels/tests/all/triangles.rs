@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use everygraph_core::{Budget, Memory, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Raw, Settings, Source};
 use everygraph_kernels::triangles::{directed_clustering, triangles};
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::reference;
@@ -121,7 +121,7 @@ fn run<S: Source>(source: &S, threads: usize, chunk: u64) -> Got {
         ..Settings::default()
     };
     let t = par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-        Plan::with(source, &memory, settings, |p| {
+        EdgeMap::with(source, &memory, settings, |p| {
             triangles(&p, &memory, settings)
         })
     })
@@ -219,7 +219,7 @@ fn directed<S: Source>(out: &S, inn: &S, threads: usize, chunk: u64) -> Vec<u64>
         ..Settings::default()
     };
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-        Plan::with_pair(out, inn, &memory, settings, |po, pi| {
+        EdgeMap::with_pair(out, inn, &memory, settings, |po, pi| {
             directed_clustering(&po, &pi, &memory, settings)
         })
     })
@@ -278,7 +278,7 @@ fn the_partial_sums_are_reserved_chunk_by_chunk() {
     let raw = Raw::new(&l.offsets, &l.targets).unwrap();
     let budget = Arc::new(Budget::unlimited());
     let memory = Memory::from(Arc::clone(&budget));
-    let t = Plan::with(&raw, &memory, Settings::default(), |p| {
+    let t = EdgeMap::with(&raw, &memory, Settings::default(), |p| {
         triangles(&p, &memory, Settings::default())
     })
     .unwrap();

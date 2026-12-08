@@ -12,7 +12,7 @@ use everygraph_ingest::build::{DirectedFrom, Duplicates, GraphOptions, SelfLoops
 use everygraph_ingest::text::{IdType, Layout};
 use serde_json::Value;
 
-use crate::message::{Left, Way};
+use crate::message::{LastLine, Way};
 use crate::text::{
     Style, count, counted, duration, rough_count, rough_size, size, wrap, wrap_clauses,
 };
@@ -183,7 +183,7 @@ pub enum Event<'a> {
         /// The error document.
         document: &'a Value,
         /// The last line.
-        left: &'a Left,
+        left: &'a LastLine,
     },
     /// A warning (§ 6.2): what, its consequence, the ways to avoid it, and what happens
     /// now.
@@ -199,12 +199,12 @@ pub enum Event<'a> {
     },
     /// What an operation made (G-11): `✓`, the name, its facts and its time, then what
     /// was dropped or merged, and what comes next.
-    Made(&'a Made),
+    Made(&'a MadeReport),
 }
 
 /// What an operation made (G-11 to G-13).
 #[derive(Clone, Debug, Default)]
-pub struct Made {
+pub struct MadeReport {
     /// The name of what was made.
     pub name: String,
     /// Its facts, after the name: its size, its counts.
@@ -500,7 +500,7 @@ fn stop_text(out: &mut String, stopped: &Value, written: &str, surface: Surface,
 fn error_text(
     out: &mut String,
     doc: &Value,
-    left: &Left,
+    left: &LastLine,
     surface: Surface,
     style: Style,
     width: usize,
@@ -544,9 +544,9 @@ fn error_text(
     }
     text.push_str(&ways_text(&ways, surface, style, width));
     let left = match left {
-        Left::Written => "Nothing was written.",
-        Left::Changed => "Nothing was changed.",
-        Left::Kept(line) => line,
+        LastLine::Written => "Nothing was written.",
+        LastLine::Changed => "Nothing was changed.",
+        LastLine::Kept(line) => line,
     };
     let _ = writeln!(text, "\n{left}");
     out.push_str(&style.symbols(&text));
@@ -612,7 +612,7 @@ fn warning_text(out: &mut String, w: &Warning<'_>, surface: Surface, style: Styl
 }
 
 /// What an operation made (G-11 to G-13).
-fn made_text(out: &mut String, made: &Made, surface: Surface, style: Style) {
+fn made_text(out: &mut String, made: &MadeReport, surface: Surface, style: Style) {
     let dot = style.dot();
     let _ = write!(out, "{} {}", style.ok(), style.bold(&made.name));
     for fact in made.facts.iter().chain([&duration(made.seconds)]) {

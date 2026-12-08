@@ -22,7 +22,7 @@ use everygraph_determinism::{
 };
 use everygraph_engine::planner::ViewForm;
 use everygraph_kernels::edge_map::{Settings, Source, View};
-use everygraph_kernels::operation::Lists as Dispatched;
+use everygraph_kernels::operation::KernelSource as Dispatched;
 use everygraph_oracle::rng::SplitMix64;
 use everygraph_query::{Filtered, Predicate, Test, Values, ViewSpec};
 

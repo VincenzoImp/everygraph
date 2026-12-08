@@ -14,7 +14,7 @@ use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_ingest::ids::{
-    BuildOptions, ColumnType, DictionaryError, Key, KeySource, MemoryScratch, build_dictionary,
+    BuildOptions, DictionaryError, IdColumnType, Key, KeySource, MemoryScratch, build_dictionary,
 };
 
 fn everygraph(args: &[&str]) -> Output {
@@ -36,8 +36,8 @@ fn stderr(o: &Output) -> String {
 struct Names(usize);
 
 impl KeySource for Names {
-    fn column(&self) -> ColumnType {
-        ColumnType::Utf8
+    fn column(&self) -> IdColumnType {
+        IdColumnType::Utf8
     }
 
     fn chunks(&self) -> usize {

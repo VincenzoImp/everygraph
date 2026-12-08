@@ -24,7 +24,7 @@ use everygraph_core::rng::{Purpose, below, draw};
 use everygraph_core::{Budget, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source, Work};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Raw, Settings, Source, Traversed};
 use everygraph_kernels::scc::scc;
 use everygraph_oracle::projection::Adjacency as Analytic;
 use everygraph_oracle::reference;
@@ -99,7 +99,12 @@ impl Digraph {
     }
 }
 
-fn labels<S: Source>(out: &S, inn: &S, threads: usize, chunk: u64) -> (Vec<u32>, Work, Work) {
+fn labels<S: Source>(
+    out: &S,
+    inn: &S,
+    threads: usize,
+    chunk: u64,
+) -> (Vec<u32>, Traversed, Traversed) {
     let memory = Memory::unlimited();
     let settings = Settings {
         chunk_entries: chunk,
@@ -113,8 +118,8 @@ fn labels<S: Source>(out: &S, inn: &S, threads: usize, chunk: u64) -> (Vec<u32>,
         inn: &S,
         memory: &Memory,
         settings: Settings,
-    ) -> (Vec<u32>, Work, Work) {
-        Plan::with_pair(out, inn, memory, settings, |po, pi| {
+    ) -> (Vec<u32>, Traversed, Traversed) {
+        EdgeMap::with_pair(out, inn, memory, settings, |po, pi| {
             let l = scc(&po, &pi, memory).unwrap();
             let l = l.iter().map(|a| a.load(Relaxed)).collect();
             (l, po.work(), pi.work())
@@ -147,7 +152,7 @@ fn everywhere(g: &Digraph) -> Vec<u32> {
         AdjacencyIndex::parse(&eo.index).unwrap(),
         AdjacencyIndex::parse(&ei.index).unwrap(),
     );
-    let unmapped = |d: &[u8]| Faulty::new(MemorySource::new(d.to_vec()), faults::Plan::NONE);
+    let unmapped = |d: &[u8]| Faulty::new(MemorySource::new(d.to_vec()), faults::FaultPlan::NONE);
     let (bo, bi) = (unmapped(&eo.data), unmapped(&ei.data));
     let want = labels(
         &Raw::new(&oo, &ot).unwrap(),
@@ -287,12 +292,12 @@ fn refusals() {
     let none = Raw::new(&no_offsets, &[]).unwrap();
     let tight = Memory::from(Arc::new(Budget::new(4096)));
     let memory = Memory::unlimited();
-    Plan::with_pair(&out, &inn, &tight, Settings::default(), |po, pi| {
+    EdgeMap::with_pair(&out, &inn, &tight, Settings::default(), |po, pi| {
         let e = scc(&po, &pi, &tight).unwrap_err();
         assert!(matches!(e, Error::Memory(_)), "{e}");
     })
     .unwrap();
-    Plan::with_pair(&out, &none, &memory, Settings::default(), |po, pi| {
+    EdgeMap::with_pair(&out, &none, &memory, Settings::default(), |po, pi| {
         let e = scc(&po, &pi, &memory).unwrap_err();
         assert!(matches!(e, Error::Invalid(_)), "{e}");
     })
@@ -329,7 +334,7 @@ fn a_hub_reached_by_many_sources_reserves_only_the_pairs_it_finds() {
     let (out, inn) = (Raw::new(&oo, &ot).unwrap(), Raw::new(&io, &it).unwrap());
     let budget = Arc::new(Budget::new(u64::MAX));
     let memory = Memory::from(budget.clone());
-    let labels = Plan::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
+    let labels = EdgeMap::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
         let l = scc(&po, &pi, &memory).unwrap();
         l.iter().map(|a| a.load(Relaxed)).collect::<Vec<_>>()
     })

@@ -23,7 +23,7 @@ use std::num::NonZeroUsize;
 use everygraph_core::{Memory, par};
 use everygraph_kernels::edge_map::Source;
 use everygraph_query::{
-    Common, Cut, Direction, EdgeRows, Graph, Hops, Never, QueryError, Truncated,
+    Common, Cut, Direction, EdgeRows, Hops, Never, QueryError, QueryGraph, Truncated,
 };
 use proptest::prelude::*;
 use support::{Agg, Fixture, Model, Query, on_every_source};
@@ -118,7 +118,7 @@ struct Neighbors {
 
 impl Query for Neighbors {
     type Out = (Vec<Row>, Option<Truncated>);
-    fn run<S: Source>(&self, g: &Graph<'_, S>) -> Self::Out {
+    fn run<S: Source>(&self, g: &QueryGraph<'_, S>) -> Self::Out {
         let mut r = g.reader(&Memory::unlimited()).unwrap();
         let e = r
             .neighbors(&self.nodes, self.direction, self.limit)
@@ -160,7 +160,7 @@ struct Khop {
 
 impl Query for Khop {
     type Out = (Vec<(u32, u32)>, Option<Truncated>);
-    fn run<S: Source>(&self, g: &Graph<'_, S>) -> Self::Out {
+    fn run<S: Source>(&self, g: &QueryGraph<'_, S>) -> Self::Out {
         let mut r = g.reader(&Memory::unlimited()).unwrap();
         let h = r
             .khop(self.node, self.k, self.direction, self.limit, &Never)
@@ -250,7 +250,7 @@ impl Query for Pairs {
         Vec<(u32, u64, u64)>,
         Option<Truncated>,
     );
-    fn run<S: Source>(&self, g: &Graph<'_, S>) -> Self::Out {
+    fn run<S: Source>(&self, g: &QueryGraph<'_, S>) -> Self::Out {
         let mut r = g.reader(&Memory::unlimited()).unwrap();
         let e = r.edges_between(&self.a, &self.b, self.limit).unwrap();
         let (x, y) = (self.a[0], self.b[0]);
@@ -311,7 +311,7 @@ struct Degrees(Vec<u32>);
 
 impl Query for Degrees {
     type Out = Vec<(u32, Option<u32>, Option<u32>, u32, f64)>;
-    fn run<S: Source>(&self, g: &Graph<'_, S>) -> Self::Out {
+    fn run<S: Source>(&self, g: &QueryGraph<'_, S>) -> Self::Out {
         let mut r = g.reader(&Memory::unlimited()).unwrap();
         let d = r.degrees(&self.0).unwrap();
         (0..d.node.len())
@@ -498,7 +498,7 @@ fn queries_refuse_what_they_cannot_do() {
     let m = Model::new(3, true, &[(0, 1, 1.0, 0), (1, 1, 1.0, 0)]);
     let f = Fixture::new(m);
     let out = f.out.heap();
-    let g = Graph::directed(&out, None).unwrap();
+    let g = QueryGraph::directed(&out, None).unwrap();
     let mut r = g.reader(&Memory::unlimited()).unwrap();
     assert!(matches!(
         r.neighbors(&[0], Direction::In, 5),
@@ -534,7 +534,7 @@ fn queries_refuse_what_they_cannot_do() {
         ..Default::default()
     };
     assert!(matches!(
-        Graph::undirected(&out).with_columns(bad, bad),
+        QueryGraph::undirected(&out).with_columns(bad, bad),
         Err(QueryError::Invalid(_))
     ));
 }

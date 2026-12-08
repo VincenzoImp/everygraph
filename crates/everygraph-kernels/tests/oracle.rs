@@ -45,11 +45,11 @@ use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode, merge};
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
 use everygraph_kernels::edge_map::{
-    Buckets, Compressed, Plan, Raw, Settings, Source, View, set_tasks_bytes,
+    Buckets, Compressed, EdgeMap, Raw, Settings, Source, View, set_tasks_bytes,
 };
 use everygraph_kernels::kcore::kcore;
 use everygraph_kernels::operation::Counts;
-use everygraph_kernels::pagerank::{self, Eigenvector, Graph, PageRank};
+use everygraph_kernels::pagerank::{self, Eigenvector, PageRank, PullLists};
 use everygraph_kernels::scc::scc;
 use everygraph_kernels::sssp::{FUSE, Sssp, sssp};
 use everygraph_kernels::traversal::{Bfs, UNREACHED, bfs};
@@ -225,7 +225,7 @@ fn run_kernel<S: Source>(
     };
     let reals = |v: &[f64]| Output::Reals(v.iter().map(|&x| Some(x)).collect());
     let directed = p.directed;
-    let result = Plan::with_pair(out, inn, &memory, settings, |po, pi| {
+    let result = EdgeMap::with_pair(out, inn, &memory, settings, |po, pi| {
         par::with_threads(threads, || match kernel {
             Kernel::PageRank {
                 damping,
@@ -234,7 +234,7 @@ fn run_kernel<S: Source>(
             } => {
                 let w_out = weighted.then_some(&stored.0.lists.weight[..]);
                 let s = pagerank::strength(&po, w_out, directed, &memory).map_err(e)?;
-                let g = Graph {
+                let g = PullLists {
                     lists: &pi,
                     weights: weighted.then_some(&stored.1.lists.weight[..]),
                     directed,
@@ -249,7 +249,7 @@ fn run_kernel<S: Source>(
                 Ok(reals(r.values.as_slice().unwrap()))
             }
             Kernel::Eigenvector { weighted } => {
-                let g = Graph {
+                let g = PullLists {
                     lists: &pi,
                     weights: weighted.then_some(&stored.1.lists.weight[..]),
                     directed,

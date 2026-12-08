@@ -16,7 +16,7 @@ use super::result::ResultKey;
 use super::write::Writer;
 use super::{ContainerError, Kind, Provenance};
 use crate::columns::{
-    Column, ColumnError, ColumnLayout, ColumnSpec, ColumnStats, ColumnType, ColumnWriter,
+    ColumnError, ColumnLayout, ColumnReader, ColumnSpec, ColumnStats, ColumnType, ColumnWriter,
     MAX_LAYOUT_BYTES, SectionNames,
 };
 use crate::verify::{AdjacencyFacts, Report};
@@ -327,8 +327,8 @@ impl<'a, S: ByteSource> ResultColumn<'a, S> {
     ///
     /// [`ContainerError::InvalidResult`] for framing that breaks the layout;
     /// [`ContainerError::Read`].
-    pub fn open(&self) -> Result<Column<'_, &Section<'a, S>>, ContainerError> {
-        Column::open(&self.layout, &self.section).map_err(column_error)
+    pub fn open(&self) -> Result<ColumnReader<'_, &Section<'a, S>>, ContainerError> {
+        ColumnReader::open(&self.layout, &self.section).map_err(column_error)
     }
 }
 

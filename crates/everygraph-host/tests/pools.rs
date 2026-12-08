@@ -19,7 +19,7 @@ use everygraph_engine::run::{self, Session};
 use everygraph_format::adjacency::encode;
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity;
-use everygraph_host::{GraphFile, Parts};
+use everygraph_host::{DataParts, GraphFile};
 
 const NODES: u32 = 200_000;
 
@@ -86,7 +86,7 @@ fn a_call_from_open_to_keep_never_starts_the_global_pool() {
     let (handle, map) = everygraph_host::map(&path).unwrap();
     let file = GraphFile::open(map, Some((path.clone(), handle)), &memory).unwrap();
     let op = everygraph_engine::call("pagerank", []).unwrap();
-    let parts = Parts::of(&file, None, &op, &memory).unwrap();
+    let parts = DataParts::of(&file, None, &op, &memory).unwrap();
     let root = planner::process_ledger(1 << 40, everygraph_io::PAGES).unwrap();
     let mut session = Session::new();
     let machine = everygraph_host::machine(None);

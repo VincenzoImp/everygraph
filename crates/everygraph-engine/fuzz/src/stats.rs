@@ -34,7 +34,7 @@ use everygraph_core::{
     Budget, Memory, MemoryAccountant, MemoryError, MemoryKind, MemorySource, Pages, Rounding,
 };
 use everygraph_engine::planner::{self, Machine, Origin, Request};
-use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
+use everygraph_engine::run::{self, Call, Column, FileAdjacency, RunError, Session, Table};
 use everygraph_format::adjacency::{
     AdjacencyIndex, AdjacencyStats, DegreeProfile, InLists, InListsCounter, ListCounts, encode,
 };
@@ -328,13 +328,13 @@ fn calls(file: Vec<u8>, case: &Case<'_>, truthful: bool, seen: &mut Outcome) -> 
         assert!(!truthful, "true statistics did not pass their checks");
         return Vec::new();
     };
-    let mut graph = planner::Graph {
+    let mut graph = planner::GraphFacts {
         directed: case.directed,
         in_size: stats.in_lists().map(|i| planner::InLists {
             data_bytes: i.data_bytes,
             max_degree: i.max_degree,
         }),
-        ..planner::Graph::of(
+        ..planner::GraphFacts::of(
             &out.index,
             stats.degrees(),
             None,
@@ -345,7 +345,7 @@ fn calls(file: Vec<u8>, case: &Case<'_>, truthful: bool, seen: &mut Outcome) -> 
     if let Some(inn) = &inn {
         graph = graph.with_in(&inn.index, in_stats.degrees());
     }
-    let lists = Lists {
+    let lists = FileAdjacency {
         file: &file,
         index: &out.index,
         data: &out.data,
@@ -462,7 +462,7 @@ fn short(op: Call) -> Call {
 /// Plans `op` as `request` asks, admits it into `root` and runs it: its result as bits.
 fn call(
     op: &Call,
-    (graph, lists, machine): (&planner::Graph, &Lists<'_, Mem>, &Machine),
+    (graph, lists, machine): (&planner::GraphFacts, &FileAdjacency<'_, Mem>, &Machine),
     request: Request,
     root: &Arc<Budget>,
 ) -> Result<Vec<u64>, RunError> {

@@ -17,11 +17,11 @@ use everygraph_format::container::{Kind, Writer};
 use super::columns::{self, Item, Out, Stored};
 use super::fill::{self, Resident};
 use super::finish::{Finish, Multiplicities, Output, PairCounts, finish_round, multiplicities};
-use super::layout::{Costs, Layout, Work, finish_bytes};
+use super::layout::{Costs, CutMemory, Layout, finish_bytes};
 use super::needs::{Cut, Held, MappedRows, Shape, Sizes};
 use super::rows::{BlockCounts, Ends, ItemCounts, Items, each_block};
 use super::transpose::in_costs;
-use super::{BuildError, Duplicates, GraphOptions, Phase, Progress, Tuning, widen};
+use super::{BuildError, BuildPhase, Duplicates, GraphOptions, Progress, Tuning, widen};
 use crate::ids::{Scratch, Working};
 
 /// The section names of one adjacency, and the prefix of its column scopes.
@@ -71,13 +71,13 @@ pub(super) struct Written {
     /// Bytes of the `.events` section; 0 when there is none.
     pub(super) events_bytes: u64,
     /// The statistics, written once the size of the in-lists is known.
-    pub(super) stats: Counted,
+    pub(super) stats: PendingStats,
 }
 
 /// The `.stats` record of an adjacency whose lists are written, but for the size of its
 /// in-lists, which the transposition or a count gives (`docs/spec/eg-adjacency.md`
 /// § 3.3).
-pub(super) struct Counted {
+pub(super) struct PendingStats {
     name: &'static str,
     stats: AdjacencyStats,
     binding: [u8; 32],
@@ -86,7 +86,7 @@ pub(super) struct Counted {
     _held: Reservation,
 }
 
-impl Counted {
+impl PendingStats {
     /// Writes the record, with the size of the in-lists `in_lists`.
     pub(super) fn write<K: ByteSink>(
         self,
@@ -194,7 +194,7 @@ pub(super) fn fill_lists<T: Item, I: Items<T>, Sc: Scratch>(
     // the reads hold.
     let cut_in = |items: &I, room: u64| {
         let reading = room.saturating_sub(index_bytes);
-        let work = Work {
+        let work = CutMemory {
             reading,
             // What the reads hold is given back before the lists are finished.
             after: reading.saturating_add(items.held()),
@@ -348,7 +348,7 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
         for bucket in finish_round(&mut resident, 0, &layout, round, how, memory)? {
             output.take(bucket, scratch)?;
         }
-        cx.progress.advance(Phase::Building, 1);
+        cx.progress.advance(BuildPhase::Building, 1);
     }
     drop(resident);
     // The largest step after the reads, a spilled round among them, has its room: the
@@ -366,7 +366,7 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
         for bucket in finish_round(&mut items, held_from, &layout, round, how, memory)? {
             output.take(bucket, scratch)?;
         }
-        cx.progress.advance(Phase::Building, 1);
+        cx.progress.advance(BuildPhase::Building, 1);
     }
     drop(spills);
 
@@ -395,7 +395,7 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     stats_held.try_resize(widen(
         stats.degrees().heap_bytes() + AdjacencyStats::section_bytes(nodes),
     ))?;
-    let stats = Counted {
+    let stats = PendingStats {
         name: names.stats,
         stats,
         binding,

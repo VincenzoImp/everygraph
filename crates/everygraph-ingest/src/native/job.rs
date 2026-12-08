@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use xxhash_rust::xxh3::Xxh3;
 
 use super::{JobScratch, WriteError, io_error};
-use crate::build::{BuildError, KeyCounts, Keys, Phase, Progress, Regime, Report, Stoppable};
+use crate::build::{BuildError, BuildPhase, KeyCounts, Keys, Progress, Regime, Report, Stoppable};
 use crate::ids::Dictionary;
 use crate::text::{TextOptions, TextReader};
 
@@ -46,10 +46,10 @@ use crate::text::{TextOptions, TextReader};
 /// Raise one when a change makes that phase write other bytes, or read its kept files
 /// otherwise: a run then makes the phase again instead of using what an older
 /// Everygraph kept.
-const VERSIONS: [(Phase, u64); 3] = [
-    (Phase::Reading, 1),
-    (Phase::Identifiers, 2),
-    (Phase::Building, 1),
+const VERSIONS: [(BuildPhase, u64); 3] = [
+    (BuildPhase::Reading, 1),
+    (BuildPhase::Identifiers, 2),
+    (BuildPhase::Building, 1),
 ];
 
 const MANIFEST: &str = "manifest.json";
@@ -282,18 +282,18 @@ pub enum Restart {
     /// The input is not the one the kept work was made of: the directory was removed.
     InputChanged,
     /// The algorithm of this phase, or of one before it, changed.
-    Version(Phase),
+    Version(BuildPhase),
     /// This phase's kept layout does not fit the budget.
-    Layout(Phase),
+    Layout(BuildPhase),
     /// A file of this phase is missing or damaged.
-    Missing(Phase),
+    Missing(BuildPhase),
 }
 
 /// What a job found when it was opened.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Found {
+pub struct ResumePoint {
     /// The phases kept, in order: the run begins after them.
-    pub kept: Vec<Phase>,
+    pub kept: Vec<BuildPhase>,
     /// When the run that kept them stopped, in nanoseconds since 1970-01-01 UTC; `None`
     /// for a new job.
     pub stopped: Option<i64>,
@@ -308,7 +308,7 @@ pub enum JobError {
     Busy(PathBuf),
     /// The caller asked to stop while the kept work was checked; nothing was changed,
     /// and this is what the directory keeps.
-    Stopped(Left),
+    Stopped(Leftover),
     /// The directory could not be made, read or written.
     Io {
         /// The file or directory.
@@ -339,9 +339,9 @@ fn job_io(path: &Path) -> impl FnOnce(io::Error) -> JobError + '_ {
 
 /// What a clean stop left (`docs/ux-contract.md` § 5.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Left {
+pub struct Leftover {
     /// The phases kept.
-    pub kept: Vec<Phase>,
+    pub kept: Vec<BuildPhase>,
     /// The scratch directory, when it holds kept work.
     pub scratch: Option<PathBuf>,
     /// Its bytes.
@@ -360,9 +360,9 @@ struct KeptFile {
 
 /// What one phase of a job wrote, and how long it took ([`Job::wrote`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Wrote {
+pub struct PhaseWrite {
     /// The phase.
-    pub phase: Phase,
+    pub phase: BuildPhase,
     /// The bytes it wrote: the files it keeps and its spills.
     pub bytes: u64,
     /// The seconds it took, measured when it ran.
@@ -374,7 +374,7 @@ pub struct Wrote {
 /// bytes and its measured write rate, the bytes over the seconds it took; a rate or a
 /// share that cannot be computed is null.
 #[must_use]
-pub fn written(wrote: &[Wrote], edges: u64) -> Value {
+pub fn written(wrote: &[PhaseWrite], edges: u64) -> Value {
     #[expect(clippy::cast_precision_loss, reason = "a printed rate")]
     let ratio = |bytes: u64, of: f64| (of > 0.0).then(|| bytes as f64 / of);
     let total: u64 = wrote.iter().map(|w| w.bytes).sum();
@@ -397,7 +397,7 @@ pub fn written(wrote: &[Wrote], edges: u64) -> Value {
 /// One finished phase in the manifest.
 #[derive(Clone, Debug, PartialEq)]
 struct Done {
-    phase: Phase,
+    phase: BuildPhase,
     finished: i64,
     elapsed_seconds: f64,
     detail: Map<String, Value>,
@@ -438,19 +438,19 @@ fn host() -> String {
         .map_or_else(String::new, |h| h.trim().to_owned())
 }
 
-fn version(phase: Phase) -> u64 {
+fn version(phase: BuildPhase) -> u64 {
     VERSIONS
         .iter()
         .find(|(p, _)| *p == phase)
         .map_or(0, |(_, v)| *v)
 }
 
-fn phase_named(name: &str) -> Option<Phase> {
+fn phase_named(name: &str) -> Option<BuildPhase> {
     [
-        Phase::Reading,
-        Phase::Identifiers,
-        Phase::Building,
-        Phase::Checking,
+        BuildPhase::Reading,
+        BuildPhase::Identifiers,
+        BuildPhase::Building,
+        BuildPhase::Checking,
     ]
     .into_iter()
     .find(|p| p.name() == name)
@@ -482,23 +482,27 @@ impl Manifest {
 
     fn to_json(&self) -> Value {
         let input = &self.input;
-        let phases: Vec<Value> = [Phase::Reading, Phase::Identifiers, Phase::Building]
-            .into_iter()
-            .map(|phase| match self.done.iter().find(|d| d.phase == phase) {
-                Some(d) => json!({
-                    "name": phase.name(),
-                    "state": "done",
-                    "finished": d.finished,
-                    "elapsed_seconds": d.elapsed_seconds,
-                    "detail": d.detail,
-                    "layout": d.layout,
-                    "files": d.files.iter().map(|f| json!({
-                        "name": f.name, "bytes": f.bytes, "hash": f.hash,
-                    })).collect::<Vec<_>>(),
-                }),
-                None => json!({"name": phase.name()}),
-            })
-            .collect();
+        let phases: Vec<Value> = [
+            BuildPhase::Reading,
+            BuildPhase::Identifiers,
+            BuildPhase::Building,
+        ]
+        .into_iter()
+        .map(|phase| match self.done.iter().find(|d| d.phase == phase) {
+            Some(d) => json!({
+                "name": phase.name(),
+                "state": "done",
+                "finished": d.finished,
+                "elapsed_seconds": d.elapsed_seconds,
+                "detail": d.detail,
+                "layout": d.layout,
+                "files": d.files.iter().map(|f| json!({
+                    "name": f.name, "bytes": f.bytes, "hash": f.hash,
+                })).collect::<Vec<_>>(),
+            }),
+            None => json!({"name": phase.name()}),
+        })
+        .collect();
         json!({
             "schema": 1,
             "fingerprint": self.fingerprint,
@@ -616,20 +620,20 @@ impl Manifest {
     }
 }
 
-fn order(phase: Phase) -> usize {
+fn order(phase: BuildPhase) -> usize {
     match phase {
-        Phase::Reading => 0,
-        Phase::Identifiers => 1,
-        Phase::Building => 2,
-        Phase::Checking => 3,
+        BuildPhase::Reading => 0,
+        BuildPhase::Identifiers => 1,
+        BuildPhase::Building => 2,
+        BuildPhase::Checking => 3,
     }
 }
 
 /// The first phase of the checkpoint that holds `phase`: `reading` and `identifiers`
 /// are kept together, since what `reading` makes is the dictionary's to keep.
-fn checkpoint_start(phase: Phase) -> Phase {
+fn checkpoint_start(phase: BuildPhase) -> BuildPhase {
     match phase {
-        Phase::Identifiers => Phase::Reading,
+        BuildPhase::Identifiers => BuildPhase::Reading,
         other => other,
     }
 }
@@ -722,7 +726,7 @@ pub struct Job<F: Store = Disk> {
     dir: PathBuf,
     scratch: JobScratch,
     id: String,
-    found: Found,
+    found: ResumePoint,
     state: Mutex<State<F>>,
 }
 
@@ -832,7 +836,7 @@ impl<F: Store> Job<F> {
         progress: &dyn Progress,
     ) -> Result<Self, JobError> {
         let mut manifest = Manifest::new(spec, fingerprint);
-        let mut found = Found {
+        let mut found = ResumePoint {
             kept: Vec::new(),
             stopped: None,
             restarts: Vec::new(),
@@ -869,7 +873,7 @@ impl<F: Store> Job<F> {
             .done
             .iter()
             .map(|d| d.phase)
-            .collect::<Vec<Phase>>();
+            .collect::<Vec<BuildPhase>>();
         let id = format!("{:016x}", fingerprint >> 64);
         let job = Self {
             scratch: JobScratch::within(dir.clone()),
@@ -964,19 +968,19 @@ impl<F: Store> Job<F> {
 
     /// What opening the job found.
     #[must_use]
-    pub fn found(&self) -> &Found {
+    pub fn found(&self) -> &ResumePoint {
         &self.found
     }
 
     /// Whether `phase` is kept and this run does not make it again.
     #[must_use]
-    pub fn kept(&self, phase: Phase) -> bool {
+    pub fn kept(&self, phase: BuildPhase) -> bool {
         self.state().manifest.done.iter().any(|d| d.phase == phase)
     }
 
     /// What phase `phase` recorded when it finished, if it is kept: its counts.
     #[must_use]
-    pub fn detail(&self, phase: Phase) -> Option<Map<String, Value>> {
+    pub fn detail(&self, phase: BuildPhase) -> Option<Map<String, Value>> {
         let state = self.state();
         let done = state.manifest.done.iter().find(|d| d.phase == phase)?;
         Some(done.detail.clone())
@@ -986,14 +990,14 @@ impl<F: Store> Job<F> {
     /// files it keeps (the dictionary, the plain copy, the graph) and of what it spilled,
     /// and the seconds it took when it ran. A phase that wrote nothing is left out.
     #[must_use]
-    pub fn wrote(&self) -> Vec<Wrote> {
+    pub fn wrote(&self) -> Vec<PhaseWrite> {
         self.state()
             .manifest
             .done
             .iter()
             .map(|d| {
                 let spilled = d.detail.get("spilled_bytes").and_then(Value::as_u64);
-                Wrote {
+                PhaseWrite {
                     phase: d.phase,
                     bytes: d.files.iter().map(|f| f.bytes).sum::<u64>() + spilled.unwrap_or(0),
                     seconds: d.elapsed_seconds,
@@ -1019,7 +1023,7 @@ impl<F: Store> Job<F> {
     fn finish_phase(
         &self,
         state: &mut State<F>,
-        phase: Phase,
+        phase: BuildPhase,
         detail: Map<String, Value>,
         files: Vec<KeptFile>,
     ) -> Result<(), JobError> {
@@ -1054,7 +1058,7 @@ impl<F: Store> Job<F> {
             let copy = self.store.open(path).map_err(io_error(path))?;
             TextReader::open(copy, options).map_err(|e| WriteError::Build(e.into()))
         };
-        if self.kept(Phase::Identifiers) {
+        if self.kept(BuildPhase::Identifiers) {
             return reopen(&path);
         }
         let mut file = self.store.create(&path).map_err(io_error(&path))?;
@@ -1146,9 +1150,12 @@ impl<F: Store> Job<F> {
         let counts = keys.counts();
         let rows = json!({"rows": counts.rows});
         let reading = rows.as_object().cloned().unwrap_or_default();
-        state.manifest.done.retain(|d| d.phase != Phase::Reading);
+        state
+            .manifest
+            .done
+            .retain(|d| d.phase != BuildPhase::Reading);
         state.manifest.done.push(Done {
-            phase: Phase::Reading,
+            phase: BuildPhase::Reading,
             finished: now_ns().unwrap_or(0),
             elapsed_seconds: 0.0,
             detail: reading,
@@ -1161,7 +1168,7 @@ impl<F: Store> Job<F> {
             "invalid_rows": counts.invalid_rows,
         });
         let detail = detail.as_object().cloned().unwrap_or_default();
-        self.finish_phase(&mut state, Phase::Identifiers, detail, files)
+        self.finish_phase(&mut state, BuildPhase::Identifiers, detail, files)
             .map_err(WriteError::from)
     }
 
@@ -1178,7 +1185,7 @@ impl<F: Store> Job<F> {
                 .manifest
                 .done
                 .iter()
-                .find(|d| d.phase == Phase::Identifiers)
+                .find(|d| d.phase == BuildPhase::Identifiers)
                 .ok_or(WriteError::Build(BuildError::InputChanged))?;
             (done.files.clone(), done.detail.clone())
         };
@@ -1220,14 +1227,19 @@ impl<F: Store> Job<F> {
             bytes,
             hash,
         };
-        self.finish_phase(&mut state, Phase::Building, report_json(report), vec![file])
-            .map_err(WriteError::from)
+        self.finish_phase(
+            &mut state,
+            BuildPhase::Building,
+            report_json(report),
+            vec![file],
+        )
+        .map_err(WriteError::from)
     }
 
     /// The report of the kept graph, if `building` is kept.
     #[must_use]
     pub fn kept_graph(&self) -> Option<Report> {
-        self.detail(Phase::Building).map(|d| report_of(&d))
+        self.detail(BuildPhase::Building).map(|d| report_of(&d))
     }
 
     /// The job succeeded: removes its directory (step 4 of the protocol), then renames
@@ -1252,14 +1264,14 @@ impl<F: Store> Job<F> {
     /// records the stop, and the directory stays when it holds a finished phase
     /// (`docs/ux-contract.md` C-3). Returns what is left.
     #[must_use]
-    pub fn stop(&self) -> Left {
+    pub fn stop(&self) -> Leftover {
         self.leave(&mut self.state())
     }
 
     /// The job failed: its directory is removed, unless `keep` and a phase is kept,
     /// which a run once the cause is fixed can use (C-8). Returns what is left.
     #[must_use]
-    pub fn fail(&self, keep: bool) -> Left {
+    pub fn fail(&self, keep: bool) -> Leftover {
         let mut state = self.state();
         if !keep {
             state.manifest.done.clear();
@@ -1267,20 +1279,20 @@ impl<F: Store> Job<F> {
         self.leave(&mut state)
     }
 
-    fn leave(&self, state: &mut State<F>) -> Left {
+    fn leave(&self, state: &mut State<F>) -> Leftover {
         if let Some(partial) = state.manifest.partial.clone() {
             if !state
                 .manifest
                 .done
                 .iter()
-                .any(|d| d.phase == Phase::Building)
+                .any(|d| d.phase == BuildPhase::Building)
             {
                 let _ = self.store.remove_file(&partial);
                 state.manifest.partial = None;
             }
         }
         state.plain = None;
-        let nothing = Left {
+        let nothing = Leftover {
             kept: Vec::new(),
             scratch: None,
             bytes: 0,
@@ -1289,7 +1301,7 @@ impl<F: Store> Job<F> {
         if state.lock.is_none() {
             return nothing;
         }
-        let kept: Vec<Phase> = state.manifest.done.iter().map(|d| d.phase).collect();
+        let kept: Vec<BuildPhase> = state.manifest.done.iter().map(|d| d.phase).collect();
         if kept.is_empty() {
             close(&self.store, &self.dir, state);
             return nothing;
@@ -1312,7 +1324,7 @@ impl<F: Store> Job<F> {
             .filter(|f| Some(Path::new(&f.name)) != partial.as_deref())
             .map(|f| f.bytes)
             .sum();
-        Left {
+        Leftover {
             kept,
             scratch: Some(self.dir.clone()),
             bytes,
@@ -1408,7 +1420,7 @@ fn usable<F: Store>(
         .count();
     done.truncate(prefix);
     let mut restarts = Vec::new();
-    let mut cut = |done: &mut Vec<Done>, at: usize, why: fn(Phase) -> Restart| {
+    let mut cut = |done: &mut Vec<Done>, at: usize, why: fn(BuildPhase) -> Restart| {
         let start = checkpoint_start(done[at].phase);
         done.retain(|d| order(d.phase) < order(start));
         restarts.push(why(start));
@@ -1431,7 +1443,7 @@ fn usable<F: Store>(
     }
     if let Some(at) = done.iter().position(|d| {
         d.files.iter().any(|f| {
-            let graph = d.phase == Phase::Building;
+            let graph = d.phase == BuildPhase::Building;
             let path = if graph {
                 PathBuf::from(&f.name)
             } else {
@@ -1448,14 +1460,14 @@ fn usable<F: Store>(
         cut(&mut done, at, Restart::Missing);
     }
     if progress.stopped() {
-        let mut kept: Vec<Phase> = old.done.iter().map(|d| d.phase).collect();
+        let mut kept: Vec<BuildPhase> = old.done.iter().map(|d| d.phase).collect();
         kept.sort_by_key(|p| order(*p));
         let files = old.done.iter().flat_map(|d| &d.files);
         let bytes = files
             .filter(|f| Some(Path::new(&f.name)) != old.partial.as_deref())
             .map(|f| f.bytes)
             .sum();
-        return Err(JobError::Stopped(Left {
+        return Err(JobError::Stopped(Leftover {
             kept,
             scratch: Some(dir.to_path_buf()),
             bytes,
@@ -1469,7 +1481,7 @@ fn usable<F: Store>(
     let partial = old
         .partial
         .clone()
-        .filter(|_| done.iter().any(|d| d.phase == Phase::Building));
+        .filter(|_| done.iter().any(|d| d.phase == BuildPhase::Building));
     Ok((done, partial, restarts))
 }
 
@@ -1547,7 +1559,7 @@ fn report_of(d: &Map<String, Value>) -> Report {
 /// Scratch that no run will find again, or not soon (R-10): a `.everygraph-*`
 /// directory of `root` other than `ours`, with no live owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Other {
+pub struct StaleScratch {
     /// The directory.
     pub dir: PathBuf,
     /// The bytes of its files.
@@ -1561,7 +1573,7 @@ pub struct Other {
 /// The other scratch directories of `root` that no live run holds (R-10), by name.
 /// None is changed.
 #[must_use]
-pub fn others(root: &Path, ours: &Path) -> Vec<Other> {
+pub fn others(root: &Path, ours: &Path) -> Vec<StaleScratch> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -1605,7 +1617,7 @@ pub fn others(root: &Path, ours: &Path) -> Vec<Other> {
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .and_then(|d| i64::try_from(d.as_nanos()).ok());
-        found.push(Other {
+        found.push(StaleScratch {
             dir,
             bytes,
             stopped: manifest.as_ref().map(Manifest::stopped_at).or(modified),

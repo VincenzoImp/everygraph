@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{ByteSource, ReadError};
-use everygraph_ingest::ids::{ColumnType, DictionaryError, Key, KeySource, Scratch};
+use everygraph_ingest::ids::{DictionaryError, IdColumnType, Key, KeySource, Scratch};
 
 /// Scratch files with no buffer of their own (the library's write buffers are its
 /// own, and reserved).
@@ -101,14 +101,14 @@ impl Scratch for Files {
 
 /// Keys made on demand (so that the input is not on the heap).
 pub struct Synthetic {
-    pub column: ColumnType,
+    pub column: IdColumnType,
     pub n: u64,
     pub stream: u64,
     pub make: fn(u64, &mut Vec<u8>) -> Option<u64>,
 }
 
 impl KeySource for Synthetic {
-    fn column(&self) -> ColumnType {
+    fn column(&self) -> IdColumnType {
         self.column
     }
     fn chunks(&self) -> usize {

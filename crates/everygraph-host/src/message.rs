@@ -8,7 +8,7 @@
 
 use everygraph_core::{NoDirect, SystemMemory, reserve};
 use everygraph_engine::CallError;
-use everygraph_engine::planner::{Cannot, Refusal, rounded_down};
+use everygraph_engine::planner::{CannotRun, Refusal, rounded_down};
 use everygraph_engine::run::Call as Operation;
 use everygraph_kernels::operation::{Literal, Param, Type, Value as Arg};
 use serde_json::{Map, Value, json};
@@ -68,7 +68,7 @@ impl Way {
 
 /// The last line of an error (M-1).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Left {
+pub enum LastLine {
     /// A new file was to be made: `Nothing was written.`
     Written,
     /// An existing file was involved: `Nothing was changed.`
@@ -636,7 +636,7 @@ pub fn weight_unsupported(
 
 /// The call that a refusal's ways forward write again, in Python.
 #[derive(Clone, Copy, Debug)]
-pub enum Asked<'a> {
+pub enum PythonCall<'a> {
     /// An operation: its ways name the parameters every call gives and the flags it
     /// sets (`g.bfs(source, memory="6GB")`).
     Call(&'a Operation),
@@ -644,7 +644,7 @@ pub enum Asked<'a> {
     Read(&'a str),
 }
 
-impl Asked<'_> {
+impl PythonCall<'_> {
     /// How its Python call starts, before the keyword a way adds: `g.pagerank(`,
     /// `g.bfs(source, `, `eg.read("edges.csv", `.
     fn prefix(self) -> String {
@@ -702,7 +702,7 @@ fn python(call: &Operation, left: &[&str]) -> Vec<String> {
 ///
 /// Never: the engine's error document is JSON.
 #[must_use]
-pub fn refused_document(r: &Refusal, asked: Asked<'_>) -> Value {
+pub fn refused_document(r: &Refusal, asked: PythonCall<'_>) -> Value {
     let document = serde_json::from_str(&r.to_json()).expect("a refusal document is JSON");
     refusal(&document, asked)
 }
@@ -711,7 +711,7 @@ pub fn refused_document(r: &Refusal, asked: Asked<'_>) -> Value {
 /// asked as `asked`: its `message`, its `why`, its `ways_forward`, and the `reason` of
 /// an operation that cannot run, written from its `cause` and its figures.
 #[must_use]
-pub fn refusal(engine: &Value, asked: Asked<'_>) -> Value {
+pub fn refusal(engine: &Value, asked: PythonCall<'_>) -> Value {
     let (message, why) = words(engine);
     let ways: Vec<Value> = array(&engine["cause"]["ways"])
         .iter()
@@ -1008,16 +1008,16 @@ pub fn call_error(e: &CallError) -> String {
 
 /// Why an operation cannot run: its entry's reason, or the engine's own.
 #[must_use]
-pub fn cannot(c: Cannot) -> &'static str {
+pub fn cannot(c: CannotRun) -> &'static str {
     match c {
-        Cannot::Declared(u) => u.reason,
+        CannotRun::Declared(u) => u.reason,
         other => because(other.code()),
     }
 }
 
 /// A way forward of the engine's refusal (`cause.ways`), worded for a call asked as
 /// `asked`.
-fn way(w: &Value, asked: Asked<'_>) -> Way {
+fn way(w: &Value, asked: PythonCall<'_>) -> Way {
     let change = &w["change"];
     let prefix = asked.prefix();
     let (command, python) = match change["kind"].as_str().unwrap_or_default() {
@@ -1068,8 +1068,8 @@ fn way(w: &Value, asked: Asked<'_>) -> Way {
 }
 
 /// The way of the lighter value of a parameter (`cause.ways[].change`), for a call.
-fn lighter(change: &Value, asked: Asked<'_>) -> (String, String) {
-    if !matches!(asked, Asked::Call(_)) {
+fn lighter(change: &Value, asked: PythonCall<'_>) -> (String, String) {
+    if !matches!(asked, PythonCall::Call(_)) {
         return (String::new(), String::new());
     }
     let parameter = change["parameter"].as_str().unwrap_or_default();
@@ -1086,8 +1086,8 @@ fn lighter(change: &Value, asked: Asked<'_>) -> (String, String) {
 /// The call with the parameters `set` (`cause.ways[].change.parameters`), or its flag
 /// left out. The `weight` of `docs/api-sketch.md` § 2.4 is spelled as each interface
 /// takes it: `--no-weight` and `weight=False` for pairs.
-fn instead(set: &Value, asked: Asked<'_>) -> (String, String) {
-    let Asked::Call(call) = asked else {
+fn instead(set: &Value, asked: PythonCall<'_>) -> (String, String) {
+    let PythonCall::Call(call) = asked else {
         return (String::new(), String::new());
     };
     let flag = call.entry().flag;

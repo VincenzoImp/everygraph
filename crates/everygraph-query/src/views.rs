@@ -77,14 +77,14 @@ impl Values<'_> {
 /// A column: its values, and its validity bitmap as Arrow stores it (bit `i`, least
 /// significant first, set when row `i` is not null).
 #[derive(Clone, Copy, Debug)]
-pub struct Column<'a> {
+pub struct ColumnView<'a> {
     /// The values.
     pub values: Values<'a>,
     /// The validity bitmap; `None`: no nulls.
     pub valid: Option<&'a [u8]>,
 }
 
-impl<'a> From<Values<'a>> for Column<'a> {
+impl<'a> From<Values<'a>> for ColumnView<'a> {
     fn from(values: Values<'a>) -> Self {
         Self {
             values,
@@ -136,7 +136,7 @@ pub enum Test<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Predicate<'a> {
     /// The column.
-    pub column: Column<'a>,
+    pub column: ColumnView<'a>,
     /// The test.
     pub test: Test<'a>,
 }
@@ -144,7 +144,7 @@ pub struct Predicate<'a> {
 impl<'a> Predicate<'a> {
     /// `test` on the rows of `column`.
     #[must_use]
-    pub fn new(column: impl Into<Column<'a>>, test: Test<'a>) -> Self {
+    pub fn new(column: impl Into<ColumnView<'a>>, test: Test<'a>) -> Self {
         Self {
             column: column.into(),
             test,

@@ -48,7 +48,7 @@ fn a_call_whose_memory_another_took_is_planned_again_in_what_is_left() {
                 let shortfall = refusal.shortfall.as_ref().unwrap();
                 assert_eq!(shortfall.budget_bytes, left);
                 assert_eq!(shortfall.smallest_budget_bytes, Some(smallest));
-                assert_eq!(refusal.when, planner::When::Before);
+                assert_eq!(refusal.when, planner::RefusedAt::Before);
                 assert_eq!(root.used(), own + taken);
             }
         }
@@ -96,7 +96,7 @@ fn what_a_plan_drops_is_given_back_before_its_claim() {
     let grant = first.admit(&root, &mut session).unwrap();
     run(&grant, &mut session);
     drop(grant);
-    let copy = session.raw_bytes().expect("the copy is built");
+    let copy = raw_bytes(&session).expect("the copy is built");
     assert_eq!(root.used(), own + copy);
 
     let core = kcore();
@@ -107,10 +107,13 @@ fn what_a_plan_drops_is_given_back_before_its_claim() {
     root.try_reserve("other calls", MemoryKind::Anonymous, others)
         .unwrap();
     let second = plan(&core, peak, one, &session);
-    assert!(second.fits() && second.drops(Rep::Raw), "{second:?}");
+    assert!(
+        second.fits() && second.drops(Representation::Raw),
+        "{second:?}"
+    );
     assert_eq!(second.budget(), peak);
     let grant = second.admit(&root, &mut session).unwrap();
-    assert!(session.raw_bytes().is_none());
+    assert!(raw_bytes(&session).is_none());
     assert_eq!(root.used(), others + peak);
     assert_eq!(
         run(&grant, &mut session),
@@ -131,7 +134,7 @@ fn a_call_planned_again_does_not_count_what_its_session_dropped() {
         let ask = request(PLENTY, raw_tier());
         let plan = planner::plan(&search(0, None, "out"), &s.graph(), &machine(), &ask).unwrap();
         execute(&plan, &s.lists(false), memory, session, &|_| {}, None).unwrap();
-        session.raw_bytes().expect("the copy is built")
+        raw_bytes(session).expect("the copy is built")
     };
     let copy = build(&Memory::unlimited(), &mut Session::new());
     let alone = planner::plan(&op, &g, &machine(), &Request::default()).unwrap();
@@ -145,7 +148,7 @@ fn a_call_planned_again_does_not_count_what_its_session_dropped() {
     assert_eq!(root.used(), own + copy);
     let ask = Request {
         held: vec![planner::Held {
-            rep: Rep::Raw,
+            rep: Representation::Raw,
             bytes: copy,
             usable: true,
         }],
@@ -153,7 +156,10 @@ fn a_call_planned_again_does_not_count_what_its_session_dropped() {
     }
     .within(&root, g.held + copy);
     let first = planner::plan(&op, &g, &machine(), &ask).unwrap();
-    assert!(first.fits() && first.drops(Rep::Raw), "{first:?}");
+    assert!(
+        first.fits() && first.drops(Representation::Raw),
+        "{first:?}"
+    );
     assert_eq!(
         (first.threads(), first.peak_bytes()),
         (alone.threads(), peak)
@@ -163,8 +169,11 @@ fn a_call_planned_again_does_not_count_what_its_session_dropped() {
         .unwrap();
     let grant = first.admit(&root, &mut session).unwrap();
     let p = grant.plan();
-    assert!(session.raw_bytes().is_none());
-    assert!(p.threads() < first.threads() && !p.drops(Rep::Raw), "{p:?}");
+    assert!(raw_bytes(&session).is_none());
+    assert!(
+        p.threads() < first.threads() && !p.drops(Representation::Raw),
+        "{p:?}"
+    );
     assert_eq!(beside(p), Vec::<&str>::new(), "{p:?}");
     assert_eq!(root.used(), copy + p.peak_bytes());
 }
@@ -297,7 +306,7 @@ proptest! {
         let (op, bound) = (&ops[pick], pick < 4);
         let held: Vec<planner::Held> = held
             .into_iter()
-            .map(|(rep, bytes, usable)| planner::Held { rep: Rep::ALL[rep], bytes, usable })
+            .map(|(rep, bytes, usable)| planner::Held { rep: Representation::ALL[rep], bytes, usable })
             .collect();
         let ask = |budget: u64| Request { held: held.clone(), ..request(budget, Force::default()) };
         let wide = planner::plan(op, &g, &machine(), &ask(u64::MAX)).unwrap();
@@ -322,7 +331,7 @@ proptest! {
         prop_assert_eq!(c.bounded(), bound || kept.is_some());
         // A run under way drops nothing, and holds what it held when it was admitted.
         prop_assert_eq!(beside(&c), beside(&p), "{:?}\n{:?}", p, c);
-        prop_assert!(Rep::ALL.iter().all(|&rep| !c.drops(rep)), "{:?}", c);
+        prop_assert!(Representation::ALL.iter().all(|&rep| !c.drops(rep)), "{:?}", c);
         prop_assert!(c.peak_bytes() >= p.counting_bytes(), "{:?}\n{:?}", p, c);
         // Within the bounds the entry declares.
         let (n, m) = (u64::from(g.nodes), g.entries);

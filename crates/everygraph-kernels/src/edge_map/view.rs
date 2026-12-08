@@ -25,7 +25,7 @@ use std::sync::{Mutex, PoisonError};
 use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
 
 use super::source::in_range;
-use super::{Error, Plan, Raw, Settings, Source, ix, one_segment, one_segment_mut};
+use super::{EdgeMap, Error, Raw, Settings, Source, ix, one_segment, one_segment_mut};
 
 /// Entries a task of [`View::gather`] and [`Raw::copy`] reads, about.
 pub(super) const CHUNK_ENTRIES: u64 = 1 << 16;
@@ -179,7 +179,7 @@ impl<'s, S: Source> View<'s, S> {
             Some(_) => Some(Touched::new(memory, n)?),
             None => None,
         };
-        Plan::with(parent, memory, settings, |plan| {
+        EdgeMap::with(parent, memory, settings, |plan| {
             let node_ok = |p: u32| allow_nodes.is_none_or(|b| bit(b, p.into()));
             plan.scan(
                 one_segment_mut(&mut degrees)?,

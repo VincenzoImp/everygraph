@@ -183,14 +183,14 @@ impl<'a, S: Source> Side<'a, S> {
 /// The lists of a graph for point queries: the out-adjacency (the lists of an
 /// undirected graph) and, on a directed graph, the in-adjacency when the file holds
 /// one, which `In`, `Both` and the undirected projection read.
-pub struct Graph<'a, S: Source> {
+pub struct QueryGraph<'a, S: Source> {
     out: Side<'a, S>,
     inn: Option<Side<'a, S>>,
     directed: bool,
     shape: Shape,
 }
 
-impl<S: Source> fmt::Debug for Graph<'_, S> {
+impl<S: Source> fmt::Debug for QueryGraph<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Graph")
             .field("nodes", &self.nodes())
@@ -200,7 +200,7 @@ impl<S: Source> fmt::Debug for Graph<'_, S> {
     }
 }
 
-impl<'a, S: Source> Graph<'a, S> {
+impl<'a, S: Source> QueryGraph<'a, S> {
     /// An undirected graph whose lists are `lists`. Reads every degree once.
     #[must_use]
     pub fn undirected(lists: &'a S) -> Self {
@@ -363,10 +363,10 @@ pub(crate) const NO_IN_LISTS: &str =
 /// Entries a reader decodes at once, when it reads consecutive lists.
 const BATCH: usize = 1 << 13;
 
-/// What one thread needs to query a [`Graph`]: its decode buffers. Every query is a
+/// What one thread needs to query a [`QueryGraph`]: its decode buffers. Every query is a
 /// method; the rows it returns are held under the reader's memory.
 pub struct Reader<'g, 'a, S: Source> {
-    pub(crate) graph: &'g Graph<'a, S>,
+    pub(crate) graph: &'g QueryGraph<'a, S>,
     pub(crate) memory: Memory,
     out: S::Reader,
     inn: Option<S::Reader>,
@@ -430,7 +430,7 @@ impl<S: Source> Reader<'_, '_, S> {
     }
 
     /// Calls `f(u, value)` for the first `k` distinct neighbours `u` of `v` in
-    /// `direction` (as [`Graph::lists`] gives it), in graph order, with the columns of
+    /// `direction` (as [`QueryGraph::lists`] gives it), in graph order, with the columns of
     /// `want`; returns whether `v` has more. Under `Both` a pair's two directions are one
     /// row, and a kept loop counts once.
     pub(crate) fn gather(

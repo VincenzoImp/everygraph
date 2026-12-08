@@ -33,7 +33,7 @@ pub(crate) fn bytes_for(keys: u64) -> u64 {
 }
 
 /// Sums of `u64` weights by `u32` key.
-pub(crate) struct Table {
+pub(crate) struct SumTable {
     /// A key and its sum, side by side: one cache miss per probe.
     slots: Vec<(u32, u64)>,
     /// The slots in use, in the order their keys arrived.
@@ -44,7 +44,7 @@ pub(crate) struct Table {
     pub(crate) sorted: Vec<(u32, u64)>,
 }
 
-impl Table {
+impl SumTable {
     fn new(memory: &Memory) -> Self {
         Self {
             slots: Vec::new(),
@@ -118,7 +118,7 @@ impl Table {
 /// Tables lent to workers and given back when the worker's call ends, so that a level
 /// grows each table once and not once per sub-round.
 pub(crate) struct Tables {
-    free: Mutex<Vec<Table>>,
+    free: Mutex<Vec<SumTable>>,
     memory: Memory,
 }
 
@@ -148,7 +148,7 @@ impl Tables {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pop()
-            .unwrap_or_else(|| Table::new(&self.memory));
+            .unwrap_or_else(|| SumTable::new(&self.memory));
         Lent {
             table: Some(table),
             home: self,
@@ -158,14 +158,14 @@ impl Tables {
 
 /// A lent table; it goes back to its pool when dropped.
 pub(crate) struct Lent<'p> {
-    table: Option<Table>,
+    table: Option<SumTable>,
     home: &'p Tables,
 }
 
 impl Lent<'_> {
     /// The table, emptied and with room for `keys` keys; a break with the error if the
     /// budget refused the room, for a body to return.
-    pub(crate) fn begin(&mut self, keys: usize) -> ControlFlow<Error, &mut Table> {
+    pub(crate) fn begin(&mut self, keys: usize) -> ControlFlow<Error, &mut SumTable> {
         let table = self.table.as_mut().expect("lent until dropped");
         match table.begin(keys) {
             Ok(()) => ControlFlow::Continue(table),

@@ -40,7 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use everygraph_core::Memory;
 
-use super::{Error, Frontier, Node, NodeSet, Plan, Source};
+use super::{EdgeMap, Error, Frontier, Node, NodeSet, Source};
 
 /// Buckets 0 to 32: one per bit position of a `u32` key, and one for `base` itself.
 const BUCKETS: usize = 33;
@@ -90,7 +90,7 @@ impl<'g> Buckets<'g> {
         clippy::missing_panics_doc,
         reason = "the sets are taken once none failed"
     )]
-    pub fn new<S: Source>(plan: &Plan<'_, 'g, S>, memory: &Memory) -> Result<Self, Error> {
+    pub fn new<S: Source>(plan: &EdgeMap<'_, 'g, S>, memory: &Memory) -> Result<Self, Error> {
         // Made in place: a vector collected on the heap, which the budget does not count,
         // would hold up to three times their size while it doubles.
         let open = [(); BUCKETS].map(|()| plan.node_set(memory));
@@ -284,13 +284,15 @@ mod tests {
             let offsets: Vec<u64> = (0..=n).map(|_| 0).collect();
             let csr = Raw::new(&offsets, &[]).unwrap();
             let memory = Memory::unlimited();
-            Plan::with(&csr, &memory, Settings::default(), |plan| {
+            EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
                 let low = AtomicU32::new(0);
                 let key = |v: Node<'_>| Some(if v.get() == 0 { low.load(Relaxed) } else { 10 });
                 let mut b = Buckets::new(&plan, &memory).unwrap();
                 b.insert(plan.node(1).unwrap());
                 assert_eq!(b.peek(key).unwrap(), Some(10));
-                plan.all_nodes().for_each(|v| b.insert(v));
+                (0..plan.nodes())
+                    .filter_map(|v| plan.node(v))
+                    .for_each(|v| b.insert(v));
                 low.store(9, Relaxed);
                 let e = b.peek(key).unwrap_err();
                 assert!(matches!(e, Error::Invalid(_)), "{e}");
@@ -310,7 +312,7 @@ mod tests {
             let offsets: Vec<u64> = (0..=n).map(|_| 0).collect();
             let csr = Raw::new(&offsets, &[]).unwrap();
             let memory = Memory::unlimited();
-            Plan::with(&csr, &memory, Settings::default(), |plan| {
+            EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
                 let r = |i: u32, j: u32, m: u64| below(draw(seed, Purpose::TEST, [i, j, 0, 0]), m);
                 let keys: Vec<AtomicU32> = (0..n)
                     .map(|v| AtomicU32::new(u32::try_from(r(v, 0, 1 << (v % 20))).unwrap()))
@@ -323,7 +325,7 @@ mod tests {
                     .map(|v| (keys[v as usize].load(Relaxed), v))
                     .collect();
                 let mut b = Buckets::new(&plan, &memory).unwrap();
-                for v in plan.all_nodes() {
+                for v in (0..plan.nodes()).filter_map(|v| plan.node(v)) {
                     b.insert(v);
                 }
                 let mut out = Frontier::new(&plan, &memory).unwrap();
@@ -370,10 +372,12 @@ mod tests {
         let offsets = [0_u64; 5];
         let csr = Raw::new(&offsets, &[]).unwrap();
         let memory = Memory::unlimited();
-        Plan::with(&csr, &memory, Settings::default(), |plan| {
+        EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
             let keys = [5_u32, 9, 9, 40];
             let mut b = Buckets::new(&plan, &memory).unwrap();
-            plan.all_nodes().for_each(|v| b.insert(v));
+            (0..plan.nodes())
+                .filter_map(|v| plan.node(v))
+                .for_each(|v| b.insert(v));
             let mut out = Frontier::new(&plan, &memory).unwrap();
             let live = AtomicU32::new(0b1111);
             let key =
@@ -403,14 +407,16 @@ mod tests {
         let offsets = [0_u64; 4];
         let csr = Raw::new(&offsets, &[]).unwrap();
         let memory = Memory::unlimited();
-        Plan::with(&csr, &memory, Settings::default(), |plan| {
+        EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
             let keys = [AtomicU32::new(8), AtomicU32::new(100), AtomicU32::new(1)];
             let live = AtomicU32::new(0b111);
             let key = |v: Node<'_>| {
                 (live.load(Relaxed) >> v.get() & 1 == 1).then(|| keys[v.index()].load(Relaxed))
             };
             let mut b = Buckets::new(&plan, &memory).unwrap();
-            plan.all_nodes().for_each(|v| b.insert(v));
+            (0..plan.nodes())
+                .filter_map(|v| plan.node(v))
+                .for_each(|v| b.insert(v));
             let mut out = Frontier::new(&plan, &memory).unwrap();
             assert_eq!(b.pop(key, &mut out).unwrap(), Some(1));
             live.fetch_and(!0b100, Relaxed);

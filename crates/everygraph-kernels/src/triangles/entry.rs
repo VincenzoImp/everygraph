@@ -8,9 +8,9 @@ use everygraph_core::Memory;
 use super::{GRAIN, directed_clustering, triangles};
 use crate::edge_map::{Error, Source, blocks};
 use crate::operation::{
-    Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec, FactType,
-    Holder, Kernel, Lanes, Literal, Needs, Output, Pass, Rep, Returns, Schema, Times, Unsupported,
-    Use, Work,
+    Args, Bytes, Category, Column, ColumnSpec, Counts, Entry, Fact, FactSpec, FactType, Holder,
+    Kernel, KernelInput, Literal, Needs, Output, Pass, Representation, ResultColumnType, Returns,
+    Schema, Times, Unsupported, Usage, Work,
 };
 
 const CLUSTERING: &str = "clustering";
@@ -25,12 +25,12 @@ pub(crate) static ENTRY: Entry = Entry::new(
         Schema::nodes(&[
             ColumnSpec::new(
                 "triangles",
-                ColumnType::U64,
+                ResultColumnType::U64,
                 "the triangles through the node",
             ),
             ColumnSpec::new(
                 CLUSTERING,
-                ColumnType::F64,
+                ResultColumnType::F64,
                 "the fraction of the pairs of the node's neighbours that are joined; 0 \
                  below two neighbours",
             ),
@@ -53,7 +53,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
     |_, c| work(c, 2),
     &Count,
 )
-.needs(|_, _| Ok(Needs::OUT.with(Rep::Projection, Use::Needs)));
+.needs(|_, _| Ok(Needs::OUT.with(Representation::Projection, Usage::Needs)));
 
 /// The local clustering coefficient of LDBC Graphalytics on a directed graph: the arcs
 /// among each node's neighbours in either direction.
@@ -64,7 +64,7 @@ pub(crate) static DIRECTED: Entry = Entry::new(
      neighbours (LDBC Graphalytics)",
     Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
         CLUSTERING,
-        ColumnType::F64,
+        ResultColumnType::F64,
         "the arcs among the node's neighbours in either direction, over their ordered \
          pairs; 0 below two neighbours",
     )])),
@@ -74,7 +74,7 @@ pub(crate) static DIRECTED: Entry = Entry::new(
 .flag("use_direction")
 .needs(|_, directed| {
     if directed {
-        Ok(Needs::OUT.with(Rep::InLists, Use::Needs))
+        Ok(Needs::OUT.with(Representation::InLists, Usage::Needs))
     } else {
         Err(Unsupported {
             reason: "there is no direction to use: on an undirected graph the arcs among \
@@ -135,7 +135,7 @@ impl Kernel for Count {
     fn run<S: Source>(
         &self,
         _: &Args,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         let t = triangles(lanes.out, memory, lanes.settings)?;
@@ -156,7 +156,7 @@ impl Kernel for Directed {
     fn run<S: Source>(
         &self,
         _: &Args,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         let inn = lanes

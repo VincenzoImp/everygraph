@@ -11,13 +11,13 @@ use everygraph_core::{ByteSource, Memory, NodeArray, ReadError, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex};
 use everygraph_format::container::{Container, ContainerError};
 use everygraph_format::verify::Report;
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source, all};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Settings, Source, all};
 
 use super::{Hierarchy, HierarchyError, OPERATION};
 use crate::array::{GRAIN, Whole, array, settled};
 use crate::level::Weights;
 use crate::map;
-use crate::quality::{Table, tally};
+use crate::quality::{CommunityTable, tally};
 
 /// Checks every hierarchy stored for the graph of `file` (held in memory: a memory
 /// map), and adds what is wrong to `report`:
@@ -106,7 +106,7 @@ pub(crate) const PRIME: u64 = u64::MAX - 58;
 
 /// The table of a partition of a level, and its random-weight sums.
 struct Sums {
-    table: Table,
+    table: CommunityTable,
     /// `Σ A[u][v]·h(map[v])` over the entries of each community's nodes, modulo
     /// [`PRIME`].
     weighted: NodeArray<AtomicU64>,
@@ -153,21 +153,26 @@ fn sums<S: Source>(
 ) -> Result<Sums, HierarchyError> {
     let count =
         u32::try_from(h.len()).map_err(|_| HierarchyError::Argument("too many communities"))?;
-    Ok(Plan::with(source, memory, Settings::default(), |plan| {
-        let table = tally(&plan, memory, w, None, None, map, count)?;
-        let weighted = array(memory, "check sums", h.len(), |_| AtomicU64::new(0))?;
-        let cells = weighted.whole();
-        plan.scan((), all, |(): &mut (), (), _, row, _| {
-            let mut sum = 0_u64;
-            w.each(&row, |v, x| {
-                let term = u128::from(x) * u128::from(h[map[v.index()] as usize]);
-                sum = add(sum, u64::try_from(term % u128::from(PRIME)).unwrap_or(0));
-            });
-            let cell = &cells[map[row.node.index()] as usize];
-            let _ = cell.try_update(Relaxed, Relaxed, |old| Some(add(old, sum)));
-        })?;
-        Ok::<_, Error>(Sums { table, weighted })
-    })?)
+    Ok(EdgeMap::with(
+        source,
+        memory,
+        Settings::default(),
+        |plan| {
+            let table = tally(&plan, memory, w, None, None, map, count)?;
+            let weighted = array(memory, "check sums", h.len(), |_| AtomicU64::new(0))?;
+            let cells = weighted.whole();
+            plan.scan((), all, |(): &mut (), (), _, row, _| {
+                let mut sum = 0_u64;
+                w.each(&row, |v, x| {
+                    let term = u128::from(x) * u128::from(h[map[v.index()] as usize]);
+                    sum = add(sum, u64::try_from(term % u128::from(PRIME)).unwrap_or(0));
+                });
+                let cell = &cells[map[row.node.index()] as usize];
+                let _ = cell.try_update(Relaxed, Relaxed, |old| Some(add(old, sum)));
+            })?;
+            Ok::<_, Error>(Sums { table, weighted })
+        },
+    )?)
 }
 
 /// The sums of `map` over the stored quotient graph of `level`.

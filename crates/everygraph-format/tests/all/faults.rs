@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use everygraph_core::{ByteSink, ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::container::{Container, ContainerError, Kind, Provenance, Writer, compact};
 use everygraph_format::verify::{Depth, verify};
-use everygraph_io::faults::{AfterFailedSync, Faulty, Op, Plan};
+use everygraph_io::faults::{AfterFailedSync, FaultPlan, Faulty, Op};
 use support::bytes;
 
 type Mem = MemorySource<Vec<u8>>;
@@ -128,7 +128,7 @@ fn work(sink: &mut Faulty<Mem>, done: &mut Vec<State>) -> Result<(), Failed> {
 /// What a commit in progress at a failure would have made.
 fn next_state(done: &[State]) -> State {
     let mut all = Vec::new();
-    work(&mut Faulty::new(Mem::default(), Plan::NONE), &mut all).unwrap();
+    work(&mut Faulty::new(Mem::default(), FaultPlan::NONE), &mut all).unwrap();
     all[done.len()].clone()
 }
 
@@ -146,15 +146,15 @@ fn report(name: &str, sweeps: usize, paths: &BTreeSet<String>) {
 
 #[test]
 fn every_failing_write_sync_or_read_of_a_writer_is_reported_and_leaves_a_whole_file() {
-    let mut clean = Faulty::new(Mem::default(), Plan::NONE);
+    let mut clean = Faulty::new(Mem::default(), FaultPlan::NONE);
     work(&mut clean, &mut Vec::new()).unwrap();
     let ops = clean.ops();
     let mut paths = BTreeSet::new();
     for after_failed_sync in [AfterFailedSync::KeepNew, AfterFailedSync::Revert] {
         for k in 0..ops {
-            let plan = Plan {
+            let plan = FaultPlan {
                 after_failed_sync,
-                ..Plan::at(k)
+                ..FaultPlan::at(k)
             };
             let mut sink = Faulty::new(Mem::default(), plan);
             let mut done = Vec::new();
@@ -224,7 +224,7 @@ fn every_failing_write_sync_or_read_of_a_writer_is_reported_and_leaves_a_whole_f
 
 /// The committed file of [`work`].
 fn finished() -> Vec<u8> {
-    let mut sink = Faulty::new(Mem::default(), Plan::NONE);
+    let mut sink = Faulty::new(Mem::default(), FaultPlan::NONE);
     work(&mut sink, &mut Vec::new()).unwrap();
     sink.into_inner().into_inner()
 }
@@ -233,12 +233,12 @@ fn finished() -> Vec<u8> {
 fn a_compaction_that_fails_leaves_no_file_or_the_whole_copy() {
     let original = finished();
     let from = Container::open(MemorySource::new(original.as_slice())).unwrap();
-    let mut clean = Faulty::new(Mem::default(), Plan::NONE);
+    let mut clean = Faulty::new(Mem::default(), FaultPlan::NONE);
     compact(&from, &mut clean).unwrap();
     let ops = clean.ops();
     let mut paths = BTreeSet::new();
     for k in 0..ops {
-        let mut sink = Faulty::new(Mem::default(), Plan::at(k));
+        let mut sink = Faulty::new(Mem::default(), FaultPlan::at(k));
         let Err(error) = compact(&from, &mut sink) else {
             panic!("operation {k} failed and compact succeeded");
         };
@@ -266,15 +266,15 @@ fn a_compaction_that_fails_leaves_no_file_or_the_whole_copy() {
 #[test]
 fn a_write_lost_after_its_sync_is_reported_or_leaves_one_whole_commit() {
     let mut states = Vec::new();
-    let mut clean = Faulty::new(Mem::default(), Plan::NONE);
+    let mut clean = Faulty::new(Mem::default(), FaultPlan::NONE);
     work(&mut clean, &mut states).unwrap();
     let ops = clean.ops();
     let last = clean.into_inner().into_inner();
     let mut paths = BTreeSet::new();
     for k in 0..ops {
-        let plan = Plan {
+        let plan = FaultPlan {
             lost_write: Some(k),
-            ..Plan::NONE
+            ..FaultPlan::NONE
         };
         let mut sink = Faulty::new(Mem::default(), plan);
         work(&mut sink, &mut Vec::new()).expect("a lost write is not seen by the writer");
@@ -359,19 +359,23 @@ fn read(source: &Faulty<Mem>) -> Result<Answer, String> {
 #[test]
 fn a_failing_read_is_an_error_a_reported_fall_back_or_the_true_answer() {
     let file = finished();
-    let clean = Faulty::new(Mem::new(file.clone()), Plan::NONE);
+    let clean = Faulty::new(Mem::new(file.clone()), FaultPlan::NONE);
     let truth = read(&clean).unwrap();
     assert!(!truth.fell_back && truth.lost.is_none() && truth.problems.is_empty());
     let mut states = Vec::new();
-    work(&mut Faulty::new(Mem::default(), Plan::NONE), &mut states).unwrap();
+    work(
+        &mut Faulty::new(Mem::default(), FaultPlan::NONE),
+        &mut states,
+    )
+    .unwrap();
     let older = &states[0];
     let ops = clean.ops();
     let mut paths = BTreeSet::new();
     for short_read in [false, true] {
         for k in 0..ops {
-            let plan = Plan {
+            let plan = FaultPlan {
                 short_read,
-                ..Plan::at(k)
+                ..FaultPlan::at(k)
             };
             let path = match read(&Faulty::new(Mem::new(file.clone()), plan)) {
                 Err(e) => e.split(':').next().unwrap().to_owned(),

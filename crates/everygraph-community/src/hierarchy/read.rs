@@ -8,7 +8,7 @@ use everygraph_format::container::{Container, Kind, ResultKey, StoredResult, Val
 
 use super::{HierarchyError, INTERNAL, MEMBERSHIP, NODES, PARENT, QUOTIENT, VOLUME, part};
 use crate::array::{GRAIN, Whole, array};
-use crate::quality::Table;
+use crate::quality::CommunityTable;
 
 /// A hierarchy found in a graph file: see [`Hierarchy::find`].
 #[derive(Debug)]
@@ -159,7 +159,7 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
     }
 
     /// The community table of `level`, one row per community in id order: input nodes,
-    /// internal weight and volume ([`Table::cut`] gives the weight to the rest). On an
+    /// internal weight and volume ([`CommunityTable::cut`] gives the weight to the rest). On an
     /// unweighted graph the weights are counts of pairs, a kept loop inside.
     ///
     /// # Errors
@@ -167,9 +167,9 @@ impl<'f, S: ByteSource> Hierarchy<'f, S> {
     /// [`HierarchyError::Argument`] for a level that does not exist;
     /// [`HierarchyError::Invalid`] for a row whose internal weight is above half its
     /// volume; the file's errors and the budget's.
-    pub fn table(&self, level: u32, memory: &Memory) -> Result<Table, HierarchyError> {
+    pub fn table(&self, level: u32, memory: &Memory) -> Result<CommunityTable, HierarchyError> {
         self.count(level)?;
-        let table = Table {
+        let table = CommunityTable {
             nodes: self.column(memory, &part(level, NODES))?,
             internal: self.column(memory, &part(level, INTERNAL))?,
             volume: self.column(memory, &part(level, VOLUME))?,

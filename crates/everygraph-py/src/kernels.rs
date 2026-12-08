@@ -25,7 +25,7 @@ use everygraph_engine::planner::{self, Force, Origin, Request, Tier};
 use everygraph_engine::run::{self, Call, Column, RunError, Session, Table};
 use everygraph_format::container::Container;
 use everygraph_host::message;
-use everygraph_host::{Parts, PartsError, PlanError};
+use everygraph_host::{DataParts, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
 use everygraph_io::CallClock;
 use everygraph_kernels::edge_map::Error as KernelError;
@@ -55,7 +55,7 @@ pub(crate) struct Computed {
 /// How a call was asked to run (`docs/api-sketch.md` § 2.4): the budget and the most
 /// threads, each with where it came from, and the choices a test forces.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Asked {
+pub(crate) struct CallOptions {
     pub(crate) memory: Option<(u64, Origin)>,
     pub(crate) threads: Option<(NonZeroUsize, Origin)>,
     pub(crate) force: Force,
@@ -119,12 +119,12 @@ pub(crate) fn origin(name: &str) -> Origin {
 
 /// The parts of `g` that `op` reads: its data parts, its events, and its file read
 /// again for the results committed since it was opened.
-pub(crate) fn parts<'a>(g: &'a Shared, op: &Call) -> Result<Parts<'a, Bytes>, Failure> {
+pub(crate) fn parts<'a>(g: &'a Shared, op: &Call) -> Result<DataParts<'a, Bytes>, Failure> {
     let results = g
         .opened()
         .reread()
         .and_then(|s| Container::open(Bytes::Read(s)).ok());
-    Parts::of(g.opened(), results, op, g.memory()).map_err(|e| match e {
+    DataParts::of(g.opened(), results, op, g.memory()).map_err(|e| match e {
         PartsError::Events(OpenError::Budget(refused)) => error::budget(&refused, g.budget_bytes()),
         PartsError::Events(other) => Failure::new("CorruptFile").text("why", other),
         PartsError::Section(name, e) => Failure::new("CorruptFile")
@@ -143,9 +143,9 @@ pub(crate) fn parts<'a>(g: &'a Shared, op: &Call) -> Result<Parts<'a, Bytes>, Fa
 pub(crate) fn plan(
     g: &Shared,
     op: &Call,
-    parts: &Parts<'_, Bytes>,
+    parts: &DataParts<'_, Bytes>,
     session: &Session,
-    asked: Asked,
+    asked: CallOptions,
 ) -> Result<planner::Plan, Failure> {
     // Its default budget is the system's now, within what the process's ledger has left.
     let request = Request {
@@ -162,7 +162,7 @@ pub(crate) fn plan(
             PlanError::Run(e) => failure(op, e, 0),
             PlanError::Refused(r) => Failure::new("UsageError").text(
                 "document",
-                message::refused_document(&r, message::Asked::Call(op)).to_string(),
+                message::refused_document(&r, message::PythonCall::Call(op)).to_string(),
             ),
         })
 }
@@ -183,7 +183,7 @@ pub(crate) fn held_elsewhere(g: &Shared, session: &Session) -> u64 {
 pub(crate) fn execute(
     g: &Shared,
     plan: &planner::Plan,
-    parts: &Parts<'_, Bytes>,
+    parts: &DataParts<'_, Bytes>,
     session: &mut Session,
     (budget, memory): (&Budget, &Memory),
     (events, clock): (&Events, &CallClock),
@@ -220,7 +220,11 @@ pub(crate) fn execute(
 /// The refusal of a call asked as `asked`: its error document, and for a budget the
 /// engine's verdicts on the disk and the machine, which the package writes its message
 /// from with what other graphs and calls hold (story 8 of `docs/api-sketch.md`).
-pub(crate) fn refused(r: &planner::Refusal, asked: message::Asked<'_>, elsewhere: u64) -> Failure {
+pub(crate) fn refused(
+    r: &planner::Refusal,
+    asked: message::PythonCall<'_>,
+    elsewhere: u64,
+) -> Failure {
     let f = Failure::new("Refusal")
         .text("document", message::refused_document(r, asked).to_string())
         .count("held_elsewhere_bytes", elsewhere)
@@ -247,7 +251,7 @@ fn failure(op: &Call, e: RunError, budget: u64) -> Failure {
         RunError::Stored(e) => Failure::new("CorruptFile")
             .text("section", "results")
             .text("why", e),
-        RunError::Refused(r) => refused(&r, message::Asked::Call(op), 0),
+        RunError::Refused(r) => refused(&r, message::PythonCall::Call(op), 0),
         RunError::Threads(e) => Failure::new("EverygraphError")
             .text("message", format!("Cannot start the threads: {e}.")),
     }

@@ -271,7 +271,7 @@ fn a_result_is_served_only_under_its_own_key_and_graph() {
 
     // After the graph changes, the stored result is not served for the new graph,
     // and the old key no longer matches the file.
-    let mut w = Writer::update(file.into_source()).unwrap();
+    let mut w = Writer::update(file.source().clone()).unwrap();
     w.add_provenance("provenance/rebuilt", &ingest([0xA5; 32], 1, 2))
         .unwrap();
     w.set_provenance("adjacency.out.index", Some("provenance/rebuilt"))
@@ -354,7 +354,7 @@ fn the_reader_checks_the_inputs_of_the_results_a_result_read() {
     assert_eq!(find::<u32>(&file, &b), Some(vec![7]));
     assert_eq!(find::<u32>(&file, &c), Some(vec![7]));
     // `age` changes, and `ids.keys` is removed.
-    let mut w = Writer::update(file.into_source()).unwrap();
+    let mut w = Writer::update(file.source().clone()).unwrap();
     w.add_provenance("provenance/age", &ingest(ID, 9, 2))
         .unwrap();
     w.set_provenance(AGE, Some("provenance/age")).unwrap();
@@ -465,7 +465,7 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
 
     // Column `age` changes: its record gives a new digest. The graph identity stays,
     // and only the result that read it is stale.
-    let mut w = Writer::update(file.into_source()).unwrap();
+    let mut w = Writer::update(file.source().clone()).unwrap();
     w.add_provenance("provenance/age", &ingest(ID, 9, 2))
         .unwrap();
     w.set_provenance(AGE, Some("provenance/age")).unwrap();
@@ -485,7 +485,7 @@ fn a_result_is_served_only_while_the_inputs_it_names_are_unchanged() {
 
     // `plain` stored again with other values: the result computed from it is stale.
     // Column `name` removed: the result that read it is stale.
-    let mut w = Writer::update(file.into_source()).unwrap();
+    let mut w = Writer::update(file.source().clone()).unwrap();
     w.add_result(&key("plain"), &about(), &[5_u32]).unwrap();
     w.remove(NAME).unwrap();
     w.commit().unwrap();
@@ -512,7 +512,7 @@ fn a_section_written_again_does_not_keep_the_digest_of_its_old_bytes() {
     };
     w.add_result(&key, &reads_age, &[2_u32]).unwrap();
     w.commit().unwrap();
-    let mut w = Writer::update(reopen(w).into_source()).unwrap();
+    let mut w = Writer::update(reopen(w).source().clone()).unwrap();
     w.remove(AGE).unwrap();
     w.add_section(
         AGE,
@@ -531,7 +531,7 @@ fn a_section_written_again_does_not_keep_the_digest_of_its_old_bytes() {
         "the graph's sections are as they were"
     );
     // The same for the lists: the record names other sections, so no identity.
-    let mut w = Writer::update(file.into_source()).unwrap();
+    let mut w = Writer::update(file.source().clone()).unwrap();
     w.remove("adjacency.out.data").unwrap();
     w.add_section(
         "adjacency.out.data",
@@ -603,7 +603,7 @@ fn storing_under_the_same_key_replaces_the_result() {
     let key = ResultKey::new(w.graph_identity().unwrap(), "degrees", 1, true).unwrap();
     w.add_result(&key, &about(), &[1_u32, 2, 3]).unwrap();
     w.commit().unwrap();
-    let mut w = Writer::update(reopen(w).into_source()).unwrap();
+    let mut w = Writer::update(reopen(w).source().clone()).unwrap();
     w.add_result(&key, &about(), &[7_u64]).unwrap();
     w.commit().unwrap();
     let file = reopen(w);
@@ -671,7 +671,7 @@ fn a_damaged_result_is_found_but_fails_its_check() {
         .find(|e| e.kind == Kind::RESULT)
         .unwrap()
         .offset;
-    let mut image = file.into_source().into_inner();
+    let mut image = file.source().clone().into_inner();
     image[usize::try_from(offset).unwrap() + 100] ^= 1;
     let file = Container::open(Mem::new(image)).unwrap();
     // Found without reading the values (spec § 12), refused by the check.
@@ -820,7 +820,7 @@ fn a_result_keeps_its_parts_and_is_replaced_with_them() {
     assert_eq!(listed[0].form, everygraph_format::container::Form::Parts);
     assert_eq!(file.listed_result(&listed[0]).unwrap().len(), 2);
     // Storing again replaces the parts too.
-    let mut w = Writer::update(file.into_source()).unwrap();
+    let mut w = Writer::update(file.source().clone()).unwrap();
     w.add_result(&key, &about(), &[1_u64, 3]).unwrap();
     w.commit().unwrap();
     let file = reopen(w);
@@ -882,7 +882,7 @@ fn only_the_records_of_results_are_listed() {
     assert!(stored.is_empty());
     assert_eq!(listed, [stored.name()]);
     // Its bytes are its record's and those of every section under its name.
-    let mut w = Writer::update(file.into_source()).unwrap();
+    let mut w = Writer::update(file.source().clone()).unwrap();
     w.add_provenance("results/a/d.provenance", &domain).unwrap();
     w.add_section("results/a/d/", Kind::PRIVATE, &[1; 10], None)
         .unwrap();

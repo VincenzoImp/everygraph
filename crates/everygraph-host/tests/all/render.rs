@@ -7,8 +7,8 @@
 //! the data of their documents.
 
 use everygraph_core::{SystemMemory, reserve};
-use everygraph_host::message::{self, Call, Left, Problem, Shortfall, Way};
-use everygraph_host::render::{Event, Input, Made, Surface, render};
+use everygraph_host::message::{self, Call, LastLine, Problem, Shortfall, Way};
+use everygraph_host::render::{Event, Input, MadeReport, Surface, render};
 use everygraph_host::text::{Style, parse_size, typed};
 use serde_json::json;
 
@@ -173,7 +173,7 @@ fn every_rendering_keeps_its_rules() {
         "scratch": {"path": ".everygraph-7c1e", "bytes": 31_000_000_000_u64},
         "partial": null, "discard": [".everygraph-7c1e"],
     });
-    let made = Made {
+    let made = MadeReport {
         name: "transfers.eg".to_owned(),
         facts: vec!["9.3 GB".to_owned()],
         seconds: 3_700.0,
@@ -212,7 +212,7 @@ fn every_rendering_keeps_its_rules() {
         },
         Event::Made(&made),
     ];
-    let left = Left::Written;
+    let left = LastLine::Written;
     events.extend(documents.iter().map(|document| Event::Error {
         document,
         left: &left,
@@ -241,9 +241,9 @@ fn both_surfaces_say_each_error_with_the_same_ways() {
     for message in messages() {
         let document = message.document();
         for left in [
-            Left::Written,
-            Left::Changed,
-            Left::Kept("Kept reading.".to_owned()),
+            LastLine::Written,
+            LastLine::Changed,
+            LastLine::Kept("Kept reading.".to_owned()),
         ] {
             let event = Event::Error {
                 document: &document,
@@ -323,7 +323,7 @@ fn plain(message: &message::Message, surface: Surface, width: usize) -> String {
     let document = message.document();
     let event = Event::Error {
         document: &document,
-        left: &Left::Changed,
+        left: &LastLine::Changed,
     };
     render(&[event], surface, Style::PLAIN, width)
 }
@@ -792,7 +792,7 @@ fn the_words_of_a_refusal_come_from_its_cause() {
                   "on_disk": false, "beyond_machine": false, "ways": ways},
         "changed": false,
     });
-    let doc = message::refusal(&engine, message::Asked::Read("eg.read(\"e.txt\")"));
+    let doc = message::refusal(&engine, message::PythonCall::Read("eg.read(\"e.txt\")"));
     assert_eq!(doc["message"], "Not enough memory to go on.");
     assert_eq!(
         doc["why"],
@@ -807,7 +807,7 @@ fn the_words_of_a_refusal_come_from_its_cause() {
         "code": "budget", "threads": 1, "on_disk": false, "beyond_machine": false, "ways": [],
         "parts": {"holders": [{"name": "identifier dictionary", "bytes": 2_300_000_000_u64}]},
     });
-    let again = message::refusal(&sampled, message::Asked::Read("eg.read(\"e.txt.gz\")"));
+    let again = message::refusal(&sampled, message::PythonCall::Read("eg.read(\"e.txt.gz\")"));
     assert_eq!(again["when"], "checkpoint");
     assert_eq!(again["message"], "Not enough memory for this step.");
     assert_eq!(
@@ -903,7 +903,7 @@ fn the_words_of_a_refusal_come_from_its_cause() {
                                json!({"kind": "gives", "words": "half"}), None)]},
         "changed": false,
     });
-    let doc = message::refusal(&lighter, message::Asked::Call(&pagerank));
+    let doc = message::refusal(&lighter, message::PythonCall::Call(&pagerank));
     assert_eq!(
         doc["why"],
         "pagerank needs 2.0 kB on 1 thread: 1.6 kB for the ranks (10 × 160 bytes) and 400 B \
@@ -931,7 +931,7 @@ fn the_words_of_a_refusal_come_from_its_cause() {
                                json!({"kind": "gives", "words": "weak components"}), None)]},
         "changed": false,
     });
-    let doc = message::refusal(&instead, message::Asked::Call(&strong));
+    let doc = message::refusal(&instead, message::PythonCall::Call(&strong));
     assert_eq!(
         (&doc["message"], &doc["reason"]),
         (
@@ -967,7 +967,7 @@ fn the_sizes_of_a_refusal_round_as_every_size_the_product_prints() {
                             "note": {"kind": "works_on_one", "bytes": 99_960_000}}]},
         "changed": false,
     });
-    let doc = message::refusal(&engine, message::Asked::Call(&pagerank));
+    let doc = message::refusal(&engine, message::PythonCall::Call(&pagerank));
     assert_eq!(
         doc["why"],
         "pagerank needs 100 MB on 4 threads: 17.3 MB for the ranks and 82.7 MB for the rest. \

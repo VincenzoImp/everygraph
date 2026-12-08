@@ -199,8 +199,7 @@ What the checks of the checks in `tools/gate.sh` are for:
 
 Not in CI yet: the threaded wasm32 build (issue #108, which describes the job).
 
-For wasm32, CI builds the core, `everygraph-ingest` and the empty
-`everygraph-wasm` for wasm32, and builds and lints `everygraph-format`, `everygraph-kernels`,
+For wasm32, CI builds the core and `everygraph-ingest` for wasm32, and builds and lints `everygraph-format`, `everygraph-kernels`,
 `everygraph-engine`, `everygraph-community`, `everygraph-map` and `everygraph-query` for it.
 
 ## The portability rule

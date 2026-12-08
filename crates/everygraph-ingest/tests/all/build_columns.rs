@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 use everygraph_core::{
     Budget, ByteSink, ByteSource, InsufficientBudget, Memory, MemorySource, par, widen,
 };
-use everygraph_format::columns::{Column, ColumnLayout, ColumnStats, SectionNames};
+use everygraph_format::columns::{ColumnLayout, ColumnReader, ColumnStats, SectionNames};
 use everygraph_format::container::{Container, Provenance};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_oracle::corpus::{Tier, specs};
@@ -151,7 +151,7 @@ fn column(
     let bytes = |n: &str| file.section(n).unwrap().as_slice().unwrap().to_vec();
     let layout = ColumnLayout::parse(&bytes(&names.layout)).unwrap();
     let stats = ColumnStats::parse(&bytes(&names.stats), &layout).unwrap();
-    let column = Column::open(&layout, file.section(&names.column).unwrap()).unwrap();
+    let column = ColumnReader::open(&layout, file.section(&names.column).unwrap()).unwrap();
     let mut values = Vec::new();
     let mut left = layout.rows();
     for batch in layout.batches() {

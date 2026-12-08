@@ -43,9 +43,9 @@ use std::time::Instant;
 
 use everygraph_core::{Memory, par};
 use everygraph_kernels::components::{WccOptions, wcc};
-use everygraph_kernels::edge_map::{Plan, Raw, Settings, Source};
+use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings, Source};
 use everygraph_kernels::kcore::kcore;
-use everygraph_kernels::pagerank::{Graph, PageRank, pagerank, strength};
+use everygraph_kernels::pagerank::{PageRank, PullLists, pagerank, strength};
 use everygraph_kernels::sssp::{Sssp, delta, sssp};
 use everygraph_kernels::traversal::{Bfs, bfs};
 use everygraph_kernels::triangles::triangles;
@@ -117,7 +117,7 @@ fn cost(u: u32, v: u32) -> f64 {
 }
 
 /// One run of a whole-graph kernel.
-fn whole<S: Source>(plan: &Plan<'_, '_, S>, kernel: &str, memory: &Memory) -> Output {
+fn whole<S: Source>(plan: &EdgeMap<'_, '_, S>, kernel: &str, memory: &Memory) -> Output {
     match kernel {
         "pr64" => {
             let s = strength(plan, None, false, memory).expect("strength");
@@ -126,7 +126,7 @@ fn whole<S: Source>(plan: &Plan<'_, '_, S>, kernel: &str, memory: &Memory) -> Ou
                 max_iter: 20,
                 ..PageRank::default()
             };
-            let g = Graph {
+            let g = PullLists {
                 lists: plan,
                 weights: None,
                 directed: false,
@@ -200,7 +200,7 @@ fn main() {
 
     let memory = Memory::unlimited();
     let (secs, out) = par::with_threads(threads, || {
-        Plan::with(&csr, &memory, Settings::default(), |plan| {
+        EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
             let mut secs = Vec::new();
             let mut out = None;
             if !search {

@@ -5,7 +5,7 @@
 // reads the root `clippy.toml` (tools/lints.toml); each is probed.
 //
 // check: clippy
-// crates: everygraph-cli everygraph-community everygraph-core everygraph-engine everygraph-format everygraph-ingest everygraph-io everygraph-kernels everygraph-map everygraph-py everygraph-query everygraph-wasm
+// crates: everygraph-cli everygraph-community everygraph-core everygraph-engine everygraph-format everygraph-ingest everygraph-io everygraph-kernels everygraph-map everygraph-py everygraph-query
 // expect: use of a disallowed method `f64::sin`
 // expect: use of a disallowed method `f64::cos`
 // expect: use of a disallowed method `f64::powf`

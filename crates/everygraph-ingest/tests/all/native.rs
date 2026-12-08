@@ -18,7 +18,7 @@ use everygraph_ingest::build::{
 };
 use everygraph_ingest::ids::Scratch;
 use everygraph_ingest::native::*;
-use everygraph_ingest::text::{Column, TextOptions, TextReader};
+use everygraph_ingest::text::{ColumnSelector, TextOptions, TextReader};
 
 /// A directory of its own under the system's temporary directory, removed on drop.
 struct Dir(PathBuf);
@@ -159,13 +159,13 @@ fn the_provenance_finishes_once_the_last_section_is_written() {
     use std::sync::Mutex;
 
     use everygraph_format::container::Container;
-    use everygraph_ingest::build::{PROVENANCE, Phase, Progress};
+    use everygraph_ingest::build::{BuildPhase, PROVENANCE, Progress};
 
     #[derive(Default)]
     struct Built(Mutex<Option<i64>>);
     impl Progress for Built {
-        fn end(&self, phase: Phase, _: u64) {
-            if phase == Phase::Building {
+        fn end(&self, phase: BuildPhase, _: u64) {
+            if phase == BuildPhase::Building {
                 *self.0.lock().expect("the time") = everygraph_io::now_ns();
             }
         }
@@ -274,7 +274,7 @@ fn only_a_missing_path_holds_nothing() {
     std::fs::write(&input, text).expect("an input");
     let (_, identity) = open_input(&input).expect("its identity");
     let weighted = TextOptions {
-        weight: Some(Column::Index(2)),
+        weight: Some(ColumnSelector::Index(2)),
         ..TextOptions::default()
     };
     let layout = |options: &TextOptions| {

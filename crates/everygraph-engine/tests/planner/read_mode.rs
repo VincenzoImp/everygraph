@@ -26,13 +26,13 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         ..Force::default()
     };
     // The plan's peak, which the machine's memory does not change.
-    let peak = |graph: &Graph, force| {
+    let peak = |graph: &GraphFacts, force| {
         planner::plan(&op, graph, &machine(), &request(budget, force))
             .unwrap()
             .peak_bytes()
     };
     let read_beside = |free: Option<u64>, stored, force, elsewhere| {
-        let graph = Graph {
+        let graph = GraphFacts {
             stored,
             ..s.graph()
         };
@@ -95,7 +95,7 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
     // A data part that can be read direct, nothing of it cached: what the test's own
     // file offers a stream depends on the platform
     // (`a_stream_opens_the_read_mode_of_its_plan`).
-    let cold = Graph {
+    let cold = GraphFacts {
         stored: disk(Some(0)),
         ..s.graph()
     };
@@ -136,7 +136,7 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
     // they count once, as in `MemAvailable`. A limit that leaves 6 GB cached and 1 GB more
     // beside the run of a 10 GB data part reads direct.
     let limited = |left: u64, cached| {
-        let graph = Graph {
+        let graph = GraphFacts {
             stored: disk(Some(cached)),
             ..s.graph()
         };
@@ -255,7 +255,7 @@ fn a_stream_opens_the_read_mode_of_its_plan() {
             threads: Some(threads(1)),
             ..Force::default()
         };
-        let graph = Graph {
+        let graph = GraphFacts {
             stored: Some(planner::Stored::of(part)),
             ..s.graph()
         };
@@ -265,7 +265,7 @@ fn a_stream_opens_the_read_mode_of_its_plan() {
         if mode == ReadMode::Buffered {
             assert_ne!(why["code"], "forced");
         }
-        let lists = Lists {
+        let lists = FileAdjacency {
             stream: Some(part),
             ..s.lists(false)
         };
@@ -327,9 +327,9 @@ fn a_graph_opened_cold_streams_direct_when_the_page_cache_cannot_keep_it() {
     let op = pagerank("full");
     let budget = 1 << 30;
     let plan = |stored, free| {
-        let graph = Graph {
+        let graph = GraphFacts {
             stored: Some(stored),
-            ..Graph::of(
+            ..GraphFacts::of(
                 &index,
                 &DegreeProfile::of(&index),
                 Some(path.display().to_string()),

@@ -32,7 +32,7 @@ use crate::operation::{REGIMES, Regime};
 
 /// The type of a result column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ColumnType {
+pub enum ResultColumnType {
     /// Node ids of the graph, graph-order numbers ([`Column::Node`]).
     Node,
     /// [`Column::U32`].
@@ -49,7 +49,7 @@ pub enum ColumnType {
     Bool,
 }
 
-impl ColumnType {
+impl ResultColumnType {
     /// Bytes of a value in memory.
     #[must_use]
     pub const fn bytes(self) -> u64 {
@@ -67,7 +67,7 @@ pub struct ColumnSpec {
     /// The name (`docs/api-sketch.md` § 3.2).
     pub name: &'static str,
     /// Its type.
-    pub ty: ColumnType,
+    pub ty: ResultColumnType,
     /// Whether a row may have no value in it (a node a search did not reach).
     pub nullable: bool,
     /// Whether it is the group key of the rows of the domain `rows`.
@@ -79,7 +79,7 @@ pub struct ColumnSpec {
 impl ColumnSpec {
     /// A column `name` of `ty`, never null, described by `doc`.
     #[must_use]
-    pub const fn new(name: &'static str, ty: ColumnType, doc: &'static str) -> Self {
+    pub const fn new(name: &'static str, ty: ResultColumnType, doc: &'static str) -> Self {
         Self {
             name,
             ty,
@@ -112,7 +112,7 @@ impl ColumnSpec {
     pub const fn role(&self) -> Role {
         match (self.group, self.ty) {
             (true, _) => Role::Group,
-            (false, ColumnType::Node) => Role::Node,
+            (false, ResultColumnType::Node) => Role::Node,
             _ => Role::Value,
         }
     }
@@ -375,15 +375,15 @@ pub fn is_valid(valid: Option<&Validity>, i: usize) -> bool {
 impl Column {
     /// Its type.
     #[must_use]
-    pub const fn ty(&self) -> ColumnType {
+    pub const fn ty(&self) -> ResultColumnType {
         match self {
-            Self::Node(_) => ColumnType::Node,
-            Self::U32(_) => ColumnType::U32,
-            Self::U64(_) => ColumnType::U64,
-            Self::I64(_) => ColumnType::I64,
-            Self::F32(_) => ColumnType::F32,
-            Self::F64(_) => ColumnType::F64,
-            Self::Bool(_) => ColumnType::Bool,
+            Self::Node(_) => ResultColumnType::Node,
+            Self::U32(_) => ResultColumnType::U32,
+            Self::U64(_) => ResultColumnType::U64,
+            Self::I64(_) => ResultColumnType::I64,
+            Self::F32(_) => ResultColumnType::F32,
+            Self::F64(_) => ResultColumnType::F64,
+            Self::Bool(_) => ResultColumnType::Bool,
         }
     }
 

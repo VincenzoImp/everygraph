@@ -6,7 +6,7 @@
 //
 // dependency: rand = { version = "0.9", default-features = false, features = ["std", "std_rng", "thread_rng", "os_rng"] }
 // check: clippy
-// crates: everygraph-cli everygraph-community everygraph-core everygraph-engine everygraph-format everygraph-ingest everygraph-io everygraph-kernels everygraph-map everygraph-py everygraph-query everygraph-wasm
+// crates: everygraph-cli everygraph-community everygraph-core everygraph-engine everygraph-format everygraph-ingest everygraph-io everygraph-kernels everygraph-map everygraph-py everygraph-query
 // expect: use of a disallowed method `rand::rng`
 // expect: use of a disallowed type `rand::rngs::StdRng`
 // expect: use of a disallowed type `rand_core::OsRng`

@@ -23,7 +23,7 @@ use everygraph_core::{
 };
 use everygraph_kernels::operation::Counted;
 
-use super::{Band, Force, Held, Note, Plan, Refusal, Request, Shortfall, Way, plan};
+use super::{Band, Force, Held, Plan, Refusal, Request, Shortfall, Way, WayNote, plan};
 use crate::run::Session;
 
 /// The ledger of a process whose budget is `budget` bytes, its buffers on `pages`. It
@@ -221,8 +221,8 @@ impl Plan {
                 ..s
             });
             let ways = r.ways_forward.into_iter().map(|way| match way.note {
-                Note::Smallest { threads: on, .. } => Way {
-                    note: Note::Works(on.unwrap_or(threads)),
+                WayNote::Smallest { threads: on, .. } => Way {
+                    note: WayNote::Works(on.unwrap_or(threads)),
                     ..way
                 },
                 _ => way,
@@ -252,7 +252,7 @@ impl Plan {
             memory: Some((self.budget, self.budget_from)),
             room: None,
             held,
-            counted: Some(super::Counted {
+            counted: Some(super::RunCounts {
                 holders: counted.holders.iter().copied().collect(),
                 lists: counted.lists,
                 window: self.window,

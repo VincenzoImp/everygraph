@@ -94,7 +94,7 @@ enum Values {
 }
 
 /// A column of a row group being read.
-pub(super) struct Column<S> {
+pub(super) struct ChunkReader<S> {
     values: Values,
     /// Where its pages end: a step stops at a page's end, so that the values of a step,
     /// which may refer to their page's bytes, hold at most one page.
@@ -106,9 +106,9 @@ pub(super) struct Column<S> {
     unsigned: bool,
 }
 
-impl<S: ByteSource + Send + Sync + 'static> Column<S> {
+impl<S: ByteSource + Send + Sync + 'static> ChunkReader<S> {
     /// The column of `leaf` whose chunk is `chunk`, read `step` rows at a time. Its
-    /// buffers hold [`Column::bytes`].
+    /// buffers hold [`ColumnReader::bytes`].
     pub(super) fn new(
         source: Arc<S>,
         chunk: Chunk,

@@ -9,7 +9,8 @@
 mod job;
 
 pub use job::{
-    Call, Disk, Found, Job, JobError, Left, Other, Restart, Spec, Store, Wrote, others, written,
+    Call, Disk, Job, JobError, Leftover, PhaseWrite, Restart, ResumePoint, Spec, StaleScratch,
+    Store, others, written,
 };
 
 use std::collections::BTreeMap;
@@ -24,7 +25,7 @@ use everygraph_format::container::{Container, Input, Provenance};
 use everygraph_io::{FileSource, MmapSource, ScratchFile, now_ns};
 
 use crate::build::{
-    self, BuildError, BuildOptions, Checked, Keys, PROVENANCE, Phase, Progress, Report,
+    self, BuildError, BuildOptions, BuildPhase, Checked, Keys, PROVENANCE, Progress, Report,
 };
 use crate::ids::Scratch;
 use crate::text::TextReader;
@@ -442,10 +443,10 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
 ) -> Result<(Written, Report, Checked), WriteError> {
     let checked = |source: &dyn Fn() -> Result<Checked, BuildError>| {
         build::go_on(progress)?;
-        progress.begin(Phase::Checking, None);
+        progress.begin(BuildPhase::Checking, None);
         let checked = source()?;
         let sections = u64::try_from(checked.sections).unwrap_or(u64::MAX);
-        build::finish(progress, Phase::Checking, sections)?;
+        build::finish(progress, BuildPhase::Checking, sections)?;
         Ok::<_, WriteError>(checked)
     };
     // Asked once the caller has taken every event, the last one included.
@@ -454,7 +455,7 @@ pub fn write<S: ByteSource + Sync, Sc: Scratch, F: Store>(
         keep()
     };
     let keys = || -> Result<Keys<'_, F::Source>, WriteError> {
-        if !job.kept(Phase::Identifiers) {
+        if !job.kept(BuildPhase::Identifiers) {
             let keys = build::keys(reader, options, memory, scratch, progress)?;
             job.keep_keys(&keys, memory)?;
         }

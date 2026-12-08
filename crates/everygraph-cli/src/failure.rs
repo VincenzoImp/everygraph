@@ -9,7 +9,9 @@ use std::path::Path;
 
 use everygraph_core::InsufficientBudget;
 use everygraph_engine::planner::Refusal;
-use everygraph_host::message::{self, Asked, Call, Left, Message, Problem, Shortfall, Way};
+use everygraph_host::message::{
+    self, Call, LastLine, Message, Problem, PythonCall, Shortfall, Way,
+};
 use everygraph_host::render::{Event, Surface, render};
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::text::TextError;
@@ -41,7 +43,7 @@ struct Inner {
     message: Message,
     status: u8,
     /// The last line (M-1, C-8).
-    left: Left,
+    left: LastLine,
     /// A clean stop: its block is printed already, and it is not an error (§ 5.4).
     stopped: bool,
 }
@@ -56,7 +58,7 @@ impl Failure {
         Self(Box::new(Inner {
             message,
             status,
-            left: Left::Written,
+            left: LastLine::Written,
             stopped: false,
         }))
     }
@@ -71,7 +73,7 @@ impl Failure {
 
     /// The last line says what was kept, instead of `Nothing was written.` (C-8).
     pub(crate) fn left(mut self, line: String) -> Self {
-        self.0.left = Left::Kept(line);
+        self.0.left = LastLine::Kept(line);
         self
     }
 
@@ -116,8 +118,8 @@ impl Failure {
 
     /// The operation was on an existing file: the last line is `Nothing was changed.`
     pub(crate) fn on_existing_file(mut self) -> Self {
-        if self.0.left == Left::Written {
-            self.0.left = Left::Changed;
+        if self.0.left == LastLine::Written {
+            self.0.left = LastLine::Changed;
         }
         self
     }
@@ -349,7 +351,7 @@ fn shortfall<'a>(
 /// The failure of an engine's refusal of a call asked as `asked` on `graph` (the input
 /// of a build), with the exit status of its error. A refusal of a call on a graph file
 /// says so with [`Failure::on_existing_file`].
-pub(crate) fn refused(r: &Refusal, asked: Asked<'_>, graph: &Path) -> Failure {
+pub(crate) fn refused(r: &Refusal, asked: PythonCall<'_>, graph: &Path) -> Failure {
     let status = match r.error {
         "InsufficientBudget" => NO_MEMORY,
         "UsageError" | "Unsupported" => USAGE,

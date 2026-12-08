@@ -4,7 +4,7 @@
 //! any work, and shown as the plan of `docs/ux-contract.md` § 3.
 //!
 //! [`plan`] reads only what the graph file's index and statistics and the machine say
-//! (P-2, [`Graph`]), and the counted work of the call's registry entry and of the
+//! (P-2, [`GraphFacts`]), and the counted work of the call's registry entry and of the
 //! builders of the representations it needs (`cost.rs`, `crate::represent`). It has no
 //! code per operation. It predicts no time (P-19): every choice is made from counts. It
 //! decides:
@@ -67,11 +67,11 @@
 //! A caller that takes memory once the run is done ([`Request::after`], the rows a
 //! command prints) has a last stage, `result`: the result and those bytes, beside what
 //! the session keeps, without the run's working memory.
-//! Each holds its holders ([`Holder`]) together: the open file's indexes and what the
+//! Each holds its holders ([`PlanHolder`]) together: the open file's indexes and what the
 //! session keeps, in every stage after the opening, and the memory outside the ledger.
 //! A holder needs `least` bytes and can reach `most`, or has no bound; an elastic one
 //! works in less than its most. The peak is the largest stage. A plan counts each
-//! holder's most, its least when it is elastic or has no bound ([`Holder::planned`]):
+//! holder's most, its least when it is elastic or has no bound ([`PlanHolder::planned`]):
 //! an elastic holder takes more only when the budget has room, and writes the rest to
 //! scratch ([`Plan::scratch_bytes`]). A call whose entry has a holder of no bound
 //! (strong components' pairs) needs more than its plan counts when the graph's structure
@@ -123,7 +123,8 @@ use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile};
 use everygraph_kernels::edge_map::{Compressed, Settings};
 pub use everygraph_kernels::operation::Regime;
 use everygraph_kernels::operation::{
-    Bytes, Call, Counts, ListCounts, Literal, Needs, Rep, Shape, Stability, Times, Unsupported,
+    Bytes, Call, Counts, ListCounts, Literal, Needs, Representation, Shape, Stability, Times,
+    Unsupported,
 };
 use everygraph_kernels::result::RunFacts;
 
@@ -178,7 +179,7 @@ pub struct Machine {
 /// What the graph file says about the graph, without a pass over its edges: its
 /// indexes and the statistics of its adjacencies (`docs/spec/eg-adjacency.md` § 3.3).
 #[derive(Clone, Debug)]
-pub struct Graph {
+pub struct GraphFacts {
     /// The file, as it was named; `None` for a graph in memory.
     pub path: Option<String>,
     /// Bytes of the file.
@@ -247,7 +248,7 @@ fn held_for(index: &AdjacencyIndex, degrees: &DegreeProfile) -> u64 {
     u64::try_from(index.heap_bytes() + degrees.heap_bytes()).unwrap_or(u64::MAX)
 }
 
-impl Graph {
+impl GraphFacts {
     /// The facts of the out-adjacency of a graph file of `bytes` bytes at `path` with
     /// `edges` edges: its index, and the degree counts of its statistics, which a file
     /// without them counts from the index (`everygraph_ingest::graph::Graph::stats`).
@@ -336,7 +337,7 @@ pub struct Request {
     pub room: Option<u64>,
     /// What the run counted at its checkpoint ([`Plan::counted`]): the plan has no
     /// checkpoint left. `None` before the run.
-    pub counted: Option<Counted>,
+    pub counted: Option<RunCounts>,
     /// Bytes the caller takes in the same ledger once the run is done, beside the
     /// result: the rows a command prints. The plan counts them in a stage after the run
     /// ([`Stage::name`] `result`), where the run's working memory is free.
@@ -369,7 +370,7 @@ impl Request {
 
 /// What a run counted at its checkpoint, and how it reads ([`Plan::counted`]).
 #[derive(Clone, Debug)]
-pub struct Counted {
+pub struct RunCounts {
     /// The bytes each holder named here holds: the plan takes each as exact, and as no
     /// less than the holder's least.
     holders: Vec<(&'static str, u64)>,
@@ -388,7 +389,7 @@ pub struct Counted {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Held {
     /// Which.
-    pub rep: Rep,
+    pub rep: Representation,
     /// Bytes it holds of the budget.
     pub bytes: u64,
     /// Whether it is of this graph; another graph's is dropped first.
@@ -402,29 +403,29 @@ pub struct Way {
     /// What it changes.
     pub change: Change,
     /// What it gives.
-    pub note: Note,
+    pub note: WayNote,
     /// What the run may still need beyond it, said after the note.
-    pub then: Then,
+    pub then: StillNeeds,
     /// What it needs, when it is a budget.
     pub needs_bytes: Option<u64>,
 }
 
 impl Way {
     /// A budget of `bytes`, which gives `note`.
-    fn budget(bytes: u64, note: Note) -> Self {
+    fn budget(bytes: u64, note: WayNote) -> Self {
         Self {
             change: Change::Budget {
                 memory: Some(bytes),
                 threads: None,
             },
             note,
-            then: Then::Nothing,
+            then: StillNeeds::Nothing,
             needs_bytes: Some(bytes),
         }
     }
 
     /// The same, with `then` after its note.
-    fn then(self, then: Then) -> Self {
+    fn then(self, then: StillNeeds) -> Self {
         Self { then, ..self }
     }
 
@@ -432,8 +433,8 @@ impl Way {
     fn machine(bytes: u64) -> Self {
         Self {
             change: Change::Machine(bytes),
-            note: Note::None,
-            then: Then::Nothing,
+            note: WayNote::None,
+            then: StillNeeds::Nothing,
             needs_bytes: Some(bytes),
         }
     }
@@ -462,7 +463,7 @@ pub enum Change {
 
 /// What a way forward gives (P-14, P-15, P-16, P-22).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Note {
+pub enum WayNote {
     /// Nothing to say.
     None,
     /// The memory free now.
@@ -497,7 +498,7 @@ pub enum Note {
 
 /// What a run may still need beyond a way forward, or count after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Then {
+pub enum StillNeeds {
     /// Nothing.
     Nothing,
     /// Its holders of no bound need more, by the graph: the first one, when it is named.
@@ -529,7 +530,7 @@ pub struct Refusal {
     /// What would work (P-15).
     pub ways_forward: Vec<Way>,
     /// When it was decided (P-22).
-    pub when: When,
+    pub when: RefusedAt,
     /// The document's `cause`, as JSON: what a log of the refusal records.
     pub why: String,
 }
@@ -549,7 +550,7 @@ pub enum Cause {
         default: u64,
     },
     /// The operation cannot run on this graph, or in this version.
-    Cannot(Cannot),
+    Cannot(CannotRun),
     /// The plan serves a kept result that the file does not hold: it was made for
     /// another file, or `run::kept` did not find it.
     NotKept,
@@ -557,7 +558,7 @@ pub enum Cause {
 
 /// Why an operation cannot run (`Unsupported` of ux-contract § 6.1).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Cannot {
+pub enum CannotRun {
     /// Its entry says why, and the way forward (`Call::needs`).
     Declared(Unsupported),
     /// Its state of one value per node or per entry is above 1 GiB, which this target
@@ -594,7 +595,7 @@ pub enum Cannot {
     LacksProperty,
 }
 
-impl Cannot {
+impl CannotRun {
     /// Its name in a document (`cause.cannot`).
     #[must_use]
     pub const fn code(self) -> &'static str {
@@ -619,7 +620,7 @@ impl Cannot {
 
 /// When a refusal is decided (`when` of `docs/ux-contract.md` § 6.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum When {
+pub enum RefusedAt {
     /// Before any work.
     #[default]
     Before,
@@ -649,9 +650,9 @@ pub struct Shortfall {
     pub threads: usize,
     /// What it needs, before any work; `None` at a checkpoint, where it is what the run
     /// counted.
-    pub parts: Option<Parts>,
+    pub parts: Option<Breakdown>,
     /// At a checkpoint of a build, what the budgets it names are.
-    pub named: Option<Named>,
+    pub named: Option<NamedBudget>,
     /// At the checkpoint of a run, the lists its kernel counted, with the words its
     /// entry names them in ([`Entry::checkpoint`](everygraph_kernels::operation::Entry)).
     pub lists: Option<(&'static str, ListCounts)>,
@@ -674,7 +675,7 @@ pub struct Shortfall {
 
 /// What a plan needs, in the terms of P-13.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Parts {
+pub enum Breakdown {
     /// Per-node state of this many bytes, which `nodes × bytes_each` of the shortfall
     /// says, with the representation the run holds, and the rest.
     PerNode {
@@ -682,7 +683,7 @@ pub enum Parts {
         bytes: u64,
         /// The representation it holds beside: the raw copy, the projection, the
         /// in-lists.
-        with: Option<Rep>,
+        with: Option<Representation>,
     },
     /// The largest holders of the largest stage, and the rest.
     Holders(Vec<Part>),
@@ -701,7 +702,7 @@ pub struct Part {
 
 /// What the budgets of a refusal at a build's checkpoint are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Named {
+pub enum NamedBudget {
     /// The exact smallest that works: every stage of the build is counted.
     Exact,
     /// The least the out-adjacency needs, at the first cut of a build whose
@@ -758,7 +759,7 @@ pub struct Phase {
 /// the readers' buffers, the representations built or kept, the reserve). It belongs to
 /// one [`Stage`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Holder {
+pub struct PlanHolder {
     /// What it holds.
     pub name: &'static str,
     /// The bytes it needs at the least.
@@ -786,7 +787,7 @@ pub struct Holder {
     per_node: bool,
 }
 
-impl Holder {
+impl PlanHolder {
     /// Exactly `bytes`.
     fn exact(name: &'static str, bytes: u64) -> Self {
         Self {
@@ -840,7 +841,7 @@ impl Holder {
     }
 
     /// `bytes` of a representation, as exact as the build of `built` says.
-    fn built(rep: Rep, bytes: u64, built: &represent::Built) -> Self {
+    fn built(rep: Representation, bytes: u64, built: &represent::Built) -> Self {
         let name = represent::built(rep).holds;
         if built.exact {
             Self::exact(name, bytes)
@@ -850,7 +851,7 @@ impl Holder {
     }
 
     /// A representation that a run does not hold.
-    fn none(rep: Rep) -> Self {
+    fn none(rep: Representation) -> Self {
         Self::exact(represent::built(rep).holds, 0)
     }
 
@@ -884,9 +885,9 @@ pub struct Stage {
     /// (`transposing`, the operation's).
     pub name: &'static str,
     /// Its holders, the memory outside the ledger (P-21) last.
-    pub holders: Vec<Holder>,
+    pub holders: Vec<PlanHolder>,
     /// The bytes the plan counts for it: what it counts for each holder in the ledger
-    /// ([`Holder::planned`]), and the memory outside the ledger beside those.
+    /// ([`PlanHolder::planned`]), and the memory outside the ledger beside those.
     pub bytes: u64,
     /// The bytes it holds until the run's checkpoint: as `bytes`, with each holder of
     /// the entry that is not exact at its least. `bytes`, in a run without a checkpoint
@@ -898,15 +899,15 @@ impl Stage {
     /// The stage `name` that holds `ledger` in the ledger, and beside it the reserve of a
     /// call on `threads` threads that maps `mapped` bytes. Holders of no bytes are left
     /// out.
-    fn new(name: &'static str, mut ledger: Vec<Holder>, threads: usize, mapped: u64) -> Self {
+    fn new(name: &'static str, mut ledger: Vec<PlanHolder>, threads: usize, mapped: u64) -> Self {
         ledger.retain(|h| h.most != Some(0));
         let reserve = |bytes| everygraph_core::reserve(threads, mapped, bytes);
-        let planned = total(ledger.iter().map(Holder::planned));
-        let counting = total(ledger.iter().map(Holder::counting));
-        let outside = Holder {
+        let planned = total(ledger.iter().map(PlanHolder::planned));
+        let counting = total(ledger.iter().map(PlanHolder::counting));
+        let outside = PlanHolder {
             least: reserve(total(ledger.iter().map(|h| h.least))),
             most: most(&ledger).map(reserve),
-            ..Holder::exact("memory outside the ledger", 0)
+            ..PlanHolder::exact("memory outside the ledger", 0)
         };
         ledger.push(outside);
         Self {
@@ -944,7 +945,7 @@ fn total(bytes: impl Iterator<Item = u64>) -> u64 {
 }
 
 /// The most `holders` can reach together; `None` when one has no bound.
-fn most(holders: &[Holder]) -> Option<u64> {
+fn most(holders: &[PlanHolder]) -> Option<u64> {
     holders
         .iter()
         .try_fold(0, |sum: u64, h| Some(sum.saturating_add(h.most?)))
@@ -967,7 +968,7 @@ pub struct Plan {
     call: Call,
     needs: Needs,
     stored: bool,
-    graph: Graph,
+    graph: GraphFacts,
     machine: Machine,
     /// What was asked: admission and the checkpoint plan again from it.
     request: Request,
@@ -981,7 +982,7 @@ pub struct Plan {
     tier: Tier,
     build_raw: bool,
     supplies: Supplies,
-    drops: Vec<Rep>,
+    drops: Vec<Representation>,
     settings: Settings,
     /// The read window of the streamed regime; 0 in the others.
     window: usize,
@@ -1013,7 +1014,7 @@ pub struct Plan {
 /// all: it is never lowered.
 pub fn plan(
     call: &Call,
-    graph: &Graph,
+    graph: &GraphFacts,
     machine: &Machine,
     request: &Request,
 ) -> Result<Plan, Box<Refusal>> {
@@ -1063,27 +1064,27 @@ pub fn plan(
     }
     let builds_in = plan.supplies.inn == Some(Supply::Build);
     let refusal = if let Some(refused) = run::unsupported(call, graph.directed) {
-        Some(Cannot::Declared(refused))
+        Some(CannotRun::Declared(refused))
     } else if !cost::one_segment(graph, &plan.needs) {
-        Some(Cannot::Segmented)
+        Some(CannotRun::Segmented)
     } else if !plan.bounded() && call.entry().sheet.stability == Stability::Stable {
-        Some(Cannot::NoBound)
-    } else if plan.needs.reads(Rep::Property) {
-        Some(Cannot::NoProperty)
+        Some(CannotRun::NoBound)
+    } else if plan.needs.reads(Representation::Property) {
+        Some(CannotRun::NoProperty)
     } else if plan.tier == Tier::Raw && !cost::raw_fits(graph) {
-        Some(Cannot::NoRawCopy)
+        Some(CannotRun::NoRawCopy)
     } else if plan.tier == Tier::Raw && plan.reads_in() {
-        Some(Cannot::NoRawIn)
+        Some(CannotRun::NoRawIn)
     } else if plan.tier == Tier::Raw && plan.regime == Regime::Streamed {
-        Some(Cannot::RawStreamed)
+        Some(CannotRun::RawStreamed)
     } else if plan.regime == Regime::Streamed && !plan.streams() {
-        Some(Cannot::NoStreamIn)
+        Some(CannotRun::NoStreamIn)
     } else if !call.entry().sheet.regimes.contains(&plan.regime) {
-        Some(Cannot::NoRegime)
+        Some(CannotRun::NoRegime)
     } else if builds_in && !represent::transposable(graph) {
-        Some(Cannot::NoTranspose)
-    } else if builds_in && plan.needs.reads(Rep::Events) && graph.repeats {
-        Some(Cannot::NoBuiltWeights)
+        Some(CannotRun::NoTranspose)
+    } else if builds_in && plan.needs.reads(Representation::Events) && graph.repeats {
+        Some(CannotRun::NoBuiltWeights)
     } else {
         None
     };
@@ -1112,7 +1113,7 @@ pub fn plan(
 
 /// The threads `call` takes when its plan fits: those forced, else as many as the graph
 /// gives work to, up to the cap the request or the machine sets.
-fn first_threads(graph: &Graph, machine: &Machine, request: &Request) -> NonZeroUsize {
+fn first_threads(graph: &GraphFacts, machine: &Machine, request: &Request) -> NonZeroUsize {
     let cap = request.threads.map_or(machine.cores, |(cap, _)| cap);
     request
         .force
@@ -1122,7 +1123,7 @@ fn first_threads(graph: &Graph, machine: &Machine, request: &Request) -> NonZero
 
 /// Where a run of a call that `needs` what it says on `graph` takes the in-lists and the
 /// projection from, when the session keeps what `held` says.
-fn supplies(needs: &Needs, graph: &Graph, held: &dyn Fn(Rep) -> bool) -> Supplies {
+fn supplies(needs: &Needs, graph: &GraphFacts, held: &dyn Fn(Representation) -> bool) -> Supplies {
     if !graph.directed {
         return Supplies {
             inn: None,
@@ -1137,14 +1138,16 @@ fn supplies(needs: &Needs, graph: &Graph, held: &dyn Fn(Rep) -> bool) -> Supplie
         }
     };
     let projection = needs
-        .reads(Rep::Projection)
-        .then(|| kept_or_built(Rep::Projection));
+        .reads(Representation::Projection)
+        .then(|| kept_or_built(Representation::Projection));
     let inn = if projection == Some(Supply::Held) {
         None
-    } else if graph.inn.is_some() && (needs.reads(Rep::Projection) || needs.reads(Rep::InLists)) {
+    } else if graph.inn.is_some()
+        && (needs.reads(Representation::Projection) || needs.reads(Representation::InLists))
+    {
         Some(Supply::File)
     } else if needs.requires_in() {
-        Some(kept_or_built(Rep::InLists))
+        Some(kept_or_built(Representation::InLists))
     } else {
         None
     };
@@ -1158,21 +1161,21 @@ fn reads_kept(
     kept_result: bool,
     (tier, builds_raw): (Tier, bool),
     supplies: Supplies,
-    rep: Rep,
+    rep: Representation,
 ) -> bool {
     !kept_result
         && match rep {
-            Rep::Raw => tier == Tier::Raw && !builds_raw,
-            Rep::InLists => supplies.inn == Some(Supply::Held),
-            Rep::Projection => supplies.projection == Some(Supply::Held),
-            Rep::Degrees | Rep::Events | Rep::Property => false,
+            Representation::Raw => tier == Tier::Raw && !builds_raw,
+            Representation::InLists => supplies.inn == Some(Supply::Held),
+            Representation::Projection => supplies.projection == Some(Supply::Held),
+            Representation::Degrees | Representation::Events | Representation::Property => false,
         }
 }
 
 /// The plan of `call` on `threads` threads within `budget`, before the refusal.
 fn choose(
     call: &Call,
-    graph: &Graph,
+    graph: &GraphFacts,
     machine: &Machine,
     request: &Request,
     budget: u64,
@@ -1189,7 +1192,7 @@ fn choose(
     let supplies = supplies(&needs, graph, &usable);
     let counted = request.counted.as_ref();
     // Whether a run on `tier` decodes the raw copy first.
-    let builds_raw = |tier| tier == Tier::Raw && !usable(Rep::Raw) && !graph.kept;
+    let builds_raw = |tier| tier == Tier::Raw && !usable(Representation::Raw) && !graph.kept;
     // What a run on `tier` reads of what the session keeps; the rest counts beside the
     // run when it fits, and is dropped first when it does not or is of another graph.
     let uses = |tier, rep| reads_kept(graph.kept, (tier, builds_raw(tier)), supplies, rep);
@@ -1210,18 +1213,20 @@ fn choose(
             .filter(|h| h.usable && uses(tier, h.rep))
         {
             let read = match h.rep {
-                Rep::Raw => &mut cost.raw,
-                Rep::InLists => &mut cost.inn,
-                Rep::Projection => &mut cost.projection,
-                Rep::Degrees | Rep::Events | Rep::Property => continue,
+                Representation::Raw => &mut cost.raw,
+                Representation::InLists => &mut cost.inn,
+                Representation::Projection => &mut cost.projection,
+                Representation::Degrees | Representation::Events | Representation::Property => {
+                    continue;
+                }
             };
-            *read = Holder::exact(read.name, h.bytes);
+            *read = PlanHolder::exact(read.name, h.bytes);
             // The stages that build another representation from it hold it too (the
             // projection, merged from the kept in-lists).
             let name = read.name;
             let beside = cost.builds.iter_mut().flat_map(|b| b.holds.iter_mut());
             for hold in beside.filter(|hold| hold.name == name) {
-                *hold = Holder::exact(name, h.bytes);
+                *hold = PlanHolder::exact(name, h.bytes);
             }
         }
         cost
@@ -1229,7 +1234,7 @@ fn choose(
     let (compressed, raw) = (of(Tier::Compressed), of(Tier::Raw));
     // Whether a run on `tier` builds `rep` first, in a stage of its own.
     let builds = |tier, rep| match rep {
-        Rep::Raw => builds_raw(tier),
+        Representation::Raw => builds_raw(tier),
         _ => !graph.kept && tier == Tier::Compressed,
     };
     // The stages of a run of `cost` on `tier`, in the ledger, and what the session keeps
@@ -1246,9 +1251,12 @@ fn choose(
             && call.entry().checkpoint.is_some()
             && !under_way
             && cost.unknown.is_some();
-        let mut stages: Vec<(&'static str, Vec<Holder>)> = Vec::new();
+        let mut stages: Vec<(&'static str, Vec<PlanHolder>)> = Vec::new();
         if graph.kept {
-            stages.push((cost.phase, vec![Holder::upper("kept result", cost.output)]));
+            stages.push((
+                cost.phase,
+                vec![PlanHolder::upper("kept result", cost.output)],
+            ));
         } else {
             for b in cost.builds.iter().filter(|b| builds(tier, b.rep)) {
                 stages.push((represent::built(b.rep).phase, b.holds.clone()));
@@ -1259,17 +1267,17 @@ fn choose(
         // representations, and the caller holds the result and takes its own bytes.
         if request.after > 0 {
             let mut after = vec![
-                Holder::upper("result", cost.output),
-                Holder::exact("rows", request.after),
+                PlanHolder::upper("result", cost.output),
+                PlanHolder::exact("rows", request.after),
             ];
             if !graph.kept {
                 after.extend([cost.raw, cost.inn, cost.projection]);
             }
             stages.push((RESULT, after));
         }
-        let indexes = Holder {
+        let indexes = PlanHolder {
             before: true,
-            ..Holder::exact("graph indexes", graph.held)
+            ..PlanHolder::exact("graph indexes", graph.held)
         };
         let mut beside = Vec::new();
         let mut drops = Vec::new();
@@ -1279,23 +1287,27 @@ fn choose(
             }
             let peak = stages
                 .iter()
-                .map(|(_, s)| total(s.iter().chain(&beside).map(Holder::planned)))
+                .map(|(_, s)| total(s.iter().chain(&beside).map(PlanHolder::planned)))
                 .max()
                 .unwrap_or(0)
                 .saturating_add(graph.held);
             let fits = under_way || (!undecided && peak.saturating_add(h.bytes) <= budget);
             if h.usable && fits {
-                beside.push(Holder {
+                beside.push(PlanHolder {
                     reclaimable: true,
                     before: true,
-                    ..Holder::exact(represent::built(h.rep).holds, h.bytes)
+                    ..PlanHolder::exact(represent::built(h.rep).holds, h.bytes)
                 });
             } else {
                 drops.push(h.rep);
             }
         }
-        let read = [Rep::Raw, Rep::InLists, Rep::Projection]
-            .map(|rep| uses(tier, rep).then(|| represent::built(rep).holds));
+        let read = [
+            Representation::Raw,
+            Representation::InLists,
+            Representation::Projection,
+        ]
+        .map(|rep| uses(tier, rep).then(|| represent::built(rep).holds));
         for (_, s) in &mut stages {
             for h in s.iter_mut() {
                 h.before = read.contains(&Some(h.name));
@@ -1304,16 +1316,16 @@ fn choose(
             s.extend(&beside);
         }
         if graph.opened > 0 {
-            let opening = Holder::exact("opening the graph file", graph.opened);
+            let opening = PlanHolder::exact("opening the graph file", graph.opened);
             stages.insert(0, (OPENING, vec![opening]));
         }
         (stages, drops)
     };
     // The most a run of `stages` holds in the ledger: its largest stage.
-    let ledger = |stages: &[(&'static str, Vec<Holder>)]| {
+    let ledger = |stages: &[(&'static str, Vec<PlanHolder>)]| {
         stages
             .iter()
-            .map(|(_, s)| total(s.iter().map(Holder::planned)))
+            .map(|(_, s)| total(s.iter().map(PlanHolder::planned)))
             .max()
             .unwrap_or(0)
     };
@@ -1324,8 +1336,8 @@ fn choose(
     // refusal names the smallest budget. A kept result reads no copy.
     let tier = request.force.tier.unwrap_or_else(|| {
         let reads = !graph.kept
-            && usable(Rep::Raw)
-            && needs.reads(Rep::Raw)
+            && usable(Representation::Raw)
+            && needs.reads(Representation::Raw)
             && request.force.regime != Some(Regime::Streamed)
             && supplies.inn.is_none()
             && supplies.projection.is_none()
@@ -1342,14 +1354,14 @@ fn choose(
     let (stages, drops) = stages_of(tier, &cost);
     let room = budget.saturating_sub(ledger(&stages));
     // The plan's peak, as `Stage::new` counts it, for the stages `stages` of a run.
-    let peak = |stages: &[(&'static str, Vec<Holder>)]| {
+    let peak = |stages: &[(&'static str, Vec<PlanHolder>)]| {
         let ledger = ledger(stages);
         ledger.saturating_add(everygraph_core::reserve(threads.get(), graph.bytes, ledger))
     };
     let cached = graph.stored.and_then(|s| s.cached).unwrap_or(0);
     // M of the in-memory plan, or where the system reports no memory figure, what the
     // budget leaves beside it and what the ledger holds elsewhere.
-    let beside = |stages: &[(&'static str, Vec<Holder>)]| {
+    let beside = |stages: &[(&'static str, Vec<PlanHolder>)]| {
         page_cache(machine.memory, request.elsewhere, peak(stages))
             .unwrap_or_else(|| whole.saturating_sub(request.elsewhere.saturating_add(peak(stages))))
     };
@@ -1422,7 +1434,7 @@ fn choose(
             name: represent::built(b.rep).phase,
             kept: false,
             bytes_read: Some(Estimate::exact(b.work.bytes_read)),
-            advice: if b.rep == Rep::Raw {
+            advice: if b.rep == Representation::Raw {
                 AccessHint::Sequential
             } else {
                 advice
@@ -1445,7 +1457,7 @@ fn choose(
     let run = stages
         .iter()
         .filter(|(name, _)| ![OPENING, RESULT].contains(name))
-        .map(|(_, s)| total(s.iter().filter(|h| !h.before).map(Holder::planned)))
+        .map(|(_, s)| total(s.iter().filter(|h| !h.before).map(PlanHolder::planned)))
         .max()
         .unwrap_or(0);
     let stages = stages
@@ -1531,7 +1543,7 @@ enum ReadWhy {
 /// holds (the read-ahead of opening the file's index) do not decide.
 fn read_mode(
     regime: Regime,
-    graph: &Graph,
+    graph: &GraphFacts,
     free: Option<u64>,
     forced: Option<ReadMode>,
 ) -> (ReadMode, ReadWhy) {
@@ -1736,7 +1748,7 @@ impl Plan {
     /// Whether the run drops what the session keeps of `rep` first: it does not fit
     /// beside the run, or it is of another graph.
     #[must_use]
-    pub fn drops(&self, rep: Rep) -> bool {
+    pub fn drops(&self, rep: Representation) -> bool {
         self.drops.contains(&rep)
     }
 
@@ -1744,7 +1756,7 @@ impl Plan {
     /// the in-lists or the projection it takes from the session. What the session keeps
     /// and the run neither reads nor drops is counted beside the run.
     #[must_use]
-    pub fn reads_kept(&self, rep: Rep) -> bool {
+    pub fn reads_kept(&self, rep: Representation) -> bool {
         let tier = (self.tier, self.build_raw);
         reads_kept(self.graph.kept, tier, self.supplies, rep)
     }

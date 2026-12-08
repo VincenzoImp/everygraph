@@ -16,7 +16,7 @@ pub const MAX_KEY_BYTES: usize = 1 << 16;
 /// identifiers back in this type (`docs/api-sketch.md` § 2.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum ColumnType {
+pub enum IdColumnType {
     /// A signed integer column of `bits` bits (8, 16, 32 or 64).
     Int {
         /// Width of the column's integers.
@@ -38,7 +38,7 @@ pub enum ColumnType {
     },
 }
 
-impl ColumnType {
+impl IdColumnType {
     pub(crate) fn encode(self) -> [u8; 2] {
         match self {
             Self::Int { bits } => [1, bits],
@@ -184,7 +184,7 @@ fn enough(count: usize, of: usize) -> bool {
 /// how many keys each kind accepts.
 #[derive(Clone, Debug)]
 pub(crate) struct Detector {
-    column: ColumnType,
+    column: IdColumnType,
     seen: usize,
     integers: usize,
     uuids: usize,
@@ -195,7 +195,7 @@ pub(crate) struct Detector {
 }
 
 impl Detector {
-    pub(crate) const fn new(column: ColumnType) -> Self {
+    pub(crate) const fn new(column: IdColumnType) -> Self {
         Self {
             column,
             seen: 0,
@@ -217,7 +217,7 @@ impl Detector {
         }
         self.seen += 1;
         // Other column types have one kind.
-        if self.column != ColumnType::Utf8 {
+        if self.column != IdColumnType::Utf8 {
             return;
         }
         self.integers += usize::from(KeyKind::Integers.accepts(self.column, key));
@@ -248,10 +248,10 @@ impl Detector {
     /// The kind of the keys seen ([`KeyKind::detect`]).
     pub(crate) fn kind(&self) -> KeyKind {
         match self.column {
-            ColumnType::Int { .. } | ColumnType::UInt { .. } => return KeyKind::Integers,
-            ColumnType::FixedBinary { width } => return KeyKind::Fixed { width },
-            ColumnType::Binary => return KeyKind::Bytes,
-            ColumnType::Utf8 => {}
+            IdColumnType::Int { .. } | IdColumnType::UInt { .. } => return KeyKind::Integers,
+            IdColumnType::FixedBinary { width } => return KeyKind::Fixed { width },
+            IdColumnType::Binary => return KeyKind::Bytes,
+            IdColumnType::Utf8 => {}
         }
         if enough(self.integers, self.seen) {
             return KeyKind::Integers;
@@ -289,7 +289,7 @@ impl KeyKind {
     /// Chooses the kind of a column from a sample of its keys: the first
     /// [`SAMPLE_SIZE`] keys of the input in input order, so that the choice is the same
     /// at any thread count. A kind is chosen when at least 99 % of the sample fits it.
-    pub fn detect<'a>(column: ColumnType, sample: impl IntoIterator<Item = Key<'a>>) -> Self {
+    pub fn detect<'a>(column: IdColumnType, sample: impl IntoIterator<Item = Key<'a>>) -> Self {
         let mut detector = Detector::new(column);
         for key in sample.into_iter().take(SAMPLE_SIZE) {
             detector.add(key);
@@ -310,7 +310,7 @@ impl KeyKind {
     }
 
     /// Whether `key` belongs to this kind.
-    pub(crate) fn accepts(self, column: ColumnType, key: Key<'_>) -> bool {
+    pub(crate) fn accepts(self, column: IdColumnType, key: Key<'_>) -> bool {
         let mut buf = [0_u8; MAX_FIXED_WIDTH];
         self.normalize(column, key, &mut buf).is_some()
     }
@@ -319,7 +319,7 @@ impl KeyKind {
     /// Fixed-width kinds write into `buf`; [`KeyKind::Bytes`] returns the key itself.
     pub(crate) fn normalize<'k>(
         self,
-        column: ColumnType,
+        column: IdColumnType,
         key: Key<'k>,
         buf: &'k mut [u8; MAX_FIXED_WIDTH],
     ) -> Option<&'k [u8]> {
@@ -356,14 +356,14 @@ impl KeyKind {
     }
 
     /// Writes the identifier whose normalized bytes are `bytes` as the column gives it.
-    pub(crate) fn render(self, column: ColumnType, bytes: &[u8]) -> OwnedKey {
+    pub(crate) fn render(self, column: IdColumnType, bytes: &[u8]) -> OwnedKey {
         if let Self::Integers = self {
             let code = u64::from_be_bytes(bytes.try_into().expect("integer keys are 8 bytes"));
             return match column {
-                ColumnType::Int { .. } => {
+                IdColumnType::Int { .. } => {
                     OwnedKey::Int(i64::from_ne_bytes((code ^ SIGN).to_ne_bytes()))
                 }
-                ColumnType::UInt { .. } => OwnedKey::UInt(code),
+                IdColumnType::UInt { .. } => OwnedKey::UInt(code),
                 _ => OwnedKey::Text(code.to_string()),
             };
         }
@@ -393,7 +393,7 @@ impl KeyKind {
             _ => out.extend_from_slice(bytes),
         }
         match column {
-            ColumnType::Utf8 => OwnedKey::Text(
+            IdColumnType::Utf8 => OwnedKey::Text(
                 String::from_utf8(out)
                     .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
             ),
@@ -429,12 +429,12 @@ impl KeyKind {
     }
 
     /// Whether this kind of keys may be stored in `column`.
-    pub(crate) fn fits_column(self, column: ColumnType) -> bool {
+    pub(crate) fn fits_column(self, column: IdColumnType) -> bool {
         match (self, column) {
             (Self::Integers, _) => true,
-            (Self::Fixed { width }, ColumnType::FixedBinary { width: w }) => width == w,
-            (Self::Bytes, ColumnType::Utf8 | ColumnType::Binary) => true,
-            (Self::Hex { .. } | Self::Uuid | Self::Base58 { .. }, ColumnType::Utf8) => true,
+            (Self::Fixed { width }, IdColumnType::FixedBinary { width: w }) => width == w,
+            (Self::Bytes, IdColumnType::Utf8 | IdColumnType::Binary) => true,
+            (Self::Hex { .. } | Self::Uuid | Self::Base58 { .. }, IdColumnType::Utf8) => true,
             _ => false,
         }
     }
@@ -444,22 +444,22 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const SIGN: u64 = 1 << 63;
 
 /// The base of dense integers: the code of the value 0 in the column's encoding.
-pub(crate) const fn dense_base(column: ColumnType) -> u64 {
+pub(crate) const fn dense_base(column: IdColumnType) -> u64 {
     match column {
-        ColumnType::Int { .. } => SIGN,
+        IdColumnType::Int { .. } => SIGN,
         _ => 0,
     }
 }
 
 /// The bit of an integer key in a rank bitmap, if it lies in `0..2^32`.
-pub(crate) fn dense_index(column: ColumnType, normalized: &[u8]) -> Option<u32> {
+pub(crate) fn dense_index(column: IdColumnType, normalized: &[u8]) -> Option<u32> {
     let code = u64::from_be_bytes(normalized.try_into().ok()?);
     u32::try_from(code.checked_sub(dense_base(column))?).ok()
 }
 
 /// The order-preserving 64-bit code of an integer key in `column`'s domain.
-fn int_code(column: ColumnType, key: Key<'_>) -> Option<u64> {
-    let signed = matches!(column, ColumnType::Int { .. });
+fn int_code(column: IdColumnType, key: Key<'_>) -> Option<u64> {
+    let signed = matches!(column, IdColumnType::Int { .. });
     match key {
         Key::Int(v) if signed => Some(u64::from_ne_bytes(v.to_ne_bytes()) ^ SIGN),
         Key::Int(v) => u64::try_from(v).ok(),
@@ -657,10 +657,10 @@ mod tests {
     use super::*;
 
     fn detect_text(keys: &[&str]) -> KeyKind {
-        KeyKind::detect(ColumnType::Utf8, keys.iter().map(|k| Key::from(*k)))
+        KeyKind::detect(IdColumnType::Utf8, keys.iter().map(|k| Key::from(*k)))
     }
 
-    fn round_trip(kind: KeyKind, column: ColumnType, key: Key<'_>) -> OwnedKey {
+    fn round_trip(kind: KeyKind, column: IdColumnType, key: Key<'_>) -> OwnedKey {
         let mut buf = [0; MAX_FIXED_WIDTH];
         let bytes = kind
             .normalize(column, key, &mut buf)
@@ -710,16 +710,16 @@ mod tests {
         assert_eq!(detect_text(&["0x", "0x"]), KeyKind::Bytes);
         assert_eq!(
             KeyKind::detect(
-                ColumnType::FixedBinary { width: 3 },
+                IdColumnType::FixedBinary { width: 3 },
                 [Key::Bytes(&[1, 2, 3])]
             ),
             KeyKind::Fixed { width: 3 }
         );
         assert_eq!(
-            KeyKind::detect(ColumnType::Binary, [Key::Bytes(&[1, 2, 3])]),
+            KeyKind::detect(IdColumnType::Binary, [Key::Bytes(&[1, 2, 3])]),
             KeyKind::Bytes
         );
-        let int = ColumnType::Int { bits: 64 };
+        let int = IdColumnType::Int { bits: 64 };
         assert_eq!(KeyKind::detect(int, [Key::Int(-1)]), KeyKind::Integers);
     }
 
@@ -739,7 +739,7 @@ mod tests {
                 digits: 40
             }
         );
-        assert!(!kind.accepts(ColumnType::Utf8, Key::from("0x")));
+        assert!(!kind.accepts(IdColumnType::Utf8, Key::from("0x")));
         // Mixed 0x and 0X prefixes are one form.
         let mixed: Vec<String> = (0..100_u64)
             .map(|i| format!("{}{i:040x}", if i % 2 == 0 { "0x" } else { "0X" }))
@@ -760,12 +760,12 @@ mod tests {
         };
         let lower = ADDRESS.to_ascii_lowercase();
         assert_eq!(
-            round_trip(kind, ColumnType::Utf8, Key::from(ADDRESS)),
+            round_trip(kind, IdColumnType::Utf8, Key::from(ADDRESS)),
             OwnedKey::Text(lower.clone())
         );
         let upper_x = format!("0X{}", &ADDRESS[2..]);
         assert_eq!(
-            round_trip(kind, ColumnType::Utf8, Key::from(upper_x.as_str())),
+            round_trip(kind, IdColumnType::Utf8, Key::from(upper_x.as_str())),
             OwnedKey::Text(lower.clone())
         );
         let none = KeyKind::Hex {
@@ -773,11 +773,11 @@ mod tests {
             digits: 3,
         };
         assert_eq!(
-            round_trip(none, ColumnType::Utf8, Key::from("aBc")),
+            round_trip(none, IdColumnType::Utf8, Key::from("aBc")),
             OwnedKey::Text("abc".into())
         );
-        assert!(!kind.accepts(ColumnType::Utf8, Key::from(&ADDRESS[2..])));
-        assert!(!kind.accepts(ColumnType::Utf8, Key::from("0x28c6…1d60")));
+        assert!(!kind.accepts(IdColumnType::Utf8, Key::from(&ADDRESS[2..])));
+        assert!(!kind.accepts(IdColumnType::Utf8, Key::from("0x28c6…1d60")));
         // A non-digit anywhere, in the lone first digit of an odd count, or in either
         // half of a pair, is refused.
         for at in [2, 3, 20, 41] {
@@ -785,18 +785,18 @@ mod tests {
             for c in [b'g', b'G', b' ', b'/', b':', b'@', b'`', 0xC3] {
                 bad[at] = c;
                 assert!(
-                    !kind.accepts(ColumnType::Utf8, Key::Bytes(&bad)),
+                    !kind.accepts(IdColumnType::Utf8, Key::Bytes(&bad)),
                     "{at} {c}"
                 );
             }
         }
-        assert!(!none.accepts(ColumnType::Utf8, Key::from("gbc")));
-        assert!(!none.accepts(ColumnType::Utf8, Key::from("abg")));
+        assert!(!none.accepts(IdColumnType::Utf8, Key::from("gbc")));
+        assert!(!none.accepts(IdColumnType::Utf8, Key::from("abg")));
     }
 
     #[test]
     fn integers_come_back_in_the_column_type() {
-        let i64c = ColumnType::Int { bits: 64 };
+        let i64c = IdColumnType::Int { bits: 64 };
         let kind = KeyKind::Integers;
         for v in [i64::MIN, -1, 0, 1, i64::MAX] {
             assert_eq!(round_trip(kind, i64c, Key::Int(v)), OwnedKey::Int(v));
@@ -805,18 +805,18 @@ mod tests {
                 OwnedKey::Int(v)
             );
         }
-        let u = ColumnType::UInt { bits: 32 };
+        let u = IdColumnType::UInt { bits: 32 };
         assert_eq!(
             round_trip(kind, u, Key::UInt(u64::MAX)),
             OwnedKey::UInt(u64::MAX)
         );
         assert!(!kind.accepts(u, Key::Int(-1)));
         assert_eq!(
-            round_trip(kind, ColumnType::Utf8, Key::from("18446744073709551615")),
+            round_trip(kind, IdColumnType::Utf8, Key::from("18446744073709551615")),
             OwnedKey::Text("18446744073709551615".into())
         );
-        assert!(!kind.accepts(ColumnType::Utf8, Key::from("18446744073709551616")));
-        assert!(!kind.accepts(ColumnType::Utf8, Key::from("-1")));
+        assert!(!kind.accepts(IdColumnType::Utf8, Key::from("18446744073709551616")));
+        assert!(!kind.accepts(IdColumnType::Utf8, Key::from("-1")));
         assert!(!kind.accepts(i64c, Key::from("-0")));
         assert_eq!(dense_index(i64c, &(SIGN + 5).to_be_bytes()), Some(5));
         assert_eq!(dense_index(i64c, &(SIGN - 1).to_be_bytes()), None);
@@ -827,7 +827,7 @@ mod tests {
         assert_eq!(
             round_trip(
                 KeyKind::Uuid,
-                ColumnType::Utf8,
+                IdColumnType::Utf8,
                 Key::from("550E8400-e29b-41d4-a716-446655440000")
             ),
             OwnedKey::Text("550e8400-e29b-41d4-a716-446655440000".into())
@@ -835,11 +835,11 @@ mod tests {
         let b58 = KeyKind::Base58 { width: 25 };
         let addr = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
         assert_eq!(
-            round_trip(b58, ColumnType::Utf8, Key::from(addr)),
+            round_trip(b58, IdColumnType::Utf8, Key::from(addr)),
             OwnedKey::Text(addr.into())
         );
         assert!(!b58.accepts(
-            ColumnType::Utf8,
+            IdColumnType::Utf8,
             Key::from("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfN0")
         ));
     }
@@ -849,7 +849,7 @@ mod tests {
     fn long_base58_text_is_refused_before_decoding() {
         let b58 = KeyKind::Base58 { width: 25 };
         let long = "2".repeat(200_000);
-        assert!(!b58.accepts(ColumnType::Utf8, Key::from(long.as_str())));
+        assert!(!b58.accepts(IdColumnType::Utf8, Key::from(long.as_str())));
         assert_eq!(base58_max_len(25), 35);
         assert_eq!(base58_max_len(64), 88);
         // The bound is exact enough to accept the longest real encodings.
@@ -859,8 +859,8 @@ mod tests {
             assert!(base58_encode(&vec![0; width]).len() <= base58_max_len(width));
         }
         let huge = vec![b'a'; MAX_KEY_BYTES + 1];
-        assert!(!KeyKind::Bytes.accepts(ColumnType::Utf8, Key::Bytes(&huge)));
-        assert!(KeyKind::Bytes.accepts(ColumnType::Utf8, Key::Bytes(&huge[1..])));
+        assert!(!KeyKind::Bytes.accepts(IdColumnType::Utf8, Key::Bytes(&huge)));
+        assert!(KeyKind::Bytes.accepts(IdColumnType::Utf8, Key::Bytes(&huge[1..])));
     }
 
     #[test]
@@ -881,23 +881,23 @@ mod tests {
         assert_eq!(KeyKind::decode([9, 0, 0, 0]), None);
         assert_eq!(KeyKind::decode([2, 1, 0, 0]), None);
         for column in [
-            ColumnType::Int { bits: 8 },
-            ColumnType::UInt { bits: 64 },
-            ColumnType::Utf8,
-            ColumnType::Binary,
-            ColumnType::FixedBinary { width: 20 },
+            IdColumnType::Int { bits: 8 },
+            IdColumnType::UInt { bits: 64 },
+            IdColumnType::Utf8,
+            IdColumnType::Binary,
+            IdColumnType::FixedBinary { width: 20 },
         ] {
-            assert_eq!(ColumnType::decode(column.encode()), Some(column));
+            assert_eq!(IdColumnType::decode(column.encode()), Some(column));
         }
-        assert_eq!(ColumnType::decode([1, 7]), None);
-        assert_eq!(ColumnType::decode([5, 0]), None);
+        assert_eq!(IdColumnType::decode([1, 7]), None);
+        assert_eq!(IdColumnType::decode([5, 0]), None);
     }
 
     proptest! {
         /// Sorted order of normalized bytes is numeric order for integers.
         #[test]
         fn integer_codes_preserve_order(a in any::<i64>(), b in any::<i64>()) {
-            let c = ColumnType::Int { bits: 64 };
+            let c = IdColumnType::Int { bits: 64 };
             let (x, y) = (int_code(c, Key::Int(a)).unwrap(), int_code(c, Key::Int(b)).unwrap());
             prop_assert_eq!(a.cmp(&b), x.cmp(&y));
         }
@@ -914,7 +914,7 @@ mod tests {
             let digits = u8::try_from(bytes.len() * 2).unwrap();
             let kind = KeyKind::Hex { prefixed: true, digits };
             let input = if upper { text.to_ascii_uppercase() } else { text.clone() };
-            prop_assert_eq!(round_trip(kind, ColumnType::Utf8, Key::from(input.as_str())), OwnedKey::Text(text));
+            prop_assert_eq!(round_trip(kind, IdColumnType::Utf8, Key::from(input.as_str())), OwnedKey::Text(text));
         }
     }
 }

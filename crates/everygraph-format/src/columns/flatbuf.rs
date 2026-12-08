@@ -16,17 +16,17 @@ pub(super) enum Field<'a> {
     I32(i32),
     I64(i64),
     Str(&'a str),
-    Table(Table<'a>),
-    Tables(Vec<Table<'a>>),
+    Table(FlatTable<'a>),
+    Tables(Vec<FlatTable<'a>>),
     /// A vector of structs aligned to 8 bytes: their count and their bytes.
     Structs(usize, Vec<u8>),
 }
 
 /// A table: `(slot, field)` pairs, slots in increasing order.
-pub(super) struct Table<'a>(pub(super) Vec<(u16, Field<'a>)>);
+pub(super) struct FlatTable<'a>(pub(super) Vec<(u16, Field<'a>)>);
 
 /// The bytes of a FlatBuffer whose root is `root`.
-pub(super) fn encode(root: &Table<'_>) -> Vec<u8> {
+pub(super) fn encode(root: &FlatTable<'_>) -> Vec<u8> {
     let mut buf = vec![0; 4];
     let at = table(&mut buf, root);
     patch(&mut buf, 0, at);
@@ -48,7 +48,7 @@ fn u16_of(x: usize) -> u16 {
     u16::try_from(x).unwrap_or(u16::MAX)
 }
 
-fn table(buf: &mut Vec<u8>, t: &Table<'_>) -> usize {
+fn table(buf: &mut Vec<u8>, t: &FlatTable<'_>) -> usize {
     let slots = t.0.last().map_or(0, |(s, _)| usize::from(*s) + 1);
     pad(buf, 4);
     let vtable = buf.len();

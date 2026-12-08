@@ -208,7 +208,6 @@ s merge doctests doctest locked cargo test --workspace --doc --locked
 s merge doctests test-core-nodefault cargo test -p everygraph-core --no-default-features --locked
 s full wasm wasm-core cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
 s full wasm wasm-ingest cargo build -p everygraph-ingest --target wasm32-unknown-unknown --locked
-s full wasm wasm-crate cargo build -p everygraph-wasm --target wasm32-unknown-unknown --locked
 s full wasm clippy-format-wasm cargo clippy -p everygraph-format --target wasm32-unknown-unknown --locked -- -D warnings
 s full wasm clippy-format-simd128 env RUSTFLAGS="-C target-feature=+simd128" CARGO_TARGET_DIR=target/wasm-simd128 \
   cargo clippy -p everygraph-format --target wasm32-unknown-unknown --locked -- -D warnings

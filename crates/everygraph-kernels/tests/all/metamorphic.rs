@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use everygraph_core::{Memory, NodeArray, par};
 use everygraph_kernels::components::{WccOptions, number, wcc};
 use everygraph_kernels::degrees::{Loop, degrees};
-use everygraph_kernels::edge_map::{Plan, Raw, Settings};
+use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
 use everygraph_kernels::kcore::kcore;
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::strategies::arb_undirected_graph;
@@ -123,7 +123,7 @@ fn results(g: &Lists, threads: usize) -> Results {
     };
     let plain = |a: NodeArray<AtomicU32>| a.iter().map(|a| a.load(Relaxed)).collect();
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-        Plan::with(&csr, &memory, settings, |plan| {
+        EdgeMap::with(&csr, &memory, settings, |plan| {
             let labels = wcc(&plan, &memory, WccOptions::default()).unwrap();
             let one_pass = WccOptions {
                 sample: false,
