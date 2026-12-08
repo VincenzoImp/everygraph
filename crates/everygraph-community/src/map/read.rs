@@ -10,7 +10,7 @@ use super::store::{INTERNAL, KIND, MEMBERSHIP, NODES, PARENT, SIBLINGS, VOLUME, 
 use crate::array::array;
 use crate::hierarchy::read::{adjacency, column, typed};
 use crate::hierarchy::{HierarchyError, StoredQuotient};
-use crate::quality::Table;
+use crate::quality::CommunityTable;
 
 /// A map tree found in a graph file: see [`StoredMap::find`]. Region 0 is the root;
 /// regions are numbered breadth first, the children of each region together, by
@@ -148,8 +148,8 @@ impl<'f, S: ByteSource> StoredMap<'f, S> {
     /// # Errors
     ///
     /// As [`parents`](Self::parents).
-    pub fn table(&self, memory: &Memory) -> Result<Table, HierarchyError> {
-        Ok(Table {
+    pub fn table(&self, memory: &Memory) -> Result<CommunityTable, HierarchyError> {
+        Ok(CommunityTable {
             nodes: column(self.file, &self.root, memory, NODES)?,
             internal: column(self.file, &self.root, memory, INTERNAL)?,
             volume: column(self.file, &self.root, memory, VOLUME)?,

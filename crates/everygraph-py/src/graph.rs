@@ -28,15 +28,15 @@ use everygraph_host::explain::explain;
 use everygraph_host::render::Surface;
 use everygraph_host::{FileError, GraphFile, MapError};
 use everygraph_ingest::graph::Graph as Opened;
-use everygraph_ingest::ids::{ColumnType, Key, OwnedKey};
-use everygraph_kernels::operation::{Rep, Value};
+use everygraph_ingest::ids::{IdColumnType, Key, OwnedKey};
+use everygraph_kernels::operation::{Representation, Value};
 use everygraph_kernels::result::Fact;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::error::{self, Fail};
-use crate::kernels::{self, Asked};
+use crate::kernels::{self, CallOptions};
 use crate::operations;
 use crate::run::{Event, run};
 use crate::source::Bytes;
@@ -97,7 +97,7 @@ pub(crate) struct Shared {
     file: GraphFile<Bytes>,
     budget: Arc<Budget>,
     memory: Memory,
-    ids: ColumnType,
+    ids: IdColumnType,
     /// The session, lent to one call at a time.
     sessions: Sessions,
 }
@@ -173,16 +173,16 @@ impl Shared {
     /// The Arrow type of the identifiers: the type of the input column.
     pub(crate) fn id_type(&self) -> DataType {
         match self.ids {
-            ColumnType::Int { bits: 8 } => DataType::Int8,
-            ColumnType::Int { bits: 16 } => DataType::Int16,
-            ColumnType::Int { bits: 32 } => DataType::Int32,
-            ColumnType::Int { .. } => DataType::Int64,
-            ColumnType::UInt { bits: 8 } => DataType::UInt8,
-            ColumnType::UInt { bits: 16 } => DataType::UInt16,
-            ColumnType::UInt { bits: 32 } => DataType::UInt32,
-            ColumnType::UInt { .. } => DataType::UInt64,
-            ColumnType::Binary => DataType::Binary,
-            ColumnType::FixedBinary { width } => DataType::FixedSizeBinary(i32::from(width)),
+            IdColumnType::Int { bits: 8 } => DataType::Int8,
+            IdColumnType::Int { bits: 16 } => DataType::Int16,
+            IdColumnType::Int { bits: 32 } => DataType::Int32,
+            IdColumnType::Int { .. } => DataType::Int64,
+            IdColumnType::UInt { bits: 8 } => DataType::UInt8,
+            IdColumnType::UInt { bits: 16 } => DataType::UInt16,
+            IdColumnType::UInt { bits: 32 } => DataType::UInt32,
+            IdColumnType::UInt { .. } => DataType::UInt64,
+            IdColumnType::Binary => DataType::Binary,
+            IdColumnType::FixedBinary { width } => DataType::FixedSizeBinary(i32::from(width)),
             _ => DataType::Utf8,
         }
     }
@@ -402,7 +402,7 @@ impl Drop for Lent<'_> {
 /// their origin (`argument`, `graph`, `environment`, `default`), whether only to plan,
 /// and the choices a test forces ([`kernels::force`]).
 #[derive(FromPyObject)]
-pub(crate) struct Run(
+pub(crate) struct CallArgs(
     Option<u64>,
     String,
     Option<NonZeroUsize>,
@@ -426,11 +426,11 @@ impl Shared {
         self: &Arc<Self>,
         py: Python<'py>,
         op: &Call,
-        run_as: &Run,
+        run_as: &CallArgs,
         on_event: &Bound<'py, PyAny>,
         typed: Option<&serde_json::Value>,
     ) -> PyResult<(Option<Table>, Bound<'py, PyDict>)> {
-        let Run(memory, memory_from, threads, threads_from, dry_run, force) = run_as;
+        let CallArgs(memory, memory_from, threads, threads_from, dry_run, force) = run_as;
         let given_in = memory_from
             .starts_with("eg.")
             .then_some(memory_from.as_str());
@@ -438,7 +438,7 @@ impl Shared {
             Some(fields) => kernels::force(fields).map_err(PyValueError::new_err)?,
             None => planner::Force::default(),
         };
-        let asked = Asked {
+        let asked = CallOptions {
             memory: memory.map(|m| (m, kernels::origin(memory_from))),
             threads: threads.map(|t| (t, kernels::origin(threads_from))),
             force,
@@ -477,7 +477,7 @@ impl Shared {
                 note(&refused)?;
                 let elsewhere = kernels::held_elsewhere(self, &session);
                 let refusal = refused.refusal().expect("a plan that was not admitted");
-                let asked = everygraph_host::message::Asked::Call(op);
+                let asked = everygraph_host::message::PythonCall::Call(op);
                 return Err(kernels::refused(refusal, asked, elsewhere).into_err(py));
             }
         };
@@ -532,7 +532,7 @@ impl Shared {
         info.set_item(
             "projection",
             op.needs(self.file().directed())
-                .is_ok_and(|n| n.reads(Rep::Projection)),
+                .is_ok_and(|n| n.reads(Representation::Projection)),
         )?;
         info.set_item("peak_memory_bytes", peak)?;
         info.set_item("cached", kept)?;
@@ -612,7 +612,7 @@ impl Graph {
         py: Python<'py>,
         name: &str,
         params: &Bound<'py, PyDict>,
-        run: Run,
+        run: CallArgs,
         on_event: Bound<'py, PyAny>,
         typed: Option<&str>,
     ) -> Called<'py> {

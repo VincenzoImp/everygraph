@@ -30,7 +30,7 @@ use everygraph_oracle::plugin::{
 };
 use everygraph_oracle::projection::{Adjacency as Analytic, Projection};
 use everygraph_oracle::{Kernel, Output};
-use everygraph_query::{Direction, Graph, Never};
+use everygraph_query::{Direction, Never, QueryGraph};
 use support::{Lists, Stored};
 
 mod support;
@@ -53,7 +53,7 @@ fn lists(adj: &Analytic, p: &Projection) -> Lists {
     l
 }
 
-fn answer<S: Source>(g: &Graph<'_, S>, n: u32, kernel: &Kernel) -> Result<Output, String> {
+fn answer<S: Source>(g: &QueryGraph<'_, S>, n: u32, kernel: &Kernel) -> Result<Output, String> {
     let e = |e: everygraph_query::QueryError| e.to_string();
     let mut r = g.reader(&Memory::unlimited()).map_err(e)?;
     let all: Vec<u32> = (0..n).collect();
@@ -103,9 +103,9 @@ fn on<S: Source>(
     k: &Kernel,
 ) -> Result<Output, String> {
     let g = if directed {
-        Graph::directed(out, inn).map_err(|e| e.to_string())?
+        QueryGraph::directed(out, inn).map_err(|e| e.to_string())?
     } else {
-        Graph::undirected(out)
+        QueryGraph::undirected(out)
     };
     answer(&g, n, k)
 }

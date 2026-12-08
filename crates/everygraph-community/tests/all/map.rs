@@ -42,7 +42,7 @@ use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::container::{
     Container, Kind as Section, ResultKey, Value, ValueType, Writer,
 };
-use everygraph_io::faults::{Faulty, Plan};
+use everygraph_io::faults::{FaultPlan, Faulty};
 use everygraph_kernels::edge_map::{Error, Settings};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
@@ -1414,13 +1414,13 @@ fn a_failing_write_leaves_no_map_or_all_of_it() {
     )
     .unwrap();
     let ops = {
-        let mut counter = Faulty::new(MemorySource::new(base.clone()), Plan::NONE);
+        let mut counter = Faulty::new(MemorySource::new(base.clone()), FaultPlan::NONE);
         work(&mut counter, &lists, &t, &key).unwrap();
         counter.ops()
     };
     assert!(ops > 0);
     for k in 0..ops {
-        let mut sink = Faulty::new(MemorySource::new(base.clone()), Plan::at(k));
+        let mut sink = Faulty::new(MemorySource::new(base.clone()), FaultPlan::at(k));
         let outcome = work(&mut sink, &lists, &t, &key);
         for bytes in [sink.durable().to_vec(), sink.into_inner().into_inner()] {
             let file = Container::open(MemorySource::new(&bytes[..])).unwrap();

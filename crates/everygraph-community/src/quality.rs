@@ -20,10 +20,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64};
 
 use everygraph_core::{Memory, NodeArray, par};
-use everygraph_kernels::edge_map::{Error, Plan, Settings, Source, all};
+use everygraph_kernels::edge_map::{EdgeMap, Error, Settings, Source, all};
 
-#[cfg(test)]
-use crate::aggregate::Quotient;
 use crate::array::{GRAIN, Whole, array, settled};
 use crate::leiden::{Objective, Options};
 use crate::level::{Strengths, Weights, strengths};
@@ -35,12 +33,12 @@ use crate::weights::{EdgeWeights, Scaled, power_of_two, scaled};
 /// them (`array`). A table cannot be built from outside:
 ///
 /// ```compile_fail,E0639
-/// use everygraph_community::Table;
+/// use everygraph_community::CommunityTable;
 /// use everygraph_core::{Memory, NodeArray};
 ///
 /// let m = Memory::unlimited();
 /// let ones = || NodeArray::try_from_fn_segmented(&m, "p", 40, 4, |_| 1_u64).unwrap();
-/// let t = Table {
+/// let t = CommunityTable {
 ///     nodes: NodeArray::try_from_fn_segmented(&m, "p", 40, 4, |_| 1_u32).unwrap(),
 ///     internal: ones(),
 ///     volume: ones(),
@@ -50,7 +48,7 @@ use crate::weights::{EdgeWeights, Scaled, power_of_two, scaled};
 /// ```
 #[derive(Debug)]
 #[non_exhaustive]
-pub struct Table {
+pub struct CommunityTable {
     /// Nodes in each community.
     pub nodes: NodeArray<u32>,
     /// Weight of the pairs inside each community, a kept loop once: `L(c)`. On an
@@ -66,7 +64,7 @@ pub struct Table {
     pub weight_scale: Option<i32>,
 }
 
-impl Table {
+impl CommunityTable {
     /// The weight of the pairs between each community and the rest of the graph:
     /// `S(c) − 2·L(c)`.
     #[must_use]
@@ -148,14 +146,14 @@ fn squares<T: Sync>(values: &[T], magnitude: impl Fn(&T) -> u64 + Sync) -> u128 
 /// nodes' node counts when `k` has them (a coarse level of the Constant Potts Model),
 /// and its skew the sum of theirs.
 pub(crate) fn tally<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     w: Weights<'_>,
     k: Option<&Strengths>,
     weight_scale: Option<i32>,
     map: &[u32],
     count: u32,
-) -> Result<Table, Error> {
+) -> Result<CommunityTable, Error> {
     let sizes = k.and_then(|k| k.mass.as_ref()).map(Whole::whole);
     let skew = k.and_then(|k| k.skew.as_ref()).map(Whole::whole);
     let count = count as usize;
@@ -193,7 +191,7 @@ pub(crate) fn tally<S: Source>(
         }
     })?;
     let load = |x: &AtomicU64| x.load(Relaxed);
-    Ok(Table {
+    Ok(CommunityTable {
         nodes,
         // Every pair inside was counted from both ends.
         internal: settled(memory, "community internal weight", &internal, |x| {
@@ -244,7 +242,7 @@ pub fn table<S: Source>(
     memory: &Memory,
     settings: Settings,
     membership: &[u32],
-) -> Result<Table, Error> {
+) -> Result<CommunityTable, Error> {
     weighted_table(source, EdgeWeights::Unit, memory, settings, membership)
 }
 
@@ -265,7 +263,7 @@ pub fn weighted_table<S: Source>(
     memory: &Memory,
     settings: Settings,
     membership: &[u32],
-) -> Result<Table, Error> {
+) -> Result<CommunityTable, Error> {
     let count = communities(source.nodes(), membership)?;
     let Scaled {
         w,
@@ -276,7 +274,7 @@ pub fn weighted_table<S: Source>(
         use_direction: true,
         ..Options::default()
     };
-    Plan::with(source, memory, settings, |plan| {
+    EdgeMap::with(source, memory, settings, |plan| {
         let k = match w {
             Weights::Directed { .. } => Some(strengths(&plan, memory, w, &directed)?),
             _ => None,
@@ -307,28 +305,4 @@ pub fn modularity<S: Source>(
     gamma: f64,
 ) -> Result<f64, Error> {
     Ok(table(source, memory, settings, membership)?.modularity(gamma))
-}
-
-#[cfg(test)]
-impl Quotient {
-    /// The community table of the quotient's nodes, each alone: equal to the table of
-    /// the partition it was made from, row for row.
-    pub(crate) fn table(&self, memory: &Memory, settings: Settings) -> Result<Table, Error> {
-        let csr = self.csr()?;
-        let n = self.nodes();
-        let single = array(memory, "membership", n as usize, |v| {
-            u32::try_from(v).expect("a node id")
-        })?;
-        Plan::with(&csr, memory, settings, |plan| {
-            tally(
-                &plan,
-                memory,
-                Weights::Entries(self.weights.whole()),
-                None,
-                None,
-                single.whole(),
-                n,
-            )
-        })
-    }
 }

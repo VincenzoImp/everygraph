@@ -84,7 +84,7 @@ fn run_failing(
     let baseline = held + PROCESS_RESERVE;
     let heap = s.lists(false);
     let kept = run::kept(&s.file, op, s.directed, s.nodes()).unwrap();
-    let graph = Graph {
+    let graph = GraphFacts {
         kept: kept.is_some(),
         ..s.graph()
     };
@@ -169,7 +169,7 @@ fn a_run_whose_kth_reservation_is_refused_leaves_no_trace() {
                         u64::MAX,
                         &what,
                     );
-                    assert!(built.is_some() && session.raw_bytes().is_some(), "{what}");
+                    assert!(built.is_some() && raw_bytes(&session).is_some(), "{what}");
                 }
                 let mut k = 1;
                 let got = loop {
@@ -459,7 +459,7 @@ fn two_calls_in_a_ledger_that_fits_one_never_fail_during_their_run() {
                     }
                     Err(plan) => {
                         let r = plan.refusal().unwrap();
-                        assert_eq!(r.when, When::Before, "{what}");
+                        assert_eq!(r.when, RefusedAt::Before, "{what}");
                         let named = r.shortfall.as_ref().unwrap().smallest_budget_bytes;
                         assert!(named.is_some_and(|n| n <= alone[b].1), "{what}: {r:?}");
                         refused += 1;

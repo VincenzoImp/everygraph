@@ -20,16 +20,17 @@ use everygraph_core::{Budget, ByteSource, Memory, par, untracked};
 use everygraph_engine::planner;
 use everygraph_engine::run::run_json;
 use everygraph_format::container::{Container, Input, Provenance};
-use everygraph_host::message::{self, Asked};
-use everygraph_host::render::{Event, Made, Surface, render};
+use everygraph_host::message::{self, PythonCall};
+use everygraph_host::render::{Event, MadeReport, Surface, render};
 use everygraph_ingest::build::{
-    self, BuildError, BuildOptions, Duplicates, GraphOptions, Phase, Progress, Report, SelfLoops,
+    self, BuildError, BuildOptions, BuildPhase, Duplicates, GraphOptions, Progress, Report,
+    SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
 use everygraph_ingest::native::{
-    self, Call, Held, Job, JobError, Left, Other, Restart, Spec, WriteError,
+    self, Call, Held, Job, JobError, Leftover, Restart, Spec, StaleScratch, WriteError,
 };
-use everygraph_ingest::text::{Column, IdType, TextOptions, TextReader};
+use everygraph_ingest::text::{ColumnSelector, IdType, TextOptions, TextReader};
 use everygraph_io::FileSource;
 use everygraph_kernels::result::RunFacts;
 use serde_json::{Map, Value, json};
@@ -39,7 +40,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use crate::args::Common;
 use crate::failure::{self, Failure};
 use crate::machine::{self, Machine};
-use crate::plan::Plan;
+use crate::plan::IngestPlan;
 use crate::progress::Lines;
 use crate::render::{Style, WIDTH, age, counted, size, wrap};
 use crate::stop::{self, Reason};
@@ -131,10 +132,10 @@ fn run(args: &Args) -> Result<u8, Failure> {
     let (source, input) =
         native::open_input(&args.input).map_err(|e| failure::io("read", &args.input, &e))?;
     let options = TextOptions {
-        source: args.source.as_deref().map(Column::from),
-        target: args.target.as_deref().map(Column::from),
-        weight: args.weight.as_deref().map(Column::from),
-        time: args.time.as_deref().map(Column::from),
+        source: args.source.as_deref().map(ColumnSelector::from),
+        target: args.target.as_deref().map(ColumnSelector::from),
+        weight: args.weight.as_deref().map(ColumnSelector::from),
+        time: args.time.as_deref().map(ColumnSelector::from),
         ids: args.ids,
         ..TextOptions::default()
     };
@@ -168,7 +169,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
     };
     let machine = everygraph_host::machine(None);
-    let plan = Plan::new(args, &reader, &machine, directed, (&output, &root))?;
+    let plan = IngestPlan::new(args, &reader, &machine, directed, (&output, &root))?;
     if args.dry_run {
         return Ok(dry_run(args, &reader, &plan, &output));
     }
@@ -189,7 +190,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
         })?;
     let (admitted, budget) = plan.build.admit(&ledger).map_err(|p| {
         let refusal = p.refusal().expect("a plan that was not admitted");
-        failure::refused(refusal, Asked::Read(&call(args).python), &args.input)
+        failure::refused(refusal, PythonCall::Read(&call(args).python), &args.input)
     })?;
     let untracked = untracked::Measure::start();
     let threads = admitted.threads();
@@ -217,7 +218,7 @@ fn run(args: &Args) -> Result<u8, Failure> {
                 job: &id,
                 style: err,
             };
-            stop.block(reason, Phase::Reading.name(), None, &left);
+            stop.block(reason, BuildPhase::Reading.name(), None, &left);
             Failure::stopped(reason.status())
         }
     })?;
@@ -277,8 +278,8 @@ fn run(args: &Args) -> Result<u8, Failure> {
     } else {
         // A compressed input is read once into a plain copy in the scratch directory.
         in_pool(threads, || {
-            if !job.kept(Phase::Reading) {
-                run.lines.begin(Phase::Reading, None);
+            if !job.kept(BuildPhase::Reading) {
+                run.lines.begin(BuildPhase::Reading, None);
             }
             let plain = job.plain(&reader, &options, &run.lines)?;
             run.write(&plain)
@@ -322,12 +323,12 @@ fn up_to_date(
             ..Spec::default()
         };
         let kept = [
-            Phase::Reading,
-            Phase::Identifiers,
-            Phase::Building,
-            Phase::Checking,
+            BuildPhase::Reading,
+            BuildPhase::Identifiers,
+            BuildPhase::Building,
+            BuildPhase::Checking,
         ]
-        .map(Phase::name);
+        .map(BuildPhase::name);
         let document = json!({
             "schema": 1,
             "job": format!("{:016x}", spec.fingerprint() >> 64),
@@ -429,12 +430,12 @@ fn restart_line(restart: Restart, since: u64) -> String {
 }
 
 /// The detail of a kept phase's line: what it made.
-fn kept_detail(job: &Job, phase: Phase) -> String {
+fn kept_detail(job: &Job, phase: BuildPhase) -> String {
     let detail = job.detail(phase).unwrap_or_default();
     let n = |key: &str| detail.get(key).and_then(Value::as_u64).unwrap_or(0);
     match phase {
-        Phase::Reading => counted(n("rows"), "row", "rows"),
-        Phase::Identifiers => counted(n("identifiers"), "identifier", "identifiers"),
+        BuildPhase::Reading => counted(n("rows"), "row", "rows"),
+        BuildPhase::Identifiers => counted(n("identifiers"), "identifier", "identifiers"),
         _ => counted(n("buckets"), "part", "parts"),
     }
 }
@@ -448,7 +449,7 @@ fn old_scratch(root: &Path, ours: &Path) {
 }
 
 /// The warnings for `others`: at most three, then how many more.
-fn old_scratch_text(others: &[Other], style: Style) -> String {
+fn old_scratch_text(others: &[StaleScratch], style: Style) -> String {
     const SHOWN: usize = 3;
     let mut text = String::new();
     for other in others.iter().take(SHOWN) {
@@ -519,7 +520,7 @@ pub(crate) fn is_graph(path: &Path) -> bool {
 /// Prints the plan and what would happen, writes nothing, and returns the exit status
 /// (§ 2.1: all of it on standard output; with `--json` the plan document there and
 /// the text on standard error).
-fn dry_run(args: &Args, reader: &TextReader<FileSource>, plan: &Plan, output: &Path) -> u8 {
+fn dry_run(args: &Args, reader: &TextReader<FileSource>, plan: &IngestPlan, output: &Path) -> u8 {
     let style = if args.common.json {
         crate::render::stderr()
     } else {
@@ -568,7 +569,7 @@ fn in_pool(
 /// What a run needs once its plan fits and its job is open.
 struct Run<'a> {
     args: &'a Args,
-    plan: &'a Plan,
+    plan: &'a IngestPlan,
     /// The plan admitted, the budget it was admitted in, and its threads.
     admitted: &'a planner::BuildPlan,
     memory: Memory,
@@ -610,7 +611,7 @@ impl Run<'_> {
             WriteError::Build(e) => match self.refused.get() {
                 Some(refusal) => {
                     let python = call(self.args).python;
-                    failure::refused(refusal, Asked::Read(&python), &self.args.input)
+                    failure::refused(refusal, PythonCall::Read(&python), &self.args.input)
                 }
                 None => {
                     let limits = (self.plan.budget(), self.plan.machine_memory());
@@ -704,7 +705,7 @@ struct Stop<'a> {
 impl Stop<'_> {
     /// The stop block on standard error, and with `--json` the stop document on
     /// standard output (§ 5.4).
-    fn block(&self, reason: Reason, during: &str, fraction: Option<f64>, left: &Left) {
+    fn block(&self, reason: Reason, during: &str, fraction: Option<f64>, left: &Leftover) {
         let kept: Vec<&str> = left.kept.iter().map(|p| p.name()).collect();
         let name = self
             .output
@@ -762,7 +763,7 @@ fn result_block(output: &Path, bytes: u64, report: &Report, seconds: f64, style:
         (report.dropped_duplicates, "duplicate", "duplicates"),
         (report.rejected, "rejected row", "rejected rows"),
     ];
-    let made = Made {
+    let made = MadeReport {
         name: output
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
@@ -830,7 +831,7 @@ mod tests {
             piped: true,
         };
         let days = 3 * 86_400 * 1_000_000_000;
-        let other = |name: &str, call: Option<&str>| Other {
+        let other = |name: &str, call: Option<&str>| StaleScratch {
             dir: PathBuf::from("/data").join(name),
             bytes: 12_000_000_000,
             stopped: everygraph_io::now_ns().map(|now| now - days),
@@ -850,7 +851,7 @@ mod tests {
                         continues it; to free the space instead, delete the\n  directory \
                         /data/.everygraph-31a0\n\n  Continuing with this run.\n\n";
         assert_eq!(text, expected);
-        let five: Vec<Other> = (0..5)
+        let five: Vec<StaleScratch> = (0..5)
             .map(|i| other(&format!(".everygraph-{i}"), None))
             .collect();
         let text = old_scratch_text(&five, style);

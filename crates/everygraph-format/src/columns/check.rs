@@ -13,7 +13,8 @@ use super::layout::encode_type;
 use super::read::NOT_UTF8;
 use super::stats::{Accumulator, STATS_LEN, magnitude, pow10, widen as sign_extend};
 use super::{
-    Column, ColumnError, ColumnLayout, ColumnStats, ColumnType, MAX_LAYOUT_BYTES, SectionNames,
+    ColumnError, ColumnLayout, ColumnReader, ColumnStats, ColumnType, MAX_LAYOUT_BYTES,
+    SectionNames,
 };
 use crate::container::layout::small;
 use crate::container::{ColumnDigest, Container, Kind, RESULTS};
@@ -26,7 +27,7 @@ const ROWS: u64 = 1 << 13;
 /// Bytes of a dictionary string read at a time, on the stack.
 const STRING_CHUNK: usize = 1 << 12;
 
-impl<S: ByteSource> Column<'_, S> {
+impl<S: ByteSource> ColumnReader<'_, S> {
     /// The most heap [`check_values`](Self::check_values) holds: the values and the
     /// validity bits of [`ROWS`] rows, or of every row when there are fewer, and 16
     /// bytes for the smallest blocks of these two buffers (8 bytes each). The strings of
@@ -536,7 +537,7 @@ fn check_column<S: ByteSource>(
             "its layout names another column than its section",
         ));
     }
-    let values = Column::open(&layout, file.section(&names.column)?)?;
+    let values = ColumnReader::open(&layout, file.section(&names.column)?)?;
     if held.try_grow(values.check_bytes()).is_err() {
         return Ok(None);
     }

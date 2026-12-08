@@ -4,7 +4,8 @@
 
 use super::parse::{Field, decimal, each_field, is_skippable, signed};
 use super::{
-    Column, Compression, Delimiter, Header, IdType, Layout, TextError, TextOptions, find, widen,
+    ColumnSelector, Compression, Delimiter, Header, IdType, Layout, TextError, TextOptions, find,
+    widen,
 };
 
 /// Lines looked at for the delimiter, the header and the id type.
@@ -15,7 +16,7 @@ const KNOWN: [&str; 8] = [
     "from", "to", "source", "target", "src", "dst", "weight", "time",
 ];
 
-pub(super) struct Found {
+pub(super) struct Detected {
     pub(super) layout: Layout,
     /// Offset of the first line after the header (after a byte-order mark if none).
     pub(super) data_start: u64,
@@ -42,7 +43,7 @@ pub(super) fn detect(
     complete: bool,
     options: &TextOptions,
     hold: &mut dyn FnMut(u64) -> Result<(), TextError>,
-) -> Result<Found, TextError> {
+) -> Result<Detected, TextError> {
     let bom = if sample.starts_with(b"\xEF\xBB\xBF") {
         3
     } else {
@@ -91,7 +92,7 @@ pub(super) fn detect(
     .into_iter()
     .flatten()
     .chain(&options.extra)
-    .any(|c| matches!(c, Column::Name(_)));
+    .any(|c| matches!(c, ColumnSelector::Name(_)));
     let has_header = !content.is_empty()
         && match options.header {
             Header::Present => true,
@@ -111,16 +112,16 @@ pub(super) fn detect(
         (None, bom, 0, &content[..])
     };
 
-    let resolve = |column: &Column| resolve(column, header.as_deref());
+    let resolve = |column: &ColumnSelector| resolve(column, header.as_deref());
     let (source, target) = match (&options.source, &options.target) {
         (None, None) => default_pair(header.as_deref()),
         (source, target) => (
-            source.clone().unwrap_or(Column::Index(0)),
-            target.clone().unwrap_or(Column::Index(1)),
+            source.clone().unwrap_or(ColumnSelector::Index(0)),
+            target.clone().unwrap_or(ColumnSelector::Index(1)),
         ),
     };
     let (source, target) = (resolve(&source)?, resolve(&target)?);
-    let optional = |c: &Option<Column>| c.as_ref().map(resolve).transpose();
+    let optional = |c: &Option<ColumnSelector>| c.as_ref().map(resolve).transpose();
     let weight = optional(&options.weight)?;
     let time = optional(&options.time)?;
     let kind = optional(&options.kind)?;
@@ -133,7 +134,7 @@ pub(super) fn detect(
         IdType::Auto => guess_ids(rows, byte, source, target),
         given => (given, false),
     };
-    Ok(Found {
+    Ok(Detected {
         layout: Layout {
             compression: Compression::None,
             delimiter: byte.map_or(Delimiter::Whitespace, Delimiter::Byte),
@@ -223,17 +224,17 @@ fn looks_like_header(content: &[(usize, &[u8])], delimiter: Option<u8>) -> bool 
     known || (!digit(first) && content.len() > 1 && content[1..].iter().all(|(_, l)| digit(l)))
 }
 
-fn resolve(column: &Column, header: Option<&[String]>) -> Result<usize, TextError> {
+fn resolve(column: &ColumnSelector, header: Option<&[String]>) -> Result<usize, TextError> {
     match (column, header) {
-        (Column::Index(index), Some(names)) if *index >= names.len() => {
+        (ColumnSelector::Index(index), Some(names)) if *index >= names.len() => {
             Err(TextError::BeyondHeader {
                 index: *index,
                 header: names.len(),
             })
         }
-        (Column::Index(index), _) => Ok(*index),
-        (Column::Name(name), None) => Err(TextError::NoHeader { name: name.clone() }),
-        (Column::Name(name), Some(names)) => names
+        (ColumnSelector::Index(index), _) => Ok(*index),
+        (ColumnSelector::Name(name), None) => Err(TextError::NoHeader { name: name.clone() }),
+        (ColumnSelector::Name(name), Some(names)) => names
             .iter()
             .position(|n| n == name)
             .or_else(|| names.iter().position(|n| n.eq_ignore_ascii_case(name)))
@@ -245,13 +246,13 @@ fn resolve(column: &Column, header: Option<&[String]>) -> Result<usize, TextErro
 }
 
 /// `from`/`to` or `source`/`target` in the header, else the first two columns.
-fn default_pair(header: Option<&[String]>) -> (Column, Column) {
+fn default_pair(header: Option<&[String]>) -> (ColumnSelector, ColumnSelector) {
     let position = |name: &str| header?.iter().position(|n| n.eq_ignore_ascii_case(name));
     let (s, t) = [("from", "to"), ("source", "target")]
         .into_iter()
         .find_map(|(s, t)| Some((position(s)?, position(t)?)))
         .unwrap_or((0, 1));
-    (Column::Index(s), Column::Index(t))
+    (ColumnSelector::Index(s), ColumnSelector::Index(t))
 }
 
 /// The id type of the sources and targets of `rows`, and whether it is text because

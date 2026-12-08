@@ -19,12 +19,12 @@ use std::num::NonZeroUsize;
 use everygraph_core::{Memory, MemorySource, Rounding};
 use everygraph_engine::call;
 use everygraph_engine::hints::{Hint, Hints};
-use everygraph_engine::planner::{self, Graph, Machine, Origin, Request};
-use everygraph_engine::run::{Call, Lanes, Table, key, run, store};
+use everygraph_engine::planner::{self, GraphFacts, Machine, Origin, Request};
+use everygraph_engine::run::{Call, KernelInput, Table, key, run, store};
 use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile, encode};
 use everygraph_format::container::{Container, Kind, Provenance, ResultKey, Role, Writer};
 use everygraph_format::identity;
-use everygraph_kernels::edge_map::{Plan, Raw, Settings};
+use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
 use everygraph_kernels::operation::{Entry, Fact, Shape, Value as Arg};
 use everygraph_kernels::result::Domain;
 use serde_json::Value;
@@ -125,8 +125,8 @@ fn graph_file(w: &mut Writer<MemorySource<Vec<u8>>>, (offsets, targets): &(Vec<u
 fn computed(op: &Call, (offsets, targets): &(Vec<u64>, Vec<u32>)) -> Table {
     let csr = Raw::new(offsets, targets).unwrap();
     let memory = Memory::unlimited();
-    let output = Plan::with(&csr, &memory, Settings::default(), |plan| {
-        run(op, &Lanes::out(&plan, false), &memory)
+    let output = EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
+        run(op, &KernelInput::out(&plan, false), &memory)
     })
     .unwrap();
     let shape = Shape {
@@ -181,9 +181,9 @@ fn name(file: &File, op: &Call) -> String {
 /// view has `hints`, checked against the closed schema.
 fn document((offsets, targets): &(Vec<u64>, Vec<u32>), hints: Hints) -> Value {
     let index = AdjacencyIndex::parse(&encode(offsets, targets).unwrap().index).unwrap();
-    let graph = Graph {
+    let graph = GraphFacts {
         hints,
-        ..Graph::of(
+        ..GraphFacts::of(
             &index,
             &DegreeProfile::of(&index),
             Some("g.eg".into()),

@@ -1256,7 +1256,7 @@ fn keeping_a_result_never_waits_for_another_writer() {
     use everygraph_core::{Budget, Memory};
     use everygraph_engine::planner::{self, Request};
     use everygraph_engine::run::{self as engine, Session};
-    use everygraph_host::{GraphFile, Parts};
+    use everygraph_host::{DataParts, GraphFile};
 
     let dir = graph("commands", "busy-now");
     let path = dir.join("g.eg");
@@ -1265,7 +1265,7 @@ fn keeping_a_result_never_waits_for_another_writer() {
     let (handle, map) = everygraph_host::map(&path).unwrap();
     let file = GraphFile::open(map, Some((path.clone(), handle)), &memory).unwrap();
     let op = everygraph_engine::call("degrees", []).unwrap();
-    let parts = Parts::of(&file, None, &op, &memory).unwrap();
+    let parts = DataParts::of(&file, None, &op, &memory).unwrap();
     let root = planner::process_ledger(1 << 40, everygraph_io::PAGES).unwrap();
     let mut session = Session::new();
     let machine = everygraph_host::machine(None);
@@ -1470,7 +1470,7 @@ fn identifiers_that_need_quoting_round_trip_through_csv_and_json() {
 fn keyed_graph(
     dir: &Path,
     name: &str,
-    column: everygraph_ingest::ids::ColumnType,
+    column: everygraph_ingest::ids::IdColumnType,
     keys: [everygraph_ingest::ids::Key<'static>; 3],
 ) -> std::path::PathBuf {
     use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
@@ -1478,11 +1478,12 @@ fn keyed_graph(
     use everygraph_format::container::{Kind, Provenance, Writer};
     use everygraph_format::identity;
     use everygraph_ingest::ids::{
-        BuildOptions, ColumnType, DictionaryError, Key, KeySource, MemoryScratch, build_dictionary,
+        BuildOptions, DictionaryError, IdColumnType, Key, KeySource, MemoryScratch,
+        build_dictionary,
     };
-    struct Keys(ColumnType, [Key<'static>; 3]);
+    struct Keys(IdColumnType, [Key<'static>; 3]);
     impl KeySource for Keys {
-        fn column(&self) -> ColumnType {
+        fn column(&self) -> IdColumnType {
             self.0
         }
         fn chunks(&self) -> usize {
@@ -1549,21 +1550,21 @@ fn keyed_graph(
 
 /// A graph whose identifiers are signed integers: the dictionary of a signed column.
 fn signed_graph(dir: &Path) -> std::path::PathBuf {
-    use everygraph_ingest::ids::{ColumnType, Key};
+    use everygraph_ingest::ids::{IdColumnType, Key};
     keyed_graph(
         dir,
         "s.eg",
-        ColumnType::Int { bits: 64 },
+        IdColumnType::Int { bits: 64 },
         [Key::Int(-5), Key::Int(3), Key::Int(-1)],
     )
 }
 
 #[test]
 fn piped_values_with_tabs_and_newlines_round_trip() {
-    use everygraph_ingest::ids::{ColumnType, Key};
+    use everygraph_ingest::ids::{IdColumnType, Key};
     let dir = dir("commands", "piped-escape");
     let names = ["a\tb\nc", "d\\t\re", "plain"];
-    keyed_graph(&dir, "e.eg", ColumnType::Utf8, names.map(Key::from));
+    keyed_graph(&dir, "e.eg", IdColumnType::Utf8, names.map(Key::from));
     let out = run(&dir, &["run", "degrees", "e.eg"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let text = stdout(&out);

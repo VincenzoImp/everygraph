@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The drivers over every source built in memory, for Miri; and the parts of
-//! [`Plan::push_set`].
+//! [`EdgeMap::push_set`].
 
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use super::*;
 
 /// Bytes in memory that a stream reads as it reads a file: `Faulty` lends no slice.
 fn unmapped(bytes: &[u8]) -> Faulty<MemorySource<&[u8]>> {
-    Faulty::new(MemorySource::new(bytes), faults::Plan::NONE)
+    Faulty::new(MemorySource::new(bytes), faults::FaultPlan::NONE)
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn tasks_are_whole_blocks_cut_by_entries() {
             .map(|e| u32::try_from(e % u64::from(n)).unwrap())
             .collect();
         let csr = Raw::new(&offsets, &targets).unwrap();
-        let expected = Plan::with(&csr, &Memory::unlimited(), Settings::default(), |plan| {
+        let expected = EdgeMap::with(&csr, &Memory::unlimited(), Settings::default(), |plan| {
             let blocks = Vec::from(plan.block_starts().unwrap());
             assert_eq!(blocks.len() - 1, ix(plan.block_count().into()));
             blocks
@@ -84,7 +84,7 @@ fn tasks_are_whole_blocks_cut_by_entries() {
                 chunk_entries: chunk,
                 ..Settings::default()
             };
-            Plan::with(&csr, &Memory::unlimited(), settings, |plan| {
+            EdgeMap::with(&csr, &Memory::unlimited(), settings, |plan| {
                 let count = u32::try_from(expected.len() - 1).unwrap();
                 assert_eq!(plan.tasks.first().map(|t| t.1), Some(0));
                 assert_eq!(plan.tasks.last(), Some(&(n, count)));
@@ -144,7 +144,7 @@ fn drive<S: Source>(source: &S, offsets: &[u64]) -> Result<[u64; 5], Error> {
         prefetch: true,
         alternate: true,
     };
-    Plan::with(source, &memory, settings, |plan| {
+    EdgeMap::with(source, &memory, settings, |plan| {
         let values: Vec<u64> = (0..u64::from(plan.nodes())).collect();
         let per = plan.per_node(&values)?;
         let mut out: Vec<u64> = values.iter().map(|_| 0).collect();
@@ -162,7 +162,10 @@ fn drive<S: Source>(source: &S, offsets: &[u64]) -> Result<[u64; 5], Error> {
             *acc += row.list.iter().map(|&u| per[u]).sum::<u64>() + per[row.node];
         })?;
         let scanned = scanned ^ filtered << 32;
-        let frontier: Vec<Node<'_>> = plan.all_nodes().filter(|v| v.get() % 3 != 0).collect();
+        let frontier: Vec<Node<'_>> = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
+            .filter(|v| v.get() % 3 != 0)
+            .collect();
         let pushed: u64 = plan.frontier(&frontier, |acc: &mut u64, row, _| {
             *acc += row.list.iter().map(|&u| per[u]).sum::<u64>();
         })?;
@@ -376,7 +379,7 @@ fn a_corrupt_list_is_refused_and_the_reader_stays_usable() {
 
 fn check_corrupt<S: Source>(source: &S, bad: u32) {
     let memory = Memory::unlimited();
-    Plan::with(source, &memory, Settings::default(), |plan| {
+    EdgeMap::with(source, &memory, Settings::default(), |plan| {
         let values: Vec<u8> = (0..plan.nodes()).map(|_| 0).collect();
         let per = plan.per_node(&values).unwrap();
         fn sum<'g>(per: PerNode<'_, 'g, u8>, acc: &mut u64, row: Row<'_, 'g>) {
@@ -483,7 +486,7 @@ enum Driver {
 fn pushed<S: Source>(source: &S, frontier: &[u32], threads: usize, driver: Driver) -> Seq {
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
         let memory = Memory::unlimited();
-        Plan::with(source, &memory, Settings::default(), |plan| {
+        EdgeMap::with(source, &memory, Settings::default(), |plan| {
             let f: Vec<Node<'_>> = frontier.iter().filter_map(|&v| plan.node(v)).collect();
             let body = |acc: &mut Seq, row: Row<'_, '_>, _: &mut Worker<'_, '_, S, ()>| {
                 *acc = acc.add(Seq::of(value(row.first_entry, ids(row.list))));
@@ -556,9 +559,9 @@ fn frontier_set_ends_empty_after_an_error() {
     let (offsets, targets) = lists(5000, None);
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let mut set = plan.node_set(&memory).unwrap();
-        for v in plan.all_nodes().step_by(2) {
+        for v in (0..plan.nodes()).filter_map(|v| plan.node(v)).step_by(2) {
             set.insert(v);
         }
         let got = plan.frontier_set(&mut set, 2500, |_: &mut u64, row, _| {
@@ -570,7 +573,9 @@ fn frontier_set_ends_empty_after_an_error() {
         });
         assert!(matches!(got, Err(Error::Invalid("stop"))), "{got:?}");
         assert!(
-            plan.all_nodes().all(|v| !set.contains(v)),
+            (0..plan.nodes())
+                .filter_map(|v| plan.node(v))
+                .all(|v| !set.contains(v)),
             "the set ends empty"
         );
     });
@@ -644,7 +649,7 @@ fn push_set_holds_a_reader_slot_per_worker() {
         let budget = Arc::new(Budget::unlimited());
         let memory = Memory::from(budget.clone());
         let peak = par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
-            Plan::with(&heap, &memory, Settings::default(), |plan| {
+            EdgeMap::with(&heap, &memory, Settings::default(), |plan| {
                 let mut set = plan.node_set(&memory).unwrap();
                 for v in frontier.iter().filter_map(|&v| plan.node(v)) {
                     set.insert(v);
@@ -670,9 +675,9 @@ fn push_set_holds_a_reader_slot_per_worker() {
         // At most a run per node of the frontier, and a part per 1,024 entries of a hub.
         let runs = frontier.len();
         let parts = hubs.len() * ix(degree.into()).div_ceil(PART_ENTRIES);
-        let results = runs * (size_of::<Option<(u64, Work)>>() + size_of::<Range<usize>>())
+        let results = runs * (size_of::<Option<(u64, Traversed)>>() + size_of::<Range<usize>>())
             + frontier.len().div_ceil(FRONTIER_GRAIN) * size_of::<Vec<Range<usize>>>()
-            + parts * size_of::<Option<(u64, Work)>>();
+            + parts * size_of::<Option<(u64, Traversed)>>();
         let held = |purpose: &str| -> u64 {
             let report = budget.report();
             let used = report.purposes.iter().filter(|u| u.purpose == purpose);

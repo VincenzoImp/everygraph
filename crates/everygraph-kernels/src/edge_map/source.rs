@@ -37,7 +37,7 @@ pub(super) mod sealed {
 
 /// Lists of a graph, read in node order (scans) or by node (frontiers).
 ///
-/// The drivers of [`Plan`](super::Plan) call these methods, and so do the point queries
+/// The drivers of [`EdgeMap`](super::EdgeMap) call these methods, and so do the point queries
 /// of `everygraph-query`, which read a few lists by random access. Each worker holds a
 /// [`Reader`](Self::Reader): the buffers that lists are decoded or read into, reserved
 /// against the memory budget. A list comes with its first entry: the entries before it in

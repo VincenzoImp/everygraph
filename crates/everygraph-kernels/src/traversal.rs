@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use everygraph_core::{Memory, NodeArray, par, usize_of};
 
 use crate::edge_map::{
-    Error, Node, PerNode, Plan, Reduce, Source, Traversal, one_segment, one_segment_mut,
+    EdgeMap, Error, Node, PerNode, Reduce, Source, Traversal, one_segment, one_segment_mut,
 };
 
 mod entry;
@@ -52,7 +52,7 @@ pub struct Hops {
 /// Hop distances from `source` by direction-optimizing BFS (Beamer, SC'12), along the
 /// lists of `out`: a [`Traversal`], which pulls along `inn` (the in-lists of a directed
 /// graph, or `out` itself on an undirected one) when its frontier is large. Without
-/// `inn` every step pushes. The two plans share their brand ([`Plan::with_pair`]).
+/// `inn` every step pushes. The two plans share their brand ([`EdgeMap::with_pair`]).
 ///
 /// Parents are found during the search (GAP's design, with the rule of
 /// `docs/api-sketch.md` § 2.12): a top-down step keeps the smallest frontier node that
@@ -70,8 +70,8 @@ pub struct Hops {
 /// [`Error::Argument`] if `source` is not a node; [`Error::Invalid`] if `inn` has
 /// another number of entries than `out`, so is not the in-lists of the same graph.
 pub fn bfs<'g, S: Source>(
-    out: &Plan<'_, 'g, S>,
-    inn: Option<&Plan<'_, 'g, S>>,
+    out: &EdgeMap<'_, 'g, S>,
+    inn: Option<&EdgeMap<'_, 'g, S>>,
     source: u32,
     p: &Bfs,
     memory: &Memory,
@@ -211,7 +211,7 @@ impl Reduce for PerSource {
 /// From the plan's source, or the state does not fit in the budget;
 /// [`Error::Argument`] if a source is not a node.
 pub fn multi_bfs<S: Source>(
-    inn: &Plan<'_, '_, S>,
+    inn: &EdgeMap<'_, '_, S>,
     sources: &[u32],
     max_hops: Option<u32>,
     memory: &Memory,
@@ -321,7 +321,7 @@ mod tests {
         let memory = Memory::unlimited();
         let offsets = [0_u64; 11];
         let csr = Raw::new(&offsets, &[]).unwrap();
-        Plan::with(&csr, &memory, Settings::default(), |plan| {
+        EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
             let node = |id| plan.node(id).unwrap();
             let (v, w) = (node(5), node(6));
             let at: Vec<AtomicU32> = (0..10).map(|_| AtomicU32::new(UNREACHED)).collect();

@@ -10,7 +10,7 @@
 //!   in the same subround, the neighbours whose degree that drops to `k`, through a
 //!   queue that takes up to 128 nodes. What does not fit waits for the next subround, as
 //!   does a node of more than 16 × [`PART_ENTRIES`] entries: there its list is cut into
-//!   parts that run in parallel (`Plan::push_set`).
+//!   parts that run in parallel (`EdgeMap::push_set`).
 //! - **Sampled hubs** (§ 4.1). A node of high degree does not count its peeled
 //!   neighbours one by one, which would make every worker update one counter. Each
 //!   peeled neighbour adds to a sample counter with a small probability, drawn by a
@@ -34,7 +34,7 @@ use everygraph_core::rng::{Purpose, draw};
 use everygraph_core::{Memory, NodeArray, par};
 
 use crate::edge_map::{
-    Buckets, Error, Frontier, Node, NodeList, NodeSet, PART_ENTRIES, PerNode, Plan, Source, all,
+    Buckets, EdgeMap, Error, Frontier, Node, NodeList, NodeSet, PART_ENTRIES, PerNode, Source, all,
     ix, one_segment, one_segment_mut,
 };
 
@@ -112,13 +112,16 @@ impl Sampler {
 /// # Errors
 ///
 /// From the plan's source, or the state does not fit in the budget.
-pub fn kcore<S: Source>(plan: &Plan<'_, '_, S>, memory: &Memory) -> Result<NodeArray<u32>, Error> {
+pub fn kcore<S: Source>(
+    plan: &EdgeMap<'_, '_, S>,
+    memory: &Memory,
+) -> Result<NodeArray<u32>, Error> {
     decompose(plan, memory, Some(Sampler::for_nodes(plan.nodes())))
 }
 
 /// [`kcore`] with `sampler`, restarted without it if it missed a round.
 fn decompose<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     sampler: Option<Sampler>,
 ) -> Result<NodeArray<u32>, Error> {
@@ -142,7 +145,7 @@ struct Samples<'a, 'g> {
 
 /// The state of one peel.
 struct Peel<'p, 'a, 'g, S: Source> {
-    plan: &'p Plan<'p, 'g, S>,
+    plan: &'p EdgeMap<'p, 'g, S>,
     /// Induced degree, or [`SAMPLED`] and the degree at entry.
     degree: PerNode<'a, 'g, AtomicU32>,
     core: PerNode<'a, 'g, AtomicU32>,
@@ -302,7 +305,7 @@ impl<'g, S: Source> Peel<'_, '_, 'g, S> {
 
 /// One peel; `None` if the sampling was found to have missed a round.
 fn peel<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     memory: &Memory,
     sampler: Option<Sampler>,
 ) -> Result<Option<NodeArray<u32>>, Error> {

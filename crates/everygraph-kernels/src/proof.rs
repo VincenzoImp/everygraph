@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The framework's proof kernel for connected components, written once against [`Plan`]
+//! The framework's proof kernel for connected components, written once against [`EdgeMap`]
 //! and run unchanged over every [`Source`] (ADR 0012, #44).
 //!
 //! It is the lab's kernel (`79446ebc88b2:lab/b1-core/crates/glab-core/src/kernels.rs`)
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use everygraph_core::{Memory, NodeArray};
 
-use crate::edge_map::{Error, Node, NodeCells, Plan, Source, all};
+use crate::edge_map::{EdgeMap, Error, Node, NodeCells, Source, all};
 
 /// Hooks the larger of the two roots under the smaller: the final label of a component
 /// is its smallest node, whatever order the links land in (the lab's `uf_link`).
@@ -32,7 +32,7 @@ fn link<'g>(comp: &NodeCells<'g>, u: Node<'g>, v: Node<'g>) {
 
 /// The most frequent label among 1,024 fixed samples (ties: the smallest label).
 fn sample_frequent<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     comp: &NodeCells<'g>,
 ) -> Option<Node<'g>> {
     let n = u64::from(plan.nodes());
@@ -62,7 +62,7 @@ fn sample_frequent<'g, S: Source>(
 ///
 /// From the plan's source, or the labels do not fit in the budget.
 pub fn wcc<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
 ) -> Result<NodeArray<AtomicU32>, Error> {
     const ROUNDS: usize = 2;

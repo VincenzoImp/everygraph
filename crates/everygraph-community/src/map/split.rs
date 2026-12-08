@@ -24,10 +24,10 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
 use everygraph_core::{Memory, MemoryError, MemoryKind, NodeArray, par};
-use everygraph_kernels::edge_map::{Error, NodeList, Plan, Raw, Settings, Source};
+use everygraph_kernels::edge_map::{EdgeMap, Error, NodeList, Raw, Settings, Source};
 
 use super::{Kind, Tree};
-use crate::aggregate::{Members, Parts, ix};
+use crate::aggregate::{DenseRef, Members, ix};
 use crate::array::{GRAIN, Whole, array, offsets};
 use crate::{Objective, Options, leiden};
 
@@ -79,7 +79,7 @@ pub(super) fn split<S: Source>(
         done.rounds += 1;
         let members = Members::new(
             memory,
-            Parts {
+            DenseRef {
                 map: leaf,
                 count: tree.len(),
             },
@@ -101,7 +101,7 @@ pub(super) fn split<S: Source>(
         let _held = memory
             .reserve("split outcomes", MemoryKind::Anonymous, bytes)
             .map_err(Error::from)?;
-        let found = Plan::with(source, memory, settings, |plan| {
+        let found = EdgeMap::with(source, memory, settings, |plan| {
             let solve = |i: usize| {
                 let found = region(i).solve(&plan, memory, settings, options, leaf, local.whole());
                 found.map(Some)
@@ -232,7 +232,7 @@ impl Region<'_> {
     /// Leiden on the region's subgraph, or bins when it finds one community.
     fn solve<S: Source>(
         &self,
-        plan: &Plan<'_, '_, S>,
+        plan: &EdgeMap<'_, '_, S>,
         memory: &Memory,
         settings: Settings,
         options: &Options,
@@ -318,7 +318,7 @@ impl Region<'_> {
     /// `members`, read by random access to the members' lists: a CSR.
     fn induced<S: Source>(
         &self,
-        plan: &Plan<'_, '_, S>,
+        plan: &EdgeMap<'_, '_, S>,
         memory: &Memory,
         leaf: &[u32],
         local: &[u32],

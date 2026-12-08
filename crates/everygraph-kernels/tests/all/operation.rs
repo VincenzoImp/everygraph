@@ -8,8 +8,8 @@
 #![forbid(unsafe_code)]
 
 use everygraph_core::{InsufficientBudget, Memory};
-use everygraph_kernels::edge_map::{Plan, Raw, Settings};
-use everygraph_kernels::operation::{Bytes, Checkpoint, Counted, Counts, Lanes, ListCounts};
+use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
+use everygraph_kernels::operation::{Bytes, Checkpoint, Counted, Counts, KernelInput, ListCounts};
 
 /// A formula's value is each of its sizes times its count, plus its fixed part, however
 /// it is built. It has one term when exactly one of its sizes per node, per entry and
@@ -83,7 +83,7 @@ fn the_kernel_reaches_the_checkpoint_of_its_run() {
     let (offsets, targets) = (vec![0_u64, 1, 1], vec![1_u32]);
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let counted = Counted {
             holders: &[(KEPT, 64)],
             lists: ListCounts {
@@ -91,7 +91,7 @@ fn the_kernel_reaches_the_checkpoint_of_its_run() {
                 entries: 1,
             },
         };
-        let lanes = Lanes::out(&plan, false);
+        let lanes = KernelInput::out(&plan, false);
         assert_eq!(lanes.checkpoint.reached(counted), Ok(()));
         let lanes = lanes.with_checkpoint(&Refusing);
         assert_eq!(

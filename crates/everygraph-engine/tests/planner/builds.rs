@@ -172,7 +172,7 @@ struct Named {
     /// The budget it names on one thread, when it names one apart.
     one: Option<u64>,
     /// What it says of that budget.
-    one_note: Option<planner::Note>,
+    one_note: Option<planner::WayNote>,
 }
 
 /// The progress of a build that, each time the build's claim is lowered at a
@@ -413,7 +413,7 @@ proptest! {
             for (h, n) in ledger.iter().zip(kept) {
                 prop_assert_eq!((h.name, h.least, h.most, h.elastic), (n.name, n.least, n.most, n.elastic));
             }
-            let planned: u64 = ledger.iter().map(planner::Holder::planned).sum();
+            let planned: u64 = ledger.iter().map(planner::PlanHolder::planned).sum();
             prop_assert_eq!(stage.bytes, planned + reserve(t, 0, planned));
         }
         prop_assert!(!plan.bounded());
@@ -499,14 +499,14 @@ fn a_build_its_cut_would_refuse_is_refused_before_any_work() {
 /// byte below it, on one thread and on four, on one block and on several.
 #[test]
 fn a_build_below_its_least_is_refused_before_its_first_read() {
-    use everygraph_ingest::build::{BuildError, Phase, Progress, build};
+    use everygraph_ingest::build::{BuildError, BuildPhase, Progress, build};
     use everygraph_ingest::hooks::open_with_chunk;
     use everygraph_ingest::ids::MemoryScratch;
     /// The phases begun.
     #[derive(Default)]
-    struct Begun(Mutex<Vec<Phase>>);
+    struct Begun(Mutex<Vec<BuildPhase>>);
     impl Progress for Begun {
-        fn begin(&self, phase: Phase, _: Option<u64>) {
+        fn begin(&self, phase: BuildPhase, _: Option<u64>) {
             self.0.lock().unwrap().push(phase);
         }
     }
@@ -1580,7 +1580,7 @@ fn the_estimate_of_a_build_is_what_it_builds_not_its_budget() {
 /// threads are forced: otherwise the build takes the most threads that fit.
 #[test]
 fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() {
-    use planner::{Change, Note, Parts, Then, Way};
+    use planner::{Breakdown, Change, StillNeeds, Way, WayNote};
 
     let plan = |input: &BuildInput, cores: usize, budget: u64, force: Option<usize>| {
         let m = Machine {
@@ -1607,7 +1607,7 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
         plan.refusal().expect("a plan that does not fit").clone()
     };
     let needs = |r: &Refusal| r.shortfall.as_ref().unwrap().needs_bytes;
-    let budget = |bytes: u64, note: Note, then: Then| Way {
+    let budget = |bytes: u64, note: WayNote, then: StillNeeds| Way {
         change: Change::Budget {
             memory: Some(bytes),
             threads: None,
@@ -1616,13 +1616,13 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
         then,
         needs_bytes: Some(bytes),
     };
-    let on_one = |memory: Option<u64>, least: u64, note: Note| Way {
+    let on_one = |memory: Option<u64>, least: u64, note: WayNote| Way {
         change: Change::Budget {
             memory,
             threads: Some(NonZeroUsize::MIN),
         },
         note,
-        then: Then::PerNode,
+        then: StillNeeds::PerNode,
         needs_bytes: Some(least),
     };
 
@@ -1633,9 +1633,9 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
         needs(&refused(&input, 4, 1, None)),
     );
     assert!(planner::rounded(least) < planner::rounded(all));
-    let for_all = budget(all, Note::LeastForAll(4), Then::Nothing);
-    let below = on_one(Some(least), least, Note::Least(Some(1)));
-    let within = on_one(None, least, Note::LeastOnOne(least));
+    let for_all = budget(all, WayNote::LeastForAll(4), StillNeeds::Nothing);
+    let below = on_one(Some(least), least, WayNote::Least(Some(1)));
+    let within = on_one(None, least, WayNote::LeastOnOne(least));
     // Not forced, the threads fall to the most that fit: none below the least on one
     // thread, one at that least, and all four at the least for all of them.
     assert_eq!(
@@ -1653,7 +1653,7 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
     }
     // On one thread: its least, the one way.
     let one = refused(&input, 1, least - 1, None);
-    let alone = budget(least, Note::Least(Some(1)), Then::PerNode);
+    let alone = budget(least, WayNote::Least(Some(1)), StillNeeds::PerNode);
     assert_eq!(one.ways_forward, [alone]);
     for (given, total, ways) in [
         (1, None, vec![below.clone(), for_all.clone()]),
@@ -1668,7 +1668,7 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
     ] {
         let r = refused(&input, 4, given, total);
         assert_eq!(r.ways_forward, ways, "{given} of {total:?}");
-        assert_eq!(r.when, planner::When::Before);
+        assert_eq!(r.when, planner::RefusedAt::Before);
         let shortfall = r.shortfall.as_ref().unwrap();
         assert_eq!(
             (
@@ -1689,8 +1689,8 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
     let beyond = refused(&input, 4, 1, Some(least - 1));
     let larger = Way {
         change: Change::Machine(least),
-        note: Note::None,
-        then: Then::Nothing,
+        note: WayNote::None,
+        then: StillNeeds::Nothing,
         needs_bytes: Some(least),
     };
     assert_eq!(beyond.ways_forward, [larger]);
@@ -1706,14 +1706,15 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
     assert!(fits.fits() && fits.peak_bytes() == all);
     let peak = fits.stages().iter().find(|s| s.bytes == all).unwrap();
     let (outside, ledger) = peak.holders.split_last().unwrap();
-    let mut by_size: Vec<&planner::Holder> = ledger.iter().collect();
+    let mut by_size: Vec<&planner::PlanHolder> = ledger.iter().collect();
     by_size.sort_by_key(|h| std::cmp::Reverse(h.planned()));
     let expected: Vec<(&str, u64)> = by_size[..2]
         .iter()
         .chain([&outside])
         .map(|h| (h.name, h.planned()))
         .collect();
-    let Some(Parts::Holders(parts)) = &refused(&input, 4, 1, None).shortfall.unwrap().parts else {
+    let Some(Breakdown::Holders(parts)) = &refused(&input, 4, 1, None).shortfall.unwrap().parts
+    else {
         panic!("a build's refusal names holders");
     };
     let named: Vec<(&str, u64)> = parts.iter().map(|p| (p.name, p.bytes)).collect();
@@ -1742,9 +1743,9 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
         needs(&refused(&large, 2, 1, None)),
     );
     assert!(least < all && planner::rounded(least) == planner::rounded(all));
-    let together = budget(all, Note::Least(Some(2)), Then::PerNode);
-    let for_both = budget(all, Note::LeastForAll(2), Then::Nothing);
-    let within = on_one(None, least, Note::LeastOnOne(least));
+    let together = budget(all, WayNote::Least(Some(2)), StillNeeds::PerNode);
+    let for_both = budget(all, WayNote::LeastForAll(2), StillNeeds::Nothing);
+    let within = on_one(None, least, WayNote::LeastOnOne(least));
     for (given, ways) in [
         (1, vec![together.clone()]),
         (least - 1, vec![together.clone()]),
@@ -1769,13 +1770,13 @@ fn a_build_refused_before_any_work_offers_one_thread_its_threads_or_a_machine() 
 /// that its graph file serves keeps every phase, in one stage, with exact figures.
 #[test]
 fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
-    use everygraph_ingest::build::{DirectedFrom, ITEMS, Phase, resident_bytes};
+    use everygraph_ingest::build::{BuildPhase, DirectedFrom, ITEMS, resident_bytes};
     use everygraph_ingest::hooks::open_with_chunk;
 
     let (text, input) = build_input(200_000, 150_000, 1 << 16, true);
     let reader =
         open_with_chunk(MemorySource::new(&text[..]), &text_options(&text), 1 << 16).unwrap();
-    let site = |kept: &'static [Phase]| planner::BuildSite {
+    let site = |kept: &'static [BuildPhase]| planner::BuildSite {
         python: "eg.read(\"e.txt\")",
         command: "everygraph ingest e.txt",
         input: std::path::Path::new("e.txt"),
@@ -1893,7 +1894,7 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
     for (input, budget) in [(&input, 1 << 30), (&many, admitted_least(&many, 2))] {
         let plan = planned(input, budget);
         assert!(plan.fits());
-        let doc = document(&plan, &[Phase::Reading]);
+        let doc = document(&plan, &[BuildPhase::Reading]);
         let regime = &doc["regime"];
         let working = regime["working_bytes"].as_u64().unwrap();
         assert!(working > 0);
@@ -1907,7 +1908,7 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
             .map(|s| {
                 let (_, in_ledger) = s.holders.split_last().unwrap();
                 let others = in_ledger.iter().filter(|h| h.name != ITEMS);
-                others.map(planner::Holder::planned).sum::<u64>()
+                others.map(planner::PlanHolder::planned).sum::<u64>()
             })
             .max()
             .unwrap();
@@ -1960,7 +1961,7 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
     let sweep = (0..64).map(|i| (&many, least + least * i / 8));
     for (input, budget) in refused.into_iter().chain(sweep) {
         let plan = planned(input, budget);
-        let doc = document(&plan, &[Phase::Reading]);
+        let doc = document(&plan, &[BuildPhase::Reading]);
         let regime = &doc["regime"];
         let working = regime["working_bytes"].as_u64().unwrap();
         let others = plan
@@ -1970,7 +1971,7 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
             .map(|s| {
                 let (_, in_ledger) = s.holders.split_last().unwrap();
                 let others = in_ledger.iter().filter(|h| h.name != ITEMS);
-                others.map(planner::Holder::planned).sum::<u64>()
+                others.map(planner::PlanHolder::planned).sum::<u64>()
             })
             .max()
             .unwrap();
@@ -2036,7 +2037,7 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
 /// one that works, and one byte less completes too.
 #[test]
 fn the_way_on_one_thread_at_a_cut_passes_the_checkpoints_before_it() {
-    use planner::Note;
+    use planner::WayNote;
 
     /// What one byte below the way does on one thread.
     #[derive(Debug, PartialEq)]
@@ -2078,9 +2079,9 @@ fn the_way_on_one_thread_at_a_cut_passes_the_checkpoints_before_it() {
         let one = named.one.expect("a way on one thread");
         assert!(named.exact && !named.identifiers, "{what}: {named:?}");
         let note = if smallest {
-            Note::SmallestOnOne(one)
+            WayNote::SmallestOnOne(one)
         } else {
-            Note::WorksOnOne(one)
+            WayNote::WorksOnOne(one)
         };
         assert_eq!(named.one_note, Some(note), "{what}");
         assert!(admitted_least(&input, 1) <= one && one <= budget, "{what}");

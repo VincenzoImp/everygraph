@@ -85,24 +85,24 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     let mut session = Session::new();
     let (plan, got) = planned_in(&s, &bfs, budget, raw, &mut session, &memory);
     assert!(got.is_ok() && plan.builds_raw(), "{plan:?}");
-    let held = session.raw_bytes().expect("the copy is built");
+    let held = raw_bytes(&session).expect("the copy is built");
     assert!(
         alone + held > room,
         "the test needs a copy that does not fit beside"
     );
     let (plan, got) = planned_in(&s, &core, budget, one, &mut session, &memory);
-    assert!(plan.fits() && plan.drops(Rep::Raw), "{plan:?}");
+    assert!(plan.fits() && plan.drops(Representation::Raw), "{plan:?}");
     assert_eq!(got.unwrap(), bits(&s.in_memory(&core).unwrap()));
-    assert!(session.raw_bytes().is_none());
+    assert!(raw_bytes(&session).is_none());
     // Beside an operation that fits with it, the copy is kept and counted.
     let mut kept = Session::new();
     let _ = planned(&s, &bfs, PLENTY, raw, &mut kept);
-    let held = kept.raw_bytes().unwrap();
+    let held = raw_bytes(&kept).unwrap();
     let (plan, _, _) = planned(&s, &degrees(), PLENTY, one, &mut kept);
     let degrees = planned(&s, &degrees(), PLENTY, one, &mut Session::new()).0;
     let ledger = |p: &Plan| p.peak_bytes() - p.reserve();
-    assert!(!plan.drops(Rep::Raw) && ledger(&plan) == ledger(&degrees) + held);
-    assert!(kept.raw_bytes().is_some());
+    assert!(!plan.drops(Representation::Raw) && ledger(&plan) == ledger(&degrees) + held);
+    assert!(raw_bytes(&kept).is_some());
 }
 
 /// A forced choice meets the checks of an automatic one: a forced raw tier that cannot
@@ -130,7 +130,7 @@ fn a_forced_choice_is_checked_as_an_automatic_one() {
     let expected = cfg!(target_pointer_width = "32").then_some("Unsupported");
     assert_eq!(refused, expected, "{plan:?}");
     let held = planner::Held {
-        rep: Rep::Raw,
+        rep: Representation::Raw,
         bytes: 1000,
         usable: true,
     };
@@ -169,11 +169,11 @@ fn a_session_belongs_to_one_graph() {
     };
     let mut session = Session::new();
     let _ = planned(&p, &bfs, PLENTY, raw, &mut session);
-    assert!(session.raw_bytes().is_some());
+    assert!(raw_bytes(&session).is_some());
     let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
-    assert!(plan.drops(Rep::Raw) && plan.tier() == Tier::Compressed);
+    assert!(plan.drops(Representation::Raw) && plan.tier() == Tier::Compressed);
     assert_eq!(got.unwrap(), bits(&s.in_memory(&bfs).unwrap()));
-    assert!(session.raw_bytes().is_none());
+    assert!(raw_bytes(&session).is_none());
 }
 
 /// A plan sized for serving a kept result serves it from the file, by the lookup it was
@@ -297,7 +297,7 @@ fn keeping() -> Vec<(Stored, Stored, Call, Force)> {
 fn reference(s: &Stored, full: &Stored, op: &Call) -> Option<Vec<u64>> {
     let gives_more = op
         .needs(s.directed)
-        .is_ok_and(|n| n.get(Rep::InLists) == Use::Reads);
+        .is_ok_and(|n| n.get(Representation::InLists) == Usage::Reads);
     let out = if gives_more {
         s.in_memory(op)
     } else {
@@ -400,14 +400,14 @@ fn the_estimate_of_a_run_counts_what_the_peak_of_its_budget_measures() {
                 .iter()
                 .filter(|h| !plan.drops(h.rep))
                 .map(|h| match h.rep {
-                    Rep::Raw => "raw copy of the edges",
-                    Rep::InLists => "edges turned around",
+                    Representation::Raw => "raw copy of the edges",
+                    Representation::InLists => "edges turned around",
                     _ => "edges of both directions merged",
                 })
                 .collect();
             let phase = plan.stages().last().unwrap();
             let kept = phase.holders.iter().filter(|h| names.contains(&h.name));
-            let kept: u64 = kept.map(planner::Holder::planned).sum();
+            let kept: u64 = kept.map(planner::PlanHolder::planned).sum();
             let what = format!("{} on {} nodes", op.name(), s.nodes());
             assert_eq!(estimate, plan.run_bytes(), "{what}");
             if !plan.bounded() {

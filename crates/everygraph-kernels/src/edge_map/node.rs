@@ -14,10 +14,10 @@
 //!
 //! # The proof
 //!
-//! A [`Plan`](super::Plan) exists only inside [`Plan::with`](super::Plan::with). That
+//! A [`EdgeMap`](super::EdgeMap) exists only inside [`EdgeMap::with`](super::EdgeMap::with). That
 //! call gives the plan a new lifetime `'g`. The lifetime is invariant, and no other plan
 //! has it (a generative brand, as in `GhostCell`). Only that plan makes a `Node<'g>`:
-//! from a checked list, from a checked id ([`Plan::node`](super::Plan::node)), or from a
+//! from a checked list, from a checked id ([`EdgeMap::node`](super::EdgeMap::node)), or from a
 //! range of its nodes. So the id of a `Node<'g>` is below the plan's node count `n`.
 //!
 //! - A `PerNode<'_, 'g, T>` holds at least `n` values.
@@ -44,7 +44,7 @@ pub(crate) type Brand<'g> = PhantomData<fn(&'g ()) -> &'g ()>;
 /// Words or cells per task when state is made, cleared or listed in parallel.
 const GRAIN: NonZeroUsize = NonZeroUsize::new(1 << 12).expect("non-zero");
 
-/// A node of the graph of one [`Plan`](super::Plan): an id below its node count.
+/// A node of the graph of one [`EdgeMap`](super::EdgeMap): an id below its node count.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct Node<'g> {
@@ -124,7 +124,7 @@ pub fn ids<'a>(nodes: &'a [Node<'_>]) -> &'a [u32] {
 
 /// Per-node values of the plan of brand `'g`: a slice of at least its node count,
 /// indexed by its nodes without bounds checks. Made by
-/// [`Plan::per_node`](super::Plan::per_node).
+/// [`EdgeMap::per_node`](super::EdgeMap::per_node).
 pub struct PerNode<'a, 'g, T> {
     values: &'a [T],
     brand: Brand<'g>,
@@ -348,7 +348,7 @@ pub struct NodeSet<'g> {
 const SPARSE_WORDS: usize = 1 << 10;
 
 /// Marked words of a node set per task of a parallel pass. A road graph's frontier holds
-/// a few nodes a word, so a task of `Plan::frontier_set` reads a few hundred lists at
+/// a few nodes a word, so a task of `EdgeMap::frontier_set` reads a few hundred lists at
 /// most. The value is provisional: one round of BFS on roadNet-CA at 16 threads on a
 /// loaded host (PR #697: 16 and 32 close, 8 and 64 slower). #525 validates it on the
 /// matrix (road, social and web graphs at 1 and 16 threads; instructions and cycles per

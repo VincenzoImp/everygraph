@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use super::flatbuf::{Field, Table, encode};
+use super::flatbuf::{Field, FlatTable, encode};
 use super::{ColumnType, MAX_BATCH_ROWS, MAX_BODY_BYTES, MAX_NAME_BYTES};
 
 /// Buffers start at multiples of this, counted from the start of the section (which is
@@ -89,18 +89,18 @@ pub(super) struct Frame {
     pub(super) end: u64,
 }
 
-/// The framing of one column section, message by message: [`Plan::new`] gives the
-/// first bytes, then [`dictionary`](Plan::dictionary) (dictionary-encoded columns only)
-/// and one [`batch`](Plan::batch) per batch, then [`tail`](Plan::tail).
+/// The framing of one column section, message by message: [`Framing::new`] gives the
+/// first bytes, then [`dictionary`](Framing::dictionary) (dictionary-encoded columns only)
+/// and one [`batch`](Framing::batch) per batch, then [`tail`](Framing::tail).
 #[derive(Debug)]
-pub(super) struct Plan {
+pub(super) struct Framing {
     shape: Shape,
     at: u64,
     dictionaries: Vec<u8>,
     batches: Vec<u8>,
 }
 
-impl Plan {
+impl Framing {
     /// The plan of a checked shape, and the bytes it starts with: the file magic and
     /// the schema message.
     pub(super) fn new(shape: Shape) -> (Self, Vec<u8>) {
@@ -127,7 +127,7 @@ impl Plan {
     pub(super) fn dictionary(&mut self) -> Frame {
         let (values, bytes) = self.shape.dictionary.unwrap_or((0, 0));
         let data = record_batch(values, 0, &dictionary_lens(values, bytes));
-        let header = Table(vec![
+        let header = FlatTable(vec![
             (0, Field::I64(0)),
             (1, Field::Table(data.0)),
             (2, Field::Bool(false)),
@@ -147,7 +147,13 @@ impl Plan {
         frame
     }
 
-    fn frame(&mut self, kind: u8, header: Table<'_>, rel: &[Range<u64>], body_len: u64) -> Frame {
+    fn frame(
+        &mut self,
+        kind: u8,
+        header: FlatTable<'_>,
+        rel: &[Range<u64>],
+        body_len: u64,
+    ) -> Frame {
         let fb = encode(&message(kind, header, body_len));
         let at = self.at;
         let start = (at + 8 + fb.len() as u64).next_multiple_of(PAGE);
@@ -168,7 +174,7 @@ impl Plan {
     /// length, the file magic. The section ends with them.
     pub(super) fn tail(&self) -> Vec<u8> {
         let blocks = |bytes: &[u8]| Field::Structs(bytes.len() / 24, bytes.to_vec());
-        let footer = encode(&Table(vec![
+        let footer = encode(&FlatTable(vec![
             (0, Field::I16(V5)),
             (1, Field::Table(schema(&self.shape))),
             (2, blocks(&self.dictionaries)),
@@ -218,8 +224,8 @@ fn push_block(out: &mut Vec<u8>, frame: &Frame) {
     out.extend_from_slice(&i64_of(frame.end - frame.body).to_le_bytes());
 }
 
-fn message<'a>(kind: u8, header: Table<'a>, body_len: u64) -> Table<'a> {
-    Table(vec![
+fn message<'a>(kind: u8, header: FlatTable<'a>, body_len: u64) -> FlatTable<'a> {
+    FlatTable(vec![
         (0, Field::I16(V5)),
         (1, Field::U8(kind)),
         (2, Field::Table(header)),
@@ -229,7 +235,7 @@ fn message<'a>(kind: u8, header: Table<'a>, body_len: u64) -> Table<'a> {
 
 /// A `RecordBatch` of one field, with its buffers placed in the body; also returns
 /// the buffers' ranges relative to the body and the body's length.
-fn record_batch(rows: u64, nulls: u64, lens: &[u64]) -> (Table<'static>, Vec<Range<u64>>, u64) {
+fn record_batch(rows: u64, nulls: u64, lens: &[u64]) -> (FlatTable<'static>, Vec<Range<u64>>, u64) {
     let (rel, body_len) = body(lens).expect("the lengths of a checked shape (`Shape::check`)");
     let mut node = i64_of(rows).to_le_bytes().to_vec();
     node.extend_from_slice(&i64_of(nulls).to_le_bytes());
@@ -238,7 +244,7 @@ fn record_batch(rows: u64, nulls: u64, lens: &[u64]) -> (Table<'static>, Vec<Ran
         buffers.extend_from_slice(&i64_of(r.start).to_le_bytes());
         buffers.extend_from_slice(&i64_of(r.end - r.start).to_le_bytes());
     }
-    let table = Table(vec![
+    let table = FlatTable(vec![
         (0, Field::I64(i64_of(rows))),
         (1, Field::Structs(1, node)),
         (2, Field::Structs(rel.len(), buffers)),
@@ -279,7 +285,7 @@ fn dictionary_lens(values: u64, bytes: u64) -> [u64; 3] {
     [0, values.saturating_add(1).saturating_mul(4), bytes]
 }
 
-fn schema(shape: &Shape) -> Table<'_> {
+fn schema(shape: &Shape) -> FlatTable<'_> {
     let (code, ty) = arrow_type(shape.ty);
     let mut field = vec![
         (0, Field::Str(&shape.name)),
@@ -291,7 +297,7 @@ fn schema(shape: &Shape) -> Table<'_> {
         let bits = i32::from(width.bits());
         field.push((
             4,
-            Field::Table(Table(vec![
+            Field::Table(FlatTable(vec![
                 (0, Field::I64(0)),
                 (1, Field::Table(int(bits, false))),
                 (2, Field::Bool(false)),
@@ -300,21 +306,21 @@ fn schema(shape: &Shape) -> Table<'_> {
         ));
     }
     field.push((5, Field::Tables(Vec::new())));
-    Table(vec![
+    FlatTable(vec![
         (0, Field::I16(0)),
-        (1, Field::Tables(vec![Table(field)])),
+        (1, Field::Tables(vec![FlatTable(field)])),
     ])
 }
 
-fn int(bits: i32, signed: bool) -> Table<'static> {
-    Table(vec![(0, Field::I32(bits)), (1, Field::Bool(signed))])
+fn int(bits: i32, signed: bool) -> FlatTable<'static> {
+    FlatTable(vec![(0, Field::I32(bits)), (1, Field::Bool(signed))])
 }
 
 /// The Arrow `Type` union member (its code and its table) of a column type; the value
 /// type for a dictionary-encoded column.
-fn arrow_type(ty: ColumnType) -> (u8, Table<'static>) {
+fn arrow_type(ty: ColumnType) -> (u8, FlatTable<'static>) {
     let decimal = |precision: u8, scale: i8, bits| {
-        Table(vec![
+        FlatTable(vec![
             (0, Field::I32(precision.into())),
             (1, Field::I32(scale.into())),
             (2, Field::I32(bits)),
@@ -329,21 +335,22 @@ fn arrow_type(ty: ColumnType) -> (u8, Table<'static>) {
         ColumnType::UInt16 => (2, int(16, false)),
         ColumnType::UInt32 => (2, int(32, false)),
         ColumnType::UInt64 => (2, int(64, false)),
-        ColumnType::Float32 => (3, Table(vec![(0, Field::I16(1))])),
-        ColumnType::Float64 => (3, Table(vec![(0, Field::I16(2))])),
-        ColumnType::Dictionary(_) => (5, Table(Vec::new())),
-        ColumnType::Bool => (6, Table(Vec::new())),
+        ColumnType::Float32 => (3, FlatTable(vec![(0, Field::I16(1))])),
+        ColumnType::Float64 => (3, FlatTable(vec![(0, Field::I16(2))])),
+        ColumnType::Dictionary(_) => (5, FlatTable(Vec::new())),
+        ColumnType::Bool => (6, FlatTable(Vec::new())),
         ColumnType::Decimal128 { precision, scale } => (7, decimal(precision, scale, 128)),
         ColumnType::Decimal256 { precision, scale } => (7, decimal(precision, scale, 256)),
         ColumnType::Timestamp(unit) => (
             10,
-            Table(vec![
+            FlatTable(vec![
                 (0, Field::I16(unit.code().into())),
                 (1, Field::Str("UTC")),
             ]),
         ),
-        ColumnType::FixedSizeBinary(width) => {
-            (15, Table(vec![(0, Field::I32(i32_of(u64::from(width))))]))
-        }
+        ColumnType::FixedSizeBinary(width) => (
+            15,
+            FlatTable(vec![(0, Field::I32(i32_of(u64::from(width))))]),
+        ),
     }
 }

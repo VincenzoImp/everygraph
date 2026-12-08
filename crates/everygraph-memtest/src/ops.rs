@@ -19,13 +19,13 @@ use everygraph_ingest::build::{
     Silent,
 };
 use everygraph_ingest::graph::{Graph, OpenError};
-use everygraph_ingest::ids::{ColumnType, DictionaryError, Key, KeySource, build_dictionary};
+use everygraph_ingest::ids::{DictionaryError, IdColumnType, Key, KeySource, build_dictionary};
 use everygraph_ingest::native::{Job, JobScratch, Output, Spec, WriteError, write};
 use everygraph_ingest::text::{Delimiter, Header, TextError, TextOptions, TextReader};
 use everygraph_io::{FileSink, FileSource, MmapSource};
 use everygraph_kernels::components::{self, WccOptions};
 use everygraph_kernels::degrees::{self, Loop};
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Settings, Source};
 use everygraph_kernels::kcore;
 use everygraph_kernels::operation::Value;
 use everygraph_kernels::pagerank::{self, PageRank};
@@ -331,8 +331,8 @@ struct Keys<'a> {
 }
 
 impl KeySource for Keys<'_> {
-    fn column(&self) -> ColumnType {
-        ColumnType::Utf8
+    fn column(&self) -> IdColumnType {
+        IdColumnType::Utf8
     }
 
     fn chunks(&self) -> usize {
@@ -667,7 +667,7 @@ impl Kernel {
             return None;
         }
         let stats = g.stats(&Memory::unlimited()).ok()?;
-        let mut facts = planner::Graph::of(
+        let mut facts = planner::GraphFacts::of(
             g.index(),
             &stats.profile,
             None,
@@ -709,11 +709,11 @@ impl Kernel {
                 .map(drop)
                 .map_err(kernel);
         }
-        Plan::with(lists, memory, settings, |plan| match self {
+        EdgeMap::with(lists, memory, settings, |plan| match self {
             Self::PageRank => {
                 let strength = pagerank::strength(&plan, None, false, memory)?;
                 let s = strength.as_slice().ok_or(Error::Invalid("one segment"))?;
-                let graph = pagerank::Graph {
+                let graph = pagerank::PullLists {
                     lists: &plan,
                     weights: None,
                     directed: false,

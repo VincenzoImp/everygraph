@@ -14,18 +14,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use everygraph_core::{Budget, ByteSource, Memory, MemoryKind};
-use everygraph_engine::planner::{self, BuildInput, Origin, Request, When};
+use everygraph_engine::planner::{self, BuildInput, Origin, RefusedAt, Request};
 use everygraph_format::container::{Input, Provenance};
 use everygraph_host::MODEL_COMPRESSION_RATIO;
-use everygraph_host::message::Asked;
+use everygraph_host::message::PythonCall;
 use everygraph_host::render;
 use everygraph_ingest::build::BuildError;
 use everygraph_ingest::build::{
-    self, BuildOptions, DirectedFrom, Duplicates, GraphOptions, Phase, Report, Sample, SelfLoops,
+    self, BuildOptions, BuildPhase, DirectedFrom, Duplicates, GraphOptions, Report, Sample,
+    SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
-use everygraph_ingest::native::{self, Call, Held, Left, Output, Spec, WriteError, Written};
-use everygraph_ingest::text::{Column, Compression, IdType, TextOptions, TextReader};
+use everygraph_ingest::native::{self, Call, Held, Leftover, Output, Spec, WriteError, Written};
+use everygraph_ingest::text::{ColumnSelector, Compression, IdType, TextOptions, TextReader};
 use everygraph_io::FileSource;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -40,11 +41,11 @@ use crate::run::{Event, Events, run};
 const FILE_FROM_BYTES: u64 = 100_000_000;
 
 /// The phases of a build, in order.
-const PHASES: [Phase; 4] = [
-    Phase::Reading,
-    Phase::Identifiers,
-    Phase::Building,
-    Phase::Checking,
+const PHASES: [BuildPhase; 4] = [
+    BuildPhase::Reading,
+    BuildPhase::Identifiers,
+    BuildPhase::Building,
+    BuildPhase::Checking,
 ];
 
 /// What was asked of `eg.read`; checked by the package.
@@ -120,10 +121,10 @@ impl Ask {
         Self {
             call,
             text: TextOptions {
-                source: source.map(Column::from),
-                target: target.map(Column::from),
-                weight: weight.map(Column::from),
-                time: time.map(Column::from),
+                source: source.map(ColumnSelector::from),
+                target: target.map(ColumnSelector::from),
+                weight: weight.map(ColumnSelector::from),
+                time: time.map(ColumnSelector::from),
                 ids: if ids == "string" {
                     IdType::String
                 } else {
@@ -482,7 +483,7 @@ fn make(
     ask: &Ask,
     run: &Run,
     events: &Events,
-    left: &Mutex<Option<Left>>,
+    left: &Mutex<Option<Leftover>>,
 ) -> Result<(Shared, Option<(Report, String)>), Fail> {
     let input = &ask.path;
     let limit = run.memory.0;
@@ -598,8 +599,8 @@ fn make(
     }
     let (written, report) = if compressed {
         // A compressed input is first copied as plain text: part of `reading`.
-        if !kept.contains(&Phase::Reading) {
-            events.send(Event::Begin(Phase::Reading.name(), None));
+        if !kept.contains(&BuildPhase::Reading) {
+            events.send(Event::Begin(BuildPhase::Reading.name(), None));
         }
         let plain = job
             .plain(reader, &ask.text, events)
@@ -646,7 +647,7 @@ struct Build<'a> {
     /// The scratch root.
     root: &'a Path,
     events: &'a Events,
-    left: &'a Mutex<Option<Left>>,
+    left: &'a Mutex<Option<Leftover>>,
 }
 
 /// A build admitted: its plan, the budget it took from the process's ledger, which it
@@ -697,9 +698,9 @@ impl Build<'_> {
                 let when = match first {
                     Some(target) => {
                         self.send(&refused, target, &[]);
-                        When::Before
+                        RefusedAt::Before
                     }
-                    None => When::Checkpoint,
+                    None => RefusedAt::Checkpoint,
                 };
                 let refusal = planner::Refusal {
                     when,
@@ -740,12 +741,12 @@ impl Build<'_> {
 
     /// The read as it was asked in Python, which the ways forward of a refusal write
     /// again.
-    fn asked(&self) -> Asked<'_> {
-        Asked::Read(&self.ask.call.python)
+    fn asked(&self) -> PythonCall<'_> {
+        PythonCall::Read(&self.ask.call.python)
     }
 
     /// Sends the plan document of `plan` into `target`, with the phases `kept`.
-    fn send(&self, plan: &planner::BuildPlan, target: &Output<'_>, kept: &[Phase]) {
+    fn send(&self, plan: &planner::BuildPlan, target: &Output<'_>, kept: &[BuildPhase]) {
         let site = self.site(target, kept);
         let document = everygraph_host::document::build(plan, &site);
         self.events.send(Event::Plan(document.to_string()));
@@ -753,7 +754,7 @@ impl Build<'_> {
 
     /// What the plan document says of the input, the scratch and `target`
     /// (`planner::BuildSite`), with the phases `kept`.
-    fn site<'s>(&'s self, target: &Output<'s>, kept: &'s [Phase]) -> planner::BuildSite<'s> {
+    fn site<'s>(&'s self, target: &Output<'s>, kept: &'s [BuildPhase]) -> planner::BuildSite<'s> {
         let output = match *target {
             Output::File(out) => Some(out),
             Output::Memory => None,

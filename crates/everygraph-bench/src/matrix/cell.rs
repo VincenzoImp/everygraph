@@ -22,8 +22,8 @@ use everygraph_core::{
     Budget, ByteSource, Memory, MemoryAccountant, MemoryKind, NodeArray, ReadMode, ReadModes,
 };
 use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
-use everygraph_engine::run::{self, Call, Column, Lists, RunError, Session, Table};
-use everygraph_host::message::{self, Asked, refused_document};
+use everygraph_engine::run::{self, Call, Column, FileAdjacency, RunError, Session, Table};
+use everygraph_host::message::{self, PythonCall, refused_document};
 use everygraph_host::{FileError, GraphFile, MapError};
 use everygraph_ingest::graph::Graph;
 use everygraph_io::MmapSource;
@@ -143,7 +143,7 @@ pub struct Cell {
 /// (`everygraph_host`), with what the planner reads of it and of the machine.
 struct Opened {
     file: GraphFile<MmapSource>,
-    facts: planner::Graph,
+    facts: planner::GraphFacts,
     machine: Machine,
 }
 
@@ -173,7 +173,7 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
             FileError::Open(e) => fail("cannot open", path)(&e),
             FileError::Io(e) => fail("cannot read", path)(&e),
         })?;
-    let facts = planner::Graph {
+    let facts = planner::GraphFacts {
         stored: file.stream().map(|s| planner::Stored::of(s)),
         ..file.facts().clone()
     };
@@ -206,7 +206,7 @@ fn request(
 fn refusal_json(r: &planner::Refusal, op: &Call) -> Value {
     json!({
         "error": r.error,
-        "message": refused_document(r, Asked::Call(op))["message"],
+        "message": refused_document(r, PythonCall::Call(op))["message"],
         "smallest_budget_bytes": r.shortfall.as_ref().and_then(|s| s.smallest_budget_bytes),
     })
 }
@@ -216,7 +216,7 @@ fn error_words(e: &RunError, op: &Call) -> String {
     match e {
         RunError::Unsupported(c) => message::cannot(*c).to_owned(),
         RunError::Refused(r) => {
-            let document = refused_document(r, Asked::Call(op));
+            let document = refused_document(r, PythonCall::Call(op));
             let text = |key: &str| document[key].as_str().unwrap_or_default().to_owned();
             format!("{} {}", text("message"), text("why"))
         }
@@ -371,7 +371,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             ),
             None => None,
         };
-        let lists = Lists {
+        let lists = FileAdjacency {
             file: graph.container(),
             index: graph.index(),
             data: &data,
@@ -514,7 +514,7 @@ pub fn sweep(graph: &Path, op: Op, threads: Option<NonZeroUsize>) -> Result<Valu
         &request(Some(1), threads, None, None),
     )
     .map_err(|r| {
-        let document = refused_document(&r, Asked::Call(&op));
+        let document = refused_document(&r, PythonCall::Call(&op));
         document["message"].as_str().unwrap_or_default().to_owned()
     })?;
     // A smallest budget above this machine's memory names a larger machine (P-15).

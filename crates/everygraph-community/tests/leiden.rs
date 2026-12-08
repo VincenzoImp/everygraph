@@ -812,15 +812,15 @@ fn entry_weights(p: &Projection, lists: &Lists) -> Vec<f64> {
 }
 
 /// `call` on the lists of an undirected graph in `source`, with `weights`.
-fn call_on<S: everygraph_kernels::operation::Lists>(
+fn call_on<S: everygraph_kernels::operation::KernelSource>(
     call: &everygraph_kernels::operation::Call,
     source: &S,
     weights: Option<&NodeArray<f64>>,
     settings: Settings,
 ) -> Result<everygraph_kernels::operation::Output, Error> {
     let memory = Memory::unlimited();
-    everygraph_kernels::edge_map::Plan::with(source, &memory, settings, |plan| {
-        let lanes = everygraph_kernels::operation::Lanes::out(&plan, false)
+    everygraph_kernels::edge_map::EdgeMap::with(source, &memory, settings, |plan| {
+        let lanes = everygraph_kernels::operation::KernelInput::out(&plan, false)
             .with_settings(settings)
             .weighted([weights, None]);
         call.run(&lanes, &memory)
@@ -843,7 +843,7 @@ fn communities_of_the_registry(
     iterations: u32,
     seed: i64,
 ) -> Result<(), String> {
-    use everygraph_kernels::operation::{Fact, Rep, Value};
+    use everygraph_kernels::operation::{Fact, Representation, Value};
     type Facts = Vec<(&'static str, Fact)>;
 
     let p = Projection::new(g);
@@ -868,7 +868,7 @@ fn communities_of_the_registry(
             Err(_) if edges && p.directed => continue,
             Err(u) => return Err(format!("{what}: declared unsupported, {u:?}")),
         };
-        let w = needs.reads(Rep::Events).then(|| {
+        let w = needs.reads(Representation::Events).then(|| {
             NodeArray::try_from_fn(&memory, "test", weights.len(), |e| weights[e]).unwrap()
         });
         let run = |compressed: bool, threads: usize, chunk: u64| {

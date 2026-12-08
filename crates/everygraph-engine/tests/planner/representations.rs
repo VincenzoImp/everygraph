@@ -11,7 +11,7 @@ fn the_in_lists_a_file_lacks_are_planned_from_its_statistics() {
         let inn = s.inn.take().unwrap();
         assert_eq!(s.in_size, Some(size(&inn)));
         let counted = s.graph();
-        let unknown = Graph {
+        let unknown = GraphFacts {
             in_size: None,
             ..s.graph()
         };
@@ -22,7 +22,7 @@ fn the_in_lists_a_file_lacks_are_planned_from_its_statistics() {
         assert_eq!(got, size(&inn));
         assert!(got.data_bytes < bound.data_bytes && got.max_degree <= bound.max_degree);
         for op in [pagerank("full"), kcore()] {
-            let smallest = |g: &Graph| {
+            let smallest = |g: &GraphFacts| {
                 planner::plan(&op, g, &machine(), &request(1, Force::default()))
                     .unwrap()
                     .refusal()
@@ -45,7 +45,11 @@ fn the_in_lists_a_file_lacks_are_planned_from_its_statistics() {
 /// Plans `op` on `g`, the graph of `s` as its file's statistics give it, at the smallest
 /// budget the plan names, and runs it in the plan's ledger (the budget less the reserve
 /// and the open graph). Returns the plan, the run, and its ledger's stages.
-fn at_smallest(s: &Stored, g: &Graph, op: &Call) -> (Plan, Result<Table, RunError>, Arc<Apart>) {
+fn at_smallest(
+    s: &Stored,
+    g: &GraphFacts,
+    op: &Call,
+) -> (Plan, Result<Table, RunError>, Arc<Apart>) {
     let refused = planner::plan(op, g, &machine(), &request(1, Force::default())).unwrap();
     let smallest = refused
         .refusal()
@@ -73,7 +77,7 @@ fn at_smallest(s: &Stored, g: &Graph, op: &Call) -> (Plan, Result<Table, RunErro
 fn in_lists_build_stays_within_its_plan(n: u32, smallest: Option<u64>) {
     let s = band(n);
     let g = s.graph();
-    let bound = everygraph_engine::represent::in_lists_bound(&Graph {
+    let bound = everygraph_engine::represent::in_lists_bound(&GraphFacts {
         in_size: None,
         ..g.clone()
     });
@@ -126,7 +130,7 @@ fn statistics_that_lie_low_give_a_typed_refusal_or_a_run_within_the_ledger() {
     s.inn = None;
     let truth = s.graph();
     let entries = truth.entries;
-    let lying = Graph {
+    let lying = GraphFacts {
         // 5 lies in the bucket of 4 to 7.
         max_degree: truth.max_degree.min(4),
         in_size: Some(InLists {
@@ -205,7 +209,7 @@ fn a_file_without_statistics_plans_the_same() {
         let in_built = directed && !in_adjacency;
         let mut building = 0;
         for op in operations(a.nodes) {
-            let plan = |g: &Graph, budget| {
+            let plan = |g: &GraphFacts, budget| {
                 planner::plan(&op, g, &machine(), &request(budget, Force::default())).unwrap()
             };
             for budget in [1, 1 << 16, 1 << 20, PLENTY] {
@@ -236,7 +240,7 @@ fn the_view_takes_its_counts_from_the_statistics() {
     let stats = (profile.nodes(), profile.entries(), profile.max_degree());
     assert_eq!(stats, (200, 398, 2));
     assert_eq!((index.nodes(), index.entries()), (300, 598));
-    let view = Graph::of(index, &profile, None, 0, 0);
+    let view = GraphFacts::of(index, &profile, None, 0, 0);
     assert_eq!((view.nodes, view.entries, view.max_degree), stats);
     assert_eq!(view.data_bytes, index.data_bytes());
     let held = |nodes| (index.heap_bytes() + DegreeProfile::heap_bytes_for(nodes)) as u64;
@@ -312,7 +316,7 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     let both = g.data_bytes + g.inn.unwrap().data_bytes;
     assert_eq!(plan.phases()[0].bytes_read.unwrap().value, 2 * both);
     // Degrees read the union of both lists once; without in-lists, only the index.
-    let read = |graph: &Graph| {
+    let read = |graph: &GraphFacts| {
         let plan = planner::plan(&degrees(), graph, &machine(), &request(PLENTY, one));
         plan.unwrap().phases()[0].bytes_read.unwrap().value
     };
@@ -326,10 +330,10 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     let r = plan.refusal().unwrap();
     assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, None);
     assert_eq!(r.ways_forward.len(), 1);
-    let unbounded = Then::Unbounded(plan.unbounded().map(|(name, _)| name));
+    let unbounded = StillNeeds::Unbounded(plan.unbounded().map(|(name, _)| name));
     assert_eq!(
         (r.ways_forward[0].note, r.ways_forward[0].then),
-        (Note::Least(None), unbounded)
+        (WayNote::Least(None), unbounded)
     );
     // Without its in-adjacency the file answers what the out-lists answer.
     let mut bare = s.graph();
@@ -361,12 +365,12 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
         (
             pagerank("full"),
             "transpose the edges into memory",
-            Rep::InLists,
+            Representation::InLists,
         ),
         (
             kcore(),
             "merge both directions into memory",
-            Rep::Projection,
+            Representation::Projection,
         ),
     ] {
         let reference = bits(&full.in_memory(&op).unwrap());
@@ -406,7 +410,9 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
         .peak_bytes();
     let (plan, got, _) = planned(&s, &wcc(), alone, one, &mut session);
     assert!(
-        got.is_ok() && plan.drops(Rep::Projection) && plan.drops(Rep::InLists),
+        got.is_ok()
+            && plan.drops(Representation::Projection)
+            && plan.drops(Representation::InLists),
         "{plan:?}"
     );
 }
@@ -426,9 +432,12 @@ fn the_projection_built_from_kept_in_lists_counts_them_as_held() {
     let (_, got, _) = planned(&s, &pagerank("full"), PLENTY, one, &mut session);
     got.unwrap();
     let ask = session.request(&s.lists(false), request(PLENTY, one));
-    let kept = ask.held.iter().find(|h| h.rep == Rep::InLists && h.usable);
+    let kept = ask
+        .held
+        .iter()
+        .find(|h| h.rep == Representation::InLists && h.usable);
     let kept = kept.expect("the in-lists kept").bytes;
-    let lying = Graph {
+    let lying = GraphFacts {
         entries: s.graph().entries / 4,
         ..s.graph()
     };

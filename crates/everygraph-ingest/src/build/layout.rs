@@ -56,7 +56,7 @@ pub(super) fn finish_bytes(items: u64, nodes: u64, costs: Costs) -> u64 {
 
 /// The memory of the cut: what is free when it is made, and what it keeps.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Work {
+pub(super) struct CutMemory {
     /// Free while the items are read and sent to their buckets, once the item counts are
     /// given back.
     pub(super) reading: u64,
@@ -93,7 +93,7 @@ pub(super) struct Holders {
     /// After the reads: the buffers of the lists.
     pub(super) lists: u64,
     /// After the reads: the most of the resident items with a round being finished, and
-    /// of the steps checked against [`Work::after`] (a spilled round loaded and finished
+    /// of the steps checked against [`CutMemory::after`] (a spilled round loaded and finished
     /// among them) with what the cut keeps free of them, beyond the list buffers.
     pub(super) finishing: u64,
 }
@@ -144,7 +144,7 @@ impl Layout {
         counts: impl Iterator<Item = u32>,
         nodes: u32,
         blocks: usize,
-        work: Work,
+        work: CutMemory,
         (events, costs): (bool, Costs),
         tuning: &Tuning,
         threads: usize,
@@ -489,7 +489,7 @@ mod tests {
         let digest = super::super::columns::digest_bytes(80 + 512);
         let tuning = super::super::TUNING;
         let cut = |after| {
-            let work = Work {
+            let work = CutMemory {
                 reading: 1 << 30,
                 after,
                 batches: 0,

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use everygraph_core::{ByteSource, Storage};
 use everygraph_engine::planner::{self, BuildInput, BuildPlan, BuildSite, Origin, Request};
-use everygraph_host::message::Asked;
+use everygraph_host::message::PythonCall;
 use everygraph_host::render::{Event, Input, Surface, render};
 use everygraph_ingest::build::{self, DirectedFrom, GraphOptions};
 use everygraph_ingest::text::TextReader;
@@ -22,7 +22,7 @@ use crate::machine::{Machine, UNKNOWN_FREE_BUDGET};
 use crate::render::{Style, WIDTH};
 
 /// The plan of one ingest.
-pub(crate) struct Plan {
+pub(crate) struct IngestPlan {
     pub(crate) build: BuildPlan,
     machine: Machine,
     /// The build's sample, and whether its count of rows is exact.
@@ -34,7 +34,7 @@ pub(crate) struct Plan {
     output_disk: Option<Storage>,
 }
 
-impl Plan {
+impl IngestPlan {
     /// The plan of `args` on `reader` on `machine`, writing `output`, with scratch in
     /// `scratch_root`.
     pub(crate) fn new<S: ByteSource + Sync>(
@@ -72,7 +72,7 @@ impl Plan {
         };
         let python = crate::ingest::call(args).python;
         let build = planner::build(&input, machine, &request)
-            .map_err(|r| failure::refused(&r, Asked::Read(&python), &args.input))?;
+            .map_err(|r| failure::refused(&r, PythonCall::Read(&python), &args.input))?;
         Ok(Self {
             build,
             machine: Machine::from(machine),
@@ -110,7 +110,7 @@ impl Plan {
     pub(crate) fn refusal(&self, args: &Args) -> Failure {
         let refusal = self.build.refusal().expect("a plan that does not fit");
         let python = crate::ingest::call(args).python;
-        failure::refused(refusal, Asked::Read(&python), &args.input)
+        failure::refused(refusal, PythonCall::Read(&python), &args.input)
     }
 
     /// The headline, the summary and, with `block`, the plan block (§ 3.4).
@@ -198,7 +198,7 @@ mod tests {
         use everygraph_ingest::build::DirectedFrom;
         use everygraph_ingest::text::{TextOptions, TextReader};
 
-        use super::Plan;
+        use super::IngestPlan;
         use crate::args::{Command, parse};
         use crate::machine::UNKNOWN_FREE_BUDGET;
 
@@ -213,7 +213,7 @@ mod tests {
         let mut machine = everygraph_host::machine(None);
         let plan = |machine: &_| {
             let to = (Path::new("e.eg"), Path::new("."));
-            Plan::new(&args, &reader, machine, (false, DirectedFrom::Default), to).unwrap()
+            IngestPlan::new(&args, &reader, machine, (false, DirectedFrom::Default), to).unwrap()
         };
         machine.memory = None;
         let unknown = plan(&machine);

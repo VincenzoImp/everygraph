@@ -13,9 +13,9 @@ use super::*;
 fn heavy_ids(offsets: &[u64], targets: &[u32]) -> Vec<u32> {
     let csr = Raw::new(offsets, targets).unwrap();
     let memory = Memory::unlimited();
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let k = strengths(&plan, &memory, Weights::Unit, &Options::default()).unwrap();
-        let g = Graph::new(&plan, Weights::Unit, &k);
+        let g = LevelGraph::new(&plan, Weights::Unit, &k);
         heavy(g, k.total).iter().map(|v| v.get()).collect()
     })
 }
@@ -136,7 +136,7 @@ fn refinement_against_a_reference(n: u32, seed: u64, resolution: f64) -> (usize,
         resolution,
         ..Options::default()
     };
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let k = strengths(&plan, &memory, Weights::Unit, &options).unwrap();
         let ctx = Ctx {
             options: &options,
@@ -152,11 +152,11 @@ fn refinement_against_a_reference(n: u32, seed: u64, resolution: f64) -> (usize,
         let one: Vec<u32> = (0..n).map(|_| 0).collect();
         let st = Moving::new(&plan, &memory, &k, &ranks, Some(&one), &ctx).unwrap();
         let schedule = Schedule::refining(&ranks, &memory, &ctx).unwrap();
-        let g = Graph::new(&plan, Weights::Unit, &k);
+        let g = LevelGraph::new(&plan, Weights::Unit, &k);
         let tables = Tables::new(&memory);
         let r = refine(g, &memory, &ranks, &st, &schedule, &tables, &ctx).unwrap();
-        let got: Vec<u32> = plan
-            .all_nodes()
+        let got: Vec<u32> = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
             .map(|v| r.rcomm.load(v, Relaxed).get())
             .collect();
 
@@ -245,7 +245,7 @@ fn local_moving_against_a_reference(n: u32, seed: u64, resolution: f64, tol: f64
         seed,
         ..Options::default()
     };
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let k = strengths(&plan, &memory, Weights::Unit, &options).unwrap();
         let ctx = Ctx {
             options: &options,
@@ -259,12 +259,12 @@ fn local_moving_against_a_reference(n: u32, seed: u64, resolution: f64, tol: f64
         };
         let ranks = Ranks::new(k.of.whole());
         let st = Moving::new(&plan, &memory, &k, &ranks, None, &ctx).unwrap();
-        let g = Graph::new(&plan, Weights::Unit, &k);
+        let g = LevelGraph::new(&plan, Weights::Unit, &k);
         let schedule = Schedule::moving(g, &ranks, &memory, &ctx).unwrap();
         let tables = Tables::new(&memory);
         let moved = local_move(g, &st, &schedule, &tables, &ctx, tol).unwrap();
-        let got: Vec<u32> = plan
-            .all_nodes()
+        let got: Vec<u32> = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
             .map(|v| st.comm.load(v, Relaxed).get())
             .collect();
 
@@ -415,7 +415,7 @@ fn commit_case(bound: &[u32], moves: &[(u32, u32, u32, u64)]) -> (Vec<u32>, Vec<
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
     let options = Options::default();
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let k = strengths(&plan, &memory, Weights::Unit, &options).unwrap();
         let ctx = Ctx {
             options: &options,
@@ -441,9 +441,9 @@ fn commit_case(bound: &[u32], moves: &[(u32, u32, u32, u64)]) -> (Vec<u32>, Vec<
             })
             .collect();
         list.sort_unstable_by_key(|m| (m.pair, m.node));
-        let (gain, made) = commit(Graph::new(&plan, Weights::Unit, &k), &st, &list);
-        let comm = plan
-            .all_nodes()
+        let (gain, made) = commit(LevelGraph::new(&plan, Weights::Unit, &k), &st, &list);
+        let comm = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
             .map(|v| st.comm.load(v, Relaxed).get())
             .collect();
         let active = st.active.iter().map(|a| a.load(Relaxed)).collect();
@@ -495,7 +495,7 @@ fn moving_rounds(offsets: &[u64], targets: &[u32], weights: &[u64]) -> Vec<(usiz
     let csr = Raw::new(offsets, targets).unwrap();
     let memory = Memory::unlimited();
     let options = Options::default();
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let w = Weights::Entries(weights);
         let k = strengths(&plan, &memory, w, &options).unwrap();
         let ctx = Ctx {
@@ -509,7 +509,7 @@ fn moving_rounds(offsets: &[u64], targets: &[u32], weights: &[u64]) -> Vec<(usiz
             coarsening: crate::leiden::Coarsening::USUAL,
         };
         let ranks = Ranks::new(k.of.whole());
-        let g = Graph::new(&plan, w, &k);
+        let g = LevelGraph::new(&plan, w, &k);
         let Schedule::Rounds { ids, starts } = Schedule::moving(g, &ranks, &memory, &ctx).unwrap()
         else {
             unreachable!("the deterministic mode")
@@ -576,15 +576,15 @@ fn the_split_does_not_follow_zero_weights() {
     let (offsets, targets, weights) = weighted_lists(6, &pairs);
     let csr = Raw::new(&offsets, &targets).unwrap();
     let memory = Memory::unlimited();
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let one = plan.node_cells(&memory).unwrap();
         plan.vertices((), |(): &mut (), (), _, v, _| {
             one.store(v, plan.node(0).unwrap(), Relaxed);
         })
         .unwrap();
         let parts = split(&plan, &memory, Weights::Entries(&weights), &one).unwrap();
-        let got: Vec<u32> = plan
-            .all_nodes()
+        let got: Vec<u32> = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
             .map(|v| parts.load(v, Relaxed).get())
             .collect();
         assert_eq!(got, [0, 0, 0, 3, 3, 3]);
@@ -609,7 +609,7 @@ fn local_moving_skips_a_candidate_with_no_weight() {
         resolution: 2.0,
         ..Options::default()
     };
-    Plan::with(&csr, &memory, Settings::default(), |plan| {
+    EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
         let w = Weights::Entries(&weights);
         let k = strengths(&plan, &memory, w, &options).unwrap();
         assert_eq!(k.of[6], 0);
@@ -626,7 +626,7 @@ fn local_moving_skips_a_candidate_with_no_weight() {
         let ranks = Ranks::new(k.of.whole());
         let bound = [0, 0, 0, 0, 0, 0, 6];
         let st = Moving::new(&plan, &memory, &k, &ranks, Some(&bound), &ctx).unwrap();
-        let g = Graph::new(&plan, w, &k);
+        let g = LevelGraph::new(&plan, w, &k);
         let schedule = Schedule::moving(g, &ranks, &memory, &ctx).unwrap();
         let tables = Tables::new(&memory);
         local_move(g, &st, &schedule, &tables, &ctx, 0.0).unwrap();

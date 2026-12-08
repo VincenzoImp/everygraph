@@ -26,13 +26,13 @@ use everygraph_format::container::Section;
 use everygraph_host::explain::explain;
 use everygraph_host::message;
 use everygraph_host::render::{Event, Surface};
-use everygraph_host::{GraphFile, Parts, PartsError, PlanError};
+use everygraph_host::{DataParts, GraphFile, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
 use everygraph_ingest::ids::{DictionaryError, Key, KeyKind};
 use everygraph_io::{CallClock, MmapSource};
 use everygraph_kernels::edge_map::Error;
-use everygraph_kernels::operation::{ArgError, Rep, Type, Value as Arg};
-use everygraph_kernels::result::ColumnType;
+use everygraph_kernels::operation::{ArgError, Representation, Type, Value as Arg};
+use everygraph_kernels::result::ResultColumnType;
 use serde_json::{Value, json};
 
 use crate::args::{Common, Planned};
@@ -41,7 +41,7 @@ use crate::failure::{self, Failure};
 use crate::graph;
 use crate::ingest::is_graph;
 use crate::machine::Limits;
-use crate::operations::{self, Asked, Verb, Weight};
+use crate::operations::{self, ParsedCall, Verb, Weight};
 use crate::progress::{self, Lines};
 use crate::render::{count, counted, size};
 use crate::table::{self, Nodes, Rows, SHOWN, Shown};
@@ -50,7 +50,7 @@ use crate::table::{self, Nodes, Rows, SHOWN, Shown};
 #[derive(Debug)]
 pub(crate) struct Args {
     verb: Verb,
-    asked: Asked,
+    asked: ParsedCall,
     graph: PathBuf,
     top: Option<usize>,
     dry_run: bool,
@@ -215,7 +215,7 @@ struct Opened<'a, 'g> {
     file: &'a GraphFile<MmapSource>,
     nodes: &'a Nodes<'g, Section<'g, MmapSource>>,
     op: &'a Call,
-    parts: &'a Parts<'g, MmapSource>,
+    parts: &'a DataParts<'g, MmapSource>,
     plan: Plan,
     session: run::Session,
     /// From before the graph was opened: what the plan counts of the open graph is
@@ -262,7 +262,7 @@ fn planned<T>(
     let printing = table::printing_bytes(batch, rows, args.top.is_some());
     let session = run::Session::new();
     let clock = CallClock::start();
-    let parts = Parts::of(&file, None, &op, &memory)
+    let parts = DataParts::of(&file, None, &op, &memory)
         .map_err(|e| parts_failure(e, &args.graph, limits))?
         .one_call(&budget, printing);
     let request = Request {
@@ -435,7 +435,7 @@ fn carry_out(
 /// The call `asked` names on the graph of `file`, at `path`, with its nodes resolved by
 /// `nodes` and the weight of § 2.4 by the column the graph declares.
 fn call<S: ByteSource>(
-    asked: &Asked,
+    asked: &ParsedCall,
     file: &GraphFile<MmapSource>,
     nodes: &Nodes<'_, S>,
     path: &Path,
@@ -561,7 +561,7 @@ fn dry_run(plan: &Plan, args: &Args, integers: bool) -> u8 {
 
 /// The failure of the refusal of `op` on `graph`, with its error document.
 fn refused(r: &Refusal, op: &Call, graph: &Path) -> Failure {
-    failure::refused(r, message::Asked::Call(op), graph).on_existing_file()
+    failure::refused(r, message::PythonCall::Call(op), graph).on_existing_file()
 }
 
 /// The failure of a part of the graph that a call reads, within `limits`.
@@ -626,7 +626,7 @@ fn shown<'o>(
     let by = output
         .columns()
         .enumerate()
-        .filter(|(_, (spec, _, _))| spec.ty != ColumnType::Node)
+        .filter(|(_, (spec, _, _))| spec.ty != ResultColumnType::Node)
         .map(|(i, _)| i)
         .last();
     let rows = match (args.top, by) {
@@ -670,7 +670,7 @@ fn footer(graph: &Path, name: &str, shown: &Shown<'_>, nodes: u32, cached: bool,
 /// What a run did, for its document.
 struct Done<'a> {
     op: &'a Call,
-    asked: &'a Asked,
+    asked: &'a ParsedCall,
     output: &'a Table,
     shown: &'a Shown<'a>,
     stored_in: Option<String>,
@@ -731,7 +731,7 @@ impl Done<'_> {
         let projection = self
             .op
             .needs(self.directed)
-            .is_ok_and(|n| n.reads(Rep::Projection));
+            .is_ok_and(|n| n.reads(Representation::Projection));
         let direction = match args_of.value("direction") {
             Some(Arg::Choice(d)) => json!(d),
             _ if projection && self.directed => json!("ignored"),

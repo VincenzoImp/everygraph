@@ -22,11 +22,11 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
 use everygraph_core::{Memory, NodeArray, par};
-use everygraph_kernels::edge_map::{Error, Node, Plan, Raw, Row, Source, Split, Worker};
+use everygraph_kernels::edge_map::{EdgeMap, Error, Node, Raw, Row, Source, Split, Worker};
 
 use crate::array::{GRAIN, Whole, array, offsets, settled};
 use crate::level::{Strengths, Weights};
-use crate::table::{Lent, Table, Tables};
+use crate::table::{Lent, SumTable, Tables};
 
 /// Nodes per block when members are moved to their buckets.
 const BLOCK: usize = 1 << 16;
@@ -37,7 +37,7 @@ pub(crate) fn ix(x: u64) -> usize {
 }
 
 /// The node of id `v` of a plan.
-fn node<'g, S: Source>(plan: &Plan<'_, 'g, S>, v: u32) -> Node<'g> {
+fn node<'g, S: Source>(plan: &EdgeMap<'_, 'g, S>, v: u32) -> Node<'g> {
     plan.node(v).expect("a member is a node")
 }
 
@@ -50,8 +50,8 @@ pub(crate) struct Dense {
 }
 
 impl Dense {
-    pub(crate) fn parts(&self) -> Parts<'_> {
-        Parts {
+    pub(crate) fn parts(&self) -> DenseRef<'_> {
+        DenseRef {
             map: self.map.whole(),
             count: self.count,
         }
@@ -60,7 +60,7 @@ impl Dense {
 
 /// A [`Dense`] partition borrowed: its map may be held by someone else.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Parts<'a> {
+pub(crate) struct DenseRef<'a> {
     pub(crate) map: &'a [u32],
     pub(crate) count: u32,
 }
@@ -68,7 +68,7 @@ pub(crate) struct Parts<'a> {
 /// Numbers the communities of `label` (values below the node count) by their smallest
 /// node.
 pub(crate) fn dense<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     memory: &Memory,
     label: impl Fn(Node<'g>) -> u32 + Sync,
 ) -> Result<Dense, Error> {
@@ -99,7 +99,7 @@ pub(crate) struct Members {
 }
 
 impl Members {
-    pub(crate) fn new(memory: &Memory, d: Parts<'_>) -> Result<Self, Error> {
+    pub(crate) fn new(memory: &Memory, d: DenseRef<'_>) -> Result<Self, Error> {
         let (n, count) = (d.map.len(), d.count as usize);
         let sizes = array(memory, "community sizes", count, |_| AtomicU32::new(0))?;
         par::for_each_range(n, GRAIN, |r| {
@@ -155,12 +155,6 @@ pub(crate) struct Quotient {
 }
 
 impl Quotient {
-    /// Its number of nodes.
-    #[cfg(test)]
-    pub(crate) fn nodes(&self) -> u32 {
-        u32::try_from(self.offsets.len() - 1).expect("below 2^32 nodes")
-    }
-
     /// The graph as a source of the edge-map framework; the arrays are checked again.
     pub(crate) fn csr(&self) -> Result<Raw<'_>, Error> {
         Raw::new(self.offsets.whole(), self.targets.whole())
@@ -206,13 +200,13 @@ impl Rows<'_> {
 /// The sums of `A` from the community of `row.node` to every community, in the lent
 /// table; a break with the error if a list could not be read or the table did not fit.
 fn combine<'t, 'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     row: &Row<'_, 'g>,
     worker: &'t mut Worker<'_, 'g, S, Lent<'_>>,
     w: Weights<'_>,
-    d: Parts<'_>,
+    d: DenseRef<'_>,
     members: &Members,
-) -> ControlFlow<Error, &'t mut Table> {
+) -> ControlFlow<Error, &'t mut SumTable> {
     let map = d.map;
     let mine = members.of(map[row.node.index()]);
     let keys: usize = mine
@@ -240,9 +234,9 @@ fn combine<'t, 'g, S: Source>(
 /// community.
 #[expect(clippy::too_many_arguments, reason = "the outputs of one scan")]
 fn write<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     w: Weights<'_>,
-    d: Parts<'_>,
+    d: DenseRef<'_>,
     members: &Members,
     tables: &Tables,
     rows: Rows<'_>,
@@ -276,10 +270,10 @@ fn write<S: Source>(
 /// The quotient graph of the partition `d` of the plan's graph, and its strengths: the
 /// rows are combined twice, once to count them and once to write them in place.
 pub(crate) fn quotient<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     w: Weights<'_>,
-    d: Parts<'_>,
+    d: DenseRef<'_>,
     members: &Members,
     tables: &Tables,
 ) -> Result<(Quotient, Strengths), Error> {
@@ -340,25 +334,4 @@ pub(crate) fn quotient<S: Source>(
             entries: Some(positive),
         },
     ))
-}
-
-/// The quotient graph of a partition of a graph with `weights` (`membership` as
-/// [`table`](crate::table) takes it). Node `c` of the quotient is the `c`-th community
-/// in the order of its smallest node.
-#[cfg(test)]
-pub(crate) fn quotient_of<S: Source>(
-    source: &S,
-    weights: crate::EdgeWeights<'_>,
-    memory: &Memory,
-    settings: everygraph_kernels::edge_map::Settings,
-    membership: &[u32],
-) -> Result<Quotient, Error> {
-    crate::quality::communities(source.nodes(), membership)?;
-    let w = crate::weights::scaled(source, weights)?.w;
-    Plan::with(source, memory, settings, |plan| {
-        let d = dense(&plan, memory, |v| membership[v.index()])?;
-        let members = Members::new(memory, d.parts())?;
-        let q = quotient(&plan, memory, w, d.parts(), &members, &Tables::new(memory))?;
-        Ok(q.0)
-    })
 }

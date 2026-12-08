@@ -258,7 +258,7 @@ fn csv_with_header_quotes_weight_time_and_extras() {
         .as_bytes();
     let options = TextOptions {
         weight: Some("value".into()),
-        time: Some(Column::Name("TS".into())),
+        time: Some(ColumnSelector::Name("TS".into())),
         kind: Some(4.into()),
         extra: vec!["note".into()],
         ..TextOptions::default()

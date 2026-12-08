@@ -46,7 +46,7 @@ mod bench {
 
     use everygraph_core::{Budget, ByteSource, MemorySource, NodeId, Pages, ReadError, par};
     use everygraph_ingest::ids::{
-        BuildOptions, Collector, ColumnType, Dictionary, DictionaryError, IdOrder, Key, KeyKind,
+        BuildOptions, Collector, Dictionary, DictionaryError, IdColumnType, IdOrder, Key, KeyKind,
         Layout, MemoryScratch, SAMPLE_SIZE, Scratch,
     };
 
@@ -171,13 +171,15 @@ mod bench {
     }
 
     impl KeySet {
-        fn column(&self) -> ColumnType {
+        fn column(&self) -> IdColumnType {
             match self {
                 Self::Synthetic(k) | Self::Flat { kind: k, .. } if k == "ethbin" => {
-                    ColumnType::FixedBinary { width: 20 }
+                    IdColumnType::FixedBinary { width: 20 }
                 }
-                Self::Synthetic(k) if k == "int" || k == "sparse" => ColumnType::UInt { bits: 64 },
-                _ => ColumnType::Utf8,
+                Self::Synthetic(k) if k == "int" || k == "sparse" => {
+                    IdColumnType::UInt { bits: 64 }
+                }
+                _ => IdColumnType::Utf8,
             }
         }
 
@@ -442,7 +444,7 @@ mod bench {
     fn run<Sc: Scratch>(
         args: &Args,
         keys: &KeySet,
-        column: ColumnType,
+        column: IdColumnType,
         budget: &Budget,
         scratch: &Sc,
     ) -> Result<String, BoxError>

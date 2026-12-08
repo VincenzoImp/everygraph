@@ -4,8 +4,8 @@
 //! line shares (`everygraph_host::render`, `docs/ux-contract.md` H-0), in the Python
 //! surface and the `plain` rendering, and the sizes the package reads and writes.
 
-use everygraph_host::message::{self as catalogue, Call, Left, Problem, Shortfall, Way};
-use everygraph_host::render::{Event, Made, Surface, render};
+use everygraph_host::message::{self as catalogue, Call, LastLine, Problem, Shortfall, Way};
+use everygraph_host::render::{Event, MadeReport, Surface, render};
 use everygraph_host::text::{self, Style};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -68,9 +68,9 @@ pub(crate) fn stop_text(stopped: &str, written: &str) -> PyResult<String> {
 pub(crate) fn error_text(document: &str, written: bool) -> PyResult<String> {
     let document = json(document)?;
     let left = if written {
-        Left::Written
+        LastLine::Written
     } else {
-        Left::Changed
+        LastLine::Changed
     };
     let text = python(&[Event::Error {
         document: &document,
@@ -104,7 +104,7 @@ pub(crate) fn made_text(
     merged: u64,
     file: Option<String>,
 ) -> String {
-    let made = Made {
+    let made = MadeReport {
         name,
         facts,
         seconds,

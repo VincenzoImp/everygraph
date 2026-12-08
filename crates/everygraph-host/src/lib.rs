@@ -10,7 +10,7 @@
 //!   changes a mapped byte.
 //! - [`GraphFile`]: an open graph, its statistics held in its budget, what the planner
 //!   reads of it, and the file held open for the streams of a plan.
-//! - [`Parts`]: the data parts a call reads and the events it counts, its lists as
+//! - [`DataParts`]: the data parts a call reads and the events it counts, its lists as
 //!   `run::execute` reads them, and its plan within the process's ledger.
 //! - [`machine`]: what the machine has (P-2), probed when a call is planned.
 //! - [`keep`]: a result committed to its file, under the identity of the graph it was
@@ -43,11 +43,11 @@ use everygraph_ingest::build;
 use everygraph_ingest::graph::{Graph, OpenError, Stats};
 use everygraph_ingest::text::{TextError, TextReader};
 use everygraph_io::{FileRange, FileSink, FileSource, MmapSource};
-use everygraph_kernels::operation::Rep;
+use everygraph_kernels::operation::Representation;
 
 use everygraph_engine::hints::Hints;
 use everygraph_engine::planner::{self, Machine, Plan, Refusal, Request};
-use everygraph_engine::run::{self, Call, Lists, RunError, Session, Table};
+use everygraph_engine::run::{self, Call, FileAdjacency, RunError, Session, Table};
 
 /// The limit of a ledger that has none: the process's, where the system reports no
 /// memory figure and the user gave no budget. No sum of budgets can then be checked
@@ -153,7 +153,7 @@ pub struct GraphFile<S: ByteSource> {
     _stats: (Stats, Option<Stats>),
     /// What the planner reads of it, but whether it keeps a result and what the page
     /// cache holds.
-    facts: planner::Graph,
+    facts: planner::GraphFacts,
     path: Option<PathBuf>,
     /// The file, held open, and its data part for the streams of a plan; `None` for a
     /// graph in memory.
@@ -195,10 +195,10 @@ impl<S: ByteSource + Sync> GraphFile<S> {
                 .map_err(|e| OpenError::Read(ReadError::Backend(Box::new(e))))??;
         let shown = disk.as_ref().map(|(p, _)| p.display().to_string());
         let bytes = graph.container().source().len();
-        let mut facts = planner::Graph {
+        let mut facts = planner::GraphFacts {
             directed: graph.directed(),
             in_size: stats.in_lists,
-            ..planner::Graph::of(graph.index(), &stats.profile, shown, bytes, graph.edges())
+            ..planner::GraphFacts::of(graph.index(), &stats.profile, shown, bytes, graph.edges())
         };
         if let (Some(inn), Some(in_stats)) = (graph.in_index(), &in_stats) {
             facts = facts.with_in(inn, &in_stats.profile);
@@ -233,7 +233,7 @@ impl<S: ByteSource + Sync> GraphFile<S> {
     }
 
     /// What the planner reads of the graph.
-    pub fn facts(&self) -> &planner::Graph {
+    pub fn facts(&self) -> &planner::GraphFacts {
         &self.facts
     }
 
@@ -268,7 +268,7 @@ pub enum PartsError {
     missing_debug_implementations,
     reason = "a set of borrows; the data parts have no `Debug`"
 )]
-pub struct Parts<'a, S: ByteSource> {
+pub struct DataParts<'a, S: ByteSource> {
     file: &'a GraphFile<S>,
     /// The budget of a graph opened for this one call, and the bytes the caller takes
     /// after the run.
@@ -279,7 +279,7 @@ pub struct Parts<'a, S: ByteSource> {
     events: [Option<Opened<'a>>; 2],
 }
 
-impl<'a, S: ByteSource + Sync> Parts<'a, S> {
+impl<'a, S: ByteSource + Sync> DataParts<'a, S> {
     /// The parts of `file` that `op` reads, with its events held under `memory`, the
     /// graph's budget. `results` is the file read again for the results committed since
     /// it was opened; a file replaced by another graph keeps none of this one.
@@ -297,7 +297,7 @@ impl<'a, S: ByteSource + Sync> Parts<'a, S> {
         let graph = &file.graph;
         let counted = op
             .needs(graph.directed())
-            .is_ok_and(|n| n.reads(Rep::Events));
+            .is_ok_and(|n| n.reads(Representation::Events));
         let results = results.filter(|c| {
             matches!(
                 (c.graph_identity(), graph.container().graph_identity()),
@@ -333,8 +333,8 @@ impl<'a, S: ByteSource + Sync> Parts<'a, S> {
 
     /// The same parts, of a graph opened for this one call in `budget`: its plan counts
     /// the most `budget` held so far, the opening of the graph included
-    /// ([`planner::Graph::opened`]), as held for the whole call
-    /// ([`planner::Graph::held`]) all it holds now, the graph's and what the caller holds
+    /// ([`planner::GraphFacts::opened`]), as held for the whole call
+    /// ([`planner::GraphFacts::held`]) all it holds now, the graph's and what the caller holds
     /// beside it, and in a stage after the run ([`Request::after`]) `after` bytes more
     /// that the caller takes in the same ledger once the run is done and its grant is
     /// dropped (the rows it prints).
@@ -353,9 +353,9 @@ impl<'a, S: ByteSource + Sync> Parts<'a, S> {
     }
 
     /// The lists as `run::execute` reads them.
-    pub fn lists(&self) -> Lists<'_, S> {
+    pub fn lists(&self) -> FileAdjacency<'_, S> {
         let graph = &self.file.graph;
-        Lists {
+        FileAdjacency {
             file: self.results.as_ref().unwrap_or(graph.container()),
             index: graph.index(),
             data: &self.out,

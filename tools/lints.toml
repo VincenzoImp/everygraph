@@ -11,7 +11,7 @@
 # no crate: the same message reaches every crate that takes the list.
 
 # Which lists each crate takes: one line per crate. `root` is the root `clippy.toml`,
-# read by every crate not named here (cli, determinism, host, memtest, py, wasm).
+# read by every crate not named here (cli, determinism, host, memtest, py).
 # Portability: every crate that builds for wasm32. Allocation: the kernel crates and io.
 [crates]
 root = ["numerics"]

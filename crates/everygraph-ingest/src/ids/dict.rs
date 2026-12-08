@@ -15,7 +15,7 @@ use super::build::{
 use super::dense::{DenseBits, RankBitmap, SetBytes};
 use super::hash::{KeyHash, index};
 use super::kind::{
-    ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
+    IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_base, dense_index,
 };
 use super::lengths::KeyLengths;
 use super::mphf::{Mphf, Part, PartRow, part_shape};
@@ -35,7 +35,7 @@ pub(crate) enum Repr {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Header {
     pub(crate) kind: KeyKind,
-    pub(crate) column: ColumnType,
+    pub(crate) column: IdColumnType,
     pub(crate) order: IdOrder,
     pub(crate) layout: Layout,
     pub(crate) repr: Repr,
@@ -112,7 +112,7 @@ impl Header {
         }
         let header = Self {
             kind: KeyKind::decode(array(h, 12)).ok_or(bad("unknown key kind"))?,
-            column: ColumnType::decode([h[16], h[17]]).ok_or(bad("unknown column type"))?,
+            column: IdColumnType::decode([h[16], h[17]]).ok_or(bad("unknown column type"))?,
             order: decoded(
                 &[IdOrder::FirstAppearance, IdOrder::SortedKey],
                 order_code,
@@ -759,7 +759,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
 
     /// The type of the input column; reverse look-ups give keys back in it.
     #[must_use]
-    pub fn column(&self) -> ColumnType {
+    pub fn column(&self) -> IdColumnType {
         self.header.column
     }
 

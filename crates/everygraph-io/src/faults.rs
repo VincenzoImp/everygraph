@@ -16,7 +16,7 @@
 //! the page cache) or the bytes of the last successful sync (btrfs reverts to them).
 //! Either way the bytes written before the failed sync never become durable, even after
 //! a later sync succeeds: Linux marks the failed pages clean and never writes them again
-//! (Rebello et al., ATC'20). [`Plan::lost_write`] goes one step further: a device that
+//! (Rebello et al., ATC'20). [`FaultPlan::lost_write`] goes one step further: a device that
 //! acknowledges a sync and still loses a write (Zheng et al., FAST'13).
 
 use std::io;
@@ -50,7 +50,7 @@ pub enum AfterFailedSync {
 
 /// Which operation fails, and how.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Plan {
+pub struct FaultPlan {
     /// The operation that fails, counted from 0 over every operation; `None` for none.
     pub at: Option<u64>,
     /// A failed read is a short read (half the buffer filled, then end of file) rather
@@ -63,7 +63,7 @@ pub struct Plan {
     pub lost_write: Option<u64>,
 }
 
-impl Plan {
+impl FaultPlan {
     /// Fails nothing: counts the operations of a clean run.
     pub const NONE: Self = Self {
         at: None,
@@ -86,7 +86,7 @@ impl Plan {
 /// run.
 #[derive(Debug)]
 pub struct Faults {
-    plan: Plan,
+    plan: FaultPlan,
     ops: AtomicU64,
     failed: Mutex<Option<Op>>,
 }
@@ -94,7 +94,7 @@ pub struct Faults {
 impl Faults {
     /// A new count, at 0.
     #[must_use]
-    pub fn new(plan: Plan) -> Arc<Self> {
+    pub fn new(plan: FaultPlan) -> Arc<Self> {
         Arc::new(Self {
             plan,
             ops: AtomicU64::new(0),
@@ -128,7 +128,7 @@ impl Faults {
     }
 }
 
-/// A source or sink whose operation [`Plan::at`] fails. Reads never come from
+/// A source or sink whose operation [`FaultPlan::at`] fails. Reads never come from
 /// [`ByteSource::as_slice`], so that every read is counted.
 #[derive(Debug)]
 pub struct Faulty<S> {
@@ -147,7 +147,7 @@ impl<S: ByteSource> Faulty<S> {
     /// # Panics
     ///
     /// If `inner` cannot be read (test sources are small).
-    pub fn new(inner: S, plan: Plan) -> Self {
+    pub fn new(inner: S, plan: FaultPlan) -> Self {
         Self::sharing(inner, Faults::new(plan))
     }
 
@@ -289,7 +289,7 @@ impl<S: ByteSink> ByteSink for Faulty<S> {
     }
 }
 
-/// An [`io::Write`] whose write [`Plan::at`] fails with `ENOSPC`, after writing half of
+/// An [`io::Write`] whose write [`FaultPlan::at`] fails with `ENOSPC`, after writing half of
 /// its bytes. It never shortens a write on its own, so a failure is the planned one.
 #[derive(Debug)]
 pub struct FaultyWriter<W> {
@@ -338,9 +338,9 @@ mod tests {
             (AfterFailedSync::KeepNew, &b"abcd"[..]),
             (AfterFailedSync::Revert, b"ab"),
         ] {
-            let plan = Plan {
+            let plan = FaultPlan {
                 after_failed_sync: after,
-                ..Plan::at(3)
+                ..FaultPlan::at(3)
             };
             let mut sink = Faulty::new(MemorySource::new(Vec::new()), plan);
             sink.write_at(0, b"ab").unwrap();
@@ -360,15 +360,15 @@ mod tests {
             kept.push(b'e');
             assert_eq!(sink.into_inner().into_inner(), kept);
         }
-        let mut sink = Faulty::new(MemorySource::new(Vec::new()), Plan::at(0));
+        let mut sink = Faulty::new(MemorySource::new(Vec::new()), FaultPlan::at(0));
         let error = sink.write_at(0, b"abcd").unwrap_err();
         assert!(error.to_string().contains("ENOSPC"));
         assert_eq!(sink.into_inner().into_inner(), b"ab");
         let source = Faulty::new(
             MemorySource::new(b"abcd".to_vec()),
-            Plan {
+            FaultPlan {
                 short_read: true,
-                ..Plan::at(1)
+                ..FaultPlan::at(1)
             },
         );
         let mut buf = [0; 4];
@@ -379,9 +379,9 @@ mod tests {
 
     #[test]
     fn a_lost_write_is_acknowledged_and_never_durable_and_a_cut_is() {
-        let plan = Plan {
+        let plan = FaultPlan {
             lost_write: Some(1),
-            ..Plan::NONE
+            ..FaultPlan::NONE
         };
         let mut sink = Faulty::new(MemorySource::new(b"0123456".to_vec()), plan);
         sink.write_at(0, b"ab").unwrap();
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn writers_and_sinks_share_one_count() {
-        let faults = Faults::new(Plan::at(2));
+        let faults = Faults::new(FaultPlan::at(2));
         let mut sink = Faulty::sharing(MemorySource::new(Vec::new()), Arc::clone(&faults));
         let mut writer = FaultyWriter::sharing(Vec::new(), Arc::clone(&faults));
         sink.write_at(0, b"a").unwrap();

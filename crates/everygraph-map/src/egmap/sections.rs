@@ -214,7 +214,7 @@ pub(super) fn table_len(head: &[u8]) -> Result<usize, EgmapError> {
 
 /// A parsed section table: the arrays of known element types, and the spans of the
 /// arrays skipped for an element type this version does not know (§ 5.1).
-pub(super) struct Table {
+pub(super) struct SectionTable {
     pub info: MapInfo,
     pub sections: Vec<Section>,
     pub skipped: Vec<Span>,
@@ -222,7 +222,7 @@ pub(super) struct Table {
 
 /// Parses the table, given exactly its bytes, and checks it against a file of
 /// `file_len` bytes (§ 5.1, § 5.3).
-pub(super) fn parse_table(bytes: &[u8], file_len: u64) -> Result<Table, EgmapError> {
+pub(super) fn parse_table(bytes: &[u8], file_len: u64) -> Result<SectionTable, EgmapError> {
     if bytes[44..48] != [0; 4] {
         return Err(malformed("reserved section table bytes are not zero"));
     }
@@ -286,7 +286,7 @@ pub(super) fn parse_table(bytes: &[u8], file_len: u64) -> Result<Table, EgmapErr
         sections.push(s);
     }
     check_known(&info, &sections)?;
-    Ok(Table {
+    Ok(SectionTable {
         info,
         sections,
         skipped,

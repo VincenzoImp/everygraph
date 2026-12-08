@@ -32,7 +32,7 @@ use everygraph_ingest::native::{self, Job, Output, Spec, Written};
 static JOBS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 use everygraph_ingest::text::{TextOptions, TextReader};
 use everygraph_io::{FileSource, MmapSource};
-use everygraph_kernels::edge_map::{Plan, Reduce, all};
+use everygraph_kernels::edge_map::{EdgeMap, Reduce, all};
 use everygraph_oracle::rng::SplitMix64;
 use everygraph_oracle::tier::{TestTier, tier};
 
@@ -431,7 +431,7 @@ fn order_probes_reveal_the_specified_summation_tree() {
     for c in configs {
         let wrong = on(c.threads, || {
             with_source!(g.source(c.kind), |s| {
-                Plan::with(&s, &Memory::unlimited(), c.settings(), |plan| {
+                EdgeMap::with(&s, &Memory::unlimited(), c.settings(), |plan| {
                     let blocks = reduction_blocks(&g.lists.offsets, plan.block_nodes() as usize);
                     assert!(blocks.iter().any(|b| b.contains(&100) && b.end == 101));
                     lanes

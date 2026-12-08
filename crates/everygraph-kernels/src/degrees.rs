@@ -20,7 +20,7 @@
 
 use everygraph_core::{Memory, NodeArray};
 
-use crate::edge_map::{Error, Plan, Source, all, one_segment_mut};
+use crate::edge_map::{EdgeMap, Error, Source, all, one_segment_mut};
 
 mod entry;
 pub(crate) use entry::ENTRY;
@@ -45,7 +45,7 @@ pub enum Loop {
 /// If a degree is 2^32 or more, which a graph of `u32` nodes without repeated pairs
 /// cannot have.
 pub fn degrees<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     own: Loop,
 ) -> Result<NodeArray<u32>, Error> {
@@ -67,7 +67,7 @@ fn exact(degree: u64) -> f64 {
 /// Writes `to(degree)` for every node, the degree counted as `own` says. With
 /// [`Loop::Once`] it reads no list.
 fn count<S: Source, T: Send>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     column: &mut [T],
     own: Loop,
     to: impl Fn(u64) -> T + Sync,
@@ -92,7 +92,7 @@ fn count<S: Source, T: Send>(
 /// [`Error::Invalid`] if `weights` is shorter than the entries; from the plan's source,
 /// or the column does not fit in the budget.
 pub fn strengths<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     weights: Option<&[f64]>,
     own: Loop,
@@ -104,7 +104,7 @@ pub fn strengths<S: Source>(
 /// keep its state in range; the products are exact, so the sums are those of the scaled
 /// column.
 pub(crate) fn scaled_strengths<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     memory: &Memory,
     weights: Option<&[f64]>,
     scale: f64,

@@ -36,8 +36,8 @@ use std::sync::{Arc, OnceLock};
 use everygraph_core::{Budget, InsufficientBudget, Memory, PROCESS_RESERVE, Storage};
 use everygraph_format::adjacency::record_bound;
 use everygraph_ingest::build::{
-    self, BuildNeed, BuildNeeds, BuildOptions, Cut, DirectedFrom, Duplicates, Identifiers,
-    MappedRows, Phase, Progress, Sample, SelfLoops, Transposition,
+    self, BuildNeed, BuildNeeds, BuildOptions, BuildPhase, Cut, DirectedFrom, Duplicates,
+    Identifiers, MappedRows, Progress, Sample, SelfLoops, Transposition,
 };
 use everygraph_ingest::text::{Compression, IdType, Layout};
 use serde_json::{Value, json};
@@ -46,19 +46,19 @@ use super::document::{
     estimate, holders_json, largest, machine_json, origin, rounded, to_f64, too_much,
 };
 use super::{
-    Cause, Change, Estimate, Holder, Machine, Named, Note, OPENING, Origin, Parts, Refusal,
-    Request, Shortfall, Stage, Then, Way, When, total,
+    Breakdown, Cause, Change, Estimate, Machine, NamedBudget, OPENING, Origin, PlanHolder, Refusal,
+    RefusedAt, Request, Shortfall, Stage, StillNeeds, Way, WayNote, total,
 };
 
 /// The name of a build: its plan's `operation` and its refusal's `step`.
 const INGEST: &str = "ingest";
 
 /// The phases of a build, in order (`docs/ux-contract.md` § 4.1).
-const PHASES: [Phase; 4] = [
-    Phase::Reading,
-    Phase::Identifiers,
-    Phase::Building,
-    Phase::Checking,
+const PHASES: [BuildPhase; 4] = [
+    BuildPhase::Reading,
+    BuildPhase::Identifiers,
+    BuildPhase::Building,
+    BuildPhase::Checking,
 ];
 
 /// What a build reads, as the planner sees it.
@@ -87,7 +87,7 @@ pub struct BuildSite<'a> {
     pub layout: &'a Layout,
     /// The phases the job kept from a stopped run, which this run does not do again
     /// (P-12).
-    pub kept: &'a [Phase],
+    pub kept: &'a [BuildPhase],
     /// Where the direction of the graph came from.
     pub directed_from: DirectedFrom,
     /// The scratch root.
@@ -231,9 +231,9 @@ fn planned(
         .stages
         .iter()
         .map(|s| {
-            let mut holders: Vec<Holder> = s.needs.iter().map(holder).collect();
+            let mut holders: Vec<PlanHolder> = s.needs.iter().map(holder).collect();
             let rounding = machine.pages.most(s.arrays);
-            holders.push(Holder::exact("page rounding", rounding));
+            holders.push(PlanHolder::exact("page rounding", rounding));
             // A build maps no graph file.
             Stage::new(s.name, holders, threads.get(), 0)
         })
@@ -260,8 +260,8 @@ fn planned(
 
 /// The planner's holder of what the build declares. Whether it grows with the nodes
 /// alone is read of a call's holders only: a build's refusal names its largest holders.
-fn holder(n: &BuildNeed) -> Holder {
-    Holder {
+fn holder(n: &BuildNeed) -> PlanHolder {
+    PlanHolder {
         name: n.name,
         least: n.least,
         most: n.most,
@@ -288,14 +288,14 @@ fn refusal(plan: &BuildPlan, full: &BuildPlan, one: &BuildPlan) -> Refusal {
         ways.push(Way::machine(least));
     } else if one.threads == plan.threads || (least > plan.budget && rounded(least) == rounded(all))
     {
-        ways.push(Way::budget(all, Note::Least(Some(threads))).then(Then::PerNode));
+        ways.push(Way::budget(all, WayNote::Least(Some(threads))).then(StillNeeds::PerNode));
     } else {
         // One thread is a way of its own; within the budget only where the threads are
         // forced, since they fall otherwise.
         let (memory, note) = if least <= plan.budget {
-            (None, Note::LeastOnOne(least))
+            (None, WayNote::LeastOnOne(least))
         } else {
-            (Some(least), Note::Least(Some(1)))
+            (Some(least), WayNote::Least(Some(1)))
         };
         ways.push(Way {
             change: Change::Budget {
@@ -303,11 +303,11 @@ fn refusal(plan: &BuildPlan, full: &BuildPlan, one: &BuildPlan) -> Refusal {
                 threads: Some(NonZeroUsize::MIN),
             },
             note,
-            then: Then::PerNode,
+            then: StillNeeds::PerNode,
             needs_bytes: Some(least),
         });
         if fits_machine(all) {
-            ways.push(Way::budget(all, Note::LeastForAll(threads)));
+            ways.push(Way::budget(all, WayNote::LeastForAll(threads)));
         }
     }
     let parts = full
@@ -318,7 +318,7 @@ fn refusal(plan: &BuildPlan, full: &BuildPlan, one: &BuildPlan) -> Refusal {
     let shortfall = Shortfall {
         needs_bytes: all,
         threads,
-        parts: Some(Parts::Holders(parts)),
+        parts: Some(Breakdown::Holders(parts)),
         named: None,
         lists: None,
         on_disk: false,
@@ -335,7 +335,7 @@ fn refusal(plan: &BuildPlan, full: &BuildPlan, one: &BuildPlan) -> Refusal {
         Some(shortfall),
         machine,
         ways,
-        When::Before,
+        RefusedAt::Before,
     )
 }
 
@@ -365,22 +365,22 @@ fn smallest(refused: u64, plan_at: &dyn Fn(u64) -> BuildPlan) -> BuildPlan {
 /// fit its budget. `all` is the smallest budget at which it does, and `one` the same on
 /// one thread, or a budget that works on one thread where `one_smallest` says it is not
 /// the smallest. The ways forward follow those of a refusal before any work, with the
-/// terms of a checkpoint (P-14). Only a [`Named::Exact`] budget is called the smallest,
+/// terms of a checkpoint (P-14). Only a [`NamedBudget::Exact`] budget is called the smallest,
 /// and only that refusal names a smallest budget.
 fn refused_at_cut(
     plan: &BuildPlan,
     all: &BuildPlan,
     one: &BuildPlan,
-    (named, one_smallest): (Named, bool),
+    (named, one_smallest): (NamedBudget, bool),
 ) -> Refusal {
     let machine = plan.machine.memory.map(|m| m.total());
     let fits_machine = |bytes| machine.is_none_or(|m| bytes <= m);
     let (smallest, least) = (all.budget, one.budget);
-    let exact = named == Named::Exact;
+    let exact = named == NamedBudget::Exact;
     let then = match named {
-        Named::Exact => Then::Nothing,
-        Named::OutAdjacency => Then::InAdjacency,
-        Named::Identifiers => Then::Items,
+        NamedBudget::Exact => StillNeeds::Nothing,
+        NamedBudget::OutAdjacency => StillNeeds::InAdjacency,
+        NamedBudget::Identifiers => StillNeeds::Items,
     };
     let threads = plan.threads.get();
     let mut ways = Vec::new();
@@ -388,31 +388,31 @@ fn refused_at_cut(
         ways.push(Way::machine(least));
     } else if one.threads == plan.threads || rounded(least) == rounded(smallest) {
         let note = match named {
-            Named::Exact => Note::Smallest {
+            NamedBudget::Exact => WayNote::Smallest {
                 counted: true,
                 threads: None,
             },
-            Named::OutAdjacency => Note::Least(Some(threads)),
-            Named::Identifiers => Note::Works(threads),
+            NamedBudget::OutAdjacency => WayNote::Least(Some(threads)),
+            NamedBudget::Identifiers => WayNote::Works(threads),
         };
         ways.push(Way::budget(smallest, note).then(then));
     } else {
         let room = !one_smallest;
         let (memory, note) = if least <= plan.budget {
             let note = match named {
-                Named::OutAdjacency => Note::LeastOnOne(least),
-                Named::Exact if !room => Note::SmallestOnOne(least),
-                _ => Note::WorksOnOne(least),
+                NamedBudget::OutAdjacency => WayNote::LeastOnOne(least),
+                NamedBudget::Exact if !room => WayNote::SmallestOnOne(least),
+                _ => WayNote::WorksOnOne(least),
             };
             (None, note)
         } else {
             let note = match named {
-                Named::OutAdjacency => Note::Least(Some(1)),
-                Named::Exact if !room => Note::Smallest {
+                NamedBudget::OutAdjacency => WayNote::Least(Some(1)),
+                NamedBudget::Exact if !room => WayNote::Smallest {
                     counted: true,
                     threads: Some(1),
                 },
-                _ => Note::Works(1),
+                _ => WayNote::Works(1),
             };
             (Some(least), note)
         };
@@ -426,10 +426,10 @@ fn refused_at_cut(
             needs_bytes: Some(least),
         });
         if fits_machine(smallest) {
-            let note = if named == Named::OutAdjacency {
-                Note::LeastForAll(threads)
+            let note = if named == NamedBudget::OutAdjacency {
+                WayNote::LeastForAll(threads)
             } else {
-                Note::ForAll(threads)
+                WayNote::ForAll(threads)
             };
             ways.push(Way::budget(smallest, note));
         }
@@ -446,7 +446,7 @@ fn refused_at_cut(
             {
                 *on = Some(plan.threads);
             }
-            if let Note::Smallest {
+            if let WayNote::Smallest {
                 threads: on @ None, ..
             } = &mut way.note
             {
@@ -474,7 +474,7 @@ fn refused_at_cut(
         Some(shortfall),
         machine,
         ways,
-        When::Checkpoint,
+        RefusedAt::Checkpoint,
     )
 }
 
@@ -653,15 +653,15 @@ impl std::fmt::Debug for Checkpoint<'_> {
 }
 
 impl Progress for Checkpoint<'_> {
-    fn begin(&self, phase: Phase, total: Option<u64>) {
+    fn begin(&self, phase: BuildPhase, total: Option<u64>) {
         self.progress.begin(phase, total);
     }
 
-    fn advance(&self, phase: Phase, done: u64) {
+    fn advance(&self, phase: BuildPhase, done: u64) {
         self.progress.advance(phase, done);
     }
 
-    fn end(&self, phase: Phase, made: u64) {
+    fn end(&self, phase: BuildPhase, made: u64) {
         self.progress.end(phase, made);
     }
 
@@ -862,7 +862,7 @@ impl BuildPlan {
     /// graph held at the most, no scratch, and the `output` bytes of the file.
     #[must_use]
     pub fn served(&self, held: u64, output: u64) -> Self {
-        let graph = Holder::exact("graph indexes", held);
+        let graph = PlanHolder::exact("graph indexes", held);
         Self {
             // The read's ledger counts no mapped file.
             stages: vec![Stage::new(OPENING, vec![graph], self.threads.get(), 0)],
@@ -913,7 +913,7 @@ impl BuildPlan {
                         ledger
                             .iter()
                             .filter(|h| h.name != build::ITEMS)
-                            .map(Holder::planned),
+                            .map(PlanHolder::planned),
                     )
                 })
             })
@@ -1157,7 +1157,7 @@ impl BuildPlan {
                 &plan,
                 &all,
                 &one,
-                (Named::Identifiers, true),
+                (NamedBudget::Identifiers, true),
             ));
         }
         plan.read = Some(*read);
@@ -1237,9 +1237,9 @@ impl BuildPlan {
             let first = one.stages.first().map_or(0, |s| s.bytes);
             let room = first == one.budget && one.stages.iter().skip(1).all(|s| s.bytes < first);
             let named = if cut.in_adjacency() {
-                Named::OutAdjacency
+                NamedBudget::OutAdjacency
             } else {
-                Named::Exact
+                NamedBudget::Exact
             };
             plan.refusal = Some(refused_at_cut(&plan, &all, &one, (named, !room)));
         }
@@ -1281,7 +1281,7 @@ impl BuildPlan {
                 &plan,
                 &all,
                 &one,
-                (Named::Exact, one_smallest),
+                (NamedBudget::Exact, one_smallest),
             ));
         }
         plan
@@ -1377,8 +1377,9 @@ mod tests {
     #[test]
     fn the_ways_of_a_refusal_at_a_checkpoint_follow_what_its_budgets_are() {
         const GB: u64 = 1_000_000_000;
-        let budget = |bytes: u64, note: Note, then: Then| Way::budget(bytes, note).then(then);
-        let on_one = |memory: Option<u64>, least: u64, note: Note, then: Then| Way {
+        let budget =
+            |bytes: u64, note: WayNote, then: StillNeeds| Way::budget(bytes, note).then(then);
+        let on_one = |memory: Option<u64>, least: u64, note: WayNote, then: StillNeeds| Way {
             change: Change::Budget {
                 memory,
                 threads: Some(NonZeroUsize::MIN),
@@ -1387,21 +1388,21 @@ mod tests {
             then,
             needs_bytes: Some(least),
         };
-        let smallest = |threads| Note::Smallest {
+        let smallest = |threads| WayNote::Smallest {
             counted: true,
             threads,
         };
         for (named, then) in [
-            (Named::Exact, Then::Nothing),
-            (Named::OutAdjacency, Then::InAdjacency),
-            (Named::Identifiers, Then::Items),
+            (NamedBudget::Exact, StillNeeds::Nothing),
+            (NamedBudget::OutAdjacency, StillNeeds::InAdjacency),
+            (NamedBudget::Identifiers, StillNeeds::Items),
         ] {
             for one_smallest in [true, false] {
                 let what = format!("{named:?}, smallest on one thread: {one_smallest}");
                 let refused = |plan: &BuildPlan, all: u64, one: (usize, u64)| {
                     let (all, one) = (at(4, all, None), at(one.0, one.1, None));
                     let r = refused_at_cut(plan, &all, &one, (named, one_smallest));
-                    assert_eq!(r.when, When::Checkpoint, "{what}");
+                    assert_eq!(r.when, RefusedAt::Checkpoint, "{what}");
                     let s = r.shortfall.clone().unwrap();
                     assert_eq!(
                         (s.needs_bytes, s.named),
@@ -1409,7 +1410,7 @@ mod tests {
                         "{what}"
                     );
                     assert_eq!((s.threads, s.budget_bytes), (4, plan.budget), "{what}");
-                    let exact = (named == Named::Exact).then_some(all.budget);
+                    let exact = (named == NamedBudget::Exact).then_some(all.budget);
                     assert_eq!(s.smallest_budget_bytes, exact, "{what}");
                     assert_eq!(s.parts, None, "{what}");
                     (r.ways_forward, s.beyond_machine)
@@ -1417,29 +1418,29 @@ mod tests {
                 // The words of one way on the build's threads, of one thread within the
                 // budget given and above it, and of all the threads after one.
                 let (together, within, above, for_all) = match (named, one_smallest) {
-                    (Named::Exact, true) => (
+                    (NamedBudget::Exact, true) => (
                         smallest(None),
-                        Note::SmallestOnOne(2 * GB),
+                        WayNote::SmallestOnOne(2 * GB),
                         smallest(Some(1)),
-                        Note::ForAll(4),
+                        WayNote::ForAll(4),
                     ),
-                    (Named::Exact, false) => (
+                    (NamedBudget::Exact, false) => (
                         smallest(None),
-                        Note::WorksOnOne(2 * GB),
-                        Note::Works(1),
-                        Note::ForAll(4),
+                        WayNote::WorksOnOne(2 * GB),
+                        WayNote::Works(1),
+                        WayNote::ForAll(4),
                     ),
-                    (Named::OutAdjacency, _) => (
-                        Note::Least(Some(4)),
-                        Note::LeastOnOne(2 * GB),
-                        Note::Least(Some(1)),
-                        Note::LeastForAll(4),
+                    (NamedBudget::OutAdjacency, _) => (
+                        WayNote::Least(Some(4)),
+                        WayNote::LeastOnOne(2 * GB),
+                        WayNote::Least(Some(1)),
+                        WayNote::LeastForAll(4),
                     ),
-                    (Named::Identifiers, _) => (
-                        Note::Works(4),
-                        Note::WorksOnOne(2 * GB),
-                        Note::Works(1),
-                        Note::ForAll(4),
+                    (NamedBudget::Identifiers, _) => (
+                        WayNote::Works(4),
+                        WayNote::WorksOnOne(2 * GB),
+                        WayNote::Works(1),
+                        WayNote::ForAll(4),
                     ),
                 };
                 // One thread needs 2 GB and all four 3 GB: budgets that round apart.
@@ -1448,7 +1449,7 @@ mod tests {
                 };
                 let within = on_one(None, 2 * GB, within, then);
                 let above = on_one(Some(2 * GB), 2 * GB, above, then);
-                let for_all = budget(3 * GB, for_all, Then::Nothing);
+                let for_all = budget(3 * GB, for_all, StillNeeds::Nothing);
                 for (given, total, ways) in [
                     (GB, None, vec![above.clone(), for_all.clone()]),
                     (2 * GB - 1, None, vec![above.clone(), for_all.clone()]),

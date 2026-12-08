@@ -276,17 +276,6 @@ pub struct ColumnStats {
 }
 
 impl ColumnStats {
-    /// Whether every operation may use the column as a weight or a cost: no NaN, no
-    /// negative value, a finite sum (`graph-semantics.md` § 2.7). `ty` is its type.
-    #[must_use]
-    pub fn is_clean(&self, ty: ColumnType) -> bool {
-        let non_negative = self.range.is_none_or(|(min, _)| match ty {
-            ColumnType::Float32 | ColumnType::Float64 => as_f64(ty, min) >= 0.0,
-            _ => !is_signed(ty) || min[top_byte(ty)] & 0x80 == 0,
-        });
-        self.nan_count == 0 && non_negative && self.sum.is_finite()
-    }
-
     pub(super) fn encode(&self) -> [u8; STATS_LEN] {
         let mut out = [0; STATS_LEN];
         out[..8].copy_from_slice(MAGIC);

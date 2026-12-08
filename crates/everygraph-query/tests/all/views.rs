@@ -17,9 +17,9 @@ use std::sync::{Arc, Mutex};
 use everygraph_core::{Budget, ByteSource, Memory, ReadError};
 use everygraph_engine::planner::{self, ViewForm};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
-use everygraph_kernels::edge_map::{Compressed, Error, Plan, Raw, Settings, Source, all, ids};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Raw, Settings, Source, all, ids};
 use everygraph_oracle::rng::SplitMix64;
-use everygraph_query::{Column, Predicate, Scalar, Test, Values, ViewSpec};
+use everygraph_query::{ColumnView, Predicate, Scalar, Test, Values, ViewSpec};
 use proptest::prelude::*;
 
 /// A directed graph with loops, its event offsets and columns.
@@ -175,7 +175,7 @@ fn lists<S: Source>(source: &S) -> Vec<(u64, Vec<u32>)> {
         batch_entries: 3,
         ..Settings::default()
     };
-    Plan::with(source, &memory, settings, |plan| {
+    EdgeMap::with(source, &memory, settings, |plan| {
         let rows = Mutex::new(Vec::new());
         plan.scan((), all, |(): &mut (), (), _, row, w| {
             let got = w.lists.get(row.node).unwrap();
@@ -191,7 +191,7 @@ fn lists<S: Source>(source: &S) -> Vec<(u64, Vec<u32>)> {
         let mut scanned = rows.into_inner().unwrap();
         scanned.sort_unstable();
         let pushed = Mutex::new(Vec::new());
-        let every: Vec<_> = plan.all_nodes().collect();
+        let every: Vec<_> = (0..plan.nodes()).filter_map(|v| plan.node(v)).collect();
         plan.frontier(&every, |(): &mut (), row, _| {
             pushed
                 .lock()
@@ -436,7 +436,7 @@ fn hostile_predicates_keep_what_the_comparison_rules_say() {
     assert_eq!(counts(&around(Test::Eq(2_i64.into())), &g).unwrap().0, 1);
     // A null is never kept, whatever the test: node 1 is null.
     let valid = [0b1101_u8];
-    let column = Column {
+    let column = ColumnView {
         values: Values::F64(&g.score),
         valid: Some(&valid),
     };
@@ -467,7 +467,7 @@ fn hostile_definitions_are_refused() {
     refused(ViewSpec::new().nodes(Predicate::new(Values::F64(&g.score), Test::In(&[0]))));
     refused(ViewSpec::new().node_set(&[4]));
     refused(ViewSpec::new().node_set(&[u32::MAX]));
-    let column = Column {
+    let column = ColumnView {
         values: Values::F64(&g.value),
         valid: Some(&[0xFF]),
     };
@@ -593,7 +593,7 @@ fn a_view_holds_what_it_reserves() {
 /// Every whole-graph kernel runs on an empty view and on a view of one node.
 #[test]
 fn kernels_run_on_empty_and_tiny_views() {
-    use everygraph_engine::run::{self, Lanes};
+    use everygraph_engine::run::{self, KernelInput};
     let g = square();
     let csr = Raw::new(&g.offsets, &g.targets).unwrap();
     let memory = Memory::unlimited();
@@ -602,10 +602,10 @@ fn kernels_run_on_empty_and_tiny_views() {
             .node_set(set)
             .build(&csr, &memory, Settings::default())
             .unwrap();
-        Plan::with(f.view(), &memory, Settings::default(), |plan| {
+        EdgeMap::with(f.view(), &memory, Settings::default(), |plan| {
             for name in ["components", "kcore", "degrees"] {
                 let op = everygraph_engine::call(name, []).unwrap();
-                let out = run::run(&op, &Lanes::out(&plan, false), &memory).unwrap();
+                let out = run::run(&op, &KernelInput::out(&plan, false), &memory).unwrap();
                 assert_eq!(out.columns.len(), 1);
             }
         });

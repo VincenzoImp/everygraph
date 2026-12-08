@@ -72,7 +72,7 @@ use everygraph_core::{
     widen,
 };
 
-use crate::text::{Batch, Column, IdType, Ids, OnInvalid, Strings, TimeUnit, truncate};
+use crate::text::{Batch, ColumnSelector, IdType, Ids, OnInvalid, Strings, TimeUnit, truncate};
 use decode::{Cell, column_bytes, value_bytes};
 use meta::{Codec, Field, Footer, Leaf, Logical, Physical, Unit};
 use pages::{BINARY_PACKED, BYTE_ARRAY, ChunkPlan, INDICES, LENGTH_BYTE_ARRAY, PLAIN_VALUES};
@@ -83,17 +83,17 @@ use pages::{BINARY_PACKED, BYTE_ARRAY, ChunkPlan, INDICES, LENGTH_BYTE_ARRAY, PL
 pub struct ParquetOptions {
     /// The source column. Default: the column named `from` or `source` if the table has
     /// the pair `from`/`to` or `source`/`target`, else the first.
-    pub source: Option<Column>,
+    pub source: Option<ColumnSelector>,
     /// The target column. Default: `to` or `target` as for the source, else the second.
-    pub target: Option<Column>,
+    pub target: Option<ColumnSelector>,
     /// A weight column, read as a 64-bit float.
-    pub weight: Option<Column>,
+    pub weight: Option<ColumnSelector>,
     /// A time column.
-    pub time: Option<Column>,
+    pub time: Option<ColumnSelector>,
     /// An edge-type column, kept as bytes.
-    pub kind: Option<Column>,
+    pub kind: Option<ColumnSelector>,
     /// Other columns to keep, as bytes, in this order.
-    pub extra: Vec<Column>,
+    pub extra: Vec<ColumnSelector>,
     /// The unit of a time column that holds plain numbers.
     pub time_unit: TimeUnit,
     /// What to do with invalid rows.
@@ -746,7 +746,7 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
         let slots = self.footer.read.len();
         let mut columns = Vec::with_capacity(slots);
         for slot in 0..slots {
-            columns.push(decode::Column::new(
+            columns.push(decode::ChunkReader::new(
                 Arc::clone(&self.source),
                 self.footer.chunk(group, slot),
                 self.footer.leaf(slot),
@@ -836,7 +836,7 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
     /// this step; `grow` is told of the bytes of the room before it is taken.
     fn room_for_strings(
         &self,
-        columns: &[decode::Column<S>],
+        columns: &[decode::ChunkReader<S>],
         batch: &mut Batch,
         grow: &mut dyn FnMut(usize) -> Result<(), InsufficientBudget>,
     ) -> Result<(), ParquetError> {
@@ -862,7 +862,7 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
     /// `batch`, and counts the others. `next` holds a cursor per slot.
     fn rows(
         &self,
-        columns: &[decode::Column<S>],
+        columns: &[decode::ChunkReader<S>],
         (n, first): (usize, u64),
         next: &mut [usize],
         batch: &mut Batch,
@@ -1037,14 +1037,14 @@ fn select(
     options: &ParquetOptions,
 ) -> Result<((ParquetLayout, Plan), Vec<usize>), ParquetError> {
     let names = || fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
-    let find = |column: &Column| -> Result<usize, ParquetError> {
+    let find = |column: &ColumnSelector| -> Result<usize, ParquetError> {
         match column {
-            Column::Index(i) if *i < fields.len() => Ok(*i),
-            Column::Index(i) => Err(ParquetError::BeyondColumns {
+            ColumnSelector::Index(i) if *i < fields.len() => Ok(*i),
+            ColumnSelector::Index(i) => Err(ParquetError::BeyondColumns {
                 index: *i,
                 columns: fields.len(),
             }),
-            Column::Name(name) => fields
+            ColumnSelector::Name(name) => fields
                 .iter()
                 .position(|f| f.name == *name)
                 .or_else(|| {
@@ -1066,9 +1066,9 @@ fn select(
     let pair = [("from", "to"), ("source", "target")]
         .into_iter()
         .find_map(|(a, b)| named(a).zip(named(b)));
-    let pick = |column: &Option<Column>, paired: Option<usize>, index: usize| match column {
+    let pick = |column: &Option<ColumnSelector>, paired: Option<usize>, index: usize| match column {
         Some(c) => find(c),
-        None => paired.map_or_else(|| find(&Column::Index(index)), Ok),
+        None => paired.map_or_else(|| find(&ColumnSelector::Index(index)), Ok),
     };
     let source = pick(&options.source, pair.map(|p| p.0), 0)?;
     let target = pick(&options.target, pair.map(|p| p.1), 1)?;

@@ -10,12 +10,15 @@
 use everygraph_core::{AccessHint, NoDirect, SystemMemory};
 use serde_json::{Map, Value, json};
 
-use everygraph_kernels::operation::{Call, Literal, Rep, Stability, Times, Value as Arg};
+use everygraph_kernels::operation::{
+    Call, Literal, Representation, Stability, Times, Value as Arg,
+};
 use everygraph_kernels::result::regime_name;
 
 use super::{
-    Band, Cannot, Cause, Change, Estimate, Holder, Machine, Named, Note, Origin, Part, Parts, Plan,
-    ReadWhy, Refusal, Regime, Resident, Shortfall, Stage, Supply, Then, Tier, Way, When,
+    Band, Breakdown, CannotRun, Cause, Change, Estimate, Machine, NamedBudget, Origin, Part, Plan,
+    PlanHolder, ReadWhy, Refusal, RefusedAt, Regime, Resident, Shortfall, Stage, StillNeeds,
+    Supply, Tier, Way, WayNote,
 };
 use crate::represent;
 
@@ -85,11 +88,11 @@ pub(super) fn too_much(
 ) -> Refusal {
     let free = memory.available();
     let ways = vec![
-        Way::budget(free, Note::Free),
+        Way::budget(free, WayNote::Free),
         Way {
             change: Change::Default,
-            note: Note::Default(memory.default_budget(threads)),
-            then: Then::Nothing,
+            note: WayNote::Default(memory.default_budget(threads)),
+            then: StillNeeds::Nothing,
             needs_bytes: None,
         },
     ];
@@ -106,7 +109,7 @@ pub(super) fn too_much(
         None,
         machine,
         ways,
-        When::Before,
+        RefusedAt::Before,
     )
 }
 
@@ -120,7 +123,7 @@ impl Refusal {
         shortfall: Option<Shortfall>,
         machine_memory_bytes: Option<u64>,
         ways_forward: Vec<Way>,
-        when: When,
+        when: RefusedAt,
     ) -> Self {
         let mut refusal = Self {
             error,
@@ -146,25 +149,33 @@ impl Refusal {
             None,
             None,
             Vec::new(),
-            When::Before,
+            RefusedAt::Before,
         )
     }
 }
 
 /// An operation that this graph, or this version, cannot run, with the way forward its
 /// entry declares.
-pub(super) fn unsupported(call: &Call, cannot: Cannot) -> Refusal {
+pub(super) fn unsupported(call: &Call, cannot: CannotRun) -> Refusal {
     let ways = match cannot {
-        Cannot::Declared(u) if !u.instead.is_empty() => vec![Way {
+        CannotRun::Declared(u) if !u.instead.is_empty() => vec![Way {
             change: Change::Instead(u.instead),
-            note: Note::Gives(u.gives),
-            then: Then::Nothing,
+            note: WayNote::Gives(u.gives),
+            then: StillNeeds::Nothing,
             needs_bytes: None,
         }],
         _ => Vec::new(),
     };
     let (name, cause) = (call.name(), Cause::Cannot(cannot));
-    Refusal::new("Unsupported", name, cause, None, None, ways, When::Before)
+    Refusal::new(
+        "Unsupported",
+        name,
+        cause,
+        None,
+        None,
+        ways,
+        RefusedAt::Before,
+    )
 }
 
 /// The holders P-13 names of `stage`: its two largest, with `outside` the memory outside
@@ -174,7 +185,7 @@ pub(super) fn largest(stage: &Stage, outside: bool) -> Vec<Part> {
         .holders
         .split_last()
         .map_or((None, &[][..]), |(r, l)| (Some(r), l));
-    let mut largest: Vec<&Holder> = ledger.iter().collect();
+    let mut largest: Vec<&PlanHolder> = ledger.iter().collect();
     largest.sort_by_key(|h| std::cmp::Reverse(h.planned()));
     largest.truncate(2);
     largest.extend(reserve.filter(|_| outside));
@@ -208,24 +219,24 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
     let needs = if checkpoint { smallest } else { all };
     let mut ways = Vec::new();
     if !known {
-        let unbounded = Then::Unbounded(cost.unknown.map(|(name, _)| name));
-        ways.push(Way::budget(smallest, Note::Least(None)).then(unbounded));
+        let unbounded = StillNeeds::Unbounded(cost.unknown.map(|(name, _)| name));
+        ways.push(Way::budget(smallest, WayNote::Least(None)).then(unbounded));
     } else if !fits_machine(smallest) {
         ways.push(Way::machine(smallest));
     } else if rounded(smallest) == rounded(all) {
-        let note = Note::Smallest {
+        let note = WayNote::Smallest {
             counted: checkpoint,
             threads: None,
         };
         ways.push(Way::budget(smallest, note));
     } else {
-        let note = Note::Smallest {
+        let note = WayNote::Smallest {
             counted: checkpoint,
             threads: Some(least.threads.get()),
         };
         ways.push(Way::budget(smallest, note));
         if fits_machine(all) {
-            ways.push(Way::budget(all, Note::ForAll(full.threads.get())));
+            ways.push(Way::budget(all, WayNote::ForAll(full.threads.get())));
         }
     }
     for p in call.entry().params {
@@ -242,8 +253,8 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
         if needs <= full.budget {
             ways.push(Way {
                 change: Change::Lighter(p.name, value),
-                note: Note::Gives(note),
-                then: Then::Nothing,
+                note: WayNote::Gives(note),
+                then: StillNeeds::Nothing,
                 needs_bytes: Some(needs),
             });
         }
@@ -274,9 +285,9 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
         machine,
         ways,
         if checkpoint {
-            When::Checkpoint
+            RefusedAt::Checkpoint
         } else {
-            When::Before
+            RefusedAt::Before
         },
     )
 }
@@ -328,35 +339,35 @@ impl Way {
             }
         };
         let note = match self.note {
-            Note::None => kind("none", &[]),
-            Note::Free => kind("free", &[]),
-            Note::Default(b) => kind("default", &[("bytes", json!(b))]),
-            Note::Least(t) => kind(
+            WayNote::None => kind("none", &[]),
+            WayNote::Free => kind("free", &[]),
+            WayNote::Default(b) => kind("default", &[("bytes", json!(b))]),
+            WayNote::Least(t) => kind(
                 "least",
                 &t.map(|t| ("threads", json!(t)))
                     .into_iter()
                     .collect::<Vec<_>>(),
             ),
-            Note::LeastOnOne(b) => kind("least_on_one", &[("bytes", json!(b))]),
-            Note::LeastForAll(t) => kind("least_for_all", &[("threads", json!(t))]),
-            Note::Smallest { counted, threads } => {
+            WayNote::LeastOnOne(b) => kind("least_on_one", &[("bytes", json!(b))]),
+            WayNote::LeastForAll(t) => kind("least_for_all", &[("threads", json!(t))]),
+            WayNote::Smallest { counted, threads } => {
                 let mut keys = vec![("counted", json!(counted))];
                 keys.extend(threads.map(|t| ("threads", json!(t))));
                 kind("smallest", &keys)
             }
-            Note::SmallestOnOne(b) => kind("smallest_on_one", &[("bytes", json!(b))]),
-            Note::Works(t) => kind("works", &[("threads", json!(t))]),
-            Note::WorksOnOne(b) => kind("works_on_one", &[("bytes", json!(b))]),
-            Note::ForAll(t) => kind("for_all", &[("threads", json!(t))]),
-            Note::Gives(words) => kind("gives", &[("words", json!(words))]),
+            WayNote::SmallestOnOne(b) => kind("smallest_on_one", &[("bytes", json!(b))]),
+            WayNote::Works(t) => kind("works", &[("threads", json!(t))]),
+            WayNote::WorksOnOne(b) => kind("works_on_one", &[("bytes", json!(b))]),
+            WayNote::ForAll(t) => kind("for_all", &[("threads", json!(t))]),
+            WayNote::Gives(words) => kind("gives", &[("words", json!(words))]),
         };
         let mut way = json!({"change": change, "note": note});
         let then = match self.then {
-            Then::Nothing => None,
-            Then::Unbounded(holder) => Some(kind("unbounded", &[("holder", json!(holder))])),
-            Then::PerNode => Some(kind("per_node", &[])),
-            Then::InAdjacency => Some(kind("in_adjacency", &[])),
-            Then::Items => Some(kind("items", &[])),
+            StillNeeds::Nothing => None,
+            StillNeeds::Unbounded(holder) => Some(kind("unbounded", &[("holder", json!(holder))])),
+            StillNeeds::PerNode => Some(kind("per_node", &[])),
+            StillNeeds::InAdjacency => Some(kind("in_adjacency", &[])),
+            StillNeeds::Items => Some(kind("items", &[])),
         };
         if let Some(then) = then {
             way["then"] = then;
@@ -369,18 +380,18 @@ impl Way {
 }
 
 /// What a plan needs, in a document's `cause` (§ 6.1).
-fn parts_json(parts: &Parts) -> Value {
+fn parts_json(parts: &Breakdown) -> Value {
     match parts {
-        Parts::PerNode { bytes, with } => {
+        Breakdown::PerNode { bytes, with } => {
             let with = match with {
-                Some(Rep::Raw) => json!("raw"),
-                Some(Rep::Projection) => json!("projection"),
-                Some(Rep::InLists) => json!("in_lists"),
+                Some(Representation::Raw) => json!("raw"),
+                Some(Representation::Projection) => json!("projection"),
+                Some(Representation::InLists) => json!("in_lists"),
                 _ => Value::Null,
             };
             json!({"state_bytes": bytes, "with": with})
         }
-        Parts::Holders(holders) => {
+        Breakdown::Holders(holders) => {
             let holders: Vec<Value> = holders
                 .iter()
                 .map(|p| {
@@ -418,7 +429,7 @@ impl Refusal {
             put("budget_bytes", json!(s.budget_bytes));
             put("smallest_budget_bytes", json!(s.smallest_budget_bytes));
             // Absent, a refusal came before any work (M-5).
-            if self.when == When::Checkpoint {
+            if self.when == RefusedAt::Checkpoint {
                 put("when", json!("checkpoint"));
             }
             put(
@@ -429,7 +440,7 @@ impl Refusal {
         if self.error == "Unsupported" {
             put("operation", json!(self.operation));
             // An entry's reason is its own words; the planner's are the host's.
-            if let Cause::Cannot(Cannot::Declared(u)) = self.cause {
+            if let Cause::Cannot(CannotRun::Declared(u)) = self.cause {
                 put("reason", json!(u.reason));
             }
         }
@@ -454,9 +465,9 @@ impl Refusal {
                     }
                     if let Some(named) = s.named {
                         cause["named"] = json!(match named {
-                            Named::Exact => "exact",
-                            Named::OutAdjacency => "out_adjacency",
-                            Named::Identifiers => "identifiers",
+                            NamedBudget::Exact => "exact",
+                            NamedBudget::OutAdjacency => "out_adjacency",
+                            NamedBudget::Identifiers => "identifiers",
                         });
                     }
                     if let Some((words, lists)) = s.lists {
@@ -586,7 +597,7 @@ impl Plan {
         let grows: u64 = kernel
             .iter()
             .filter(|h| !h.per_node)
-            .map(Holder::planned)
+            .map(PlanHolder::planned)
             .sum();
         self.graph.kept || 2 * grows <= self.cost.kernel_bytes()
     }
@@ -611,24 +622,24 @@ impl Plan {
     /// and the rest; or where the state grows mostly with the entries or the threads, or
     /// the peak is after the run, where the state is free, the two largest holders of the
     /// peak with their counts, and the rest.
-    pub(super) fn parts(&self) -> Parts {
+    pub(super) fn parts(&self) -> Breakdown {
         let stage = self.peak_stage().map(|i| &self.stages[i]);
         if self.mostly_per_node() && stage.is_none_or(|s| s.name != super::RESULT) {
             let cost = &self.cost;
             let with = [
-                (Rep::Raw, cost.raw.planned()),
-                (Rep::Projection, cost.projection.planned()),
-                (Rep::InLists, cost.inn.planned()),
+                (Representation::Raw, cost.raw.planned()),
+                (Representation::Projection, cost.projection.planned()),
+                (Representation::InLists, cost.inn.planned()),
             ]
             .into_iter()
             .find(|&(_, bytes)| bytes > 0)
             .map(|(rep, _)| rep);
-            return Parts::PerNode {
+            return Breakdown::PerNode {
                 bytes: self.held_state(),
                 with,
             };
         }
-        Parts::Holders(stage.map_or_else(Vec::new, |s| largest(s, false)))
+        Breakdown::Holders(stage.map_or_else(Vec::new, |s| largest(s, false)))
     }
 
     fn steps(&self) -> Vec<Step> {
@@ -645,7 +656,7 @@ impl Plan {
             what: "keep per-node state",
             place: "memory",
             memory: Some(self.state_bytes()),
-            how: match cost.unknown {
+            how: match self.unbounded() {
                 Some((name, _)) => json!({"code": "unbounded", "holder": name}),
                 None if cost.more() > 0 => json!({
                     "code": "grows",
@@ -661,9 +672,13 @@ impl Plan {
             _ => Value::Null,
         };
         for (rep, bytes, supply) in [
-            (Rep::InLists, cost.inn.planned(), self.supplies.inn),
             (
-                Rep::Projection,
+                Representation::InLists,
+                cost.inn.planned(),
+                self.supplies.inn,
+            ),
+            (
+                Representation::Projection,
                 cost.projection.planned(),
                 self.supplies.projection,
             ),
@@ -685,7 +700,7 @@ impl Plan {
                 Supply::Held
             };
             steps.push(Step {
-                what: represent::built(Rep::Raw).step,
+                what: represent::built(Representation::Raw).step,
                 place: "memory",
                 memory: Some(cost.raw.planned()),
                 how: kept(Some(supply), "searches"),

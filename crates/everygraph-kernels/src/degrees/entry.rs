@@ -7,8 +7,9 @@ use everygraph_core::Memory;
 use super::{Loop, degrees};
 use crate::edge_map::{Error, Source};
 use crate::operation::{
-    Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Holder, Kernel, Lanes,
-    Needs, Output, Param, Pass, Rep, Returns, Schema, Shape, Sheet, Times, Use, Work,
+    Args, Bytes, Capabilities, Category, Column, ColumnSpec, Counts, Entry, Holder, Kernel,
+    KernelInput, Needs, Output, Param, Pass, Representation, ResultColumnType, Returns, Schema,
+    Shape, Times, Usage, Work,
 };
 
 static PARAMS: [Param; 1] = [Param::nodes(
@@ -18,7 +19,7 @@ static PARAMS: [Param; 1] = [Param::nodes(
 
 /// The degree of each node: the entries of its list, a kept loop counted twice on an
 /// undirected graph (`docs/spec/graph-semantics.md` § 3). On a directed one its in- and
-/// out-degree, and its degree in the undirected projection ([`Rep::Degrees`]); only the
+/// out-degree, and its degree in the undirected projection ([`Representation::Degrees`]); only the
 /// out-degree when the file has no in-adjacency. Its `nodes` select its rows.
 pub(crate) static ENTRY: Entry = Entry::new(
     "degrees",
@@ -31,28 +32,35 @@ pub(crate) static ENTRY: Entry = Entry::new(
 )
 .params(&PARAMS)
 .rows("nodes")
-.sheet(Sheet::STABLE)
+.sheet(Capabilities::STABLE)
 .needs(|_, _| {
     Ok(Needs::OUT
-        .with(Rep::InLists, Use::Reads)
-        .with(Rep::Degrees, Use::Reads))
+        .with(Representation::InLists, Usage::Reads)
+        .with(Representation::Degrees, Usage::Reads))
 });
 
 fn result(_: &Args, shape: Shape) -> Schema {
-    const OUT_DEGREE: ColumnSpec =
-        ColumnSpec::new("out_degree", ColumnType::U32, "the edges out of the node");
+    const OUT_DEGREE: ColumnSpec = ColumnSpec::new(
+        "out_degree",
+        ResultColumnType::U32,
+        "the edges out of the node",
+    );
     const UNDIRECTED: [ColumnSpec; 1] = [ColumnSpec::new(
         "degree",
-        ColumnType::U32,
+        ResultColumnType::U32,
         "the edges at the node, a kept loop counted twice",
     )];
     const OUT: [ColumnSpec; 1] = [OUT_DEGREE];
     const BOTH: [ColumnSpec; 3] = [
-        ColumnSpec::new("in_degree", ColumnType::U32, "the edges into the node"),
+        ColumnSpec::new(
+            "in_degree",
+            ResultColumnType::U32,
+            "the edges into the node",
+        ),
         OUT_DEGREE,
         ColumnSpec::new(
-            Rep::DEGREE,
-            ColumnType::U32,
+            Representation::DEGREE,
+            ResultColumnType::U32,
             "the neighbours of the node, in either direction",
         ),
     ];
@@ -94,7 +102,7 @@ impl Kernel for Degrees {
     fn run<S: Source>(
         &self,
         _: &Args,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         let own = if lanes.directed {

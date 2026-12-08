@@ -35,7 +35,7 @@ use everygraph_core::rng::{Purpose, below, draw};
 use everygraph_core::{Memory, MemoryError, MemoryKind, NodeArray, par, usize_of};
 
 use crate::edge_map::{
-    Error, Frontier, Node, NodeCells, NodeSet, Plan, Reduce, Row, Source, ix, one_segment,
+    EdgeMap, Error, Frontier, Node, NodeCells, NodeSet, Reduce, Row, Source, ix, one_segment,
     one_segment_mut,
 };
 use crate::traversal::{self, Bfs, UNREACHED};
@@ -267,8 +267,8 @@ impl Reduce for First {
 /// [`Error::Invalid`] if `inn` has another number of entries than `out`, so is not the
 /// in-lists of the same graph.
 pub fn scc<'g, S: Source>(
-    out: &Plan<'_, 'g, S>,
-    inn: &Plan<'_, 'g, S>,
+    out: &EdgeMap<'_, 'g, S>,
+    inn: &EdgeMap<'_, 'g, S>,
     memory: &Memory,
 ) -> Result<NodeArray<AtomicU32>, Error> {
     if inn.source().entries() != out.source().entries() {
@@ -375,7 +375,7 @@ pub fn scc<'g, S: Source>(
 /// The pairs (node, source) of the search from `sources` along the lists of `plan`,
 /// each inside the part of its source; at most `most` of them.
 fn reach<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     state: &State<'g>,
     sources: &[Node<'g>],
     most: u64,

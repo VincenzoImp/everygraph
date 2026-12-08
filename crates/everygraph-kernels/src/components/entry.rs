@@ -7,8 +7,9 @@ use everygraph_core::Memory;
 use super::{Numbered, WccOptions, number, wcc};
 use crate::edge_map::{Error, Source};
 use crate::operation::{
-    Args, Bytes, Category, Column, ColumnSpec, ColumnType, Counts, Entry, Fact, FactSpec, FactType,
-    Holder, Kernel, Lanes, Output, Pass, Returns, Schema, Sheet, Times, Work,
+    Args, Bytes, Capabilities, Category, Column, ColumnSpec, Counts, Entry, Fact, FactSpec,
+    FactType, Holder, Kernel, KernelInput, Output, Pass, ResultColumnType, Returns, Schema, Times,
+    Work,
 };
 
 /// The facts of a numbering of components, which the strong components share.
@@ -42,7 +43,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
     Returns::Fixed(
         Schema::nodes(&[ColumnSpec::new(
             "component",
-            ColumnType::U32,
+            ResultColumnType::U32,
             "the number of the node's component, from 0 by decreasing size",
         )])
         .facts(&FACTS),
@@ -50,7 +51,7 @@ pub(crate) static ENTRY: Entry = Entry::new(
     work,
     &Components,
 )
-.sheet(Sheet::STABLE);
+.sheet(Capabilities::STABLE);
 
 /// At numbering, the labels, the sizes by node and the numbers (4 bytes each), and the
 /// roots' offsets, two words per range of 2^14 nodes and one more (`components::number`),
@@ -87,7 +88,7 @@ impl Kernel for Components {
     fn run<S: Source>(
         &self,
         _: &Args,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         let options = WccOptions {

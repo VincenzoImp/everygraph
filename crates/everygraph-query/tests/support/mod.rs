@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use everygraph_core::{AccessHint, ByteSource, Memory, ReadError};
 use everygraph_io::FileSource;
 use everygraph_kernels::edge_map::{Compressed, Raw, Source};
-use everygraph_query::{Columns, Graph};
+use everygraph_query::{Columns, QueryGraph};
 
 /// What a pair carries: its events, the sum of their weights, the first and last time.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -232,11 +232,11 @@ impl Fixture {
     }
 
     /// The query graph over `out` and `inn`, with every column.
-    pub fn graph<'a, S: Source>(&'a self, out: &'a S, inn: Option<&'a S>) -> Graph<'a, S> {
+    pub fn graph<'a, S: Source>(&'a self, out: &'a S, inn: Option<&'a S>) -> QueryGraph<'a, S> {
         let g = if self.model.directed {
-            Graph::directed(out, inn).unwrap()
+            QueryGraph::directed(out, inn).unwrap()
         } else {
-            Graph::undirected(out)
+            QueryGraph::undirected(out)
         };
         let in_columns = self.inn.as_ref().map(Stored::columns).unwrap_or_default();
         g.with_columns(self.out.columns(), in_columns).unwrap()
@@ -246,7 +246,7 @@ impl Fixture {
 /// A query, run on any source.
 pub trait Query {
     type Out: PartialEq + Debug;
-    fn run<S: Source>(&self, g: &Graph<'_, S>) -> Self::Out;
+    fn run<S: Source>(&self, g: &QueryGraph<'_, S>) -> Self::Out;
 }
 
 /// `q` on every source of `f`; every answer must be the first one, which is returned.

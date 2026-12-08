@@ -2,22 +2,22 @@
 
 //! Derived representations (ADR 0032): what the engine builds from a graph file for a
 //! call that needs it, as `LAGraph` builds the cached properties of a matrix. Each
-//! representation the engine keeps ([`Rep`], declared beside the operations) has a
+//! representation the engine keeps ([`Representation`], declared beside the operations) has a
 //! [`Builder`] entry, with its counted work and whether it is exact, beside the code
 //! that builds it. The planner adds a builder to a plan when the call's needs ask for its
 //! representation and the file and the session do not have it; a session keeps what was
 //! built for later calls while it fits (`run::Session`).
 //!
-//! - [`Rep::Raw`]: the raw copy of the out-lists, decoded into the budget (ADR 0004).
-//! - [`Rep::InLists`]: the in-lists of a directed graph whose file does not hold them,
+//! - [`Representation::Raw`]: the raw copy of the out-lists, decoded into the budget (ADR 0004).
+//! - [`Representation::InLists`]: the in-lists of a directed graph whose file does not hold them,
 //!   transposed from its out-lists and encoded in memory as a graph file stores them.
-//! - [`Rep::Projection`]: the undirected projection of a directed graph, merged from its
+//! - [`Representation::Projection`]: the undirected projection of a directed graph, merged from its
 //!   out- and in-lists (`adjacency::merge`).
 //!
-//! The others are not kept, and have no builder: [`Rep::Degrees`], each node's degree in
+//! The others are not kept, and have no builder: [`Representation::Degrees`], each node's degree in
 //! the projection, which [`projection_degrees`] counts from both lists without building
 //! the projection (`adjacency::union_degrees`), a column of the call; and the weights of
-//! [`Rep::Events`] and [`Rep::Property`], read beside the lists.
+//! [`Representation::Events`] and [`Representation::Property`], read beside the lists.
 
 use everygraph_core::{
     MAX_SEGMENT_BYTES, Memory, MemoryError, MemoryKind, NodeArray, NodeId, Reservation,
@@ -27,9 +27,9 @@ use everygraph_format::adjacency::{
     union_degrees,
 };
 use everygraph_kernels::edge_map::{Error, Raw, one_segment, one_segment_mut};
-use everygraph_kernels::operation::Rep;
+use everygraph_kernels::operation::Representation;
 
-use crate::planner::{Graph, InLists};
+use crate::planner::{GraphFacts, InLists};
 
 /// The counted work of a build on a graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +48,7 @@ pub struct Built {
 #[derive(Clone, Copy, Debug)]
 pub struct Builder {
     /// What it builds.
-    pub rep: Rep,
+    pub rep: Representation,
     /// Its phase, as progress shows it.
     pub phase: &'static str,
     /// What it does, as `explain` writes it.
@@ -56,27 +56,27 @@ pub struct Builder {
     /// What it holds once built, as a holder of a plan names it.
     pub holds: &'static str,
     /// Its counted work on a graph, on `threads` threads, with the in-lists `inn`.
-    pub work: fn(&Graph, usize, InLists) -> Built,
+    pub work: fn(&GraphFacts, usize, InLists) -> Built,
 }
 
 /// Every builder, one per representation the engine keeps.
 const BUILDERS: [Builder; 3] = [
     Builder {
-        rep: Rep::Raw,
+        rep: Representation::Raw,
         phase: "decoding",
         step: "decode the edges into memory",
         holds: "raw copy of the edges",
         work: raw_work,
     },
     Builder {
-        rep: Rep::InLists,
+        rep: Representation::InLists,
         phase: "transposing",
         step: "transpose the edges into memory",
         holds: "edges turned around",
         work: in_lists_work,
     },
     Builder {
-        rep: Rep::Projection,
+        rep: Representation::Projection,
         phase: "merging",
         step: "merge both directions into memory",
         holds: "edges of both directions merged",
@@ -86,12 +86,12 @@ const BUILDERS: [Builder; 3] = [
 
 /// The builder of `rep`, if the engine builds and keeps it.
 #[must_use]
-pub fn builder(rep: Rep) -> Option<&'static Builder> {
+pub fn builder(rep: Representation) -> Option<&'static Builder> {
     BUILDERS.iter().find(|b| b.rep == rep)
 }
 
 /// The builder of a representation that has one.
-pub(crate) fn built(rep: Rep) -> &'static Builder {
+pub(crate) fn built(rep: Representation) -> &'static Builder {
     builder(rep).expect("the raw copy, the in-lists and the projection have builders")
 }
 
@@ -99,7 +99,7 @@ pub(crate) fn built(rep: Rep) -> &'static Builder {
 const MERGE_GRAIN: u64 = 1 << 12;
 
 /// The offsets and targets of the copy (`edge_map::Raw`).
-fn raw_work(g: &Graph, _: usize, _: InLists) -> Built {
+fn raw_work(g: &GraphFacts, _: usize, _: InLists) -> Built {
     let bytes = 8 * (u64::from(g.nodes) + 1) + 4 * g.entries;
     Built {
         held: bytes,
@@ -110,12 +110,12 @@ fn raw_work(g: &Graph, _: usize, _: InLists) -> Built {
 }
 
 /// The in-lists a file does not hold, before they are built: their size as the graph's
-/// statistics count it ([`Graph::in_size`]); where they do not, no list longer than the
+/// statistics count it ([`GraphFacts::in_size`]); where they do not, no list longer than the
 /// graph's nodes or entries, and records of at most
 /// [`record_bound`](everygraph_format::adjacency::record_bound) bytes, `⌈d/4⌉ + 4d` for
 /// a list of `d` entries.
 #[must_use]
-pub fn in_lists_bound(g: &Graph) -> InLists {
+pub fn in_lists_bound(g: &GraphFacts) -> InLists {
     let n = u64::from(g.nodes);
     g.in_size.unwrap_or(InLists {
         data_bytes: 4 * g.entries + g.entries.div_ceil(4) + n,
@@ -127,7 +127,7 @@ pub fn in_lists_bound(g: &Graph) -> InLists {
 /// lists of one index block decoded at a time (a block holds at most 2^16 entries or one
 /// list), then their encoding: the records' lengths (8 per node), the data part and the
 /// index; then the data part and the index, parsed beside its bytes.
-fn in_lists_work(g: &Graph, _: usize, inn: InLists) -> Built {
+fn in_lists_work(g: &GraphFacts, _: usize, inn: InLists) -> Built {
     let n = u64::from(g.nodes);
     let index = index_bytes_bound(n, g.entries, inn.data_bytes).unwrap_or(u64::MAX);
     let block = 4 * u64::from(g.max_degree).max(1 << 16);
@@ -150,9 +150,9 @@ fn in_lists_work(g: &Graph, _: usize, inn: InLists) -> Built {
 /// from an entry of the other list, at most 4 bytes where it took at least 1. So the
 /// projection's data is at most both data parts and 3 bytes a node.
 #[must_use]
-pub fn projection_graph(g: &Graph, inn: InLists) -> Graph {
+pub fn projection_graph(g: &GraphFacts, inn: InLists) -> GraphFacts {
     let n = u64::from(g.nodes);
-    Graph {
+    GraphFacts {
         entries: 2 * g.entries,
         data_bytes: g.data_bytes + inn.data_bytes + 3 * n,
         max_degree: g.max_degree.saturating_add(inn.max_degree),
@@ -169,7 +169,7 @@ pub fn projection_graph(g: &Graph, inn: InLists) -> Graph {
 /// The entry and byte offsets (16 per node), the data, the index while it is built, and
 /// a task's three lists on each thread; then the data, the index, and its parse beside
 /// it (`run::project`), which holds more than the merge where the index is most of it.
-fn projection_work(g: &Graph, threads: usize, inn: InLists) -> Built {
+fn projection_work(g: &GraphFacts, threads: usize, inn: InLists) -> Built {
     let n = u64::from(g.nodes);
     let both = projection_graph(g, inn);
     let index = index_bytes_bound(n, both.entries, both.data_bytes).unwrap_or(u64::MAX);
@@ -187,13 +187,13 @@ fn projection_work(g: &Graph, threads: usize, inn: InLists) -> Built {
 /// The buffers [`projection_degrees`] holds: a task's lists on each thread. The
 /// column is the call's.
 #[must_use]
-pub fn projection_degrees_buffers(g: &Graph, threads: usize, inn: InLists) -> u64 {
+pub fn projection_degrees_buffers(g: &GraphFacts, threads: usize, inn: InLists) -> u64 {
     union_buffers(g, threads, inn)
 }
 
 /// The most the tasks of a merge hold at once: per thread, both lists of a node and their
 /// union, with the decoders' slack (`adjacency/merge.rs`, `unions`).
-fn union_buffers(g: &Graph, threads: usize, inn: InLists) -> u64 {
+fn union_buffers(g: &GraphFacts, threads: usize, inn: InLists) -> u64 {
     let tasks = u64::from(g.nodes).div_ceil(MERGE_GRAIN).max(1);
     let lists = (u64::from(g.max_degree) + u64::from(inn.max_degree)) * 8 + 32;
     (threads as u64).min(tasks) * lists
@@ -202,7 +202,7 @@ fn union_buffers(g: &Graph, threads: usize, inn: InLists) -> u64 {
 /// Whether the in-lists of `g` can be built: their offsets and targets each in one
 /// segment, which only wasm32 limits (ADR 0002).
 #[must_use]
-pub fn transposable(g: &Graph) -> bool {
+pub fn transposable(g: &GraphFacts) -> bool {
     8 * (u64::from(g.nodes) + 1) <= MAX_SEGMENT_BYTES
         && g.entries.saturating_mul(4) <= MAX_SEGMENT_BYTES
 }

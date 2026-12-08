@@ -36,16 +36,16 @@ use everygraph_format::container::{Container, ContainerError, Entry, Writer};
 use everygraph_format::identity;
 
 use super::columns::{Copied, Item, Out, digest_bytes, outputs_of};
-use super::layout::{Costs, Holders, Layout, Work};
+use super::layout::{Costs, CutMemory, Holders, Layout};
 use super::lists::{
     Context, INDEX_BYTES, Names, batch_bytes, count, fill_cut, list_buffers, tuned, write_lists,
 };
 use super::needs::{BuildNeed, BuildNeeds, BuildStage};
 use super::rows::{BlockCounts, Ends, ItemCounts, Items};
 use super::{
-    BuildError, DICTIONARY_COPY, Duplicates, GraphOptions, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS,
-    ITEMS, OUT_DATA, OUT_EVENTS, OUT_INDEX, PROVENANCE, Phase, Progress, SelfLoops, TUNING, Tuning,
-    buffer, read_section, widen,
+    BuildError, BuildPhase, DICTIONARY_COPY, Duplicates, GraphOptions, IN_DATA, IN_EVENTS,
+    IN_INDEX, IN_STATS, ITEMS, OUT_DATA, OUT_EVENTS, OUT_INDEX, PROVENANCE, Progress, SelfLoops,
+    TUNING, Tuning, buffer, read_section, widen,
 };
 use crate::ids::Scratch;
 
@@ -854,7 +854,7 @@ impl Transposition<'_> {
         let reading = self
             .room(ledger, sets)
             .saturating_sub(INDEX_BYTES * u64::from(self.nodes));
-        let work = Work {
+        let work = CutMemory {
             reading,
             // The blocks in flight are given back before the lists are finished.
             after: reading + self.block * widen(sets),
@@ -1068,10 +1068,10 @@ where
         threads: threads.get(),
         progress,
     };
-    progress.begin(Phase::Building, None);
+    progress.begin(BuildPhase::Building, None);
     let ledger = memory.available();
     let (transposed, _) = transpose_into(&mut writer, &columns, &cx, ledger)?;
-    progress.end(Phase::Building, widen(transposed.buckets));
+    progress.end(BuildPhase::Building, widen(transposed.buckets));
     let added: Vec<String> = writer
         .entries()
         .filter(|e| e.name.starts_with("adjacency.in."))

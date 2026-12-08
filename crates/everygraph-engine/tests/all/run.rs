@@ -9,7 +9,7 @@
 use everygraph_core::{Memory, MemorySource, NodeArray};
 use everygraph_engine::call;
 use everygraph_engine::run::{
-    Call, Column, Lanes, Output, RunError, Table, Validity, key, run, store, stored,
+    Call, Column, KernelInput, Output, RunError, Table, Validity, key, run, store, stored,
 };
 use everygraph_fixtures::file;
 use everygraph_format::adjacency::encode;
@@ -17,12 +17,12 @@ use everygraph_format::columns::{Bits, ColumnSpec as StoredSpec, ColumnType as S
 use everygraph_format::container::{Container, ContainerError, Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_format::verify::{Depth, verify};
-use everygraph_kernels::edge_map::{Error, Plan, Raw, Settings, Source};
+use everygraph_kernels::edge_map::{EdgeMap, Error, Raw, Settings, Source};
 use everygraph_kernels::operation::{
-    Args, Category, Entry, Kernel, Lanes as KernelLanes, Regime, Returns, Shape, Value, Work,
+    Args, Category, Entry, Kernel, Regime, Returns, Shape, Value, Work,
 };
 use everygraph_kernels::result::{
-    ColumnSpec, ColumnType, Domain, Fact, RUN_FACTS, RunFacts, Schema, is_valid,
+    ColumnSpec, Domain, Fact, RUN_FACTS, ResultColumnType, RunFacts, Schema, is_valid,
 };
 
 fn values(table: &Table) -> &[u32] {
@@ -40,8 +40,8 @@ const UNDIRECTED: Shape = Shape {
 /// The result of `call` on the undirected lists `csr` of `n` nodes.
 fn computed(call: &Call, csr: &Raw<'_>, n: u32) -> Result<Table, RunError> {
     let memory = Memory::unlimited();
-    let output = Plan::with(csr, &memory, Settings::default(), |plan| {
-        run(call, &Lanes::out(&plan, false), &memory)
+    let output = EdgeMap::with(csr, &memory, Settings::default(), |plan| {
+        run(call, &KernelInput::out(&plan, false), &memory)
     })?;
     Ok(Table::new(call.result(UNDIRECTED), output, n)?)
 }
@@ -258,10 +258,10 @@ fn the_schema_before_the_run_is_the_schema_of_the_result() {
                 Raw::new(out.0, out.1).unwrap(),
                 Raw::new(inn.0, inn.1).unwrap(),
             );
-            let result = Plan::with_pair(&o, &i, &memory, Settings::default(), |o, i| {
-                let lanes = Lanes {
+            let result = EdgeMap::with_pair(&o, &i, &memory, Settings::default(), |o, i| {
+                let lanes = KernelInput {
                     inn: Some(&i),
-                    ..Lanes::out(&o, true)
+                    ..KernelInput::out(&o, true)
                 };
                 run(&call, &lanes, &memory)
             })
@@ -276,7 +276,7 @@ fn the_schema_before_the_run_is_the_schema_of_the_result() {
                     if !call
                         .needs(true)
                         .unwrap()
-                        .reads(everygraph_kernels::operation::Rep::Degrees) =>
+                        .reads(everygraph_kernels::operation::Representation::Degrees) =>
                 {
                     Table::new(call.result(shape), output, 4)
                         .unwrap_or_else(|e| panic!("{} directed: {e}", call.name()));
@@ -424,10 +424,10 @@ static MIXED: Entry = Entry::new(
     Category::Structure,
     "nullable columns",
     Returns::Fixed(Schema::nodes(&[
-        ColumnSpec::new("flag", ColumnType::Bool, "a flag").nullable(),
-        ColumnSpec::new("real", ColumnType::F64, "a real").nullable(),
-        ColumnSpec::new("count", ColumnType::U64, "a count").nullable(),
-        ColumnSpec::new("node", ColumnType::Node, "a node").nullable(),
+        ColumnSpec::new("flag", ResultColumnType::Bool, "a flag").nullable(),
+        ColumnSpec::new("real", ResultColumnType::F64, "a real").nullable(),
+        ColumnSpec::new("count", ResultColumnType::U64, "a count").nullable(),
+        ColumnSpec::new("node", ResultColumnType::Node, "a node").nullable(),
     ])),
     |_, _| Work {
         step: "mix",
@@ -444,7 +444,7 @@ impl Kernel for Mixed {
     fn run<S: Source>(
         &self,
         _: &Args,
-        lanes: &KernelLanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         let n = lanes.out.nodes() as usize;
@@ -606,10 +606,10 @@ fn a_result_is_kept_under_the_key_it_is_found_by() {
             directed: true,
             in_lists: true,
         };
-        let output = Plan::with_pair(&o, &i, &memory, Settings::default(), |o, i| {
-            let lanes = Lanes {
+        let output = EdgeMap::with_pair(&o, &i, &memory, Settings::default(), |o, i| {
+            let lanes = KernelInput {
                 inn: Some(&i),
-                ..Lanes::out(&o, true)
+                ..KernelInput::out(&o, true)
             };
             run(&op, &lanes, &memory)
         })

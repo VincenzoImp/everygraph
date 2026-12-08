@@ -31,14 +31,9 @@ KEPT = {
     "renumber": "m2-24-bp-ordering",
     # A constant of the map file's specification (docs/spec/egmap.md § 3.1).
     "TILE_PX": "specification",
-    # Only tests call these; f2-34-f0-close-leftovers (#612) deletes them or names
-    # a caller.
-    "unbounded": "follow-up of the F0 close",
-    "raw_bytes": "follow-up of the F0 close",
-    "is_clean": "follow-up of the F0 close",
-    "into_source": "follow-up of the F0 close",
-    "all_nodes": "follow-up of the F0 close",
-    "with_columns": "follow-up of the F0 close",
+    # The point-query API of docs/api-sketch.md; the query crate has no product caller
+    # until f2-07-expose-kernels wires it.
+    "with_columns": "f2-07-expose-kernels",
 }
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 

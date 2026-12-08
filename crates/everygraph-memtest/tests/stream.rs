@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use everygraph_core::{Budget, Memory, MemorySource, NodeArray};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
-use everygraph_kernels::edge_map::{Compressed, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Settings, Source};
 use everygraph_memtest::counting::{self, Counting};
 use everygraph_memtest::probe::alone;
 
@@ -62,12 +62,12 @@ fn kernels<S: Source>(source: &S, memory: &Memory, settings: Settings) -> [u64; 
     use everygraph_kernels::components::{WccOptions, wcc};
     use everygraph_kernels::degrees::{Loop, degrees};
     use everygraph_kernels::kcore::kcore;
-    use everygraph_kernels::pagerank::{self, Graph, PageRank};
+    use everygraph_kernels::pagerank::{self, PageRank, PullLists};
     use everygraph_kernels::traversal::{Bfs, bfs};
     let load = |a: &NodeArray<AtomicU32>| hash(a.iter().map(|x| x.load(Relaxed)));
-    Plan::with(source, memory, settings, |plan| {
+    EdgeMap::with(source, memory, settings, |plan| {
         let s = pagerank::strength(&plan, None, false, memory).unwrap();
-        let g = Graph {
+        let g = PullLists {
             lists: &plan,
             weights: None,
             directed: false,
@@ -104,7 +104,10 @@ fn kernels_on_a_stream_hold_no_more_heap_than_they_reserve() {
     let encoded = encode(&offsets, &targets).unwrap();
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    let data = Faulty::new(MemorySource::new(&encoded.data[..]), faults::Plan::NONE);
+    let data = Faulty::new(
+        MemorySource::new(&encoded.data[..]),
+        faults::FaultPlan::NONE,
+    );
     let streamed = Compressed::streamed(&index, &data, 0).unwrap();
     let limit = encoded.data.len() as u64 / 2;
     let budget = Arc::new(Budget::new(limit));

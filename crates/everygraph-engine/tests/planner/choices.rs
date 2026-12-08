@@ -34,7 +34,7 @@ fn the_smallest_budget_is_the_one_of_the_fewest_threads() {
     assert_eq!(shortfall.smallest_budget_bytes, Some(one));
     assert_eq!(shortfall.needs_bytes, all);
     assert_eq!(shortfall.threads, chosen.get());
-    let ways: Vec<(Change, Note, Option<u64>)> = r
+    let ways: Vec<(Change, WayNote, Option<u64>)> = r
         .ways_forward
         .iter()
         .map(|w| (w.change, w.note, w.needs_bytes))
@@ -43,7 +43,7 @@ fn the_smallest_budget_is_the_one_of_the_fewest_threads() {
         memory: Some(memory),
         threads: None,
     };
-    let smallest = Note::Smallest {
+    let smallest = WayNote::Smallest {
         counted: false,
         threads: Some(1),
     };
@@ -51,7 +51,7 @@ fn the_smallest_budget_is_the_one_of_the_fewest_threads() {
         ways,
         [
             (budget(one), smallest, Some(one)),
-            (budget(all), Note::ForAll(chosen.get()), Some(all)),
+            (budget(all), WayNote::ForAll(chosen.get()), Some(all)),
         ]
     );
     assert_ne!(planner::rounded(one), planner::rounded(all));
@@ -61,14 +61,14 @@ fn the_smallest_budget_is_the_one_of_the_fewest_threads() {
         ..Force::default()
     };
     let r = planner::plan(&op, &s.graph(), &machine(), &request(1, forced)).unwrap();
-    let notes: Vec<Note> = r
+    let notes: Vec<WayNote> = r
         .refusal()
         .unwrap()
         .ways_forward
         .iter()
         .map(|w| w.note)
         .collect();
-    let smallest = Note::Smallest {
+    let smallest = WayNote::Smallest {
         counted: false,
         threads: None,
     };
@@ -154,7 +154,7 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
                 memory: Some(memory),
                 ..machine()
             };
-            let graph = Graph {
+            let graph = GraphFacts {
                 stored: cached.map(|cached| planner::Stored {
                     cached: Some(cached),
                     direct: Ok(()),
@@ -300,7 +300,7 @@ fn without_a_memory_figure_the_default_budget_is_the_smallest_that_fits() {
             assert!(!below.fits(), "{below:?}");
         }
         // The same graph, never written: in memory within the same kind of budget.
-        let unwritten = Graph {
+        let unwritten = GraphFacts {
             stored: None,
             ..s.graph()
         };
@@ -700,7 +700,7 @@ fn at_the_default_budget_a_cold_graph_the_page_cache_can_hold_is_in_memory() {
             memory: Some(SystemMemory::new(1 << 40, available, None, None)),
             ..machine()
         };
-        let graph = Graph {
+        let graph = GraphFacts {
             stored: stored(cached),
             ..g.clone()
         };
@@ -746,7 +746,7 @@ fn what_a_caller_takes_after_the_run_is_a_stage_of_its_own() {
     };
     let held = s.graph().held;
     let plan = |after: u64, beside: u64, budget: u64| {
-        let graph = Graph {
+        let graph = GraphFacts {
             held: held + beside,
             ..s.graph()
         };
@@ -793,7 +793,7 @@ fn what_a_caller_takes_after_the_run_is_a_stage_of_its_own() {
     let smallest = after.peak_bytes();
     let refused = plan(rows, 0, smallest - 1);
     let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
-    let Some(planner::Parts::Holders(parts)) = &shortfall.parts else {
+    let Some(planner::Breakdown::Holders(parts)) = &shortfall.parts else {
         panic!("{shortfall:?}");
     };
     let parts: Vec<(&str, u64)> = parts.iter().map(|p| (p.name, p.bytes)).collect();
@@ -848,7 +848,7 @@ fn what_a_caller_takes_after_the_run_is_a_stage_of_its_own() {
     );
     let bytes = |stage: &Stage| {
         let holder = stage.holders.iter().find(|h| h.name == turned);
-        holder.map(planner::Holder::planned)
+        holder.map(planner::PlanHolder::planned)
     };
     assert!(bytes(last) == bytes(run) && bytes(last) > Some(0));
 }
@@ -858,20 +858,23 @@ fn what_a_caller_takes_after_the_run_is_a_stage_of_its_own() {
 /// tier and so said `in_memory` of a cold stored graph.)
 #[test]
 fn a_kept_result_reads_no_raw_copy() {
-    let g = Graph {
+    let g = GraphFacts {
         kept: true,
         ..counted_graph(3000, 5998, 2, false, false)
     };
     let ask = Request {
         held: vec![planner::Held {
-            rep: Rep::Raw,
+            rep: Representation::Raw,
             bytes: 48_000,
             usable: true,
         }],
         ..request(18_902_300, Force::default())
     };
     let p = planner::plan(&search(0, None, "out"), &g, &machine(), &ask).unwrap();
-    assert_eq!((p.tier(), p.drops(Rep::Raw)), (Tier::Compressed, true));
+    assert_eq!(
+        (p.tier(), p.drops(Representation::Raw)),
+        (Tier::Compressed, true)
+    );
 }
 
 /// A materialized view holds an offset of eight bytes for each node and one more, and

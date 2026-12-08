@@ -59,9 +59,9 @@ use everygraph_core::{ByteSource, Memory, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, IndexBuilder, append_record};
 use everygraph_io::{FileSource, MmapSource};
 use everygraph_kernels::components::{WccOptions, wcc};
-use everygraph_kernels::edge_map::{Compressed, Plan, Raw, Settings, Source};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Raw, Settings, Source};
 use everygraph_kernels::kcore::kcore;
-use everygraph_kernels::pagerank::{Eigenvector, Graph, PageRank, Real, eigenvector, strength};
+use everygraph_kernels::pagerank::{Eigenvector, PageRank, PullLists, Real, eigenvector, strength};
 use everygraph_kernels::proof;
 use everygraph_kernels::scc::scc;
 use everygraph_kernels::sssp::{Sssp, delta, sssp};
@@ -129,13 +129,13 @@ static READS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
 /// hash and summary.
 fn time<S: Source>(source: &S, a: &Args, settings: Settings) -> (Vec<f64>, u64, String) {
     let memory = Memory::unlimited();
-    Plan::with(source, &memory, settings, |plan| {
+    EdgeMap::with(source, &memory, settings, |plan| {
         time_plan(&plan, a, &memory)
     })
 }
 
 fn time_plan<S: Source>(
-    plan: &Plan<'_, '_, S>,
+    plan: &EdgeMap<'_, '_, S>,
     a: &Args,
     memory: &Memory,
 ) -> (Vec<f64>, u64, String) {
@@ -297,7 +297,7 @@ fn time_plan<S: Source>(
 fn time_pair<S: Source>(out: &S, inn: &S, a: &Args, settings: Settings) -> (Vec<f64>, u64, String) {
     let memory = Memory::unlimited();
     let reps: usize = a.get("reps").map_or(3, |s| s.parse().expect("--reps"));
-    Plan::with_pair(out, inn, &memory, settings, |po, pi| {
+    EdgeMap::with_pair(out, inn, &memory, settings, |po, pi| {
         let mut secs = Vec::new();
         let mut labels = Vec::new();
         for _ in 0..reps {
@@ -461,8 +461,8 @@ fn strong(
 }
 
 /// The graph as `PageRank` pulls it: the benchmark graphs are undirected.
-fn graph<'p, 's, 'g, S: Source>(plan: &'p Plan<'s, 'g, S>) -> Graph<'p, 's, 'g, S> {
-    Graph {
+fn graph<'p, 's, 'g, S: Source>(plan: &'p EdgeMap<'s, 'g, S>) -> PullLists<'p, 's, 'g, S> {
+    PullLists {
         lists: plan,
         weights: None,
         directed: false,
@@ -470,7 +470,7 @@ fn graph<'p, 's, 'g, S: Source>(plan: &'p Plan<'s, 'g, S>) -> Graph<'p, 's, 'g, 
 }
 
 /// `iters` iterations of `PageRank` at damping 0.85, as the lab runs it.
-fn pagerank<S: Source, F: Real>(plan: &Plan<'_, '_, S>, memory: &Memory, iters: u32) -> Vec<F> {
+fn pagerank<S: Source, F: Real>(plan: &EdgeMap<'_, '_, S>, memory: &Memory, iters: u32) -> Vec<F> {
     let s = strength(plan, None, false, memory).expect("strength");
     let p = PageRank {
         tol: 0.0,

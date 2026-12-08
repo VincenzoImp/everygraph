@@ -9,9 +9,9 @@
 //!
 //! - what the operation is: its name, its version, its [`Category`], its [`Param`]eters
 //!   with their types and ranges, and its result columns ([`Schema`]);
-//! - what it can do: its capability [`Sheet`];
+//! - what it can do: its capability [`Capabilities`];
 //! - what it reads of a graph besides its out-lists ([`Needs`]): a set of
-//!   representations ([`Rep`]), each with how it is used ([`Use`]). The engine builds
+//!   representations ([`Representation`]), each with how it is used ([`Usage`]). The engine builds
 //!   what the file lacks;
 //! - what it costs ([`Work`]): the bytes each [`Holder`] of its state needs at the least
 //!   and can reach, per node, per entry and per worker, whether it works in less, and its
@@ -25,7 +25,7 @@
 //! anything plans or runs it ([`Entry::call`]). A kernel reads a value by an [`Arg`],
 //! which is checked against the parameters when the crate compiles.
 //!
-//! The types of a call ([`Call`], [`Lanes`]) are here too, and those of its result
+//! The types of a call ([`Call`], [`KernelInput`]) are here too, and those of its result
 //! ([`crate::result`]), so that every crate of algorithms declares its operations
 //! without depending on the engine.
 
@@ -36,7 +36,7 @@ use std::ops::Range as Span;
 use everygraph_core::{InsufficientBudget, Memory, NodeArray};
 
 use crate::edge_map::{
-    Compressed, Error, PART_ENTRIES, Plan, Raw, Settings, Source, View, WAVE, Work as Done,
+    Compressed, EdgeMap, Error, PART_ENTRIES, Raw, Settings, Source, Traversed as Done, View, WAVE,
 };
 
 // ---- Parameters ---------------------------------------------------------------------
@@ -82,7 +82,7 @@ pub enum Type {
     /// [`Value::Choice`], one of these.
     Choice(&'static [&'static str]),
     /// [`Value::Text`]: the name of an edge property of the graph, whose values the call
-    /// reads as one weight per entry ([`Rep::Property`]).
+    /// reads as one weight per entry ([`Representation::Property`]).
     Property,
 }
 
@@ -697,7 +697,7 @@ pub const DETERMINISTIC: &str = "deterministic";
 
 /// What an operation can do, whatever its parameters.
 #[derive(Clone, Copy, Debug)]
-pub struct Sheet {
+pub struct Capabilities {
     /// The same bits at any thread count, chunking and source (DESIGN D14), for every
     /// call that does not set its flag [`DETERMINISTIC`] to false.
     pub deterministic: bool,
@@ -707,7 +707,7 @@ pub struct Sheet {
     pub stability: Stability,
 }
 
-impl Sheet {
+impl Capabilities {
     /// Deterministic, in every regime, and stable.
     pub const STABLE: Self = Self {
         deterministic: true,
@@ -727,7 +727,7 @@ impl Sheet {
 /// A representation of a graph that a call reads besides its out-lists. The engine
 /// provides it from the file, from what the session keeps, or by building it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rep {
+pub enum Representation {
     /// A raw copy of the out-lists, decoded into the budget (ADR 0004).
     Raw,
     /// The in-lists of a directed graph.
@@ -737,16 +737,16 @@ pub enum Rep {
     Projection,
     /// Each node's degree in the undirected projection of a directed graph, counted from
     /// both lists without merging them. The engine adds it to the result as the column
-    /// [`Rep::DEGREE`].
+    /// [`Representation::DEGREE`].
     Degrees,
-    /// The events of each entry, when a pair repeats: [`Lanes::weights`].
+    /// The events of each entry, when a pair repeats: [`KernelInput::weights`].
     Events,
     /// The values of the edge property that the call's [`Type::Property`] parameter
-    /// names: [`Lanes::weights`].
+    /// names: [`KernelInput::weights`].
     Property,
 }
 
-impl Rep {
+impl Representation {
     /// Every representation.
     pub const ALL: [Self; 6] = [
         Self::Raw,
@@ -757,14 +757,14 @@ impl Rep {
         Self::Property,
     ];
 
-    /// The column of [`Rep::Degrees`] (`docs/spec/graph-semantics.md` § 9: `degree` of a
-    /// directed graph).
+    /// The column of [`Representation::Degrees`] (`docs/spec/graph-semantics.md` § 9:
+    /// `degree` of a directed graph).
     pub const DEGREE: &'static str = "degree";
 }
 
 /// How a call uses a representation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Use {
+pub enum Usage {
     /// It never reads it.
     Never,
     /// It reads it when the file or the session has it, and gives the same result
@@ -788,17 +788,17 @@ pub struct Unsupported {
     pub gives: &'static str,
 }
 
-/// What a call reads of a graph besides its out-lists: how it uses each [`Rep`].
+/// What a call reads of a graph besides its out-lists: how it uses each [`Representation`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Needs([Use; Rep::ALL.len()]);
+pub struct Needs([Usage; Representation::ALL.len()]);
 
 impl Needs {
     /// The out-lists alone.
-    pub const OUT: Self = Self([Use::Never; Rep::ALL.len()]);
+    pub const OUT: Self = Self([Usage::Never; Representation::ALL.len()]);
 
     /// The same, using `rep` as `how` says.
     #[must_use]
-    pub const fn with(self, rep: Rep, how: Use) -> Self {
+    pub const fn with(self, rep: Representation, how: Usage) -> Self {
         let mut uses = self.0;
         uses[rep as usize] = how;
         Self(uses)
@@ -806,34 +806,38 @@ impl Needs {
 
     /// How it uses `rep`.
     #[must_use]
-    pub const fn get(&self, rep: Rep) -> Use {
+    pub const fn get(&self, rep: Representation) -> Usage {
         self.0[rep as usize]
     }
 
     /// Whether it reads `rep` at all.
     #[must_use]
-    pub const fn reads(&self, rep: Rep) -> bool {
-        !matches!(self.get(rep), Use::Never)
+    pub const fn reads(&self, rep: Representation) -> bool {
+        !matches!(self.get(rep), Usage::Never)
     }
 
     /// Whether a run on a directed graph reads its in-lists, or the projection made with
     /// them, when the graph has them.
     #[must_use]
     pub fn reads_in(&self) -> bool {
-        self.reads(Rep::Projection) || matches!(self.get(Rep::InLists), Use::Reads | Use::Needs)
+        self.reads(Representation::Projection)
+            || matches!(
+                self.get(Representation::InLists),
+                Usage::Reads | Usage::Needs
+            )
     }
 
     /// Whether a run on a directed graph cannot do without its in-lists.
     #[must_use]
     pub fn requires_in(&self) -> bool {
-        self.reads(Rep::Projection) || self.get(Rep::InLists) == Use::Needs
+        self.reads(Representation::Projection) || self.get(Representation::InLists) == Usage::Needs
     }
 }
 
 // ---- Its result -----------------------------------------------------------------------
 
 pub use crate::result::{
-    Column, ColumnSpec, ColumnType, Domain, Fact, FactSpec, FactType, Output, Schema,
+    Column, ColumnSpec, Domain, Fact, FactSpec, FactType, Output, ResultColumnType, Schema,
 };
 
 /// The graph a call's result and needs depend on.
@@ -893,7 +897,7 @@ impl Counts {
         }
     }
 
-    /// What `Plan::push_set` holds for the long lists of a round: their list, a node for
+    /// What `EdgeMap::push_set` holds for the long lists of a round: their list, a node for
     /// each list of more than `PART_ENTRIES` entries; and for one wave, their copy (no
     /// more entries than the longest list, or `WAVE`), and a range and a result per part.
     #[must_use]
@@ -1244,14 +1248,14 @@ impl Work {
 
 /// The lists a kernel reads, by plans of one brand: the out-lists, and the in-lists of a
 /// directed graph when the call reads them; with one weight per entry of each, when the
-/// call reads [`Rep::Events`] or [`Rep::Property`]; the settings the plans were made
-/// with; and the checkpoint of the run.
+/// call reads [`Representation::Events`] or [`Representation::Property`]; the settings the
+/// plans were made with; and the checkpoint of the run.
 #[derive(Clone, Copy, Debug)]
-pub struct Lanes<'p, 's, 'g, S: Source> {
+pub struct KernelInput<'p, 's, 'g, S: Source> {
     /// The out-lists; the lists of an undirected graph.
-    pub out: &'p Plan<'s, 'g, S>,
+    pub out: &'p EdgeMap<'s, 'g, S>,
     /// The in-lists of a directed graph.
-    pub inn: Option<&'p Plan<'s, 'g, S>>,
+    pub inn: Option<&'p EdgeMap<'s, 'g, S>>,
     /// Whether the graph is directed.
     pub directed: bool,
     /// The weight of each entry of `out` and of `inn`: its events, or its value of the
@@ -1306,11 +1310,11 @@ impl Checkpoint for Unplanned {
     }
 }
 
-impl<'p, 's, 'g, S: Source> Lanes<'p, 's, 'g, S> {
+impl<'p, 's, 'g, S: Source> KernelInput<'p, 's, 'g, S> {
     /// The out-lists `out` of a graph that is `directed` or not, alone, made with the
     /// default settings.
     #[must_use]
-    pub fn out(out: &'p Plan<'s, 'g, S>, directed: bool) -> Self {
+    pub fn out(out: &'p EdgeMap<'s, 'g, S>, directed: bool) -> Self {
         Self {
             out,
             inn: None,
@@ -1353,14 +1357,14 @@ pub trait Kernel: Sync {
     fn run<S: Source>(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error>;
 }
 
 /// A [`Kernel`] for each source the engine reads, so that an entry holds its kernel as a
 /// value. Every kernel has it.
-pub trait Run: Sync {
+pub trait KernelRunner: Sync {
     /// [`Kernel::run`] on raw arrays.
     ///
     /// # Errors
@@ -1369,7 +1373,7 @@ pub trait Run: Sync {
     fn raw(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, Raw<'_>>,
+        lanes: &KernelInput<'_, '_, '_, Raw<'_>>,
         memory: &Memory,
     ) -> Result<Output, Error>;
 
@@ -1381,7 +1385,7 @@ pub trait Run: Sync {
     fn compressed(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, Compressed<'_>>,
+        lanes: &KernelInput<'_, '_, '_, Compressed<'_>>,
         memory: &Memory,
     ) -> Result<Output, Error>;
 
@@ -1393,7 +1397,7 @@ pub trait Run: Sync {
     fn raw_view(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, View<'_, Raw<'_>>>,
+        lanes: &KernelInput<'_, '_, '_, View<'_, Raw<'_>>>,
         memory: &Memory,
     ) -> Result<Output, Error>;
 
@@ -1405,16 +1409,16 @@ pub trait Run: Sync {
     fn compressed_view(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, View<'_, Compressed<'_>>>,
+        lanes: &KernelInput<'_, '_, '_, View<'_, Compressed<'_>>>,
         memory: &Memory,
     ) -> Result<Output, Error>;
 }
 
-impl<K: Kernel> Run for K {
+impl<K: Kernel> KernelRunner for K {
     fn raw(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, Raw<'_>>,
+        lanes: &KernelInput<'_, '_, '_, Raw<'_>>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         self.run(args, lanes, memory)
@@ -1423,7 +1427,7 @@ impl<K: Kernel> Run for K {
     fn compressed(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, Compressed<'_>>,
+        lanes: &KernelInput<'_, '_, '_, Compressed<'_>>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         self.run(args, lanes, memory)
@@ -1432,7 +1436,7 @@ impl<K: Kernel> Run for K {
     fn raw_view(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, View<'_, Raw<'_>>>,
+        lanes: &KernelInput<'_, '_, '_, View<'_, Raw<'_>>>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         self.run(args, lanes, memory)
@@ -1441,7 +1445,7 @@ impl<K: Kernel> Run for K {
     fn compressed_view(
         &self,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, View<'_, Compressed<'_>>>,
+        lanes: &KernelInput<'_, '_, '_, View<'_, Compressed<'_>>>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         self.run(args, lanes, memory)
@@ -1456,17 +1460,17 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A source an entry's kernel runs on: one of the methods of [`Run`].
-pub trait Lists: Source + Sized + sealed::Sealed {
+/// A source an entry's kernel runs on: one of the methods of [`KernelRunner`].
+pub trait KernelSource: Source + Sized + sealed::Sealed {
     /// `kernel` on `lanes`.
     ///
     /// # Errors
     ///
     /// The kernel's.
     fn run(
-        kernel: &dyn Run,
+        kernel: &dyn KernelRunner,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, Self>,
+        lanes: &KernelInput<'_, '_, '_, Self>,
         memory: &Memory,
     ) -> Result<Output, Error>;
 }
@@ -1476,44 +1480,44 @@ impl sealed::Sealed for Compressed<'_> {}
 impl sealed::Sealed for View<'_, Raw<'_>> {}
 impl sealed::Sealed for View<'_, Compressed<'_>> {}
 
-impl Lists for Raw<'_> {
+impl KernelSource for Raw<'_> {
     fn run(
-        kernel: &dyn Run,
+        kernel: &dyn KernelRunner,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, Self>,
+        lanes: &KernelInput<'_, '_, '_, Self>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         kernel.raw(args, lanes, memory)
     }
 }
 
-impl Lists for Compressed<'_> {
+impl KernelSource for Compressed<'_> {
     fn run(
-        kernel: &dyn Run,
+        kernel: &dyn KernelRunner,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, Self>,
+        lanes: &KernelInput<'_, '_, '_, Self>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         kernel.compressed(args, lanes, memory)
     }
 }
 
-impl Lists for View<'_, Raw<'_>> {
+impl KernelSource for View<'_, Raw<'_>> {
     fn run(
-        kernel: &dyn Run,
+        kernel: &dyn KernelRunner,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, Self>,
+        lanes: &KernelInput<'_, '_, '_, Self>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         kernel.raw_view(args, lanes, memory)
     }
 }
 
-impl Lists for View<'_, Compressed<'_>> {
+impl KernelSource for View<'_, Compressed<'_>> {
     fn run(
-        kernel: &dyn Run,
+        kernel: &dyn KernelRunner,
         args: &Args,
-        lanes: &Lanes<'_, '_, '_, Self>,
+        lanes: &KernelInput<'_, '_, '_, Self>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         kernel.compressed_view(args, lanes, memory)
@@ -1541,7 +1545,7 @@ pub struct Entry {
     /// Its parameters, in the order a key and a plan list them.
     pub params: &'static [Param],
     /// What it can do.
-    pub sheet: Sheet,
+    pub sheet: Capabilities,
     /// Its result.
     pub returns: Returns,
     /// What it reads of a graph that is directed or not; the reason it cannot run on it.
@@ -1559,7 +1563,7 @@ pub struct Entry {
     /// is not in the key of a stored result.
     pub rows: Option<&'static str>,
     /// Its kernel.
-    pub kernel: &'static dyn Run,
+    pub kernel: &'static dyn KernelRunner,
 }
 
 impl fmt::Debug for Entry {
@@ -1582,7 +1586,7 @@ impl Entry {
         doc: &'static str,
         returns: Returns,
         work: fn(&Args, &Counts) -> Work,
-        kernel: &'static dyn Run,
+        kernel: &'static dyn KernelRunner,
     ) -> Self {
         Self {
             name,
@@ -1591,7 +1595,7 @@ impl Entry {
             doc,
             category,
             params: &[],
-            sheet: Sheet::EXPERIMENTAL,
+            sheet: Capabilities::EXPERIMENTAL,
             returns,
             needs: |_, _| Ok(Needs::OUT),
             work,
@@ -1609,7 +1613,7 @@ impl Entry {
 
     /// The same, with `sheet`.
     #[must_use]
-    pub const fn sheet(self, sheet: Sheet) -> Self {
+    pub const fn sheet(self, sheet: Capabilities) -> Self {
         Self { sheet, ..self }
     }
 
@@ -1848,9 +1852,9 @@ impl Call {
     /// # Errors
     ///
     /// The kernel's.
-    pub fn run<S: Lists>(
+    pub fn run<S: KernelSource>(
         &self,
-        lanes: &Lanes<'_, '_, '_, S>,
+        lanes: &KernelInput<'_, '_, '_, S>,
         memory: &Memory,
     ) -> Result<Output, Error> {
         S::run(self.entry.kernel, &self.args, lanes, memory)

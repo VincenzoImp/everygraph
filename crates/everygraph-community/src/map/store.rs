@@ -13,10 +13,10 @@ use everygraph_format::adjacency::{
 use everygraph_format::container::{
     ContainerError, GraphIdentity, Kind as Section, Provenance, ResultKey, Writer,
 };
-use everygraph_kernels::edge_map::{Error, Plan, Settings, Source};
+use everygraph_kernels::edge_map::{EdgeMap, Error, Settings, Source};
 
 use super::{Children, Kind, MapOptions, MapTree, SuperLevel};
-use crate::aggregate::{Members, Parts, Quotient, ix, quotient};
+use crate::aggregate::{DenseRef, Members, Quotient, ix, quotient};
 use crate::array::{GRAIN, Whole, array};
 use crate::hierarchy::{HierarchyError, leiden_key};
 use crate::level::{Strengths, Weights};
@@ -175,9 +175,9 @@ fn stage<S: Source>(
     memory: &Memory,
     settings: Settings,
     w: Weights<'_>,
-    parts: Parts<'_>,
+    parts: DenseRef<'_>,
 ) -> Result<(Quotient, Strengths), Error> {
-    Plan::with(source, memory, settings, |plan| {
+    EdgeMap::with(source, memory, settings, |plan| {
         let members = Members::new(memory, parts)?;
         quotient(&plan, memory, w, parts, &members, &Tables::new(memory))
     })
@@ -207,7 +207,7 @@ fn counts<S: Source>(
         let n = t.membership.len();
         let (mut map, mut of) = units(memory, r, n, t.membership.iter().copied())?;
         let count = |of: &SegVec<u32>| u32::try_from(of.len()).expect("units");
-        let parts = Parts {
+        let parts = DenseRef {
             map: map.whole(),
             count: count(&of),
         };
@@ -245,7 +245,7 @@ fn counts<S: Source>(
             });
             let (next_map, next_of) = units(memory, r, of.len(), lift)?;
             let csr = q.csr()?;
-            let parts = Parts {
+            let parts = DenseRef {
                 map: next_map.whole(),
                 count: count(&next_of),
             };

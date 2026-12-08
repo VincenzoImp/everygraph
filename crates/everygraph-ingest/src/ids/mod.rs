@@ -9,7 +9,7 @@
 //! [`build_dictionary`] reads a [`KeySource`] (any chunked, re-readable input) and
 //! returns a [`Built`]: the [`Dictionary`] and the keys that were invalid rows.
 //! [`Dictionary::lookup`] maps a key to its id, [`Dictionary::key`] an id back to its
-//! key, in the type of the input column ([`ColumnType`], `docs/api-sketch.md` § 2.2). A
+//! key, in the type of the input column ([`IdColumnType`], `docs/api-sketch.md` § 2.2). A
 //! pipeline that reads its input itself drives a [`Collector`] directly: a [`Worker`]
 //! per chunk, then [`Collector::finish`] and [`Distinct::build`].
 //!
@@ -196,7 +196,7 @@ pub(crate) use build::{Working, bitmap_limit};
 pub(crate) use dense::SetBytes;
 pub use dict::{Dictionary, SECTION_NAMES};
 pub(crate) use dict::{bitmap_tried, resident_least, working_for};
-pub use kind::{ColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
+pub use kind::{IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
 pub(crate) use lengths::KeyLengths;
 pub(crate) use scratch::{Buf, buf};
 pub use scratch::{MemoryScratch, Scratch};

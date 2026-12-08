@@ -6,7 +6,7 @@
 //! buffers and the drivers' partial values.
 //!
 //! **Memory** is an upper bound of what the run reserves against its budget, and of what
-//! the open graph file holds beside it ([`Graph::held`](super::Graph::held)), when every
+//! the open graph file holds beside it ([`GraphFacts::held`](super::GraphFacts::held)), when every
 //! holder of the entry has a bound (an elastic one counted at its least, which takes more
 //! only when the budget has room). A frontier has room for every node from the start
 //! (`Plan::node_list`), so it never grows.
@@ -14,7 +14,7 @@
 //! bound is checked against `Budget::peak` on the oracle corpus for every entry
 //! (`tests/planner/bits.rs`).
 //!
-//! The memory is a list of holders ([`Holder`]) for the kernel's phase
+//! The memory is a list of holders ([`PlanHolder`]) for the kernel's phase
 //! ([`Cost::holders`]), and one for each build before it ([`Build::holds`]): the planner
 //! makes each a stage.
 
@@ -24,12 +24,12 @@ use std::ops::Range;
 use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, Rounding};
 use everygraph_format::adjacency::Batch;
 use everygraph_kernels::edge_map::{
-    Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Work as Done,
+    Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Traversed as Done,
     block_nodes, blocks,
 };
-use everygraph_kernels::operation::{Access, Call, Counts, Needs, Rep, Shape, Times};
+use everygraph_kernels::operation::{Access, Call, Counts, Needs, Representation, Shape, Times};
 
-use super::{Graph, Holder, InLists, Regime, Supply, Tier};
+use super::{GraphFacts, InLists, PlanHolder, Regime, Supply, Tier};
 use crate::represent::{self, Built};
 
 // ---- Memory -------------------------------------------------------------------------
@@ -47,7 +47,7 @@ pub(super) struct Cost {
     pub nodes: u64,
     /// The kernel's holders, as its entry declares them, and the drivers' partial
     /// values.
-    pub kernel: Vec<Holder>,
+    pub kernel: Vec<PlanHolder>,
     /// The readers' buffers (P-14's fixed buffers), and the buffers of a build inside the
     /// kernel's phase.
     pub buffers: u64,
@@ -56,11 +56,11 @@ pub(super) struct Cost {
     /// The bytes each reader holds, when `buffers` is the readers' alone; else 0.
     pub per_reader: u64,
     /// The raw copy of the adjacency, decoded into the budget.
-    pub raw: Holder,
+    pub raw: PlanHolder,
     /// In-lists built from the out-lists, held beside the kernel's state.
-    pub inn: Holder,
+    pub inn: PlanHolder,
     /// The undirected projection merged in memory, held beside the kernel's state.
-    pub projection: Holder,
+    pub projection: PlanHolder,
     /// Bytes of the result kept in the graph file.
     pub output: u64,
     /// The most the page backend adds to the arrays above by rounding their blocks to
@@ -84,11 +84,11 @@ pub(super) struct Cost {
 #[derive(Clone, Debug)]
 pub(super) struct Build {
     /// Which.
-    pub rep: Rep,
+    pub rep: Representation,
     /// Its counted work.
     pub work: Built,
     /// What its stage holds in the ledger, besides what every stage holds.
-    pub holds: Vec<Holder>,
+    pub holds: Vec<PlanHolder>,
 }
 
 /// Where a plan takes the in-lists and the projection from.
@@ -105,7 +105,7 @@ pub(super) struct Supplies {
 /// its checkpoint, each taken as exact and as no less than the holder's least.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct On<'a> {
-    pub graph: &'a Graph,
+    pub graph: &'a GraphFacts,
     pub threads: NonZeroUsize,
     pub tier: Tier,
     pub pages: Rounding,
@@ -127,13 +127,13 @@ impl Cost {
         let in_counts = graph
             .inn
             .unwrap_or_else(|| represent::in_lists_bound(graph));
-        let built = |rep: Rep| (represent::built(rep).work)(graph, t, in_counts);
-        let transpose = built(Rep::InLists);
+        let built = |rep: Representation| (represent::built(rep).work)(graph, t, in_counts);
+        let transpose = built(Representation::InLists);
         let inn_held = match supplies.inn {
             Some(Supply::Build | Supply::Held) => {
-                Holder::built(Rep::InLists, transpose.held, &transpose)
+                PlanHolder::built(Representation::InLists, transpose.held, &transpose)
             }
-            _ => Holder::none(Rep::InLists),
+            _ => PlanHolder::none(Representation::InLists),
         };
         let mut builds = Vec::new();
         if supplies.inn == Some(Supply::Build) {
@@ -141,9 +141,13 @@ impl Cost {
             // (`represent::transpose`).
             let bytes = transpose.peak + pages.most(3);
             builds.push(Build {
-                rep: Rep::InLists,
+                rep: Representation::InLists,
                 work: transpose,
-                holds: vec![Holder::built(Rep::InLists, bytes, &transpose)],
+                holds: vec![PlanHolder::built(
+                    Representation::InLists,
+                    bytes,
+                    &transpose,
+                )],
             });
         }
         let file_inn = graph.inn.filter(|_| supplies.inn == Some(Supply::File));
@@ -158,17 +162,20 @@ impl Cost {
                 ..*on
             };
             let kernel = Self::lists(call, needs, &on, None);
-            let merge = built(Rep::Projection);
+            let merge = built(Representation::Projection);
             if supply == Supply::Build {
                 builds.push(Build {
-                    rep: Rep::Projection,
+                    rep: Representation::Projection,
                     work: merge,
-                    holds: vec![inn_held, Holder::built(Rep::Projection, merge.peak, &merge)],
+                    holds: vec![
+                        inn_held,
+                        PlanHolder::built(Representation::Projection, merge.peak, &merge),
+                    ],
                 });
             }
             Self {
                 inn: inn_held,
-                projection: Holder::built(Rep::Projection, merge.held, &merge),
+                projection: PlanHolder::built(Representation::Projection, merge.held, &merge),
                 data: graph.data_bytes + file_inn.map_or(0, |i| i.data_bytes),
                 ..kernel
             }
@@ -179,7 +186,7 @@ impl Cost {
             if read {
                 cost.inn = inn_held;
                 cost.data += file_inn.map_or(0, |i| i.data_bytes);
-                if needs.reads(Rep::Degrees) {
+                if needs.reads(Representation::Degrees) {
                     cost.buffers += represent::projection_degrees_buffers(graph, t, in_counts);
                     cost.per_reader = 0;
                     // The degrees in the projection: one array.
@@ -209,7 +216,7 @@ impl Cost {
             max_degree: graph.max_degree,
             directed: graph.directed,
             in_lists: inn.is_some(),
-            repeats: graph.repeats && needs.reads(Rep::Events),
+            repeats: graph.repeats && needs.reads(Representation::Events),
             workers: threads.get() as u64,
         };
         let work = call.work(&counts);
@@ -240,16 +247,16 @@ impl Cost {
                 data_bytes: 0,
                 max_degree: 0,
             };
-            let work = (represent::built(Rep::Raw).work)(graph, threads.get(), none);
+            let work = (represent::built(Representation::Raw).work)(graph, threads.get(), none);
             builds.push(Build {
-                rep: Rep::Raw,
+                rep: Representation::Raw,
                 work,
-                holds: vec![Holder::built(Rep::Raw, work.peak, &work)],
+                holds: vec![PlanHolder::built(Representation::Raw, work.peak, &work)],
             });
         }
         let raw = builds.first().map_or_else(
-            || Holder::none(Rep::Raw),
-            |b| Holder::built(Rep::Raw, b.work.held, &b.work),
+            || PlanHolder::none(Representation::Raw),
+            |b| PlanHolder::built(Representation::Raw, b.work.held, &b.work),
         );
         // The raw copy's offsets and parts (`Raw::decode`).
         let raw_blocks = if raw.planned() > 0 {
@@ -297,17 +304,17 @@ impl Cost {
         // never refuses a run that would have fitted.
         let count = |name| counted?.iter().find(|(n, _)| *n == name).map(|(_, b)| *b);
         let ahead = call.entry().checkpoint.is_some() && counted.is_none();
-        let mut kernel: Vec<Holder> = work
+        let mut kernel: Vec<PlanHolder> = work
             .holders
             .iter()
             .map(|h| {
                 count(h.name).map_or_else(
-                    || Holder::of(h, &counts, ahead),
-                    |b| Holder::exact(h.name, b.max(h.least(&counts))),
+                    || PlanHolder::of(h, &counts, ahead),
+                    |b| PlanHolder::exact(h.name, b.max(h.least(&counts))),
                 )
             })
             .collect();
-        kernel.push(Holder::upper("partial values", partials));
+        kernel.push(PlanHolder::upper("partial values", partials));
         Self {
             phase: call.name(),
             access,
@@ -317,8 +324,8 @@ impl Cost {
             readers: work.readers * workers * (1 + u64::from(inn.is_some())),
             per_reader: reader,
             raw,
-            inn: Holder::none(Rep::InLists),
-            projection: Holder::none(Rep::Projection),
+            inn: PlanHolder::none(Representation::InLists),
+            projection: PlanHolder::none(Representation::Projection),
             // A kept column, and the validity of a nullable one, is read into an array.
             output: output.bytes(graph.nodes) + pages.most(2 * output.columns.len() as u64),
             pages: pages.most(work.blocks(&counts, pages.from) + raw_blocks),
@@ -340,9 +347,9 @@ impl Cost {
         }
     }
 
-    /// What the plan counts for the kernel's holders ([`Holder::planned`]).
+    /// What the plan counts for the kernel's holders ([`PlanHolder::planned`]).
     pub fn kernel_bytes(&self) -> u64 {
-        self.kernel.iter().map(Holder::planned).sum()
+        self.kernel.iter().map(PlanHolder::planned).sum()
     }
 
     /// What the elastic holders take beyond their least when the budget has room.
@@ -366,15 +373,15 @@ impl Cost {
 
     /// What the kernel's phase holds in the ledger: the kernel's holders, the readers'
     /// buffers, the representations it reads, and the pages their arrays are rounded to.
-    pub fn holders(&self) -> Vec<Holder> {
+    pub fn holders(&self) -> Vec<PlanHolder> {
         let mut phase = self.kernel.clone();
         phase.extend([
-            Holder::upper("read buffers", self.buffers)
+            PlanHolder::upper("read buffers", self.buffers)
                 .times(self.buffers / self.per_reader.max(1), self.per_reader),
             self.raw,
             self.inn,
             self.projection,
-            Holder::upper("page rounding", self.pages),
+            PlanHolder::upper("page rounding", self.pages),
         ]);
         phase
     }
@@ -386,7 +393,7 @@ impl Cost {
 /// `reads` of a run under way, whose readers keep it.
 pub(super) fn streamed(
     mut cost: Cost,
-    graph: &Graph,
+    graph: &GraphFacts,
     budget: u64,
     reads: Option<usize>,
 ) -> (Cost, usize) {
@@ -417,7 +424,7 @@ pub(super) fn streamed(
 /// lists of `graph` whose longest has `max_degree` entries: its usual batch and, while
 /// it grows for a long list, the new buffer beside the old, each with the ends of up to
 /// a block's lists.
-fn reader_bytes(graph: &Graph, max_degree: u32) -> u64 {
+fn reader_bytes(graph: &GraphFacts, max_degree: u32) -> u64 {
     // The decoders' slack (`decode.rs`, `SLACK`).
     const SLACK: usize = 3;
     // A batch holds no more entries than the graph has.
@@ -431,22 +438,22 @@ fn reader_bytes(graph: &Graph, max_degree: u32) -> u64 {
 /// Whether the state a call that `needs` what it says holds on `graph` is in one
 /// segment: one value per node, and one weight per entry when it reads them. Only
 /// wasm32 limits it (ADR 0002).
-pub(super) fn one_segment(graph: &Graph, needs: &Needs) -> bool {
-    let weighted = needs.reads(Rep::Events) || needs.reads(Rep::Property);
+pub(super) fn one_segment(graph: &GraphFacts, needs: &Needs) -> bool {
+    let weighted = needs.reads(Representation::Events) || needs.reads(Representation::Property);
     8 * (u64::from(graph.nodes) + 1) <= MAX_SEGMENT_BYTES
         && (!weighted || graph.entries.saturating_mul(8) <= MAX_SEGMENT_BYTES)
 }
 
 /// Whether `graph` has a raw copy: its offsets in one segment, and every list within
 /// one part of the targets (`Raw`). Only wasm32 limits either (ADR 0002).
-pub(super) fn raw_fits(graph: &Graph) -> bool {
+pub(super) fn raw_fits(graph: &GraphFacts) -> bool {
     8 * (u64::from(graph.nodes) + 1) <= MAX_SEGMENT_BYTES
         && u64::from(graph.max_degree) <= Raw::PART_ENTRIES
 }
 
 /// Threads for `graph`, at most `cap`: one per task of the framework's partition
 /// (`Settings::chunk_entries`), so that no thread starts without work.
-pub(super) fn threads(graph: &Graph, cap: NonZeroUsize) -> NonZeroUsize {
+pub(super) fn threads(graph: &GraphFacts, cap: NonZeroUsize) -> NonZeroUsize {
     let tasks = graph
         .entries
         .div_ceil(Settings::default().chunk_entries)

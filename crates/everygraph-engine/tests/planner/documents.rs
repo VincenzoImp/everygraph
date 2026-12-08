@@ -289,7 +289,7 @@ fn the_plan_document_follows_the_representations_the_tier_and_the_holders() {
         threads: Some(threads(1)),
         ..Force::default()
     };
-    let document = |op: &Call, graph: &Graph, budget: u64, force: Force| {
+    let document = |op: &Call, graph: &GraphFacts, budget: u64, force: Force| {
         let plan = planner::plan(op, graph, &m, &request(budget, force)).unwrap();
         let doc = json(&plan.to_json());
         check_schema("plan:1", &doc);

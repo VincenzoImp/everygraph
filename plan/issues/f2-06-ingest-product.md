@@ -31,5 +31,6 @@ labels: type:feature, area:ingest, P0, risk:medium, size:L, lab-evidence
 - [ ] ADR 0028's build-side check: on a temporal graph with repeated pairs, the product build's `.events` section measured in bits per pair against `3 + log2 r` (r the pair's multiplicity), and its build time; ADR 0028 amended if it is above (2026-12-06)
 - [ ] The `slow-gzip` warning of `docs/ux-contract.md` § 6.2 (worked example "slow gzip input") is printed when a gzip input is read on one core of several, with the faster way offered only when the disk has room; or it is retired, in the contract and its schema, if the parallel gzip arm above is adopted
 - [ ] Thread scaling of the product build: time and GB/s per phase at 1, 2, 4, 8 and 16 threads on orkut, in one harness run; each serial phase or page-fault cost it finds is fixed or filed (from m2-08)
+- [ ] An ingest's scratch estimate is never below what it writes (friendster: 27 GB planned, the plain copy alone 32.4 GB) and its output estimate is near the result (21 GB planned, 10.5 GB written; orkut 1.0 GB against 488 MB): the free-disk check depends on it (dogfood of the F1 close)
 
 **Depends on** {{#m3-28-ingest-first-pass}}, {{#m2-06-parquet-reader}}

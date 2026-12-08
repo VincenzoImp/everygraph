@@ -218,7 +218,7 @@ impl BuildOptions {
 
 /// The phases of a build (`docs/ux-contract.md` § 4.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Phase {
+pub enum BuildPhase {
     /// The input read once, for the identifier dictionary. Counts blocks.
     Reading,
     /// The dictionary built. No count.
@@ -229,7 +229,7 @@ pub enum Phase {
     Checking,
 }
 
-impl Phase {
+impl BuildPhase {
     /// The name printed in progress lines.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -245,18 +245,18 @@ impl Phase {
 /// Where a build says how far it is. Called from any thread.
 pub trait Progress: Sync {
     /// `phase` starts; `total` is its count when known.
-    fn begin(&self, phase: Phase, total: Option<u64>) {
+    fn begin(&self, phase: BuildPhase, total: Option<u64>) {
         let _ = (phase, total);
     }
 
     /// `done` more of `phase`'s count are done.
-    fn advance(&self, phase: Phase, done: u64) {
+    fn advance(&self, phase: BuildPhase, done: u64) {
         let _ = (phase, done);
     }
 
     /// `phase` ended, having made `made`: rows read, identifiers, buckets, sections
     /// checked.
-    fn end(&self, phase: Phase, made: u64) {
+    fn end(&self, phase: BuildPhase, made: u64) {
         let _ = (phase, made);
     }
 
@@ -287,7 +287,7 @@ pub trait Progress: Sync {
     /// The build has read its input and collected its distinct identifiers, its first
     /// checkpoint (`docs/ux-contract.md` P-22): it has found what `read` gives, and holds
     /// nothing yet that depends on them beyond what it held to collect them. Called once,
-    /// during [`Phase::Identifiers`], before the dictionary is built; and once more, with
+    /// during [`BuildPhase::Identifiers`], before the dictionary is built; and once more, with
     /// figures that hold whatever the identifiers, when the dictionary then fails on its
     /// budget after `read` gave figures that rest on the identifiers' hashes
     /// ([`crate::ids::Collected::likely`]): its refusal then ends the build in place of
@@ -307,7 +307,7 @@ pub trait Progress: Sync {
 
     /// The build is at its cut, its checkpoint (`docs/ux-contract.md` P-22): it has
     /// counted what `cut` gives, and holds nothing yet that depends on its budget beyond
-    /// what it held to count. Called once, during [`Phase::Building`]. The answer says
+    /// what it held to count. Called once, during [`BuildPhase::Building`]. The answer says
     /// what the build does with the rows its counting pass kept mapped.
     ///
     /// # Errors
@@ -322,7 +322,8 @@ pub trait Progress: Sync {
     /// The transposition that writes the in-adjacency of a directed graph is at its cut,
     /// the build's second checkpoint: it has read the out-adjacency and counted what
     /// `cut` gives, and holds nothing yet that depends on its budget beyond what it held
-    /// to count. Called once, during [`Phase::Building`], after [`checkpoint`](Self::checkpoint).
+    /// to count. Called once, during [`BuildPhase::Building`], after
+    /// [`checkpoint`](Self::checkpoint).
     ///
     /// # Errors
     ///
@@ -815,7 +816,7 @@ where
         return Err(BuildError::ColumnClash(name.to_owned()));
     }
     progress.admit()?;
-    progress.begin(Phase::Reading, Some(widen(blocks)));
+    progress.begin(BuildPhase::Reading, Some(widen(blocks)));
     let fingerprints = rows::Fingerprints::new(memory, blocks)?;
     // Made at the start of each read of the dictionary, which takes what the budget
     // has left, and given back at its end.
@@ -831,8 +832,8 @@ where
     ids_options.max_keys = Some(ids_options.max_keys.map_or(most, |keys| keys.min(most)));
     let built = build_dictionary(&keys, &ids_options, memory.accountant(), scratch)?;
     if blocks == 0 {
-        progress.end(Phase::Reading, 0);
-        progress.begin(Phase::Identifiers, None);
+        progress.end(BuildPhase::Reading, 0);
+        progress.begin(BuildPhase::Identifiers, None);
     }
     let summary = keys.summarize()?;
     if built.invalid.count > 0 && reader.on_invalid() == OnInvalid::Refuse {
@@ -840,7 +841,7 @@ where
     }
     finish(
         progress,
-        Phase::Identifiers,
+        BuildPhase::Identifiers,
         u64::from(built.dictionary.len()),
     )?;
     Ok(Keys {
@@ -920,7 +921,7 @@ where
     let dictionary = &keys.dictionary;
     let nodes = dictionary.len();
 
-    progress.begin(Phase::Building, None);
+    progress.begin(BuildPhase::Building, None);
     go_on(progress)?;
     let cx = Context {
         graph,
@@ -977,7 +978,7 @@ where
     };
     stats.write(&mut writer, in_lists)?;
     copy_dictionary(dictionary, &mut writer, memory)?;
-    finish(progress, Phase::Building, widen(made))?;
+    finish(progress, BuildPhase::Building, widen(made))?;
 
     let events = graph.duplicates == Duplicates::Events;
     let invalid_rows = keys.counts.invalid_rows;
@@ -1089,7 +1090,11 @@ pub(crate) fn go_on(progress: &dyn Progress) -> Result<(), BuildError> {
 /// Ends `phase`, which made `made`, unless `progress` asked to stop at one of the events
 /// before ([`Progress::settle`]): a phase whose end was sent is kept, a phase stopped
 /// before its end is not.
-pub(crate) fn finish(progress: &dyn Progress, phase: Phase, made: u64) -> Result<(), BuildError> {
+pub(crate) fn finish(
+    progress: &dyn Progress,
+    phase: BuildPhase,
+    made: u64,
+) -> Result<(), BuildError> {
     progress.settle();
     go_on(progress)?;
     progress.end(phase, made);

@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use everygraph_core::par;
-use everygraph_ingest::build::{Phase, Progress};
+use everygraph_ingest::build::{BuildPhase, Progress};
 use pyo3::exceptions::PyKeyboardInterrupt;
 use pyo3::prelude::*;
 
@@ -81,15 +81,15 @@ impl Events {
 }
 
 impl Progress for Events {
-    fn begin(&self, phase: Phase, total: Option<u64>) {
+    fn begin(&self, phase: BuildPhase, total: Option<u64>) {
         self.send(Event::Begin(phase.name(), total));
     }
 
-    fn advance(&self, phase: Phase, done: u64) {
+    fn advance(&self, phase: BuildPhase, done: u64) {
         self.send(Event::Advance(phase.name(), done));
     }
 
-    fn end(&self, phase: Phase, made: u64) {
+    fn end(&self, phase: BuildPhase, made: u64) {
         self.send(Event::End(phase.name(), made));
     }
 

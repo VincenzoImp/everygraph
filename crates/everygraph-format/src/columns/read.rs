@@ -7,7 +7,7 @@ use std::ops::Range;
 use everygraph_core::ByteSource;
 use everygraph_core::le::array;
 
-use super::arrow::{Frame, Plan};
+use super::arrow::{Frame, Framing};
 use super::{BatchLayout, ColumnError, ColumnLayout, ColumnType};
 use crate::container::layout::small;
 
@@ -23,12 +23,12 @@ const CHUNK: usize = 1 << 16;
 /// are then read through [`source`](Self::source), zero-copy when the source is in
 /// memory or mapped.
 #[derive(Debug)]
-pub struct Column<'a, S> {
+pub struct ColumnReader<'a, S> {
     layout: &'a ColumnLayout,
     source: S,
 }
 
-impl<'a, S: ByteSource> Column<'a, S> {
+impl<'a, S: ByteSource> ColumnReader<'a, S> {
     /// Checks `source`, the column section, against `layout`.
     ///
     /// # Errors
@@ -43,7 +43,7 @@ impl<'a, S: ByteSource> Column<'a, S> {
             ));
         }
         let shape = layout.shape();
-        let (mut plan, head) = Plan::new(shape.clone());
+        let (mut plan, head) = Framing::new(shape.clone());
         expect(&source, 0, &head)?;
         if shape.dictionary.is_some() {
             check_frame(&source, &plan.dictionary())?;
@@ -183,7 +183,7 @@ macro_rules! fixed {
 
 fixed!(u32 => UInt32, u64 => UInt64, i64 => Int64, f32 => Float32, f64 => Float64);
 
-impl<S: ByteSource> Column<'_, S> {
+impl<S: ByteSource> ColumnReader<'_, S> {
     /// Reads rows `first..first + out.len()` into `out`. A null row reads as zero, the
     /// value it stores (§ 3.3).
     ///

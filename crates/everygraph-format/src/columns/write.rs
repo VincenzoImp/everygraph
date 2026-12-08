@@ -7,7 +7,7 @@ use std::ops::Range;
 use everygraph_core::ByteSink;
 use everygraph_core::math::{canonical, canonical_f32};
 
-use super::arrow::{Plan, Shape};
+use super::arrow::{Framing, Shape};
 use super::layout::{self, ColumnLayout};
 use super::stats::{Accumulator, ColumnStats, magnitude, pow10};
 use super::{CodeWidth, ColumnError, ColumnType, SectionNames};
@@ -250,7 +250,7 @@ pub struct ColumnWriter<'w, S: ByteSink> {
     section: SectionWriter<'w, S>,
     names: SectionNames,
     provenance: Option<String>,
-    plan: Plan,
+    plan: Framing,
     nulls: Vec<u64>,
     stats: Option<Accumulator>,
     staging: Vec<u8>,
@@ -314,7 +314,7 @@ impl<'w, S: ByteSink> ColumnWriter<'w, S> {
             }
         }
         let section = writer.begin_section(&names.column, Kind::COLUMN, provenance)?;
-        let (plan, head) = Plan::new(shape);
+        let (plan, head) = Framing::new(shape);
         let mut this = Self {
             section,
             names,

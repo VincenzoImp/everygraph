@@ -18,5 +18,6 @@ labels: type:feature, area:ingest, P1, risk:medium, size:M
 - [ ] The counting-allocator test of a dictionary covers `verify --deep` and `renumber` within its slack
 - [ ] The spilled-runs list is reserved; a test with many spills shows it
 - [ ] ADR 0008 states the prefix index as built
+- [ ] An ingest admitted by its plan is not refused at a checkpoint (friendster at 4 GB: refused after 2 min 24 s, needs 4.4 GB; orkut at 300 MB: 327 MB); until then a refusal keeps the phases a rerun can reuse (C-8, R-3) instead of deleting the 32 GB plain copy (dogfood of the F1 close)
 
 **Depends on** {{#f2-12-dictionary-untracked-heap}}

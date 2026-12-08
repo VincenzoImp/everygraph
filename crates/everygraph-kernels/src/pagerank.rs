@@ -23,7 +23,7 @@
 //! multiplies every weight by one power of two, which is exact; a column that fits keeps
 //! its bits. A column that no power of two brings into range is refused.
 //!
-//! Each iteration pulls along the [`Graph::lists`]: the in-lists of a directed graph,
+//! Each iteration pulls along the [`PullLists::lists`]: the in-lists of a directed graph,
 //! the lists of an undirected one. It starts from `1/n` everywhere.
 //!
 //! # Stopping
@@ -63,7 +63,7 @@ use everygraph_core::{ExactSum, Memory, NodeArray, usize_of};
 
 use crate::degrees::{Loop, scaled_strengths};
 use crate::edge_map::{
-    Error, NodeSet, PerNode, Plan, Row, Source, all, one_segment, one_segment_mut,
+    EdgeMap, Error, NodeSet, PerNode, Row, Source, all, one_segment, one_segment_mut,
 };
 use crate::weights;
 
@@ -139,9 +139,9 @@ fn float(x: u64) -> f64 {
 
 /// The lists that a power iteration pulls along, with their weights.
 #[derive(Clone, Copy, Debug)]
-pub struct Graph<'p, 's, 'g, S: Source> {
+pub struct PullLists<'p, 's, 'g, S: Source> {
     /// The in-lists of a directed graph; the lists of an undirected one.
-    pub lists: &'p Plan<'s, 'g, S>,
+    pub lists: &'p EdgeMap<'s, 'g, S>,
     /// One weight per entry of `lists`' source, in its entry order; `None`: every pair
     /// counts 1.
     pub weights: Option<&'p [f64]>,
@@ -216,7 +216,7 @@ pub struct Ranks<F: Copy> {
 /// [`Error::Invalid`] for weights that no power of two brings into range;
 /// [`Error::Memory`] if the strengths do not fit in the budget.
 pub fn strength<S: Source>(
-    out: &Plan<'_, '_, S>,
+    out: &EdgeMap<'_, '_, S>,
     weights: Option<&[f64]>,
     directed: bool,
     memory: &Memory,
@@ -240,7 +240,7 @@ pub fn strength<S: Source>(
 /// nodes, or for weights that no power of two brings into range; [`Error::Memory`] if
 /// the state does not fit in the budget.
 pub fn pagerank<S: Source, F: Real>(
-    g: &Graph<'_, '_, '_, S>,
+    g: &PullLists<'_, '_, '_, S>,
     strength: &[f64],
     p: &PageRank<'_>,
     memory: &Memory,
@@ -358,7 +358,7 @@ pub fn pagerank<S: Source, F: Real>(
 /// `tol` that is negative or NaN; [`Error::Invalid`] for weights that no power of two
 /// brings into range; [`Error::Memory`] if the state does not fit in the budget.
 pub fn eigenvector<S: Source>(
-    g: &Graph<'_, '_, '_, S>,
+    g: &PullLists<'_, '_, '_, S>,
     p: &Eigenvector,
     memory: &Memory,
 ) -> Result<Ranks<f64>, Error> {
@@ -418,7 +418,7 @@ fn check_tol(tol: f64) -> Result<(), Error> {
 
 /// The seed set of a personalized `PageRank`, and the number of distinct seeds.
 fn seed_set<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     ids: &[u32],
     memory: &Memory,
 ) -> Result<(NodeSet<'g>, u64), Error> {
@@ -439,7 +439,7 @@ fn seed_set<'g, S: Source>(
 /// The nodes with a kept loop on an undirected graph, which count it twice; `None` if
 /// there are none, or the graph is directed.
 fn loops<'g, S: Source>(
-    g: &Graph<'_, '_, 'g, S>,
+    g: &PullLists<'_, '_, 'g, S>,
     memory: &Memory,
 ) -> Result<Option<NodeSet<'g>>, Error> {
     if g.directed {
@@ -458,7 +458,7 @@ fn loops<'g, S: Source>(
 /// [`loops`] of an undirected graph without weights, from its strengths: the strength
 /// of `v` is its degree plus the number of its loops ([`strength`]), so no list is read.
 fn loops_from_degrees<'g, S: Source>(
-    plan: &Plan<'_, 'g, S>,
+    plan: &EdgeMap<'_, 'g, S>,
     strength: PerNode<'_, 'g, f64>,
     memory: &Memory,
 ) -> Result<Option<NodeSet<'g>>, Error> {

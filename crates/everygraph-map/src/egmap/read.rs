@@ -80,7 +80,7 @@ impl<S: ByteSource> MapReader<S> {
         let table = head
             .get(table_at..table_at + table_len)
             .ok_or_else(|| malformed("the section table does not end within the first 16 KiB"))?;
-        let sections::Table {
+        let sections::SectionTable {
             info,
             sections,
             skipped,

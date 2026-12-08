@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError};
-use everygraph_io::faults::{Faulty, Plan};
+use everygraph_io::faults::{FaultPlan, Faulty};
 use everygraph_map::egmap::{
     Census, EgmapError, Element, Label, MAX_ZOOM, MapInfo, MapReader, MapWriter, RegionKind, Tile,
     Values, tile_id, tile_of_id,
@@ -788,13 +788,13 @@ fn the_writer_refuses_what_breaks_the_order_or_the_summary_rules() {
 #[test]
 fn a_write_that_fails_at_any_operation_ends_in_an_error() {
     let p = pyramid(6, 2);
-    let clean = Faulty::new(Mem::new(Vec::new()), Plan::NONE);
+    let clean = Faulty::new(Mem::new(Vec::new()), FaultPlan::NONE);
     let done = write_into(&p, clean, 3).unwrap();
     let ops = done.ops();
     let expected = done.into_inner().into_inner();
     assert!(ops > 10);
     for k in 0..ops {
-        let sink = Faulty::new(Mem::new(Vec::new()), Plan::at(k));
+        let sink = Faulty::new(Mem::new(Vec::new()), FaultPlan::at(k));
         assert!(
             write_into(&p, sink, 3).is_err(),
             "operation {k} failed and the write succeeded"

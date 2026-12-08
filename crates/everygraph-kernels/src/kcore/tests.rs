@@ -130,7 +130,7 @@ fn run(
     let csr = Raw::new(offsets, targets).unwrap();
     let memory = Memory::unlimited();
     par::with_threads(NonZeroUsize::new(3).unwrap(), || {
-        Plan::with(
+        EdgeMap::with(
             &csr,
             &memory,
             Settings {
