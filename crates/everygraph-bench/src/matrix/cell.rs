@@ -13,6 +13,7 @@
 //! the budget.
 
 use std::fs::File;
+use std::io::Write as _;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,7 +28,7 @@ use everygraph_engine::run::{self, Call, Column, FileAdjacency, RunError, Sessio
 use everygraph_host::message::{self, PythonCall, refused_document};
 use everygraph_host::{FileError, GraphFile, MapError};
 use everygraph_ingest::graph::Graph;
-use everygraph_io::MmapSource;
+use everygraph_io::{FileRange, MmapSource};
 use everygraph_kernels::operation::Value as Arg;
 use everygraph_kernels::result::regime_name;
 use serde_json::{Value, json};
@@ -133,9 +134,10 @@ pub struct Cell {
     pub regime: Option<Forced>,
     /// A read mode forced on a streamed plan instead of the planner's choice.
     pub read: Option<Read>,
-    /// The slow drive: bytes per second for a streamed plan's positional reads, and every
-    /// run started with the graph file out of the page cache ([`run()`]).
+    /// The slow drive: bytes per second for a streamed plan's positional reads.
     pub read_rate: Option<u64>,
+    /// Every run starts with the graph file out of the page cache ([`run()`]).
+    pub cold: bool,
     /// Runs in the process, each timed and hashed.
     pub repetitions: u32,
 }
@@ -267,28 +269,43 @@ fn process() -> Value {
 }
 
 /// `g` closed, so that no page of the file stays mapped by this process, the file
-/// dropped from the page cache, and opened again: the start of a run on the slow drive.
-/// With the bytes of its data part that the page cache holds then (`None` where the
-/// system does not say), or why the file could not be dropped.
+/// dropped from the page cache, and opened again: the start of a cold run. With the bytes
+/// of the file that the page cache held between the two (`None` where the system does not
+/// say), or why the file could not be dropped.
 fn evicted(
     path: &Path,
     memory: &Memory,
     g: Opened,
 ) -> Result<(Opened, Result<Option<u64>, String>), String> {
     drop(g);
-    let dropped = cache::evict(path);
-    let g = open(path, memory)?;
-    let left = dropped.map(|()| g.file.stream().and_then(ReadModes::cached_bytes));
-    Ok((g, left))
+    let left = cache::evict(path).and_then(|()| {
+        let file = File::open(path).map_err(|e| fail("cannot open", path)(&e))?;
+        let len = file
+            .metadata()
+            .map_err(|e| fail("cannot read", path)(&e))?
+            .len();
+        let whole = FileRange::new(&file, 0..len).map_err(|e| fail("cannot read", path)(&e))?;
+        Ok(whole.cached_bytes())
+    });
+    let said = match &left {
+        Ok(Some(bytes)) => format!("cold start: {bytes} bytes of the file cached"),
+        Ok(None) => "cold start: the system does not say what is cached".to_owned(),
+        Err(e) => format!("not a cold start: {e}"),
+    };
+    // A cell killed for memory prints no record; its row keeps the end of its stderr.
+    let _ = writeln!(std::io::stderr(), "{said}");
+    Ok((open(path, memory)?, left))
 }
 
 /// Runs `cell` and returns its record (`bench/README.md`, "The validation matrix").
 ///
-/// Mapped reads cannot be slowed from user space without copying the file into
-/// anonymous memory, which the budget would then count. So on the slow drive
-/// (`read_rate`) only positional reads go through the rate limiter, and every run starts
-/// with the file out of the page cache (`evicted`): a mapped run reads from the drive
-/// at the drive's own speed. The record says how much of the data part was still cached.
+/// A cold cell (`cold`) starts every run with the file out of the page cache
+/// (`evicted`), so that the run's group is the first to read it: the kernel charges the
+/// page cache's index of a file to that group (ADR 0030). The record says how much of
+/// the file was still cached. On the slow drive (`read_rate`) only positional reads go
+/// through the rate limiter: mapped reads cannot be slowed from user space without
+/// copying the file into anonymous memory, which the budget would then count; a cold
+/// mapped run reads from the drive at the drive's own speed.
 ///
 /// # Errors
 ///
@@ -310,6 +327,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             "regime": cell.regime.map(|r| regime_name(r.regime())),
             "read": cell.read.map(|r| format!("{r:?}").to_lowercase()),
             "read_rate": cell.read_rate,
+            "cold": cell.cold,
         },
         "machine": {
             "available_bytes": g.machine.memory.map(|m| m.available()),
@@ -346,7 +364,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
     let (mut seconds, mut hashes, mut ledger, mut kept) = (Vec::new(), Vec::new(), 0_u64, 0_u64);
     let (mut traffic, mut resident, mut not_evicted) = (Traffic::default(), Vec::new(), None);
     for _ in 0..cell.repetitions.max(1) {
-        if cell.read_rate.is_some() {
+        if cell.cold {
             let (cold, left) = evicted(&cell.graph, &opened_under, g)?;
             g = cold;
             match left {
@@ -438,10 +456,11 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         "seconds": traffic.seconds,
         "rate": traffic.rate(),
     });
-    if cell.read_rate.is_some() {
-        record["read"]["cache"] = match not_evicted {
+    if cell.cold {
+        record["cache"] = match not_evicted {
             None => json!({
                 "evicted": true,
+                "file_bytes": std::fs::metadata(&cell.graph).map(|m| m.len()).ok(),
                 "part_bytes": g.file.stream().map(|p| p.stream(ReadMode::Buffered).0.len()),
                 "resident_bytes": resident,
             }),

@@ -194,6 +194,10 @@ struct CellArgs {
     /// The slow drive: a streamed plan reads at most this many bytes per second.
     #[arg(long, value_name = "BYTES")]
     read_rate: Option<u64>,
+    /// Start every run with the graph file out of the page cache (Linux): drop it with
+    /// `posix_fadvise(DONTNEED)`, which a page that another process maps survives.
+    #[arg(long)]
+    cold: bool,
     /// Runs in the process, each timed and hashed.
     #[arg(long, value_name = "N", default_value_t = 1)]
     repetitions: u32,
@@ -1046,6 +1050,7 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
                 regime: a.regime,
                 read: a.read,
                 read_rate: a.read_rate,
+                cold: a.cold,
                 repetitions: a.repetitions,
             })?;
             out!("{record}");

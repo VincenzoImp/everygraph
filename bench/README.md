@@ -532,9 +532,24 @@ each graph, operation, thread cap and machine shape of the subset:
    seeded order, then its reverse). Each run is a process of its own; the cell plans and
    runs the operation as the Python package does, with `repetitions` runs in the process,
    each timed and hashed (SHA-256 of the result columns). It never serves or keeps a
-   stored result.
+   stored result. The cells at the smallest budget start cold (below).
 4. A default-budget cell: the planner's default budget, while another process holds the
    subset's `default` share of the limit.
+
+**Cold cells.** On Linux every process of a graph reads a private copy of its `.eg` file,
+made under `--work` before the graph's sweep and deleted after its last cell: one copy at
+a time, as large as the graph's file (11 GB for com-friendster). A cell that checks a
+memory bound starts cold (`matrix cell --cold`): every cell of a `thresholds` subset,
+every cell at a grid's smallest budget and every cell on the slow drive. Before each run
+the cell closes its map, drops the file from the page cache with
+`posix_fadvise(DONTNEED)`, records how much of the file the system still counts as cached
+(`cachestat`, or `mincore` before Linux 6.5) and opens it again. So the cell's control
+group reads the file first and holds what the kernel charges for it: the page cache's
+index of the file stays charged to the group that read a page first (ADR 0030). The copy
+is private because a page that another process maps is not dropped. The report counts a
+cold cell whose runs did not each start with at most 1% of the file cached as a broken
+check. A cell killed for memory prints no record; the end of its stderr in the row says
+how cold it started. Elsewhere the files are not copied and the rows say `cold: false`.
 
 **Machine shapes.** `host` is the machine as it is; `laptop` caps the threads and the
 budgets and, on Linux, sets `CPUQuota`; `slow-drive` reads a streamed plan's data part
@@ -542,14 +557,10 @@ through a rate limiter in the read path (`matrix::throttle`: a lab-only `ByteSou
 wrapper that counts the bytes and lets them through no faster than the rate, all threads
 together). Mapped reads are not slowed: a page fault cannot be slowed from user space
 without copying the file into anonymous memory, which the budget would count. Instead
-every run on the slow drive starts with the graph file out of the page cache: the cell
-closes its map, drops the file with `posix_fadvise(DONTNEED)`, opens it again and records
-how much of the data part the system still counts as cached (`cachestat`, or `mincore`
-before Linux 6.5). A run that reads the map (every regime but a streamed plan's buffered
-or direct reads) then reads from the drive at the drive's own speed, not at the limit.
-Opening a file hashes its sections of at most 1 MiB, so a data part that small is always
-cached. On other systems the file is not evicted, and the row says why. The free
-runners are machine shapes of their own (`.github/workflows/matrix.yml`).
+every cell on the slow drive is cold, so a run that reads the map (every regime but a
+streamed plan's buffered or direct reads) reads from the drive at the drive's own speed,
+not at the limit. The free runners are machine shapes of their own
+(`.github/workflows/matrix.yml`).
 
 **The process's peak, as the operating system counts it.** On Linux, where
 `systemd-run --user` works, each process runs under `MemoryMax` = its budget (plus
@@ -575,13 +586,13 @@ the cell's own where the parent measured none.
 otherwise: `kind` (`sweep`, `cell`, `skipped`, `absent`), `machine` (an id hashed from the host
 name, the processor and the memory; the system, the architecture, the page size,
 the shape), `matrix` (subset and its kind, shape, graph, family, operation, thread cap,
-read mode, budget, whether the budget bounds the process; in a `thresholds` subset the
+read mode, budget, whether the budget bounds the process, whether the cell is cold; in a `thresholds` subset the
 threshold's name and bytes, what the cell must do there, `refused` or `runs`, and the
 plan the sweep found there), `role` (`chosen`, `forced:<regime>`,
 `default`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
 regime, threads and budget, the status and refusal, the hash, the times, the ledger's
-peak, the bytes read and their rate, and on the slow drive what was cached at the start
-of each run) and `process` (the peak and its kind, the OOM kills, the exit).
+peak, the bytes read and their rate, and in a cold cell what was cached after each
+eviction) and `process` (the peak and its kind, the OOM kills, the exit).
 
 **The report** (`everygraph-bench matrix report`, exit status 1 when a guarantee is
 broken outside the known list; `tools/matrix.py` passes that status on only with
@@ -595,8 +606,8 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   refused naming it, or a cell at a threshold that did not run; two result hashes for
   one graph and operation, across budgets, thread counts, regimes, read modes and
   machines; a sweep that is not monotone, or a view whose estimate needs more than its
-  parent's; an anonymous (or, where only that is known, total) peak above the budget.
-  It counts the cells at a threshold that ran another plan than the threshold's, and the
+  parent's; an anonymous (or, where only that is known, total) peak above the budget;
+  a cold cell with more than 1% of its file cached after an eviction. It counts the cells at a threshold that ran another plan than the threshold's, and the
   cells not run because they were above the run's limit. With `--known bench/matrix.toml`, a guarantee broken on a cell of
   the `[[known]]` list (a cause an issue tracks) names that issue and does not fail the
   report; `tools/matrix.py` and `matrix.yml` pass it;
@@ -604,11 +615,13 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   each round the chosen plan's time over the time of a forced plan of the same round;
   the median of those ratios against the forced plan where it is largest, with its rank
   interval (95% from 6 rounds, else `[min, max]` at its confidence); the largest step
-  in time between neighbouring budgets of each series; the gap to the best known implementation
+  in time between neighbouring budgets of each series (a cold and a warm run are not
+  neighbours); the gap to the best known implementation
   from the `references` spec's rows (same algorithm, precision, threads, storage and
   measurement level), with `--references`;
-- the default-budget cells, and the slow-drive runs: the bytes through the limiter and
-  their measured rate, and the most of the data part still cached at the start of a run.
+- the default-budget cells; each cold cell with the most of its file still cached after
+  an eviction; and the slow-drive runs: the bytes through the limiter and their measured
+  rate.
 
 Times are ratios inside one run; a matrix run is exploratory (docs/WORKER.md § 1). A large
 regret, a step or a gap is a finding with an issue and a named cause.

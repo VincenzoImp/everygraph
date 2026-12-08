@@ -117,6 +117,20 @@ of regime can run the plan just below it. The report counts such cells; each sti
 checks the guarantees at that budget, each regime runs at its own smallest budget in its
 forced cell, and the change into memory runs both of its plans forced.
 
+**Every cell that checks a memory bound starts cold.** The kernel charges a page of the
+page cache, and the node of the file's index (an xarray) that holds it, to the control
+group that reads the page first, and keeps the node there after the page is dropped. A
+cell whose file another group read first does not hold that charge, and so checks less
+than the promise: on com-friendster PageRank at its smallest budget, a cold run was
+killed and a warm one was not (pull request 846). So on Linux the cells read a private
+copy of their graph file, under the run's work directory, that no other process maps,
+made before the graph's cells and deleted after them. A cell of a `thresholds` subset,
+every cell at a grid's smallest budget and every cell on the slow drive starts each run
+cold: it closes its map, drops the file with `posix_fadvise(DONTNEED)`, checks with
+`cachestat` or `mincore` that at most 1% of the file is still cached, and opens it again.
+Its record says what was cached; the report counts a cell that did not start cold as a
+broken check. On other systems the file cannot be dropped and the row says `cold: false`.
+
 **What every cell records: the operating system's peaks.** The ledger's peak, and beside
 it the process's peak as the operating system counts it: the cgroup's `memory.peak` and
 the anonymous and page-table parts on Linux; the peak resident memory and the peak
@@ -157,8 +171,8 @@ medium graphs, one of each family, whose every threshold is within its 8 GiB, so
 thread cap moves every threshold and none is cut; `slow-drive` runs on three graphs, a
 local, a skewed and a social one, whose streamed runs read their data part at the
 limiter's rate in minutes: its memory is the same as `host`'s (the rate changes no
-buffer), so what it adds is the cold start and the bits through the limiter, which a few
-graphs show.
+buffer), so what it adds is the cold start of every cell and the bits through the
+limiter, which a few graphs show.
 
 **Fixed constants.** A segment size, block size, window or grain stays fixed only where
 the result is flat across the matrix. Otherwise it comes from counts of the graph and the

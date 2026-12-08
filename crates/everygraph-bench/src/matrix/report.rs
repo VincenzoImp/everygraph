@@ -11,7 +11,8 @@
 //!   modes and machines; the estimates of a sweep monotone in the budget, and a view's
 //!   estimate never needing more than its parent's; the process's peak, as the operating system
 //!   counts it, not above the budget (the part the budget covers: anonymous on Linux, the
-//!   footprint on macOS).
+//!   footprint on macOS); a cold cell's runs each started with at most 1% of the file in
+//!   the page cache.
 //!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
 //!   the report.
 //! - **Comparisons**, recorded and never judged, from timed rows only (not those of a
@@ -28,6 +29,7 @@ use std::fmt::Write as _;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::harness::cache::MAX_RESIDENT_FRACTION;
 use crate::harness::compare::paired_median;
 use crate::harness::extract::median;
 use crate::harness::row::Row;
@@ -184,6 +186,34 @@ fn seconds(r: &Value) -> Option<f64> {
     (!all.is_empty()).then(|| median(&all))
 }
 
+/// Why a cold cell's record, `cache`, does not show that every run started cold: the
+/// file was not dropped, or the system did not say what it kept, or it kept more than
+/// [`MAX_RESIDENT_FRACTION`] of the file.
+fn not_cold(cache: &Value) -> Option<String> {
+    if cache["evicted"] != true {
+        return Some(format!(
+            "not evicted ({})",
+            cache["error"].as_str().unwrap_or("no eviction recorded")
+        ));
+    }
+    let file = cache["file_bytes"].as_u64().unwrap_or(0);
+    for left in cache["resident_bytes"].as_array().into_iter().flatten() {
+        match left.as_u64() {
+            None => return Some("the system does not say what is cached".into()),
+            #[allow(clippy::cast_precision_loss, reason = "a share of byte counts")]
+            Some(b) if b as f64 > MAX_RESIDENT_FRACTION * file as f64 => {
+                return Some(format!(
+                    "{} of {} cached after eviction",
+                    human_size(b),
+                    human_size(file)
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    None
+}
+
 /// The broken guarantees of `rows`, sorted, each with its issue when `known` covers it.
 #[must_use]
 pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
@@ -319,6 +349,17 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
                 .or_default()
                 .entry(h.to_owned())
                 .or_insert_with(|| key.clone());
+        }
+        if r["cell"]["cache"].is_object() {
+            check("a cold cell starts cold");
+            if let Some(why) = not_cold(&r["cell"]["cache"]) {
+                broken.insert(broken_on(
+                    known,
+                    "a cold cell starts cold",
+                    r,
+                    format!("{key} {}: {why}", r["role"].as_str().unwrap_or("")),
+                ));
+            }
         }
         let budget = r["cell"]["budget_bytes"].as_u64();
         let (kind, peak) = process_peak(r);
@@ -524,14 +565,17 @@ pub fn steps(rows: &[Value]) -> Vec<Step> {
             continue;
         }
         let m = &r["matrix"];
+        // A cold run reads its file from the drive: a step is timed between runs that
+        // start alike.
         let key = format!(
-            "{} {} {} {} t={} {}",
+            "{} {} {} {} t={} {}{}",
             r["machine"]["id"].as_str().unwrap_or("?"),
             m["shape"].as_str().unwrap_or("?"),
             m["graph"].as_str().unwrap_or("?"),
             m["op"].as_str().unwrap_or("?"),
             m["threads"].as_str().unwrap_or("default"),
             m["read"].as_str().unwrap_or("buffered"),
+            if m["cold"] == true { " cold" } else { "" },
         );
         let point = series.entry(key).or_default().entry(b).or_default();
         point.0 = r["cell"]["regime"].as_str().unwrap_or("?").to_owned();
@@ -625,31 +669,36 @@ fn estimate_error(cell: &Value) -> String {
     }
 }
 
-/// How cold the slow-drive runs of one cell and role started, from the `read.cache` of
-/// their records: the most of the data part still cached after eviction, over every
-/// round and repetition.
+/// How cold the runs of one cold cell and role started, from the `cache` of their
+/// records: the most of the file still cached after eviction, over every round and
+/// repetition.
 fn page_cache(records: &[&Value]) -> String {
-    let mut most: Option<(u64, u64)> = Some((0, 0));
-    for c in records.iter().map(|r| &r["cell"]["read"]["cache"]) {
+    let mut most: Option<(u64, u64)> = None;
+    for c in records.iter().map(|r| &r["cell"]["cache"]) {
+        if !c.is_object() {
+            continue;
+        }
         if c["evicted"] != true {
             let why = c["error"].as_str().unwrap_or("no eviction recorded");
             return format!("**not evicted** ({why})");
         }
-        let part = c["part_bytes"].as_u64().filter(|&p| p > 0);
+        let file = c["file_bytes"].as_u64().unwrap_or(0);
         for left in c["resident_bytes"].as_array().into_iter().flatten() {
-            let seen = left.as_u64().zip(part);
-            most = most.zip(seen).map(|(m, s)| m.max(s));
+            let Some(left) = left.as_u64() else {
+                return "the system does not say what is cached".into();
+            };
+            most = Some(most.map_or((left, file), |(m, f)| (m.max(left), f.max(file))));
         }
     }
     match most {
         #[allow(clippy::cast_precision_loss, reason = "a share of byte counts")]
-        Some((left, part)) if part > 0 => format!(
-            "evicted; at most {} ({:.1}%) cached",
+        Some((left, file)) if file > 0 => format!(
+            "at most {} ({:.1}%)",
             human_size(left),
-            left as f64 / part as f64 * 100.0
+            left as f64 / file as f64 * 100.0
         ),
-        Some(_) => "evicted; at most 0 B cached".into(),
-        None => "evicted; the system does not say what is cached".into(),
+        Some((left, _)) => format!("at most {}", human_size(left)),
+        None => "-".into(),
     }
 }
 
@@ -663,8 +712,8 @@ fn opt_size(v: &Value) -> String {
 
 /// The report: per cell its outcome, peaks and guarantees; then the broken guarantees
 /// (the known ones with their issue), the regret, step and gap tables, the default-budget
-/// cells and the slow-drive runs: what went through the rate limiter and how cold each
-/// run started.
+/// cells, how cold each cold cell started, and what went through the rate limiter on the
+/// slow drive.
 #[must_use]
 pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     let mut out = String::new();
@@ -865,7 +914,27 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Slow drive\n\nPositional reads (a streamed plan's buffered or direct reads) go through the rate limiter. Mapped reads are not slowed: that would take copying the file into anonymous memory, which the budget counts. Instead every run starts with the graph file out of the page cache (the cell closes its map, then `posix_fadvise(DONTNEED)`; `cachestat` or `mincore` checks what is left), so a run that reads the map reads from the drive at the drive's own speed, not at the limit. The last column is the most of the data part that the system still counted in the page cache at the start of a run.\n\n| cell | role | regime | read mode | limit | through the limiter (first round) | page cache at the start (every round) |\n|---|---|---|---|--:|--:|---|"
+        "\n## Cold start\n\nThe kernel charges the page cache of a file, and the index it keeps of it, to the control group that reads the file first, and keeps the index there. So a cell that checks a memory bound reads a private copy of its graph file that no other process maps, and starts each run with it out of the page cache: the cell closes its map, drops the file with `posix_fadvise(DONTNEED)`, checks with `cachestat` or `mincore` what is left, and opens it again (ADR 0030). The last column is the most of the file still cached after eviction, over every round; a cell killed for memory prints no record.\n\n| cell | role | status | cached after eviction |\n|---|---|---|---|"
+    );
+    let mut cold: BTreeMap<(String, &str), Vec<&Value>> = BTreeMap::new();
+    for r in rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && r["matrix"]["cold"] == true)
+    {
+        let role = r["role"].as_str().unwrap_or("");
+        cold.entry((cell_key(r), role)).or_default().push(r);
+    }
+    for ((key, role), runs) in &cold {
+        let state = if runs.iter().any(|r| killed(r)) {
+            "oom"
+        } else {
+            status(runs[0])
+        };
+        let _ = writeln!(out, "| {key} | {role} | {state} | {} |", page_cache(runs));
+    }
+    let _ = writeln!(
+        out,
+        "\n## Slow drive\n\nPositional reads (a streamed plan's buffered or direct reads) go through the rate limiter. Mapped reads are not slowed: that would take copying the file into anonymous memory, which the budget counts. Instead every run on the slow drive starts cold (above), so a run that reads the map reads from the drive at the drive's own speed, not at the limit.\n\n| cell | role | regime | read mode | limit | through the limiter (first round) |\n|---|---|---|---|--:|--:|"
     );
     let mut slow: BTreeMap<(String, &str), Vec<&Value>> = BTreeMap::new();
     for r in rows.iter().filter(|r| {
@@ -890,11 +959,10 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
         };
         let _ = writeln!(
             out,
-            "| {key} | {role} | {} | {} | {}/s | {limited} | {} |",
+            "| {key} | {role} | {} | {} | {}/s | {limited} |",
             c["regime"].as_str().unwrap_or("-"),
             c["read_mode"].as_str().unwrap_or("-"),
             opt_size(&c["asked"]["read_rate"]),
-            page_cache(runs),
         );
     }
     out

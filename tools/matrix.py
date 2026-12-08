@@ -19,6 +19,11 @@ of the child (`wait4`) on macOS and Linux, on macOS with its footprint
 of all its processes is the budget. Each cell also writes the peak it read of itself beside its ledger's
 peak (`cell.process`). At the end it prints `everygraph-bench matrix report`.
 
+On Linux the cells read a private copy of each graph file, made under --work before the
+graph's cells and deleted after them, and every cell that checks a memory bound starts
+cold (`matrix cell --cold`): the kernel charges the page cache's index of a file to the
+control group that reads it first (ADR 0030).
+
 Standard library only, Python 3.11 or later: it runs on the free GitHub-hosted runners
 and on the owner's laptop as it is. Everything it writes goes under --work.
 """
@@ -393,6 +398,8 @@ class Runner:
         self.rng = random.Random(args.seed)
         self.total = memory_bytes() or 0
         self.limit = size(args.limit) if args.limit else self.total
+        # Where the system can drop a file from its page cache.
+        self.cold = sys.platform.startswith("linux") and hasattr(os, "posix_fadvise")
 
     def write(self, row: dict) -> None:
         self.out.write(json.dumps(row) + "\n")
@@ -412,6 +419,21 @@ class Runner:
         subprocess.run([str(CLI), "ingest", files[0], "--out", str(path), "--progress", "plain", *opts], check=True)
         return path
 
+    def private(self, path: Path) -> Path:
+        """A copy of `path` under --work that only the matrix's cells read, out of the
+        page cache: `posix_fadvise(DONTNEED)` drops no page that another process maps."""
+        copy = self.work / "cold" / path.name
+        copy.parent.mkdir(exist_ok=True)
+        say(f"copying {path} to {copy}")
+        shutil.copyfile(path, copy)
+        fd = os.open(copy, os.O_RDONLY)
+        try:
+            os.fsync(fd)  # a dirty page is not dropped
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
+        return copy
+
     def run(self, subset: dict) -> None:
         if "unavailable" in subset:
             say(f"subset {subset['name']} cannot run: {subset['unavailable']}")
@@ -429,14 +451,20 @@ class Runner:
                     self.write({"kind": "absent", "matrix": {"subset": subset["name"], "graph": name},
                                 "machine": self.machine})
                     continue
-                for op in subset["ops"]:
-                    if self.args.ops and op not in self.args.ops:
-                        continue
-                    if subset.get("kind") == "thresholds":
-                        self.thresholds(subset, shape, name, path, op)
-                    else:
-                        for threads in subset["threads"]:
-                            self.grid(subset, shape, name, path, op, threads)
+                ops = [op for op in subset["ops"] if not self.args.ops or op in self.args.ops]
+                if not ops:
+                    continue
+                copy = self.private(path) if self.cold else path
+                try:
+                    for op in ops:
+                        if subset.get("kind") == "thresholds":
+                            self.thresholds(subset, shape, name, copy, op)
+                        else:
+                            for threads in subset["threads"]:
+                                self.grid(subset, shape, name, copy, op, threads)
+                finally:
+                    if copy != path:
+                        copy.unlink()
 
     def base(self, subset: dict, shape: dict, name: str, op: str, threads: str) -> dict:
         return {"subset": subset["name"], "kind": subset.get("kind", "grid"), "shape": shape["name"], "graph": name,
@@ -486,14 +514,14 @@ class Runner:
                             "matrix": {**base, "budget": str(budget), **check},
                             "why": f"above the run's limit of {ceiling} bytes"})
                 continue
-            self.cell(base, shape, path, op, cap, budget, t["role"], 1, 1, check)
+            self.cell(base, shape, path, op, cap, budget, t["role"], 1, 1, check, cold=True)
         top = max((b for b, t, e in cells if e == "runs" and t["role"] == "chosen" and b <= ceiling), default=None)
         for threads in others if top else []:
             check = {"threshold": f"the largest of threads {first}", "threshold_bytes": top, "expect": "runs"}
             self.cell(self.base(subset, shape, name, op, threads), shape, path, op, thread_cap(shape, threads),
-                      top, "chosen", 1, 1, check)
+                      top, "chosen", 1, 1, check, cold=True)
         if subset.get("default"):
-            self.default_cell(subset, shape, base, path, op, cap, 1)
+            self.default_cell(subset, shape, base, path, op, cap, 1, cold=True)
 
     def grid(self, subset: dict, shape: dict, name: str, path: Path, op: str, threads: str) -> None:
         """Every measured budget of the sweep, each plan in `rounds` rounds of alternating
@@ -507,17 +535,19 @@ class Runner:
         measured = budgets(s, subset["budgets"], ceiling)
         fixed = [b for b in map(size, subset.get("fixed", [])) if b <= ceiling and b not in measured]
         say(f"{self.machine['shape']} {name} {op} t={threads}: {len(measured)} measured budgets, {len(fixed)} fixed")
+        slow = bool(shape.get("read_rate"))
         for b in measured:
             roles = ["chosen"] + ([f"forced:{r}" for r in REGIMES] if subset.get("forced") and b >= s["smallest_bytes"]
                                   else [])
-            self.rounds(subset, shape, base, path, op, cap, b, roles)
+            # At the smallest budget every plan is tightest: those cells check the bound.
+            self.rounds(subset, shape, base, path, op, cap, b, roles, slow or b <= s["smallest_bytes"])
         for b in fixed:
-            self.rounds(subset, shape, base, path, op, cap, b, ["chosen"])
+            self.rounds(subset, shape, base, path, op, cap, b, ["chosen"], slow)
         if subset.get("default"):
-            self.default_cell(subset, shape, base, path, op, cap, subset["repetitions"])
+            self.default_cell(subset, shape, base, path, op, cap, subset["repetitions"], cold=slow)
 
     def cell_argv(self, path: Path, op: str, cap: int | None, budget: int | None, regime: str | None,
-                  shape: dict, reps: int) -> list[str]:
+                  shape: dict, reps: int, cold: bool) -> list[str]:
         argv = [str(BENCH), "matrix", "cell", str(path), "--op", op, "--repetitions", str(reps)]
         if budget is not None:
             argv += ["--memory", str(budget)]
@@ -527,21 +557,25 @@ class Runner:
             argv += ["--regime", regime]
         if shape.get("read_rate"):
             argv += ["--read-rate", str(shape["read_rate"])]
+        if cold:
+            argv.append("--cold")
         return argv
 
-    def cell(self, base, shape, path, op, cap, budget, role, round_, reps, check=None) -> dict | None:
+    def cell(self, base, shape, path, op, cap, budget, role, round_, reps, check=None, cold=False) -> dict | None:
         """Runs one cell in a process of its own under its budget, writes its row and
-        returns its record."""
+        returns its record. A cold cell starts each run with its file out of the page
+        cache, where the system can drop it."""
         regime = role.split(":", 1)[1] if ":" in role else None
-        p = self.execute(self.cell_argv(path, op, cap, budget, regime, shape, reps), budget, shape)
+        cold = cold and self.cold
+        p = self.execute(self.cell_argv(path, op, cap, budget, regime, shape, reps, cold), budget, shape)
         cell = p.pop("output")
         self.write({"kind": "cell", "role": role, "round": round_, "machine": self.machine,
-                    "matrix": {**base, "budget": str(budget), "budget_bound": True,
+                    "matrix": {**base, "budget": str(budget), "budget_bound": True, "cold": cold,
                                "slack_bytes": self.args.slack if self.scoped else None, **(check or {})},
                     "cell": cell, "process": p})
         return cell
 
-    def rounds(self, subset, shape, base, path, op, cap, budget, roles) -> None:
+    def rounds(self, subset, shape, base, path, op, cap, budget, roles, cold) -> None:
         order = list(roles)
         for r in range(1, subset["rounds"] + 1):
             if r % 2:
@@ -549,13 +583,14 @@ class Runner:
             else:
                 order.reverse()
             for role in order:
-                cell = self.cell(base, shape, path, op, cap, budget, role, r, subset["repetitions"])
+                cell = self.cell(base, shape, path, op, cap, budget, role, r, subset["repetitions"], cold=cold)
                 if role == "chosen" and (cell or {}).get("status") == "refused":
                     return  # a refusal is the same in every round
 
-    def default_cell(self, subset, shape, base, path, op, cap, reps) -> None:
+    def default_cell(self, subset, shape, base, path, op, cap, reps, cold) -> None:
         held = int(subset["default"] * self.limit)
-        argv = self.cell_argv(path, op, cap, None, None, shape, reps)
+        cold = cold and self.cold
+        argv = self.cell_argv(path, op, cap, None, None, shape, reps, cold)
         holder = [sys.executable, "-I", str(Path(__file__).resolve()), "hold", str(held), "--", *argv]
         p = self.execute(holder, self.limit, shape)
         inner = p.get("output") or {}
@@ -564,7 +599,7 @@ class Runner:
         if p.get("peak_kind", "").startswith("cgroup"):
             process.update(peak_kind="cgroup memory.peak, both processes", peak_bytes=p.get("peak_bytes"))
         self.write({"kind": "cell", "role": "default", "round": 1, "machine": self.machine,
-                    "matrix": {**base, "budget": "default", "budget_bound": False, "held_bytes": held},
+                    "matrix": {**base, "budget": "default", "budget_bound": False, "held_bytes": held, "cold": cold},
                     "cell": cell, "process": process})
 
     def execute(self, argv: list[str], limit: int, shape: dict) -> dict:
