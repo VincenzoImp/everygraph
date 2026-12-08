@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# The tracked files that still name a host path (tools/check_host_paths.py), one per line.
+# Lane W of the F1 close (plan/f1-close-plan.md, D) removes them; remove each line with its
+# fix. The check fails on a line whose file no longer names one.
+.claude/settings.json
+plan/f1-close-plan.md
+plan/issues/f1-12-close.md
+plan/issues/m0-07-lab-repro.md
+plan/issues/m3-04-pagerank.md

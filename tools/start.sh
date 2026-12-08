@@ -10,11 +10,12 @@
 #                                       this after a merge)
 #
 # N is the GitHub number of an issue of plan/published.json. The worktree (default
-# /home/tux/graphlab/scratch/wt-<branch>) gets a new branch named after the issue file,
-# from origin/dev. The record is <common git dir>/everygraph-starts/<branch>, never
-# committed. Refused when a started issue or an open pull request holds one of the crates
-# or locks. An open pull request holds the crates its diff touches (crates/<name>/), and
-# the locks of its record, or without a record those whose paths its diff touches.
+# wt-<branch> in $EVERYGRAPH_SCRATCH, by default the `scratch` beside $EVERYGRAPH_DATA)
+# gets a new branch named after the issue file, from origin/dev. The record is
+# <common git dir>/everygraph-starts/<branch>, never committed. Refused when a started
+# issue or an open pull request holds one of the crates or locks. An open pull request
+# holds the crates its diff touches (crates/<name>/), and the locks of its record, or
+# without a record those whose paths its diff touches.
 # The last line is `start: BRANCH at PATH` or `start: refused ...`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -135,7 +136,10 @@ if [ ${#conflicts[@]} -gt 0 ]; then
   echo "start: refused: ${#conflicts[@]} held (tools/start.sh --list)"; exit 1
 fi
 
-wt=${wt:-/home/tux/graphlab/scratch/wt-$branch}
+if [ -z "$wt" ]; then
+  scratch=${EVERYGRAPH_SCRATCH:-$(dirname "${EVERYGRAPH_DATA:?set EVERYGRAPH_SCRATCH or EVERYGRAPH_DATA}")/scratch}
+  wt=$scratch/wt-$branch
+fi
 git worktree add -q -b "$branch" "$wt" origin/dev
 printf 'issue %s\ncrates %s\nlocks %s\nworktree %s\n' "$issue" "$crates" "$locks" "$wt" >"$records/$branch"
 echo "start: $branch at $wt"
