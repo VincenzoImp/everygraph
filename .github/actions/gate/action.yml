@@ -28,8 +28,7 @@ runs:
             "$RUNNER_TEMP/gate-steps.txt" || { echo "::error::$name is no step or job of tools/gate.sh"; exit 1; }
         done
         status=0
-        tools/gate.sh full --only "$ONLY" > "$RUNNER_TEMP/gate.out" || status=$?
-        cat "$RUNNER_TEMP/gate.out"
+        tools/gate.sh full --only "$ONLY" | tee "$RUNNER_TEMP/gate.out" || status=$?
         if [ "$status" != 0 ]; then
           echo "::group::The log of the gate"
           cat "$EVERYGRAPH_GATE_LOG"

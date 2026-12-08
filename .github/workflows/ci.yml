@@ -11,10 +11,10 @@
 # steps (docs.yml), `clippy-windows` (the platforms job lints on Windows itself) and
 # `changed`.
 #
-# Which jobs run (the job `lint` decides, and every job needs it):
+# Which jobs run (the job `plan` decides; every job but the no-OOM one also needs lint):
 # - push to dev: every job, but Miri and TSan only when the push changes a module that
-#   allows `unsafe`, its Miri tests, or what they run with (UNSAFE_PATHS below), since
-#   the last push run that passed;
+#   allows `unsafe`, the safe code it relies on, its Miri tests, or what they run with
+#   (UNSAFE_PATHS below), since the last push run that passed;
 # - nightly: the no-OOM nightly sizes; every other job too when dev's commit has no push
 #   run that passed, else only lint (new advisories, a new stable toolchain);
 # - weekly (Sunday): every job, Miri and TSan included;
@@ -87,10 +87,13 @@ env:
   EVERYGRAPH_TIER: nightly
 
 jobs:
-  lint:
-    name: lint
+  # Which jobs run. Apart from lint, so that a lint failure (a new advisory) does not
+  # stop the no-OOM nightly sizes. When it cannot tell (an API or a script fails), every
+  # job runs.
+  plan:
+    name: which jobs run
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
     permissions:
       contents: read
       # The nightly and push runs ask which commits already passed.
@@ -105,7 +108,8 @@ jobs:
         with:
           persist-credentials: false
       # Besides the modules that allow `unsafe` (docs/tools/check_drift.py --unsafe): the
-      # tests that the Miri and TSan steps of tools/gate.sh run, and what they run with.
+      # safe code that their `unsafe` blocks rely on (the whole core, for `par`), the tests
+      # that the Miri and TSan steps of tools/gate.sh run, and what they run with.
       - name: Which jobs run
         id: jobs
         env:
@@ -114,11 +118,13 @@ jobs:
           ONLY: ${{ inputs.only }}
           GH_TOKEN: ${{ github.token }}
           UNSAFE_PATHS: >-
-            ^(Cargo\.lock|tools/nightly-toolchain|tools/gate\.sh|\.github/workflows/ci\.yml|\.config/nextest\.toml
-            |crates/everygraph-io/|crates/everygraph-core/src/node_array/|crates/everygraph-core/tests/node_array
-            |crates/everygraph-format/src/adjacency/|crates/everygraph-format/tests/adjacency
-            |crates/everygraph-ingest/tests/heap_peak|crates/everygraph-kernels/src/edge_map/
-            |crates/everygraph-memtest/|tools/check_tsan\.py|tools/canary/tsan/)
+            ^(Cargo\.(lock|toml)|tools/nightly-toolchain|tools/gate\.sh|\.config/nextest\.toml
+            |\.github/workflows/ci\.yml|\.github/actions/gate/
+            |crates/everygraph-core/|crates/everygraph-io/|crates/everygraph-memtest/|crates/everygraph-community/
+            |crates/everygraph-format/(Cargo\.toml|src/adjacency/|tests/adjacency)
+            |crates/everygraph-ingest/(Cargo\.toml|tests/heap_peak)
+            |crates/everygraph-kernels/(Cargo\.toml|src/edge_map/|tests/framework\.rs)
+            |tools/check_tsan\.py|tools/canary/tsan/)
         run: |
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
           linux=true platforms=true sanitizers=true no_oom=false
@@ -126,17 +132,17 @@ jobs:
             schedule)
               no_oom=true
               if [ "$SCHEDULE" != "41 3 * * 0" ]; then
-                n="$(gh api "$runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count)"
+                n="$(gh api "$runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count)" || n=0
                 echo "successful push runs of $GITHUB_SHA: $n"
                 [ "$n" = 0 ] || linux=false platforms=false sanitizers=false
               fi
               ;;
             push)
-              base="$(gh api "$runs?branch=dev&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')"
+              base="$(gh api "$runs?branch=dev&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')" || base=""
               echo "last push run that passed: ${base:-none}"
-              if [ -n "$base" ] && git fetch -q --depth=1 origin "$base"; then
-                git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"
-                python3 docs/tools/check_drift.py --unsafe > "$RUNNER_TEMP/unsafe.txt"
+              if [ -n "$base" ] && git fetch -q --depth=1 origin "$base" &&
+                git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt" &&
+                python3 docs/tools/check_drift.py --unsafe > "$RUNNER_TEMP/unsafe.txt"; then
                 if ! grep -qxF -f "$RUNNER_TEMP/unsafe.txt" "$RUNNER_TEMP/changed.txt" &&
                   ! grep -qE "${UNSAFE_PATHS// /}" "$RUNNER_TEMP/changed.txt"; then
                   sanitizers=false
@@ -156,6 +162,15 @@ jobs:
           for job in linux platforms sanitizers no-oom; do
             v=${job//-/_}; echo "$job: ${!v}"; echo "$job=${!v}" >> "$GITHUB_OUTPUT"
           done
+
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install stable Rust
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt --target i686-unknown-linux-gnu
@@ -178,8 +193,8 @@ jobs:
   # builds what its steps need; rust-cache restores the dependencies, written by dev only.
   linux:
     name: gate (${{ matrix.lane }})
-    needs: lint
-    if: needs.lint.outputs.linux == 'true'
+    needs: [plan, lint]
+    if: needs.plan.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -205,17 +220,21 @@ jobs:
               tools/check_columns_python.py
               tools/check_egmap_readers.py
           # The nested crates, the 32-bit tests (they link with the 32-bit C runtime),
-          # the release build, MSRV and the tests of the gate's own tools.
+          # the release build and the tests of the gate's own tools.
           - lane: builds
-            only: nested,i686,release,msrv,gate
+            only: nested,i686,release,gate
             timeout: 20
             targets: i686-unknown-linux-gnu
-            tools: cargo-nextest@0.9.152
             multilib: true
             workspaces: |
               . -> target
               . -> target/nested
               . -> target/nested-fuzzing
+          # The workspace's tests on Rust 1.100: nothing while it is the current stable.
+          - lane: msrv
+            only: msrv
+            timeout: 40
+            tools: cargo-nextest@0.9.152
           # The correctness oracle (issue #6): its two parts at once, each with 2 workers
           # of 2 GiB of address space, so that an oversized case becomes a recorded
           # MemoryError, not an OOM kill.
@@ -325,8 +344,8 @@ jobs:
   # as the runner has cores, each stopped after 20 minutes (.config/nextest.toml).
   sanitizers:
     name: Miri and TSan (${{ matrix.title }})
-    needs: lint
-    if: needs.lint.outputs.sanitizers == 'true'
+    needs: [plan, lint]
+    if: needs.plan.outputs.sanitizers == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -384,8 +403,8 @@ jobs:
   # The small sizes run in the job `gate (tests)`.
   no-oom:
     name: no-OOM, nightly sizes
-    needs: lint
-    if: needs.lint.outputs.no-oom == 'true'
+    needs: plan
+    if: needs.plan.outputs.no-oom == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -432,8 +451,8 @@ jobs:
   # measured).
   platforms:
     name: platforms (${{ matrix.os }})
-    needs: lint
-    if: needs.lint.outputs.platforms == 'true'
+    needs: [plan, lint]
+    if: needs.plan.outputs.platforms == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -492,7 +511,7 @@ jobs:
   # The summary of the run: every job above passed or was not needed.
   ci-ok:
     name: ci-ok
-    needs: [lint, linux, sanitizers, no-oom, platforms]
+    needs: [plan, lint, linux, sanitizers, no-oom, platforms]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
