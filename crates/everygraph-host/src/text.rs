@@ -119,12 +119,12 @@ impl Style {
     }
 
     /// The line of a finished phase (§ 4.2, § 4.5).
-    pub fn phase_done(self, name: &str, detail: &str, seconds: f64) -> String {
+    pub(crate) fn phase_done(self, name: &str, detail: &str, seconds: f64) -> String {
         self.phase_line(name, detail, &duration(seconds))
     }
 
     /// The line of a phase whose result already exists (G-3).
-    pub fn phase_kept(self, name: &str, detail: &str) -> String {
+    pub(crate) fn phase_kept(self, name: &str, detail: &str) -> String {
         self.phase_line(name, detail, "kept")
     }
 
@@ -459,7 +459,7 @@ pub fn wrap(first: &str, indent: usize, text: &str, width: usize) -> String {
 /// line, so that a line ends where a reader pauses (E16 to E19 of
 /// `design/preview/explain.md`); otherwise broken between words, as [`wrap`].
 #[must_use]
-pub fn wrap_clauses(first: &str, indent: usize, text: &str, width: usize) -> String {
+pub(crate) fn wrap_clauses(first: &str, indent: usize, text: &str, width: usize) -> String {
     let words = words(text);
     let clauses: Vec<String> = words
         .split_inclusive(|w| w.ends_with([',', ';']))
