@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Tests of `verify` (issue #41): every single-bit flip of a graph file is found, and so
+//! Tests of `verify`: every single-bit flip of a graph file is found, and so
 //! is every structural fault that the hashes cannot see because the writer hashed it.
 //!
 //! Not run under Miri: they hash and decode a file tens of thousands of times.
@@ -678,7 +678,7 @@ fn a_file_that_reads_as_an_older_commit_names_the_lost_one() {
     assert_eq!(check(&file, Depth::Fast).lost_generation, None);
 }
 
-/// Two crashes in a row (#519): a power cut leaves garbage in header block 1, and the
+/// Two crashes in a row: a power cut leaves garbage in header block 1, and the
 /// next commit, which writes that block, is torn after `cut` bytes. Its magic, byte
 /// order and even a major version from the garbage must not make the file foreign: it
 /// opens at generation 1, and a deep check notes the torn block. Once the cut keeps the

@@ -38,7 +38,7 @@ impl<'a> Adjacency<'a> {
     ///
     /// # Errors
     ///
-    /// [`FormatError::Length`] if `data` is not as long as the index says.
+    /// [`FormatError::Length`] when `data` is not as long as the index says.
     pub fn new(index: &'a AdjacencyIndex, data: &'a [u8]) -> Result<Self, FormatError> {
         let actual = u64::try_from(data.len()).unwrap_or(u64::MAX);
         if actual != index.data_bytes() {
@@ -63,7 +63,7 @@ impl<'a> Adjacency<'a> {
     ///
     /// # Errors
     ///
-    /// [`FormatError::Length`] if `records` is not as long as the index says.
+    /// [`FormatError::Length`] when `records` is not as long as the index says.
     ///
     /// # Panics
     ///
@@ -129,12 +129,12 @@ impl<'a> Adjacency<'a> {
     /// Every record is checked to end where the index says, but a damaged or hostile
     /// file can still hold records that decode to lists that are not increasing or that
     /// name targets `>= nodes()`. Code that indexes arrays with decoded targets checks
-    /// them first (#44).
+    /// them first.
     ///
     /// # Errors
     ///
-    /// [`ListError::Decode`] if the record of `v` is corrupt; [`ListError::Budget`] or
-    /// [`ListError::OutOfMemory`] if `buf` has to grow beyond what the budget of `held`
+    /// [`ListError::Decode`] when the record of `v` is corrupt; [`ListError::Budget`] or
+    /// [`ListError::OutOfMemory`] when `buf` has to grow beyond what the budget of `held`
     /// or the allocator gives.
     ///
     /// # Panics
@@ -250,11 +250,11 @@ impl<'a> Adjacency<'a> {
     /// Every record is checked to end where the index says, but a damaged or hostile
     /// file can still hold records that decode to lists that are not increasing or that
     /// name targets `>= nodes()`. Code that indexes arrays with decoded targets checks
-    /// them first (#44).
+    /// them first.
     ///
     /// # Errors
     ///
-    /// [`DecodeError`] if a record in the range is corrupt; the batch is then empty.
+    /// [`DecodeError`] when a record in the range is corrupt; the batch is then empty.
     ///
     /// # Panics
     ///
@@ -383,7 +383,7 @@ impl<'a> Adjacency<'a> {
     ///
     /// # Errors
     ///
-    /// [`DecodeError`] if the record of `v` is corrupt where it was read; the batch is
+    /// [`DecodeError`] when the record of `v` is corrupt where it was read; the batch is
     /// then empty.
     ///
     /// # Panics
@@ -444,7 +444,7 @@ impl<'a> Adjacency<'a> {
     /// Every record is checked to end where the index says, but a damaged or hostile
     /// file can still hold records that decode to lists that are not increasing or that
     /// name targets `>= nodes()`. Code that indexes arrays with decoded targets checks
-    /// them first (#44).
+    /// them first.
     ///
     /// # Errors
     ///

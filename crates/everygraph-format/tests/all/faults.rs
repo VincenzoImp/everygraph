@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Error paths of the container, swept (issue #190): the same work is run once for
+//! Error paths of the container, swept: the same work is run once for
 //! every operation `k` of a clean run, with operation `k` failing — a write or a length
 //! change with `ENOSPC`, a read with `EIO` or a short read, a sync with `EIO` that leaves
 //! the new bytes (ext4, XFS) or the old ones (btrfs).

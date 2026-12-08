@@ -1389,7 +1389,7 @@ fn crash_recover_commit_crash() {
                 _ => 0,
             };
             // Garbage in a header block: the second update writes that block and its
-            // own tears leave the new magic over the garbage (#519).
+            // own tears leave the new magic over the garbage.
             let garbage = is_flip(op).then_some(Fate::Garbage(0x6A12_BA6E ^ k as u64));
             for fate in [Fate::Whole, Fate::Prefix(half)].into_iter().chain(garbage) {
                 let mut one = vec![Fate::Lost; n];

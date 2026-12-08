@@ -47,7 +47,7 @@ pub fn record_bytes(v: u32, list: &[u32]) -> Option<u64> {
 ///
 /// # Errors
 ///
-/// [`EncodeError::NotIncreasing`] if the list is not strictly increasing (`out` is then
+/// [`EncodeError::NotIncreasing`] when the list is not strictly increasing (`out` is then
 /// unchanged), and [`EncodeError::Offsets`] for a list of 2^32 entries or more.
 pub fn append_record<I, A>(v: u32, list: I, out: &mut Vec<u8, A>) -> Result<u32, EncodeError>
 where
@@ -167,8 +167,8 @@ impl IndexBuilder {
     ///
     /// # Errors
     ///
-    /// [`EncodeError::Offsets`] if fewer lists than nodes were pushed, and
-    /// [`EncodeError::Budget`] if the index does not fit the budget.
+    /// [`EncodeError::Offsets`] when fewer lists than nodes were pushed, and
+    /// [`EncodeError::Budget`] when the index does not fit the budget.
     pub fn finish(self, events: bool) -> Result<Held<Vec<u8>>, EncodeError> {
         let n = self.degrees.len();
         if n != usize_of(self.nodes) {
@@ -245,9 +245,9 @@ pub fn events_section_bytes(entries: u64, events: u64) -> Option<u64> {
 ///
 /// # Errors
 ///
-/// [`EncodeError::Offsets`] if `events` is not above `entries`, or `multiplicities` does
+/// [`EncodeError::Offsets`] when `events` is not above `entries`, or `multiplicities` does
 /// not yield `entries` values of at least 1 that add up to `events`;
-/// [`EncodeError::OutOfMemory`] if the section cannot be allocated.
+/// [`EncodeError::OutOfMemory`] when the section cannot be allocated.
 pub fn encode_events(
     entries: u64,
     events: u64,
