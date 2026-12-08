@@ -39,6 +39,7 @@ cat >"$tmp/bin/cargo" <<EOF
 #!/bin/sh
 echo "start \$FAKE" >>"$tmp/steps"
 taskset -pc \$\$ | sed 's/.*: //' >"$tmp/cpus-\$FAKE"
+sed -n 's/^SigIgn:[[:space:]]*//p' /proc/\$\$/status >"$tmp/sigign-\$FAKE"
 for _ in \$(seq 600); do [ -e "$tmp/release-\$FAKE" ] && break; sleep 0.1; done
 echo "end \$FAKE" >>"$tmp/steps"
 EOF
@@ -115,6 +116,12 @@ if [ "$(lscpu -p=CORE | grep -v '^#' | sort -u | wc -l)" -gt 1 ]; then
   expect "the gate runs on the class gate's half, the mutants on the class long's" \
     "$(cpus "$(host_half gate)") $(cpus "$(host_half long)")" "$(cat "$tmp/cpus-f") $(cat "$tmp/cpus-m")"
 fi
+
+# A gate started from a shell that ignores SIGINT (a background job) runs its steps with
+# SIGINT at its default: the Python package's Ctrl-C tests need it.
+touch "$tmp/release-s"
+(trap '' INT; gate s full --only nextest >/dev/null)
+expect "a step gets SIGINT back when the gate's shell ignores it" 0 "$((0x$(cat "$tmp/sigign-s") & 2))"
 
 # Without $EVERYGRAPH_GATE_LOG, the log is a new file of $EVERYGRAPH_GATE_LOGS, which keeps
 # the last 20.

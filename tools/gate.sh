@@ -75,6 +75,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# shellcheck source=tools/host_lock.sh
 . tools/host_lock.sh
 class=${EVERYGRAPH_HOST_CLASS:-gate}
 [ "$mode" = fast ] || [ "$mode" = list ] || host_pin "$class"
@@ -127,7 +128,9 @@ fi
 
 # run_step NAME LOCKED COMMAND...: runs the step and writes its files, NAME.status last.
 run_step() {
-  local name=$1 lock=$2 t0 status=0 env=(); shift 2
+  # SIGINT back to its default: a gate started from a background shell ignores it, and the
+  # Python package's Ctrl-C tests then fail.
+  local name=$1 lock=$2 t0 status=0 taken=0 env=(env --default-signal=INT); shift 2
   # A step under the lock does not take it again (a nested flock deadlocks), and its
   # children do not inherit it: a daemon it starts (the sccache server) would keep it.
   if [ "$lock" = 1 ]; then
@@ -135,11 +138,12 @@ run_step() {
       echo "[gate] $name FAILED: no $class lock" >"$dir/$name.msg"; echo 1 >"$dir/$name.status"
       return 0
     fi
-    [ "$host_lock_taken" = 0 ] || env=(env EVERYGRAPH_LOCK_HELD="$class")
+    taken=$host_lock_taken
+    [ "$taken" = 0 ] || env+=(EVERYGRAPH_LOCK_HELD="$class")
   fi
   t0=$SECONDS
   "${env[@]}" "$@" 7>&- 8>&- </dev/null >"$dir/$name.out" 2>&1 || status=$?
-  [ ${#env[@]} = 0 ] || exec 8>&-
+  [ "$taken" = 0 ] || exec 8>&-
   if [ $status = 0 ]; then
     echo "[gate] $name ok ($((SECONDS - t0)) s)"
   else

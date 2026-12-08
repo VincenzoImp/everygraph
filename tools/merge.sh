@@ -205,7 +205,7 @@ run_gate() {
   fi
   say "gate $runs on ${applied[*]:-the tip}: ${cmd[*]} (log $last_log)"
   (cd "$wt" && EVERYGRAPH_MERGE_LOCKED=1 EVERYGRAPH_GATE_LOG=$last_log \
-    "${scope[@]}" "${cmd[@]}") 9>&- </dev/null >"$last_log.out" 2>&1
+    "${scope[@]}" env --default-signal=INT "${cmd[@]}") 9>&- </dev/null >"$last_log.out" 2>&1
 }
 
 # Add to `accepted` (green together, in order) as many of $@ as pass the gate with it.
