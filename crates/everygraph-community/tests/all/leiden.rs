@@ -19,7 +19,7 @@
 //!   against the oracle (`communities_of_the_registry`).
 
 #![forbid(unsafe_code)]
-// Tests write the files that the mapped and streamed sources read, and print a summary.
+// Tests print a summary.
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_types,
@@ -45,7 +45,7 @@ use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::reference;
 
-mod support;
+use crate::support;
 use support::{Pairs, SplitMix64, karate, planted, ring};
 
 /// Lists of an undirected graph: each pair in both lists, a kept loop once.

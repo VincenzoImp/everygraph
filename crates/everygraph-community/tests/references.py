@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Reference values for tests/leiden.rs and tests/all/weights.rs, from python-igraph, leidenalg
+"""Reference values for tests/all/leiden.rs and tests/all/weights.rs, from python-igraph, leidenalg
 and NetworkX (the oracle's pinned versions). Writes tests/references.json; the Rust tests
 read it and build the same graphs with the same generators.
 
