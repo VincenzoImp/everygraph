@@ -37,7 +37,7 @@ this order are in `docs/research/review-2026-12/REPORT.md` (§ 6 the target arch
 - **Existing code meets the design first,** before new features build on it. When the
   design changes, old code is reworked, merged or deleted.
 - **Every milestone ends with** a dogfood pass, a cleanup and simplification pass, one
-  official measurement window and a report in `docs/reports/` (`docs/WORKER.md` § 3, CLAUDE.md § 10).
+  official measurement window and a report in `docs/reports/` (CLAUDE.md § 10).
 
 ## Milestones
 

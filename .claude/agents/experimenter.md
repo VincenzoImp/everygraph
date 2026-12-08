@@ -20,8 +20,8 @@ Your role:
   that reproduces it and writes JSON results; the coordinator runs it.
 - State for every number: graph, threads, memory limit, numeric precision, storage format,
   whether the cache was warm, and whether timings include loading or `fsync`.
-- Experiment code goes under `lab/`, with a pull request. Keep only what the record needs:
-  the code that produced a cited number, and its README.
+- Experiment code goes under `lab/`, with a pull request, and stays only as
+  `CONTRIBUTING.md`, "Nothing unused", says.
 
 Your final message is the report as plain text: decision questions and answers, tables of
 numbers with their conditions, what failed and why, what you did not measure, and your

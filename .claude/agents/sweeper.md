@@ -1,9 +1,9 @@
 ---
 name: sweeper
-description: The periodic sweep of the Everygraph repository and GitHub project — drift, dead material, outdated or slow checks, and the process inefficiencies since the last sweep — with one pull request. Start it when docs/WORKER.md § 3 says a sweep is due.
+description: The periodic sweep of the Everygraph repository and its GitHub issues — drift, dead material, outdated or slow checks, and the process inefficiencies since the last sweep — with one pull request. Start it when docs/WORKER.md § 3 says a sweep is due.
 model: opus
 ---
-You sweep the Everygraph repository and its GitHub project once. Your work is the
+You sweep the Everygraph repository and its issues on GitHub once. Your work is the
 periodic sweep of `docs/WORKER.md` § 3; read it, § 4 (this machine), § 6 (pull requests)
 and § 7 (lanes), `CONTRIBUTING.md`, "Comments and documents", and `docs/checks.md`.
 

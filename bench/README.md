@@ -467,7 +467,8 @@ runs; a change of 5% found in at least 75% of pairs and of 10% in at least 99%.
 working tree, through `everygraph-bench matrix cell` (the product's planner and
 `run::execute`), on 4 graphs (social, web, road, R-MAT) × PageRank, components and core
 numbers, 4 threads, 4 code layouts of each build × 5 rounds. The `gate` workflow runs it
-on each push to `dev` against `main`, on one free runner, with the two builds made in
+in the nightly and weekly runs of `ci.yml`, `dev` against the last commit it passed, on
+one free runner, with the two builds made in
 parallel jobs. The downloads of the graphs come from an Actions cache keyed by
 `datasets/datasets.toml` and the spec; the graph files are made in each run. When a
 download fails, the gate is not run and says why; it does not fail.

@@ -24,8 +24,9 @@ Each rule comes from an error that reached the plan.
     a deterministic quality metric. Allowed everywhere else. An absolute time from a
     loaded machine is never written as a result.
 - **Every number names its source:** a result file, or for an exploratory number the pull
-  request or lab README that holds the command and its output. Otherwise it is marked as
-  an estimate or removed.
+  request or the `lab/` README that holds the command and its output, cited as
+  `CONTRIBUTING.md`, "Nothing unused", says. Otherwise it is marked as an estimate or
+  removed.
 - **Compare like with like.** Same algorithm, numeric precision, thread count,
   measurement level (in-process kernel or call through a query interface), durability
   (with or without `fsync`) and storage format, said in the same sentence as the number.
@@ -50,7 +51,8 @@ Each rule comes from an error that reached the plan.
   development is slow anyway. An agent hands back the exact commands; the coordinator
   runs them one at a time. During the window only network-bound work runs and nothing is
   committed in the main checkout. Keep it short: the smallest graph set that answers the
-  question, the repetitions the harness statistics need, the short cases first.
+  question, the repetitions the harness statistics need, the short cases first. The
+  window's script waits for the load to fall between suites.
 - Before a shared measurement runs beside other work, wait for a quiet window.
 
 ## 3. Product quality
@@ -61,22 +63,19 @@ principles at its top, "Clean code and honest numbers", and the rules of the are
 touches. Tools (the harness, `lab/`, scripts, the oracle's plumbing) may be rough; they
 are tidied when they get in the way.
 
-**Periodic sweep.** The coordinator starts a `sweeper` when more than 6 hours and at least
-5 product merges have passed since the last sweep. It goes over the repository and the
-GitHub project: drift, contradictions, old material, dead files and code, stale issues,
-narrating comments in product code, rules said in two places; and what is behind: CI
-workflows, tools and checks that are outdated, slow, flaky or no longer cover the code (a
-crate or tool that CI does not build). It reviews CI health over the recent runs (each
-job's duration, failures and flaky reruns, cache hits, the run on `dev`, the reporter
-issues of every workflow) and the development history since the last sweep (review
-rounds, merges that broke `dev`, conflicts and reruns between parallel pull requests,
-waits). It deletes what has no reader, fixes or files what is behind, and opens one pull
-request. Its report says what kind of drift recurs and why, and each inefficiency it
-measured with the process change that would remove it.
+**Periodic sweep.** The coordinator starts a `sweeper` once a day, when anything merged
+since the last sweep (`plan/status.py` marks it due). It looks for what no check sees:
+drift and contradictions between files, a rule said in two places, old material, dead
+files and code, stale issues and boxes, narrating comments in product code, and checks or
+workflows that are slow, flaky or no longer cover the code. It measures the process since
+the last sweep from the record: CI health (each job's duration, failures, flaky reruns,
+cache hits, the reporter issues), review rounds, merges that broke `dev`, conflicts and
+reruns between parallel pull requests, and waits. It deletes what has no reader, fixes or
+files what is behind, and opens one pull request. Its report says what kind of drift
+recurs and why, and each inefficiency it measured with the process change that would
+remove it.
 
-**Every milestone ends with** its close issue, done as the steps of `CLAUDE.md` § 10
-(retrospective, baseline, lanes, rules, sweep, matrix, mutants, dogfood, report). A worker
-on one of these steps reads that step there.
+A milestone close: `CLAUDE.md` § 10.
 
 ## 4. This machine
 
@@ -93,7 +92,8 @@ on one of these steps reads that step there.
 - **The host has a public IP.** Any server binds to `127.0.0.1` only.
 - No `sudo`.
 - **Anything that loads a graph runs under a hard memory limit:**
-  `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`, at
+  `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0 -p OOMPolicy=continue`
+  (without the last, a process killed for memory stops the whole scope), at
   `$EVERYGRAPH_MEMORY_LIMIT` unless the brief says otherwise; tools that load data take a
   limit of their own.
 - **Remove by a literal path,** never through a shell variable (`rm -rf "$D"/…`): the
@@ -102,6 +102,9 @@ on one of these steps reads that step there.
 - **Never kill by name or pattern** (`pkill`, `killall`, `kill $(pgrep -f …)`): it has
   killed the calling shell and other experiments' processes. Record PIDs and kill those.
 - **Never wrap a script that takes a lock in the same lock:** a nested `flock` deadlocks.
+- **Under `pipefail`, `cmd | grep -q` can be false on a large output** (`grep` exits
+  first and `cmd` gets SIGPIPE): read the whole output, or test the status of `grep`
+  alone.
 - Long commands run detached (`setsid nohup … &`) with a log file, or as background
   tasks; a foreground command is cut at 10 minutes. Never wait on `$!` of `setsid`: let
   long runs write a `done` line. Every wait loop has a bound (a count or a timeout) and
@@ -174,8 +177,11 @@ on one of these steps reads that step there.
   costs a full round of implementation, review, fixes and gate. `risk:high` memory,
   format and `unsafe` work goes in slices of one mechanism each, under about 400 changed
   Rust lines.
-- **Hand over at about 250 turns:** push the branch and report what is done and what is
-  left; a fresh agent goes on from that report. An agent's cost grows with its length.
+- **Scope caps.** The brief names the lane's boxes, crates and locks. Hand over when the
+  work leaves that scope (a box needs another crate or lock, a design of the issue does
+  not hold, or a box turns out to be a lane of its own): push the branch and report what
+  is done and what is left; a fresh agent goes on from that report. An agent's cost grows
+  with its length. Every final message states the turns it used.
 - **No agent hosts or waits on a run over 10 minutes.** Such a run goes to the long-run
   queue (`docs/checks.md`); hand back with the job named. Do not wait for hosted runs.
 - **Hand back clean:** finish or stop, by recorded PID, every background script you

@@ -8,9 +8,10 @@ It prints `dev` and `main`, the merge lock, the open pull requests with their re
 state, the held crates and locks (tools/start.sh --list), the ready issues
 (plan/next.py), the long-run queue with the age of each job it runs by the cadence
 (docs/checks.md, "When each check runs") and of the sweep (docs/WORKER.md § 3), and the open
-defects found after a merge (CLAUDE.md § 4): reporter issues and boxes marked
-`(found after merge DATE: CHECK)`, each with its age. A part that cannot be read says so;
-the others still print.
+defects (CLAUDE.md § 4), each with its age: the reporter issues, the cadence jobs whose
+last result on dev failed (open until an `ok` run), and the open boxes of the issues
+labelled `correctness` (aged by `git blame`). A part that cannot be read says so; the
+others still print.
 
 The review state of a pull request is the first line of the owner's last comment that
 starts with `Review:`, and the commits pushed after it.
@@ -33,7 +34,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEV_CRATES = ("everygraph-bench", "everygraph-oracle", "everygraph-fixtures", "everygraph-memtest",
               "everygraph-determinism")
-BOX = re.compile(r"^\s*- \[ \] (.*?)\s*\(found after merge (\d{4}-\d{2}-\d{2}): ([^)]*)\)")
+OPEN_BOX = re.compile(r"^\s*- \[ \] ")
 REPORTER = re.compile(r"^[^:]+: .+ failed$")
 DAY = 86400
 
@@ -130,28 +131,49 @@ def longrun_dir() -> pathlib.Path | None:
     return None
 
 
-def last_runs(results: list[str]) -> dict[str, tuple[dt.datetime, str, str]]:
-    """The last run on dev of each cadence job: (when it ended, commit, verdict)."""
-    last = {}
+def job_key(job: str) -> str:
+    """The cadence job that a queued command counts as."""
+    return ("mutants diff" if job.startswith("mutants diff") else
+            "oracle seeded" if job == "gate merge --only oracle-seeded" else
+            "tier release" if job.startswith("tier release") else
+            "matrix validation (whole)" if re.fullmatch(r"matrix validation( --shapes host)?( --limit \S+)?", job) else
+            "matrix" if job.startswith("matrix ") else job.split()[0])
+
+
+def dev_runs(results: list[str]):
+    """The runs on dev in results.txt, in order: (when it ended, commit, cadence job, verdict)."""
     for line in results:
         m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) (\S+) (.*?): (\w+)", line)
-        if not m or m.group(2) == "-" or m.group(3).startswith("@"):
-            continue
-        job = m.group(3)
-        key = ("mutants diff" if job.startswith("mutants diff") else
-               "oracle seeded" if job == "gate merge --only oracle-seeded" else
-               "gate full --miri" if re.fullmatch(r"gate full --miri( --oracle)?", job) else
-               "tier release" if job.startswith("tier release") else
-               "matrix validation (whole)" if re.fullmatch(r"matrix validation( --shapes host)?( --limit \S+)?", job) else
-               "matrix" if job.startswith("matrix ") else job.split()[0])
-        last[key] = (dt.datetime.fromisoformat(m.group(1)), m.group(2), m.group(4))
-    return last
+        if m and m.group(2) != "-" and not m.group(3).startswith("@"):
+            yield dt.datetime.fromisoformat(m.group(1)), m.group(2), job_key(m.group(3)), m.group(4)
+
+
+def last_runs(results: list[str]) -> dict[str, tuple[dt.datetime, str, str]]:
+    """The last run on dev of each cadence job: (when it ended, commit, verdict)."""
+    return {key: (t, commit, verdict) for t, commit, key, verdict in dev_runs(results)}
+
+
+def failed_jobs(results: list[str], now: dt.datetime) -> list[tuple[list[float], str]]:
+    """Each cadence job whose first failed run on dev since its last `ok` is still open."""
+    failed: dict[str, tuple[dt.datetime, str]] = {}
+    for t, commit, key, verdict in dev_runs(results):
+        if verdict == "ok":
+            failed.pop(key, None)
+        elif verdict == "failed" and key in CADENCE:
+            failed.setdefault(key, (t, commit))
+    return [([(now - t).total_seconds()], f"  {key} {age((now - t).total_seconds())}: failed at {commit}")
+            for key, (t, commit) in failed.items()]
 
 
 # The paths whose merge makes the no-OOM nightly sizes due: memory accounting, the planner,
 # ingest, and the suite itself.
 SIZES_PATHS = ("crates/everygraph-core/src/memory", "crates/everygraph-core/src/memory.rs",
                "crates/everygraph-engine/src/planner", "crates/everygraph-ingest", "crates/everygraph-memtest")
+
+
+# Each job of the cadence and how often it is due (None: after a merge that reaches it).
+CADENCE = {"mutants diff": DAY, "oracle seeded": DAY, "tier release": 7 * DAY,
+           "matrix validation (whole)": 7 * DAY, "matrix": None, "sizes": None}
 
 
 def cadence(last: dict, now: dt.datetime, changed_since) -> list[str]:
@@ -161,9 +183,7 @@ def cadence(last: dict, now: dt.datetime, changed_since) -> list[str]:
     week after, the nightly sizes when a merge reached SIZES_PATHS. `changed_since(commit,
     paths)` says whether dev changed them since the commit."""
     out = []
-    for key, every in (("mutants diff", DAY), ("oracle seeded", DAY), ("gate full --miri", 7 * DAY),
-                       ("tier release", 7 * DAY), ("matrix validation (whole)", 7 * DAY), ("matrix", None),
-                       ("sizes", None)):
+    for key, every in CADENCE.items():
         if key not in last:
             out.append(f"  {key}: never on dev" + (" - due" if every or key == "sizes" else ""))
             continue
@@ -186,7 +206,7 @@ def sweep(merged: list[dict], now: dt.datetime) -> str:
     if last is None:
         return f"  sweep: none in the last {len(merged)} merges; {len(product)} product merges"
     hours = (now - when(last["mergedAt"])).total_seconds() / 3600
-    due = hours > 6 and len(product) >= 5
+    due = hours > 24 and len(since) > 0
     return f"  sweep: #{last['number']} {age(hours * 3600)} ago; {len(product)} product merges since" + (
         " - due" if due else "")
 
@@ -196,37 +216,52 @@ def product_path(path: str) -> bool:
     return len(parts) > 2 and parts[0] == "crates" and parts[1] not in DEV_CRATES
 
 
-def reporter_issues(issues: list[dict], owner: str, now: dt.datetime) -> list[tuple[float, str]]:
+def reporter_issues(issues: list[dict], owner: str, now: dt.datetime) -> list[tuple[list[float], str]]:
     out = []
     for i in issues:
         login = i["author"]["login"]
         if login == owner or not REPORTER.match(i["title"]):
             continue
         a = (now - when(i["createdAt"])).total_seconds()
-        out.append((a, f"  #{i['number']} {age(a)}, last {age((now - when(i['updatedAt'])).total_seconds())} ago: "
+        out.append(([a], f"  #{i['number']} {age(a)}, last {age((now - when(i['updatedAt'])).total_seconds())} ago: "
                        f"{data(i['title'], login, owner)}"))
     return out
 
 
-def boxes(issue_dir: pathlib.Path, numbers: dict[str, int], now: dt.datetime) -> list[tuple[float, str]]:
+def correctness_boxes(issue_dir: pathlib.Path, numbers: dict[str, int], now: dt.datetime,
+                      written) -> list[tuple[list[float], str]]:
+    """The open boxes of each issue labelled `correctness`, one line per issue with the age
+    of each box. `written(path)` gives the time each line of the file was last written."""
     out = []
     for path in sorted(issue_dir.glob("*.md")):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            m = BOX.match(line)
-            if m:
-                found = dt.datetime.fromisoformat(m.group(2)).replace(tzinfo=dt.timezone.utc)
-                a = (now - found).total_seconds()
-                text = m.group(1) if len(m.group(1)) <= 60 else m.group(1)[:60] + "..."
-                out.append((a, f"  #{numbers.get(path.stem, '?')} {path.stem} {age(a)}, {m.group(3)}: {text}"))
+        text = path.read_text(encoding="utf-8")
+        labels = re.search(r"^labels:(.*)$", text, re.M)
+        if not labels or "correctness" not in (x.strip() for x in labels.group(1).split(",")):
+            continue
+        rows = [k for k, line in enumerate(text.splitlines()) if OPEN_BOX.match(line)]
+        if rows:
+            times = written(path)
+            ages = [(now - times[k]).total_seconds() for k in rows]
+            out.append((ages, f"  #{numbers.get(path.stem, '?')} {path.stem}: {len(ages)} open boxes, "
+                              f"the oldest {age(max(ages))}"))
     return out
 
 
-def defects(found: list[tuple[float, str]]) -> list[str]:
+def blame_times(path: pathlib.Path) -> list[dt.datetime]:
+    """When each line of PATH was last written, from `git blame`."""
+    return [dt.datetime.fromtimestamp(int(x.split()[1]), dt.timezone.utc)
+            for x in run("git", "blame", "--line-porcelain", "--", str(path)).splitlines()
+            if x.startswith("committer-time ")]
+
+
+def defects(found: list[tuple[list[float], str]]) -> list[str]:
+    """The open defects as (the age of each, line): the count, those older than a day, the lines."""
     if not found:
         return ["  none"]
-    found.sort(key=lambda x: -x[0])
-    over = sum(1 for a, _ in found if a > DAY)
-    head = f"  {len(found)} open, {over} older than a day" + (" - fixes first (CLAUDE.md § 4)" if over else "")
+    found.sort(key=lambda x: -max(x[0]))
+    ages = [a for x in found for a in x[0]]
+    over = sum(1 for a in ages if a > DAY)
+    head = f"  {len(ages)} open, {over} older than a day" + (" - fixes first (CLAUDE.md § 4)" if over else "")
     return [head] + [line for _, line in found]
 
 
@@ -320,11 +355,16 @@ def main() -> int:
                          "--json", "number,headRefName,mergedAt,files")
         return [sweep(merged, now)]
 
-    def found_after_merge():
+    def open_defects():
         issues = gh_json("issue", "list", *R, "--state", "open", "-L", "200",
                          "--json", "number,title,author,createdAt,updatedAt")
         numbers = json.loads((ROOT / "plan" / "published.json").read_text())
-        return defects(reporter_issues(issues, owner, now) + boxes(ROOT / "plan" / "issues", numbers, now))
+        found = reporter_issues(issues, owner, now)
+        found += correctness_boxes(ROOT / "plan" / "issues", numbers, now, blame_times)
+        d = longrun_dir()
+        if d is not None and (d / "results.txt").exists():
+            found += failed_jobs((d / "results.txt").read_text().splitlines(), now_local(now))
+        return defects(found)
 
     def github_plan():
         issues = gh_json("issue", "list", *R, "--state", "all", "-L", "1000", "--json", "number,state")
@@ -341,7 +381,7 @@ def main() -> int:
     screen += part("plan and GitHub", github_plan)
     screen += part("long-run queue", queue)
     screen += part("sweep", the_sweep)
-    screen += part("open defects found after a merge", found_after_merge)
+    screen += part("open defects", open_defects)
     print("\n".join(screen))
     return 0
 
