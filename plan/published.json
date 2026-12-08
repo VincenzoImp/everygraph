@@ -110,6 +110,8 @@
  "f2-54-connectivity-gaps": 838,
  "f2-55-property-columns-round-trip": 839,
  "f2-56-queries-and-views-exposed": 840,
+ "f2-57-reserve-counts-what-the-plan-holds": 851,
+ "f2-58-default-budget-holds": 852,
  "f2-98-pre-release": 450,
  "f2-99-close": 451,
  "f3-00-epic": 452,
