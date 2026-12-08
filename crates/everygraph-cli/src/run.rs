@@ -23,6 +23,7 @@ use everygraph_engine::CallError;
 use everygraph_engine::planner::{self, Machine, Origin, Plan, Refusal, Request};
 use everygraph_engine::run::{self, Call, RunError, Table};
 use everygraph_format::container::Section;
+use everygraph_host::budget;
 use everygraph_host::explain::explain;
 use everygraph_host::message;
 use everygraph_host::render::{Event, Surface};
@@ -157,12 +158,9 @@ fn execute(args: &Args, machine: &Machine) -> Result<u8, Failure> {
     let cores = common.threads.unwrap_or(machine.cores).get();
     crate::machine::within(common.memory.as_ref(), machine.memory.as_ref(), cores)
         .map_err(Failure::on_existing_file)?;
-    let process = common
-        .memory
-        .as_ref()
-        .map(|given| given.bytes)
-        .or_else(|| machine.memory.map(|m| m.default_budget(cores)))
-        .unwrap_or(everygraph_host::NO_LIMIT);
+    let asked = common.memory.as_ref().map(|given| given.bytes);
+    let process =
+        budget::given_or_default(asked, machine.memory.as_ref(), cores).unwrap_or(budget::NO_LIMIT);
     let limits = (process, machine.memory.map(|m| m.total()));
     let given = common.memory.as_ref().map(|g| (g.bytes, g.origin));
     let default = given.is_none().then_some(machine.memory).flatten();

@@ -10,15 +10,12 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::render::Surface;
-use crate::text::{self, count, duration, figure, size, wrap, wrap_clauses};
+use crate::text::{self, WIDTH, count, duration, figure, size, wrap, wrap_clauses};
 
 /// The columns of the stages block: a holder's count starts at the first, every figure
 /// ends at the second.
 const COUNT_AT: usize = 33;
 const FIGURE_END: usize = 70;
-
-/// The width of the text (§ 2.4).
-const WIDTH: usize = 80;
 
 /// Where the value of a labelled line starts, and its next lines.
 const VALUE_AT: usize = 11;

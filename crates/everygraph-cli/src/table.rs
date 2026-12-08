@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use crate::failure::{self, Failure};
 use crate::machine::Limits;
-use crate::render::{Style, count};
+use crate::render::{Style, WIDTH, count};
 
 /// Rows per batch.
 const BATCH: usize = 1 << 14;
@@ -464,8 +464,8 @@ impl Shown<'_> {
         };
         let mut widths: Vec<usize> = (0..names.len()).map(|k| width(&cells, k)).collect();
         let total: usize = widths.iter().sum::<usize>() + 3 * (widths.len() - 1);
-        if total > 80 {
-            let room = widths[0].saturating_sub(total - 80).max(11);
+        if total > WIDTH {
+            let room = widths[0].saturating_sub(total - WIDTH).max(11);
             for row in &mut cells {
                 row[0] = shorten(&row[0], room, style);
             }

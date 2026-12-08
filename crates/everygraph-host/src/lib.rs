@@ -15,6 +15,8 @@
 //! - [`machine`]: what the machine has (P-2), probed when a call is planned.
 //! - [`keep`]: a result committed to its file, under the identity of the graph it was
 //!   computed on.
+//! - [`build`]: the build of a text edge list, in the steps both surfaces call in their
+//!   own order; [`budget`]: the budget where the user gave none.
 //! - [`text`], [`message`], [`document`], [`render`] and [`explain`]: the text both
 //!   surfaces print, from one renderer (`docs/ux-contract.md` H-0): numbers, sizes and
 //!   symbols, errors and their ways forward, the words of the plan and error documents,
@@ -23,6 +25,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod budget;
+pub mod build;
 pub mod document;
 pub mod explain;
 pub mod message;
@@ -39,21 +43,13 @@ use everygraph_core::{
 };
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, ContainerError, Provenance, Section, Writer};
-use everygraph_ingest::build;
 use everygraph_ingest::graph::{Graph, OpenError, Stats};
-use everygraph_ingest::text::{TextError, TextReader};
 use everygraph_io::{FileRange, FileSink, FileSource, MmapSource};
 use everygraph_kernels::operation::Representation;
 
 use everygraph_engine::hints::Hints;
 use everygraph_engine::planner::{self, Machine, Plan, Refusal, Request};
 use everygraph_engine::run::{self, Call, FileAdjacency, RunError, Session, Table};
-
-/// The limit of a ledger that has none: the process's, where the system reports no
-/// memory figure and the user gave no budget. No sum of budgets can then be checked
-/// against the machine, so each call takes the smallest budget that fits its plan
-/// (`docs/ux-contract.md` P-11).
-pub const NO_LIMIT: u64 = u64::MAX;
 
 /// Why the file at a path could not be mapped.
 #[derive(Debug)]
@@ -98,47 +94,6 @@ pub fn machine(dir: Option<&Path>) -> Machine {
         memory: everygraph_io::SystemMemoryProbe::new().probe().ok(),
         storage: dir.and_then(everygraph_io::storage),
         pages: everygraph_io::PAGES.rounding(),
-    }
-}
-
-/// A compressed edge list holds about this many times its size in text, in lines of
-/// about this many bytes: placeholders until a compressed input is sampled before it is
-/// decompressed, which is the ingest crate's (`f1-35-ingest-planner`).
-pub const MODEL_COMPRESSION_RATIO: u64 = 4;
-const MODEL_LINE_BYTES: u64 = 15;
-
-/// What the start of a text input says about its rows: the build's sample, and whether
-/// its count of rows is exact (`docs/ux-contract.md` N-1). A compressed input, which is
-/// not sampled, gets the model's guess.
-///
-/// # Errors
-///
-/// The start of the input cannot be read.
-pub fn sample<S: ByteSource + Sync>(
-    reader: &TextReader<S>,
-) -> Result<(build::Sample, bool), TextError> {
-    Ok(rows(reader, build::Sample::of(reader)?))
-}
-
-/// [`sample`] of `reader`, from the build's own `sampled` (`build::Sample::of`), so that
-/// the input is sampled once.
-#[must_use]
-pub fn rows<S: ByteSource + Sync>(
-    reader: &TextReader<S>,
-    sampled: Option<build::Sample>,
-) -> (build::Sample, bool) {
-    let bytes = reader.source().len();
-    let block_bytes = u64::try_from(reader.block_bytes()).unwrap_or(u64::MAX);
-    match sampled {
-        Some(sample) => {
-            let exact = sample.blocks <= 1;
-            (sample, exact)
-        }
-        None => {
-            let rows = bytes * MODEL_COMPRESSION_RATIO / MODEL_LINE_BYTES;
-            let blocks = (bytes * MODEL_COMPRESSION_RATIO).div_ceil(block_bytes);
-            (build::Sample::new(reader, rows, blocks), false)
-        }
     }
 }
 

@@ -144,7 +144,7 @@ pub fn long(plan: &Value) -> bool {
     } else if input["compression"] == "none" {
         bytes(&input["bytes"])
     } else {
-        bytes(&input["bytes"]).saturating_mul(crate::MODEL_COMPRESSION_RATIO)
+        bytes(&input["bytes"]).saturating_mul(crate::build::MODEL_COMPRESSION_RATIO)
     };
     work >= B_PLAN
 }

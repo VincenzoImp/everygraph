@@ -8,15 +8,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use everygraph_core::{Budget, Memory, MemoryProbe, SystemMemory};
+use everygraph_host::budget;
 use everygraph_host::message::{self, Reserve, default_zero};
 use everygraph_io::SystemMemoryProbe;
 
 use crate::args::{Common, Given};
 use crate::failure::{self, Failure};
 
-/// The budget when the system reports no memory figure, for the commands that do not
-/// plan through the engine yet, `info`, `export` and `verify`, and for `ingest`, whose
-/// least before its cut is not a budget it is known to work in (`f1-08-cli-planner`).
+/// The budget when the system reports no memory figure, for the commands that do not plan
+/// through the engine yet, `info`, `export` and `verify`, and for `ingest`, whose least
+/// before its cut is not a budget it is known to work in (`f1-08-cli-planner`).
 /// `run` plans, and its default is then the smallest budget that fits.
 pub(crate) const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 
@@ -78,10 +79,11 @@ impl Machine {
     pub(crate) fn budget(&self, common: &Common, threads: NonZeroUsize) -> Result<u64, Failure> {
         let threads = threads.get();
         within(common.memory.as_ref(), self.memory.as_ref(), threads)?;
-        Ok(match (&common.memory, self.memory) {
-            (Some(given), _) => given.bytes,
-            (None, memory) => memory.map_or(UNKNOWN_FREE_BUDGET, |m| m.default_budget(threads)),
-        })
+        let given = common.memory.as_ref().map(|g| g.bytes);
+        Ok(
+            budget::given_or_default(given, self.memory.as_ref(), threads)
+                .unwrap_or(UNKNOWN_FREE_BUDGET),
+        )
     }
 
     /// The budget of `common` and the accountant of a command under it on `threads`
