@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """Runs a subset of the validation matrix (bench/matrix.toml; ADR 0030) on this machine.
 
-    python3 -I tools/matrix.py run SUBSET [--ingest] [--only GRAPH ...] [--ops OP ...] [--out FILE]
+    python3 -I tools/matrix.py run SUBSET [--jobs N] [--ingest] [--only GRAPH ...] [--ops OP ...] [--out FILE]
     python3 -I tools/matrix.py laptop          # build, fetch, ingest, run `runner`, report
 
 For each graph and operation of the subset it asks `everygraph-bench matrix sweep`
@@ -24,6 +24,10 @@ graph's cells and deleted after them, and every cell that checks a memory bound 
 cold (`matrix cell --cold`): the kernel charges the page cache's index of a file to the
 control group that reads it first (ADR 0030).
 
+A thresholds subset runs PageRank for 2 iterations, a grid subset for 20. With --jobs N
+the cells of up to N graphs run at once, each graph's in order, while the memory limits
+of the running cells together fit in --limit; a grid subset, timed, runs one at a time.
+
 Standard library only, Python 3.11 or later: it runs on the free GitHub-hosted runners
 and on the owner's laptop as it is. Everything it writes goes under --work.
 """
@@ -31,6 +35,10 @@ and on the owner's laptop as it is. Everything it writes goes under --work.
 from __future__ import annotations
 
 import argparse
+import collections
+import concurrent.futures
+import contextlib
+import dataclasses
 import hashlib
 import json
 import mmap
@@ -41,6 +49,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 from pathlib import Path
@@ -125,48 +134,67 @@ def scopes_work() -> bool:
 
 # --------------------------------------------------------------------- one process
 
+# The children running now, so that a stop kills them.
+RUNNING: set[subprocess.Popen] = set()
+RUNNING_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def started(argv: list[str], **options):
+    """A child process, known to `Runner.stop` while it runs. On POSIX it leads a process
+    group of its own, so that a stop kills what it started too: a cell that `measure`
+    started, or the cell of a default cell's holder."""
+    child = subprocess.Popen(argv, start_new_session=os.name != "nt", **options)
+    with RUNNING_LOCK:
+        RUNNING.add(child)
+    try:
+        yield child
+    finally:
+        with RUNNING_LOCK:
+            RUNNING.discard(child)
+
 def run_direct(argv: list[str], timeout: float, work: Path, limit: int | None = None) -> dict:
     """Runs `argv` as a child and measures its peak as the operating system counts it.
     On Windows, with `limit`, the child runs in a job object that limits the commit
     charge of all its processes to `limit`, as `MemoryMax` limits a scope on Linux."""
-    started = time.monotonic()
+    began = time.monotonic()
     with open(work / "out", "w+b") as out, open(work / "err", "w+b") as err:
         windows_limited = os.name == "nt" and limit is not None
         # CREATE_SUSPENDED: the child runs no instruction before it is in its job.
-        child = subprocess.Popen(argv, stdout=out, stderr=err, creationflags=0x4 if windows_limited else 0)
-        if os.name == "nt":
-            job = None
-            if windows_limited:
-                # Windows rounds a job's limit down to a page; rounding up keeps it at the
-                # budget, which the planner refuses to exceed (P-16), as on Linux.
-                limit = -(-limit // mmap.PAGESIZE) * mmap.PAGESIZE
-                try:
-                    job = windows_job(child, limit)
-                except BaseException:
-                    child.kill()
-                    child.wait()
-                    raise
-            child.wait(timeout=timeout)
-            record = {"peak_kind": "peak commit", "peak_bytes": windows_peak_commit(child),
-                      "exit_code": child.returncode}
-            if job is not None:
-                record.update(limit_bytes=limit, limit_kind="job object")
-                job.close()
-        else:
-            footprint = mac_footprint(child.pid) if sys.platform == "darwin" else None
-            # wait4 reaps the child and returns its own resource usage, not its siblings'.
-            _, status, usage = os.wait4(child.pid, 0)
-            child.returncode = os.waitstatus_to_exitcode(status)
-            scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
-            record = {"peak_kind": "peak resident", "peak_bytes": usage.ru_maxrss * scale}
-            if footprint is not None:
-                record.update(footprint)
-            if child.returncode < 0:
-                record["signal"] = -child.returncode
-                record["oom"] = child.returncode == -9
+        with started(argv, stdout=out, stderr=err, creationflags=0x4 if windows_limited else 0) as child:
+            if os.name == "nt":
+                job = None
+                if windows_limited:
+                    # Windows rounds a job's limit down to a page; rounding up keeps it at
+                    # the budget, which the planner refuses to exceed (P-16), as on Linux.
+                    limit = -(-limit // mmap.PAGESIZE) * mmap.PAGESIZE
+                    try:
+                        job = windows_job(child, limit)
+                    except BaseException:
+                        child.kill()
+                        child.wait()
+                        raise
+                child.wait(timeout=timeout)
+                record = {"peak_kind": "peak commit", "peak_bytes": windows_peak_commit(child),
+                          "exit_code": child.returncode}
+                if job is not None:
+                    record.update(limit_bytes=limit, limit_kind="job object")
+                    job.close()
             else:
-                record["exit_code"] = child.returncode
-        record["wall_seconds"] = time.monotonic() - started
+                footprint = mac_footprint(child.pid) if sys.platform == "darwin" else None
+                # wait4 reaps the child and returns its own resource usage, not its siblings'.
+                _, status, usage = os.wait4(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(status)
+                scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
+                record = {"peak_kind": "peak resident", "peak_bytes": usage.ru_maxrss * scale}
+                if footprint is not None:
+                    record.update(footprint)
+                if child.returncode < 0:
+                    record["signal"] = -child.returncode
+                    record["oom"] = child.returncode == -9
+                else:
+                    record["exit_code"] = child.returncode
+        record["wall_seconds"] = time.monotonic() - began
         out.seek(0)
         err.seek(0)
         return finish(record, out.read(), err.read())
@@ -338,21 +366,24 @@ def run_scoped(argv: list[str], limit: int, timeout: float, work: Path, cpu_quot
         wrapper += ["-p", f"CPUQuota={cpu_quota}"]
     wrapper += ["--", str(BENCH), "measure", "--memory-max-bytes", str(limit), "--report", str(report),
                 "--timeout-ms", str(int(timeout * 1000)), "--"]
-    done = subprocess.run(wrapper + argv, capture_output=True)
+    with started(wrapper + argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        stdout, stderr = child.communicate()
     try:
         m = json.loads(report.read_text())
     except (OSError, ValueError):
         # The OOM killer can end `measure` too when the limit is below what a process
         # needs to start.
-        killed = done.returncode in (-9, 128 + 9)
-        return finish({"exit_code": done.returncode, "oom": killed, "error": "no measurement"},
-                      done.stdout, done.stderr)
+        killed = child.returncode in (-9, 128 + 9)
+        return finish({"exit_code": child.returncode, "oom": killed, "error": "no measurement"}, stdout, stderr)
     events = m.get("memory_events", {})
     record = {
         "peak_kind": "cgroup memory.peak",
         "peak_bytes": m["memory_peak_bytes"],
         "anon_peak_bytes": m["anon_peak_bytes"],
         "file_peak_bytes": m["file_peak_bytes"],
+        "kernel_peak_bytes": m["kernel_peak_bytes"],
+        "pagetables_peak_bytes": m["pagetables_peak_bytes"],
+        "slab_reclaimable_peak_bytes": m["slab_reclaimable_peak_bytes"],
         "limit_bytes": m["memory_max_bytes"],
         "oom_kills": events.get("oom_kill", 0),
         "max_events": events.get("max", 0),
@@ -361,7 +392,7 @@ def run_scoped(argv: list[str], limit: int, timeout: float, work: Path, cpu_quot
         "timed_out": m["timed_out"],
         "wall_seconds": m["wall_seconds"],
     }
-    return finish(record, done.stdout, done.stderr)
+    return finish(record, stdout, stderr)
 
 
 def finish(record: dict, out: bytes, err: bytes) -> dict:
@@ -386,6 +417,66 @@ def hold(nbytes: int, argv: list[str]) -> None:
 
 # --------------------------------------------------------------------- the subset
 
+class Stopped(Exception):
+    """The run stops: a signal, or an error in another lane."""
+
+
+class Pool:
+    """The memory of --limit, shared by the processes that run at once. A process starts
+    only when its memory limit and those of the running processes fit in it, so that two
+    never compete for memory; in the order the processes asked, so that a large one is
+    not passed forever by small ones. One whose limit is above the whole pool waits for
+    it to be empty and runs alone."""
+
+    def __init__(self, limit: int):
+        self.limit = self.free = limit
+        self.cond = threading.Condition()
+        self.queue: collections.deque[object] = collections.deque()
+        self.stopped = False
+
+    @contextlib.contextmanager
+    def hold(self, nbytes: int):
+        nbytes = min(nbytes, self.limit)
+        ticket = object()
+        with self.cond:
+            self.queue.append(ticket)
+            self.cond.wait_for(lambda: self.stopped or (self.queue[0] is ticket and nbytes <= self.free))
+            self.queue.remove(ticket)
+            if self.stopped:
+                self.cond.notify_all()
+                raise Stopped
+            self.free -= nbytes
+            self.cond.notify_all()
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.free += nbytes
+                self.cond.notify_all()
+
+    def stop(self) -> None:
+        with self.cond:
+            self.stopped = True
+            self.cond.notify_all()
+
+
+@dataclasses.dataclass
+class Lane:
+    """One graph on one machine shape: its sweeps and cells, one process at a time and in
+    order, on its own private copy of the graph file where the system can drop a file
+    from its page cache. Two cells of one file never run at once: one's eviction would
+    drop the other's pages, and a page that one read would be charged to its group, not
+    to the other's (ADR 0030)."""
+
+    shape: dict
+    name: str
+    source: Path
+    dir: Path
+    machine: dict
+    path: Path | None = None  # the file the processes read: the copy, or the source
+    whole: bool = False  # the lane holds the whole pool
+
+
 class Runner:
     def __init__(self, args: argparse.Namespace):
         self.args = args
@@ -397,9 +488,14 @@ class Runner:
         self.work = Path(args.work)
         self.work.mkdir(parents=True, exist_ok=True)
         self.out = open(args.out, "a", encoding="utf-8")
+        self.writing = threading.Lock()
+        # A sweep plans and runs no kernel: it holds the open graph's indexes (at most
+        # 0.5 GiB on the largest graphs of `validation`) for about a second. Sweeps run
+        # one at a time, in the reserve beside the pool.
+        self.sweeping = threading.Lock()
         self.rng = random.Random(args.seed)
-        self.total = memory_bytes() or 0
-        self.limit = size(args.limit) if args.limit else self.total
+        self.limit = size(args.limit) if args.limit else default_limit()
+        self.pool = Pool(self.limit)
         # Where the system can drop a file from its page cache.
         self.cold = sys.platform.startswith("linux") and hasattr(os, "posix_fadvise")
         if self.cold:
@@ -412,11 +508,12 @@ class Runner:
                 fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise SystemExit(f"another run of tools/matrix.py uses {self.work}")
-            shutil.rmtree(self.work / "cold", ignore_errors=True)
+        shutil.rmtree(self.work / "lanes", ignore_errors=True)
 
     def write(self, row: dict) -> None:
-        self.out.write(json.dumps(row) + "\n")
-        self.out.flush()
+        with self.writing:
+            self.out.write(json.dumps(row) + "\n")
+            self.out.flush()
 
     def graph(self, name: str) -> Path | None:
         path = Path(self.args.data) / name / f"{name}.eg"
@@ -432,23 +529,25 @@ class Runner:
         subprocess.run([str(CLI), "ingest", files[0], "--out", str(path), "--progress", "plain", *opts], check=True)
         return path
 
-    def private(self, path: Path) -> Path:
-        """A copy of `path` under --work that only the matrix's cells read, out of the
-        page cache: `posix_fadvise(DONTNEED)` drops no page that another process maps."""
-        copy = self.work / "cold" / path.name
-        copy.parent.mkdir(exist_ok=True)
-        say(f"copying {path} to {copy}")
-        shutil.copyfile(path, copy)
+    def private(self, lane: Lane) -> Path:
+        """A copy of the lane's graph file under --work that only its cells read, out of
+        the page cache: `posix_fadvise(DONTNEED)` drops no page that another process maps."""
+        copy = lane.dir / lane.source.name
+        say(f"copying {lane.source} to {copy}")
+        shutil.copyfile(lane.source, copy)
         drop(copy)
         return copy
 
-    def run(self, subset: dict) -> None:
+    def run(self, subset: dict, jobs: int) -> None:
+        """Runs the lanes of `subset`, up to `jobs` at once, the largest graph files
+        first: they take longest."""
         if "unavailable" in subset:
             say(f"subset {subset['name']} cannot run: {subset['unavailable']}")
             return
+        self.jobs = jobs
+        lanes = []
         for shape_name in self.args.shapes or subset["shapes"]:
-            shape = self.shapes[shape_name]
-            self.machine = machine(shape_name)
+            facts = machine(shape_name)
             only = subset.get("shape_graphs", {}).get(shape_name)
             for name in subset["graphs"]:
                 if (self.args.only and name not in self.args.only) or (only is not None and name not in only):
@@ -457,44 +556,85 @@ class Runner:
                 if path is None:
                     say(f"{name}: no {name}.eg under {self.args.data}; skipped (--ingest makes it)")
                     self.write({"kind": "absent", "matrix": {"subset": subset["name"], "graph": name},
-                                "machine": self.machine})
+                                "machine": facts})
                     continue
-                ops = [op for op in subset["ops"] if not self.args.ops or op in self.args.ops]
-                if not ops:
-                    continue
-                copy = path
+                lanes.append(Lane(self.shapes[shape_name], name, path, self.work / "lanes" / f"{shape_name}-{name}",
+                                  facts))
+        lanes.sort(key=lambda lane: -lane.source.stat().st_size)
+        pool = concurrent.futures.ThreadPoolExecutor(jobs)
+        try:
+            for done in [pool.submit(self.lane, subset, lane) for lane in lanes]:
+                done.result()
+        except BaseException:
+            self.stop()
+            raise
+        finally:
+            pool.shutdown(cancel_futures=True)
+
+    def stop(self) -> None:
+        """Stops every lane: no process starts, and the running ones are killed."""
+        self.pool.stop()
+        with RUNNING_LOCK:
+            for child in RUNNING:
                 try:
-                    if self.cold:
-                        copy = self.private(path)
-                    for op in ops:
-                        if subset.get("kind") == "thresholds":
-                            self.thresholds(subset, shape, name, copy, op)
-                        else:
-                            for threads in subset["threads"]:
-                                self.grid(subset, shape, name, copy, op, threads)
-                except OSError as e:
-                    say(f"{name}: {e}; skipped")
-                    self.write({"kind": "skipped", "matrix": {"subset": subset["name"], "graph": name},
-                                "machine": self.machine, "why": f"no private copy: {e}"})
-                finally:
-                    if copy != path:
-                        copy.unlink(missing_ok=True)
+                    if os.name == "nt":
+                        child.kill()
+                    else:
+                        os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
-    def base(self, subset: dict, shape: dict, name: str, op: str, threads: str) -> dict:
-        return {"subset": subset["name"], "kind": subset.get("kind", "grid"), "shape": shape["name"], "graph": name,
-                "family": self.registry.get(name, {}).get("family"), "op": op, "threads": threads,
-                "read": "slow" if shape.get("read_rate") else "plan"}
+    def lane(self, subset: dict, lane: Lane) -> None:
+        """The sweeps and cells of one graph on one shape, in order. The default cells,
+        each under the whole limit, run last and together, so that the lane waits once
+        for the pool to empty."""
+        ops = [op for op in subset["ops"] if not self.args.ops or op in self.args.ops]
+        if not ops or self.pool.stopped:
+            return
+        lane.dir.mkdir(parents=True, exist_ok=True)
+        lane.path = lane.source
+        try:
+            if self.cold:
+                lane.path = self.private(lane)
+            defaults = []
+            for op in ops:
+                if subset.get("kind") == "thresholds":
+                    defaults += self.thresholds(subset, lane, op)
+                else:
+                    for threads in subset["threads"]:
+                        defaults += self.grid(subset, lane, op, threads)
+            if defaults:
+                with self.pool.hold(self.pool.limit):
+                    lane.whole = True
+                    for d in defaults:
+                        self.default_cell(lane, *d)
+        except OSError as e:
+            say(f"{lane.name}: {e}; skipped")
+            self.write({"kind": "skipped", "matrix": {"subset": subset["name"], "graph": lane.name},
+                        "machine": lane.machine, "why": f"no private copy: {e}"})
+        except Stopped:
+            pass
+        finally:
+            shutil.rmtree(lane.dir, ignore_errors=True)
 
-    def sweep(self, base: dict, shape: dict, path: Path, op: str, cap: int | None) -> dict | None:
+    def base(self, subset: dict, lane: Lane, op: str, threads: str) -> dict:
+        return {"subset": subset["name"], "kind": subset.get("kind", "grid"), "shape": lane.shape["name"],
+                "graph": lane.name, "family": self.registry.get(lane.name, {}).get("family"), "op": op,
+                "threads": threads, "read": "slow" if lane.shape.get("read_rate") else "plan",
+                "iterations": iterations(subset) if op.startswith("pagerank") else None, "jobs": self.jobs}
+
+    def sweep(self, lane: Lane, base: dict, op: str, cap: int | None) -> dict | None:
         """The sweep of one series, written as a row; None when it names no smallest budget.
         Under scopes it plans each budget as the cell's process sees it, limited to it."""
-        argv = [str(BENCH), "matrix", "sweep", str(path), "--op", op] + (["--threads", str(cap)] if cap else [])
-        if self.cold:
-            drop(path)  # it plans as a cold cell's process does: the planner reads what is cached
+        argv = [str(BENCH), "matrix", "sweep", str(lane.path), "--op", op] + work_args(base)
+        argv += ["--threads", str(cap)] if cap else []
         if self.scoped:
             argv += ["--limited", str(self.args.slack)]
-        sweep = self.execute(argv, self.limit, shape)
-        self.write({"kind": "sweep", "matrix": base, "machine": self.machine, "sweep": sweep.get("output"),
+        with self.sweeping:
+            if self.cold:
+                drop(lane.path)  # it plans as a cold cell's process does: the planner reads what is cached
+            sweep = self.execute(lane, argv, self.limit, pooled=False)
+        self.write({"kind": "sweep", "matrix": base, "machine": lane.machine, "sweep": sweep.get("output"),
                     "process": strip(sweep)})
         s = sweep.get("output") or {}
         if "smallest_bytes" not in s:
@@ -505,20 +645,22 @@ class Runner:
     def ceiling(self, shape: dict) -> int:
         return min(self.limit, size(shape.get("memory", self.limit)))
 
-    def thresholds(self, subset: dict, shape: dict, name: str, path: Path, op: str) -> None:
+    def thresholds(self, subset: dict, lane: Lane, op: str) -> list[tuple]:
         """One run at each threshold of the sweep of the subset's first thread count, one
         byte below each smallest budget (a refusal), and each other thread count once, at
-        the largest threshold of the first (bench/README.md, "The validation matrix")."""
+        the largest threshold of the first (bench/README.md, "The validation matrix").
+        Returns the default cell to run, if the subset has one."""
+        shape = lane.shape
         first, *others = subset["threads"]
         cap = thread_cap(shape, first)
-        base = self.base(subset, shape, name, op, first)
-        s = self.sweep(base, shape, path, op, cap)
+        base = self.base(subset, lane, op, first)
+        s = self.sweep(lane, base, op, cap)
         if s is None:
-            return
+            return []
         ceiling = self.ceiling(shape)
         cells = [(t["bytes"] - 1, t, "refused") for t in s["thresholds"] if t["below"]]
         cells += [(t["bytes"], t, "runs") for t in s["thresholds"] if t["at"]]
-        say(f"{self.machine['shape']} {name} {op} t={first}: {len(cells)} threshold cells")
+        say(f"{shape['name']} {lane.name} {op} t={first}: {len(cells)} threshold cells")
         for budget, t, expect in cells:
             check = {"threshold": t["name"], "threshold_bytes": t["bytes"], "expect": expect}
             if expect == "runs":
@@ -526,72 +668,73 @@ class Runner:
             if budget > ceiling:
                 # A run whose limit is below a threshold does not check it: the report
                 # counts it, so that such a run does not look complete.
-                self.write({"kind": "skipped", "role": t["role"], "machine": self.machine,
+                self.write({"kind": "skipped", "role": t["role"], "machine": lane.machine,
                             "matrix": {**base, "budget": str(budget), **check},
                             "why": f"above the run's limit of {ceiling} bytes"})
                 continue
-            self.cell(base, shape, path, op, cap, budget, t["role"], 1, 1, check, cold=True)
+            self.cell(lane, base, op, cap, budget, t["role"], 1, 1, check, cold=True)
         top = max((b for b, t, e in cells if e == "runs" and t["role"] == "chosen" and b <= ceiling), default=None)
         for threads in others if top else []:
             check = {"threshold": f"the largest of threads {first}", "threshold_bytes": top, "expect": "runs"}
-            self.cell(self.base(subset, shape, name, op, threads), shape, path, op, thread_cap(shape, threads),
+            self.cell(lane, self.base(subset, lane, op, threads), op, thread_cap(shape, threads),
                       top, "chosen", 1, 1, check, cold=True)
-        if subset.get("default"):
-            self.default_cell(subset, shape, base, path, op, cap, 1, cold=True)
+        return [(subset, base, op, cap, 1, True)] if subset.get("default") else []
 
-    def grid(self, subset: dict, shape: dict, name: str, path: Path, op: str, threads: str) -> None:
+    def grid(self, subset: dict, lane: Lane, op: str, threads: str) -> list[tuple]:
         """Every measured budget of the sweep, each plan in `rounds` rounds of alternating
-        order: the regret and the steps."""
+        order: the regret and the steps. Returns the default cell to run, if the subset
+        has one."""
+        shape = lane.shape
         cap = thread_cap(shape, threads)
-        base = self.base(subset, shape, name, op, threads)
-        s = self.sweep(base, shape, path, op, cap)
+        base = self.base(subset, lane, op, threads)
+        s = self.sweep(lane, base, op, cap)
         if s is None:
-            return
+            return []
         ceiling = self.ceiling(shape)
         measured = budgets(s, subset["budgets"], ceiling)
         fixed = [b for b in map(size, subset.get("fixed", [])) if b <= ceiling and b not in measured]
-        say(f"{self.machine['shape']} {name} {op} t={threads}: {len(measured)} measured budgets, {len(fixed)} fixed")
+        say(f"{shape['name']} {lane.name} {op} t={threads}: {len(measured)} measured budgets, {len(fixed)} fixed")
         slow = bool(shape.get("read_rate"))
         for b in measured:
             roles = ["chosen"] + ([f"forced:{r}" for r in REGIMES] if subset.get("forced") and b >= s["smallest_bytes"]
                                   else [])
             # At the smallest budget every plan is tightest: those cells check the bound.
-            self.rounds(subset, shape, base, path, op, cap, b, roles, slow or b <= s["smallest_bytes"])
+            self.rounds(subset, lane, base, op, cap, b, roles, slow or b <= s["smallest_bytes"])
         for b in fixed:
-            self.rounds(subset, shape, base, path, op, cap, b, ["chosen"], slow)
-        if subset.get("default"):
-            self.default_cell(subset, shape, base, path, op, cap, subset["repetitions"], cold=slow)
+            self.rounds(subset, lane, base, op, cap, b, ["chosen"], slow)
+        return [(subset, base, op, cap, subset["repetitions"], slow)] if subset.get("default") else []
 
-    def cell_argv(self, path: Path, op: str, cap: int | None, budget: int | None, regime: str | None,
-                  shape: dict, reps: int, cold: bool) -> list[str]:
-        argv = [str(BENCH), "matrix", "cell", str(path), "--op", op, "--repetitions", str(reps)]
+    def cell_argv(self, lane: Lane, base: dict, op: str, cap: int | None, budget: int | None, regime: str | None,
+                  reps: int, cold: bool) -> list[str]:
+        argv = [str(BENCH), "matrix", "cell", str(lane.path), "--op", op, "--repetitions", str(reps)]
+        argv += work_args(base)
         if budget is not None:
             argv += ["--memory", str(budget)]
         if cap:
             argv += ["--threads", str(cap)]
         if regime:
             argv += ["--regime", regime]
-        if shape.get("read_rate"):
-            argv += ["--read-rate", str(shape["read_rate"])]
+        if lane.shape.get("read_rate"):
+            argv += ["--read-rate", str(lane.shape["read_rate"])]
         if cold:
             argv.append("--cold")
         return argv
 
-    def cell(self, base, shape, path, op, cap, budget, role, round_, reps, check=None, cold=False) -> dict | None:
+    def cell(self, lane, base, op, cap, budget, role, round_, reps, check=None, cold=False) -> dict | None:
         """Runs one cell in a process of its own under its budget, writes its row and
         returns its record. A cold cell starts each run with its file out of the page
         cache, where the system can drop it."""
         regime = role.split(":", 1)[1] if ":" in role else None
         cold = cold and self.cold
-        p = self.execute(self.cell_argv(path, op, cap, budget, regime, shape, reps, cold), budget, shape, path)
+        p = self.execute(lane, self.cell_argv(lane, base, op, cap, budget, regime, reps, cold), budget, timed=True)
         cell = p.pop("output")
-        self.write({"kind": "cell", "role": role, "round": round_, "machine": self.machine,
+        self.write({"kind": "cell", "role": role, "round": round_, "machine": lane.machine,
                     "matrix": {**base, "budget": str(budget), "budget_bound": True, "cold": cold,
                                "slack_bytes": self.args.slack if self.scoped else None, **(check or {})},
                     "cell": cell, "process": p})
         return cell
 
-    def rounds(self, subset, shape, base, path, op, cap, budget, roles, cold) -> None:
+    def rounds(self, subset, lane, base, op, cap, budget, roles, cold) -> None:
         order = list(roles)
         for r in range(1, subset["rounds"] + 1):
             if r % 2:
@@ -599,37 +742,74 @@ class Runner:
             else:
                 order.reverse()
             for role in order:
-                cell = self.cell(base, shape, path, op, cap, budget, role, r, subset["repetitions"], cold=cold)
+                cell = self.cell(lane, base, op, cap, budget, role, r, subset["repetitions"], cold=cold)
                 if role == "chosen" and (cell or {}).get("status") == "refused":
                     return  # a refusal is the same in every round
 
-    def default_cell(self, subset, shape, base, path, op, cap, reps, cold) -> None:
+    def default_cell(self, lane, subset, base, op, cap, reps, cold) -> None:
         held = int(subset["default"] * self.limit)
         cold = cold and self.cold
-        argv = self.cell_argv(path, op, cap, None, None, shape, reps, cold)
+        argv = self.cell_argv(lane, base, op, cap, None, None, reps, cold)
         holder = [sys.executable, "-I", str(Path(__file__).resolve()), "hold", str(held), "--", *argv]
-        p = self.execute(holder, self.limit, shape, path)
+        p = self.execute(lane, holder, self.limit, timed=True)
         inner = p.get("output") or {}
         cell = inner.get("output")
         process = {**strip(inner),
-                   **{k: v for k, v in strip(p).items() if k.startswith(("oom", "limit", "max_", "file_peak", "timed_out"))}}
+                   **{k: v for k, v in strip(p).items() if k.startswith(("oom", "limit", "max_", "file_peak", "kernel_peak", "pagetables_peak", "slab_reclaimable_peak",
+                                    "timed_out"))}}
         if p.get("peak_kind", "").startswith("cgroup"):
             process.update(peak_kind="cgroup memory.peak, both processes", peak_bytes=p.get("peak_bytes"))
-        self.write({"kind": "cell", "role": "default", "round": 1, "machine": self.machine,
+        self.write({"kind": "cell", "role": "default", "round": 1, "machine": lane.machine,
                     "matrix": {**base, "budget": "default", "budget_bound": False, "held_bytes": held, "cold": cold},
                     "cell": cell, "process": process})
 
-    def execute(self, argv: list[str], limit: int, shape: dict, graph: Path | None = None) -> dict:
-        """Runs `argv` under `limit`. A cell of `graph` may run --timeout seconds, or
-        --timeout-per-gib for each GiB of the graph's file when that is longer: a cell at
-        its smallest budget reads its file again and again. A process stopped at its
-        timeout is an outcome of its own in the report, not a broken guarantee."""
+    def execute(self, lane: Lane, argv: list[str], limit: int, timed: bool = False, pooled: bool = True) -> dict:
+        """Runs `argv` under `limit`, once the pool has room for it (`pooled`). A cell
+        (`timed`) may run --timeout seconds, or --timeout-per-gib for each GiB of the
+        graph's file when that is longer: a cell at its smallest budget reads its file
+        again and again. A process stopped at its timeout is an outcome of its own in the
+        report, not a broken guarantee."""
         timeout = self.args.timeout
-        if graph is not None:
-            timeout = max(timeout, self.args.timeout_per_gib * graph.stat().st_size / (1 << 30))
-        if self.scoped:
-            return run_scoped(argv, limit + self.args.slack, timeout, self.work, shape.get("cpu_quota"))
-        return run_direct(argv, timeout, self.work, limit + self.args.slack)
+        if timed:
+            timeout = max(timeout, self.args.timeout_per_gib * lane.source.stat().st_size / (1 << 30))
+        limit += self.args.slack
+        # What the process's scope may hold: its limit, and `measure` beside it.
+        pooled = pooled and not lane.whole
+        with self.pool.hold(limit + HELPER_RESERVE) if pooled else contextlib.nullcontext():
+            if self.pool.stopped:
+                raise Stopped
+            if self.scoped:
+                p = run_scoped(argv, limit, timeout, lane.dir, lane.shape.get("cpu_quota"))
+            else:
+                p = run_direct(argv, timeout, lane.dir, limit)
+        if self.pool.stopped:
+            raise Stopped  # killed by the stop: no row
+        return p
+
+
+def iterations(subset: dict) -> int:
+    """PageRank's iterations in the cells of `subset`. A thresholds subset checks
+    guarantees, which do not depend on the count: every stage runs and the result is
+    kept and compared from two iterations on; a grid subset times the work of the runner
+    probe (ADR 0030)."""
+    return 2 if subset.get("kind") == "thresholds" else 20
+
+
+def work_args(base: dict) -> list[str]:
+    return ["--iterations", str(base["iterations"])] if base["iterations"] else []
+
+
+def default_limit() -> int:
+    """The memory the machine has free at the start (all of it where the system does not
+    say), less a reserve for this tool, the sweeps and the system: a sixteenth of the
+    machine, at least 1 GiB."""
+    total = memory_bytes() or 0
+    free = total
+    if sys.platform.startswith("linux"):
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemAvailable:"):
+                free = int(line.split()[1]) * 1024
+    return max(free - max(total // 16, 1 << 30), 0)
 
 
 def drop(path: Path) -> None:
@@ -700,7 +880,10 @@ def main() -> int:
         c.add_argument("--ops", nargs="*", help="these operations of the subset only")
         c.add_argument("--shapes", nargs="*", help="these shapes instead of the subset's")
         c.add_argument("--ingest", action="store_true", help="fetch and ingest a graph whose .eg is missing")
-        c.add_argument("--limit", help="the most memory any run may have (default: the machine's)")
+        c.add_argument("--limit", help="the most memory the cells running at once may have together, and so any "
+                                        "one cell (default: the machine's free memory at the start less a sixteenth)")
+        c.add_argument("--jobs", type=int, default=1,
+                       help="cells of different graphs at once, within --limit (a grid subset, timed, runs one)")
         c.add_argument("--timeout", type=float, default=1800, help="seconds per process, at least")
         c.add_argument("--timeout-per-gib", type=float, default=TIMEOUT_PER_GIB,
                        help="seconds per process for each GiB of the graph file, when that is longer")
@@ -736,8 +919,14 @@ def main() -> int:
             signal.signal(getattr(signal, name), stop)
     started = time.monotonic()
     runner = Runner(a)
-    say(f"subset {a.subset} -> {a.out} ({'under systemd-run scopes' if runner.scoped else 'direct children'})")
-    runner.run(subsets[a.subset])
+    say(f"subset {a.subset} -> {a.out} ({'under systemd-run scopes' if runner.scoped else 'direct children'}, "
+        f"limit {runner.limit} bytes)")
+    subset = subsets[a.subset]
+    jobs = max(a.jobs, 1)
+    if subset.get("kind") != "thresholds" and jobs > 1:
+        say(f"subset {a.subset} is timed: --jobs 1")
+        jobs = 1
+    runner.run(subset, jobs)
     runner.out.close()
     say(f"done in {(time.monotonic() - started) / 60:.1f} min; rows in {a.out}")
     report = subprocess.run([str(BENCH), "matrix", "report", a.out,

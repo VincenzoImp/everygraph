@@ -37,11 +37,15 @@ use sha2::{Digest, Sha256};
 use super::throttle::{Throttled, Traffic};
 use crate::harness::cache;
 
-/// The operations of the matrix, each with fixed work: `PageRank` runs 20 iterations
-/// whatever its change, as the runner probe ran it, so that every cell does the same work.
+/// The iterations of `PageRank` in a cell unless it asks for others: as the runner probe
+/// ran it.
+pub const ITERATIONS: u32 = 20;
+
+/// The operations of the matrix, each with fixed work: `PageRank` runs its iterations
+/// whatever its change (`tol` 0), so that every cell of a series does the same work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Op {
-    /// `PageRank`, f64, damping 0.85, 20 iterations, every pair counts 1.
+    /// `PageRank`, f64, damping 0.85, every pair counts 1.
     Pagerank,
     /// The same with f32 state, as the read-mode A/B of r1 P1 ran it.
     Pagerank32,
@@ -54,20 +58,26 @@ pub enum Op {
 }
 
 impl Op {
-    fn operation(self) -> Call {
+    /// Whether the operation iterates a set number of times: its result depends on it.
+    #[must_use]
+    pub fn iterates(self) -> bool {
+        matches!(self, Self::Pagerank | Self::Pagerank32)
+    }
+
+    fn operation(self, iterations: u32) -> Call {
+        let fixed = || {
+            vec![
+                ("tol", Arg::Real(0.0)),
+                ("max_iter", Arg::Count(iterations)),
+            ]
+        };
         let (name, given) = match self {
-            Self::Pagerank => (
-                "pagerank",
-                vec![("tol", Arg::Real(0.0)), ("max_iter", Arg::Count(20))],
-            ),
-            Self::Pagerank32 => (
-                "pagerank",
-                vec![
-                    ("tol", Arg::Real(0.0)),
-                    ("max_iter", Arg::Count(20)),
-                    ("precision", Arg::Choice("low")),
-                ],
-            ),
+            Self::Pagerank => ("pagerank", fixed()),
+            Self::Pagerank32 => {
+                let mut given = fixed();
+                given.push(("precision", Arg::Choice("low")));
+                ("pagerank", given)
+            }
             Self::Wcc => ("components", Vec::new()),
             Self::Kcore => ("kcore", Vec::new()),
             Self::Degrees => ("degrees", Vec::new()),
@@ -126,6 +136,8 @@ pub struct Cell {
     pub graph: PathBuf,
     /// The operation.
     pub op: Op,
+    /// The iterations of an operation that [iterates](Op::iterates).
+    pub iterations: u32,
     /// The budget; `None`: the planner's default.
     pub memory: Option<u64>,
     /// The most threads; `None`: the planner's choice.
@@ -314,10 +326,11 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         left.push(dropped(&cell.graph));
     }
     let mut g = open(&cell.graph, &opened_under)?;
-    let op = cell.op.operation();
+    let op = cell.op.operation(cell.iterations);
     let mut record = json!({
         "graph": cell.graph.display().to_string(),
         "op": op.name(),
+        "iterations": cell.op.iterates().then_some(cell.iterations),
         "nodes": g.file.graph().nodes(),
         "edges": g.file.graph().edges(),
         "directed": g.file.graph().directed(),
@@ -630,7 +643,8 @@ fn forced(r: Regime) -> Forced {
 }
 
 /// Plans `op` on `graph` at budgets 1% apart, from the smallest that fits to twice the
-/// smallest that runs in memory (or the machine's memory, if lower), and checks each
+/// smallest that runs in memory (or the machine's memory, if lower), with the
+/// `iterations` of the cells it places (the plan's time counts its passes), and checks each
 /// step: a plan that fits still fits at a larger budget, its peak stays within its
 /// budget and the bytes it reads do not grow. With `limited`, each budget is planned as
 /// a cell's process sees it under a memory limit of the budget plus `limited` bytes.
@@ -651,11 +665,13 @@ fn forced(r: Regime) -> Forced {
 pub fn sweep(
     graph: &Path,
     op: Op,
+    iterations: u32,
     threads: Option<NonZeroUsize>,
     limited: Option<u64>,
 ) -> Result<Value, String> {
     let g = open(graph, &Memory::from(Arc::new(budget(u64::MAX))))?;
-    let op = op.operation();
+    let iterated = op.iterates().then_some(iterations);
+    let op = op.operation(iterations);
     let ceiling = g.machine.memory.map_or(u64::MAX, |m| m.total());
     // What this process holds of its own limit, as the probe counts it (the anonymous
     // and kernel memory of its control group): about what a cell holds when it plans,
@@ -674,6 +690,7 @@ pub fn sweep(
     let mut record = json!({
         "graph": graph.display().to_string(),
         "op": op.name(),
+        "iterations": iterated,
         "limited": limited.map(|slack| json!({"slack_bytes": slack, "own_bytes": own})),
     });
     // A smallest budget above this machine's memory names a larger machine (P-15).

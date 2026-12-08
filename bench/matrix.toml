@@ -20,7 +20,8 @@
 #   graphs       registry names (datasets/datasets.toml); the run reads
 #                <data>/<name>/<name>.eg, and with --ingest makes it from the registry's
 #                files with the options under [graphs.<name>]
-#   ops          pagerank (f64, 20 iterations), wcc, kcore, degrees
+#   ops          pagerank (f64; 2 iterations in a thresholds subset, else 20), wcc, kcore,
+#                degrees
 #   threads      "default" (the planner's choice) or a thread cap
 #   budgets      measured budgets from each sweep: the smallest that fits, one byte
 #                below it, the chosen plan's thresholds, the in-memory need and twice it,

@@ -349,16 +349,24 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
         }
         if let (Some(h), "ok") = (r["cell"]["hash"].as_str(), status(r)) {
             check("the same bits");
+            // A result depends on the iterations of an operation that iterates.
+            let iterations = r["cell"]["iterations"]
+                .as_u64()
+                .map_or_else(String::new, |n| format!(" iterations={n}"));
             let what = format!(
-                "{} {}",
+                "{} {}{iterations}",
                 r["matrix"]["graph"].as_str().unwrap_or("?"),
                 r["matrix"]["op"].as_str().unwrap_or("?")
             );
-            hashes
+            // The first cell of each hash in key order, whatever the order of the rows.
+            let first = hashes
                 .entry(what)
                 .or_default()
                 .entry(h.to_owned())
                 .or_insert_with(|| key.clone());
+            if key < *first {
+                first.clone_from(&key);
+            }
         }
         if r["cell"]["cache"].is_object() {
             check("a cold cell starts cold");
@@ -469,9 +477,10 @@ pub fn other_plans(rows: &[Value]) -> Vec<String> {
 }
 
 /// Whether a row is timed: a row of a thresholds subset runs once and checks
-/// guarantees only (ADR 0030).
+/// guarantees only, and a cell that ran beside others (`jobs` above 1) shared the
+/// cores, the drive and the memory bus with them (ADR 0030).
 fn timed(r: &Value) -> bool {
-    r["matrix"]["kind"] != "thresholds"
+    r["matrix"]["kind"] != "thresholds" && r["matrix"]["jobs"].as_u64().unwrap_or(1) <= 1
 }
 
 /// One row of the regret table.
@@ -716,8 +725,37 @@ fn cells_checked(rows: &[Value]) -> usize {
     rows.iter().filter(|r| r["kind"] == "cell").count()
 }
 
+/// The kernel's peaks of a cell's scope, as the report's cells table shows them.
+fn kernel(process: &Value) -> String {
+    if process["kernel_peak_bytes"].is_null() {
+        return "-".into();
+    }
+    format!(
+        "{} ({}, {})",
+        opt_size(&process["kernel_peak_bytes"]),
+        opt_size(&process["pagetables_peak_bytes"]),
+        opt_size(&process["slab_reclaimable_peak_bytes"])
+    )
+}
+
 fn opt_size(v: &Value) -> String {
     v.as_u64().map_or_else(|| "-".into(), human_size)
+}
+
+/// `rows` in one order, whatever the order they were written in: cells that run at once
+/// end in any order.
+fn in_order(rows: &[Value]) -> Vec<Value> {
+    let mut rows = rows.to_vec();
+    rows.sort_by_cached_key(|r| {
+        (
+            r["kind"].as_str().unwrap_or("").to_owned(),
+            cell_key(r),
+            r["role"].as_str().unwrap_or("").to_owned(),
+            r["round"].as_u64(),
+            r.to_string(),
+        )
+    });
+    rows
 }
 
 /// The report: per cell its outcome, peaks and guarantees; then the broken guarantees
@@ -726,6 +764,7 @@ fn opt_size(v: &Value) -> String {
 /// slow drive.
 #[must_use]
 pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
+    let rows = &in_order(rows);
     let mut out = String::new();
     let machines: BTreeSet<String> = rows
         .iter()
@@ -751,7 +790,7 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\n| cell | role | threshold | status | regime | threads | budget | estimate | ledger peak | error | process peak | read |\n|---|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|"
+        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\nThe kernel's column is the peaks of `kernel`, `pagetables` and `slab_reclaimable` in the cell's `memory.stat` (Linux), each sampled on its own.\n\n| cell | role | threshold | status | regime | threads | budget | estimate | ledger peak | error | process peak | kernel (page tables, reclaimable slab) | read |\n|---|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|"
     );
     let mut cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
     cells.sort_by_key(|r| {
@@ -774,7 +813,7 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
         let (peak_kind, peak) = process_peak(r);
         let _ = writeln!(
             out,
-            "| {} | {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} {} | {} |",
+            "| {} | {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} {} | {} | {} |",
             cell_key(r),
             r["role"].as_str().unwrap_or(""),
             match (
@@ -793,6 +832,7 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
             estimate_error(c),
             peak_kind,
             peak.map_or_else(|| "-".into(), human_size),
+            kernel(&r["process"]),
             opt_size(&c["read"]["bytes"]),
         );
     }
@@ -858,9 +898,13 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
             .map_or_else(String::new, |issue| format!(" (known: {issue})"));
         let _ = writeln!(out, "- **{}**: {}{known}", b.guarantee, b.detail);
     }
+    let beside = rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && r["matrix"]["jobs"].as_u64().unwrap_or(1) > 1)
+        .count();
     let _ = writeln!(
         out,
-        "\n## Regret (chosen plan over the fastest forced plan at the same budget, paired by round)\n\nEach round timed every plan of a cell once, in alternating order. The ratio is the median of the per-round ratios chosen / forced, against the forced plan whose median is largest; the interval is the rank interval of that median, 95% from 6 rounds, else [min, max] at the confidence shown.\n\n| cell | chosen | best | rounds | ratio | interval |\n|---|---|---|--:|--:|---|"
+        "\n## Regret (chosen plan over the fastest forced plan at the same budget, paired by round)\n\nOnly rows of a run with `--jobs 1` are timed: cells that run at once share the cores, the drive and the memory bus. {beside} cell rows ran beside other cells.\n\nEach round timed every plan of a cell once, in alternating order. The ratio is the median of the per-round ratios chosen / forced, against the forced plan whose median is largest; the interval is the rank interval of that median, 95% from 6 rounds, else [min, max] at the confidence shown.\n\n| cell | chosen | best | rounds | ratio | interval |\n|---|---|---|--:|--:|---|"
     );
     for r in regrets(rows) {
         let i = r.interval;

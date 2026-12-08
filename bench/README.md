@@ -481,7 +481,7 @@ the matrix of graph families × sizes × budgets × machine shapes × operations
 checks the guarantees and records comparisons; there are no bars.
 
 ```sh
-python3 -I tools/matrix.py run validation --limit 32G        # the guarantees at the thresholds
+python3 -I tools/matrix.py run validation --jobs 8 --limit 32G  # the guarantees at the thresholds
 python3 -I tools/matrix.py run calibration --limit 16G       # one subset on this machine
 python3 -I tools/matrix.py run runner --ingest --only web-google
 python3 -I tools/matrix.py laptop                            # build, fetch, ingest, run `runner`, report
@@ -502,7 +502,9 @@ them only with a reason in the commit.
 each graph, operation, thread cap and machine shape of the subset:
 
 1. `everygraph-bench matrix sweep` plans the operation at budgets 1% apart, from the
-   smallest that fits to twice the in-memory need, and runs nothing. Under `systemd-run`
+   smallest that fits to twice the in-memory need, and runs nothing. It plans the work
+   of the subset's cells: PageRank's iterations (`--iterations`) change its time, and so
+   where the planner's choice changes. Under `systemd-run`
    scopes (`--limited`) it plans each budget as a cell's process limited to that budget
    plans it: the limit sets what the page cache can keep beside the run, and so the
    regime. It checks that the smallest budget fits and one byte less does not, for the
@@ -522,23 +524,45 @@ each graph, operation, thread cap and machine shape of the subset:
    below each smallest budget (a refusal that must name it), at each threshold (a run),
    each other thread count once at the largest threshold of the first, and a
    default-budget cell (step 4). Nothing is timed. A cell above the run's `--limit` is
-   written as a `skipped` row, which the report counts.
+   written as a `skipped` row, which the report counts. PageRank runs 2 iterations
+   (`matrix cell --iterations 2`): a complete run, every stage and the result kept and
+   hashed, whose memory is the same as at 20 iterations, since PageRank's holders do not
+   depend on the count (ADR 0030, "Iterations").
 3. A `grid` subset (`timing`, `calibration`, `runner`, `scale`) measures one byte below
    the smallest (a refusal), the chosen plan's thresholds, the in-memory need and twice
    it, and points spaced evenly in ratio between them up to the subset's count; then the
    fixed budgets of the subset that the machine has.
    At each measured budget, `everygraph-bench matrix cell` runs the planner's choice and,
    with `forced`, every regime forced, in `rounds` rounds whose order alternates (a new
-   seeded order, then its reverse). Each run is a process of its own; the cell plans and
+   seeded order, then its reverse). PageRank runs 20 iterations, as the runner probe ran
+   it. Each run is a process of its own; the cell plans and
    runs the operation as the Python package does, with `repetitions` runs in the process,
    each timed and hashed (SHA-256 of the result columns). It never serves or keeps a
    stored result. The cells at the smallest budget start cold (below).
 4. A default-budget cell: the planner's default budget, while another process holds the
    subset's `default` share of the limit.
 
+**Cells at once** (`--jobs N`, 1 by default). A run is a set of lanes, one per graph and
+machine shape: its private copy (below), its sweeps and its cells, one process at a time
+and in order, the default cells last. Up to N lanes run at once, the largest graph files
+first. A process starts only when the memory limits of the running processes and its own
+(its budget plus `--slack`, and the 64 MiB of `measure` beside it) fit in `--limit`, in
+the order the processes asked; a default cell runs under the whole limit, so its lane
+waits for the others' running cells to end and none starts beside it. So no two
+processes compete for memory, and each runs as it would alone: in its own scope, under
+its own limit, on its own file. `--limit` is by default the memory the machine has free
+at the start less a sixteenth of it (at least 1 GiB), the reserve of this tool, the
+sweeps (one at a time, about a second each, at most 0.5 GiB on the largest graphs of
+`validation`) and the system. Two cells of one file never run at once: one's eviction
+would drop the pages the other reads, and a page one of them read first would be charged
+to its group, not to the other's. Rows are written as cells end, in any order; the
+report sorts them. Cells that run at once share the cores, the drive and the memory bus,
+so their times compare nothing: a grid subset (timed) runs with `--jobs 1`, and the
+report times only rows of a run with `--jobs 1`. Each row records `jobs`.
+
 **Cold cells.** On Linux every process of a graph reads a private copy of its `.eg` file,
-made under `--work` before the graph's sweep and deleted after its last cell: one copy at
-a time, as large as the graph's file (11 GB for com-friendster). A run locks `--work`,
+made under `--work` before the graph's sweep and deleted after its last cell: one copy
+per running lane, each as large as its graph's file (11 GB for com-friendster). A run locks `--work`,
 removes the copies a stopped run left there, and removes its own copy also when it is
 stopped by `SIGTERM` or `SIGHUP`; a copy that cannot be made is a `skipped` row. A sweep
 drops the copy from the page cache before it plans. A cell that checks a memory bound
@@ -570,7 +594,9 @@ not at the limit. The free runners are machine shapes of their own
 **The process's peak, as the operating system counts it.** On Linux, where
 `systemd-run --user` works, each process runs under `MemoryMax` = its budget (plus
 `--slack`, 0 by default) through `everygraph-bench measure`, as the harness runs a
-repetition: the row has the cgroup's `memory.peak`, its anonymous and file parts, and its
+repetition: the row has the cgroup's `memory.peak`, its anonymous and file parts, the
+peaks of the kernel's memory, of the page tables and of the reclaimable slab (`kernel`,
+`pagetables` and `slab_reclaimable` of `memory.stat`, each sampled on its own), and its
 OOM kills. Elsewhere the run measures the child itself: on macOS its peak resident
 memory (`wait4`) and the lifetime peak of its footprint (`proc_pid_rusage`, read once the
 child has ended and before it is reaped); on Windows its peak commit charge
@@ -590,8 +616,8 @@ the cell's own where the parent measured none.
 **Rows.** One JSON object per line, in `exploratory/matrix/` unless `--out` says
 otherwise: `kind` (`sweep`, `cell`, `skipped`, `absent`), `machine` (an id hashed from the host
 name, the processor and the memory; the system, the architecture, the page size,
-the shape), `matrix` (subset and its kind, shape, graph, family, operation, thread cap,
-read mode, budget, whether the budget bounds the process, whether the cell is cold; in a `thresholds` subset the
+the shape), `matrix` (subset and its kind, shape, graph, family, operation, PageRank's
+iterations, the run's `jobs`, thread cap, read mode, budget, whether the budget bounds the process, whether the cell is cold; in a `thresholds` subset the
 threshold's name and bytes, what the cell must do there, `refused` or `runs`, and the
 plan the sweep found there), `role` (`chosen`, `forced:<regime>`,
 `default`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
@@ -604,12 +630,12 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
 `--check`) reads rows of one machine or of several and prints:
 
 - every cell with its status, regime, threads, budget, estimate, ledger peak, process
-  peak and bytes read;
+  peak, the kernel's peaks and bytes read;
 - the guarantees, each with the number of times it was checked, then the broken ones:
   an OOM; an exit that is neither a result nor a refusal, or a signal; a refusal whose
   smallest budget did not then run; a cell one byte below a threshold that was not
   refused naming it, or a cell at a threshold that did not run; two result hashes for
-  one graph and operation, across budgets, thread counts, regimes, read modes and
+  one graph, operation and iteration count, across budgets, thread counts, regimes, read modes and
   machines; a sweep that is not monotone, or a view whose estimate needs more than its
   parent's; an anonymous (or, where only that is known, total) peak above the budget;
   a cold cell with more than 1% of its file cached after an eviction. It counts the
@@ -620,7 +646,7 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   that is longer: a cold cell at its smallest budget reads its file again and again. With `--known bench/matrix.toml`, a guarantee broken on a cell of
   the `[[known]]` list (a cause an issue tracks) names that issue and does not fail the
   report; `tools/matrix.py` and `matrix.yml` pass it;
-- from the timed rows only (a `grid` subset's), the regret of each cell, paired by round as the regression gate pairs its cases: in
+- from the timed rows only (a `grid` subset's, of a run with `--jobs 1`), the regret of each cell, paired by round as the regression gate pairs its cases: in
   each round the chosen plan's time over the time of a forced plan of the same round;
   the median of those ratios against the forced plan where it is largest, with its rank
   interval (95% from 6 rounds, else `[min, max]` at its confidence); the largest step
