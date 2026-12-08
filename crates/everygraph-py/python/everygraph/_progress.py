@@ -54,7 +54,10 @@ class Progress:
         self.sink = progress if callable(progress) else None
         self.printing = progress is True
         self.unit = unit
+        # A phase's time runs from the end of the phase before it, or from its own
+        # beginning for the first one run, so that the lines add up to the work.
         self.started: dict[str, float] = {}
+        self.ended: float | None = None
         self.totals: dict[str, int | None] = {}
         self.done: dict[str, int] = {}
         self.sent: dict[str, float] = {}
@@ -120,7 +123,8 @@ class Progress:
             if self.current is not None:
                 self._finish(self.current, self.done.get(self.current, 0))
             self.current = phase
-            self.started[phase] = self.sent[phase] = t
+            self.started[phase] = self.ended if self.ended is not None else t
+            self.sent[phase] = t
             self.totals[phase], self.done[phase] = value, 0
             self._send(self._event(phase, "running", 0, None))
         elif kind == "advance":
@@ -137,6 +141,7 @@ class Progress:
 
     def _finish(self, phase: str, made: int) -> None:
         self.current = None
+        self.ended = self.t
         self.finished.append(phase)
         self._send(self._event(phase, "done", made, self._detail(phase, made)))
         self._line(phase, self._detail(phase, made), max(self.t - self.started.get(phase, self.t), 0.0))

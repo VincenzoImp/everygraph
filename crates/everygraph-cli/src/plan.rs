@@ -173,6 +173,16 @@ impl IngestPlan {
     }
 }
 
+/// The last lines of a dry run (§ 3.4): the notice, and the way to run it only when the
+/// plan `fits`; a plan that does not fit is followed by its refusal instead.
+pub(crate) fn dry_run_end(fits: bool, run_it: &str) -> String {
+    let mut text = String::from("Dry run: nothing was written.\n");
+    if fits {
+        text.push_str(&format!("  to run it: {run_it}\n"));
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     /// Where the system reports no memory figure, `ingest` takes the command line's own

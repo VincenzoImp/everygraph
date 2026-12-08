@@ -86,6 +86,8 @@ pub(crate) use tuning::{TUNING, Tuning};
 
 pub(crate) const ONE: NonZeroUsize = NonZeroUsize::MIN;
 
+/// The scope of the out-adjacency's sections and of the edge columns stored with it.
+pub(crate) const OUT_SCOPE: &str = "adjacency.out";
 /// The out-adjacency's sections.
 pub const OUT_DATA: &str = "adjacency.out.data";
 /// The index of the out-adjacency.
@@ -108,7 +110,7 @@ pub const IN_STATS: &str = "adjacency.in.stats";
 pub const PROVENANCE: &str = "provenance/ingest";
 
 const OUT: Names = Names {
-    adjacency: "adjacency.out",
+    adjacency: OUT_SCOPE,
     data: OUT_DATA,
     index: OUT_INDEX,
     events: OUT_EVENTS,

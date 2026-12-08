@@ -107,6 +107,8 @@ fn messages() -> Vec<message::Message> {
             "column 2",
         ),
         message::unreadable("t.csv", "it has no bytes"),
+        message::parquet(Surface::Command, "t.parquet"),
+        message::parquet(Surface::Python, "t.parquet"),
         message::busy(),
         message::internal("Cannot start the threads: no memory."),
     ]);

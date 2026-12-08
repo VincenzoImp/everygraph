@@ -378,8 +378,9 @@ pub(crate) fn help(listing: &[Listed], verb: Verb) -> String {
                 Spelling::Weight => {
                     options.push_str(&line(
                         "--weight NAME",
-                        "sum this weight column over each pair (default: the column \
-                         declared at ingest, else the edges of each pair)",
+                        "a weight column to sum over each pair. Weights are not read \
+                         yet: a column named here or declared at ingest is refused. \
+                         Default: the number of edges of each pair",
                     ));
                     options.push_str(&line("--no-weight", "every connected pair counts 1"));
                 }

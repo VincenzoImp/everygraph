@@ -19,6 +19,7 @@ use everygraph_ingest::build::{
     self, BuildOptions, DirectedFrom, Duplicates, GraphOptions, Sample, SelfLoops,
 };
 use everygraph_ingest::native::{self, Held, Spec};
+use everygraph_ingest::parquet;
 use everygraph_ingest::text::{TextError, TextOptions, TextReader};
 use everygraph_io::FileSource;
 
@@ -84,6 +85,9 @@ pub enum PrepareError {
     Open(io::Error),
     /// Its first lines are not an edge list that `text` can read.
     Text(TextError),
+    /// It is a Parquet file (`everygraph_ingest::parquet::is_parquet`), which the build
+    /// does not read yet.
+    Parquet,
 }
 
 /// Opens the input at `path` and reads its first lines as `text` asks: their layout
@@ -93,7 +97,8 @@ pub enum PrepareError {
 /// # Errors
 ///
 /// [`PrepareError::Open`] for an input that cannot be opened or read;
-/// [`PrepareError::Text`] for one whose first lines cannot be read.
+/// [`PrepareError::Parquet`] for a Parquet file; [`PrepareError::Text`] for one whose
+/// first lines cannot be read.
 pub fn prepare(
     path: &Path,
     text: &TextOptions,
@@ -102,6 +107,9 @@ pub fn prepare(
     duplicates: Duplicates,
 ) -> Result<Prepared, PrepareError> {
     let (source, identity) = native::open_input(path).map_err(PrepareError::Open)?;
+    if parquet::is_parquet(path, &source) {
+        return Err(PrepareError::Parquet);
+    }
     let reader = TextReader::open(source, text).map_err(PrepareError::Text)?;
     let (directed, from) = build::infer_direction(reader.layout(), directed);
     let graph = GraphOptions {

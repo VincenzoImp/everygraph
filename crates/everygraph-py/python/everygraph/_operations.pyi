@@ -30,7 +30,7 @@ class Operations:
             personalize: restart at these nodes only; such a result is not kept in the file
             precision: 64-bit or 32-bit state
             tol: stop when the sum of absolute changes is below it, not scaled by the number of nodes (unlike NetworkX); at least 0
-            weight: True: a pair counts its edges; False: each pair counts 1 (§ 2.4)
+            weight: True: a pair counts its edges; False: each pair counts 1; a weight column, the graph's own with True or one named, is not read yet and is refused (§ 2.4)
 
         With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
         """
@@ -54,7 +54,7 @@ class Operations:
             resolution: larger gives more, smaller communities; between 0 and 8191
             objective: what is maximized: modularity, or the Constant Potts Model
             iterations: iterations of Leiden; at least 1
-            weight: True: a pair counts its edges; False: each pair counts 1 (§ 2.4)
+            weight: True: a pair counts its edges; False: each pair counts 1; a weight column, the graph's own with True or one named, is not read yet and is refused (§ 2.4)
             deterministic: the same communities at any thread count; false is faster and changes from run to run
             seed: seeds the visiting order, the sub-rounds and the ties; at least 0
 

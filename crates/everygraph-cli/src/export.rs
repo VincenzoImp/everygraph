@@ -3,10 +3,11 @@
 //! `everygraph export GRAPH --out FILE [--topology-only]` (`docs/api-sketch.md`
 //! § 5.1): the graph's edges as a table, `source` and `target`, in the format of
 //! `FILE`'s extension. One row per connected pair, in graph order; an undirected pair
-//! once, from its smaller node. A graph file holds no property column yet, so every
-//! export is of the structure alone; `--topology-only` says so, and the command prints
-//! that the output is not anonymized (`design/DECISIONS.md`, "A structure-only
-//! export"; `docs/research/README.md` H7).
+//! once, from its smaller node. The edge columns stored with the lists (a weight, a
+//! time) are not exported yet: the command says which it leaves out. With
+//! `--topology-only` it leaves them out on purpose, and prints that the output is not
+//! anonymized (`design/DECISIONS.md`, "A structure-only export";
+//! `docs/research/README.md` H7).
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -87,10 +88,17 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
     let limits = (budget, machine.total());
     let graph = graph::open(path, &memory, limits)?;
     let nodes = Nodes::new(graph::dictionary(&graph, path, &memory, limits)?);
+    let left_out = graph.edge_columns();
     if topology {
         let _ = writeln!(
             io::stderr(),
             "The output is not anonymized: structure alone can identify people."
+        );
+    } else if !left_out.is_empty() {
+        let _ = writeln!(
+            io::stderr(),
+            "Not exported: the edge columns {}. The output holds source and target only.",
+            left_out.join(", ")
         );
     }
     let data = graph.data().map_err(|e| graph::container_error(path, &e))?;
@@ -98,7 +106,7 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
         .ok_or_else(|| failure::internal("The adjacency data is not in memory."))?;
     let adjacency = Adjacency::new(graph.index(), bytes).map_err(|e| failure::corrupt(path, &e))?;
     let lines = Lines::new(crate::render::stderr().progress(common.plain()));
-    lines.start("writing");
+    lines.start();
     let mut rows = 0_u64;
     let schema = [
         ("source", nodes.file_type(false)),

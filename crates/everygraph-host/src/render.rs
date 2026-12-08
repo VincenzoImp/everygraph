@@ -628,10 +628,11 @@ fn made_text(out: &mut String, made: &MadeReport, surface: Surface, style: Style
     }
     if let Some(file) = &made.file {
         let _ = match surface {
+            // `map` is the contract's hint; until the command exists, `info` is.
             Surface::Command => writeln!(
                 out,
                 "  next: {}",
-                style.bold(&format!("everygraph map {file}"))
+                style.bold(&format!("everygraph info {file}"))
             ),
             Surface::Python => writeln!(
                 out,

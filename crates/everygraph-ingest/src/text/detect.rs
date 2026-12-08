@@ -82,7 +82,7 @@ pub(super) fn detect(
         Delimiter::Byte(d) => Some(d),
         Delimiter::Auto | Delimiter::Whitespace => None,
     };
-    let named = [
+    let named: Vec<&str> = [
         &options.source,
         &options.target,
         &options.weight,
@@ -92,12 +92,19 @@ pub(super) fn detect(
     .into_iter()
     .flatten()
     .chain(&options.extra)
-    .any(|c| matches!(c, ColumnSelector::Name(_)));
+    .filter_map(|c| match c {
+        ColumnSelector::Name(name) => Some(name.as_str()),
+        ColumnSelector::Index(_) => None,
+    })
+    .collect();
     let has_header = !content.is_empty()
         && match options.header {
             Header::Present => true,
             Header::Absent => false,
-            Header::Auto => named || looks_like_header(&content, byte),
+            Header::Auto => {
+                looks_like_header(&content, byte)
+                    || (!named.is_empty() && names_columns(&content, byte, &named))
+            }
         };
     let (header, data_start, lines_before, rows) = if has_header {
         let (index, text) = content[0];
@@ -222,6 +229,42 @@ fn looks_like_header(content: &[(usize, &[u8])], delimiter: Option<u8>) -> bool 
     });
     let digit = |line: &[u8]| line.iter().any(u8::is_ascii_digit);
     known || (!digit(first) && content.len() > 1 && content[1..].iter().all(|(_, l)| digit(l)))
+}
+
+/// Whether the first line names columns when `named` are asked for by name: it holds
+/// one of them that is not a number, or a field that is not a number above a column of
+/// numbers. A first line of data, as in a file with no header, does neither.
+fn names_columns(content: &[(usize, &[u8])], delimiter: Option<u8>, named: &[&str]) -> bool {
+    let first = content[0].1;
+    let number =
+        |field: &[u8]| std::str::from_utf8(field).is_ok_and(|t| t.trim().parse::<f64>().is_ok());
+    let mut values = Vec::new();
+    fields(first, delimiter, |f| values.push(f.value(first)));
+    let holds_a_name = values.iter().any(|v| {
+        !number(v)
+            && named
+                .iter()
+                .any(|name| v.eq_ignore_ascii_case(name.as_bytes()))
+    });
+    let above_numbers = |column: usize| {
+        content.len() > 1
+            && content[1..].iter().all(|(_, line)| {
+                let mut at = 0;
+                let mut is_number = false;
+                fields(line, delimiter, |f| {
+                    if at == column {
+                        is_number = number(f.value(line));
+                    }
+                    at += 1;
+                });
+                is_number
+            })
+    };
+    holds_a_name
+        || values
+            .iter()
+            .enumerate()
+            .any(|(column, v)| !number(v) && above_numbers(column))
 }
 
 fn resolve(column: &ColumnSelector, header: Option<&[String]>) -> Result<usize, TextError> {

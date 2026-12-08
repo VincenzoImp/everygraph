@@ -170,6 +170,7 @@ fn open_input(ask: &Ask) -> Result<Opened, Fail> {
         build::prepare(path, &ask.text, directed, self_loops, duplicates).map_err(|e| match e {
             PrepareError::Open(e) => Fail::Os(e, path.display().to_string()),
             PrepareError::Text(e) => error::text(path, e),
+            PrepareError::Parquet => error::parquet(path),
         })?;
     let bytes = input.identity.bytes;
     let plain = match input.reader.layout().compression {

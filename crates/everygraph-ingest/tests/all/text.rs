@@ -585,6 +585,34 @@ fn columns_that_do_not_exist() {
         ),
         Err(TextError::NoHeader { .. })
     ));
+    // Under `Header::Auto` a name asked for does not make a first line of data a
+    // header: a line of numbers, or of identifiers above identifiers, is data. A line
+    // that holds a name asked for, or a word above numbers, is a header.
+    for (text, name, header) in [
+        (&b"1 2 5\n2 3 6\n"[..], "w", false),
+        (b"1 2 5\n2 3 6\n", "2", false),
+        (b"alice bob 3\ncarol dave 4\n", "w", false),
+        (b"1\t2\t0.5\n", "w", false),
+        (b"u v w\n1 2 3\n", "w", true),
+        (b"id1,id2,w2\n1,2,0.5\n", "w", true),
+        (b"a,b,W\nx,y,z\n", "w", true),
+    ] {
+        let found = open(text, named(name));
+        let shown = String::from_utf8_lossy(text);
+        if header {
+            assert!(
+                !matches!(found, Err(TextError::NoHeader { .. })),
+                "{shown}: {found:?}"
+            );
+        } else {
+            let error = found.unwrap_err();
+            assert!(matches!(error, TextError::NoHeader { .. }), "{shown}");
+            assert_eq!(
+                error.to_string(),
+                format!("it has no header, so there is no column named {name}")
+            );
+        }
+    }
     let beyond = TextOptions {
         weight: Some(2.into()),
         ..TextOptions::default()

@@ -146,6 +146,10 @@ fn run(args: &Args) -> Result<u8, Failure> {
     .map_err(|e| match e {
         PrepareError::Open(e) => failure::io("read", &args.input, &e),
         PrepareError::Text(e) => failure::text(&args.input, e),
+        PrepareError::Parquet => Failure::of(
+            message::parquet(Surface::Command, &args.input.display().to_string()),
+            failure::USAGE,
+        ),
     })?;
     let reader = &prepared.reader;
     let output = args
@@ -337,17 +341,6 @@ fn up_to_date(
 /// The call that makes this job, on each surface: what the stop block and the
 /// `old-scratch` warning quote (§ 5.4).
 pub(crate) fn call(args: &Args) -> Call {
-    let quote = |s: &str| {
-        if !s.is_empty()
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c))
-        {
-            s.to_owned()
-        } else {
-            format!("'{}'", s.replace('\'', "'\\''"))
-        }
-    };
-    let words: Vec<String> = std::env::args().skip(1).map(|a| quote(&a)).collect();
     let text = |s: &str| serde_json::to_string(s).unwrap_or_default();
     let mut python = vec![text(&args.input.display().to_string())];
     for (key, value) in [
@@ -382,7 +375,7 @@ pub(crate) fn call(args: &Args) -> Call {
     }
     Call {
         python: format!("eg.read({})", python.join(", ")),
-        command: format!("everygraph {}", words.join(" ")),
+        command: stop::typed(),
     }
 }
 
@@ -514,14 +507,14 @@ fn dry_run(args: &Args, reader: &TextReader<FileSource>, plan: &IngestPlan, outp
     };
     let mut text = plan.text(args, reader, style, true);
     let arrow = style.arrow();
+    let refusal = (!plan.fits()).then(|| plan.refusal(args));
     text.push_str(&format!(
-        "\n  {}    reading {arrow} identifiers {arrow} building {arrow} checking\n  {}    {}\n\n\
-         Dry run: nothing was written.\n  to run it: the same command without --dry-run\n",
+        "\n  {}    reading {arrow} identifiers {arrow} building {arrow} checking\n  {}    {}\n\n{}",
         style.dim("phases"),
         style.dim("result"),
-        output.display()
+        output.display(),
+        crate::plan::dry_run_end(refusal.is_none(), "the same command without --dry-run"),
     ));
-    let refusal = (!plan.fits()).then(|| plan.refusal(args));
     if args.common.json {
         let _ = io::stderr().write_all(text.as_bytes());
         let document = plan.document(args, reader);
@@ -724,21 +717,8 @@ impl Stop<'_> {
             "resume": {"python": call.python, "command": call.command},
             "discard": discard,
         });
-        let event = Event::Stopped {
-            stopped: &stopped,
-            written: &written,
-        };
-        let text = render(&[event], Surface::Command, self.style, WIDTH);
-        let _ = writeln!(io::stderr(), "{text}");
-        if self.args.common.json {
-            let document = json!({
-                "schema": 1,
-                "job": self.job,
-                "operation": "ingest",
-                "stopped": stopped,
-            });
-            let _ = writeln!(io::stdout(), "{document}");
-        }
+        let job = ("ingest", self.job);
+        stop::report(&stopped, &written, job, self.args.common.json, self.style);
     }
 }
 

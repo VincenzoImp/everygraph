@@ -486,7 +486,7 @@ fn read_arrow(path: &Path) -> BTreeMap<String, Vec<Value>> {
 }
 
 #[test]
-fn export_writes_each_pair_once_and_says_it_is_not_anonymized() {
+fn export_writes_each_pair_once_and_says_what_it_leaves_out() {
     let dir = graph("commands", "export");
     let out = run(
         &dir,
@@ -529,7 +529,28 @@ fn export_writes_each_pair_once_and_says_it_is_not_anonymized() {
     // Without --topology-only there is no notice; the export needs --out.
     let out = run(&dir, &["export", "g.eg", "--out", "e.parquet"]);
     assert!(!stderr(&out).contains("anonymized"));
+    assert!(!stderr(&out).contains("Not exported"), "{}", stderr(&out));
     assert_eq!(run(&dir, &["export", "g.eg"]).status.code(), Some(2));
+
+    // A graph with edge columns: the export says which it leaves out, unless
+    // --topology-only asked for the edges alone.
+    std::fs::write(dir.join("w.csv"), "src,dst,w,ts\na,b,1.5,10\nb,c,2,11\n").unwrap();
+    let out = run(&dir, &["ingest", "w.csv", "--weight", "w", "--time", "ts"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let out = run(&dir, &["export", "w.eg", "--out", "w-out.csv"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains(
+            "Not exported: the edge columns ts, w. The output holds source and target only."
+        ),
+        "{}",
+        stderr(&out)
+    );
+    let out = run(
+        &dir,
+        &["export", "w.eg", "--out", "w-alone.csv", "--topology-only"],
+    );
+    assert!(!stderr(&out).contains("Not exported"), "{}", stderr(&out));
 }
 
 #[test]
@@ -998,6 +1019,20 @@ fn every_call_runs_at_the_smallest_budget_its_plan_names() {
                 };
                 let out = at(&format!("{}", smallest - 1), &[]);
                 assert_eq!(out.status.code(), Some(4), "{args:?}: {}", stderr(&out));
+                // A dry run of a plan that does not fit says how to run it only once it
+                // fits: the refusal follows it instead.
+                let below = format!("{}", smallest - 1);
+                let mut explain = args.clone();
+                explain[0] = "explain";
+                for (budget, fits) in [(below.as_str(), false), (&format!("{smallest}"), true)] {
+                    let explained = run(&dir, &[&explain[..], &["--memory", budget]].concat());
+                    for out in [at(budget, &["--dry-run"]), explained] {
+                        let text = stdout(&out);
+                        assert!(text.contains("Dry run: nothing was written.\n"), "{text}");
+                        assert_eq!(text.contains("to run it:"), fits, "{args:?}: {text}");
+                        assert_eq!(out.status.code(), Some(if fits { 0 } else { 4 }));
+                    }
+                }
                 let smallest = format!("{smallest}");
                 let plan = document(&at(&smallest, &["--dry-run", "--json"]));
                 let out = at(&smallest, &["--json"]);
@@ -1886,6 +1921,75 @@ fn a_reader_that_closes_the_pipe_ends_the_command_quietly() {
 
 /// A run whose counted work reaches `B_PLAN` prints its plan block and then its phase
 /// line on standard error, as Python does; a short one prints neither (P-3).
+/// C-7 and § 5.4 for `run`: SIGINT or SIGTERM while a whole-graph algorithm runs
+/// stops it with 130 or 143, the stop block and the stop document; nothing is kept, and
+/// the graph file is unchanged. The signal is sent once the plan block is shown.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_run_stops_cleanly_and_keeps_nothing() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    let dir = graph("commands", "interrupted");
+    let before = std::fs::read(dir.join("g.eg")).unwrap();
+    for (signal, status, first) in [
+        ("INT", 130, "Stopped at your request, during pagerank."),
+        ("TERM", 143, "Stopped by a signal, during pagerank."),
+    ] {
+        // A bound of 10^8 iterations makes the run long (P-3), and no tolerance
+        // ends it early.
+        let mut child = Command::new(env!("CARGO_BIN_EXE_everygraph"))
+            .current_dir(&dir)
+            .args([
+                "run",
+                "pagerank",
+                "g.eg",
+                "--max-iter",
+                "100000000",
+                "--tol",
+                "0",
+            ])
+            .args(["--memory", "1GB", "--json"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut err = BufReader::new(child.stderr.take().unwrap());
+        let mut text = String::new();
+        loop {
+            let mut line = String::new();
+            assert!(
+                err.read_line(&mut line).unwrap() > 0,
+                "no plan block: {text}"
+            );
+            text.push_str(&line);
+            if line.starts_with("  needs ") {
+                break;
+            }
+        }
+        let kill = Command::new("kill")
+            .args([&format!("-{signal}"), &child.id().to_string()])
+            .status();
+        assert!(kill.unwrap().success());
+        err.read_to_string(&mut text).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(status), "{text}");
+        assert!(
+            text.contains(&format!("{first}\n\n  kept      nothing\n")),
+            "{text}"
+        );
+        assert!(
+            text.contains("  written   nothing: g.eg is unchanged\n"),
+            "{text}"
+        );
+        let doc = document(&output);
+        schema::check("stop", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
+        assert_eq!(doc["operation"], "pagerank");
+        assert_eq!(doc["stopped"]["kept"], serde_json::json!([]));
+        assert_eq!(std::fs::read(dir.join("g.eg")).unwrap(), before);
+    }
+}
+
 #[test]
 fn a_long_run_prints_its_plan_block_first() {
     let dir = graph("commands", "long");

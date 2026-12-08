@@ -30,6 +30,7 @@ use everygraph_host::render::{Event, Surface};
 use everygraph_host::{DataParts, GraphFile, PartsError, PlanError};
 use everygraph_ingest::graph::OpenError;
 use everygraph_ingest::ids::{DictionaryError, Key, KeyKind};
+use everygraph_ingest::native;
 use everygraph_io::{CallClock, MmapSource};
 use everygraph_kernels::edge_map::Error;
 use everygraph_kernels::operation::{ArgError, Representation, Type, Value as Arg};
@@ -45,6 +46,7 @@ use crate::machine::Limits;
 use crate::operations::{self, ParsedCall, Verb, Weight};
 use crate::progress::{self, Lines};
 use crate::render::{count, counted, size};
+use crate::stop;
 use crate::table::{self, Nodes, Rows, SHOWN, Shown};
 
 /// What was asked of `run` or `explain`.
@@ -330,10 +332,14 @@ fn carry_out(
         )
     })?;
     let plan = grant.plan();
+    let style = crate::render::stderr();
+    // From before its plan block is shown, a signal stops the run (C-7); the result is
+    // kept only once the run has ended (§ 5.1).
+    let watch = watch(op, args, style)
+        .map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
     // A long operation prints its plan block, and then its phase line (P-3).
     let document = everygraph_host::document::plan(plan);
     let long = everygraph_host::render::long(&document);
-    let style = crate::render::stderr();
     if long {
         progress::print(
             style,
@@ -345,7 +351,7 @@ fn carry_out(
     }
     let lines = Lines::new(style.progress(common.plain()));
     let name = op.name();
-    lines.start(name);
+    lines.start();
     let mut output = run::execute(
         plan,
         &parts.lists(),
@@ -355,10 +361,10 @@ fn carry_out(
         Some(&clock),
     )
     .map_err(|e| kernel_failure(e, op, &args.graph, (plan.budget(), limits.1)))?;
+    watch.end();
     let cached = plan.kept();
     let mut stored_in = None;
     if cached {
-        lines.seconds(name);
         lines.kept(name, &phase_detail(&output));
         stored_in = Some(args.graph.display().to_string());
     } else {
@@ -428,6 +434,39 @@ fn carry_out(
         }
     }
     Ok(0)
+}
+
+/// Watches for a signal while the operation `op` of `args` runs: on one, prints the
+/// stop block of § 5.4 in `style` (and with `--json` the stop document) and ends the
+/// process with its status. The run keeps nothing until it ends, so the graph file is
+/// unchanged.
+fn watch(op: &Call, args: &Args, style: crate::render::Style) -> io::Result<stop::Watch> {
+    let name = op.name().to_owned();
+    let file = args
+        .graph
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let command = stop::typed();
+    let python = message::PythonCall::Call(op).text();
+    let graph = native::canonical(&args.graph).display().to_string();
+    let job = native::job_id(&["run", &graph, &command]);
+    let json = args.common.json;
+    stop::Watch::start(move |reason| {
+        let stopped = json!({
+            "reason": reason.name(),
+            "during": name,
+            "fraction": null,
+            "kept": [],
+            "dropped": [name],
+            "scratch": null,
+            "partial": null,
+            "written": [],
+            "resume": {"python": python, "command": command},
+            "discard": [],
+        });
+        let written = format!("nothing: {file} is unchanged");
+        stop::report(&stopped, &written, (&name, &job), json, style);
+    })
 }
 
 /// The call `asked` names on the graph of `file`, at `path`, with its nodes resolved by
@@ -539,7 +578,8 @@ fn dry_run(plan: &Plan, args: &Args, integers: bool) -> u8 {
     everygraph_host::document::typed(&mut document, typed);
     // The figures of the stages are aligned with the symbols the stream shows.
     let shown = explain(&document, Surface::Command, style.unicode, None);
-    let text = format!("{shown}\nDry run: nothing was written.\n  to run it: {hint}\n");
+    let fits = plan.refusal().is_none();
+    let text = format!("{shown}\n{}", crate::plan::dry_run_end(fits, hint));
     let text = style.symbols(&text);
     if args.common.json {
         let _ = io::stderr().write_all(text.as_bytes());

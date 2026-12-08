@@ -235,6 +235,7 @@ pub(crate) fn message(
             f["header"].as_str(),
         ),
         ("InvalidInput", _) => catalogue::unreadable(&text("file"), &text("reason")),
+        ("Unsupported", Some("parquet")) => catalogue::parquet(Surface::Python, &text("file")),
         ("Unsupported", Some("weight")) => {
             catalogue::weight_unsupported(Surface::Python, operation, graph, &text("column"), &call)
         }

@@ -39,11 +39,15 @@ pub(crate) fn print(style: Style, event: Event<'_>) {
     let _ = io::stderr().write_all(text.as_bytes());
 }
 
-/// The phase lines of one operation.
+/// The phase lines of one operation. A phase's time runs from the end of the phase
+/// before it, or from its own beginning for the first one run: so the work between two
+/// phases (keeping what a phase made, committing the file) is in the time of the next
+/// one, and the lines add up to the operation's work.
 #[derive(Debug)]
 pub(crate) struct Lines {
     style: Style,
-    started: Mutex<Option<(&'static str, Instant)>>,
+    /// Where the time of the phase that runs now began.
+    since: Mutex<Option<Instant>>,
     /// The running phase, its count when known, and how much of it is done.
     running: Mutex<Option<(&'static str, Option<u64>, u64)>>,
 }
@@ -52,14 +56,18 @@ impl Lines {
     pub(crate) fn new(style: Style) -> Self {
         Self {
             style,
-            started: Mutex::new(None),
+            since: Mutex::new(None),
             running: Mutex::new(None),
         }
     }
 
-    /// Phase `name` begins.
-    pub(crate) fn start(&self, name: &'static str) {
-        *self.started.lock().unwrap_or_else(PoisonError::into_inner) = Some((name, Instant::now()));
+    /// A phase begins: its time runs from now, unless the time of a phase already
+    /// runs (a phase begun again, or one that follows another).
+    pub(crate) fn start(&self) {
+        self.since
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(Instant::now);
     }
 
     /// The phase that began and has not ended, and the part of it done, when its count
@@ -77,7 +85,7 @@ impl Lines {
     /// Phase `name` ended with `detail`: prints its line, and returns its time in
     /// seconds.
     pub(crate) fn done(&self, name: &'static str, detail: &str) -> f64 {
-        let seconds = self.seconds(name);
+        let seconds = self.seconds();
         self.line(name, detail, Some(seconds));
         seconds
     }
@@ -95,7 +103,7 @@ impl Lines {
     /// Phase `name` ended with `detail`: prints its line if it was long (P-3), and
     /// returns its time in seconds.
     pub(crate) fn done_if_long(&self, name: &'static str, detail: &str) -> f64 {
-        let seconds = self.seconds(name);
+        let seconds = self.seconds();
         if seconds >= LONG_SECONDS {
             self.line(name, detail, Some(seconds));
         }
@@ -107,14 +115,15 @@ impl Lines {
         self.line(name, detail, None);
     }
 
-    /// The time since phase `name` began, and its end.
-    pub(crate) fn seconds(&self, name: &'static str) -> f64 {
-        self.started
+    /// The time of the phase that ends now; the next one's runs from here.
+    fn seconds(&self) -> f64 {
+        let now = Instant::now();
+        let since = self
+            .since
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .filter(|b| b.0 == name)
-            .map_or(0.0, |b| b.1.elapsed().as_secs_f64())
+            .replace(now);
+        since.map_or(0.0, |since| (now - since).as_secs_f64())
     }
 }
 
@@ -122,7 +131,7 @@ impl Progress for Lines {
     fn begin(&self, phase: BuildPhase, total: Option<u64>) {
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((phase.name(), total, 0));
-        self.start(phase.name());
+        self.start();
     }
 
     fn advance(&self, _phase: BuildPhase, done: u64) {
@@ -149,5 +158,56 @@ impl Progress for Lines {
             BuildPhase::Checking => format!("{} verified", counted(done, "section", "sections")),
         };
         self.done(phase.name(), &detail);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::PoisonError;
+    use std::time::Instant;
+
+    use everygraph_ingest::build::{BuildPhase, Progress};
+
+    use super::Lines;
+    use crate::render::Style;
+
+    fn since(lines: &Lines) -> Option<Instant> {
+        *lines.since.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Each phase's time runs from the end of the phase before it, and a phase begun
+    /// twice (`reading`, before and after the plain copy of a compressed input) keeps
+    /// its first beginning: so the times of the lines add up to the time from the
+    /// first beginning to the last end, with no gap between phases left out.
+    #[test]
+    fn the_times_of_the_phases_add_up() {
+        let lines = Lines::new(Style {
+            unicode: false,
+            colour: false,
+            terminal: false,
+            piped: true,
+        });
+        assert_eq!(since(&lines), None);
+        lines.begin(BuildPhase::Reading, None);
+        let first = since(&lines).unwrap();
+        lines.begin(BuildPhase::Reading, Some(3));
+        assert_eq!(since(&lines), Some(first));
+        let mut ends = vec![first];
+        let mut seconds = Vec::new();
+        for phase in [
+            BuildPhase::Reading,
+            BuildPhase::Identifiers,
+            BuildPhase::Building,
+        ] {
+            if phase != BuildPhase::Reading {
+                lines.begin(phase, None);
+                assert_eq!(since(&lines), ends.last().copied(), "{phase:?}");
+            }
+            seconds.push(lines.done(phase.name(), ""));
+            ends.push(since(&lines).unwrap());
+        }
+        for (i, s) in seconds.iter().enumerate() {
+            assert_eq!(*s, (ends[i + 1] - ends[i]).as_secs_f64());
+        }
     }
 }
