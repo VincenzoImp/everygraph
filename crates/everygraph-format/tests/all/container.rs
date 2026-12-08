@@ -254,57 +254,94 @@ fn compaction_keeps_the_live_sections_and_drops_everything_else() {
     assert_eq!(hashes(&small), hashes(&file));
 }
 
+/// Each change the specification forbids is refused for its reason and changes nothing:
+/// a name taken, empty or past 1024 bytes; a provenance reference to no section or to a
+/// section that is not a record; a record given as a section; a record still referred
+/// to, or a missing section, removed; and the names and the manifest kind reserved for
+/// segments, which 1.0 does not write.
 #[test]
 fn the_writer_refuses_what_the_specification_forbids() {
-    let mut w = Writer::update(Mem::new(base_file())).unwrap();
+    type Change = fn(&mut Writer<Mem>) -> Result<Entry, ContainerError>;
+    type Matches = fn(&ContainerError) -> bool;
     let k = kind(0x8000_0000);
-    assert!(matches!(
-        w.add_section("ids.header", k, b"", None),
-        Err(ContainerError::NameTaken(_))
-    ));
-    assert!(matches!(
-        w.add_section("", k, b"", None),
-        Err(ContainerError::InvalidName)
-    ));
-    assert!(matches!(
-        w.add_section(&"n".repeat(1025), k, b"", None),
-        Err(ContainerError::InvalidName)
-    ));
-    assert!(w.add_section(&"n".repeat(1024), k, b"", None).is_ok());
-    assert!(matches!(
-        w.add_section("a", k, b"", Some("nope")),
-        Err(ContainerError::NoSuchSection(_))
-    ));
-    assert!(matches!(
-        w.add_section("a", k, b"", Some("x.unknown")),
-        Err(ContainerError::NotProvenance(_))
-    ));
-    assert!(matches!(
-        w.add_section("a", Kind::PROVENANCE, b"", None),
-        Err(ContainerError::NotProvenance(_))
-    ));
-    assert!(matches!(
-        w.remove("provenance/ingest"),
-        Err(ContainerError::StillReferenced { .. })
-    ));
-    assert!(matches!(
-        w.remove("nope"),
-        Err(ContainerError::NoSuchSection(_))
-    ));
+    let cases: [(Change, Matches); 11] = [
+        (
+            |w| w.add_section("ids.header", kind(0x8000_0000), b"", None),
+            |e| matches!(e, ContainerError::NameTaken(_)),
+        ),
+        (
+            |w| w.add_section("", kind(0x8000_0000), b"", None),
+            |e| matches!(e, ContainerError::InvalidName),
+        ),
+        (
+            |w| w.add_section(&"n".repeat(1025), kind(0x8000_0000), b"", None),
+            |e| matches!(e, ContainerError::InvalidName),
+        ),
+        (
+            |w| w.add_section("a", kind(0x8000_0000), b"", Some("nope")),
+            |e| matches!(e, ContainerError::NoSuchSection(_)),
+        ),
+        (
+            |w| w.add_section("a", kind(0x8000_0000), b"", Some("x.unknown")),
+            |e| matches!(e, ContainerError::NotProvenance(_)),
+        ),
+        (
+            |w| w.add_section("a", Kind::PROVENANCE, b"", None),
+            |e| matches!(e, ContainerError::NotProvenance(_)),
+        ),
+        (
+            |w| w.remove("provenance/ingest"),
+            |e| matches!(e, ContainerError::StillReferenced { .. }),
+        ),
+        (
+            |w| w.remove("nope"),
+            |e| matches!(e, ContainerError::NoSuchSection(_)),
+        ),
+        (
+            |w| {
+                w.add_section(
+                    "seg/0000002a/adjacency.out.index",
+                    kind(0x8000_0000),
+                    b"",
+                    None,
+                )
+            },
+            |e| matches!(e, ContainerError::Reserved(_)),
+        ),
+        (
+            |w| w.add_section("segments", Kind::SEGMENTS, b"", None),
+            |e| matches!(e, ContainerError::Reserved(_)),
+        ),
+        (
+            |w| {
+                w.add_provenance("p", &Provenance::default())
+                    .and_then(|_| w.add_provenance("p", &Provenance::default()))
+            },
+            |e| matches!(e, ContainerError::NameTaken(_)),
+        ),
+    ];
+    let mut w = Writer::update(Mem::new(base_file())).unwrap();
+    for (i, (change, matches)) in cases.into_iter().enumerate() {
+        let error = change(&mut w).unwrap_err();
+        assert!(matches(&error), "case {i}: {error:?}");
+    }
     assert_eq!(Kind::new(0), None);
-    // Names and the manifest kind reserved for segments are not written by 1.0.
-    assert!(matches!(
-        w.add_section("seg/0000002a/adjacency.out.index", k, b"", None),
-        Err(ContainerError::Reserved(_))
-    ));
-    assert!(matches!(
-        w.add_section("segments", Kind::SEGMENTS, b"", None),
-        Err(ContainerError::Reserved(_))
-    ));
     // `.events` sections (kind 5) are part of 1.0.
     assert!(Kind::ADJACENCY_EVENTS.is_known());
-    // Nothing above changed what the file holds except the one valid section.
+    // Nothing above changed what the file holds, but the one record of the last case
+    // and the name of 1024 bytes, the longest.
+    w.add_section(&"n".repeat(1024), k, b"", None).unwrap();
     assert_eq!(w.commit().unwrap(), 2);
+    let names: Vec<String> = w.entries().map(|e| e.name.to_string()).collect();
+    let mut expected: Vec<String> = Container::open(Mem::new(base_file()))
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|e| e.name.to_string())
+        .chain(["n".repeat(1024), "p".to_owned()])
+        .collect();
+    expected.sort();
+    assert_eq!(names, expected);
     // A commit with nothing new writes nothing.
     let len = w.sink().len();
     assert_eq!(w.commit().unwrap(), 2);
@@ -318,24 +355,6 @@ fn an_empty_container_is_valid() {
     let file = Container::open(w.into_sink()).unwrap();
     assert!(file.entries().is_empty());
     assert_eq!(file.source().len(), 8192 + 4096);
-}
-
-#[test]
-fn what_is_not_a_container_is_refused_plainly() {
-    assert!(matches!(
-        Container::open(Mem::new(Vec::new())),
-        Err(ContainerError::NotAContainer)
-    ));
-    assert!(matches!(
-        Container::open(Mem::new(vec![0; 20_000])),
-        Err(ContainerError::NotAContainer)
-    ));
-    // Created, never committed.
-    let w = Writer::create(Mem::default()).unwrap();
-    assert!(matches!(
-        Container::open(w.into_sink()),
-        Err(ContainerError::NotAContainer)
-    ));
 }
 
 // ---------------------------------------------------------------------------------
@@ -522,49 +541,129 @@ fn a_later_minor_version_is_read_but_not_updated() {
     ));
 }
 
+/// Each file a reader must not read is refused at open for its own reason, and a writer
+/// refuses it the same way: what is not a container or was never committed; required
+/// feature bits it does not know (bit 0, `segments`, is reserved: a file built by appends
+/// is never read as its base run alone); a segment manifest or a `seg/` name without that
+/// bit (damage, so that no reader, writer or `compact` meets one in a file it accepts); a
+/// later major version, also in the block beside a valid one (it may hold the newest
+/// commit, which an update would destroy); the other byte order; a damaged table of
+/// contents with no older commit.
 #[test]
-fn unknown_required_features_and_versions_are_refused_unknown_optional_ones_kept() {
-    let mut file = base_file();
-    patch_header(&mut file, 0, |b| b[32] = 0b100);
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::UnsupportedFeatures { required: 0b100 })
-    ));
+fn a_file_a_reader_must_not_read_is_refused_for_its_reason() {
+    type Matches = fn(&ContainerError) -> bool;
+    let header = |file: Vec<u8>, block: usize, edit: &dyn Fn(&mut [u8])| {
+        let mut file = file;
+        patch_header(&mut file, block, |b| edit(b));
+        file
+    };
+    let toc = |edit: &dyn Fn(&mut [u8])| {
+        let mut file = base_file();
+        patch_toc(&mut file, |t| edit(t));
+        file
+    };
+    let damaged_toc = {
+        let mut file = base_file();
+        let at = file.len() - 4096 + 40;
+        file[at] ^= 1;
+        file
+    };
+    let never_committed = Writer::create(Mem::default())
+        .unwrap()
+        .into_sink()
+        .into_inner();
+    let cases: [(&str, Vec<u8>, Matches, &str); 11] = [
+        (
+            "empty",
+            Vec::new(),
+            |e| matches!(e, ContainerError::NotAContainer),
+            "not an Everygraph graph file",
+        ),
+        (
+            "zeros",
+            vec![0; 20_000],
+            |e| matches!(e, ContainerError::NotAContainer),
+            "not an Everygraph graph file",
+        ),
+        (
+            "never committed",
+            never_committed,
+            |e| matches!(e, ContainerError::NotAContainer),
+            "not an Everygraph graph file",
+        ),
+        (
+            "an unknown required bit",
+            header(base_file(), 0, &|b| b[32] = 0b100),
+            |e| matches!(e, ContainerError::UnsupportedFeatures { required: 0b100 }),
+            "does not have (bits 0x4)",
+        ),
+        (
+            "the segments bit",
+            header(base_file(), 0, &|b| b[32] = 1),
+            |e| matches!(e, ContainerError::UnsupportedFeatures { required } if *required == REQUIRED_SEGMENTS),
+            "built by appends (segments)",
+        ),
+        (
+            "a manifest without the segments bit",
+            toc(&|t| {
+                t[32 + 4 * 72..32 + 4 * 72 + 4]
+                    .copy_from_slice(&Kind::SEGMENTS.code().to_le_bytes());
+            }),
+            |e| matches!(e, ContainerError::Corrupt(_)),
+            "damaged",
+        ),
+        (
+            "a seg/ name without the segments bit",
+            toc(&|t| {
+                let end = t.len();
+                assert_eq!(&t[end - 9..], b"x.unknown");
+                t[end - 9..].copy_from_slice(b"seg/known");
+            }),
+            |e| matches!(e, ContainerError::Corrupt(_)),
+            "damaged",
+        ),
+        (
+            "major version 2",
+            header(base_file(), 0, &|b| b[12] = 2),
+            |e| matches!(e, ContainerError::UnsupportedVersion { major: 2, minor: 0 }),
+            "format version 2.0",
+        ),
+        (
+            "major version 2 beside a valid block",
+            header(two_commits(), 1, &|b| b[12] = 2),
+            |e| matches!(e, ContainerError::UnsupportedVersion { major: 2, .. }),
+            "format version 2.",
+        ),
+        (
+            "big-endian",
+            header(base_file(), 0, &|b| b[8..12].reverse()),
+            |e| matches!(e, ContainerError::UnsupportedByteOrder),
+            "big-endian",
+        ),
+        (
+            "a damaged table and no older commit",
+            damaged_toc,
+            |e| matches!(e, ContainerError::Corrupt(_)),
+            "damaged",
+        ),
+    ];
+    for (what, file, matches, says) in cases {
+        let Err(opened) = Container::open(Mem::new(file.clone())) else {
+            panic!("{what}: opened");
+        };
+        assert!(matches(&opened), "{what}: {opened:?}");
+        assert!(opened.to_string().contains(says), "{what}: {opened}");
+        let Err(updated) = Writer::update(Mem::new(file)) else {
+            panic!("{what}: updated");
+        };
+        assert_eq!(updated.to_string(), opened.to_string(), "{what}");
+    }
+}
 
-    // Bit 0, `segments`, is reserved: a file built by appends is refused, never read
-    // as its base run alone (an older graph).
-    let mut file = base_file();
-    patch_header(&mut file, 0, |b| b[32] = 1);
-    let refused = Container::open(Mem::new(file)).unwrap_err();
-    assert!(matches!(
-        refused,
-        ContainerError::UnsupportedFeatures {
-            required: REQUIRED_SEGMENTS
-        }
-    ));
-    assert!(refused.to_string().contains("segments"));
-    // And the manifest goes with the bit: a manifest without it is damage.
-    let mut file = base_file();
-    patch_toc(&mut file, |toc| {
-        toc[32 + 4 * 72..32 + 4 * 72 + 4].copy_from_slice(&Kind::SEGMENTS.code().to_le_bytes());
-    });
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::Corrupt(_))
-    ));
-    // So do `seg/` names: a segment's section without the bit is damage, so that no
-    // reader, writer or `compact` ever meets one in a file it accepts.
-    let mut file = base_file();
-    patch_toc(&mut file, |toc| {
-        let end = toc.len();
-        assert_eq!(&toc[end - 9..], b"x.unknown");
-        toc[end - 9..].copy_from_slice(b"seg/known");
-    });
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::Corrupt(_))
-    ));
-
+/// Optional feature bits a reader does not know are read, and kept by an update and by
+/// a compaction.
+#[test]
+fn unknown_optional_features_are_kept() {
     let mut file = base_file();
     patch_header(&mut file, 0, |b| b[40] = 1);
     let opened = Container::open(Mem::new(file.clone())).unwrap();
@@ -581,32 +680,6 @@ fn unknown_required_features_and_versions_are_refused_unknown_optional_ones_kept
             .unwrap(),
         1
     );
-
-    let mut file = base_file();
-    patch_header(&mut file, 0, |b| b[12] = 2);
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::UnsupportedVersion { major: 2, minor: 0 })
-    ));
-    // A foreign block refuses the file even beside a valid one: it may hold the newest
-    // commit, which an update would destroy.
-    let mut file = two_commits();
-    patch_header(&mut file, 1, |b| b[12] = 2);
-    assert!(matches!(
-        Container::open(Mem::new(file.clone())),
-        Err(ContainerError::UnsupportedVersion { major: 2, .. })
-    ));
-    assert!(matches!(
-        Writer::update(Mem::new(file)),
-        Err(ContainerError::UnsupportedVersion { major: 2, .. })
-    ));
-
-    let mut file = base_file();
-    patch_header(&mut file, 0, |b| b[8..12].reverse());
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::UnsupportedByteOrder)
-    ));
 }
 
 #[test]
@@ -669,15 +742,6 @@ fn damage_is_detected_and_never_copied() {
     assert!(matches!(
         c.provenance("adjacency.out.data"),
         Err(ContainerError::Damaged { .. })
-    ));
-
-    // A damaged table of contents with no older commit: the file cannot be opened.
-    let mut damaged = file;
-    let toc = at(opened.committed_len()) - 4096;
-    damaged[toc + 40] ^= 1;
-    assert!(matches!(
-        Container::open(Mem::new(damaged)),
-        Err(ContainerError::Corrupt(_))
     ));
 }
 
