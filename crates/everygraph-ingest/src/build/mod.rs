@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The graph build (issue #35): a text edge list to the sections of a `.eg` graph, in a
+//! The graph build: a text edge list to the sections of a `.eg` graph, in a
 //! memory budget, with the same bytes at any thread count and any budget.
 //!
 //! # Passes

@@ -25,7 +25,7 @@ use everygraph_io::FileSource;
 
 /// A compressed edge list holds about this many times its size in text, in lines of
 /// about this many bytes: placeholders until a compressed input is sampled before it is
-/// decompressed, which is the ingest crate's (`f1-35-ingest-planner`).
+/// decompressed (`f1-39-ingest-holds-what-it-plans`).
 pub const MODEL_COMPRESSION_RATIO: u64 = 4;
 const MODEL_LINE_BYTES: u64 = 15;
 
@@ -152,7 +152,7 @@ impl Prepared {
 /// hexadecimal digits of its fingerprint.
 #[must_use]
 pub fn job_id(spec: &Spec) -> String {
-    format!("{:016x}", spec.fingerprint() >> 64)
+    spec.job_id()
 }
 
 /// The directory a file goes in: its parent, or the working directory.

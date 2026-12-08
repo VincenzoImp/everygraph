@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The Parquet reader (issue #33): tables written by arrow-rs's writer with every
+//! The Parquet reader: tables written by arrow-rs's writer with every
 //! option drawn, read back as the table holds them and as the text reader reads the
 //! same table written as CSV, and in the budget a refusal names; files of three
 //! production writers (`tests/parquet/`); files whose headers declare sizes their bytes
@@ -13,9 +13,9 @@ use crate::support;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError, widen};
+use everygraph_core::{Budget, Memory, MemorySource, widen};
 use everygraph_ingest::hooks;
 use everygraph_ingest::parquet::{
     ParquetError, ParquetOptions, ParquetReader, ProblemKind, Summary,
@@ -27,7 +27,8 @@ use everygraph_io::faults::{FaultPlan, Faulty};
 use parquet::basic::Compression;
 use proptest::prelude::*;
 use support::parquet::{
-    Crafted, Ids as TableIds, Table, TimeType, Writing, delta_run, gzip, wrapping_lengths,
+    Crafted, Ids as TableIds, Table, TimeType, Values, Writing, columns, delta_run, empty, gzip,
+    wrapping_lengths,
 };
 
 /// One row as the tests compare it.
@@ -677,27 +678,6 @@ fn long_fixed_length_values_are_reserved_as_they_are_held() {
     assert_eq!(reader.read(&memory, Batch::len).unwrap().summary.rows, 1);
 }
 
-/// A source whose bytes are replaced by others once the test says so.
-struct Rewritten {
-    before: MemorySource<Vec<u8>>,
-    after: MemorySource<Vec<u8>>,
-    swapped: Arc<AtomicBool>,
-}
-
-impl ByteSource for Rewritten {
-    fn len(&self) -> u64 {
-        self.before.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        if self.swapped.load(Ordering::Relaxed) {
-            self.after.read_at(offset, buf)
-        } else {
-            self.before.read_at(offset, buf)
-        }
-    }
-}
-
 /// A file rewritten after the reader walked its pages is refused, not trusted: its
 /// page header now declares 10 times the bytes of its page.
 #[test]
@@ -710,12 +690,8 @@ fn a_file_rewritten_while_it_is_read_is_refused() {
     };
     let (before, after) = (file.bytes(), rewritten.bytes());
     assert_eq!(before.len(), after.len());
-    let swapped = Arc::new(AtomicBool::new(false));
-    let source = Rewritten {
-        before: MemorySource::new(before),
-        after: MemorySource::new(after),
-        swapped: Arc::clone(&swapped),
-    };
+    let source = support::Changing::new(before, after);
+    let swapped = Arc::clone(&source.switched);
     let options = ParquetOptions {
         source: Some(ColumnSelector::Index(0)),
         target: Some(ColumnSelector::Index(0)),
@@ -919,5 +895,362 @@ impl<S: everygraph_core::ByteSource> everygraph_core::ByteSource for Shared<S> {
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), everygraph_core::ReadError> {
         self.0.read_at(offset, buf)
+    }
+}
+
+/// The columns of the refusals below: each type a column may have, one of each.
+const COLUMNS: &str = "message t {
+    required int64 src; required int64 dst; required double w; required binary s (STRING);
+    required boolean b; required int32 u (INTEGER(32,false)); required binary j (DECIMAL(10,2));
+    required int32 d (DATE); required int64 ts (TIMESTAMP(MICROS,true));
+    repeated int64 l;
+    optional group n { optional int64 x; optional int64 y; }
+}";
+
+/// A column the table lacks, or that cannot take the role asked of it, is refused when
+/// the file is opened, with a sentence that names the column and the role.
+#[test]
+fn a_column_that_cannot_take_its_role_is_refused_with_a_sentence_that_names_it() {
+    let bytes = empty(COLUMNS);
+    let name = |n: &str| Some(ColumnSelector::from(n));
+    let ids = |s: &str, t: &str| ParquetOptions {
+        source: name(s),
+        target: name(t),
+        ..ParquetOptions::default()
+    };
+    for (options, said) in [
+        (ids("nope", "dst"), "it has no column named nope"),
+        (
+            ParquetOptions {
+                weight: Some(ColumnSelector::Index(99)),
+                ..ParquetOptions::default()
+            },
+            "column 100 was asked for and the table has 11",
+        ),
+        (
+            ids("l", "dst"),
+            "the list column l as a source is not supported",
+        ),
+        (
+            ids("src", "n"),
+            "the nested column n as a target is not supported",
+        ),
+        (
+            ids("w", "dst"),
+            "the column w of type DOUBLE as a source is not supported",
+        ),
+        (
+            ids("j", "j"),
+            "the column j of type BYTE_ARRAY (with a logical type) as a source is not supported",
+        ),
+        (
+            ids("src", "s"),
+            "a source and a target column of different types is not supported",
+        ),
+        (
+            ParquetOptions {
+                weight: name("s"),
+                ..ParquetOptions::default()
+            },
+            "the column s of type BYTE_ARRAY (string) as a weight is not supported",
+        ),
+        (
+            ParquetOptions {
+                time: name("b"),
+                ..ParquetOptions::default()
+            },
+            "the column b of type BOOLEAN as a time is not supported",
+        ),
+        (
+            ParquetOptions {
+                time: name("l"),
+                ..ParquetOptions::default()
+            },
+            "the list column l as a time is not supported",
+        ),
+        (
+            ParquetOptions {
+                kind: name("src"),
+                ..ParquetOptions::default()
+            },
+            "the column src of type INT64 as an edge type is not supported",
+        ),
+        (
+            ParquetOptions {
+                extra: vec![ColumnSelector::from("ts")],
+                ..ParquetOptions::default()
+            },
+            "the column ts of type INT64 (timestamp) as an extra column is not supported",
+        ),
+    ] {
+        let error = ParquetReader::open(
+            MemorySource::new(bytes.clone()),
+            &options,
+            &Memory::unlimited(),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), said, "{options:?}");
+    }
+}
+
+/// Columns are found by their name in any case, by their position, and without a
+/// choice by a `from`/`to` or `source`/`target` pair, else as the first two; each role
+/// takes the types the format gives it.
+#[test]
+fn each_role_takes_the_columns_named_for_it() {
+    let bytes = empty(COLUMNS);
+    let paired = empty(
+        "message t { required binary name (STRING); required int64 To; required int64 FROM; }",
+    );
+    let name = |n: &str| Some(ColumnSelector::from(n));
+    for (bytes, options, roles, ids) in [
+        (
+            &bytes,
+            ParquetOptions::default(),
+            (0, 1, None, None, None, vec![]),
+            IdType::Signed,
+        ),
+        (
+            &paired,
+            ParquetOptions::default(),
+            (2, 1, None, None, None, vec![]),
+            IdType::Signed,
+        ),
+        (
+            &bytes,
+            ParquetOptions {
+                source: name("U"),
+                target: Some(ColumnSelector::Index(5)),
+                weight: name("u"),
+                time: name("d"),
+                kind: name("s"),
+                extra: vec![ColumnSelector::from("j")],
+                ..ParquetOptions::default()
+            },
+            (5, 5, Some(5), Some(7), Some(3), vec![6]),
+            IdType::Integer,
+        ),
+        (
+            &bytes,
+            ParquetOptions {
+                source: name("s"),
+                target: name("s"),
+                weight: name("w"),
+                time: name("ts"),
+                ..ParquetOptions::default()
+            },
+            (3, 3, Some(2), Some(8), None, vec![]),
+            IdType::String,
+        ),
+        (
+            &bytes,
+            ParquetOptions {
+                time: name("w"),
+                time_unit: TimeUnit::Milliseconds,
+                ..ParquetOptions::default()
+            },
+            (0, 1, None, Some(2), None, vec![]),
+            IdType::Signed,
+        ),
+    ] {
+        let reader = ParquetReader::open(
+            MemorySource::new(bytes.clone()),
+            &options,
+            &Memory::unlimited(),
+        )
+        .unwrap_or_else(|e| panic!("{options:?}: {e}"));
+        let layout = reader.layout();
+        let found = (
+            layout.source,
+            layout.target,
+            layout.weight,
+            layout.time,
+            layout.kind,
+            layout.extra.clone(),
+        );
+        assert_eq!((found, layout.ids), (roles, ids), "{options:?}");
+    }
+}
+
+/// Rows refused under `OnInvalid::Refuse` are counted in the error, and each problem
+/// names its column: a null weight, a date too far from 1970.
+#[test]
+fn refused_rows_are_counted_and_each_problem_names_its_column() {
+    let table = |weight: Vec<Option<f64>>, days: Vec<Option<i64>>| Table {
+        ids: TableIds::Int64(vec![Some(1); 2], vec![Some(2); 2]),
+        weight: Some(weight),
+        time: Some((TimeType::Date, days)),
+        kind: None,
+        optional: true,
+    };
+    let far = i64::from(i32::MAX);
+    for (table, refused, problems) in [
+        (
+            table(vec![None, Some(1.0)], vec![Some(0); 2]),
+            "1 row is not valid",
+            &["w is null"][..],
+        ),
+        (
+            table(vec![None, Some(1.0)], vec![Some(0), Some(far)]),
+            "2 rows are not valid",
+            &["w is null", "t is too far from 1970"],
+        ),
+    ] {
+        let bytes = table.write(&Writing::default());
+        let options = ParquetOptions {
+            on_invalid: OnInvalid::Refuse,
+            ..options_for(&table)
+        };
+        let reader =
+            ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited()).unwrap();
+        let error = read_all(&reader).unwrap_err();
+        assert_eq!(error.to_string(), refused);
+        let ParquetError::InvalidRows(summary) = error else {
+            panic!("{error:?}")
+        };
+        let said: Vec<String> = summary.problems.iter().map(ToString::to_string).collect();
+        assert_eq!(said, problems);
+    }
+}
+
+/// A file is Parquet when its name ends in `.parquet`, in any case, or when its bytes
+/// start and end with the magic `PAR1`.
+#[test]
+fn a_parquet_file_is_known_by_its_name_or_by_its_magic_at_both_ends() {
+    let file = empty("message t { required int64 a; }");
+    let mut cut = file.clone();
+    cut.pop();
+    for (name, bytes, parquet) in [
+        ("edges.parquet", &b"1 2\n"[..], true),
+        ("EDGES.PARQUET", b"", true),
+        ("edges", &file[..], true),
+        ("edges.csv", b"PAR1PAR1", true),
+        ("edges.csv", b"PAR1PAR", false),
+        ("edges", &cut[..], false),
+        ("edges.parquet.gz", &cut[..], false),
+        ("parquet", b"1 2\n", false),
+    ] {
+        let found =
+            everygraph_ingest::parquet::is_parquet(Path::new(name), &MemorySource::new(bytes));
+        assert_eq!(found, parquet, "{name}");
+    }
+}
+
+/// A weight of an integer or unsigned column reads as its float, and a time of each
+/// type reads as microseconds since 1970, digits beyond a microsecond dropped toward
+/// zero: a timestamp in its unit, an `INT96` as its Julian day and nanoseconds, a
+/// number in the unit asked; one that does not fit is a problem of its row.
+#[test]
+fn each_number_type_reads_as_a_weight_or_a_time_in_microseconds() {
+    const DAY: i64 = 86_400_000_000;
+    // The Julian day of 1970-01-01.
+    const EPOCH: u32 = 2_440_588;
+    let schema = "message t {
+        required int64 src; required int64 dst; required int64 wi;
+        required int32 wu (INTEGER(32,false)); required double tf; required int96 t96;
+        required int64 tms (TIMESTAMP(MILLIS,true)); required int64 tns (TIMESTAMP(NANOS,true));
+        required int32 tu (INTEGER(32,false));
+    }";
+    let bytes = columns(
+        schema,
+        &[
+            Values::Int64(vec![1, 2]),
+            Values::Int64(vec![2, 3]),
+            Values::Int64(vec![-3, 7]),
+            Values::Int32(vec![u32::MAX.cast_signed(), 1]),
+            Values::Double(vec![-1.5, 1e30]),
+            Values::Int96(vec![[1500, 0, EPOCH + 1], [0, 0, EPOCH - 1]]),
+            Values::Int64(vec![1, -2]),
+            Values::Int64(vec![1999, -1999]),
+            Values::Int32(vec![u32::MAX.cast_signed(), 0]),
+        ],
+    );
+    let read = |weight: &str, time: &str, unit| {
+        let options = ParquetOptions {
+            weight: Some(ColumnSelector::from(weight)),
+            time: Some(ColumnSelector::from(time)),
+            time_unit: unit,
+            on_invalid: OnInvalid::Skip,
+            ..ParquetOptions::default()
+        };
+        let reader = ParquetReader::open(
+            MemorySource::new(bytes.clone()),
+            &options,
+            &Memory::unlimited(),
+        )
+        .unwrap();
+        let out = reader
+            .read(&Memory::unlimited(), |b| {
+                (b.weight.clone().unwrap(), b.time.clone().unwrap())
+            })
+            .unwrap();
+        let (weights, times): (Vec<_>, Vec<_>) = out.batches.into_iter().unzip();
+        let problems: Vec<ProblemKind> = out.summary.problems.iter().map(|p| p.kind).collect();
+        (weights.concat(), times.concat(), problems)
+    };
+    let far = vec![ProblemKind::TimeOutOfRange];
+    for (weight, time, unit, weights, times, problems) in [
+        (
+            "wi",
+            "tms",
+            TimeUnit::Seconds,
+            vec![-3.0, 7.0],
+            vec![1000, -2000],
+            vec![],
+        ),
+        (
+            "wu",
+            "tns",
+            TimeUnit::Seconds,
+            vec![4_294_967_295.0, 1.0],
+            vec![1, -1],
+            vec![],
+        ),
+        (
+            "wi",
+            "t96",
+            TimeUnit::Seconds,
+            vec![-3.0, 7.0],
+            vec![DAY + 1, -DAY],
+            vec![],
+        ),
+        (
+            "wi",
+            "tf",
+            TimeUnit::Seconds,
+            vec![-3.0],
+            vec![-1_500_000],
+            far.clone(),
+        ),
+        (
+            "wi",
+            "tf",
+            TimeUnit::Milliseconds,
+            vec![-3.0],
+            vec![-1500],
+            far.clone(),
+        ),
+        (
+            "wi",
+            "tf",
+            TimeUnit::Microseconds,
+            vec![-3.0],
+            vec![-1],
+            far,
+        ),
+        (
+            "wi",
+            "tu",
+            TimeUnit::Milliseconds,
+            vec![-3.0, 7.0],
+            vec![4_294_967_295_000, 0],
+            vec![],
+        ),
+    ] {
+        assert_eq!(
+            read(weight, time, unit),
+            (weights, times, problems),
+            "{weight} {time} {unit:?}"
+        );
     }
 }

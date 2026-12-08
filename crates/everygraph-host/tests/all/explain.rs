@@ -112,7 +112,7 @@ fn file(
     }
 }
 
-/// com-orkut: 3,072,441 nodes, 117,185,083 edges, edges 481 MB (PR #625).
+/// com-orkut: 3,072,441 nodes, 117,185,083 edges, edges 481 MB.
 fn orkut() -> GraphFacts {
     file(
         "com-orkut.eg",

@@ -225,33 +225,39 @@ fn assert_same_everywhere(text: &[u8], options: &TextOptions) {
     }
 }
 
+/// Plain edge lists read alike from every source: comment lines, CRLF and blank
+/// lines are skipped, a tab or runs of spaces delimit, the last line may lack its end.
 #[test]
-fn snap_file_with_comments_crlf_and_tabs() {
-    let text = b"# Directed graph\r\n# FromNodeId\tToNodeId\r\n0\t1\r\n0\t2\r\n\r\n7\t18446744073709551615\r\n";
-    let (layout, rows, summary) = read(text, &TextOptions::default());
-    assert_eq!(layout.delimiter, Delimiter::Byte(b'\t'));
-    assert_eq!(layout.header, None);
-    assert_eq!(layout.ids, IdType::Integer);
-    assert_eq!(rows, [int(0, 1), int(0, 2), int(7, u64::MAX)]);
-    assert_eq!(
-        (summary.lines, summary.rows, summary.invalid_rows),
-        (6, 3, 0)
-    );
-    assert_same_everywhere(text, &TextOptions::default());
+fn an_edge_list_reads_its_rows_whatever_its_line_ends_and_spacing() {
+    for (text, delimiter, rows, lines) in [
+        (
+            &b"# Directed graph\r\n# FromNodeId\tToNodeId\r\n0\t1\r\n0\t2\r\n\r\n7\t18446744073709551615\r\n"[..],
+            Delimiter::Byte(b'\t'),
+            &[int(0, 1), int(0, 2), int(7, u64::MAX)][..],
+            6,
+        ),
+        (
+            b"1 2\n  3   4  \n5 6",
+            Delimiter::Whitespace,
+            &[int(1, 2), int(3, 4), int(5, 6)],
+            3,
+        ),
+    ] {
+        let (layout, got, summary) = read(text, &TextOptions::default());
+        assert_eq!(layout.delimiter, delimiter);
+        assert_eq!(layout.header, None);
+        assert_eq!(layout.ids, IdType::Integer);
+        assert_eq!(got, rows);
+        assert_eq!(
+            (summary.lines, summary.rows, summary.invalid_rows),
+            (lines, widen(rows.len()), 0)
+        );
+        assert_same_everywhere(text, &TextOptions::default());
+    }
 }
 
 #[test]
-fn space_separated_without_final_line_end() {
-    let text = b"1 2\n  3   4  \n5 6";
-    let (layout, rows, summary) = read(text, &TextOptions::default());
-    assert_eq!(layout.delimiter, Delimiter::Whitespace);
-    assert_eq!(rows, [int(1, 2), int(3, 4), int(5, 6)]);
-    assert_eq!(summary.lines, 3);
-    assert_same_everywhere(text, &TextOptions::default());
-}
-
-#[test]
-fn csv_with_header_quotes_weight_time_and_extras() {
+fn a_csv_with_a_header_reads_quotes_weights_times_types_and_extra_columns() {
     let text = "\u{feff}from,to,value,ts,kind,note\n\
         0xAB,\"c,d\",1.5,2024-03-02T11:04:35Z,transfer,\"say \"\"hi\"\"\"\n \
         e , f ,-2e3,1700000000,  ,\n"
@@ -304,28 +310,36 @@ fn source_and_target_default_to_named_columns() {
     assert_eq!(rows, [int(3, 2)]);
 }
 
+/// The first line is a header when it holds a known name, or no digit where every
+/// other line has one, or when the options say so; then a column can be named.
 #[test]
-fn header_detection() {
-    let header = |text: &[u8]| read(text, &TextOptions::default()).0.header;
+fn a_first_line_is_a_header_when_it_names_the_columns() {
     let names = |n: &[&str]| Some(n.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
-    // A known name.
-    assert_eq!(header(b"src dst\n1 2\n"), names(&["src", "dst"]));
-    assert_eq!(header(b"From,To\n"), names(&["From", "To"]));
-    // No digit on the first line, one on every other.
-    assert_eq!(header(b"a|b\n0xa1|0xb2\n"), names(&["a", "b"]));
-    // Names all through: no header.
-    assert_eq!(header(b"alice,bob\ncarol,dave\n"), None);
-    assert_eq!(header(b"1 2\n"), None);
-    // Forced either way, and implied by a column name.
-    let present = TextOptions {
-        header: Header::Present,
+    let header = |header| TextOptions {
+        header,
         ..TextOptions::default()
     };
-    assert_eq!(read(b"x y\n1 2\n", &present).0.header, names(&["x", "y"]));
-    let absent = TextOptions {
-        header: Header::Absent,
-        ..TextOptions::default()
-    };
+    for (text, options, found) in [
+        (
+            &b"src dst\n1 2\n"[..],
+            TextOptions::default(),
+            names(&["src", "dst"]),
+        ),
+        (b"From,To\n", TextOptions::default(), names(&["From", "To"])),
+        (
+            b"a|b\n0xa1|0xb2\n",
+            TextOptions::default(),
+            names(&["a", "b"]),
+        ),
+        (b"alice,bob\ncarol,dave\n", TextOptions::default(), None),
+        (b"1 2\n", TextOptions::default(), None),
+        (b"x y\n1 2\n", header(Header::Present), names(&["x", "y"])),
+        (b"from to\n1 2\n", header(Header::Absent), None),
+    ] {
+        let shown = String::from_utf8_lossy(text);
+        assert_eq!(read(text, &options).0.header, found, "{shown}");
+    }
+    let absent = header(Header::Absent);
     assert_eq!(
         read(b"from to\n1 2\n", &absent).1,
         [
@@ -476,7 +490,7 @@ proptest::proptest! {
 }
 
 #[test]
-fn hex_ids() {
+fn hex_ids_read_with_or_without_0x_and_refuse_what_is_not_64_bit_hex() {
     let options = TextOptions {
         ids: IdType::Hex,
         ..TextOptions::default()

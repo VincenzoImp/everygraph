@@ -385,10 +385,10 @@ def test_the_budget_refuses_before_any_work(tmp_path, validate):
 
 
 def test_a_read_reports_the_peak_of_its_build(tmp_path):
-    # The build reserves from its own budget, admitted beside the read's (review of #689,
-    # M3). It holds a count and an index entry per node together, 16 bytes: the plan's
-    # least holder of its counting stage. The plan's least itself holds the memory outside
-    # the ledger too, which no ledger's peak counts.
+    # The build reserves from its own budget, admitted beside the read's. It holds a count
+    # and an index entry per node together, 16 bytes: the plan's least holder of its
+    # counting stage. The plan's least itself holds the memory outside the ledger too,
+    # which no ledger's peak counts.
     nodes = 40_000
     path = write_edges(tmp_path / "e.csv", [(i, i + nodes // 2) for i in range(nodes // 2)])
     events = []

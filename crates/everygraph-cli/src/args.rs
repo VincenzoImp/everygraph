@@ -354,55 +354,58 @@ mod tests {
         }
     }
 
+    /// Each usage error in the words of `docs/ux-contract.md` § 6.1. `explain` writes
+    /// nothing and shows no progress, so it has no `--out`, `--overwrite` or `--progress`.
     #[test]
     fn errors_are_said_in_the_words_of_the_contract() {
-        assert_eq!(
-            message(&["verify", "--deeep", "a.eg"]),
-            "Unknown option --deeep."
-        );
-        assert_eq!(message(&["frobnicate"]), "Unknown command frobnicate.");
-        assert_eq!(
-            message(&["run", "frobnicate", "g.eg"]),
-            "Unknown algorithm frobnicate."
-        );
-        assert_eq!(
-            message(&["ingest", "a.txt", "--duplicates", "some"]),
-            "--duplicates takes events or collapse or sum, not some."
-        );
-        assert_eq!(
-            message(&["ingest", "a.txt", "--memory", "8 parsecs"]),
-            "--memory 8 parsecs is not a size, such as 8GB."
-        );
-        assert_eq!(message(&["run", "bfs", "g.eg"]), "run bfs needs a NODE.");
-        assert_eq!(message(&["info"]), "info needs a GRAPH.");
-        assert_eq!(
-            message(&["info", "a.eg", "--json=yes"]),
-            "--json takes no value."
-        );
-        assert_eq!(
-            message(&["run", "pagerank", "g.eg", "--max-hops", "2"]),
-            "Unknown option --max-hops."
-        );
-        assert_eq!(
-            message(&["ingest", "a.txt", "--directed", "--undirected"]),
-            "--directed cannot be used with --undirected."
-        );
-        // `explain` writes nothing and shows no progress.
-        for option in ["--out", "--overwrite", "--progress"] {
-            assert_eq!(
-                message(&["explain", "pagerank", "g.eg", option, "plain"]),
-                format!("Unknown option {option}.")
-            );
+        let cases: &[(&[&str], &str)] = &[
+            (&["verify", "--deeep", "a.eg"], "Unknown option --deeep."),
+            (&["frobnicate"], "Unknown command frobnicate."),
+            (
+                &["run", "frobnicate", "g.eg"],
+                "Unknown algorithm frobnicate.",
+            ),
+            (
+                &["ingest", "a.txt", "--duplicates", "some"],
+                "--duplicates takes events or collapse or sum, not some.",
+            ),
+            (
+                &["ingest", "a.txt", "--memory", "8 parsecs"],
+                "--memory 8 parsecs is not a size, such as 8GB.",
+            ),
+            (&["run", "bfs", "g.eg"], "run bfs needs a NODE."),
+            (&["info"], "info needs a GRAPH."),
+            (&["info", "a.eg", "--json=yes"], "--json takes no value."),
+            (
+                &["run", "pagerank", "g.eg", "--max-hops", "2"],
+                "Unknown option --max-hops.",
+            ),
+            (
+                &["ingest", "a.txt", "--directed", "--undirected"],
+                "--directed cannot be used with --undirected.",
+            ),
+            (
+                &["explain", "pagerank", "g.eg", "--out", "plain"],
+                "Unknown option --out.",
+            ),
+            (
+                &["explain", "pagerank", "g.eg", "--overwrite", "plain"],
+                "Unknown option --overwrite.",
+            ),
+            (
+                &["explain", "pagerank", "g.eg", "--progress", "plain"],
+                "Unknown option --progress.",
+            ),
+            (
+                &["--json-usage", "run", "pagerank", "g.eg"],
+                "--json-usage cannot be used with a command.",
+            ),
+        ];
+        for (line, said) in cases {
+            assert_eq!(message(line), *said, "{line:?}");
         }
-        assert!(
-            message(&["--json-usage", "run"]).starts_with("run needs a NAME: "),
-            "{}",
-            message(&["--json-usage", "run"])
-        );
-        assert_eq!(
-            message(&["--json-usage", "run", "pagerank", "g.eg"]),
-            "--json-usage cannot be used with a command."
-        );
+        let said = message(&["--json-usage", "run"]);
+        assert!(said.starts_with("run needs a NAME: "), "{said}");
     }
 
     #[test]

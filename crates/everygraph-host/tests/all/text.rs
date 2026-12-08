@@ -7,9 +7,13 @@
 //! never prints smaller. Estimated counts keep three significant digits the same way.
 //! The source of truth is the printed text read back as an exact number, compared with
 //! the input in integers. The line of a finished phase fits 80 columns for every
-//! operation.
+//! operation. The examples of the contract, dates, budgets as typed and the wrapping of
+//! text are tables of the contract's own cases.
 
-use everygraph_host::text::{duration, figure, phase_detail, rough_count, rough_size, size};
+use everygraph_host::text::{
+    age, count, counted, date, duration, figure, parse_size, phase_detail, printable, rough_count,
+    rough_size, size, timestamp, typed, wrap,
+};
 use everygraph_kernels::result::{Fact, FactType};
 
 const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
@@ -267,6 +271,116 @@ fn the_phase_line_of_every_operation_fits_80_columns() {
                 "{}",
                 listed.entry.name
             );
+        }
+    }
+}
+
+/// The examples of `docs/ux-contract.md` § 2.6 and § 2.7, as printed.
+#[test]
+fn the_examples_of_the_contract() {
+    let cases: [(String, &str); 17] = [
+        (count(1_830_397_917), "1,830,397,917"),
+        (count(999), "999"),
+        (count(0), "0"),
+        (size(28), "28 B"),
+        (size(38_200_000_000), "38.2 GB"),
+        (size(8_000_000_000), "8.0 GB"),
+        (size(156_475_392), "156 MB"),
+        (rough_size(61_000_000_000), "61 GB"),
+        (rough_size(1_400_000_000_000), "1.4 TB"),
+        (rough_size(512), "512 B"),
+        (age(6 * 60 + 5), "6 min ago"),
+        (age(3 * 86_400 + 7), "3 days ago"),
+        (age(86_400), "1 day ago"),
+        (counted(1, "self-loop", "self-loops"), "1 self-loop"),
+        (counted(4201, "self-loop", "self-loops"), "4,201 self-loops"),
+        (rough_count(212_400_000), "212 M"),
+        (rough_count(45_400_000), "45.4 M"),
+    ];
+    for (printed, expected) in cases {
+        assert_eq!(printed, expected);
+    }
+}
+
+/// Dates and times are ISO 8601 in UTC, before 1970 and on a leap day too.
+#[test]
+fn dates_are_iso_and_utc() {
+    let cases: [(String, &str); 6] = [
+        (date(0), "1970-01-01"),
+        (date(-1), "1969-12-31"),
+        (date(1_795_564_799_000_000_000), "2026-11-24"),
+        (date(951_782_400_000_000_000), "2000-02-29"),
+        (timestamp(1_795_564_799_000_000_000), "2026-11-24T23:59:59Z"),
+        (timestamp(-1), "1969-12-31T23:59:59Z"),
+    ];
+    for (printed, expected) in cases {
+        assert_eq!(printed, expected);
+    }
+}
+
+/// A size is read in the units the contract writes, decimal and binary, and a text
+/// that is not a size is `None`.
+#[test]
+fn sizes_are_read_as_the_contract_writes_them() {
+    let cases = [
+        ("8GB", Some(8_000_000_000)),
+        ("1.5GB", Some(1_500_000_000)),
+        ("512MB", Some(512_000_000)),
+        ("256MiB", Some(256 << 20)),
+        ("6G", Some(6_000_000_000)),
+        ("100", Some(100)),
+        (" 2 TiB ", Some(2 << 40)),
+        ("GB", None),
+        ("8 parsecs", None),
+    ];
+    for (text, bytes) in cases {
+        assert_eq!(parse_size(text), bytes, "{text:?}");
+    }
+}
+
+/// A budget is rounded up to a value that can be typed, never below the bytes, and
+/// reads back as at least them.
+#[test]
+fn budgets_are_rounded_up_to_a_value_that_can_be_typed() {
+    let cases = [
+        (5_598_053_768, "6GB"),
+        (1_200_000_000, "1.5GB"),
+        (230_000_000, "300MB"),
+        (4_000_000_000, "4GB"),
+        (1_200_000_001, "1.5GB"),
+        (100_000_001, "200MB"),
+        (99_000_001, "100MB"),
+        (2_860_001, "2.9MB"),
+        (1_501, "1.6kB"),
+        (64, "64B"),
+        (0, "1B"),
+    ];
+    for (bytes, text) in cases {
+        assert_eq!(typed(bytes), text, "{bytes}");
+        assert!(parse_size(text).unwrap() >= bytes, "{text} holds {bytes}");
+    }
+}
+
+/// Control characters are escaped; wrapped text keeps its label, its indent and its
+/// width, and never breaks a figure from its unit.
+#[test]
+fn text_is_escaped_and_wrapped() {
+    assert_eq!(printable("a\u{1b}[31mb\u{9b}é"), "a\\u{1b}[31mb\\u{9b}é");
+    let long = "word ".repeat(30);
+    let wrapped = wrap("  label     ", 12, long.trim(), 80);
+    assert!(wrapped.lines().all(|l| l.chars().count() <= 80));
+    assert!(wrapped.starts_with("  label     word word"));
+    assert!(
+        wrapped
+            .lines()
+            .skip(1)
+            .all(|l| l.starts_with("            word"))
+    );
+    let refusal = "it needs 8.5 MB, 1.9 GB/s and 1 min 41 s.";
+    for width in 1..=refusal.len() + 2 {
+        let wrapped = wrap("", 0, refusal, width);
+        for unit in ["8.5 MB,", "1.9 GB/s", "1 min", "41 s."] {
+            assert!(wrapped.contains(unit), "{wrapped:?} at {width}");
         }
     }
 }

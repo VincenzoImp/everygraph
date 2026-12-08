@@ -14,10 +14,10 @@
 //!   lines that start in it: it skips to the first line start and reads past its end up
 //!   to the end of its last line. Chunk boundaries depend on the offsets only, so the
 //!   batches are the same at any thread count.
-//! - **gzip** (also several members, as `bgzip` writes) is inflated on one
-//!   core, which is the bottleneck: inflate runs at 0.3–0.6 GB/s, 10–20× slower than
-//!   parallel parsing (FINDINGS § B1). The command line warns and suggests
-//!   decompressing once (`docs/ux-contract.md` § 6.2).
+//! - **gzip** (also several members, as `bgzip` writes) is inflated on one core, which
+//!   is the bottleneck: inflate is many times slower than parallel parsing
+//!   (`docs/FINDINGS.md` § B1). The command line warns and suggests decompressing once
+//!   (`docs/ux-contract.md` § 6.2).
 //! - **zstd** files with several frames (as `pzstd` writes them, or several files
 //!   concatenated) have their frames decoded in parallel, a group of up to 16 MiB of
 //!   compressed bytes at a time; a frame may decode to at most 16 times its size there,

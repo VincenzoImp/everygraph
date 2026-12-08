@@ -10,9 +10,9 @@ use crate::support;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-use everygraph_core::{Budget, ByteSink, ByteSource, Memory, MemoryError, MemorySource, ReadError};
+use everygraph_core::{Budget, ByteSink, ByteSource, Memory, MemoryError, MemorySource};
 use everygraph_format::adjacency::AdjacencyIndex;
 use everygraph_format::container::{
     Container, GraphIdentity, Provenance, ResultKey, Writer, compact,
@@ -31,7 +31,7 @@ use everygraph_oracle::projection::Projection;
 use support::build::{
     FailingSink, SMALL, SPILLING, all_options, read_back, section_of, transposed,
 };
-use support::text_of;
+use support::{Changing, text_of};
 
 /// How one test build runs.
 #[derive(Clone, Copy)]
@@ -731,38 +731,6 @@ fn every_budget_gives_the_same_bytes_or_a_refusal() {
     }
 }
 
-/// A source that gives other bytes once `switched` is set: a file overwritten in
-/// place, or cut short (reads past its new end fail as a truncated file's do).
-struct Changing {
-    before: Vec<u8>,
-    after: Vec<u8>,
-    switched: AtomicBool,
-}
-
-impl ByteSource for Changing {
-    fn len(&self) -> u64 {
-        u64::try_from(self.before.len()).unwrap()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        let bytes = if self.switched.load(Ordering::Relaxed) {
-            &self.after
-        } else {
-            &self.before
-        };
-        let start = usize::try_from(offset).unwrap();
-        match bytes.get(start..start + buf.len()) {
-            Some(src) => {
-                buf.copy_from_slice(src);
-                Ok(())
-            }
-            None => Err(ReadError::Backend(Box::new(std::io::Error::from(
-                std::io::ErrorKind::UnexpectedEof,
-            )))),
-        }
-    }
-}
-
 /// Switches the source when `phase` begins, or at the first block read.
 struct SwitchAt<'s> {
     source: &'s Changing,
@@ -796,11 +764,7 @@ fn an_input_that_changes_while_it_is_read_is_refused() {
         for ids in [IdType::Integer, IdType::String] {
             for phase in [BuildPhase::Reading, BuildPhase::Identifiers] {
                 for tuning in [&BUILD_TUNING, &SMALL] {
-                    let source = Changing {
-                        before: before.clone(),
-                        after: after.clone(),
-                        switched: AtomicBool::new(false),
-                    };
+                    let source = Changing::new(before.clone(), after.clone());
                     let run = Run {
                         ids,
                         chunk: 4096,

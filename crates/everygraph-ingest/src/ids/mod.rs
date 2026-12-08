@@ -2,7 +2,7 @@
 
 //! The identifier dictionary: the keys of the input (addresses, user names, URLs,
 //! integers) and the dense node ids `0..n` the engine works with, in both directions
-//! (DESIGN D8, ADR 0008; issue #34).
+//! (DESIGN D8, ADR 0008).
 //!
 //! # Use
 //!
@@ -139,7 +139,7 @@
 //! # Sections
 //!
 //! A dictionary is a set of named byte sections ([`Dictionary::sections`],
-//! [`SECTION_NAMES`]), stored by the container (#28, #35); all integers little-endian.
+//! [`SECTION_NAMES`]), stored by the container; all integers little-endian.
 //! `n` is the number of keys, `w` the key width of a fixed-width kind.
 //!
 //! | Section | Present | Content |

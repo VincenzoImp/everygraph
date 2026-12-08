@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# The malformed-input corpus of the text reader (issue #32), and the index of every
+# The malformed-input corpus of the text reader, and the index of every
 # invalid row in it.
 #
 # "@ FILE KEY=VALUE..." names a file and the options it is read with (tests/corpus.rs

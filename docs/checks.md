@@ -1,7 +1,46 @@
 # How the checks work
 
-`CONTRIBUTING.md` states the coding rules and the rules of CI. This page says how each
-one is checked. `tools/gate.sh list` is the list of the local checks, each with its CI job.
+`CONTRIBUTING.md` states the coding rules and the rules of CI. This page says which check
+runs when and where, and how each rule is checked. `tools/gate.sh list` is the list of the
+local checks, each with its CI job.
+
+## When each check runs
+
+Each check runs as rarely as its cost allows, and first on this host, where it is fast.
+GitHub runs what the host lacks (macOS, Windows, Linux aarch64, a clean runner) and the
+scheduled runs; nothing waits on it.
+
+| Phase | What runs | Where |
+|---|---|---|
+| Every push | `tools/gate.sh fast`: format, lints, the Windows-target clippy, the nested crates, the host-path check | The author's worktree; the `pre-push` hook of `tools/hooks` |
+| Before a pull request | `tools/gate.sh changed`: at tier `pr`, the tests of the packages the branch changes and of those that depend on them. The oracle (`tools/gate.sh merge --only oracle`) when kernels, the engine or memory accounting change. For a test change, `docs/WORKER.md` § 5 | The author's worktree |
+| Every merge batch | `tools/gate.sh merge` on the merge result, with `--oracle` when the batch changes `crates/` | `tools/merge.sh`, in the kept merge worktree |
+| Long-run queue, any hour | Queued by the coordinator: the no-OOM nightly sizes; fuzzing of one target; mutants (the diff since the last run, or every mutant of one crate); `tools/gate.sh full --miri`; the tests at tier `release` | `tools/longrun.sh`, one job at a time, beside the gates |
+| GitHub, each push to `dev` | `ci.yml`: lint; the gate's Linux lanes on clean runners; the platforms (macOS, Windows, Linux aarch64), each with the read modes; Miri and TSan only when the push changes `unsafe` code or what it relies on; the paired-round performance gate (`gate.yml`). `docs.yml` on each push to `dev` and each pull request | GitHub-hosted runners |
+| GitHub, nightly | `ci.yml`: the no-OOM nightly sizes, and every job when `dev`'s commit has no passing push run (else lint only); `determinism.yml`: the full grid and Miri over many schedules; `fuzz.yml`: an hour per target, the canary, Miri on a corpus; `mutants.yml`: the lines `dev` changed since the last night | GitHub-hosted runners |
+| GitHub, weekly | `ci.yml`: every job, Miri and TSan included; `matrix.yml`: the validation matrix's runner subset | GitHub-hosted runners |
+| Milestone close | Everything: `tools/gate.sh full --miri --oracle`; the validation matrix on this host and on the runners; every mutant of every product crate; line coverage per crate (`cargo llvm-cov nextest --profile coverage`); the dogfood pass (`docs/WORKER.md` § 3) | This host and GitHub |
+| Release | Everything on the tagged commit, the double-build check (`reproducible.yml`) and the wheels. The release workflow is not built yet (`plan/issues/m8-08-release.md`) | GitHub |
+
+A branch goes to GitHub (`gh workflow run ci.yml --ref BRANCH`) only for what this host
+cannot run; `-f only=GROUP` runs one group of jobs (`platforms`, `linux`, `sanitizers`,
+`no-oom`), and `platform` and `packages` narrow the platforms job. Nothing waits on that
+run. What a later phase finds becomes a box the same day (`CLAUDE.md` § 4).
+
+## The long-run queue and the host lock
+
+`tools/longrun.sh` is the queue of the checks too slow for a gate: `add [@REF] JOB…`
+appends a job, `start` starts the runner unless one runs, `list` shows the running job,
+the queue and the last results. Its header lists the jobs, the memory limit and time
+limit of each, and the line each job writes to `results.txt`. A job that finds nothing to
+run counts as not run.
+
+The host lock (`tools/host_lock.sh`) has two classes, each a lock of its own on its own
+half of the cores: `gate` (the test steps of `tools/gate.sh merge`, `full` and `changed`,
+from any worktree, `tools/merge.sh` included) and `long` (each job of the queue, each run
+of `tools/mutants.sh`). Runs of one class take turns; a gate and a long run go at once, so
+a long run never holds up a merge. `tools/gate.sh fast` takes no lock. A script that runs
+inside a long run does not take the lock again: a nested `flock` deadlocks.
 
 ## The local gate
 
@@ -36,7 +75,8 @@ request of its own.
 
 ## Fuzzing
 
-Code that parses bytes has a fuzz target (`docs/WORKER.md` § 3, issue #191), in a `fuzz/`
+Code that parses bytes has a fuzz target (`CONTRIBUTING.md`, "Clean code and honest
+numbers"), in a `fuzz/`
 package of its crate that is not part of the workspace: `everygraph-format` has
 `adjacency`, `container`, `columns`, `hierarchy` and `egmap` (the map file of
 `everygraph-map`), `everygraph-ingest` has `text` and `parquet`, `everygraph-engine` has
@@ -87,13 +127,13 @@ tools/mutants.sh file everygraph-io crates/everygraph-io/src/clock.rs  # the mut
 tools/mutants.sh report                # the last run as Markdown
 ```
 
-Run them under a hard memory limit, like the tests. Off CI, a run holds the host's lock of
-the gate's test steps (`tools/host_lock.sh`): a mutant run and a gate's tests take turns,
-and the one that waits says so. The results are in
+Run them under a hard memory limit, like the tests. Off CI, a run holds the class `long`
+of the host lock, so mutant runs take turns and a gate goes on beside them. The results
+are in
 `target/mutants/mutants.out/` (`missed.txt`, `caught.txt`, a log per mutant).
 
-**A mutation score is never presented as a correctness argument.** It measures how
-strongly the tests react to small changes. Most real faults are coupled to some mutant,
+Why a mutation score is not a correctness argument (`CONTRIBUTING.md`, "Mutation
+testing"): most real faults are coupled to some mutant,
 but about one in six is coupled to none, mostly changed algorithms and numerical overflow
 or NaN (Just et al., FSE'14; `docs/research/sota-testing.md`, challenge 8). Those are the
 kernel bugs that the oracle and its metamorphic relations exist to catch.
@@ -105,16 +145,16 @@ What is mutated:
   `-ingest`, `-community`, `-query`, and the core's `memory` module). Diff-only mutants
   keep a run to the changed code, most of them useful (Petrović et al., TSE'21).
 - **In the long-run queue and at each milestone close**, every mutant of each product
-  crate (`CLAUDE.md` § 4, `docs/WORKER.md` § 3), on this host
-  (`tools/mutants.sh crate CRATE`, one run at a time). The report lists the missed
-  mutants per crate, each killed by a new test or explained. A whole run is thousands of mutants, too many for a nightly job in the
-  shared queue.
+  crate, on this host (`tools/mutants.sh crate CRATE`, one run at a time). The report
+  lists the missed mutants per crate, each killed by a new test or explained. A whole run
+  is thousands of mutants, too many for a hosted job; `mutants.yml` has no mode for it.
 - **Capacity arithmetic is kept.** cargo-mutants skips the arguments of `with_capacity`
   by default, as Google treats capacity arithmetic as arid. Here a wrong capacity breaks
   the memory promise, so `skip_calls_defaults = false`. Only a test that compares the
   budget's ledger with what a counting allocator saw can kill them: the format's
-  `tests/heap.rs` and ingest's `tests/heap_peak.rs` hold such tests for every sizing
-  rule of these crates, since a mutant of a crate does not run the no-OOM suite of
+  `tests/heap.rs`, ingest's `tests/heap_peak.rs` and community's `tests/heap.rs` (the
+  counting allocator of `everygraph-memtest`, included by `#[path]`) hold such tests for
+  every sizing rule of these crates, since a mutant of a crate does not run the no-OOM suite of
   `everygraph-memtest`. A survivor that only makes a reservation larger, or a plan more
   careful, is explained as such in the audit; one that makes a reservation smaller than
   what it covers is a test gap.
@@ -142,16 +182,19 @@ commits since `main` and the failed no-OOM records (`ci.yml`), the inputs that c
 known list (`matrix.yml`). Close the issue with the fix; the next failure opens a new
 one. Only the `issue` job gets `issues: write`.
 
-Every run of `ci.yml` runs every job: a merged commit gets every job in the first run that
-starts after it. A nightly run of a commit whose push run passed runs only lint (new advisories, a new
-stable toolchain). Every job waits for lint to pass: a lint error fails one cheap job, not
-every job of every platform.
+The job `plan` of `ci.yml` decides which jobs a run starts ("When each check runs"; the
+header of `ci.yml` has the details). A merged commit gets every job but Miri and TSan in
+the first push run that starts after it. Miri and TSan run on a push when it changes a
+module that allows `unsafe` (`python3 docs/tools/check_drift.py --unsafe`), the safe code
+that its `unsafe` blocks rely on, the tests they run, or what they run with
+(`UNSAFE_PATHS` in `ci.yml`); and every Sunday. Every job waits for lint to pass: a lint
+error fails one cheap job, not every job of every platform.
 
 The caches (`Swatinem/rust-cache`, sccache's entries in the GitHub Actions cache
 (`SCCACHE_GHA_RW_MODE`), and `astral-sh/setup-uv`'s cache of the oracle's Python
 packages) are written by runs on `dev` and read by every branch. Third-party actions
 are pinned to a commit, with the version in a comment; workflows get `contents: read` and nothing
-else (the lint job and the mutants plan read Actions runs; each `issue` job reads
+else (the jobs `plan` of `ci.yml` and of `mutants.yml` read Actions runs; each `issue` job reads
 Actions runs and writes issues; the docs check reads issues; the fuzz `corpus` job
 pushes its branch).
 

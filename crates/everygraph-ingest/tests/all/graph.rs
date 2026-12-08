@@ -3,26 +3,30 @@
 //! A graph file opened as the build wrote it, and files it refuses or reads without
 //! their optional parts.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use everygraph_core::{ByteSource, Memory, MemorySource, NodeId};
+use everygraph_core::{ByteSource, Memory, MemorySource, NodeId, ReadError};
 use everygraph_format::adjacency::{DegreeProfile, MAX_SECTION_BYTES};
-use everygraph_format::container::{Container, Kind, Provenance};
+use everygraph_format::container::{Container, Kind, Provenance, Writer};
 
 use everygraph_ingest::build::{
-    self, BuildOptions, GraphOptions, IN_STATS, OUT_DATA, OUT_INDEX, OUT_STATS, PROVENANCE, Silent,
+    self, BuildOptions, GraphOptions, IN_DATA, IN_INDEX, IN_STATS, OUT_DATA, OUT_EVENTS, OUT_INDEX,
+    OUT_STATS, PROVENANCE, Silent,
 };
 use everygraph_ingest::graph::*;
-use everygraph_ingest::ids::{MemoryScratch, OwnedKey};
+use everygraph_ingest::ids::{DictionaryError, MemoryScratch, OwnedKey};
 use everygraph_ingest::text::{TextOptions, TextReader};
 
 /// The bytes of the graph of the edge list `text`.
 fn built(text: &str, directed: bool) -> Vec<u8> {
-    built_with(text, directed, true)
+    built_with(text, directed, true, Provenance::default())
 }
 
-/// The same, with the in-adjacency of a directed graph or without.
-fn built_with(text: &str, directed: bool, in_adjacency: bool) -> Vec<u8> {
+/// The same, with the in-adjacency of a directed graph or without, and `provenance`.
+fn built_with(text: &str, directed: bool, in_adjacency: bool, provenance: Provenance) -> Vec<u8> {
     let reader = TextReader::open(MemorySource::new(text.as_bytes()), &TextOptions::default())
         .expect("a text edge list");
     let graph = GraphOptions {
@@ -36,10 +40,82 @@ fn built_with(text: &str, directed: bool, in_adjacency: bool) -> Vec<u8> {
     let unfinished =
         build::build(&reader, &options, &memory, &MemoryScratch, sink, &Silent).expect("a build");
     unfinished
-        .commit(Provenance::default())
+        .commit(provenance)
         .expect("a commit")
         .0
         .into_inner()
+}
+
+/// The bytes of section `name` of the file `bytes`.
+fn section(bytes: &[u8], name: &str) -> Vec<u8> {
+    let file = Container::open(MemorySource::new(bytes)).expect("a container");
+    let s = file.section(name).expect("the section");
+    let mut out = vec![0; usize::try_from(s.len()).expect("small")];
+    s.read_at(0, &mut out).expect("read");
+    out
+}
+
+/// Edits the bytes of a section, or drops it (`None`).
+type Edit<'a> = &'a dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>;
+
+/// The file `bytes` written again section by section: `parameters` edits the
+/// provenance's parameters, and `edit` each other section's bytes, or drops it.
+fn rewritten(
+    bytes: &[u8],
+    parameters: &dyn Fn(&mut BTreeMap<String, String>),
+    edit: Edit<'_>,
+) -> Vec<u8> {
+    let file = Container::open(MemorySource::new(bytes)).expect("a container");
+    let mut provenance = file.read_provenance(PROVENANCE).expect("a provenance");
+    parameters(&mut provenance.parameters);
+    let mut w = Writer::create(MemorySource::new(Vec::new())).expect("a writer");
+    w.add_provenance(PROVENANCE, &provenance).expect("added");
+    for e in file.entries().iter().filter(|e| &*e.name != PROVENANCE) {
+        if let Some(b) = edit(&e.name, section(bytes, &e.name)) {
+            w.add_section(&e.name, e.kind, &b, e.provenance.as_deref())
+                .expect("added");
+        }
+    }
+    w.commit().expect("a commit");
+    w.into_sink().into_inner()
+}
+
+/// The bytes of a file whose reads fail from the `fail_from`-th on, and which hands out
+/// slices of its bytes only if `slices`.
+struct Flaky<'a> {
+    bytes: &'a [u8],
+    reads: AtomicUsize,
+    fail_from: usize,
+    slices: bool,
+}
+
+impl<'a> Flaky<'a> {
+    fn new(bytes: &'a [u8], fail_from: usize, slices: bool) -> Self {
+        Self {
+            bytes,
+            reads: AtomicUsize::new(0),
+            fail_from,
+            slices,
+        }
+    }
+}
+
+impl ByteSource for Flaky<'_> {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        if self.reads.fetch_add(1, Ordering::Relaxed) >= self.fail_from {
+            return Err(ReadError::Backend("the disk is gone".into()));
+        }
+        MemorySource::new(self.bytes).read_at(offset, buf)
+    }
+
+    fn slice(&self, range: Range<u64>) -> Option<&[u8]> {
+        let range = usize::try_from(range.start).ok()?..usize::try_from(range.end).ok()?;
+        self.bytes.get(range).filter(|_| self.slices)
+    }
 }
 
 #[test]
@@ -49,6 +125,12 @@ fn opens_what_the_build_wrote() {
     let g = Graph::open(MemorySource::new(&bytes[..]), &memory).expect("a graph");
     assert_eq!((g.nodes(), g.edges(), g.directed()), (3, 4, false));
     assert_eq!(g.index().entries(), 6);
+    assert_eq!(g.data().expect("its data").len(), g.index().data_bytes());
+    assert!(g.container().get(OUT_INDEX).is_some());
+    assert_eq!(
+        format!("{g:?}"),
+        "Graph { nodes: 3, edges: 4, directed: false, .. }"
+    );
     let d = g.dictionary(&memory).expect("its dictionary");
     let keys: Vec<OwnedKey> = (0..3)
         .map(|i| d.key(NodeId::new(i)).expect("a key"))
@@ -111,7 +193,7 @@ fn refuses_what_is_not_a_whole_graph() {
 /// only bytes the statistics add to the file.
 #[test]
 fn a_file_without_statistics_reads_the_same_degree_counts() {
-    use everygraph_format::container::{Writer, compact};
+    use everygraph_format::container::compact;
 
     // A hub, a ring and a loop, directed.
     let mut text: String = (1..300).map(|i| format!("0 {i}\n")).collect();
@@ -188,24 +270,16 @@ fn a_file_without_statistics_reads_the_same_degree_counts() {
 /// graph of the same nodes and entries.
 #[test]
 fn a_stats_record_it_cannot_use_is_ignored_at_open() {
-    use everygraph_format::container::Writer;
-    type Edit<'a> = &'a dyn Fn(&mut Writer<MemorySource<Vec<u8>>>);
+    type Change<'a> = &'a dyn Fn(&mut Writer<MemorySource<Vec<u8>>>);
 
     let memory = Memory::unlimited();
     let path = built("1 2\n2 3\n3 4\n", false);
     let star = built("1 2\n1 3\n1 4\n", false);
-    let replace = |edit: Edit<'_>| {
+    let replace = |edit: Change<'_>| {
         let mut w = Writer::update(MemorySource::new(path.clone())).expect("a writer");
         edit(&mut w);
         w.commit().expect("a commit");
         w.into_sink().into_inner()
-    };
-    let section = |bytes: &[u8], name: &str| {
-        let file = Container::open(MemorySource::new(bytes)).expect("a container");
-        let s = file.section(name).expect("the section");
-        let mut out = vec![0; usize::try_from(s.len()).expect("small")];
-        s.read_at(0, &mut out).expect("read");
-        out
     };
     let record = section(&path, OUT_STATS);
     let mut later = record.clone();
@@ -259,7 +333,6 @@ fn a_stats_record_it_cannot_use_is_ignored_at_open() {
 #[test]
 fn the_statistics_hold_the_size_of_the_in_lists() {
     use everygraph_format::adjacency::{AdjacencyStats, InLists};
-    use everygraph_format::container::Writer;
 
     let memory = Memory::unlimited();
     let size = |index: &everygraph_format::adjacency::AdjacencyIndex| InLists {
@@ -291,7 +364,7 @@ fn the_statistics_hold_the_size_of_the_in_lists() {
     assert_eq!(in_stats.in_lists, Some(size(g.index())));
     assert!(size(inn).max_degree >= 299);
 
-    let without = built_with(&text, true, false);
+    let without = built_with(&text, true, false, Provenance::default());
     let g = Graph::open(MemorySource::new(&without[..]), &memory).expect("a graph");
     assert!(g.in_index().is_none());
     assert_eq!(g.stats(&memory).expect("sound").in_lists, Some(size(inn)));
@@ -339,4 +412,202 @@ fn the_index_is_held_under_the_budget() {
     let tiny = Memory::from(std::sync::Arc::new(everygraph_core::Budget::new(16)));
     let refused = Graph::open(MemorySource::new(&bytes[..]), &tiny);
     assert!(matches!(refused, Err(OpenError::Budget(_))), "{refused:?}");
+}
+
+/// A graph gives back the weight and time columns its provenance records: each once,
+/// in name order.
+#[test]
+fn a_graph_gives_back_the_edge_columns_it_was_read_with() {
+    for (weight, time, columns) in [
+        (None, None, &[][..]),
+        (Some("w"), None, &["w"]),
+        (None, Some("t"), &["t"]),
+        (Some("w"), Some("at"), &["at", "w"]),
+        (Some("x"), Some("x"), &["x"]),
+    ] {
+        let mut provenance = Provenance::default();
+        for (key, value) in [("weight", weight), ("time", time)] {
+            if let Some(v) = value {
+                provenance.parameters.insert(key.into(), v.into());
+            }
+        }
+        let bytes = built_with("1 2\n2 3\n", false, true, provenance);
+        let graph = Graph::open(MemorySource::new(&bytes[..]), &Memory::unlimited()).unwrap();
+        assert_eq!(graph.weight(), weight);
+        assert_eq!(graph.edge_columns(), columns, "{weight:?} {time:?}");
+    }
+}
+
+/// Multiplicities of every size come back, those of one byte and of several (LEB128).
+#[test]
+fn a_graph_gives_back_large_multiplicities() {
+    let counts = [1_u64, 2, 127, 128, 300, 20_000];
+    let mut text = String::new();
+    for (pair, &count) in counts.iter().enumerate() {
+        for _ in 0..count {
+            text.push_str(&format!("{pair} {}\n", pair + 100));
+        }
+    }
+    let bytes = built(&text, false);
+    let memory = Memory::unlimited();
+    let graph = Graph::open(MemorySource::new(&bytes[..]), &memory).unwrap();
+    let (events, _held) = graph.events(&memory).unwrap().unwrap();
+    let mut got: Vec<u64> = events.multiplicities().unwrap().collect();
+    got.sort_unstable();
+    // Each undirected pair is in the lists of both its nodes.
+    let expected: Vec<u64> = counts.iter().flat_map(|&c| [c, c]).collect();
+    assert_eq!(got, expected);
+}
+
+/// A file whose parts pass the quick check but do not make one graph is refused, with
+/// the section at fault and what is wrong: a provenance without the parameters a graph
+/// needs, an in-adjacency or a data part of another graph, and, when they are read, an
+/// `.events` section the index announces and the file lacks, and a dictionary of
+/// another graph.
+#[test]
+fn a_file_whose_parts_do_not_make_one_graph_is_refused_with_the_part_at_fault() {
+    type Parameters<'a> = &'a dyn Fn(&mut BTreeMap<String, String>);
+    let memory = Memory::unlimited();
+    let path = built("1 2\n1 2\n2 3\n", true);
+    let ring = built("1 2\n2 3\n3 1\n", true);
+    let longer = built("1 2\n1 2\n2 3\n3 4\n", true);
+    let keep: Parameters<'_> = &|_| {};
+    let from = |other: &[u8], names: &'static [&'static str]| {
+        let other = other.to_vec();
+        move |name: &str, b: Vec<u8>| {
+            Some(if names.contains(&name) {
+                section(&other, name)
+            } else {
+                b
+            })
+        }
+    };
+    let ring_in = from(&ring, &[IN_INDEX, IN_DATA, IN_STATS]);
+    let ring_data = from(&ring, &[OUT_DATA]);
+    let same = |_: &str, b: Vec<u8>| Some(b);
+    let cases: [(&str, Parameters<'_>, Edit<'_>, &str); 5] = [
+        (
+            PROVENANCE,
+            &|p| drop(p.remove("directed")),
+            &same,
+            "no parameter directed",
+        ),
+        (
+            PROVENANCE,
+            &|p| drop(p.insert("directed".into(), "yes".into())),
+            &same,
+            "directed is not true or false",
+        ),
+        (
+            PROVENANCE,
+            &|p| drop(p.insert("counts.edges".into(), "many".into())),
+            &same,
+            "counts.edges is not a count",
+        ),
+        (
+            IN_INDEX,
+            keep,
+            &ring_in,
+            "its nodes, entries or events flag are not the out-adjacency's",
+        ),
+        (
+            OUT_DATA,
+            keep,
+            &ring_data,
+            "its length is not the one its index gives",
+        ),
+    ];
+    for (at, parameters, edit, what) in cases {
+        let bytes = rewritten(&path, parameters, edit);
+        let error = Graph::open(MemorySource::new(&bytes[..]), &memory).unwrap_err();
+        assert!(
+            matches!(&error, OpenError::Corrupt { section: Some(s), what: w } if s == at && w == what),
+            "{error:?}"
+        );
+        assert_eq!(error.to_string(), format!("{at}: {what}"));
+    }
+
+    let without_events = rewritten(&path, keep, &|name, b| (name != OUT_EVENTS).then_some(b));
+    let g = Graph::open(MemorySource::new(&without_events[..]), &memory).expect("a graph");
+    let error = g.events(&memory).map(|_| ()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("{OUT_EVENTS}: missing, though the index announces it")
+    );
+    let names = Container::open(MemorySource::new(&longer[..]))
+        .expect("a container")
+        .entries()
+        .iter()
+        .filter(|e| e.kind == Kind::ID_DICTIONARY)
+        .map(|e| e.name.to_string())
+        .collect::<Vec<_>>();
+    let other_dictionary = rewritten(&path, keep, &|name, b| {
+        Some(if names.iter().any(|n| n == name) {
+            section(&longer, name)
+        } else {
+            b
+        })
+    });
+    let g = Graph::open(MemorySource::new(&other_dictionary[..]), &memory).expect("a graph");
+    assert!(matches!(
+        g.dictionary(&memory),
+        Err(DictionaryError::Corrupt(
+            "the dictionary and the adjacency differ in nodes"
+        ))
+    ));
+}
+
+/// Every read of a graph file that fails, wherever it falls (the quick check, an index,
+/// the statistics, the dictionary), is an error that keeps the system's sentence; with
+/// no failed read every part reads. The `.events` sections are read from memory: a
+/// source that holds no slice of them is refused.
+#[test]
+fn every_failed_read_of_a_graph_is_an_error() {
+    let memory = Memory::unlimited();
+    let bytes = built("1 2\n1 2\n3 1\n2 3\n", true);
+    let mut failed = 0;
+    for fail_from in 0.. {
+        let source = Flaky::new(&bytes, fail_from, true);
+        let read = |e: &OpenError| {
+            matches!(e, OpenError::Read(_)) && e.to_string().contains("the disk is gone")
+        };
+        let g = match Graph::open(source, &memory) {
+            Ok(g) => g,
+            Err(e) => {
+                assert!(read(&e), "{fail_from}: {e:?}");
+                failed += 1;
+                continue;
+            }
+        };
+        let parts = [
+            g.stats(&memory).map(|_| ()),
+            g.in_stats(&memory).map(|_| ()),
+            g.events(&memory).map(|_| ()),
+            g.in_events(&memory).map(|_| ()),
+        ];
+        let dictionary = g.dictionary(&memory).and_then(|d| {
+            d.key(NodeId::new(2))
+                .map(|k| assert_eq!(k, OwnedKey::UInt(3)))
+        });
+        if parts.iter().all(Result::is_ok) && dictionary.is_ok() {
+            break;
+        }
+        for e in parts.iter().filter_map(|p| p.as_ref().err()) {
+            assert!(read(e), "{fail_from}: {e:?}");
+        }
+        if let Err(e) = dictionary {
+            assert!(
+                matches!(e, DictionaryError::Read(_)) && e.to_string().contains("the disk is gone"),
+                "{fail_from}: {e:?}"
+            );
+        }
+        failed += 1;
+    }
+    assert!(failed > 3, "{failed}");
+    let g = Graph::open(Flaky::new(&bytes, usize::MAX, false), &memory).expect("a graph");
+    let error = g.events(&memory).map(|_| ()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("{OUT_EVENTS}: not held in memory")
+    );
 }

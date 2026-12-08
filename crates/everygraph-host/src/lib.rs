@@ -84,17 +84,34 @@ pub fn map(path: &Path) -> Result<(File, MmapSource), MapError> {
     Ok((file, map))
 }
 
+/// The variable that makes [`machine`] plan for pages of its size in bytes, as a Unix
+/// host with that page size: the golden transcripts of the command set it, so that the
+/// plans they print are the same on every platform. Not for users.
+pub const TEST_PAGE_VARIABLE: &str = "EVERYGRAPH_TEST_PAGE";
+
 /// What the machine has (P-2): the cores and the memory this process may use, and the
-/// storage of `dir`.
+/// storage of `dir`. The page rounding is [`TEST_PAGE_VARIABLE`]'s where it is set.
 #[must_use]
 pub fn machine(dir: Option<&Path>) -> Machine {
+    let real = everygraph_io::PAGES.rounding();
+    let asked = std::env::var(TEST_PAGE_VARIABLE).ok();
     Machine {
         cores: everygraph_io::physical_cores(),
         hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
         memory: everygraph_io::SystemMemoryProbe::new().probe().ok(),
         storage: dir.and_then(everygraph_io::storage),
-        pages: everygraph_io::PAGES.rounding(),
+        pages: asked.and_then(|v| test_page(&v, real)).unwrap_or(real),
     }
+}
+
+/// The rounding of a page of `text` bytes: a power of two from `real`'s page up to
+/// `LARGE_BLOCK`, else `None`. A plan then counts at least what the ledger rounds (the
+/// two agree, or the plan is larger) and stays far from overflow.
+fn test_page(text: &str, real: everygraph_core::Rounding) -> Option<everygraph_core::Rounding> {
+    let large = everygraph_core::widen(everygraph_io::LARGE_BLOCK);
+    let page = text.parse::<u64>().ok()?;
+    (page.is_power_of_two() && (real.page..=large).contains(&page))
+        .then_some(everygraph_core::Rounding { from: large, page })
 }
 
 /// A graph opened for calls: the graph of a `.eg` file, or of bytes in memory.
@@ -417,4 +434,37 @@ pub fn keep<S: ByteSource + Sync>(
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
     writer.commit().map(drop).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use everygraph_core::Rounding;
+
+    /// The simulated page only makes a plan larger: it is a power of two from the real
+    /// page up to `LARGE_BLOCK`; 2^63, which overflowed a plan's sums, and a page below
+    /// the real one, which the ledger would round above the plan, are ignored.
+    #[test]
+    fn a_test_page_is_a_power_of_two_from_the_real_page_to_a_large_block() {
+        let real = Rounding {
+            from: 128 << 10,
+            page: 4096,
+        };
+        let page = |text: &str| super::test_page(text, real).map(|r| r.page);
+        for (text, expected) in [
+            ("16384", Some(16384)),
+            ("4096", Some(4096)),
+            ("131072", Some(131_072)),
+            ("262144", None),
+            ("9223372036854775808", None),
+            ("1099511627776", None),
+            ("1", None),
+            ("2048", None),
+            ("12288", None),
+            ("", None),
+            ("16KB", None),
+        ] {
+            assert_eq!(page(text), expected, "{text:?}");
+        }
+        assert_eq!(super::test_page("16384", real).unwrap().from, 128 << 10);
+    }
 }

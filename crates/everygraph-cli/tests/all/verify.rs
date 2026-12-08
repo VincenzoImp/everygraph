@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
 use everygraph_format::adjacency::encode;
@@ -17,19 +17,11 @@ use everygraph_ingest::ids::{
     BuildOptions, DictionaryError, IdColumnType, Key, KeySource, MemoryScratch, build_dictionary,
 };
 
+use crate::support::{self, stderr, stdout};
+
+/// Runs the command on `args`, which name their files by whole paths.
 fn everygraph(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_everygraph"))
-        .args(args)
-        .output()
-        .expect("the everygraph binary runs")
-}
-
-fn stdout(o: &Output) -> String {
-    String::from_utf8(o.stdout.clone()).unwrap()
-}
-
-fn stderr(o: &Output) -> String {
-    String::from_utf8(o.stderr.clone()).unwrap()
+    support::run(Path::new(env!("CARGO_TARGET_TMPDIR")), args)
 }
 
 /// The keys `"k0"`, `"k1"`, …: the identifier column of a test graph.
@@ -103,15 +95,9 @@ fn graph_file(dir: &Path, keys: usize) -> PathBuf {
     path
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("everygraph-cli-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 #[test]
 fn an_intact_file_passes_both_checks_with_its_report_on_standard_output() {
-    let dir = scratch("intact");
+    let dir = support::dir("verify", "intact");
     let path = graph_file(&dir, 4);
     let file = path.to_str().unwrap();
     for args in [vec!["verify", file], vec!["verify", file, "--deep"]] {
@@ -141,7 +127,7 @@ fn an_intact_file_passes_both_checks_with_its_report_on_standard_output() {
 
 #[test]
 fn damage_exits_with_status_5_and_names_the_section() {
-    let dir = scratch("damaged");
+    let dir = support::dir("verify", "damaged");
     let path = graph_file(&dir, 4);
     let mut bytes = std::fs::read(&path).unwrap();
     let record = {
@@ -173,7 +159,7 @@ fn damage_exits_with_status_5_and_names_the_section() {
 
 #[test]
 fn the_deep_check_compares_the_dictionary_with_the_graph() {
-    let dir = scratch("dictionary");
+    let dir = support::dir("verify", "dictionary");
     let path = graph_file(&dir, 3);
     let file = path.to_str().unwrap();
     assert_eq!(everygraph(&["verify", file]).status.code(), Some(0));
@@ -205,7 +191,7 @@ fn a_file_that_cannot_be_read_is_an_io_error_with_status_1() {
 
 #[test]
 fn what_is_not_a_graph_file_says_so_and_a_directory_cannot_be_read() {
-    let dir = scratch("other");
+    let dir = support::dir("verify", "other");
     let csv = dir.join("-edges.csv");
     std::fs::write(&csv, "source,target\n1,2\n").unwrap();
     // `--` ends the options: a file may start with `-`.
@@ -230,7 +216,7 @@ fn what_is_not_a_graph_file_says_so_and_a_directory_cannot_be_read() {
 /// `--strict` (`design/DECISIONS.md`, "A lost newest commit").
 #[test]
 fn a_lost_newest_commit_is_a_warning_and_an_error_with_strict() {
-    let dir = scratch("lost");
+    let dir = support::dir("verify", "lost");
     let path = graph_file(&dir, 4);
     let mut w = Writer::update(MemorySource::new(std::fs::read(&path).unwrap())).unwrap();
     w.add_section("results/x", Kind::PRIVATE, b"a result", None)
@@ -263,7 +249,7 @@ fn a_lost_newest_commit_is_a_warning_and_an_error_with_strict() {
 /// to the terminal.
 #[test]
 fn control_characters_in_names_are_escaped() {
-    let dir = scratch("escape");
+    let dir = support::dir("verify", "escape");
     let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
     w.add_section("x\u{1b}[2J", Kind::PRIVATE, b"bytes", None)
         .unwrap();
@@ -331,7 +317,7 @@ fn usage_errors_exit_with_status_2_and_help_is_a_result() {
 #[test]
 #[cfg(target_os = "linux")]
 fn a_budget_above_the_machine_is_a_usage_error() {
-    let dir = scratch("too-much");
+    let dir = support::dir("verify", "too-much");
     let path = graph_file(&dir, 4);
     let file = path.to_str().unwrap();
     for command in [
@@ -340,12 +326,8 @@ fn a_budget_above_the_machine_is_a_usage_error() {
         vec!["explain", "pagerank", file],
         vec!["run", "pagerank", file],
     ] {
-        let o = Command::new(env!("CARGO_BIN_EXE_everygraph"))
-            .args(&command)
-            .arg("--json")
-            .env("EVERYGRAPH_MEMORY", "900TB")
-            .output()
-            .unwrap();
+        let args = [&command[..], &["--json"]].concat();
+        let o = support::run_with(&dir, &args, &[("EVERYGRAPH_MEMORY", "900TB")]);
         assert_eq!(
             o.status.code(),
             Some(2),
@@ -365,11 +347,7 @@ fn a_budget_above_the_machine_is_a_usage_error() {
             "{command:?}: {text}"
         );
     }
-    let o = Command::new(env!("CARGO_BIN_EXE_everygraph"))
-        .args(["verify", file])
-        .env("EVERYGRAPH_MEMORY", "1GB")
-        .output()
-        .unwrap();
+    let o = support::run_with(&dir, &["verify", file], &[("EVERYGRAPH_MEMORY", "1GB")]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -405,7 +383,7 @@ fn with_communities(dir: &Path, volume: [u64; 2]) -> PathBuf {
 
 #[test]
 fn the_deep_check_checks_a_stored_hierarchy() {
-    let dir = scratch("communities");
+    let dir = support::dir("verify", "communities");
     let path = with_communities(&dir, [3, 3]);
     let o = everygraph(&["verify", path.to_str().unwrap(), "--deep"]);
     assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));

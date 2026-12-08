@@ -79,9 +79,9 @@ parameter. When the public spelling joins two, a flag names the second entry:
 the key that spelling gives.
 
 **Stability tiers.** An operation lands as `experimental` and becomes `stable` by the
-quality gates of CLAUDE.md § 6: an oracle or metamorphic relation, a certificate where
-one exists, the determinism grid, a mutation audit, and a recorded like-for-like
-comparison with the best known implementation.
+quality gates of `CONTRIBUTING.md` ("A kernel or a format is done only with"): an oracle
+or metamorphic relation, a certificate where one exists, the determinism grid, a mutation
+audit, and a recorded like-for-like comparison with the best known implementation.
 
 **Convergence kernels** declare a maximum number of passes; the executor reports the
 real count.
