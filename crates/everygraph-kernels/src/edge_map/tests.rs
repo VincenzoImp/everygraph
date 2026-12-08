@@ -3,9 +3,10 @@
 //! The drivers over every source built in memory, for Miri; and the parts of
 //! [`EdgeMap::push_set`].
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use everygraph_core::{Budget, ByteSource, MemorySource};
+use everygraph_core::{Budget, ByteSource, MemorySource, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
 
