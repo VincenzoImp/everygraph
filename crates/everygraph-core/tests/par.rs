@@ -19,7 +19,10 @@ use std::sync::{Arc, Mutex};
 mod support;
 
 use everygraph_core::par::*;
-use everygraph_core::{Budget, InsufficientBudget, Memory, MemoryError, SegColumns, SegVec, widen};
+use everygraph_core::{
+    Budget, InsufficientBudget, MAX_ALLOCATION_BYTES, Memory, MemoryError, SegColumns, SegVec,
+    widen,
+};
 use support::Rng;
 
 fn grain(n: usize) -> NonZeroUsize {
@@ -383,6 +386,16 @@ fn ranged_writes_hand_out_each_range_once_flat_and_segmented() {
         let result = ranged(len, &offsets, g, &[0, 2, 4, 27]);
         assert_eq!(result, marked(len, &offsets), "case {case}");
     }
+    // Many short ranges in tasks of 64: the ranges are cut at the middle task, so the
+    // cuts nest only as deep as the log of the tasks, and no thread's stack overflows.
+    let ranges = support::sized(1 << 22, 1 << 8);
+    let offsets: Vec<usize> = (0..=ranges).collect();
+    let mut data = vec![0_u32; ranges];
+    with_threads(grain(4), || {
+        for_each_range_mut(&mut data[..], &offsets, grain(64), |i, r| r.fill(to_u32(i)));
+    })
+    .unwrap();
+    assert!(data.iter().enumerate().all(|(i, &x)| x == to_u32(i)));
 }
 
 #[test]
@@ -408,7 +421,7 @@ fn every_misuse_of_the_write_helpers_panics_with_its_message() {
     type Misuse = Box<dyn FnOnce()>;
     let cases: Vec<(&str, Misuse)> = vec![
         (
-            "below the offset before it",
+            "offsets[2] = 3 is below the offset before it",
             Box::new(|| {
                 let mut data = [0_u8; 10];
                 for_each_range_mut(&mut data[..], &[0_usize, 6, 3, 8], grain(64), |_, _| {});
@@ -453,6 +466,14 @@ fn every_misuse_of_the_write_helpers_panics_with_its_message() {
                 let (mut a, mut b) = ([0_u8; 5], [0_u8; 4]);
                 let (x, y) = a.split_at_mut(2);
                 let _ = zip_pieces([x, y], [&mut b[..]]).count();
+            }),
+        ),
+        (
+            "pieces of different total lengths",
+            Box::new(|| {
+                let (mut a, mut b) = ([0_u8; 2], [0_u8; 3]);
+                let (x, y) = b.split_at_mut(2);
+                let _ = zip_pieces([&mut a[..]], [x, y]).count();
             }),
         ),
         (
@@ -515,7 +536,8 @@ fn every_misuse_of_the_write_helpers_panics_with_its_message() {
 }
 
 /// A range that crosses a segment end is copied into scratch reserved first: when
-/// the budget has no room for it, nothing is called.
+/// the budget has no room for it, nothing is called. A range that ends or starts at a
+/// segment end does not cross it and needs no scratch.
 #[test]
 fn crossing_ranges_reserve_their_scratch_first() {
     // Range 1 is 6..11: five rows across the end of the first segment.
@@ -540,6 +562,16 @@ fn crossing_ranges_reserve_their_scratch_first() {
             assert_eq!(budget.peak(), 16 * 8 + 40);
         }
     }
+    let (budget, memory) = support::budget(16 * 8);
+    let mut vec = SegVec::<u64>::with_segment_bits(&memory, "lists", 3);
+    vec.try_resize(16, 0).unwrap();
+    vec.for_each_range_mut(&[0_usize, 5, 8, 13, 16], grain(1), |i, r| {
+        r.fill(to_u64(i));
+    })
+    .unwrap();
+    let expected = [0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3];
+    assert!(vec.iter().eq(expected.iter()));
+    assert_eq!(budget.peak(), 16 * 8);
 }
 
 /// A list longer than a segment can never be one slice: refused before any call.
@@ -704,7 +736,7 @@ fn scatter_reserves_its_table_before_calling_emit() {
 }
 
 /// The cell table must be one allocation of at most `MAX_ALLOCATION_BYTES`, also when
-/// the budget has room.
+/// the budget has room; a table of exactly that size is the budget's to refuse.
 #[test]
 fn scatter_refuses_a_table_above_one_allocation() {
     let mut out = [0_u8; 0];
@@ -724,6 +756,20 @@ fn scatter_refuses_a_table_above_one_allocation() {
             purpose: "parts",
             bytes
         })
+    );
+    let cells = usize::try_from(MAX_ALLOCATION_BYTES).unwrap() / size_of::<&mut [u8]>();
+    let small = Memory::from(Arc::new(Budget::new(100)));
+    let refused = scatter(
+        &small,
+        "parts",
+        16,
+        grain(cells / 16),
+        no_items,
+        [&mut out[..]],
+    );
+    assert!(
+        matches!(refused, Err(MemoryError::Budget(_))),
+        "{refused:?}"
     );
 }
 
@@ -781,6 +827,39 @@ fn scatter_returns_the_first_error_of_the_emitter() {
         let calls: Vec<u64> = passes.iter().map(|p| p.load(Ordering::Relaxed)).collect();
         let expected = if failing_pass == 0 { 1 } else { 2 };
         assert!(calls.iter().all(|&c| c == expected), "{calls:?}");
+    }
+    // First by block order, not by time: block 0 fails after a later block failed. A
+    // thread runs its blocks one after the other, so once a thread starts its second
+    // block, the error of its first is recorded. Three threads run the other blocks
+    // while block 0 waits: the pool cuts the 16 blocks into at least two parts.
+    #[cfg(feature = "parallel")]
+    {
+        thread_local! {
+            static STARTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        }
+        let second = std::sync::atomic::AtomicBool::new(false);
+        let mut out = [0_u8; 0];
+        let emit = |block: usize, _: &mut Sink<'_, &mut [u8]>| {
+            if block == 0 {
+                while !second.load(Ordering::Acquire) {
+                    std::hint::spin_loop();
+                }
+            } else if STARTED.with(|n| n.replace(n.get() + 1)) == 1 {
+                second.store(true, Ordering::Release);
+            }
+            Err(Failure::Block(block))
+        };
+        let got = with_threads(grain(4), || {
+            scatter(
+                &Memory::unlimited(),
+                "x",
+                16,
+                grain(1),
+                emit,
+                [&mut out[..]],
+            )
+        });
+        assert_eq!(got.unwrap(), Err(Failure::Block(0)));
     }
 }
 

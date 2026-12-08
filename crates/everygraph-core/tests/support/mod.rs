@@ -22,6 +22,13 @@ pub fn config() -> ProptestConfig {
     everygraph_oracle::strategies::config_with_miri(256, 4)
 }
 
+/// `native`, or `miri` under Miri, where each step costs about a thousand times more.
+/// The oracle's test configuration knows which: it has `miri` cases there.
+pub fn sized(native: usize, miri: usize) -> usize {
+    let under_miri = everygraph_oracle::strategies::config_with_miri(1, 0).cases == 0;
+    if under_miri { miri } else { native }
+}
+
 /// Indexes from the oracle's generator, whose stream is fixed.
 pub struct Rng(SplitMix64);
 

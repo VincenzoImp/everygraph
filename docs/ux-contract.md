@@ -596,10 +596,11 @@ Rules for the lines:
   - the rows test the rule; they do not fit its terms. The 16 MiB and the 2 MiB a
     thread are checked by the absence of kills and of anonymous peaks above the budget:
     at 1 to 16 threads on this host, and at 1 to 4 threads on the runners, so the term
-    of a thread above 4 rests on this host alone. Every row reads its graph through the
-    page cache (buffered): a direct read's bounce buffer is in no row. No row reads a
-    file whose index passes what its run leaves unused of the 16 MiB: a file of about
-    7 GB or more that no other group read before.
+    of a thread above 4 rests on this host alone. Every one of these rows reads its graph
+    through the page cache (buffered), and no row reads a file whose index passes what its
+    run leaves unused of the 16 MiB: a file of about 7 GB or more that no other group read
+    before. The cold cells of the validation matrix (ADR 0030) plan as a cold process
+    does, and their streamed plans read direct: their rows hold the bounce buffers.
 
   The process's ledger counts the freed blocks that the page backend keeps for reuse,
   and after every reservation gives back what would take it above its limit. It counts
