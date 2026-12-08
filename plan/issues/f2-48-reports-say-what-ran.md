@@ -1,7 +1,7 @@
 ---
 title: The matrix, the no-OOM suite, the bench's measure and the memory query report what ran, term by term
 milestone: F2 · Engine on every machine
-labels: type:infra, area:bench, P0, risk:low, size:S, correctness
+labels: type:infra, area:bench, P0, risk:low, size:M, correctness
 ---
 **Goal.** A matrix row, a measured peak and the memory query's figure are true, and a gap in the reserve fails a check before it kills a run. Today a short cell, a sweep cut by its limit and a macOS figure can each look right and be wrong, so a guarantee can pass with no evidence; and a term that the reserve lacks shows only as a kill, at a budget with no slack, on a cold file.
 
