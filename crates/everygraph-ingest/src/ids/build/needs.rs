@@ -1,0 +1,790 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! What a build needs of the budget: the sizes of its passes, and what the read of an
+//! input found of its distinct keys ([`Collected`]).
+
+use everygraph_core::{MemoryAccountant, widen};
+
+use super::phases::{Located, located_header};
+use super::runs::sample_bytes;
+use super::{
+    BUCKET_SMALL, KeySource, READ_WINDOW, SAMPLE_BITS, SKETCH_BYTES, SKETCHED_BASE, WORKER_BASE,
+    above, below, mean_at_most,
+};
+use crate::ids::dense::{DenseBits, RankBitmap, SetBytes};
+use crate::ids::hash::FINE_BITS;
+use crate::ids::kind::MAX_KEY_BYTES;
+use crate::ids::lengths::KeyLengths;
+use crate::ids::mphf::{Part, part_bits_for};
+use crate::ids::scratch::WRITE_BUFFER;
+use crate::ids::table::KeyTable;
+use crate::ids::{DictionaryError, IdOrder, Layout};
+
+/// What [`build_dictionary`] needs at the least, beside the blocks it reads
+/// ([`bitmap_least`], [`hashed_least`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Working {
+    /// While the blocks are read: one worker's base, or the bitmap.
+    pub(crate) collecting: u64,
+    /// Once they are given back: the least room from which the passes that make the
+    /// dictionary of the keys collected all fit, in it and in every larger one.
+    pub(crate) building: u64,
+}
+
+impl Working {
+    /// These needs of a hashed form whose keys come from the set `held`, which took
+    /// `collecting` while the blocks were read and is held, settled, while the form is
+    /// built.
+    pub(crate) fn after(self, collecting: u64, held: SetBytes) -> Self {
+        Self {
+            collecting,
+            building: held.settled + self.building,
+        }
+    }
+}
+
+/// What is known of the sample that sizes the passes of a hashed form
+/// ([`Distinct::build`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sampled {
+    /// Nothing: its keys follow their hashes, four standard deviations around their
+    /// share.
+    Unknown,
+    /// The parts it gave the hash function, `2^bits`.
+    Parts(u32),
+    /// Its keys and their bytes.
+    Keys { keys: u64, bytes: u64 },
+}
+
+impl Sampled {
+    /// The part bits the sample gave, when they are known.
+    fn bits(self) -> Option<u32> {
+        match self {
+            Self::Unknown => None,
+            Self::Parts(bits) => Some(bits),
+            Self::Keys { keys, .. } => Some(part_bits_for(keys << SAMPLE_BITS)),
+        }
+    }
+}
+
+/// The parts the sample of `keys` keys gives a hash function, as part bits: at the least
+/// and at the most, its count four standard deviations above and below its mean.
+fn part_bits_range(keys: u64) -> (u32, u32) {
+    let parts = |sampled: u64| part_bits_for(sampled << SAMPLE_BITS);
+    (
+        parts(below(keys >> SAMPLE_BITS)),
+        parts(above(keys >> SAMPLE_BITS)),
+    )
+}
+
+/// The most the hash function of `keys` keys holds in `2^bits` parts, or in as many as
+/// its sample may give: the start of each part's slots and the parts.
+pub(crate) fn hashed_resident(keys: u64, bits: Option<u32>) -> u64 {
+    let parts = 1_u64 << bits.unwrap_or(part_bits_range(keys).1);
+    // Each part rounds its buckets and its slots up, and has its own header.
+    Part::bytes_for(u32::try_from(keys).unwrap_or(u32::MAX)) + parts * (Part::bytes_for(1) + 4)
+}
+
+/// What [`build_dictionary`] needs at the least for integer keys from 0 kept in a bitmap,
+/// the largest `largest`, collected in the set `held`: the rank bitmap is a copy of the
+/// set once it is settled.
+pub(crate) fn bitmap_least(held: SetBytes, largest: u32) -> Working {
+    Working {
+        collecting: held.filled + WORKER_BASE,
+        building: held.settled + RankBitmap::bytes(DenseBits::words_through(largest)),
+    }
+}
+
+/// What [`build_dictionary`] needs at the least for the hashed form of keys of `lengths`
+/// in `layout`, its passes sized as `sample` says, by the sizes they take; counts that
+/// follow the keys' hashes are taken four standard deviations above their mean, or, with
+/// `anywhere`, as high as any keys can make them.
+pub(crate) fn hashed_least(
+    lengths: &KeyLengths,
+    sample: Sampled,
+    layout: Layout,
+    anywhere: bool,
+) -> Working {
+    Working {
+        collecting: SKETCHED_BASE,
+        building: Passes::new(lengths, sample, layout, anywhere).least(),
+    }
+}
+
+/// The least and the most bytes of a task of the phases.
+const TASK_LEAST: u64 = 1 << 20;
+const TASK_MOST: u64 = 1 << 30;
+
+/// The bytes of a task of the phases when `available` bytes of the budget are free: an
+/// eighth of them.
+pub(super) fn task_bytes(available: u64) -> u64 {
+    (available / 8).clamp(TASK_LEAST, TASK_MOST)
+}
+
+/// Bytes of a key of a sample of `sampled` keys of `bytes` bytes, on average.
+pub(super) fn sampled_key(sampled: u64, bytes: u64) -> u64 {
+    bytes.checked_div(sampled).unwrap_or(16)
+}
+
+/// Phase C's buckets for a sample of `sampled` keys of `key` bytes on average, in tasks
+/// of `task` bytes: three times the bytes of the records estimated, at most one more
+/// than the sample cuts.
+pub(super) fn order_buckets(sampled: u64, key: u64, task: u64) -> u64 {
+    let record = 8 + 4 + 4 + 4 + key;
+    (sampled << SAMPLE_BITS)
+        .saturating_mul(record * 3)
+        .div_ceil(task)
+        .clamp(1, sampled + 1)
+}
+
+/// The most records of a range of phase D for keys of `key` bytes on average, in tasks
+/// of `task` bytes ([`Scatter::new`]).
+fn range_records(key: u64, task: u64) -> u64 {
+    (task / 3 / (8 + key)).max(1 << 12)
+}
+
+/// The passes of the hashed form of keys of some lengths, once the keys are collected:
+/// the sizes [`Collector::finish`] and [`Distinct::build`] take, pass by pass. The
+/// sample, a unit and a part take keys by their hashes, a share of the bytes
+/// ([`KeyLengths::share`]). A phase-C bucket takes the keys between two keys of the
+/// sample in their order, which may put the longest together, and a range of phase D
+/// takes a count of keys that their number alone gives: at most the bytes of that many
+/// of the longest keys. With `anywhere`, no count rests on the hashes: every key may
+/// fall in one unit, one part and one bucket, and in the sample when it is not known.
+struct Passes<'a> {
+    lengths: &'a KeyLengths,
+    sample: Sampled,
+    layout: Layout,
+    anywhere: bool,
+    /// The keys of the sample and their bytes: known, or at the most.
+    sampled: (u64, u64),
+    /// Bytes of a key of the sample on average, by which the build splits its phases:
+    /// known, or the keys' own; and, for the most buckets and ranges, that of a sample
+    /// at its most.
+    key: (u64, u64),
+}
+
+impl<'a> Passes<'a> {
+    fn new(lengths: &'a KeyLengths, sample: Sampled, layout: Layout, anywhere: bool) -> Self {
+        let sampled = match sample {
+            Sampled::Keys { keys, bytes } => (keys, bytes),
+            _ if anywhere => (lengths.keys(), lengths.bytes()),
+            _ => lengths.share(1 << SAMPLE_BITS),
+        };
+        let key = match sample {
+            Sampled::Keys { keys, bytes } => {
+                let key = sampled_key(keys, bytes);
+                (key, key)
+            }
+            _ => (lengths.mean(), sampled.1.div_ceil(sampled.0.max(1))),
+        };
+        Self {
+            lengths,
+            sample,
+            layout,
+            anywhere,
+            sampled,
+            key,
+        }
+    }
+
+    /// Bytes the sample holds.
+    fn sample_bytes(&self) -> u64 {
+        sample_bytes(self.sampled.0, self.sampled.1)
+    }
+
+    /// How tasks of `task` bytes split the phases: the most buckets of phase C and the
+    /// most keys of the sample between two of them, the most ranges of phase D and the
+    /// most keys of one, to the power of two above. The counts of buckets and ranges
+    /// only grow as the task shrinks, and the keys of each only shrink.
+    fn split(&self, task: u64) -> [u64; 4] {
+        let (keys, sampled) = (self.lengths.keys(), self.sampled.0);
+        let (key, longest) = self.key;
+        [
+            order_buckets(sampled, longest, task),
+            sampled.div_ceil(order_buckets(sampled, key, task)),
+            keys.div_ceil(range_records(longest, task)).max(1),
+            keys.min(range_records(key, task).next_power_of_two()),
+        ]
+    }
+
+    /// The most the passes hold with phase C in `buckets` buckets, `between` keys of the
+    /// sample between two of them, and phase D in `ranges` ranges of at most
+    /// `range_keys` keys ([`split`](Self::split)).
+    fn held(&self, [buckets, between, ranges, range_keys]: [u64; 4]) -> u64 {
+        let lengths = self.lengths;
+        let keys = lengths.keys();
+        let placed = |parts: u64| {
+            if self.anywhere {
+                (keys, lengths.bytes())
+            } else {
+                lengths.share(parts)
+            }
+        };
+        let (sampled, sampled_bytes) = self.sampled;
+        let sample = self.sample_bytes();
+        let finish = SKETCHED_BASE
+            + SKETCH_BYTES
+            + widen(READ_WINDOW)
+            + KeyTable::bytes_for(sampled, sampled_bytes).1
+            + sample;
+        // Phase B: the parts of each unit solved, the keys sent to their buckets. The
+        // fewer parts a smaller sample gives make the larger units.
+        let bits = self.sample.bits();
+        let fewest = bits.unwrap_or(part_bits_range(keys).0);
+        let (parts, units) = (1_u64 << fewest, 1_u64 << fewest.min(FINE_BITS));
+        let per_unit = parts / units;
+        let part_keys = if self.anywhere {
+            keys
+        } else {
+            above(keys / parts).min(keys)
+        };
+        let held =
+            sample + buckets * widen(WRITE_BUFFER + BUCKET_SMALL) + hashed_resident(keys, bits);
+        let (unit_keys, unit_bytes) = placed(units);
+        let part_keys = u32::try_from(part_keys).unwrap_or(u32::MAX);
+        let header = widen(located_header(IdOrder::FirstAppearance, None));
+        let (table, growing) = KeyTable::bytes_for(unit_keys, unit_bytes);
+        let solved = unit_keys * 16
+            + per_unit * 24
+            + Part::solver_bytes(part_keys)
+            + per_unit * Part::bytes_for(part_keys)
+            + unit_keys * header
+            + unit_bytes
+            + (buckets + 1) * 32
+            + per_unit * 12;
+        let unit = (widen(READ_WINDOW) + growing).max(table + solved);
+        // Phase C: each bucket sorted, its ids given, its records sent to phase D's ranges;
+        // its keys are read, and written once more. A bucket holds the keys between two
+        // keys of the sample, 1,024 times the most the mean of that count is.
+        let writers = (ranges + 4) * widen(WRITE_BUFFER);
+        let bucket_keys = if self.anywhere {
+            keys
+        } else {
+            (mean_at_most(between) << SAMPLE_BITS).min(keys)
+        };
+        let bucket = bucket_keys * (header + widen(size_of::<Located<'_>>()) + 16)
+            + 2 * lengths.longest(bucket_keys)
+            + ranges * 32
+            + widen(MAX_KEY_BYTES)
+            + (1 << 12);
+        // Phase D: each range of records loaded and placed. Its records hold the keys
+        // in the slot-ordered layout alone.
+        let range_bytes = match self.layout {
+            Layout::Split => range_keys * 8,
+            Layout::SlotOrdered => range_keys * 12 + lengths.longest(range_keys),
+        };
+        let range = range_bytes * 3 + (1 << 16);
+        finish
+            .max(held + unit)
+            .max(held + writers + bucket.max(range))
+    }
+
+    /// The least room from which the passes fit in every room. More room makes larger
+    /// tasks, and a larger bucket may hold more of the longest keys: the passes may fit
+    /// a room and not a larger one, so the rooms are tried from the largest task down,
+    /// one run of tasks that split the phases alike at a time, to the first that does
+    /// not hold what its tasks take.
+    fn least(&self) -> u64 {
+        let sample = self.sample_bytes();
+        let mut task = TASK_MOST;
+        // Every room from here fits.
+        let mut fits_from = u64::MAX;
+        loop {
+            let split = self.split(task);
+            let needs = self.held(split);
+            // The least task that splits the phases as `task` does.
+            let (mut low, mut high) = (TASK_LEAST, task);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if self.split(mid) == split {
+                    high = mid;
+                } else {
+                    low = mid + 1;
+                }
+            }
+            // The least room whose tasks are of `low` bytes or more.
+            let from = if low == TASK_LEAST {
+                0
+            } else {
+                sample + 8 * low
+            };
+            if needs > from {
+                return needs.min(fits_from);
+            }
+            fits_from = from;
+            task = low - 1;
+        }
+    }
+}
+
+/// A dense integer dictionary is a bitmap of `max + 1` bits; it is used only when that
+/// is at most this many bits per key — 8 bytes, below the 12.3 bytes per key of the
+/// hashed form of 8-byte keys (key, slot to id, hash function).
+pub(crate) const DENSE_BITS_PER_KEY: u64 = 64;
+
+/// `failed`, an error of a build whose source was `told` of its keys collected, the build
+/// having given back all it held of `accountant`. When the budget was refused and what
+/// `told` gave rests on the keys' hashes, which keys chosen against them can break, the
+/// source is told again what holds whatever the keys ([`Collected::sure`]), and that
+/// the passes need more than the room they failed in: what they held of it and what
+/// they were refused. A budget that does not hold that is refused there, and that
+/// refusal stands in place of `failed`.
+pub(super) fn replanned(
+    source: &dyn KeySource,
+    told: Option<&Collected>,
+    failed: DictionaryError,
+    accountant: &dyn MemoryAccountant,
+) -> DictionaryError {
+    match (&failed, told) {
+        (DictionaryError::Budget(refused), Some(told)) if told.likely() => {
+            let short = refused.needed.saturating_sub(refused.available);
+            let sure = Collected {
+                failed_below: accountant.available().saturating_add(short),
+                ..told.sure()
+            };
+            source.collected(&sure).err().unwrap_or(failed)
+        }
+        _ => failed,
+    }
+}
+
+/// What the read of an input found of its distinct keys, before their dictionary is
+/// built ([`KeySource::collected`]): their count and lengths, and the dictionary's form.
+#[derive(Clone, Copy, Debug)]
+pub struct Collected {
+    pub(super) keys: u64,
+    pub(super) lengths: KeyLengths,
+    /// Every key read, as often as it was: a bound that holds whatever the keys.
+    pub(super) read: KeyLengths,
+    /// Whether `keys` and `lengths` are a sketch's likelihood bound.
+    pub(super) bound: bool,
+    /// Whether the sketch agreed with the sample ([`KeySketch::agrees`]).
+    pub(super) agrees: bool,
+    /// Whether the keys of a hashed form are counted wherever they may fall, not where
+    /// their hashes likely put them.
+    pub(super) anywhere: bool,
+    /// A room the passes failed in, with what the reservation refused there lacked: they
+    /// need at least this.
+    pub(super) failed_below: u64,
+    pub(super) layout: Layout,
+    pub(super) form: Form,
+}
+
+/// The form of a dictionary whose keys are collected.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Form {
+    /// Integer keys the bitmap holds, the largest `largest`: kept as a rank bitmap where
+    /// the dense rule keeps it, else hashed, its passes sized by `sample`. Their set
+    /// holds `held`.
+    Dense {
+        largest: Option<u32>,
+        held: Held,
+        sample: Sampled,
+    },
+    /// Hashed, its passes sized by `sample`.
+    Hashed { sample: Sampled },
+}
+
+/// What the set of integer keys holds, as it is known.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Held {
+    /// The set, which counted its keys.
+    Set(SetBytes),
+    /// The budget refused the set while the keys were read, and they were read again
+    /// into a set that counts: what the set of them holds, their count a sketch's.
+    Counted(SetBytes),
+    /// The budget refused that set too: what that many keys can take at the most
+    /// ([`DenseBits::bytes_at_most`]).
+    AtMost,
+}
+
+impl Collected {
+    /// The figures of the keys read, `read`, in the hashed form in `layout`, when the
+    /// sample was not made.
+    pub(super) fn of_read(read: KeyLengths, layout: Layout) -> Self {
+        Self {
+            keys: read.keys(),
+            lengths: read,
+            read,
+            bound: false,
+            agrees: true,
+            anywhere: false,
+            failed_below: 0,
+            layout,
+            form: Form::Hashed {
+                sample: Sampled::Unknown,
+            },
+        }
+    }
+
+    /// The distinct keys: exact from the bitmap of integer keys, or while the sketch
+    /// keeps them all; else a likelihood bound, four standard deviations above for keys
+    /// chosen with no regard to the hash; or every key read ([`sure`](Self::sure)).
+    #[must_use]
+    pub fn keys(&self) -> u64 {
+        self.keys
+    }
+
+    /// Whether what is planned from these figures rests on the keys' hashes: their
+    /// count where it is a sketch's bound, and where the passes of the hashed form put
+    /// them. Keys chosen against the hash can break it; [`sure`](Self::sure) gives what
+    /// holds whatever the keys. A bitmap that is kept rests on no hash.
+    #[must_use]
+    pub fn likely(&self) -> bool {
+        let hashed = match self.form {
+            Form::Dense { largest, held, .. } => {
+                !matches!(held, Held::Set(_)) || !dense_enough(self.keys, largest)
+            }
+            Form::Hashed { .. } => true,
+        };
+        hashed && !self.anywhere
+    }
+
+    /// These keys, of a hashed form, as keys that the bitmap of integer keys holds, the
+    /// largest `largest`, which the budget refused while they were read: the form they
+    /// take in a budget that holds it, their set holding `counted` when it was counted.
+    pub(super) fn in_bitmap(&self, largest: u32, counted: Option<SetBytes>) -> Self {
+        let sample = match self.form {
+            Form::Dense { sample, .. } | Form::Hashed { sample } => sample,
+        };
+        Self {
+            form: Form::Dense {
+                largest: Some(largest),
+                held: counted.map_or(Held::AtMost, Held::Counted),
+                sample,
+            },
+            ..*self
+        }
+    }
+
+    /// The same keys counted by what holds whatever they are: every key read, as often
+    /// as it was, where a sketch counted them, and wherever their hashes put them. A
+    /// bitmap's keys are exact.
+    #[must_use]
+    pub fn sure(&self) -> Self {
+        Self {
+            keys: if self.bound {
+                self.read.keys()
+            } else {
+                self.keys
+            },
+            lengths: if self.bound { self.read } else { self.lengths },
+            bound: false,
+            anywhere: true,
+            ..*self
+        }
+    }
+
+    /// The keys of a hashed form counted as `keys` keys of `lengths`, exact counts of
+    /// every key that bound them too; a sketch's exact figures may be lower. A bitmap's
+    /// keys are exact.
+    pub(crate) fn with(&self, keys: u64, lengths: KeyLengths) -> Self {
+        match self.form {
+            Form::Dense { .. } => *self,
+            Form::Hashed { .. } => Self {
+                keys: if self.bound {
+                    keys
+                } else {
+                    keys.min(self.keys)
+                },
+                lengths,
+                bound: false,
+                ..*self
+            },
+        }
+    }
+
+    /// What the dictionary holds once built, and what building it needs at the least:
+    /// while the keys are read, and from there, the keys collected, no less than a room
+    /// the passes failed in. Keys counted without their bitmap are counted at the most:
+    /// where the dense rule keeps the bitmap for that many, it may not for the keys
+    /// there are, and both forms are counted.
+    pub(crate) fn needs(&self) -> (u64, Working) {
+        let keys = self.keys;
+        let hashed = |lengths: &KeyLengths, sample: Sampled| {
+            (
+                hashed_resident(keys, sample.bits()),
+                hashed_least(lengths, sample, self.layout, self.anywhere),
+            )
+        };
+        let (resident, working) = match self.form {
+            Form::Dense {
+                largest,
+                held,
+                sample,
+            } => {
+                let max = largest.unwrap_or(0);
+                let counted = matches!(held, Held::Set(_));
+                let held = match held {
+                    Held::Set(held) | Held::Counted(held) => held,
+                    Held::AtMost => SetBytes::at_most(DenseBits::bytes_at_most(keys, max)),
+                };
+                let kept = (
+                    RankBitmap::bytes(DenseBits::words_through(max)),
+                    bitmap_least(held, max),
+                );
+                let (resident, passes) = hashed(&KeyLengths::uniform(keys, 8), sample);
+                let rehashed = (resident, passes.after(kept.1.collecting, held));
+                match (dense_enough(keys, largest), counted) {
+                    (true, true) => kept,
+                    (true, false) => (
+                        kept.0.max(rehashed.0),
+                        Working {
+                            building: kept.1.building.max(rehashed.1.building),
+                            ..kept.1
+                        },
+                    ),
+                    (false, _) => rehashed,
+                }
+            }
+            Form::Hashed { sample } => hashed(&self.lengths, sample),
+        };
+        let building = working.building.max(self.failed_below);
+        (
+            resident,
+            Working {
+                building,
+                ..working
+            },
+        )
+    }
+}
+
+/// The keys at or above which the bitmap of integer keys ends, for an input of at most
+/// `max_keys` distinct keys ([`BuildOptions::max_keys`]): such a key can only end in the
+/// hashed form.
+pub(crate) fn bitmap_limit(max_keys: Option<u64>) -> u64 {
+    max_keys.map_or(u64::MAX, |keys| keys.saturating_mul(DENSE_BITS_PER_KEY))
+}
+
+/// The dense rule: a bitmap of `max + 1` bits for `n` keys is kept only when it takes
+/// at most [`DENSE_BITS_PER_KEY`] bits per key.
+pub(crate) fn dense_enough(n: u64, max: Option<u32>) -> bool {
+    max.is_none_or(|m| u64::from(m) < DENSE_BITS_PER_KEY.saturating_mul(n))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use everygraph_core::InsufficientBudget;
+    use proptest::prelude::*;
+
+    use super::super::lock;
+    use super::*;
+    use crate::ids::kind::{IdColumnType, Key};
+
+    impl Passes<'_> {
+        /// The most the passes hold when they start with `room` bytes free: the build takes
+        /// its tasks from what the sample leaves of it.
+        fn needs(&self, room: u64) -> u64 {
+            self.held(self.split(task_bytes(room.saturating_sub(self.sample_bytes()))))
+        }
+    }
+
+    /// A few groups of keys of one length each: 1 to 3,000,000 keys of 1 to 65,536
+    /// bytes.
+    fn groups() -> impl Strategy<Value = Vec<(u64, u64)>> {
+        let keys = prop_oneof![1_u64..300, 300_u64..100_000, 100_000_u64..3_000_000];
+        let len = prop_oneof![1_u64..16, 16_u64..1_000, 1_000_u64..=65_536];
+        proptest::collection::vec((keys, len), 1..5)
+    }
+
+    fn grouped(groups: &[(u64, u64)]) -> KeyLengths {
+        let mut lengths = KeyLengths::default();
+        for &(keys, len) in groups {
+            lengths.merge(&KeyLengths::uniform(keys, len));
+        }
+        lengths
+    }
+
+    /// The lengths of a few groups of keys of one length each ([`groups`]).
+    fn lengths() -> impl Strategy<Value = KeyLengths> {
+        groups().prop_map(|groups| grouped(&groups))
+    }
+
+    /// A sample of up to 4,000 keys of up to 3,000 bytes each: one the keys' hashes may
+    /// give, or not.
+    fn sample() -> impl Strategy<Value = Sampled> {
+        (0_u64..4_000, 1_u64..3_000).prop_map(|(keys, key)| Sampled::Keys {
+            keys,
+            bytes: keys * key,
+        })
+    }
+
+    fn sampled() -> impl Strategy<Value = Sampled> {
+        prop_oneof![
+            Just(Sampled::Unknown),
+            (0_u32..=16).prop_map(Sampled::Parts),
+            sample()
+        ]
+    }
+
+    fn layouts() -> impl Strategy<Value = Layout> {
+        prop_oneof![Just(Layout::Split), Just(Layout::SlotOrdered)]
+    }
+
+    /// A source of no keys that records what it is told of them.
+    struct Told(Mutex<Vec<Collected>>);
+
+    impl KeySource for Told {
+        fn column(&self) -> IdColumnType {
+            IdColumnType::Utf8
+        }
+
+        fn chunks(&self) -> usize {
+            0
+        }
+
+        fn collected(&self, keys: &Collected) -> Result<(), DictionaryError> {
+            lock(&self.0).push(*keys);
+            Ok(())
+        }
+
+        fn read_chunk(
+            &self,
+            _: usize,
+            _: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+        ) -> Result<(), DictionaryError> {
+            Ok(())
+        }
+    }
+
+    /// A build that fails on its budget is told to need more than the room it failed
+    /// in, what it held of it and what it was refused, also where the figures that hold
+    /// whatever the keys fit that room: 10 keys, refused 5,000 bytes of which 1,000
+    /// were free, in a room of 1 GiB.
+    #[test]
+    fn a_build_that_failed_needs_more_than_the_room_it_failed_in() {
+        let room = 1 << 30;
+        let budget = everygraph_core::Budget::new(room);
+        let told = Collected::of_read(KeyLengths::uniform(10, 8), Layout::Split);
+        assert!(told.sure().needs().1.building < room);
+        let source = Told(Mutex::new(Vec::new()));
+        let refused = InsufficientBudget::new("a pass", 5_000, 1_000);
+        let failed = replanned(&source, Some(&told), refused.into(), &budget);
+        assert!(matches!(failed, DictionaryError::Budget(e) if e.purpose == "a pass"));
+        let again = lock(&source.0);
+        assert_eq!(again.len(), 1);
+        assert!(!again[0].likely());
+        assert_eq!(again[0].needs().1.building, room + 4_000);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// The passes fit in every room from their least, and not a byte below it: the
+        /// least itself, rooms any distance above it, and the rooms where the tasks grow
+        /// enough for phase C to take one bucket fewer, on both sides: the passes may fit
+        /// a room and not a larger one.
+        #[test]
+        fn the_passes_fit_in_every_room_from_their_least(
+            lengths in lengths(),
+            sample in sampled(),
+            layout in layouts(),
+            anywhere in any::<bool>(),
+            above in proptest::collection::vec((0_u32..37, any::<u64>()), 24),
+        ) {
+            let passes = Passes::new(&lengths, sample, layout, anywhere);
+            let least = passes.least();
+            let held = passes.sample_bytes();
+            let records = (passes.sampled.0 << SAMPLE_BITS) * (20 + passes.key.0) * 3;
+            let steps = (1..48).map(|buckets| held + 8 * records.div_ceil(buckets));
+            let rooms = above
+                .iter()
+                .map(|&(bits, more)| least + (more & ((1 << bits) - 1)))
+                .chain(steps.flat_map(|room| [room.saturating_sub(1), room, room + 8]))
+                .chain([least, u64::MAX]);
+            for room in rooms.filter(|&room| room >= least) {
+                let needs = passes.needs(room);
+                prop_assert!(needs <= room, "least {}: {} in {}", least, needs, room);
+            }
+            // The least is the top of the last range of rooms that do not fit.
+            let below = least.saturating_sub(1);
+            prop_assert!(least == 0 || passes.needs(below) > below, "least {}", least);
+        }
+
+        /// More keys, and longer ones, never need less, the sample given: in every room,
+        /// and at the least. A plan from bounds of the keys is then no lower than the
+        /// plan from the keys themselves. Some keys of each group are made longer, by a
+        /// byte to 65,535, and more keys are added.
+        #[test]
+        fn more_keys_need_no_less_with_the_same_sample(
+            groups in groups(),
+            more in lengths(),
+            sample in sample(),
+            layout in layouts(),
+            anywhere in any::<bool>(),
+            rooms in proptest::collection::vec((20_u32..37, any::<u64>()), 16),
+            longer in proptest::collection::vec(
+                (any::<u64>(), prop_oneof![1_u64..16, 16_u64..1_000, 1_000_u64..65_536]),
+                4,
+            ),
+        ) {
+            let mut larger = KeyLengths::default();
+            for (&(keys, len), &(some, by)) in groups.iter().zip(&longer) {
+                let made = some % (keys + 1);
+                larger.merge(&KeyLengths::uniform(keys - made, len));
+                larger.merge(&KeyLengths::uniform(made, (len + by).min(1 << 16)));
+            }
+            for &(keys, len) in groups.iter().skip(longer.len()) {
+                larger.merge(&KeyLengths::uniform(keys, len));
+            }
+            larger.merge(&more);
+            needs_no_less(&grouped(&groups), &larger, sample, layout, anywhere, &rooms)?;
+        }
+    }
+
+    /// `many`, the keys of `few` with more keys or longer ones, needs no less in any of
+    /// `rooms` (each its bits and a value), nor at its least.
+    fn needs_no_less(
+        few: &KeyLengths,
+        many: &KeyLengths,
+        sample: Sampled,
+        layout: Layout,
+        anywhere: bool,
+        rooms: &[(u32, u64)],
+    ) -> Result<(), TestCaseError> {
+        let (few, many) = (
+            Passes::new(few, sample, layout, anywhere),
+            Passes::new(many, sample, layout, anywhere),
+        );
+        prop_assert!(
+            few.least() <= many.least(),
+            "{} {}",
+            few.least(),
+            many.least()
+        );
+        for &(bits, room) in rooms {
+            let room = room & ((1 << bits) - 1);
+            prop_assert!(few.needs(room) <= many.needs(room), "in {}", room);
+        }
+        Ok(())
+    }
+
+    /// A key made longer by a byte moves to the next bin of lengths, and the bin it
+    /// leaves holds shorter keys: the passes still need no less.
+    #[test]
+    fn a_key_made_longer_by_a_byte_needs_no_less() {
+        let lengths = |last| grouped(&[(100_000, 32_768), (1, last)]);
+        let sample = Sampled::Keys {
+            keys: 98,
+            bytes: 98 * 32_768,
+        };
+        let rooms: Vec<_> = (20..37).map(|bits| (bits, u64::MAX)).collect();
+        for layout in [Layout::Split, Layout::SlotOrdered] {
+            for anywhere in [false, true] {
+                needs_no_less(
+                    &lengths(65_535),
+                    &lengths(65_536),
+                    sample,
+                    layout,
+                    anywhere,
+                    &rooms,
+                )
+                .unwrap();
+            }
+        }
+    }
+}

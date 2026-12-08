@@ -1,0 +1,531 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Building a dictionary: the distinct-key pass with spilling, then three phases over
+//! what it spilled. The phases are described in the module documentation ("How a
+//! dictionary is built").
+//!
+//! The builder is byte-identical for the same input and options at any thread count
+//! and budget; that is a property of this implementation (each step whose grouping
+//! depends on threads or budget is followed by an ordering by key, hash or position),
+//! not of the format, which a reader needs only to read.
+
+mod collect;
+mod needs;
+mod phases;
+mod runs;
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use everygraph_core::{ByteSource, InsufficientBudget, MemoryAccountant, widen};
+
+use collect::collect;
+pub use collect::{Collector, Worker};
+pub use needs::Collected;
+use needs::replanned;
+pub(crate) use needs::{
+    Sampled, Working, bitmap_least, bitmap_limit, dense_enough, hashed_least, hashed_resident,
+};
+pub use phases::Distinct;
+
+use super::dense::{DenseBits, PURPOSE as BITMAP};
+use super::dict::Dictionary;
+use super::hash::{FINE, index};
+use super::kind::{
+    Detector, IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_index,
+};
+pub(super) use super::lengths::SKETCH_BYTES;
+use super::scratch::{Reservation, Scratch, WRITE_BUFFER, filled};
+use super::{DictionaryError, IdOrder, Layout, too_many_nodes};
+
+/// One key in 2^`SAMPLE_BITS` (by hash) is kept in the sample that sizes the phases.
+const SAMPLE_BITS: u32 = 10;
+/// The smallest table a worker can hold a key of [`MAX_KEY_BYTES`] in: 1,024 entries
+/// (40 KiB), 2,048 slots (8 KiB) and a 64 KiB arena.
+const TABLE_BASE: u64 = 112 << 10;
+/// What a worker needs to spill its table: the write buffers of its runs and of their
+/// sample, a run's index and one record.
+const FLUSH_BYTES: u64 = (2 * WRITE_BUFFER + (FINE + 1) * 8 + MAX_KEY_BYTES + 64) as u64;
+/// Runs are read through a window of this size (at least one record), so that the
+/// memory a reader holds does not depend on how the keys were spread over runs.
+const READ_WINDOW: usize = 256 << 10;
+/// Memory each worker holds for the whole pass, reserved as the worker is made: with it
+/// a worker can always spill and go on, however the rest of the budget is shared out.
+pub(super) const WORKER_BASE: u64 = TABLE_BASE + FLUSH_BYTES;
+/// What a worker of the hashed form holds: its base and its sketch of the distinct keys.
+const SKETCHED_BASE: u64 = WORKER_BASE + SKETCH_BYTES;
+/// What a phase-C bucket holds beside its write buffer, at most: its spill writer, its
+/// source, its splitter and its counts in the vectors of the passes.
+const BUCKET_SMALL: usize = 512;
+/// Most workers a collector makes.
+const MAX_WORKERS: u64 = 1024;
+/// What a worker of a bitmap keeps at the most: its state, twice while the pool's vector
+/// grows, and the invalid keys it shows, 16 of 64 bytes of any text. It keeps no table.
+pub(super) const BITMAP_WORKER: u64 = 6 << 10;
+/// The workers of a bitmap whose keep the first one's base holds.
+pub(super) const BITMAP_WORKERS: u64 = WORKER_BASE / BITMAP_WORKER;
+/// What the distinct-key pass and its units reserve.
+const DISTINCT_KEYS: &str = "id dictionary distinct keys";
+
+/// How many workers a collector makes when `available` bytes of the budget are left:
+/// one per 32 bases, 1 to 1,024. A function of the budget alone, not of the threads.
+pub(crate) fn worker_cap(available: u64) -> u64 {
+    (available / (32 * SKETCHED_BASE)).clamp(1, MAX_WORKERS)
+}
+/// A count of keys that follows their hashes (the sample, a part, a unit), whose mean is
+/// `mean`: four standard deviations above it, and below it, the square root rounded up.
+pub(super) fn above(mean: u64) -> u64 {
+    mean + 4 * ceil_sqrt(mean) + 4
+}
+
+pub(super) fn below(mean: u64) -> u64 {
+    mean.saturating_sub(4 * ceil_sqrt(mean) + 4)
+}
+
+/// The most the mean of a count that follows hashes is when `seen` were counted: the mean
+/// `m` that `seen` is four standard deviations below, `m − 4 √m = seen`. A count of none
+/// bounds its mean at 16, where [`above`] of a mean of 0 allows a count of 4.
+pub(super) fn mean_at_most(seen: u64) -> u64 {
+    seen + 4 * ceil_sqrt(seen + 4) + 8
+}
+
+pub(super) fn ceil_sqrt(x: u64) -> u64 {
+    let r = x.isqrt();
+    if r * r < x { r + 1 } else { r }
+}
+
+/// Invalid keys kept as examples (the ones at the smallest positions).
+const MAX_EXAMPLES: usize = 16;
+/// Hash seeds whose build may fail before [`DictionaryError::NoHashFunction`].
+const MAX_SEEDS: u64 = 8;
+/// Seeds whose sketch of the distinct keys may disagree with their sample before the
+/// build is planned from every key read, with the next seed ([`build_dictionary`]).
+const SKETCH_SEEDS: u64 = 3;
+
+/// Choices made when a dictionary is built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BuildOptions {
+    /// How dense ids, and with them graph order, are assigned.
+    pub order: IdOrder,
+    /// How the arrays behind a look-up are arranged.
+    pub layout: Layout,
+    /// The kind of the keys, instead of detecting it (`ids="string"` is
+    /// `Some(KeyKind::Bytes)`).
+    pub kind: Option<KeyKind>,
+    /// Whether integer keys in sorted order may be collected in a bitmap (then kept as
+    /// a rank bitmap when they are dense enough). [`build_dictionary`] turns it off
+    /// and starts again when a key is outside `0..2^32`.
+    pub dense: bool,
+    /// Seed of the key hash. A build that meets two keys with the same 128-bit hash, or
+    /// a part no pilot can solve (never seen; possible only with crafted input), is
+    /// retried by [`build_dictionary`] with the next seed.
+    pub hash_seed: u64,
+    /// An upper bound on the distinct keys of the input, when the caller knows one
+    /// from the input alone (a text of `b` bytes holds at most `b / 2 + 1` keys: two per
+    /// row, a row being at least `0 0` and a line end). A bitmap is kept only when the
+    /// largest key is below 64 times the keys, so a key at or above 64 times this
+    /// bound can only end in the hashed form: the bitmap stops there, and the hashed
+    /// form is built at any budget. Until then the bitmap holds at most 64 bits, 8
+    /// bytes, per key of the bound.
+    pub max_keys: Option<u64>,
+}
+
+impl Default for BuildOptions {
+    fn default() -> Self {
+        Self {
+            order: IdOrder::Natural,
+            layout: Layout::Split,
+            kind: None,
+            dense: true,
+            hash_seed: 0,
+            max_keys: None,
+        }
+    }
+}
+
+impl BuildOptions {
+    /// These options with `order`.
+    #[must_use]
+    pub fn with_order(mut self, order: IdOrder) -> Self {
+        self.order = order;
+        self
+    }
+
+    /// These options with `layout`.
+    #[must_use]
+    pub fn with_layout(mut self, layout: Layout) -> Self {
+        self.layout = layout;
+        self
+    }
+
+    /// These options with the kind given instead of detected.
+    #[must_use]
+    pub fn with_kind(mut self, kind: KeyKind) -> Self {
+        self.kind = Some(kind);
+        self
+    }
+}
+
+/// An input that can be read in chunks, possibly in parallel and more than once.
+///
+/// Chunk boundaries are a property of the input (a file's blocks, a table's row
+/// groups), not of the machine. Positions name where each key was seen: any `u64` that
+/// increases along the input (a byte offset, or `2 * row + column`). "First appearance"
+/// is the smallest position; two different keys at the same position are ordered by
+/// key.
+pub trait KeySource: Sync {
+    /// The Arrow type of the identifier column.
+    fn column(&self) -> IdColumnType;
+
+    /// Number of chunks.
+    fn chunks(&self) -> usize;
+
+    /// Called before each read of the chunks, which may hold memory while it lasts.
+    ///
+    /// # Errors
+    ///
+    /// [`DictionaryError::Budget`] if that memory does not fit.
+    fn begin(&self) -> Result<(), DictionaryError> {
+        Ok(())
+    }
+
+    /// Called after each read of the chunks begun by [`begin`](Self::begin), whatever
+    /// its outcome: the memory it held can be given back.
+    fn end(&self) {}
+
+    /// Called once every chunk is read and its distinct keys are collected, before
+    /// their dictionary is built, with what the read found of them. Called once more,
+    /// with what holds whatever the keys ([`Collected::sure`]), when the build then fails
+    /// on its budget after `keys` gave figures that rest on the keys' hashes
+    /// ([`Collected::likely`]). When the budget did not hold the bitmap of integer keys
+    /// beside the chunks read, the keys are read again and counted without it, and
+    /// `keys` gives what they take in a budget that holds it: the build then ends in the
+    /// bitmap's refusal, unless an error from here ends it first. A key the bitmap
+    /// cannot hold ends the count: the keys are read once more, for the hashed form.
+    ///
+    /// # Errors
+    ///
+    /// Any error, which ends the build there.
+    fn collected(&self, keys: &Collected) -> Result<(), DictionaryError> {
+        let _ = keys;
+        Ok(())
+    }
+
+    /// Calls `f` with the position and the key of every identifier of chunk `chunk`, in
+    /// input order.
+    ///
+    /// It must not use [`everygraph_core::par`] itself: the chunk is already one task
+    /// of a parallel loop that holds a [`Worker`] while it runs, and a nested parallel
+    /// call would let this thread start another chunk meanwhile. (Should it happen,
+    /// [`Collector::worker`] does not wait for a worker the same thread holds: it asks
+    /// the budget for one more, or fails with [`DictionaryError::Budget`]; and a bitmap
+    /// that asks the workers for their room does not wait for the room of a worker the
+    /// same thread holds: its block may be refused.)
+    ///
+    /// # Errors
+    ///
+    /// The input could not be read, or `f` failed (its error is passed through).
+    fn read_chunk(
+        &self,
+        chunk: usize,
+        f: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError>;
+}
+
+/// Keys that did not fit the column's kind: invalid rows (`design/DECISIONS.md`,
+/// "Identifier columns"). They are left out of the dictionary; a look-up of one finds
+/// nothing. The reader reports them with their lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InvalidKeys {
+    /// How many were met.
+    pub count: u64,
+    /// The first ones by position (at most 16), with the key shortened to 64 bytes.
+    pub first: Vec<InvalidKey>,
+}
+
+/// One key that did not fit the column's kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvalidKey {
+    /// Where it was seen.
+    pub position: u64,
+    /// The key (its first 64 bytes, as text).
+    pub key: String,
+}
+
+impl InvalidKeys {
+    fn add(&mut self, position: u64, key: Key<'_>) {
+        self.count += 1;
+        let full = self.first.len() >= MAX_EXAMPLES;
+        if full && self.first.last().is_some_and(|l| l.position <= position) {
+            return;
+        }
+        let key = match key {
+            Key::Int(v) => v.to_string(),
+            Key::UInt(v) => v.to_string(),
+            Key::Bytes(b) => String::from_utf8_lossy(&b[..b.len().min(64)]).into_owned(),
+        };
+        let at = self.first.partition_point(|k| k.position <= position);
+        self.first.insert(at, InvalidKey { position, key });
+        self.first.truncate(MAX_EXAMPLES);
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.count += other.count;
+        self.first.extend(other.first.iter().cloned());
+        self.first
+            .sort_by(|a, b| (a.position, &a.key).cmp(&(b.position, &b.key)));
+        self.first.truncate(MAX_EXAMPLES);
+    }
+}
+
+/// What [`Worker::add`] did with a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// The key is in the dictionary.
+    Kept,
+    /// The key does not fit the column's kind: an invalid row, left out and counted.
+    Invalid,
+}
+
+/// A dictionary and what its build left out.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Built<'a, S> {
+    /// The dictionary.
+    pub dictionary: Dictionary<'a, S>,
+    /// The keys that were invalid rows.
+    pub invalid: InvalidKeys,
+}
+
+/// Builds the dictionary of `source`: chooses the key kind from the first
+/// [`SAMPLE_SIZE`](super::SAMPLE_SIZE) keys (unless the options give it), reads every
+/// chunk in parallel through a [`Collector`], and builds. A key that does not fit the
+/// kind is an invalid row, reported in [`Built::invalid`]. When two keys collide on
+/// their 128-bit hash or a part cannot be solved, the build is repeated with the next
+/// hash seed. The ids and the sections are the same at any thread count and any budget:
+/// the bitmap of dense integer keys is chosen from the keys alone, and a budget that
+/// cannot hold it is refused, never answered with the hashed form (DESIGN D14): once
+/// the keys are read again and counted, so that the source is told what the bitmap
+/// takes ([`KeySource::collected`]).
+///
+/// # Errors
+///
+/// [`DictionaryError::Budget`] when even the smallest working set does not fit the
+/// accountant's budget (a bitmap's names the most it takes for the keys counted),
+/// [`DictionaryError::TooManyNodes`] at 2^32 distinct keys,
+/// [`DictionaryError::NoHashFunction`] when every seed failed, and read, scratch and
+/// input errors.
+pub fn build_dictionary<'a, Sc: Scratch>(
+    source: &dyn KeySource,
+    options: &BuildOptions,
+    accountant: &'a dyn MemoryAccountant,
+    scratch: &'a Sc,
+) -> Result<Built<'a, Sc::Source>, DictionaryError> {
+    let column = source.column();
+    let (kind, sample_dense) = match options.kind {
+        Some(kind) if kind.fits_column(column) => (kind, true),
+        Some(_) => {
+            return Err(DictionaryError::Unsupported(
+                "the kind given does not fit the column",
+            ));
+        }
+        None => {
+            source.begin()?;
+            let detected = detect_from(source);
+            source.end();
+            detected?
+        }
+    };
+    let mut options = *options;
+    options.kind = Some(kind);
+    options.dense = options.dense && sample_dense;
+    // What the source was told of the keys collected, the seeds whose sketch disagreed
+    // with its sample, and the seeds whose build failed.
+    let mut told: Option<Collected> = None;
+    let (mut disagreed, mut failed) = (0, 0);
+    // The refusal of a bitmap that the budget did not hold while the keys were read.
+    let mut bitmap_refused = None;
+    loop {
+        let mut collector = Collector::new(column, kind, &options, accountant, scratch)?;
+        if bitmap_refused.is_some() {
+            collector.count();
+        }
+        match collect(source, &mut collector) {
+            Ok(()) => {}
+            // A key outside 0..2^32: the hashed form, which gives the same ids. One met
+            // in a count of the keys of a refused bitmap ends the bitmap in any budget:
+            // the keys are read once more, for the hashed form.
+            Err(DictionaryError::NotDense) if options.dense || collector.counts() => {
+                options.dense = false;
+                bitmap_refused = None;
+                continue;
+            }
+            // The budget does not hold the bitmap beside the blocks read. The keys are
+            // read again to count them, as those of a hashed form are but for the
+            // tables, which keep the sample alone, and in a set that makes no bitmap:
+            // a larger budget that holds the bitmap is then named from what they give.
+            Err(DictionaryError::Budget(e)) if told.is_none() && e.purpose == BITMAP => {
+                options.dense = false;
+                bitmap_refused = Some(e);
+                continue;
+            }
+            Err(e) => return Err(e),
+        }
+        let (read, hashed) = (collector.read(), collector.dense.is_none());
+        // The bitmap that was refused, which holds every key counted: their form, and
+        // what the set of them holds, when the budget held the tables that count it.
+        let refused = bitmap_refused.take().zip(collector.largest());
+        let counted = collector.counted();
+        let formed = |keys: Collected| match refused {
+            Some((_, largest)) => keys.in_bitmap(largest, counted),
+            None => keys,
+        };
+        let distinct = match collector.finish() {
+            Ok(distinct) => distinct,
+            // The sample did not fit: the source is told the keys read.
+            Err(e @ DictionaryError::Budget(_)) if told.is_none() && hashed => {
+                let read = formed(Collected::of_read(read, options.layout));
+                source.collected(&read)?;
+                return Err(replanned(source, Some(&read), e, accountant));
+            }
+            Err(e) => return Err(replanned(source, told.as_ref(), e, accountant)),
+        };
+        if let Some((refusal, largest)) = refused {
+            // A sketch that disagrees with its sample is not read again: the bitmap of
+            // a larger budget counts the keys itself.
+            let keys = distinct.collected();
+            let keys = formed(if keys.agrees { keys } else { keys.sure() });
+            drop(distinct);
+            source.collected(&keys)?;
+            // A source that takes what it is told leaves the bitmap's refusal, which
+            // names what the bitmap takes: at the most, when it was not counted.
+            let most = counted.map_or_else(
+                || DenseBits::bytes_at_most(keys.keys, largest),
+                |set| set.filled,
+            );
+            let most = InsufficientBudget::new(BITMAP, most, refusal.available);
+            let refusal = DictionaryError::Budget(refusal);
+            return Err(match replanned(source, Some(&keys), refusal, accountant) {
+                DictionaryError::Budget(e) if e.purpose == BITMAP => DictionaryError::Budget(most),
+                told => told,
+            });
+        }
+        if told.is_none() {
+            let collected = distinct.collected();
+            let collected = if disagreed == SKETCH_SEEDS {
+                collected.sure()
+            } else if collected.agrees {
+                collected
+            } else {
+                // Keys chosen against this seed's hash: read again with the next one;
+                // after `SKETCH_SEEDS` such seeds, planned from every key read and
+                // built with a seed none of them is.
+                disagreed += 1;
+                options.hash_seed = options.hash_seed.wrapping_add(1);
+                continue;
+            };
+            source.collected(&collected)?;
+            told = Some(collected);
+        }
+        let invalid = distinct.invalid().clone();
+        match distinct.build() {
+            Ok(dictionary) => {
+                return Ok(Built {
+                    dictionary,
+                    invalid,
+                });
+            }
+            Err(
+                DictionaryError::HashCollision
+                | DictionaryError::Unsolvable
+                | DictionaryError::Uneven,
+            ) => {
+                failed += 1;
+                if failed == MAX_SEEDS {
+                    return Err(DictionaryError::NoHashFunction { seeds: failed });
+                }
+                options.hash_seed = options.hash_seed.wrapping_add(1);
+            }
+            Err(e) => return Err(replanned(source, told.as_ref(), e, accountant)),
+        }
+    }
+}
+
+/// The kind of the column, from its first keys, and whether those keys allow the
+/// bitmap (integers in `0..2^32`). The keys are looked at as they are read, not kept.
+fn detect_from(source: &dyn KeySource) -> Result<(KeyKind, bool), DictionaryError> {
+    let column = source.column();
+    let mut detector = Detector::new(column);
+    // Whether every key that is an integer is in `0..2^32`.
+    let mut dense = true;
+    for chunk in 0..source.chunks() {
+        let r = source.read_chunk(chunk, &mut |_, key| {
+            if detector.is_full() {
+                return Err(DictionaryError::NotDense);
+            }
+            detector.add(key);
+            let mut buf = [0_u8; MAX_FIXED_WIDTH];
+            dense &= KeyKind::Integers
+                .normalize(column, key, &mut buf)
+                .is_none_or(|n| dense_index(column, n).is_some());
+            Ok(())
+        });
+        match r {
+            Ok(()) => {}
+            Err(DictionaryError::NotDense) if detector.is_full() => break,
+            Err(e) => return Err(e),
+        }
+    }
+    let kind = detector.kind();
+    Ok((kind, dense && kind == KeyKind::Integers))
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn refused(accountant: &dyn MemoryAccountant) -> DictionaryError {
+    DictionaryError::Budget(InsufficientBudget::new(
+        DISTINCT_KEYS,
+        1 << 16,
+        accountant.available(),
+    ))
+}
+
+/// Bytes a piece of [`for_each_record_chunk`] holds at most, but for one record.
+pub(crate) const READ_PIECE: usize = 1 << 20;
+
+/// Reads `source` in pieces of records of `record` bytes (as many as `most` bytes hold,
+/// at least one) and calls `f` with each piece's first record index and bytes: from the
+/// source's own memory when it holds its bytes there, else through a buffer of one
+/// piece, reserved against `accountant` while it reads.
+pub(crate) fn for_each_record_chunk(
+    source: &dyn ByteSource,
+    record: usize,
+    most: usize,
+    accountant: &dyn MemoryAccountant,
+    mut f: impl FnMut(u64, &[u8]) -> Result<(), DictionaryError>,
+) -> Result<(), DictionaryError> {
+    let record = record.max(1);
+    let total = source.len() / widen(record);
+    let per_read = index(total.min(widen((most / record).max(1))));
+    let held = source.as_slice();
+    let buffer = if held.is_some() { 0 } else { per_read * record };
+    let _buffer = Reservation::new(accountant, "id dictionary read buffer", widen(buffer))?;
+    let mut buf = filled(accountant.pages(), buffer, 0_u8)?;
+    let mut i = 0_u64;
+    while i < total {
+        let count = index((total - i).min(widen(per_read)));
+        let (at, len) = (i * widen(record), count * record);
+        let bytes = match held {
+            Some(all) => &all[index(at)..index(at) + len],
+            None => {
+                source.read_at(at, &mut buf[..len])?;
+                &buf[..len]
+            }
+        };
+        f(i, bytes)?;
+        i += widen(count);
+    }
+    Ok(())
+}
