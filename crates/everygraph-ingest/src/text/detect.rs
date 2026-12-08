@@ -92,13 +92,18 @@ pub(super) fn detect(
     .into_iter()
     .flatten()
     .chain(&options.extra)
-    .any(|c| matches!(c, ColumnSelector::Name(_)));
+    .filter_map(|c| match c {
+        ColumnSelector::Name(name) => Some(name.as_str()),
+        ColumnSelector::Index(_) => None,
+    })
+    .collect::<Vec<_>>();
     let has_header = !content.is_empty()
         && match options.header {
             Header::Present => true,
             Header::Absent => false,
             Header::Auto => {
-                looks_like_header(&content, byte) || (named && names_columns(content[0].1, byte))
+                looks_like_header(&content, byte)
+                    || (!named.is_empty() && names_columns(content[0].1, byte, &named))
             }
         };
     let (header, data_start, lines_before, rows) = if has_header {
@@ -226,11 +231,11 @@ fn looks_like_header(content: &[(usize, &[u8])], delimiter: Option<u8>) -> bool 
     known || (!digit(first) && content.len() > 1 && content[1..].iter().all(|(_, l)| digit(l)))
 }
 
-/// Whether the first line can name columns asked for by name: it has a field that is
-/// not a number. A first line of numbers is data, as in a file with no header; a line
-/// of text may be either, and is taken as a header so that a name it lacks is refused
-/// with the names it has.
-fn names_columns(first: &[u8], delimiter: Option<u8>) -> bool {
+/// Whether the first line names the columns `named` asks for: its fields are exactly
+/// the names asked, or one of them is not a number. Any other first line of numbers is
+/// data, as in a file with no header; a line of text may be either, and is taken as a
+/// header so that a name it lacks is refused with the names it has.
+fn names_columns(first: &[u8], delimiter: Option<u8>, named: &[&str]) -> bool {
     let number = |field: &[u8]| {
         let hex = field
             .strip_prefix(b"0x")
@@ -238,9 +243,12 @@ fn names_columns(first: &[u8], delimiter: Option<u8>) -> bool {
             .is_some_and(|h| !h.is_empty() && h.iter().all(u8::is_ascii_hexdigit));
         hex || std::str::from_utf8(field).is_ok_and(|t| t.trim().parse::<f64>().is_ok())
     };
-    let mut text = false;
-    fields(first, delimiter, |f| text |= !number(f.value(first)));
-    text
+    let mut values = Vec::new();
+    fields(first, delimiter, |f| values.push(f.value(first)));
+    let same = |v: &[u8], name: &str| v.eq_ignore_ascii_case(name.as_bytes());
+    let exactly = named.iter().all(|n| values.iter().any(|v| same(v, n)))
+        && values.iter().all(|v| named.iter().any(|n| same(v, n)));
+    exactly || values.iter().any(|v| !number(v))
 }
 
 fn resolve(column: &ColumnSelector, header: Option<&[String]>) -> Result<usize, TextError> {

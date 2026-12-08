@@ -148,19 +148,22 @@ fn phase_detail(output: &Table) -> String {
 /// The call of `args` on `machine`: [`main`], with the machine as an argument. A signal
 /// stops it from the start (C-7): see [`watch`].
 fn execute(args: &Args, machine: &Machine) -> Result<u8, Failure> {
-    let at = Shared::default();
+    let at = Watched {
+        at: Shared::default(),
+        stop: Arc::new(Stop::of(args)),
+    };
     let watch =
-        watch(args, &at).map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
+        watch(&at).map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
     let done = call_of(args, machine, &at);
     match (done, watch.end()) {
-        // The signal came while the result was kept: it is whole, and the run ends there.
+        // The signal came while the rows were printed: they are cut short.
         (Ok(_), Some(reason)) => Ok(reason.status()),
         (done, _) => done,
     }
 }
 
 /// The call of `args` on `machine`, its stage told to `at`.
-fn call_of(args: &Args, machine: &Machine, at: &Shared) -> Result<u8, Failure> {
+fn call_of(args: &Args, machine: &Machine, at: &Watched) -> Result<u8, Failure> {
     let started = (Instant::now(), everygraph_io::now_ns());
     let common = &args.common;
     if let (Some(out), false) = (&common.out, args.dry_run) {
@@ -315,7 +318,7 @@ fn planned<T>(
 fn carry_out(
     call: Opened<'_, '_>,
     args: &Args,
-    (limits, at): (Limits, &Shared),
+    (limits, at): (Limits, &Watched),
     (started, started_at): (Instant, Option<i64>),
 ) -> Result<u8, Failure> {
     let Opened {
@@ -333,7 +336,7 @@ fn carry_out(
     let common = &args.common;
     let corrupt = |e: DictionaryError| failure::corrupt(&args.graph, &e);
     let integers = nodes.dictionary().kind() == KeyKind::Integers;
-    lock(at).integers = Some(integers);
+    lock(&at.at).integers = Some(integers);
     if args.dry_run {
         return Ok(dry_run(&plan, args, integers));
     }
@@ -386,7 +389,7 @@ fn carry_out(
         }
         if plan.stored() {
             // A signal waits until the result is whole in the file, or not in it.
-            lock(at).stage = Stage::Keep;
+            lock(&at.at).stage = Stage::Keep;
             match everygraph_host::keep(file, op, &output, started_at, &grant.memory()) {
                 Ok(()) => stored_in = Some(args.graph.display().to_string()),
                 Err(why) => {
@@ -397,25 +400,35 @@ fn carry_out(
             }
         }
     }
-    lock(at).stage = if common.out.is_some() {
-        Stage::Output {
-            kept: stored_in.is_some(),
-        }
-    } else {
-        Stage::Print
-    };
+    // A signal that came while the result was kept stops the call here, before any
+    // output: the stop block says the result is kept.
+    let kept = stored_in.is_some();
+    if let Some(reason) = at.advance(Stage::Output {
+        kept,
+        written: false,
+    }) {
+        return Ok(reason.status());
+    }
     // The rows are held once the run has given back its grant: the plan counts them in
     // the stage after the run.
     drop(grant);
     let shown = shown(&output, args, (memory, limits))?;
     if let Some(out) = &common.out {
         let bytes = table::write_result(out, nodes, (memory, limits), &output, &corrupt)?;
-        lock(at).stage = Stage::Print;
+        if let Some(reason) = at.advance(Stage::Output {
+            kept,
+            written: true,
+        }) {
+            return Ok(reason.status());
+        }
         stored_in = Some(out.display().to_string());
         if !common.json {
             let rows = counted(u64::from(file.graph().nodes()), "row", "rows");
             progress::made(out, &[size(bytes), rows], started.elapsed().as_secs_f64());
         }
+    }
+    if let Some(reason) = at.advance(Stage::Print) {
+        return Ok(reason.status());
     }
     let stdout = crate::render::stdout();
     if common.json {
@@ -464,20 +477,20 @@ enum Stage {
     Run,
     /// The result is being kept in the graph file.
     Keep,
-    /// The result is kept in the graph file, or is not to be, and is written to
-    /// `--out`.
-    Output { kept: bool },
-    /// The result is printed, or is written: what is left is output, which a stop cuts
-    /// short.
+    /// The result is `kept` in the graph file, or is not to be; it is to be printed, or
+    /// written to `--out`, which is `written` once whole.
+    Output { kept: bool, written: bool },
+    /// The result is being printed: a stop cuts it short.
     Print,
 }
 
-/// What the watch of a call knows of it: its stage, and whether the graph's identifiers
-/// are integers, once the graph is open.
+/// What the watch of a call knows of it: its stage, whether the graph's identifiers are
+/// integers, once the graph is open, and whether its stop block was printed.
 #[derive(Debug, Default)]
 struct At {
     stage: Stage,
     integers: Option<bool>,
+    stopped: bool,
 }
 
 type Shared = Arc<Mutex<At>>;
@@ -486,49 +499,96 @@ fn lock(at: &Shared) -> std::sync::MutexGuard<'_, At> {
     at.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Watches for a signal while the call of `args` runs, from its start: on one, prints
-/// the stop block of § 5.4 (and with `--json` the stop document) and ends the process
-/// with its status. Until the result is kept the graph file is as it was; while it is
-/// kept the signal waits; once it is kept, a stop while `--out` is written leaves only
-/// `FILE.partial`, and one once the rows are printed or written cuts the output short,
-/// with no block.
-fn watch(args: &Args, at: &Shared) -> io::Result<stop::Watch> {
-    let at = Arc::clone(at);
-    let name = args.asked.name;
-    let shown = |p: &Path| {
-        p.file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-    };
-    let file = shown(&args.graph);
-    let out = args.common.out.clone();
-    let asked = args.asked.clone();
-    let command = stop::typed();
-    let graph = native::canonical(&args.graph).display().to_string();
-    let job = native::job_id(&["run", &graph, &command]);
-    let json = args.common.json;
-    let style = crate::render::stderr();
-    stop::Watch::start(move |reason| {
-        let At { stage, integers } = *lock(&at);
-        let (during, kept) = match (stage, &out) {
-            (Stage::Keep, _) => return stop::Act::Wait,
-            (Stage::Print, _) => return stop::Act::End,
-            (Stage::Output { kept }, _) => ("writing", kept),
-            (Stage::Run, _) => (name, false),
+/// A call as its watch and the call itself see it: where it is, and how it stops.
+struct Watched {
+    at: Shared,
+    stop: Arc<Stop>,
+}
+
+impl Watched {
+    /// The call goes on to `next`, unless a signal came: then the stop block of the
+    /// stage it came in is printed (once, by the call or by its watch), and its reason
+    /// is returned. The stage `Output` is entered before the check, so that a signal
+    /// that waited for the result to be kept says that it is.
+    fn advance(&self, next: Stage) -> Option<stop::Reason> {
+        let mut at = lock(&self.at);
+        if next != Stage::Print {
+            at.stage = next;
+        }
+        let reason = stop::requested()?;
+        if !at.stopped {
+            at.stopped = true;
+            self.stop.block(&at, reason);
+        }
+        Some(reason)
+    }
+}
+
+/// What the stop block of a call of `args` says (§ 5.4).
+struct Stop {
+    name: &'static str,
+    graph: PathBuf,
+    out: Option<PathBuf>,
+    asked: ParsedCall,
+    memory: Option<String>,
+    command: String,
+    job: String,
+    json: bool,
+}
+
+impl Stop {
+    fn of(args: &Args) -> Self {
+        let command = stop::typed();
+        let canonical = native::canonical(&args.graph).display().to_string();
+        let memory = args.common.memory.as_ref();
+        Self {
+            name: args.asked.name,
+            graph: args.graph.clone(),
+            out: args.common.out.clone(),
+            asked: args.asked.clone(),
+            // A budget from the environment is the environment's in Python too.
+            memory: memory
+                .filter(|m| m.origin == Origin::Argument)
+                .map(|m| m.text.clone()),
+            job: native::job_id(&["run", &canonical, &command]),
+            command,
+            json: args.common.json,
+        }
+    }
+
+    /// Prints the stop block of a call that `at` describes, stopped for `reason`, and
+    /// with `--json` the stop document.
+    fn block(&self, at: &At, reason: stop::Reason) {
+        let name = self.name;
+        let file = |p: &Path| {
+            p.file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
         };
-        let partial = out
-            .as_ref()
+        let graph = file(&self.graph);
+        let (during, kept, written) = match at.stage {
+            Stage::Output { kept, written } => ("writing", kept, written),
+            _ => (name, false, false),
+        };
+        let partial = (self.out.as_ref())
             .map(|o| PathBuf::from(format!("{}.partial", o.display())))
             .filter(|p| p.exists())
             .map(|p| crate::ingest::shown(&p));
-        let written = match (&out, stage) {
-            (Some(out), Stage::Output { kept: true }) => {
-                format!("{name} kept in {file}; no {} yet", shown(out))
+        let mut made = Vec::new();
+        let mut words = Vec::new();
+        if kept {
+            made.push(crate::ingest::shown(&self.graph));
+            words.push(format!("{name} kept in {graph}"));
+        }
+        match &self.out {
+            Some(out) if written => {
+                made.push(crate::ingest::shown(out));
+                words.push(format!("{} written", file(out)));
             }
-            (Some(out), Stage::Output { kept: false }) => {
-                format!("nothing: there is no {} yet", shown(out))
-            }
-            _ => format!("nothing: {file} is unchanged"),
-        };
+            Some(out) if kept => words.push(format!("no {} yet", file(out))),
+            Some(out) => words.push(format!("nothing: there is no {} yet", file(out))),
+            None if !kept => words.push(format!("nothing: {graph} is unchanged")),
+            None => {}
+        }
         let stopped = json!({
             "reason": reason.name(),
             "during": during,
@@ -537,11 +597,56 @@ fn watch(args: &Args, at: &Shared) -> io::Result<stop::Watch> {
             "dropped": [during],
             "scratch": null,
             "partial": partial,
-            "written": [],
-            "resume": {"python": python_call(&asked, integers), "command": command},
+            "written": made,
+            "resume": {"python": self.python(at.integers), "command": self.command},
             "discard": partial.iter().collect::<Vec<_>>(),
         });
-        stop::report(&stopped, &written, (name, &job), json, style);
+        let style = crate::render::stderr();
+        stop::report(
+            &stopped,
+            &words.join("; "),
+            (name, &self.job),
+            self.json,
+            style,
+        );
+    }
+
+    /// The call in Python: [`python_call`], with the budget given.
+    fn python(&self, integers: Option<bool>) -> String {
+        let call = python_call(&self.asked, integers);
+        match &self.memory {
+            Some(memory) => {
+                let given = if call.ends_with("()") { "" } else { ", " };
+                format!(
+                    "{}{given}memory={})",
+                    &call[..call.len() - 1],
+                    json!(memory)
+                )
+            }
+            None => call,
+        }
+    }
+}
+
+/// Watches for a signal while the call `at` runs, from its start: on one, prints the
+/// stop block of § 5.4 (and with `--json` the stop document) and ends the process with
+/// its status. Until the result is kept the graph file is as it was; while it is kept
+/// the signal waits, and the call stops once it is kept ([`Watched::advance`]); a stop
+/// while `--out` is written leaves only `FILE.partial`; one while the rows are printed
+/// cuts them short, with no block.
+fn watch(at: &Watched) -> io::Result<stop::Watch> {
+    let (at, stop) = (Arc::clone(&at.at), Arc::clone(&at.stop));
+    stop::Watch::start(move |reason| {
+        let mut at = lock(&at);
+        match at.stage {
+            Stage::Keep => return stop::Act::Wait,
+            Stage::Print => return stop::Act::End,
+            Stage::Run | Stage::Output { .. } => {}
+        }
+        if !at.stopped {
+            at.stopped = true;
+            stop.block(&at, reason);
+        }
         stop::Act::End
     })
 }
@@ -560,13 +665,13 @@ fn typed_node(text: &str, integers: bool) -> Value {
 }
 
 /// The Python call that `asked` makes, as the stop block's `resume` writes it (§ 5.4):
-/// its nodes, typed as the graph's identifiers (`integers`; a number where it is not
-/// known yet), then each option given, by name.
+/// its nodes, typed as the graph's identifiers (`integers`; as typed, text, before the
+/// graph is open), then each option given, by name.
 fn python_call(asked: &ParsedCall, integers: Option<bool>) -> String {
     let mut given: Vec<String> = asked
         .nodes
         .iter()
-        .map(|(_, text)| typed_node(text, integers.unwrap_or(true)).to_string())
+        .map(|(_, text)| typed_node(text, integers.unwrap_or(false)).to_string())
         .collect();
     for (name, value) in &asked.given {
         let value = match value {

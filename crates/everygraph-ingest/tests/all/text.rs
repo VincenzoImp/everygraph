@@ -586,8 +586,9 @@ fn columns_that_do_not_exist() {
         Err(TextError::NoHeader { .. })
     ));
     // Under `Header::Auto` a name asked for does not make a first line of numbers a
-    // header: it is data. A first line with text can be a header, and is taken as one:
-    // a name it lacks is refused with the names it has.
+    // header: it is data, unless it holds every name asked. A first line with text can
+    // be a header, and is taken as one: a name it lacks is refused with the names it has.
+    // A line whose fields are exactly the names asked (`2020,2021`) is a header.
     for (text, name, header) in [
         (&b"1 2 5\n2 3 6\n"[..], "w", false),
         (b"1 2 5\n2 3 6\n", "2", false),
@@ -614,6 +615,12 @@ fn columns_that_do_not_exist() {
             );
         }
     }
+    let years = TextOptions {
+        source: Some("2020".into()),
+        target: Some("2021".into()),
+        ..TextOptions::default()
+    };
+    assert!(open(b"2020,2021\n1,2\n", years).is_ok());
     let beyond = TextOptions {
         weight: Some(2.into()),
         ..TextOptions::default()

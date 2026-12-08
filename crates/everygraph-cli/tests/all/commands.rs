@@ -1994,13 +1994,143 @@ fn an_interrupted_run_stops_cleanly_and_keeps_nothing() {
         assert_eq!(doc["stopped"]["kept"], serde_json::json!([]));
         // The whole call, on both surfaces.
         let resume = &doc["stopped"]["resume"];
-        assert_eq!(resume["python"], "g.pagerank(max_iter=100000000, tol=0.0)");
+        assert_eq!(
+            resume["python"],
+            r#"g.pagerank(max_iter=100000000, tol=0.0, memory="1GB")"#
+        );
         assert_eq!(
             resume["command"],
             "everygraph run pagerank g.eg --max-iter 100000000 --tol 0 --memory 1GB --json"
         );
         assert_eq!(std::fs::read(dir.join("g.eg")).unwrap(), before);
     }
+}
+
+/// Starts the command in `dir` with `args`, its standard streams piped.
+#[cfg(unix)]
+fn spawn(dir: &Path, args: &[&str]) -> std::process::Child {
+    use std::process::Stdio;
+    Command::new(env!("CARGO_BIN_EXE_everygraph"))
+        .current_dir(dir)
+        .args(args)
+        .env_remove("EVERYGRAPH_MEMORY")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// Sends SIGINT to `child`.
+#[cfg(unix)]
+fn interrupt(child: &std::process::Child) {
+    let kill = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status();
+    assert!(kill.unwrap().success());
+}
+
+/// Makes a named pipe at `path`.
+#[cfg(unix)]
+fn fifo(path: &Path) {
+    let made = Command::new("mkfifo").arg(path).status();
+    assert!(made.unwrap().success());
+}
+
+/// C-7 and § 5.4 at each stage of `run` and `explain` that waits on a file, held there
+/// by a named pipe: opening the graph (also for a dry run and `explain`), and writing
+/// `--out` once the result is kept; and the rows printed into a pipe nobody reads,
+/// which a stop cuts short with no block. Each stop exits with 130.
+#[cfg(unix)]
+#[test]
+fn a_run_stops_at_each_stage_with_its_block() {
+    use std::io::Read;
+    let dir = dir("commands", "stages");
+
+    // Opening the graph, which waits for a writer of the pipe: nothing is changed. Linux
+    // says where a process waits.
+    #[cfg(target_os = "linux")]
+    for args in [
+        &["run", "pagerank", "f.eg", "--json"][..],
+        &["run", "pagerank", "f.eg", "--dry-run", "--json"],
+        &["explain", "pagerank", "f.eg", "--json"],
+    ] {
+        if !dir.join("f.eg").exists() {
+            fifo(&dir.join("f.eg"));
+        }
+        let child = spawn(&dir, args);
+        let wchan = format!("/proc/{}/wchan", child.id());
+        let opening = (0..10_000_000).find(|_| {
+            std::thread::yield_now();
+            std::fs::read_to_string(&wchan).is_ok_and(|w| w == "wait_for_partner")
+        });
+        assert!(opening.is_some(), "{args:?} never waited to open the graph");
+        interrupt(&child);
+        let out = child.wait_with_output().unwrap();
+        let text = stderr(&out);
+        assert_eq!(out.status.code(), Some(130), "{args:?}: {text}");
+        assert!(
+            text.contains("Stopped at your request, during pagerank.\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("  written   nothing: f.eg is unchanged\n"),
+            "{text}"
+        );
+        let doc = document(&out);
+        schema::check("stop", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
+        assert_eq!(doc["stopped"]["written"], serde_json::json!([]));
+    }
+
+    // A path of 30,000 nodes: its rows are far more than a pipe holds.
+    let path: String = (0..30_000).map(|i| format!("{i} {}\n", i + 1)).collect();
+    std::fs::write(dir.join("p.txt"), path).unwrap();
+    let out = run(&dir, &["ingest", "p.txt"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+
+    // Writing --out, once the result is kept: the block says so, and names the
+    // partial file to delete.
+    fifo(&dir.join("rows.csv.partial"));
+    let args = ["run", "components", "p.eg", "--out", "rows.csv", "--json"];
+    let child = spawn(&dir, &args);
+    // Returns once the command has opened the partial file to write it; it then waits
+    // for room in the pipe.
+    let reader = std::fs::File::open(dir.join("rows.csv.partial")).unwrap();
+    interrupt(&child);
+    let out = child.wait_with_output().unwrap();
+    drop(reader);
+    let text = stderr(&out);
+    assert_eq!(out.status.code(), Some(130), "{text}");
+    for line in [
+        "Stopped at your request, during writing.\n",
+        "  kept      components\n",
+        "  written   components kept in p.eg; no rows.csv yet\n",
+        "  discard:   delete rows.csv.partial\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    let doc = document(&out);
+    schema::check("stop", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
+    assert_eq!(doc["stopped"]["written"], serde_json::json!(["p.eg"]));
+    assert_eq!(doc["stopped"]["partial"], "rows.csv.partial");
+    std::fs::remove_file(dir.join("rows.csv.partial")).unwrap();
+    // The result is kept: the next run is served from the file.
+    let out = run(&dir, &["run", "components", "p.eg", "--json", "--top", "1"]);
+    assert_eq!(document(&out)["cached"], true);
+
+    // Printing the rows into a pipe nobody reads: they are cut short, with no block.
+    let mut child = spawn(&dir, &["run", "components", "p.eg"]);
+    let mut first = [0_u8; 1];
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut first)
+        .unwrap();
+    interrupt(&child);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("Stopped"), "{}", stderr(&out));
 }
 
 /// A run whose counted work reaches `B_PLAN` prints its plan block and then its phase
