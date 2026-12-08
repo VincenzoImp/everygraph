@@ -71,7 +71,7 @@ labels: type:feature, area:ingest, P0, risk:high, size:L
 - `Layout` header names: moved to {{#f2-52-ingest-buffers-reserved}} (2026-12-08)
 - [x] The zstd frame walk stops a frame once it has what the sample needs (`out + least >= upto` and `most >= window`), instead of reading every frame to its end; one large frame is not walked twice per open (review of PR #780) (PR #788)
 - [x] A test where the first thread out of `give_room` keeps its workers until the other returns, so the stall `Pool::waits_ended` prevents is covered (check of PR #780) (PR #788)
-- Under a container limit, `--memory` equal to the limit: moved to {{#f2-42-planner-evidence}} (2026-12-08)
+- Under a container limit, `--memory` equal to the limit: moved to {{#f2-58-default-budget-holds}} (2026-12-08)
 - The disk checks of P-5 for the build: moved to {{#f2-06-ingest-product}} (2026-12-06)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-04-source-seal}}

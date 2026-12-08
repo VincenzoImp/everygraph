@@ -521,7 +521,7 @@ Rules for the lines:
   **reserve** for the memory that no ledger counts. A plan's `peak` and its smallest
   budget include the reserve, so a run at its smallest budget fits under a hard limit
   equal to the budget (Linux `MemoryMax`). The reserve of a call on `t` threads that
-  maps `m` bytes of files and holds `l` bytes in its ledger is
+  holds `m` bytes of files through the system and `l` bytes in its ledger is
   `16 MiB + t × 2 MiB + (m + l) / 511 + m / 435`:
   - *16 MiB, the process.* The runtime's data, the main thread's stack, the
     allocator's first arena and the kernel's memory for the process. A process holds
@@ -575,6 +575,15 @@ Rules for the lines:
     budget held 24.0 MB of it beside 25.0 MB of page tables, and was killed at the
     smallest budget of its plan in 12 runs of 12 while the reserve counted the page
     tables alone.
+  - *What `m` is.* For the page tables, the bytes of files that the plan maps. For the
+    index, the bytes of files that the plan reads through the page cache, mapped or
+    buffered. A part that the plan reads direct counts in neither, and a build counts
+    its own files with the same function (ADR 0035). Today the planner counts the whole
+    graph file in every regime, and a build counts none of its files
+    (`f2-57-reserve-counts-what-the-plan-holds`).
+  - *What gets no term.* Everything else the system holds for the process. The 16 MiB
+    and the 2 MiB a thread are its margin, checked as a whole. A term needs the three
+    conditions of ADR 0035.
 
   Measured on the validation matrix's runner subset under `MemoryMax` = budget
   (exploratory; rows in `bench/results/matrix/exploratory/`, files
@@ -610,6 +619,28 @@ Rules for the lines:
   its threads' and page tables' part with its plan while it runs. A build (`eg.read`)
   claims nothing, so its threads' part is not held in the process's ledger: beside a
   call, the two share the call's part.
+
+  **What holds, and where it is verified** (ADR 0035). The promise is two statements.
+  - *Everywhere:* the engine's own memory stays within the budget less the reserve, and
+    a refusal names the smallest budget. The counting allocator's tests check it on
+    every platform.
+  - *On the systems of this table:* the process, as the system counts it, stays within
+    the budget.
+
+  | System | What holds for the process | Kind | Evidence (exploratory; rows under `bench/results/matrix/exploratory/`) |
+  |---|---|---|---|
+  | Linux on x86-64, kernel 6.12, cgroup v2, pages of 4 KiB, ext4; the process alone in a control group whose hard limit is the budget | No OOM kill at a budget that a plan names | enforced | This host: the no-OOM suite (`crates/everygraph-memtest/tests/cgroup.rs`); `20261201T095800Z-runner-reserve-host-linux-x86_64` (10 graphs, 1 to 16 threads); com-friendster, a file of 10.7 GB read cold, at its smallest budget (PR #846) |
+  | Linux on the GitHub runners `ubuntu-24.04` (x86-64) and `ubuntu-24.04-arm`, kernel 7.0, cgroup v2, pages of 4 KiB; the same limit | The same | enforced | `20261201T103000Z-runner-reserve-ubuntu-24.04` and `-ubuntu-24.04-arm`: 10 small graphs, 1 to 4 threads, no file read cold; the file system is not recorded |
+  | Windows Server 2025 (`windows-latest`); a job object whose memory limit is the budget | The peak commit charge within the budget, and no commit refused | enforced, in the matrix | `20261201T103000Z-runner-reserve-windows-latest` (10 small graphs, 1 to 4 threads, before the job object); matrix run 47655792111 (with it) |
+  | macOS on arm64, Darwin 25.6, pages of 16 KiB (`macos-latest`) | The peak footprint within the budget; nothing enforces it | measured | `20261206T152248Z-runner-footprint-macos-latest`: 3 small graphs, 1 and 3 threads. The footprint beyond the ledger, 2 to 22 MiB, has no cause yet (`f2-21-cgroup-monitor`) |
+  | Any other Linux system under a hard limit: another kernel, file system or page size, cgroup v1 | The same reserve. The monitor stops a run that holds more than its reserve outside the ledger, with a refusal that names a budget (not built: `f2-21-cgroup-monitor`) | watched | None |
+  | A control group or a job shared with other processes; the engine inside Python or another program; a system that reports no memory figure | Nothing about the process: the first statement alone | the engine only | — |
+
+  A system enters an enforced or a measured row only by a green run of the validation
+  matrix on it, named in its row. A run's record names its system: the kernel, the file
+  systems of the data and of the scratch, the page size and the limit
+  (`f2-48-reports-say-what-ran`). What no row covers is the list of ADR 0035,
+  decision 10.
 
 A dry run prints the same blocks, then what would happen instead of doing it. All of it
 is on standard output, because the plan is the result of a dry run (§ 2.1):

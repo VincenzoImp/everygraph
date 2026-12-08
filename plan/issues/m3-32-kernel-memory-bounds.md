@@ -6,7 +6,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 **Goal.** Every byte a kernel holds that grows with the graph is reserved, and each registry entry's counted memory is a bound that the planner can admit against, so the planner neither lets a run exceed its budget nor refuses a budget that would work. The checks of every bound as a whole (tightness, witnesses, mutants) are {{#f2-51-bounds-audited}}'s (2026-12-08).
 
 **Context**
-- *Allocations outside the budget:* BFS's `levels` (8 B a level, O(n) on a path), `decode_all`'s pieces, the edge-map task lists, and the stack of every thread `par::with_threads` starts.
+- *Allocations outside the budget:* BFS's `levels` (8 B a level, O(n) on a path), `decode_all`'s pieces, and the edge-map task lists. A thread's stack is in the reserve's part of a thread (`docs/ux-contract.md` P-21), not a holder.
 - *Loose bounds:* on lj and orkut at 16 threads, runs reserve 0.65–0.66 of the bound for components and 0.59–0.67 for k-core (PR #249 corpus). A budget between the need and the bound is refused.
 - *No bound:* strong components hold the (node, source) pairs their searches find, up to nodes × sources (`crates/everygraph-kernels/src/scc.rs`; cliff C14). Their plan says it is not a bound (`Plan::bounded`); the refusal names no smallest budget (PR #305).
 - After {{#f1-01-engine-registry}}, these bounds are the counted work of each registry entry (state bytes per node and per entry per holder).
@@ -15,11 +15,11 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 
 **Scope**
 - [ ] `Cost::lists` counts `readers` with an in-lists factor no plan reads (only `streamed` reads it, and a call with in-lists never streams): drop the factor or stream such calls (review of PR #816)
-- [ ] Reserve, or remove, each allocation above; a pool's thread stacks counted once per pool.
+- [ ] Reserve, or remove, each allocation above.
 - [x] `components::number` in memory that does not grow with the component count (PR #596: `components.rs::number` writes the roots and the size counts into the numbers' array; its holder is exact, `exact_holders_equal_what_runs_reserve`).
 - [x] k-core's buckets and frontiers bounded by what they hold together, not each by every node (PRs #595, #662 and #706: `kcore/entry.rs` has one exact holder, "degrees, cores, frontier and buckets", `8n + (Buckets::NODE_SETS + 3) · node_set`).
 - [ ] Strong components bounded: the pairs a round can hold, or a round cut to what the budget leaves, so their plan is bounded, the refusal names a smallest budget, and that budget runs.
-- [ ] `SegVec` reserves its segment table (40 B an entry, room for 4 at the first push: 160 B a kept `SegVec`, outside the ledger today; found in the check of PR #706: about 1 KB of k-core's heap above its budget), and the scratch pool `Mutex<Vec<W>>` of `edge_map` is reserved or bounded
+- [ ] The scratch pool `Mutex<Vec<W>>` of `edge_map` is reserved or bounded: it grows with the threads
 - [ ] Triangles on a directed graph (the projection and `use_direction=True`): the bound charges 4 or 5 bytes per out-entry, but the forward entries are pairs, so on a fully reciprocal graph it is up to 2× the use (review of PR #638, NIT 7). Tighten it from a count known before the run, or state it in the entry's doc (moved from {{#f2-29-tight-registry-bounds}}, closed with this box open).
 - [ ] Triangles' oriented lists, k-core's long lists and strong components' pairs get a checkpoint in their registry entries, and the planner's own holders (`partial values`, `read buffers`, `page rounding`) get a `least` for `explain` ({{#f1-36-planner-v2-leftovers}}, leftover 5b; first given to {{#f2-29-tight-registry-bounds}}, closed)
 

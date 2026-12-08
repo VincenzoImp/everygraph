@@ -32,4 +32,4 @@ labels: type:feature, area:launch, P0, risk:medium, size:M
 
 **Design reference.** `docs/api-sketch.md` (every public name, not frozen) and `docs/ux-contract.md` (the `info` document); `design/preview/style/web.html` (README header); the decision on how a pre-release file is marked is recorded in `design/DECISIONS.md`.
 
-**Depends on** {{#f1-12-close}}, {{#f2-06-ingest-product}}, {{#f2-07-expose-kernels}}, {{#f2-56-queries-and-views-exposed}}, {{#f2-14-planner-adaptation}}, {{#f2-15-frontier-out-of-core}}, {{#m3-10-no-oom-ci}}, {{#m3-11-determinism-ci}}, {{#m3-16-metamorphic-oracle}}, {{#m6-02-wheels}}, {{#f2-13-small-untracked-slopes}}, {{#f2-49-refusal-words}} (correctness findings a release waits for)
+**Depends on** {{#f1-12-close}}, {{#f2-06-ingest-product}}, {{#f2-07-expose-kernels}}, {{#f2-56-queries-and-views-exposed}}, {{#f2-14-planner-adaptation}}, {{#f2-15-frontier-out-of-core}}, {{#m3-10-no-oom-ci}}, {{#m3-11-determinism-ci}}, {{#m3-16-metamorphic-oracle}}, {{#m6-02-wheels}}, {{#f2-13-small-untracked-slopes}}, {{#f2-49-refusal-words}}, {{#f2-57-reserve-counts-what-the-plan-holds}} (correctness findings a release waits for)

@@ -7,7 +7,7 @@ overturned, so they are not brought back by accident.
 ADRs from 0026 on record a decision that is not one of D1…D25, such as the wording of a
 product promise in `docs/DESIGN.md` § 2; their header names what they decide (a promise,
 a decision row or a section) instead of `DN`. ADRs 0030–0033 are the rows D26–D29 of
-`docs/DESIGN.md` § 4; ADR 0034 records the array type of D2.
+`docs/DESIGN.md` § 4; ADR 0034 records the array type of D2; ADR 0035 is row D30.
 
 A decision changes only through a new or amended ADR, with `docs/DESIGN.md` updated in the
 same pull request and the change noted in `docs/STATE.md` (`CLAUDE.md` § 5). Implementing
@@ -108,6 +108,7 @@ A measurable condition.
 | [0032](0032-operation-registry.md) | The operation registry and the engine crate | accepted, partly validated | #54 |
 | [0033](0033-result-model.md) | The result model | accepted, partly validated | #273 |
 | [0034](0034-per-node-array.md) | One per-node array type, with placement | accepted, partly validated | #114, #22 |
+| [0035](0035-what-the-budget-covers.md) | What the budget covers: exact inside, bounded outside, watched, and where it is verified (amends 0031 and 0011) | accepted, partly validated | `f2-57-reserve-counts-what-the-plan-holds`, #832, #566, #719, #296 |
 
 `docs/tools/check_adrs.py` checks that this index, the ADR files and the decision table of
 `docs/DESIGN.md` agree, that each ADR has the required sections and a known status, that

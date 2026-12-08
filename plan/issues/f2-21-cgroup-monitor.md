@@ -1,9 +1,9 @@
 ---
-title: A cgroup monitor watches the process beside its ledger, and the peaks of macOS and Windows are run facts
+title: A cgroup monitor watches the process beside its ledger and stops a run the kernel would kill, and the system's peaks are run facts
 milestone: F2 · Engine on every machine
 labels: type:feature, area:engine, P0, risk:medium, size:M
 ---
-**Goal.** The process sees what the kernel counts while it runs, not only what its ledger counts. On Linux a monitor reads the cgroup every 100 ms and gives memory back when anonymous memory drifts beyond the reserve. On macOS and Windows the process's own peak is read at the end of a run and written beside the ledger's peak.
+**Goal.** The process sees what the kernel counts while it runs, not only what its ledger counts. On Linux a monitor reads the cgroup every 100 ms, gives memory back when anonymous memory drifts beyond the reserve, records the kernel's peaks, and under a hard limit stops a run that holds more than its reserve outside the ledger, with a refusal in place of a kill. On macOS and Windows the process's own peak is read at the end of a run and written beside the ledger's peak.
 
 **Context**
 - {{#m2-19-allocator-policy}} built one ledger per process, the reserve inside the budget (`docs/ux-contract.md` P-21), and the page backend's kept blocks, which a root ledger counts and gives back before it passes its limit. The monitor and the peaks were left for this issue.
@@ -12,6 +12,8 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 
 **Design**
 - **The monitor** (Linux only; a no-op elsewhere), in `everygraph-io`: every 100 ms it reads `memory.current`, `memory.stat` (`anon`, `pagetables`, `kernel`, `shmem`, `workingset_refault_file`, `pgmajfault`) and `memory.pressure` of the process's own cgroup. When the process's anonymous memory (`RssAnon` of `/proc/self/status`) passes the root ledger's used bytes, the page backend's kept bytes and the reserve, it has the kept blocks given back (`pages::give_back_blocks`, `crates/everygraph-io/src/pages.rs`; PR #703) and, on glibc, `malloc_trim(0)` from the command line only. It may stop or refuse a run, never change a result. {{#m3-30-thrashing-refusal}} uses its readings.
+- **The kernel's figures as run facts** (ADR 0035, decision 6; Linux): the peaks of `kernel` and `pagetables` of the process's control group, in the run's record beside the reserve.
+- **One stop rule** (ADR 0035, decision 6; Linux): when the process is alone in a control group with a hard limit, and the group holds more than the plan's reserve outside the ledger (`kernel`, and anonymous memory beyond the ledger and the kept blocks), the monitor raises the run's stop with its cause ({{#f2-44-progress-and-stop-checks}}). The run ends with a refusal that names the excess and a budget that holds it, as a lower bound. It is best effort: a reading every 100 ms cannot promise to come before the kernel. The monitor gains nothing else: the ledger is never set to the group's figure, no constant is measured on the machine, and macOS and Windows get no monitor.
 - **Peaks as run facts:** at the end of a run, the process's peak resident memory (macOS, `task_info`) and peak commit charge (Windows, `GetProcessMemoryInfo` `PeakPagefileUsage`), written in the run's record beside the ledger's peak (`everygraph-bench matrix cell`, the command line's `--json`).
 
 **Acceptance criteria** (the record of a run the kernel kills moved to {{#f1-26-scheduled-failures-seen}})
@@ -21,7 +23,9 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - [ ] A run's record holds the process's peak beside the ledger's on macOS (`task_info`) and Windows (`PeakPagefileUsage`), in the command line's `--json` and in `everygraph-bench matrix cell`: a test on each runner reads both. The CI job over every operation, where a peak above the budget by more than the reserve opens an issue, is {{#m3-10-no-oom-ci}}'s
 - [x] Tier-2 review (`unsafe` FFI, shared state)
 - [ ] `everygraph ingest` starts the monitor too, as `everygraph run` does (PR #703; today `Monitor::start` is called only in `crates/everygraph-cli/src/run.rs`)
-- [ ] The memory macOS counts as the process's own and the ledger does not track is found and bounded: footprint minus ledger is 2–22 MiB on the matrix cells, and in one cell (web-google PageRank, default threads, in memory, 55.3 MiB budget) it moves by 15 MiB across rounds (33.3–48.5 MiB footprint; review of PR #739)
+- [ ] A run's record on Linux holds the peaks of `kernel` and `pagetables` of its control group, in the command line's `--json` and in `everygraph-bench matrix cell`: a test in a scope reads them and compares them with the group's `memory.stat`
+- [ ] The stop rule: a test in a scope with a hard limit runs a process, alone in its group, that holds kernel memory beyond its reserve (it reads a cold file through a map that its reserve does not count); the monitor stops it with the refusal before the kernel kills it. With a second process in the group, or with no hard limit, the rule is off. No run of the no-OOM suite or of the validation matrix is stopped by it. The refusal's words follow a preview (`CLAUDE.md` § 8)
+- [ ] The memory macOS counts as the process's own and the ledger does not track has a cause: footprint minus ledger is 2–22 MiB on the matrix cells, and in one cell (web-google PageRank, default threads, in memory, 55.3 MiB budget) it moves by 15 MiB across rounds (33.3–48.5 MiB footprint; review of PR #739). One experiment that only counts (the system allocator's zones against the ledger at a cell's peak). Its outcome is a fix, a larger fixed part of the reserve on every platform (ADR 0035), or a `[[known]]` entry of `bench/matrix.toml` with the cause; no allocator is built for it
 - [ ] `untracked_peak_bytes` of a command-line run (built on the branch `f1-33-process-reserve`, from {{#f1-33-nightly-no-oom-green}}; the dictionary's chunk buffer it waited for is reserved since PR #715) sees heap outside the ledger below the process reserve: a test allocates 1 MiB outside the ledger and finds it
 
-**Depends on** {{#m2-19-allocator-policy}}
+**Depends on** {{#m2-19-allocator-policy}}, {{#f2-44-progress-and-stop-checks}}

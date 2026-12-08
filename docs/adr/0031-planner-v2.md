@@ -25,7 +25,11 @@
   the holders at their `least` until the checkpoint are those of the entry that are not
   exact (Decision, "Promise 2"; step 1). On 2026-12-08, by a kill in the validation
   matrix (PR 846): the reserve counts the page cache's index of a mapped file
-  (Context, "Linux"; Decision, "The reserve").
+  (Context, "Linux"; Decision, "The reserve"). The same day, by ADR 0035: the reserve's
+  terms count what the plan maps and what it reads through the page cache, one reserve
+  serves every platform, the systems on which the guarantee is verified are a table
+  of P-21, and a thrashing run is refused, not switched (Decision, "The reserve" and
+  "The guarantee, per platform"; Consequences).
 
 ## Context
 
@@ -229,8 +233,13 @@ documents, nothing run):
   its map and its limit is large against the index; it holds less when the kernel frees
   nodes under a smaller limit, and nothing for a part it reads direct or for a file that
   another group read first (`docs/FINDINGS.md`, "Memory and native I/O"). The plan
-  counts the bound in every regime, as it counts the page tables: before a run nothing
-  says which pages another group has read. The page tables' term counts every level of
+  counts the bound whether the file is cold or not: before a run nothing says which
+  pages another group has read. Each term counts what the plan holds, not the file's
+  size: the page tables the bytes it maps, the index the bytes it reads through the
+  page cache, and a part read direct neither; a build uses the same function
+  (ADR 0035). Today the planner passes the whole graph file in every regime, and a
+  build counts none of its files (`f2-57-reserve-counts-what-the-plan-holds`). The page
+  tables' term counts every level of
   them, `(m + l) / 511`: with the last level alone it was a page short for each GiB
   mapped (8,404,992 bytes held for a map of 4 GiB, 8,388,608 counted; same PR).
 - **Allocators.** Large blocks come from the page backend on every platform. The command
@@ -261,7 +270,8 @@ documents, nothing run):
   it. A spill file sealed for reading keeps its count with its map, so the seal does not
   wait for the drive; a file that leaves `everygraph-io`, or is dropped under its name,
   is written back first. With no limit, nothing is written back and nothing waits.
-- **The guarantee, per platform.**
+- **The guarantee, per platform.** ADR 0035 says on which systems each line is
+  verified and what holds on the others; the table is in `docs/ux-contract.md` P-21.
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
     budget runs without an OOM kill (the no-OOM suite, #53).
   - *macOS:* measured. The validation matrix records the process's peak footprint, the
@@ -269,7 +279,7 @@ documents, nothing run):
     every cell (ADR 0030, "What the budget bounds").
   - *Windows:* measured, and safe from a refused commit because the budget is clamped to
     the commit charge available. The matrix records the peak commit charge beside the
-    ledger's peak.
+    ledger's peak, and runs each cell in a job object whose memory limit is the budget.
   - *Embedded* (Python, a Rust host program): the engine's memory, not the host's.
 
 **The planner has three steps, in this order.**
@@ -485,8 +495,8 @@ macOS and Windows memory limits is from their documentation, not measured here.
   `MemoryMax` = budget on Linux, and the matrix (ADR 0030) records the operating
   system's peaks on Linux, macOS and Windows, regret and steps. The monotone-estimate
   test stays.
-- Thrashing is refused, and a run switches to direct streams at a pass boundary when the
-  cgroup monitor sees reclaim (#296).
+- Thrashing is refused when the cgroup monitor sees it (#296). A run does not change
+  its regime while it goes (ADR 0035).
 - Machine-specific choices that remain (huge pages, NUMA placement) are taken from what
   the operating system states, never from a probe of rates.
 
@@ -512,8 +522,9 @@ macOS and Windows memory limits is from their documentation, not measured here.
   share of a run: the small-block allocator, the resize or the reserve changes, by an
   amendment.
 - On macOS or Windows the process's peak exceeds the budget in a cell of the matrix by
-  more than the reserve: the default share or the reserve on that platform changes, by
-  an amendment, and promise 2 says what that platform guarantees.
+  more than the reserve: the default share or the reserve changes, by an amendment (one
+  reserve serves every platform, ADR 0035), and the table of P-21 says what that
+  platform guarantees.
 - A cell of the matrix runs out of memory or swaps at the default budget, or a default
   run leaves other programs too little: the share falls, or the reserve taken off what
   is available grows, by an amendment.

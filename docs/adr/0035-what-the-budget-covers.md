@@ -1,0 +1,226 @@
+# ADR 0035 — What the budget covers: exact inside, bounded outside, watched, and where it is verified
+
+- **Status:** accepted, partly validated
+- **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D30, and the wording of promise 2 in DESIGN § 2 (where the guarantee is verified). Amends ADR 0031 (what the reserve's terms count, the guarantee per platform) and ADR 0011 (a thrashing run)
+- **Date:** 2026-12-08
+
+## Context
+
+Promise 2 says that a run stays within its budget, or is refused before it starts with
+the smallest budget that runs. ADR 0031 keeps it with a ledger that counts every
+reservation of the engine, and a **reserve** inside the budget for the memory that no
+ledger counts: `16 MiB + t × 2 MiB + (m + l) / 511 + m / 435` (`docs/ux-contract.md`
+P-21).
+
+**The engine's own memory caused the large failures.** glibc kept 1.2–2.3× the budget
+in freed blocks, thread heaps held 64 MiB, written pages 61 MB (`docs/FINDINGS.md`,
+"Memory and native I/O"). One counted allocator and reservations that own their buffers
+removed them. That part is exact by construction, on every platform.
+
+**The kernel's part was found three times by a failure, not by a check.**
+
+- The validation matrix killed PageRank on com-friendster at its smallest budget: the
+  page cache's index of a cold file, 24.0 MB, had no term (PR 846).
+- The review of that fix found a node of the index charged 592 bytes, not 584, and the
+  page tables' upper levels not counted (PR 846).
+- A build counts none of the kernel's memory for the files it reads and writes: a
+  friendster ingest held 200.7 MB of it against a reserve of about 33 MB, and ran only
+  because about 1 GB of its budget stayed unused (the review of PR 846; one run).
+
+No check compared a term with what the kernel reported while slack remained, so each
+gap showed only at a budget with no slack, on a cold file.
+
+**One term costs a full round.** PR 846 changed one term: 306 lines added and 36
+removed in 14 files, 14,744 plan and `explain` lines of the baseline, a Tier-2 review
+with a second round. It bought 24.7 MB, 1.07 % of that budget. Each further term costs
+the same and ties the product to one more internal of one kernel.
+
+**A flat margin cannot replace the two terms that grow with the data.** The page tables
+and the index are `1/511 + 1/435`, 0.43 %, of the mapped bytes, not of the budget. On
+com-friendster the file is 4.6 times the smallest budget, so they are 2.0 % of it; for a
+file 50 times its budget they would be 21 % (arithmetic). Spark's default overhead, the
+larger of 384 MiB and a tenth of the executor's memory
+(`spark.executor.memoryOverhead`), is a share of the budget: it is too small for a
+large file under a small budget and too large for a small one. DuckDB's limit covers
+its buffer manager only; ClickHouse resets its tracker to the control group's figure
+(`docs/research/sota-io-memory.md` § 3 and § 4, C3).
+
+**The terms count more than a plan holds.** The planner passes the whole graph file as
+`m` in every regime. A direct read charges no index (4,000 bytes against 9.8 MB for a
+file of 4 GiB, PR 846), and a file that is not mapped has no page tables. For a graph
+file of 1 TB the two terms are 4.26 GB (arithmetic), also for a plan that maps none of
+it: a refusal of budgets that would run, at the sizes the product is for.
+
+**One system is measured at scale.** Linux 6.12 on x86-64 with ext4 and pages of 4 KiB,
+on this host. The GitHub runners add small graphs on Linux, macOS and Windows. macOS
+and Windows define what a process holds in other ways (footprint, commit charge), and
+neither charges a process for the page cache's index.
+
+**The monitor reads the kernel's figures and uses one.** Every 100 ms it reads the
+control group's memory, and acts only on anonymous memory beyond the ledger
+(`f2-21-cgroup-monitor`). A run that the kernel is about to kill gets no message.
+
+## Decision
+
+**The engine's memory is exact. The system's memory for the process is bounded by two
+terms and a margin, watched while a run goes, and verified on named systems.**
+
+1. **Exact inside.** Every allocation of the engine is in the ledger or in the count of
+   its allocator, on every platform (ADR 0031). A holder is declared and reserved when
+   it grows with the nodes, the entries, the threads or the read window. A holder of a
+   fixed size below 1 MiB is not: the process's part of the reserve is its room, and
+   the no-OOM suite's count of the heap beyond the ledger bounds the sum of such
+   holders.
+2. **Bounded outside: a term of the reserve needs three conditions.** The kernel's
+   memory for the process enters the reserve as a formula only when all three hold:
+   - it grows with the data or the threads;
+   - the kernel cannot drop it under pressure;
+   - the planner can compute it before the run, from a structure that is the same on
+     the verified systems.
+
+   Three things meet them: the page tables, `(m + l) / 511`; the page cache's index,
+   `m / 435`; the kernel stack of a thread, inside the thread's 2 MiB. Each is a bound,
+   not a count. The constants are the same on every platform: pages of 4 KiB are the
+   worst case, and a system that charges less stays within the bound.
+3. **`m` is what the plan holds.** For the page tables, `m` is the bytes of files that
+   the plan maps. For the index, `m` is the bytes of files that the plan reads through
+   the page cache, mapped or buffered. A part read direct counts in neither. A build
+   uses the same function with its own figures (its mapped scratch, its input and its
+   output through the page cache): there is no second formula.
+4. **Avoid before count.** A new charge of the kernel is first removed by the way the
+   engine reads or writes (a direct read, a positional read in place of a map), where
+   that costs no time on a measurement. It becomes a term only when it cannot be
+   removed.
+5. **The fixed part is a margin.** `16 MiB + t × 2 MiB` covers everything else the
+   system holds for the process: buffer heads, extent records, inodes, mappings,
+   per-CPU data, the rounding of huge pages, what the system allocator keeps. None of
+   these gets a term, and none is audited by itself. The check is the whole: the
+   kernel's figures against the reserve (decision 6).
+6. **Watched.** The monitor of Linux gains two things and no more.
+   - *Run facts.* A run's record holds the peaks of the kernel's memory and of the page
+     tables of its control group. Every Linux cell of the validation matrix and of the
+     no-OOM suite compares each figure with its term of the reserve, on a cold file
+     too. A missing term then fails a check while slack remains, before any kill.
+   - *One stop rule.* When the process is alone in a control group with a hard limit,
+     and the group holds more than the plan's reserve outside the ledger (the kernel's
+     memory, and anonymous memory beyond the ledger and its kept blocks), the monitor
+     raises the run's stop (`f2-44-progress-and-stop-checks`). The run ends with a
+     refusal that names the excess and a budget that holds it, as a lower bound. The
+     rule is best effort: a reading every 100 ms cannot promise to come before the
+     kernel.
+
+   macOS and Windows have no monitor: a run records the process's peak at its end.
+7. **No calibration and no reset.** The engine measures no constant of the reserve on
+   the machine it runs on, at start or in a stored profile: the smallest budget of a
+   plan is the same on every machine (ADR 0031: no probe, no stored profile). The
+   ledger is never set to the system's figure: it stays exact, and the monitor acts on
+   the run. The matrix, run on each system, is the calibration, by observation.
+8. **Verified on named systems.** Promise 2 is two statements (P-21):
+   - *everywhere*, the engine's own memory stays within the budget less the reserve,
+     and a refusal names the smallest budget;
+   - *the process as the system counts it* stays within the budget on the systems of
+     the table of P-21, each with its evidence.
+
+   A row is one of four kinds: **enforced** (a hard limit equal to the budget, no
+   kill), **measured** (the system's figure recorded beside the budget, nothing
+   enforces it), **watched** (the same reserve and the stop rule, no evidence), **the
+   engine only** (nothing is said of the process). A system enters an enforced or a
+   measured row only by a green run of the validation matrix on it, named in the row
+   with its result file. A run's record says the system it ran on (the kernel, the
+   file systems of the data and of the scratch, the page size, the limit), so that a
+   report from another system carries its evidence.
+9. **A thrashing run is refused, not switched.** When the monitor sees a mapped run
+   read its data again and again, the run stops with a refusal that names what works
+   (`m3-30-thrashing-refusal`). A run does not change its regime while it goes. At plan
+   time, a mapped plan counts room for the file pages its scan needs, so that the
+   smallest budget of a mapped plan is not one that thrashes.
+10. **Not covered, and said so.** File systems that keep file data outside the page
+    cache or account it in another way (ZFS; btrfs, NFS, FUSE and overlay file systems
+    until a matrix run includes them); kernels built with debugging options that
+    enlarge their objects; the kernel-memory limit of cgroup v1; other processes in the
+    run's control group or job; the host program's memory when the engine is embedded;
+    swap; a graph file on a file system that is memory (tmpfs), whose pages the
+    system cannot drop. Scratch on such a file system counts as memory
+    (`docs/ux-contract.md` P-18).
+
+## Evidence
+
+- **The terms.** A file of 2 GiB read cold through 4 maps: 4,912,984 to 4,928,968 bytes
+  of index against 4,936,745 in the term, and 16,814,080 to 16,818,176 bytes of page
+  tables against 16,810,049 (6 runs; the top tables add a page or two, which the
+  process's part holds). com-friendster at its smallest budget, cold: 3 runs of 3
+  passed the point of the kill (exploratory, PR 846, `docs/FINDINGS.md`, "Memory and
+  native I/O").
+- **The reserve against a flat share.** At com-friendster's smallest budget
+  (2,333,330,682 bytes, one thread) the reserve is 69.0 MB, 3.0 % of the budget:
+  16.8 MB for the process, 2.1 MB for the thread, 25.4 MB of page tables and 24.7 MB of
+  index (arithmetic from the formula and PR 846's figures). Spark's rule gives 384 MiB.
+- **The fixed part.** The allocator's count beyond the ledger is at most 2.2 MB in the
+  no-OOM suite's pull-request set (P-21, exploratory). No kill and no anonymous peak
+  above the budget in the runner subset of the matrix: this host at 1 to 16 threads,
+  the Linux runners at 1 to 4 (rows under `bench/results/matrix/exploratory/`, named in
+  P-21).
+- **The monitor's readings come early.** On the tracer's Leiden case under 16 GiB the
+  file refaults passed the file's size at 65.6 s and the kill came at 559.8 s
+  (`f2-21-cgroup-monitor`, the replay of 2026-12-06; one run).
+- **Other platforms.** macOS, Darwin 25.6 on arm64 with pages of 16 KiB: no footprint
+  peak above the budget in 846 cells that ran, 3 graphs, 1 and 3 threads
+  (`20261206T152248Z-runner-footprint-macos-latest`). Windows Server 2025: no peak
+  commit charge above the budget in 2,992 cells that ran, 10 graphs, 1 to 4 threads
+  (`20261201T103000Z-runner-reserve-windows-latest`). Both exploratory, small graphs.
+
+Not measured:
+
+- Any file system but ext4, any Linux kernel but 6.12 at scale, pages above 4 KiB on
+  Linux, a file above 10.7 GB.
+- What a streamed plan still maps (its indexes), and the index that a buffered window
+  leaves (about 1 MB of a file of 4 GiB in one run, PR 846).
+- The kernel's memory of a build, term by term: the 200.7 MB is one run.
+- The stop rule. That a reading every 100 ms comes before the kernel is an estimate:
+  the two terms grow by 0.43 % of the bytes read, 1.3 MB between two readings at
+  3 GB/s (arithmetic), inside the process's part.
+- The footprint beyond the ledger on macOS: 2 to 22 MiB on the matrix cells, moving by
+  15 MiB across rounds in one cell (the review of PR 739), with no cause yet.
+
+## Consequences
+
+- `everygraph_core::reserve` stays the one function. It takes what the plan maps and
+  what it reads through the page cache, in place of the file's size; a build calls it
+  too. Every plan document of a stream changes, so the baseline changes with that pull
+  request (`f2-57-reserve-counts-what-the-plan-holds`).
+- P-21 holds the two statements and the table; promise 2 of DESIGN § 2 cites it.
+- The validation matrix and the no-OOM suite gain the per-term check, cells on a cold
+  file, and cells that build (`f2-48-reports-say-what-ran`).
+- The monitor gains the run facts and the stop rule (`f2-21-cgroup-monitor`), after
+  the stop checks exist (`f2-44-progress-and-stop-checks`). The refusal's words need a
+  preview (`CLAUDE.md` § 8).
+- Not built: a term for a kernel structure that fails a condition of decision 2; a
+  constant per platform; a calibration; a monitor on macOS or Windows; a change of
+  regime while a run goes.
+- A finding about memory is judged by decision 1 before it becomes a box: a holder of a
+  fixed size below 1 MiB is not a finding.
+
+## What would change our mind
+
+- A cell fails the per-term check, and the cause meets the three conditions: the term
+  enters, by an amendment. If the cause does not meet them and the margin does not hold
+  it, the fixed part changes, by an amendment.
+- A matrix run on another kernel, file system or page size finds a constant that is not
+  a bound there: the constant becomes the largest measured, for every platform. If the
+  systems then differ by more than the fixed part on common graphs, constants per
+  system are considered again.
+- The stop rule stops a run on a verified system, or its test shows a kill before the
+  stop: the cause gets a term or the rule changes; a rule that stops runs that would
+  have ended is removed.
+- The matrix records runs that the thrash refusal stops and that a change to a direct
+  stream would have finished: the change of regime at a pass boundary enters
+  (`plan/LATER.md`).
+- The sum of fixed holders below 1 MiB passes the process's part in a cell of the
+  no-OOM suite: the size in decision 1 falls.
+
+## Closed by
+
+`f2-57-reserve-counts-what-the-plan-holds` (`m` for a run and a build, the room for
+file pages of a mapped plan); #832 (the per-term check, cold cells, build cells, the
+system in the record); #566 (the run facts and the stop rule, the footprint on macOS);
+#719 (the stop checks); #296 (the thrash refusal).
