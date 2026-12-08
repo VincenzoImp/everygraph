@@ -270,8 +270,8 @@ the F1 close (2026-12-08: 30 pull requests in one day), as a guide, not a target
    written once, and a rule that did not pay goes.
 6. **A sweep** (`sweeper`, Opus high; about an hour) over the whole close
    (`docs/WORKER.md` § 3).
-7. **The thresholds matrix** (the long-run queue; 1 to 4.5 hours for `validation` on
-   `host`, by the estimate of ADR 0030): `matrix validation --shapes host --limit 32G`
+7. **The thresholds matrix** (the long-run queue, in parts by `--only`: about 17 hours for
+   `validation` on `host` with its cells cold, an extrapolation of PR #847): `matrix validation --shapes host --limit 32G`
    and the subset's other shapes on the closing commit, its rows committed under
    `bench/results/matrix/`, and the other checks of the row "Milestone close" of
    `docs/checks.md`. The weekly runs mean that it

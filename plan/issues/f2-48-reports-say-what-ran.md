@@ -9,6 +9,8 @@ labels: type:infra, area:bench, P0, risk:low, size:S, correctness
 - `tools/matrix.py` (the thresholds design, `hold`), `crates/everygraph-bench/src/harness/measure.rs` (the sampler), `crates/everygraph-io/tests/all/memory_query.rs` (the macOS test).
 
 **Acceptance criteria**
+- [ ] The sweep and the cell plan the same on a cold file: on com-orkut, cold, the `chosen` cell at the threshold "in_memory on 16 threads" planned streamed with direct reads for PageRank and WCC where the sweep, also cold, planned in memory (PR #847)
+- [ ] A cold cell at a smallest budget is not dominated by thrash: with no counted room for file pages it re-reads its file (com-orkut kcore mapped on 1 thread 180 s, twitter-2010 PageRank 282 s), so the cold `validation` subset takes about 17 hours on this host; the plan-time room for file pages (the first box) shortens it, and the weekly run can use a lower `--timeout-per-gib`
 - [ ] A mapped run has counted room for its file pages: at the smallest budget a friendster PageRank run keeps about 16 MB of file pages and the kernel reclaims them about 1,100 times a second (thrash, not OOM) (PR #846)
 - [ ] The page index term of the reserve (PR #846) is a bound: it over-counts where the cache holds less (a direct stream: 0; a buffered window: about 1 MB of a 4 GiB file; macOS and Windows: no such charge), so a budget between the old and new smallest is refused though it would run; count it by regime and platform
 - [ ] `tools/matrix.py` runs one cell by name, so a finding is reproduced without the graph's whole subset (PR #846)
