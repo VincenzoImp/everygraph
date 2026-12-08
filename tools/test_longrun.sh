@@ -34,7 +34,7 @@ cd "$tmp/repo"
 mkdir tools
 cp "$src/tools/longrun.sh" "$src/tools/host_lock.sh" tools/
 # The fake fuzz.sh: a find (status 1) after 100 runs. libFuzzer then prints no Done line.
-printf '#!/bin/sh\nprintf "#2\\tINITED cov: 5\\n#100\\tpulse  cov: 9\\n==1== ERROR: deadly signal\\n"\nexit 1\n' >tools/fuzz.sh
+printf '#!/bin/sh\nprintf "\\n#2\\tINITED cov: 5\\n#100\\tpulse  cov: 9\\n==1== ERROR: deadly signal\\n"\nexit 1\n' >tools/fuzz.sh
 chmod +x tools/fuzz.sh
 git add -A; git commit -q -m base; git push -q origin dev
 

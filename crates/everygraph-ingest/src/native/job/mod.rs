@@ -23,22 +23,30 @@
 //! A directory with no manifest and no live owner holds nothing a run can use: the
 //! next run of a job whose name it has takes it over.
 
+mod hash;
+mod manifest;
+mod stale;
+mod store;
+
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::File;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::Instant;
 
-use everygraph_core::{ByteSink, ByteSource, Memory, MemoryKind, hex, widen};
-use everygraph_format::container::{Container, Input};
-use everygraph_io::{FileSink, MmapSource, now_ns};
+use everygraph_core::{ByteSink, ByteSource, Memory, MemoryKind, widen};
+use everygraph_format::container::Input;
+use everygraph_io::now_ns;
+use hash::{Appender, graph_hash};
+use manifest::{report_json, report_of, usable};
 use serde_json::{Map, Value, json};
+pub use stale::{StaleScratch, others};
+pub use store::{Disk, Store};
 use xxhash_rust::xxh3::Xxh3;
 
 use super::{JobScratch, WriteError, io_error};
-use crate::build::{BuildError, BuildPhase, KeyCounts, Keys, Progress, Regime, Report, Stoppable};
+use crate::build::{BuildError, BuildPhase, KeyCounts, Keys, Progress, Report};
 use crate::ids::Dictionary;
 use crate::text::{TextOptions, TextReader};
 
@@ -59,175 +67,6 @@ const LOCK: &str = "lock";
 const BLOCKS: &str = "blocks";
 /// The plain copy of a compressed input.
 const PLAIN: &str = "plain";
-
-/// The file operations of a job's directory: [`Disk`], or in a test a store that fails
-/// or that models what a crash keeps.
-pub trait Store: Sync {
-    /// A file being written.
-    type File: ByteSink + Send + Sync;
-    /// A file read back.
-    type Source: ByteSource + Send + Sync;
-    /// What holds a directory for one run.
-    type Lock: Send + Sync;
-
-    /// Makes the directory `path`; fails with [`io::ErrorKind::AlreadyExists`] if it is
-    /// there.
-    ///
-    /// # Errors
-    ///
-    /// The directory cannot be made.
-    fn create_dir(&self, path: &Path) -> io::Result<()>;
-
-    /// Whether `path` is a directory of the user running this process, and not a link:
-    /// the only kind of directory a job takes over, empties or removes.
-    fn owned(&self, path: &Path) -> bool;
-
-    /// Holds the lock file `path`, made if needed, until the lock is dropped, and writes
-    /// `mark` in it: `None` when a live process holds it.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be made, locked or written.
-    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<Self::Lock>>;
-
-    /// Makes `path` empty, or a new file.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be made.
-    fn create(&self, path: &Path) -> io::Result<Self::File>;
-
-    /// Opens `path` to read.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be opened.
-    fn open(&self, path: &Path) -> io::Result<Self::Source>;
-
-    /// Renames `from` over `to` and syncs the directory of `to`
-    /// ([`everygraph_io::persist`]).
-    ///
-    /// # Errors
-    ///
-    /// The rename or the sync failed.
-    fn persist(&self, from: &Path, to: &Path) -> io::Result<()>;
-
-    /// Removes the file `path`.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be removed.
-    fn remove_file(&self, path: &Path) -> io::Result<()>;
-
-    /// Removes the empty directory `path`.
-    ///
-    /// # Errors
-    ///
-    /// The directory cannot be removed.
-    fn remove_dir(&self, path: &Path) -> io::Result<()>;
-
-    /// The names in the directory `path`.
-    ///
-    /// # Errors
-    ///
-    /// The directory cannot be read.
-    fn list(&self, path: &Path) -> io::Result<Vec<String>>;
-}
-
-/// The file system.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Disk;
-
-impl Store for Disk {
-    type File = FileSink;
-    type Source = MmapSource;
-    type Lock = File;
-
-    /// Private to the user on Unix (0700).
-    fn create_dir(&self, path: &Path) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt as _;
-            std::fs::DirBuilder::new().mode(0o700).create(path)
-        }
-        #[cfg(not(unix))]
-        {
-            std::fs::DirBuilder::new().create(path)
-        }
-    }
-
-    /// On Unix: a directory, not a link, of this user, that no one else can write. On
-    /// Windows the owner is not checked: a directory there is the user's if the user
-    /// chose its folder.
-    fn owned(&self, path: &Path) -> bool {
-        let Ok(meta) = std::fs::symlink_metadata(path) else {
-            return false;
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
-            meta.is_dir()
-                && meta.uid() == rustix::process::geteuid().as_raw()
-                && meta.mode() & 0o022 == 0
-        }
-        #[cfg(not(unix))]
-        {
-            meta.is_dir()
-        }
-    }
-
-    /// The file locked is the one at `path` once the lock is taken: a run that removed
-    /// it (`close`) in between leaves a file no other run will find, so the lock is
-    /// taken again on the file now there.
-    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<File>> {
-        // A file removed under each try means runs are ending and starting: busy.
-        for _ in 0..8 {
-            let mut file = File::options()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(path)?;
-            match file.try_lock() {
-                Ok(()) => {}
-                Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
-                Err(std::fs::TryLockError::Error(e)) => return Err(e),
-            }
-            if !still_named(&file, path)? {
-                continue;
-            }
-            file.set_len(0)?;
-            file.write_all(mark.as_bytes())?;
-            return Ok(Some(file));
-        }
-        Ok(None)
-    }
-
-    fn create(&self, path: &Path) -> io::Result<FileSink> {
-        FileSink::create(path)
-    }
-
-    fn open(&self, path: &Path) -> io::Result<MmapSource> {
-        MmapSource::open(path)
-    }
-
-    fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
-        everygraph_io::persist(from, to)
-    }
-
-    fn remove_file(&self, path: &Path) -> io::Result<()> {
-        std::fs::remove_file(path)
-    }
-
-    fn remove_dir(&self, path: &Path) -> io::Result<()> {
-        std::fs::remove_dir(path)
-    }
-
-    fn list(&self, path: &Path) -> io::Result<Vec<String>> {
-        std::fs::read_dir(path)?
-            .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))
-            .collect()
-    }
-}
 
 /// How a job was asked for: what names it (R-4) and what its manifest records (R-5).
 /// The default names no input, no output and no parameter: a job of a test or a tool.
@@ -423,297 +262,6 @@ struct Manifest {
     started: i64,
     stopped: Option<i64>,
     owner: Option<(String, u32)>,
-}
-
-/// The name of this computer, as the manifest's `owner` records it.
-fn host() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .ok()
-        .or_else(|| std::env::var("COMPUTERNAME").ok())
-        .or_else(|| std::env::var("HOSTNAME").ok())
-        .map_or_else(String::new, |h| h.trim().to_owned())
-}
-
-fn version(phase: BuildPhase) -> u64 {
-    VERSIONS
-        .iter()
-        .find(|(p, _)| *p == phase)
-        .map_or(0, |(_, v)| *v)
-}
-
-fn phase_named(name: &str) -> Option<BuildPhase> {
-    [
-        BuildPhase::Reading,
-        BuildPhase::Identifiers,
-        BuildPhase::Building,
-        BuildPhase::Checking,
-    ]
-    .into_iter()
-    .find(|p| p.name() == name)
-}
-
-impl Manifest {
-    fn new(spec: &Spec, fingerprint: u128) -> Self {
-        Self {
-            fingerprint: format!("{fingerprint:032x}"),
-            operation: spec.operation.to_owned(),
-            parameters: spec.parameters.clone(),
-            call: spec.call.clone(),
-            engine: format!("everygraph {}", env!("CARGO_PKG_VERSION")),
-            versions: VERSIONS
-                .iter()
-                .map(|(p, v)| (p.name().to_owned(), *v))
-                .collect(),
-            input: spec.input.clone(),
-            output: spec.output.clone(),
-            partial: None,
-            done: Vec::new(),
-            budget_bytes: spec.budget_bytes,
-            threads: spec.threads,
-            started: now_ns().unwrap_or(0),
-            stopped: None,
-            owner: Some((host(), std::process::id())),
-        }
-    }
-
-    fn to_json(&self) -> Value {
-        let input = &self.input;
-        let phases: Vec<Value> = [
-            BuildPhase::Reading,
-            BuildPhase::Identifiers,
-            BuildPhase::Building,
-        ]
-        .into_iter()
-        .map(|phase| match self.done.iter().find(|d| d.phase == phase) {
-            Some(d) => json!({
-                "name": phase.name(),
-                "state": "done",
-                "finished": d.finished,
-                "elapsed_seconds": d.elapsed_seconds,
-                "detail": d.detail,
-                "layout": d.layout,
-                "files": d.files.iter().map(|f| json!({
-                    "name": f.name, "bytes": f.bytes, "hash": f.hash,
-                })).collect::<Vec<_>>(),
-            }),
-            None => json!({"name": phase.name()}),
-        })
-        .collect();
-        json!({
-            "schema": 1,
-            "fingerprint": self.fingerprint,
-            "operation": self.operation,
-            "parameters": self.parameters,
-            "call": {"python": self.call.python, "command": self.call.command},
-            "engine": self.engine,
-            "phase_versions": self.versions.iter().map(|(k, v)| (k.clone(), Value::from(*v))).collect::<Map<String, Value>>(),
-            "input": {
-                "path": input.name,
-                "bytes": input.bytes,
-                "modified": input.modified,
-                "sample_hash": format!("{}:{}", input.algorithm, hex(&input.digest)),
-            },
-            "output": {
-                "path": self.output,
-                "partial": self.partial.as_ref().map(|p| p.display().to_string()),
-            },
-            "phases": phases,
-            "budget_bytes": self.budget_bytes,
-            "threads": self.threads,
-            "deterministic": true,
-            "started": self.started,
-            "stopped": self.stopped,
-            "owner": self.owner.as_ref().map(|(host, pid)| json!({"host": host, "pid": pid})),
-        })
-    }
-
-    /// The manifest in `bytes`; `None` for anything else, which a run never trusts.
-    fn parse(bytes: &[u8]) -> Option<Self> {
-        let v: Value = serde_json::from_slice(bytes).ok()?;
-        if v["schema"] != 1 {
-            return None;
-        }
-        let text = |v: &Value| v.as_str().map(str::to_owned);
-        let int = |v: &Value| v.as_i64();
-        let count = |v: &Value| v.as_u64();
-        let input = &v["input"];
-        let (algorithm, digest) = input["sample_hash"].as_str()?.split_once(':')?;
-        let digest = (0..digest.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(digest.get(i..i + 2)?, 16).ok())
-            .collect::<Option<Vec<u8>>>()?;
-        let mut done = Vec::new();
-        for p in v["phases"].as_array()? {
-            if p["state"] != "done" {
-                continue;
-            }
-            let files = p["files"]
-                .as_array()?
-                .iter()
-                .map(|f| {
-                    Some(KeptFile {
-                        name: text(&f["name"])?,
-                        bytes: count(&f["bytes"])?,
-                        hash: text(&f["hash"])?,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
-            done.push(Done {
-                phase: phase_named(p["name"].as_str()?)?,
-                finished: int(&p["finished"])?,
-                elapsed_seconds: p["elapsed_seconds"].as_f64()?,
-                detail: p["detail"].as_object()?.clone(),
-                layout: p["layout"].as_object()?.clone(),
-                files,
-            });
-        }
-        let owner = match &v["owner"] {
-            Value::Null => None,
-            o => Some((text(&o["host"])?, u32::try_from(count(&o["pid"])?).ok()?)),
-        };
-        Some(Self {
-            fingerprint: text(&v["fingerprint"])?,
-            operation: text(&v["operation"])?,
-            parameters: v["parameters"]
-                .as_object()?
-                .iter()
-                .map(|(k, v)| Some((k.clone(), text(v)?)))
-                .collect::<Option<_>>()?,
-            call: Call {
-                python: text(&v["call"]["python"])?,
-                command: text(&v["call"]["command"])?,
-            },
-            engine: text(&v["engine"])?,
-            versions: v["phase_versions"]
-                .as_object()?
-                .iter()
-                .map(|(k, v)| Some((k.clone(), count(v)?)))
-                .collect::<Option<_>>()?,
-            input: Input {
-                name: text(&input["path"])?,
-                bytes: count(&input["bytes"])?,
-                modified: int(&input["modified"]),
-                algorithm: algorithm.to_owned(),
-                digest,
-            },
-            output: text(&v["output"]["path"])?,
-            partial: text(&v["output"]["partial"]).map(PathBuf::from),
-            done,
-            budget_bytes: count(&v["budget_bytes"])?,
-            threads: usize::try_from(count(&v["threads"])?).ok()?,
-            started: int(&v["started"])?,
-            stopped: int(&v["stopped"]),
-            owner,
-        })
-    }
-
-    /// When the run that wrote this stopped: its stop, else its last phase, else its
-    /// start (a hard stop records nothing).
-    fn stopped_at(&self) -> i64 {
-        self.stopped
-            .or_else(|| self.done.iter().map(|d| d.finished).max())
-            .unwrap_or(self.started)
-    }
-}
-
-fn order(phase: BuildPhase) -> usize {
-    match phase {
-        BuildPhase::Reading => 0,
-        BuildPhase::Identifiers => 1,
-        BuildPhase::Building => 2,
-        BuildPhase::Checking => 3,
-    }
-}
-
-/// The first phase of the checkpoint that holds `phase`: `reading` and `identifiers`
-/// are kept together, since what `reading` makes is the dictionary's to keep.
-fn checkpoint_start(phase: BuildPhase) -> BuildPhase {
-    match phase {
-        BuildPhase::Identifiers => BuildPhase::Reading,
-        other => other,
-    }
-}
-
-/// Size and hash of the file at `path` (XXH3-128 of its bytes), read through `store`
-/// until `progress` asks to stop.
-fn file_hash<F: Store>(
-    store: &F,
-    path: &Path,
-    progress: &dyn Progress,
-) -> io::Result<(u64, String)> {
-    let source = Stoppable {
-        source: store.open(path)?,
-        progress,
-    };
-    let mut hasher = Xxh3::new();
-    let mut buf = vec![0_u8; 1 << 20];
-    let mut at = 0;
-    while at < source.len() {
-        let n = usize::try_from((source.len() - at).min(widen(buf.len()))).unwrap_or(0);
-        source
-            .read_at(at, &mut buf[..n])
-            .map_err(io::Error::other)?;
-        hasher.update(&buf[..n]);
-        at += widen(n);
-    }
-    Ok((source.len(), format!("{:032x}", hasher.digest128())))
-}
-
-/// Size and hash of the graph file at `path`: its length and XXH3-128 of its table of
-/// contents (names, kinds, lengths and BLAKE3 hashes of its sections). With `verify`,
-/// every section is first read against its hash, until `verify` asks to stop.
-fn graph_hash<F: Store>(
-    store: &F,
-    path: &Path,
-    verify: Option<&dyn Progress>,
-) -> io::Result<(u64, String)> {
-    let source = store.open(path)?;
-    let len = source.len();
-    let file = Container::open(source).map_err(io::Error::other)?;
-    if let Some(progress) = verify {
-        let source = Stoppable {
-            source: file.source(),
-            progress,
-        };
-        Container::open(source)
-            .and_then(|f| f.verify_all())
-            .map_err(io::Error::other)?;
-    }
-    let mut hasher = Xxh3::new();
-    for e in file.entries() {
-        hasher.update(e.name.as_bytes());
-        hasher.update(&[0]);
-        hasher.update(&e.kind.code().to_le_bytes());
-        hasher.update(&e.len.to_le_bytes());
-        hasher.update(&e.hash);
-    }
-    Ok((len, format!("{:032x}", hasher.digest128())))
-}
-
-/// Writes through a [`ByteSink`] front to back, and hashes what it wrote; fails once
-/// `progress` asks to stop.
-struct Appender<'a, K> {
-    sink: &'a mut K,
-    at: u64,
-    hasher: Xxh3,
-    progress: &'a dyn Progress,
-}
-
-impl<K: ByteSink> io::Write for Appender<'_, K> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.progress.stopped() {
-            // Not `Interrupted`, which `write_all` retries.
-            return Err(io::Error::other("stopped at the caller's request"));
-        }
-        self.sink.write_at(self.at, buf).map_err(io::Error::other)?;
-        self.hasher.update(buf);
-        self.at += widen(buf.len());
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 /// A job: its directory, held for this run, and its manifest.
@@ -1097,7 +645,7 @@ impl<F: Store> Job<F> {
     ///
     /// [`WriteError::Io`] when a file cannot be written; [`WriteError::Build`] when a
     /// section cannot be read or `memory` cannot hold the copy's buffer.
-    pub fn keep_keys<D: ByteSource>(
+    pub(crate) fn keep_keys<D: ByteSource>(
         &self,
         keys: &Keys<'_, D>,
         memory: &Memory,
@@ -1212,7 +760,7 @@ impl<F: Store> Job<F> {
     /// # Errors
     ///
     /// [`WriteError::Io`] when the graph cannot be read back or the manifest written.
-    pub fn keep_graph(&self, partial: &Path, report: &Report) -> Result<(), WriteError> {
+    pub(crate) fn keep_graph(&self, partial: &Path, report: &Report) -> Result<(), WriteError> {
         let (bytes, hash) = graph_hash(&self.store, partial, None).map_err(io_error(partial))?;
         // A run of the same job from another directory finds it too.
         let partial = &super::canonical(partial);
@@ -1234,7 +782,7 @@ impl<F: Store> Job<F> {
 
     /// The report of the kept graph, if `building` is kept.
     #[must_use]
-    pub fn kept_graph(&self) -> Option<Report> {
+    pub(crate) fn kept_graph(&self) -> Option<Report> {
         self.detail(BuildPhase::Building).map(|d| report_of(&d))
     }
 
@@ -1252,7 +800,7 @@ impl<F: Store> Job<F> {
     }
 
     /// The job succeeded with a graph in memory: removes its directory.
-    pub fn succeed_in_memory(&self) {
+    pub(crate) fn succeed_in_memory(&self) {
         self.remove();
     }
 
@@ -1394,93 +942,6 @@ impl From<JobError> for WriteError {
     }
 }
 
-/// The kept phases a run uses, its partial graph, and why the others are not used.
-type Usable = (Vec<Done>, Option<PathBuf>, Vec<Restart>);
-
-/// The phases of `old` that a run under `budget` can use, with its partial graph, and
-/// why the others cannot be (R-7, the checks after the input's identity, in order).
-fn usable<F: Store>(
-    store: &F,
-    dir: &Path,
-    old: &Manifest,
-    budget: u64,
-    progress: &dyn Progress,
-) -> Result<Usable, JobError> {
-    let mut done = old.done.clone();
-    done.sort_by_key(|d| order(d.phase));
-    // Only a prefix of phases can be used, and only whole checkpoints.
-    let prefix = done
-        .iter()
-        .enumerate()
-        .take_while(|(i, d)| order(d.phase) == *i)
-        .count();
-    done.truncate(prefix);
-    let mut restarts = Vec::new();
-    let mut cut = |done: &mut Vec<Done>, at: usize, why: fn(BuildPhase) -> Restart| {
-        let start = checkpoint_start(done[at].phase);
-        done.retain(|d| order(d.phase) < order(start));
-        restarts.push(why(start));
-    };
-    let versions: BTreeMap<&str, u64> =
-        old.versions.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-    if let Some(at) = done
-        .iter()
-        .position(|d| versions.get(d.phase.name()) != Some(&version(d.phase)))
-    {
-        cut(&mut done, at, Restart::Version);
-    }
-    if let Some(at) = done.iter().position(|d| {
-        d.layout
-            .get("memory_bytes")
-            .and_then(Value::as_u64)
-            .is_some_and(|needs| needs > budget)
-    }) {
-        cut(&mut done, at, Restart::Layout);
-    }
-    if let Some(at) = done.iter().position(|d| {
-        d.files.iter().any(|f| {
-            let graph = d.phase == BuildPhase::Building;
-            let path = if graph {
-                PathBuf::from(&f.name)
-            } else {
-                dir.join(&f.name)
-            };
-            let found = if graph {
-                graph_hash(store, &path, Some(progress))
-            } else {
-                file_hash(store, &path, progress)
-            };
-            found.ok() != Some((f.bytes, f.hash.clone()))
-        })
-    }) {
-        cut(&mut done, at, Restart::Missing);
-    }
-    if progress.stopped() {
-        let mut kept: Vec<BuildPhase> = old.done.iter().map(|d| d.phase).collect();
-        kept.sort_by_key(|p| order(*p));
-        let files = old.done.iter().flat_map(|d| &d.files);
-        let bytes = files
-            .filter(|f| Some(Path::new(&f.name)) != old.partial.as_deref())
-            .map(|f| f.bytes)
-            .sum();
-        return Err(JobError::Stopped(Leftover {
-            kept,
-            scratch: Some(dir.to_path_buf()),
-            bytes,
-            partial: old.partial.clone(),
-        }));
-    }
-    // `reading` alone keeps nothing: it is used only with `identifiers`.
-    if done.len() == 1 {
-        done.clear();
-    }
-    let partial = old
-        .partial
-        .clone()
-        .filter(|_| done.iter().any(|d| d.phase == BuildPhase::Building));
-    Ok((done, partial, restarts))
-}
-
 /// The fingerprint that the live run holding the directory wrote in its lock file. A
 /// run writes it just after it takes the lock, so an empty file is read again for up
 /// to a second.
@@ -1504,140 +965,4 @@ fn read_all<S: ByteSource>(source: &S) -> Option<Vec<u8>> {
     let mut bytes = vec![0; usize::try_from(source.len()).ok()?];
     source.read_at(0, &mut bytes).ok()?;
     Some(bytes)
-}
-
-fn report_json(r: &Report) -> Map<String, Value> {
-    let regime = match r.regime {
-        Regime::InMemory => "in-memory",
-        Regime::OnDisk => "on-disk",
-    };
-    let v = json!({
-        "rows": r.rows, "rejected": r.rejected, "dropped_self_loops": r.dropped_self_loops,
-        "dropped_duplicates": r.dropped_duplicates, "merged": r.merged, "edges": r.edges,
-        "self_loops": r.self_loops, "repeated": r.repeated, "pairs": r.pairs,
-        "nodes": r.nodes, "isolates": r.isolates, "entries": r.entries, "events": r.events,
-        "events_bytes": r.events_bytes, "multiplicity_max": r.multiplicity_max,
-        "in_adjacency": r.in_adjacency, "regime": regime, "buckets": r.buckets,
-        "spilled_bytes": r.spilled_bytes,
-    });
-    v.as_object().cloned().unwrap_or_default()
-}
-
-fn report_of(d: &Map<String, Value>) -> Report {
-    let n = |key: &str| d.get(key).and_then(Value::as_u64).unwrap_or(0);
-    Report {
-        rows: n("rows"),
-        rejected: n("rejected"),
-        dropped_self_loops: n("dropped_self_loops"),
-        dropped_duplicates: n("dropped_duplicates"),
-        merged: n("merged"),
-        edges: n("edges"),
-        self_loops: n("self_loops"),
-        repeated: n("repeated"),
-        pairs: n("pairs"),
-        nodes: n("nodes"),
-        isolates: n("isolates"),
-        entries: n("entries"),
-        events: n("events"),
-        events_bytes: n("events_bytes"),
-        multiplicity_max: n("multiplicity_max"),
-        in_adjacency: d.get("in_adjacency").and_then(Value::as_bool) == Some(true),
-        regime: if d.get("regime").and_then(Value::as_str) == Some("on-disk") {
-            Regime::OnDisk
-        } else {
-            Regime::InMemory
-        },
-        buckets: usize::try_from(n("buckets")).unwrap_or(usize::MAX),
-        spilled_bytes: n("spilled_bytes"),
-    }
-}
-
-/// Scratch that no run will find again, or not soon (R-10): a `.everygraph-*`
-/// directory of `root` other than `ours`, with no live owner.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StaleScratch {
-    /// The directory.
-    pub dir: PathBuf,
-    /// The bytes of its files.
-    pub bytes: u64,
-    /// When its run stopped, in nanoseconds since 1970-01-01 UTC, if known.
-    pub stopped: Option<i64>,
-    /// The command that made it, if its manifest says.
-    pub call: Option<Call>,
-}
-
-/// The other scratch directories of `root` that no live run holds (R-10), by name.
-/// None is changed.
-#[must_use]
-pub fn others(root: &Path, ours: &Path) -> Vec<StaleScratch> {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for entry in entries.flatten() {
-        let dir = entry.path();
-        let name = entry.file_name();
-        let ours_too = dir == ours || Some(name.as_os_str()) == ours.file_name();
-        let scratch = name.to_string_lossy().starts_with(".everygraph-");
-        // Another user's directory, or a link, is not opened: what it holds could be a
-        // FIFO that blocks an open, or a link to anywhere.
-        if ours_too || !scratch || !Disk.owned(&dir) {
-            continue;
-        }
-        let regular =
-            |name: &str| std::fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_file());
-        let live = regular(LOCK)
-            && File::open(dir.join(LOCK)).is_ok_and(|f| match f.try_lock_shared() {
-                Ok(()) => false,
-                Err(std::fs::TryLockError::WouldBlock) => true,
-                Err(std::fs::TryLockError::Error(_)) => false,
-            });
-        if live {
-            continue;
-        }
-        let manifest = regular(MANIFEST)
-            .then(|| std::fs::read(dir.join(MANIFEST)).ok())
-            .flatten()
-            .and_then(|b| Manifest::parse(&b));
-        let bytes = std::fs::read_dir(&dir)
-            .map(|d| {
-                d.flatten()
-                    .filter_map(|e| e.metadata().ok())
-                    .map(|m| m.len())
-                    .sum()
-            })
-            .unwrap_or(0);
-        let modified = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .and_then(|d| i64::try_from(d.as_nanos()).ok());
-        found.push(StaleScratch {
-            dir,
-            bytes,
-            stopped: manifest.as_ref().map(Manifest::stopped_at).or(modified),
-            call: manifest.map(|m| m.call),
-        });
-    }
-    found.sort_by(|a, b| a.dir.cmp(&b.dir));
-    found
-}
-
-/// Whether the locked `file` is still the file at `path`. On Unix a run's `close`
-/// removes the lock file while holding it, so a lock taken on the removed file is
-/// worthless; elsewhere a locked file cannot be removed.
-fn still_named(file: &File, path: &Path) -> io::Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        let held = file.metadata()?;
-        let named = std::fs::symlink_metadata(path).ok();
-        Ok(named.is_some_and(|n| (n.dev(), n.ino()) == (held.dev(), held.ino())))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (file, path);
-        Ok(true)
-    }
 }

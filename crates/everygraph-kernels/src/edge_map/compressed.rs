@@ -53,9 +53,11 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
 use everygraph_core::{
     AccessHint, AlignedBuf, ByteSource, DEFAULT_SEGMENT_SIZE, Memory, MemoryError, MemoryKind,
-    NodeId, Reservation, SEGMENT_ALIGN, SegVec,
+    NodeId, Reservation, SEGMENT_ALIGN, SegVec, widen,
 };
-use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Batch, FormatError, record_bound};
+use everygraph_format::adjacency::{
+    Adjacency, AdjacencyIndex, Batch, FormatError, SLACK, record_bound,
+};
 
 use super::source::{bad_target, in_range};
 use super::{Error, FRONTIER_GRAIN, Settings, Source, block_nodes, ix, one_segment};
@@ -685,8 +687,7 @@ impl DecodeReader {
     /// entries: its targets with the decoders' slack, and the ends of one list. A batch
     /// that grows gives its old buffers back first (`make_room`).
     fn batch_bytes(entries: u64) -> u64 {
-        const SLACK: u64 = 3;
-        let entries = usize::try_from(entries.saturating_add(SLACK)).unwrap_or(usize::MAX);
+        let entries = usize::try_from(entries.saturating_add(widen(SLACK))).unwrap_or(usize::MAX);
         u64::try_from(Batch::bytes_for(entries, 1)).unwrap_or(u64::MAX)
     }
 

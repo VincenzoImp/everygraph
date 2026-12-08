@@ -11,10 +11,10 @@ use everygraph_core::{
     InsufficientBudget, Memory, MemoryKind, NodeId, Reservation, index as to_usize, par, widen,
 };
 
-use super::decode::Adjacency;
 use super::ef::EliasFano;
 use super::encode::{Encoded, block_starts};
 use super::index::AdjacencyIndex;
+use super::reader::Adjacency;
 use super::stream::index_bytes_bound;
 use super::{EncodeError, ListError, svb};
 

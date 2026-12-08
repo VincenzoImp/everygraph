@@ -15,7 +15,7 @@
 //!   out- and in-lists (`adjacency::merge`).
 //!
 //! The others are not kept, and have no builder: [`Representation::Degrees`], each node's degree in
-//! the projection, which [`projection_degrees`] counts from both lists without building
+//! the projection, which `projection_degrees` counts from both lists without building
 //! the projection (`adjacency::union_degrees`), a column of the call; and the weights of
 //! [`Representation::Events`] and [`Representation::Property`], read beside the lists.
 
@@ -150,7 +150,7 @@ fn in_lists_work(g: &GraphFacts, _: usize, inn: InLists) -> Built {
 /// from an entry of the other list, at most 4 bytes where it took at least 1. So the
 /// projection's data is at most both data parts and 3 bytes a node.
 #[must_use]
-pub fn projection_graph(g: &GraphFacts, inn: InLists) -> GraphFacts {
+pub(crate) fn projection_graph(g: &GraphFacts, inn: InLists) -> GraphFacts {
     let n = u64::from(g.nodes);
     GraphFacts {
         entries: 2 * g.entries,
@@ -187,7 +187,7 @@ fn projection_work(g: &GraphFacts, threads: usize, inn: InLists) -> Built {
 /// The buffers [`projection_degrees`] holds: a task's lists on each thread. The
 /// column is the call's.
 #[must_use]
-pub fn projection_degrees_buffers(g: &GraphFacts, threads: usize, inn: InLists) -> u64 {
+pub(crate) fn projection_degrees_buffers(g: &GraphFacts, threads: usize, inn: InLists) -> u64 {
     union_buffers(g, threads, inn)
 }
 
@@ -202,7 +202,7 @@ fn union_buffers(g: &GraphFacts, threads: usize, inn: InLists) -> u64 {
 /// Whether the in-lists of `g` can be built: their offsets and targets each in one
 /// segment, which only wasm32 limits (ADR 0002).
 #[must_use]
-pub fn transposable(g: &GraphFacts) -> bool {
+pub(crate) fn transposable(g: &GraphFacts) -> bool {
     8 * (u64::from(g.nodes) + 1) <= MAX_SEGMENT_BYTES
         && g.entries.saturating_mul(4) <= MAX_SEGMENT_BYTES
 }
@@ -210,7 +210,7 @@ pub fn transposable(g: &GraphFacts) -> bool {
 /// An adjacency encoded in memory: its index, parsed, its data part, and the reservation
 /// that holds both.
 #[derive(Debug)]
-pub struct Encoded {
+pub(crate) struct Encoded {
     index: AdjacencyIndex,
     data: Vec<u8>,
     held: Reservation,
@@ -222,13 +222,13 @@ impl Encoded {
     /// # Errors
     ///
     /// [`Error::Format`] if the data part is not of the index: it was made from it.
-    pub fn adjacency(&self) -> Result<Adjacency<'_>, Error> {
+    pub(crate) fn adjacency(&self) -> Result<Adjacency<'_>, Error> {
         Adjacency::new(&self.index, &self.data).map_err(Error::Format)
     }
 
     /// Bytes it holds of its budget.
     #[must_use]
-    pub fn held(&self) -> u64 {
+    pub(crate) fn held(&self) -> u64 {
         self.held.bytes()
     }
 }
@@ -266,7 +266,7 @@ fn parsed(index: &[u8], data: Vec<u8>, mut held: Reservation) -> Result<Encoded,
 ///
 /// [`Error::Memory`] when they do not fit; [`Error::Decode`] for damaged out-lists;
 /// [`Error::Invalid`] for more entries than one segment holds.
-pub fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error> {
+pub(crate) fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error> {
     let index = out.index();
     let n = index.nodes();
     let nodes = everygraph_core::usize_of(n);
@@ -361,7 +361,7 @@ pub fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error>
 /// # Errors
 ///
 /// [`Error::Memory`] when it does not fit; the errors of a damaged adjacency.
-pub fn project(
+pub(crate) fn project(
     out: &Adjacency<'_>,
     inn: &Adjacency<'_>,
     memory: &Memory,
@@ -376,7 +376,7 @@ pub fn project(
 /// # Errors
 ///
 /// As [`project`].
-pub fn projection_degrees(
+pub(crate) fn projection_degrees(
     out: &Adjacency<'_>,
     inn: &Adjacency<'_>,
     memory: &Memory,
@@ -392,6 +392,6 @@ pub fn projection_degrees(
 /// # Errors
 ///
 /// As `Raw::decode`.
-pub fn decode(out: &Adjacency<'_>, memory: &Memory) -> Result<Raw<'static>, Error> {
+pub(crate) fn decode(out: &Adjacency<'_>, memory: &Memory) -> Result<Raw<'static>, Error> {
     Raw::decode(out, memory)
 }
