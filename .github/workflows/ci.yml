@@ -481,7 +481,7 @@ jobs:
       - name: cargo test (core, i686, no default features)
         run: cargo test -p everygraph-core --target i686-unknown-linux-gnu --no-default-features --locked
       - name: cargo test (format, i686)
-        run: cargo test -p everygraph-format --target i686-unknown-linux-gnu --locked
+        run: cargo test -p everygraph-format --target i686-unknown-linux-gnu --locked -- --test-threads=1
 
   # The release profile (fat LTO): what a manifest or a profile can break.
   release:
