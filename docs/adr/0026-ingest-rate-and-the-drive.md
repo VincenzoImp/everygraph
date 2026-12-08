@@ -110,5 +110,5 @@ promise is restated with the product's numbers.
 ## Closed by
 
 `f2-06-ingest-product` measures the build pipeline on Friendster, writing the default
-format, under the warm-up protocol, with bytes written and the drive's state; #711 bounds
-the first pass's memory.
+format, under the warm-up protocol, with bytes written and the drive's state; #836 (`f2-52-ingest-buffers-reserved`)
+bounds the first pass's memory.

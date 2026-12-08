@@ -181,7 +181,8 @@ on one of these steps reads that step there.
 - **No agent hosts or waits on a run over 10 minutes.** Such a run goes to the long-run
   queue (`docs/checks.md`); hand back with the job named. Do not wait for hosted runs.
 - **Hand back clean:** finish or stop, by recorded PID, every background script you
-  started before your final message, and send that message once.
+  started before your final message, and send that message once. A loop that waits for a
+  process names it so that it cannot match itself (`pgrep -f '[n]ame'`).
 - **Your worktree only:** run every command from it, and write files only there or under
   `$EVERYGRAPH_SCRATCH`. Never run `git fetch --depth` in the shared repository: every
   worktree shares its object store.
