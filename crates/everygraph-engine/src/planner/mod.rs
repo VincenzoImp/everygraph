@@ -135,9 +135,10 @@ use cost::Supplies;
 pub use cost::advice;
 pub use document::{rounded, rounded_down};
 use read_mode::{ReadWhy, Resident};
+use refusal::NamedBudget;
 pub use refusal::{
-    Breakdown, CannotRun, Cause, Change, NamedBudget, Part, Refusal, RefusedAt, Shortfall,
-    StillNeeds, Way, WayNote,
+    Breakdown, CannotRun, Cause, Change, Part, Refusal, RefusedAt, Shortfall, StillNeeds, Way,
+    WayNote,
 };
 pub use request::{Force, GraphFacts, Held, Machine, Origin, Request, RunCounts, Stored, Tier};
 pub use stage::{Estimate, Phase, PlanHolder, Stage};

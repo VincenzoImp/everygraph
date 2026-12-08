@@ -250,7 +250,7 @@ pub struct Shortfall {
     /// counted.
     pub parts: Option<Breakdown>,
     /// At a checkpoint of a build, what the budgets it names are.
-    pub named: Option<NamedBudget>,
+    pub(crate) named: Option<NamedBudget>,
     /// At the checkpoint of a run, the lists its kernel counted, with the words its
     /// entry names them in ([`Entry::checkpoint`](everygraph_kernels::operation::Entry)).
     pub lists: Option<(&'static str, ListCounts)>,
@@ -300,7 +300,7 @@ pub struct Part {
 
 /// What the budgets of a refusal at a build's checkpoint are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NamedBudget {
+pub(crate) enum NamedBudget {
     /// The exact smallest that works: every stage of the build is counted.
     Exact,
     /// The least the out-adjacency needs, at the first cut of a build whose

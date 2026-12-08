@@ -313,12 +313,6 @@ impl BuildPlan {
         self.budget
     }
 
-    /// Where the budget came from.
-    #[must_use]
-    pub fn budget_from(&self) -> Origin {
-        self.budget_from
-    }
-
     /// The threads to build on.
     #[must_use]
     pub fn threads(&self) -> NonZeroUsize {

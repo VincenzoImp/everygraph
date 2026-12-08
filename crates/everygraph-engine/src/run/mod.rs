@@ -105,7 +105,7 @@ impl From<MemoryError> for RunError {
 /// Why `call` cannot run on a graph that is `directed` or not, whatever the lists it is
 /// given, with the way forward its entry declares; `None` if it can.
 #[must_use]
-pub fn unsupported(call: &Call, directed: bool) -> Option<Unsupported> {
+pub(crate) fn unsupported(call: &Call, directed: bool) -> Option<Unsupported> {
     call.needs(directed).err()
 }
 
@@ -764,8 +764,9 @@ fn edge_weights(
 ///
 /// # Errors
 ///
-/// [`RunError::Unsupported`] as [`unsupported`] says, or when the lanes lack the in-lists,
-/// the projection or the edge property the call needs; the kernel's errors.
+/// [`RunError::Unsupported`] when the entry of `call` says it cannot run on this graph
+/// ([`Call::needs`]), or when the lanes lack the in-lists, the projection or the edge
+/// property the call needs; the kernel's errors.
 pub fn run<S: Source>(
     call: &Call,
     lanes: &KernelInput<'_, '_, '_, S>,
