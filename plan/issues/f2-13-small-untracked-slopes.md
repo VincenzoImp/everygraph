@@ -10,6 +10,7 @@ labels: type:feature, area:engine, P1, risk:low, size:S
 **Design.** Bound what each reader holds by what it has decoded, checked by the fuzz heap bound and the counting allocator.
 
 **Acceptance criteria**
+- [ ] `STATS_HEAP_BYTES` (format `stats.rs`) is 3,728 B above the real peak of the statistics (it sizes a partial count by `FIXED`, 640 B, not `size_of::<DegreeProfile>()`, 592 B); tighten it to the peak the test of PR #820 models, so a test at the edge kills a smaller cut
 - [ ] The text reader holds heap in proportion to what it decodes on damaged zstd input: a 34-byte frame with the dictionary-id flag set holds 2.3 MB with 0 rows today, a valid 22-byte file 10 KB (found by the fuzz heap bound, PR #515).
 - [ ] The column reader holds no fixed ~16.7 KB per batch for 1-row batches (255 batches hold 4.27 MB today; PR #515).
 - [x] One checkbox per operation in the pull request with its recipe, the slope before and after, and the cause (PR #676: spread before the first reservation over 3,072 nodes).
