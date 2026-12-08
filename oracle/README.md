@@ -128,8 +128,8 @@ target/release/everygraph-oracle golden --dir oracle/golden --data-root ROOT   #
 **What runs where.**
 
 - **CI**, job `oracle` of `.github/workflows/ci.yml`, which runs `run-ci.sh` in two
-  parallel parts (`ORACLE_PART=corpus`, and `ORACLE_PART=planner`: the planner and the
-  seeded bugs):
+  parallel parts (`ORACLE_PART=corpus`, and `ORACLE_PART=planner`: the seeded bugs; the
+  planner's tests run in the `test` job):
   - the CI corpus through the Python references, the in-process references, the toy and
     the seeded bugs;
   - the semantics probe;
@@ -137,7 +137,9 @@ target/release/everygraph-oracle golden --dir oracle/golden --data-root ROOT   #
   - the 14 LDBC Graphalytics test graphs against their reference outputs (§ LDBC
     Graphalytics below).
 
-  After `uv sync` it downloads only the LDBC test graphs (10 kB). The seeded-bug tests
+  After `uv sync` it downloads only the LDBC test graphs (10 kB), and nothing when
+  `$EVERYGRAPH_DATA/ldbc-test` holds them (copied, then checked against the registry's
+  checksums). The seeded-bug tests
   (`tests/seeded_bugs.rs`) run here, in release, on the CI corpus with the Python
   references. The oracle's other Rust tests (unit tests, 5 properties at 96 cases each,
   the karate golden file) run in the `test` job with the rest of the workspace; run
