@@ -194,7 +194,9 @@ fn csv_field(text: &str, out: &mut String) {
 }
 
 enum Sink {
-    Parquet(ArrowWriter<File>),
+    /// The writer, and a handle of its file: the writer's `into_inner` gives an error of
+    /// its last flush back as text only, so `finish` closes it and syncs the file here.
+    Parquet(ArrowWriter<File>, File),
     Arrow(arrow_ipc::writer::FileWriter<BufWriter<File>>),
     Text {
         out: BufWriter<File>,
@@ -268,9 +270,13 @@ impl TableWriter {
         let schema = Arc::new(Schema::new(fields));
         let names: Vec<String> = columns.iter().map(|(n, _)| (*n).to_owned()).collect();
         let sink = match format {
-            Format::Parquet => Sink::Parquet(
-                ArrowWriter::try_new(file, Arc::clone(&schema), None).map_err(from_parquet)?,
-            ),
+            Format::Parquet => {
+                let handle = file.try_clone()?;
+                Sink::Parquet(
+                    ArrowWriter::try_new(file, Arc::clone(&schema), None).map_err(from_parquet)?,
+                    handle,
+                )
+            }
             Format::Arrow => Sink::Arrow(
                 arrow_ipc::writer::FileWriter::try_new_buffered(file, &schema)
                     .map_err(from_arrow)?,
@@ -317,7 +323,7 @@ impl TableWriter {
             ));
         }
         match &mut self.sink {
-            Sink::Parquet(w) => w
+            Sink::Parquet(w, _) => w
                 .write(&batch(&self.schema, columns)?)
                 .map_err(from_parquet),
             Sink::Arrow(w) => w.write(&batch(&self.schema, columns)?).map_err(from_arrow),
@@ -364,7 +370,10 @@ impl TableWriter {
     /// Writing or syncing the file failed.
     pub fn finish(self) -> io::Result<File> {
         let file = match self.sink {
-            Sink::Parquet(w) => w.into_inner().map_err(from_parquet)?,
+            Sink::Parquet(w, file) => {
+                w.close().map_err(from_parquet)?;
+                file
+            }
             Sink::Arrow(w) => w
                 .into_inner()
                 .map_err(from_arrow)?

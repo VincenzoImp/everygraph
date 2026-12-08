@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 use everygraph_core::{Budget, Memory, MemoryKind, NodeId, Reservation};
 use everygraph_format::adjacency::{
-    Adjacency, AdjacencyIndex, BLOCK_ENTRIES, BLOCK_NODES, Batch, DecodeError, Decoder, Encoded,
-    FormatError, IndexBuilder, ListError, append_record, encode, merge, union_degrees,
+    Adjacency, AdjacencyIndex, BLOCK_ENTRIES, BLOCK_NODES, Batch, DecodeError, Decoder,
+    EncodeError, Encoded, FormatError, IndexBuilder, ListError, append_record, encode, merge,
+    union_degrees,
 };
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
@@ -668,6 +669,20 @@ fn merge_is_the_encoded_union(a: (Vec<u64>, Vec<u32>), b: (Vec<u64>, Vec<u32>)) 
     .unwrap();
     assert!(merged == encode(&offsets, &targets).unwrap());
     assert!(held.bytes() >= merged.data.len() as u64);
+    // Its first step holds the entry and byte offsets, two `u64` for each node and one
+    // more: a budget one byte short of them is refused at once, for them.
+    let offsets_bytes = 16 * (n as u64 + 1);
+    let short = Memory::from(Arc::new(Budget::new(offsets_bytes - 1)));
+    let refused = merge(
+        &Adjacency::new(&ia, &ea.data).unwrap(),
+        &Adjacency::new(&ib, &eb.data).unwrap(),
+        &short,
+    )
+    .err();
+    assert!(
+        matches!(&refused, Some(EncodeError::Budget(e)) if e.needed == offsets_bytes),
+        "{refused:?}"
+    );
     // The degrees of the union, a node's own entry counted twice.
     let mut degrees = vec![0_u32; n];
     union_degrees(

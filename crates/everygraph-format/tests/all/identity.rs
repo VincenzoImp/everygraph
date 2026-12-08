@@ -15,6 +15,7 @@ use crate::support;
 use std::sync::Arc;
 
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, Rounding};
+use everygraph_format::adjacency::index_bytes_bound;
 use everygraph_format::columns::{
     Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, MAX_LAYOUT_BYTES, Values,
     write_column,
@@ -119,19 +120,31 @@ fn the_identity_is_the_spec_digest_of_the_lists() {
 /// The pass holds at most [`pass_bytes`] for the longest list, whether that is given as
 /// its length or as a build counts it, by items (at least its entries, and beyond the
 /// node count on a multigraph). The tests run on one thread: one task at a time.
+///
+/// When one group holds every list, the pass holds the bound to the byte, the index
+/// counted at its length (the bound counts it by [`index_bytes_bound`], since a build
+/// sizes the pass before the index is written): one byte less in any of its other terms
+/// and the bound is below the pass.
 #[test]
 fn the_pass_holds_at_most_its_bound() {
     // Hubs, each with a list of more than a group, and a multigraph whose lists have
-    // more events than the graph has nodes.
+    // more events than the graph has nodes; one list of one entry and one of 1,000.
     let hubs: Lists = (0..3 * GROUP)
         .map(|v| match v {
             0..3 => (3..3 * GROUP).map(|t| (t, 1)).collect(),
             _ => (0..3).map(|t| (t, 1)).collect(),
         })
         .collect();
+    let one_list = |degree: u32| -> Lists {
+        let mut lists = vec![(0..degree).map(|t| (t, 1)).collect::<Vec<_>>()];
+        lists.resize(degree.max(1) as usize, Vec::new());
+        lists
+    };
     let mut cases = families();
     cases.push(("hubs", hubs));
     cases.push(("heavy multigraph", random(3, 40, 30, 9)));
+    cases.push(("a loop", one_list(1)));
+    cases.push(("a list of 1,000", one_list(1000)));
     for (family, lists) in cases {
         let w = graph(&lists);
         let budget = Arc::new(Budget::new(u64::MAX));
@@ -156,6 +169,20 @@ fn the_pass_holds_at_most_its_bound() {
                 "{family}: {} above {bound}",
                 budget.peak()
             );
+        }
+        if entries > 0 && lists.len() < GROUP as usize && entries < u64::from(GROUP) {
+            let index = w.get("adjacency.out.index").unwrap().len;
+            let nodes = lists.len() as u64;
+            let unused = 2 * (index_bytes_bound(nodes, entries, data).unwrap() - index);
+            let bound = pass_bytes(
+                nodes,
+                entries,
+                data,
+                (events > entries).then_some(events),
+                &[longest],
+                Rounding::NONE,
+            );
+            assert_eq!(budget.peak(), bound - unused, "{family}");
         }
         assert_eq!(budget.used(), 0, "{family}");
     }

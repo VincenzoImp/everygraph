@@ -150,8 +150,7 @@ fn parquet_and_arrow_files_hold_every_row_with_its_type_and_nulls() {
 }
 
 /// A file opened for reading only: whichever step writes first fails with the system's
-/// error, not a wrapped one. Parquet's writer gives back the error of its last flush as
-/// text only: there the message names the system's error.
+/// error, not a wrapped one, in every format.
 #[test]
 fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
     for format in [Format::Parquet, Format::Arrow, Format::Csv, Format::Json] {
@@ -172,14 +171,10 @@ fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
                 table.finish()
             })
             .unwrap_err();
-        if format == Format::Parquet {
-            assert!(error.to_string().contains(&system.to_string()), "{error:?}");
-        } else {
-            let os = system.raw_os_error();
-            assert!(
-                os.is_some() && error.raw_os_error() == os,
-                "{format:?}: {error:?}"
-            );
-        }
+        let os = system.raw_os_error();
+        assert!(
+            os.is_some() && error.raw_os_error() == os,
+            "{format:?}: {error:?}"
+        );
     }
 }
