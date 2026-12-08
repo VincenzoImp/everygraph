@@ -359,8 +359,8 @@ impl Plan {
     }
 
     /// The part of the plan's peak that the process holds outside the ledger (P-21):
-    /// the process itself, its threads, and the page tables of the graph file and of
-    /// the ledger.
+    /// the process itself, its threads, the page tables of the graph file and of the
+    /// ledger, and the page cache's index of the graph file.
     #[must_use]
     pub fn reserve(&self) -> u64 {
         self.reserve

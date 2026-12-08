@@ -456,8 +456,30 @@ fn the_root_report_balances_whatever_the_order_of_release() {
 fn the_ledger_within_a_budget_is_the_largest_that_fits() {
     assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
     assert_eq!(reserve(3, 0, 0) - reserve(2, 0, 0), 2 << 20);
-    assert_eq!(reserve(0, 512, 0), PROCESS_RESERVE + 1);
-    assert_eq!(reserve(0, 512, 1), PROCESS_RESERVE + 2);
+    // A byte of the ledger holds its page tables: no less than the 512 tables of a GiB
+    // and the table above them, a page each, and within 0.1 % of them. Of 512 GiB, one
+    // more table at the top.
+    let tables = |ledger: u64| reserve(0, 0, ledger) - PROCESS_RESERVE;
+    let (gib, top) = (513 * 4_096, (512 * 513 + 1) * 4_096);
+    assert_eq!(tables(0), 0);
+    assert!(
+        (gib..gib + gib / 1_000).contains(&tables(1 << 30)),
+        "{} bytes of page tables for a GiB, {gib} held",
+        tables(1 << 30)
+    );
+    assert!((top..top + top / 1_000).contains(&tables(512 << 30)));
+    // A mapped byte holds its part of the page cache's index too: no less than what the
+    // kernel charges for a GiB read cold, 4,160 nodes of 592 bytes (`docs/FINDINGS.md`,
+    // "Memory and native I/O"), and within 1 % of it.
+    let index = |mapped: u64| reserve(0, mapped, 0) - reserve(0, 0, mapped);
+    let charged = 4_160 * 592;
+    assert_eq!(index(0), 0);
+    assert!(
+        (charged..charged + charged / 100).contains(&index(1 << 30)),
+        "{} bytes of index for a GiB, {charged} charged",
+        index(1 << 30)
+    );
+    assert!(index(8 << 30).abs_diff(8 * index(1 << 30)) < 8);
     // The largest inputs do not overflow; on 64-bit targets the thread term alone saturates.
     let largest = reserve(usize::MAX, u64::MAX, u64::MAX);
     assert!(largest >= u64::MAX / 512, "{largest}");

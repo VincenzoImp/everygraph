@@ -498,7 +498,8 @@ Rules for the lines:
     free now, and the ways forward are those of its plan's refusal (`--memory 21MB  the
     smallest budget that works`). Where what is free does not hold the open graph, the
     way stays the least a budget holds. `info`, `export` and `verify` check their
-    reserve first (the process, their threads and the page tables of the mapped file),
+    reserve first (the process, their threads, and the page tables and the page cache's
+    index of the mapped file),
     and take their default on the threads they run on. A budget below the reserve is
     refused with that figure as a lower bound: these commands do not plan, so
     `smallest_budget_bytes` is null and the way says `at least this; the whole run may
@@ -521,7 +522,7 @@ Rules for the lines:
   budget include the reserve, so a run at its smallest budget fits under a hard limit
   equal to the budget (Linux `MemoryMax`). The reserve of a call on `t` threads that
   maps `m` bytes of files and holds `l` bytes in its ledger is
-  `16 MiB + t × 2 MiB + (m + l) / 512`:
+  `16 MiB + t × 2 MiB + (m + l) / 511 + m / 435`:
   - *16 MiB, the process.* The runtime's data, the main thread's stack, the
     allocator's first arena and the kernel's memory for the process. A process holds
     it once, whatever number of calls it makes at a time.
@@ -541,7 +542,8 @@ Rules for the lines:
   its ledger allows, which is what the budget needs; it is not all the heap outside the
   ledger. The no-OOM suite fails a run whose count, less the input it keeps beside the
   operation, passes `16 MiB + t × 2 MiB` (`crates/everygraph-memtest/tests/cgroup.rs`):
-  the whole reserve outside page tables, looser than the heap's own share of it.
+  the whole reserve outside the terms of `m` and `l`, looser than the heap's own share
+  of it.
   Measured (exploratory, #582): at most 2.2 MB in the suite's pull-request set;
   0.4–0.7 MB for `run pagerank`, `components` and `kcore` on com-orkut at 16 threads
   and 0.1–0.2 MB on com-livejournal, mostly the threads' uncounted part. In Python it
@@ -554,8 +556,25 @@ Rules for the lines:
   blocks after they are freed. Neither that nor what the system allocator keeps of
   freed small blocks is in the count: the reserve covers them, and the matrix's
   anonymous peaks check them.
-  - *`(m + l) / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped
-    graph file and of the ledger's memory; fewer with larger pages.
+  - *`(m + l) / 511`, page tables, at the most.* An 8-byte entry for each 4 KiB page
+    of a mapped graph file and of the ledger's memory, and for each table of 512
+    entries an entry in the level above, up to the top (`1/512 + 1/512² + …`); fewer
+    with larger pages. Measured (exploratory, PR #846): a map of 4 GiB read whole held
+    8,404,992 bytes of page tables, 2,048 tables and the 4 above them, against
+    8,405,025 in the term.
+  - *`m / 435`, the page cache's index, at the most.* On Linux the page cache keeps a
+    node for each 64 pages of a file that were read, and a node above each 64 nodes.
+    The control group that reads a page first through the page cache is charged 592
+    bytes for its node, as kernel memory. The charge stays when the kernel drops the
+    page, until such nodes are many against the group's memory. The term is a bound:
+    a run that reads its graph file cold through its map under a hard limit can hold
+    the whole index beside its ledger; under a small limit the kernel frees part of
+    it; a direct read, and a run on a file that another group read first, hold none
+    (`docs/FINDINGS.md`, "Memory and native I/O"). Measured (exploratory, PR #846):
+    PageRank on com-friendster, a file of 10.7 GB, on one thread under `MemoryMax` =
+    budget held 24.0 MB of it beside 25.0 MB of page tables, and was killed at the
+    smallest budget of its plan in 12 runs of 12 while the reserve counted the page
+    tables alone.
 
   Measured on the validation matrix's runner subset under `MemoryMax` = budget
   (exploratory; rows in `bench/results/matrix/exploratory/`, files
@@ -569,7 +588,9 @@ Rules for the lines:
     thread are checked by the absence of kills and of anonymous peaks above the budget:
     at 1 to 16 threads on this host, and at 1 to 4 threads on the runners, so the term
     of a thread above 4 rests on this host alone. Every row reads its graph through the
-    page cache (buffered): a direct read's bounce buffer is in no row.
+    page cache (buffered): a direct read's bounce buffer is in no row. No row reads a
+    file whose index passes what its run leaves unused of the 16 MiB: a file of about
+    7 GB or more that no other group read before.
 
   The process's ledger counts the freed blocks that the page backend keeps for reuse,
   and after every reservation gives back what would take it above its limit. It counts

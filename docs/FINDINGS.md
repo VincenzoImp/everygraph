@@ -2347,6 +2347,47 @@ cites this section where a choice rests on one of them.
   that check them (no kill and no anonymous peak above the budget, 1 to 16 threads on this
   host, 1 to 4 on the GitHub runners, every graph read through the page cache) are in
   PR #546 and its result files.
+- **The page cache's index is charged to the first reader.** PageRank on com-friendster
+  (a file of 10,738,262,016 bytes) on one thread, at the smallest budget its plan named,
+  2,308,595,324 bytes, under `MemoryMax` = budget. With the file out of the page cache,
+  the kernel killed 12 runs of 12 after the first pass over the edges, while the rank
+  arrays were filled: the group then held 2,259,230,720 bytes of anonymous memory,
+  25,006,080 of page tables, 24,049,072 of slab and 49,152 of file pages, which is the
+  limit. With the file read before by another group, no run of 13 was killed and the
+  slab was 51,088 bytes. The slab is the page cache's tree of the pages the run had
+  read: a node for each 64 pages and a node above each 64 nodes, 592 bytes charged for
+  each (the whole file is 2,621,646 pages and 41,617 nodes, 24.6 MB). Under the run's
+  limit the kernel freed none of them (`workingset_nodereclaim` 0). Hence the reserve's
+  term for the index of a mapped file, the file's bytes / 435; with it the smallest
+  budget is 2,333,330,682 bytes with the page tables' upper levels counted too; 3 cold
+  runs of 3 passed the point of the kill at 49,698 bytes less (the stricter case), with
+  18.0 MB of file pages beside 49.1 MB of kernel memory (PR #846).
+  The term is a bound. A file of 4 GiB (16,645 nodes, 9,853,840 bytes at 592), read
+  once from cold, left this much `slab_reclaimable` in the reader's group (one run
+  each; the rows under a limit below the file change from run to run with what the
+  kernel frees, and the review of PR #846 measured 8.3 MB and 1.08 MB for the third and
+  the fifth):
+
+  | Read | Limit | `slab_reclaimable`, bytes | Nodes freed |
+  |---|---|---|---|
+  | Map | 8 GiB | 9,848,168 | 0 |
+  | Map, the file read before by another group | 8 GiB | 840 | 0 |
+  | Map | 1 GiB | 9,774,168 | 128 |
+  | Map | 256 MiB | 5,625,432 | 7,287 |
+  | Buffered | 256 MiB | 5,697,064 | 7,040 |
+  | Direct | 256 MiB | 4,000 | 0 |
+
+  A file of 2 GiB read cold through a map in a scope of 4 GiB held 4,912,984 to
+  4,928,968 bytes in 10 runs (8,320 nodes at 592 are 4,925,440): the test of the term in
+  `everygraph-memtest`.
+- **Page tables have upper levels.** A map of 4 GiB read whole held 8,404,992 bytes of
+  page tables in each of 4 runs: 2,048 tables of 512 entries and the 4 tables above
+  them. The reserve's term counted the last level alone, 8,388,608 bytes: a page short
+  for each GiB mapped. Hence `(m + l) / 511`, which counts every level (8,405,025 for
+  that map). A table is a whole page: 4 maps of a 2 GiB file, each read whole, held
+  16,814,080 to 16,818,176 bytes in 6 runs against 16,810,049 in the term, one or two
+  pages more, for the top tables and for what the reader itself touched; the term
+  without the upper levels is 16,777,216 (PR #846, the same test).
 - **Copies out of a map.** One `memcpy` may run back to front, and the kernel reads
   nothing ahead of a descending read of a map: the check of a 2.2 GB graph took four
   times as long as when each piece was first touched front to back (PR #576). Pieces of 64 KiB

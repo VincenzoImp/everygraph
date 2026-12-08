@@ -23,7 +23,9 @@
   checkpoint keeps nothing beside it, the checkpoint lowers the run's reservation to the
   plan of what it counted, a refusal at a checkpoint gives back what the run built, and
   the holders at their `least` until the checkpoint are those of the entry that are not
-  exact (Decision, "Promise 2"; step 1).
+  exact (Decision, "Promise 2"; step 1). On 2026-12-08, by a kill in the validation
+  matrix (PR 846): the reserve counts the page cache's index of a mapped file
+  (Context, "Linux"; Decision, "The reserve").
 
 ## Context
 
@@ -59,7 +61,11 @@ documentation):
 
 - **Linux.** A cgroup `MemoryMax` makes the budget enforceable for the command line when
   it is the only tenant of its cgroup. Memory outside the ledger remains: page tables of
-  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), the
+  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB, and
+  a page for each GiB in the level above), the
+  page cache's index of the files that the process is the first to read (a node of 592
+  bytes for each 64 pages and a node above each 64 nodes, about 2.5 MB per GiB; it stays
+  when the pages are dropped), the
   rounding of transparent huge pages, and the dirty pages of a direct (`O_DIRECT`) write
   that the file system silently routes through the page cache (ext4 with `data=journal`
   or inline data, some f2fs cases, ZFS before 2.3): such a write is not counted. Other
@@ -205,6 +211,28 @@ documents, nothing run):
     when the call starts, and at most what the ledger has left: a later call is bounded
     by what is available when it starts.
   - The user may set a budget; nothing else is required.
+- **The reserve.** The budget bounds the process, so the ledger gets the budget less a
+  reserve for the memory that no ledger counts: the process, its threads, the page
+  tables of the mapped files and of the ledger, and the page cache's index of the mapped
+  files (`docs/ux-contract.md` P-21 has the terms). The index is a term because a hard
+  limit charges it to the group that reads a file first, and the kernel keeps it when it
+  drops the pages. PageRank on com-friendster (a file of 10.7 GB) on one thread, at the
+  smallest budget of its plan (2,308,595,324 bytes) under `MemoryMax` = budget, was
+  killed in 12 runs of 12 that started with the file out of the page cache. At the kill
+  the group held 2,259.2 MB of anonymous memory, 25.0 MB of page tables, 24.0 MB of the
+  index and no file page; the reserve was 44.3 MB, with nothing for the index. With the
+  terms the smallest budget is 2,333,330,682 bytes and one byte less is refused; 3 cold
+  runs of 3 passed the point of the kill at 49,698 bytes less, the stricter case
+  (exploratory, PR 846). The term is a bound of
+  what the kernel charges, not a count of it: `m / 435` is the whole index of the file
+  at 592 bytes a node. A run holds that much when it reads the whole file cold through
+  its map and its limit is large against the index; it holds less when the kernel frees
+  nodes under a smaller limit, and nothing for a part it reads direct or for a file that
+  another group read first (`docs/FINDINGS.md`, "Memory and native I/O"). The plan
+  counts the bound in every regime, as it counts the page tables: before a run nothing
+  says which pages another group has read. The page tables' term counts every level of
+  them, `(m + l) / 511`: with the last level alone it was a page short for each GiB
+  mapped (8,404,992 bytes held for a map of 4 GiB, 8,388,608 counted; same PR).
 - **Allocators.** Large blocks come from the page backend on every platform. The command
   line and the Python module have one global allocator, `everygraph_io::Heap`, declared
   in each artifact; it sets no process-wide option (no `mallopt`), so the Python module
