@@ -216,10 +216,10 @@ pub fn default_output(input: &Path) -> PathBuf {
     input.with_file_name(format!("{name}.eg"))
 }
 
-/// The first 16 hexadecimal digits of a job's fingerprint (`docs/ux-contract.md` R-4,
-/// G-19), [`fingerprint`] of `parts`.
+/// The identifier of a job (`docs/ux-contract.md` R-4, G-19): the first 16 hexadecimal
+/// digits of its [`fingerprint`], of `parts`.
 #[must_use]
-pub fn job_id(parts: &[&str]) -> String {
+pub fn job_id<S: AsRef<str>>(parts: &[S]) -> String {
     format!("{:016x}", fingerprint(parts) >> 64)
 }
 

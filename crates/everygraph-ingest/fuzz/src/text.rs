@@ -24,7 +24,7 @@ pub const TARGET: Target = Target {
     // Work: lines read, over both passes. A zstd block of 4 bytes (an RLE block) may
     // decode to 128 KiB, a line per byte (RFC 8878 § 3.1.1.2), and DEFLATE expands less.
     // Heap: at most the reader's tuned buffers whatever the input (`TUNING` in
-    // `text/mod.rs`: a 32 MiB window, 4 MiB chunks), plus up to 16 × the compressed size
+    // `text/tuning.rs`: a 32 MiB window, 4 MiB chunks), plus up to 16 × the compressed size
     // and 64 KiB per frame of 9 bytes or more that it decodes in a parallel group
     // (`expansion_cap` in `text/decompress.rs`). A damaged zstd frame of 34 bytes holds
     // 2.3 MB (corpus entry 89775e72…, three such frames).

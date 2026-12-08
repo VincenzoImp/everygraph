@@ -109,13 +109,23 @@ fn the_output_drops_the_extensions_of_an_edge_list() {
     assert_eq!(out(".csv"), Path::new(".csv.eg"));
 }
 
+/// A job's identifier is the first 16 hexadecimal digits of its fingerprint, the same
+/// from its parts, from its `Spec` and from the open job; the fingerprint is XXH3-128
+/// of the parts joined by NUL, and does not change across releases (a known answer).
 #[test]
-fn a_job_is_sixteen_hex_digits_of_its_parts() {
+fn a_job_id_is_the_first_sixteen_hex_digits_of_its_fingerprint() {
     let id = job_id(&["a", "b"]);
-    assert_eq!(id.len(), 16);
-    assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
-    assert_eq!(id, job_id(&["a", "b"]));
+    assert_eq!(id, format!("{:032x}", fingerprint(&["a", "b"]))[..16]);
+    assert_eq!(id, "39797789ed4c7ea0");
+    assert_eq!(fingerprint(&["a", "b"]), 0x3979_7789_ed4c_7ea0_d5a0_6cd0_7812_5351);
     assert_ne!(id, job_id(&["ab"]));
+    let mut s = spec("id");
+    s.parameters.insert("weight".into(), "w".into());
+    assert_eq!(s.job_id(), job_id(&["ingest", "id", "id", "weight=w"]));
+    assert_eq!(s.fingerprint(), fingerprint(&["ingest", "id", "id", "weight=w"]));
+    let dir = Dir::new("job-id");
+    let job = Job::open(&dir.0, &s, &Silent).expect("a job");
+    assert_eq!(job.id(), s.job_id());
 }
 
 #[test]

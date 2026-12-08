@@ -152,7 +152,7 @@ impl Prepared {
 /// hexadecimal digits of its fingerprint.
 #[must_use]
 pub fn job_id(spec: &Spec) -> String {
-    format!("{:016x}", spec.fingerprint() >> 64)
+    spec.job_id()
 }
 
 /// The directory a file goes in: its parent, or the working directory.

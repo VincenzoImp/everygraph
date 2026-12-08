@@ -104,13 +104,24 @@ impl Spec {
     /// budget or the threads: those are checked against the manifest (R-7).
     #[must_use]
     pub fn fingerprint(&self) -> u128 {
+        super::fingerprint(&self.parts())
+    }
+
+    /// The job's identifier in events, documents and stop blocks (G-19): [`super::job_id`]
+    /// of the parts of its [`Spec::fingerprint`].
+    #[must_use]
+    pub fn job_id(&self) -> String {
+        super::job_id(&self.parts())
+    }
+
+    fn parts(&self) -> Vec<String> {
         let mut parts = vec![
             self.operation.to_owned(),
             self.input.name.clone(),
             self.output.clone(),
         ];
         parts.extend(self.parameters.iter().map(|(k, v)| format!("{k}={v}")));
-        super::fingerprint(&parts)
+        parts
     }
 }
 
@@ -418,12 +429,11 @@ impl<F: Store> Job<F> {
             .iter()
             .map(|d| d.phase)
             .collect::<Vec<BuildPhase>>();
-        let id = format!("{:016x}", fingerprint >> 64);
         let job = Self {
             scratch: JobScratch::within(dir.clone()),
             store,
             dir,
-            id,
+            id: spec.job_id(),
             found,
             state: Mutex::new(State {
                 manifest,
