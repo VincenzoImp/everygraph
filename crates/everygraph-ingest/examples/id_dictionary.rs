@@ -18,7 +18,8 @@
 //! `--map M` maps M keys drawn from the set after the build (the second pass of an
 //! ingest), in parallel, and reports the rate with and without generating the keys.
 //! `--pages`: where the build's large buffers come from, `everygraph_io::PAGES` (`maps`,
-//! the default) or the global allocator (`heap`), for A/B runs of the allocator policy. Threads: `RAYON_NUM_THREADS`.
+//! the default) or the global allocator (`heap`), for A/B runs of the allocator policy.
+//! Threads: `RAYON_NUM_THREADS`.
 
 #![forbid(unsafe_code)]
 #![allow(

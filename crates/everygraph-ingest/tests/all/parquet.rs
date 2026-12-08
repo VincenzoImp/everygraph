@@ -1003,9 +1003,19 @@ fn each_role_takes_the_columns_named_for_it() {
         "message t { required binary name (STRING); required int64 To; required int64 FROM; }",
     );
     let name = |n: &str| Some(ColumnSelector::from(n));
-    for (bytes, options, (source, target), ids) in [
-        (&bytes, ParquetOptions::default(), (0, 1), IdType::Signed),
-        (&paired, ParquetOptions::default(), (2, 1), IdType::Signed),
+    for (bytes, options, roles, ids) in [
+        (
+            &bytes,
+            ParquetOptions::default(),
+            (0, 1, None, None, None, vec![]),
+            IdType::Signed,
+        ),
+        (
+            &paired,
+            ParquetOptions::default(),
+            (2, 1, None, None, None, vec![]),
+            IdType::Signed,
+        ),
         (
             &bytes,
             ParquetOptions {
@@ -1017,7 +1027,7 @@ fn each_role_takes_the_columns_named_for_it() {
                 extra: vec![ColumnSelector::from("j")],
                 ..ParquetOptions::default()
             },
-            (5, 5),
+            (5, 5, Some(5), Some(7), Some(3), vec![6]),
             IdType::Integer,
         ),
         (
@@ -1029,7 +1039,7 @@ fn each_role_takes_the_columns_named_for_it() {
                 time: name("ts"),
                 ..ParquetOptions::default()
             },
-            (3, 3),
+            (3, 3, Some(2), Some(8), None, vec![]),
             IdType::String,
         ),
         (
@@ -1039,7 +1049,7 @@ fn each_role_takes_the_columns_named_for_it() {
                 time_unit: TimeUnit::Milliseconds,
                 ..ParquetOptions::default()
             },
-            (0, 1),
+            (0, 1, None, Some(2), None, vec![]),
             IdType::Signed,
         ),
     ] {
@@ -1050,10 +1060,15 @@ fn each_role_takes_the_columns_named_for_it() {
         )
         .unwrap_or_else(|e| panic!("{options:?}: {e}"));
         let layout = reader.layout();
-        assert_eq!(
-            (layout.source, layout.target, layout.ids),
-            (source, target, ids)
+        let found = (
+            layout.source,
+            layout.target,
+            layout.weight,
+            layout.time,
+            layout.kind,
+            layout.extra.clone(),
         );
+        assert_eq!((found, layout.ids), (roles, ids), "{options:?}");
     }
 }
 

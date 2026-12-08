@@ -85,11 +85,13 @@ struct Case {
 
 /// Builds `case` and returns (heap peak above the start, ledger peak).
 fn measure(case: &Case) -> (u64, u64) {
-    let scratch = Files::new(std::env::temp_dir().join(format!(
-        "everygraph-heap-{}-{}",
-        std::process::id(),
-        case.name
-    )));
+    let scratch = Files::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "everygraph-heap-{}-{}",
+            std::process::id(),
+            case.name
+        )),
+    );
     let ledger = Budget::new(case.budget);
     let source = Synthetic {
         column: case.column,
@@ -647,7 +649,6 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
     let _alone = alone();
     use everygraph_core::{Memory, MemorySource, Pages};
     use everygraph_ingest::text::{TextError, TextOptions, TextReader};
-    use flate2::write::GzEncoder;
     use flate2::{Compression, GzBuilder};
     use std::io::Write;
 
@@ -662,11 +663,7 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
         let short: String = (0..40_000).map(|i| format!("{i} {}\n", i + 1)).collect();
         let long = [long("1 2"), long("2 3"), long("3 4")].concat();
         let blank = format!("1 2\n{}", "\n".repeat(3 << 20));
-        let gzip = |text: &str| {
-            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-            encoder.write_all(text.as_bytes()).unwrap();
-            encoder.finish().unwrap()
-        };
+        let gzip = |text: &str| support::gzip(text.as_bytes());
         let zstd = |text: &str| {
             ruzstd::encoding::compress_to_vec(
                 text.as_bytes(),
@@ -693,8 +690,8 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
             ("a header of many columns", wide.into_bytes(), 0),
             ("short lines", short.clone().into_bytes(), (64 << 10) + 1),
             ("long lines", long.clone().into_bytes(), (3 << 20) + 2),
-            // One row in the sample at its largest: the layout keeps no list of its lines
-            // (75 MB of them in the fuzz input of issue #769, a zstd frame of 155 bytes).
+            // One row in the sample at its largest, after 3 Mi empty lines: the layout
+            // keeps no list of its lines.
             ("a row and line ends", blank.into_bytes(), (3 << 20) + 2),
             ("gzip, short lines", gzip(&short), 0),
             ("gzip, long lines", gzip(&long), 0),
