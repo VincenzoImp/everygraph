@@ -161,145 +161,143 @@ const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use TimeUnit::{Microseconds as Us, Milliseconds as Ms, Seconds as Sec};
 
     const S: i64 = 1_000_000;
 
+    /// Fields with a known reading: numbers in each unit, with digits beyond a
+    /// microsecond dropped, the ends of the range, and ISO forms the property below
+    /// does not write (a leap second, a comma, seven digits, an offset of hours only).
     #[test]
-    fn epoch_numbers_in_each_unit() {
-        assert_eq!(parse(b"0", TimeUnit::Seconds), Ok(0));
-        assert_eq!(
-            parse(b"1700000000", TimeUnit::Seconds),
-            Ok(1_700_000_000 * S)
-        );
-        assert_eq!(
-            parse(b"1289241911.72836", TimeUnit::Seconds),
-            Ok(1_289_241_911_728_360)
-        );
-        assert_eq!(parse(b"-1.5", TimeUnit::Seconds), Ok(-1_500_000));
-        assert_eq!(parse(b"1.0000019", TimeUnit::Seconds), Ok(1_000_001));
-        assert_eq!(
-            parse(b"1700000000123", TimeUnit::Milliseconds),
-            Ok(1_700_000_000_123_000)
-        );
-        assert_eq!(parse(b"12.5", TimeUnit::Milliseconds), Ok(12_500));
-        assert_eq!(parse(b"7", TimeUnit::Microseconds), Ok(7));
-        assert_eq!(parse(b"1.", TimeUnit::Seconds), Ok(S));
-    }
-
-    #[test]
-    fn bad_and_out_of_range_numbers() {
-        assert_eq!(parse(b"", TimeUnit::Seconds), Err(ProblemKind::Empty));
-        assert_eq!(parse(b".5", TimeUnit::Seconds), Err(ProblemKind::NotATime));
-        assert_eq!(
-            parse(b"1.2.3", TimeUnit::Seconds),
-            Err(ProblemKind::NotATime)
-        );
-        assert_eq!(parse(b"-", TimeUnit::Seconds), Err(ProblemKind::NotATime));
-        // 2^63 µs is about 292,000 years.
-        assert_eq!(
-            parse(b"9300000000000", TimeUnit::Seconds),
-            Err(ProblemKind::TimeOutOfRange)
-        );
-        assert_eq!(
-            parse(b"99999999999999999999", TimeUnit::Seconds),
-            Err(ProblemKind::TimeOutOfRange)
-        );
-        assert_eq!(
-            parse(b"9223372036854775807", TimeUnit::Microseconds),
-            Ok(i64::MAX)
-        );
-    }
-
-    #[test]
-    fn iso_dates_and_times() {
-        assert_eq!(parse(b"1970-01-01", TimeUnit::Seconds), Ok(0));
-        assert_eq!(
-            parse(b"2024-03-02T11:04:35Z", TimeUnit::Seconds),
-            Ok(1_709_377_475 * S)
-        );
-        assert_eq!(
-            parse(b"2024-03-02 11:04:35", TimeUnit::Seconds),
-            Ok(1_709_377_475 * S)
-        );
-        assert_eq!(
-            parse(b"2024-03-02T12:04:35+01:00", TimeUnit::Seconds),
-            Ok(1_709_377_475 * S)
-        );
-        assert_eq!(
-            parse(b"2024-03-02T06:04:35-0500", TimeUnit::Seconds),
-            Ok(1_709_377_475 * S)
-        );
-        assert_eq!(
-            parse(b"2024-03-02T13:04:35+02", TimeUnit::Seconds),
-            Ok(1_709_377_475 * S)
-        );
-        assert_eq!(
-            parse(b"2024-03-02T11:04:35.25Z", TimeUnit::Seconds),
-            Ok(1_709_377_475 * S + 250_000)
-        );
-        assert_eq!(
-            parse(b"2024-03-02T11:04:35,1234567", TimeUnit::Seconds),
-            Ok(1_709_377_475 * S + 123_456)
-        );
-        assert_eq!(
-            parse(b"2024-03-02T11:04", TimeUnit::Seconds),
-            Ok(1_709_377_440 * S)
-        );
-        assert_eq!(
-            parse(b"2024-03-02T16:34:35+05:30", TimeUnit::Seconds),
-            Ok(1_709_377_475 * S)
-        );
-        assert_eq!(
-            parse(b"2024-03-02T05:34:35-0530", TimeUnit::Seconds),
-            Ok(1_709_377_475 * S)
-        );
-        assert_eq!(
-            parse(b"2016-12-31T23:59:60Z", TimeUnit::Seconds),
-            Ok(1_483_228_800 * S),
-            "a leap second"
-        );
-        assert_eq!(
-            parse(b"2024-04-30", TimeUnit::Seconds),
-            Ok(1_714_435_200 * S)
-        );
-        assert_eq!(parse(b"2000-02-29", TimeUnit::Seconds), Ok(951_782_400 * S));
-        assert_eq!(parse(b"1969-12-31T23:59:59Z", TimeUnit::Seconds), Ok(-S));
-        assert_eq!(
-            parse(b"0000-03-01", TimeUnit::Seconds),
-            Ok(-62_162_035_200 * S)
-        );
+    fn a_field_reads_as_its_microseconds_or_its_problem() {
+        let iso = 1_709_377_475 * S;
+        for (text, unit, expected) in [
+            ("0", Sec, Ok(0)),
+            ("1700000000", Sec, Ok(1_700_000_000 * S)),
+            ("1289241911.72836", Sec, Ok(1_289_241_911_728_360)),
+            ("-1.5", Sec, Ok(-1_500_000)),
+            ("1.0000019", Sec, Ok(1_000_001)),
+            ("1.", Sec, Ok(S)),
+            ("1700000000123", Ms, Ok(1_700_000_000_123_000)),
+            ("12.5", Ms, Ok(12_500)),
+            ("7", Us, Ok(7)),
+            ("9223372036854775807", Us, Ok(i64::MAX)),
+            // 2^63 µs is about 292,000 years.
+            ("9300000000000", Sec, Err(ProblemKind::TimeOutOfRange)),
+            ("99999999999999999999", Sec, Err(ProblemKind::TimeOutOfRange)),
+            ("", Sec, Err(ProblemKind::Empty)),
+            (".5", Sec, Err(ProblemKind::NotATime)),
+            ("1.2.3", Sec, Err(ProblemKind::NotATime)),
+            ("-", Sec, Err(ProblemKind::NotATime)),
+            ("2024-03-02T11:04:35,1234567", Sec, Ok(iso + 123_456)),
+            ("2024-03-02T13:04:35+02", Sec, Ok(iso)),
+            ("2024-03-02t11:04:35z", Ms, Ok(iso)),
+            ("2016-12-31T23:59:60Z", Sec, Ok(1_483_228_800 * S)),
+            ("0000-03-01", Sec, Ok(-62_162_035_200 * S)),
+        ] {
+            assert_eq!(parse(text.as_bytes(), unit), expected, "{text}");
+        }
     }
 
     #[test]
     fn malformed_iso_is_not_a_time() {
         for bad in [
-            &b"2024-13-01"[..],
-            b"2024-02-30",
-            b"2024-04-31",
-            b"2024-03x02",
-            b"2024-03-02T11:04:61",
-            b"2024-03-02T11:04:35+01:60",
-            b"2024-03-02T11:04:35+01:00:",
-            b"1900-02-29",
-            b"2024-3-02",
-            b"2024/03/02",
-            b"2024-03-02T",
-            b"2024-03-02T24:00",
-            b"2024-03-02T11:60",
-            b"2024-03-02T11:04:35.",
-            b"2024-03-02T11:04:35Q",
-            b"2024-03-02T11:04:35+1",
-            b"2024-03-02T11:04:35+01:0",
-            b"2024-03-02Z",
-            b"n/a",
+            "2024-13-01",
+            "2024-00-01",
+            "2024-02-30",
+            "2024-04-31",
+            "2024-03x02",
+            "2024-03-02T11:04:61",
+            "2024-03-02T11:04:35+01:60",
+            "2024-03-02T11:04:35+24",
+            "2024-03-02T11:04:35+01:00:",
+            "1900-02-29",
+            "2024-3-02",
+            "2024/03/02",
+            "2024-03-02T",
+            "2024-03-02T24:00",
+            "2024-03-02T11:60",
+            "2024-03-02T11-04",
+            "2024-03-02T11:04:35.",
+            "2024-03-02T11:04:35Q",
+            "2024-03-02T11:04:35+1",
+            "2024-03-02T11:04:35+01:0",
+            "2024-03-02Z",
+            "n/a",
         ] {
             assert_eq!(
-                parse(bad, TimeUnit::Seconds),
+                parse(bad.as_bytes(), Sec),
                 Err(ProblemKind::NotATime),
-                "{}",
-                String::from_utf8_lossy(bad)
+                "{bad}"
             );
+        }
+    }
+
+    /// Days from 1970-01-01, counted a year and a month at a time: a source of truth
+    /// apart from [`days_from_civil`].
+    fn days_counted(year: i64, month: i64, day: i64) -> i64 {
+        let leap = |y: i64| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+        let year_days = |y: i64| if leap(y) { 366 } else { 365 };
+        let month_days = [31, if leap(year) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        let years: i64 = if year >= 1970 {
+            (1970..year).map(year_days).sum()
+        } else {
+            -(year..1970).map(year_days).sum::<i64>()
+        };
+        let months: i64 = month_days[..usize::try_from(month - 1).unwrap()].iter().sum();
+        years + months + day - 1
+    }
+
+    proptest! {
+        #![proptest_config(everygraph_oracle::strategies::config(256))]
+
+        /// An ISO time of any day of years 0 to 9999, in each form the reader takes,
+        /// is the microseconds since the epoch that a count of the days gives.
+        #[test]
+        fn an_iso_time_is_the_microseconds_a_count_of_the_days_gives(
+            year in 0_i64..=9999,
+            month in 1_i64..=12,
+            day in 1_i64..=31,
+            time in (0_i64..24, 0_i64..60, 0_i64..60, 0_i64..S),
+            offset in (any::<bool>(), 0_i64..=23, 0_i64..60),
+            form in 0_u8..6,
+        ) {
+            let day = day.min(days_in_month(year, month));
+            let (hour, minute, second, micros) = time;
+            let (west, hours, minutes) = offset;
+            let (sign, east) = if west { ('-', -1) } else { ('+', 1) };
+            let east = east * (hours * 3600 + minutes * 60);
+            let date = format!("{year:04}-{month:02}-{day:02}");
+            let (text, seconds, micros) = match form {
+                0 => (date, 0, 0),
+                1 => (format!("{date}T{hour:02}:{minute:02}"), hour * 3600 + minute * 60, 0),
+                2 => (
+                    format!("{date} {hour:02}:{minute:02}:{second:02}Z"),
+                    hour * 3600 + minute * 60 + second,
+                    0,
+                ),
+                3 => (
+                    format!("{date}T{hour:02}:{minute:02}:{second:02}.{micros:06}"),
+                    hour * 3600 + minute * 60 + second,
+                    micros,
+                ),
+                4 => (
+                    format!("{date}T{hour:02}:{minute:02}:{second:02}{sign}{hours:02}:{minutes:02}"),
+                    hour * 3600 + minute * 60 + second - east,
+                    0,
+                ),
+                _ => (
+                    format!("{date}T{hour:02}:{minute:02}:{second:02}.{micros:06}{sign}{hours:02}{minutes:02}"),
+                    hour * 3600 + minute * 60 + second - east,
+                    micros,
+                ),
+            };
+            let expected = (days_counted(year, month, day) * 86_400 + seconds) * S + micros;
+            prop_assert_eq!(parse(text.as_bytes(), Sec), Ok(expected), "{}", text);
+            prop_assert_eq!(parse(text.as_bytes(), Us), Ok(expected), "{}", text);
         }
     }
 }
