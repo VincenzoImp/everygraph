@@ -43,7 +43,7 @@ Numbers are exploratory (loaded host).
   only by tests; `unreachable_pub = "warn"`; `unused_pub.py` stricter; six `KEPT` items of
   F0 deleted or given a caller.
 - **A5 `ids/` grew 47 % with no audit.** In F1 only moves; the audit, a spec page and a
-  fuzz target of the dictionary in F2 (`f1-30-ids-mutation-audit`, #702).
+  fuzz target of the dictionary in F2 (`f1-30-ids-mutation-audit`, #621).
 - **A6 Small helpers written several times** into `everygraph-core`: `u64 → usize` index
   (7 functions, 27 inline), casts, SplitMix64 (5), hex (6), LEB128 (5 and 4; keep the
   checked reader), `pad8`, the page constant; `core::le` where reads are by hand; `SLACK`
