@@ -46,8 +46,8 @@ hook run it). `tools/merge.sh` runs `merge` once, on the merge result of a batch
 (`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`); hosted CI runs every
 job of `full` on each push to `dev`. Steps of different CI jobs run at once, and the steps
 that use every core run one at a time on the host; the output keeps the order of the list
-(the header of `tools/gate.sh`). `tools/check_gate_coverage.py`, a step of `merge`, fails
-when a Linux job of `ci-ok` has no step in `full`. GitHub alone runs macOS, Windows and
+(the header of `tools/gate.sh`). Hosted CI runs the steps of `full` with `--only`, so the
+gate is the one list of the Linux checks. GitHub alone runs macOS, Windows and
 Linux aarch64; the no-OOM nightly sizes run on this host in the long-run queue
 (`CLAUDE.md` § 4) and on GitHub's schedule. Offline, `cargo deny check bans licenses
 sources` skips the advisories. Why the
@@ -270,7 +270,9 @@ To add one, in a single pull request:
    on, and one unsafe operation per block (`undocumented_unsafe_blocks` and
    `multiple_unsafe_ops_per_block` are `deny`).
 4. Add tests that reach every `unsafe` block and pass under `cargo +nightly miri test`.
-5. If the module is outside the core, add its Miri run to the sanitizers job of `ci.yml`.
+5. If the module is outside the core, add its Miri run as a step of `tools/gate.sh`
+   (`--miri`), to a part of the sanitizers job of `ci.yml`, and its tests to that
+   workflow's `UNSAFE_PATHS`.
    The pull request gets the independent review that CLAUDE.md § 4 requires.
 
 `everygraph-core` stays free of `unsafe`; disjoint parallel writes go through the safe

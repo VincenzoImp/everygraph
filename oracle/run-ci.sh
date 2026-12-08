@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# The oracle suite that runs on every pull request (issue #6; job `oracle` in
+# The oracle suite that runs on every pull request (issue #6; job `gate (oracle)` in
 # .github/workflows/ci.yml). Needs cargo, uv, zstd and tar. The only download after
 # `uv sync` is the LDBC test graphs (registry dataset ldbc-test, 10 kB, checksums pinned),
 # and none when $EVERYGRAPH_DATA/ldbc-test holds them: they are copied from there and
@@ -11,9 +11,9 @@
 #   oracle/run-ci.sh                      # work directory under $TMPDIR, removed at the end
 #   ORACLE_WORK=dir oracle/run-ci.sh      # keep the corpus and references in `dir`
 #   ORACLE_SKIP_RUST_TESTS=1 oracle/run-ci.sh   # when `cargo test --workspace` already ran
-#                                               # them (the CI `test` job does)
+#                                               # them (the CI job `gate (tests)` does)
 #   ORACLE_PART=corpus oracle/run-ci.sh   # one of the two halves CI runs in parallel:
-#   ORACLE_PART=planner oracle/run-ci.sh  # `planner` is the planner's corpus tests and
+#   ORACLE_PART=seeded oracle/run-ci.sh   # `seeded` is the planner's corpus tests and
 #                                         # the seeded bugs, `corpus` the rest (default:
 #                                         # both)
 #
@@ -58,7 +58,7 @@ if part corpus; then
     cargo test --release --locked --no-run -p everygraph-kernels --test oracle --test ldbc
     cargo test --release --locked --no-run -p everygraph-query --test oracle
 fi
-if part planner; then
+if part seeded; then
     cargo test --release --locked --no-run -p everygraph-oracle --test seeded_bugs
     cargo test --release --locked --no-run -p everygraph-engine --test planner
 fi
@@ -115,7 +115,7 @@ if part corpus; then
         --test ldbc -- --nocapture
 fi
 
-if part planner; then
+if part seeded; then
     step "The planner on the whole CI corpus: every choice's bits, pages and holders (#45)"
     cargo test -p everygraph-engine --release --locked --test planner -- --exact \
         bits::every_choice_gives_the_bits_of_the_in_memory_run_on_the_corpus \

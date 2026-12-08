@@ -22,8 +22,8 @@
 #                             jobs named, those of --miri and --oracle included.
 #   tools/gate.sh list        the steps, one `TIER JOB NAME COMMAND` per line
 #
-# Each step names the ci.yml jobs it runs locally; tools/check_gate_coverage.py, a step of
-# `merge`, fails when a Linux job of `ci-ok` has no step in `full`. `--miri` adds the jobs
+# Each step names its jobs; hosted CI (.github/workflows/ci.yml) runs the steps on clean
+# runners with `full --only`, a few jobs of steps per runner. `--miri` adds the jobs
 # sanitizers and miri-core, `--oracle` the job oracle. GitHub alone runs macOS, Windows,
 # Linux aarch64 and the no-OOM nightly sizes. Run a gate under a hard memory limit:
 #
@@ -194,6 +194,10 @@ s() {
 
 nightly=$(cat tools/nightly-toolchain)
 tree_borrows="-Zmiri-tree-borrows -Zmiri-ignore-leaks"
+# A test under Miri fails after 8 minutes here, after 20 on a CI runner, which is slower
+# (.config/nextest.toml).
+miri_profile=miri-local
+[ "${CI:-}" != true ] || miri_profile=default-miri
 target=${CARGO_TARGET_DIR:-$PWD/target}
 steps() {
 s fast lint fmt tools/check_fmt.sh
@@ -215,7 +219,6 @@ s fast lint doc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -
 s fast nested nested-crates tools/check_nested_crates.sh
 s fast platforms clippy-windows cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --exclude everygraph-bench --locked -- -D warnings
 
-s merge gate gate-coverage python3 tools/check_gate_coverage.py
 s merge gate merge-test tools/test_merge.sh
 s merge gate start-test tools/test_start.sh
 s merge gate gate-test tools/test_gate.sh
@@ -270,23 +273,23 @@ s miri sanitizers miri-io-allocation cargo "+$nightly" miri test -p everygraph-i
 s miri sanitizers miri-io-pages-lib cargo "+$nightly" miri test -p everygraph-io --lib --locked pages::
 s miri sanitizers miri-io-pages cargo "+$nightly" miri test -p everygraph-io --test pages --locked
 s miri sanitizers miri-io-page-blocks cargo "+$nightly" miri test -p everygraph-io --test page_blocks --locked
-s miri sanitizers miri-codec-scalar env NEXTEST_PROFILE=miri-local cargo "+$nightly" miri nextest run -p everygraph-format --locked --lib --test adjacency --test adjacency_index -E 'binary(adjacency) | binary(adjacency_index) | test(/^adjacency::/)'
-s miri sanitizers miri-codec-ssse3 env NEXTEST_PROFILE=miri-local RUSTFLAGS="-C target-feature=+ssse3" cargo "+$nightly" miri nextest run -p everygraph-format --locked --test adjacency
-s miri sanitizers miri-ingest-heap env NEXTEST_PROFILE=miri-local MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-disable-isolation -Zmiri-ignore-leaks" cargo "+$nightly" miri nextest run -p everygraph-ingest --test heap_peak --locked
-s miri sanitizers miri-fill env NEXTEST_PROFILE=miri-local MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --test node_array --locked
-s miri sanitizers miri-edge-map env NEXTEST_PROFILE=miri-local MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-kernels --lib --locked -E 'test(/^edge_map::/)'
-s miri sanitizers miri-memtest env NEXTEST_PROFILE=miri-local MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-memtest --test counting --test readers --locked
+s miri sanitizers miri-codec-scalar env NEXTEST_PROFILE=$miri_profile cargo "+$nightly" miri nextest run -p everygraph-format --locked --lib --test adjacency --test adjacency_index -E 'binary(adjacency) | binary(adjacency_index) | test(/^adjacency::/)'
+s miri sanitizers miri-codec-ssse3 env NEXTEST_PROFILE=$miri_profile RUSTFLAGS="-C target-feature=+ssse3" cargo "+$nightly" miri nextest run -p everygraph-format --locked --test adjacency
+s miri sanitizers miri-ingest-heap env NEXTEST_PROFILE=$miri_profile MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-disable-isolation -Zmiri-ignore-leaks" cargo "+$nightly" miri nextest run -p everygraph-ingest --test heap_peak --locked
+s miri sanitizers miri-fill env NEXTEST_PROFILE=$miri_profile MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --test node_array --locked
+s miri sanitizers miri-edge-map env NEXTEST_PROFILE=$miri_profile MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-kernels --lib --locked -E 'test(/^edge_map::/)'
+s miri sanitizers miri-memtest env NEXTEST_PROFILE=$miri_profile MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-memtest --test counting --test readers --locked
 s miri sanitizers kernels-doc-nightly cargo "+$nightly" test -p everygraph-kernels --doc --locked
 s miri sanitizers tsan python3 tools/check_tsan.py
-s miri miri-core miri-core-nodefault env NEXTEST_PROFILE=miri-local cargo "+$nightly" miri nextest run -p everygraph-core --no-default-features --locked -E 'not test(full_size)'
+s miri miri-core miri-core-nodefault env NEXTEST_PROFILE=$miri_profile cargo "+$nightly" miri nextest run -p everygraph-core --no-default-features --locked -E 'not test(full_size)'
 s miri miri-core miri-core-nodefault-doc cargo "+$nightly" miri test -p everygraph-core --no-default-features --locked --doc
-s miri miri-core miri-core-i686 env NEXTEST_PROFILE=miri-local cargo "+$nightly" miri nextest run -p everygraph-core --no-default-features --target i686-unknown-linux-gnu --locked -E 'not test(full_size)'
+s miri miri-core miri-core-i686 env NEXTEST_PROFILE=$miri_profile cargo "+$nightly" miri nextest run -p everygraph-core --no-default-features --target i686-unknown-linux-gnu --locked -E 'not test(full_size)'
 s miri miri-core miri-core-i686-doc cargo "+$nightly" miri test -p everygraph-core --no-default-features --target i686-unknown-linux-gnu --locked --doc
-s miri miri-core miri-core-rayon env NEXTEST_PROFILE=miri-local MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --locked -E 'not test(full_size)'
+s miri miri-core miri-core-rayon env NEXTEST_PROFILE=$miri_profile MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --locked -E 'not test(full_size)'
 s miri miri-core miri-core-rayon-doc env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri test -p everygraph-core --locked --doc
 
 s oracle oracle oracle env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=corpus oracle/run-ci.sh
-s oracle oracle oracle-planner env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=planner ORACLE_SKIP_RUST_TESTS=1 \
+s oracle oracle oracle-seeded env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=seeded ORACLE_SKIP_RUST_TESTS=1 \
   oracle/run-ci.sh
 }
 
