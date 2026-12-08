@@ -26,10 +26,22 @@
 
 host_lock_dir=${EVERYGRAPH_LOCK_DIR:-${XDG_RUNTIME_DIR:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)}}
 
-# host_half CLASS: the CPUs of the class's half of the cores, as a taskset(1) list.
+# host_half CLASS: the CPUs of the class's half of the cores, as a taskset(1) list. Only
+# the CPUs that the cgroup's cpuset allows count (all when there is none). Not those of
+# the process's affinity: a gate pinned to its half may start a long run.
 host_half() {
-  lscpu -p=CPU,CORE | awk -F, -v class="$1" '
+  local allowed=""
+  allowed=$(cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup 2>/dev/null)/cpuset.cpus.effective" 2>/dev/null) || true
+  lscpu -p=CPU,CORE | awk -F, -v class="$1" -v allowed="$allowed" '
+    BEGIN {
+      k = split(allowed, parts, ",")
+      for (i = 1; i <= k; i++) {
+        if (split(parts[i], r, "-") == 1) r[2] = r[1]
+        for (c = r[1] + 0; c <= r[2] + 0; c++) ok[c] = 1
+      }
+    }
     /^#/ { next }
+    k && !(($1 + 0) in ok) { next }
     { cpu[NR] = $1; core[NR] = $2; if (!($2 in seen)) { seen[$2] = 1; cores[++n] = $2 } }
     END {
       # The cores in order, the first half (at least one) for `gate`, the rest for `long`.

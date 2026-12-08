@@ -110,6 +110,8 @@ expect "both end, the gate green" "end f,end m gate: green full" \
 if [ "$(lscpu -p=CORE | grep -v '^#' | sort -u | wc -l)" -gt 1 ]; then
   . "$src/tools/host_lock.sh"
   cpus() { taskset -c "$1" sh -c 'taskset -pc $$' | sed 's/.*: //'; }
+  expect "the halves are disjoint and hold every CPU" "$(lscpu -p=CPU | grep -v '^#' | sort -n | paste -sd,)" \
+    "$(printf '%s,%s' "$(host_half gate)" "$(host_half long)" | tr , '\n' | sort -n | paste -sd,)"
   expect "the gate runs on the class gate's half, the mutants on the class long's" \
     "$(cpus "$(host_half gate)") $(cpus "$(host_half long)")" "$(cat "$tmp/cpus-f") $(cat "$tmp/cpus-m")"
 fi
@@ -169,21 +171,22 @@ expect "--only runs a step of --miri without the flag" "miri-io-allocation ok" "
 PATH=$tmp/lanes:$PATH gate j full --only nested,deny >/dev/null
 expect "--only takes a job's name for its steps" "deny ok,nested-crates ok" "$(messages j)"
 
-# `changed`, in a scratch repository: package b depends on a, c on nothing. The fake cargo
-# gives that metadata and records the arguments of nextest.
+# `changed`, in a scratch repository: package b depends on a, d names a file of a
+# (#[path]), c depends on nothing. The fake cargo gives that metadata and records the
+# arguments of nextest.
 repo=$tmp/repo
-mkdir -p "$repo/tools" "$repo/crates/a" "$repo/crates/b" "$repo/crates/c" "$repo/docs" "$tmp/changed"
+mkdir -p "$repo/tools" "$repo/crates/a" "$repo/crates/b" "$repo/crates/c" "$repo/crates/d" "$repo/docs" \
+  "$repo/plan" "$tmp/changed"
 cp "$src/tools/gate.sh" "$src/tools/host_lock.sh" "$src/tools/changed_crates.py" "$src/tools/nightly-toolchain" \
   "$repo/tools/"
-for c in a b c; do echo "$c" >"$repo/crates/$c/lib.rs"; done
-echo base >"$repo/docs/x.md"; echo lock >"$repo/Cargo.lock"
+for c in a b c d; do echo "$c" >"$repo/crates/$c/lib.rs"; done
+echo '#[path = "../a/lib.rs"]' >"$repo/crates/d/heap.rs"
+echo base >"$repo/docs/x.md"; echo base >"$repo/plan/x.md"
+package() { printf '{"name": "%s", "manifest_path": "%s/crates/%s/Cargo.toml", "dependencies": [%s]}' "$1" "$repo" "$1" "$2"; }
 cat >"$tmp/changed/cargo" <<EOF
 #!/bin/sh
 case \$1 in
-  metadata) printf '{"packages": [%s, %s, %s]}' \\
-    '{"name": "a", "manifest_path": "$repo/crates/a/Cargo.toml", "dependencies": []}' \\
-    '{"name": "b", "manifest_path": "$repo/crates/b/Cargo.toml", "dependencies": [{"name": "a"}, {"name": "serde"}]}' \\
-    '{"name": "c", "manifest_path": "$repo/crates/c/Cargo.toml", "dependencies": []}' ;;
+  metadata) echo '{"packages": [$(package a ""), $(package b '{"name": "a"}, {"name": "serde"}'), $(package c ""), $(package d "")]}' ;;
   nextest) shift 2; echo "\$EVERYGRAPH_TIER \$*" >>"$tmp/nextest" ;;
 esac
 EOF
@@ -200,17 +203,17 @@ changed() {  # changed ID: tools/gate.sh changed in the scratch repository; prin
   (cd "$repo" && PATH=$tmp/changed:$PATH EVERYGRAPH_GATE_LOG=$tmp/log-$1 tools/gate.sh changed 2>"$tmp/err-$1") |
     tail -n 1 | sed 's/ log=.*//; s/ [0-9a-f]\{7,\}//'
 }
-echo new >>"$repo/docs/x.md"
+echo new >>"$repo/plan/x.md"
 expect "no package changed: the step is skipped" "gate: green changed skipped=changed, " \
   "$(changed k), $(cat "$tmp/nextest")"
 echo new >>"$repo/crates/a/lib.rs"
-expect "a changed package and its dependents, at tier pr" \
-  "gate: green changed, pr --locked --no-tests=warn -p a -p b" "$(changed l), $(cat "$tmp/nextest")"
+expect "a changed package and its dependents, by Cargo.toml and by #[path], at tier pr" \
+  "gate: green changed, pr --locked --no-tests=fail -p a -p b -p d" "$(changed l), $(cat "$tmp/nextest")"
 git -C "$repo" checkout -q crates/a/lib.rs
 echo new >"$repo/crates/c/new.rs"
-expect "a new file counts" "pr --locked --no-tests=warn -p c" "$(changed m >/dev/null; cat "$tmp/nextest")"
-echo new >>"$repo/Cargo.lock"
-expect "a file that every build reads: the workspace" "pr --locked --no-tests=warn --workspace" \
+expect "a new file counts" "pr --locked --no-tests=fail -p c" "$(changed m >/dev/null; cat "$tmp/nextest")"
+echo new >>"$repo/docs/x.md"
+expect "a file outside every package: the workspace" "pr --locked --no-tests=fail --workspace" \
   "$(changed n >/dev/null; cat "$tmp/nextest")"
 
 if [ $fails = 0 ]; then echo "test_gate: all passed"; else echo "test_gate: $fails failed"; exit 1; fi

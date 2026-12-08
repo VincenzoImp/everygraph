@@ -4,7 +4,8 @@
 # Tests of tools/longrun.sh in a scratch repository with a local origin, a fake `cargo`, a
 # fake tools/fuzz.sh and a `systemd-run` that only runs its command: no network. The queue
 # runs one job at a time, each holding the host lock's class `long`, each with one result
-# line, and a job that shows no tests or runs counts as `empty`.
+# line; a job stays in the queue until then. A job that exits 0 and shows no tests or runs
+# is `empty`; any other exit is `failed`.
 #
 #   tools/test_longrun.sh
 set -euo pipefail
@@ -32,18 +33,24 @@ git clone -q "$tmp/origin.git" "$tmp/repo" 2>/dev/null
 cd "$tmp/repo"
 mkdir tools
 cp "$src/tools/longrun.sh" "$src/tools/host_lock.sh" tools/
-# The fake fuzz.sh: a find (status 1) after 100 runs.
-printf '#!/bin/sh\necho "Done 100 runs in 1 second(s)"\nexit 1\n' >tools/fuzz.sh
+# The fake fuzz.sh: a find (status 1) after 100 runs. libFuzzer then prints no Done line.
+printf '#!/bin/sh\nprintf "#2\\tINITED cov: 5\\n#100\\tpulse  cov: 9\\n==1== ERROR: deadly signal\\n"\nexit 1\n' >tools/fuzz.sh
 chmod +x tools/fuzz.sh
 git add -A; git commit -q -m base; git push -q origin dev
 
-# The fake cargo prints the lines of $tmp/say-WORD (WORD: its first argument after `+…`)
-# and exits with the status in $tmp/status-WORD; it records the lock it runs under.
+# The fake cargo prints the lines of $tmp/say-WORD (WORD: its first argument) and exits
+# with the status in $tmp/status-WORD; it records the lock it runs under, and waits while
+# $tmp/hold exists. With --no-run it names the fake test binary $tmp/bin/one-test, which
+# fails at its first run when $tmp/fail-one exists and at every run when $tmp/fail-all does.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/cargo" <<EOF
 #!/bin/sh
+case "\$*" in *--no-run*)
+  echo '{"reason": "compiler-artifact", "target": {"name": "t"}, "executable": "$tmp/bin/one-test"}'; exit 0 ;;
+esac
 w=\$1
 echo "\$w \${EVERYGRAPH_LOCK_HELD:-none} \${EVERYGRAPH_TIER:-none}" >>"$tmp/ran"
+for _ in \$(seq 600); do [ -e "$tmp/hold" ] || break; sleep 0.1; done
 cat "$tmp/say-\$w" 2>/dev/null
 exit \$(cat "$tmp/status-\$w" 2>/dev/null || echo 0)
 EOF
@@ -52,7 +59,13 @@ cat >"$tmp/bin/systemd-run" <<'EOF'
 while [ $# -gt 0 ]; do case $1 in --user | --scope | -q) shift ;; -p) shift 2 ;; *) break ;; esac; done
 exec "$@"
 EOF
-chmod +x "$tmp/bin/cargo" "$tmp/bin/systemd-run"
+cat >"$tmp/bin/one-test" <<EOF
+#!/bin/sh
+[ -e "$tmp/fail-all" ] && exit 101
+[ -e "$tmp/fail-one" ] && mkdir "$tmp/failed-once" 2>/dev/null && exit 101
+echo "test result: ok. 1 passed; 0 failed"
+EOF
+chmod +x "$tmp/bin/cargo" "$tmp/bin/systemd-run" "$tmp/bin/one-test"
 export PATH=$tmp/bin:$PATH EVERYGRAPH_LONGRUN=$tmp/lr EVERYGRAPH_LOCK_DIR=$tmp
 lr=tools/longrun.sh
 results() { sed -E 's/^[^ ]+ [^ ]+ //; s/ wall=[0-9]+s log=.*//' "$tmp/lr/results.txt" | paste -sd'|'; }
@@ -82,12 +95,38 @@ expect "one result line per job, each counted from what it ran" \
 expect "each job ran holding the class long, the tier set" "nextest long nightly,test long none" "$(paste -sd, "$tmp/ran")"
 expect "the queue is empty" "" "$(cat "$tmp/lr/queue")"
 
-# A job that shows nothing ran is `empty`, also with status 0.
+# A job stays in the queue while it runs.
+: >"$tmp/lr/results.txt"; : >"$tmp/ran"; touch "$tmp/hold"
+$lr add tier pr >/dev/null
+$lr run >/dev/null 2>&1 & pids+=($!)
+await "$tmp/ran" "nextest"
+expect "the running job is still in the queue" "tier pr" "$(cat "$tmp/lr/queue")"
+rm "$tmp/hold"
+wait "${pids[@]}"; pids=()
+expect "and leaves it with its result line" " tier pr: ok" "$(cat "$tmp/lr/queue") $(results | cut -d' ' -f1-3)"
+
+# Exit 0 with nothing run is `empty`; a non-zero exit with nothing run is `failed`.
 : >"$tmp/lr/results.txt"
 echo '     Summary [   0.000s] 0 tests run: 0 passed, 0 skipped' >"$tmp/say-nextest"
 $lr add tier pr >/dev/null
 $lr run >/dev/null 2>&1
-expect "a job that ran no test is empty" "tier pr: empty tests=0 passed=0 exit=0" "$(results)"
+: >"$tmp/say-nextest"; echo 2 >"$tmp/status-nextest"
+$lr add tier pr >/dev/null
+$lr run >/dev/null 2>&1
+expect "a job that ran no test is empty, or failed when it exits non-zero" \
+  "tier pr: empty tests=0 passed=0 exit=0|tier pr: failed tests=0 exit=2" "$(results)"
+
+# repeat: failed when one run fails, and when all do.
+: >"$tmp/lr/results.txt"
+$lr add repeat p t one 4 >/dev/null
+$lr run >/dev/null 2>&1
+touch "$tmp/fail-one"; $lr add repeat p t one 4 >/dev/null
+$lr run >/dev/null 2>&1
+touch "$tmp/fail-all"; $lr add repeat p t one 4 >/dev/null
+$lr run >/dev/null 2>&1
+expect "repeat: ok when every run passes, failed when one or all fail" \
+  "repeat p t one 4: ok tests=4 failed=0 exit=0|repeat p t one 4: failed tests=3 failed=1 exit=1|repeat p t one 4: failed tests=0 failed=4 exit=1" \
+  "$(results)"
 
 # A job on another ref of origin; list shows the last results.
 git switch -q -c side; echo side >side.txt; git add side.txt; git commit -q -m side; git push -q origin side

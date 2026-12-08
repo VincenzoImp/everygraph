@@ -228,7 +228,7 @@ s full docs design-build python3 design/system/tools/build.py --check
 s full docs design-measure node design/system/tools/measure.mjs
 s full docs design-colours python3 design/system/tools/lint_colours.py
 s changed gate,test changed if:no_changed_crate locked env EVERYGRAPH_TIER=pr \
-  cargo nextest run --locked --no-tests=warn "${changed[@]}"
+  cargo nextest run --locked --no-tests=fail "${changed[@]}"
 s merge test,build nextest locked cargo nextest run --workspace --locked
 s merge doctests doctest locked cargo test --workspace --doc --locked
 s merge doctests test-core-nodefault cargo test -p everygraph-core --no-default-features --locked

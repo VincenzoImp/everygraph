@@ -29,9 +29,11 @@
 #
 #   DATE COMMIT JOB...: ok|failed|empty EVIDENCE exit=N wall=Ns log=PATH
 #
-# A job counts only when it shows that it ran something: its evidence (tests=, runs=,
-# mutants=, steps=) above zero. `ok` is exit 0 with evidence, `failed` a non-zero exit with
-# evidence (a failed test, a fuzz find, a missed mutant), `empty` no evidence at all.
+# `ok` is exit 0 with evidence that the job ran something: tests=, runs=, mutants= or
+# steps= above zero. `empty` is exit 0 without it: the job counts as not run. `failed` is
+# any other exit (a failed test or run, a fuzz find, a missed mutant, a build error). A job
+# stays first in the queue until its line is written, so a runner that dies leaves it for
+# the next one.
 #
 # The directory is $EVERYGRAPH_LONGRUN (default `longrun` in $EVERYGRAPH_SCRATCH, by
 # default the `scratch` beside $EVERYGRAPH_DATA): the queue (one job per line), results.txt,
@@ -63,12 +65,16 @@ check() {
   esac
 }
 
-# The queue's first line, removed from the queue; empty when there is none.
-pop() {
+# The queue's first line; empty when there is none.
+first() { (flock 6; head -n 1 "$queue") 6>>"$dir/queue.lock"; }
+
+# result LINE TEXT: writes TEXT to results.txt and removes the first LINE from the queue.
+result() {
+  echo "$2" >>"$results"
   (
     flock 6
-    head -n 1 "$queue"
-    tail -n +2 "$queue" >"$queue.new"; mv "$queue.new" "$queue"
+    awk -v job="$1" '!done && $0 == job { done = 1; next } { print }' "$queue" >"$queue.new"
+    mv "$queue.new" "$queue"
   ) 6>>"$dir/queue.lock"
 }
 
@@ -77,7 +83,10 @@ evidence() {
   local log=$2
   case $1 in
     sizes) awk '/^test result:/ { p += $4; f += $6 } END { printf "tests=%d failed=%d", p + f, f }' "$log" ;;
-    fuzz) awk '/^Done [0-9]+ runs/ { r += $2 } END { printf "runs=%d", r }' "$log" ;;
+    # libFuzzer's status lines start with the run count (#N); "Done N runs" ends only a
+    # run that found nothing.
+    fuzz) awk '/^#[0-9]+[ \t]/ { n = substr($1, 2) + 0; if (n > r) r = n }
+      /^Done [0-9]+ runs/ { if ($2 > r) r = $2 } END { printf "runs=%d", r }' "$log" ;;
     tier) sed -nE 's/.* ([0-9]+) tests? run: ([0-9]+) passed.*/tests=\1 passed=\2/p' "$log" | tail -n 1 | grep . ||
       echo tests=0 ;;
     gate) sed -nE 's/^\[gate\] [a-z]+: ([0-9]+) passed, ([0-9]+) failed.*/\1 \2/p' "$log" | tail -n 1 |
@@ -116,10 +125,12 @@ job() {
         jq -r --arg t "$2" 'select(.reason == "compiler-artifact" and .target.name == $t and .executable) | .executable' |
         tail -n 1)
       [ -x "$bin" ] || { echo "repeat: no test binary $2 of $1"; return 1; }
-      # Each run is `pass` only when its output says that the one test passed.
+      # Each run is `pass` only when its output says that the one test passed; the job
+      # fails when one run does.
       # shellcheck disable=SC2016  # the arguments expand in the inner shell
       seq "$4" | xargs -P "$(nproc)" -I{} sh -c '"$1" --exact "$2" 2>&1 | grep -q "^test result: ok. 1 passed" && echo pass || echo fail' \
-        sh "$bin" "$3" ;;
+        sh "$bin" "$3" | tee "$TMPDIR/repeat"
+      ! grep -q '^fail$' "$TMPDIR/repeat" ;;
   esac
 }
 
@@ -150,26 +161,27 @@ case ${1:-} in
     [ $# = 1 ] || usage
     exec 9>>"$dir/runner.lock"
     flock -n 9 || { echo "longrun: a runner already runs"; exit 75; }
+    # shellcheck source=tools/host_lock.sh
     . tools/host_lock.sh
     host_pin long
     export EVERYGRAPH_HOST_CLASS=long CARGO_TARGET_DIR=$dir/target TMPDIR=$dir/tmp
     wt=$dir/wt
     [ -d "$wt" ] || git worktree add -q --detach "$wt" origin/dev
     trap 'rm -f "$dir/running"' EXIT
-    while line=$(pop) && [ -n "$line" ]; do
+    while line=$(first) && [ -n "$line" ]; do
       read -ra words <<<"$line"
       ref=origin/dev
       if [[ ${words[0]} == @* ]]; then ref=origin/${words[0]#@}; words=("${words[@]:1}"); fi
-      if ! check "${words[@]}"; then echo "$(date +%FT%T) - $line: refused, not a job" >>"$results"; continue; fi
+      if ! check "${words[@]}"; then result "$line" "$(date +%FT%T) - $line: refused, not a job"; continue; fi
       git -C "$wt" fetch -q origin || echo "longrun: fetch failed; $ref as last fetched"
       if ! git -C "$wt" checkout -q -f --detach "$ref"; then
-        echo "$(date +%FT%T) - $line: refused, no commit $ref" >>"$results"; continue
+        result "$line" "$(date +%FT%T) - $line: refused, no commit $ref"; continue
       fi
       commit=$(git -C "$wt" rev-parse --short HEAD)
       log=$dir/logs/$(date +%Y%m%dT%H%M%S)-${words[0]}.log
       echo "$$ $commit $line since $(date +%T)" >"$dir/running"
       EVERYGRAPH_LOCK_WAIT_S=${EVERYGRAPH_LOCK_WAIT_S:-86400} take_host_lock long "[longrun] ${words[0]}" "tools/longrun.sh: $line" ||
-        { echo "$(date +%FT%T) $commit $line: empty no long lock exit=75 wall=0s" >>"$results"; continue; }
+        { result "$line" "$(date +%FT%T) $commit $line: failed no long lock exit=75 wall=0s"; continue; }
       t0=$SECONDS status=0
       mark=$dir/tmp/start; touch "$mark"
       # SIGINT back to its default: a runner started in the background ignores it, and the
@@ -183,10 +195,10 @@ case ${1:-} in
         find "$wt"/crates/*/fuzz/artifacts -type f -newer "$mark" -exec cp {} "$dir/finds/" \; 2>/dev/null || true
       fi
       ev=$(evidence "${words[0]}" "$log")
-      if [[ ! $ev =~ ^[a-z]+=[1-9] ]]; then verdict=empty
-      elif [ $status = 0 ]; then verdict=ok
-      else verdict=failed; fi
-      echo "$(date +%FT%T) $commit $line: $verdict $ev exit=$status wall=$((SECONDS - t0))s log=$log" >>"$results"
+      if [ $status != 0 ]; then verdict=failed
+      elif [[ $ev =~ ^[a-z]+=[1-9] ]]; then verdict=ok
+      else verdict=empty; fi
+      result "$line" "$(date +%FT%T) $commit $line: $verdict $ev exit=$status wall=$((SECONDS - t0))s log=$log"
     done ;;
   job) shift; job "$@" ;;
   *) usage ;;
