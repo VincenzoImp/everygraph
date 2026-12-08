@@ -37,7 +37,7 @@ pub enum RegionKind {
 impl RegionKind {
     /// The kind of `code`, if it is one.
     #[must_use]
-    pub fn from_code(code: u8) -> Option<Self> {
+    pub(crate) fn from_code(code: u8) -> Option<Self> {
         Some(match code {
             0 => Self::Community,
             1 => Self::Subcommunity,

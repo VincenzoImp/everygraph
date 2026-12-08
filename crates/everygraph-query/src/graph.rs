@@ -69,7 +69,7 @@ pub(crate) struct Shape {
 impl Shape {
     /// Bytes of a row of `edges_between` or `neighbors`: two nodes, the multiplicity,
     /// and the columns.
-    pub fn row_bytes(self) -> u64 {
+    pub(crate) fn row_bytes(self) -> u64 {
         16 + 8 * u64::from(self.weight) + 16 * u64::from(self.time)
     }
 }
@@ -264,13 +264,13 @@ impl<'a, S: Source> QueryGraph<'a, S> {
 
     /// Whether the graph is directed.
     #[must_use]
-    pub fn is_directed(&self) -> bool {
+    pub(crate) fn is_directed(&self) -> bool {
         self.directed
     }
 
     /// Whether rows carry a weight.
     #[must_use]
-    pub fn has_weight(&self) -> bool {
+    pub(crate) fn has_weight(&self) -> bool {
         self.shape.weight
     }
 

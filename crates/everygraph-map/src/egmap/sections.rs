@@ -143,7 +143,7 @@ impl Section {
 
     /// The values held by chunk `i`.
     #[must_use]
-    pub fn values_of(&self, i: u64) -> Range<u64> {
+    pub(crate) fn values_of(&self, i: u64) -> Range<u64> {
         let start = i.saturating_mul(u64::from(self.chunk)).min(self.count);
         start..start.saturating_add(u64::from(self.chunk)).min(self.count)
     }

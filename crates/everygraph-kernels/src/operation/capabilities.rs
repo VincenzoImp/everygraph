@@ -65,7 +65,7 @@ impl Capabilities {
     };
 
     /// Deterministic, in every regime, and experimental: where an operation lands.
-    pub const EXPERIMENTAL: Self = Self {
+    pub(crate) const EXPERIMENTAL: Self = Self {
         stability: Stability::Experimental,
         ..Self::STABLE
     };

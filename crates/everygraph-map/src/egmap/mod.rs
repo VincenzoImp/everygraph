@@ -46,7 +46,7 @@ pub const MAX_ZOOM: u8 = 16;
 pub const MAX_DECODED_BYTES: usize = 1 << 20;
 /// Bytes at the start of the file that hold the header, the root directory and the
 /// section table: what one request of a PMTiles client fetches.
-pub const HEAD_BYTES: u64 = 16_384;
+pub(crate) const HEAD_BYTES: u64 = 16_384;
 const HEAD_LEN: usize = 16_384;
 
 /// Why a map file could not be read or written.

@@ -187,7 +187,7 @@ impl Param {
 
     /// A count that a call may leave unset.
     #[must_use]
-    pub const fn maybe_count(name: &'static str, doc: &'static str) -> Self {
+    pub(crate) const fn maybe_count(name: &'static str, doc: &'static str) -> Self {
         Self::new(name, Type::Count, Some(Literal::Unset), doc)
     }
 

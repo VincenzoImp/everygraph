@@ -67,7 +67,7 @@ fn as_bits(n: u32, most: usize) -> bool {
 
 impl Seen {
     /// The most bytes a set of at most `most` of `n` nodes holds.
-    pub fn bytes(n: u32, most: usize) -> u64 {
+    pub(crate) fn bytes(n: u32, most: usize) -> u64 {
         if as_bits(n, most) {
             bits_bytes(n, most)
         } else {
@@ -76,7 +76,7 @@ impl Seen {
     }
 
     /// A set that holds nothing yet.
-    pub fn new(memory: &Memory) -> Self {
+    pub(crate) fn new(memory: &Memory) -> Self {
         Self {
             memory: memory.clone(),
             mode: Mode::Empty,
@@ -84,7 +84,7 @@ impl Seen {
     }
 
     /// Empties the set, for at most `most` of `n` nodes.
-    pub fn begin(&mut self, n: u32, most: usize) -> Result<(), QueryError> {
+    pub(crate) fn begin(&mut self, n: u32, most: usize) -> Result<(), QueryError> {
         let bits = as_bits(n, most);
         let purpose = "point query seen";
         match &mut self.mode {
@@ -131,7 +131,7 @@ impl Seen {
     }
 
     /// Adds `v`; whether it was not in the set.
-    pub fn insert(&mut self, v: u32) -> Result<bool, QueryError> {
+    pub(crate) fn insert(&mut self, v: u32) -> Result<bool, QueryError> {
         match &mut self.mode {
             Mode::Bits { words, set, .. } => {
                 let word = &mut words[usize_of(v / 64)];

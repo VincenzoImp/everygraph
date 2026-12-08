@@ -82,7 +82,7 @@ pub(super) struct Span {
 }
 
 impl Span {
-    pub fn end(self) -> u64 {
+    pub(crate) fn end(self) -> u64 {
         self.offset + self.len
     }
 }
@@ -100,7 +100,7 @@ pub(super) struct Header {
 }
 
 impl Header {
-    pub fn encode(&self) -> [u8; HEADER_BYTES] {
+    pub(crate) fn encode(&self) -> [u8; HEADER_BYTES] {
         let mut h = [0_u8; HEADER_BYTES];
         h[..7].copy_from_slice(MAGIC);
         h[7] = 3;
@@ -140,7 +140,7 @@ impl Header {
     }
 
     /// Parses and checks the header of a file of `file_len` bytes.
-    pub fn parse(h: &[u8], file_len: u64) -> Result<Self, EgmapError> {
+    pub(crate) fn parse(h: &[u8], file_len: u64) -> Result<Self, EgmapError> {
         if h.len() < HEADER_BYTES || &h[..7] != MAGIC {
             return Err(EgmapError::Foreign("no PMTiles header"));
         }

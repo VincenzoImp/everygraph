@@ -72,7 +72,7 @@ pub struct ListCounts {
 
 /// The checkpoint of a run that nothing plans: every count passes.
 #[derive(Clone, Copy, Debug)]
-pub struct Unplanned;
+pub(crate) struct Unplanned;
 
 impl Checkpoint for Unplanned {
     fn reached(&self, _: Counted<'_>) -> Result<(), InsufficientBudget> {
