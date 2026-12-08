@@ -433,7 +433,8 @@ fn a_long_plan_line_breaks_at_its_clause() {
 "
     );
     // A build's regime in the words of § 3.2, with its reason (P-6) worded from the
-    // engine's code and ratio, as § 3.4's ingest plan says it.
+    // engine's code and ratio: on disk as § 3.4's ingest plan says it, in memory as
+    // `design/DECISIONS.md`, "The reason of a build planned in memory", says it.
     for (name, because, ratio, line) in [
         (
             "in_memory",
@@ -1179,8 +1180,9 @@ fn the_sizes_of_a_refusal_round_as_every_size_the_product_prints() {
         doc["ways_forward"][0]["note"],
         "on 1 thread it works in 100 MB"
     );
-    // The size of each item behind a count is in bytes below 1 kB, and a size of § 2.6
-    // from 1 kB on.
+    // The size of each item behind a count is in bytes below 1 kB, one of them singular
+    // (`design/DECISIONS.md`, "The reason of a build planned in memory"), and a size of
+    // § 2.6 from 1 kB on.
     for (each, words) in [(1, "1 byte"), (999, "999 bytes"), (1000, "1.0 kB")] {
         let mut counted = engine.clone();
         counted["cause"]["parts"]["holders"][0]["count"] = json!(16);
