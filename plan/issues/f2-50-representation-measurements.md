@@ -1,7 +1,7 @@
 ---
 title: Compressed or raw, weights and views: each representation rule rests on the matrix's families
 milestone: F2 · Engine on every machine
-labels: type:experiment, area:engine, P1, risk:medium, size:M
+labels: type:experiment, area:engine, P0, risk:medium, size:M
 ---
 **Goal.** Three rules that choose how the engine holds a graph are measured on the families of the validation matrix, not only on four social graphs: compressed against raw adjacency (ADR 0004), a weight column against the unweighted kernel and the `.events` multiplicity (ADR 0009, ADR 0028), and a view as a mask or materialized (ADR 0010, ADR 0030). Each rule is kept, changed or removed by the result.
 

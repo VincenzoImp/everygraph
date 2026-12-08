@@ -1,7 +1,7 @@
 ---
 title: Deep verify is measured on Friendster, holds only what it reserves, and reports damage as damage
 milestone: F2 · Engine on every machine
-labels: type:feature, area:format, P2, risk:low, size:S, lab-evidence
+labels: type:feature, area:format, P2, risk:low, size:M, lab-evidence
 ---
 **Goal.** `everygraph verify --deep` is measured on a 10^9-edge file, and damage is reported as damage: a damaged section of the newest commit is never reported as older data, and more than one flip per section kind is detected.
 
