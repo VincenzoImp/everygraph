@@ -7,7 +7,7 @@ use std::io;
 use std::ops::Range;
 use std::path::Path;
 
-use everygraph_core::{AccessHint, ByteSource, ReadError};
+use everygraph_core::{AccessHint, ByteSource, PAGE, ReadError};
 use memmap2::Mmap;
 
 use crate::claim::Claim;
@@ -189,9 +189,6 @@ impl MmapSource {
 /// enough that the copy runs at the speed of one `memcpy` (exploratory, #589: 64 KiB
 /// pieces copied a warm map at 0.83× of one copy, 256 KiB at 0.96×).
 const COPY_PIECE: usize = 1 << 20;
-
-/// The smallest page size.
-const PAGE: usize = 4096;
 
 impl ByteSource for MmapSource {
     fn len(&self) -> u64 {

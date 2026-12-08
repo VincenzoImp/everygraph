@@ -68,8 +68,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use everygraph_core::{
-    ByteSource, InsufficientBudget, Memory, MemoryError, MemoryKind, ReadError, Reservation, par,
-    widen,
+    ByteSource, InsufficientBudget, Memory, MemoryError, MemoryKind, ReadError, Reservation, index,
+    par, widen,
 };
 
 use crate::text::{Batch, ColumnSelector, IdType, Ids, OnInvalid, Strings, TimeUnit, truncate};
@@ -769,7 +769,7 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
             for column in &mut columns {
                 n = n.min(column.page_rows()?);
             }
-            let n = usize::try_from(n).expect("at most a step");
+            let n = index(n);
             for column in &mut columns {
                 catch_unwind(AssertUnwindSafe(|| column.read(n))).unwrap_or_else(|panic| {
                     Err(ParquetError::InvalidInput(format!(

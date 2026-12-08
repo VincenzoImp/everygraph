@@ -6,7 +6,7 @@ use std::alloc::Allocator;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{NodeId, Pages, Reservation, par, widen};
+use everygraph_core::{NodeId, Pages, Reservation, index as to_usize, par, usize_of, widen};
 
 use super::ef::EliasFano;
 use super::index::AdjacencyIndex;
@@ -192,10 +192,6 @@ pub(super) fn run(
         node: stop,
         entries: s,
     })
-}
-
-fn to_usize(x: u64) -> usize {
-    usize::try_from(x).expect("an offset inside data held in memory")
 }
 
 /// Grows `buf` to at least `len` elements; never shrinks it, so a reused buffer is not
@@ -517,7 +513,7 @@ impl<'a> Adjacency<'a> {
         held: &mut Reservation,
     ) -> Result<&'b [u32], ListError> {
         let d = self.index.degree(v);
-        let d = usize::try_from(d).expect("usize has at least 32 bits");
+        let d = usize_of(d);
         let k = self.prefix(v, d, d, buf, held)?;
         Ok(&buf[..k])
     }
@@ -540,7 +536,7 @@ impl<'a> Adjacency<'a> {
         buf: &'b mut Vec<u32>,
         held: &mut Reservation,
     ) -> Result<&'b [u32], ListError> {
-        let d = usize::try_from(self.index.degree(v)).expect("usize has at least 32 bits");
+        let d = usize_of(self.index.degree(v));
         let k = self.prefix(v, d, k.min(d), buf, held)?;
         Ok(&buf[..k])
     }

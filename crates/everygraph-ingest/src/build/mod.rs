@@ -60,7 +60,8 @@ use std::io;
 use std::num::NonZeroUsize;
 
 use everygraph_core::{
-    ByteSink, ByteSource, InsufficientBudget, Memory, MemoryError, MemoryKind, Reservation, widen,
+    ByteSink, ByteSource, InsufficientBudget, Memory, MemoryError, MemoryKind, Reservation, index,
+    widen,
 };
 use everygraph_format::adjacency::{AdjacencyEvents, AdjacencyIndex, EncodeError, FormatError};
 use everygraph_format::columns::ColumnError;
@@ -1279,7 +1280,7 @@ fn copy_dictionary<D: ByteSource, K: ByteSink>(
         let mut section = writer.begin_section(name, Kind::ID_DICTIONARY, None)?;
         let mut at = 0;
         while at < source.len() {
-            let n = usize::try_from((source.len() - at).min(widen(PIECE))).expect("below PIECE");
+            let n = index((source.len() - at).min(widen(PIECE)));
             source
                 .read_at(at, &mut buf[..n])
                 .map_err(BuildError::scratch_read)?;

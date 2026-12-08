@@ -25,6 +25,8 @@ use std::fmt;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
+pub(crate) use everygraph_core::hex;
+use everygraph_core::rng::mix64;
 use everygraph_core::{
     ByteSink, ByteSource, InsufficientBudget, MAX_SEGMENT_BYTES, Memory, MemoryError, MemoryKind,
     NodeId, ReadError, Reservation, Rounding, par,
@@ -94,11 +96,6 @@ impl Digests {
         .into_iter()
         .chain(columns)
     }
-}
-
-/// 64 lowercase hexadecimal digits.
-pub(crate) fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// What a graph identity was computed from (spec § 6): BLAKE3 of the 32-byte hashes of
@@ -596,10 +593,7 @@ pub(crate) struct Pass {
 /// [`Scan`] of two different sets of pairs equal only by a 2^-64 accident; a file
 /// crafted to make them collide can, which the section hashes do not prevent either.
 fn pair(u: u32, v: u32) -> u64 {
-    let mut z = (u64::from(u) << 32) | u64::from(v);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
+    mix64((u64::from(u) << 32) | u64::from(v))
 }
 
 /// Why a scan stopped.

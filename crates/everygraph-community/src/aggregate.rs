@@ -21,6 +21,7 @@ use std::ops::ControlFlow;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
+pub(crate) use everygraph_core::index as ix;
 use everygraph_core::{Memory, NodeArray, par};
 use everygraph_kernels::edge_map::{EdgeMap, Error, Node, Raw, Row, Source, Split, Worker};
 
@@ -30,11 +31,6 @@ use crate::table::{Lent, SumTable, Tables};
 
 /// Nodes per block when members are moved to their buckets.
 const BLOCK: usize = 1 << 16;
-
-/// A `u64` as an index into memory.
-pub(crate) fn ix(x: u64) -> usize {
-    usize::try_from(x).expect("an index into memory")
-}
 
 /// The node of id `v` of a plan.
 fn node<'g, S: Source>(plan: &EdgeMap<'_, 'g, S>, v: u32) -> Node<'g> {

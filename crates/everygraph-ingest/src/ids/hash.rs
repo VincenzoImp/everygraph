@@ -4,6 +4,9 @@
 //! of the on-disk format (module documentation, "Hashing"): changing a constant changes
 //! every dictionary.
 
+pub(crate) use everygraph_core::index;
+use everygraph_core::rng::mix64;
+
 /// The 128-bit hash of a normalized key, split in two halves.
 ///
 /// `hi` chooses the partition, the MPHF part and the bucket; `lo` chooses the slot.
@@ -44,11 +47,6 @@ pub(crate) fn top_bits(x: u64, bits: u32) -> usize {
     }
 }
 
-/// A value already known to be below 2^32 (or a small count) as an index.
-pub(crate) fn index(x: u64) -> usize {
-    usize::try_from(x).expect("an index below 2^32 fits in usize on every supported target")
-}
-
 const fn high_half(x: u128) -> u64 {
     (x >> 64) as u64
 }
@@ -64,13 +62,6 @@ const fn low_half(x: u128) -> u64 {
 /// `floor(a * b / 2^64)`: maps a uniform `a` onto `0..b`.
 pub(crate) const fn mul_high(a: u64, b: u64) -> u64 {
     high_half((a as u128) * (b as u128))
-}
-
-/// The splitmix64 finalizer: a bijective mix of 64 bits.
-pub(crate) const fn mix64(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
 }
 
 /// Odd constant of the slot function (the 64-bit golden ratio).

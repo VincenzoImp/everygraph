@@ -7,6 +7,7 @@
 //! `read_mode_because`, a step's `how`, a refusal's `cause`); and the text of `explain`
 //! (§ 3.4) from the whole document.
 
+pub(super) use everygraph_core::to_f64;
 use everygraph_core::{AccessHint, NoDirect, SystemMemory};
 use serde_json::{Map, Value, json};
 
@@ -21,16 +22,6 @@ use super::{
     Supply, Tier, Way, WayNote,
 };
 use crate::represent;
-
-/// For a document's floats.
-pub(super) fn to_f64(x: u64) -> f64 {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a ratio or a figure of a few digits"
-    )]
-    let x = x as f64;
-    x
-}
 
 /// The step between two budgets that can be typed (P-14), at `bytes`.
 fn step(bytes: u64) -> u64 {

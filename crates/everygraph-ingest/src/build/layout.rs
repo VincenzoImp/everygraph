@@ -7,7 +7,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use everygraph_core::{InsufficientBudget, MemoryError, Rounding, widen};
+use everygraph_core::{InsufficientBudget, MemoryError, Rounding, usize_of, widen};
 use everygraph_format::adjacency::{
     BLOCK_ENTRIES, BLOCK_NODES, events_section_bytes, index_bytes_bound, record_bound,
 };
@@ -419,14 +419,12 @@ impl Layout {
 
     /// The bucket of node `v`.
     pub(super) fn bucket_of(&self, v: u32) -> usize {
-        let w = usize::try_from(v >> WINDOW_BITS).expect("usize has at least 32 bits");
-        let low = usize::try_from(self.windows[w]).expect("usize has at least 32 bits");
+        let w = usize_of(v >> WINDOW_BITS);
+        let low = usize_of(self.windows[w]);
         let high = self
             .windows
             .get(w + 1)
-            .map_or(self.buckets(), |&b| {
-                usize::try_from(b).expect("32 bits") + 1
-            })
+            .map_or(self.buckets(), |&b| usize_of(b) + 1)
             .min(self.buckets());
         low + self.starts[low..high].partition_point(|&s| s <= v) - 1
     }

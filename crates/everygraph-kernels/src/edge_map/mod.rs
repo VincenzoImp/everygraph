@@ -162,6 +162,7 @@ use std::ops::{ControlFlow, Range};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+pub(crate) use everygraph_core::index as ix;
 use everygraph_core::{
     ExactSum, InsufficientBudget, Memory, MemoryError, MemoryKind, NodeArray, ReadError,
     Reservation, SegVec, par,
@@ -295,11 +296,6 @@ fn add_all<T: Reduce>(results: impl IntoIterator<Item = Result<T, Error>>) -> Re
     results
         .into_iter()
         .try_fold(T::ZERO, |sum, x| x.map(|x| sum.add(x)))
-}
-
-/// A `u64` as an index into memory.
-pub(crate) fn ix(x: u64) -> usize {
-    usize::try_from(x).expect("an index into memory")
 }
 
 /// What a kernel meets when state is cut into segments: only on wasm32, for an array

@@ -4,6 +4,7 @@
 //! the narrower rules of a map file.
 
 use everygraph_core::le;
+use everygraph_core::leb128::{self, Leb128Error, write as put_varint};
 
 use super::{EgmapError, HEAD_BYTES, MAX_ZOOM, malformed};
 
@@ -212,14 +213,6 @@ pub(super) struct Entry {
     pub run: u64,
 }
 
-fn put_varint(out: &mut Vec<u8>, mut v: u64) {
-    while v >= 0x80 {
-        out.push(u8::try_from(v & 0x7F).unwrap_or(0) | 0x80);
-        v >>= 7;
-    }
-    out.push(u8::try_from(v).unwrap_or(0));
-}
-
 /// The uncompressed bytes of a directory (PMTiles v3 § 4).
 pub(super) fn encode_directory(entries: &[Entry]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -249,21 +242,10 @@ struct Cursor<'a> {
 
 impl Cursor<'_> {
     fn varint(&mut self) -> Result<u64, EgmapError> {
-        let mut v = 0_u64;
-        for shift in (0..64).step_by(7) {
-            let Some(&b) = self.bytes.get(self.at) else {
-                return Err(malformed("a directory ends inside a number"));
-            };
-            self.at += 1;
-            if shift == 63 && b > 1 {
-                return Err(malformed("a directory number does not fit in 64 bits"));
-            }
-            v |= u64::from(b & 0x7F) << shift;
-            if b < 0x80 {
-                return Ok(v);
-            }
-        }
-        Err(malformed("a directory number does not fit in 64 bits"))
+        leb128::read(self.bytes, &mut self.at).map_err(|e| match e {
+            Leb128Error::End => malformed("a directory ends inside a number"),
+            Leb128Error::TooLarge => malformed("a directory number does not fit in 64 bits"),
+        })
     }
 }
 

@@ -18,7 +18,7 @@
 //! any thread count. A directed strength, out plus in, is rounded twice, so it may
 //! differ in the last bits from a sum over the projection's pairs.
 
-use everygraph_core::{Memory, NodeArray};
+use everygraph_core::{Memory, NodeArray, to_f64 as exact, usize_of};
 
 use crate::edge_map::{EdgeMap, Error, Source, all, one_segment_mut};
 
@@ -49,19 +49,12 @@ pub fn degrees<S: Source>(
     memory: &Memory,
     own: Loop,
 ) -> Result<NodeArray<u32>, Error> {
-    let n = usize::try_from(plan.nodes()).expect("a node count in memory");
+    let n = usize_of(plan.nodes());
     let mut out = NodeArray::try_from_fn(memory, "degrees", n, |_| 0_u32)?;
     count(plan, one_segment_mut(&mut out)?, own, |d| {
         u32::try_from(d).expect("a degree below 2^32")
     })?;
     Ok(out)
-}
-
-/// A degree as an `f64`: a sum of ones and twos below 2^53 is exact, so the strength
-/// without weights.
-#[expect(clippy::cast_precision_loss, reason = "a degree is below 2^53")]
-fn exact(degree: u64) -> f64 {
-    degree as f64
 }
 
 /// Writes `to(degree)` for every node, the degree counted as `own` says. With

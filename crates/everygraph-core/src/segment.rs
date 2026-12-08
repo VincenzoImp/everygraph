@@ -22,7 +22,7 @@ use crate::{ByteSource, ReadError};
 /// Alignment of segment boundaries and of [`AlignedBuf`], in bytes. 4 KiB is the page
 /// size of the common platforms and a multiple of every logical block size that direct
 /// I/O requires on them.
-pub const SEGMENT_ALIGN: usize = 4096;
+pub const SEGMENT_ALIGN: usize = crate::PAGE;
 
 /// The segment size the lab's direct reader used per worker: 8 MiB.
 pub const DEFAULT_SEGMENT_SIZE: u64 = 8 << 20;

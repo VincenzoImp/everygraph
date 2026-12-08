@@ -83,7 +83,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
 
 use everygraph_core::rng::{Purpose, draw, unit_f64};
-use everygraph_core::{Held, Memory, MemoryKind, NodeArray, Reservation, math, par};
+use everygraph_core::{Held, Memory, MemoryKind, NodeArray, Reservation, index, math, par};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_kernels::edge_map::{
     EdgeMap, Error, Node, NodeCells, Reduce, Row, Source, Worker, all,
@@ -698,7 +698,7 @@ impl Schedule {
                 let mut entity = entity(b);
                 ranks.each(b, |v, r| {
                     let x = draw(ctx.options.seed, purpose, ctx.counter(entity(v, r))) >> bits;
-                    sink.push(usize::try_from(x).expect("below the round count"), v);
+                    sink.push(index(x), v);
                 });
                 Ok::<(), Error>(())
             },

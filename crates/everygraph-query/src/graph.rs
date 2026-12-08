@@ -5,7 +5,7 @@
 use std::fmt;
 use std::ops::ControlFlow;
 
-use everygraph_core::{InsufficientBudget, Memory, SegVec, usize_of, widen};
+use everygraph_core::{InsufficientBudget, Memory, SegVec, index, usize_of, widen};
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_kernels::edge_map::{Error as ListError, Source};
 
@@ -76,10 +76,6 @@ impl Shape {
 
 const NOT_ENTRIES: QueryError =
     QueryError::Invalid("a per-entry column whose length is not the number of entries");
-
-fn index(e: u64) -> usize {
-    usize::try_from(e).expect("an entry of a column held in memory")
-}
 
 impl Columns<'_> {
     fn check(&self, entries: u64) -> Result<(), QueryError> {

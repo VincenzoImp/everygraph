@@ -1868,9 +1868,6 @@ fn digest(nodes: &[u32]) -> String {
     for v in nodes {
         hasher.update(&v.to_le_bytes());
     }
-    let hex: String = hasher.finalize().as_bytes()[..16]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let hex = everygraph_core::hex(&hasher.finalize().as_bytes()[..16]);
     format!("{} nodes {hex}", nodes.len())
 }

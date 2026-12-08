@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use everygraph_core::le::{u32_at, u64_at};
-use everygraph_core::{EdgeOffset, NodeId, par};
+use everygraph_core::{EdgeOffset, NodeId, pad8, par, usize_of};
 
 use super::FormatError;
 use super::ef::{self, EliasFano};
@@ -43,10 +43,6 @@ pub struct AdjacencyIndex {
     byte_offsets: EliasFano,
     /// `nodes + 1` entry offsets (cumulative degrees).
     entry_offsets: EliasFano,
-}
-
-fn pad8(n: usize) -> usize {
-    n.div_ceil(8) * 8
 }
 
 /// The block count and the byte lengths of the four parts after the header, or `None`
@@ -346,9 +342,7 @@ impl AdjacencyIndex {
             self.nodes
         );
         let count = nodes.len();
-        let mut offsets = self
-            .entry_offsets
-            .iter_from(usize::try_from(nodes.start).expect("usize holds u32"));
+        let mut offsets = self.entry_offsets.iter_from(usize_of(nodes.start));
         let mut prev = offsets.next().unwrap_or(0);
         offsets.take(count).map(move |next| {
             let d = next - prev;
@@ -376,7 +370,7 @@ impl AdjacencyIndex {
     #[must_use]
     pub fn data_range(&self, nodes: Range<u32>) -> Range<u64> {
         assert!(nodes.start <= nodes.end, "nodes {nodes:?}");
-        let at = |v: u32| self.byte_offsets.get(usize::try_from(v).expect("32 bits"));
+        let at = |v: u32| self.byte_offsets.get(usize_of(v));
         at(nodes.start)..at(nodes.end)
     }
 

@@ -14,7 +14,7 @@
 //! lengths, prefixes and `INT32` values as 32-bit integers whose sums wrap, `INT64`
 //! values as 64-bit ones (`DeltaBitPackDecoder`). Every sum of lengths is checked.
 
-use everygraph_core::widen;
+use everygraph_core::{index, leb128, widen};
 
 use super::meta::Physical;
 use super::{ParquetError, invalid};
@@ -73,7 +73,7 @@ pub(super) fn indices(data: &[u8], count: u32, dictionary: u32) -> Result<(), Pa
 pub(super) fn indexed_bytes(data: &[u8], count: u32, lengths: &[u32]) -> Result<u64, ParquetError> {
     let mut total = 0_u64;
     each_index(data, count, widen(lengths.len()), |index, run| {
-        let len = u64::from(lengths[usize::try_from(index).expect("below the dictionary")]);
+        let len = u64::from(lengths[everygraph_core::index(index)]);
         total = len
             .checked_mul(u64::from(run))
             .and_then(|b| total.checked_add(b))
@@ -357,16 +357,7 @@ impl<'a> Run<'a> {
     }
 
     fn varint(&mut self) -> Result<u64, ParquetError> {
-        let mut value = 0_u64;
-        for shift in (0..64).step_by(7) {
-            let b = *self.data.get(self.pos).ok_or_else(bad)?;
-            self.pos += 1;
-            value |= u64::from(b & 0x7f) << shift;
-            if b & 0x80 == 0 {
-                return Ok(value);
-            }
-        }
-        Err(bad())
+        leb128::read(self.data, &mut self.pos).map_err(|_| bad())
     }
 
     /// A zigzag integer of the run's width: a first value or a block's least delta,
@@ -477,7 +468,7 @@ fn bits(bytes: &[u8], at: u64, width: u8) -> u64 {
     let mut value = 0_u64;
     for k in 0..u64::from(width) {
         let bit = at + k;
-        let byte = bytes[usize::try_from(bit / 8).expect("inside the miniblock")];
+        let byte = bytes[index(bit / 8)];
         value |= u64::from((byte >> (bit % 8)) & 1) << k;
     }
     value

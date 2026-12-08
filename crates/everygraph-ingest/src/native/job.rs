@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, UNIX_EPOCH};
 
-use everygraph_core::{ByteSink, ByteSource, Memory, MemoryKind, widen};
+use everygraph_core::{ByteSink, ByteSource, Memory, MemoryKind, hex, widen};
 use everygraph_format::container::{Container, Input};
 use everygraph_io::{FileSink, MmapSource, now_ns};
 use serde_json::{Map, Value, json};
@@ -423,10 +423,6 @@ struct Manifest {
     started: i64,
     stopped: Option<i64>,
     owner: Option<(String, u32)>,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The name of this computer, as the manifest's `owner` records it.

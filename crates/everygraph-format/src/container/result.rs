@@ -417,10 +417,7 @@ impl ResultKey {
         }
         .encode()?;
         let hash = blake3::hash(&key);
-        let digits: String = hash.as_bytes()[..16]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let digits = everygraph_core::hex(&hash.as_bytes()[..16]);
         Ok(format!("results/{}/{digits}", self.operation))
     }
 

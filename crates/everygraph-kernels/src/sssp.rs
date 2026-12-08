@@ -80,7 +80,7 @@ impl Distances {
     /// If `v` is not a node.
     #[must_use]
     pub fn get(&self, v: u32) -> Option<f64> {
-        let d = f64::from_bits(self.bits[usize::try_from(v).expect("an index")].load(Relaxed));
+        let d = f64::from_bits(self.bits[usize_of(v)].load(Relaxed));
         d.is_finite().then_some(d)
     }
 }
