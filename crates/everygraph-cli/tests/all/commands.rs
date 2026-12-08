@@ -260,7 +260,7 @@ fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
     assert_eq!(served["cached"], true);
     assert_eq!(served["meta"]["cached"], true);
     assert_eq!(served["rows"], computed["rows"]);
-    // Read back from the file, the meta is the same but for `cached` (#248) and the peak
+    // Read back from the file, the meta is the same but for `cached` and the peak
     // of the process that computed it, which the file does not keep.
     let without_cached = |d: &Value| {
         let mut meta = d["meta"].clone();
@@ -1053,7 +1053,7 @@ fn run_bytes(plan: &Value) -> u64 {
 
 /// Every call of the registry, as the JSON usage lists it, on an undirected and a
 /// directed graph: below the smallest budget its plan names it is refused before any
-/// work, and at that budget it runs (#425), its run within what the plan gives it
+/// work, and at that budget it runs, its run within what the plan gives it
 /// beside the open graph. A call the graph cannot take is `Unsupported`; a plan without
 /// a bound names no smallest budget.
 #[test]

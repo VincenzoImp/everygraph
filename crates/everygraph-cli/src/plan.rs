@@ -59,7 +59,7 @@ impl IngestPlan {
             (Some(given), _) => Some((given.bytes, given.origin)),
             // Where the system reports no memory figure, the least of a build is not a
             // budget it is known to work in before its cut: the command line keeps its
-            // own default there (`f1-08-cli-planner`).
+            // own default there.
             (None, None) => Some((UNKNOWN_FREE_BUDGET, Origin::Default)),
             (None, Some(_)) => None,
         };
@@ -186,9 +186,8 @@ pub(crate) fn dry_run_end(fits: bool, run_it: &str) -> String {
 #[cfg(test)]
 mod tests {
     /// Where the system reports no memory figure, `ingest` takes the command line's own
-    /// default, as `info`, `export` and `verify` do, until its cut decides the build
-    /// (`f1-08-cli-planner`): the least of its plan is not a budget it is known to work in.
-    /// With a figure, the default is the machine's.
+    /// default, as `info`, `export` and `verify` do: the least of its plan is not a budget
+    /// it is known to work in. With a figure, the default is the machine's.
     #[test]
     fn with_no_memory_figure_ingest_takes_the_command_lines_default() {
         use std::ffi::OsString;

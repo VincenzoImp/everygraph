@@ -16,8 +16,8 @@ use crate::args::{Common, Given};
 use crate::failure::{self, Failure};
 
 /// The budget when the system reports no memory figure, for the commands that do not plan
-/// through the engine yet, `info`, `export` and `verify`, and for `ingest`, whose least
-/// before its cut is not a budget it is known to work in (`f1-08-cli-planner`).
+/// through the engine, `info`, `export` and `verify`, and for `ingest`, whose least before
+/// its cut is not a budget it is known to work in.
 /// `run` plans, and its default is then the smallest budget that fits.
 pub(crate) const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
 

@@ -442,7 +442,7 @@ def test_a_result_on_a_file_is_kept_and_served_from_it(tmp_path, small, validate
     events = []
     again = g.pagerank(progress=events.append)
     assert again.meta["cached"] is True and pa.table(again).equals(pa.table(first))
-    # The facts of the run that made it are read back from the file with it (#248).
+    # The facts of the run that made it are read back from the file with it.
     assert (again.meta["iterations"], again.meta["converged"]) == (first.meta["iterations"], first.meta["converged"])
     assert [(e["event"], e.get("state")) for e in events] == [("plan", None), ("phase", "kept"), ("result", None)]
     for event in events:

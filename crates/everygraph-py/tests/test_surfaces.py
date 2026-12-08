@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """The command line and Python on the same graph file, budget and threads: for every
-operation of the registry, the same plan and the same result, bit for bit
-(`f1-08-cli-planner`). The command is the one `EVERYGRAPH_CLI` names, which
-`tools/check_python_package.sh` builds.
+operation of the registry, the same plan and the same result, bit for bit. The command
+is the one `EVERYGRAPH_CLI` names, which `tools/check_python_package.sh` builds.
 
 The plans are compared net of what only the command holds: it opens the graph for the
 one call, so its plan has a stage `opening`, its `graph indexes` also count the
