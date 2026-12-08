@@ -15,7 +15,7 @@ Tracking issue for track G (`docs/research/review-2026-12/REPORT.md` § 9.2).
 - {{#g-02-traversal-past-ram}}: BFS and SSSP runs on the datasets that do not fit.
 - {{#g-03-lcc-past-ram}}: LCC when the data does not fit.
 - {{#m8-11-graphalytics-eligibility}}: the driver, the run rules, validation, the runs and the full disclosure.
-- {{#g-99-close}}: dogfood, simplification pass, official runs, report.
+- {{#g-99-close}}: the steps of `CLAUDE.md` § 10 and the report.
 
 **Exit criteria.** No numeric bars.
 - [ ] Every algorithm validated on every dataset of the official set by the Graphalytics rules; each run that breaches the SLA reported with its time and reason.
