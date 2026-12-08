@@ -547,7 +547,7 @@ page = "https://snap.stanford.edu/data/com-Orkut.html"
 licence = "No licence stated by SNAP. SNAP asks that the dataset be cited."
 licence_url = "https://snap.stanford.edu/data/index.html"
 citation = "J. Yang and J. Leskovec. Defining and Evaluating Network Communities based on Ground-truth. ICDM, 2012."
-notes = "SHA-256 computed from the lab's copy (/home/tux/graphlab/data/raw, downloaded 2026-11-24), whose size equals the server's Content-Length; SNAP publishes no checksum to compare with."
+notes = "SHA-256 computed from the lab's copy ($EVERYGRAPH_DATA/raw, downloaded 2026-11-24), whose size equals the server's Content-Length; SNAP publishes no checksum to compare with."
 unverified = ["licence"]
 local_only = true
 
@@ -574,7 +574,7 @@ page = "https://snap.stanford.edu/data/com-Friendster.html"
 licence = "No licence stated by SNAP. SNAP asks that the dataset be cited."
 licence_url = "https://snap.stanford.edu/data/index.html"
 citation = "J. Yang and J. Leskovec. Defining and Evaluating Network Communities based on Ground-truth. ICDM, 2012."
-notes = "9.4 GB compressed; at SNAP's ~0.7 MB/s per connection a single stream takes hours. SHA-256 computed from the lab's copy (/home/tux/graphlab/data/raw, downloaded 2026-11-24), whose size equals the server's Content-Length; it was not downloaded again, and SNAP publishes no checksum to compare with."
+notes = "9.4 GB compressed; at SNAP's ~0.7 MB/s per connection a single stream takes hours. SHA-256 computed from the lab's copy ($EVERYGRAPH_DATA/raw, downloaded 2026-11-24), whose size equals the server's Content-Length; it was not downloaded again, and SNAP publishes no checksum to compare with."
 unverified = ["licence"]
 local_only = true
 
@@ -601,7 +601,7 @@ page = "https://law.di.unimi.it/webdata/twitter-2010/"
 licence = "No licence stated by LAW. LAW asks to acknowledge WebGraph and LLP when publishing results; the crawl is by Kwak et al."
 licence_url = "https://law.di.unimi.it/datasets.php"
 citation = "H. Kwak, C. Lee, H. Park, S. Moon. What is Twitter, a social network or a news media? WWW 2010. Plus WebGraph (Boldi, Vigna, WWW 2004) and LLP (Boldi, Rosa, Santini, Vigna, WWW 2011)."
-notes = "Reading it needs the optional webgraph feature (issue #42). SHA-256 computed from the lab's copy (/home/tux/graphlab/data/raw); its MD5 equals the one LAW publishes in twitter-2010.md5sums, for both files. The direction of an arc (follower to followed or the reverse) is as described by LAW; not checked here."
+notes = "Reading it needs the optional webgraph feature (issue #42). SHA-256 computed from the lab's copy ($EVERYGRAPH_DATA/raw); its MD5 equals the one LAW publishes in twitter-2010.md5sums, for both files. The direction of an arc (follower to followed or the reverse) is as described by LAW; not checked here."
 unverified = ["licence"]
 local_only = true
 

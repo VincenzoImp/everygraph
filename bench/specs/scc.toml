@@ -17,7 +17,7 @@
 #
 # Run (an estimate, not measured: about 15 minutes; each twitter process reads its lists
 # into the heap, 12.5 GB for scc and 6.2 GB for tarjan):
-#   everygraph-bench run scc --official --data /home/tux/graphlab/data
+#   everygraph-bench run scc --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "scc"

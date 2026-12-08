@@ -10,7 +10,7 @@
 # 3.42 s", § B2 "GVE-Leiden binary") were taken on a shared machine; this spec has no
 # references for them, so its first official run is their first idle measurement.
 #
-# Run: everygraph-bench run baselines --official --data /home/tux/graphlab/data
+# Run: everygraph-bench run baselines --official --data "$EVERYGRAPH_DATA"
 # (about 35 minutes, an estimate from the lab's timings; the preparation downloads the
 # runners' wheels and GVE's sources the first time, and needs the network then).
 

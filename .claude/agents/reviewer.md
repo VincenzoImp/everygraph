@@ -36,7 +36,7 @@ Look for, in this order:
 
 Do not review style that `rustfmt` and `clippy` already enforce.
 
-Put scratch files, probe builds and review drafts under `/home/tux/graphlab/scratch/`
+Put scratch files, probe builds and review drafts under `$EVERYGRAPH_SCRATCH`
 (never `/tmp`, which other jobs share), and delete them before your final message.
 
 Your final message is the review as plain text: a verdict (approve / changes needed), then

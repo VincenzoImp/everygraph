@@ -26,7 +26,7 @@
 #
 # Run (about 50 minutes, an estimate: 4 graphs, about 140 processes, Friendster and
 # twitter-sym loading 15 GB each time):
-#   everygraph-bench run components-kcore --official --data /home/tux/graphlab/data
+#   everygraph-bench run components-kcore --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "components-kcore"

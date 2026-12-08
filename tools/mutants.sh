@@ -34,8 +34,9 @@ scope=(
     crates/everygraph-query/src/
 )
 
-# Off CI, a run holds the host's lock of the gate's test steps (tools/host_lock.sh): two
-# runs at once drove the load to 100 on 32 threads and slowed both.
+# Off CI, a run holds the host lock's class `long` (tools/host_lock.sh) and runs on that
+# class's half of the cores: mutant runs take turns, and a gate on the other half goes on
+# beside them (two runs at once drove the load to 100 on 32 threads and slowed both).
 mutants() {
     local place=()
     [ "${CI:-}" = true ] && place=(--in-place)
@@ -43,9 +44,10 @@ mutants() {
     if [ "${CI:-}" != true ] && command -v flock >/dev/null; then
         # shellcheck source=tools/host_lock.sh
         . "$root/tools/host_lock.sh"
-        take_host_lock "[mutants] $mode" "tools/mutants.sh $mode" || exit 75
+        host_pin long
+        take_host_lock long "[mutants] $mode" "tools/mutants.sh $mode" || exit 75
     fi
-    # Off CI, each mutant's tests get a share of the cores: N mutants at once, each running
+    # Off CI, each mutant's tests get a share of the half: N mutants at once, each running
     # tests on every core, drove the load to 200 on 32 threads.
     if [ "${CI:-}" != true ] && [ -z "${RUST_TEST_THREADS:-}" ]; then
         local jobs=1 prev=""
