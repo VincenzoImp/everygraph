@@ -13,7 +13,7 @@
 #   (rustc never fuses `a*b + c`, docs/research/sota-numerics.md § 3.2).
 # - `schedules`: Miri over 16 schedules of each test of the parallel facade
 #   (`-Zmiri-many-seeds`), on rayon, under Tree Borrows, in four jobs of four seeds: 16
-#   seeds took up to 1,306 s for one test (PR #271).
+#   seeds took up to 1,306 s for one test.
 # - A failed scheduled or hand-started run opens an issue per failed job, or comments on
 #   the one already open (.github/actions/report-failure).
 #

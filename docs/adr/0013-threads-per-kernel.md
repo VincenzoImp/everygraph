@@ -59,7 +59,7 @@ Evidence is two graphs for communities, one for the other kernels, one machine.
   Deterministic community detection lost from SMT on both graphs.
 - The planner does not choose threads from a time model (ADR 0031). Leiden's peak grows
   with the thread count (C19); its thread budget is #316's.
-- Benchmarks state the thread count used for every number (CLAUDE.md § 3).
+- Benchmarks state the thread count used for every number (docs/WORKER.md § 1).
 
 ## What would change our mind
 

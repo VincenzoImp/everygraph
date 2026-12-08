@@ -10,9 +10,10 @@ stable: issues cite them as "WORKER.md § N".
 
 Each rule comes from an error that reached the plan.
 
-- **No numeric targets.** Acceptance is the guarantees (no out-of-memory, the same bits, a
-  refusal that names the smallest budget that fits) plus a recorded like-for-like
-  comparison with the best known implementation. A gap is a finding with an issue, not a
+- **No numeric targets.** Acceptance is the guarantees (no out-of-memory, the same bits
+  across threads, platforms, budgets and storage tiers, a refusal that names the smallest
+  budget that fits) plus a recorded like-for-like comparison with the best known
+  implementation. A gap is a finding with an issue, not a
   failed bar.
 - **Two kinds of number, always labelled.**
   - *Official*: an idle machine (check the load average first), through the benchmark
@@ -29,10 +30,8 @@ Each rule comes from an error that reached the plan.
   measurement level (in-process kernel or call through a query interface), durability
   (with or without `fsync`) and storage format, said in the same sentence as the number.
 - **Never generalize from one kernel, one graph or one machine.** State the case measured.
-  A default or constant enters the product only through counts that depend on the graph
-  and the operation, rates measured during the run, or the user's budget, and only after
-  the validation matrix (ADR 0030). Numbers measured on this host show mechanisms, not
-  constants.
+  A default or constant enters the product only by `CONTRIBUTING.md`, "The
+  validation-matrix rule". Numbers measured on this host show mechanisms, not constants.
 - **Test on several graph families, at the size the question needs.** Tiny synthetic
   graphs in CI; medium real graphs of different families (social, web, road, synthetic)
   for an A/B during development; a large graph only when the question is about scale.

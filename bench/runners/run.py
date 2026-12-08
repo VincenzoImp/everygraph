@@ -12,7 +12,7 @@ and prints one JSON line:
 
 `algorithm` names exactly what was called, with the options that change what is
 computed: a "triangle count" baseline once turned out to be a clustering coefficient
-in a slow mode (CLAUDE.md § 3). `seconds` times the tool's call alone, in process:
+in a slow mode (docs/WORKER.md § 1). `seconds` times the tool's call alone, in process:
 loading and conversion are in `load_seconds`, and turning the tool's answer into
 `result` (summing scores, computing modularity) is after the clock stops. The harness
 measures the whole process around it and stores `tool`, `version`, `algorithm` and

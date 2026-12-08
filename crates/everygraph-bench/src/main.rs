@@ -827,7 +827,7 @@ fn check(registry: Registry, data: DataRoot, args: &CheckArgs) -> Result<ExitCod
 
 /// A case whose memory limit is below its dataset's size claims to run out of core, so it
 /// must start cold: warm, the page cache may hold the data and nothing is read from
-/// storage (#265). Rows record `read_bytes`, `pgmajfault` and `refaults` to show it.
+/// storage. Rows record `read_bytes`, `pgmajfault` and `refaults` to show it.
 /// The size is the dataset's on disk, else the registry's (`registry_size`), so that the
 /// lint also checks the specs where the data is absent (CI).
 fn out_of_core_lint(ctx: &Context, c: &Case) -> Result<Option<String>, String> {

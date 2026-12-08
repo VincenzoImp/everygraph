@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Fuzzing (issue #191; CONTRIBUTING.md, "Fuzzing"; docs/research/sota-testing.md,
+# Fuzzing (CONTRIBUTING.md, "Fuzzing"; docs/research/sota-testing.md,
 # challenge 5). Every job is a command of tools/fuzz.sh. A regression gate, not
 # evidence that no bug is left: a claim about a fuzzer needs many long trials (Klees et
 # al., CCS'18), so these runs are never cited as one.

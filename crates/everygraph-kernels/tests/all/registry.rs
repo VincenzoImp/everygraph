@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Every operation of the crate's registry against the oracle's references (#429), on
+//! Every operation of the crate's registry against the oracle's references, on
 //! random small graphs of every shape the oracle generates: directed and undirected,
 //! weighted or not, kept self-loops, repeated pairs, isolated nodes, one node and no
 //! node. Each call runs through its entry ([`Call::run`]) on the lists the engine gives

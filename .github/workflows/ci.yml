@@ -243,7 +243,7 @@ jobs:
             timeout: 25
             uv: oracle/uv.lock
           # Each fuzz corpus once, and in a release build against a build with overflow
-          # checks (issue #191). The longer runs are in fuzz.yml.
+          # checks. The longer runs are in fuzz.yml.
           - lane: fuzz
             only: fuzz-replay,fuzz-release
             timeout: 20

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //
 // Probe: buffers sized outside the memory budget, in a crate under the allocation
-// list (issue #31), with its shared message.
+// list, with its shared message.
 //
 // check: clippy
 // crates: everygraph-kernels everygraph-engine everygraph-community everygraph-map everygraph-query everygraph-io

@@ -326,7 +326,7 @@ pub fn compare(rows: &[Row], opts: &CompareOptions) -> Comparison {
     if pairs.iter().any(|p| !p.other().official) {
         let _ = writeln!(
             out,
-            "Exploratory rows: quote the ratios, never the times (CLAUDE.md § 3).\n"
+            "Exploratory rows: quote the ratios, never the times (docs/WORKER.md § 1).\n"
         );
     }
     let _ = writeln!(

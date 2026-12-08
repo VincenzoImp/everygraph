@@ -56,7 +56,7 @@ TESTS = [
     ["cargo", f"+{TOOLCHAIN}", "test", "--package", "everygraph-core", "--tests", *COMMON],
     ["cargo", f"+{TOOLCHAIN}", "test", "--package", "everygraph-kernels", "--lib",
      "--test", "framework", *COMMON],
-    # Leiden's shared state (#57).
+    # Leiden's shared state.
     ["cargo", f"+{TOOLCHAIN}", "test", "--package", "everygraph-community", "--features", "arms", "--test",
      "all", *COMMON, "--", "weights::weighted_results_do_not_depend_on_threads",
      "leiden::stars_refine", "leiden::modularity_is_within"],

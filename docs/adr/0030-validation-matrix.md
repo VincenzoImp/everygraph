@@ -64,7 +64,7 @@ and at small budgets it is above the budget by about the size of the graph file 
   regret). For the resident share, "always fill the leftover budget" and "never" are
   forced baselines in every streamed cell.
 - Steps in time across neighbouring budgets.
-- The gap to the best known implementation, like for like (CLAUDE.md § 3): same
+- The gap to the best known implementation, like for like (docs/WORKER.md § 1): same
   algorithm, precision, thread count, measurement level and storage.
 
 A large regret, a step or a gap is a finding with an issue and a named cause. It is not a
@@ -155,7 +155,7 @@ through the product. Above 2^27 nodes the `scale` subset has run once (explorato
   test, a result file or a command. No issue sets a fixed ratio, size or time as its bar.
 - The 0.1 exit criteria in DESIGN § 6 are the guarantees in every cell of the validation
   subset, plus a recorded like-for-like comparison for every kernel.
-- Public numbers stay official runs on an idle machine (CLAUDE.md § 3), and name their
+- Public numbers stay official runs on an idle machine (docs/WORKER.md § 1), and name their
   graph family, machine shape and the case measured.
 - Slow drives, NUMA and many cores need the owner's hardware or payment (REPORT § 10);
   until then they are emulated or listed as not measured.

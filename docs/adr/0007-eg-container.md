@@ -36,10 +36,10 @@ PMTiles v3 file.
   every step of creating a file, of an update and of three commits by one writer, with
   every image the sync model allows (lost, reordered and torn writes after the last
   sync, header writes torn at every byte), leaves the previous or the new commit, every
-  section matching its hash, and no section the file held changed (`tests/container.rs`
+  section matching its hash, and no section the file held changed (`tests/all/container.rs`
   of `everygraph-format`; the sync model is argued in the specification, § 8, not
   measured on hardware); a writer killed with `SIGKILL` at drifting moments, twenty
-  times, left a valid file holding every acknowledged commit (`tests/container.rs` of
+  times, left a valid file holding every acknowledged commit (`tests/all/container.rs` of
   `everygraph-io`) — evidence about process death only, since the page cache survives
   `SIGKILL`; an independent
   reader in Python, written from the specification alone, lists the sections of a file

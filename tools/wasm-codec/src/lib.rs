@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The wasm codec check (review of #30, S3): every decoder of `everygraph-format` the
+//! The wasm codec check: every decoder of `everygraph-format` the
 //! platform has is compared with the scalar one, on every reading API, over generated
 //! graphs — lists of any length (one longer than a block), targets anywhere in `u32` —
 //! and over damaged copies of their data. In wasm32 built with `simd128` the second

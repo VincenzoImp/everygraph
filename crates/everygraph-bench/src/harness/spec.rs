@@ -337,7 +337,7 @@ pub struct BenchmarkDef {
     pub warm_ok: Option<String>,
 }
 
-/// Fields that the runner of a comparison benchmark must record (CLAUDE.md § 3: "check
+/// Fields that the runner of a comparison benchmark must record (docs/WORKER.md § 1: "check
 /// what a reference tool actually ran").
 pub const RUNNER_FIELDS: [&str; 4] = ["tool", "version", "algorithm", "options"];
 
@@ -733,7 +733,7 @@ fn limit_text<'a>(
     own.or(default).ok_or_else(|| {
         format!(
             "{what} has no memory_limit. Every run is under a hard memory limit \
-             (CLAUDE.md § 7): add memory_limit = \"8G\" to it or to [defaults]"
+             (docs/WORKER.md § 4): add memory_limit = \"8G\" to it or to [defaults]"
         )
     })
 }

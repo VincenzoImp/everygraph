@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """An independent reader of the .eg container, written from docs/spec/eg-container.md
 and, for the statistics of an adjacency, docs/spec/eg-adjacency.md § 3.3 alone, to show
-that the specification is enough (#28, #422). Standard library only: BLAKE3 is not in
+that the specification is enough. Standard library only: BLAKE3 is not in
 hashlib, so a plain implementation of it follows the reader (the `blake3` package is used
 instead when installed).
 

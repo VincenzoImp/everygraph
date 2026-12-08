@@ -37,7 +37,7 @@ names the CI job that runs it, and hosted CI runs its steps with `--only`:
 ```sh
 tools/gate.sh fast            # fmt, the lint job, the Windows-target clippy, the nested crates
 tools/gate.sh changed         # the tests of the changed packages and of those that depend on them
-tools/gate.sh merge           # fast, tests, doctests, golden transcripts, Python checks
+tools/gate.sh merge           # fast, tests, doctests, the document checks, Python checks
 tools/gate.sh full            # merge and every other Linux x86_64 check of ci.yml and docs.yml
 tools/gate.sh merge --oracle  # and the correctness oracle (also with full)
 tools/gate.sh full --miri     # and the Miri and ThreadSanitizer runs, on the pinned nightly
@@ -46,7 +46,8 @@ tools/gate.sh list            # each step: its tier, its CI job, its command
 
 Run `fast` before every push (`git config core.hooksPath tools/hooks` makes the `pre-push`
 hook run it) and run a gate under a hard memory limit
-(`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`). Which check runs at
+(`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 -p OOMPolicy=continue`:
+a test the kernel kills for memory fails alone, not the whole gate). Which check runs at
 each phase (a push, a pull request, a merge, the long-run queue, GitHub, a milestone
 close, a release) is in `docs/checks.md`, "When each check runs"; why the clippy runs,
 Miri and the pinned nightly are set up as they are is in its "The local gate". Offline,
@@ -122,8 +123,7 @@ follow these rules:
 9. Nothing but Rust build output goes under `target/`.
 10. One aggregate job, `ci-ok`.
 
-A failed run on `dev` or on a schedule opens an issue; close it with the fix. Third-party actions are
-pinned to a commit, with the version in a comment; workflows get `contents: read` and
+A failed run on `dev` or on a schedule opens an issue. Third-party actions are pinned to a commit, with the version in a comment; workflows get `contents: read` and
 nothing else unless a job needs more. The `issue` job, the caches, the permissions, the
 checks of the checks and the wasm32 builds are in `docs/checks.md`, "CI".
 
@@ -179,11 +179,8 @@ across the validation matrix (`bench/matrix.toml`, `tools/matrix.py`, `bench/REA
 operation, rates measured during the run, or the user's budget. The pull request names
 the matrix run that supports it, with its calibration and validation subsets.
 
-**No numeric bars.** Acceptance is the guarantees (no out-of-memory, the same bits
-across threads, platforms, budgets and storage tiers, a refusal that names the smallest
-budget that works) plus a like-for-like comparison with
-the best known implementation (`docs/WORKER.md` § 1). No criterion is written as
-"within N×" or "under N seconds".
+**No numeric bars.** No criterion is written as "within N×" or "under N seconds": what
+acceptance is, is in `docs/WORKER.md` § 1.
 
 ## Crates
 
@@ -195,8 +192,8 @@ oracle's part of the checks.
 
 A crate with no content has no dependencies. A crate that uses the core depends on it
 with `default-features = false`: a library does not decide whether threads exist. The
-artifacts that ship with threads (the `everygraph` command, the Python extension, the
-threaded browser build) enable `everygraph-core/parallel`; feature unification turns it
+artifacts that ship with threads (the `everygraph` command and the Python extension)
+enable `everygraph-core/parallel`; feature unification turns it
 on for everything they link. `parallel` is a default feature of the core, so a user of
 the core alone gets threads.
 
@@ -267,7 +264,8 @@ error (`cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss`): on w
 lists: the Rust files outside `lab/` that allow `unsafe_code`. Each says in its module
 comment why safe code is not enough and which Miri test reaches its `unsafe` code; the
 check fails when one does not. Every other crate root (each `lib.rs`, `main.rs`, and file
-under `tests/` and `examples/`) forbids `unsafe_code`.
+under `tests/` and `examples/`) forbids `unsafe_code`; the root of a crate that holds one
+of them denies it instead.
 
 To add one, in a single pull request:
 
@@ -286,9 +284,10 @@ To add one, in a single pull request:
    workflow's `UNSAFE_PATHS`.
    The pull request gets the independent review that CLAUDE.md § 4 requires.
 
-`everygraph-core` stays free of `unsafe`; disjoint parallel writes go through the safe
+`everygraph-core` has one `unsafe` module, `node_array/fill.rs` (the parallel first
+write of a per-node array); its other disjoint parallel writes go through the safe
 `par::scatter`. The Python bindings forbid `unsafe` in their own code (PyO3 generates the
-glue); the browser bindings (#108) are where it is expected next.
+glue).
 
 ## Comments and documents
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Mutation testing with cargo-mutants (issue #193; CONTRIBUTING.md, "Mutation testing"),
+# Mutation testing with cargo-mutants (CONTRIBUTING.md, "Mutation testing"),
 # as CI runs it. The options shared by every run are in .cargo/mutants.toml.
 #
 #   tools/mutants.sh diff BASE             write the product-code diff since BASE to

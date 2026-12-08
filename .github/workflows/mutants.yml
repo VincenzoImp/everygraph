@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Mutation testing (issue #193; CONTRIBUTING.md, "Mutation testing";
+# Mutation testing (CONTRIBUTING.md, "Mutation testing";
 # docs/research/sota-testing.md, challenge 8). Every job is a command of tools/mutants.sh.
 # A missed mutant is a test gap to close or explain, and a mutation score is never an
 # argument that the code is correct. At most 6 shards run at a time, so that a run never

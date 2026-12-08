@@ -18,8 +18,8 @@
 # pull request (one that does not apply is left out); the gate on the result, unless
 # tools/green_tree.sh has that tree green with the flags it needs. Green and
 # origin/dev still at the tip: `gh pr merge --squash --match-head-commit` in the same
-# order, with the squash rule of docs/STATE.md (the title and the number; a body with only
-# the pull request's own closing keywords), and tools/start.sh --release of each branch, then the tree of origin/dev must be the
+# order (the commit is the title and the number, its body only the pull request's own
+# closing keywords), and tools/start.sh --release of each branch, then the tree of origin/dev must be the
 # tested tree, or the script stops and runs the gate on origin/dev. Red: a batch is
 # tested again as halves, so that only the failing pull requests stay out.
 #

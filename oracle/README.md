@@ -49,7 +49,7 @@ ten passed. So each kernel has a **certificate** (McConnell et al. 2011, "Certif
 algorithms", as LEDA does it): a witness, derived by the checker from the answer in
 linear time, that proves the answer right. Where no certificate exists, two or more
 **metamorphic relations** stand in. Relations need no reference, so they also check the
-graphs above the Python cap. `tests/invariants.rs` replays the ten wrong outputs of E3;
+graphs above the Python cap. `tests/all/invariants.rs` replays the ten wrong outputs of E3;
 each is rejected.
 
 | Kernel | Certificate (`invariants.rs`) | Relations (`relations.rs`) |
@@ -179,7 +179,7 @@ The Rust commands that load graphs (`golden`, `check`, `seeded-bugs`) take
 RLIMIT_AS; instead they refuse a source whose estimate exceeds the limit, before loading
 it. The estimate is 400 bytes per row plus 160 per node
 (`everygraph_oracle::golden::estimate`), calibrated on web-google's measured 1.76 GB.
-`tests/golden.rs` reads registry data only from `$EVERYGRAPH_ORACLE_DATA`, an explicit
+`tests/all/golden.rs` reads registry data only from `$EVERYGRAPH_ORACLE_DATA`, an explicit
 opt-in, never from `$EVERYGRAPH_DATA`.
 
 This is a lesson learned the hard way. The first version computed scipy's triangle

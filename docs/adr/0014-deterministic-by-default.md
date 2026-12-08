@@ -133,7 +133,7 @@ asynchronous prototype, not against production `fast` mode. The price of the def
   (`everygraph-community/src/weights.rs`, #58), so every sum is exact in any order.
   Wide (2^-20 to 2^20) and `f32` weights give the same bits at 1, 3 and 8 threads, raw
   and compressed, at the smallest budget that suffices and unlimited
-  (`everygraph-community/tests/weights.rs`), and over the suite's grid (`suite.rs`,
+  (`everygraph-community/tests/all/weights.rs`), and over the suite's grid (`suite.rs`,
   "weighted"); on orkut at 1, 4 and 8 threads and two budgets (exploratory, #58's pull
   request).
 - **Cost** (idle; deterministic ÷ asynchronous wall time at the same thread count;

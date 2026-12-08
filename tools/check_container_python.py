@@ -155,7 +155,7 @@ def main():
         raise SystemExit("FAILED: a foreign newest block was not refused by both readers")
     print("ok: a newest block of major version 2 — both readers refuse the file")
 
-    # A commit torn after byte 12 over a block of garbage (#519): the magic and byte order
+    # A commit torn after byte 12 over a block of garbage: the magic and byte order
     # are right, the major version is not 1, the hash fails. The block is torn, not
     # foreign, and both readers open commit 1 (§ 2).
     def torn_over_garbage(d):
