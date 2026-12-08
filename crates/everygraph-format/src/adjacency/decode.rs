@@ -232,7 +232,7 @@ pub(super) fn grow_held(
 
 /// Entries the SIMD decoders may write past the last list: their last group needs no
 /// scalar loop.
-pub(super) const SLACK: usize = 3;
+pub const SLACK: usize = 3;
 
 /// Decoded lists of consecutive nodes: the caller's reusable buffer for
 /// [`Adjacency::decode_nodes`].

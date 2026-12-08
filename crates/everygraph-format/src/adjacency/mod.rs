@@ -70,7 +70,7 @@ use std::fmt;
 
 use everygraph_core::InsufficientBudget;
 
-pub use decode::Batch;
+pub use decode::{Batch, SLACK};
 pub use encode::{BLOCK_ENTRIES, BLOCK_NODES, Encoded, encode};
 pub use events::AdjacencyEvents;
 pub use index::AdjacencyIndex;

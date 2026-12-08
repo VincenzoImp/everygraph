@@ -25,11 +25,11 @@ use std::num::NonZeroUsize;
 
 use everygraph_core::{
     ByteSink, ByteSource, InsufficientBudget, MAX_SEGMENT_BYTES, Memory, MemoryKind, ReadError,
-    Reservation, Rounding,
+    Reservation, Rounding, widen,
 };
 
 use crate::adjacency::{
-    AdjacencyEvents, AdjacencyIndex, FormatError, events_section_bytes, index_bytes_bound,
+    AdjacencyEvents, AdjacencyIndex, FormatError, SLACK, events_section_bytes, index_bytes_bound,
     record_bound,
 };
 use crate::columns::{ColumnError, ColumnLayout, ColumnReader, MAX_LAYOUT_BYTES};
@@ -370,7 +370,7 @@ pub fn pass_bytes(
         let group = (u64::from(GROUP) + list).min(entries);
         (record_bound(group) + u64::from(GROUP))
             .min(data_bytes)
-            .saturating_add(4 * (list + 3))
+            .saturating_add(4 * (list + widen(SLACK)))
             .saturating_add(rounding.most(2))
     };
     let mut longest = longest.to_vec();

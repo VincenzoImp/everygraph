@@ -15,7 +15,7 @@ use everygraph_core::{
 use super::hash::Leaf;
 use super::{GROUP, GROUPS_PER_TASK, MAX_READ, PURPOSE};
 use crate::adjacency::{
-    AdjacencyEvents, AdjacencyIndex, Decoder, InLists, InListsCounter, ListCounts,
+    AdjacencyEvents, AdjacencyIndex, Decoder, InLists, InListsCounter, ListCounts, SLACK,
 };
 use crate::container::Entry;
 use crate::container::layout::small;
@@ -242,7 +242,7 @@ pub(crate) fn scan<S: ByteSource + Sync>(
                     continue;
                 }
                 // Room for the SIMD decoders' last group (the codec's `Batch` keeps it).
-                let room = usize::try_from(d).map_or(usize::MAX, |d| d.saturating_add(3));
+                let room = usize::try_from(d).map_or(usize::MAX, |d| d.saturating_add(SLACK));
                 if list.len() < room {
                     lengthen(&mut list, room, &mut list_held)?;
                 }
@@ -324,8 +324,8 @@ pub(crate) fn in_lists<S: ByteSource>(
             if d == 0 {
                 continue;
             }
-            if list.len() < d + 3 {
-                lengthen(&mut list, d + 3, &mut list_held)?;
+            if list.len() < d + SLACK {
+                lengthen(&mut list, d + SLACK, &mut list_held)?;
             }
             let record = index.record_range(NodeId::new(v));
             decoder

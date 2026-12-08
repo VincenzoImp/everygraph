@@ -22,7 +22,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, Rounding};
-use everygraph_format::adjacency::Batch;
+use everygraph_format::adjacency::{Batch, SLACK};
 use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Traversed as Done,
     block_nodes, blocks,
@@ -425,8 +425,6 @@ pub(super) fn streamed(
 /// it grows for a long list, the new buffer beside the old, each with the ends of up to
 /// a block's lists.
 fn reader_bytes(graph: &GraphFacts, max_degree: u32) -> u64 {
-    // The decoders' slack (`decode.rs`, `SLACK`).
-    const SLACK: usize = 3;
     // A batch holds no more entries than the graph has.
     let entries = usize::try_from(graph.entries).unwrap_or(usize::MAX);
     let usual = Settings::default().batch_entries.min(entries) + SLACK;
