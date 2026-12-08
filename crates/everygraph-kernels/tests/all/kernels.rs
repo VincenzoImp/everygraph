@@ -598,72 +598,73 @@ fn bfs_parents_do_not_depend_on_which_claim_lands_first() {
     }
 }
 
+/// A call, what it returned, and whether its error is the one it must be.
+type Refusal = (String, Result<(), Error>, fn(&Error) -> bool);
+
 /// Bad weights and arguments are refused before any work.
 #[test]
 fn refusals() {
+    let weight = |e: &Error| matches!(e, Error::Weight { entry: 17, .. });
+    let argument = |e: &Error| matches!(e, Error::Argument(_));
+    let invalid = |e: &Error| matches!(e, Error::Invalid(_));
     let g = G::random(50, 200, 3, true);
     let memory = Memory::unlimited();
     let csr = g.out.csr();
     EdgeMap::with(&csr, &memory, Settings::default(), |plan| {
-        for bad in [-1.0, f64::NAN, f64::INFINITY] {
-            let mut w = g.out.weight.clone();
-            w[17] = bad;
-            let e = strength(&plan, Some(&w), true, &memory).unwrap_err();
-            assert!(matches!(e, Error::Weight { entry: 17, .. }), "{e}");
-            let graph = PullLists {
-                lists: &plan,
-                weights: Some(&w),
-                directed: true,
-            };
-            let s = vec![1.0; 50];
-            let e = pagerank::pagerank::<_, f64>(&graph, &s, &PageRank::default(), &memory)
-                .unwrap_err();
-            assert!(matches!(e, Error::Weight { entry: 17, .. }), "{e}");
-            let e = sssp(&plan, &w, 0, &Sssp::default(), &memory).unwrap_err();
-            assert!(matches!(e, Error::Weight { entry: 17, .. }), "{e}");
-        }
-        let graph = PullLists {
+        let unweighted = PullLists {
             lists: &plan,
             weights: None,
             directed: true,
         };
         let s = vec![1.0; 50];
+        let rank = |weights: Option<&[f64]>, s: &[f64], p: &PageRank<'_>| {
+            let g = PullLists {
+                lists: &plan,
+                weights,
+                directed: true,
+            };
+            pagerank::pagerank::<_, f64>(&g, s, p, &memory).map(drop)
+        };
+        let mut cases: Vec<Refusal> = Vec::new();
+        for bad in [-1.0, f64::NAN, f64::INFINITY] {
+            let mut w = g.out.weight.clone();
+            w[17] = bad;
+            let strength = strength(&plan, Some(&w), true, &memory).map(drop);
+            let pr = rank(Some(&w), &s, &PageRank::default());
+            let sssp = sssp(&plan, &w, 0, &Sssp::default(), &memory).map(drop);
+            cases.push((format!("strength, weight {bad}"), strength, weight));
+            cases.push((format!("pagerank, weight {bad}"), pr, weight));
+            cases.push((format!("sssp, weight {bad}"), sssp, weight));
+        }
         for seeds in [&[][..], &[50]] {
             let p = PageRank {
                 personalize: Some(seeds),
                 ..PageRank::default()
             };
-            let e = pagerank::pagerank::<_, f64>(&graph, &s, &p, &memory).unwrap_err();
-            assert!(matches!(e, Error::Argument(_)), "{e}");
+            cases.push((format!("pagerank, seeds {seeds:?}"), rank(None, &s, &p), argument));
         }
         for tol in [f64::NAN, -1e-9] {
             let p = PageRank {
                 tol,
                 ..PageRank::default()
             };
-            let e = pagerank::pagerank::<_, f64>(&graph, &s, &p, &memory).unwrap_err();
-            assert!(matches!(e, Error::Argument(_)), "{e}");
             let e = Eigenvector { tol, max_iter: 10 };
-            let e = eigenvector(&graph, &e, &memory).unwrap_err();
-            assert!(matches!(e, Error::Argument(_)), "{e}");
+            let eigen = eigenvector(&unweighted, &e, &memory).map(drop);
+            cases.push((format!("pagerank, tol {tol}"), rank(None, &s, &p), argument));
+            cases.push((format!("eigenvector, tol {tol}"), eigen, argument));
         }
-        assert!(matches!(
-            pagerank::pagerank::<_, f64>(&graph, &s[..49], &PageRank::default(), &memory),
-            Err(Error::Invalid(_))
-        ));
-        assert!(matches!(
-            bfs(&plan, None, 50, &Bfs::default(), &memory),
-            Err(Error::Argument(_))
-        ));
-        assert!(matches!(
-            multi_bfs(&plan, &[0, 50], None, &memory),
-            Err(Error::Argument(_))
-        ));
-        let short = &g.out.weight[1..];
-        assert!(matches!(
-            sssp(&plan, short, 0, &Sssp::default(), &memory),
-            Err(Error::Invalid(_))
-        ));
+        let fewer = rank(None, &s[..49], &PageRank::default());
+        let bfs = bfs(&plan, None, 50, &Bfs::default(), &memory).map(drop);
+        let multi = multi_bfs(&plan, &[0, 50], None, &memory).map(drop);
+        let short = sssp(&plan, &g.out.weight[1..], 0, &Sssp::default(), &memory).map(drop);
+        cases.push(("pagerank, 49 strengths".into(), fewer, invalid));
+        cases.push(("bfs from node 50".into(), bfs, argument));
+        cases.push(("multi-source bfs from node 50".into(), multi, argument));
+        cases.push(("sssp, one cost short".into(), short, invalid));
+        for (what, got, refused) in cases {
+            let e = got.expect_err(&what);
+            assert!(refused(&e), "{what}: {e}");
+        }
     });
 }
 

@@ -51,7 +51,7 @@ static HEAP: counting::Counting = counting::Counting;
 const UNRESERVED: u64 = 64 << 10;
 
 /// Leiden, in each mode, holds no heap beyond its reservations at any phase, on a graph
-/// of 2^16 nodes. The frontiers it filters (`level.rs`, `take`) are the largest buffers
+/// of 2^16 nodes. The frontiers it filters (`level/schedule.rs`, `take`) are the largest buffers
 /// sized by a rule of their own. In a scope of the counting allocator on a pool of one
 /// thread: only the threads of the run count.
 #[test]
