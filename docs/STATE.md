@@ -17,21 +17,20 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- F1's code lanes are merged; F1 is in its close (#429), by `plan/f1-close-plan.md` (the
-  Fable retrospective of 2026-12-08). #711, #669, #700, #607, #666 moved to F2; f1-40
-  holds the defects of the dogfood pass that a user meets first.
-- Close lanes merged: B0 baseline, N names, W work area, T1 local checks, T2 hosted CI
-  (jobs call the gate's lanes; Miri and TSan on a push only when the core or `unsafe`
-  code changed), D1 (heap tests count their own threads), C1–C6 a (moves, visibility,
-  helpers, one build driver, `choose` in stages), C1 b, C2 b, C4 b (tests and comments),
-  f1-40 (#806, the dogfood defects), `tools/mutants.sh file`. In flight: C3 b (ingest),
-  C5 b (engine, with its missed mutants), C6 b (host, cli, py). Next: R (rules), then the
-  close (matrix, baseline, mutant comparison with `close-b-base`, report).
-- Every product lane proves the product unchanged: the baseline equal to
-  `bench/results/close/1743d89a82cb.txt`, the same test list, the move check.
-- Long-run queue (`tools/longrun.sh list`): the mutants of every crate on the branch
-  `close-b-base` (dev before the **b** lanes), to compare with the same runs after them.
-- Reporter issues open: #710, #762 (missed mutants; the engine's go with C5 b).
+- F1 is in its close (#429), by `plan/f1-close-plan.md`. Every lane of its § E is merged
+  (B0, N, W, T1, T2, D1, G, C1–C6 a and b, R), with f1-40 (#806), the last fixes (#820),
+  the long-run scopes' OOM policy (#821) and a sweep (#823).
+- The product is unchanged by the close apart from its own fixes: the baseline is
+  `bench/results/close/6959b4f99023.txt` (equal to `1743d89a82cb.txt` but the two golden
+  hashes that PR #814 changed on purpose).
+- Running for the close: the validation matrix, shape `host`, on every graph of the subset
+  (`tools/matrix.py run validation`, rows under the scratch area, to be committed under
+  `bench/results/matrix/`); the long-run queue's whole-crate mutant runs on
+  `close-b-base` (before the test lanes) and `close-b-after` / `close-c-after` (after), to
+  compare the caught sets. Then the report `docs/reports/F1.md` and the closes of #332,
+  #429, #417.
+- Reporter issues open: #710, #762 (missed mutants; the engine's part is closed by #816,
+  the rest goes with the crate runs above).
 
 ## Waiting on the owner's hands
 
@@ -51,8 +50,10 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   (read mode, page size, thread count, the system's error texts): write it from inputs
   that do not depend on the platform.
 - Cite items in issues by name, not by line number.
-- `cmd | grep -q` under `pipefail` can be false on a large output (SIGPIPE): the oracle
-  was skipped once in a merge (fixed by PR #764).
+- `cmd | grep -q` under `pipefail` can be false on a large output (SIGPIPE): read the
+  whole output, or test the status of `grep` alone.
+- A process killed for memory inside a `systemd-run --scope` stops the whole scope unless
+  it runs with `-p OOMPolicy=continue`.
 - Resume after a usage limit in two waves: the critical path and reviews first.
 - A window script of official suites waits for the load to fall between suites.
 - Screen trademark registers before proposing a name; measure palettes and contrast and
