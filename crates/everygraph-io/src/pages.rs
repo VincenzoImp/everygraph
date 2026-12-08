@@ -626,6 +626,10 @@ mod tests {
     fn an_unmap_never_raises_the_maps_in_use() {
         let _alone = alone();
         let pages = PAGES.allocator();
+        // A live block, so that the maps in use are never 0 and the hook's figure says
+        // that it ran.
+        let anchor = Layout::from_size_align(LARGE_BLOCK, 8).unwrap();
+        let live = pages.allocate(anchor).unwrap();
         let size = 4 << 20;
         let block = pages
             .allocate(Layout::from_size_align(size, 8).unwrap())
@@ -636,11 +640,15 @@ mod tests {
         let during = highest_while(|| {
             give_back_blocks();
         });
+        assert!(during > 0, "the hook saw no unmap");
         assert!(during <= before, "{during} > {before} while given back");
         assert_eq!(maps_in_use(), before);
 
         // Miri unmaps only whole regions, so it never cuts a kept block.
         if cfg!(miri) {
+            // SAFETY: allocated above with `anchor`, not used again.
+            unsafe { pages.deallocate(live.cast(), anchor) };
+            give_back_blocks();
             return;
         }
         let block = pages
@@ -653,9 +661,14 @@ mod tests {
         let during = highest_while(|| taken = Some(pages.allocate(cut).unwrap()));
         let after = maps_in_use();
         assert_eq!(after, before + LARGE_BLOCK as u64);
-        assert!(during <= after, "{during} > {after} while cut");
+        assert!(
+            during > 0 && during <= after,
+            "{during} > {after} while cut"
+        );
         // SAFETY: allocated above with `cut`, not used again.
         unsafe { pages.deallocate(taken.unwrap().cast(), cut) };
+        // SAFETY: allocated above with `anchor`, not used again.
+        unsafe { pages.deallocate(live.cast(), anchor) };
         give_back_blocks();
     }
 

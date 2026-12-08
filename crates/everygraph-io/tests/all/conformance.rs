@@ -39,17 +39,34 @@ fn write_file(path: &Path, bytes: &[u8]) {
     File::create(path).unwrap().write_all(bytes).unwrap();
 }
 
-/// Reads `len` bytes at `offset` into a buffer whose address is either congruent to
-/// `offset` modulo the block size (the direct backend's no-copy path) or deliberately
-/// not (its bounce path).
+/// Where a read's buffer starts, modulo the block size.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    /// Congruent to the offset: the direct backend's no-copy path.
+    Congruent,
+    /// One byte past that: its bounce path.
+    Off,
+    /// At minus the offset: the bytes after the offset's first block boundary start on
+    /// a block boundary of the buffer only by accident.
+    Opposite,
+}
+
+const PLACES: [Place; 3] = [Place::Congruent, Place::Off, Place::Opposite];
+
+/// Reads `len` bytes at `offset` into a buffer placed as `place` says.
 fn read(
     source: &dyn ByteSource,
     offset: u64,
     len: usize,
-    congruent: bool,
+    place: Place,
 ) -> Result<Vec<u8>, ReadError> {
     let mut backing = AlignedBuf::try_zeroed(len + 2 * A).unwrap();
-    let shift = usize::try_from(offset % A as u64).unwrap() + usize::from(!congruent);
+    let r = usize::try_from(offset % A as u64).unwrap();
+    let shift = match place {
+        Place::Congruent => r,
+        Place::Off => r + 1,
+        Place::Opposite => (A - r) % A,
+    };
     let buf = &mut backing.as_mut_slice()[shift..shift + len];
     buf.fill(0xA5);
     source.read_at(offset, buf)?;
@@ -101,16 +118,18 @@ fn check(name: &str, source: &(dyn ByteSource + Sync), expected: &[u8]) {
     let lengths = [0, 1, 7, A - 1, A, A + 1, 2 * A, 3 * A + 5, n, n + 1];
     for &offset in &points {
         for &want in &lengths {
-            for congruent in [true, false] {
-                let result = read(source, offset as u64, want, congruent);
+            for place in PLACES {
+                let result = read(source, offset as u64, want, place);
                 if let Some(bytes) = source.slice(offset as u64..(offset + want) as u64) {
                     assert_eq!(Some(bytes), expected.get(offset..offset + want), "{name}");
                 }
                 match expected.get(offset..offset + want) {
                     Some(bytes) => assert_eq!(
-                        result.unwrap_or_else(|e| panic!("{name}: {want} at {offset}: {e}")),
+                        result.unwrap_or_else(|e| panic!(
+                            "{name}: {want} at {offset}, {place:?}: {e}"
+                        )),
                         bytes,
-                        "{name}: {want} at {offset}"
+                        "{name}: {want} at {offset}, {place:?}"
                     ),
                     None => assert_out_of_bounds(result, offset as u64, want, len),
                 }
@@ -119,7 +138,7 @@ fn check(name: &str, source: &(dyn ByteSource + Sync), expected: &[u8]) {
     }
     // Offsets that would wrap or truncate.
     for offset in [1 << 32, u64::MAX - 3, u64::MAX] {
-        assert_out_of_bounds(read(source, offset, 4, true), offset, 4, len);
+        assert_out_of_bounds(read(source, offset, 4, Place::Congruent), offset, 4, len);
     }
 
     // Advice of every kind, over any range, changes nothing.
@@ -161,7 +180,8 @@ fn check(name: &str, source: &(dyn ByteSource + Sync), expected: &[u8]) {
                 for _ in 0..200 {
                     let offset = up_to(&mut rng, n);
                     let want = up_to(&mut rng, n - offset).min(3 * A + 1);
-                    let got = read(source, offset as u64, want, rng.chance(500)).unwrap();
+                    let place = PLACES[usize::try_from(rng.below(3)).unwrap()];
+                    let got = read(source, offset as u64, want, place).unwrap();
                     assert!(
                         got == expected[offset..offset + want],
                         "{name}: thread {t}, {want} at {offset}"
@@ -246,7 +266,13 @@ fn every_backend_conforms() {
     write_file(&path, &bytes);
     let direct = FileSource::open_direct(&path).unwrap();
     for offset in [0, 1] {
-        let got = read(&direct, offset as u64, bytes.len() - offset, true).unwrap();
+        let got = read(
+            &direct,
+            offset as u64,
+            bytes.len() - offset,
+            Place::Congruent,
+        )
+        .unwrap();
         assert!(got == bytes[offset..], "the long read at {offset}");
     }
     fs::remove_dir_all(dir).unwrap();
@@ -272,9 +298,9 @@ fn a_file_that_shrinks_gives_a_backend_error() {
         .unwrap();
     for source in &sources {
         assert_eq!(source.len(), 4 * A as u64, "the length is the one at open");
-        assert_eq!(read(source, 0, A, true).unwrap(), &bytes[..A]);
-        for congruent in [true, false] {
-            match read(source, A as u64 - 1, 2 * A, congruent) {
+        assert_eq!(read(source, 0, A, Place::Congruent).unwrap(), &bytes[..A]);
+        for place in PLACES {
+            match read(source, A as u64 - 1, 2 * A, place) {
                 Err(ReadError::Backend(_)) => {}
                 other => panic!("expected a backend error, got {:?}", other.map(|v| v.len())),
             }

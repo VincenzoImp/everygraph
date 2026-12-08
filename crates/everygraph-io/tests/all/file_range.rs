@@ -97,15 +97,17 @@ fn a_file_system_that_refuses_direct_reads_is_read_through_the_cache() {
     fs::remove_dir_all(dir).unwrap();
     match status {
         Ok(s) if s.success() => {}
-        // libtest's status for a failed test.
-        Ok(s) if s.code() == Some(101) => panic!("the test failed on ramfs"),
-        refused => {
-            #[expect(clippy::print_stderr, reason = "a skipped test says why")]
-            {
-                eprintln!("skipped: no user namespace with a ramfs here ({refused:?})");
-            }
-        }
+        // No `unshare` here, or it refused (1) or the mount did (77).
+        Err(_) => skip(status),
+        Ok(s) if matches!(s.code(), Some(1 | 77)) => skip(status),
+        Ok(s) => panic!("the test failed on ramfs: {s}"),
     }
+}
+
+#[cfg(target_os = "linux")]
+#[expect(clippy::print_stderr, reason = "a skipped test says why")]
+fn skip(why: std::io::Result<std::process::ExitStatus>) {
+    eprintln!("skipped: no user namespace with a ramfs here ({why:?})");
 }
 
 #[test]

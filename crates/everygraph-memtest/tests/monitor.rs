@@ -7,7 +7,9 @@
 //! no anonymous memory. Before that, a live array in the ledger, kept blocks, written
 //! bytes and memory outside the ledger within the reserve are no drift. The source of
 //! truth is the kernel: the process's `RssAnon`, which the monitor compares, and the
-//! control group's `anon`, which it reads.
+//! control group's `anon`, which it reads. A monitor that trims (the command line's)
+//! has glibc give back its free heap memory at a drift: freed small blocks below a live
+//! one leave `RssAnon`.
 //!
 //! The test runs again in a child process inside `systemd-run --user --scope
 //! -p MemoryMax=… -p MemorySwapMax=0`, as `tests/cgroup.rs` does, and is skipped
@@ -157,4 +159,23 @@ fn child() {
         group.display(),
     );
     std::hint::black_box((&live, &within, &beyond, &spill));
+    drop((monitor, within, beyond));
+
+    // 160 MiB of small blocks, freed below a live one: glibc keeps their pages until
+    // a trim gives them back. No block is kept, so only the trim can lower the memory.
+    let small: Vec<Box<[u8; 1000]>> = (0..160_000).map(|_| Box::new([1; 1000])).collect();
+    let top = Box::new([1_u8; 1000]);
+    drop(small);
+    PAGES.give_back(u64::MAX);
+    let anon = || everygraph_io::own_anon().expect("RssAnon");
+    let before = anon();
+    let monitor = Monitor::start(Arc::clone(&root), 0, true);
+    let trimmed = until(&monitor, |s| s.drifts > 0 && anon() + 100 * MIB < before);
+    eprintln!(
+        "monitor: trimmed from {} MiB to {} MiB at step {:?}",
+        before / MIB,
+        anon() / MIB,
+        trimmed.first_drift,
+    );
+    std::hint::black_box((&live, &spill, &top));
 }

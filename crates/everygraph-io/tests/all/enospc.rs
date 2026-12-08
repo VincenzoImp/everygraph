@@ -72,7 +72,7 @@ fn on_a_small_disk(dir: &Path) {
     let block = dir.join("blocks");
     let refused = BlockWriter::create(&block, 1 << 20, false).unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
-    std::fs::remove_file(&block).unwrap();
+    let _ = std::fs::remove_file(&block);
     let path = dir.join("graph.eg");
     let kind = Kind::PRIVATE;
     let mut w = Writer::create(FileSink::create(&path).unwrap()).unwrap();

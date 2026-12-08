@@ -24,6 +24,12 @@ fn layout(size: usize) -> Layout {
     Layout::from_size_align(size, 8).unwrap()
 }
 
+/// The size of a page.
+fn page_size() -> usize {
+    // SAFETY: `sysconf` takes an integer and returns one.
+    usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap()
+}
+
 /// The process's virtual size (`VmSize` of `/proc/self/status`), in bytes.
 fn virtual_size() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
@@ -83,22 +89,30 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
     PAGES.give_back(4 * MIB as u64);
     assert_eq!(PAGES.kept(), before - 4 * MIB as u64);
 
-    // Where the kernel moves maps (Linux), a mapped block grows by moving its pages and
-    // leaves no block behind. A fresh block maps its whole pages and no more: what
-    // aligns it on a huge page is unmapped.
+    // A mapped block grows and keeps its bytes on every Unix; where the kernel moves
+    // maps (Linux), by moving its pages, leaving no block behind. A fresh block maps its
+    // whole pages and no more: what aligns it on a huge page is unmapped.
+    PAGES.give_back(u64::MAX);
+    let small = pages.allocate(layout(MIB)).unwrap().cast::<u8>();
+    // SAFETY: the block is 1 MiB, live, and used by no one else.
+    unsafe { small.as_ptr().write_bytes(3, MIB) };
+    // SAFETY: allocated above with this layout; on success only `grown` is used.
+    let grown = unsafe { pages.grow(small, layout(MIB), layout(3 * MIB)) }.unwrap();
+    // SAFETY: the grown block is 3 MiB and live; its first MiB was written above.
+    let kept_bytes = unsafe { std::slice::from_raw_parts(grown.cast::<u8>().as_ptr(), MIB) };
+    assert!(kept_bytes.iter().all(|&b| b == 3));
+    if cfg!(target_os = "linux") && !cfg!(miri) {
+        assert_eq!(PAGES.kept(), 0, "a grown block leaves nothing behind");
+    }
+    // SAFETY: grown above to this layout, not used again.
+    unsafe { pages.deallocate(grown.cast(), layout(3 * MIB)) };
     PAGES.give_back(u64::MAX);
     if cfg!(target_os = "linux") && !cfg!(miri) {
-        let small = pages.allocate(layout(MIB)).unwrap();
-        // SAFETY: allocated above with this layout; on success only `grown` is used.
-        let grown = unsafe { pages.grow(small.cast(), layout(MIB), layout(3 * MIB)) }.unwrap();
-        assert_eq!(PAGES.kept(), 0, "a grown block leaves nothing behind");
-        // SAFETY: grown above to this layout, not used again.
-        unsafe { pages.deallocate(grown.cast(), layout(3 * MIB)) };
-        PAGES.give_back(u64::MAX);
         let size = 5 * MIB + 4096;
         let before = virtual_size();
         let block = pages.allocate(layout(size)).unwrap();
-        assert_eq!(virtual_size() - before, size as u64, "whole pages, no more");
+        let whole = size.next_multiple_of(page_size()) as u64;
+        assert_eq!(virtual_size() - before, whole, "whole pages, no more");
         // SAFETY: allocated above with this layout, not used again.
         unsafe { pages.deallocate(block.cast(), layout(size)) };
     }

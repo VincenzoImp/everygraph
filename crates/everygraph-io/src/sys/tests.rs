@@ -153,7 +153,7 @@ fn windows_like(len: u64) -> impl FnMut(&mut [u8], u64) -> io::Result<usize> {
 /// file, no further (unaligned) read is issued. An interrupted read is issued again; any
 /// other error ends the loop.
 #[test]
-fn a_short_read_at_the_end_or_an_error_ends_the_loop() {
+fn the_read_loop_ends_at_a_short_read_or_an_error_and_retries_an_interruption() {
     let mut buf = vec![0_u8; 3 * 4096];
     for (len, expected) in [(1, 1), (4095, 4095), (4096 + 10, 4096 + 10), (8192, 8192)] {
         let got = read_up_to_with(&mut buf, 0, windows_like(len)).unwrap();
