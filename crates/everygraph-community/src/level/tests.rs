@@ -5,9 +5,12 @@
 // Small generated graphs and draws: casts cannot truncate, and counts are exact floats.
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 
+use everygraph_core::rng::{Purpose, draw};
 use everygraph_kernels::edge_map::{Raw, Settings};
 
+use super::moving::{Gain, Move, commit, heavy, pair};
 use super::*;
+use crate::table::Tables;
 
 /// The heavy nodes of a star with `leaves` leaves, and of a cycle of `n` nodes.
 fn heavy_ids(offsets: &[u64], targets: &[u32]) -> Vec<u32> {
