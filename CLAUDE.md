@@ -3,7 +3,8 @@
 Everygraph is a single-machine graph engine: a Rust core, with Python, a command line and
 a map viewer on top. The owner delegated execution and coordination to Claude. Sessions
 end and context is lost, so **the repository is the memory**. Follow these rules even
-when a shortcut looks safe. A worker's rules are in `docs/WORKER.md`.
+when a shortcut looks safe. This file holds only the coordinator's rules (§ 1 lists
+where the others live).
 
 **What the owner wants.** These points govern every choice.
 
@@ -22,10 +23,10 @@ when a shortcut looks safe. A worker's rules are in `docs/WORKER.md`.
 - **Speed, within the credits.** Credits are scarcer than time: an agent started only to
   avoid a wait is waste. Remove the causes of repeated slowdowns.
 
-Talk to the owner in Italian, in plain language. Everything in the repository and on
-GitHub is in **Simple Technical English**: short sentences, one idea each, common words,
-active voice. Documents describe the project as it is: no history, no plans outside
-`plan/`. A code comment says only what the code cannot: why, an invariant, a reference.
+Talk to the owner in Italian, in plain language. What is written in the repository and on
+GitHub follows `CONTRIBUTING.md`, "Comments and documents". Each rule lives in one file;
+the others link to it. A new rule replaces or merges an old one where it can, and a rule
+that did not pay is removed.
 
 Section numbers are stable: issues and documents cite them as "CLAUDE.md § N".
 
@@ -36,12 +37,27 @@ Section numbers are stable: issues and documents cite them as "CLAUDE.md § N".
 3. Run `python3 plan/next.py` (issues whose dependencies are closed).
 4. Then pick work. If STATE.md and reality disagree, fix STATE.md first.
 
+**The session** starts in the home directory, whose `CLAUDE.md` imports this file. The
+deny rules and the variables `EVERYGRAPH_DATA` and `EVERYGRAPH_SCRATCH` of
+`.claude/settings.json` are copied into the user settings (`~/.claude/settings.json`):
+copy them again by hand whenever `.claude/settings.json` changes. The role files of
+`.claude/agents/` are linked into `~/.claude/agents/`, and every brief names its role file
+by path, so that the subagent reads it.
+
+**Each tick** (a scheduled wake-up of the session): read what finished (agents, the
+long-run queue's results, the runs on `dev`) and the reporter issues of every workflow,
+not only CI's; merge what is ready (§ 2); count the open defects (§ 4); start what is free
+(§ 6) and the sweep when it is due (`docs/WORKER.md` § 3).
+
+Where the rules live: the coordinator's here; a worker's in `docs/WORKER.md`; the product
+principles and the coding and test rules in `CONTRIBUTING.md`; which check runs when and
+where in `docs/checks.md`; the roles in `.claude/agents/`.
+
 Where truth lives; when two disagree, correct the one later in this list: decisions in
 `docs/DESIGN.md` and `docs/adr/`; what a user sees or types in `design/DECISIONS.md`,
 `design/preview/`, `docs/api-sketch.md` and `docs/ux-contract.md`; formats and semantics
 in `docs/spec/`; measurements in `docs/FINDINGS.md`; order of work in `docs/ROADMAP.md`;
-the work in `plan/issues/*.md` (published with `plan/publish.py`); coding rules and CI in
-`CONTRIBUTING.md`.
+the work in `plan/issues/*.md` (published with `plan/publish.py`).
 
 ## 2. Unit of work
 
@@ -53,8 +69,7 @@ the work in `plan/issues/*.md` (published with `plan/publish.py`); coding rules 
   `risk:` and `size:` label, in that order, then any other (`later` last); see
   `plan/labels.json`. A title names the outcome; only epics and milestone closes start
   with the milestone.
-- Pull requests follow `docs/WORKER.md` § 6. After a merge the coordinator adds the rows
-  of `design/DECISIONS.md` and `docs/DESIGN.md` § 4 from the pull request body.
+- Pull requests follow `docs/WORKER.md` § 6 and § 7.
 - **An issue closes only with no open box.** Before merging a pull request that says
   `Closes #N`, the coordinator ticks each box it met, with its evidence, and moves the rest
   to an open issue; `tools/merge.sh` refuses it while the file has an open box, and
@@ -69,6 +84,18 @@ moves `main`. `docs/STATE.md`, `plan/` (republished with `plan/publish.py`) and 
 records may be committed directly to `dev` under the merge lock
 (`tools/merge.sh --lock -- git push origin dev`).
 
+- **Batches.** At each tick every pull request with no open finding goes into one
+  `tools/merge.sh` call. A red batch is halved down to the pull request that breaks it,
+  which goes back to its author with the log. Two stacked pull requests do not go in one
+  batch: merge the first, merge `dev` into the second, then merge it.
+- **One record commit per batch:** the rows of `design/DECISIONS.md` and `docs/DESIGN.md`
+  § 4 from the pull request bodies, the boxes ticked, the plan republished, `docs/STATE.md`.
+- **Small tool fixes** found during a tick go together into one tools pull request per
+  tick, not one each.
+- **After a merge nothing is left over:** no unused dependency or public item, no
+  duplicated helper, no stale reference; the branch, worktree and scratch directory of
+  the merged work are removed once the merge is verified.
+
 ## 3. Evidence rules
 
 Moved to `docs/WORKER.md` § 1.
@@ -78,27 +105,25 @@ Moved to `docs/WORKER.md` § 1.
 - **Tier 0, no review:** `docs/STATE.md`, the plan, decision records, documents that
   only record reviewed results. The coordinator spot-checks numbers; they merge at once.
 - **Tier 1, the gate plus the coordinator's read of the diff:** infrastructure, tooling,
-  the harness, readers and writers of specified formats, CLI and docs code.
-- **Tier 2, an independent `reviewer`** (diff and issue text, not the author's
-  reasoning): kernels, on-disk formats, `unsafe`, the planner, memory accounting, and
-  experiments that change a decision or a public number. One round, never skipped.
-  Before the merge the author fixes the must-fixes (a wrong result, a broken guarantee, a
-  criterion not met); a should-fix or a nit is fixed only when it is small, else it
-  becomes a box. The fixes merge on the coordinator's read of their diff; a second
-  reviewer looks only at a fix of a must-fix in memory accounting or a format.
+  the harness, readers and writers of specified formats, CLI and docs code, pure moves
+  (with the move check and an unchanged baseline).
+- **Tier 2, an independent `reviewer`:** kernels, on-disk formats, `unsafe`, the planner,
+  memory accounting, test rewrites, and experiments that change a decision or a public
+  number.
 
-**Local first.** This host is the project's (32 threads, 61 GB, the disk): every check
-that decides a merge runs here, where it is fast: the gate, the oracle, mutants, the
-nightly sizes, measurements. Heavy runs queue on host locks (the gate's, `mutants.sh`'s)
-instead of running at once. Each check runs as rarely as its cost allows: a worker runs
-the tests of what it changed; the merge gate (`tools/gate.sh merge`) runs once, on a batch; the
-slowest checks (the nightly sizes, every mutant of a crate, long fuzzing) run in the
-long-run queue on this host whenever it is quiet, at any hour (work goes on day and
-night), one at a time, and on GitHub's schedule; what they find becomes a box the same
-day. Code merges on a green `tools/gate.sh merge` of the merge
-result and waits for no hosted run; hosted CI runs every job on pushes to `dev` only and
-on schedule. A branch is dispatched to GitHub (`gh workflow run ci.yml --ref <branch>`)
-only for what this host cannot run (macOS, Windows, arm64), and nothing waits on it.
+A tier 2 review is one round, never skipped. The reviewer gets the diff and the issue,
+not the author's reasoning. Before the merge the author fixes the must-fixes (a wrong
+result, a broken guarantee, a criterion not met); a should-fix or a nit is fixed only when
+it is small, else it becomes a box. Fixes go back to their author, resumed with its
+context, the findings and the log; a fresh fixer only when that context is gone or the
+author failed the same finding twice. A check of the fixes reads only their
+diff; a second full reviewer looks only at a fix of a must-fix in memory accounting or a
+format.
+
+**Checks.** `docs/checks.md`, "When each check runs", says which check runs in which
+phase and where. Every check that decides a merge runs on this host; GitHub runs only
+what the host lacks, and nothing waits on it. Code merges on a green merge gate; what a
+later check finds becomes a box the same day.
 
 **Development speed.** The project is in development: a defect that reaches
 `dev` and is found by a later check is normal, as long as it is seen, gets a box and is
@@ -118,40 +143,35 @@ caught it earlier moves forward in the pipeline.
 Each decision in `docs/DESIGN.md` has an ADR under `docs/adr/`. To change one, write or
 amend the ADR (context, measurement, decision, consequences) in the pull request; after
 the merge the coordinator updates DESIGN.md § 4 and STATE.md. Never drift by
-implementing something different.
+implementing something different. When a specification changes, the coordinator sends
+the change to the open pull requests that implement it.
 
 ## 6. Subagents
 
-- **Model:** Opus **medium** for `type:docs`, `type:infra`, `type:spec`, `risk:low`,
-  reading, the check of review fixes, edits from a decided list, experiments that only
-  count; Opus **high** for `risk:medium` and `risk:high` features, experiments and
-  syntheses that decide, and the first review; **Fable**, sparingly, for a review or a
-  design of the most critical parts (planner, memory model, formats), the retrospective
-  of a milestone, and escalation: a re-run after two correctness failures in review, a
-  criterion missed twice, or a design the agent shows does not work (reason in
-  `docs/STATE.md` first, then improve the issues). Use the cheapest model and effort the
-  work allows and write them in every brief.
+- **Models.** **Fable** implements and reviews the critical parts (the planner, memory
+  accounting, the formats), writes the retrospective of a milestone, and takes
+  escalations: a re-run after two correctness failures in review, a criterion missed
+  twice, or a design the agent shows does not work (reason in `docs/STATE.md` first, then
+  improve the issues). **Opus high** builds features with risk (`risk:medium`,
+  `risk:high`), runs first reviews, checks of fixes and experiments that decide. **Opus
+  medium** does docs, moves, audits, edits from a decided list and experiments that only
+  count. The coordinator itself makes small tooling changes. Use the cheapest model and
+  effort the work allows.
 - **Disjoint pieces.** One open code PR per crate, one owner at a time for each lock of
   `tools/locks.txt`: start every worker with `tools/start.sh N --crates … --locks …`,
   which refuses a held piece. When parallel work causes conflicts or re-runs, run fewer.
   At most about 6 agents compile at once (`CARGO_BUILD_JOBS=6`, `sccache` shared; keep
   the CI caches working). Start long commands in the background; do not start agents
   only to fill a wait.
-- **The brief** is the agent file plus the issue path, its criteria, the model, effort and
-  memory limit, and the `docs/WORKER.md` sections that apply.
-- A worker ends when its pull request is open. A red gate or a must-fix goes back to its
-  author (resumed with its context, the findings and the log); the reviewer stays an
-  independent agent. A fresh fixer only when the author's context is gone or it failed
-  the same finding twice. The check of the fixes reads only the fixes' diff.
-- **Pull request size:** one pull request carries the compatible work of one lane (the
-  open boxes of one issue, or of several issues on the same crates), not one mechanism
-  each, when the pieces do not wait on each other's review. Each extra pull request costs
-  a full round of implementation, review, fixes and gate.
+- **The brief** is the role file (by path), the issue file and its number, the worktree,
+  the model, the effort, the memory limit, and the gate runs it makes with their time.
+  The role file and `docs/WORKER.md` hold every other rule: there is no private brief file
+  of rules.
+- **Lanes** are cut as `docs/WORKER.md` § 7 says. An agent that hands over at its turn cap
+  is followed by a fresh one, started from its report.
 - A subagent's claim is a claim: re-run its key numbers and read its diff. It cannot
   write `.md` report files and is not asked to work around that: its report comes back as
   text and the coordinator records it.
-- **Measurements** moved to `docs/WORKER.md` § 2; **Product quality** and cleanliness
-  (sweeps, milestone close) moved to `docs/WORKER.md` § 3.
 
 ## 7. This machine
 
@@ -177,8 +197,9 @@ cheaper:
 - **Announce before the irreversible.** A visibility change of the repository or board,
   the first registry release and any public announcement go into the session report and
   `docs/STATE.md` first and are done in a later session.
-- **Guard rails stay on.** `.claude/settings.json` denies publishing, visibility changes,
-  force-pushes and repository deletion; only the owner lifts them.
+- **Guard rails stay on.** `.claude/settings.json` and its copy in the user settings
+  (§ 1) deny publishing, visibility changes, force-pushes and repository deletion; only
+  the owner changes them, and the coordinator does not edit its own permissions.
 - **The three product promises** (`docs/DESIGN.md` § 2) change only with evidence and an
   ADR, reported prominently.
 - **No money:** free GitHub-hosted runners only, no self-hosted runner (public repository).

@@ -5,23 +5,15 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## Where we are (2026-12-08)
 
-- **Repository** `VincenzoImp/everygraph` (public). `dev` is the fast default branch:
-  every product merge goes through `tools/merge.sh N…` (the heads squashed on the tip of
-  `dev`, `tools/gate.sh merge` on the result, then the merges). Hosted CI runs every job on
-  pushes to `dev`, one run at a time, nothing cancelled. `main` is the verified branch:
-  `tools/promote.sh` moves it to the newest `dev` commit with a green run. A red job opens
-  an issue "CI: <job> failed"; its fix says `Closes #N`.
-- **Process:** `docs/research/process-review-2026-12/directive.md` (the owner's review of
-  2026-12-05). Done: parts A, B, C, G and the plan items of E. Left: D (`tools/start.sh`
-  with crate and lock records; splits of the hot files), F (one test binary per crate,
-  test tiers, one fixture crate), the generalisation register (E), H (`plan/status.py`;
-  the coordinator restarts inside the repository).
+- **Repository** `VincenzoImp/everygraph` (public). `dev` is the fast default branch;
+  `main` is the verified branch (`CLAUDE.md` § 2).
 - **Plan** in waves: `python3 plan/next.py` lists the ready issues of F1, F2 and the chain
   heads; issues labelled `later` are frozen until their milestone's close; ideas go to
   `plan/LATER.md`.
-- **Rules:** `CLAUDE.md` (coordinator), `docs/WORKER.md` (what a brief cites),
-  `CONTRIBUTING.md`, `.claude/agents/`. Models: Opus medium or high by task; Fable for
-  critical reviews and design, sparingly.
+- **Rules:** `CLAUDE.md` (coordinator, and § 1 says where every other rule lives),
+  `docs/WORKER.md` (workers), `CONTRIBUTING.md` (product and code), `docs/checks.md`
+  (which check runs when), `.claude/agents/` (roles: implementer, reviewer, experimenter,
+  sweeper).
 
 ## In flight
 
@@ -40,9 +32,6 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 - Long-run queue (`tools/longrun.sh list`): the mutants of every crate on the branch
   `close-b-base` (dev before the **b** lanes), to compare with the same runs after them.
 - Reporter issues open: #710, #762 (missed mutants; the engine's go with C5 b).
-- The session runs in the home directory: the project's deny rules and data variables are
-  copied into `~/.claude/settings.json`, its agents linked into `~/.claude/agents/`, and
-  `~/CLAUDE.md` imports this repository's `CLAUDE.md`.
 
 ## Waiting on the owner's hands
 
@@ -56,31 +45,15 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## Lessons that still change behaviour
 
-- Review after merge finds real defects every time: each finding gets a follow-up pull
-  request or an issue the same hour.
-- A red scheduled or `dev` run is a defect, never the normal state: its fix starts the
-  same hour.
 - A planner bound that drops is checked against the run's reservation, stage by stage, on
   a graph larger than the block slack.
 - A golden transcript or a test text written on Linux can hold figures of the platform
   (read mode, page size, thread count, the system's error texts): write it from inputs
   that do not depend on the platform.
-- Two stacked pull requests do not merge in one batch: merge the first, merge `dev` into
-  the second, then merge it.
-- A push with `-q` hides a rejected push: check `git status` after every push.
-- Before a shared measurement (44 GB, 32 threads) runs beside workers' gates, wait for a
-  quiet window: three gates and a large run drove the load to 150.
-- Remove a worktree only after its pull request is merged and the merge verified.
 - Cite items in issues by name, not by line number.
-- A pull request body writes a closing keyword only at the start of a line, for its own
-  issue: a quoted example closed #669 (PR #767; `merge.sh` reads line starts after #768).
 - `cmd | grep -q` under `pipefail` can be false on a large output (SIGPIPE): the oracle
   was skipped once in a merge (fixed by PR #764).
-- Every workflow's reporter issues are checked each tick, not only CI's: the mutants run
-  was red for two days unseen.
 - A squash merge's body names only the pull request's own closing keyword.
-- A subagent names a proposed issue file `<prefix>-xx-<slug>.md`; the coordinator gives
-  it its number. Agents edit no plan file.
 - Resume after a usage limit in two waves: the critical path and reviews first.
 - A window script of official suites waits for the load to fall between suites.
 - Screen trademark registers before proposing a name; measure palettes and contrast and
