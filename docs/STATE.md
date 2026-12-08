@@ -37,9 +37,10 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 - Accounts with 2FA on PyPI, crates.io and npm, and trusted publishers, at the first
   release (the names are reserved as 0.0.0 placeholders).
 - The npm scope `@everygraph`, a trademark professional (#122).
-- The move of this repository to the organization `everygraph-org` (made by the owner;
-  domains `everygraph.org` and `everygraph.dev` held): when it helps, at the latest before
-  the first release; the steps are in `plan/issues/f5-07-organization-repositories.md`.
+- Announced: the move of this repository to the organization `everygraph-org` (made by the
+  owner; domains `everygraph.org` and `everygraph.dev` held). The coordinator runs it with
+  the owner's token after F1 closes, in a quiet moment with no open pull request, by
+  `plan/issues/f5-07-organization-repositories.md`.
 - REPORT § 10: multi-socket servers for a day, a run script on the owner's laptop, a slow
   drive, the colour rule of the map (preview first), RAPL access, a second release-rights
   holder (D-20).

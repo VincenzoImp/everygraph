@@ -30,8 +30,9 @@ user: the website, the benchmark, and a gallery of graphs if the site needs one.
   in the engine repository.
 
 **Acceptance criteria**
-- [ ] The move is prepared as a list the owner runs: the transfer (the owner's account),
-  then the checks after it (Actions permissions and secrets, the ruleset on `main`, the
+- [ ] The move is announced in `docs/STATE.md` one session before it is made; the coordinator
+  runs it with the owner's token (scopes `repo`, `workflow`, `read:org`; admin of
+  `everygraph-org`), then the checks after it (Actions permissions and secrets, the ruleset on `main`, the
   hosted runs green, the redirect of the old URL, every link and package metadata in the
   repository updated, `tools/` and the workflows free of the old owner's name)
 - [ ] The repository is in `everygraph-org`, its runs green, `main` protected as before
