@@ -32,8 +32,8 @@
 //! parallel step frees later, on any thread) and small. Under `cargo test`, which runs
 //! several tests in one process, a thread that another test starts while a scope is
 //! open counts in it, and a block another test made can be freed in it: a binary whose
-//! tests measure holds one lock over each whole test, so that no other test runs while
-//! one measures.
+//! tests measure runs with one test thread under `cargo test` (`-- --test-threads=1`),
+//! and holds one lock over each whole test.
 //!
 //! A phase is the purpose of the last reservation made on the thread that allocates, or,
 //! on a thread that made none since [`start`], the last purpose reserved on any thread
