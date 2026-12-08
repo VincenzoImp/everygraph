@@ -25,7 +25,7 @@ Rules:
   tests of the crates you changed and of those that depend on them, and the oracle
   (`tools/gate.sh full --only oracle`) when kernels, the engine or memory accounting
   change; the merge gate (`tools/gate.sh merge`) runs at the merge. Run long builds in the background.
-  Scratch files go under `/home/tux/graphlab/scratch/<branch>`. Leave unticked a
+  Scratch files go under `$EVERYGRAPH_SCRATCH/<branch>`. Leave unticked a
   criterion you could not demonstrate, and say why.
 - Anything a user sees or types follows the issue's "Design reference" and
   `design/DECISIONS.md`. If the issue would change what the user sees and has no approved

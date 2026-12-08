@@ -30,8 +30,8 @@
 # compressed stores, about 2 GB, under {work}/{spec}.
 #
 # Run, on an idle machine (`--only` selects groups by substring):
-#   everygraph-bench run leiden --official --data /home/tux/graphlab/data
-#   everygraph-bench run leiden --official --data /home/tux/graphlab/data --only vs-lab
+#   everygraph-bench run leiden --official --data "$EVERYGRAPH_DATA"
+#   everygraph-bench run leiden --official --data "$EVERYGRAPH_DATA" --only vs-lab
 
 schema = 1
 name = "leiden"

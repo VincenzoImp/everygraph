@@ -34,7 +34,7 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   tier). Their open boxes are follow-ups, previews and long runs.
 - In flight: the workspace's test and lint hygiene (one lane: #332 one test binary per
   crate and one tier switch, #166 one lint configuration, #427's small defects).
-- Long-run queue (`/home/tux/graphlab/scratch/longrun/results.txt`): nightly sizes green on
+- Long-run queue (`$EVERYGRAPH_SCRATCH/longrun/results.txt`): nightly sizes green on
   dev (27 min); local fuzzing found two defects in 30 minutes (fixed in PR #788) and runs
   the other targets in rotation; mutants wait until no lane needs the gate.
 - Next: #666 (nightly no-OOM green on `main`), then the F1 close (#429): the Fable
