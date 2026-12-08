@@ -1,7 +1,7 @@
 ---
 title: Every buffer an ingest holds is reserved before it is filled, and the dictionary names the read that failed
 milestone: F2 · Engine on every machine
-labels: type:feature, area:ingest, P0, risk:medium, size:M
+labels: type:feature, area:ingest, P0, risk:medium, size:M, correctness
 ---
 **Goal.** No buffer of the build, its sample, its reader or its identifier dictionary (build, verification, renumbering) is outside the ledger. And a failed read inside the dictionary says whether the input or the scratch space failed.
 
@@ -13,6 +13,7 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M
 **Design.** Reserve the per-thread key buffers with the call's holders; reserve the spilled-runs list as it grows; amend ADR 0008. Split `DictionaryError::Read` by the file that was read and map the scratch one to `BuildError::Scratch`: no new error kind visible to the user.
 
 **Acceptance criteria**
+- [ ] A build counts the kernel memory of the files it reads and writes: friendster ingest, cold, 4 threads, under MemoryMax = 4.5 GB completed with a kernel peak of 200.7 MB (page tables of the mapped scratch up to 106.4 MB, slab up to 184.8 MB) against a reserve of about 33 MB; it did not fail only because about 1 GB of the budget stayed unused (the review of PR #846). A correctness finding
 - [ ] The callers of `Sample::of` (py `read.rs`, `read_input` and the plain-copy sample) pass the call's `Memory` (`Sample::within`), so the sample is inside the call's budget (PR #754; memtest's `KNOWN` is empty since the F1 close)
 - [ ] The callers of `TextReader::open` in the CLI, the host, Python and `Job::plain` use `open_within` (the reserved layout sample), as memtest does (PR #775)
 - [ ] The reader's `Layout` holds its header names inside a reservation after the open (12.5 MB for 500,000 columns today; `Layout::header` is public and the host reads it) (PR #780)
