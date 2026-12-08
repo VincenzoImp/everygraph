@@ -17,21 +17,29 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- F1 is in its close (#429), by `plan/f1-close-plan.md`. Every lane of its § E is merged
-  (B0, N, W, T1, T2, D1, G, C1–C6 a and b, R), with f1-40 (#806), the last fixes (#820),
-  the long-run scopes' OOM policy (#821) and a sweep (#823).
-- The product is unchanged by the close apart from its own fixes: the baseline is
-  `bench/results/close/6959b4f99023.txt` (equal to the baseline of `1743d89a82cb`, in git at
-  `9f0476a5d069:bench/results/close/1743d89a82cb.txt`, but the two golden
-  hashes that PR #814 changed on purpose).
-- Running for the close: the validation matrix, shape `host`, on every graph of the subset
-  (`tools/matrix.py run validation`, rows under the scratch area, to be committed under
-  `bench/results/matrix/`); the long-run queue's whole-crate mutant runs on
-  `close-b-base` (before the test lanes) and `close-b-after` / `close-c-after` (after), to
-  compare the caught sets. Then the report `docs/reports/F1.md` and the closes of #332,
-  #429, #417.
-- Reporter issues open: #710, #762 (missed mutants; the engine's part is closed by #816,
-  the rest goes with the crate runs above).
+- F1 is in its close (#429). Every lane of `plan/f1-close-plan.md` § E is merged, and
+  after it:
+  - the friendster OOM fix (#846, the reserve counts the page cache's index);
+  - ADR 0035 with the memory work of F2 reshaped (#849);
+  - the method (#830, `plan/status.py` and the cadence);
+  - the lean checks (#854);
+  - the validation matrix at the planner's thresholds, cold and in parallel (#829, #847,
+    #856);
+  - the plan audit (#831);
+  - the mutant audits of core (#848), io (#850) and format (#859);
+  - two panics found by them (#860 wide fixed-size binary columns, #861 wide identifier
+    keys).
+- Running for the close:
+  - the cold `validation` matrix on every shape, outside the queue, rows under the scratch
+    area, to be committed under `bench/results/matrix/`;
+  - the queue's whole-crate mutants of engine and ingest, then their audits;
+  - the cleanup lane is merged (#862): 24 lab directories and old results removed, their
+    citations pinned to `9f0476a5d069`.
+
+  Then a Fable review of the whole method, the report `docs/reports/F1.md` (draft #826), and
+  the closes of #332, #429 and #417.
+- Reporter issues open: #853 (the fuzz corpus job; fixed by #855, closed after the next
+  green nightly run).
 
 ## Waiting on the owner's hands
 
