@@ -478,6 +478,15 @@ fn bits(bytes: &[u8], at: u64, width: u8) -> u64 {
 mod tests {
     use super::*;
 
+    /// `v` as a ULEB128 varint.
+    fn varint(out: &mut Vec<u8>, mut v: u64) {
+        while v >= 0x80 {
+            out.push(u8::try_from(v & 0x7f).unwrap() | 0x80);
+            v >>= 7;
+        }
+        out.push(u8::try_from(v).unwrap());
+    }
+
     /// A run of `values`: blocks of 128 values in 4 miniblocks, as arrow-rs writes them.
     #[expect(
         clippy::cast_possible_truncation,
@@ -485,13 +494,6 @@ mod tests {
         reason = "an encoder of small values for the tests"
     )]
     fn run(values: &[i64]) -> Vec<u8> {
-        let varint = |out: &mut Vec<u8>, mut v: u64| {
-            while v >= 0x80 {
-                out.push((v as u8) | 0x80);
-                v >>= 7;
-            }
-            out.push(v as u8);
-        };
         let zz = |v: i64| ((v << 1) ^ (v >> 63)) as u64;
         let mut out = Vec::new();
         varint(&mut out, 128);
@@ -646,13 +648,6 @@ mod tests {
 
     /// A run of `count` values from `first`, each `min_delta` more (deltas of 0 bits).
     fn wrapped(first: i32, min_delta: i32, count: u8) -> Vec<u8> {
-        let varint = |out: &mut Vec<u8>, mut v: u64| {
-            while v >= 0x80 {
-                out.push(u8::try_from(v & 0x7f).unwrap() | 0x80);
-                v >>= 7;
-            }
-            out.push(u8::try_from(v).unwrap());
-        };
         let zigzag = |v: i32| u64::from(((v << 1) ^ (v >> 31)).cast_unsigned());
         let mut out = Vec::new();
         varint(&mut out, 128);
