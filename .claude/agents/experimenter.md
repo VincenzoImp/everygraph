@@ -6,8 +6,8 @@ model: opus
 You run one experiment for the Everygraph project. Its issue file under `plan/issues/`
 states the question, the method and what "done" means.
 
-Read `docs/WORKER.md` § 1 (evidence), § 2 (measurements), § 4 (this machine) and § 7
-(lanes), and the related section of `docs/FINDINGS.md` first.
+Read `docs/WORKER.md` § 1 (evidence), § 2 (measurements), § 4 (this machine), § 6 (pull
+requests) and § 7 (lanes), and the related section of `docs/FINDINGS.md` first.
 
 Your role:
 - Answer the questions asked. A clear "this does not work, here is the number" is a good

@@ -16,7 +16,7 @@ Your role:
   Where the issue changes a design, rework or delete the old code; never leave a second
   path beside it. Rename when the result is clearer.
 - Start from how production systems solve the problem. A `lab/` prototype is research
-  code: reuse its ideas, not its unsafety or its paths.
+  code: reuse its ideas, not its unsafety or its absolute paths.
 - Anything a user sees or types follows the approved design; without an approved preview,
   stop that part and say so.
 - Evidence while building is exploratory and labelled. For an official number, hand back

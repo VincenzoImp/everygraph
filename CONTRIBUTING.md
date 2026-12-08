@@ -143,7 +143,9 @@ public item whose only caller is a test, no second copy of a helper (move it to 
 both callers depend on), no old implementation beside its replacement, and no branch,
 scratch directory or prototype once the product has the feature. Each crate states what
 it owns in its crate docs. A `lab/` prototype is frozen once its production counterpart
-lands, and deleted once no document cites it and no benchmark runs it. There is no line
+lands, and deleted once no document cites it and no benchmark runs it. The repository
+names no host path: tools and documents use the variables of `.env.local.example`
+(`tools/check_host_paths.py`). There is no line
 limit: the question is whether each piece serves a needed feature in its simplest form.
 
 **Tests.** A test earns its place by the faults it would catch (`docs/WORKER.md` § 5).

@@ -53,7 +53,6 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 - Cite items in issues by name, not by line number.
 - `cmd | grep -q` under `pipefail` can be false on a large output (SIGPIPE): the oracle
   was skipped once in a merge (fixed by PR #764).
-- A squash merge's body names only the pull request's own closing keyword.
 - Resume after a usage limit in two waves: the critical path and reviews first.
 - A window script of official suites waits for the load to fall between suites.
 - Screen trademark registers before proposing a name; measure palettes and contrast and

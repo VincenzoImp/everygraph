@@ -24,9 +24,9 @@ where the others live).
   avoid a wait is waste. Remove the causes of repeated slowdowns.
 
 Talk to the owner in Italian, in plain language. What is written in the repository and on
-GitHub follows `CONTRIBUTING.md`, "Comments and documents". Each rule lives in one file;
-the others link to it. A new rule replaces or merges an old one where it can, and a rule
-that did not pay is removed.
+GitHub follows `CONTRIBUTING.md`, "Comments and documents", which also says that each
+rule lives in one place. A new rule replaces or merges an old one where it can, and a
+rule that did not pay is removed.
 
 Section numbers are stable: issues and documents cite them as "CLAUDE.md § N".
 
@@ -44,8 +44,8 @@ copy them again by hand whenever `.claude/settings.json` changes. The role files
 `.claude/agents/` are linked into `~/.claude/agents/`, and every brief names its role file
 by path, so that the subagent reads it.
 
-**Each tick** (a scheduled wake-up of the session): read what finished (agents, the
-long-run queue's results, the runs on `dev`) and the reporter issues of every workflow,
+**Each tick** (a scheduled wake-up of the session): read what finished (agents, the runs
+on `dev`), read the long-run queue's results so that a dead job is seen, and the reporter issues of every workflow,
 not only CI's; merge what is ready (§ 2); count the open defects (§ 4); start what is free
 (§ 6) and the sweep when it is due (`docs/WORKER.md` § 3).
 
@@ -169,6 +169,8 @@ the change to the open pull requests that implement it.
   of rules.
 - **Lanes** are cut as `docs/WORKER.md` § 7 says. An agent that hands over at its turn cap
   is followed by a fresh one, started from its report.
+- **Quality and measurement rules** live in `CONTRIBUTING.md` ("A kernel or a format is
+  done only with"), `docs/WORKER.md` § 2 and `docs/WORKER.md` § 3.
 - A subagent's claim is a claim: re-run its key numbers and read its diff. It cannot
   write `.md` report files and is not asked to work around that: its report comes back as
   text and the coordinator records it.

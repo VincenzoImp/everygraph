@@ -52,8 +52,7 @@ Each rule comes from an error that reached the plan.
   runs them one at a time. During the window only network-bound work runs and nothing is
   committed in the main checkout. Keep it short: the smallest graph set that answers the
   question, the repetitions the harness statistics need, the short cases first.
-- Before a shared measurement runs beside other work, wait for a quiet window: three
-  gates and one large run drove the load to 150 on this host.
+- Before a shared measurement runs beside other work, wait for a quiet window.
 
 ## 3. Product quality
 

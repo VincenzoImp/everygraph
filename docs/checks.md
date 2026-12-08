@@ -7,16 +7,16 @@ local checks, each with its CI job.
 ## When each check runs
 
 Each check runs as rarely as its cost allows, and first on this host, where it is fast.
-GitHub runs what the host lacks (macOS, Windows, Linux arm64, a clean runner) and the
+GitHub runs what the host lacks (macOS, Windows, Linux aarch64, a clean runner) and the
 scheduled runs; nothing waits on it.
 
 | Phase | What runs | Where |
 |---|---|---|
-| Every push | `tools/gate.sh fast`: format, lints, the Windows-target clippy, the nested crates, the host-path check (about a minute) | The author's worktree; the `pre-push` hook of `tools/hooks` |
+| Every push | `tools/gate.sh fast`: format, lints, the Windows-target clippy, the nested crates, the host-path check | The author's worktree; the `pre-push` hook of `tools/hooks` |
 | Before a pull request | `tools/gate.sh changed`: at tier `pr`, the tests of the packages the branch changes and of those that depend on them. The oracle (`tools/gate.sh merge --only oracle`) when kernels, the engine or memory accounting change. For a test change, `docs/WORKER.md` § 5 | The author's worktree |
-| Every merge batch | `tools/gate.sh merge` on the merge result, with `--oracle` when the batch changes `crates/` (about 5 minutes) | `tools/merge.sh`, in the kept merge worktree |
-| Long-run queue, any hour | The no-OOM nightly sizes; fuzzing, one target at a time in rotation; mutants (the diff since the last run, and every mutant of one crate in rotation); `tools/gate.sh full --miri`; the tests at tier `release` | `tools/longrun.sh`, one job at a time, beside the gates |
-| GitHub, each push to `dev` | `ci.yml`: lint; the gate's Linux lanes on clean runners; the platforms (macOS, Windows, Linux arm64), each with the read modes; Miri and TSan only when the push changes `unsafe` code or what it relies on; the paired-round performance gate (`gate.yml`). `docs.yml` on every push and pull request | GitHub-hosted runners |
+| Every merge batch | `tools/gate.sh merge` on the merge result, with `--oracle` when the batch changes `crates/` | `tools/merge.sh`, in the kept merge worktree |
+| Long-run queue, any hour | Queued by the coordinator: the no-OOM nightly sizes; fuzzing of one target; mutants (the diff since the last run, or every mutant of one crate); `tools/gate.sh full --miri`; the tests at tier `release` | `tools/longrun.sh`, one job at a time, beside the gates |
+| GitHub, each push to `dev` | `ci.yml`: lint; the gate's Linux lanes on clean runners; the platforms (macOS, Windows, Linux aarch64), each with the read modes; Miri and TSan only when the push changes `unsafe` code or what it relies on; the paired-round performance gate (`gate.yml`). `docs.yml` on each push to `dev` and each pull request | GitHub-hosted runners |
 | GitHub, nightly | `ci.yml`: the no-OOM nightly sizes, and every job when `dev`'s commit has no passing push run (else lint only); `determinism.yml`: the full grid and Miri over many schedules; `fuzz.yml`: an hour per target, the canary, Miri on a corpus; `mutants.yml`: the lines `dev` changed since the last night | GitHub-hosted runners |
 | GitHub, weekly | `ci.yml`: every job, Miri and TSan included; `matrix.yml`: the validation matrix's runner subset | GitHub-hosted runners |
 | Milestone close | Everything: `tools/gate.sh full --miri --oracle`; the validation matrix on this host and on the runners; every mutant of every product crate; line coverage per crate (`cargo llvm-cov nextest --profile coverage`); the dogfood pass (`docs/WORKER.md` § 3) | This host and GitHub |
