@@ -86,7 +86,7 @@ flock -n 9 || { echo "merge: busy"; exit 75; }
 wt=${EVERYGRAPH_MERGE_WT:-$(dirname "${EVERYGRAPH_DATA:?set EVERYGRAPH_MERGE_WT or EVERYGRAPH_DATA}")/merge-wt}
 read -ra gate <<<"${EVERYGRAPH_MERGE_GATE:-tools/gate.sh merge}"
 scope=()
-command -v systemd-run >/dev/null && scope=(systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0)
+command -v systemd-run >/dev/null && scope=(systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 -p OOMPolicy=continue)
 logs=$common/everygraph-merge-logs/$(date -u +%Y%m%dT%H%M%S)
 mkdir -p "$logs"
 say() { echo "[merge] $*" >&2; }
