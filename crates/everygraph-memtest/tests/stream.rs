@@ -120,7 +120,7 @@ fn kernels_on_a_stream_hold_no_more_heap_than_they_reserve() {
         (
             expected,
             got,
-            counting::peak() - base,
+            usize::try_from(counting::peak() - base).unwrap(),
             counting::live().abs_diff(base),
         )
     });

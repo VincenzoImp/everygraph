@@ -16,6 +16,25 @@
 //! what an allocator keeps after a free is measured by the control group
 //! ([`cgroup`](crate::cgroup)).
 //!
+//! Every thread counts, except while a [`scope`] is open: then only the threads of the
+//! scope count, for their allocations, frees, reservations and releases alike. The
+//! threads of a scope are the thread that opens it, on which the measured call runs
+//! when the core is built without its `parallel` feature, and every thread that first
+//! uses the allocator while it is open: the threads of the pool it makes, on which the
+//! measured call runs otherwise, and the threads that call starts (a pool of its own, a
+//! scoped thread). A pool or a thread that used the allocator before the scope opened
+//! does not count in it: the test harness's threads, other tests' threads, and the
+//! threads of an earlier scope's pool that still exit while the next one measures.
+//!
+//! A block allocated by a thread of the scope and freed by another thread stays counted,
+//! and a block allocated by another thread and freed by one of the scope lowers the
+//! count. With one test per process (`cargo nextest`) both are rare (memory that a
+//! parallel step frees later, on any thread) and small. Under `cargo test`, which runs
+//! several tests in one process, a thread that another test starts while a scope is
+//! open counts in it, and a block another test made can be freed in it: a binary whose
+//! tests measure runs with one test thread under `cargo test` (`-- --test-threads=1`),
+//! and holds one lock over each whole test.
+//!
 //! A phase is the purpose of the last reservation made on the thread that allocates, or,
 //! on a thread that made none since [`start`], the last purpose reserved on any thread
 //! (the map of maxima of `PerfFuzz`, `docs/research/sota-testing.md` challenge 3, item 3).
@@ -39,8 +58,11 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed};
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicIsize, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+use everygraph_core::par;
 
 /// Phases told apart: the purposes of all operations of the suite fit, and any further
 /// one shares the last phase, [`OTHER`].
@@ -53,8 +75,10 @@ const NONE: &str = "(before any reservation)";
 /// finding exempts it.
 const OTHER: &str = "(other phases)";
 
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// Bytes in use, signed as [`BEYOND`] is: in a scope, a free of a block allocated outside
+/// it takes the count below the true value, even below zero.
+static LIVE: AtomicIsize = AtomicIsize::new(0);
+static PEAK: AtomicIsize = AtomicIsize::new(0);
 /// Bytes in use less the anonymous bytes the ledgers hold.
 static BEYOND: AtomicIsize = AtomicIsize::new(0);
 /// [`BEYOND`] at [`start`].
@@ -68,18 +92,80 @@ static NAMES: [OnceLock<&'static str>; PHASES] = [const { OnceLock::new() }; PHA
 static CLAIMED: AtomicUsize = AtomicUsize::new(1);
 static UNTRACKED: [AtomicUsize; PHASES] = [const { AtomicUsize::new(0) }; PHASES];
 
+/// The scope open now, or [`NO_SCOPE`].
+static OPEN: AtomicU64 = AtomicU64::new(NO_SCOPE);
+/// The number of the next scope.
+static SCOPES: AtomicU64 = AtomicU64::new(1);
+/// Held while a scope is open: one at a time.
+static ONE_SCOPE: Mutex<()> = Mutex::new(());
+
+/// No scope is open: every thread counts.
+const NO_SCOPE: u64 = 0;
+/// A thread that has not used the allocator yet.
+const UNSEEN: u64 = 0;
+/// A thread that first used the allocator while no scope was open.
+const OUTSIDE: u64 = u64::MAX;
+
 thread_local! {
     /// (generation, phase) of the last reservation on this thread.
     static TAG: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    /// The scope this thread belongs to: the one it opened last, else the one open when
+    /// it first used the allocator ([`UNSEEN`], [`OUTSIDE`]).
+    static MEMBER: Cell<u64> = const { Cell::new(UNSEEN) };
 }
 
-/// Bytes in use now.
-pub fn live() -> usize {
+/// Runs `f` with only its own threads counted (module documentation), on a pool of
+/// `threads` threads made for it, each of which has started before `f` runs: a thread
+/// allocates its state when it first runs. Scopes run one at a time; a scope opened
+/// inside another waits for ever.
+///
+/// # Panics
+///
+/// If the pool cannot be made.
+pub fn scope<R: Send>(threads: NonZeroUsize, f: impl FnOnce() -> R + Send) -> R {
+    /// Closes the scope when dropped, also on a panic.
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            OPEN.store(NO_SCOPE, Relaxed);
+        }
+    }
+    let _one = ONE_SCOPE.lock().unwrap_or_else(PoisonError::into_inner);
+    let id = SCOPES.fetch_add(1, Relaxed);
+    // Without the core's `parallel` feature, `f` runs on this thread.
+    let _ = MEMBER.try_with(|member| member.set(id));
+    OPEN.store(id, Relaxed);
+    let _open = Open;
+    par::with_threads(threads, || {
+        // Runs once on each thread of the pool, and returns when all have.
+        par::sum_over_threads(|| Some(0));
+        f()
+    })
+    .expect("a pool of threads")
+}
+
+/// Whether what this thread does now counts.
+fn counts() -> bool {
+    let open = OPEN.load(Relaxed);
+    MEMBER
+        .try_with(|member| {
+            let mut of = member.get();
+            if of == UNSEEN {
+                of = if open == NO_SCOPE { OUTSIDE } else { open };
+                member.set(of);
+            }
+            open == NO_SCOPE || of == open
+        })
+        .unwrap_or(open == NO_SCOPE)
+}
+
+/// Bytes in use now; in a scope, below zero after frees of blocks allocated outside it.
+pub fn live() -> isize {
     LIVE.load(Relaxed)
 }
 
 /// The most bytes in use since [`start`].
-pub fn peak() -> usize {
+pub fn peak() -> isize {
     PEAK.load(Relaxed)
 }
 
@@ -92,7 +178,7 @@ pub fn installed() -> bool {
 
 /// Starts a measurement: the peak and the per-phase maxima restart from the bytes in
 /// use now, which are returned.
-pub fn start() -> usize {
+pub fn start() -> isize {
     let now = live();
     BASE.store(BEYOND.load(Relaxed), Relaxed);
     PEAK.store(now, Relaxed);
@@ -102,6 +188,14 @@ pub fn start() -> usize {
         max.store(0, Relaxed);
     }
     now
+}
+
+/// Runs `f` as a measurement ([`start`]): its result, and the bytes the heap gained at
+/// its peak.
+pub fn peak_of<R>(f: impl FnOnce() -> R) -> (R, u64) {
+    let start = start();
+    let result = f();
+    (result, u64::try_from(peak() - start).unwrap_or(0))
 }
 
 /// The most bytes in use above the start and beyond the ledger, by phase, for each
@@ -124,13 +218,18 @@ pub fn untracked_by_phase() -> Vec<(&'static str, u64)> {
 
 /// Counts `bytes` reserved, before they are allocated.
 pub(crate) fn reserved(bytes: u64) {
-    BEYOND.fetch_sub(signed(bytes), Relaxed);
+    if counts() {
+        BEYOND.fetch_sub(signed(bytes), Relaxed);
+    }
 }
 
 /// Counts `bytes` of a reservation for `purpose` released. A release before the free
 /// of what it covered puts those bytes beyond the ledger at once: it is recorded in the
 /// phase of `purpose`.
 pub(crate) fn released(purpose: &'static str, bytes: u64) {
+    if !counts() {
+        return;
+    }
     let bytes = signed(bytes);
     let beyond = BEYOND.fetch_add(bytes, Relaxed).saturating_add(bytes);
     record(phase_of(purpose), beyond);
@@ -160,12 +259,16 @@ fn this_phase() -> usize {
 }
 
 fn freed(bytes: usize) {
+    let bytes = bytes.cast_signed();
     LIVE.fetch_sub(bytes, Relaxed);
-    BEYOND.fetch_sub(bytes.cast_signed(), Relaxed);
+    BEYOND.fetch_sub(bytes, Relaxed);
 }
 
 /// Makes `purpose` the phase of this thread, and the last phase.
 pub(crate) fn enter(purpose: &'static str) {
+    if !counts() {
+        return;
+    }
     let phase = phase_of(purpose);
     LAST.store(phase, Relaxed);
     let generation = GENERATION.load(Relaxed);
@@ -188,9 +291,10 @@ fn phase_of(purpose: &'static str) -> usize {
 }
 
 fn grew(bytes: usize) {
-    let now = LIVE.fetch_add(bytes, Relaxed) + bytes;
-    PEAK.fetch_max(now, Relaxed);
     let bytes = bytes.cast_signed();
+    // Saturating: a panic in the allocator would hang the program.
+    let now = LIVE.fetch_add(bytes, Relaxed).saturating_add(bytes);
+    PEAK.fetch_max(now, Relaxed);
     let beyond = BEYOND.fetch_add(bytes, Relaxed).saturating_add(bytes);
     record(this_phase(), beyond);
 }
@@ -205,7 +309,7 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: the caller's contract for `alloc` is passed on unchanged.
         let p = unsafe { System.alloc(layout) };
-        if !p.is_null() {
+        if !p.is_null() && counts() {
             grew(layout.size());
         }
         p
@@ -214,29 +318,32 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: as for `alloc`.
         let p = unsafe { System.alloc_zeroed(layout) };
-        if !p.is_null() {
+        if !p.is_null() && counts() {
             grew(layout.size());
         }
         p
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        freed(layout.size());
+        if counts() {
+            freed(layout.size());
+        }
         // SAFETY: `ptr` was allocated by `System` with `layout` (every block of this
         // allocator is).
         unsafe { System.dealloc(ptr, layout) };
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let counts = counts();
         // The old and the new block may both exist while the data moves.
-        grew(new_size);
+        if counts {
+            grew(new_size);
+        }
         // SAFETY: `ptr` was allocated by `System` with `layout`, and the caller
         // guarantees that `new_size` is valid for it.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
-        if p.is_null() {
-            freed(new_size);
-        } else {
-            freed(layout.size());
+        if counts {
+            freed(if p.is_null() { new_size } else { layout.size() });
         }
         p
     }

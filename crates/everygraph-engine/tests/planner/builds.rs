@@ -359,7 +359,7 @@ fn unlimited(text: &[u8], block: usize, input: &BuildInput, cores: usize) -> Vec
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(everygraph_oracle::strategies::config(64))]
 
     /// A build is planned through the holders its own rules declare, stage by stage, each
     /// with the reserve of the build's threads, on the most threads up to those asked that
@@ -686,7 +686,7 @@ fn admitted_least(input: &BuildInput, cores: usize) -> u64 {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(tier().pick(8, 24, 240)))]
+    #![proptest_config(everygraph_oracle::strategies::config(tier().pick(8, 24, 240)))]
 
     /// A build admitted before any work is decided at its checkpoints (P-22): it
     /// completes, or it is refused with `when: "checkpoint"` and a smallest budget S, the

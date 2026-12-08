@@ -26,6 +26,7 @@
 //! | [`tier`] | the size at which the tests run, `EVERYGRAPH_TIER` |
 //! | [`golden`] | known answers on small real graphs, with provenance |
 //! | [`ldbc`] | LDBC Graphalytics data sets, the six algorithms as its specification defines them, its match rules |
+//! | [`scratch`] | a directory of a test's own |
 //!
 //! The Python references (NetworkX, python-igraph, scipy) live in `oracle/` at the root of
 //! the repository; `oracle/README.md` describes the whole workflow and
@@ -78,6 +79,7 @@ pub mod projection;
 pub mod reference;
 pub mod relations;
 pub mod rng;
+pub mod scratch;
 pub mod strategies;
 pub mod tier;
 pub mod toy;

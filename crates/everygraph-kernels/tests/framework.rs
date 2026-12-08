@@ -406,10 +406,7 @@ fn node_set_lists_in_order(n: usize) {
 #[test]
 fn node_sets_retain_as_a_set_of_ids() {
     use proptest::prelude::*;
-    let config = ProptestConfig {
-        cases: 24,
-        ..ProptestConfig::default()
-    };
+    let config = everygraph_oracle::strategies::config(24);
     let every = prop_oneof![1_u64..200, 200_u64..100_000];
     proptest!(config, |(n in 1_usize..600_000, every in every, seed: u64)| {
         let hash = |v: u32| splitmix(&mut (seed ^ u64::from(v)));

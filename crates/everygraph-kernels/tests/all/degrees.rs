@@ -58,7 +58,7 @@ fn run(lists: &(Vec<u64>, Vec<u32>, Vec<f64>), own: Loop, threads: usize) -> (Ve
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(if cfg!(debug_assertions) { 64 } else { 256 }))]
+    #![proptest_config(everygraph_oracle::strategies::config(if cfg!(debug_assertions) { 64 } else { 256 }))]
 
     #[test]
     fn strengths_are_the_projection_with_loops_doubled(g in arb_graph(60)) {
