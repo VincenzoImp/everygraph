@@ -68,8 +68,6 @@ fn contents<S: ByteSource>(file: &Container<S>) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-/// A small graph-like file: a provenance record, two sections that refer to it, one
-/// of an unknown kind, one empty.
 /// What the identity of `base_file`'s record was computed from: BLAKE3 of the hashes of
 /// its adjacency's index and data.
 fn base_sections() -> String {
@@ -78,6 +76,8 @@ fn base_sections() -> String {
     blake3::hash(&hashes).to_hex().to_string()
 }
 
+/// A small graph-like file: a provenance record, two sections that refer to it, one
+/// of an unknown kind, one empty.
 fn base_file() -> Vec<u8> {
     let mut w = Writer::create(Mem::default()).unwrap();
     w.add_provenance("provenance/ingest", &record("ingest"))
