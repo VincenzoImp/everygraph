@@ -134,7 +134,7 @@
 //! source checks its lists once, in the memory it hands them out from, and a `Node<'g>`
 //! carries the proof (a generative lifetime brand, as in `GhostCell`). The bounds checks
 //! cost up to a third of the time of WCC (FINDINGS § K). `Raw` over a memory map relies
-//! also on the invariant of `everygraph-io`'s `src/sys.rs`: no writer changes a mapped
+//! also on the invariant of `everygraph-io`'s `src/sys/`: no writer changes a mapped
 //! file.
 //!
 //! Miri test: `MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri

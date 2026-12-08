@@ -237,9 +237,9 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
                 {"name":"read buffers","stage":"ranking","least_bytes":0,"most_bytes":12424,
                     "elastic":false,"reclaimable":false,"counted":false,"count":1,
                     "each_bytes":12424},
-                {"name":"memory outside the ledger","stage":"ranking","least_bytes":18874369,
-                    "most_bytes":18874394,"elastic":false,"reclaimable":false,"counted":false}],
-            "stages":[{"name":"ranking","bytes":18887194,"counting_bytes":18887194}],
+                {"name":"memory outside the ledger","stage":"ranking","least_bytes":18874370,
+                    "most_bytes":18874395,"elastic":false,"reclaimable":false,"counted":false}],
+            "stages":[{"name":"ranking","bytes":18887195,"counting_bytes":18887195}],
             "state":{"bytes":240,"per_node":true,"upper_bounds":false},
             "steps":[
                 {"step":"keep per-node state","where":"memory","memory_bytes":240,"how":null},
@@ -249,7 +249,7 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
             "phases":[{"name":"ranking","kept":false,"regime":"in_memory","advice":"will_need",
                 "bytes_read":{"value":2020,"low":20,"high":2020,"basis":"model"}}],
             "estimate":{
-                "peak_memory_bytes":{"value":18887194,"low":18874729,"high":18887194,"basis":"model"},
+                "peak_memory_bytes":{"value":18887195,"low":18874730,"high":18887195,"basis":"model"},
                 "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},
                 "output_bytes":{"value":56,"low":56,"high":56,"basis":"model"}},
             "scratch":{"path":"graphs","from":"default","memory_backed":false,

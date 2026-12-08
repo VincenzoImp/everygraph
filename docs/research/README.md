@@ -4,7 +4,8 @@ Literature reviews written for Everygraph. They are evidence, not decisions: the
 (`plan/issues/`), the ADRs and `docs/DESIGN.md` decide (CLAUDE.md § 1). Production
 systems come first as the source of a design, papers second. Every number in a report is
 the paper's own, on the paper's machine, and is not comparable with ours as it stands,
-unless the report names one of our result files.
+unless the report names one of our result files. A literature search uses the owner's
+OpenAlex key, in `~/.config/openalex/key` on the host.
 
 ## The reports
 

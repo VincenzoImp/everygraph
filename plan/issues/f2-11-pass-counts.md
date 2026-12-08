@@ -27,5 +27,8 @@ labels: type:feature, area:engine, P0, risk:low, size:S, lab-evidence
 - [ ] Streamed components use one pass on directed out-lists, on symmetric lists with no stored share, and on symmetric lists without a giant; they sample only on symmetric lists with a stored giant share. Hashes equal across both forms; bytes per G1's table (a test per case, including a generated forest with no giant component).
 - [ ] Road-graph case: on roadNet-CA, streamed k-core and BFS with no level hint declare a pass bound, not 1; with a level hint from a stored result their counted passes follow it (a test).
 - [ ] `explain` shows the counted passes and, after the run, the real count.
+- [ ] A level count for k-core that the graph and the operation fix: the synchronous peel rounds (each subround peels every node of induced degree at most `k` at once). It is an upper bound on the subrounds of every schedule. The subrounds of the queued peel depend on the schedule and undercount streamed reads 20–40× (roadnet-ca: 5–6 against 112 synchronous rounds; review of #561). (from {{#f2-16-result-hints}})
+- [ ] BFS levels in practice: `bfs` results are not kept (`Schema::unstored`), so the level hint is unknown until BFS results, or their `hops`, are kept. Keep BFS's `hops`, or decide that the level hint comes only from k-core and components (from {{#f2-16-result-hints}})
+- [ ] Where a pass count reads the lists or entries above a degree (`DegreeProfile::at_least`, written in `.stats`), the planner's view carries them; no formula reads them today (from {{#f1-36-planner-v2-leftovers}})
 
-**Depends on** {{#f1-01-engine-registry}}, {{#f1-05-graph-stats}}, {{#f2-16-result-hints}}
+**Depends on** {{#f1-01-engine-registry}}, {{#f1-05-graph-stats}}

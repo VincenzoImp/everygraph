@@ -5,7 +5,7 @@ D17, D18, D24/D25; issues #19 `m1-05`, #20 `m1-06`, #21 `m1-07`, #26 `m1-12`, #6
 #67 `m5-01`, #68 `m5-02`, #69 `m5-03`, #71 `m5-05`, `m5-07`, `m9-05`). Nothing in the
 repository was built or run; no graph was loaded. Numbers quoted from papers carry the
 paper's machine, dataset and threads and are **not comparable to ours as they are**.
-Our own numbers are from `lab/e-map/results/` and FINDINGS § E and § M1-01.
+Our own numbers are from `9f0476a5d069:lab/e-map/results/` and FINDINGS § E and § M1-01.
 
 ## 1. Scope and reading log
 
@@ -209,7 +209,7 @@ structure on noise (Wallinger 2021); bundling evidence is informal (Holten) or m
      contiguous id range and every depth is one sequential pass. For finest communities
      above a size threshold, place nodes along a Hilbert/Gosper curve of their sub-order
      (Muelder–Ma: Θ(n), deterministic) instead of a force solve that gives near-uniform
-     clouds today (`lab/e-map/REPORT.md` Q4).
+     clouds today (`9f0476a5d069:lab/e-map/REPORT.md` Q4).
    - *Expected gain:* reads become ≈ D × the store, ≈ 8 × 15.5 GB ≈ 124 GB sequential for
      Friendster raw CSR, against 733 GB of random re-reads in the tracer (arithmetic,
      extrapolation, not measured); upper levels from quotient graphs reduce it further.

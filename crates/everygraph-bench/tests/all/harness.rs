@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
 
 use everygraph_bench::harness::lock::{LOCK_ENV, OfficialLock};
+use everygraph_bench::harness::measure::Measurement;
 use everygraph_bench::harness::row::{Level, Row, Status, read_rows};
 use everygraph_bench::harness::spec::Reduce;
 
@@ -472,6 +473,55 @@ fn measure_refuses_a_cgroup_without_a_memory_limit() {
         text(&out.stderr).contains("has no memory limit"),
         "{}",
         text(&out.stderr)
+    );
+}
+
+/// `measure` samples the kernel's memory of its command's cgroup beside the anonymous and
+/// file-backed memory. Source of truth: `memory.stat`, whose `kernel` counts the page
+/// tables and the slab, so in every sample, and so in their peaks, it holds them.
+#[test]
+fn measure_samples_the_kernel_memory_of_its_scope() {
+    if !systemd_run_works() {
+        eprintln!("skipped: systemd-run --user --scope does not work here (no user session)");
+        return;
+    }
+    let dir = scratch("kernel");
+    let report = dir.join("m.json");
+    let out = Command::new("systemd-run")
+        .args([
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "-p",
+            "MemoryMax=512M",
+            "-p",
+            "Delegate=yes",
+            "--",
+            env!("CARGO_BIN_EXE_everygraph-bench"),
+            "measure",
+            "--memory-max-bytes",
+            "268435456",
+            "--report",
+            s(&report),
+            "--timeout-ms",
+            "30000",
+            "--",
+            "python3",
+            "-c",
+            "import time\nx = bytearray(64 << 20)\nfor i in range(0, len(x), 4096): x[i] = 1\ntime.sleep(0.3)",
+        ])
+        .output()
+        .expect("systemd-run runs");
+    let json =
+        std::fs::read_to_string(&report).unwrap_or_else(|e| panic!("{e}: {}", text(&out.stderr)));
+    let m: Measurement = serde_json::from_str(&json).expect("a measurement");
+    assert_eq!(m.exit_code, Some(0), "{m:?}");
+    assert!(m.pagetables_peak_bytes > 0, "{m:?}");
+    assert!(m.kernel_peak_bytes >= m.pagetables_peak_bytes, "{m:?}");
+    assert!(
+        m.kernel_peak_bytes >= m.slab_reclaimable_peak_bytes,
+        "{m:?}"
     );
 }
 

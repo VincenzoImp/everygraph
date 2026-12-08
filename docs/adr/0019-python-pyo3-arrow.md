@@ -24,7 +24,7 @@ From the Python experiment (FINDINGS § F2; shared machine; lj):
   PyCapsule export into pyarrow, Polars and pandas; a 4 M-row result became a table in
   0.5–4.4 ms. The GIL is released during kernels.
 - **Per-call cost**: an empty method call costs 28 ns (dev cores) and 40 ns (32 threads)
-  (`lab/f2-python/results/goalB_lj_dev.json`, `lab/f2-python/results/goalB_lj_t32.json`).
+  (`9f0476a5d069:lab/f2-python/results/goalB_lj_dev.json`, `9f0476a5d069:lab/f2-python/results/goalB_lj_t32.json`).
   A neighbour list as a zero-copy NumPy view costs 238 ns per call, against 171 ns per node in a
   batch call (`goalB_lj_t32.json`).
 - **Packaging**: one 525 KB abi3 wheel for CPython 3.10–3.14 (FINDINGS § F2; the wheel

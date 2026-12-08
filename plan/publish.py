@@ -4,21 +4,26 @@ body, labels and milestone of issues already published (matched through publishe
 
 usage: publish.py OWNER/REPO [--dry-run]
 
-Reads labels.json, milestones.json and issues/*.md next to this file. Each issue file starts with
-a front matter block:
+Reads labels.json, milestones.json and issues/*.md next to this file. Labels follow labels.json:
+each gets its colour and description, and a label it does not list is deleted. Each issue file
+starts with a front matter block:
     ---
     title: ...
     milestone: M1 — ...
     labels: area:storage, type:feature, P0
     ---
     <markdown body>
+The validation, which --dry-run runs alone: every label and milestone is known, titles are
+unique, every '{{#slug}}' names a file, and no open issue but a milestone close waits
+("**Depends on**") on an open issue of a lower priority.
 Files are published in filename order, so issue numbers follow the plan order. A '{{#slug}}'
 placeholder in a body is replaced with the issue number of the file whose name is slug
 (two passes: create everything, then patch bodies that contain references).
 
-A run that writes published.json ends with docs/tools/check_adrs.py, and exits 1, listing the
-failing citations, when it fails. It then exits 1, listing them, when a closed issue's file
-still has an open box (tools/merge.sh refuses a pull request that would close one).
+A run that writes published.json ends with the checks that read GitHub's closed issues, which
+change with no change of the tree: docs/tools/check_adrs.py and docs/tools/check_drift.py with
+--github, and no open box in a closed issue's file (tools/merge.sh refuses a pull request that
+would close one). It exits 1, listing the findings, when one fails.
 
 What this script does not do:
 - It never closes or deletes an issue. A file that is removed leaves its GitHub issue open and
@@ -32,6 +37,7 @@ The file name is a stable identifier. The milestone and labels of the front matt
 also for a file whose prefix names an earlier milestone (for example m3-09, now in M9).
 """
 import json, pathlib, subprocess, sys, re, time
+from urllib.parse import quote
 
 repo = sys.argv[1]; dry = "--dry-run" in sys.argv
 here = pathlib.Path(__file__).parent
@@ -82,16 +88,43 @@ slugs = {i["slug"] for i in issues}
 for i in issues:
     for ref in re.findall(r"\{\{#([^}]+)\}\}", i["body"]):
         assert ref in slugs, f"{i['slug']}: unknown reference {ref}"
+# A priority never waits on a lower one (labels.json: no P0 issue waits for a P1). An
+# issue is open while its file has an open box: a closed issue has none (checked below).
+# The dependencies are those of plan/next.py: the "**Depends on**" and "**Blocked by" lines.
+# A milestone close waits on its whole milestone by design, so it is not checked.
+by_slug = {i["slug"]: i for i in issues}
+rank = lambda i: next((p for p in ("P0", "P1", "P2") if p in i["labels"]), "P9")  # noqa: E731
+inversions = []
+for i in issues:
+    if "type:epic" in i["labels"] or i["slug"].endswith("-close") or "- [ ]" not in i["body"]:
+        continue
+    for line in i["body"].splitlines():
+        if line.startswith(("**Depends on**", "**Blocked by")):
+            for ref in re.findall(r"\{\{#([^}]+)\}\}", line):
+                d = by_slug[ref]
+                if "- [ ]" in d["body"] and rank(d) > rank(i):
+                    inversions.append(f"  {i['slug']} ({rank(i)}) waits on {ref} ({rank(d)})")
+if inversions:
+    raise SystemExit("an open issue waits on one of a lower priority: raise the blocker's priority, "
+                     "or lower the waiting issue's, or drop the dependency:\n" + "\n".join(inversions))
 print(f"{len(issues)} issues, {len(milestones)} milestones, {len(labels)} labels validated")
 if dry:
     for m in milestones:
         print(f"  {m['title']}: {sum(i['milestone'] == m['title'] for i in issues)} issues")
     sys.exit(0)
 
-have = {l["name"] for l in paged(f"repos/{repo}/labels")}
+# labels.json is the truth for labels: each is created or brought to its colour and
+# description, and a label it no longer lists is deleted from the repository.
+have = {l["name"]: l for l in paged(f"repos/{repo}/labels")}
 for l in labels:
+    fields = ["-f", f"color={l['color']}", "-f", f"description={l.get('description', '')}"]
     if l["name"] not in have:
-        gh(f"repos/{repo}/labels", "-f", f"name={l['name']}", "-f", f"color={l['color']}", "-f", f"description={l.get('description', '')}")
+        gh(f"repos/{repo}/labels", "-f", f"name={l['name']}", *fields)
+    elif (have[l["name"]]["color"], have[l["name"]]["description"] or "") != (l["color"], l.get("description", "")):
+        gh(f"repos/{repo}/labels/{quote(l['name'])}", "-X", "PATCH", *fields)
+for name in have.keys() - known_labels:
+    gh(f"repos/{repo}/labels/{quote(name)}", "-X", "DELETE")
+    print(f"label deleted: {name}")
 ms = {m["title"]: m["number"] for m in paged(f"repos/{repo}/milestones?state=all")}
 for m in milestones:
     if m["title"] not in ms:
@@ -117,15 +150,16 @@ for i in issues:
     time.sleep(0.5)
 (here / "published.json").write_text(json.dumps(numbers, indent=1))
 print("published:", len(numbers), "issues")
-# published.json is what the ADR citations are checked against: a push of a version that
-# breaks them turns the docs checks red on dev and on every open pull request.
+# published.json is what the citations are checked against: a push of a version that breaks
+# them turns the docs checks red on dev and on every open pull request.
 sys.path.insert(0, str(here.parent / "docs" / "tools"))
-import check_adrs
-errors, _ = check_adrs.check(here.parent.resolve())
-if errors:
-    raise SystemExit("docs/tools/check_adrs.py fails with this published.json; fix these "
-                     "citations before you push:\n" + "\n".join(f"  {e}" for e in errors))
-print("done: docs/tools/check_adrs.py passes")
+import check_adrs, check_drift
+for name, check in (("check_adrs", check_adrs.check), ("check_drift", check_drift.check)):
+    errors, _ = check(here.parent.resolve(), closed=closed)
+    if errors:
+        raise SystemExit(f"docs/tools/{name}.py --github fails with this published.json; fix "
+                         "these before you push:\n" + "\n".join(f"  {e}" for e in errors))
+print("done: docs/tools/check_adrs.py and check_drift.py --github pass")
 # A closed issue holds no open box: each one is met (ticked) or moved to an open issue.
 open_boxes = {i["slug"]: len(re.findall(r"^- \[ \] ", i["body"], re.M)) for i in issues}
 stale = [f"  {slug} (#{numbers[slug]}): {k} open" for slug, k in open_boxes.items()

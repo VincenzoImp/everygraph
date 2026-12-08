@@ -26,7 +26,7 @@ labels: type:feature, area:viewer, P0, risk:medium, size:L, lab-evidence, later
 - The TypeScript reader gives the same values as `tools/egmap.py` on every sample of `tools/check_egmap_readers.py`
 - Frame times are measured by {{#m5-11-perf-accessibility}}
 
-**Pointers.** `lab/e-map` viewer; GPU in headless Chromium needed `--use-angle=gl-egl`.
+**Pointers.** `9f0476a5d069:lab/e-map` viewer; GPU in headless Chromium needed `--use-angle=gl-egl`.
 
 **Depends on** {{#m5-03-tile-builder}}, {{#m5-14-design-system}}, {{#f4-02-selection-model}}
 

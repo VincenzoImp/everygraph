@@ -28,7 +28,7 @@ labels: type:feature, area:engine, P0, risk:high, size:M
 - [ ] A run that adapted has the change in its stored run facts and in `explain` after the run (a test forces one)
 - [ ] The raw copy is built only when the measured decode time of the passes left exceeds one decode; a forced shrink of it at a later boundary leaves the hashes unchanged (a test)
 - [ ] The matrix's streamed cells record regret of the chosen share against "always fill" and "never" ({{#f1-09-validation-matrix}}); the result is written in ADR 0031: the f* rule stays, with its evidence, or it is deleted
-- [ ] A recorded interleaved comparison on Linux, Friendster under 8 GiB and one web and one road graph of the matrix, PageRank and components: the chosen share, always-fill and never; time, bytes read, user and system CPU (exploratory)
+- [ ] A recorded interleaved comparison on Linux, Friendster under 8 GiB and one web and one road graph of the matrix, PageRank and components: the chosen share, always-fill, never and in RAM; time, bytes read, user and system CPU (exploratory; it also records {{#f2-01-read-mode-residency}}'s arms)
 - [ ] Tier-2 review (planner, memory accounting)
 
 **Design reference.** `docs/ux-contract.md` § 3.3 (changes at pass boundaries in `measured.changes`) and `docs/api-sketch.md` § 3.9 (`Plan`); the `design/DECISIONS.md` row of 2026-11-30 ("the resident share" in the plan).

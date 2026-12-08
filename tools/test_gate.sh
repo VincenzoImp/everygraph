@@ -8,7 +8,8 @@
 # go at once, each on its half of the cores. The lanes: steps of two lanes run at once,
 # and the messages, the log, the failed and the skipped lists keep the order of the list,
 # also when two steps fail at once. `changed`: the tests of the changed packages and of
-# their dependents, in a scratch repository.
+# their dependents, and the oracle's seeded half only when a package it builds changed,
+# in a scratch repository.
 #
 #   tools/test_gate.sh
 set -euo pipefail
@@ -182,18 +183,22 @@ expect "--only takes a job's name for its steps" "deny ok,nested-crates ok" "$(m
 # (#[path]), c depends on nothing. The fake cargo gives that metadata and records the
 # arguments of nextest.
 repo=$tmp/repo
-mkdir -p "$repo/tools" "$repo/crates/a" "$repo/crates/b" "$repo/crates/c" "$repo/crates/d" "$repo/docs" \
-  "$repo/plan" "$tmp/changed"
+mkdir -p "$repo/tools" "$repo/crates/a" "$repo/crates/b" "$repo/crates/c" "$repo/crates/d" "$repo/crates/e" \
+  "$repo/crates/everygraph-oracle" "$repo/docs" \
+  "$repo/plan" "$repo/oracle" "$tmp/changed"
+# shellcheck disable=SC2016  # expands in the fake script
+printf '#!/bin/sh\necho "$ORACLE_PART" >>"%s/seeded"\n' "$tmp" >"$repo/oracle/run-ci.sh"
+chmod +x "$repo/oracle/run-ci.sh"
 cp "$src/tools/gate.sh" "$src/tools/host_lock.sh" "$src/tools/changed_crates.py" "$src/tools/nightly-toolchain" \
   "$repo/tools/"
-for c in a b c d; do echo "$c" >"$repo/crates/$c/lib.rs"; done
+for c in a b c d e everygraph-oracle; do echo "$c" >"$repo/crates/$c/lib.rs"; done
 echo '#[path = "../a/lib.rs"]' >"$repo/crates/d/heap.rs"
 echo base >"$repo/docs/x.md"; echo base >"$repo/plan/x.md"
 package() { printf '{"name": "%s", "manifest_path": "%s/crates/%s/Cargo.toml", "dependencies": [%s]}' "$1" "$repo" "$1" "$2"; }
 cat >"$tmp/changed/cargo" <<EOF
 #!/bin/sh
 case \$1 in
-  metadata) echo '{"packages": [$(package a ""), $(package b '{"name": "a"}, {"name": "serde"}'), $(package c ""), $(package d "")]}' ;;
+  metadata) echo '{"packages": [$(package a ""), $(package b '{"name": "a"}, {"name": "serde"}'), $(package c ""), $(package d ""), $(package e ""), $(package everygraph-oracle '{"name": "e", "kind": "dev"}')]}' ;;
   nextest) shift 2; echo "\$EVERYGRAPH_TIER \$*" >>"$tmp/nextest" ;;
 esac
 EOF
@@ -206,7 +211,7 @@ chmod +x "$tmp/changed/cargo"
   git update-ref refs/remotes/origin/dev HEAD
 )
 changed() {  # changed ID: tools/gate.sh changed in the scratch repository; prints its verdict
-  : >"$tmp/nextest"
+  : >"$tmp/nextest"; : >"$tmp/seeded"
   (cd "$repo" && PATH=$tmp/changed:$PATH EVERYGRAPH_GATE_LOG=$tmp/log-$1 tools/gate.sh changed 2>"$tmp/err-$1") |
     tail -n 1 | sed 's/ log=.*//; s/ [0-9a-f]\{7,\}//'
 }
@@ -222,5 +227,9 @@ expect "a new file counts" "pr --locked --no-tests=fail -p c" "$(changed m >/dev
 echo new >>"$repo/docs/x.md"
 expect "a file outside every package: the workspace" "pr --locked --no-tests=fail --workspace" \
   "$(changed n >/dev/null; cat "$tmp/nextest")"
+expect "nothing the seeded half builds changed: no seeded bugs" "" "$(cat "$tmp/seeded")"
+echo new >"$repo/crates/e/new.rs"
+expect "a package the seeded half builds changed: the seeded half too" "gate: green changed seeded" \
+  "$(changed o) $(cat "$tmp/seeded")"
 
 if [ $fails = 0 ]; then echo "test_gate: all passed"; else echo "test_gate: $fails failed"; exit 1; fi

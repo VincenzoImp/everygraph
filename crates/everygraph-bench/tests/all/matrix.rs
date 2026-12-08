@@ -16,7 +16,9 @@ use std::time::Instant;
 
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
-use everygraph_bench::matrix::report::{Known, guarantees, regrets, steps, text};
+use everygraph_bench::matrix::report::{
+    Known, guarantees, other_plans, regrets, steps, text, verdict,
+};
 use everygraph_bench::matrix::throttle::{Throttle, Wait};
 use everygraph_core::{ByteSource, Clock, MemorySource, ReadError};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
@@ -195,11 +197,13 @@ fn run(
     cell::run(&Cell {
         graph: graph.to_path_buf(),
         op,
+        iterations: cell::ITERATIONS,
         memory: Some(memory),
         threads: threads.and_then(NonZeroUsize::new),
         regime,
         read,
         read_rate: None,
+        cold: false,
         repetitions: 2,
     })
     .expect("cell")
@@ -211,8 +215,36 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
     for graph in families(&dir) {
         let mut seen = BTreeMap::new();
         for op in [Op::Pagerank, Op::Wcc, Op::Kcore] {
-            let sweep = cell::sweep(&graph, op, None).expect("sweep");
+            let sweep = cell::sweep(&graph, op, cell::ITERATIONS, None, None).expect("sweep");
             assert_eq!(sweep["violations"], json!([]), "{sweep}");
+            assert_eq!(sweep["view_violations"], json!([]), "{sweep}");
+            // The sweep's thresholds are the cell's: one byte below a smallest budget the
+            // cell is refused and names it, and at each threshold it runs.
+            for t in sweep["thresholds"].as_array().expect("thresholds") {
+                let bytes = t["bytes"].as_u64().expect("bytes");
+                let role = t["role"].as_str().expect("role");
+                let regime = [
+                    ("forced:in_memory", Forced::InMemory),
+                    ("forced:mapped", Forced::Mapped),
+                    ("forced:streamed", Forced::Streamed),
+                ]
+                .into_iter()
+                .find_map(|(name, f)| (name == role).then_some(f));
+                if t["below"] == true {
+                    let r = run(&graph, op, bytes - 1, None, regime, None);
+                    assert_eq!(r["status"], "refused", "{t}: {r}");
+                    assert_eq!(r["refusal"]["smallest_budget_bytes"], bytes, "{t}: {r}");
+                }
+                if t["at"] == true {
+                    let r = run(&graph, op, bytes, None, regime, None);
+                    assert_eq!(r["status"], "ok", "{t}: {r}");
+                    assert_eq!(
+                        (&r["regime"], &r["threads"]),
+                        (&t["regime"], &t["threads"]),
+                        "{t}: {r}"
+                    );
+                }
+            }
             let smallest = sweep["smallest_bytes"].as_u64().expect("a smallest budget");
             let need = sweep["in_memory_bytes"]
                 .as_u64()
@@ -293,6 +325,79 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
     }
 }
 
+/// The sweep's thresholds on a graph that gives work to several threads (300,000
+/// entries, about five tasks of `chunk_entries`), capped at 4: the smallest budget on
+/// one thread, and the change to the most threads, each where the plan it names starts.
+/// The cell planned at each budget is the source of truth.
+#[test]
+fn the_sweep_names_the_plan_that_runs_at_each_threshold() {
+    let dir = scratch("threads");
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let edges: Vec<(u32, u32)> = (0..150_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let a = u32::try_from(x % 60_000).expect("below n");
+            (a, u32::try_from((x >> 32) % 60_000).expect("below n"))
+        })
+        .collect();
+    let graph = graph_file(&dir, "wide", &edges, false);
+    let four = NonZeroUsize::new(4);
+    // Two iterations, as a thresholds subset runs them: the sweep plans the cells' work.
+    let sweep = cell::sweep(&graph, Op::Pagerank, 2, four, None).expect("sweep");
+    assert_eq!(sweep["violations"], json!([]), "{sweep}");
+    assert_eq!(sweep["iterations"], 2, "{sweep}");
+    let run = |memory| {
+        cell::run(&Cell {
+            graph: graph.clone(),
+            op: Op::Pagerank,
+            iterations: 2,
+            memory: Some(memory),
+            threads: four,
+            regime: None,
+            read: None,
+            read_rate: None,
+            cold: false,
+            repetitions: 1,
+        })
+        .expect("cell")
+    };
+    let chosen: Vec<&Value> = sweep["thresholds"]
+        .as_array()
+        .expect("thresholds")
+        .iter()
+        .filter(|t| t["role"] == "chosen")
+        .collect();
+    let threads: Vec<u64> = chosen
+        .iter()
+        .filter_map(|t| t["threads"].as_u64())
+        .collect();
+    assert_eq!(
+        (threads.first(), threads.iter().max()),
+        (Some(&1), Some(&4)),
+        "{sweep}"
+    );
+    for t in chosen {
+        let bytes = t["bytes"].as_u64().expect("bytes");
+        let at = run(bytes);
+        assert_eq!(at["iterations"], 2, "{at}");
+        assert_eq!(
+            (&at["regime"], &at["threads"]),
+            (&t["regime"], &t["threads"]),
+            "{t}: {at}"
+        );
+        if t["name"] != "smallest" {
+            let below = run(bytes - 1);
+            assert_ne!(
+                (&below["regime"], &below["threads"]),
+                (&t["regime"], &t["threads"]),
+                "{t}"
+            );
+        }
+    }
+}
+
 /// Rows in which every guarantee holds: a refusal and its smallest budget, the chosen
 /// plan and a forced one at two budgets, and a sweep.
 fn good_rows() -> Vec<Value> {
@@ -308,15 +413,26 @@ fn good_rows() -> Vec<Value> {
             "process": {"peak_kind": "peak resident", "peak_bytes": budget, "exit_code": 0},
         })
     };
-    vec![
+    let mut rows = vec![
         row("chosen", 99, "refused", "", 0.0, "mapped"),
         row("chosen", 100, "ok", "h", 2.0, "mapped"),
         row("forced:in_memory", 100, "refused", "", 0.0, "in_memory"),
         row("chosen", 200, "ok", "h", 1.5, "streamed"),
         row("forced:mapped", 200, "ok", "h", 1.0, "mapped"),
         json!({"kind": "sweep", "machine": machine, "matrix": {"graph": "g", "op": "pagerank"},
-               "sweep": {"violations": [], "findings": []}}),
-    ]
+               "sweep": {"violations": [], "view_violations": [], "findings": []}}),
+    ];
+    // The refusal one byte below the smallest budget, and the run at it, as a thresholds
+    // subset marks them.
+    for (i, expect) in [(0, "refused"), (1, "runs")] {
+        let m = &mut rows[i]["matrix"];
+        m["threshold"] = json!("smallest");
+        m["threshold_bytes"] = json!(100);
+        m["expect"] = json!(expect);
+    }
+    rows[1]["matrix"]["threshold_regime"] = json!("mapped");
+    rows[1]["matrix"]["threshold_threads"] = Value::Null;
+    rows
 }
 
 #[test]
@@ -338,11 +454,73 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         broken(&|r| r[4]["cell"]["hash"] = json!("other")),
         ["the same bits"]
     );
+    // PageRank's result depends on its iterations: a cell of two iterations has its own
+    // hash, and two of them compare with each other.
+    let fewer = |r: &mut Vec<Value>| {
+        r[4]["cell"]["hash"] = json!("other");
+        r[4]["cell"]["iterations"] = json!(2);
+    };
+    assert_eq!(broken(&fewer), Vec::<&str>::new());
+    assert_eq!(
+        broken(&|r| {
+            fewer(r);
+            r[3]["cell"]["iterations"] = json!(2);
+        }),
+        ["the same bits"]
+    );
     assert_eq!(
         broken(&|r| {
             r.remove(1);
         }),
         ["a refusal's smallest budget runs"]
+    );
+    // A cold cell's runs each start with at most 1% of its file cached, as the system
+    // counts it after eviction.
+    let cold = |cache: Value| {
+        move |r: &mut Vec<Value>| {
+            r[3]["matrix"]["cold"] = json!(true);
+            r[3]["cell"]["cache"] = cache.clone();
+        }
+    };
+    let evicted =
+        |left: Value| json!({"evicted": true, "file_bytes": 1000, "resident_bytes": [0, left]});
+    assert_eq!(broken(&cold(evicted(json!(10)))), Vec::<&str>::new());
+    assert_eq!(
+        broken(&cold(evicted(json!(11)))),
+        ["a cold cell starts cold"]
+    );
+    assert_eq!(
+        broken(&cold(evicted(Value::Null))),
+        ["a cold cell starts cold"]
+    );
+    assert_eq!(
+        broken(&cold(json!({"evicted": false, "error": "no fadvise"}))),
+        ["a cold cell starts cold"]
+    );
+    // A cell stopped at its timeout is an outcome of its own: it checked no OOM up to
+    // then, and nothing else; the refusal that named its budget was not refused there.
+    let late = |r: &mut Vec<Value>| {
+        r[1]["cell"] = Value::Null;
+        r[1]["process"] =
+            json!({"timed_out": true, "signal": 9, "exit_code": null, "wall_seconds": 7.0});
+    };
+    assert_eq!(broken(&late), Vec::<&str>::new());
+    let mut rows = good_rows();
+    late(&mut rows);
+    let (checked, _) = verdict(&rows, &[]);
+    assert!(!checked.contains_key("runs at a threshold"), "{checked:?}");
+    assert!(text(&rows, &[], &[]).contains("1 cells timed out"));
+    assert_eq!(
+        broken(&|r| {
+            late(r);
+            r[1]["process"]["oom_kills"] = json!(1);
+        }),
+        // Killed for memory before the timeout: the kill counts.
+        [
+            "a refusal's smallest budget runs",
+            "no OOM",
+            "runs at a threshold"
+        ]
     );
     // A smallest budget above the machine's memory names a larger machine (P-15).
     assert_eq!(
@@ -401,6 +579,51 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         broken(&|r| r[5]["sweep"]["violations"] = json!([{"what": "x", "from": 1, "to": 2}])),
         ["estimates monotone in the budget"]
     );
+    assert_eq!(
+        broken(&|r| r[5]["sweep"]["view_violations"] =
+            json!([{"view": "edge view", "what": "x", "from": 1, "to": 1}])),
+        ["a view's estimate never above its parent's"]
+    );
+    // A refusal that names a budget one byte too small, as a seeded bug in the planner's
+    // arithmetic would: the threshold that ran is not the one it names.
+    assert_eq!(
+        broken(&|r| r[0]["cell"]["refusal"]["smallest_budget_bytes"] = json!(99)),
+        [
+            "a refusal's smallest budget runs",
+            "refused one byte below a threshold, naming it"
+        ]
+    );
+    assert_eq!(
+        broken(&|r| {
+            r[0]["cell"]["status"] = json!("ok");
+            r[0]["cell"]["hash"] = json!("h");
+        }),
+        ["refused one byte below a threshold, naming it"]
+    );
+    assert_eq!(
+        broken(&|r| {
+            r[1]["cell"]["status"] = json!("refused");
+            r[1]["cell"]["refusal"]["smallest_budget_bytes"] = json!(101);
+        }),
+        // The refusal one byte below names 100, which no longer runs; this one names 101.
+        [
+            "a refusal's smallest budget runs",
+            "a refusal's smallest budget runs",
+            "runs at a threshold"
+        ]
+    );
+    // A cell at a threshold that ran another plan is counted, not broken.
+    assert!(other_plans(&good_rows()).is_empty());
+    let mut rows = good_rows();
+    rows[1]["cell"]["regime"] = json!("streamed");
+    assert_eq!(guarantees(&rows, &[]), vec![]);
+    assert_eq!(other_plans(&rows).len(), 1);
+    assert!(text(&rows, &[], &[]).contains("1 of 1 cells at a threshold ran another plan"));
+    let (checked, _) = verdict(&good_rows(), &[]);
+    assert_eq!(checked["refused one byte below a threshold, naming it"], 1);
+    assert_eq!(checked["runs at a threshold"], 1);
+    assert_eq!(checked["no OOM"], 5);
+    assert_eq!(checked["a view's estimate never above its parent's"], 1);
 }
 
 #[test]
@@ -459,6 +682,54 @@ fn regret_is_the_chosen_plan_over_the_best_and_a_step_the_largest_jump() {
     assert_eq!(step.len(), 1);
     assert_eq!((step[0].below.0, step[0].above.0), (100, 200));
     assert!((step[0].ratio - 0.75).abs() < 1e-12);
+    // A cold run reads its file from the drive: no step between a cold and a warm run.
+    let mut cold = rows.clone();
+    cold[1]["matrix"]["cold"] = json!(true);
+    assert!(steps(&cold).is_empty());
+    // A thresholds subset runs each cell once: its rows time nothing.
+    let mut once = rows.clone();
+    for r in &mut once {
+        r["matrix"]["kind"] = json!("thresholds");
+    }
+    assert!(regrets(&once).is_empty() && steps(&once).is_empty());
+    // Cells that ran beside others shared the machine with them: their rows time nothing.
+    let mut beside = rows;
+    for r in &mut beside {
+        r["matrix"]["jobs"] = json!(8);
+    }
+    assert!(regrets(&beside).is_empty() && steps(&beside).is_empty());
+    assert!(text(&beside, &[], &[]).contains("5 cell rows ran beside other cells"));
+}
+
+/// Cells that run at once end in any order: the report is the same for every order of
+/// its rows. Here the rows of `good_rows` with a broken hash, sweeps of two graphs with a
+/// finding each, a cell not run and the kernel's peaks of one cell.
+#[test]
+fn the_report_does_not_depend_on_the_order_of_the_rows() {
+    let mut rows = good_rows();
+    rows[4]["cell"]["hash"] = json!("other");
+    rows[3]["process"]["kernel_peak_bytes"] = json!(3 << 20);
+    rows[3]["process"]["pagetables_peak_bytes"] = json!(1 << 20);
+    rows[3]["process"]["slab_reclaimable_peak_bytes"] = json!(2 << 20);
+    for graph in ["g", "h"] {
+        let mut sweep = rows[5].clone();
+        sweep["matrix"]["graph"] = json!(graph);
+        sweep["sweep"]["findings"] =
+            json!([{"what": "the thread count falls", "from": 1, "to": 2}]);
+        rows.push(sweep);
+    }
+    for budget in ["300", "400"] {
+        rows.push(json!({"kind": "skipped", "role": "chosen", "machine": {"id": "m1"},
+                         "matrix": {"graph": "g", "op": "pagerank", "budget": budget}, "why": "above"}));
+    }
+    let report = text(&rows, &[], &[]);
+    assert!(report.contains("| 3 MiB (1 MiB, 2 MiB) |"), "{report}");
+    let mut order = rows.clone();
+    order.reverse();
+    assert_eq!(text(&order, &[], &[]), report);
+    order.rotate_left(3);
+    assert_eq!(text(&order, &[], &[]), report);
+    assert_eq!(guarantees(&order, &[]), guarantees(&rows, &[]));
 }
 
 /// Regret pairs the plans by round, as the regression gate does (`harness::compare`):
@@ -515,16 +786,17 @@ fn spread_graph(dir: &Path) -> PathBuf {
     graph_file(dir, "spread", &edges, false)
 }
 
-/// The slow drive: a streamed plan's positional reads go through the rate limiter, and
-/// every run, of every regime, starts with the graph file out of the page cache, as the
-/// system's own count (`cachestat` or `mincore`) confirms after each eviction; a mapped
-/// run, which touches the whole data part, leaves nothing cached for the next one. The
-/// result is the same bits as on the host.
+/// A cold cell starts every run, of every regime, with the graph file out of the page
+/// cache, as the system's own count (`cachestat` or `mincore`) confirms after each
+/// eviction; a mapped run, which touches the whole data part, leaves nothing cached for
+/// the next one. On the slow drive a streamed plan's positional reads go through the rate
+/// limiter. The result is the same bits as a warm run on the host.
 #[test]
-fn on_the_slow_drive_every_run_starts_with_the_file_out_of_the_page_cache() {
+fn a_cold_cell_starts_every_run_with_the_file_out_of_the_page_cache() {
     let dir = scratch("slow");
     let graph = spread_graph(&dir);
-    let sweep = cell::sweep(&graph, Op::Wcc, None).expect("sweep");
+    let file = std::fs::metadata(&graph).expect("the graph file").len();
+    let sweep = cell::sweep(&graph, Op::Wcc, cell::ITERATIONS, None, None).expect("sweep");
     let need = sweep["in_memory_bytes"]
         .as_u64()
         .expect("an in-memory need");
@@ -533,34 +805,33 @@ fn on_the_slow_drive_every_run_starts_with_the_file_out_of_the_page_cache() {
         (Forced::InMemory, None),
         (Forced::Streamed, Some(Read::Buffered)),
     ] {
-        let at = |read_rate| {
+        let at = |read_rate, cold| {
             cell::run(&Cell {
                 graph: graph.clone(),
                 op: Op::Wcc,
+                iterations: cell::ITERATIONS,
                 memory: Some(2 * need),
                 threads: NonZeroUsize::new(2),
                 regime: Some(regime),
                 read,
                 read_rate,
+                cold,
                 repetitions: 3,
             })
             .expect("cell")
         };
-        let (host, slow) = (at(None), at(Some(1 << 30)));
+        let (host, slow) = (at(None, false), at(Some(1 << 30), true));
         assert_eq!(slow["status"], "ok", "{slow}");
         assert_eq!(slow["hash"], host["hash"]);
-        assert!(host["read"]["cache"].is_null(), "{host}");
-        let cache = &slow["read"]["cache"];
+        assert!(host["cache"].is_null(), "{host}");
+        let cache = &slow["cache"];
         if cfg!(target_os = "linux") {
             assert_eq!(cache["evicted"], true, "{slow}");
-            let part = cache["part_bytes"].as_u64().expect("the data part");
-            assert!(part > 1 << 20, "{part}");
+            assert_eq!(cache["file_bytes"], file, "{slow}");
             let left = cache["resident_bytes"].as_array().expect("one per run");
             assert_eq!(left.len(), 3);
-            // Opening the file reads the sections around the data part, and the
-            // read-ahead around them a few pages of it: a constant, not the part.
             for bytes in left {
-                assert!(bytes.as_u64().expect("counted") * 10 < part, "{slow}");
+                assert!(bytes.as_u64().expect("counted") * 100 <= file, "{slow}");
             }
         } else {
             assert_eq!(cache["evicted"], false, "{slow}");
@@ -577,23 +848,29 @@ fn on_the_slow_drive_every_run_starts_with_the_file_out_of_the_page_cache() {
     }
 }
 
-/// The report says, for each slow-drive cell, what went through the limiter and how cold
-/// its runs started over every round.
+/// The report says, for each cold cell, how much of its file was cached after eviction
+/// over every round, and for each slow-drive cell what went through the limiter.
 #[test]
-fn the_report_says_how_each_slow_drive_run_read() {
+fn the_report_says_how_each_cold_cell_started_and_what_the_slow_drive_read() {
     let row = |role: &str, round: u64, regime: &str, mode: &str, bytes: u64, cache: Value| {
         let mut r = good_rows()[4].clone();
         r["role"] = json!(role);
         r["round"] = json!(round);
         r["matrix"]["shape"] = json!("slow-drive");
+        r["matrix"]["cold"] = json!(true);
         r["cell"]["regime"] = json!(regime);
         r["cell"]["read_mode"] = json!(mode);
         r["cell"]["asked"]["read_rate"] = json!(150_000_000);
-        r["cell"]["read"] = json!({"bytes": bytes, "rate": 1.5e8, "cache": cache});
+        r["cell"]["read"] = json!({"bytes": bytes, "rate": 1.5e8});
+        r["cell"]["cache"] = cache;
         r
     };
     let cold =
-        |left: u64| json!({"evicted": true, "part_bytes": 1000, "resident_bytes": [0, left]});
+        |left: u64| json!({"evicted": true, "file_bytes": 1000, "resident_bytes": [0, left]});
+    let mut killed = row("forced:streamed", 1, "streamed", "buffered", 0, Value::Null);
+    killed["matrix"]["budget"] = json!("100");
+    killed["cell"] = Value::Null;
+    killed["process"]["oom_kills"] = json!(1);
     let rows = vec![
         row("forced:streamed", 1, "streamed", "buffered", 3000, cold(0)),
         row("forced:mapped", 1, "mapped", "mapped", 0, cold(10)),
@@ -608,34 +885,36 @@ fn the_report_says_how_each_slow_drive_run_read() {
             0,
             json!({"evicted": false, "error": "no fadvise"}),
         ),
+        killed,
     ];
     let report = text(&rows, &[], &[]);
-    let line = |role: &str| {
+    let has = |role: &str, end: &str| {
         report
             .lines()
-            .find(|l| {
-                l.contains("slow-drive") && l.contains(&format!("| {role} |")) && l.contains("/s |")
-            })
-            .unwrap_or_else(|| panic!("no slow-drive line for {role}:\n{report}"))
-            .to_owned()
+            .any(|l| l.contains(&format!("| {role} |")) && l.ends_with(end))
     };
-    for (role, end) in [
+    for (role, cold, slow) in [
         (
             "forced:streamed",
-            "| 3 KiB at 143 MiB/s | evicted; at most 0 B (0.0%) cached |",
+            "| ok | at most 0 B (0.0%) |",
+            "/s | 3 KiB at 143 MiB/s |",
         ),
-        (
-            "forced:mapped",
-            "| - | evicted; at most 10 B (1.0%) cached |",
-        ),
+        ("forced:mapped", "| ok | at most 10 B (1.0%) |", "/s | - |"),
         (
             "forced:in_memory",
-            "| - | evicted; at most 20 B (2.0%) cached |",
+            "| ok | at most 20 B (2.0%) |",
+            "/s | - |",
         ),
-        ("chosen", "| - | **not evicted** (no fadvise) |"),
+        (
+            "chosen",
+            "| ok | **not evicted** (no fadvise) |",
+            "/s | - |",
+        ),
     ] {
-        assert!(line(role).ends_with(end), "{role}: {}", line(role));
+        assert!(has(role, cold) && has(role, slow), "{role}:\n{report}");
     }
+    // A cell killed for memory prints no record: its row says only that it was cold.
+    assert!(has("forced:streamed", "| oom | - |"), "{report}");
 }
 
 #[test]
@@ -672,6 +951,24 @@ fn the_subsets_name_registered_graphs_and_calibration_is_disjoint_from_validatio
                 shapes.contains(sh.as_str().expect("shape")),
                 "{name}: no shape {sh}"
             );
+        }
+        assert!(
+            ["grid", "thresholds"]
+                .contains(&s.get("kind").map_or("grid", |k| k.as_str().expect("kind")))
+        );
+        for (shape, only) in s
+            .get("shape_graphs")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flatten()
+        {
+            assert!(shapes.contains(shape.as_str()), "{name}: no shape {shape}");
+            for g in only.as_array().expect("graphs") {
+                assert!(
+                    names.contains(g.as_str().expect("graph")),
+                    "{name}: {shape} names {g}, not in the subset"
+                );
+            }
         }
         for op in s["ops"].as_array().expect("ops") {
             assert!(["pagerank", "wcc", "kcore", "degrees"].contains(&op.as_str().expect("op")));

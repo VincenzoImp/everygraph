@@ -3,15 +3,20 @@
 //! `everygraph-bench matrix report`: the guarantees of every cell and the comparisons of
 //! ADR 0030, from the rows that `tools/matrix.py` writes, of one machine or of several.
 //!
-//! - **Guarantees**, each a [`Broken`] when it fails: no OOM; a process runs or refuses
-//!   (no other exit status, no signal); a refusal names a smallest budget, and that
-//!   budget then runs; one result hash per graph and operation across budgets, thread
-//!   counts, regimes, read modes and machines; the estimates of a sweep monotone in the
-//!   budget; the process's peak, as the operating system counts it, not above the budget
-//!   (the part the budget covers: anonymous on Linux, the footprint on macOS).
+//! - **Guarantees**, each a [`Broken`] when it fails, each counted where it is checked:
+//!   no OOM; a process runs or refuses (no other exit status, no signal); a refusal names
+//!   a smallest budget, and that budget then runs; one byte below a threshold of the
+//!   sweep the cell is refused and names that threshold, and at a threshold it runs; one
+//!   result hash per graph and operation across budgets, thread counts, regimes, read
+//!   modes and machines; the estimates of a sweep monotone in the budget, and a view's
+//!   estimate never needing more than its parent's; the process's peak, as the operating system
+//!   counts it, not above the budget (the part the budget covers: anonymous on Linux, the
+//!   footprint on macOS); a cold cell's runs each started with at most 1% of the file in
+//!   the page cache.
 //!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
 //!   the report.
-//! - **Comparisons**, recorded and never judged: the regret of the chosen plan (the
+//! - **Comparisons**, recorded and never judged, from timed rows only (not those of a
+//!   thresholds subset, which run once): the regret of the chosen plan (the
 //!   median over rounds of its time over the time of the fastest plan forced at the same
 //!   budget in the same round), the steps in time between neighbouring budgets, and the gap to
 //!   the best known implementation from the `references` spec's rows.
@@ -24,6 +29,7 @@ use std::fmt::Write as _;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::harness::cache::MAX_RESIDENT_FRACTION;
 use crate::harness::compare::paired_median;
 use crate::harness::extract::median;
 use crate::harness::row::Row;
@@ -143,6 +149,12 @@ fn status(r: &Value) -> &str {
     r["cell"]["status"].as_str().unwrap_or("none")
 }
 
+/// A process stopped at its timeout, not killed for memory: an outcome of its own, which
+/// checks no OOM up to the timeout and no other guarantee.
+fn timed_out(r: &Value) -> bool {
+    r["process"]["timed_out"] == true && !killed(r)
+}
+
 fn killed(r: &Value) -> bool {
     r["process"]["oom"].as_bool().unwrap_or(false)
         || r["process"]["oom_kills"].as_u64().unwrap_or(0) > 0
@@ -180,14 +192,58 @@ fn seconds(r: &Value) -> Option<f64> {
     (!all.is_empty()).then(|| median(&all))
 }
 
+/// Why a cold cell's record, `cache`, does not show that every run started cold: the
+/// file was not dropped, or the system did not say what it kept, or it kept more than
+/// [`MAX_RESIDENT_FRACTION`] of the file.
+fn not_cold(cache: &Value) -> Option<String> {
+    if cache["evicted"] != true {
+        return Some(format!(
+            "not evicted ({})",
+            cache["error"].as_str().unwrap_or("no eviction recorded")
+        ));
+    }
+    let file = cache["file_bytes"].as_u64().unwrap_or(0);
+    for left in cache["resident_bytes"].as_array().into_iter().flatten() {
+        match left.as_u64() {
+            None => return Some("the system does not say what is cached".into()),
+            #[allow(clippy::cast_precision_loss, reason = "a share of byte counts")]
+            Some(b) if b as f64 > MAX_RESIDENT_FRACTION * file as f64 => {
+                return Some(format!(
+                    "{} of {} cached after eviction",
+                    human_size(b),
+                    human_size(file)
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    None
+}
+
 /// The broken guarantees of `rows`, sorted, each with its issue when `known` covers it.
 #[must_use]
 pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
+    verdict(rows, known).1
+}
+
+/// How many times each guarantee was checked in `rows`, and the broken ones, sorted.
+#[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one check after another, each in a few lines"
+)]
+pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize>, Vec<Broken>) {
+    let mut checked: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut check = |guarantee: &'static str| *checked.entry(guarantee).or_default() += 1;
     let mut broken = BTreeSet::new();
     let cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
     let mut hashes: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for r in &cells {
         let key = cell_key(r);
+        check("no OOM");
+        if !timed_out(r) {
+            check("runs or refuses");
+        }
         if killed(r) {
             broken.insert(broken_on(
                 known,
@@ -198,6 +254,8 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
                     r["role"].as_str().unwrap_or("")
                 ),
             ));
+        } else if timed_out(r) {
+            // Its own outcome, counted below.
         } else if r["process"]["exit_code"].as_i64().is_some_and(|c| c != 0) {
             broken.insert(broken_on(
                 known,
@@ -224,6 +282,7 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
             .zip(r["cell"]["machine"]["total_bytes"].as_u64())
             .is_some_and(|(s, total)| s > total);
         if status(r) == "refused" && r["role"] == "chosen" && !beyond {
+            check("a refusal's smallest budget runs");
             let ran = smallest.is_some() && {
                 cells.iter().any(|o| {
                     o["machine"]["id"] == r["machine"]["id"]
@@ -231,8 +290,8 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
                         && o["matrix"]["op"] == r["matrix"]["op"]
                         && o["matrix"]["threads"] == r["matrix"]["threads"]
                         && o["cell"]["asked"]["regime"] == r["cell"]["asked"]["regime"]
-                        && o["cell"]["asked"]["memory_bytes"].as_u64() == smallest
-                        && status(o) == "ok"
+                        && o["matrix"]["budget"].as_str().and_then(|b| b.parse().ok()) == smallest
+                        && (status(o) == "ok" || timed_out(o))
                         && !killed(o)
                 })
             };
@@ -248,23 +307,84 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
                 ));
             }
         }
+        // A threshold of the sweep: one byte below a smallest budget it is refused and
+        // names that budget; at a threshold it runs.
+        let threshold = r["matrix"]["threshold_bytes"].as_u64();
+        match (r["matrix"]["expect"].as_str(), threshold) {
+            (Some("refused"), Some(t)) => {
+                check("refused one byte below a threshold, naming it");
+                if status(r) != "refused" || smallest != Some(t) {
+                    broken.insert(broken_on(
+                        known,
+                        "refused one byte below a threshold, naming it",
+                        r,
+                        format!(
+                            "{key} {}: {}, naming {} for a threshold of {}",
+                            r["role"].as_str().unwrap_or(""),
+                            status(r),
+                            smallest.map_or_else(|| "no budget".into(), human_size),
+                            human_size(t)
+                        ),
+                    ));
+                }
+            }
+            (Some("runs"), Some(t)) if !timed_out(r) => {
+                check("runs at a threshold");
+                if status(r) != "ok" {
+                    broken.insert(broken_on(
+                        known,
+                        "runs at a threshold",
+                        r,
+                        format!(
+                            "{key} {}: {} at {} ({})",
+                            r["role"].as_str().unwrap_or(""),
+                            status(r),
+                            human_size(t),
+                            r["matrix"]["threshold"].as_str().unwrap_or("?")
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
         if let (Some(h), "ok") = (r["cell"]["hash"].as_str(), status(r)) {
+            check("the same bits");
+            // A result depends on the iterations of an operation that iterates.
+            let iterations = r["cell"]["iterations"]
+                .as_u64()
+                .map_or_else(String::new, |n| format!(" iterations={n}"));
             let what = format!(
-                "{} {}",
+                "{} {}{iterations}",
                 r["matrix"]["graph"].as_str().unwrap_or("?"),
                 r["matrix"]["op"].as_str().unwrap_or("?")
             );
-            hashes
+            // The first cell of each hash in key order, whatever the order of the rows.
+            let first = hashes
                 .entry(what)
                 .or_default()
                 .entry(h.to_owned())
                 .or_insert_with(|| key.clone());
+            if key < *first {
+                first.clone_from(&key);
+            }
+        }
+        if r["cell"]["cache"].is_object() {
+            check("a cold cell starts cold");
+            if let Some(why) = not_cold(&r["cell"]["cache"]) {
+                broken.insert(broken_on(
+                    known,
+                    "a cold cell starts cold",
+                    r,
+                    format!("{key} {}: {why}", r["role"].as_str().unwrap_or("")),
+                ));
+            }
         }
         let budget = r["cell"]["budget_bytes"].as_u64();
         let (kind, peak) = process_peak(r);
         if let (Some(b), Some(p), Some(true)) =
             (budget, peak, r["matrix"]["budget_bound"].as_bool())
         {
+            check("the process within its budget");
             if p > b {
                 broken.insert(broken_on(
                     known,
@@ -291,23 +411,76 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
         });
     }
     for r in rows.iter().filter(|r| r["kind"] == "sweep") {
-        for v in r["sweep"]["violations"].as_array().into_iter().flatten() {
-            broken.insert(Broken {
-                guarantee: "estimates monotone in the budget",
-                detail: format!(
-                    "{} {} {}: {} ({} to {})",
-                    r["machine"]["id"].as_str().unwrap_or("?"),
-                    r["matrix"]["graph"].as_str().unwrap_or("?"),
-                    r["matrix"]["op"].as_str().unwrap_or("?"),
-                    v["what"].as_str().unwrap_or("?"),
-                    v["from"],
-                    v["to"]
-                ),
-                known: None,
-            });
+        let series = format!(
+            "{} {} {}",
+            r["machine"]["id"].as_str().unwrap_or("?"),
+            r["matrix"]["graph"].as_str().unwrap_or("?"),
+            r["matrix"]["op"].as_str().unwrap_or("?"),
+        );
+        for (guarantee, list) in [
+            ("estimates monotone in the budget", "violations"),
+            (
+                "a view's estimate never above its parent's",
+                "view_violations",
+            ),
+        ] {
+            let Some(found) = r["sweep"][list].as_array() else {
+                continue;
+            };
+            check(guarantee);
+            for v in found {
+                let view = v["view"]
+                    .as_str()
+                    .map_or_else(String::new, |v| format!("the {v}: "));
+                broken.insert(Broken {
+                    guarantee,
+                    detail: format!(
+                        "{series}: {view}{} ({} to {})",
+                        v["what"].as_str().unwrap_or("?"),
+                        v["from"],
+                        v["to"]
+                    ),
+                    known: None,
+                });
+            }
         }
     }
-    broken.into_iter().collect()
+    (checked, broken.into_iter().collect())
+}
+
+/// The cells at a threshold that ran another plan than the threshold's: the process
+/// planned with another share of its limit than the sweep's (ADR 0030, "The
+/// thresholds"). Each still checked the guarantees at that budget.
+#[must_use]
+pub fn other_plans(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .filter(|r| {
+            r["kind"] == "cell" && status(r) == "ok" && r["matrix"]["threshold_regime"].is_string()
+        })
+        .filter(|r| {
+            r["cell"]["regime"] != r["matrix"]["threshold_regime"]
+                || r["cell"]["threads"] != r["matrix"]["threshold_threads"]
+        })
+        .map(|r| {
+            format!(
+                "{} {} ({}): ran {} on {} threads, the threshold's is {} on {}",
+                cell_key(r),
+                r["role"].as_str().unwrap_or(""),
+                r["matrix"]["threshold"].as_str().unwrap_or("?"),
+                r["cell"]["regime"].as_str().unwrap_or("?"),
+                r["cell"]["threads"],
+                r["matrix"]["threshold_regime"].as_str().unwrap_or("?"),
+                r["matrix"]["threshold_threads"],
+            )
+        })
+        .collect()
+}
+
+/// Whether a row is timed: a row of a thresholds subset runs once and checks
+/// guarantees only, and a cell that ran beside others (`jobs` above 1) shared the
+/// cores, the drive and the memory bus with them (ADR 0030).
+fn timed(r: &Value) -> bool {
+    r["matrix"]["kind"] != "thresholds" && r["matrix"]["jobs"].as_u64().unwrap_or(1) <= 1
 }
 
 /// One row of the regret table.
@@ -338,7 +511,7 @@ pub fn regrets(rows: &[Value]) -> Vec<Regret> {
     let mut chosen_regime: BTreeMap<String, String> = BTreeMap::new();
     for r in rows
         .iter()
-        .filter(|r| r["kind"] == "cell" && status(r) == "ok")
+        .filter(|r| r["kind"] == "cell" && status(r) == "ok" && timed(r))
     {
         let (Some(role), Some(round), Some(s)) =
             (r["role"].as_str(), r["round"].as_u64(), seconds(r))
@@ -402,7 +575,7 @@ pub fn steps(rows: &[Value]) -> Vec<Step> {
     let mut series: BTreeMap<String, Points> = BTreeMap::new();
     for r in rows
         .iter()
-        .filter(|r| r["kind"] == "cell" && r["role"] == "chosen" && status(r) == "ok")
+        .filter(|r| r["kind"] == "cell" && r["role"] == "chosen" && status(r) == "ok" && timed(r))
     {
         let (Some(b), Some(s)) = (r["cell"]["budget_bytes"].as_u64(), seconds(r)) else {
             continue;
@@ -411,14 +584,17 @@ pub fn steps(rows: &[Value]) -> Vec<Step> {
             continue;
         }
         let m = &r["matrix"];
+        // A cold run reads its file from the drive: a step is timed between runs that
+        // start alike.
         let key = format!(
-            "{} {} {} {} t={} {}",
+            "{} {} {} {} t={} {}{}",
             r["machine"]["id"].as_str().unwrap_or("?"),
             m["shape"].as_str().unwrap_or("?"),
             m["graph"].as_str().unwrap_or("?"),
             m["op"].as_str().unwrap_or("?"),
             m["threads"].as_str().unwrap_or("default"),
             m["read"].as_str().unwrap_or("buffered"),
+            if m["cold"] == true { " cold" } else { "" },
         );
         let point = series.entry(key).or_default().entry(b).or_default();
         point.0 = r["cell"]["regime"].as_str().unwrap_or("?").to_owned();
@@ -512,44 +688,83 @@ fn estimate_error(cell: &Value) -> String {
     }
 }
 
-/// How cold the slow-drive runs of one cell and role started, from the `read.cache` of
-/// their records: the most of the data part still cached after eviction, over every
-/// round and repetition.
+/// How cold the runs of one cold cell and role started, from the `cache` of their
+/// records: the most of the file still cached after eviction, over every round and
+/// repetition.
 fn page_cache(records: &[&Value]) -> String {
-    let mut most: Option<(u64, u64)> = Some((0, 0));
-    for c in records.iter().map(|r| &r["cell"]["read"]["cache"]) {
+    let mut most: Option<(u64, u64)> = None;
+    for c in records.iter().map(|r| &r["cell"]["cache"]) {
+        if !c.is_object() {
+            continue;
+        }
         if c["evicted"] != true {
             let why = c["error"].as_str().unwrap_or("no eviction recorded");
             return format!("**not evicted** ({why})");
         }
-        let part = c["part_bytes"].as_u64().filter(|&p| p > 0);
+        let file = c["file_bytes"].as_u64().unwrap_or(0);
         for left in c["resident_bytes"].as_array().into_iter().flatten() {
-            let seen = left.as_u64().zip(part);
-            most = most.zip(seen).map(|(m, s)| m.max(s));
+            let Some(left) = left.as_u64() else {
+                return "the system does not say what is cached".into();
+            };
+            most = Some(most.map_or((left, file), |(m, f)| (m.max(left), f.max(file))));
         }
     }
     match most {
         #[allow(clippy::cast_precision_loss, reason = "a share of byte counts")]
-        Some((left, part)) if part > 0 => format!(
-            "evicted; at most {} ({:.1}%) cached",
+        Some((left, file)) if file > 0 => format!(
+            "at most {} ({:.1}%)",
             human_size(left),
-            left as f64 / part as f64 * 100.0
+            left as f64 / file as f64 * 100.0
         ),
-        Some(_) => "evicted; at most 0 B cached".into(),
-        None => "evicted; the system does not say what is cached".into(),
+        Some((left, _)) => format!("at most {}", human_size(left)),
+        None => "-".into(),
     }
+}
+
+fn cells_checked(rows: &[Value]) -> usize {
+    rows.iter().filter(|r| r["kind"] == "cell").count()
+}
+
+/// The kernel's peaks of a cell's scope, as the report's cells table shows them.
+fn kernel(process: &Value) -> String {
+    if process["kernel_peak_bytes"].is_null() {
+        return "-".into();
+    }
+    format!(
+        "{} ({}, {})",
+        opt_size(&process["kernel_peak_bytes"]),
+        opt_size(&process["pagetables_peak_bytes"]),
+        opt_size(&process["slab_reclaimable_peak_bytes"])
+    )
 }
 
 fn opt_size(v: &Value) -> String {
     v.as_u64().map_or_else(|| "-".into(), human_size)
 }
 
+/// `rows` in one order, whatever the order they were written in: cells that run at once
+/// end in any order.
+fn in_order(rows: &[Value]) -> Vec<Value> {
+    let mut rows = rows.to_vec();
+    rows.sort_by_cached_key(|r| {
+        (
+            r["kind"].as_str().unwrap_or("").to_owned(),
+            cell_key(r),
+            r["role"].as_str().unwrap_or("").to_owned(),
+            r["round"].as_u64(),
+            r.to_string(),
+        )
+    });
+    rows
+}
+
 /// The report: per cell its outcome, peaks and guarantees; then the broken guarantees
 /// (the known ones with their issue), the regret, step and gap tables, the default-budget
-/// cells and the slow-drive runs: what went through the rate limiter and how cold each
-/// run started.
+/// cells, how cold each cold cell started, and what went through the rate limiter on the
+/// slow drive.
 #[must_use]
 pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
+    let rows = &in_order(rows);
     let mut out = String::new();
     let machines: BTreeSet<String> = rows
         .iter()
@@ -575,7 +790,7 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\n| cell | role | status | regime | threads | budget | estimate | ledger peak | error | process peak | read |\n|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|"
+        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\nThe kernel's column is the peaks of `kernel`, `pagetables` and `slab_reclaimable` in the cell's `memory.stat` (Linux), each sampled on its own.\n\n| cell | role | threshold | status | regime | threads | budget | estimate | ledger peak | error | process peak | kernel (page tables, reclaimable slab) | read |\n|---|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|"
     );
     let mut cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
     cells.sort_by_key(|r| {
@@ -588,13 +803,27 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     cells.dedup_by(|a, b| cell_key(a) == cell_key(b) && a["role"] == b["role"]);
     for r in &cells {
         let c = &r["cell"];
-        let state = if killed(r) { "oom" } else { status(r) };
+        let state = if killed(r) {
+            "oom"
+        } else if timed_out(r) {
+            "timed out"
+        } else {
+            status(r)
+        };
         let (peak_kind, peak) = process_peak(r);
         let _ = writeln!(
             out,
-            "| {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} {} | {} |",
+            "| {} | {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} {} | {} | {} |",
             cell_key(r),
             r["role"].as_str().unwrap_or(""),
+            match (
+                r["matrix"]["threshold"].as_str(),
+                r["matrix"]["expect"].as_str()
+            ) {
+                (Some(t), Some("refused")) => format!("one byte below: {t}"),
+                (Some(t), _) => t.to_owned(),
+                _ => "-".into(),
+            },
             c["regime"].as_str().unwrap_or("-"),
             c["threads"],
             opt_size(&c["budget_bytes"]),
@@ -603,19 +832,65 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
             estimate_error(c),
             peak_kind,
             peak.map_or_else(|| "-".into(), human_size),
+            kernel(&r["process"]),
             opt_size(&c["read"]["bytes"]),
         );
     }
-    let broken = guarantees(rows, known);
-    let _ = writeln!(out, "\n## Guarantees\n");
-    let checked = rows.iter().filter(|r| r["kind"] == "cell").count();
+    let (checked, broken) = verdict(rows, known);
     let sweeps = rows.iter().filter(|r| r["kind"] == "sweep").count();
     let _ = writeln!(
         out,
-        "{checked} cell rows and {sweeps} sweeps checked; {} broken, {} of them known.\n",
+        "\n## Guarantees\n\n{} cell rows and {sweeps} sweeps checked; {} broken, {} of them known.\n\n| guarantee | checked | broken | known |\n|---|--:|--:|--:|",
+        cells_checked(rows),
         broken.len(),
         broken.iter().filter(|b| b.known.is_some()).count()
     );
+    for (guarantee, n) in &checked {
+        let of = broken.iter().filter(|b| b.guarantee == *guarantee);
+        let _ = writeln!(
+            out,
+            "| {guarantee} | {n} | {} | {} |",
+            of.clone().count(),
+            of.filter(|b| b.known.is_some()).count()
+        );
+    }
+    let at = rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && r["matrix"]["threshold_regime"].is_string())
+        .count();
+    let other = other_plans(rows);
+    let skipped: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "skipped").collect();
+    let late: Vec<&&Value> = cells.iter().filter(|r| timed_out(r)).collect();
+    let _ = writeln!(
+        out,
+        "\n{} of {at} cells at a threshold ran another plan than the threshold's; {} cells were not run; {} cells timed out, which checks no OOM up to the timeout and nothing else.\n",
+        other.len(),
+        skipped.len(),
+        late.len()
+    );
+    for r in &late {
+        let _ = writeln!(
+            out,
+            "- timed out: {} {} after {:.0} s",
+            cell_key(r),
+            r["role"].as_str().unwrap_or(""),
+            r["process"]["wall_seconds"].as_f64().unwrap_or(0.0)
+        );
+    }
+    for o in &other {
+        let _ = writeln!(out, "- another plan: {o}");
+    }
+    for r in &skipped {
+        let _ = writeln!(
+            out,
+            "- not run: {} {} ({}): {}",
+            cell_key(r),
+            r["role"].as_str().unwrap_or(""),
+            r["matrix"]["threshold"].as_str().unwrap_or("?"),
+            r["why"].as_str().unwrap_or("?")
+        );
+    }
+    let _ = writeln!(out);
     for b in &broken {
         let known = b
             .known
@@ -623,9 +898,13 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
             .map_or_else(String::new, |issue| format!(" (known: {issue})"));
         let _ = writeln!(out, "- **{}**: {}{known}", b.guarantee, b.detail);
     }
+    let beside = rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && r["matrix"]["jobs"].as_u64().unwrap_or(1) > 1)
+        .count();
     let _ = writeln!(
         out,
-        "\n## Regret (chosen plan over the fastest forced plan at the same budget, paired by round)\n\nEach round timed every plan of a cell once, in alternating order. The ratio is the median of the per-round ratios chosen / forced, against the forced plan whose median is largest; the interval is the rank interval of that median, 95% from 6 rounds, else [min, max] at the confidence shown.\n\n| cell | chosen | best | rounds | ratio | interval |\n|---|---|---|--:|--:|---|"
+        "\n## Regret (chosen plan over the fastest forced plan at the same budget, paired by round)\n\nOnly rows of a run with `--jobs 1` are timed: cells that run at once share the cores, the drive and the memory bus. {beside} cell rows ran beside other cells.\n\nEach round timed every plan of a cell once, in alternating order. The ratio is the median of the per-round ratios chosen / forced, against the forced plan whose median is largest; the interval is the rank interval of that median, 95% from 6 rounds, else [min, max] at the confidence shown.\n\n| cell | chosen | best | rounds | ratio | interval |\n|---|---|---|--:|--:|---|"
     );
     for r in regrets(rows) {
         let i = r.interval;
@@ -706,7 +985,29 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Slow drive\n\nPositional reads (a streamed plan's buffered or direct reads) go through the rate limiter. Mapped reads are not slowed: that would take copying the file into anonymous memory, which the budget counts. Instead every run starts with the graph file out of the page cache (the cell closes its map, then `posix_fadvise(DONTNEED)`; `cachestat` or `mincore` checks what is left), so a run that reads the map reads from the drive at the drive's own speed, not at the limit. The last column is the most of the data part that the system still counted in the page cache at the start of a run.\n\n| cell | role | regime | read mode | limit | through the limiter (first round) | page cache at the start (every round) |\n|---|---|---|---|--:|--:|---|"
+        "\n## Cold start\n\nThe kernel charges the page cache of a file, and the index it keeps of it, to the control group that reads the file first, and keeps the index there. So a cell that checks a memory bound reads a private copy of its graph file that no other process maps, and starts each run with it out of the page cache: the cell closes its map, drops the file with `posix_fadvise(DONTNEED)`, checks with `cachestat` or `mincore` what is left, and opens it again (ADR 0030). A grid subset's cells above the smallest budget stay warm, for timing. The last column is the most of the file still cached after eviction, over every round; a cell killed for memory or stopped at its timeout prints no record.\n\n| cell | role | status | cached after eviction |\n|---|---|---|---|"
+    );
+    let mut cold: BTreeMap<(String, &str), Vec<&Value>> = BTreeMap::new();
+    for r in rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && r["matrix"]["cold"] == true)
+    {
+        let role = r["role"].as_str().unwrap_or("");
+        cold.entry((cell_key(r), role)).or_default().push(r);
+    }
+    for ((key, role), runs) in &cold {
+        let state = if runs.iter().any(|r| killed(r)) {
+            "oom"
+        } else if runs.iter().any(|r| timed_out(r)) {
+            "timed out"
+        } else {
+            status(runs[0])
+        };
+        let _ = writeln!(out, "| {key} | {role} | {state} | {} |", page_cache(runs));
+    }
+    let _ = writeln!(
+        out,
+        "\n## Slow drive\n\nPositional reads (a streamed plan's buffered or direct reads) go through the rate limiter. Mapped reads are not slowed: that would take copying the file into anonymous memory, which the budget counts. Instead every run on the slow drive starts cold (above), so a run that reads the map reads from the drive at the drive's own speed, not at the limit.\n\n| cell | role | regime | read mode | limit | through the limiter (first round) |\n|---|---|---|---|--:|--:|"
     );
     let mut slow: BTreeMap<(String, &str), Vec<&Value>> = BTreeMap::new();
     for r in rows.iter().filter(|r| {
@@ -731,11 +1032,10 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
         };
         let _ = writeln!(
             out,
-            "| {key} | {role} | {} | {} | {}/s | {limited} | {} |",
+            "| {key} | {role} | {} | {} | {}/s | {limited} |",
             c["regime"].as_str().unwrap_or("-"),
             c["read_mode"].as_str().unwrap_or("-"),
             opt_size(&c["asked"]["read_rate"]),
-            page_cache(runs),
         );
     }
     out

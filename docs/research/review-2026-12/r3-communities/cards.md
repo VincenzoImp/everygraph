@@ -724,7 +724,7 @@ Floating-point community volumes are made deterministic by sorting updates by
 fixed chunks, seeded per chunk, 8-bit tags, stable counting sort. Speedups 28.7 (geo
 mean) on 64 threads. Their lesson that "16 is enough" did not transfer to our local
 moving: m1-04 finding 1 measured 1.4–2.3× more work with 4–16 sub-rounds
-(`lab/m1-04-det-leiden-scaling/README.md`).
+(`9f0476a5d069:lab/m1-04-det-leiden-scaling/README.md`).
 
 ## guimera-2004-fluctuations
 

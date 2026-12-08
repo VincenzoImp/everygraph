@@ -284,6 +284,9 @@ const TYPES: &[ColumnType] = &[
         precision: 76,
         scale: 18,
     },
+    // Wider than the widest number: the value check reads fewer rows at a time.
+    ColumnType::FixedSizeBinary(33),
+    ColumnType::FixedSizeBinary(64),
     ColumnType::Dictionary(CodeWidth::U8),
     ColumnType::Dictionary(CodeWidth::U16),
     ColumnType::Dictionary(CodeWidth::U32),
@@ -454,7 +457,10 @@ fn generate(ty: ColumnType, rows: usize, seed: u64, nullable: bool) -> Case {
             let w = usize::try_from(w).unwrap();
             let v: Vec<u8> = raw
                 .iter()
-                .flat_map(|r| r.to_le_bytes()[..w].to_vec())
+                .flat_map(|&r| {
+                    let mut rng = SplitMix64::new(r);
+                    (0..w).map(move |_| rng.next_u64() as u8)
+                })
                 .collect();
             let s = v.chunks(w).map(<[u8]>::to_vec).collect();
             (Owned::Bytes(v, w), s, none)
@@ -760,8 +766,8 @@ proptest! {
 
     /// What `verify --deep` reads of every value (`ColumnReader::check_values`) does not
     /// depend on how the rows are cut: in batches of 2^15 rows, read 2^13 rows at a
-    /// time, a column gives the statistics computed here and the digest of the same
-    /// column in batches of 2^10.
+    /// time (fewer for values wider than 32 bytes), a column gives the statistics
+    /// computed here and the digest of the same column in batches of 2^10.
     #[test]
     fn checked_values_do_not_depend_on_batches(
         t in 0..TYPES.len(),
@@ -1714,26 +1720,35 @@ fn each_limit_of_the_writer_is_accepted_and_one_past_it_refused() {
 
 /// A dictionary layout whose string bytes, added up by the reader, would pass 2^64
 /// is refused, not a panic or an inverted range.
+/// A dictionary whose body would reach 2 GiB is refused, by its bytes or by its
+/// strings' offsets alone.
 #[test]
 fn a_dictionary_past_two_gib_is_refused() {
-    let mut b = b"EGCOLLAY".to_vec();
-    b.extend_from_slice(&1u32.to_le_bytes()); // version
-    b.extend_from_slice(&0u32.to_le_bytes()); // flags
-    for x in [0u64, 1, 0, 4330] {
-        b.extend_from_slice(&x.to_le_bytes()); // rows, batch rows, batches, column bytes
+    for (width, strings, string_bytes) in [(8u32, 1u64, u64::MAX - 4099), (32, 1 << 29, 1)] {
+        let mut b = b"EGCOLLAY".to_vec();
+        b.extend_from_slice(&1u32.to_le_bytes()); // version
+        b.extend_from_slice(&0u32.to_le_bytes()); // flags
+        for x in [0u64, 1, 0, 4330] {
+            b.extend_from_slice(&x.to_le_bytes()); // rows, batch rows, batches, column bytes
+        }
+        b.extend_from_slice(&[8, 0, 0, 0]); // dictionary, not nullable
+        for x in [width, 0, 1] {
+            b.extend_from_slice(&x.to_le_bytes()); // code width, parameter 2, name length
+        }
+        b.extend_from_slice(&strings.to_le_bytes());
+        b.extend_from_slice(&string_bytes.to_le_bytes());
+        b.extend_from_slice(b"x\0\0\0\0\0\0\0");
+        b.resize(120, 0);
+        assert!(
+            matches!(
+                ColumnLayout::parse(&b),
+                Err(ColumnError::Invalid(
+                    "the dictionary body would reach 2 GiB"
+                ))
+            ),
+            "{strings} strings of {string_bytes} bytes"
+        );
     }
-    b.extend_from_slice(&[8, 0, 0, 0]); // dictionary, not nullable
-    for x in [8u32, 0, 1] {
-        b.extend_from_slice(&x.to_le_bytes()); // uint8 codes, parameter 2, name length
-    }
-    b.extend_from_slice(&1u64.to_le_bytes()); // strings
-    b.extend_from_slice(&(u64::MAX - 4099).to_le_bytes()); // string bytes
-    b.extend_from_slice(b"x\0\0\0\0\0\0\0");
-    b.resize(120, 0);
-    assert!(matches!(
-        ColumnLayout::parse(&b),
-        Err(ColumnError::Invalid(_))
-    ));
 }
 
 #[test]

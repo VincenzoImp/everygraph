@@ -2,7 +2,8 @@
 
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D26 (and the success criteria of § 6)
-- **Date:** 2026-11-30
+- **Date:** 2026-11-30; the thresholds and the timing subset 2026-12-08; iterations and
+  cells at once 2026-12-08
 
 ## Context
 
@@ -23,6 +24,17 @@ The owner's rule (2026-11-30): no product decision, default or constant rests on
 graphs or on one machine, and there are no numeric targets. A result is judged by the
 guarantees and by a like-for-like comparison with the best known implementation.
 
+**The cost of a grid.** The matrix first measured each graph on a grid: about 8 budgets
+from the sweep and 4 fixed ones, the chosen plan and each regime forced at each budget,
+3 rounds of 3 repetitions, both thread counts, 3 machine shapes. The validation subset
+was about 16,000 processes per shape: 660 for path-1m and 660 for com-orkut alone in
+the first validation pass of 2026-12-08, most of them repetitions and rounds of the same
+plan, and runs on one thread at small budgets. One shape took days. The guarantees do not
+need that grid, and the comparisons need a quiet machine and repetitions, which a
+milestone close does not have. This repository proves the guarantees with targeted
+checks; exhaustive grids and timing belong to a benchmark repository of their own
+(owner and coordinator, 2026-12-08).
+
 ## Decision
 
 **A default, a constant or a planner rule enters the product only after it passes the
@@ -32,7 +44,7 @@ validation matrix.** The matrix has four axes:
 |---|---|
 | Graph families | social and skewed (lj, orkut, twitter-sym, Friendster); web in crawl order (web-google, uk-2005, the WDC 2012 host graph); road (roadNet-CA, europe-osm); a real bipartite graph; citation or DAG (cit-Patents, an OpenAlex extract); natural weights (an OSM extract); Kronecker or R-MAT with swept skew; uniform random; lattice and path; many components with none giant; temporal multigraphs |
 | Sizes | tiny (10^3–10^5 edges), 10^6–10^7, 10^8, 10^9; above 2^27 nodes (path and uniform at 2^29, R-MAT at 2^28–2^29, graph500-30); above 2^32 nodes once u64 ids exist (#114) |
-| Budgets | from the smallest feasible budget to twice the in-memory need: fine steps for estimates (they cost no run), and a few measured points on both sides of every switch of regime, read mode or resident share |
+| Budgets | from the smallest feasible budget to twice the in-memory need: fine steps for estimates (they cost no run); runs only at the planner's thresholds (below) for the guarantees, and on a grid in the timing subset |
 | Machine shapes | this host restricted (threads, `CPUQuota`, `MemoryMax`); a slow drive emulated by a rate limiter in the read path; free GitHub-hosted runners: x86-64 Linux, arm64 Linux, macOS arm64 (16 KiB pages), Windows; the owner's laptop through a probe-and-run script; rented many-core and NUMA servers only with the owner's payment |
 
 **What every cell checks: guarantees.**
@@ -41,9 +53,124 @@ validation matrix.** The matrix has four axes:
   thread count (ADR 0014).
 - Memory estimates are monotone in the budget; a view never needs more than its parent.
 
+**The thresholds.** The guarantees are checked where they can break: at the budgets
+where the planner's choice changes. For each graph, operation, thread cap and machine
+shape, `everygraph-bench matrix sweep` plans the operation at budgets 1% apart, as a
+process limited to each budget would plan it (the limit sets what the page cache can
+keep beside the run, and so the regime), and finds each change of choice to the byte.
+The thresholds are:
+
+- the smallest budget of the chosen plan, and the smallest budget of each regime forced
+  (in memory, mapped, streamed);
+- of each regime the chosen plan changes to, the change on the fewest threads and the
+  change on the most, and the budget where the plan first takes its most threads. Each
+  is found to the byte, also where one thread's step is under the 1% between two points,
+  and carries the plan that starts there; the report counts a cell that ran another plan;
+- at the change into memory on the most threads, the in-memory plan and the regime it
+  changes from, both forced: there a stream's readers have the widest window the planner
+  gives them.
+
+Then one process per cell, each run once:
+
+| Cell | What it proves |
+|---|---|
+| One byte below each smallest budget, chosen and forced | The refusal comes before any work and names exactly that budget: the planner's arithmetic of the smallest budget (P-14) is exact, in every regime |
+| At each threshold | It runs, the operating system's peak within the budget, no OOM, where the budget is tightest: at a smallest budget the plan's estimate is the budget itself, and at a change the new plan's estimate is within one step of it |
+| Each regime forced, once, at its own smallest budget | Each regime runs at the budget where it is tightest, also when the planner would not choose it there |
+| The regime below memory, forced, at the change into memory | The part of a run that grows with the budget (a stream's window, the freed blocks the page backend keeps) at its largest |
+| Each other thread count (threads 1), once, at the largest threshold of the default | The same bits on one thread as on many |
+| A default budget, with another process holding half the limit | The default leaves the other process its memory, and runs |
+
+Every cell's hash is compared with every other of its graph and operation: the same
+bits across budgets, regimes, read modes, thread counts and shapes.
+
+Why that suffices. A run exceeds its budget only where its ledger's peak plus what the
+ledger does not count is above the budget. The ledger never exceeds the budget:
+admission refuses a plan whose estimate does, and the holders reserve in the ledger.
+What the ledger does not count (stacks, allocator overhead, the binary, the small
+allocations that no holder reserves) depends mostly on the threads, the graph and the
+platform. So for a plan whose memory does not grow with the budget, the margin is
+smallest where the estimate is closest to the budget, and that is at a threshold:
+between two thresholds the same plan, of the same regime and threads, runs with more
+budget than it counts. Between the change on the fewest threads and the change on the
+most, the plans of a regime differ only in the thread count, whose part of the estimate
+grows by the same bytes with each thread; both ends run. Two parts of a run do grow with
+the budget: a streamed plan's readers take a window sized from the budget (half of what
+the plan leaves, 4 KiB to 8 MiB a reader, `planner/cost.rs`), and the page backend keeps
+freed blocks in the room the limit leaves. A cell at a threshold runs them at their
+smallest; so the regime that the plan leaves for memory runs, forced, at the change into
+memory, the largest budget at which the planner gives it. On com-orkut PageRank, forced
+streamed on 16 threads (exploratory, the review of pull request 829), the anonymous peak
+less the ledger's grew from 7.4 MB at the threshold to 68–76 MB at 450 MB to 2 GB, and
+was above the plan's estimate by 8–20 MB from 380 MB; the budget held. The other guarantees need no run at all: the sweep checks at every budget it
+plans that the smallest budget fits and one byte less does not (chosen and forced), that
+a plan that fits still fits at a larger budget, that no estimate is above its budget,
+that the bytes read do not grow with the budget, that the plan at each threshold is the
+one it names and one byte below it is not, and that the estimates of two views of the
+graph (half its entries; half its nodes and a quarter of its entries, as masks over the
+open file) need no larger smallest budget and fit wherever their parent's fit. The planner does not
+count a mask's own bitsets today (`everygraph-query` holds them), so the view check is
+of the planner's estimates, not of a view's run.
+
+A process limited to a budget plans with what it holds of the limit at that moment,
+which varies by up to about 800 KiB from one process to the next; so a cell at a change
+of regime can run the plan just below it. The report counts such cells; each still
+checks the guarantees at that budget, each regime runs at its own smallest budget in its
+forced cell, and the change into memory runs both of its plans forced.
+
+**Every cell that checks a memory bound starts cold.** The kernel charges a page of the
+page cache, and the node of the file's index (an xarray) that holds it, to the control
+group that reads the page first. When reclaim drops the page, the node stays there with
+the page's shadow entry; `posix_fadvise(DONTNEED)` frees it. A cell whose file another
+group read first does not hold that charge, and so checks less
+than the promise: on com-friendster PageRank at its smallest budget, a cold run was
+killed and a warm one was not (pull request 846). So on Linux the cells read a private
+copy of their graph file, under the run's work directory, that no other process maps,
+made before the graph's cells and deleted after them. A cell of a `thresholds` subset,
+every cell at a grid's smallest budget and every cell on the slow drive starts cold: it
+drops the file with `posix_fadvise(DONTNEED)` before it opens it, so that it plans as a
+cold process does (the planner reads what is cached), and again before each further run
+with its map closed; each time it checks with `cachestat` or `mincore` that at most 1% of
+the file is still cached. A sweep drops the file before it plans, for the same reason.
+Its record says what was cached; the report counts a cell that did not start cold as a
+broken check. On other systems the file cannot be dropped and the row says `cold: false`.
+
+**Iterations.** A cell of a `thresholds` subset runs PageRank for 2 iterations; a cell
+of a grid subset runs 20, the work that the runner probe timed. The guarantees do not
+need 20. PageRank's holders (its rank arrays, a stream's readers, the graph's indexes)
+are sized by the graph and the plan, not by the count, so a plan's estimate and its
+ledger's peak are the same at 2 and at 20 (exploratory, pull request 856: rmat-20-a450,
+each regime forced on 1 and 16 threads, the same estimates and ledger peaks within
+6 KB; com-orkut, the 9 PageRank cells of `validation` that run: the ledger peaks within
+0.2 MB, the anonymous peaks at 20 iterations from 14.5 MiB below to 3.1 MiB above
+those at 2, as from one process to the next). Two iterations run every stage: the first pass over the
+lists, a second that reads the first one's result, and the result kept and hashed. A
+mapped or streamed run reads its file once per iteration, so 18 more iterations repeat
+the same reads. The count changes the plan's time, and so where the planner's choice
+changes: on rmat-20-a450 the change into memory on 16 threads is at 168,148,993 bytes at
+20 iterations and at 168,210,433 at 2. So the sweep plans with the cells' iterations,
+each row records the count, and a hash is compared with the hashes of the same count.
+
+**Cells at once.** A run is a set of lanes, one per graph and machine shape: its private
+copy, its sweeps and its cells, one process at a time and in order. `tools/matrix.py
+run --jobs N` runs up to N lanes at once. A process starts only when the memory limits
+of the running processes and its own fit in `--limit` (by default the memory free at the
+start less a reserve), so the scopes' limits never add up to more than the machine
+gives: no two processes compete for memory, and each runs as it would alone, under its
+own limit, on its own file. A default cell runs under the whole limit, so it runs with
+no other cell beside it. Two cells of one graph never run at once: one's eviction would
+drop the pages the other reads, and a page one of them read first would be charged to
+its group, not to the other's, which is the check that a cold start makes (above). So a
+graph's sweep comes before its cells, each cell's eviction comes right before its own
+runs, and its copy is made once and deleted after its last cell, as with one cell at a
+time. Cells that run at once share the cores, the drive and the memory bus: their times
+compare nothing, so the report times only the rows of a run with `--jobs 1`, and a grid
+subset runs so. The report does not depend on the order in which the rows were written.
+
 **What every cell records: the operating system's peaks.** The ledger's peak, and beside
 it the process's peak as the operating system counts it: the cgroup's `memory.peak` and
-the anonymous and page-table parts on Linux; the peak resident memory and the peak
+the anonymous and page-table parts on Linux, and the peaks of the kernel's memory, the
+page tables and the reclaimable slab of its scope (`memory.stat`); the peak resident memory and the peak
 footprint on macOS; the peak commit charge on Windows. On macOS and Windows these records
 are the guarantee of promise 2 (ADR 0031).
 
@@ -59,7 +186,9 @@ writable maps are anonymous today, and a future one backed by a file needs its o
 The peak resident memory stays in the record. On macOS it counts the mapped graph's pages,
 and at small budgets it is above the budget by about the size of the graph file (below).
 
-**What every cell records: comparisons, not bars.**
+**What the timing subset records: comparisons, not bars.** Times need a quiet machine
+and repetitions, so they are not part of the guarantee run. The `timing` subset, one
+graph of each main family, runs the grid in a measurement window (docs/WORKER.md § 2):
 - The chosen plan's time against the best measured alternative at the same budget (its
   regret). For the resident share, "always fill the leftover budget" and "never" are
   forced baselines in every streamed cell.
@@ -70,10 +199,17 @@ and at small budgets it is above the budget by about the size of the graph file 
 A large regret, a step or a gap is a finding with an issue and a named cause. It is not a
 failed bar, and it is not quietly accepted.
 
-**Calibration and validation subsets.** Whatever is fitted or chosen from measurements
-(a constant, a rule, a resident share policy) names its calibration subset before the run
-and is checked on the other cells (r11 E3's lesson: shapes fitted on three graphs failed
-out of sample).
+**Calibration, validation and timing subsets.** Whatever is fitted or chosen from
+measurements (a constant, a rule, a resident share policy) names its calibration subset
+before the run and is checked on the other cells (r11 E3's lesson: shapes fitted on three
+graphs failed out of sample). The validation subset checks the guarantees at the
+thresholds on all its graphs with the `host` shape; `laptop` (4 threads, 8 GiB) runs on six
+medium graphs, one of each family, whose every threshold is within its 8 GiB, so the
+thread cap moves every threshold and none is cut; `slow-drive` runs on three graphs, a
+local, a skewed and a social one, whose streamed runs read their data part at the
+limiter's rate in minutes: its memory is the same as `host`'s (the rate changes no
+buffer), so what it adds is the cold start of every cell and the bits through the
+limiter, which a few graphs show.
 
 **Fixed constants.** A segment size, block size, window or grain stays fixed only where
 the result is flat across the matrix. Otherwise it comes from counts of the graph and the
@@ -155,6 +291,17 @@ through the product. Above 2^27 nodes the `scale` subset has run once (explorato
   test, a result file or a command. No issue sets a fixed ratio, size or time as its bar.
 - The 0.1 exit criteria in DESIGN § 6 are the guarantees in every cell of the validation
   subset, plus a recorded like-for-like comparison for every kernel.
+- The validation subset runs at the milestone close and at a release, on every graph:
+  about 4 hours on this host for the `host` shape with `--jobs 8` and every bounded cell
+  cold (an extrapolation from com-orkut, pull request 856: its cells took 1,100 s for
+  each GiB of its file, so about 14 hours one cell at a time for the 46 GiB of the
+  subset's files; a graph's cells run one at a time, so com-friendster and wdc-host-2012,
+  about 3 hours each, set the wall time). The cells on one thread at a smallest budget
+  take most of it: on com-orkut the 3 kcore cells there took 450 s of its 513 s, since a
+  cold run there reads its file again on each pass. The timing subset runs in a measurement window, never at the
+  close (`docs/checks.md`). A process may run `--timeout` seconds, or 900 seconds for
+  each GiB of its graph file when that is longer; one stopped at its timeout is an
+  outcome of its own, which checks no OOM up to then and nothing else.
 - Public numbers stay official runs on an idle machine (docs/WORKER.md § 1), and name their
   graph family, machine shape and the case measured.
 - Slow drives, NUMA and many cores need the owner's hardware or payment (REPORT § 10);
@@ -167,10 +314,15 @@ through the product. Above 2^27 nodes the `scale` subset has run once (explorato
   restricted.
 - A rule passes on every cell of the calibration subset and fails on most of the
   validation subset: the rule is replaced by counts or measured rates, not refitted.
+- A guarantee breaks between two thresholds (in the timing grid, the no-OOM nightly
+  sizes or a user's run) where the thresholds held: the budgets of that kind join the
+  thresholds. An entry whose holder takes the room beside the run (an elastic holder;
+  none today) fills its budget at every budget, so its cells need budgets between the
+  thresholds.
 
 ## Closed by
 
-#417 (the F1 exit: the guarantees in every cell of the validation subset); #711 (`f1-39-ingest-holds-what-it-plans`: no OOM under
+#417 (the F1 exit: the guarantees in every cell of the validation subset); #702 (`f2-41-dictionary-leftovers`: no OOM under
 `MemoryMax` = the budget at every thread count); #566 (`f2-21-cgroup-monitor`: the monitor
 and the peaks of macOS and Windows); #447
 (the resident share's three ways); #451 (the official runs of the paired-round gate and the references).

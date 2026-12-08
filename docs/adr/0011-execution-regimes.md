@@ -8,7 +8,9 @@
   alone; mapped data the page cache can keep counts as in memory; the streamed regime
   gains a read mode chosen from what the operating system states and a resident share
   chosen from rates measured during the run; frontier kernels read active lists; the
-  trigger on #46 fired and is recorded; promise 2's cost sentence is corrected.
+  trigger on #46 fired and is recorded; promise 2's cost sentence is corrected. On
+  2026-12-08, by ADR 0035: a thrashing run is refused; it does not switch to direct
+  streams while it goes (Consequences).
 
 ## Context
 
@@ -115,7 +117,7 @@ the planner now counts the exact bytes of every holder, the intermediate graphs 
 ## Result of #16 (2026-11-25)
 
 FINDINGS § M1-02; idle; Friendster, Leiden, 1 iteration, 16 threads, f64 weights, level 0
-in the D4 compressed store; lab code `lab/m1-02-ooc-leiden`;
+in the D4 compressed store; lab code `9f0476a5d069:lab/m1-02-ooc-leiden`;
 `bench/results/ooc-leiden/20261125T160906Z-e501e2cf5727.jsonl` and
 `…20261125T174959Z-b61036e59740.jsonl` (official, 0 disturbed).
 
@@ -217,8 +219,8 @@ drives, a page cache shared with other programs.
   compute-bound kernels; one read of the data per pass for drive-bound
   kernels unless data stays resident. Promise 2 of DESIGN § 2 says this, with the
   numbers above.
-- Thrashing is refused, and a run switches to direct streams at a pass boundary when
-  the cgroup monitor sees reclaim (#296, #167).
+- Thrashing is refused when the cgroup monitor sees it (#296, #167). A run does not
+  change its regime while it goes (ADR 0035).
 
 - Regime 2 for random access whose working set exceeds the budget: amended by
   [ADR 0029](0029-random-access-under-a-budget.md), accepted 2026-11-26, from #172: an
@@ -242,7 +244,6 @@ drives, a page cache shared with other programs.
 
 ## Closed by
 
-#60 (production out-of-core Leiden) for community detection; #296 (thrash refusal and
-the switch to direct streams); `f1-04-source-seal` for the read modes;
+#60 (production out-of-core Leiden) for community detection; #296 (thrash refusal); `f1-04-source-seal` for the read modes;
 `f2-01-read-mode-residency` and `f2-14-planner-adaptation` for the resident share;
 `f2-15-frontier-out-of-core` for frontier kernels; #525 and ADR 0030 for graphs beyond the four social ones.

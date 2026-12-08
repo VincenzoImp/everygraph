@@ -36,8 +36,8 @@ this order are in `docs/research/review-2026-12/REPORT.md` (§ 6 the target arch
 - **Production systems first, papers second,** as the source of design ideas.
 - **Existing code meets the design first,** before new features build on it. When the
   design changes, old code is reworked, merged or deleted.
-- **Every milestone ends with** a dogfood pass, a cleanup and simplification pass, one
-  official measurement window and a report in `docs/reports/` (`docs/WORKER.md` § 3, CLAUDE.md § 10).
+- **Every milestone ends with** its close issue, done as the steps of `CLAUDE.md` § 10,
+  and a report in `docs/reports/`.
 
 ## Milestones
 
@@ -85,35 +85,85 @@ F1 ─► F2 ─┬─► F3 ─┐
    Research tracks start when their inputs exist
 ```
 
-- F1 runs in lanes, so that two pull requests do not change the same files:
-  - the engine lane, one at a time: the first box of `f1-36-planner-v2-leftovers` (the
-    engine tests split from other crates' figures), then the parts of
-    `f1-39-ingest-holds-what-it-plans` that change a planned figure, then the rest of
-    `f1-36`;
-  - beside it, with no engine change: the rest of `f1-39`, then
-    `f1-33-nightly-no-oom-green`;
-  - the CLI lane, one at a time: `f1-25-cli-python-shared-pieces` ─►
-    `f1-38-size-rounding` ─► `f1-08-cli-planner` ─► `f1-37-explain-preview-gaps`;
-  - beside everything: `f2-28-macos-small-budgets` (F1's exit needs the macOS cells);
-  - the close: `m3-34-test-compile-weight` ─► `m2-18-portability-lint-shared` ─►
-    `f1-12-close`.
-- F2 issues start where F1 does not touch their files. `docs/STATE.md` has the current
-  lanes and what is in flight.
-- The pre-release chain: `f1-39-ingest-holds-what-it-plans` ─► `m2-06-parquet-reader` ─►
-  `f2-06-ingest-product` ─► `f2-98-pre-release`. F2 ends with the pre-release; the `.eg`
-  freeze (`m2-36-format-freeze`) waits for it and is an act of F5.
+- F2 runs in the lanes below. It ends with the pre-release (`f2-98-pre-release`); the
+  `.eg` freeze (`m2-36-format-freeze`) waits for it and is an act of F5.
 - F3 and F4 run side by side: the map hierarchy and the layout do not wait for
   out-of-core Leiden; the showcase and the 0.1 acceptance do.
 - The 0.x threads are independent of each other, except that Scale's node state on disk
   waits for its research track (the fully external form).
 
+## F2's lanes
+
+A lane is a sequence of pull requests on one set of crates, one open at a time
+(`docs/WORKER.md` § 7). `tools/start.sh` gives each crate and each lock of
+`tools/locks.txt` to one owner, so lanes run side by side only on disjoint crates. In
+each lane the issues labelled `correctness` go first. A step that names the crates of
+another lane in brackets waits until that lane has no open pull request, and that lane
+waits for it. A step is one pull request; "with" joins the issues that one pull request
+carries together, and "slices" means one pull request per mechanism. At most about six
+lanes compile at once (`CLAUDE.md` § 6): the correctness heads first.
+
+**The engine lane** (`everygraph-engine`, the `planner` lock). 25 of F2's open issues
+are `area:engine`. Those that change the engine crate pass here, one at a time:
+
+1. `f2-49-refusal-words` [host, cli, `cli-output`]. Correctness; ready now.
+2. `f2-57-reserve-counts-what-the-plan-holds`, after `f2-48`, in three slices: the run's
+   `m` [core]; the build [ingest]; the room for file pages. Correctness.
+3. `f2-13-small-untracked-slopes`: the read window and the view. Correctness.
+4. `f2-30-representations-by-declaration`. The critical path starts here.
+5. `f2-39-one-declaration-per-operation` [kernels, memtest, oracle, determinism, bench].
+6. `f2-07-expose-kernels` [kernels, cli, py].
+7. `m3-32-kernel-memory-bounds`: its planner boxes (the in-lists factor of `Cost::lists`,
+   the accumulator per reduction block, the planner's holders' `least`, the smallest
+   budget at a checkpoint, SSSP's entry).
+8. `f2-44-progress-and-stop-checks` [py, cli]. It opens `f2-21` and so `m3-10`.
+9. `f1-13-ledger-reclaim` with `f2-01-read-mode-residency` [core, `pages`, kernels],
+   after `f2-11`: the reclaimable kind and the resident share that uses it.
+10. `f2-56-queries-and-views-exposed` [query, host, cli, py], after `f2-50`.
+11. `f2-14-planner-adaptation`.
+12. `f2-02-directed-streams` [ingest, kernels].
+13. `m3-30-thrashing-refusal` [io], after `f2-21`.
+14. `f2-31-read-advice` with the box of `f2-58-default-budget-holds` on the memory free
+    beside the run (`planner/request.rs`) [host].
+15. `f2-51-bounds-audited`, after `m3-32`.
+16. The rule changes that `f2-42-planner-evidence` and `f2-58` measure, when one decides
+    a change.
+
+The three engine orders interleave so:
+- **memory**, first: `f2-48` (tools lane) ─► step 2 ─► step 3;
+- **exposure**, next, because it is the critical path to 0.1: steps 4, 5 and 6, then
+  step 10 once `f2-50` has measured;
+- **reads**: `f2-11` early in the kernels lane, then steps 9, 11 and 12, alternating with
+  exposure after step 6, so that F3's out-of-core Leiden (`f2-01`) and Graphalytics
+  (`f2-02`) are not last.
+
+**Beside it, on other crates:**
+
+| Lane | Crates and locks | Steps, in order |
+|---|---|---|
+| Tools and evidence | `tools/`, `everygraph-bench`, `everygraph-memtest`, `memtest-ops` | 1. `f2-48-reports-say-what-ran` (correctness; ready now; engine step 2 waits for it). 2. `f2-18-matrix-extensions`. 3. `m3-10-no-oom-ci`, after `f2-01` and `f2-21` |
+| Determinism and oracle | `everygraph-determinism`, `everygraph-oracle`, `ci-yml` | 1. `m3-11-determinism-ci` (ready now). 2. `f2-17-relations-at-scale` |
+| Kernels | `everygraph-kernels`, `everygraph-community`, `edge-map` | 1. `f2-11-pass-counts` with the kernels' boxes of `m3-32-kernel-memory-bounds` (ready now). 2. `f2-15-frontier-out-of-core` (`risk:high`: its lab arm runs in the queue first). 3. `f2-35-node-array-one-allocation` [core, `pages`], before `f2-26`. 4. `f2-40-frontier-per-level-cost`, `f2-54-connectivity-gaps`, `f2-05-kernel-gaps`: one pull request for each arm that lands. 5. `f2-03-streamed-kcore` with `m4-09-label-propagation` (two kernels on the directed streams), after `f2-02`, `f2-15` and `f2-39`. It pauses for engine steps 5, 6, 9 and 12 |
+| Ingest | `everygraph-ingest` | 1. `f2-52-ingest-buffers-reserved` (correctness; ready now). 2. `f2-41-dictionary-leftovers`. 3. `m2-06-parquet-reader`. 4. `f2-06-ingest-product` [py]. 5. `f2-47-identifier-sketch-per-bin` with `f2-37-signed-ids-leftovers`. 6. `f2-43-parquet-arrow-rest` with `f2-45-bvgraph-import`. 7. `f2-55-property-columns-round-trip` [format] (its edge-type option needs a preview first). 8. `f1-30-ids-mutation-audit`, on the settled crate. It pauses for engine steps 2 and 12 |
+| io, host and command line | `everygraph-io`, `everygraph-host`, `everygraph-cli`, `cli-output` | 1. The result column of `f2-13` [io] (correctness; it does not wait for `f2-57`). 2. `f2-36-written-pages-leftovers` (correctness), after engine step 1. 3. The platform boxes of `f2-58` (the memory query on three runners, `--memory B` under a container limit, the macOS figure) [`ci-yml`]. 4. `f2-21-cgroup-monitor` with `f2-09-unsafe-review` (the monitor's system calls pass its checklist), after `f2-44`. 5. `f2-53-dogfood-friction` (its argument order needs a preview first). It pauses for engine steps 1, 6, 8, 10, 13 and 14 |
+| Core | `everygraph-core`, `pages` | 1. Core's heap of `f2-13` (correctness; ready now). Later core changes ride on engine steps 2 and 9 and kernels step 3 |
+| Format | `everygraph-format`, `eg-format` | 1. The format boxes of `f2-13` (the i686 bound and heap test, the dead code). 2. `m2-14-verify` |
+| Query | `everygraph-query` | `m7-11-stream-list-part` with `m7-08-query-performance` (the single-list decode), after engine steps 10 and 12 |
+| Packages | `everygraph-py` packaging, `ci-yml` | `m6-02-wheels` (ready now) |
+| Documents | none | `f2-46-process-register-and-status` (the register; ready now). `f2-26-architecture-review`, after `f2-39`, `f2-35` and F1's close |
+
+Experiments run in the long-run queue and change code only through the lane that owns
+it: `f2-50-representation-measurements` (before engine step 10), `f2-42` and `f2-58`
+(after `f2-48`), and the forest-26 k-core cells of `f2-40` again on a quiet host. F2 ends
+with `f2-98-pre-release` once its dependencies close, then `f2-99-close`.
+
 ## Critical path to 0.1
 
-The longest chain of open issues that each wait for the one before. It starts after the
-planner's open F1 work (`f1-08-cli-planner`, `f1-36-planner-v2-leftovers`):
+The longest chain of open issues that each wait for the one before. It starts at step 4
+of the engine lane, after the correctness steps that hold the `planner` lock before it:
 
 ```
-f1-07-planner-v2 ─► f2-30-representations-by-declaration
+f2-30-representations-by-declaration
   ─► f2-39-one-declaration-per-operation ─► f2-26-architecture-review
   ─► f4-01-egmap-freeze ─► m5-15-summary-export ─► m5-09-static-export
   ─► f4-04-map-entry-points ─► f4-99-close ─► f5-04-v01-acceptance
@@ -123,9 +173,10 @@ f1-07-planner-v2 ─► f2-30-representations-by-declaration
 Beside it, and needed before the release:
 
 - the pre-release: `f2-39-one-declaration-per-operation` ─► `f2-07-expose-kernels` ─►
-  `f2-98-pre-release` ─► `m2-36-format-freeze` (`.eg`), with the ingest chain above;
+  `f2-98-pre-release` ─► `m2-36-format-freeze` (`.eg`), with the ingest lane's
+  `f2-41-dictionary-leftovers` ─► `m2-06-parquet-reader` ─► `f2-06-ingest-product`;
 - the map: `f4-03-egmap-code-to-spec` ─► `m5-01-layout` ─► `m5-03-tile-builder`;
-- communities: `f1-07-planner-v2` ─► `f2-01-read-mode-residency` ─► `m4-04-ooc-leiden`,
+- communities: `f1-13-ledger-reclaim` ─► `f2-01-read-mode-residency` ─► `m4-04-ooc-leiden`,
   and `f2-07-expose-kernels` ─► `m6-10-communities-python` ─► `f3-99-close`;
 - the command line and the docs: `f4-04-map-entry-points` ─► `m8-12-cli-rest` ─►
   `m8-02-docs-site`;

@@ -139,16 +139,24 @@ enum Cmd {
 enum MatrixCmd {
     /// Plan and run one operation on a graph file; print its record as one JSON line.
     Cell(CellArgs),
-    /// Plan an operation at budgets 1% apart and check the estimates; print one JSON line.
+    /// Plan an operation at budgets 1% apart, check the estimates and find the planner's
+    /// thresholds; print one JSON line.
     Sweep {
         /// The .eg file.
         graph: PathBuf,
         /// The operation.
         #[arg(long, value_enum)]
         op: cell::Op,
+        /// The iterations of PageRank, whatever its change.
+        #[arg(long, value_name = "N", default_value_t = cell::ITERATIONS)]
+        iterations: u32,
         /// The most threads (default: the planner's choice).
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
+        /// Plan each budget as a process whose memory limit is the budget plus this many
+        /// bytes, as tools/matrix.py runs a cell under `MemoryMax`.
+        #[arg(long, value_name = "SLACK")]
+        limited: Option<u64>,
     },
     /// Guarantees per cell, then the regret, step and gap tables, from the rows of
     /// tools/matrix.py. Exit status 1 when a guarantee is broken outside the known list.
@@ -174,6 +182,9 @@ struct CellArgs {
     /// The operation.
     #[arg(long, value_enum)]
     op: cell::Op,
+    /// The iterations of PageRank, whatever its change.
+    #[arg(long, value_name = "N", default_value_t = cell::ITERATIONS)]
+    iterations: u32,
     /// The budget in bytes (default: the planner's default).
     #[arg(long, value_name = "BYTES")]
     memory: Option<u64>,
@@ -189,6 +200,10 @@ struct CellArgs {
     /// The slow drive: a streamed plan reads at most this many bytes per second.
     #[arg(long, value_name = "BYTES")]
     read_rate: Option<u64>,
+    /// Start every run with the graph file out of the page cache (Linux): drop it with
+    /// `posix_fadvise(DONTNEED)`, which a page that another process maps survives.
+    #[arg(long)]
+    cold: bool,
     /// Runs in the process, each timed and hashed.
     #[arg(long, value_name = "N", default_value_t = 1)]
     repetitions: u32,
@@ -1036,16 +1051,24 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
             let record = cell::run(&cell::Cell {
                 graph: a.graph,
                 op: a.op,
+                iterations: a.iterations,
                 memory: a.memory,
                 threads: a.threads,
                 regime: a.regime,
                 read: a.read,
                 read_rate: a.read_rate,
+                cold: a.cold,
                 repetitions: a.repetitions,
             })?;
             out!("{record}");
         }
-        MatrixCmd::Sweep { graph, op, threads } => out!("{}", cell::sweep(&graph, op, threads)?),
+        MatrixCmd::Sweep {
+            graph,
+            op,
+            iterations,
+            threads,
+            limited,
+        } => out!("{}", cell::sweep(&graph, op, iterations, threads, limited)?),
         MatrixCmd::Report {
             files,
             references,

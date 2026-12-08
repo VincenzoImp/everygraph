@@ -1,7 +1,7 @@
 ---
 title: Every written byte of the product is counted, and the written-pages bound has no gaps
 milestone: F2 · Engine on every machine
-labels: type:feature, area:foundations, P2, risk:medium, size:S
+labels: type:feature, area:foundations, P1, risk:medium, size:S, correctness
 ---
 **Goal.** No path of the product writes through the page cache without counting its bytes, and the edge cases of the written-pages bound that PR #606 left are closed.
 
@@ -19,6 +19,9 @@ labels: type:feature, area:foundations, P2, risk:medium, size:S
 **Design.** Route the table export through the counted file writer. Fix the order in `within`. Make the room per root. Treat a non-seekable file as written through (no writeback, count released at once) and change the probe. Name NFS in ADR 0031's list. State the two-piece overshoot in the bound, or fix it if the fix is one lock. Audit the callers of a root's `try_reserve`. Test the cap with a lowered `RLIMIT_NOFILE` in a child process.
 
 **Acceptance criteria**
+- [ ] A sink releases its claim on a file before it closes the file: today it closes first, so an unlinked file's inode can be reused by another sink of the same process while the stale (dev, ino) claim is still held, and the new sink fails with a spurious `ResourceBusy` ("another sink of this process is writing it"); seen 4 times in about 75 runs of io's `all` binary under `cargo test` (review of PR #850). A correctness finding
+- [ ] The EPERM guard of `sys/cache.rs` is reached under a seccomp filter in an unprivileged child (no_new_privs): a test that installs one (the io mutant audit, PR #850)
+- [ ] `persist`'s directory sync survives a power cut (a test that cuts between the rename and the sync); `open_alone` has a hook between the open and the lock; `reopen_direct` is tested on a disk file system that refuses O_DIRECT (the io mutant audit, PR #850)
 - [ ] Calls that write (a stored result, `export`, `save`, `compact`, a materialized view) check P-5's disk checks before any work: their scratch and output upper bounds against the free space of the directories they write, refused with `InsufficientDisk` (exit status 4) naming the directory and the bytes; the plan shows the scratch and output it counts (P-5, P-18; the ingest's own checks are {{#f1-39-ingest-holds-what-it-plans}}'s; moved from {{#f1-36-planner-v2-leftovers}}, 2026-12-06)
 - [ ] The table export's bytes count in the budget: a test writes a table under a small budget and the written-pages count rises and falls
 - [ ] Each item of the Context is fixed with a test, or stated in ADR 0031 with its reason

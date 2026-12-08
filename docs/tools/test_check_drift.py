@@ -29,10 +29,11 @@ class Repo:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
 
-    def errors(self, closes=""):
+    def errors(self, closes="", closed=frozenset({5})):
+        """The findings with GitHub's closed issues `closed`; None checks the tree alone."""
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
-        return check_drift.check(self.root, closes, waiting={}, closed={5})[0]
+        return check_drift.check(self.root, closes, waiting={}, closed=closed)[0]
 
 
 class Drift(unittest.TestCase):
@@ -71,17 +72,26 @@ class Drift(unittest.TestCase):
         self.assertEqual(self.repo.errors(), [])
         self.assertFails("#7 is closed", closes="Fixes a bug.\n\nCloses #7")
 
-    def test_without_gh_the_issue_checks_are_skipped(self):
+    def test_the_tree_mode_reads_no_github_state(self):
+        # An issue that closes on GitHub turns no tree-only run red: the code, the open
+        # issues' line numbers and their citations wait for --github.
         self.repo.write("crates/a/src/y.rs", "// TODO(#5): grow the buffer\n")
+        self.repo.write("plan/issues/b-open.md", "In `x.rs:12`, the loop.\n")
         self.assertFails("#5 is closed")
-        real, check_drift.check_adrs.closed_issues = (check_drift.check_adrs.closed_issues,
-                                                      lambda root: None)
+        self.assertFails("cites a line number")
+        def no_github(root):
+            raise AssertionError("the tree mode asked GitHub")
+        real, check_drift.check_adrs.closed_issues = check_drift.check_adrs.closed_issues, no_github
         try:
             errors, summary = check_drift.check(self.repo.root, waiting={})
+            self.assertEqual(errors, [])
+            self.assertIn("the tree only", summary)
+            # A pull request's own "Closes #N" is part of its diff: it still counts.
+            self.assertEqual(self.repo.errors("Closes #5", closed=None),
+                             ["crates/a/src/y.rs:1: #5 is closed; name the open issue that "
+                              "holds the rest, or remove the reference"])
         finally:
             check_drift.check_adrs.closed_issues = real
-        self.assertEqual(errors, [])
-        self.assertIn("gh offline", summary)
 
     def test_line_number_in_an_open_issue(self):
         for text in ["The loop (`crates/a/src/x.rs` l. 12–14).",
@@ -131,6 +141,36 @@ class Drift(unittest.TestCase):
         self.repo.write(f"{review}/r2/synthesis.md", link("../r1/cards.md#" + absent) + "\n")
         self.assertFails(f"links ../r1/cards.md#{absent}, which is no heading of "
                          f"{review}/r1/cards.md")
+    def test_a_cited_path_or_test_that_history_removed(self):
+        def commit():
+            self.repo.errors()
+            subprocess.run(["git", "-C", str(self.repo.root), "-c", "user.name=t", "-c",
+                            "user.email=t@t", "commit", "-qm", "c"], check=True)
+        old, new = "crates/everygraph-a/src/old.rs", "crates/everygraph-a/src/new.rs"
+        cites = ("See `a/src/old.rs:3`, `old.rs`, `a_test_that_was_renamed()`, `x.rs`,\n"
+                 "`results.txt`, `docs/later.md` and `$DATA/old.rs`.\n")
+        self.repo.write(old, "#[test]\nfn a_test_that_was_renamed() {}\n")
+        self.repo.write("docs/x.md", cites)
+        self.repo.write("plan/issues/a-done.md", f"Was in `{old}`.\n")
+        self.repo.write("lab/p/README.md", f"Was in `{old}`.\n")
+        commit()
+        self.assertEqual(self.repo.errors(), [])
+        (self.repo.root / old).unlink()
+        self.repo.write(new, "#[test]\nfn a_test_with_its_new_name() {}\n")
+        commit()
+        errors = self.repo.errors()
+        for needle in ["docs/x.md:1: cites `a/src/old.rs`, which no longer exists",
+                       "docs/x.md:1: cites `old.rs`, which no longer exists",
+                       "docs/x.md:1: cites the test `a_test_that_was_renamed`"]:
+            self.assertTrue(any(needle in e for e in errors), errors)
+        self.assertEqual(len(errors), 3, errors)
+        # An open issue is checked; a closed one, lab/, a fenced block and a ticked box
+        # are not.
+        self.repo.write("docs/x.md", f"```\ncat {old}\n```\n")
+        self.repo.write("plan/issues/b-open.md", f"- [x] Was in `{old}`.\n- [ ] Move `{old}`.\n")
+        self.assertEqual(self.repo.errors(),
+                         [f"plan/issues/b-open.md:2: cites `{old}`, which no longer exists"])
+
 
 if __name__ == "__main__":
     unittest.main()

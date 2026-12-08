@@ -24,5 +24,6 @@ labels: type:feature, area:engine, P0, risk:medium, size:S
 - [ ] A refusal after releasing still names the smallest budget, and that budget runs
 - [ ] The ledger's existing tests and the memory bound against `Budget::peak` on the oracle corpus hold
 - [ ] Tier-2 review (memory accounting)
+- [ ] When the run alone fits and only the kept copy does not, the call goes on without the copy instead of being refused once (needs `trim_claim` to give back as well as lower) (found by PR #772) (from {{#f1-36-planner-v2-leftovers}}, 2026-12-08)
 
 **Depends on** {{#f0-02-one-node-array}}, {{#f0-06-block-cache}}

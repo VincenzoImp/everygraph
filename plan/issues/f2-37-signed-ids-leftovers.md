@@ -1,5 +1,5 @@
 ---
-title: A user can ask for int64 identifiers, and the plan says why a column is text
+title: A text input says what it holds: int64 identifiers on request, why a column is text, and SNAP's direction
 milestone: F2 · Engine on every machine
 labels: type:feature, area:ingest, P2, risk:low, size:S
 ---
@@ -16,5 +16,6 @@ labels: type:feature, area:ingest, P2, risk:low, size:S
 - [ ] A file whose first negative identifier comes after the sample builds with `ids="int64"`, and without it the refusal names the option
 - [ ] `detected.ids.note` holds the reason; the JSON schema of the plan lists it
 - [ ] The provenance of a signed build names `int64`
+- [ ] A SNAP text file's `# Directed graph` comment sets the direction the user did not give, or the plan says it was ignored (dogfood of the F1 close)
 
-**Depends on** {{#m2-33-signed-integer-ids}}
+**Depends on** nothing.

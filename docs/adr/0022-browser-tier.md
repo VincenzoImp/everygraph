@@ -18,15 +18,15 @@ graphs up to about 100 M edges.
 
 ## Evidence
 
-From the browser experiment (FINDINGS § G; shared machine; `lab/g-wasm/results/`):
+From the browser experiment (FINDINGS § G; shared machine; `9f0476a5d069:lab/g-wasm/results/`):
 - **End to end on lj** (drop file → two-pass CSR → PageRank → components): about 3 s in
   Chromium, threaded build (two-pass ingest 2.2–2.8 s plus PageRank 0.62–0.83 s,
-  `lab/g-wasm/results/chromium.jsonl`) against about 1.3 s native at 32 threads
-  (0.97 s ingest, 0.32 s PageRank, 0.03 s components; `lab/g-wasm/results/native.jsonl`).
+  `9f0476a5d069:lab/g-wasm/results/chromium.jsonl`) against about 1.3 s native at 32 threads
+  (0.97 s ingest, 0.32 s PageRank, 0.03 s components; `9f0476a5d069:lab/g-wasm/results/native.jsonl`).
 - **PageRank, 20 iterations, lj**: native 0.33 s (32 threads); Chromium threaded 0.52 s
   (16 threads), 0.44 s with the optimizing tier forced.
 - **Ceiling**: 265 M undirected edges built and analysed in Chromium at 16 threads
-  (`lab/g-wasm/results/ceiling.jsonl`); 4 GiB of memory and no allocation above 2 GiB.
+  (`9f0476a5d069:lab/g-wasm/results/ceiling.jsonl`); 4 GiB of memory and no allocation above 2 GiB.
   "10–50 M in seconds, ~100 M defensible" is the experiment's judgment from these runs.
 - **Traps**: a kernel run as one long call stays in V8's baseline tier (4.6× slower on lj
   in the measured case, ADR 0012); memory64 is ~3× slower and absent from Safari; threads

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Mutation testing with cargo-mutants (CONTRIBUTING.md, "Mutation testing"),
-# as CI runs it. The options shared by every run are in .cargo/mutants.toml.
+# Mutation testing with cargo-mutants (CONTRIBUTING.md, "Mutation testing"), on this host
+# (docs/checks.md, "Mutation testing"). The options shared by every run are in
+# .cargo/mutants.toml.
 #
 #   tools/mutants.sh diff BASE             write the product-code diff since BASE to
 #                                          target/mutants/pr.diff; print its mutant count
@@ -13,10 +14,8 @@
 #                                          rewritten test still kills its file's mutants
 #   tools/mutants.sh report [TITLE]        Markdown summary of the last run, for a PR
 #
-# Each run tests only the mutated crate's own tests. Under CI (CI=true) it mutates the
-# checkout in place, so that the cached target directory is used; elsewhere it works on
-# a copy. Exit status of `pr` and `crate`: that of cargo-mutants (2: missed mutants,
-# 3: timeouts; CONTRIBUTING.md says which a job treats as failures).
+# Each run tests only the mutated crate's own tests, on a copy of the checkout. Exit
+# status of `pr` and `crate`: that of cargo-mutants (2: missed mutants, 3: timeouts).
 
 set -euo pipefail
 
@@ -37,22 +36,20 @@ scope=(
     crates/everygraph-query/src/
 )
 
-# Off CI, a run holds the host lock's class `long` (tools/host_lock.sh) and runs on that
+# A run holds the host lock's class `long` (tools/host_lock.sh) and runs on that
 # class's half of the cores: mutant runs take turns, and a gate on the other half goes on
 # beside them (two runs at once drove the load to 100 on 32 threads and slowed both).
 mutants() {
-    local place=()
-    [ "${CI:-}" = true ] && place=(--in-place)
     mkdir -p "$work"
-    if [ "${CI:-}" != true ] && command -v flock >/dev/null; then
+    if command -v flock >/dev/null; then
         # shellcheck source=tools/host_lock.sh
         . "$root/tools/host_lock.sh"
         host_pin long
         take_host_lock long "[mutants] $mode" "tools/mutants.sh $mode" || exit 75
     fi
-    # Off CI, each mutant's tests get a share of the half: N mutants at once, each running
-    # tests on every core, drove the load to 200 on 32 threads.
-    if [ "${CI:-}" != true ] && [ -z "${RUST_TEST_THREADS:-}" ]; then
+    # Each mutant's tests get a share of the half: N mutants at once, each running tests
+    # on every core, drove the load to 200 on 32 threads.
+    if [ -z "${RUST_TEST_THREADS:-}" ]; then
         local jobs=1 prev=""
         for a in "$@"; do
             case "$prev" in -j|--jobs) jobs=$a ;; esac
@@ -62,7 +59,7 @@ mutants() {
         local share=$(( $(nproc) / jobs )); [ "$share" -ge 1 ] || share=1
         export RUST_TEST_THREADS=$share NEXTEST_TEST_THREADS=$share
     fi
-    (cd "$root" && cargo mutants "${place[@]}" --output "$work" "$@") 8>&-
+    (cd "$root" && cargo mutants --output "$work" "$@") 8>&-
 }
 
 count() {
@@ -123,7 +120,7 @@ case "$mode" in
         fi
         ;;
     *)
-        sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+        sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//' >&2
         exit 2
         ;;
 esac

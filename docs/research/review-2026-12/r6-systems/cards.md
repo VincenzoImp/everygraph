@@ -1637,10 +1637,10 @@ persistent storage, with Python, Rust, Node.js, Java and WASM bindings.
     matches), or else from a scan of storage into an in-memory CSR (gds_csr_bridge.cpp:
     1-120). `GDS_PAGE_RANK` is undirected only and accepts `maxIterations` but ignores it
     (gds_registry.cpp:56-66).
-- *Why the extension failed to load in lab/f2-python.* Our lab note says the 0.22.3
+- *Why the extension failed to load in 9f0476a5d069:lab/f2-python.* Our lab note says the 0.22.3
   extension "needs libnetworkit.so from a patched NetworKit (undefined symbol
   NetworKit::ParallelCoreDecomposition with pip networkit 11.2/11.3)"
-  (lab/f2-python/scripts/engines/eng_ladybug.py:52-54). The code confirms the cause: the
+  (9f0476a5d069:lab/f2-python/scripts/engines/eng_ladybug.py:52-54). The code confirms the cause: the
   extension links the Icebug fork of NetworKit, not upstream NetworKit (CMakeLists.txt
   of algo; download_icebug.cmake, ICEBUG_VERSION 13.6), and Icebug in turn needs
   `libarrow.so.2600` (Arrow 26). v0.23.0 has the fix "pin conda libarrow to 25.x to

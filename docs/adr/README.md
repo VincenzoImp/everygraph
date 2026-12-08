@@ -7,7 +7,7 @@ overturned, so they are not brought back by accident.
 ADRs from 0026 on record a decision that is not one of D1…D25, such as the wording of a
 product promise in `docs/DESIGN.md` § 2; their header names what they decide (a promise,
 a decision row or a section) instead of `DN`. ADRs 0030–0033 are the rows D26–D29 of
-`docs/DESIGN.md` § 4; ADR 0034 records the array type of D2.
+`docs/DESIGN.md` § 4; ADR 0034 records the array type of D2; ADR 0035 is row D30.
 
 A decision changes only through a new or amended ADR, with `docs/DESIGN.md` updated in the
 same pull request and the change noted in `docs/STATE.md` (`CLAUDE.md` § 5). Implementing
@@ -32,7 +32,7 @@ count, the numeric precision where it matters, and the machine state:
 - **idle** — the idle-machine re-runs of 2026-11-24 (FINDINGS "Idle-machine re-runs"):
   `79446ebc88b2:lab/b1-core/results/bench/`; `lab/b2-leiden/results/scaling/`, `…/quality/`,
   `…/hier/` and `…/refs/` with their whole-machine tables in
-  `lab/b2-leiden/results/summary.txt`; and `lab/a-baselines/results/`;
+  `lab/b2-leiden/results/summary.txt`; and `9f0476a5d069:lab/a-baselines/results/`;
 - **shared** — every other lab number, taken while up to eight experiments ran at once
   (load average 10–45; ±30% typical). Sizes, hashes and modularity are not affected by
   load; timings are.
@@ -99,15 +99,16 @@ A measurable condition.
 | [0023](0023-licence-and-open-specs.md) | Apache-2.0 OR MIT; published format specs | accepted | — |
 | [0024](0024-visual-system.md) | One visual system, Vernier | accepted | — |
 | [0025](0025-user-facing-choices.md) | User-facing choices live in `design/DECISIONS.md` | accepted | — |
-| [0026](0026-ingest-rate-and-the-drive.md) | Promise 1's ingest rate, and the drive's sustained write rate | accepted, partly validated | #711 |
+| [0026](0026-ingest-rate-and-the-drive.md) | Promise 1's ingest rate, and the drive's sustained write rate | accepted, partly validated | #836 |
 | [0027](0027-single-file-builds.md) | A graph is one file in every state; builds in progress use the job's scratch | accepted | — |
 | [0028](0028-pairs-and-events.md) | Pairs in the adjacency, events beside it (amends 0009; rules for appends; identity chain and stable edge ids) | accepted, partly validated | #439, #94, #111 |
 | [0029](0029-random-access-under-a-budget.md) | Random access under a budget: per-phase advice, not plain mmap (amends 0011, regime 2) | accepted, partly validated | #60 |
-| [0030](0030-validation-matrix.md) | Every graph, every machine: the validation matrix | accepted, partly validated | #417, #711, #566, #447, #451 |
+| [0030](0030-validation-matrix.md) | Every graph, every machine: the validation matrix | accepted, partly validated | #417, #702, #566, #447, #451 |
 | [0031](0031-planner-v2.md) | The planner: exact memory, the obvious choice, adaptation from measured rates; what promise 2 bounds | accepted, partly validated | #53, `f2-33-written-pages-bounded`, #296 |
 | [0032](0032-operation-registry.md) | The operation registry and the engine crate | accepted, partly validated | #54 |
 | [0033](0033-result-model.md) | The result model | accepted, partly validated | #273 |
 | [0034](0034-per-node-array.md) | One per-node array type, with placement | accepted, partly validated | #114, #22 |
+| [0035](0035-what-the-budget-covers.md) | What the budget covers: exact inside, bounded outside, watched, and where it is verified (amends 0031 and 0011) | accepted, partly validated | `f2-57-reserve-counts-what-the-plan-holds`, #832, #566, #719, #296 |
 
 `docs/tools/check_adrs.py` checks that this index, the ADR files and the decision table of
 `docs/DESIGN.md` agree, that each ADR has the required sections and a known status, that

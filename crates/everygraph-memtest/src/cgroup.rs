@@ -450,7 +450,10 @@ fn flat(path: &Path) -> BTreeMap<String, u64> {
         .collect()
 }
 
-fn stat(group: &Path) -> BTreeMap<String, u64> {
+/// The figures of `memory.stat` of the control group at `group`; none when it cannot be
+/// read.
+#[must_use]
+pub fn stat(group: &Path) -> BTreeMap<String, u64> {
     flat(&group.join("memory.stat"))
 }
 

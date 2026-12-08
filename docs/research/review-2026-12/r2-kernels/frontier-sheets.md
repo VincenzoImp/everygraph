@@ -11,9 +11,9 @@ DDR5, 2 × 32 MB L3), 16 threads unless stated:
   heap, median of 6 processes × median of 5 runs, generic flags, pinned to 16 cores.
   Medians recomputed from the file for this review.
 - E = `bench/results/edge-map/20261127T062155Z-3b3befb5cf63.jsonl` (orkut, best of 5).
-- C = `bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl` and
+- C = `9f0476a5d069:bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl` and
   `…20261127T064455Z-3b3befb5cf63.jsonl` (lj, orkut, twitter-sym, Friendster; best of 5).
-- S = `bench/results/scc/20261127T005526Z-2510b9c16c0a.jsonl` (twitter-dir, roadnet-ca).
+- S = `9f0476a5d069:bench/results/scc/20261127T005526Z-2510b9c16c0a.jsonl` (twitter-dir, roadnet-ca).
 - X = `bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl` (Friendster).
 
 R uses the median of 5 runs per process and E/C use the best of 5: their numbers are not

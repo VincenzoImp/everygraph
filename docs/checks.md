@@ -7,20 +7,66 @@ local checks, each with its CI job.
 ## When each check runs
 
 Each check runs as rarely as its cost allows, and first on this host, where it is fast.
-GitHub runs what the host lacks (macOS, Windows, Linux aarch64, a clean runner) and the
-scheduled runs; nothing waits on it.
+A gate is red only for its diff: a check that reads state outside the tree (which issues
+are closed on GitHub) runs where that state changes, not in a gate. GitHub runs what the
+host lacks (macOS, Windows, Linux aarch64, a clean runner) and the scheduled runs;
+nothing waits on it. This table is the one list of when each check runs; the rest of this
+page says how.
 
-| Phase | What runs | Where |
+| When | What | Where |
 |---|---|---|
-| Every push | `tools/gate.sh fast`: format, lints, the Windows-target clippy, the nested crates, the host-path check | The author's worktree; the `pre-push` hook of `tools/hooks` |
-| Before a pull request | `tools/gate.sh changed`: at tier `pr`, the tests of the packages the branch changes and of those that depend on them. The oracle (`tools/gate.sh merge --only oracle`) when kernels, the engine or memory accounting change. For a test change, `docs/WORKER.md` § 5 | The author's worktree |
-| Every merge batch | `tools/gate.sh merge` on the merge result, with `--oracle` when the batch changes `crates/` | `tools/merge.sh`, in the kept merge worktree |
-| Long-run queue, any hour | Queued by the coordinator: the no-OOM nightly sizes; fuzzing of one target; mutants (the diff since the last run, or every mutant of one crate); `tools/gate.sh full --miri`; the tests at tier `release` | `tools/longrun.sh`, one job at a time, beside the gates |
-| GitHub, each push to `dev` | `ci.yml`: lint; the gate's Linux lanes on clean runners; the platforms (macOS, Windows, Linux aarch64), each with the read modes; Miri and TSan only when the push changes `unsafe` code or what it relies on; the paired-round performance gate (`gate.yml`). `docs.yml` on each push to `dev` and each pull request | GitHub-hosted runners |
-| GitHub, nightly | `ci.yml`: the no-OOM nightly sizes, and every job when `dev`'s commit has no passing push run (else lint only); `determinism.yml`: the full grid and Miri over many schedules; `fuzz.yml`: an hour per target, the canary, Miri on a corpus; `mutants.yml`: the lines `dev` changed since the last night | GitHub-hosted runners |
-| GitHub, weekly | `ci.yml`: every job, Miri and TSan included; `matrix.yml`: the validation matrix's runner subset | GitHub-hosted runners |
-| Milestone close | Everything: `tools/gate.sh full --miri --oracle`; the validation matrix on this host and on the runners; every mutant of every product crate; line coverage per crate (`cargo llvm-cov nextest --profile coverage`); the dogfood pass (`docs/WORKER.md` § 3) | This host and GitHub |
-| Release | Everything on the tagged commit, the double-build check (`reproducible.yml`) and the wheels. The release workflow is not built yet (`plan/issues/m8-08-release.md`) | GitHub |
+| Every push | `gate.sh fast` | Worktree |
+| Before a pull request | `gate.sh changed`, with the oracle's seeded half when the change reaches it; the oracle's corpus half when a result can change | Worktree |
+| Each tick, one batch | `gate.sh merge`, with each half of the oracle that the batch reaches | Host |
+| Daily, queue | `mutants diff last`; the oracle's seeded half; the nightly sizes after a memory, planner or ingest merge | Host |
+| Each push to `dev` | Lint, tests, the three platforms; Miri and TSan when an `unsafe` module changes | GitHub |
+| Nightly | Fuzz 1 h a target; the determinism grid; the no-OOM sizes; the performance gate | GitHub |
+| Weekly | Matrix `validation` on `host`; the tests at tier `release`; the matrix's runner subset; every CI job, Miri and TSan included; the fuzz canary and the Miri corpus | Host, then GitHub |
+| Milestone close | The steps of `CLAUDE.md` § 10 | Host |
+| Release | Everything on the tag; the double build; the wheels | GitHub |
+
+- **Every push.** `tools/gate.sh fast`: format, lints, the Windows-target clippy, the
+  nested crates, the host-path check. The `pre-push` hook of `tools/hooks` runs it; the
+  `pre-commit` hook runs the plan and document checks of the tree on a commit that
+  changes `plan/` or `docs/`.
+- **Before a pull request.** `tools/gate.sh changed`: at tier `pr`, the tests of the
+  packages the branch changes and of those that depend on them, and the oracle's seeded
+  half when the change reaches it (next row). The oracle's corpus half (`tools/gate.sh
+  merge --only oracle-corpus`) when the change reaches it. For a test change,
+  `docs/WORKER.md` § 5.
+- **Each tick.** `tools/merge.sh` runs `tools/gate.sh merge` on the merge result of one
+  batch, in the kept merge worktree, with `--oracle` (the corpus half, 5 to 6 minutes) and
+  `--seeded` (the seeded half, about 200 s) for each half the batch reaches:
+  `tools/changed_crates.py --oracle` names a half when a changed file is in a package that
+  its run of `oracle/run-ci.sh` builds or tests, in a workspace package those depend on
+  (from `cargo metadata`), or in `Cargo.lock`, `Cargo.toml`, `datasets/` or `oracle/`. The
+  corpus half then follows most product crates (io, ingest, fixtures, bench and host
+  included); the seeded half, the oracle itself. Then the coordinator's record step (`CLAUDE.md`
+  § 2) runs, after it closes issues, the document checks of GitHub's state:
+  `docs/tools/check_adrs.py --github` and `docs/tools/check_drift.py --github` (a closed
+  issue still cited; the line numbers and citations of the open issues). `plan/publish.py`
+  runs both, and fails while a closed issue has an open box. Every gate, `docs.yml` and
+  the hooks run these two scripts on the tree alone.
+- **Daily and weekly, in the queue.** The jobs and when each is due are in "The
+  long-run queue and the host lock" below; `plan/status.py` shows which is due.
+- **Each push to `dev`.** `ci.yml`: lint; the gate's Linux lanes on clean runners, the
+  oracle's two halves included; the platforms (macOS, Windows, Linux aarch64), each with
+  the read modes; Miri and TSan only when the push changes an `unsafe` module, the safe
+  code its SAFETY comments rely on, what the Miri and TSan steps run, or what they run
+  with (`UNSAFE_PATHS`, "CI" below). `docs.yml` on each push to `dev` and each pull request.
+- **Nightly.** `fuzz.yml`: an hour a target, the new inputs that add coverage kept;
+  `determinism.yml`: the full grid and Miri over many schedules; `ci.yml`: the no-OOM
+  nightly sizes, the performance gate (`gate.yml`: paired rounds of `dev` against the
+  last commit it passed, so that no batch goes ungated), and every job when `dev`'s commit has no passing push run (else lint only).
+- **Weekly.** On this host, in the queue: `matrix validation --shapes host --limit 32G`
+  and `tier release` (the workspace's tests at their largest sizes). On GitHub: every job
+  of `ci.yml`, Miri and TSan included, which runs every step of `tools/gate.sh full
+  --miri` (`tools/gate.sh list` names each step's job); `matrix.yml`, the validation
+  matrix's runner subset; `fuzz.yml`'s canary and the Miri run on the `adjacency` corpus.
+- **Milestone close.** The steps of `CLAUDE.md` § 10.
+- **Release.** Everything on the tagged commit, the validation matrix's `validation`
+  subset, the double-build check (`reproducible.yml`) and the wheels. The release
+  workflow is not built yet (`plan/issues/m8-08-release.md`).
 
 A branch goes to GitHub (`gh workflow run ci.yml --ref BRANCH`) only for what this host
 cannot run; `-f only=GROUP` runs one group of jobs (`platforms`, `linux`, `sanitizers`,
@@ -34,6 +80,42 @@ appends a job, `start` starts the runner unless one runs, `list` shows the runni
 the queue and the last results. Its header lists the jobs, the memory and time limits of
 a job, and the line each job writes to `results.txt`. A job that finds nothing to
 run counts as not run.
+
+The queue keeps what only this host can do, so that a defect is seen within a day or a
+week of its merge, not at the milestone close. The coordinator queues at each tick what
+`plan/status.py` shows as due:
+
+- `mutants diff last`, daily when product code merged since the last one: the mutants of
+  what merged since then. With no earlier run on `dev`, queue `mutants diff COMMIT` once.
+- `gate merge --only oracle-seeded`, the oracle's seeded half (about 200 s), daily when
+  product code or `oracle/` changed since the last one.
+- `sizes`, the no-OOM nightly sizes, after a merge that changes memory accounting, the
+  planner or ingest (`SIZES_PATHS` in `plan/status.py`). GitHub runs them every night.
+- `matrix validation --shapes host --limit 32G`, the whole subset, weekly: about 17
+  hours on this host (an extrapolation from com-orkut and twitter-2010 cold, PR 847), so
+  it is queued in parts that each fit the queue's 12-hour job limit, by `--only GRAPH…`
+  (com-friendster and wdc-host-2012 take about 3 hours each). After a merge that changes
+  the planner, memory accounting or a kernel of an operation the subset runs: `matrix
+  validation --shapes host --limit 32G --ops OP…`, the operations the change reaches
+  (every one for the planner or memory accounting), and `--only GRAPH…` when the change
+  concerns one kind of graph (weighted, directed). One queued job covers every merge
+  before it starts: no second one is queued while one waits.
+- `tier release`, weekly.
+- At a milestone close, the jobs of `CLAUDE.md` § 10, steps 7 and 8.
+
+Fuzzing is not queued: `fuzz.yml` fuzzes every target an hour a night. The job `fuzz`
+stays only to reproduce a find of that run.
+
+A missed mutant or a broken guarantee fails its job and becomes a box that day (a broken
+guarantee is a correctness box, `CLAUDE.md` § 2). The matrix rows stay under the queue's
+`matrix/`. A matrix job
+runs on the half of the cores of the class `long`, so the shape `host` has that half's
+threads there.
+
+The matrix's options (`bench/README.md`, "The validation matrix"): `--limit` is the
+memory of the cells that run at once, together; `--jobs N` runs the cells of up to N
+graphs at once within it, and a grid subset (timed) runs with `--jobs 1`. A thresholds
+subset (`validation`) runs PageRank for 2 iterations, a grid subset for 20.
 
 The host lock (`tools/host_lock.sh`) has two classes, each a lock of its own on its own
 half of the cores: `gate` (the test steps of `tools/gate.sh merge`, `full` and `changed`,
@@ -134,7 +216,7 @@ cargo-mutants changes the code one small step at a time (a `+` becomes a `-`, a 
 returns a default) and runs the tests: a mutant that no test fails on is a test gap. It is
 pinned to version 27.1.0 (`cargo install cargo-mutants --version 27.1.0 --locked`), with
 cargo-nextest as the test runner. `.cargo/mutants.toml` holds the options every run
-shares; `tools/mutants.sh` runs what CI runs:
+shares; `tools/mutants.sh` runs them, on this host only:
 
 ```sh
 tools/mutants.sh diff origin/dev      # the product-code diff of your branch, and its mutant count
@@ -157,14 +239,18 @@ kernel bugs that the oracle and its metamorphic relations exist to catch.
 
 What is mutated:
 
-- **Nightly** (`mutants.yml`), the lines `dev` changed since the last nightly run in
-  the product code of `tools/mutants.sh` (`everygraph-kernels`, `-engine`, `-format`,
-  `-ingest`, `-community`, `-query`, and the core's `memory` module). Diff-only mutants
-  keep a run to the changed code, most of them useful (Petrović et al., TSE'21).
-- **In the long-run queue and at each milestone close**, every mutant of each product
-  crate, on this host (`tools/mutants.sh crate CRATE`, one run at a time). The report
-  lists the missed mutants per crate, each killed by a new test or explained. A whole run
-  is thousands of mutants, too many for a hosted job; `mutants.yml` has no mode for it.
+- **Each day, in the long-run queue** (`mutants diff last`, "The long-run queue and the
+  host lock"), the lines
+  `dev` changed since the last such run in the product code of `tools/mutants.sh`
+  (`everygraph-kernels`, `-engine`, `-format`, `-ingest`, `-community`, `-query`, and the
+  core's `memory` module). Diff-only mutants keep a run to the changed code, most of them
+  useful (Petrović et al., TSE'21). No hosted workflow runs mutants: a runner takes 2 to 3
+  times as long, and the same mutants run here.
+- **At each milestone close**, the whole-crate runs of `CLAUDE.md` § 10, step 8
+  (`tools/mutants.sh crate CRATE`). The kernels, community and query crates get no
+  whole-crate run: their faults are mostly the changed algorithms and overflows
+  that no mutant stands for, and the oracle checks them (its corpus at each merge that
+  reaches them, its seeded bugs daily).
 - **Capacity arithmetic is kept.** cargo-mutants skips the arguments of `with_capacity`
   by default, as Google treats capacity arithmetic as arid. Here a wrong capacity breaks
   the memory promise, so `skip_calls_defaults = false`. Only a test that compares the
@@ -187,32 +273,39 @@ Each workflow says in its header comment when it runs and what its jobs do; each
 `name:` says its concern. `tools/gate.sh list` names the CI job of each local step.
 
 **A failed run on `dev` opens an issue.** Every workflow that runs on `dev` (`ci.yml`,
-which calls `gate.yml`, `docs.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`,
-`mutants.yml`) ends with a job `issue`, which runs only when another job of the run
-failed and the run was scheduled, started by hand on `dev`, or (`ci.yml`, `docs.yml`) a
-push (never on a pull request or a branch). It calls `.github/actions/report-failure`: for each failed job, the open issue
+which calls `gate.yml`, `docs.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`) ends
+with a job `issue`, which runs only when another job of the run failed and the run was scheduled, started by hand on `dev`, or (`ci.yml`, `docs.yml`) a
+push (never on a pull request or a branch). `ci.yml` reports its lint and Linux jobs
+(`issue-linux`) and its sanitizer jobs (`issue-sanitizers`) as soon as each group ends,
+and the rest from `issue`, so that a fast failure does not wait for the platforms. Each
+calls `.github/actions/report-failure`: for each failed job, the open issue
 titled "WORKFLOW: JOB failed" gets a comment with the run, the commit and the failing
 input; when none is open, a new one is opened with the same. The failing input is the
 commits since `main` and the failed no-OOM records (`ci.yml`), the inputs that crashed
-(`fuzz.yml`), the missed mutants (`mutants.yml`), or the matrix cells broken outside the
-known list (`matrix.yml`). Close the issue with the fix. When the next run is green and the cause needs more than
+(`fuzz.yml`), or the matrix cells broken outside the known list (`matrix.yml`). Close the issue with the fix. When the next run is green and the cause needs more than
 a small fix (a flaky test, a figure of one platform), close it with a comment that names
-the box that holds the cause. The next failure opens a new one. Only the `issue` job gets `issues: write`.
+the box that holds the cause. The next failure opens a new one. Only the reporting jobs get `issues: write`.
 
 The job `plan` of `ci.yml` decides which jobs a run starts ("When each check runs"; the
 header of `ci.yml` has the details). A merged commit gets every job but Miri and TSan in
 the first push run that starts after it. Miri and TSan run on a push when it changes a
-module that allows `unsafe` (`python3 docs/tools/check_drift.py --unsafe`), the safe code
-that its `unsafe` blocks rely on, the tests they run, or what they run with
-(`UNSAFE_PATHS` in `ci.yml`); and every Sunday. Every job waits for lint to pass: a lint
-error fails one cheap job, not every job of every platform.
+module that allows `unsafe` (`python3 docs/tools/check_drift.py --unsafe`, and the rest
+of a module that is a directory), the safe code that its SAFETY comments rely on (`par.rs`
+for the core's `node_array/fill.rs`, io's `claim.rs` and `mmap.rs` for the file maps of
+`sys/`), the code and tests that the Miri and TSan steps run (the kernels' unit tests,
+Leiden's shared state, memtest's readers), or what they run with (`UNSAFE_PATHS` in
+`ci.yml`); every job runs every Sunday. A SAFETY comment that comes to rely on another
+module, or a Miri or TSan step that comes to run other code, adds it to `UNSAFE_PATHS` in
+the same pull request. The performance gate (`gate.yml`) runs in the nightly and weekly
+runs, `dev` against the last commit it passed, not on each push. Every job waits for lint to pass: a lint error fails one cheap job, not
+every job of every platform.
 
 The caches (`Swatinem/rust-cache`, sccache's entries in the GitHub Actions cache
 (`SCCACHE_GHA_RW_MODE`), and `astral-sh/setup-uv`'s cache of the oracle's Python
 packages) are written by runs on `dev` and read by every branch. The jobs that need more
-than `contents: read` (`CONTRIBUTING.md`, "CI"): the jobs `plan` of `ci.yml` and of
-`mutants.yml` read Actions runs; each `issue` job reads Actions runs and writes issues;
-the docs check reads issues; the fuzz `corpus` job pushes its branch.
+than `contents: read` (`CONTRIBUTING.md`, "CI"): the job `plan` of `ci.yml` reads
+Actions runs; each `issue` job reads Actions runs and writes issues; the fuzz `corpus` job
+pushes its branch.
 
 What the checks of the checks in `tools/gate.sh` are for:
 

@@ -592,6 +592,18 @@ mod tests {
                 ],
                 Some((8, 4)),
             ),
+            // From 2^62 bytes on, a value is cgroup v1's "unlimited".
+            (
+                "cgroup v1, unlimited",
+                vec![
+                    ("proc/self/cgroup", "7:memory:/job\n".into()),
+                    (
+                        "cgroup/memory/job/memory.limit_in_bytes",
+                        format!("{}\n", 1_u64 << 62),
+                    ),
+                ],
+                None,
+            ),
         ];
         for (name, files, expected) in cases {
             let root = Root::new();
@@ -646,6 +658,13 @@ mod tests {
         let error = root.probe().unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("memory.max"), "{error}");
+
+        // A file that is not text is an error too, not a missing file.
+        let root = Root::new();
+        root.write("proc/self/cgroup", "0::/a\n");
+        root.write("cgroup/a/memory.max", "");
+        fs::write(root.0.join("cgroup/a/memory.max"), [0xff, b'\n']).unwrap();
+        assert_eq!(root.probe().unwrap_err().kind(), io::ErrorKind::InvalidData);
 
         let root = Root::new();
         root.write("proc/meminfo", "MemTotal: 100 kB\n");

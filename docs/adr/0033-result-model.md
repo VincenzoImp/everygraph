@@ -7,7 +7,7 @@
 ## Context
 
 At 8c2e8cdd a result is one per-node column: `Column` is `U32`, `F64` or `F32`
-(`crates/everygraph-kernels/src/run.rs`), one stored column per result, and one `VERSION`
+(in `everygraph-kernels`), one stored column per result, and one `VERSION`
 constant covers every operation. It cannot hold a scalar, a table of pairs, a hierarchy
 or a top-k list, so each operation that needs one invents its own shape, and an upgrade
 of one algorithm changes the cache key of all (r11 § 3.1 fact 9, code read). The `.eg`

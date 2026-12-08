@@ -10,7 +10,8 @@
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource};
 use everygraph_format::adjacency::encode;
 use everygraph_format::columns::{
-    Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, SectionNames, write_column,
+    Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, SectionNames,
+    Values as ColumnValues, write_column,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Report, verify};
@@ -177,6 +178,8 @@ enum Values {
     Times(Vec<Option<i64>>),
     /// Values of a type of 8 bytes, in batches of the rows given.
     Of(ColumnType, u64, Vec<i64>),
+    /// `fixed_size_binary` values of the width given, one after another.
+    Bytes(u32, Vec<u8>),
 }
 
 const TIME: ColumnType = ColumnType::Timestamp(everygraph_format::columns::TimeUnit::Microsecond);
@@ -263,6 +266,11 @@ fn graph_file(
                 };
                 c.write_batch(&[(&values[..]).into()], &[bits]).unwrap();
                 c.finish().unwrap();
+            }
+            Values::Bytes(width, v) => {
+                let ty = ColumnType::FixedSizeBinary(*width);
+                let spec = ColumnSpec::new(name, ty, rows(v.len()) / u64::from(*width));
+                write_column(&mut w, scope, &spec, ColumnValues::Bytes(v), None).unwrap();
             }
         }
     }
@@ -645,16 +653,25 @@ fn first_and_last_need_room_for_both_layouts() {
 }
 
 /// A column is checked when its layout, read and parsed, and the buffers of the rows a
-/// check reads at a time fit the budget: the values (8 bytes a row here) and the
-/// validity bits, each at least a smallest block of 8 bytes. Just below that it alone is
-/// left unchecked.
+/// check reads at a time fit the budget: the values and the validity bits, each at least
+/// a smallest block of 8 bytes. The rows are those of the column, 3 of 8 bytes here;
+/// 2,616 of 3,000 rows of 100 bytes, the most rows, a multiple of 8, whose values fit
+/// in 256 KiB; or 8 of the 17 rows of values of 2^20 bytes, the widest. Just below that it
+/// alone is left unchecked.
 #[test]
 fn a_column_needs_room_for_its_layout_and_the_buffers_of_its_rows() {
-    let file = graph_file(
-        &[],
-        &[(PAIR, "w", Values::Times(vec![Some(5), None, Some(2)]))],
-        &[],
-    );
+    let times = Values::Times(vec![Some(5), None, Some(2)]);
+    budget_of_the_check(PAIR, times, 3 * 8 + 1 + 16);
+    let middle = Values::Bytes(100, vec![7; 3000 * 100]);
+    budget_of_the_check("nodes", middle, 2616 * 100 + 2616 / 8 + 16);
+    let widest = Values::Bytes(1 << 20, vec![7; 17 << 20]);
+    budget_of_the_check("nodes", widest, (8 << 20) + 1 + 16);
+}
+
+/// The budget below which column `w` of `scope`, holding `values`, is the one left
+/// unchecked: twice its layout and `buffers`.
+fn budget_of_the_check(scope: &str, values: Values, buffers: u64) {
+    let file = graph_file(&[], &[(scope, "w", values)], &[]);
     let left = |budget: u64| -> Vec<String> {
         let memory = Memory::from(std::sync::Arc::new(Budget::new(budget)));
         verify(&MemorySource::new(&file[..]), Depth::Deep, &memory)
@@ -675,15 +692,14 @@ fn a_column_needs_room_for_its_layout_and_the_buffers_of_its_rows() {
     }
     let container = Container::open(MemorySource::new(&file[..])).unwrap();
     let layout = container
-        .get(&SectionNames::new(PAIR, "w").layout)
+        .get(&SectionNames::new(scope, "w").layout)
         .unwrap()
         .len;
-    let rows = 3;
-    assert_eq!(lo, 2 * layout + rows * 8 + rows.div_ceil(8) + 16);
+    assert_eq!(lo, 2 * layout + buffers);
     let short = left(lo - 1);
     assert_eq!(short.len(), 1, "{short:?}");
     assert!(
-        short[0].starts_with(&format!("{PAIR}/arrow/w")),
+        short[0].starts_with(&format!("{scope}/arrow/w")),
         "{short:?}"
     );
 }

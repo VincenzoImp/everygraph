@@ -672,7 +672,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
+        #![proptest_config(everygraph_oracle::strategies::config(256))]
 
         /// The passes fit in every room from their least, and not a byte below it: the
         /// least itself, rooms any distance above it, and the rooms where the tasks grow

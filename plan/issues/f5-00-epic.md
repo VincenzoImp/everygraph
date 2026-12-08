@@ -18,7 +18,7 @@ Tracking issue for milestone F5.
 - Map out of the engine: {{#f5-03-map-export-gephi}}
 - Documentation (quickstart included): {{#m8-02-docs-site}}, {{#m8-16-previews-follow-contract}}, {{#m8-14-brand-files}}
 - Evidence: {{#m8-03-public-benchmarks}}, {{#m8-04-showcase-wikipedia}}, {{#f5-04-v01-acceptance}}
-- Owner's hands: {{#m8-10-legal-opinions}}
+- Owner's hands: {{#m8-10-legal-opinions}}, {{#f5-07-organization-repositories}}
 - Close and release: {{#f5-05-close}}, then {{#m8-08-release}}
 
 **Exit criteria of 0.1** (REPORT § 9.1; there are no numeric targets)

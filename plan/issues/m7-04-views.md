@@ -28,4 +28,4 @@ labels: type:feature, area:query, P1, risk:medium, size:L, lab-evidence, later
 - [ ] Zone maps skip blocks without changing results (tests); `verify --deep` accepts the section.
 - [ ] Oracle tests compare views against NetworkX subgraphs.
 
-**Depends on** {{#f2-07-expose-kernels}}, {{#m2-34-build-columns}}
+**Depends on** {{#f2-56-queries-and-views-exposed}}, {{#m2-34-build-columns}}

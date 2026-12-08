@@ -18,14 +18,14 @@ and cached in the `.eg` file, its in-adjacency.
 ## Evidence
 
 - **Cost** (FINDINGS § F1; shared machine; twitter-2010, 41.7 M nodes, 1.47 B arcs,
-  32 threads, raw u32 arrays; `lab/f1-query/results/csc_twitter_t32.json`): the transpose
+  32 threads, raw u32 arrays; `9f0476a5d069:lab/f1-query/results/csc_twitter_t32.json`): the transpose
   took 12.3 s and adds 4.23 bytes per arc (6.2 GB).
 - **Use**: bidirectional BFS on twitter-2010 (which uses the in-adjacency) had a p50 of
-  1.5 ms warm, single thread (FINDINGS § F1; `lab/f1-query/results/pq_twitter-dir_warm.json`;
+  1.5 ms warm, single thread (FINDINGS § F1; `9f0476a5d069:lab/f1-query/results/pq_twitter-dir_warm.json`;
   shared machine). Idle (#118, 2026-11-25, FINDINGS § M1-13,
-  `lab/m1-13-compressed/results/pq.jsonl`): 0.44–0.47 ms on raw arrays, 0.56–0.59 ms on the
+  `9f0476a5d069:lab/m1-13-compressed/results/pq.jsonl`): 0.44–0.47 ms on raw arrays, 0.56–0.59 ms on the
   compressed default (p50, heap / mmap).
-- Compressed in-adjacency (#118; `lab/m1-13-compressed/results/encode.jsonl`; idle):
+- Compressed in-adjacency (#118; `9f0476a5d069:lab/m1-13-compressed/results/encode.jsonl`; idle):
   15.94 bits per arc (the out-adjacency 16.54), encoded in 0.99 s at 16 threads from an
   in-memory raw transpose. The transpose itself was not re-measured.
 - Not measured: building a compressed in-adjacency directly; whether directed community

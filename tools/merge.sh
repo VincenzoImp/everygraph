@@ -25,7 +25,8 @@
 #
 # EVERYGRAPH_MERGE_WT      the kept worktree (default merge-wt beside $EVERYGRAPH_DATA)
 # EVERYGRAPH_MERGE_GATE    the gate command, run in the worktree (default tools/gate.sh merge,
-#                          with --oracle when the batch changes a file under crates/)
+#                          with --oracle and --seeded for the halves of the oracle that the
+#                          batch can change: tools/changed_crates.py --oracle)
 # EVERYGRAPH_LOCK_WAIT     seconds that --lock waits for the lock (default 3600)
 #
 # The gate runs under systemd-run with MemoryMax=16G, on the cores of the host lock's
@@ -35,6 +36,8 @@
 #   merge: merged N... | merge: tested N... (dry run)    then any of
 #   red N log=PATH | conflict N... | refused N...
 #   merge: nothing | merge: busy | merge: moved | merge: mismatch ... log=PATH
+# Before it, for each pull request merged (tested in a dry run) that says `Part of #N`, the
+# boxes its body ticks, for the record step to tick in the issue's file (CLAUDE.md § 2).
 # Status 0 when every pull request asked for was merged (tested in a dry run).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -116,7 +119,7 @@ elif [ "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)" != "$
   echo "merge: refused: $wt is not a worktree of $root"; exit 2
 fi
 
-declare -A sha title body branch
+declare -A sha title body branch met
 labels=() refused=() conflicts=() reds=() accepted=() applied=()
 declare -A redlog
 owner=""
@@ -145,6 +148,10 @@ for it in "${items[@]}"; do
   branch[$it]=$(jq -r .headRefName <<<"$json")
   keywords=$(jq -r .body <<<"$json" | closing_keywords)
   body[$it]=$keywords
+  if parts=$(grep -ioE '^part of #[0-9]+' <<<"$keywords"); then
+    met[$it]="#$it is $(paste -sd, <<<"$parts"); the boxes its body ticks:"$'\n'
+    met[$it]+=$(jq -r .body <<<"$json" | grep -E '^[[:space:]]*- \[[xX]\] ' | cut -c1-200 || echo "  none")
+  fi
   # An issue closes only when its file has no open box: each box is met (ticked, with its
   # evidence, in a plan commit before the merge) or moved to an open issue. Otherwise the
   # pull request says `Part of #N`.
@@ -183,19 +190,23 @@ runs=0 last_log="" tested_tree=""
 run_gate() {
   runs=$((runs + 1))
   last_log=$logs/gate-$runs.log
-  # The oracle job checks every kernel's peak against its declaration; the default gate
-  # adds it when the batch changes a crate (about 8 minutes).
-  local cmd=("${gate[@]}") need=merge tree
+  # The oracle's corpus half checks every kernel's answers and peak against its
+  # declaration (5 to 6 minutes), its seeded half that it catches planted bugs (about
+  # 200 s; daily in the long-run queue too). The default gate adds each half when the batch
+  # changes a package it builds or tests, or what they depend on.
+  local cmd=("${gate[@]}") need=merge tree half halves flag
   [[ " ${cmd[*]} " != *" full "* ]] || need+=+full
   [[ " ${cmd[*]} " != *" --miri "* ]] || need+=+miri
-  # Not `git diff | grep -q`: under pipefail, grep's early exit ends git with SIGPIPE on a
-  # large diff, and the test is then false.
-  if [ -n "$(git -C "$wt" diff --name-only "$tip" HEAD -- crates/)" ]; then
-    need+=+oracle
-    [ -n "${EVERYGRAPH_MERGE_GATE:-}" ] || cmd+=(--oracle)
-  elif [[ " ${cmd[*]} " == *" --oracle "* ]]; then
-    need+=+oracle
-  fi
+  halves=$(cd "$wt" && python3 tools/changed_crates.py --oracle "$tip") || halves=$'corpus\nseeded'
+  for half in corpus seeded; do
+    flag=$half; [ $half = seeded ] || flag=oracle
+    if grep -qx "$half" <<<"$halves"; then
+      need+=+$flag
+      [ -n "${EVERYGRAPH_MERGE_GATE:-}" ] || cmd+=(--"$flag")
+    elif [[ " ${cmd[*]} " == *" --$flag "* ]]; then
+      need+=+$flag
+    fi
+  done
   # A tree that already passed the gate with these flags (tools/green_tree.sh): most often
   # a fixer's branch merged with this same tip.
   tree=$(git -C "$wt" rev-parse "HEAD^{tree}")
@@ -234,7 +245,12 @@ for l in "${reds[@]}"; do rest+=" red $l log=${redlog[$l]}"; done
 [ ${#refused[@]} = 0 ] || rest+=" refused ${refused[*]}"
 status=0; [ -z "$rest" ] || status=1
 if [ ${#accepted[@]} = 0 ]; then echo "merge:${rest:- nothing}"; exit 1; fi
-if [ $dry = 1 ]; then echo "merge: tested ${accepted[*]}$rest"; exit $status; fi
+# The boxes that the pull requests in $@ tick for the issues they are part of.
+show_met() {
+  local l
+  for l in "$@"; do [ -z "${met[$l]:-}" ] || say "${met[$l]}"; done
+}
+if [ $dry = 1 ]; then show_met "${accepted[@]}"; echo "merge: tested ${accepted[*]}$rest"; exit $status; fi
 
 git fetch -q origin dev
 if [ "$(git rev-parse origin/dev)" != "$tip" ]; then
@@ -270,7 +286,9 @@ if [ "$(git rev-parse "origin/dev^{tree}")" != "$expected" ]; then
   say "the tree of origin/dev is not the tested tree; the gate runs on origin/dev"
   tip=$(git rev-parse origin/dev); apply
   verdict=green; run_gate || verdict=red
+  show_met "${merged[@]}"
   echo "merge: mismatch merged ${merged[*]} gate=$verdict log=$last_log"; exit 3
 fi
+show_met "${merged[@]}"
 echo "merge: merged ${merged[*]}$rest"
 exit $status

@@ -12,7 +12,8 @@
 //!   layout, a `u16` length of the statistics, the statistics, and the column;
 //! - odd: the rest describes a column (type, rows, batch rows, nulls, values), which is
 //!   written, read back (it must round-trip), then damaged as the input's tail says and
-//!   read again. This reaches framing that is valid up to a late byte, which raw input
+//!   read again. The first byte's second bit makes a `fixed_size_binary` column 33
+//!   bytes wide instead of 3, wider than any number. This reaches framing that is valid up to a late byte, which raw input
 //!   rarely does.
 
 use everygraph_core::{ByteSource, MemorySource};
@@ -27,7 +28,7 @@ pub const TARGET: Target = Target {
     name: "columns",
     run,
     // Work: batches checked and dictionary entries read (at most 301). Heap: a column of
-    // at most 255 rows of 32 bytes (mode 1), written with up to 255 batches, which the
+    // at most 255 rows of 33 bytes (mode 1), written with up to 255 batches, which the
     // writer holds about 17 KB each for; or the column given and a check buffer of 8 Ki
     // rows.
     work: Linear {
@@ -110,11 +111,14 @@ fn section(file: &Container<Mem>, name: &str) -> Vec<u8> {
     buf
 }
 
-fn structured(bytes: &[u8], seen: &mut Outcome) {
+fn structured(mode: u8, bytes: &[u8], seen: &mut Outcome) {
     let [t, rows, r, nulls, rest @ ..] = bytes else {
         return;
     };
-    let ty = TYPES[usize::from(*t) % TYPES.len()];
+    let ty = match TYPES[usize::from(*t) % TYPES.len()] {
+        ColumnType::FixedSizeBinary(_) if mode & 2 != 0 => ColumnType::FixedSizeBinary(33),
+        ty => ty,
+    };
     let rows = usize::from(*rows);
     let batch_rows = 1usize << (r % 6);
     let width = usize::try_from(ty.width().max(1)).unwrap();
@@ -151,7 +155,7 @@ fn structured(bytes: &[u8], seen: &mut Outcome) {
         ColumnType::Bool => Values::Bool(&bools),
         ColumnType::Dictionary(_) => Values::U8(&codes),
         ColumnType::Decimal256 { .. } => Values::Bytes(&wide),
-        _ => Values::Bytes(&raw[..rows * 3]),
+        _ => Values::Bytes(&raw[..rows * width]),
     };
     let spec = ColumnSpec {
         nullable: *nulls != 0,
@@ -169,7 +173,7 @@ fn structured(bytes: &[u8], seen: &mut Outcome) {
         let n = range.len();
         let per = match ty {
             ColumnType::Decimal256 { .. } => 32,
-            ColumnType::FixedSizeBinary(_) => 3,
+            ColumnType::FixedSizeBinary(_) => width,
             _ => 1,
         };
         let part = match all {
@@ -231,7 +235,7 @@ fn run(bytes: &[u8], seen: &mut Outcome) {
         return;
     };
     if mode & 1 == 1 {
-        structured(rest, seen);
+        structured(mode, rest, seen);
         return;
     }
     let take = |b: &[u8]| -> Option<(Vec<u8>, Vec<u8>)> {

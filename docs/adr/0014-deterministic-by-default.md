@@ -73,8 +73,8 @@ The tests named are in `crates/everygraph-determinism/tests/` unless a path is g
 | Same thread count | guaranteed | as the row above |
 | Any thread count | guaranteed | `suite.rs` `the_build_gives_the_same_bytes_everywhere`, `kernels_give_the_same_bits_everywhere`, `leiden_gives_the_same_bits_everywhere`: 1, 2, 3, 8 and 32 threads (32 on 4 cores in CI); lab: Leiden and Louvain on lj and orkut at 1–32 threads |
 | Scheduling order: tasks, chunks, decode batches, the order threads finish | guaranteed | the same tests, at tasks of 64 and 65,536 entries; `everygraph-kernels/tests/framework.rs` `every_source_thread_count_chunk_and_batch_give_the_same_bits`; order probes `suite.rs` `order_probes_reveal_the_specified_summation_tree`. No float reduces over the framework's blocks: there is no `Reduce` for `f32` or `f64` |
-| In core vs out of core | build: guaranteed; kernels and Leiden: shown in the lab | build: `the_build_gives_the_same_bytes_everywhere` (in RAM and spilled, and at the smallest budget that builds); every source, the streamed one included: the suite's grid; budgets: `everygraph-community/tests/all/weights.rs` `weighted_results_do_not_depend_on_threads_chunks_sources_or_budgets` (the smallest budget that suffices, and more); out-of-core Leiden on Friendster gave the in-RAM hash (`lab/m1-02-ooc-leiden`); the product test is #60's |
-| Across CPUs: x86-64 with any `target-cpu`, aarch64, i686 with SSE2, wasm32 | primitives: guaranteed; the edge-map kernels: guaranteed native against wasm32, shown on five machines; Leiden: x86-64 only so far | `everygraph-core/tests/numerics_golden.rs` (the pinned math, the exact accumulator, the counter-based generator) on x86-64, i686 and wasm32 in CI; PageRank, WCC and BFS native against wasm32 in Node by hash, raw and compressed sources (`tools/check_wasm_toy.py`, in CI); PageRank and WCC on web-google and roadNet-CA give one hash on x86-64 Linux (AMD and Intel), arm64 Linux, macOS arm64 (16 KiB pages), Windows and this host, in every regime, at 1 and the default thread count (runner probe, exploratory, `docs/research/review-2026-12/r11-architecture/experiments/runner-probe.md`); Leiden has run on x86-64 only. Hashes of whole results across targets in CI are #54's R15e |
+| In core vs out of core | build: guaranteed; kernels and Leiden: shown in the lab | build: `the_build_gives_the_same_bytes_everywhere` (in RAM and spilled, and at the smallest budget that builds); every source, the streamed one included: the suite's grid; budgets: `everygraph-community/tests/all/weights.rs` `weighted_results_do_not_depend_on_threads_chunks_sources_or_budgets` (the smallest budget that suffices, and more); out-of-core Leiden on Friendster gave the in-RAM hash (`9f0476a5d069:lab/m1-02-ooc-leiden`); the product test is #60's |
+| Across CPUs: x86-64 with any `target-cpu`, aarch64, i686 with SSE2, wasm32 | primitives: guaranteed; the edge-map kernels: guaranteed native against wasm32, shown on five machines; Leiden: x86-64 only so far | `everygraph-core/tests/all/numerics_golden.rs` (the pinned math, the exact accumulator, the counter-based generator) on x86-64, i686 and wasm32 in CI; PageRank, WCC and BFS native against wasm32 in Node by hash, raw and compressed sources (`tools/check_wasm_toy.py`, in CI); PageRank and WCC on web-google and roadNet-CA give one hash on x86-64 Linux (AMD and Intel), arm64 Linux, macOS arm64 (16 KiB pages), Windows and this host, in every regime, at 1 and the default thread count (runner probe, exploratory, `docs/research/review-2026-12/r11-architecture/experiments/runner-probe.md`); Leiden has run on x86-64 only. Hashes of whole results across targets in CI are #54's R15e |
 | CPU vs GPU | not promised | no kernel runs on a GPU |
 | Bitwise | guaranteed | every test above compares bits: hashes of the output columns, floats by their bits |
 | Partition up to renumbering | guaranteed, as bits | the membership is numbered by each community's smallest node, so the same partition has the same bits: `everygraph-community/tests/all/leiden.rs`, `check`, which every result of `deterministic_communities_of_the_corpus_pass_the_checks` and `every_option_gives_valid_communities` passes |
@@ -103,7 +103,7 @@ modularity, deterministic against `fast`:
 The differences are below the spread from seed to seed (standard deviation 0.0018–0.0048
 on either side). So on these two graphs the deterministic default costs no measurable
 modularity against production `fast` mode. The lab's gap of about 1 point on orkut
-(`lab/m1-04-det-leiden-scaling/README.md`, finding 7) was against the lab's
+(`9f0476a5d069:lab/m1-04-det-leiden-scaling/README.md`, finding 7) was against the lab's
 asynchronous prototype, not against production `fast` mode. The price of the default is time (below).
 
 ## Evidence
@@ -114,13 +114,13 @@ asynchronous prototype, not against production `fast` mode. The price of the def
   threads; three-iteration Leiden the same hash at 16 and 32 (`lab/b2-leiden/results/quality/`).
 - **Platforms.** In the lab (FINDINGS § G; shared; lj), PageRank and components agreed
   across native x86-64, wasm32, wasm64, Node and Chromium at 1–32 threads, compared by
-  sum, maximum and component count (`lab/g-wasm/results/`). In the product, the edge-map
+  sum, maximum and component count (`9f0476a5d069:lab/g-wasm/results/`). In the product, the edge-map
   kernels give the same hash native and in wasm32 (CI), and PageRank and WCC give one hash
   on five machines, arm64 and macOS among them (runner probe, row above). Leiden ran on
   native x86-64 only.
 - **Map**: layout positions and the PMTiles file are byte-identical across thread counts
   on lj and orkut, after one thread-dependent float merge was fixed (FINDINGS § E; shared;
-  `lab/e-map/results/determinism_lj.json`, `lab/e-map/results/determinism_tiles_orkut.json`).
+  `9f0476a5d069:lab/e-map/results/determinism_lj.json`, `9f0476a5d069:lab/e-map/results/determinism_tiles_orkut.json`).
 - **Budgets and regimes.** The build is byte-identical in RAM and spilled; every kernel
   gives the in-memory bits over the streamed source, and the planner's streamed plan
   gives the in-memory bits (`everygraph-engine/tests/planner/bits.rs`); Leiden's results do
@@ -152,7 +152,7 @@ mechanisms: GAP's BFS and Toggle Tree's k-core write the minimum, as ours do).
 | Class | Kernels | What makes it deterministic | Its cost |
 |---|---|---|---|
 | **Unique answer** | BFS levels, WCC labelled by its smallest node, core numbers, triangle counts, degrees | a canonical output form | none beyond the form. The planner may choose any physical strategy (direction switch, sampling, read mode) without a determinism review |
-| **Choice-bearing** | BFS parents, spanning forests, independent sets, colouring, matching | a priority rule: write the minimum, deterministic reservations, seeded priorities | small when the rule runs inside the traversal, as ours does: an atomic minimum in a top-down step, the first frontier node of a sorted in-list in a bottom-up step (GAP's bottom-up step already yields the smallest parent, r2 T5). BFS with parents costs 1.18× [1.14, 1.23] BFS without them on orkut and 1.17× [1.13, 1.26] on roadNet-CA (16 threads, median [min, max] of 5 interleaved rounds, exploratory, `lab/f2-04-bfs-parents/README.md`); before, a third pass made it 5.4× GAP on orkut (official, `bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`) |
+| **Choice-bearing** | BFS parents, spanning forests, independent sets, colouring, matching | a priority rule: write the minimum, deterministic reservations, seeded priorities | small when the rule runs inside the traversal, as ours does: an atomic minimum in a top-down step, the first frontier node of a sorted in-list in a bottom-up step (GAP's bottom-up step already yields the smallest parent, r2 T5). BFS with parents costs 1.18× [1.14, 1.23] BFS without them on orkut and 1.17× [1.13, 1.26] on roadNet-CA (16 threads, median [min, max] of 5 interleaved rounds, exploratory, `9f0476a5d069:lab/f2-04-bfs-parents/README.md`); before, a third pass made it 5.4× GAP on orkut (official, `bench/results/references/20261127T023349Z-2510b9c16c0a.jsonl`) |
 | **Order-sensitive** | float PageRank, eigenvector centrality, Leiden, label propagation, layout | fixed reduction trees, exact or fixed-point sums, synchronous rounds with seeded ties | sums: none measured (the exact accumulator). Synchronous rounds: the only real cost (below) |
 
 Each registry entry (ADR 0032) names its class in its capability sheet. BFS parents in
@@ -160,7 +160,7 @@ Each registry entry (ADR 0032) names its class in its capability sheet. BFS pare
 
 **Where the cost of determinism is.** Deterministic Leiden costs 2.4–3.0× of async at 16
 threads and 0.95–1.24× at 1 thread (lab, lj and orkut; `lab/b2-leiden/results/summary.txt`,
-`lab/m1-04-det-leiden-scaling/README.md`). So the price is in the parallel execution,
+`9f0476a5d069:lab/m1-04-det-leiden-scaling/README.md`). So the price is in the parallel execution,
 not in the arithmetic. Like for like, deterministic clustering elsewhere costs 1.16–1.24×
 (DetJet and Mt-KaHyPar, hypergraph coarsening, not Leiden; r3 T14, confirmed at the
 source by the second reading). Where our time goes: the phase profile of r3 E1

@@ -5,7 +5,7 @@
 # evidence that no bug is left: a claim about a fuzzer needs many long trials (Klees et
 # al., CCS'18), so these runs are never cited as one.
 #
-# Nightly and by hand:
+# Nightly, weekly and by hand:
 # - nightly: 1 hour per target, then `tools/fuzz.sh merge`: of the new inputs, only those
 #   that add coverage over the committed corpus are kept; the corpus is uploaded as an
 #   artifact;
@@ -14,10 +14,11 @@
 #   it when none is open and the repository lets workflows open one (Settings > Actions >
 #   General, "Allow GitHub Actions to create and approve pull requests"); otherwise the
 #   run's summary names the branch. With nothing new, the branch is deleted;
-# - canary: `adjacency` built with a planted off-by-one, fuzzed from an empty corpus;
-#   the bug must be found, and the time it took goes into the run's summary. That time
-#   checks the harness; it is not evidence about the fuzzer;
-# - miri: the `adjacency` corpus under Miri, for the `unsafe` SIMD decoders.
+# - canary (weekly, Sunday, and by hand): `adjacency` built with a planted off-by-one,
+#   fuzzed from an empty corpus; the bug must be found, and the time it took goes into
+#   the run's summary. That time checks the harness; it is not evidence about the fuzzer;
+# - miri (weekly, Sunday, and by hand): the `adjacency` corpus under Miri, for the
+#   `unsafe` SIMD decoders; ci.yml runs the codec's Miri tests when they change.
 # - issue: a failed run opens an issue per failed job, or comments on the open one, with
 #   the inputs that crashed (.github/actions/report-failure).
 # The replay of every corpus and its release-build comparison are in ci.yml.
@@ -26,8 +27,9 @@ name: Fuzz
 
 on:
   schedule:
-    # 02:17 UTC, before ci.yml's nightly run.
-    - cron: "17 2 * * *"
+    # 02:17 UTC, before ci.yml's nightly run. The Sunday run is the weekly one.
+    - cron: "17 2 * * 1-6"
+    - cron: "17 2 * * 0"
   workflow_dispatch:
 
 permissions:
@@ -105,7 +107,9 @@ jobs:
           set -euo pipefail
           # The entries of earlier nights that dev does not have yet.
           if git fetch -q origin "$BRANCH"; then
-            git checkout FETCH_HEAD -- crates/*/fuzz/corpus
+            # A git pathspec, not a shell glob: it matches the corpora the branch has, so a
+            # crate whose fuzz corpus the branch does not have yet is not an error.
+            git checkout FETCH_HEAD -- 'crates/*/fuzz/corpus/*'
           fi
           # Each artifact holds CRATE/fuzz/corpus/TARGET (the path after the wildcard of
           # crates/*/...); file names are content hashes, so a new name is a new input.
@@ -134,6 +138,7 @@ jobs:
 
   canary:
     name: Canary, time to detect
+    if: github.event_name != 'schedule' || github.event.schedule == '17 2 * * 0'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -154,6 +159,7 @@ jobs:
 
   miri:
     name: Miri, adjacency corpus (${{ matrix.decoders }})
+    if: github.event_name != 'schedule' || github.event.schedule == '17 2 * * 0'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:

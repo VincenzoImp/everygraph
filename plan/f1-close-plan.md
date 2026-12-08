@@ -43,7 +43,7 @@ Numbers are exploratory (loaded host).
   only by tests; `unreachable_pub = "warn"`; `unused_pub.py` stricter; six `KEPT` items of
   F0 deleted or given a caller.
 - **A5 `ids/` grew 47 % with no audit.** In F1 only moves; the audit, a spec page and a
-  fuzz target of the dictionary in F2 (`f1-30-ids-mutation-audit`, #702).
+  fuzz target of the dictionary in F2 (`f1-30-ids-mutation-audit`, #621).
 - **A6 Small helpers written several times** into `everygraph-core`: `u64 → usize` index
   (7 functions, 27 inline), casts, SplitMix64 (5), hex (6), LEB128 (5 and 4; keep the
   checked reader), `pad8`, the page constant; `core::le` where reads are by hand; `SLACK`
@@ -81,7 +81,7 @@ Numbers are exploratory (loaded host).
 - **C1 One set of checks.** Every push: `gate.sh fast`. Before a pull request: the tests
   of the changed crates and their dependents at `pr` (`gate.sh changed`), the oracle when
   kernels, engine or memory accounting change. Every merge batch: `gate.sh merge` (5 min).
-  Long-run queue, any hour: no-OOM sizes, fuzzing in rotation, mutants (changed lines and
+  Long-run queue, any hour: no-OOM sizes after a memory merge, mutants (changed lines and
   a crate in rotation), `gate.sh full --miri`, tier `release`. GitHub on every push: the
   three platforms with read modes, one clean Linux run of the gate lanes, the performance
   gate; Miri and TSan only when `unsafe` modules change. GitHub nightly and weekly: Miri

@@ -17,13 +17,14 @@ use std::sync::Arc;
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, Rounding};
 use everygraph_format::adjacency::index_bytes_bound;
 use everygraph_format::columns::{
-    Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, MAX_LAYOUT_BYTES, Values,
-    write_column,
+    Bits, CodeWidth, ColumnLayout, ColumnReader, ColumnSpec, ColumnType, ColumnWriter, Dictionary,
+    MAX_LAYOUT_BYTES, SectionNames, Values, write_column,
 };
 use everygraph_format::container::{
     ColumnDigest, Container, GraphIdentity, Kind, Provenance, Writer, compact,
 };
 use everygraph_format::identity::{Digests, GROUP, compute, pass_bytes, seal};
+use everygraph_format::verify::{Depth, verify};
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
 use support::{Unmapped, add_with_events, streamed};
@@ -545,6 +546,113 @@ fn long_strings_are_hashed_and_checked_across_pieces() {
         let found = compute(&Mem::new(broken), w.entries(), false, &Memory::unlimited());
         let error = found.err().map(|e| e.to_string()).unwrap_or_default();
         assert!(error.contains("not UTF-8"), "byte {at}: {error:?}");
+    }
+}
+
+/// A `fixed_size_binary` column of `width` bytes and `rows` rows, random values from
+/// `seed`, null where `null(row)`, in one batch: its digest is the spec's, computed here
+/// from the values with a null row as zeros, as `identity::compute` reads it, as the
+/// value check (`ColumnReader::check_values`) reads it, and as `verify --deep` checks it
+/// against the digest that `seal` records.
+#[allow(clippy::cast_possible_truncation)]
+fn fixed_binary(width: u32, rows: u64, seed: u64, null: impl Fn(u64) -> bool) {
+    let w = usize::try_from(width).unwrap();
+    let mut rng = SplitMix64::new(seed);
+    let given: Vec<u8> = (0..usize::try_from(rows).unwrap() * w)
+        .map(|_| rng.next_u64() as u8)
+        .collect();
+    let mut stored = given.clone();
+    let mut valid = vec![0_u8; usize::try_from(rows.div_ceil(8)).unwrap()];
+    let nulls: Vec<u64> = (0..rows).filter(|&row| null(row)).collect();
+    for row in 0..usize::try_from(rows).unwrap() {
+        if null(row as u64) {
+            stored[row * w..(row + 1) * w].fill(0);
+        } else {
+            valid[row / 8] |= 1 << (row % 8);
+        }
+    }
+    let want = column_oracle((5, width, 0), rows, &stored, &nulls);
+
+    let mut file = graph(&Vec::new());
+    let spec = ColumnSpec {
+        nullable: true,
+        ..ColumnSpec::new("x", ColumnType::FixedSizeBinary(width), rows)
+    };
+    let mut c = ColumnWriter::begin(&mut file, "nodes", &spec, None).unwrap();
+    if rows > 0 {
+        let validity = Bits {
+            bytes: &valid,
+            offset: 0,
+            len: rows,
+        };
+        c.write_batch(&[Values::Bytes(&given)], &[validity])
+            .unwrap();
+    }
+    c.finish().unwrap();
+    let computed = digests(&file, false).columns["nodes/arrow/x"].0;
+    assert_eq!(*computed.as_bytes(), want, "compute, width {width}");
+
+    let record = Provenance {
+        parameters: [("directed", "false"), ("self_loops", "keep")]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        ..Provenance::default()
+    };
+    seal(
+        &mut file,
+        "provenance/ingest",
+        record,
+        false,
+        &Memory::unlimited(),
+    )
+    .unwrap();
+    file.commit().unwrap();
+    let file = file.into_sink();
+    let container = Container::open(&file).unwrap();
+    let names = SectionNames::new("nodes", "x");
+    let section = container.section(&names.layout).unwrap();
+    let mut layout = vec![0; usize::try_from(section.len()).unwrap()];
+    section.read_at(0, &mut layout).unwrap();
+    let layout = ColumnLayout::parse(&layout).unwrap();
+    let column = ColumnReader::open(&layout, container.section(&names.column).unwrap()).unwrap();
+    let (stats, checked) = column.check_values().unwrap();
+    assert!(stats.is_none(), "width {width}");
+    assert_eq!(*checked.as_bytes(), want, "check_values, width {width}");
+    let report = verify(&file, Depth::Deep, &Memory::unlimited()).unwrap();
+    assert!(
+        report.problems.is_empty() && report.unchecked.is_empty(),
+        "verify --deep, width {width}: {report:?}"
+    );
+}
+
+/// Every width the spec allows a `fixed_size_binary` column, 1 to 2^20 bytes, is read
+/// and digested as the spec says, through every reader of its values. Values of 20,000
+/// bytes and wider are read 8 rows at a time, so 17 rows take three pieces of one batch.
+/// A width of 0 is refused.
+#[test]
+fn a_fixed_size_binary_column_of_any_allowed_width_has_the_spec_digest() {
+    for width in [1, 32, 33, 64, 20_000, 1 << 20] {
+        fixed_binary(width, 17, u64::from(width), |row| row % 3 == 1);
+    }
+    let spec = ColumnSpec::new("x", ColumnType::FixedSizeBinary(0), 0);
+    let mut file = graph(&Vec::new());
+    assert!(write_column(&mut file, "nodes", &spec, Values::Bytes(&[]), None).is_err());
+}
+
+proptest! {
+    #![proptest_config(everygraph_oracle::strategies::config(32))]
+
+    /// [`fixed_binary`] at random widths, half of them up to 2^20 bytes, with random
+    /// rows and null rows.
+    #[test]
+    fn fixed_size_binary_columns_of_random_widths_have_the_spec_digest(
+        width in prop_oneof![1_u32..=96, 1_u32..=1 << 20],
+        rows in 0_u64..20,
+        nulls: u32,
+        seed: u64,
+    ) {
+        fixed_binary(width, rows, seed, |row| nulls >> row & 1 == 1);
     }
 }
 

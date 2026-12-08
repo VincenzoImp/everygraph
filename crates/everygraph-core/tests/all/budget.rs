@@ -12,14 +12,17 @@
 )]
 
 use std::alloc::Global;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{
     Budget, Held, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages,
-    ledger_within, par, reserve,
+    ledger_within, par, reserve, widen,
 };
 use everygraph_core::{MemoryAccountant, Reservation};
+
+use crate::support;
 
 const ANON: MemoryKind = MemoryKind::Anonymous;
 
@@ -64,6 +67,13 @@ fn calls_inside_a_root_share_its_limit_and_balance() {
     assert_eq!(root.used(), claims - 1_500);
     drop(memories);
     drop(calls);
+    assert_eq!(root.used(), 0);
+    // A call dropped while it still holds reservations, within and beyond its claim (a
+    // panic between a reservation and its release), gives the root all of it back.
+    let call = Budget::within(&root, 3_000, 500).unwrap();
+    call.try_reserve("lost", ANON, 800).unwrap();
+    assert_eq!(root.used(), 800);
+    drop(call);
     assert_eq!(root.used(), 0);
 }
 
@@ -254,7 +264,8 @@ fn file_backed_memory_is_recorded_in_the_root() {
     assert_eq!(root.report().file_backed, 0);
 }
 
-/// Kept bytes, and the last room the root told them.
+/// Kept bytes, and the last room the root told them. Asked to give back only when the
+/// root is over its limit: giving back may wait for the drive.
 struct Shelf(AtomicU64, AtomicU64);
 
 impl Kept for Shelf {
@@ -263,6 +274,7 @@ impl Kept for Shelf {
     }
 
     fn give_back(&self, bytes: u64) {
+        assert!(bytes > 0, "asked to give back nothing");
         let kept = self.0.load(Ordering::Relaxed);
         self.0.store(kept.saturating_sub(bytes), Ordering::Relaxed);
     }
@@ -296,6 +308,9 @@ fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
     // kept blocks to the root.
     let call = Arc::new(Budget::within(&root, 1_000, 0).unwrap());
     assert_eq!(call.pages().name(), "kept");
+    // Nor does a reservation of nothing, or its release.
+    call.try_reserve("none", ANON, 0).unwrap();
+    call.release("none", ANON, 0);
     let purposes = root.report().purposes;
     assert_eq!(
         purposes.len(),
@@ -450,14 +465,83 @@ fn the_root_report_balances_whatever_the_order_of_release() {
     );
 }
 
+/// Purposes first reserved on every thread of a pool at once get one line each:
+/// threads that race for the same free slot of the report, for the same purpose or for
+/// another, each end in the line of their own purpose. Each of the four turns of the
+/// purposes over the threads, many times.
+#[test]
+fn purposes_first_reserved_at_once_get_one_line_each() {
+    const PURPOSES: [&str; 4] = ["a", "b", "c", "d"];
+    for _ in 0..support::sized(32, 1) {
+        for turn in 0..4 {
+            let (threads, lines) = par::with_threads(NonZeroUsize::new(8).unwrap(), || {
+                let threads = par::sum_over_threads(|| Some(1)).unwrap();
+                let budget = Budget::unlimited();
+                let arrived = AtomicU64::new(0);
+                par::sum_over_threads(|| {
+                    let thread = arrived.fetch_add(1, Ordering::AcqRel);
+                    while arrived.load(Ordering::Acquire) < threads {
+                        std::hint::spin_loop();
+                    }
+                    let purpose = PURPOSES[(usize::try_from(thread).unwrap() + turn) % 4];
+                    budget.try_reserve(purpose, ANON, 1).unwrap();
+                    Some(0)
+                });
+                let lines: Vec<_> = budget
+                    .report()
+                    .purposes
+                    .iter()
+                    .map(|p| (p.purpose, p.current))
+                    .collect();
+                (threads, lines)
+            })
+            .unwrap();
+            let threads = usize::try_from(threads).unwrap();
+            let expected: Vec<_> = (0..4)
+                .map(|p| {
+                    (
+                        PURPOSES[p],
+                        (0..threads).filter(|t| (t + turn) % 4 == p).count(),
+                    )
+                })
+                .filter(|&(_, count)| count > 0)
+                .map(|(purpose, count)| (purpose, widen(count)))
+                .collect();
+            assert_eq!(lines, expected, "turn {turn}");
+        }
+    }
+}
+
 /// The ledger a budget leaves beside the reserve is the largest that fits, over budgets
-/// from below the reserve to far above it; the reserve grows with each of its terms.
+/// from below the reserve to the top of `u64`; the reserve grows with each of its terms.
 #[test]
 fn the_ledger_within_a_budget_is_the_largest_that_fits() {
     assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
     assert_eq!(reserve(3, 0, 0) - reserve(2, 0, 0), 2 << 20);
-    assert_eq!(reserve(0, 512, 0), PROCESS_RESERVE + 1);
-    assert_eq!(reserve(0, 512, 1), PROCESS_RESERVE + 2);
+    // A byte of the ledger holds its page tables: no less than the 512 tables of a GiB
+    // and the table above them, a page each, and within 0.1 % of them. Of 512 GiB, one
+    // more table at the top.
+    let tables = |ledger: u64| reserve(0, 0, ledger) - PROCESS_RESERVE;
+    let (gib, top) = (513 * 4_096, (512 * 513 + 1) * 4_096);
+    assert_eq!(tables(0), 0);
+    assert!(
+        (gib..gib + gib / 1_000).contains(&tables(1 << 30)),
+        "{} bytes of page tables for a GiB, {gib} held",
+        tables(1 << 30)
+    );
+    assert!((top..top + top / 1_000).contains(&tables(512 << 30)));
+    // A mapped byte holds its part of the page cache's index too: no less than what the
+    // kernel charges for a GiB read cold, 4,160 nodes of 592 bytes (`docs/FINDINGS.md`,
+    // "Memory and native I/O"), and within 1 % of it.
+    let index = |mapped: u64| reserve(0, mapped, 0) - reserve(0, 0, mapped);
+    let charged = 4_160 * 592;
+    assert_eq!(index(0), 0);
+    assert!(
+        (charged..charged + charged / 100).contains(&index(1 << 30)),
+        "{} bytes of index for a GiB, {charged} charged",
+        index(1 << 30)
+    );
+    assert!(index(8 << 30).abs_diff(8 * index(1 << 30)) < 8);
     // The largest inputs do not overflow; on 64-bit targets the thread term alone saturates.
     let largest = reserve(usize::MAX, u64::MAX, u64::MAX);
     assert!(largest >= u64::MAX / 512, "{largest}");
@@ -475,9 +559,13 @@ fn the_ledger_within_a_budget_is_the_largest_that_fits() {
                 base + 513,
                 base + 100_003,
                 1 << 40,
+                u64::MAX - 1,
             ] {
                 let ledger = ledger_within(budget, threads, mapped);
-                let largest = |l: u64| l + reserve(threads, mapped, l) <= budget;
+                let largest = |l: u64| {
+                    l.checked_add(reserve(threads, mapped, l))
+                        .is_some_and(|total| total <= budget)
+                };
                 assert!(
                     budget < base || largest(ledger),
                     "{budget} {threads} {mapped}"

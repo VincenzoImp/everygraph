@@ -53,7 +53,7 @@ Neither the advice nor the cache changes a result (ADR 0014).
 
 ## Evidence
 
-All from `lab/m1-15-mmap-hints-block-cache/results/README.md` and its row files
+All from `9f0476a5d069:lab/m1-15-mmap-hints-block-cache/results/README.md` and its row files
 (`layout_16g.jsonl`, `layout_32g.jsonl`, `leiden_ooc.jsonl`, `leiden_cache.jsonl`,
 `leiden_cache_pf.jsonl`, `leiden_inram.jsonl`, `pq_cold.jsonl`). Friendster, 16 threads,
 each run under `systemd-run --user --scope -p MemoryMax=<limit> -p MemorySwapMax=0`, on a
@@ -113,7 +113,7 @@ an idle machine with free memory it may not happen. The rule "never when it fits
 either way: when the working set fits, the advice can only lose the read-around.
 
 **5. The prototype cache meets the byte target, not the time target.** The prototype is
-`lab/m1-02-ooc-leiden/src/bcache.rs` (282 lines with its test, no `unsafe`): 4 or 16 KiB
+`9f0476a5d069:lab/m1-02-ooc-leiden/src/bcache.rs` (282 lines with its test, no `unsafe`): 4 or 16 KiB
 frames, CLOCK per shard, `O_DIRECT` misses, 3.0 GiB at 8G and 0.75 GiB at 4G. With
 `--cache-prefetch` the missing frames of each 64-node block are read with one `pread` per
 run of neighbouring frames.
@@ -175,35 +175,23 @@ asynchronous read-ahead, no batching across blocks, no io_uring.
   `MADV_RANDOM`, and costs a few reads of the data per pass.
 - **Not to implement** (the review of 2026-11-26, [sota-review-2026-11.md](../research/sota-review-2026-11.md) (index in [docs/research/README.md](../research/README.md))): SPDK (it takes the drive from the kernel's
   driver and file system), and an io_uring runtime (Glommio, tokio-uring and the like).
-  The read-ahead of #178 is a pool of `pread` threads; io_uring is at most an optional
-  Linux backend of the same interface, through the plain `io-uring` crate, kept only on
-  the evidence of #263 and with a fallback to the pool on `EPERM` or `ENOSYS`.
+  Asynchronous reads, if a measurement brings them back, use a pool of `pread` threads;
+  io_uring is at most an optional Linux backend of the same interface, through the plain
+  `io-uring` crate, kept only on the evidence of #263 and with a fallback to the pool on
+  `EPERM` or `ENOSYS`.
 - A comment in the M1-02 lab code (`leiden.rs`) says `/proc/self/io` does not count page
   faults on a mapped file. The m1-15 rows show it does. The lab is frozen; the product's
   measurement code must not repeat the claim.
 
-## The cache as built (#178, deleted by #411)
+## The cache that was measured (#178, deleted by #411)
 
-- **`everygraph_core::BlockCache`**: a `ByteSource` over another. 4 KiB frames in
-  memory reserved from the budget, at most the source's frames, CLOCK per shard, and
-  misses next to each other read together in reads of at most 64 KiB. No OS calls, no
-  `unsafe`; it builds for wasm32, where reads are synchronous. A frame earns its
-  reference bit only on its second read: the read that brought it in, or the first read
-  of a frame read ahead, does not set it.
-- **`everygraph_io::ReadPool`**: 64 `pread` threads by default (m2-35), each with one
-  64 KiB buffer, reserved with the queue before they start. `AccessHint::WillNeed`
-  on the cache claims the missing frames of the range and queues them, merged across
-  held frames while the extra bytes stay within 25% of the bytes asked for. A read that
-  needs a claimed frame waits for it. Read-ahead claims at most half of a shard's slots
-  at once; a read that finds every slot of its shard claimed reads the frame around the
-  cache. A pool thread that panics gives its fetches back, and the panic comes out of
-  `ReadPool::run`.
-- **Read-ahead in the visiting order**: `Options::read_ahead` (Leiden) tells the source,
-  before each window of 16,384 visits, the lists of the next window and of `K - 1`
-  blocks of 256 nodes past it. The windows change no deterministic result (test
-  `read_ahead_changes_no_deterministic_result`).
-- **Kernels** read the cache through `Compressed::streamed` with a 4 KiB window, so a
-  frontier reads the records it needs and no more.
+The code is in commit `1939e9c28c59c15d567c7aec87908f33dcba09ae`. The block cache was a
+`ByteSource` over another: 4 KiB frames in memory reserved from the budget, CLOCK per
+shard, and misses next to each other read together in reads of at most 64 KiB. A frame
+earned its reference bit only on its second read (the fresh-frame rule below). A pool of
+64 `pread` threads read frames ahead. Leiden announced to the source, before each window
+of 16,384 visits, the lists of the next window and of `K - 1` blocks of 256 nodes past it
+(`K` in the table below). Kernels read the cache with a 4 KiB window.
 
 **Measured** (exploratory). Friendster, production Leiden with one level (`max_levels`
 1, an option of commit `fb787fbd` since removed: level-0 local moving and refinement, no

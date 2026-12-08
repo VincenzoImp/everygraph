@@ -3,7 +3,7 @@ title: Coordinate precision of the map at the largest scales, before the format 
 milestone: F4 · The map
 labels: type:experiment, area:map, P0, risk:medium, size:S, later
 ---
-**Why.** `.egmap` 1.0 stores f32 coordinates in one global frame, with `MAX_ZOOM` 16 (`docs/spec/egmap.md` § 1). Each depth of nested discs keeps about 0.63–0.65 of its parent's area (`lab/m1-07-layout-area/results/README.md`). On graphs of billions of nodes with deep hierarchies, leaf discs may fall below what f32 or zoom 16 can separate. The format freezes for 0.1, so this must be known first (owner's strategy discussion, 2026-11-26).
+**Why.** `.egmap` 1.0 stores f32 coordinates in one global frame, with `MAX_ZOOM` 16 (`docs/spec/egmap.md` § 1). Each depth of nested discs keeps about 0.63–0.65 of its parent's area (`9f0476a5d069:lab/m1-07-layout-area/results/README.md`). On graphs of billions of nodes with deep hierarchies, leaf discs may fall below what f32 or zoom 16 can separate. The format freezes for 0.1, so this must be known first (owner's strategy discussion, 2026-11-26).
 
 **Method** (arithmetic on hierarchies we already have; no new layout)
 - [ ] From the map hierarchies of lj, orkut ({{#m4-07-map-hierarchy}}, PR #285) and Friendster ({{#m4-17-friendster-hierarchy}}): depth, smallest leaf radius, and smallest distance between sibling discs, in map units

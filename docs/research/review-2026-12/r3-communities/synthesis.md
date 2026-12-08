@@ -60,7 +60,7 @@ this is an extrapolation until E1 runs.
   twice (count pass and write pass) [`aggregate.rs` l. 205–237, 276–312]. Out of core this
   is the access that read 1.80–2.74 TB in the tracer (m4-04). The m2-23 measurement
   avoided it with `max_levels = 1`. The lab's sequential bucket aggregation
-  (`lab/m1-02-ooc-leiden/src/seqagg.rs`) is the fix already planned (m4-04).
+  (`9f0476a5d069:lab/m1-02-ooc-leiden/src/seqagg.rs`) is the fix already planned (m4-04).
 - The hierarchy writer rebuilds every quotient from level 0 (one more level-0
   aggregation; m4-12 measured it at 0.48–0.53× of Leiden's time on lj and orkut [R]).
 - The map's super level runs up to 16 whole-graph coarse Leiden runs (`map/upper.rs`
@@ -87,7 +87,7 @@ each run under `MemoryMax=4G/6G`]:
 These pairs decide in the same sub-round, against frozen state. On Friendster grouping
 is free: its ids carry almost no locality. On lj, groups of 1 to 64 changed nothing
 measurable: modularity across `--bucket-shift` 0–6 stays inside the seed spread
-(`lab/m1-04-det-leiden-scaling/results/seeds-lj-orkut.jsonl` [M]). On roadNet-CA today's
+(`9f0476a5d069:lab/m1-04-det-leiden-scaling/results/seeds-lj-orkut.jsonl` [M]). On roadNet-CA today's
 rule already makes almost half of all edges synchronous. Deterministic Leiden was never
 measured on a road or web graph in input order (m1-10 is open). This is a D14 quality
 risk independent of out of core.
@@ -158,7 +158,7 @@ here, with our own lab README. The premise does not hold as stated:
 | DetJet costs 1.15× | 1.15× compares DetJet (Jet refinement) with Mt-KaHyPar-Default (parallel FM): different algorithms. The like-for-like number is the coarsening, a synchronous clustering by local moving: 1.16× (old schedule) and 1.24× (prefix doubling) the time of non-deterministic coarsening, 64 cores | krause-2025-detjet § 7.2, § 7.5 [P] |
 | they use 1–16 sub-rounds | 2022: 16 (Louvain preprocessing), 3 (coarsening), 5 (refinement). 2025: prefix doubling = 100 one-vertex sub-rounds, then doubling to 1% of the vertices, about 200 sub-rounds per pass — more than our 64–128 | gottesburen-2022 § 4.4; krause-2025 § 6 [P] |
 | ≤ 2× | Mt-KaHyPar-S is faster than SDet on all but 158 of 564 instances and never by more than 2×; no geometric mean given; whole partitioner, where local moving is a minority of the time | gottesburen-2022 § 4.6 [P] |
-| fewer sub-rounds would help us | measured: 4–16 sub-rounds raise our work 1.4–2.3× (more level-0 sweeps, coarse levels at the iteration cap); the level-size rule L64k is the best of nine rules | `lab/m1-04-det-leiden-scaling/README.md` answers 1–2 [R] |
+| fewer sub-rounds would help us | measured: 4–16 sub-rounds raise our work 1.4–2.3× (more level-0 sweeps, coarse levels at the iteration cap); the level-size rule L64k is the best of nine rules | `9f0476a5d069:lab/m1-04-det-leiden-scaling/README.md` answers 1–2 [R] |
 | the loss is locality | at 1 thread our deterministic Leiden costs 0.95× (lj) and 1.24× (orkut) async; the price is in parallel execution: level-0 local moving 1.5–2.1× async, refinement 1.8–3×, coarse levels non-convergence | same README, answers 5–6 [R, exploratory] |
 
 What transfers [I]: Mt-KaHyPar's clustering pays ≈ 1.2× with a random split into

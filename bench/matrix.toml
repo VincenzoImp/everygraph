@@ -7,17 +7,25 @@
 # The calibration and validation subsets are fixed here before their first run. A
 # constant, a rule or a model is fitted on `calibration` only and judged on
 # `validation` (r11 E3: shapes fitted on three graphs failed out of sample). The F1 exit
-# uses `validation`. A graph moves between them only with a reason in the commit.
+# uses `validation`, for the guarantees; `timing` holds the comparisons, which need a
+# quiet machine (ADR 0030). A graph moves between them only with a reason in the commit.
 #
 # Subset fields:
+#   kind         "grid" (the default): the budgets below, each plan in rounds, timed;
+#                "thresholds": the guarantees only, one run per cell, at the planner's
+#                thresholds that the sweep finds: one byte below each smallest budget
+#                (of the chosen plan and of each regime forced), refused; at each
+#                threshold, run; each thread count after the first once, at the
+#                largest threshold of the first (bench/README.md, "The validation matrix")
 #   graphs       registry names (datasets/datasets.toml); the run reads
 #                <data>/<name>/<name>.eg, and with --ingest makes it from the registry's
 #                files with the options under [graphs.<name>]
-#   ops          pagerank (f64, 20 iterations), wcc, kcore, degrees
+#   ops          pagerank (f64; 2 iterations in a thresholds subset, else 20), wcc, kcore,
+#                degrees
 #   threads      "default" (the planner's choice) or a thread cap
 #   budgets      measured budgets from each sweep: the smallest that fits, one byte
-#                below it, both sides of every switch of regime, the in-memory need and
-#                twice it, then points between until there are this many
+#                below it, the chosen plan's thresholds, the in-memory need and twice it,
+#                then points between until there are this many
 #   fixed        budgets measured on every graph as well, when the machine has them
 #   forced       also time every regime forced at each measured budget, in the same
 #                rounds as the planner's choice: the regret
@@ -26,6 +34,7 @@
 #   default      a cell at the planner's default budget, with another process holding
 #                this share of the limit at the start
 #   shapes       machine shapes, below
+#   shape_graphs for a shape named here, the graphs it runs; the others run every graph
 #   unavailable  why the subset cannot run yet
 
 schema = 1
@@ -67,7 +76,8 @@ shapes = ["host", "laptop", "slow-drive"]
 
 [[subset]]
 name = "validation"
-purpose = "Judge what calibration fitted; the F1 exit: every other graph of tiers 2 and 3"
+purpose = "The guarantees at the planner's thresholds, judging what calibration fitted; the F1 exit: every other graph of tiers 2 and 3"
+kind = "thresholds"
 graphs = [
   "com-orkut", "twitter-2010", "com-friendster", "sk-2005", "europe-osm",
   "usa-road-d-usa", "dblp-author-paper", "sx-stackoverflow", "rmat-20-a450",
@@ -76,13 +86,27 @@ graphs = [
 ]
 ops = ["pagerank", "wcc", "kcore"]
 threads = ["default", "1"]
+default = 0.5
+shapes = ["host", "laptop", "slow-drive"]
+# laptop: one graph of each family whose every threshold is within its 8 GiB; slow-drive:
+# a local, a skewed and a web graph whose streamed runs read their data part at 150 MB/s
+# in minutes (ADR 0030, "The thresholds").
+shape_graphs = { laptop = [
+  "com-orkut", "europe-osm", "dblp-author-paper", "sx-stackoverflow", "rmat-20-a450", "openalex-2026-10-08",
+], slow-drive = ["europe-osm", "com-orkut", "rmat-20-a450"] }
+
+[[subset]]
+name = "timing"
+purpose = "Regret against the forced plans and steps across budgets (ADR 0030): one graph of each main family, run in a measurement window on a quiet machine"
+graphs = ["com-orkut", "europe-osm", "dblp-author-paper", "sx-stackoverflow", "rmat-20-a450", "openalex-2026-10-08"]
+ops = ["pagerank", "wcc", "kcore"]
+threads = ["default", "1"]
 budgets = 8
 fixed = ["2G", "4G", "8G", "16G"]
 forced = true
 rounds = 3
 repetitions = 3
-default = 0.5
-shapes = ["host", "laptop", "slow-drive"]
+shapes = ["host"]
 
 [[subset]]
 name = "scale"

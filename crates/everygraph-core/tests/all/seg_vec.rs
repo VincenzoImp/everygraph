@@ -193,9 +193,11 @@ fn shrinking_keeps_the_capacity_when_both_buffers_do_not_fit() {
     }
 }
 
+/// Growth doubles within the first segment, then adds one segment at a time; a full
+/// segment is not moved, so nothing beside it is reserved.
 #[test]
 fn growth_past_a_segment_adds_one_segment_at_a_time() {
-    let memory = Memory::unlimited();
+    let (budget, memory) = budget(u64::MAX);
     let mut vec = SegVec::<u64>::with_segment_bits(&memory, "ids", 4);
     let mut capacities = Vec::new();
     for value in 0..16 {
@@ -204,8 +206,14 @@ fn growth_past_a_segment_adds_one_segment_at_a_time() {
     }
     capacities.dedup();
     assert_eq!(capacities, [4, 8, 16], "doubling within the first segment");
+    assert_eq!(
+        budget.peak(),
+        (8 + 16) * 8,
+        "the last move held both buffers"
+    );
     vec.try_push(16).unwrap();
     assert_eq!(vec.capacity(), 32, "not twice the memory");
+    assert_eq!(budget.peak(), 32 * 8, "the full segment stays where it is");
     for value in 17..33 {
         vec.try_push(value).unwrap();
     }
@@ -224,13 +232,17 @@ fn range_slices_split_at_segment_ends() {
     vec.try_extend_from_slice(&values).unwrap();
     for start in 0..=11 {
         for end in start..=11 {
+            let pieces = (start..end).filter(|i| i & 3 == 0 || *i == start).count();
             let parts: Vec<&[u32]> = vec.range_slices(start..end).collect();
             assert_eq!(parts.concat(), &values[start..end]);
             assert!(parts.iter().all(|p| !p.is_empty()));
-            assert_eq!(
-                parts.len(),
-                (start..end).filter(|i| i & 3 == 0 || *i == start).count()
-            );
+            assert_eq!(parts.len(), pieces);
+            // The column's parts of the range are the same pieces, writable.
+            let mut column = &mut vec;
+            let parts = column.parts(start..end);
+            assert_eq!(parts.concat(), &values[start..end]);
+            assert!(parts.iter().all(|p| !p.is_empty()));
+            assert_eq!(parts.len(), pieces);
         }
     }
 }

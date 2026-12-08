@@ -27,6 +27,6 @@ labels: type:feature, area:engine, P0, risk:medium, size:M, lab-evidence
 - [ ] Bytes read per pass fall by the resident bytes after the first pass (a counting test on a small graph)
 - [ ] `explain` after a run and the run facts show the resident share per pass
 - [ ] A buffered stream never gets a resident share (a test)
-- [ ] A recorded interleaved comparison on Linux, Friendster under 8 GiB and one web and one road graph of the matrix: direct with no resident share, with the leftover budget filled, and in RAM, for PageRank and components; time, bytes read, user and system CPU. Each loss on some cell is recorded with its cause and an issue
+- The interleaved comparison of no share, a filled share and in RAM: one run with {{#f2-14-planner-adaptation}}'s, which compares the same arms (2026-12-08)
 
 **Depends on** {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}, {{#f1-13-ledger-reclaim}}, {{#f2-11-pass-counts}}

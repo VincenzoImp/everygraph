@@ -10,7 +10,7 @@ labels: type:feature, area:engine, P2, risk:low, size:S
 **Design.** Choose piece growth from counts (list length, the kernel's stop rate), as production decoders size their read-ahead from observed use; keep the decoded bits identical.
 
 **Acceptance criteria**
-- [ ] Decoded ÷ examined for BFS from the hub on social, web and Kronecker graphs falls, with the same result hashes.
-- [ ] An interleaved A/B on the same graphs shows no slower whole-graph kernel.
+- Merged into {{#f2-05-kernel-gaps}}'s compressed arm on 2026-12-08: decoded ÷ examined falls
+- Merged into {{#f2-05-kernel-gaps}}: no slower whole-graph kernel
 
 **Depends on** {{#m1-17-chunked-hub-records}}

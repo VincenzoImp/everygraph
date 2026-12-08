@@ -498,7 +498,8 @@ Rules for the lines:
     free now, and the ways forward are those of its plan's refusal (`--memory 21MB  the
     smallest budget that works`). Where what is free does not hold the open graph, the
     way stays the least a budget holds. `info`, `export` and `verify` check their
-    reserve first (the process, their threads and the page tables of the mapped file),
+    reserve first (the process, their threads, and the page tables and the page cache's
+    index of the mapped file),
     and take their default on the threads they run on. A budget below the reserve is
     refused with that figure as a lower bound: these commands do not plan, so
     `smallest_budget_bytes` is null and the way says `at least this; the whole run may
@@ -520,8 +521,8 @@ Rules for the lines:
   **reserve** for the memory that no ledger counts. A plan's `peak` and its smallest
   budget include the reserve, so a run at its smallest budget fits under a hard limit
   equal to the budget (Linux `MemoryMax`). The reserve of a call on `t` threads that
-  maps `m` bytes of files and holds `l` bytes in its ledger is
-  `16 MiB + t × 2 MiB + (m + l) / 512`:
+  holds `m` bytes of files through the system and `l` bytes in its ledger is
+  `16 MiB + t × 2 MiB + (m + l) / 511 + m / 435`:
   - *16 MiB, the process.* The runtime's data, the main thread's stack, the
     allocator's first arena and the kernel's memory for the process. A process holds
     it once, whatever number of calls it makes at a time.
@@ -541,7 +542,8 @@ Rules for the lines:
   its ledger allows, which is what the budget needs; it is not all the heap outside the
   ledger. The no-OOM suite fails a run whose count, less the input it keeps beside the
   operation, passes `16 MiB + t × 2 MiB` (`crates/everygraph-memtest/tests/cgroup.rs`):
-  the whole reserve outside page tables, looser than the heap's own share of it.
+  the whole reserve outside the terms of `m` and `l`, looser than the heap's own share
+  of it.
   Measured (exploratory, #582): at most 2.2 MB in the suite's pull-request set;
   0.4–0.7 MB for `run pagerank`, `components` and `kcore` on com-orkut at 16 threads
   and 0.1–0.2 MB on com-livejournal, mostly the threads' uncounted part. In Python it
@@ -554,8 +556,34 @@ Rules for the lines:
   blocks after they are freed. Neither that nor what the system allocator keeps of
   freed small blocks is in the count: the reserve covers them, and the matrix's
   anonymous peaks check them.
-  - *`(m + l) / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped
-    graph file and of the ledger's memory; fewer with larger pages.
+  - *`(m + l) / 511`, page tables, at the most.* An 8-byte entry for each 4 KiB page
+    of a mapped graph file and of the ledger's memory, and for each table of 512
+    entries an entry in the level above, up to the top (`1/512 + 1/512² + …`); fewer
+    with larger pages. Measured (exploratory, PR #846): a map of 4 GiB read whole held
+    8,404,992 bytes of page tables, 2,048 tables and the 4 above them, against
+    8,405,025 in the term.
+  - *`m / 435`, the page cache's index, at the most.* On Linux the page cache keeps a
+    node for each 64 pages of a file that were read, and a node above each 64 nodes.
+    The control group that reads a page first through the page cache is charged 592
+    bytes for its node, as kernel memory. The charge stays when the kernel drops the
+    page, until such nodes are many against the group's memory. The term is a bound:
+    a run that reads its graph file cold through its map under a hard limit can hold
+    the whole index beside its ledger; under a small limit the kernel frees part of
+    it; a direct read, and a run on a file that another group read first, hold none
+    (`docs/FINDINGS.md`, "Memory and native I/O"). Measured (exploratory, PR #846):
+    PageRank on com-friendster, a file of 10.7 GB, on one thread under `MemoryMax` =
+    budget held 24.0 MB of it beside 25.0 MB of page tables, and was killed at the
+    smallest budget of its plan in 12 runs of 12 while the reserve counted the page
+    tables alone.
+  - *What `m` is.* For the page tables, the bytes of files that the plan maps. For the
+    index, the bytes of files that the plan reads through the page cache, mapped or
+    buffered. A part that the plan reads direct counts in neither, and a build counts
+    its own files with the same function (ADR 0035). Today the planner counts the whole
+    graph file in every regime, and a build counts none of its files
+    (`f2-57-reserve-counts-what-the-plan-holds`).
+  - *What gets no term.* Everything else the system holds for the process. The 16 MiB
+    and the 2 MiB a thread are its margin, checked as a whole. A term needs the three
+    conditions of ADR 0035.
 
   Measured on the validation matrix's runner subset under `MemoryMax` = budget
   (exploratory; rows in `bench/results/matrix/exploratory/`, files
@@ -568,8 +596,11 @@ Rules for the lines:
   - the rows test the rule; they do not fit its terms. The 16 MiB and the 2 MiB a
     thread are checked by the absence of kills and of anonymous peaks above the budget:
     at 1 to 16 threads on this host, and at 1 to 4 threads on the runners, so the term
-    of a thread above 4 rests on this host alone. Every row reads its graph through the
-    page cache (buffered): a direct read's bounce buffer is in no row.
+    of a thread above 4 rests on this host alone. Every one of these rows reads its graph
+    through the page cache (buffered), and no row reads a file whose index passes what its
+    run leaves unused of the 16 MiB: a file of about 7 GB or more that no other group read
+    before. The cold cells of the validation matrix (ADR 0030) plan as a cold process
+    does, and their streamed plans read direct: their rows hold the bounce buffers.
 
   The process's ledger counts the freed blocks that the page backend keeps for reuse,
   and after every reservation gives back what would take it above its limit. It counts
@@ -588,6 +619,28 @@ Rules for the lines:
   its threads' and page tables' part with its plan while it runs. A build (`eg.read`)
   claims nothing, so its threads' part is not held in the process's ledger: beside a
   call, the two share the call's part.
+
+  **What holds, and where it is verified** (ADR 0035). The promise is two statements.
+  - *Everywhere:* the engine's own memory stays within the budget less the reserve, and
+    a refusal names the smallest budget. The counting allocator's tests check it on
+    every platform.
+  - *On the systems of this table:* the process, as the system counts it, stays within
+    the budget.
+
+  | System | What holds for the process | Kind | Evidence (exploratory; rows under `bench/results/matrix/exploratory/`) |
+  |---|---|---|---|
+  | Linux on x86-64, kernel 6.12, cgroup v2, pages of 4 KiB, ext4; the process alone in a control group whose hard limit is the budget | No OOM kill at a budget that a plan names | enforced | This host: the no-OOM suite (`crates/everygraph-memtest/tests/cgroup.rs`); `20261201T095800Z-runner-reserve-host-linux-x86_64` (10 graphs, 1 to 16 threads); com-friendster, a file of 10.7 GB read cold, at its smallest budget (PR #846) |
+  | Linux on the GitHub runners `ubuntu-24.04` (x86-64) and `ubuntu-24.04-arm`, kernel 7.0, cgroup v2, pages of 4 KiB; the same limit | The same | enforced | `20261201T103000Z-runner-reserve-ubuntu-24.04` and `-ubuntu-24.04-arm`: 10 small graphs, 1 to 4 threads, no file read cold; the file system is not recorded |
+  | Windows Server 2025 (`windows-latest`); a job object whose memory limit is the budget | The peak commit charge within the budget, and no commit refused | enforced, in the matrix | `20261201T103000Z-runner-reserve-windows-latest` (10 small graphs, 1 to 4 threads, before the job object); matrix run 47655792111 (with it) |
+  | macOS on arm64, Darwin 25.6, pages of 16 KiB (`macos-latest`) | The peak footprint within the budget; nothing enforces it | measured | `20261206T152248Z-runner-footprint-macos-latest`: 3 small graphs, 1 and 3 threads. The footprint beyond the ledger, 2 to 22 MiB, has no cause yet (`f2-21-cgroup-monitor`) |
+  | Any other Linux system under a hard limit: another kernel, file system or page size, cgroup v1 | The same reserve. The monitor stops a run that holds more than its reserve outside the ledger, with a refusal that names a budget (not built: `f2-21-cgroup-monitor`) | watched | None |
+  | A control group or a job shared with other processes; the engine inside Python or another program; a system that reports no memory figure | Nothing about the process: the first statement alone | the engine only | — |
+
+  A system enters an enforced or a measured row only by a green run of the validation
+  matrix on it, named in its row. A run's record names its system: the kernel, the file
+  systems of the data and of the scratch, the page size and the limit
+  (`f2-48-reports-say-what-ran`). What no row covers is the list of ADR 0035,
+  decision 10.
 
 A dry run prints the same blocks, then what would happen instead of doing it. All of it
 is on standard output, because the plan is the result of a dry run (§ 2.1):

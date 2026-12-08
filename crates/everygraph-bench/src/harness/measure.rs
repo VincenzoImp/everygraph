@@ -96,6 +96,17 @@ pub struct Measurement {
     pub anon_peak_bytes: u64,
     /// Largest `file` of `memory.stat` (page cache charged to the run) seen by sampling.
     pub file_peak_bytes: u64,
+    /// Largest `kernel` of `memory.stat` seen by sampling: the kernel's memory charged
+    /// to the run (page tables, slab, stacks and the rest), which `memory.peak` counts.
+    #[serde(default)]
+    pub kernel_peak_bytes: u64,
+    /// Largest `pagetables` of `memory.stat` seen by sampling.
+    #[serde(default)]
+    pub pagetables_peak_bytes: u64,
+    /// Largest `slab_reclaimable` of `memory.stat` seen by sampling: among it the page
+    /// cache's index of a file the run read first (ADR 0030).
+    #[serde(default)]
+    pub slab_reclaimable_peak_bytes: u64,
     /// How many samples were taken.
     pub memory_samples: u64,
     /// `memory.current` integrated over the samples, GiB × seconds: the memory the run
@@ -152,6 +163,9 @@ pub struct Faults {
 struct Peaks {
     anon: u64,
     file: u64,
+    kernel: u64,
+    pagetables: u64,
+    slab_reclaimable: u64,
     samples: u64,
     /// The last `memory.current` and when it was read.
     last: Option<(Instant, u64)>,
@@ -163,8 +177,12 @@ fn sample(cg: &Cgroup, peaks: &Mutex<Peaks>) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Ok(stat) = cg.memory_stat() {
-        p.anon = p.anon.max(stat.get("anon").copied().unwrap_or(0));
-        p.file = p.file.max(stat.get("file").copied().unwrap_or(0));
+        let at = |key| stat.get(key).copied().unwrap_or(0);
+        p.anon = p.anon.max(at("anon"));
+        p.file = p.file.max(at("file"));
+        p.kernel = p.kernel.max(at("kernel"));
+        p.pagetables = p.pagetables.max(at("pagetables"));
+        p.slab_reclaimable = p.slab_reclaimable.max(at("slab_reclaimable"));
         p.samples += 1;
     }
     if let Ok(current) = cg.memory_current() {
@@ -490,6 +508,11 @@ pub fn measure(host: &Host, opts: &MeasureOptions) -> Result<Measurement, String
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     (m.anon_peak_bytes, m.file_peak_bytes, m.memory_samples) = (p.anon, p.file, p.samples);
+    (
+        m.kernel_peak_bytes,
+        m.pagetables_peak_bytes,
+        m.slab_reclaimable_peak_bytes,
+    ) = (p.kernel, p.pagetables, p.slab_reclaimable);
     m.gib_seconds = p.byte_seconds / f64::from(1u32 << 30);
     m.memory_peak_bytes = cg.memory_peak()?;
     m.faults = cg.memory_stat().ok().map(|stat| Faults {

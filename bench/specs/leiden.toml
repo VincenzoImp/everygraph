@@ -7,7 +7,7 @@
 # graph and the final evaluation). Graph: raw CSR read into the heap (prod) or mapped and
 # pre-faulted (b2), warm. Weights: integers (prod: u64 fixed point, exact; b2: f64,
 # exact on integer weights). b2 runs the sub-round rule that prod has fixed,
-# L64k = clamp(next_pow2(n / 65536), 4, 1024) (lab/m1-04-det-leiden-scaling).
+# L64k = clamp(next_pow2(n / 65536), 4, 1024) (9f0476a5d069:lab/m1-04-det-leiden-scaling).
 #
 # Groups:
 # - `vs-lab`: det and fast, 1 iteration at 1-16 threads and 3 iterations at 16 threads,
@@ -36,7 +36,7 @@
 schema = 1
 name = "leiden"
 description = "Production Leiden against lab/b2-leiden, det and fast, lj and orkut; quality experiments; Friendster in RAM"
-reference = "plan/issues/m4-01-leiden-production.md; lab/m1-04-det-leiden-scaling/README.md; docs/FINDINGS.md § B2"
+reference = "plan/issues/m4-01-leiden-production.md; 9f0476a5d069:lab/m1-04-det-leiden-scaling/README.md; docs/FINDINGS.md § B2"
 binaries = ["{bench}", "{b2}"]
 
 [defaults]
