@@ -6,8 +6,7 @@
 //! **Why safe code is not enough.** Stream VByte decodes four words with one byte
 //! shuffle, which only SIMD instructions provide; the shuffle and the prefix sum fused
 //! into the same loop are what made the format faster than raw arrays on scans in the
-//! lab (FINDINGS § C and § M1-13; the lab's scalar prefix-sum pass was 1.17–1.25× slower
-//! on single-thread `PageRank`). Loads and stores of SIMD registers, and calls of
+//! lab (FINDINGS § C and § M1-13, "Decoder"). Loads and stores of SIMD registers, and calls of
 //! functions compiled for a CPU feature, are `unsafe`.
 //!
 //! **What keeps it sound.**

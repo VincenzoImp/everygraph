@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Error paths of the container, swept (issue #190): the same work is run once for
+//! Error paths of the container, swept: the same work is run once for
 //! every operation `k` of a clean run, with operation `k` failing — a write or a length
 //! change with `ENOSPC`, a read with `EIO` or a short read, a sync with `EIO` that leaves
 //! the new bytes (ext4, XFS) or the old ones (btrfs).
@@ -70,17 +70,19 @@ fn reads_as(bytes: &[u8]) -> Option<State> {
 type Failed = (&'static str, ContainerError);
 
 /// Runs `steps` on `w`. After a failure the writer must refuse to go on (it is
-/// poisoned): a further commit writes nothing and says so.
+/// poisoned): a further change or commit writes nothing and says so.
 fn on<S: ByteSink>(
     w: &mut Writer<S>,
     steps: impl FnOnce(&mut Writer<S>) -> Result<(), Failed>,
 ) -> Result<(), Failed> {
     let outcome = steps(w);
     if outcome.is_err() {
-        assert!(
-            matches!(w.commit(), Err(ContainerError::Poisoned)),
-            "a writer went on after a failure"
-        );
+        for refused in [w.remove("a").map(drop), w.commit().map(drop)] {
+            assert!(
+                matches!(refused, Err(ContainerError::Poisoned)),
+                "a writer went on after a failure"
+            );
+        }
     }
     outcome
 }

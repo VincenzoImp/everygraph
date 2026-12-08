@@ -424,7 +424,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(crate::adjacency::test_config(4, 256))]
+        #![proptest_config(everygraph_oracle::strategies::config(if cfg!(miri) { 4 } else { 256 }))]
 
         #[test]
         fn every_access_path_returns_the_values(values in sequence()) {

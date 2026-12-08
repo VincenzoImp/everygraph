@@ -16,14 +16,10 @@ use everygraph_format::container::{
     ColumnDigest, Container, ContainerError, GraphIdentity, Input, Kind, Provenance, ResultKey,
     SECTION_INPUT, Value, ValueType, Writer,
 };
-use everygraph_oracle::rng::SplitMix64;
+
+use crate::support::bytes;
 
 type Mem = MemorySource<Vec<u8>>;
-
-fn bytes(seed: u64, len: usize) -> Vec<u8> {
-    let mut rng = SplitMix64::new(seed);
-    (0..len).map(|_| rng.next_u64().to_le_bytes()[0]).collect()
-}
 
 fn about() -> Provenance {
     Provenance {

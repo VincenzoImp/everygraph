@@ -5,20 +5,20 @@
 //! What lives here:
 //!
 //! - [`adjacency`]: the compressed adjacency codec (DESIGN D4,
-//!   `docs/spec/eg-adjacency.md`), issues #30 and #35. An adjacency stores pairs, each
-//!   neighbour once, and the events of repeated pairs in a `.events` section (ADR 0028);
-//!   counts of its lists that a planner reads are in a `.stats` section, issue #422.
+//!   `docs/spec/eg-adjacency.md`). An adjacency stores pairs, each neighbour once, and
+//!   the events of repeated pairs in a `.events` section (ADR 0028); counts of its lists
+//!   that a planner reads are in a `.stats` section.
 //! - [`container`]: the `.eg` container (DESIGN D7, `docs/spec/eg-container.md`):
 //!   named, BLAKE3-hashed sections behind a table of contents, appended and committed
-//!   by a crash-safe protocol over `everygraph_core::ByteSink`, issue #28; and the
-//!   results kept in it, found by the graph's identity and a cache key, issue #39.
-//! - [`columns`]: property columns (DESIGN D9, `docs/spec/eg-columns.md`), issue #37:
-//!   each a complete Arrow IPC file in a section, beside a layout and statistics.
-//! - [`identity`]: the logical digests of a graph, issue #432: the graph identity
-//!   results are keyed by, and one digest per property column, both independent of the
-//!   encoding (`docs/spec/eg-container.md` § 6).
+//!   by a crash-safe protocol over `everygraph_core::ByteSink`; and the results kept in
+//!   it, found by the graph's identity and a cache key.
+//! - [`columns`]: property columns (DESIGN D9, `docs/spec/eg-columns.md`): each a
+//!   complete Arrow IPC file in a section, beside a layout and statistics.
+//! - [`identity`]: the logical digests of a graph: the graph identity results are keyed
+//!   by, and one digest per property column, both independent of the encoding
+//!   (`docs/spec/eg-container.md` § 6).
 //! - [`verify`]: what `everygraph verify` checks: the container's rules, every section's
-//!   hash and every adjacency's structure, issue #41.
+//!   hash and every adjacency's structure.
 //!
 //! The crate reads bytes it is given and never opens files, starts threads or reads the
 //! clock, so it builds for wasm32; parallel work goes through `everygraph_core::par`.

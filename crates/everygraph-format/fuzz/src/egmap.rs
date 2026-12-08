@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The `.egmap` reader on untrusted bytes (`docs/spec/egmap.md` § 9, issue #68): decoding
+//! The `.egmap` reader on untrusted bytes (`docs/spec/egmap.md` § 9): decoding
 //! a tile payload, opening a map, finding tiles, reading chunks and verifying all of it
 //! must never panic, read out of bounds or allocate past the caps. A payload that decodes
 //! encodes back to the same bytes, apart from its minor version and the optional blocks
