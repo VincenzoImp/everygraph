@@ -167,8 +167,35 @@ fn forwards(source: &impl ByteSource, advised: &Advice) {
     );
 }
 
+/// A sink in memory whose `sync` fails.
+struct Unsyncable(MemorySource<Vec<u8>>);
+
+impl ByteSource for Unsyncable {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.0.read_at(offset, buf)
+    }
+}
+
+impl ByteSink for Unsyncable {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), WriteError> {
+        self.0.write_at(offset, data)
+    }
+
+    fn set_len(&mut self, len: u64) -> Result<(), WriteError> {
+        self.0.set_len(len)
+    }
+
+    fn sync(&mut self) -> Result<(), WriteError> {
+        Err(WriteError::Backend("the drive is gone".into()))
+    }
+}
+
 /// A reference to a source, shared or not, is the same source; a reference to a sink
-/// is the same sink.
+/// is the same sink, failures included.
 #[test]
 fn a_reference_to_a_source_is_a_source() {
     let advised = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -178,13 +205,16 @@ fn a_reference_to_a_source_is_a_source() {
     forwards(&dynamic, &advised);
     forwards(&&mut source, &advised);
 
-    let mut sink = MemorySource::new(Vec::new());
+    let mut sink = Unsyncable(MemorySource::new(Vec::new()));
     let by_ref = &mut sink;
     let mut by_ref = &mut *by_ref;
     ByteSink::write_at(&mut by_ref, 2, &[5, 6]).unwrap();
     ByteSink::set_len(&mut by_ref, 3).unwrap();
-    ByteSink::sync(&mut by_ref).unwrap();
-    assert_eq!(sink.into_inner(), [0, 0, 5]);
+    assert!(matches!(
+        ByteSink::sync(&mut by_ref),
+        Err(WriteError::Backend(_))
+    ));
+    assert_eq!(sink.0.into_inner(), [0, 0, 5]);
 }
 
 /// A backend that implements only the two required methods gets the defaults: no
