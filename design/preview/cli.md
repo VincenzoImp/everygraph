@@ -19,7 +19,7 @@ The command is `everygraph` (the short `eg` is already another program on PyPI).
 $ everygraph ingest transfers.parquet --source from --target to --weight value --time block_time
 transfers.parquet · 38.2 GB · 1,830,402,118 rows
 
-  ids       hex addresses (20 bytes) · ~212.4 M distinct
+  ids       hex addresses (20 bytes) · ~212 M distinct
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 
@@ -214,7 +214,7 @@ $ everygraph doctor
 
 > **Choice 8 — large numbers**
 > ★ **A.** Exact with separators in results (`1,830,397,917`), rounded in running text
-> (`~212.4 M distinct`).
+> (`~212 M distinct`).
 > **B.** Always exact. **C.** Always abbreviated (`1.83 B`).
 
 > **Choice 9 — sizes**
