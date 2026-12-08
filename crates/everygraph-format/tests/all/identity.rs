@@ -25,7 +25,7 @@ use everygraph_format::container::{
 use everygraph_format::identity::{Digests, GROUP, compute, pass_bytes, seal};
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
-use support::{Unmapped, add_with_events};
+use support::{Unmapped, add_with_events, streamed};
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -643,4 +643,78 @@ fn the_bound_grows_with_the_longest_list_as_the_pass_does() {
         pass <= bound,
         "the pass grows by {pass}, the bound by {bound}"
     );
+}
+
+/// A graph the digests cannot be computed from is refused with the reason: a part of the
+/// out-adjacency missing (an `.events` section the index announces included), data of
+/// another length than the index says, a column without its layout, and a budget with no
+/// room for the first buffer.
+#[test]
+fn a_graph_without_its_parts_or_its_memory_is_refused_for_its_reason() {
+    let lists: Vec<Vec<u32>> = vec![vec![1, 2], vec![0], vec![0]];
+    let parts = |events: bool, extra: usize| {
+        let (index, mut data) = streamed(&lists, events);
+        data.resize(data.len() + extra, 0);
+        (index, data)
+    };
+    let file = |sections: &[(&str, Kind, &[u8])]| {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        for &(name, kind, bytes) in sections {
+            w.add_section(name, kind, bytes, None).unwrap();
+        }
+        w
+    };
+    let (index, data) = parts(false, 0);
+    let (announcing, _) = parts(true, 0);
+    let (_, longer) = parts(false, 1);
+    let (i, d) = (Kind::ADJACENCY_INDEX, Kind::ADJACENCY_DATA);
+    let cases: [(Writer<Mem>, Memory, &str); 6] = [
+        (
+            file(&[("adjacency.out.data", d, &data)]),
+            Memory::unlimited(),
+            "no section adjacency.out.index",
+        ),
+        (
+            file(&[("adjacency.out.index", i, &index)]),
+            Memory::unlimited(),
+            "no section adjacency.out.data",
+        ),
+        (
+            file(&[
+                ("adjacency.out.index", i, &announcing),
+                ("adjacency.out.data", d, &data),
+            ]),
+            Memory::unlimited(),
+            "no section adjacency.out.events",
+        ),
+        (
+            file(&[
+                ("adjacency.out.index", i, &index),
+                ("adjacency.out.data", d, &longer),
+            ]),
+            Memory::unlimited(),
+            "its header implies",
+        ),
+        (
+            file(&[
+                ("adjacency.out.index", i, &index),
+                ("adjacency.out.data", d, &data),
+                ("nodes/arrow/x", Kind::COLUMN, b"x"),
+            ]),
+            Memory::unlimited(),
+            "no section nodes/layout/x",
+        ),
+        (
+            file(&[
+                ("adjacency.out.index", i, &index),
+                ("adjacency.out.data", d, &data),
+            ]),
+            Memory::from(Arc::new(Budget::new(1))),
+            "of the memory budget",
+        ),
+    ];
+    for (w, memory, why) in cases {
+        let error = compute(w.sink(), w.entries(), true, &memory).unwrap_err();
+        assert!(error.to_string().contains(why), "{why}: {error}");
+    }
 }
