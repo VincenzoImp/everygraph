@@ -17,6 +17,8 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - In Python the chunk boundaries are where the engine asks Python whether a signal arrived (C-6).
 
 **Acceptance criteria**
+- [ ] A refusal names the machine's memory as the contract does ("61 GB", `rough_size`, as P-16 already prints), not "61.0 GB" (`size`): `message/engine.rs` `words` and the Python headline (PR #828)
+- [ ] `docs/ux-contract.md` § 3.5's example says "0.5 GB for buffers" where § 2.6 and the code say "500 MB": one form (PR #828)
 - [ ] A test stops `run` while its result is kept and sees the stop block (PR #811 handles it, checked by hand; a signal sent on the phase line can arrive after printing starts, so no reliable test yet: a test-only pause or a slow keep)
 - [ ] Every registry entry's phases emit `running` events with `done` in their own unit between the phase's start and its end; writing and checking phases too (G-21; a sequence check over recorded streams of every entry).
 - [ ] A stop is checked at chunk boundaries in every kernel, Leiden and the map phases: an instrumented run counts the work between two checks and it never exceeds C-4's bounds (the C-4 test of § 8).
