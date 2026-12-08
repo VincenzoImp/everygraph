@@ -23,8 +23,20 @@ use everygraph_core::{
 };
 use everygraph_kernels::operation::Counted;
 
-use super::{Band, Force, Held, Plan, Refusal, Request, Shortfall, Way, WayNote, plan};
+use super::{Force, Held, Plan, Refusal, Request, Shortfall, Way, WayNote, plan};
 use crate::run::Session;
+
+/// How a plan is admitted (ADR 0031, step 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Band {
+    /// Its peak is within the budget: it runs.
+    Run,
+    /// What it holds until its checkpoint is within the budget, and its peak is not or
+    /// it has a holder of no bound: it runs to its checkpoint, and is decided there.
+    Checkpoint,
+    /// It is refused before any work.
+    Refused,
+}
 
 /// The ledger of a process whose budget is `budget` bytes, its buffers on `pages`. It
 /// holds the process's own part of the reserve (`docs/ux-contract.md` P-21) once, for as
