@@ -113,6 +113,11 @@ fn a_file_sink_holds_its_file_alone_in_the_process() {
     let dir = scratch("alone");
     let path = dir.join("f");
     let link = dir.join("hard-link");
+    // A missing file is not found, not busy.
+    assert_eq!(
+        FileSink::open(&path).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
     let sink = FileSink::create(&path).unwrap();
     fs::hard_link(&path, &link).unwrap();
     for target in [&path, &link] {
@@ -143,8 +148,18 @@ fn a_file_sink_holds_its_file_alone_in_the_process() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// Set in the child of the persist test, which runs in the test's directory.
+const BARE: &str = "EVERYGRAPH_TEST_PERSIST_CHILD";
+const PERSIST_TEST: &str = "container::persist_replaces_the_destination_whole";
+
+/// A destination with no directory part is in the working directory, which is synced.
 #[test]
 fn persist_replaces_the_destination_whole() {
+    if std::env::var_os(BARE).is_some() {
+        fs::write("bare.eg.partial", b"bare").unwrap();
+        persist("bare.eg.partial", "bare.eg").unwrap();
+        return;
+    }
     let dir = scratch("persist");
     let (partial, destination) = (dir.join("g.eg.partial"), dir.join("g.eg"));
     fs::write(&destination, b"old").unwrap();
@@ -155,6 +170,14 @@ fn persist_replaces_the_destination_whole() {
     // A missing source changes nothing.
     assert!(persist(&partial, &destination).is_err());
     assert_eq!(fs::read(&destination).unwrap(), b"new graph");
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", PERSIST_TEST, "--nocapture", "--test-threads=1"])
+        .env(BARE, "1")
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(fs::read(dir.join("bare.eg")).unwrap(), b"bare");
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -347,6 +370,19 @@ fn a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9() {
             || message.contains("another program has this file open"),
         "{message}"
     );
+    // Where `/proc/locks` lists the file by its own device and inode, it names the holder.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::metadata(&path).unwrap();
+        let (major, minor) = (libc::major(meta.dev()), libc::minor(meta.dev()));
+        let id = format!("{major:02x}:{minor:02x}:{}", meta.ino());
+        let locks = fs::read_to_string("/proc/locks").unwrap();
+        if locks.split_whitespace().any(|field| field == id) {
+            let holder = format!("process {} is writing", child.id());
+            assert!(message.contains(&holder), "{message}");
+        }
+    }
     let refused = FileSink::create(&path).unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::ResourceBusy);
     // Nothing was truncated, and readers are not stopped.

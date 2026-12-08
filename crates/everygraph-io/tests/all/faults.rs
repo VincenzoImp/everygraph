@@ -48,9 +48,13 @@ fn the_planned_operation_fails_and_a_failed_sync_keeps_or_reverts() {
             ..FaultPlan::at(1)
         },
     );
+    assert_eq!(source.len(), 4);
     let mut buf = [0; 4];
     source.read_at(0, &mut buf).unwrap();
+    // A short read fills half the buffer, then fails.
+    let mut buf = [0; 4];
     assert!(source.read_at(0, &mut buf).is_err());
+    assert_eq!(&buf, b"ab\0\0");
     assert!(source.as_slice().is_none());
 }
 
@@ -74,11 +78,13 @@ fn a_lost_write_is_acknowledged_and_never_durable_and_a_cut_is() {
 fn writers_and_sinks_share_one_count() {
     let faults = Faults::new(FaultPlan::at(2));
     let mut sink = Faulty::sharing(MemorySource::new(Vec::new()), Arc::clone(&faults));
-    let mut writer = FaultyWriter::sharing(Vec::new(), Arc::clone(&faults));
+    let mut writer = FaultyWriter::sharing(io::BufWriter::new(Vec::new()), Arc::clone(&faults));
     sink.write_at(0, b"a").unwrap();
     writer.write_all(b"bc").unwrap();
     let error = writer.write(b"defg").unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::StorageFull);
     assert_eq!((faults.ops(), faults.failed()), (3, Some(Op::Write)));
-    assert_eq!(writer.into_inner(), b"bcde");
+    // A flush goes through to the wrapped writer.
+    writer.flush().unwrap();
+    assert_eq!(writer.into_inner().get_ref(), b"bcde");
 }

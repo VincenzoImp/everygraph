@@ -39,17 +39,34 @@ fn write_file(path: &Path, bytes: &[u8]) {
     File::create(path).unwrap().write_all(bytes).unwrap();
 }
 
-/// Reads `len` bytes at `offset` into a buffer whose address is either congruent to
-/// `offset` modulo the block size (the direct backend's no-copy path) or deliberately
-/// not (its bounce path).
+/// Where a read's buffer starts, modulo the block size.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    /// Congruent to the offset: the direct backend's no-copy path.
+    Congruent,
+    /// One byte past that: its bounce path.
+    Off,
+    /// At minus the offset: the bytes after the offset's first block boundary start on
+    /// a block boundary of the buffer only by accident.
+    Opposite,
+}
+
+const PLACES: [Place; 3] = [Place::Congruent, Place::Off, Place::Opposite];
+
+/// Reads `len` bytes at `offset` into a buffer placed as `place` says.
 fn read(
     source: &dyn ByteSource,
     offset: u64,
     len: usize,
-    congruent: bool,
+    place: Place,
 ) -> Result<Vec<u8>, ReadError> {
     let mut backing = AlignedBuf::try_zeroed(len + 2 * A).unwrap();
-    let shift = usize::try_from(offset % A as u64).unwrap() + usize::from(!congruent);
+    let r = usize::try_from(offset % A as u64).unwrap();
+    let shift = match place {
+        Place::Congruent => r,
+        Place::Off => r + 1,
+        Place::Opposite => (A - r) % A,
+    };
     let buf = &mut backing.as_mut_slice()[shift..shift + len];
     buf.fill(0xA5);
     source.read_at(offset, buf)?;
@@ -101,16 +118,18 @@ fn check(name: &str, source: &(dyn ByteSource + Sync), expected: &[u8]) {
     let lengths = [0, 1, 7, A - 1, A, A + 1, 2 * A, 3 * A + 5, n, n + 1];
     for &offset in &points {
         for &want in &lengths {
-            for congruent in [true, false] {
-                let result = read(source, offset as u64, want, congruent);
+            for place in PLACES {
+                let result = read(source, offset as u64, want, place);
                 if let Some(bytes) = source.slice(offset as u64..(offset + want) as u64) {
                     assert_eq!(Some(bytes), expected.get(offset..offset + want), "{name}");
                 }
                 match expected.get(offset..offset + want) {
                     Some(bytes) => assert_eq!(
-                        result.unwrap_or_else(|e| panic!("{name}: {want} at {offset}: {e}")),
+                        result.unwrap_or_else(|e| panic!(
+                            "{name}: {want} at {offset}, {place:?}: {e}"
+                        )),
                         bytes,
-                        "{name}: {want} at {offset}"
+                        "{name}: {want} at {offset}, {place:?}"
                     ),
                     None => assert_out_of_bounds(result, offset as u64, want, len),
                 }
@@ -119,7 +138,7 @@ fn check(name: &str, source: &(dyn ByteSource + Sync), expected: &[u8]) {
     }
     // Offsets that would wrap or truncate.
     for offset in [1 << 32, u64::MAX - 3, u64::MAX] {
-        assert_out_of_bounds(read(source, offset, 4, true), offset, 4, len);
+        assert_out_of_bounds(read(source, offset, 4, Place::Congruent), offset, 4, len);
     }
 
     // Advice of every kind, over any range, changes nothing.
@@ -161,7 +180,8 @@ fn check(name: &str, source: &(dyn ByteSource + Sync), expected: &[u8]) {
                 for _ in 0..200 {
                     let offset = up_to(&mut rng, n);
                     let want = up_to(&mut rng, n - offset).min(3 * A + 1);
-                    let got = read(source, offset as u64, want, rng.chance(500)).unwrap();
+                    let place = PLACES[usize::try_from(rng.below(3)).unwrap()];
+                    let got = read(source, offset as u64, want, place).unwrap();
                     assert!(
                         got == expected[offset..offset + want],
                         "{name}: thread {t}, {want} at {offset}"
@@ -178,7 +198,9 @@ fn every_backend(dir: &Path, bytes: &[u8]) {
     write_file(&path, bytes);
 
     check("memory", &MemorySource::new(bytes.to_vec()), bytes);
-    check("pread", &FileSource::open(&path).unwrap(), bytes);
+    let pread = FileSource::open(&path).unwrap();
+    assert!(!pread.is_direct());
+    check("pread", &pread, bytes);
     check("mmap", &MmapSource::open(&path).unwrap(), bytes);
     let direct = FileSource::open_direct(&path).unwrap();
     if cfg!(any(target_os = "linux", target_os = "macos")) {
@@ -189,11 +211,9 @@ fn every_backend(dir: &Path, bytes: &[u8]) {
         );
     }
     check("direct", &direct, bytes);
-    check(
-        "pread (from a File)",
-        &FileSource::from_file(File::open(&path).unwrap()).unwrap(),
-        bytes,
-    );
+    let pread = FileSource::from_file(File::open(&path).unwrap()).unwrap();
+    assert!(!pread.is_direct());
+    check("pread (from a File)", &pread, bytes);
     check(
         "mmap (from a File)",
         &MmapSource::from_file(&File::open(&path).unwrap()).unwrap(),
@@ -239,6 +259,22 @@ fn every_backend_conforms() {
     for (seed, &len) in LENGTHS.iter().enumerate() {
         every_backend(&dir, &SplitMix64::new(seed as u64).bytes(len));
     }
+    // One direct read longer than two of the 8 MiB requests the direct backend issues,
+    // from a block boundary and from inside a block.
+    let bytes = SplitMix64::new(99).bytes((16 << 20) + A + 5);
+    let path = dir.join("long");
+    write_file(&path, &bytes);
+    let direct = FileSource::open_direct(&path).unwrap();
+    for offset in [0, 1] {
+        let got = read(
+            &direct,
+            offset as u64,
+            bytes.len() - offset,
+            Place::Congruent,
+        )
+        .unwrap();
+        assert!(got == bytes[offset..], "the long read at {offset}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -262,9 +298,9 @@ fn a_file_that_shrinks_gives_a_backend_error() {
         .unwrap();
     for source in &sources {
         assert_eq!(source.len(), 4 * A as u64, "the length is the one at open");
-        assert_eq!(read(source, 0, A, true).unwrap(), &bytes[..A]);
-        for congruent in [true, false] {
-            match read(source, A as u64 - 1, 2 * A, congruent) {
+        assert_eq!(read(source, 0, A, Place::Congruent).unwrap(), &bytes[..A]);
+        for place in PLACES {
+            match read(source, A as u64 - 1, 2 * A, place) {
                 Err(ReadError::Backend(_)) => {}
                 other => panic!("expected a backend error, got {:?}", other.map(|v| v.len())),
             }
@@ -287,6 +323,9 @@ fn an_append_sink_writes_what_it_is_given_and_counts_it() {
         written += piece;
         assert_eq!(sink.position(), written as u64);
     }
+    // A flush hands the buffered bytes to the file.
+    sink.flush().unwrap();
+    assert!(fs::read(&path).unwrap() == bytes);
     sink.finish().unwrap().sync_all().unwrap();
     check(
         "pread of an append sink",
@@ -420,13 +459,25 @@ fn a_block_writer_refuses_writes_that_break_the_block_rule() {
 #[test]
 fn spill_logs_read_back_per_shard_and_leave_nothing_behind() {
     let dir = scratch("spill");
+    // Files left under the names this process would pick first (by a process that had
+    // its id and was killed) are passed over; a directory that does not exist is an
+    // error.
+    let left = 8;
+    for n in 0..left {
+        fs::write(
+            dir.join(format!(".everygraph-spill-{}-{n}", std::process::id())),
+            b"",
+        )
+        .unwrap();
+    }
     let shards = 5;
     let logs = SpillLogs::create(&dir, shards).unwrap();
     assert_eq!(logs.shards(), shards);
+    assert!(SpillLogs::create(dir.join("missing"), 1).is_err());
     if cfg!(unix) {
         assert_eq!(
             fs::read_dir(&dir).unwrap().count(),
-            0,
+            left,
             "spill files are unlinked at creation"
         );
     }
@@ -465,7 +516,7 @@ fn spill_logs_read_back_per_shard_and_leave_nothing_behind() {
         assert_eq!(records, expected, "shard {shard}");
     }
     drop(sources);
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), left);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -580,7 +631,14 @@ fn a_file_sink_writes_beside_a_range_map_and_never_into_it() {
             "{len} at {offset}"
         );
     }
-    for (offset, len) in [(0, 100), (start - 1, 1), (end, 1), (4 * a, 10)] {
+    // Writing nothing touches no byte, inside the map too.
+    for (offset, len) in [
+        (0, 100),
+        (start - 1, 1),
+        (end, 1),
+        (4 * a, 10),
+        (start + 7, 0),
+    ] {
         sink.write_at(offset, &vec![2; len]).unwrap();
     }
     assert_eq!(kind(sink.set_len(end - 1)), ResourceBusy);

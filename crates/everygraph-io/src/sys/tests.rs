@@ -12,21 +12,33 @@ use super::process::job_limit;
 /// After a buffered read of a file, both queries count all of it, and fewer bytes
 /// after `POSIX_FADV_DONTNEED`. The file is beside the test binary, on a disk: a
 /// file system held in memory keeps every page. `cachestat` is checked where the
-/// kernel has it (Linux 6.5).
+/// kernel has it (Linux 6.5). The file is longer than one 16 MiB piece of `mincore`,
+/// and ranges start or end past it. The process owns the file, so it sees its cache, also once
+/// the file is read-only.
 #[cfg(target_os = "linux")]
 #[test]
 fn cached_bytes_follow_the_page_cache() {
     use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
     let exe = std::env::current_exe().unwrap();
     let path = exe.with_file_name(format!("cached-bytes-{}", std::process::id()));
-    let len: u64 = (3 << 20) + 4095;
+    let len: u64 = (19 << 20) + 4095;
     let bytes: Vec<u8> = (0..len).map(|i| (i % 251).to_le_bytes()[0]).collect();
     File::create(&path).unwrap().write_all(&bytes).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
     let file = File::open(&path).unwrap();
     file.sync_all().unwrap();
+    assert!(may_see_cache(&file));
     let in_memory = crate::memory_probe::memory_backed_file(&file);
     let have_cachestat = cachestat(&file, 0..1).is_ok();
-    let ranges = [0..len, 4096..len, 100..(2 << 20) + 7, 9..9];
+    let ranges = [
+        0..len,
+        4096..len,
+        100..(2 << 20) + 7,
+        9..9,
+        (16 << 20) + 5..len,
+        4096..(18 << 20) + 3,
+    ];
     for range in ranges.clone() {
         let mut whole = Vec::new();
         File::open(&path).unwrap().read_to_end(&mut whole).unwrap();
@@ -138,9 +150,10 @@ fn windows_like(len: u64) -> impl FnMut(&mut [u8], u64) -> io::Result<usize> {
 }
 
 /// Pins the Windows fix on every platform: after a short read at the end of the
-/// file, no further (unaligned) read is issued.
+/// file, no further (unaligned) read is issued. An interrupted read is issued again; any
+/// other error ends the loop.
 #[test]
-fn a_short_read_at_the_end_ends_the_loop() {
+fn the_read_loop_ends_at_a_short_read_or_an_error_and_retries_an_interruption() {
     let mut buf = vec![0_u8; 3 * 4096];
     for (len, expected) in [(1, 1), (4095, 4095), (4096 + 10, 4096 + 10), (8192, 8192)] {
         let got = read_up_to_with(&mut buf, 0, windows_like(len)).unwrap();
@@ -157,4 +170,19 @@ fn a_short_read_at_the_end_ends_the_loop() {
     .unwrap();
     assert_eq!(got, buf.len());
     assert_eq!(calls, [4096, 8192, 12288]);
+
+    for (error, expected) in [
+        (io::ErrorKind::Interrupted, Ok(8192)),
+        (io::ErrorKind::InvalidData, Err(io::ErrorKind::InvalidData)),
+    ] {
+        let mut inner = windows_like(8192);
+        let mut first = true;
+        let got = read_up_to_with(&mut buf, 0, |piece, at| {
+            if std::mem::take(&mut first) {
+                return Err(error.into());
+            }
+            inner(piece, at)
+        });
+        assert_eq!(got.map_err(|e| e.kind()), expected, "{error}");
+    }
 }
