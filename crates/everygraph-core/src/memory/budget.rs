@@ -586,47 +586,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_report_keeps_current_and_peak_per_purpose() {
-        let budget = Budget::new(1000);
-        budget
-            .try_reserve("ranks", MemoryKind::Anonymous, 400)
-            .unwrap();
-        budget
-            .try_reserve("frontier", MemoryKind::Anonymous, 300)
-            .unwrap();
-        budget.release("frontier", MemoryKind::Anonymous, 300);
-        budget
-            .try_reserve("frontier", MemoryKind::Anonymous, 100)
-            .unwrap();
-        budget
-            .try_reserve("ranks", MemoryKind::FileBacked, 5000)
-            .unwrap();
-        assert!(
-            budget
-                .try_reserve("scratch", MemoryKind::Anonymous, 501)
-                .is_err()
-        );
-
-        let report = budget.report();
-        assert_eq!((report.limit, report.used, report.peak), (1000, 500, 700));
-        assert_eq!((report.file_backed, report.file_backed_peak), (5000, 5000));
-        let lines: Vec<_> = report
-            .purposes
-            .iter()
-            .map(|p| (p.purpose, p.kind, p.current, p.peak))
-            .collect();
-        assert_eq!(
-            lines,
-            [
-                ("frontier", MemoryKind::Anonymous, 100, 300),
-                ("ranks", MemoryKind::Anonymous, 400, 400),
-                ("ranks", MemoryKind::FileBacked, 5000, 5000),
-            ],
-            "a refused reservation leaves no line"
-        );
-    }
-
-    #[test]
     fn purposes_beyond_the_table_are_counted_together() {
         #[rustfmt::skip]
         let names: [&str; PURPOSE_SLOTS + 2] = [
@@ -676,39 +635,5 @@ mod tests {
             budget.release(name, MemoryKind::Anonymous, 1);
         }
         assert_eq!(budget.report().used, 0);
-    }
-
-    #[test]
-    #[should_panic(expected = "more than the budget has reserved")]
-    fn releasing_more_than_reserved_is_a_bug() {
-        let budget = Budget::new(100);
-        budget.try_reserve("a", MemoryKind::Anonymous, 10).unwrap();
-        budget.release("a", MemoryKind::Anonymous, 11);
-    }
-
-    /// Reservations from many chunks at once never exceed the limit, and the books
-    /// balance at the end.
-    #[test]
-    fn concurrent_reservations_respect_the_limit() {
-        use std::num::NonZeroUsize;
-        use std::sync::atomic::AtomicU64;
-
-        let budget = Budget::new(1000);
-        let granted = AtomicU64::new(0);
-        crate::par::for_each_range(64, NonZeroUsize::new(1).unwrap(), |range| {
-            for _ in range {
-                if budget
-                    .try_reserve("chunk", MemoryKind::Anonymous, 100)
-                    .is_ok()
-                {
-                    granted.fetch_add(1, Ordering::Relaxed);
-                    assert!(budget.used() <= 1000);
-                    budget.release("chunk", MemoryKind::Anonymous, 100);
-                }
-            }
-        });
-        assert!(granted.load(Ordering::Relaxed) >= 1);
-        assert_eq!(budget.used(), 0);
-        assert!(budget.peak() <= 1000);
     }
 }

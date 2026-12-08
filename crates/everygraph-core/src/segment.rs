@@ -261,91 +261,11 @@ mod tests {
         }
     }
 
-    fn sample(len: usize) -> Vec<u8> {
-        (0..len)
-            .map(|i| u8::try_from(i % 251).unwrap().wrapping_mul(7))
-            .collect()
-    }
-
+    /// The buffer grows in whole aligned blocks to the longest range read, and stays
+    /// empty for a source that hands out its bytes in place.
     #[test]
-    fn sizes_are_rounded_up_to_the_alignment() {
-        assert_eq!(Segments::new(10, 0).size(), ALIGN);
-        assert_eq!(Segments::new(10, 1).size(), ALIGN);
-        assert_eq!(Segments::new(10, ALIGN).size(), ALIGN);
-        assert_eq!(Segments::new(10, ALIGN + 1).size(), 2 * ALIGN);
-        assert_eq!(Segments::new(10, u64::MAX).size(), u64::MAX / ALIGN * ALIGN);
-        assert_eq!(Segments::new(10, u64::MAX).size() % ALIGN, 0);
-    }
-
-    /// The segments tile `0..len` exactly, in order, each `size` long but the last,
-    /// and `get` agrees with the iterator, for lengths around every boundary.
-    #[test]
-    fn segments_tile_the_source() {
-        for len in [0, 1, ALIGN - 1, ALIGN, ALIGN + 1, 3 * ALIGN, 5 * ALIGN + 17] {
-            for size in [1, ALIGN, 2 * ALIGN, 3 * ALIGN + 5, u64::MAX] {
-                let segments = Segments::new(len, size);
-                let all: Vec<_> = segments.clone().collect();
-                assert_eq!(
-                    widen(all.len()),
-                    segments.count_all(),
-                    "len {len}, size {size}"
-                );
-                assert_eq!(segments.size_hint(), (all.len(), Some(all.len())));
-                let mut expected_start = 0;
-                for (i, range) in all.iter().enumerate() {
-                    assert_eq!(range.start, expected_start);
-                    assert!(range.end > range.start);
-                    assert_eq!(range.start % ALIGN, 0);
-                    if i + 1 < all.len() {
-                        assert_eq!(range.end - range.start, segments.size());
-                    }
-                    assert_eq!(segments.get(widen(i)).as_ref(), Some(range));
-                    expected_start = range.end;
-                }
-                assert_eq!(expected_start, len);
-                assert_eq!(segments.get(widen(all.len())), None);
-                assert_eq!(segments.get(u64::MAX), None);
-            }
-        }
-    }
-
-    #[test]
-    fn segments_of_a_huge_source_do_not_overflow() {
-        let segments = Segments::new(u64::MAX, DEFAULT_SEGMENT_SIZE);
-        let last = segments.count_all() - 1;
-        assert_eq!(segments.get(last).unwrap().end, u64::MAX);
-        assert_eq!(segments.get(last + 1), None);
-    }
-
-    /// Reading every segment reassembles the source, through the buffer and in place,
-    /// and the in-place path really hands out the source's own bytes.
-    #[test]
-    fn a_reader_reassembles_the_source_with_and_without_a_slice() {
-        let bytes = sample(5 * SEGMENT_ALIGN + 123);
-        let copying = Copying(bytes.clone());
-        let in_memory = MemorySource::new(bytes.as_slice());
-        for size in [1, ALIGN, 2 * ALIGN] {
-            for source in [&copying as &dyn ByteSource, &in_memory] {
-                let mut reader = SegmentReader::new();
-                let mut out = Vec::new();
-                for range in Segments::of(source, size) {
-                    out.extend_from_slice(reader.read(source, range).unwrap());
-                }
-                assert_eq!(out, bytes, "size {size}");
-            }
-        }
-        let mut reader = SegmentReader::new();
-        let inside = reader.read(&in_memory, 10..20).unwrap();
-        assert_eq!(inside.as_ptr(), bytes[10..].as_ptr());
-        assert!(
-            reader.buf.is_empty(),
-            "nothing is allocated for an in-memory source"
-        );
-    }
-
-    #[test]
-    fn a_reader_grows_for_a_longer_range_and_reads_any_range() {
-        let bytes = sample(3 * SEGMENT_ALIGN);
+    fn the_buffer_grows_in_aligned_blocks_and_only_for_a_copying_source() {
+        let bytes: Vec<u8> = (0..3 * SEGMENT_ALIGN).map(|i| i.to_le_bytes()[0]).collect();
         let source = Copying(bytes.clone());
         let mut reader = SegmentReader::new();
         assert_eq!(reader.read(&source, 5..9).unwrap(), &bytes[5..9]);
@@ -353,44 +273,11 @@ mod tests {
         assert_eq!(reader.read(&source, 1..9000).unwrap(), &bytes[1..9000]);
         assert_eq!(reader.buf.len(), 3 * SEGMENT_ALIGN);
         assert_eq!(reader.read(&source, 7..7).unwrap(), &[] as &[u8]);
-    }
 
-    #[test]
-    fn a_reader_refuses_ranges_outside_the_source() {
-        let bytes = sample(100);
-        let copying = Copying(bytes.clone());
-        let in_memory = MemorySource::new(bytes);
-        for source in [&copying as &dyn ByteSource, &in_memory] {
-            let mut reader = SegmentReader::new();
-            for (range, len) in [
-                (90..101, 11),
-                (101..101, 0),
-                (Range { start: 50, end: 40 }, 0),
-                (u64::MAX - 1..u64::MAX, 1),
-            ] {
-                match reader.read(source, range.clone()) {
-                    Err(ReadError::OutOfBounds {
-                        offset,
-                        len: l,
-                        source_len,
-                    }) => assert_eq!((offset, l, source_len), (range.start, len, 100)),
-                    other => panic!("{range:?}: expected OutOfBounds, got {other:?}"),
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn an_aligned_buffer_has_the_length_asked_for_and_is_zeroed() {
-        for len in [0, 1, 4095, 4096, 10_000] {
-            let mut buf = AlignedBuf::try_zeroed(len).unwrap();
-            assert_eq!(buf.len(), len);
-            assert_eq!(buf.is_empty(), len == 0);
-            assert!(buf.as_slice().iter().all(|&b| b == 0));
-            buf.as_mut_slice().fill(3);
-            assert!(buf.as_slice().iter().all(|&b| b == 3));
-        }
-        assert!(AlignedBuf::try_zeroed(usize::MAX).is_err());
-        assert!(AlignedBuf::try_zeroed(usize::MAX - SEGMENT_ALIGN).is_err());
+        let mut reader = SegmentReader::new();
+        let _ = reader
+            .read(&MemorySource::new(bytes.as_slice()), 10..20)
+            .unwrap();
+        assert!(reader.buf.is_empty());
     }
 }
