@@ -1,0 +1,18 @@
+---
+title: The default budget holds on measured runs on Linux, macOS and Windows
+milestone: F2 · Engine on every machine
+labels: type:experiment, area:engine, P0, risk:medium, size:M
+---
+**Goal.** The default budget, which most runs use, is measured on the three platforms: no run at the default is killed or swaps, and the default leaves the other processes enough. Its share and its reserve are kept, or changed, by the result. Split out of {{#f2-42-planner-evidence}} on 2026-12-08 and raised to P0 (ADR 0035): the guarantee at a budget the user gives is checked at the planner's thresholds, and the default is checked by nothing yet.
+
+**Context**
+- The default budget is `min(share × limit, available at run start − reserve)` (ADR 0031, `docs/ux-contract.md` P-11, `everygraph_core::memory::system`). The share (four fifths, DuckDB's default) and the reserve taken off what is available are placeholders until these cells run.
+- The matrix's fixes come first ({{#f2-48-reports-say-what-ran}}): a cell must report what ran.
+
+**Acceptance criteria**
+- [ ] Default budget cells on Linux, macOS and Windows: runs at the planner's default with other memory held by a second process at run start; no OOM, the default leaves the other processes enough, and on macOS the process's peak against what the query called available. The share and the reserve are kept, or changed, by the result
+- [ ] The memory query runs on the Linux, macOS and Windows GitHub runners and the default budget there follows the rule (a CI job; a Windows test inside a job object with a memory limit). What the Windows figures cannot say (a job-wide limit leaves the limit less the job's peak commit; a limit on an outer job is not read) is stated in ADR 0031 and is not worked around
+- [ ] Under a container limit of B, `--memory B` is accepted: today the machine figure read inside the container (230 MB under a 233.6 MB limit) refuses a budget equal to the limit as more than the machine has (PR #788)
+- [ ] The memory free beside the run (M of ADR 0031 step 2) takes off only the bytes the ledger reserved and has not allocated: `elsewhere` (`planner/request.rs`) is taken from `MemAvailable` and from what a limit leaves, which already leave out what the ledger holds resident, so it counts them twice and can choose a stream where the map fits (review of PR #625, NIT-3; from {{#f1-36-planner-v2-leftovers}}); a test with resident ledger bytes
+
+**Depends on** {{#f1-09-validation-matrix}}, {{#f2-48-reports-say-what-ran}}
