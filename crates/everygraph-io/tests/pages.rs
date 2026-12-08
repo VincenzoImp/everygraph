@@ -2,7 +2,7 @@
 
 //! The page backend keeps freed blocks for reuse, inside the ledger of a root budget
 //! (`everygraph_io::pages`). One test, so that no other test of the binary takes or
-//! keeps blocks meanwhile.
+//! keeps blocks, or maps memory, meanwhile.
 //!
 //! Why safe code is not enough: the page backend is an `Allocator`, whose blocks are raw
 //! pointers; writing and reading them, and `deallocate`, are `unsafe`.
@@ -22,6 +22,14 @@ const MIB: usize = 1 << 20;
 
 fn layout(size: usize) -> Layout {
     Layout::from_size_align(size, 8).unwrap()
+}
+
+/// The process's virtual size (`VmSize` of `/proc/self/status`), in bytes.
+fn virtual_size() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|l| l.starts_with("VmSize:")).unwrap();
+    let kib: u64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+    kib * 1024
 }
 
 #[test]
@@ -63,6 +71,37 @@ fn freed_blocks_are_reused_and_counted_by_the_root() {
     }
     // SAFETY: allocated above with this layout, not used again.
     unsafe { pages.deallocate(cut, layout(LARGE_BLOCK)) };
+
+    // A block of 2 MiB or more is reused too: it starts on a huge page.
+    let before = PAGES.kept();
+    let again = pages.allocate(layout(4 * MIB)).unwrap().cast::<u8>();
+    assert_eq!(again, big);
+    assert_eq!(PAGES.kept(), before - 4 * MIB as u64);
+    // SAFETY: allocated above with this layout, not used again.
+    unsafe { pages.deallocate(again, layout(4 * MIB)) };
+    // Giving back unmaps the largest kept blocks first, and no more than it is asked.
+    PAGES.give_back(4 * MIB as u64);
+    assert_eq!(PAGES.kept(), before - 4 * MIB as u64);
+
+    // Where the kernel moves maps (Linux), a mapped block grows by moving its pages and
+    // leaves no block behind. A fresh block maps its whole pages and no more: what
+    // aligns it on a huge page is unmapped.
+    PAGES.give_back(u64::MAX);
+    if cfg!(target_os = "linux") && !cfg!(miri) {
+        let small = pages.allocate(layout(MIB)).unwrap();
+        // SAFETY: allocated above with this layout; on success only `grown` is used.
+        let grown = unsafe { pages.grow(small.cast(), layout(MIB), layout(3 * MIB)) }.unwrap();
+        assert_eq!(PAGES.kept(), 0, "a grown block leaves nothing behind");
+        // SAFETY: grown above to this layout, not used again.
+        unsafe { pages.deallocate(grown.cast(), layout(3 * MIB)) };
+        PAGES.give_back(u64::MAX);
+        let size = 5 * MIB + 4096;
+        let before = virtual_size();
+        let block = pages.allocate(layout(size)).unwrap();
+        assert_eq!(virtual_size() - before, size as u64, "whole pages, no more");
+        // SAFETY: allocated above with this layout, not used again.
+        unsafe { pages.deallocate(block.cast(), layout(size)) };
+    }
 
     // No more than KEPT_BLOCKS are kept: the shelf, emptied, takes that many and unmaps
     // the rest.

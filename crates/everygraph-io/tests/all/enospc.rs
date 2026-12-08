@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! A real full disk: a commit to a graph file on a 256 KiB `tmpfs` fails
-//! with `ENOSPC`, and the file still reads as its last commit. CI mounts the `tmpfs`
+//! with `ENOSPC`, and the file still reads as its last commit; a block writer larger
+//! than the disk is refused when it allocates its blocks, not made sparse. CI mounts the `tmpfs`
 //! with `sudo` and names it in `EVERYGRAPH_TEST_SMALL_DISK` (GitHub's Ubuntu 24.04
 //! runners refuse unprivileged user namespaces). Elsewhere the test mounts it inside an
 //! unprivileged user and mount namespace (`unshare`), so it needs no root; where such
@@ -18,7 +19,7 @@ use std::process::Command;
 use everygraph_core::{Memory, WriteError};
 use everygraph_format::container::{Container, ContainerError, Kind, Writer};
 use everygraph_format::verify::{Depth, verify};
-use everygraph_io::{FileSink, FileSource};
+use everygraph_io::{BlockWriter, FileSink, FileSource};
 
 /// Set in the child process, to the directory where the `tmpfs` is mounted.
 const CHILD: &str = "EVERYGRAPH_TEST_TMPFS";
@@ -68,6 +69,10 @@ fn a_full_disk_fails_the_commit_and_keeps_the_last_one() {
 }
 
 fn on_a_small_disk(dir: &Path) {
+    let block = dir.join("blocks");
+    let refused = BlockWriter::create(&block, 1 << 20, false).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
+    std::fs::remove_file(&block).unwrap();
     let path = dir.join("graph.eg");
     let kind = Kind::PRIVATE;
     let mut w = Writer::create(FileSink::create(&path).unwrap()).unwrap();

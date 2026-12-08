@@ -84,12 +84,12 @@ fn the_system_states_its_memory_and_the_default_budget_follows_the_rule() {
     // its block unmapped, the peak still holds it, and on Linux the process's anonymous
     // memory no longer does: a current figure read as the peak would fail here.
     let peak = everygraph_io::process_peak().expect("this platform reports its peak");
-    let kind = if cfg!(windows) {
-        everygraph_io::PeakKind::Commit
+    let (kind, name) = if cfg!(windows) {
+        (everygraph_io::PeakKind::Commit, "peak commit")
     } else {
-        everygraph_io::PeakKind::Resident
+        (everygraph_io::PeakKind::Resident, "peak resident")
     };
-    assert_eq!(peak.kind, kind);
+    assert_eq!((peak.kind, peak.kind.name()), (kind, name));
     let bytes = (len * 8) as u64;
     assert!(peak.bytes >= bytes, "{peak:?}, {len} words");
     drop(ranks);

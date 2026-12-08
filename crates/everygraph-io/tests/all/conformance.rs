@@ -178,7 +178,9 @@ fn every_backend(dir: &Path, bytes: &[u8]) {
     write_file(&path, bytes);
 
     check("memory", &MemorySource::new(bytes.to_vec()), bytes);
-    check("pread", &FileSource::open(&path).unwrap(), bytes);
+    let pread = FileSource::open(&path).unwrap();
+    assert!(!pread.is_direct());
+    check("pread", &pread, bytes);
     check("mmap", &MmapSource::open(&path).unwrap(), bytes);
     let direct = FileSource::open_direct(&path).unwrap();
     if cfg!(any(target_os = "linux", target_os = "macos")) {
@@ -189,11 +191,9 @@ fn every_backend(dir: &Path, bytes: &[u8]) {
         );
     }
     check("direct", &direct, bytes);
-    check(
-        "pread (from a File)",
-        &FileSource::from_file(File::open(&path).unwrap()).unwrap(),
-        bytes,
-    );
+    let pread = FileSource::from_file(File::open(&path).unwrap()).unwrap();
+    assert!(!pread.is_direct());
+    check("pread (from a File)", &pread, bytes);
     check(
         "mmap (from a File)",
         &MmapSource::from_file(&File::open(&path).unwrap()).unwrap(),
@@ -238,6 +238,16 @@ fn every_backend_conforms() {
     let dir = scratch("conformance");
     for (seed, &len) in LENGTHS.iter().enumerate() {
         every_backend(&dir, &SplitMix64::new(seed as u64).bytes(len));
+    }
+    // One direct read longer than two of the 8 MiB requests the direct backend issues,
+    // from a block boundary and from inside a block.
+    let bytes = SplitMix64::new(99).bytes((16 << 20) + A + 5);
+    let path = dir.join("long");
+    write_file(&path, &bytes);
+    let direct = FileSource::open_direct(&path).unwrap();
+    for offset in [0, 1] {
+        let got = read(&direct, offset as u64, bytes.len() - offset, true).unwrap();
+        assert!(got == bytes[offset..], "the long read at {offset}");
     }
     fs::remove_dir_all(dir).unwrap();
 }
@@ -287,6 +297,9 @@ fn an_append_sink_writes_what_it_is_given_and_counts_it() {
         written += piece;
         assert_eq!(sink.position(), written as u64);
     }
+    // A flush hands the buffered bytes to the file.
+    sink.flush().unwrap();
+    assert!(fs::read(&path).unwrap() == bytes);
     sink.finish().unwrap().sync_all().unwrap();
     check(
         "pread of an append sink",
@@ -420,13 +433,25 @@ fn a_block_writer_refuses_writes_that_break_the_block_rule() {
 #[test]
 fn spill_logs_read_back_per_shard_and_leave_nothing_behind() {
     let dir = scratch("spill");
+    // Files left under the names this process would pick first (by a process that had
+    // its id and was killed) are passed over; a directory that does not exist is an
+    // error.
+    let left = 8;
+    for n in 0..left {
+        fs::write(
+            dir.join(format!(".everygraph-spill-{}-{n}", std::process::id())),
+            b"",
+        )
+        .unwrap();
+    }
     let shards = 5;
     let logs = SpillLogs::create(&dir, shards).unwrap();
     assert_eq!(logs.shards(), shards);
+    assert!(SpillLogs::create(dir.join("missing"), 1).is_err());
     if cfg!(unix) {
         assert_eq!(
             fs::read_dir(&dir).unwrap().count(),
-            0,
+            left,
             "spill files are unlinked at creation"
         );
     }
@@ -465,7 +490,7 @@ fn spill_logs_read_back_per_shard_and_leave_nothing_behind() {
         assert_eq!(records, expected, "shard {shard}");
     }
     drop(sources);
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), left);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -580,7 +605,14 @@ fn a_file_sink_writes_beside_a_range_map_and_never_into_it() {
             "{len} at {offset}"
         );
     }
-    for (offset, len) in [(0, 100), (start - 1, 1), (end, 1), (4 * a, 10)] {
+    // Writing nothing touches no byte, inside the map too.
+    for (offset, len) in [
+        (0, 100),
+        (start - 1, 1),
+        (end, 1),
+        (4 * a, 10),
+        (start + 7, 0),
+    ] {
         sink.write_at(offset, &vec![2; len]).unwrap();
     }
     assert_eq!(kind(sink.set_len(end - 1)), ResourceBusy);

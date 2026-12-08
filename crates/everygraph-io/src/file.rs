@@ -247,8 +247,9 @@ mod tests {
     use super::*;
 
     /// Many threads entering with reads of mixed sizes never have more than the bound
-    /// in flight, and a read larger than the bound still goes, alone. Under a deadline,
-    /// so that a cap that blocks for good fails the test instead of hanging it.
+    /// in flight, and a read larger than the bound still goes, alone. Reads that fill
+    /// the bound exactly go at once. Under a deadline, so that a cap that blocks for
+    /// good fails the test instead of hanging it.
     #[test]
     fn reads_in_flight_stay_under_the_bound() {
         let in_flight = Arc::new(InFlight::default());
@@ -257,8 +258,10 @@ mod tests {
         {
             let (in_flight, peak) = (Arc::clone(&in_flight), Arc::clone(&peak));
             std::thread::spawn(move || {
+                let half = MAX_IN_FLIGHT / 2;
+                drop((in_flight.enter(half), in_flight.enter(half)));
                 let now = AtomicU64::new(0);
-                let sizes = [8 << 20, 1 << 20, 4096, MAX_IN_FLIGHT, MAX_IN_FLIGHT + 1];
+                let sizes = [8 << 20, 1 << 20, 4096, 1, MAX_IN_FLIGHT, MAX_IN_FLIGHT + 1];
                 std::thread::scope(|s| {
                     for t in 0..16 {
                         let (in_flight, now, peak) = (&*in_flight, &now, &*peak);

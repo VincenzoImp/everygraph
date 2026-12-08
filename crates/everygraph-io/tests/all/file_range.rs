@@ -48,10 +48,64 @@ fn a_file_held_in_memory_is_read_buffered() {
         everygraph_io::memory_backed(shm),
         "/dev/shm is not tmpfs here"
     );
+    // procfs keeps no file in memory to read.
+    assert!(!everygraph_io::memory_backed(Path::new("/proc")));
     let path = shm.join(format!("everygraph-file-range-{}", std::process::id()));
     let got = direct_at(&path);
     fs::remove_file(&path).unwrap();
     assert_eq!(got, (Err(NoDirect::MemoryBacked), ReadMode::Buffered));
+}
+
+/// Set in the child, to a directory on `ramfs`.
+#[cfg(target_os = "linux")]
+const RAMFS: &str = "EVERYGRAPH_TEST_RAMFS";
+
+/// A file system that refuses `O_DIRECT` (ramfs here; also ZFS before 2.3 and some FUSE
+/// file systems): a source opened for direct reads reads through the page cache instead,
+/// says so, and reads the file's bytes. ramfs is mounted inside an unprivileged user and
+/// mount namespace (`unshare`); where such namespaces are not allowed, the test says so
+/// and passes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_system_that_refuses_direct_reads_is_read_through_the_cache() {
+    use everygraph_core::ByteSource as _;
+    use everygraph_io::FileSource;
+    if let Some(dir) = std::env::var_os(RAMFS) {
+        let path = Path::new(&dir).join("file");
+        fs::write(&path, vec![7_u8; 3 * 4096 + 5]).unwrap();
+        let source = FileSource::open_direct(&path).unwrap();
+        assert!(!source.is_direct());
+        let mut buf = [0_u8; 9];
+        source.read_at(4096 - 4, &mut buf).unwrap();
+        assert_eq!(buf, [7; 9]);
+        return;
+    }
+    let dir = scratch("ramfs");
+    let status = std::process::Command::new("unshare")
+        .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+        .arg(r#"mount -t ramfs none "$1" || exit 77; shift; exec "$@""#)
+        .arg("sh")
+        .arg(&dir)
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "file_range::a_file_system_that_refuses_direct_reads_is_read_through_the_cache",
+            "--nocapture",
+        ])
+        .env(RAMFS, &dir)
+        .status();
+    fs::remove_dir_all(dir).unwrap();
+    match status {
+        Ok(s) if s.success() => {}
+        // libtest's status for a failed test.
+        Ok(s) if s.code() == Some(101) => panic!("the test failed on ramfs"),
+        refused => {
+            #[expect(clippy::print_stderr, reason = "a skipped test says why")]
+            {
+                eprintln!("skipped: no user namespace with a ramfs here ({refused:?})");
+            }
+        }
+    }
 }
 
 #[test]

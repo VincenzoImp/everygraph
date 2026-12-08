@@ -278,3 +278,32 @@ impl Drop for Claim {
         release_if_unused(&mut claims, key);
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A file's entry leaves the list once nothing holds it, whatever held it: a
+    /// long-lived process keeps no entry for each file it ever wrote or mapped.
+    #[test]
+    fn an_entry_leaves_the_list_once_nothing_holds_the_file() {
+        let exe = std::env::current_exe().unwrap();
+        let path = exe.with_file_name(format!("claim-{}", std::process::id()));
+        let file = File::create(&path).unwrap();
+        let key = file_id(&file).unwrap().unwrap();
+        let listed = || claims().iter().any(|e| e.id == key);
+        for used_for in [Use::Write, Use::WriteAlone] {
+            let claim = Claim::take(&file, used_for).unwrap();
+            claim.guard(0..1, || Ok(())).unwrap();
+            assert!(listed());
+            drop(claim);
+            assert!(!listed());
+        }
+        let (map, _, _) = Claim::map(&file, |len| Ok(0..len)).unwrap();
+        assert!(Claim::take(&file, Use::Write).is_err());
+        drop(map);
+        assert!(!listed());
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+}

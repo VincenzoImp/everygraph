@@ -3,7 +3,8 @@
 //! `MmapSource::read_at` out of a cold file into a page-aligned buffer keeps the
 //! kernel's read-ahead: it takes about as many major faults as a walk over the pages
 //! front to back. A copy that runs back to front takes many more (`docs/FINDINGS.md`,
-//! "Memory and native I/O").
+//! "Memory and native I/O"). The advice of a source reaches the kernel's read-ahead for
+//! the range it names.
 //!
 //! Why safe code is not enough: dropping a file's pages from the page cache is
 //! `posix_fadvise`, a foreign call, and a buffer that starts on a page is an allocation
@@ -19,11 +20,12 @@ use crate::scratch;
 
 use std::alloc::Layout;
 use std::fs::File;
+use std::ops::Range;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 
-use everygraph_core::ByteSource;
-use everygraph_io::{MmapSource, memory_backed};
+use everygraph_core::{AccessHint, ByteSource, ReadModes};
+use everygraph_io::{FileRange, FileSource, MmapSource, memory_backed};
 
 const PAGE: usize = 4096;
 const READ: usize = 1 << 20;
@@ -108,4 +110,82 @@ fn a_copy_out_of_a_cold_map_reads_ahead() {
         copied <= 2 * forward + reads,
         "{copied} major faults to copy {FILE} bytes, against {forward} to walk them"
     );
+}
+
+/// Advice reaches the page cache for the range it names, and only that range, on a file
+/// read through the cache or mapped: `WillNeed` reads the range in, and an empty range
+/// nothing; under `Random` a read or a touch of a map reads in its page alone; under
+/// `Sequential` a touch of a map reads on from its page, none before it. A direct source
+/// takes no advice. The source of truth is the kernel's page cache (`cachestat` or
+/// `mincore`, through `FileRange::cached_bytes`).
+#[test]
+#[expect(clippy::print_stderr, reason = "a skipped test says why")]
+fn advice_reaches_the_page_cache_for_the_range_it_names() {
+    let dir = scratch::scratch("advice");
+    if memory_backed(&dir) {
+        eprintln!("skipped: {} keeps its files in memory", dir.display());
+        return;
+    }
+    let path = dir.join("cold");
+    std::fs::write(&path, (0..FILE).map(byte).collect::<Vec<u8>>()).unwrap();
+    let file = File::open(&path).unwrap();
+    let cached = |range: Range<usize>| {
+        let range = range.start as u64..range.end as u64;
+        FileRange::new(&file, range)
+            .unwrap()
+            .cached_bytes()
+            .unwrap()
+    };
+    // A few pages in the middle, fewer than the kernel reads ahead at most for advice.
+    let at = 4 * READ;
+    let named = at..at + 4 * PAGE;
+    let page = |at: usize| at..at + 1;
+    let advised = |source: &dyn ByteSource, range: Range<usize>, hint: AccessHint| {
+        source.advise(range.start as u64..range.end as u64, hint);
+    };
+    for name in ["pread", "mmap"] {
+        let open = |path: &Path| -> Box<dyn ByteSource> {
+            if name == "pread" {
+                Box::new(FileSource::open(path).unwrap())
+            } else {
+                Box::new(MmapSource::open(path).unwrap())
+            }
+        };
+        evict(&path);
+        let source = open(&path);
+        advised(&*source, at + 100..at + 100, AccessHint::WillNeed);
+        assert_eq!(cached(0..FILE), 0, "{name}: an empty range");
+        advised(&*source, named.clone(), AccessHint::WillNeed);
+        assert_eq!(cached(named.clone()), 4 * PAGE as u64, "{name}: the range");
+        assert_eq!(cached(0..FILE), 4 * PAGE as u64, "{name}: only the range");
+        drop(source);
+
+        evict(&path);
+        let source = open(&path);
+        advised(&*source, 0..FILE, AccessHint::Random);
+        // At the start of the file, where the kernel's first read-ahead is widest.
+        match source.as_slice() {
+            Some(bytes) => assert_eq!(std::hint::black_box(bytes[0]), byte(0)),
+            None => source.read_at(0, &mut [0; PAGE]).unwrap(),
+        }
+        assert_eq!(cached(0..FILE), PAGE as u64, "{name}: one page at random");
+        drop(source);
+    }
+    // Sequential on a map: the read-ahead starts at the page touched; without the advice,
+    // the kernel reads around it.
+    evict(&path);
+    let map = MmapSource::open(&path).unwrap();
+    advised(&map, 0..FILE, AccessHint::Sequential);
+    assert_eq!(std::hint::black_box(map.mapped()[at]), byte(at));
+    assert_eq!(cached(0..at), 0, "nothing before the page touched");
+    assert!(cached(page(at)) > 0);
+    drop(map);
+
+    evict(&path);
+    let direct = FileSource::open_direct(&path).unwrap();
+    assert!(direct.is_direct());
+    advised(&direct, named, AccessHint::WillNeed);
+    assert_eq!(cached(0..FILE), 0, "a direct source takes no advice");
+    drop(direct);
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -5,11 +5,19 @@
 //! spill files written by several threads at once, on large writes in place, when a
 //! reservation takes the room, and on every way a file ends (into its handle, a seal, a
 //! sync, a drop). A sealed spill file keeps its count with its map instead of waiting
-//! for the drive, and with no limit nothing is written back. One test in its own binary,
-//! so that no other test writes meanwhile.
+//! for the drive, and with no limit nothing is written back. A file that leaves the count
+//! under its name holds no dirty page, as the kernel's `cachestat` says. Sealed files keep
+//! their handles for at most a quarter of the process's limit of open files. One test in
+//! its own binary, so that no other test writes meanwhile.
+//!
+//! Why safe code is not enough: `cachestat` is a system call that the libc crate does not
+//! name, made with `libc::syscall`.
+//!
+//! Miri test: none possible. Miri cannot run foreign calls; the test runs natively on
+//! Linux.
 
 #![cfg(target_os = "linux")]
-#![forbid(unsafe_code)]
+#![allow(unsafe_code)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test code sizes its buffers directly"
@@ -17,7 +25,7 @@
 
 use std::fs::File;
 use std::io::{Read as _, Write as _};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -34,6 +42,30 @@ fn within(room: u64) {
         now <= bound,
         "{now} bytes not on the drive, more than {bound}"
     );
+}
+
+/// Pages of the file at `path` dirty or being written back, by `cachestat` (Linux 6.5);
+/// 0 on an older kernel, which cannot say.
+fn unclean(path: &Path) -> u64 {
+    let file = File::open(path).expect("the file");
+    // `struct cachestat_range` (an offset, and a length of 0: to the end of the file) and
+    // `struct cachestat` (pages cached, dirty, under writeback, evicted, recently evicted)
+    // of `linux/mman.h`.
+    let range = [0_u64; 2];
+    let mut stat = [0_u64; 5];
+    // SAFETY: `cachestat` (451) takes the descriptor of `file`, open for the whole call,
+    // a pointer to a live `cachestat_range` that it reads, a pointer to a live
+    // `cachestat` that it writes, and flags that must be 0.
+    let status = unsafe {
+        libc::syscall(
+            451,
+            file.as_raw_fd(),
+            range.as_ptr(),
+            stat.as_mut_ptr(),
+            0_u32,
+        )
+    };
+    if status == 0 { stat[1] + stat[2] } else { 0 }
 }
 
 /// A spill file under `dir`, unlinked as `JobScratch` makes them.
@@ -122,6 +154,10 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         0,
         "every file ended was written back or lost its pages"
     );
+    for t in 0..THREADS {
+        let path = dir.join(format!("spill-{t}"));
+        assert_eq!(unclean(&path), 0, "{} holds no dirty page", path.display());
+    }
 
     // A sealed spill file keeps its count with its map: nothing waits at the seal while
     // the room holds it. A reservation that takes the room has it written back; a file
@@ -170,6 +206,7 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         0,
         "a file with a name is written back with its map"
     );
+    assert_eq!(unclean(&named), 0, "and holds no dirty page");
     drop(sealed);
     assert_eq!(std::fs::read(&named).expect("the file").len(), 1 << 20);
 
@@ -190,6 +227,28 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     sink.write_at(0, &vec![9; 2 << 20]).expect("a write");
     drop(sink);
     assert_eq!(unsynced(), 0, "a dropped file is written back");
+    assert_eq!(unclean(&dir.join("graph")), 0, "and holds no dirty page");
+
+    // Sealed files keep their handles for at most a quarter of the limit of open files,
+    // here 16 of 64: past that, a seal writes its file back. An empty file keeps none.
+    let nofile = rustix::process::Resource::Nofile;
+    let limit = rustix::process::getrlimit(nofile);
+    let low = rustix::process::Rlimit {
+        current: Some(64),
+        ..limit
+    };
+    rustix::process::setrlimit(nofile, low).expect("a lower limit");
+    let spill = |name: String, len: usize| {
+        let mut spill = unlinked(&dir, &name);
+        spill.write_all(&vec![b'q'; len]).expect("a write");
+        spill.seal().expect("a map")
+    };
+    let empty = spill("empty".into(), 0);
+    let maps: Vec<_> = (0..20).map(|i| spill(format!("quota-{i}"), 4096)).collect();
+    assert_eq!(unsynced(), 16 * 4096, "16 sealed files keep their count");
+    drop((empty, maps));
+    rustix::process::setrlimit(nofile, limit).expect("the limit back");
+    assert_eq!(unsynced(), 0);
     drop(held);
     let _ = std::fs::remove_dir_all(&dir);
 }
