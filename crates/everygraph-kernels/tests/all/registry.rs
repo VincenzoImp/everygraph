@@ -18,7 +18,7 @@
 //!   with the in-lists gives the same bits without them.
 //!
 //! The table [`expected`] has one row per entry; an entry without a row fails the test.
-//! The communities of `everygraph-community` are checked in its `tests/leiden.rs`.
+//! The communities of `everygraph-community` are checked in its `tests/all/leiden.rs`.
 
 #![forbid(unsafe_code)]
 // Test code on small generated graphs: plain vectors, and casts that cannot truncate.

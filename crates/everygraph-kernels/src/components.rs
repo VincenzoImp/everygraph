@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Weakly connected components (#48): `ConnectIt`'s sampling and union-find finish
+//! Weakly connected components: `ConnectIt`'s sampling and union-find finish
 //! (Dhulipala, Hong and Shun, VLDB 2021), and the numbering of components that results
 //! show (`docs/api-sketch.md` § 2.12).
 //!

@@ -14,15 +14,15 @@
 //!   [`Traversal`](edge_map::Traversal), [`Buckets`](edge_map::Buckets)), and the rules
 //!   that keep every result independent of threads, chunking and source.
 //! - [`pagerank`]: `PageRank` (f32 and f64 state, weighted, personalized) and
-//!   eigenvector centrality, by pull power iteration (#47).
-//! - [`traversal`]: direction-optimizing BFS and bit-parallel multi-source BFS (#49).
-//! - [`sssp`]: weighted shortest distances by Δ*-stepping with bucket fusion (#49).
-//! - [`components`]: weakly connected components and their numbering (#48).
-//! - [`scc`]: strongly connected components of a directed graph, by BGSS (#223).
-//! - [`kcore`]: core numbers (#50).
-//! - [`degrees`]: degree and strength columns (#50).
+//!   eigenvector centrality, by pull power iteration.
+//! - [`traversal`]: direction-optimizing BFS and bit-parallel multi-source BFS.
+//! - [`sssp`]: weighted shortest distances by Δ*-stepping with bucket fusion.
+//! - [`components`]: weakly connected components and their numbering.
+//! - [`scc`]: strongly connected components of a directed graph, by BGSS.
+//! - [`kcore`]: core numbers.
+//! - [`degrees`]: degree and strength columns.
 //! - [`triangles`]: triangles and clustering coefficients, undirected and by LDBC
-//!   Graphalytics on a directed graph (#51).
+//!   Graphalytics on a directed graph.
 //! - [`proof`]: the lab's Afforest on the framework, the first-neighbour baseline of
 //!   [`components`].
 //!

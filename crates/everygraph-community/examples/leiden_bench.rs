@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The benchmark of production Leiden (#57, `bench/specs/leiden.toml`) on a CSR directory
+//! The benchmark of production Leiden (`bench/specs/leiden.toml`) on a CSR directory
 //! of the dataset registry (`offsets.u64`, `targets.u32`), over one source, timed inside
 //! the process like the lab's `b2` (the time excludes loading and the evaluation).
 //!
@@ -33,7 +33,7 @@
 //! `--check 1` the modularity and the quality evaluated again on the result and the number of
 //! disconnected communities. `--budget-gib` bounds what Leiden reserves (not the graph,
 //! which is loaded first). `--pages io` allocates Leiden's arrays from the page backend
-//! of the command line (`everygraph_io::PAGES`) instead of the heap. `--hier FILE` then stores the hierarchy (#62) in a new
+//! of the command line (`everygraph_io::PAGES`) instead of the heap. `--hier FILE` then stores the hierarchy in a new
 //! container `FILE` and reports its time, its bytes, the budget's peak while Leiden ran
 //! and while the hierarchy was written, and the time to read the table of each level.
 //! With `--source eg`, Leiden reads the `adjacency.out` of the graph file `--hier FILE`

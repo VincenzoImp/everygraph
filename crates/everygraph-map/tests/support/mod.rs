@@ -3,7 +3,7 @@
 //! Test maps built from the rules of `docs/spec/egmap.md` alone: a random tile that
 //! passes § 4.3, and a whole pyramid placed by § 3 (every entity in every tile its disc
 //! meets and does not cover, from its `zmin` on), with the arrays of § 5.3. The zoom
-//! rule of § 3.1 is written here, as the builder (#69) will write it.
+//! rule of § 3.1 is written here, as a builder must write it.
 
 #![allow(dead_code)]
 

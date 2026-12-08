@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Degree and strength columns (#50), as `docs/spec/graph-semantics.md` § 3 defines
+//! Degree and strength columns, as `docs/spec/graph-semantics.md` § 3 defines
 //! them. Each is a pass over one adjacency:
 //!
 //! | Column | Adjacency | Own entry |

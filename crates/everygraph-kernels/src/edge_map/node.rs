@@ -8,9 +8,8 @@
 //! Every list a [`Source`](super::Source) hands out is checked to name only nodes below
 //! the node count. Kernels then index per-node arrays with those targets many times per
 //! entry, and the compiler cannot see that the targets are in range. The bounds checks
-//! cost up to a third of the time of WCC on orkut at one thread (interleaved A/B in
-//! PR #202). So the proof that a target is in range is carried in its
-//! type, and indexing with it skips the check.
+//! cost up to a third of the time of WCC (FINDINGS § K). So the proof that a target is
+//! in range is carried in its type, and indexing with it skips the check.
 //!
 //! # The proof
 //!
@@ -349,16 +348,12 @@ const SPARSE_WORDS: usize = 1 << 10;
 
 /// Marked words of a node set per task of a parallel pass. A road graph's frontier holds
 /// a few nodes a word, so a task of `EdgeMap::frontier_set` reads a few hundred lists at
-/// most. The value is provisional: one round of BFS on roadNet-CA at 16 threads on a
-/// loaded host (PR #697: 16 and 32 close, 8 and 64 slower). #525 validates it on the
-/// matrix (road, social and web graphs at 1 and 16 threads; instructions and cycles per
-/// level).
+/// most (FINDINGS § K).
 const TASK_WORDS: usize = 32;
 
 /// Tasks per job of the passes that clear, keep, list or add up a set: `8 ×
 /// TASK_WORDS` marked words, 2^14 nodes when the words are full. Those passes do little
-/// per node, and 2^14 nodes a task gave SSSP on web-google at 16 threads 0.76 of the time
-/// of 2^18 (PR #662). Provisional as [`TASK_WORDS`] is.
+/// per node: 2^14 nodes a task is faster than 2^18 (FINDINGS § K).
 const PASS_TASKS: NonZeroUsize = NonZeroUsize::new(8).expect("non-zero");
 
 /// The marks of a [`NodeSet`]'s words: a tree of 64-bit words, a level at a time. A bit
@@ -1224,7 +1219,7 @@ mod tests {
     /// left on any level after `clear`.
     #[test]
     #[cfg_attr(miri, ignore = "levels of up to 2^20 words")]
-    fn marks_at_every_depth() {
+    fn marks_are_set_and_cleared_at_every_depth() {
         let memory = Memory::unlimited();
         for (words, lens) in [
             (0, &[0][..]),

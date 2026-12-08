@@ -4,6 +4,7 @@
 //! (CONTRIBUTING.md, "Tests").
 
 mod hierarchy;
+mod leiden;
 mod map;
 #[path = "../support/mod.rs"]
 mod support;

@@ -22,6 +22,7 @@ use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded, encode};
 use everygraph_io::FileRange;
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::edge_map::{Compressed, EdgeMap, FRONTIER_GRAIN, Node, Settings, Source};
+use everygraph_oracle::rng::SplitMix64;
 
 /// A data part in memory that counts the bytes read from it. It is read as a file is:
 /// a stream reads it in windows, unless it is made [`in_memory`](Self::in_memory).
@@ -69,14 +70,6 @@ impl ByteSource for Counted {
     }
 }
 
-fn splitmix(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
 /// Whether `v` is in one of the small components: four nodes in every 256.
 fn small(v: u32) -> bool {
     v % 256 < 4
@@ -85,7 +78,7 @@ fn small(v: u32) -> bool {
 /// A symmetric graph of `n` nodes: the small nodes in pairs (`v`, `v + 1`), the others
 /// one component in which each draws 100 neighbours, so lists of about 200 entries.
 fn components(n: u32) -> (Vec<u64>, Vec<u32>) {
-    let mut s = 3;
+    let mut s = SplitMix64::new(3);
     let mut pairs = Vec::new();
     for v in 0..n {
         if small(v) {
@@ -95,7 +88,7 @@ fn components(n: u32) -> (Vec<u64>, Vec<u32>) {
             continue;
         }
         for _ in 0..100 {
-            let u = (splitmix(&mut s) % u64::from(n)) as u32;
+            let u = (s.next_u64() % u64::from(n)) as u32;
             if u != v && !small(u) {
                 pairs.extend([(v, u), (u, v)]);
             }
@@ -437,9 +430,9 @@ fn prefetch_advises_every_record_of_a_frontier_in_any_order() {
         ranges: std::sync::Mutex::new(Vec::new()),
     };
     let stream = Compressed::streamed(&index, &data, 0).unwrap();
-    let mut state = 3;
+    let mut state = SplitMix64::new(3);
     let nodes: Vec<u32> = (0..2000)
-        .map(|_| (splitmix(&mut state) % 20_000) as u32)
+        .map(|_| (state.next_u64() % 20_000) as u32)
         .collect();
     stream.prefetch(&nodes);
     let ranges = data.ranges.into_inner().unwrap();

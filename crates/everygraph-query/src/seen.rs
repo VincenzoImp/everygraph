@@ -59,8 +59,7 @@ fn bits_bytes(n: u32, most: usize) -> u64 {
 }
 
 /// Whether a set of at most `most` of `n` nodes is bits: only when they take less memory
-/// than the table. Bits up to 8 times the table's memory made 3-hop queries with a
-/// limit of 10,000 on orkut 1.12× slower (exploratory, interleaved; PR of #90).
+/// than the table: bits that take more made 3-hop queries slower (FINDINGS § K).
 fn as_bits(n: u32, most: usize) -> bool {
     bits_bytes(n, most) < table_bytes(most)
 }

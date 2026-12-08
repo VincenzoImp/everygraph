@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The framework's proof kernel for connected components, written once against [`EdgeMap`]
-//! and run unchanged over every [`Source`] (ADR 0012, #44).
+//! and run unchanged over every [`Source`] (ADR 0012).
 //!
-//! It is the lab's kernel (`79446ebc88b2:lab/b1-core/crates/glab-core/src/kernels.rs`)
-//! with the same algorithm, constants and work partition, and nothing more: Afforest,
-//! which samples first neighbours only. The production kernel is [`crate::components`]; this one stays
-//! as the first-neighbour baseline of its A/B (#48).
+//! It is the lab's kernel of FINDINGS § B1, with the same algorithm, constants and work
+//! partition, and nothing more: Afforest, which samples first neighbours only. The production kernel is [`crate::components`]; this one stays
+//! as the first-neighbour baseline of its A/B.
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 

@@ -25,23 +25,16 @@ use everygraph_kernels::edge_map::{
     Settings, Source, Traversal, Traversed, all, ids,
 };
 use everygraph_kernels::{pagerank, proof, traversal};
-
-fn splitmix(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+use everygraph_oracle::rng::SplitMix64;
 
 /// Sorted, duplicate-free lists over `n` nodes: a skewed degree distribution with empty
 /// lists, and one hub longer than any batch. With `sparse`, 99 nodes in 100 have no
 /// list.
 fn graph(n: u32, seed: u64, sparse: bool) -> (Vec<u64>, Vec<u32>) {
-    let mut s = seed;
+    let mut s = SplitMix64::new(seed);
     let (mut offsets, mut targets) = (vec![0_u64], Vec::new());
     for v in 0..n {
-        let r = splitmix(&mut s);
+        let r = s.next_u64();
         let d = match r % 10 {
             _ if sparse && !r.is_multiple_of(100) => 0,
             0..=2 => 0,
@@ -55,7 +48,7 @@ fn graph(n: u32, seed: u64, sparse: bool) -> (Vec<u64>, Vec<u32>) {
             d
         };
         let mut list: Vec<u32> = (0..d)
-            .map(|_| u32::try_from(splitmix(&mut s) % u64::from(n)).unwrap())
+            .map(|_| u32::try_from(s.next_u64() % u64::from(n)).unwrap())
             .collect();
         list.sort_unstable();
         list.dedup();
@@ -409,7 +402,7 @@ fn node_sets_retain_as_a_set_of_ids() {
     let config = everygraph_oracle::strategies::config(24);
     let every = prop_oneof![1_u64..200, 200_u64..100_000];
     proptest!(config, |(n in 1_usize..600_000, every in every, seed: u64)| {
-        let hash = |v: u32| splitmix(&mut (seed ^ u64::from(v)));
+        let hash = |v: u32| SplitMix64::new(seed ^ u64::from(v)).next_u64();
         let memory = Memory::unlimited();
         let (offsets, targets) = (vec![0_u64; n + 1], Vec::new());
         let csr = Raw::new(&offsets, &targets).unwrap();

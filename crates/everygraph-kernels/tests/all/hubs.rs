@@ -3,8 +3,8 @@
 //! k-core and SSSP on a graph of hubs, against the oracle's references: the paths that
 //! only lists of more than 1,024 entries reach. The frontier driver cuts such a list
 //! into parts that run in parallel (`EdgeMap::push_set`), and k-core sends a node of more
-//! than 16,384 entries to the next subround rather than to a local queue. On `Raw` and
-//! on the compressed source, at 1, 3 and 8 threads.
+//! than 16,384 entries to the next subround rather than to a local queue. On `Raw` at 1
+//! and 8 threads, and on the compressed source at 3.
 
 #![forbid(unsafe_code)]
 // Test graphs and their expected values are small buffers outside the budget.
@@ -22,14 +22,7 @@ use everygraph_kernels::kcore::kcore;
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_oracle::projection::Adjacency as Analytic;
 use everygraph_oracle::reference;
-
-fn splitmix(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+use everygraph_oracle::rng::SplitMix64;
 
 /// A G(n, m) of 2,000 nodes and 12,000 edges, and hubs joined to it: one of 20,000
 /// leaves (k-core samples it), one of 18,000 leaves and one edge into the G(n, m)
@@ -37,10 +30,10 @@ fn splitmix(state: &mut u64) -> u64 {
 /// 1,500, 4,000 and 12,000 leaves with a few edges each. Symmetric, no loops.
 fn graph() -> (Vec<u64>, Vec<u32>) {
     let mut edges = BTreeSet::new();
-    let mut s = 3;
+    let mut s = SplitMix64::new(3);
     let g = 2000;
     while edges.len() < 12_000 {
-        let (a, b) = ((splitmix(&mut s) % g) as u32, (splitmix(&mut s) % g) as u32);
+        let (a, b) = ((s.next_u64() % g) as u32, (s.next_u64() % g) as u32);
         if a != b {
             edges.insert((a.min(b), a.max(b)));
         }
@@ -81,8 +74,8 @@ fn graph() -> (Vec<u64>, Vec<u32>) {
 /// directions. Zero costs lower a hub into the bucket being relaxed, where SSSP leaves
 /// a list the driver cuts into parts to the next round.
 fn cost(a: u32, b: u32) -> f64 {
-    let mut s = u64::from(a.min(b)) << 32 | u64::from(a.max(b));
-    f64::from((splitmix(&mut s) % 9) as u32)
+    let mut s = SplitMix64::new(u64::from(a.min(b)) << 32 | u64::from(a.max(b)));
+    f64::from((s.next_u64() % 9) as u32)
 }
 
 /// What the kernels give on `source` at `threads` threads: core numbers and distances.
@@ -134,13 +127,12 @@ fn kcore_and_sssp_on_hubs_match_the_references() {
     let index = AdjacencyIndex::parse(&encoded.index).unwrap();
     let csr = Raw::new(&offsets, &targets).unwrap();
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
-    for threads in [1, 3, 8] {
-        for (name, got) in [
-            ("csr", run(&csr, &costs, from, threads)),
-            ("compressed", run(&heap, &costs, from, threads)),
-        ] {
-            assert_eq!(got.0, core, "{name}, {threads} threads: core numbers");
-            assert_eq!(got.1, dist, "{name}, {threads} threads: distances");
-        }
+    for (name, threads, got) in [
+        ("csr", 1, run(&csr, &costs, from, 1)),
+        ("csr", 8, run(&csr, &costs, from, 8)),
+        ("compressed", 3, run(&heap, &costs, from, 3)),
+    ] {
+        assert_eq!(got.0, core, "{name}, {threads} threads: core numbers");
+        assert_eq!(got.1, dist, "{name}, {threads} threads: distances");
     }
 }

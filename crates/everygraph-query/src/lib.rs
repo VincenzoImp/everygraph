@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Point queries (#90) and filtered views (#93). The point queries: the neighbours of
+//! Point queries and filtered views (#93). The point queries: the neighbours of
 //! nodes, their degrees, whether two nodes are joined, their common neighbours, the
 //! edges between two node sets, and the nodes within `k` hops of one node, each with a
 //! `limit` on the rows it returns (`docs/api-sketch.md` § 3.2, ADR 0021).

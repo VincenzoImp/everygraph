@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The kernels of the crate against the LDBC Graphalytics reference outputs (#177), with
+//! The kernels of the crate against the LDBC Graphalytics reference outputs, with
 //! the specification's match rules: BFS (direction-optimizing, bottom-up along the
 //! in-lists of a directed graph, from the in-adjacency `everygraph-ingest` derives), `PageRank` (f64, the data set's fixed iteration count:
-//! `tol = 0`, directed and undirected), SSSP on weighted data sets, and WCC (#48),
-//! sampled and in one pass, on the merged lists of a directed graph, and LCC (#51), on a
+//! `tol = 0`, directed and undirected), SSSP on weighted data sets, and WCC,
+//! sampled and in one pass, on the merged lists of a directed graph, and LCC, on a
 //! directed graph from the out- and in-lists. Each runs on raw
 //! arrays and on the compressed format streamed from a file, at 1 and 8 threads; the
 //! results must be identical bit for bit as well.
