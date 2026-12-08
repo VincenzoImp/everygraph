@@ -4,7 +4,6 @@
 //! of a compressed input and the cause of a failed read.
 
 use std::error::Error;
-use std::io::Write;
 
 use everygraph_core::{ByteSource, MemorySource, ReadError};
 use everygraph_ingest::text::{Delimiter, Ids, Strings, TextError, TextOptions, TextReader};
@@ -36,9 +35,7 @@ fn a_compressed_input_decompresses_to_its_text() {
     let text: Vec<u8> = (0..5_000)
         .flat_map(|i| format!("{i} {}\n", i * 7).into_bytes())
         .collect();
-    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    gzip.write_all(&text).unwrap();
-    let gzip = gzip.finish().unwrap();
+    let gzip = crate::support::gzip(&text);
     let reader = TextReader::open(MemorySource::new(&gzip[..]), &TextOptions::default()).unwrap();
     let mut plain = Vec::new();
     assert_eq!(

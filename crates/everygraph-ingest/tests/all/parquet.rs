@@ -13,9 +13,9 @@ use crate::support;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-use everygraph_core::{Budget, ByteSource, Memory, MemorySource, ReadError, widen};
+use everygraph_core::{Budget, Memory, MemorySource, widen};
 use everygraph_ingest::hooks;
 use everygraph_ingest::parquet::{
     ParquetError, ParquetOptions, ParquetReader, ProblemKind, Summary,
@@ -677,27 +677,6 @@ fn long_fixed_length_values_are_reserved_as_they_are_held() {
     assert_eq!(reader.read(&memory, Batch::len).unwrap().summary.rows, 1);
 }
 
-/// A source whose bytes are replaced by others once the test says so.
-struct Rewritten {
-    before: MemorySource<Vec<u8>>,
-    after: MemorySource<Vec<u8>>,
-    swapped: Arc<AtomicBool>,
-}
-
-impl ByteSource for Rewritten {
-    fn len(&self) -> u64 {
-        self.before.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        if self.swapped.load(Ordering::Relaxed) {
-            self.after.read_at(offset, buf)
-        } else {
-            self.before.read_at(offset, buf)
-        }
-    }
-}
-
 /// A file rewritten after the reader walked its pages is refused, not trusted: its
 /// page header now declares 10 times the bytes of its page.
 #[test]
@@ -710,12 +689,8 @@ fn a_file_rewritten_while_it_is_read_is_refused() {
     };
     let (before, after) = (file.bytes(), rewritten.bytes());
     assert_eq!(before.len(), after.len());
-    let swapped = Arc::new(AtomicBool::new(false));
-    let source = Rewritten {
-        before: MemorySource::new(before),
-        after: MemorySource::new(after),
-        swapped: Arc::clone(&swapped),
-    };
+    let source = support::Changing::new(before, after);
+    let swapped = Arc::clone(&source.switched);
     let options = ParquetOptions {
         source: Some(ColumnSelector::Index(0)),
         target: Some(ColumnSelector::Index(0)),

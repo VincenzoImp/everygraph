@@ -1193,11 +1193,8 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
     assert_eq!(left.bytes, scratch);
 
     let held = dir("stop-copy");
-
     let root = held.path();
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    std::io::Write::write_all(&mut gz, &small()).unwrap();
-    let packed = gz.finish().unwrap();
+    let packed = support::gzip(&small());
     let reader = TextReader::open(MemorySource::new(&packed[..]), &TextOptions::default()).unwrap();
     let job = Job::open_in(Quick, root, &spec, &StopAt::new(None)).unwrap();
     let copied = job.plain(
