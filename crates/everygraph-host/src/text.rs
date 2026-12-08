@@ -8,6 +8,9 @@
 use everygraph_engine::planner::rounded;
 use everygraph_kernels::result::{Fact, FactSpec};
 
+/// The width text is broken at (W-1).
+pub const WIDTH: usize = 80;
+
 /// How one stream is rendered (§ 2.2), chosen per stream (S-6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Style {
@@ -29,14 +32,6 @@ impl Style {
         colour: false,
         terminal: true,
         piped: false,
-    };
-
-    /// The `piped` rendering: ASCII, no colour, tab-separated, no bars.
-    pub const PIPED: Self = Self {
-        unicode: false,
-        colour: false,
-        terminal: false,
-        piped: true,
     };
 
     /// The style of progress lines: the piped form, in ASCII, with `--progress=plain`
@@ -65,11 +60,6 @@ impl Style {
     /// `→`.
     pub fn arrow(self) -> &'static str {
         self.pick("→", "->")
-    }
-
-    /// `—`, joining a statement to its reason.
-    pub fn dash(self) -> &'static str {
-        self.pick("—", "-")
     }
 
     /// `…`.

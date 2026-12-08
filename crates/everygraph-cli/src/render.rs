@@ -36,6 +36,3 @@ fn of(terminal: bool) -> Style {
         piped: !terminal || dumb,
     }
 }
-
-/// The width text is broken at (W-1).
-pub(crate) const WIDTH: usize = 80;

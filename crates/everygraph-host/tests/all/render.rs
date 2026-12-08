@@ -28,7 +28,13 @@ const STYLES: [Style; 4] = [
         terminal: true,
         piped: false,
     },
-    Style::PIPED,
+    // piped
+    Style {
+        unicode: false,
+        colour: false,
+        terminal: false,
+        piped: true,
+    },
 ];
 
 /// The messages of the catalogue, each as a document.
