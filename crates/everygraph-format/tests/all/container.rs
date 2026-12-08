@@ -982,8 +982,9 @@ impl ByteSource for Sparse {
 }
 
 /// Opening a file of 15 GB, three sections of 5 GB and the table of contents past
-/// 4 GiB, costs the same two reads. On a 32-bit target (i686, wasm32) this checks that
-/// no position the reader handles goes through `usize`.
+/// 4 GiB, costs the same two reads. The i686 lane of `tools/gate.sh full` runs it on a
+/// 32-bit target, where it checks that no position the reader handles goes through
+/// `usize`.
 #[test]
 fn opening_a_15_gb_file_costs_the_same_two_reads() {
     let mut w = Writer::create(Mem::default()).unwrap();
@@ -1021,10 +1022,18 @@ fn opening_a_15_gb_file_costs_the_same_two_reads() {
     });
     assert!((15_000_000_000..15_000_100_000).contains(&source.len()));
     let opened = Container::open(&source).unwrap();
-    let placed: Vec<(u64, u64)> = opened.entries().iter().map(|e| (e.offset, e.len)).collect();
+    let placed: Vec<(&str, u64, u64)> = opened
+        .entries()
+        .iter()
+        .map(|e| (&*e.name, e.offset, e.len))
+        .collect();
     assert_eq!(
         placed,
-        [(8192, len), (5_000_011_776, len), (10_000_015_360, len)]
+        [
+            ("adjacency.out.data", 8192, len),
+            ("adjacency.out.index", 5_000_011_776, len),
+            ("ids.keys", 10_000_015_360, len)
+        ]
     );
     assert_eq!(source.counts().0, 2);
 }

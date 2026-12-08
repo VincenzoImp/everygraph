@@ -173,8 +173,7 @@ fn hostile_events_sections_are_refused_at_open() {
     let section = encode_events(3, 5, [1, 3, 1]).unwrap();
     let index = || one_list_index(3, true);
     assert!(AdjacencyEvents::parse(&section, &index()).is_ok());
-    let invalid: Matches = |e| matches!(e, FormatError::Invalid(_));
-    let long: Matches = |e| matches!(e, FormatError::Length { .. } | FormatError::Invalid(_));
+    let length: Matches = |e| matches!(e, FormatError::Length { .. });
     let events = |n: u64| with_header(&section, 24, &n.to_le_bytes());
     let mut longer = section.clone();
     longer.extend_from_slice(&[0; 8]);
@@ -195,13 +194,19 @@ fn hostile_events_sections_are_refused_at_open() {
             index(),
             |e| *e == FormatError::UnsupportedFlags(1),
         ),
-        (section.clone(), one_list_index(3, false), invalid),
-        (section.clone(), one_list_index(4, true), invalid),
-        (events(3), index(), invalid),
-        (events(u64::MAX), index(), long),
-        (events(u64::MAX / 3), index(), long),
-        (events(1 << 40), index(), long),
-        (longer, index(), |e| matches!(e, FormatError::Length { .. })),
+        (section.clone(), one_list_index(3, false), |e| {
+            *e == FormatError::Invalid("a .events section for an index without flag bit 1")
+        }),
+        (section.clone(), one_list_index(4, true), |e| {
+            *e == FormatError::Invalid(".events entries differ from the index")
+        }),
+        (events(3), index(), |e| {
+            *e == FormatError::Invalid("a .events section with no repeated pair")
+        }),
+        (events(u64::MAX), index(), length),
+        (events(u64::MAX / 3), index(), length),
+        (events(1 << 40), index(), length),
+        (longer, index(), length),
     ];
     for (i, (bytes, index, matches)) in cases.into_iter().enumerate() {
         let e = AdjacencyEvents::parse(&bytes, &index).expect_err("must be refused");
