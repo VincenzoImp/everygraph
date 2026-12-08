@@ -10,7 +10,7 @@ use everygraph_format::identity;
 /// A committed graph file in memory holding the lists `offsets`, `targets` as its
 /// undirected out-adjacency, loops kept, with the provenance and the identity a build
 /// records (`provenance/ingest`). A pair is in both lists and a kept loop once in its
-/// own, so the edges are half the entries and loops together.
+/// own, so the edges are (entries + loops) / 2.
 ///
 /// # Panics
 ///

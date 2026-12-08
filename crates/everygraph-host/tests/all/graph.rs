@@ -197,27 +197,30 @@ fn a_result_is_not_kept_without_its_graph_file() {
     let refused = keep(&memory, &op, &output, None, &Memory::unlimited());
     assert_eq!(refused.unwrap_err(), "the graph is not in a file");
 
-    // A file replaced by another graph while the result was computed.
-    let path = ring_file("replaced", 10);
-    let file = open(&path);
-    let other = path.with_extension("new");
-    std::fs::write(&other, ring(11)).unwrap();
-    std::fs::rename(&other, &path).unwrap();
-    let refused = keep(&file, &op, &output, None, &Memory::unlimited()).unwrap_err();
-    assert_eq!(
-        refused,
-        format!(
-            "{} was replaced by another graph while the result was computed",
-            path.display()
-        )
-    );
-    let unchanged = Container::open(map(&path).unwrap().1).unwrap();
-    assert!(
-        !unchanged
-            .entries()
-            .iter()
-            .any(|e| e.name.starts_with(RESULTS))
-    );
+    // A file replaced by another graph while the result was computed. Windows does not
+    // rename over a file that is mapped.
+    if cfg!(unix) {
+        let path = ring_file("replaced", 10);
+        let file = open(&path);
+        let other = path.with_extension("new");
+        std::fs::write(&other, ring(11)).unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        let refused = keep(&file, &op, &output, None, &Memory::unlimited()).unwrap_err();
+        assert_eq!(
+            refused,
+            format!(
+                "{} was replaced by another graph while the result was computed",
+                path.display()
+            )
+        );
+        let unchanged = Container::open(map(&path).unwrap().1).unwrap();
+        assert!(
+            !unchanged
+                .entries()
+                .iter()
+                .any(|e| e.name.starts_with(RESULTS))
+        );
+    }
 
     // A file that another writer holds: refused at once, with what the sink says.
     let path = ring_file("held", 10);
