@@ -66,6 +66,8 @@ the work in `plan/issues/*.md` (published with `plan/publish.py`).
 - Nothing outside the plan gets built. A finding becomes a box on an open issue of its
   area, a line in the area's hardening issue of the milestone, or a line in
   `plan/LATER.md`; a correctness finding is always a box or an issue a release waits for.
+- An issue that holds a correctness finding carries the label `correctness`:
+  `plan/next.py` lists it first in its milestone, before P0 → P2.
 - An issue file's name is a stable identifier: not removed or renamed while anything
   cites it. Its front matter carries one `type:`, `area:`, priority, and (except an epic)
   `risk:` and `size:` label, in that order, then any other (`later` last); see

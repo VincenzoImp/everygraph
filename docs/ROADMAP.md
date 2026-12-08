@@ -99,7 +99,7 @@ F1 ─► F2 ─┬─► F3 ─┐
     `f1-12-close`.
 - F2 issues start where F1 does not touch their files. `docs/STATE.md` has the current
   lanes and what is in flight.
-- The pre-release chain: `f1-39-ingest-holds-what-it-plans` ─► `m2-06-parquet-reader` ─►
+- The pre-release chain: `f2-41-dictionary-leftovers` ─► `m2-06-parquet-reader` ─►
   `f2-06-ingest-product` ─► `f2-98-pre-release`. F2 ends with the pre-release; the `.eg`
   freeze (`m2-36-format-freeze`) waits for it and is an act of F5.
 - F3 and F4 run side by side: the map hierarchy and the layout do not wait for

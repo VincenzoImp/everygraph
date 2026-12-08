@@ -1,7 +1,7 @@
 ---
 title: Weighted hierarchies in the graph file
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:community, P1, risk:medium, size:S
+labels: type:feature, area:community, P1, risk:medium, size:S, later
 ---
 **Why.** Leiden reads real weights as fixed-point integers ({{#m4-02-weights-resolution}}), but `hierarchy::store` refuses a weighted result: the stored volumes and quotient weights would be in units of `2^-s`, the key does not name the weight column, and `verify --deep` checks the conservation against the unweighted graph only.
 
