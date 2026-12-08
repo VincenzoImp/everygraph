@@ -248,7 +248,7 @@ itself: it explains a run after the fact.
   3.61 × 10^9 entries, f32, 16 threads; `bench/results/semi-external/
   20261127T002845Z-2510b9c16c0a.jsonl`, `pr-ram`), while the model's constant is
   0.126 ns (`cost.rs:48`, orkut, f64). The official orkut run gives 0.097 ns
-  (0.452 s, 20 iterations, f64, mmap, 16 threads; `bench/results/edge-map/
+  (0.452 s, 20 iterations, f64, mmap, 16 threads; `9f0476a5d069:bench/results/edge-map/
   20261127T000435Z-2510b9c16c0a.jsonl`, `planner-kernels/kernel=pr64/source=mmap/t16`).
   So the per-entry cost differs by about 8–10× between the two graphs (different
   precision too: f32 against f64; arithmetic on official result files).

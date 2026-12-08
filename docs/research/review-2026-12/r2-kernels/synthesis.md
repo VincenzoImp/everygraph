@@ -155,7 +155,7 @@ Evidence:
   the 8 GiB limit. The audit's 0.65 is the mean over the three runs of the process total
   (20.67 GB / 3 / 10.32 GB = 0.67), so it mixes cold and warm runs. On Friendster the
   finish reads almost nothing (one component).
-- Time in RAM. `bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl`,
+- Time in RAM. `9f0476a5d069:bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl`,
   `engine-wcc-large`, raw source, 16 threads, official: `cc` 0.398–0.402 s, `cc-one-pass`
   3.47–3.55 s (8.7×); at 1 thread 4.06–4.10 s vs 18.8–19.2 s.
 - Conclusion: on symmetric graphs, the sampled form already reads the data once from a

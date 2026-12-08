@@ -21,7 +21,8 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   (B0, N, W, T1, T2, D1, G, C1–C6 a and b, R), with f1-40 (#806), the last fixes (#820),
   the long-run scopes' OOM policy (#821) and a sweep (#823).
 - The product is unchanged by the close apart from its own fixes: the baseline is
-  `bench/results/close/6959b4f99023.txt` (equal to `1743d89a82cb.txt` but the two golden
+  `bench/results/close/6959b4f99023.txt` (equal to the baseline of `1743d89a82cb`, in git at
+  `9f0476a5d069:bench/results/close/1743d89a82cb.txt`, but the two golden
   hashes that PR #814 changed on purpose).
 - Running for the close: the validation matrix, shape `host`, on every graph of the subset
   (`tools/matrix.py run validation`, rows under the scratch area, to be committed under

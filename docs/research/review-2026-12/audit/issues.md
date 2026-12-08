@@ -165,7 +165,7 @@ Corrections to the 2026-11-27 notes (engine.txt, community.txt) found on the way
   on Friendster, about 0.65 data parts (10.6 GB) per run, not two
   (`bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl`) [V]. And the
   one-pass kernel costs 8.7x the sampled one in RAM on Friendster at 16 threads: 3.49 s
-  against 0.40 s (`bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl`,
+  against 0.40 s (`9f0476a5d069:bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl`,
   `engine-wcc-large`) [V]. Which one is faster when streamed from a cold drive is not
   measured [I].
 - engine.txt line numbers that I re-read match 3ca779a7: run.rs:356-358, 372-388,

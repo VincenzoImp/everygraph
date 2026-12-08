@@ -220,7 +220,7 @@ repetitions, recomputed here; the handoff's medians match):
   process") and read 20.0–20.8 GB per row, so about 6.9 GB per run: 0.65 of the 10.3 GB data
   part, because the finish reads only the lists outside the giant component. And the
   one-pass kernel took 3.49 s against 0.40 s for the sampled one in RAM on Friendster at
-  16 threads (`bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl`,
+  16 threads (`9f0476a5d069:bench/results/components-kcore/20261127T010952Z-2510b9c16c0a.jsonl`,
   `engine-wcc-large`; found by the M3–M4 issue pass, not recomputed here). Which form is
   faster from a cold drive is not measured. The gap is that the plan cannot choose. [V]
 

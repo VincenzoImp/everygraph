@@ -613,7 +613,8 @@ compressed form had been measured only for scans and one PageRank iteration, on 
 machine. What do the headline numbers become on the default format, and when should the
 planner decode it to raw arrays?
 
-**Setup.** Code and raw results: `lab/m1-13-compressed/` (`bench.sh`, `summarize.py`);
+**Setup.** Code: `79446ebc88b2:lab/m1-13-compressed/` (`bench.sh`, `summarize.py`); raw
+results: `lab/m1-13-compressed/results/`;
 every table below is in `results/summary.txt` (section numbers given), every row in
 `results/*.jsonl`, keyed by graph, algorithm, threads and configuration.
 
