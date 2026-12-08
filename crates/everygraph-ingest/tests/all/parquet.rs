@@ -27,7 +27,8 @@ use everygraph_io::faults::{FaultPlan, Faulty};
 use parquet::basic::Compression;
 use proptest::prelude::*;
 use support::parquet::{
-    Crafted, Ids as TableIds, Table, TimeType, Writing, delta_run, empty, gzip, wrapping_lengths,
+    Crafted, Ids as TableIds, Table, TimeType, Values, Writing, columns, delta_run, empty, gzip,
+    wrapping_lengths,
 };
 
 /// One row as the tests compare it.
@@ -1117,5 +1118,124 @@ fn a_parquet_file_is_known_by_its_name_or_by_its_magic_at_both_ends() {
         let found =
             everygraph_ingest::parquet::is_parquet(Path::new(name), &MemorySource::new(bytes));
         assert_eq!(found, parquet, "{name}");
+    }
+}
+
+/// A weight of an integer or unsigned column reads as its float, and a time of each
+/// type reads as microseconds since 1970, digits beyond a microsecond dropped toward
+/// zero: a timestamp in its unit, an `INT96` as its Julian day and nanoseconds, a
+/// number in the unit asked; one that does not fit is a problem of its row.
+#[test]
+fn each_number_type_reads_as_a_weight_or_a_time_in_microseconds() {
+    const DAY: i64 = 86_400_000_000;
+    // The Julian day of 1970-01-01.
+    const EPOCH: u32 = 2_440_588;
+    let schema = "message t {
+        required int64 src; required int64 dst; required int64 wi;
+        required int32 wu (INTEGER(32,false)); required double tf; required int96 t96;
+        required int64 tms (TIMESTAMP(MILLIS,true)); required int64 tns (TIMESTAMP(NANOS,true));
+        required int32 tu (INTEGER(32,false));
+    }";
+    let bytes = columns(
+        schema,
+        &[
+            Values::Int64(vec![1, 2]),
+            Values::Int64(vec![2, 3]),
+            Values::Int64(vec![-3, 7]),
+            Values::Int32(vec![u32::MAX.cast_signed(), 1]),
+            Values::Double(vec![-1.5, 1e30]),
+            Values::Int96(vec![[1500, 0, EPOCH + 1], [0, 0, EPOCH - 1]]),
+            Values::Int64(vec![1, -2]),
+            Values::Int64(vec![1999, -1999]),
+            Values::Int32(vec![u32::MAX.cast_signed(), 0]),
+        ],
+    );
+    let read = |weight: &str, time: &str, unit| {
+        let options = ParquetOptions {
+            weight: Some(ColumnSelector::from(weight)),
+            time: Some(ColumnSelector::from(time)),
+            time_unit: unit,
+            on_invalid: OnInvalid::Skip,
+            ..ParquetOptions::default()
+        };
+        let reader = ParquetReader::open(
+            MemorySource::new(bytes.clone()),
+            &options,
+            &Memory::unlimited(),
+        )
+        .unwrap();
+        let out = reader
+            .read(&Memory::unlimited(), |b| {
+                (b.weight.clone().unwrap(), b.time.clone().unwrap())
+            })
+            .unwrap();
+        let (weights, times): (Vec<_>, Vec<_>) = out.batches.into_iter().unzip();
+        let problems: Vec<ProblemKind> = out.summary.problems.iter().map(|p| p.kind).collect();
+        (weights.concat(), times.concat(), problems)
+    };
+    let far = vec![ProblemKind::TimeOutOfRange];
+    for (weight, time, unit, weights, times, problems) in [
+        (
+            "wi",
+            "tms",
+            TimeUnit::Seconds,
+            vec![-3.0, 7.0],
+            vec![1000, -2000],
+            vec![],
+        ),
+        (
+            "wu",
+            "tns",
+            TimeUnit::Seconds,
+            vec![4_294_967_295.0, 1.0],
+            vec![1, -1],
+            vec![],
+        ),
+        (
+            "wi",
+            "t96",
+            TimeUnit::Seconds,
+            vec![-3.0, 7.0],
+            vec![DAY + 1, -DAY],
+            vec![],
+        ),
+        (
+            "wi",
+            "tf",
+            TimeUnit::Seconds,
+            vec![-3.0],
+            vec![-1_500_000],
+            far.clone(),
+        ),
+        (
+            "wi",
+            "tf",
+            TimeUnit::Milliseconds,
+            vec![-3.0],
+            vec![-1500],
+            far.clone(),
+        ),
+        (
+            "wi",
+            "tf",
+            TimeUnit::Microseconds,
+            vec![-3.0],
+            vec![-1],
+            far,
+        ),
+        (
+            "wi",
+            "tu",
+            TimeUnit::Milliseconds,
+            vec![-3.0, 7.0],
+            vec![4_294_967_295_000, 0],
+            vec![],
+        ),
+    ] {
+        assert_eq!(
+            read(weight, time, unit),
+            (weights, times, problems),
+            "{weight} {time} {unit:?}"
+        );
     }
 }

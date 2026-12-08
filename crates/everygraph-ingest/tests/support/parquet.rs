@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use parquet::basic::{Compression, Encoding, GzipLevel};
 use parquet::column::writer::ColumnWriter;
-use parquet::data_type::ByteArray;
+use parquet::data_type::{ByteArray, Int96};
 use parquet::file::properties::{WriterProperties, WriterVersion};
 use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::parser::parse_message_type;
@@ -271,14 +271,54 @@ impl Table {
     }
 }
 
-/// A file of no rows whose schema is the message `schema`.
-pub fn empty(schema: &str) -> Vec<u8> {
+/// The values of one required column.
+pub enum Values {
+    Int64(Vec<i64>),
+    Int32(Vec<i32>),
+    Double(Vec<f64>),
+    /// Each value as the three little-endian words of an `INT96`.
+    Int96(Vec<[u32; 3]>),
+}
+
+/// A file whose schema is the message `schema`, of required columns: one row group of
+/// `columns`, in their order, or no row group when there is no column.
+pub fn columns(schema: &str, columns: &[Values]) -> Vec<u8> {
     let schema = Arc::new(parse_message_type(schema).unwrap());
     let props = Arc::new(WriterProperties::builder().build());
-    SerializedFileWriter::new(Vec::new(), schema, props)
-        .unwrap()
-        .into_inner()
-        .unwrap()
+    let mut writer = SerializedFileWriter::new(Vec::new(), schema, props).unwrap();
+    if !columns.is_empty() {
+        let mut group = writer.next_row_group().unwrap();
+        for values in columns {
+            let mut col = group.next_column().unwrap().unwrap();
+            match (col.untyped(), values) {
+                (ColumnWriter::Int64ColumnWriter(w), Values::Int64(v)) => {
+                    w.write_batch(v, None, None).unwrap();
+                }
+                (ColumnWriter::Int32ColumnWriter(w), Values::Int32(v)) => {
+                    w.write_batch(v, None, None).unwrap();
+                }
+                (ColumnWriter::DoubleColumnWriter(w), Values::Double(v)) => {
+                    w.write_batch(v, None, None).unwrap();
+                }
+                (ColumnWriter::Int96ColumnWriter(w), Values::Int96(v)) => {
+                    let v: Vec<Int96> = v
+                        .iter()
+                        .map(|&[a, b, c]| Int96::from(vec![a, b, c]))
+                        .collect();
+                    w.write_batch(&v, None, None).unwrap();
+                }
+                _ => panic!("a column of another type than the schema's"),
+            }
+            col.close().unwrap();
+        }
+        group.close().unwrap();
+    }
+    writer.into_inner().unwrap()
+}
+
+/// A file of no rows whose schema is the message `schema`.
+pub fn empty(schema: &str) -> Vec<u8> {
+    columns(schema, &[])
 }
 
 /// A gzip level for [`Writing::compression`].
