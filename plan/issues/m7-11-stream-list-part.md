@@ -13,7 +13,7 @@ labels: type:feature, area:engine, P2, risk:medium, size:S
 **Design.** Read by offsets: the compressed stream reads the record from its start up to the part, with prefix decode: version 1 has no restart points inside a record ({{#m1-17-chunked-hub-records}}, `docs/spec/eg-adjacency.md` § 4), so a later part continues from the entry and byte where the earlier part stopped.
 
 **Acceptance criteria**
-- [ ] The query budget sweep (`crates/everygraph-query/tests/budget.rs`) and the kernels' oracle pass on the compressed stream in every read mode.
+- [ ] The query budget sweep (`crates/everygraph-query/tests/all/budget.rs`) and the kernels' oracle pass on the compressed stream in every read mode.
 - [ ] For a hub of at least 2^20 entries, the bytes read for parts of 1, 1/16 and the whole list fall in proportion to the part, plus at most one record or page (a counting test).
 - [ ] The per-thread buffer is bounded by the part size, not the hub size; the plan no longer drops threads for hub buffers (a test on a graph with one hub at a small budget).
 - [ ] The readers' no-OOM test (`crates/everygraph-memtest/tests/readers.rs`) holds.

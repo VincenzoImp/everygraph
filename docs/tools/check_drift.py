@@ -63,21 +63,7 @@ import check_adrs  # noqa: E402  (the closed issues, from GitHub)
 
 # (path, issue number or cited text) -> the open pull request that removes it.
 # PR #827 adds check 5; the coordinator fixes these plan citations when it merges it.
-WAITING = {
-    ("plan/issues/f1-12-close.md", "level.rs"): 827,
-    ("plan/issues/f1-12-close.md", "community/src/level.rs"): 827,
-    ("plan/issues/f1-36-planner-v2-leftovers.md", "tests/planner.rs"): 827,
-    ("plan/issues/f1-36-planner-v2-leftovers.md", "planner/build.rs"): 827,
-    ("plan/issues/f1-39-ingest-holds-what-it-plans.md", "planner/build.rs"): 827,
-    ("plan/issues/f2-31-read-advice.md", "crates/everygraph-engine/tests/explain.rs"): 827,
-    ("plan/issues/f2-34-f0-close-leftovers.md", "crates/everygraph-io/tests/conformance.rs"): 827,
-    ("plan/issues/f2-44-progress-and-stop-checks.md",
-     "crates/everygraph-engine/src/planner/build.rs"): 827,
-    ("plan/issues/m2-14-verify.md", "crates/everygraph-format/tests/verify.rs"): 827,
-    ("plan/issues/m2-14-verify.md", "crates/everygraph-cli/tests/verify.rs"): 827,
-    ("plan/issues/m3-32-kernel-memory-bounds.md", "crates/everygraph-community/src/level.rs"): 827,
-    ("plan/issues/m7-11-stream-list-part.md", "crates/everygraph-query/tests/budget.rs"): 827,
-}
+WAITING = {}
 
 CODE_DIRS = ("crates", "tools", "bench")
 CODE_EXT = {".rs", ".py", ".pyi", ".sh", ".toml", ".yml", ".yaml", ".js", ".mjs", ".ts"}
