@@ -6,7 +6,7 @@
 use std::fmt;
 
 /// Longest normalized key of a fixed-width kind, in bytes.
-pub const MAX_FIXED_WIDTH: usize = 64;
+pub(crate) const MAX_FIXED_WIDTH: usize = 64;
 
 /// Longest key, in bytes. A longer key is an invalid row: it is not added, and the
 /// builder reports it (`Distinct::invalid`).

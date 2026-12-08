@@ -196,7 +196,7 @@ pub(crate) use build::{Working, bitmap_limit};
 pub(crate) use dense::SetBytes;
 pub use dict::{Dictionary, SECTION_NAMES};
 pub(crate) use dict::{bitmap_tried, resident_least, working_for};
-pub use kind::{IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
+pub use kind::{IdColumnType, Key, KeyKind, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
 pub(crate) use lengths::KeyLengths;
 pub(crate) use scratch::{Buf, buf};
 pub use scratch::{MemoryScratch, Scratch};

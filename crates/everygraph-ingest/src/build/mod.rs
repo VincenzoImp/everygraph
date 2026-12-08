@@ -251,7 +251,7 @@ impl<'a, D: ByteSource> Keys<'a, D> {
     ///
     /// [`BuildError::InputChanged`] when `blocks` is not a whole number of digests;
     /// [`BuildError::Budget`] when the digests do not fit.
-    pub fn from_parts(
+    pub(crate) fn from_parts(
         dictionary: Dictionary<'a, D>,
         blocks: &[u8],
         counts: KeyCounts,

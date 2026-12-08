@@ -645,7 +645,7 @@ impl<F: Store> Job<F> {
     ///
     /// [`WriteError::Io`] when a file cannot be written; [`WriteError::Build`] when a
     /// section cannot be read or `memory` cannot hold the copy's buffer.
-    pub fn keep_keys<D: ByteSource>(
+    pub(crate) fn keep_keys<D: ByteSource>(
         &self,
         keys: &Keys<'_, D>,
         memory: &Memory,
@@ -760,7 +760,7 @@ impl<F: Store> Job<F> {
     /// # Errors
     ///
     /// [`WriteError::Io`] when the graph cannot be read back or the manifest written.
-    pub fn keep_graph(&self, partial: &Path, report: &Report) -> Result<(), WriteError> {
+    pub(crate) fn keep_graph(&self, partial: &Path, report: &Report) -> Result<(), WriteError> {
         let (bytes, hash) = graph_hash(&self.store, partial, None).map_err(io_error(partial))?;
         // A run of the same job from another directory finds it too.
         let partial = &super::canonical(partial);
@@ -782,7 +782,7 @@ impl<F: Store> Job<F> {
 
     /// The report of the kept graph, if `building` is kept.
     #[must_use]
-    pub fn kept_graph(&self) -> Option<Report> {
+    pub(crate) fn kept_graph(&self) -> Option<Report> {
         self.detail(BuildPhase::Building).map(|d| report_of(&d))
     }
 
@@ -800,7 +800,7 @@ impl<F: Store> Job<F> {
     }
 
     /// The job succeeded with a graph in memory: removes its directory.
-    pub fn succeed_in_memory(&self) {
+    pub(crate) fn succeed_in_memory(&self) {
         self.remove();
     }
 
