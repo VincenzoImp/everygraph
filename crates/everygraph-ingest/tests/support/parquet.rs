@@ -271,6 +271,16 @@ impl Table {
     }
 }
 
+/// A file of no rows whose schema is the message `schema`.
+pub fn empty(schema: &str) -> Vec<u8> {
+    let schema = Arc::new(parse_message_type(schema).unwrap());
+    let props = Arc::new(WriterProperties::builder().build());
+    SerializedFileWriter::new(Vec::new(), schema, props)
+        .unwrap()
+        .into_inner()
+        .unwrap()
+}
+
 /// A gzip level for [`Writing::compression`].
 pub fn gzip() -> Compression {
     Compression::GZIP(GzipLevel::default())
