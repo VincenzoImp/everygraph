@@ -192,7 +192,7 @@ fn count() -> impl Strategy<Value = Option<u64>> {
 type Outcome = (usize, Result<(), String>, Option<Option<u64>>);
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(everygraph_oracle::strategies::config(64))]
 
     /// Calls admitted at once from several threads into one ledger (ADR 0031, "Promise
     /// 2"), on synthetic counts: each plans in what the ledger has left, at its default

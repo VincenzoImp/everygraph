@@ -23,9 +23,9 @@ use std::time::Duration;
 
 use everygraph_core::{Budget, Memory, untracked};
 
+use crate::counting;
 use crate::ledger::Ledger;
 use crate::ops::{Failure, Input, Op};
-use crate::probe::alone_on;
 
 /// The variables that make a test binary the child, and say what it runs.
 const OP: &str = "EVERYGRAPH_MEMTEST_OP";
@@ -381,7 +381,7 @@ pub fn child() -> bool {
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
-        let result = alone_on(op.threads(), || op.run(&input, &memory, &scratch));
+        let result = counting::scope(op.threads(), || op.run(&input, &memory, &scratch));
         done.store(true, Relaxed);
         result
     });

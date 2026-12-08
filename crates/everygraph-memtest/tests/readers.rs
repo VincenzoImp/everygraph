@@ -88,7 +88,7 @@ fn excess<S: Source>(source: &S) -> usize {
     let worst = AtomicUsize::new(0);
     let base = counting::live();
     let seen = || {
-        let over = counting::live().saturating_sub(base);
+        let over = usize::try_from(counting::live() - base).unwrap_or(0);
         let used = usize::try_from(budget.used()).unwrap();
         worst.fetch_max(over.saturating_sub(used), Relaxed);
     };

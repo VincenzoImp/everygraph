@@ -24,6 +24,7 @@ use everygraph_core::ByteSource;
 use everygraph_core::{Budget, Memory, MemorySource, NodeId};
 use everygraph_engine::planner;
 use everygraph_engine::run::{Call, Session};
+use everygraph_host::budget::{self, NO_LIMIT};
 use everygraph_host::explain::explain;
 use everygraph_host::render::Surface;
 use everygraph_host::{FileError, GraphFile, MapError};
@@ -58,12 +59,8 @@ pub(crate) fn root() -> &'static Arc<Budget> {
         .expect("the package sets the process budget first")
 }
 
-/// The limit of a ledger that has none ([`everygraph_host::NO_LIMIT`]): a graph that is
-/// opened then holds its indexes only, and a build asks for a budget (P-11).
-pub(crate) const NO_LIMIT: u64 = everygraph_host::NO_LIMIT;
-
 /// Sets the process budget, the first time only: `bytes` (`EVERYGRAPH_MEMORY`, which
-/// the package reads and passes), or the default now (P-11, `crate::machine_memory`).
+/// the package reads and passes), or the default now on the physical cores (P-11).
 /// Returns it, `None` when the process has none ([`NO_LIMIT`]).
 ///
 /// # Errors
@@ -76,8 +73,10 @@ pub(crate) fn process_budget(py: Python<'_>, bytes: Option<u64>) -> PyResult<Opt
     if let Some(root) = ROOT.get() {
         return Ok(limit(root));
     }
-    let default = || crate::machine_memory().map(|(_, _, default)| default);
-    let bytes = bytes.or_else(default).unwrap_or(NO_LIMIT);
+    use everygraph_core::MemoryProbe;
+    let memory = everygraph_io::SystemMemoryProbe::new().probe().ok();
+    let cores = everygraph_io::physical_cores().get();
+    let bytes = budget::given_or_default(bytes, memory.as_ref(), cores).unwrap_or(NO_LIMIT);
     let root = planner::process_ledger(bytes, everygraph_io::PAGES).map_err(|refused| {
         error::budget(&refused, bytes)
             .text("kind", "process")

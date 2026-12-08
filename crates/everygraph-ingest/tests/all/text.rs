@@ -443,7 +443,7 @@ fn decimal_id() -> impl proptest::strategy::Strategy<Value = i128> {
 }
 
 proptest::proptest! {
-    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+    #![proptest_config(everygraph_oracle::strategies::config(64))]
 
     /// Auto detection of decimal identifiers: unsigned when none is negative, signed
     /// when some are and all fit in an `i64`, text that says why when they mix negative

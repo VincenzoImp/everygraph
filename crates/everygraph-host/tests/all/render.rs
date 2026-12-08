@@ -28,7 +28,13 @@ const STYLES: [Style; 4] = [
         terminal: true,
         piped: false,
     },
-    Style::PIPED,
+    // piped
+    Style {
+        unicode: false,
+        colour: false,
+        terminal: false,
+        piped: true,
+    },
 ];
 
 /// The messages of the catalogue, each as a document.
@@ -660,7 +666,7 @@ Nothing was changed.
 /// threshold, and with sums that would overflow.
 #[test]
 fn an_operation_is_long_from_its_counted_work() {
-    use everygraph_host::MODEL_COMPRESSION_RATIO;
+    use everygraph_host::build::MODEL_COMPRESSION_RATIO;
     use everygraph_host::render::{B_PLAN, long};
 
     for work in [0, 1, B_PLAN - 1, B_PLAN, B_PLAN + 1, u64::MAX] {

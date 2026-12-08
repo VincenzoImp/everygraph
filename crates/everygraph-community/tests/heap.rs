@@ -23,7 +23,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use everygraph_community::{Mode, Options, leiden};
-use everygraph_core::{Memory, Pages, par};
+use everygraph_core::{Memory, Pages};
 use everygraph_kernels::edge_map::Settings;
 use support::{Plain, sparse_planted};
 
@@ -46,22 +46,20 @@ mod ledger;
 #[global_allocator]
 static HEAP: counting::Counting = counting::Counting;
 
-/// What a run may allocate without a reservation: small vectors of its control flow, and
-/// what the pool allocates when its thread starts late on a loaded machine (19 KB seen
-/// once). A frontier rule 4 B per id short is 256 KiB at 2^16 nodes.
+/// What a run may allocate without a reservation: small vectors of its control flow. A
+/// frontier rule 4 B per id short is 256 KiB at 2^16 nodes.
 const UNRESERVED: u64 = 64 << 10;
 
 /// Leiden, in each mode, holds no heap beyond its reservations at any phase, on a graph
 /// of 2^16 nodes. The frontiers it filters (`level.rs`, `take`) are the largest buffers
-/// sized by a rule of their own. On a pool of one thread that has begun, so that no
-/// other thread allocates.
+/// sized by a rule of their own. In a scope of the counting allocator on a pool of one
+/// thread: only the threads of the run count.
 #[test]
 fn leiden_holds_no_heap_beyond_its_reservations() {
     let (n, pairs) = sparse_planted(256, 256, 8, 2, 7);
     let lists = Plain::from_pairs(n, &pairs);
     let csr = lists.csr();
-    par::with_threads(NonZeroUsize::MIN, || {
-        par::for_each_range(1, NonZeroUsize::MIN, |_| {});
+    counting::scope(NonZeroUsize::MIN, || {
         for mode in [Mode::Deterministic, Mode::Fast] {
             let options = Options {
                 mode,
@@ -79,6 +77,5 @@ fn leiden_holds_no_heap_beyond_its_reservations() {
             }
             drop(communities);
         }
-    })
-    .unwrap();
+    });
 }

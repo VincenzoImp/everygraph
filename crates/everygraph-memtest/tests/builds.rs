@@ -542,7 +542,7 @@ fn follow(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(tier().pick(4, 8, 80)))]
+    #![proptest_config(everygraph_oracle::strategies::config(tier().pick(4, 8, 80)))]
 
     /// Every budget the plan of a build admits or names completes (P-15, P-22). One byte
     /// below the least it admits, it is refused before any work; at that least no

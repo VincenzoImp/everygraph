@@ -335,7 +335,7 @@ fn writing() -> impl Strategy<Value = Writing> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+    #![proptest_config(everygraph_oracle::strategies::config(128))]
 
     /// Any table, written any way the writer allows, reads back as the table holds it,
     /// at any step, and as the text reader reads the same table as CSV.

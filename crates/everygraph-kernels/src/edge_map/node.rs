@@ -304,7 +304,7 @@ impl<'g> NodeCells<'g> {
 
     /// The ids in the cells.
     #[must_use]
-    pub fn into_ids(self) -> NodeArray<AtomicU32> {
+    pub(crate) fn into_ids(self) -> NodeArray<AtomicU32> {
         self.cells
     }
 }

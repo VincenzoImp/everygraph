@@ -14,7 +14,7 @@ publish.workspace = true
 everygraph-core = { path = "../everygraph-core", default-features = false }
 everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }
-everygraph-ingest = { path = "../everygraph-ingest" }
+everygraph-ingest = { path = "../everygraph-ingest", features = ["native"] }
 everygraph-io = { path = "../everygraph-io" }
 everygraph-kernels = { path = "../everygraph-kernels" }
 # The host reads the engine's documents back: `float_roundtrip` reads each float exactly,

@@ -6,13 +6,10 @@
 
 use everygraph_host::message::{self as catalogue, Call, LastLine, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, MadeReport, Surface, render};
-use everygraph_host::text::{self, Style};
+use everygraph_host::text::{self, Style, WIDTH};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use serde_json::Value;
-
-/// The width Python's text is broken at (W-1).
-const WIDTH: usize = 80;
 
 /// The text of `events` as Python prints it.
 pub(crate) fn python(events: &[Event<'_>]) -> String {

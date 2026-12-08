@@ -82,7 +82,7 @@ fn refused(result: Result<impl std::fmt::Debug, EgmapError>, what: &str) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 200, ..ProptestConfig::default() })]
+    #![proptest_config(everygraph_oracle::strategies::config(200))]
 
     #[test]
     fn a_tile_round_trips_and_its_bytes_are_canonical(

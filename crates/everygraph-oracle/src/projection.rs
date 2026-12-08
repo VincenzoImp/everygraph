@@ -343,6 +343,29 @@ impl Projection {
         u64::from(self.keep_loops && self.loops[v] > 0)
     }
 
+    /// `adj` (one of [`Self::out`], [`Self::inn`], [`Self::undirected`]) as offsets and
+    /// targets, with each kept loop once in its node's list, in order: the adjacency of
+    /// the analytic graph (`docs/spec/graph-semantics.md`).
+    ///
+    /// # Panics
+    ///
+    /// If a node does not fit in a `u32`, which [`Graph::validate`] rules out.
+    #[must_use]
+    pub fn lists_with_loops(&self, adj: &Adjacency) -> (Vec<u64>, Vec<u32>) {
+        let (mut offsets, mut targets) = (vec![0], Vec::new());
+        for v in 0..adj.n() {
+            let list = adj.list(v);
+            let at = list.partition_point(|&u| crate::ix(u) < v);
+            targets.extend_from_slice(&list[..at]);
+            if self.kept_loops(v) > 0 {
+                targets.push(u32::try_from(v).expect("a u32 node"));
+            }
+            targets.extend_from_slice(&list[at..]);
+            offsets.push(crate::to_u64(targets.len()));
+        }
+        (offsets, targets)
+    }
+
     /// `w({v, v})` of `v`'s kept loop: 1 unweighted, [`Self::loop_weight`] weighted, 0
     /// without a kept loop.
     #[must_use]
@@ -380,9 +403,34 @@ impl Projection {
     }
 }
 
+/// The undirected lists of `n` nodes with an edge for each of `pairs`, as offsets and
+/// targets: each list sorted and without repeats, a loop once in its node's list.
+///
+/// # Panics
+///
+/// If a pair names a node at or above `n`.
+#[must_use]
+pub fn undirected_lists(n: u32, pairs: &[(u32, u32)]) -> (Vec<u64>, Vec<u32>) {
+    let mut lists = vec![Vec::new(); crate::ix(n)];
+    for &(u, v) in pairs {
+        lists[crate::ix(u)].push(v);
+        if u != v {
+            lists[crate::ix(v)].push(u);
+        }
+    }
+    let (mut offsets, mut targets) = (vec![0], Vec::new());
+    for mut list in lists {
+        list.sort_unstable();
+        list.dedup();
+        targets.extend(list);
+        offsets.push(crate::to_u64(targets.len()));
+    }
+    (offsets, targets)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Projection;
+    use super::{Projection, undirected_lists};
     use crate::graph::{Duplicates, Graph, SelfLoops};
 
     fn graph(directed: bool, edges: &[(u32, u32)], n: u32) -> Graph {
@@ -412,6 +460,17 @@ mod tests {
         assert_eq!(c.self_loop_rows + c.duplicate_rows + c.pairs, c.rows);
         assert_eq!(p.out.list(1), &[0, 2]);
         assert_eq!(p.out.multiplicity[p.out.range(1)], [2, 3]);
+        // A kept loop is written once in its list, in order, as the lists of pairs write it.
+        let pairs = [(0, 2), (2, 2), (2, 3), (3, 2), (1, 2)];
+        let mut g = graph(false, &pairs, 5);
+        g.semantics.self_loops = SelfLoops::Keep;
+        let p = Projection::new(&g);
+        let lists = p.lists_with_loops(&p.undirected);
+        assert_eq!(lists, (vec![0, 1, 2, 6, 7, 7], vec![2, 2, 0, 1, 2, 3, 2]));
+        assert_eq!(lists, undirected_lists(5, &pairs));
+        g.semantics.self_loops = SelfLoops::Drop;
+        let p = Projection::new(&g);
+        assert_eq!(p.lists_with_loops(&p.undirected).1, [2, 2, 0, 1, 3, 2]);
     }
 
     #[test]

@@ -22,7 +22,7 @@ use everygraph_oracle::{Kernel, Output};
 use proptest::prelude::*;
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(tier().pick(96, 96, 2000)))]
+    #![proptest_config(everygraph_oracle::strategies::config(tier().pick(96, 96, 2000)))]
 
     #[test]
     fn generators_are_deterministic_and_valid(spec in arb_spec(60)) {
