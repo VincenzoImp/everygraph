@@ -139,7 +139,8 @@ enum Cmd {
 enum MatrixCmd {
     /// Plan and run one operation on a graph file; print its record as one JSON line.
     Cell(CellArgs),
-    /// Plan an operation at budgets 1% apart and check the estimates; print one JSON line.
+    /// Plan an operation at budgets 1% apart, check the estimates and find the planner's
+    /// thresholds; print one JSON line.
     Sweep {
         /// The .eg file.
         graph: PathBuf,
@@ -149,6 +150,10 @@ enum MatrixCmd {
         /// The most threads (default: the planner's choice).
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
+        /// Plan each budget as a process whose memory limit is the budget plus this many
+        /// bytes, as tools/matrix.py runs a cell under `MemoryMax`.
+        #[arg(long, value_name = "SLACK")]
+        limited: Option<u64>,
     },
     /// Guarantees per cell, then the regret, step and gap tables, from the rows of
     /// tools/matrix.py. Exit status 1 when a guarantee is broken outside the known list.
@@ -1045,7 +1050,12 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
             })?;
             out!("{record}");
         }
-        MatrixCmd::Sweep { graph, op, threads } => out!("{}", cell::sweep(&graph, op, threads)?),
+        MatrixCmd::Sweep {
+            graph,
+            op,
+            threads,
+            limited,
+        } => out!("{}", cell::sweep(&graph, op, threads, limited)?),
         MatrixCmd::Report {
             files,
             references,
