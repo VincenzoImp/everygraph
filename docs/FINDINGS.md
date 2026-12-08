@@ -2347,6 +2347,22 @@ cites this section where a choice rests on one of them.
   that check them (no kill and no anonymous peak above the budget, 1 to 16 threads on this
   host, 1 to 4 on the GitHub runners, every graph read through the page cache) are in
   PR #546 and its result files.
+- **The page cache's index is charged to the first reader.** PageRank on com-friendster
+  (a file of 10,738,262,016 bytes) on one thread, at the smallest budget its plan named,
+  2,308,595,324 bytes, under `MemoryMax` = budget. With the file out of the page cache,
+  the kernel killed 12 runs of 12 after the first pass over the edges, while the rank
+  arrays were filled: the group then held 2,259,230,720 bytes of anonymous memory,
+  25,006,080 of page tables, 24,049,072 of slab and 49,152 of file pages, which is the
+  limit. With the file read before by another group, no run of 13 was killed and the
+  slab was 51,088 bytes. The slab is the page cache's tree of the pages the run had
+  read: a node for each 64 pages and a node above each 64 nodes, 584 bytes charged for
+  each (the whole file is 2,621,646 pages and 41,617 nodes, 24.3 MB; a file of 512 MiB
+  read cold held 1,227,824 bytes for 2,081 nodes). Under a limit of a quarter of that
+  file the kernel freed 1,280 of the nodes; under the run's limit it freed none
+  (`workingset_nodereclaim`). Hence the reserve's term
+  for the index of a mapped file; with it the smallest budget is 2,332,945,125 bytes,
+  and 5 cold runs of 5 passed the point of the kill with 17.8 MB of file pages beside
+  49.1 MB of kernel memory (PR #846).
 - **Copies out of a map.** One `memcpy` may run back to front, and the kernel reads
   nothing ahead of a descending read of a map: the check of a 2.2 GB graph took four
   times as long as when each piece was first touched front to back (PR #576). Pieces of 64 KiB
