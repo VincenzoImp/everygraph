@@ -38,9 +38,10 @@ Section numbers are stable: issues and documents cite them as "CLAUDE.md § N".
 4. Then pick work. If STATE.md and reality disagree, fix STATE.md first.
 
 **The session** starts in the home directory, whose `CLAUDE.md` imports this file. The
-allow and deny rules and the variables `EVERYGRAPH_DATA` and `EVERYGRAPH_SCRATCH` of
-`.claude/settings.json` are copied into the user settings (`~/.claude/settings.json`):
-copy them again by hand whenever `.claude/settings.json` changes. A ruleset on `main` refuses
+allow and deny rules of `.claude/settings.json` are copied into the user settings
+(`~/.claude/settings.json`): copy them again by hand whenever `.claude/settings.json`
+changes. The user settings also set the host's `EVERYGRAPH_DATA` and `EVERYGRAPH_SCRATCH`
+(`docs/WORKER.md` § 4). A ruleset on `main` refuses
 its deletion, a push that is not a fast-forward and a commit without a green `ci-ok`. The role files of
 `.claude/agents/` are linked into `~/.claude/agents/`, and every brief names its role file
 by path, so that the subagent reads it.

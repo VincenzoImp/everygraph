@@ -894,6 +894,7 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(everygraph_oracle::strategies::config(256))]
         /// Sorted order of normalized bytes is numeric order for integers.
         #[test]
         fn integer_codes_preserve_order(a in any::<i64>(), b in any::<i64>()) {

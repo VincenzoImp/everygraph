@@ -87,7 +87,10 @@ report (`CLAUDE.md` § 10).
 
 - The host's facts are in `.env.local` (ignored; `.env.local.example` lists them): its
   paths, its cores (`EVERYGRAPH_CORES`), its memory (`EVERYGRAPH_MEMORY`) and the default
-  hard limit of a run (`EVERYGRAPH_MEMORY_LIMIT`). Datasets live in `$EVERYGRAPH_DATA`;
+  hard limit of a run (`EVERYGRAPH_MEMORY_LIMIT`). A Claude Code session gets
+  `EVERYGRAPH_DATA` and `EVERYGRAPH_SCRATCH` from the `env` of `.claude/settings.local.json`
+  (ignored) or of the user settings (`~/.claude/settings.json`), since the committed
+  `.claude/settings.json` names no host path. Datasets live in `$EVERYGRAPH_DATA`;
   treat `raw/` as read-only. Scratch goes under `$EVERYGRAPH_SCRATCH` (never `/tmp`,
   which other jobs share) and is deleted when the task ends. Leave no build outputs,
   virtualenvs or downloads outside the repository's ignored directories or the scratch

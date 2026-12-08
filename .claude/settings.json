@@ -39,9 +39,5 @@
       "Bash(pkill *)",
       "Bash(killall *)"
     ]
-  },
-  "env": {
-    "EVERYGRAPH_DATA": "/home/tux/graphlab/data",
-    "EVERYGRAPH_SCRATCH": "/home/tux/graphlab/scratch"
   }
 }

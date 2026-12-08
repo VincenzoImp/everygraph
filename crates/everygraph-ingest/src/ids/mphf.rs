@@ -536,7 +536,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
+        #![proptest_config(everygraph_oracle::strategies::config(64))]
         /// Every key gets its own slot in 0..n, whatever the set.
         #[test]
         fn a_part_is_a_bijection_onto_0_to_n(n in 0_u64..3000, offset in any::<u64>(), seed in any::<u64>()) {

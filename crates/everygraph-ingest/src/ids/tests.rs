@@ -1251,7 +1251,7 @@ fn success_at_the_threshold_does_not_depend_on_threads_or_runs() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(everygraph_oracle::strategies::config(48))]
     /// Small random inputs of every shape, both layouts: ids as the reference says.
     #[test]
     fn random_inputs_match_the_reference(
@@ -2111,9 +2111,8 @@ fn a_build_whose_sample_does_not_fit_is_told_the_keys_read() {
 proptest! {
     // The same cases in every run, after those of `proptest-regressions`.
     #![proptest_config(ProptestConfig {
-        cases: 12,
         rng_seed: proptest::test_runner::RngSeed::Fixed(0),
-        ..ProptestConfig::default()
+        ..everygraph_oracle::strategies::config(12)
     })]
     /// A dictionary builds in the least its model names (`build::hashed_least`,
     /// `dict::working_for`): text keys of 1 to 15 bytes, the first `long` of them 200
@@ -2209,9 +2208,8 @@ proptest! {
 
 proptest! {
     #![proptest_config(ProptestConfig {
-        cases: 16,
         rng_seed: proptest::test_runner::RngSeed::Fixed(0),
-        ..ProptestConfig::default()
+        ..everygraph_oracle::strategies::config(16)
     })]
     /// Long keys and a sparse sample: up to 30,000 text keys, `long` of them of up to
     /// `most` bytes (up to the longest key allowed), first in the order or spread over

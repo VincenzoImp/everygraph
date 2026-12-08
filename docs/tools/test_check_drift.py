@@ -131,6 +131,36 @@ class Drift(unittest.TestCase):
         self.repo.write(f"{review}/r2/synthesis.md", link("../r1/cards.md#" + absent) + "\n")
         self.assertFails(f"links ../r1/cards.md#{absent}, which is no heading of "
                          f"{review}/r1/cards.md")
+    def test_a_cited_path_or_test_that_history_removed(self):
+        def commit():
+            self.repo.errors()
+            subprocess.run(["git", "-C", str(self.repo.root), "-c", "user.name=t", "-c",
+                            "user.email=t@t", "commit", "-qm", "c"], check=True)
+        old, new = "crates/everygraph-a/src/old.rs", "crates/everygraph-a/src/new.rs"
+        cites = ("See `a/src/old.rs:3`, `old.rs`, `a_test_that_was_renamed()`, `x.rs`,\n"
+                 "`results.txt`, `docs/later.md` and `$DATA/old.rs`.\n")
+        self.repo.write(old, "#[test]\nfn a_test_that_was_renamed() {}\n")
+        self.repo.write("docs/x.md", cites)
+        self.repo.write("plan/issues/a-done.md", f"Was in `{old}`.\n")
+        self.repo.write("lab/p/README.md", f"Was in `{old}`.\n")
+        commit()
+        self.assertEqual(self.repo.errors(), [])
+        (self.repo.root / old).unlink()
+        self.repo.write(new, "#[test]\nfn a_test_with_its_new_name() {}\n")
+        commit()
+        errors = self.repo.errors()
+        for needle in ["docs/x.md:1: cites `a/src/old.rs`, which no longer exists",
+                       "docs/x.md:1: cites `old.rs`, which no longer exists",
+                       "docs/x.md:1: cites the test `a_test_that_was_renamed`"]:
+            self.assertTrue(any(needle in e for e in errors), errors)
+        self.assertEqual(len(errors), 3, errors)
+        # An open issue is checked; a closed one, lab/, a fenced block and a ticked box
+        # are not.
+        self.repo.write("docs/x.md", f"```\ncat {old}\n```\n")
+        self.repo.write("plan/issues/b-open.md", f"- [x] Was in `{old}`.\n- [ ] Move `{old}`.\n")
+        self.assertEqual(self.repo.errors(),
+                         [f"plan/issues/b-open.md:2: cites `{old}`, which no longer exists"])
+
 
 if __name__ == "__main__":
     unittest.main()

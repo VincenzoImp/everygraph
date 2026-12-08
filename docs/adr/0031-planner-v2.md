@@ -28,7 +28,7 @@
 ## Context
 
 The planner of M3 (#45) chose once, by thresholds, from a time model: about 2,100 lines
-in `crates/everygraph-kernels/src/planner/`, with rates fitted on orkut on this host
+in the planner module of `everygraph-kernels`, with rates fitted on orkut on this host
 (`cost.rs`) and a storage kind guessed from the device name. The review of 2026-12
 measured that model (`docs/research/review-2026-12/REPORT.md` § 1, § 6.7–6.8):
 
