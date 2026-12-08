@@ -197,6 +197,7 @@ fn run(
     cell::run(&Cell {
         graph: graph.to_path_buf(),
         op,
+        iterations: cell::ITERATIONS,
         memory: Some(memory),
         threads: threads.and_then(NonZeroUsize::new),
         regime,
@@ -214,7 +215,7 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
     for graph in families(&dir) {
         let mut seen = BTreeMap::new();
         for op in [Op::Pagerank, Op::Wcc, Op::Kcore] {
-            let sweep = cell::sweep(&graph, op, None, None).expect("sweep");
+            let sweep = cell::sweep(&graph, op, cell::ITERATIONS, None, None).expect("sweep");
             assert_eq!(sweep["violations"], json!([]), "{sweep}");
             assert_eq!(sweep["view_violations"], json!([]), "{sweep}");
             // The sweep's thresholds are the cell's: one byte below a smallest budget the
@@ -343,8 +344,25 @@ fn the_sweep_names_the_plan_that_runs_at_each_threshold() {
         .collect();
     let graph = graph_file(&dir, "wide", &edges, false);
     let four = NonZeroUsize::new(4);
-    let sweep = cell::sweep(&graph, Op::Pagerank, four, None).expect("sweep");
+    // Two iterations, as a thresholds subset runs them: the sweep plans the cells' work.
+    let sweep = cell::sweep(&graph, Op::Pagerank, 2, four, None).expect("sweep");
     assert_eq!(sweep["violations"], json!([]), "{sweep}");
+    assert_eq!(sweep["iterations"], 2, "{sweep}");
+    let run = |memory| {
+        cell::run(&Cell {
+            graph: graph.clone(),
+            op: Op::Pagerank,
+            iterations: 2,
+            memory: Some(memory),
+            threads: four,
+            regime: None,
+            read: None,
+            read_rate: None,
+            cold: false,
+            repetitions: 1,
+        })
+        .expect("cell")
+    };
     let chosen: Vec<&Value> = sweep["thresholds"]
         .as_array()
         .expect("thresholds")
@@ -362,14 +380,15 @@ fn the_sweep_names_the_plan_that_runs_at_each_threshold() {
     );
     for t in chosen {
         let bytes = t["bytes"].as_u64().expect("bytes");
-        let at = run(&graph, Op::Pagerank, bytes, Some(4), None, None);
+        let at = run(bytes);
+        assert_eq!(at["iterations"], 2, "{at}");
         assert_eq!(
             (&at["regime"], &at["threads"]),
             (&t["regime"], &t["threads"]),
             "{t}: {at}"
         );
         if t["name"] != "smallest" {
-            let below = run(&graph, Op::Pagerank, bytes - 1, Some(4), None, None);
+            let below = run(bytes - 1);
             assert_ne!(
                 (&below["regime"], &below["threads"]),
                 (&t["regime"], &t["threads"]),
@@ -433,6 +452,20 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
     );
     assert_eq!(
         broken(&|r| r[4]["cell"]["hash"] = json!("other")),
+        ["the same bits"]
+    );
+    // PageRank's result depends on its iterations: a cell of two iterations has its own
+    // hash, and two of them compare with each other.
+    let fewer = |r: &mut Vec<Value>| {
+        r[4]["cell"]["hash"] = json!("other");
+        r[4]["cell"]["iterations"] = json!(2);
+    };
+    assert_eq!(broken(&fewer), Vec::<&str>::new());
+    assert_eq!(
+        broken(&|r| {
+            fewer(r);
+            r[3]["cell"]["iterations"] = json!(2);
+        }),
         ["the same bits"]
     );
     assert_eq!(
@@ -654,11 +687,49 @@ fn regret_is_the_chosen_plan_over_the_best_and_a_step_the_largest_jump() {
     cold[1]["matrix"]["cold"] = json!(true);
     assert!(steps(&cold).is_empty());
     // A thresholds subset runs each cell once: its rows time nothing.
-    let mut once = rows;
+    let mut once = rows.clone();
     for r in &mut once {
         r["matrix"]["kind"] = json!("thresholds");
     }
     assert!(regrets(&once).is_empty() && steps(&once).is_empty());
+    // Cells that ran beside others shared the machine with them: their rows time nothing.
+    let mut beside = rows;
+    for r in &mut beside {
+        r["matrix"]["jobs"] = json!(8);
+    }
+    assert!(regrets(&beside).is_empty() && steps(&beside).is_empty());
+    assert!(text(&beside, &[], &[]).contains("5 cell rows ran beside other cells"));
+}
+
+/// Cells that run at once end in any order: the report is the same for every order of
+/// its rows. Here the rows of `good_rows` with a broken hash, sweeps of two graphs with a
+/// finding each, a cell not run and the kernel's peaks of one cell.
+#[test]
+fn the_report_does_not_depend_on_the_order_of_the_rows() {
+    let mut rows = good_rows();
+    rows[4]["cell"]["hash"] = json!("other");
+    rows[3]["process"]["kernel_peak_bytes"] = json!(3 << 20);
+    rows[3]["process"]["pagetables_peak_bytes"] = json!(1 << 20);
+    rows[3]["process"]["slab_reclaimable_peak_bytes"] = json!(2 << 20);
+    for graph in ["g", "h"] {
+        let mut sweep = rows[5].clone();
+        sweep["matrix"]["graph"] = json!(graph);
+        sweep["sweep"]["findings"] =
+            json!([{"what": "the thread count falls", "from": 1, "to": 2}]);
+        rows.push(sweep);
+    }
+    for budget in ["300", "400"] {
+        rows.push(json!({"kind": "skipped", "role": "chosen", "machine": {"id": "m1"},
+                         "matrix": {"graph": "g", "op": "pagerank", "budget": budget}, "why": "above"}));
+    }
+    let report = text(&rows, &[], &[]);
+    assert!(report.contains("| 3 MiB (1 MiB, 2 MiB) |"), "{report}");
+    let mut order = rows.clone();
+    order.reverse();
+    assert_eq!(text(&order, &[], &[]), report);
+    order.rotate_left(3);
+    assert_eq!(text(&order, &[], &[]), report);
+    assert_eq!(guarantees(&order, &[]), guarantees(&rows, &[]));
 }
 
 /// Regret pairs the plans by round, as the regression gate does (`harness::compare`):
@@ -725,7 +796,7 @@ fn a_cold_cell_starts_every_run_with_the_file_out_of_the_page_cache() {
     let dir = scratch("slow");
     let graph = spread_graph(&dir);
     let file = std::fs::metadata(&graph).expect("the graph file").len();
-    let sweep = cell::sweep(&graph, Op::Wcc, None, None).expect("sweep");
+    let sweep = cell::sweep(&graph, Op::Wcc, cell::ITERATIONS, None, None).expect("sweep");
     let need = sweep["in_memory_bytes"]
         .as_u64()
         .expect("an in-memory need");
@@ -738,6 +809,7 @@ fn a_cold_cell_starts_every_run_with_the_file_out_of_the_page_cache() {
             cell::run(&Cell {
                 graph: graph.clone(),
                 op: Op::Wcc,
+                iterations: cell::ITERATIONS,
                 memory: Some(2 * need),
                 threads: NonZeroUsize::new(2),
                 regime: Some(regime),

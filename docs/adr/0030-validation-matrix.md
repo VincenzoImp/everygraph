@@ -2,7 +2,8 @@
 
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D26 (and the success criteria of § 6)
-- **Date:** 2026-11-30; the thresholds and the timing subset 2026-12-08
+- **Date:** 2026-11-30; the thresholds and the timing subset 2026-12-08; iterations and
+  cells at once 2026-12-08
 
 ## Context
 
@@ -134,9 +135,42 @@ the file is still cached. A sweep drops the file before it plans, for the same r
 Its record says what was cached; the report counts a cell that did not start cold as a
 broken check. On other systems the file cannot be dropped and the row says `cold: false`.
 
+**Iterations.** A cell of a `thresholds` subset runs PageRank for 2 iterations; a cell
+of a grid subset runs 20, the work that the runner probe timed. The guarantees do not
+need 20. PageRank's holders (its rank arrays, a stream's readers, the graph's indexes)
+are sized by the graph and the plan, not by the count, so a plan's estimate and its
+ledger's peak are the same at 2 and at 20 (exploratory, pull request NNN: rmat-20-a450,
+each regime forced on 1 and 16 threads, the same estimates and ledger peaks within
+6 KB; com-orkut, the 9 PageRank cells of `validation` that run: the ledger peaks within
+0.2 MB, the anonymous peaks at 20 iterations from 14.5 MiB below to 3.1 MiB above
+those at 2, as from one process to the next). Two iterations run every stage: the first pass over the
+lists, a second that reads the first one's result, and the result kept and hashed. A
+mapped or streamed run reads its file once per iteration, so 18 more iterations repeat
+the same reads. The count changes the plan's time, and so where the planner's choice
+changes: on rmat-20-a450 the change into memory on 16 threads is at 168,148,993 bytes at
+20 iterations and at 168,210,433 at 2. So the sweep plans with the cells' iterations,
+each row records the count, and a hash is compared with the hashes of the same count.
+
+**Cells at once.** A run is a set of lanes, one per graph and machine shape: its private
+copy, its sweeps and its cells, one process at a time and in order. `tools/matrix.py
+run --jobs N` runs up to N lanes at once. A process starts only when the memory limits
+of the running processes and its own fit in `--limit` (by default the memory free at the
+start less a reserve), so the scopes' limits never add up to more than the machine
+gives: no two processes compete for memory, and each runs as it would alone, under its
+own limit, on its own file. A default cell runs under the whole limit, so it runs with
+no other cell beside it. Two cells of one graph never run at once: one's eviction would
+drop the pages the other reads, and a page one of them read first would be charged to
+its group, not to the other's, which is the check that a cold start makes (above). So a
+graph's sweep comes before its cells, each cell's eviction comes right before its own
+runs, and its copy is made once and deleted after its last cell, as with one cell at a
+time. Cells that run at once share the cores, the drive and the memory bus: their times
+compare nothing, so the report times only the rows of a run with `--jobs 1`, and a grid
+subset runs so. The report does not depend on the order in which the rows were written.
+
 **What every cell records: the operating system's peaks.** The ledger's peak, and beside
 it the process's peak as the operating system counts it: the cgroup's `memory.peak` and
-the anonymous and page-table parts on Linux; the peak resident memory and the peak
+the anonymous and page-table parts on Linux, and the peaks of the kernel's memory, the
+page tables and the reclaimable slab of its scope (`memory.stat`); the peak resident memory and the peak
 footprint on macOS; the peak commit charge on Windows. On macOS and Windows these records
 are the guarantee of promise 2 (ADR 0031).
 
@@ -258,10 +292,13 @@ through the product. Above 2^27 nodes the `scale` subset has run once (explorato
 - The 0.1 exit criteria in DESIGN § 6 are the guarantees in every cell of the validation
   subset, plus a recorded like-for-like comparison for every kernel.
 - The validation subset runs at the milestone close and at a release, on every graph:
-  about 17 hours on this host for the `host` shape with every bounded cell cold (an
-  extrapolation from com-orkut and twitter-2010, pull request 847: the cells on one thread
-  at a smallest budget take most of it, since a cold mapped run there reads its file
-  again on each pass); the timing subset runs in a measurement window, never at the
+  about 4 hours on this host for the `host` shape with `--jobs 8` and every bounded cell
+  cold (an extrapolation from com-orkut, pull request NNN: its cells took 1,100 s for
+  each GiB of its file, so about 14 hours one cell at a time for the 46 GiB of the
+  subset's files; a graph's cells run one at a time, so com-friendster and wdc-host-2012,
+  about 3 hours each, set the wall time). The cells on one thread at a smallest budget
+  take most of it: on com-orkut the 3 kcore cells there took 450 s of its 513 s, since a
+  cold run there reads its file again on each pass. The timing subset runs in a measurement window, never at the
   close (`docs/checks.md`). A process may run `--timeout` seconds, or 900 seconds for
   each GiB of its graph file when that is longer; one stopped at its timeout is an
   outcome of its own, which checks no OOM up to then and nothing else.

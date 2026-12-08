@@ -147,6 +147,9 @@ enum MatrixCmd {
         /// The operation.
         #[arg(long, value_enum)]
         op: cell::Op,
+        /// The iterations of PageRank, whatever its change.
+        #[arg(long, value_name = "N", default_value_t = cell::ITERATIONS)]
+        iterations: u32,
         /// The most threads (default: the planner's choice).
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
@@ -179,6 +182,9 @@ struct CellArgs {
     /// The operation.
     #[arg(long, value_enum)]
     op: cell::Op,
+    /// The iterations of PageRank, whatever its change.
+    #[arg(long, value_name = "N", default_value_t = cell::ITERATIONS)]
+    iterations: u32,
     /// The budget in bytes (default: the planner's default).
     #[arg(long, value_name = "BYTES")]
     memory: Option<u64>,
@@ -1045,6 +1051,7 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
             let record = cell::run(&cell::Cell {
                 graph: a.graph,
                 op: a.op,
+                iterations: a.iterations,
                 memory: a.memory,
                 threads: a.threads,
                 regime: a.regime,
@@ -1058,9 +1065,10 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
         MatrixCmd::Sweep {
             graph,
             op,
+            iterations,
             threads,
             limited,
-        } => out!("{}", cell::sweep(&graph, op, threads, limited)?),
+        } => out!("{}", cell::sweep(&graph, op, iterations, threads, limited)?),
         MatrixCmd::Report {
             files,
             references,
