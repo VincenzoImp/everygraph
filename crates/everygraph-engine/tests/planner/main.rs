@@ -64,7 +64,7 @@ use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
 use everygraph_kernels::operation::{Fact, Representation, Shape, Usage, Value as Arg};
 use everygraph_oracle::corpus::{Tier as Corpus, entries};
 use everygraph_oracle::projection::Projection;
-use everygraph_oracle::tier::tier;
+use everygraph_oracle::tier::{TestTier, tier};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -93,17 +93,16 @@ mod registry;
 mod representations;
 mod sessions;
 
-/// The graphs of the oracle's CI corpus a test reads at `EVERYGRAPH_TIER`: every `pr`-th
-/// at `pr`, every `nightly`-th at `nightly`, each at `release`. The graph of 2^21 sparse
-/// identifiers is left out: in a debug build it takes minutes, and its gaps are the
-/// codec's case, which the kernels' oracle checks on the same corpus; the star and path
-/// tests take the planner's extremes.
-fn corpus(pr: usize, nightly: usize) -> impl Iterator<Item = everygraph_oracle::corpus::Entry> {
-    let step = tier().pick(pr, nightly, 1);
-    entries(Corpus::Ci)
+/// Every `step`-th graph of the oracle's CI corpus, generated, with the graph of 2^21
+/// sparse identifiers only where `large`: in a debug build it takes minutes, and it is the
+/// one graph with more than 2^20 nodes, 4-byte gaps and reduction blocks above 64 nodes.
+fn corpus(step: usize, large: bool) -> impl Iterator<Item = everygraph_oracle::graph::Graph> {
+    use everygraph_oracle::generators::{Family, generate};
+    everygraph_oracle::corpus::specs(Corpus::Ci)
         .into_iter()
-        .filter(|e| e.graph.n < 100_000)
+        .filter(move |s| large || !matches!(s.family, Family::SparseIds { .. }))
         .step_by(step)
+        .map(|s| generate(&s))
 }
 
 /// Bytes the session's raw copy holds, if it has one.

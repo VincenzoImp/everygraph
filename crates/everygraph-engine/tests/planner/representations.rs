@@ -72,7 +72,7 @@ fn at_smallest(
 /// The build of the in-lists reserves what its plan counts from the statistics, stage by
 /// stage, on a graph where their bound is far above their size (1.5 MB more on 100,000
 /// nodes, above the slack of a block of out-lists): the run at the smallest budget fits
-/// its ledger. `n = 2,000,000` was once refused at 115,068,735 bytes.
+/// its ledger, also on 2,000,000 nodes.
 fn in_lists_build_stays_within_its_plan(n: u32, smallest: Option<u64>) {
     let s = band(n);
     let g = s.graph();

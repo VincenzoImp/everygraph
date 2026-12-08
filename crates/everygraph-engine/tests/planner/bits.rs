@@ -15,24 +15,28 @@ fn every_choice_gives_the_bits_of_the_in_memory_run_on_directed_graphs() {
     }
 }
 
-/// The oracle's corpus ([`corpus`]), each graph as stored and, when directed, without its
-/// in-adjacency: every choice gives the in-memory bits, and the bounds hold.
+/// The oracle's CI corpus ([`corpus`]), each graph as stored and, when directed, without
+/// its in-adjacency: every choice gives the in-memory bits, and the bounds hold. Every
+/// fourth graph at `pr`; each at `nightly`; and the graph of 2^21 sparse identifiers too
+/// at `release`.
 #[test]
 fn every_choice_gives_the_bits_of_the_in_memory_run_on_the_corpus() {
     let mut checked = 0;
-    for entry in corpus(4, 1) {
-        let p = Projection::new(&entry.graph);
+    let step = tier().pick(4, 1, 1);
+    for graph in corpus(step, tier() == TestTier::Release) {
+        let p = Projection::new(&graph);
         let s = Stored::of(&p);
-        checked += check(&entry.graph.name, &s);
+        checked += check(&graph.name, &s);
         if s.directed {
             // The same file without its in-adjacency: what a call needs is built.
             let mut bare = Stored::of(&p);
             bare.inn = None;
-            let name = format!("{}, no in-lists", entry.graph.name);
+            let name = format!("{}, no in-lists", graph.name);
             checked += check_against(&name, &bare, &s);
         }
     }
-    assert!(checked > 200, "{checked}");
+    // More than 1,000 choices on the whole corpus.
+    assert!(checked > 1000 / step, "{checked}");
 }
 
 /// A star (one hub of degree 20,000, so k-core samples it and readers grow), a star of

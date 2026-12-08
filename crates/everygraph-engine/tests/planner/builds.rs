@@ -226,19 +226,27 @@ fn shapes() -> impl Strategy<Value = InputShape> {
     })
 }
 
-/// Random inputs: up to 300,000 rows in blocks of up to 4 MiB, or up to 2,500,000 rows
-/// in blocks of 4 to 24 MiB, which a few threads read 20 MiB or more at once; over up to
+/// Random inputs: up to 20,000 rows, 40,000 to 300,000 or 1,000,000 to 2,500,000, each in
+/// blocks of up to 64 KiB, of up to 4 MiB, or of 4 to 24 MiB, which a few threads read
+/// 20 MiB or more at once; over up to
 /// 300,000 identifiers named as [`names`] says, shaped as [`shapes`] says, directed with
 /// and without the in-adjacency, on 1 to 8 threads. Rows into one identifier come by the
 /// 100,000 at least, with the in-adjacency that holds them: the transposition's cut
 /// binds.
 fn inputs() -> impl Strategy<Value = Case> {
     (
-        prop_oneof![
-            6 => (1_u64..20_000, 4_096_usize..65_536),
-            2 => (40_000_u64..300_000, 65_536_usize..(4 << 20)),
-            1 => (1_000_000_u64..2_500_000, (4_usize << 20)..(24 << 20)),
-        ],
+        (
+            prop_oneof![
+                6 => 1_u64..20_000,
+                2 => 40_000_u64..300_000,
+                1 => 1_000_000_u64..2_500_000,
+            ],
+            prop_oneof![
+                6 => 4_096_usize..65_536,
+                2 => 65_536_usize..(4 << 20),
+                1 => (4_usize << 20)..(24 << 20),
+            ],
+        ),
         1_u64..300_000,
         (any::<bool>(), any::<bool>()),
         names(),
@@ -248,7 +256,7 @@ fn inputs() -> impl Strategy<Value = Case> {
         .prop_map(
             |((rows, block), nodes, (directed, in_adjacency), names, shape, cores)| {
                 let (rows, directed, in_adjacency) = match shape.hubs {
-                    Some(Hubs::In) => (100_000 + rows % 200_000, true, true),
+                    Some(Hubs::In) => (rows.max(100_000 + rows % 200_000), true, true),
                     _ => (rows, directed, in_adjacency),
                 };
                 Case {
@@ -725,8 +733,9 @@ fn a_build_below_its_least_is_refused_before_its_first_read() {
 /// names those threads in its ways: each way followed as written, its budget and its
 /// threads as the most threads, completes, or is refused at the next checkpoint with a
 /// way that does. A way that named the budget alone would let the build planned again
-/// take more threads, which that budget does not hold. 250,000 rows `i i+1000000` in one block, on up to 8 threads, at budgets
-/// between the least on one thread and the least on eight.
+/// take more threads, which that budget does not hold. 250,000 rows `i i+1000000` in one
+/// block, on up to 8 threads, at budgets between the least on one thread and the least on
+/// eight.
 #[test]
 fn a_way_of_a_build_whose_threads_fell_completes_as_written() {
     use everygraph_ingest::build::{Silent, build};
@@ -1336,98 +1345,6 @@ fn far_integers_are_planned_as_the_hashed_form() {
         least
     };
     assert_eq!(least(1_000_000_000), least(1 << 32));
-}
-
-/// A random input of the sweep, from `seed`.
-fn sweep_case(seed: u64) -> Case {
-    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-    let mut draw = |n: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % n
-    };
-    let rows = if draw(4) == 0 {
-        40_000 + draw(260_000)
-    } else {
-        1 + draw(20_000)
-    };
-    let block = if draw(4) == 0 {
-        65_536 + usize::try_from(draw(4 << 20)).unwrap()
-    } else {
-        4_096 + usize::try_from(draw(61_440)).unwrap()
-    };
-    Case {
-        rows,
-        nodes: 1 + draw(300_000),
-        block,
-        directed: draw(2) == 0,
-        in_adjacency: draw(2) == 0,
-        names: match draw(3) {
-            0 => Names::TEXT,
-            1 => Names::INTEGERS,
-            _ => Names::Spread {
-                step: 2 + draw(5_000),
-            },
-        },
-        shape: InputShape::PLAIN,
-        cores: 1 + usize::try_from(draw(8)).unwrap(),
-    }
-}
-
-/// What builds at their admitted least do, input by input (`SWEEP=n` inputs): each
-/// budget a checkpoint names is built in turn, until one completes or fails.
-#[test]
-#[ignore = "a sweep that prints, for the record of a pull request"]
-fn sweep_at_the_admitted_least() {
-    let n: u64 = std::env::var("SWEEP")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(40);
-    let (mut before, mut after, mut replanned) = (0, 0, 0);
-    for seed in 0..n {
-        let c = sweep_case(seed);
-        let (text, input) = c.input();
-        let least = admitted_least(&input, c.cores);
-        let mut budget = least;
-        let mut what = String::new();
-        for _ in 0..4 {
-            match gated_replanning(&text, c.block, &input, c.cores, budget) {
-                Built::Done(_) => {
-                    what.push_str("done");
-                    break;
-                }
-                Built::AtCut(named) => {
-                    let (at, needs, exact, one) = (named.at(), named.needs, named.exact, named.one);
-                    what.push_str(&format!("at {at:?} {needs} exact {exact} one {one:?}; "));
-                    replanned += u64::from(at == At::Replanned);
-                    budget = needs;
-                }
-                Built::Failed(why) => {
-                    before += 1;
-                    what.push_str(&format!("FAILED before the cut at {budget}: {why}"));
-                    break;
-                }
-                Built::Past(why) => {
-                    after += 1;
-                    what.push_str(&format!("FAILED past the cut at {budget}: {why}"));
-                    break;
-                }
-                Built::Before => {
-                    what.push_str(&format!("FAILED: refused before any work at {budget}"));
-                    after += 1;
-                    break;
-                }
-            }
-        }
-        eprintln!(
-            "{seed:>4} {c:?} blocks {} least {least}: {what}",
-            input.sample.blocks
-        );
-    }
-    eprintln!(
-        "{n} inputs: {before} failed before the cut, {after} after it, {replanned} planned again"
-    );
 }
 
 /// Integer identifiers whose first block is dense (87,000 rows `2i 2i+1` in blocks of

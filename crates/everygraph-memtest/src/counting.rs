@@ -10,7 +10,7 @@
 //! atomic operation: the figure after each change pairs the heap and the ledger at the
 //! same point, whatever the threads do. A copy of a ledger's total stored after each
 //! change could be overwritten by an older copy from another thread, and a heap figure
-//! read before a ledger figure missed the frees in between (issue #588).
+//! read before a ledger figure missed the frees in between.
 //!
 //! The counts are requested sizes, so they do not depend on the allocator underneath;
 //! what an allocator keeps after a free is measured by the control group

@@ -571,8 +571,9 @@ fn every_entry_declares_what_the_engine_reads() {
 }
 
 /// Every exact holder of every entry whose state is counted equals the peak of the
-/// reservations it names, on the oracle's corpus ([`corpus`]) and on directed graphs; the plan's peak
-/// bounds the run's (`check` does that for every choice).
+/// reservations it names, on directed graphs and the oracle's CI corpus ([`corpus`]; the
+/// graph of 2^21 sparse identifiers from `nightly` on); the plan's peak bounds the run's
+/// (`check` does that for every choice).
 #[test]
 fn exact_holders_equal_what_runs_reserve() {
     use everygraph_kernels::operation::Counts;
@@ -584,9 +585,9 @@ fn exact_holders_equal_what_runs_reserve() {
         ),
         ("small".into(), small()),
     ];
-    for entry in corpus(7, 1) {
-        let p = Projection::new(&entry.graph);
-        graphs.push((entry.graph.name.clone(), Stored::of(&p)));
+    for graph in corpus(1, tier() != TestTier::Pr) {
+        let p = Projection::new(&graph);
+        graphs.push((graph.name.clone(), Stored::of(&p)));
     }
     let in_memory = Force {
         tier: Some(Tier::Compressed),

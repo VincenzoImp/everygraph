@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! What the counting allocator compares a block with: every reservation made before it,
-//! by any ledger and on any thread (issue #588). One test, on the main thread, as in
+//! by any ledger and on any thread. One test, on the main thread, as in
 //! `counting.rs`.
 
 #![forbid(unsafe_code)]

@@ -25,9 +25,9 @@ pub fn materialized_bytes(nodes: u32, entries: u64) -> u64 {
 /// when the work reads its lists more than once and the copy fits `room`; a mask
 /// otherwise.
 ///
-/// ADR 0010 does not ratify a selectivity threshold: this rule follows its evidence, where
-/// the materialized view was faster per pass and the mask ahead for work of one pass and
-/// on memory, until a crossover measurement (`f2-42-planner-evidence`) sets the rule.
+/// The rule follows the evidence of ADR 0010, where the materialized view was faster per
+/// pass and the mask ahead for work of one pass and on memory; the ADR ratifies no
+/// selectivity threshold.
 #[must_use]
 pub fn view_form(passes: u32, nodes: u32, entries: u64, room: u64) -> ViewForm {
     if passes >= 2 && materialized_bytes(nodes, entries) <= room {

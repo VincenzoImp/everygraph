@@ -48,8 +48,7 @@
 //!   reads the map on them rather than streaming on fewer (ADR 0031, step 2, gives the
 //!   measurement it rests on).
 //! - **The form of a view** ([`view_form`]): a mask, or materialized when the work reads
-//!   its lists more than once and the copy fits (ADR 0010, which does not ratify a
-//!   threshold yet). Either gives the same bits.
+//!   its lists more than once and the copy fits (ADR 0010). Either gives the same bits.
 //! - **A kept result** (`run::kept`): served from the file in place of the kernel, by
 //!   the lookup `run::execute` serves it with.
 //! - **The read mode** (ux-contract § 3.2, `regime.read_mode`): a streamed plan reads the
