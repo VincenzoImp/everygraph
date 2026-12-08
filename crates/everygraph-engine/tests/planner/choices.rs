@@ -540,8 +540,8 @@ fn smallest_budgets_are_rounded_up_to_a_value_that_can_be_typed() {
 
 /// The plan counts the pages the ledger rounds each array to (`Pages::rounding`): with
 /// pages of a forced size, every operation runs at the budget its own plan names, and
-/// the ledger's peak stays within it. Without the rounding in the plan, a plan that fits
-/// is refused during its run.
+/// the ledger's peak stays within it, on the oracle's corpus ([`corpus`]) and on small
+/// graphs. Without the rounding in the plan, a plan that fits is refused during its run.
 #[test]
 fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
     fn forced() -> Rounding {
@@ -567,8 +567,7 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
         ("star".into(), star(20_001)),
         ("path".into(), path(20_001)),
     ];
-    let step = if cfg!(debug_assertions) { 23 } else { 3 };
-    for entry in entries(Corpus::Ci).into_iter().step_by(step) {
+    for entry in corpus(23, 3) {
         let p = Projection::new(&entry.graph);
         graphs.push((entry.graph.name.clone(), Stored::of(&p)));
     }

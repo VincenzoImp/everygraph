@@ -15,14 +15,12 @@ fn every_choice_gives_the_bits_of_the_in_memory_run_on_directed_graphs() {
     }
 }
 
+/// The oracle's corpus ([`corpus`]), each graph as stored and, when directed, without its
+/// in-adjacency: every choice gives the in-memory bits, and the bounds hold.
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "minutes in a debug build; `oracle/run-ci.sh` (the oracle job) runs it in release"
-)]
 fn every_choice_gives_the_bits_of_the_in_memory_run_on_the_corpus() {
     let mut checked = 0;
-    for entry in entries(Corpus::Ci) {
+    for entry in corpus(4, 1) {
         let p = Projection::new(&entry.graph);
         let s = Stored::of(&p);
         checked += check(&entry.graph.name, &s);
@@ -34,7 +32,7 @@ fn every_choice_gives_the_bits_of_the_in_memory_run_on_the_corpus() {
             checked += check_against(&name, &bare, &s);
         }
     }
-    assert!(checked > 1000, "{checked}");
+    assert!(checked > 200, "{checked}");
 }
 
 /// A star (one hub of degree 20,000, so k-core samples it and readers grow), a star of

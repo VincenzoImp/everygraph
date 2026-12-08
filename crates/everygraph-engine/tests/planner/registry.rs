@@ -571,7 +571,7 @@ fn every_entry_declares_what_the_engine_reads() {
 }
 
 /// Every exact holder of every entry whose state is counted equals the peak of the
-/// reservations it names, on the oracle's corpus and on directed graphs; the plan's peak
+/// reservations it names, on the oracle's corpus ([`corpus`]) and on directed graphs; the plan's peak
 /// bounds the run's (`check` does that for every choice).
 #[test]
 fn exact_holders_equal_what_runs_reserve() {
@@ -584,8 +584,7 @@ fn exact_holders_equal_what_runs_reserve() {
         ),
         ("small".into(), small()),
     ];
-    let step = if cfg!(debug_assertions) { 7 } else { 1 };
-    for entry in entries(Corpus::Ci).into_iter().step_by(step) {
+    for entry in corpus(7, 1) {
         let p = Projection::new(&entry.graph);
         graphs.push((entry.graph.name.clone(), Stored::of(&p)));
     }
