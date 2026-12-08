@@ -271,7 +271,8 @@ fn kept_results_give_the_counts_and_name_their_source() {
 }
 
 /// Of two searches the one with more levels gives the count; a search cut by
-/// `max_hops` gives none, even with more levels than the others.
+/// `max_hops` gives none, even with more levels than the others; one that follows
+/// another direction gives it too.
 #[test]
 fn the_most_levels_of_a_whole_search_are_kept() {
     let (n, edges) = paths(&[40]);
@@ -288,6 +289,20 @@ fn the_most_levels_of_a_whole_search_are_kept() {
     );
     let (file, _) = kept(&g, &[bfs(0, Some(30))]);
     assert_eq!(Hints::of(&file, false, n).unwrap(), Hints::default());
+    // A search whose key holds its direction is read back with it.
+    let inward = call(
+        "bfs",
+        [("source", Arg::Node(0)), ("direction", Arg::Choice("in"))],
+    )
+    .unwrap();
+    let (file, _) = kept(&g, &[inward.clone()]);
+    assert_eq!(
+        Hints::of(&file, false, n).unwrap().levels,
+        Some(Hint {
+            value: 40,
+            from: name(&file, &inward)
+        })
+    );
 }
 
 /// A file whose graph was replaced keeps the results of the old graph: they give no
