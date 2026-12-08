@@ -225,7 +225,11 @@ fn rough_counts_never_round_into_the_next_suffixs_digits() {
     }
 }
 
-/// Durations and figures as § 2.6 writes them.
+/// Durations and figures as § 2.6 writes them, also at the edges of their forms: 1 s is
+/// no longer below 1 s, durations from 10 ms have no decimal (`design/DECISIONS.md`, "One
+/// renderer for the CLI and Python"), and a figure below 0.1 has two significant digits,
+/// also when the second is a 0 (`design/DECISIONS.md`, "The reason of a build planned in
+/// memory").
 #[test]
 fn durations_and_figures_are_written_as_the_contract_says() {
     assert_eq!(duration(0.0013), "1.3 ms");
@@ -234,8 +238,11 @@ fn durations_and_figures_are_written_as_the_contract_says() {
     assert_eq!(duration(101.0), "1 min 41 s");
     assert_eq!(duration(120.0), "2 min");
     assert_eq!(duration(7500.0), "2 h 5 min");
+    assert_eq!(duration(1.0), "1 s");
+    assert_eq!(duration(0.01), "10 ms");
     assert_eq!(figure(0.4), "0.4");
     assert_eq!(figure(0.043), "0.043");
+    assert_eq!(figure(0.01), "0.010");
     assert_eq!(figure(3.26), "3.3");
     assert_eq!(figure(17.6), "18");
 }
