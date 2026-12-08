@@ -75,7 +75,6 @@ pub use needs::{
     BuildNeed, BuildNeeds, BuildStage, Cut, ITEMS, Identifiers, MappedRows, Sample, SampleError,
     needs, resident_bytes,
 };
-pub(crate) use options::PARAMETERS;
 pub use options::{
     BuildOptions, DirectedFrom, Duplicates, GraphOptions, SelfLoops, infer_direction, parameters,
 };
@@ -251,7 +250,7 @@ impl<'a, D: ByteSource> Keys<'a, D> {
     ///
     /// [`BuildError::InputChanged`] when `blocks` is not a whole number of digests;
     /// [`BuildError::Budget`] when the digests do not fit.
-    pub(crate) fn from_parts(
+    pub fn from_parts(
         dictionary: Dictionary<'a, D>,
         blocks: &[u8],
         counts: KeyCounts,
@@ -706,6 +705,18 @@ where
         },
     ))
 }
+
+/// The keys of [`parameters`]: those of every build, then the weight and time columns.
+pub(crate) const PARAMETERS: [&str; 8] = [
+    "directed",
+    "self_loops",
+    "duplicates",
+    "ids",
+    "source",
+    "target",
+    "weight",
+    "time",
+];
 
 /// What [`copy_dictionary`] reserves: a piece of a section.
 const DICTIONARY_COPY: usize = 64 << 10;

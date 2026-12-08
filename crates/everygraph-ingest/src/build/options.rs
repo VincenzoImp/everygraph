@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
+use super::PARAMETERS;
 #[cfg(doc)]
 use super::build;
 use crate::ids;
@@ -109,18 +110,6 @@ impl BuildOptions {
         }
     }
 }
-
-/// The keys of [`parameters`]: those of every build, then the weight and time columns.
-pub(crate) const PARAMETERS: [&str; 8] = [
-    "directed",
-    "self_loops",
-    "duplicates",
-    "ids",
-    "source",
-    "target",
-    "weight",
-    "time",
-];
 
 /// The parameters that a build of the text read as `layout` with `graph` records in its
 /// provenance, before what the build itself finds (graph order, isolated nodes): the
