@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Error paths of a build to a file, swept (issue #190, #40): the text reader's spills,
-//! the dictionary build and the CSR build all write to the job's scratch; the job writes
-//! its manifest and its kept files, and the partial graph, through its store. Every
+//! Error paths of a build to a file, swept: the text reader's spills, the dictionary
+//! build and the CSR build all write to the job's scratch; the job writes its manifest
+//! and its kept files, and the partial graph, through its store. Every
 //! write, sync and read of all of them is made to fail in turn — a write with `ENOSPC`,
 //! a sync or a read with `EIO`, a read short. For each: the build ends in a typed error,
 //! never in success; the job's scratch directory and the `.partial` file are gone

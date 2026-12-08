@@ -187,7 +187,11 @@ mod tests {
             ("9223372036854775807", Us, Ok(i64::MAX)),
             // 2^63 µs is about 292,000 years.
             ("9300000000000", Sec, Err(ProblemKind::TimeOutOfRange)),
-            ("99999999999999999999", Sec, Err(ProblemKind::TimeOutOfRange)),
+            (
+                "99999999999999999999",
+                Sec,
+                Err(ProblemKind::TimeOutOfRange),
+            ),
             ("", Sec, Err(ProblemKind::Empty)),
             (".5", Sec, Err(ProblemKind::NotATime)),
             ("1.2.3", Sec, Err(ProblemKind::NotATime)),
@@ -241,13 +245,28 @@ mod tests {
     fn days_counted(year: i64, month: i64, day: i64) -> i64 {
         let leap = |y: i64| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
         let year_days = |y: i64| if leap(y) { 366 } else { 365 };
-        let month_days = [31, if leap(year) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        let month_days = [
+            31,
+            if leap(year) { 29 } else { 28 },
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ];
         let years: i64 = if year >= 1970 {
             (1970..year).map(year_days).sum()
         } else {
             -(year..1970).map(year_days).sum::<i64>()
         };
-        let months: i64 = month_days[..usize::try_from(month - 1).unwrap()].iter().sum();
+        let months: i64 = month_days[..usize::try_from(month - 1).unwrap()]
+            .iter()
+            .sum();
         years + months + day - 1
     }
 

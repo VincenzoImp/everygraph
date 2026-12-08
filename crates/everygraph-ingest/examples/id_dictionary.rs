@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Benchmark of the identifier dictionary (issue #34), run by the harness
+//! Benchmark of the identifier dictionary, run by the harness
 //! (`bench/specs/id-dictionary.toml`). Prints one JSON line.
 //!
 //! ```text
@@ -18,8 +18,7 @@
 //! `--map M` maps M keys drawn from the set after the build (the second pass of an
 //! ingest), in parallel, and reports the rate with and without generating the keys.
 //! `--pages`: where the build's large buffers come from, `everygraph_io::PAGES` (`maps`,
-//! the default) or the global allocator (`heap`), for A/B runs of the allocator policy
-//! (issue #167). Threads: `RAYON_NUM_THREADS`.
+//! the default) or the global allocator (`heap`), for A/B runs of the allocator policy. Threads: `RAYON_NUM_THREADS`.
 
 #![forbid(unsafe_code)]
 #![allow(

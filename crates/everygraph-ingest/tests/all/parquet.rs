@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The Parquet reader (issue #33): tables written by arrow-rs's writer with every
+//! The Parquet reader: tables written by arrow-rs's writer with every
 //! option drawn, read back as the table holds them and as the text reader reads the
 //! same table written as CSV, and in the budget a refusal names; files of three
 //! production writers (`tests/parquet/`); files whose headers declare sizes their bytes

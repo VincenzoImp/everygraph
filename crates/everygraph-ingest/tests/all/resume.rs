@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! A job that stops and continues (`docs/ux-contract.md` § 5, the tests of § 8 that it
-//! assigns to #40): a stop at each phase, then the same job under another thread count
-//! and a smaller budget, gives the bytes of an uninterrupted build, on every graph of
-//! the oracle's CI corpus; the fingerprint (R-4); each row of the checks of R-7; the
-//! warning about other scratch (R-10); and what is left after a success, a failure or a
-//! stop (C-3, C-8, C-9, R-9).
+//! A job that stops and continues (`docs/ux-contract.md` § 5, and the tests of § 8 for
+//! it): a stop at each phase, then the same job under another thread count and a
+//! smaller budget, gives the bytes of an uninterrupted build, on every graph of the
+//! oracle's CI corpus; the fingerprint (R-4); each row of the checks of R-7; the warning
+//! about other scratch (R-10); and what is left after a success, a failure or a stop
+//! (C-3, C-8, C-9, R-9).
 
 #![cfg(all(feature = "native", not(miri)))]
 #![forbid(unsafe_code)]

@@ -586,7 +586,7 @@ pub fn delta_run(first: i64, step: i32, count: u32, last: u32) -> Vec<u8> {
 /// A `DELTA_LENGTH_BYTE_ARRAY` page with no bytes after its lengths, and its number of
 /// values. As 64-bit integers its lengths are not negative and add up to exactly 2^64,
 /// so that a sum that wraps finds them right; as `parquet` decodes them, 32-bit
-/// integers whose sums wrap, most are negative (issue #33).
+/// integers whose sums wrap, most are negative.
 pub fn wrapping_lengths() -> (Vec<u8>, u32) {
     let step = u128::from(i32::MAX.cast_unsigned());
     let sum = |n: u128| step * n * (n - 1) / 2;

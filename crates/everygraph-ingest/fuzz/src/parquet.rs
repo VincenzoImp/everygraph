@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The Parquet reader on untrusted bytes (issue #33): it must never panic, never hold
+//! The Parquet reader on untrusted bytes: it must never panic, never hold
 //! more than its budget, and a size the file declares must not become an allocation
 //! (`docs/research/sota-testing.md`, challenge 10).
 //!
