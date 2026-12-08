@@ -117,6 +117,23 @@ of regime can run the plan just below it. The report counts such cells; each sti
 checks the guarantees at that budget, each regime runs at its own smallest budget in its
 forced cell, and the change into memory runs both of its plans forced.
 
+**Every cell that checks a memory bound starts cold.** The kernel charges a page of the
+page cache, and the node of the file's index (an xarray) that holds it, to the control
+group that reads the page first. When reclaim drops the page, the node stays there with
+the page's shadow entry; `posix_fadvise(DONTNEED)` frees it. A cell whose file another
+group read first does not hold that charge, and so checks less
+than the promise: on com-friendster PageRank at its smallest budget, a cold run was
+killed and a warm one was not (pull request 846). So on Linux the cells read a private
+copy of their graph file, under the run's work directory, that no other process maps,
+made before the graph's cells and deleted after them. A cell of a `thresholds` subset,
+every cell at a grid's smallest budget and every cell on the slow drive starts cold: it
+drops the file with `posix_fadvise(DONTNEED)` before it opens it, so that it plans as a
+cold process does (the planner reads what is cached), and again before each further run
+with its map closed; each time it checks with `cachestat` or `mincore` that at most 1% of
+the file is still cached. A sweep drops the file before it plans, for the same reason.
+Its record says what was cached; the report counts a cell that did not start cold as a
+broken check. On other systems the file cannot be dropped and the row says `cold: false`.
+
 **What every cell records: the operating system's peaks.** The ledger's peak, and beside
 it the process's peak as the operating system counts it: the cgroup's `memory.peak` and
 the anonymous and page-table parts on Linux; the peak resident memory and the peak
@@ -157,8 +174,8 @@ medium graphs, one of each family, whose every threshold is within its 8 GiB, so
 thread cap moves every threshold and none is cut; `slow-drive` runs on three graphs, a
 local, a skewed and a social one, whose streamed runs read their data part at the
 limiter's rate in minutes: its memory is the same as `host`'s (the rate changes no
-buffer), so what it adds is the cold start and the bits through the limiter, which a few
-graphs show.
+buffer), so what it adds is the cold start of every cell and the bits through the
+limiter, which a few graphs show.
 
 **Fixed constants.** A segment size, block size, window or grain stays fixed only where
 the result is flat across the matrix. Otherwise it comes from counts of the graph and the
@@ -240,9 +257,14 @@ through the product. Above 2^27 nodes the `scale` subset has run once (explorato
   test, a result file or a command. No issue sets a fixed ratio, size or time as its bar.
 - The 0.1 exit criteria in DESIGN § 6 are the guarantees in every cell of the validation
   subset, plus a recorded like-for-like comparison for every kernel.
-- The validation subset runs at the milestone close and at a release, on every graph, in
-  hours (its estimate is in the pull request that made the thresholds); the timing
-  subset runs in a measurement window, never at the close (`docs/checks.md`).
+- The validation subset runs at the milestone close and at a release, on every graph:
+  about 17 hours on this host for the `host` shape with every bounded cell cold (an
+  extrapolation from com-orkut and twitter-2010, pull request 847: the cells on one thread
+  at a smallest budget take most of it, since a cold mapped run there reads its file
+  again on each pass); the timing subset runs in a measurement window, never at the
+  close (`docs/checks.md`). A process may run `--timeout` seconds, or 900 seconds for
+  each GiB of its graph file when that is longer; one stopped at its timeout is an
+  outcome of its own, which checks no OOM up to then and nothing else.
 - Public numbers stay official runs on an idle machine (docs/WORKER.md § 1), and name their
   graph family, machine shape and the case measured.
 - Slow drives, NUMA and many cores need the owner's hardware or payment (REPORT § 10);

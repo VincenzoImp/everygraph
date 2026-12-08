@@ -202,6 +202,7 @@ fn run(
         regime,
         read,
         read_rate: None,
+        cold: false,
         repetitions: 2,
     })
     .expect("cell")
@@ -440,6 +441,54 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         }),
         ["a refusal's smallest budget runs"]
     );
+    // A cold cell's runs each start with at most 1% of its file cached, as the system
+    // counts it after eviction.
+    let cold = |cache: Value| {
+        move |r: &mut Vec<Value>| {
+            r[3]["matrix"]["cold"] = json!(true);
+            r[3]["cell"]["cache"] = cache.clone();
+        }
+    };
+    let evicted =
+        |left: Value| json!({"evicted": true, "file_bytes": 1000, "resident_bytes": [0, left]});
+    assert_eq!(broken(&cold(evicted(json!(10)))), Vec::<&str>::new());
+    assert_eq!(
+        broken(&cold(evicted(json!(11)))),
+        ["a cold cell starts cold"]
+    );
+    assert_eq!(
+        broken(&cold(evicted(Value::Null))),
+        ["a cold cell starts cold"]
+    );
+    assert_eq!(
+        broken(&cold(json!({"evicted": false, "error": "no fadvise"}))),
+        ["a cold cell starts cold"]
+    );
+    // A cell stopped at its timeout is an outcome of its own: it checked no OOM up to
+    // then, and nothing else; the refusal that named its budget was not refused there.
+    let late = |r: &mut Vec<Value>| {
+        r[1]["cell"] = Value::Null;
+        r[1]["process"] =
+            json!({"timed_out": true, "signal": 9, "exit_code": null, "wall_seconds": 7.0});
+    };
+    assert_eq!(broken(&late), Vec::<&str>::new());
+    let mut rows = good_rows();
+    late(&mut rows);
+    let (checked, _) = verdict(&rows, &[]);
+    assert!(!checked.contains_key("runs at a threshold"), "{checked:?}");
+    assert!(text(&rows, &[], &[]).contains("1 cells timed out"));
+    assert_eq!(
+        broken(&|r| {
+            late(r);
+            r[1]["process"]["oom_kills"] = json!(1);
+        }),
+        // Killed for memory before the timeout: the kill counts.
+        [
+            "a refusal's smallest budget runs",
+            "no OOM",
+            "runs at a threshold"
+        ]
+    );
     // A smallest budget above the machine's memory names a larger machine (P-15).
     assert_eq!(
         broken(&|r| {
@@ -600,6 +649,10 @@ fn regret_is_the_chosen_plan_over_the_best_and_a_step_the_largest_jump() {
     assert_eq!(step.len(), 1);
     assert_eq!((step[0].below.0, step[0].above.0), (100, 200));
     assert!((step[0].ratio - 0.75).abs() < 1e-12);
+    // A cold run reads its file from the drive: no step between a cold and a warm run.
+    let mut cold = rows.clone();
+    cold[1]["matrix"]["cold"] = json!(true);
+    assert!(steps(&cold).is_empty());
     // A thresholds subset runs each cell once: its rows time nothing.
     let mut once = rows;
     for r in &mut once {
@@ -662,15 +715,16 @@ fn spread_graph(dir: &Path) -> PathBuf {
     graph_file(dir, "spread", &edges, false)
 }
 
-/// The slow drive: a streamed plan's positional reads go through the rate limiter, and
-/// every run, of every regime, starts with the graph file out of the page cache, as the
-/// system's own count (`cachestat` or `mincore`) confirms after each eviction; a mapped
-/// run, which touches the whole data part, leaves nothing cached for the next one. The
-/// result is the same bits as on the host.
+/// A cold cell starts every run, of every regime, with the graph file out of the page
+/// cache, as the system's own count (`cachestat` or `mincore`) confirms after each
+/// eviction; a mapped run, which touches the whole data part, leaves nothing cached for
+/// the next one. On the slow drive a streamed plan's positional reads go through the rate
+/// limiter. The result is the same bits as a warm run on the host.
 #[test]
-fn on_the_slow_drive_every_run_starts_with_the_file_out_of_the_page_cache() {
+fn a_cold_cell_starts_every_run_with_the_file_out_of_the_page_cache() {
     let dir = scratch("slow");
     let graph = spread_graph(&dir);
+    let file = std::fs::metadata(&graph).expect("the graph file").len();
     let sweep = cell::sweep(&graph, Op::Wcc, None, None).expect("sweep");
     let need = sweep["in_memory_bytes"]
         .as_u64()
@@ -680,7 +734,7 @@ fn on_the_slow_drive_every_run_starts_with_the_file_out_of_the_page_cache() {
         (Forced::InMemory, None),
         (Forced::Streamed, Some(Read::Buffered)),
     ] {
-        let at = |read_rate| {
+        let at = |read_rate, cold| {
             cell::run(&Cell {
                 graph: graph.clone(),
                 op: Op::Wcc,
@@ -689,25 +743,23 @@ fn on_the_slow_drive_every_run_starts_with_the_file_out_of_the_page_cache() {
                 regime: Some(regime),
                 read,
                 read_rate,
+                cold,
                 repetitions: 3,
             })
             .expect("cell")
         };
-        let (host, slow) = (at(None), at(Some(1 << 30)));
+        let (host, slow) = (at(None, false), at(Some(1 << 30), true));
         assert_eq!(slow["status"], "ok", "{slow}");
         assert_eq!(slow["hash"], host["hash"]);
-        assert!(host["read"]["cache"].is_null(), "{host}");
-        let cache = &slow["read"]["cache"];
+        assert!(host["cache"].is_null(), "{host}");
+        let cache = &slow["cache"];
         if cfg!(target_os = "linux") {
             assert_eq!(cache["evicted"], true, "{slow}");
-            let part = cache["part_bytes"].as_u64().expect("the data part");
-            assert!(part > 1 << 20, "{part}");
+            assert_eq!(cache["file_bytes"], file, "{slow}");
             let left = cache["resident_bytes"].as_array().expect("one per run");
             assert_eq!(left.len(), 3);
-            // Opening the file reads the sections around the data part, and the
-            // read-ahead around them a few pages of it: a constant, not the part.
             for bytes in left {
-                assert!(bytes.as_u64().expect("counted") * 10 < part, "{slow}");
+                assert!(bytes.as_u64().expect("counted") * 100 <= file, "{slow}");
             }
         } else {
             assert_eq!(cache["evicted"], false, "{slow}");
@@ -724,23 +776,29 @@ fn on_the_slow_drive_every_run_starts_with_the_file_out_of_the_page_cache() {
     }
 }
 
-/// The report says, for each slow-drive cell, what went through the limiter and how cold
-/// its runs started over every round.
+/// The report says, for each cold cell, how much of its file was cached after eviction
+/// over every round, and for each slow-drive cell what went through the limiter.
 #[test]
-fn the_report_says_how_each_slow_drive_run_read() {
+fn the_report_says_how_each_cold_cell_started_and_what_the_slow_drive_read() {
     let row = |role: &str, round: u64, regime: &str, mode: &str, bytes: u64, cache: Value| {
         let mut r = good_rows()[4].clone();
         r["role"] = json!(role);
         r["round"] = json!(round);
         r["matrix"]["shape"] = json!("slow-drive");
+        r["matrix"]["cold"] = json!(true);
         r["cell"]["regime"] = json!(regime);
         r["cell"]["read_mode"] = json!(mode);
         r["cell"]["asked"]["read_rate"] = json!(150_000_000);
-        r["cell"]["read"] = json!({"bytes": bytes, "rate": 1.5e8, "cache": cache});
+        r["cell"]["read"] = json!({"bytes": bytes, "rate": 1.5e8});
+        r["cell"]["cache"] = cache;
         r
     };
     let cold =
-        |left: u64| json!({"evicted": true, "part_bytes": 1000, "resident_bytes": [0, left]});
+        |left: u64| json!({"evicted": true, "file_bytes": 1000, "resident_bytes": [0, left]});
+    let mut killed = row("forced:streamed", 1, "streamed", "buffered", 0, Value::Null);
+    killed["matrix"]["budget"] = json!("100");
+    killed["cell"] = Value::Null;
+    killed["process"]["oom_kills"] = json!(1);
     let rows = vec![
         row("forced:streamed", 1, "streamed", "buffered", 3000, cold(0)),
         row("forced:mapped", 1, "mapped", "mapped", 0, cold(10)),
@@ -755,34 +813,36 @@ fn the_report_says_how_each_slow_drive_run_read() {
             0,
             json!({"evicted": false, "error": "no fadvise"}),
         ),
+        killed,
     ];
     let report = text(&rows, &[], &[]);
-    let line = |role: &str| {
+    let has = |role: &str, end: &str| {
         report
             .lines()
-            .find(|l| {
-                l.contains("slow-drive") && l.contains(&format!("| {role} |")) && l.contains("/s |")
-            })
-            .unwrap_or_else(|| panic!("no slow-drive line for {role}:\n{report}"))
-            .to_owned()
+            .any(|l| l.contains(&format!("| {role} |")) && l.ends_with(end))
     };
-    for (role, end) in [
+    for (role, cold, slow) in [
         (
             "forced:streamed",
-            "| 3 KiB at 143 MiB/s | evicted; at most 0 B (0.0%) cached |",
+            "| ok | at most 0 B (0.0%) |",
+            "/s | 3 KiB at 143 MiB/s |",
         ),
-        (
-            "forced:mapped",
-            "| - | evicted; at most 10 B (1.0%) cached |",
-        ),
+        ("forced:mapped", "| ok | at most 10 B (1.0%) |", "/s | - |"),
         (
             "forced:in_memory",
-            "| - | evicted; at most 20 B (2.0%) cached |",
+            "| ok | at most 20 B (2.0%) |",
+            "/s | - |",
         ),
-        ("chosen", "| - | **not evicted** (no fadvise) |"),
+        (
+            "chosen",
+            "| ok | **not evicted** (no fadvise) |",
+            "/s | - |",
+        ),
     ] {
-        assert!(line(role).ends_with(end), "{role}: {}", line(role));
+        assert!(has(role, cold) && has(role, slow), "{role}:\n{report}");
     }
+    // A cell killed for memory prints no record: its row says only that it was cold.
+    assert!(has("forced:streamed", "| oom | - |"), "{report}");
 }
 
 #[test]
