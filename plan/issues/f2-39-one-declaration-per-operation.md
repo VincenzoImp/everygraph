@@ -1,7 +1,7 @@
 ---
 title: Adding an operation touches only its kernel module and its registry entry
 milestone: F2 · Engine on every machine
-labels: type:feature, area:engine, P1, risk:medium, size:L
+labels: type:feature, area:engine, P0, risk:medium, size:L
 ---
 **Goal.** A new operation is one kernel module and one registry entry. Everything else that names the operation is derived from the registry, or the design says why it is not.
 

@@ -1,7 +1,7 @@
 ---
 title: Architecture review against the generalization handoff, before the formats freeze
 milestone: F2 · Engine on every machine
-labels: type:decision, area:foundations, P0, risk:medium, size:L
+labels: type:decision, area:foundations, P0, risk:medium, size:M
 ---
 **Goal.** Before `.eg` and `.egmap` freeze, decide which generalizations of the handoff of 2026-12 Everygraph adopts, adapts, defers, delegates or rejects, and change the plan, the ADRs and the specifications where the answer is "adopt" or "adapt".
 

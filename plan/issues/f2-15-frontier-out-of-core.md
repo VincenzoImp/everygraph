@@ -1,7 +1,7 @@
 ---
 title: Frontier kernels out of core: active-list reads, sparse or dense per level by bytes
 milestone: F2 · Engine on every machine
-labels: type:feature, area:engine, P0, risk:high, size:L, lab-evidence
+labels: type:feature, area:engine, P0, risk:high, size:M, lab-evidence
 ---
 **Goal.** BFS, SSSP and k-core run when the graph does not fit the budget, on graphs of any diameter, with the same bits as in RAM. Each level reads only the lists of active nodes, by their offsets (sparse) or by a scan of the data part (dense), whichever reads fewer bytes. The pass bound of planner v2 stays as a safety net, not as the regime.
 

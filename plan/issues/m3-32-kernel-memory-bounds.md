@@ -1,12 +1,12 @@
 ---
 title: Kernel memory inside the budget, with tight bounds in each registry entry
 milestone: F2 · Engine on every machine
-labels: type:feature, area:engine, P0, risk:medium, size:M
+labels: type:feature, area:engine, P0, risk:medium, size:L
 ---
 **Goal.** Every byte a kernel holds that grows with the graph is reserved, and each registry entry's counted memory is a bound that the planner can admit against, so the planner neither lets a run exceed its budget nor refuses a budget that would work. The checks of every bound as a whole (tightness, witnesses, mutants) are {{#f2-51-bounds-audited}}'s (2026-12-08).
 
 **Context**
-- *Allocations outside the budget:* BFS's `levels` (8 B a level, O(n) on a path), `decode_all`'s pieces, and the edge-map task lists. A thread's stack is in the reserve's part of a thread (`docs/ux-contract.md` P-21), not a holder.
+- *Allocations outside the budget:* the level counts of `traversal::multi_bfs` (`MultiHops::levels`, 8 B a level for each source of a batch, O(n) on a path) and the task list of `EdgeMap::new` (`edge_map/mod.rs`, 16 B a task, growing with the entries over `chunk_entries`). `decode_all` has no product caller (only tests), so its pieces are not a holder. A thread's stack is in the reserve's part of a thread (`docs/ux-contract.md` P-21), not a holder.
 - *Loose bounds:* on lj and orkut at 16 threads, runs reserve 0.65–0.66 of the bound for components and 0.59–0.67 for k-core (PR #249 corpus). A budget between the need and the bound is refused.
 - *No bound:* strong components hold the (node, source) pairs their searches find, up to nodes × sources (`crates/everygraph-kernels/src/scc.rs`; cliff C14). Their plan says it is not a bound (`Plan::bounded`); the refusal names no smallest budget (PR #305).
 - After {{#f1-01-engine-registry}}, these bounds are the counted work of each registry entry (state bytes per node and per entry per holder).
@@ -15,7 +15,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 
 **Scope**
 - [ ] `Cost::lists` counts `readers` with an in-lists factor no plan reads (only `streamed` reads it, and a call with in-lists never streams): drop the factor or stream such calls (review of PR #816)
-- [ ] Reserve, or remove, each allocation above.
+- [ ] `MultiHops::levels` and the task list of `EdgeMap::new` are reserved in the ledger, or bounded by a size below 1 MiB that the process's part of the reserve holds (ADR 0035, decision 1); a heap test with the counting allocator on a path and on a graph of many tasks
 - [x] `components::number` in memory that does not grow with the component count (PR #596: `components.rs::number` writes the roots and the size counts into the numbers' array; its holder is exact, `exact_holders_equal_what_runs_reserve`).
 - [x] k-core's buckets and frontiers bounded by what they hold together, not each by every node (PRs #595, #662 and #706: `kcore/entry.rs` has one exact holder, "degrees, cores, frontier and buckets", `8n + (Buckets::NODE_SETS + 3) · node_set`).
 - [ ] Strong components bounded: the pairs a round can hold, or a round cut to what the budget leaves, so their plan is bounded, the refusal names a smallest budget, and that budget runs.

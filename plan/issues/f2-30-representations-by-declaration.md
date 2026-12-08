@@ -1,7 +1,7 @@
 ---
 title: A derived representation is one declaration, as an operation is
 milestone: F2 · Engine on every machine
-labels: type:feature, area:engine, P1, risk:medium, size:M
+labels: type:feature, area:engine, P0, risk:medium, size:M
 ---
 **Goal.** Adding a derived representation (oriented lists, a quotient graph, the flat index — ADR 0032) is one declaration, with no edit in the planner's cost, supplies or session code.
 

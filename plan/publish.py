@@ -4,8 +4,9 @@ body, labels and milestone of issues already published (matched through publishe
 
 usage: publish.py OWNER/REPO [--dry-run]
 
-Reads labels.json, milestones.json and issues/*.md next to this file. Each issue file starts with
-a front matter block:
+Reads labels.json, milestones.json and issues/*.md next to this file. Labels follow labels.json:
+each gets its colour and description, and a label it does not list is deleted. Each issue file
+starts with a front matter block:
     ---
     title: ...
     milestone: M1 — ...
@@ -33,6 +34,7 @@ The file name is a stable identifier. The milestone and labels of the front matt
 also for a file whose prefix names an earlier milestone (for example m3-09, now in M9).
 """
 import json, pathlib, subprocess, sys, re, time
+from urllib.parse import quote
 
 repo = sys.argv[1]; dry = "--dry-run" in sys.argv
 here = pathlib.Path(__file__).parent
@@ -89,10 +91,18 @@ if dry:
         print(f"  {m['title']}: {sum(i['milestone'] == m['title'] for i in issues)} issues")
     sys.exit(0)
 
-have = {l["name"] for l in paged(f"repos/{repo}/labels")}
+# labels.json is the truth for labels: each is created or brought to its colour and
+# description, and a label it no longer lists is deleted from the repository.
+have = {l["name"]: l for l in paged(f"repos/{repo}/labels")}
 for l in labels:
+    fields = ["-f", f"color={l['color']}", "-f", f"description={l.get('description', '')}"]
     if l["name"] not in have:
-        gh(f"repos/{repo}/labels", "-f", f"name={l['name']}", "-f", f"color={l['color']}", "-f", f"description={l.get('description', '')}")
+        gh(f"repos/{repo}/labels", "-f", f"name={l['name']}", *fields)
+    elif (have[l["name"]]["color"], have[l["name"]]["description"] or "") != (l["color"], l.get("description", "")):
+        gh(f"repos/{repo}/labels/{quote(l['name'])}", "-X", "PATCH", *fields)
+for name in have.keys() - known_labels:
+    gh(f"repos/{repo}/labels/{quote(name)}", "-X", "DELETE")
+    print(f"label deleted: {name}")
 ms = {m["title"]: m["number"] for m in paged(f"repos/{repo}/milestones?state=all")}
 for m in milestones:
     if m["title"] not in ms:
