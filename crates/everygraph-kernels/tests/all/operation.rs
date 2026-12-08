@@ -143,7 +143,7 @@ static RANGED: [Param; 3] = [
 /// Every entry takes only values of its parameters' types, choices and ranges, and every
 /// parameter without a default; each refusal names the parameter. A call's key holds
 /// its flag first, then each parameter but those left out at their value, the unset ones
-/// and the one that selects the rows.
+/// and the one that selects the rows, also when a call sets it.
 #[test]
 fn a_call_takes_only_the_values_of_its_parameters() {
     let ranged: &'static Entry = Box::leak(Box::new(
@@ -190,7 +190,13 @@ fn a_call_takes_only_the_values_of_its_parameters() {
                 assert!(text.starts_with(&format!("{} must be ", p.name)), "{text}");
             }
         }
-        for call in entry.variants(0) {
+        let with_rows = |call: everygraph_kernels::operation::Call| {
+            let rows = entry
+                .rows
+                .map(|r| call.with(r, Value::Nodes(vec![0, 1])).unwrap());
+            [Some(call), rows].into_iter().flatten()
+        };
+        for call in entry.variants(0).into_iter().flat_map(with_rows) {
             let keys = call.parameters();
             let mut names = keys.iter().map(|k| k.0);
             if let Some(flag) = entry.flag {
@@ -229,9 +235,9 @@ fn a_range_reads_as_its_bounds() {
 
 fn counts() -> impl Strategy<Value = Counts> {
     (
-        0..=u32::MAX,
-        0..=u64::MAX >> 16,
-        any::<u32>(),
+        prop_oneof![0..64_u32, 0..=u32::MAX],
+        prop_oneof![0..64_u64, 0..=u64::MAX >> 16],
+        prop_oneof![0..64_u32, any::<u32>()],
         any::<[bool; 3]>(),
         1..=256_u64,
     )

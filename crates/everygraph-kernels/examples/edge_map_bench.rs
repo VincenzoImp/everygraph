@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The benchmark of the edge-map framework and its kernels (#44, #47–#50,
-//! `bench/specs/edge-map.toml`, `bench/specs/components-kcore.toml`): the kernels on a
-//! CSR directory of the dataset registry
-//! (`offsets.u64`, `targets.u32`), over one source, timed inside the process like the
+//! The benchmark of the edge-map framework and its kernels (`bench/specs/edge-map.toml`,
+//! `bench/specs/components-kcore.toml`): the kernels on a CSR directory of the dataset
+//! registry (`offsets.u64`, `targets.u32`), over one source, timed inside the process like the
 //! lab's `glab-cli run`. SSSP runs on synthetic costs of the entries (`cost`), or with
 //! `--costs file` on the graph's own (`costs.f64`, one per entry), with the bucket width
 //! of `sssp::delta` times `--delta-scale`.
@@ -19,7 +18,7 @@
 //!     [--window BYTES] [--direct 1] [--resident 1] [--alternate 0|1]
 //! ```
 //!
-//! `scc` is the strong components of #223 on the out-lists of `--graph` and the in-lists
+//! `scc` is the strong components on the out-lists of `--graph` and the in-lists
 //! of `--in` (a CSR directory; `same` for a symmetric graph), or of `--in-store` for the
 //! compressed sources. `tarjan` is its sequential baseline, Tarjan's algorithm on the
 //! raw out-lists in the heap, labelled the same way, so the two hashes are equal.
@@ -27,7 +26,7 @@
 //! `run` prints one JSON line: the times and the bytes read (`read_bytes` of
 //! `/proc/self/io`) of every repetition, the peak resident memory, and a
 //! hash of the result, which is the same for every source and thread count. `wcc` is the lab's
-//! Afforest (first neighbours only, `proof`), `cc` the components of #48 with hybrid
+//! Afforest (first neighbours only, `proof`), `cc` the components with hybrid
 //! sampling, `cc-one-pass` the same without sampling. Sources: `raw`,
 //! arrays read into the heap; `compressed`, the store's data part read into the heap;
 //! `mmap`, the data part memory-mapped (warm after the first repetition); `streamed`, the

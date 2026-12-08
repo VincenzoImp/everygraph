@@ -2291,8 +2291,7 @@ request holds the command and its output.
   instructions and 15% fewer cycles on orkut at 16 threads (`perf stat`, the pull
   request of #51).
 - **`SKEW` of the triangle intersection** (`kernels/src/triangles.rs`): 32, not
-  measured. #438 checks it on the matrix (orkut, twitter-sym, a web graph, a road graph;
-  instruction and cycle counts).
+  measured.
 - **One exact sum per worker in `PageRank`** (`kernels/src/pagerank.rs`). One per
   reduction block cost 4% of the time on orkut (interleaved A/B, PR #339).
 - **`LONG` of k-core** (`kernels/src/kcore.rs`). On twitter-sym a limit of 1,024 entries
@@ -2301,9 +2300,7 @@ request holds the command and its output.
 - **`RUN_ENTRIES` of a frontier run** (`kernels/src/edge_map/mod.rs`): `frontier` on
   orkut, 300 nodes per call (PR #291).
 - **`TASK_WORDS` of a node set** (`kernels/src/edge_map/node.rs`): 32. One round of BFS
-  on roadnet-ca at 16 threads: 16 and 32 close, 8 and 64 slower (PR #697). #525 checks
-  it on the matrix (road, social and web graphs at 1 and 16 threads; instructions and
-  cycles per level).
+  on roadnet-ca at 16 threads: 16 and 32 close, 8 and 64 slower (PR #697).
 - **`PASS_TASKS` of a node set** (`kernels/src/edge_map/node.rs`). 2^14 nodes a task
   gave SSSP on web-google at 16 threads 0.76 of the time of 2^18 (PR #662; § F2-25).
 - **Bits or a table for the nodes a query has seen** (`query/src/seen.rs`). Bits up to 8

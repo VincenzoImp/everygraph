@@ -20,8 +20,9 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
-use everygraph_core::{Memory, MemorySource, NodeArray, par};
+use everygraph_core::{Budget, Memory, MemorySource, NodeArray, par};
 use everygraph_format::adjacency::{AdjacencyIndex, encode};
 use everygraph_io::faults::{self, Faulty};
 use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Raw, Settings, Source};
@@ -177,17 +178,25 @@ impl Stream {
 }
 
 /// How a kernel reads a graph. A relation runs one side `Plain` and the other `Spread`,
-/// so a relation that holds bit for bit also holds across sources, threads, chunks and
-/// scan orders (DESIGN D14).
+/// so a relation that holds bit for bit also holds across sources, threads, chunks,
+/// scan orders and budgets (DESIGN D14).
 #[derive(Clone, Copy, Debug)]
 enum Read {
     /// Raw arrays, on 1 thread, with the default settings.
     Plain,
-    /// [`Stream`], on 4 threads, in tasks of 64 entries, every second scan in reverse.
+    /// [`Stream`], on 4 threads, in tasks of 64 entries, every second scan in reverse,
+    /// under a budget of 4 MiB.
     Spread,
 }
 
 impl Read {
+    fn memory(self) -> Memory {
+        match self {
+            Self::Plain => Memory::unlimited(),
+            Self::Spread => Memory::from(Arc::new(Budget::new(4 << 20))),
+        }
+    }
+
     fn threads(self) -> NonZeroUsize {
         NonZeroUsize::new(match self {
             Self::Plain => 1,
@@ -342,7 +351,7 @@ fn results_on_a_disjoint_union() {
 
 fn eigen(g: &G, read: Read) -> Vec<f64> {
     fn on<S: Source>(g: &G, inn: &S, read: Read) -> Vec<f64> {
-        let memory = Memory::unlimited();
+        let memory = read.memory();
         EdgeMap::with(inn, &memory, read.settings(), |pi| {
             let graph = PullLists {
                 lists: &pi,
@@ -373,7 +382,7 @@ struct Traversals {
 
 fn traversals(g: &G, source: u32, read: Read) -> Traversals {
     fn on<S: Source>(g: &G, (out, inn): (&S, &S), source: u32, read: Read) -> Traversals {
-        let memory = Memory::unlimited();
+        let memory = read.memory();
         EdgeMap::with_pair(out, inn, &memory, read.settings(), |po, pi| {
             par::with_threads(read.threads(), || {
                 let hops = bfs(&po, Some(&pi), source, &Bfs::default(), &memory).unwrap();
@@ -452,7 +461,7 @@ fn sssp_equals_dijkstra_for_every_bucket_width() {
 /// bit-parallel BFS along the in-lists of `g`.
 fn multi(g: &G, sources: &[u32], max_hops: Option<u32>, read: Read) -> Multi {
     fn on<S: Source>(inn: &S, sources: &[u32], max_hops: Option<u32>, read: Read) -> Multi {
-        let memory = Memory::unlimited();
+        let memory = read.memory();
         EdgeMap::with(inn, &memory, read.settings(), |pi| {
             par::with_threads(read.threads(), || {
                 let m = multi_bfs(&pi, sources, max_hops, &memory).unwrap();
