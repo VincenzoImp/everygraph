@@ -96,7 +96,7 @@
 //! recently placed buckets protected, the eviction limit, the seeds tried, the order of
 //! remap entries), the part count chosen from the sample, and the byte-identity of two
 //! builds are properties of this implementation, documented in its code
-//! (`ids/mphf.rs`, `ids/build.rs`), not of the format. A second builder only has to
+//! (`ids/mphf.rs`, `ids/build/`), not of the format. A second builder only has to
 //! produce sections a reader accepts.
 //!
 //! **Normalized bytes** — what is hashed, stored and compared:
@@ -196,7 +196,7 @@ pub(crate) use build::{Working, bitmap_limit};
 pub(crate) use dense::SetBytes;
 pub use dict::{Dictionary, SECTION_NAMES};
 pub(crate) use dict::{bitmap_tried, resident_least, working_for};
-pub use kind::{IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
+pub use kind::{IdColumnType, Key, KeyKind, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
 pub(crate) use lengths::KeyLengths;
 pub(crate) use scratch::{Buf, buf};
 pub use scratch::{MemoryScratch, Scratch};

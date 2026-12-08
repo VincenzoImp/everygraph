@@ -71,8 +71,8 @@ pub use layout::{MAJOR, MINOR};
 pub use provenance::{Input, Provenance};
 pub use read::{Container, HASH_CHUNK, Section};
 pub use result::{
-    COLUMN_INPUT, ColumnDigest, Form, GraphIdentity, ListedResult, ResultKey, SECTION_INPUT,
-    StoredResult, Value, ValueType,
+    ColumnDigest, Form, GraphIdentity, ListedResult, ResultKey, SECTION_INPUT, StoredResult, Value,
+    ValueType,
 };
 pub(crate) use stored::verify_results;
 pub use stored::{Descriptor, Domain, FACTS, ResultColumn, ResultColumns, Role};
@@ -84,7 +84,7 @@ pub const BLOCK: u64 = 4096;
 pub const HEADER_BYTES: u64 = 2 * BLOCK;
 /// Zero bytes that follow every section at least, so that SIMD decoders may read past
 /// a section's end.
-pub const MIN_PADDING: u64 = 16;
+pub(crate) const MIN_PADDING: u64 = 16;
 /// The largest table of contents a reader accepts (and a writer writes): 16 MiB.
 pub const MAX_TOC_BYTES: u64 = 16 << 20;
 /// The longest section name, in bytes of UTF-8.
@@ -103,11 +103,11 @@ pub const SEGMENT_PREFIX: &str = "seg/";
 /// The adjacency that defines the graph: its sections are `adjacency.out.index`,
 /// `.data` and `.events`, and the provenance record of its index holds the graph
 /// identity and the column digests (spec § 6).
-pub const GRAPH_ADJACENCY: &str = "adjacency.out";
+pub(crate) const GRAPH_ADJACENCY: &str = "adjacency.out";
 /// Sections whose names begin with this hold the in-adjacency of a directed graph
 /// (`docs/spec/eg-adjacency.md` § 3.2), derived from the out-adjacency: its columns
 /// have no digest of their own (spec § 6).
-pub const IN_ADJACENCY: &str = "adjacency.in.";
+pub(crate) const IN_ADJACENCY: &str = "adjacency.in.";
 /// Sections whose names begin with this belong to results (spec § 6, "Results").
 pub const RESULTS: &str = "results/";
 

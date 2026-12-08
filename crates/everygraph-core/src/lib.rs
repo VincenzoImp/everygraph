@@ -18,8 +18,9 @@
 //!   mode of its plan.
 //! - [`Clock`]: the time of a call, which the caller gives the layers that cannot read a
 //!   clock; `everygraph-io` has the native one.
-//! - [`widen`], [`usize_of`] and [`le`]: the lossless integer conversions and the
-//!   little-endian field readers that every format parser uses.
+//! - [`widen`], [`usize_of`], [`index`] and [`le`]: the integer conversions and the
+//!   little-endian field readers that every format parser uses; [`leb128`], [`hex`],
+//!   [`pad8`] and [`to_f64`], the other small helpers that several crates need.
 //! - [`par`]: the only place where work is split across threads. It runs on rayon with
 //!   the `parallel` feature and on the calling thread without it, with equal results.
 //! - Memory accounting: [`Budget`] (the accountant), [`Memory`] (the handle kernels
@@ -83,6 +84,7 @@ mod clock;
 mod exact_sum;
 mod ids;
 pub mod le;
+pub mod leb128;
 pub mod math;
 mod memory;
 mod node_array;
@@ -127,4 +129,52 @@ pub const fn widen(value: usize) -> u64 {
 #[must_use]
 pub const fn usize_of(value: u32) -> usize {
     value as usize
+}
+
+/// A `u64` as an index into something held in memory.
+///
+/// # Panics
+///
+/// If `value` does not fit in a `usize`, which only a 32-bit target allows: the caller
+/// has already checked that `value` is a position in memory.
+#[must_use]
+pub fn index(value: u64) -> usize {
+    usize::try_from(value).expect("an index into memory fits in usize")
+}
+
+/// The nearest `f64` to `value`: exact below 2^53. For counts in ratios and printed
+/// figures.
+#[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "exact below 2^53, rounded above"
+)]
+pub const fn to_f64(value: u64) -> f64 {
+    value as f64
+}
+
+/// The seconds of `ns` nanoseconds.
+#[must_use]
+pub const fn seconds(ns: u64) -> f64 {
+    to_f64(ns) / 1e9
+}
+
+/// `n` rounded up to a multiple of 8.
+#[must_use]
+pub const fn pad8(n: usize) -> usize {
+    n.div_ceil(8) * 8
+}
+
+/// The smallest page size of the supported platforms: 4 KiB.
+pub const PAGE: usize = 4096;
+
+/// `bytes` as lowercase hexadecimal digits, two per byte.
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(2 * bytes.len());
+    for b in bytes {
+        let _infallible = write!(out, "{b:02x}");
+    }
+    out
 }

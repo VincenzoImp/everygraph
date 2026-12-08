@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! What a plan is made from: what was asked, and what the graph file and the machine say.
+
+use std::num::NonZeroUsize;
+
+use everygraph_core::{
+    AccessHint, Budget, NoDirect, PROCESS_RESERVE, ReadMode, ReadModes, Rounding, Storage,
+    SystemMemory,
+};
+use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile, InLists};
+use everygraph_kernels::operation::{ListCounts, Regime, Representation};
+
+#[cfg(doc)]
+use super::{Plan, Stage};
+use crate::hints::Hints;
+
+/// Where a setting came from (`origin` of `docs/ux-contract.md` § 3.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The call's argument, or the command's option.
+    Argument,
+    /// The value given when the graph was opened.
+    Graph,
+    /// `EVERYGRAPH_MEMORY` or `EVERYGRAPH_THREADS`.
+    Environment,
+    /// The built-in default.
+    Default,
+}
+
+/// Where the kernels read lists from (DESIGN D4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    /// The compressed adjacency of the graph file.
+    Compressed,
+    /// A raw copy decoded into the budget, kept by the session.
+    Raw,
+}
+
+/// What the machine has (P-2), as `everygraph_io` probes it.
+#[derive(Clone, Copy, Debug)]
+pub struct Machine {
+    /// Physical cores.
+    pub cores: NonZeroUsize,
+    /// Hardware threads.
+    pub hardware_threads: NonZeroUsize,
+    /// Memory, if it could be read.
+    pub memory: Option<SystemMemory>,
+    /// The storage of the graph file, if it could be read.
+    pub storage: Option<Storage>,
+    /// How the page backend of the run's budget rounds a block (`Pages::rounding`): the
+    /// plan adds the most it can add to the arrays it counts.
+    pub pages: Rounding,
+}
+
+/// What the graph file says about the graph, without a pass over its edges: its
+/// indexes and the statistics of its adjacencies (`docs/spec/eg-adjacency.md` § 3.3).
+#[derive(Clone, Debug)]
+pub struct GraphFacts {
+    /// The file, as it was named; `None` for a graph in memory.
+    pub path: Option<String>,
+    /// Bytes of the file.
+    pub bytes: u64,
+    /// Nodes.
+    pub nodes: u32,
+    /// Stored edges: every event counts.
+    pub edges: u64,
+    /// Entries of the adjacency the kernels read.
+    pub entries: u64,
+    /// Bytes of its compressed data part.
+    pub data_bytes: u64,
+    /// The longest list.
+    pub max_degree: u32,
+    /// Whether the graph is directed.
+    pub directed: bool,
+    /// Whether some pair repeats: the entries have events.
+    pub repeats: bool,
+    /// Whether the file serves this operation's result: `run::kept`, the lookup that
+    /// `run::execute` serves it by.
+    pub kept: bool,
+    /// Bytes the open graph file holds of the same budget for the whole run: its
+    /// adjacency indexes and their statistics, which `everygraph_ingest::graph::Graph`
+    /// and its `Stats` keep reserved. `of` and `with_in` set those of the adjacencies
+    /// they read.
+    pub held: u64,
+    /// The most the budget held while the file was opened: `Graph::open` reads an index
+    /// section whole and parses it, three times its length. A smallest budget below it
+    /// cannot open the graph. 0 when the caller does not count the opening.
+    pub opened: u64,
+    /// The in-adjacency of a directed graph, when the file holds one.
+    pub inn: Option<InLists>,
+    /// The size of the in-lists, as the out-adjacency's statistics count it: what
+    /// building them makes when the file does not hold them. `None` where the
+    /// statistics do not say (a file written before they did).
+    pub in_size: Option<InLists>,
+    /// What the file's kept results say of the graph ([`Hints::of`]); unknown when the
+    /// caller does not read them.
+    pub hints: Hints,
+    /// What the data part of the file offers a stream; `None` for a graph in memory.
+    pub stored: Option<Stored>,
+}
+
+/// What the data part of a graph file offers a stream ([`ReadModes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stored {
+    /// Bytes of it the page cache holds, where the platform says.
+    pub cached: Option<u64>,
+    /// Whether a stream can read it direct, or why not.
+    pub direct: Result<(), NoDirect>,
+}
+
+impl Stored {
+    /// What `part` offers now.
+    #[must_use]
+    pub fn of(part: &dyn ReadModes) -> Self {
+        Self {
+            cached: part.cached_bytes(),
+            direct: part.direct(),
+        }
+    }
+}
+
+/// Bytes the open file holds for the index and the statistics of one adjacency.
+fn held_for(index: &AdjacencyIndex, degrees: &DegreeProfile) -> u64 {
+    u64::try_from(index.heap_bytes() + degrees.heap_bytes()).unwrap_or(u64::MAX)
+}
+
+impl GraphFacts {
+    /// The facts of the out-adjacency of a graph file of `bytes` bytes at `path` with
+    /// `edges` edges: its index, and the degree counts of its statistics, which a file
+    /// without them counts from the index (`everygraph_ingest::graph::Graph::stats`).
+    #[must_use]
+    pub fn of(
+        index: &AdjacencyIndex,
+        degrees: &DegreeProfile,
+        path: Option<String>,
+        bytes: u64,
+        edges: u64,
+    ) -> Self {
+        Self {
+            path,
+            bytes,
+            nodes: degrees.nodes(),
+            edges,
+            entries: degrees.entries(),
+            data_bytes: index.data_bytes(),
+            max_degree: degrees.max_degree(),
+            directed: false,
+            repeats: index.has_events(),
+            kept: false,
+            held: held_for(index, degrees),
+            opened: 0,
+            inn: None,
+            in_size: None,
+            hints: Hints::default(),
+            stored: None,
+        }
+    }
+
+    /// The same graph, with `index` as its in-adjacency, of the degree counts
+    /// `degrees`, which the open file holds too.
+    #[must_use]
+    pub fn with_in(self, index: &AdjacencyIndex, degrees: &DegreeProfile) -> Self {
+        Self {
+            inn: Some(InLists {
+                data_bytes: index.data_bytes(),
+                max_degree: degrees.max_degree(),
+            }),
+            held: self.held.saturating_add(held_for(index, degrees)),
+            ..self
+        }
+    }
+
+    /// Whether the kernels can read the in-lists of this graph.
+    pub(super) fn has_in(&self) -> bool {
+        self.directed && self.inn.is_some()
+    }
+}
+
+/// Choices made by the caller instead of the planner: every choice can be forced
+/// (#45). A forced choice that does not fit is refused like any other.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Force {
+    /// The regime.
+    pub regime: Option<Regime>,
+    /// The decode tier.
+    pub tier: Option<Tier>,
+    /// The access advice of every phase.
+    pub advice: Option<AccessHint>,
+    /// Exactly these threads, where `threads` is the most the planner may use.
+    pub threads: Option<NonZeroUsize>,
+    /// The read mode of a streamed plan; a stream that cannot read direct reads
+    /// buffered, and the plan says why.
+    pub read_mode: Option<ReadMode>,
+}
+
+/// What was asked, besides the operation.
+#[derive(Clone, Debug, Default)]
+pub struct Request {
+    /// The memory budget and where it came from; `None`: the default (P-11,
+    /// `SystemMemory::default_budget`), or where the platform reports no memory figure,
+    /// the smallest budget that fits the plan on the threads it chooses.
+    pub memory: Option<(u64, Origin)>,
+    /// The most threads and where that came from; `None`: the physical cores.
+    pub threads: Option<(NonZeroUsize, Origin)>,
+    /// The representations the session holds.
+    pub held: Vec<Held>,
+    /// Bytes the process's ledger holds for other graphs and calls: the page cache
+    /// cannot use them (ADR 0031, step 2).
+    pub elsewhere: u64,
+    /// The most the process's ledger can give the call, with what it holds already for
+    /// the call's graph and session and the process's part of the reserve, which the
+    /// plan counts: the budget is at most this. `None`: the call has the ledger alone.
+    pub room: Option<u64>,
+    /// What the run counted at its checkpoint ([`Plan::counted`]): the plan has no
+    /// checkpoint left. `None` before the run.
+    pub counted: Option<RunCounts>,
+    /// Bytes the caller takes in the same ledger once the run is done, beside the
+    /// result: the rows a command prints. The plan counts them in a stage after the run
+    /// ([`Stage::name`] `result`), where the run's working memory is free.
+    pub after: u64,
+    /// Choices forced by the caller.
+    pub force: Force,
+}
+
+impl Request {
+    /// The same request, of a call inside the process's ledger `root`, which holds
+    /// `own` bytes already for the call's graph and its session: the call plans against
+    /// what the ledger has left (ADR 0031, "Promise 2"). A budget asked for above the
+    /// ledger's limit counts as the limit: [`Plan::admit`] raises it.
+    #[must_use]
+    pub fn within(self, root: &Budget, own: u64) -> Self {
+        // The root holds the process's part of the reserve once; every plan counts it.
+        let elsewhere = root
+            .used()
+            .saturating_sub(own.saturating_add(PROCESS_RESERVE));
+        let limit = self
+            .memory
+            .map_or(root.limit(), |(asked, _)| asked.max(root.limit()));
+        Self {
+            elsewhere,
+            room: Some(limit.saturating_sub(elsewhere)),
+            ..self
+        }
+    }
+}
+
+/// What a run counted at its checkpoint, and how it reads ([`Plan::counted`]).
+#[derive(Clone, Debug)]
+pub struct RunCounts {
+    /// The bytes each holder named here holds: the plan takes each as exact, and as no
+    /// less than the holder's least.
+    pub(super) holders: Vec<(&'static str, u64)>,
+    /// The lists the kernel counted, which a refusal there gives as its reason.
+    pub(super) lists: ListCounts,
+    /// The read window of the run's stream, which its readers keep; 0 when it does not
+    /// stream.
+    pub(super) window: usize,
+    /// The threads the call takes when its plan fits: a refusal at the checkpoint offers
+    /// the budget for all of them beside the smallest (P-14).
+    pub(super) all: NonZeroUsize,
+}
+
+/// A representation that a session holds, and so counts in every plan
+/// (`run::Session`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Held {
+    /// Which.
+    pub rep: Representation,
+    /// Bytes it holds of the budget.
+    pub bytes: u64,
+    /// Whether it is of this graph; another graph's is dropped first.
+    pub usable: bool,
+}

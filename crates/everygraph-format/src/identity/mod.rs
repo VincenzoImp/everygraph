@@ -17,22 +17,21 @@
 //! [`GROUP`] nodes and, but for one long list, about [`GROUP`] entries; the groups are
 //! a function of the degrees alone, and are hashed in parallel.
 
-use std::alloc::Allocator;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::ops::Range;
 
+pub(crate) use everygraph_core::hex;
 use everygraph_core::{
-    ByteSink, ByteSource, InsufficientBudget, MAX_SEGMENT_BYTES, Memory, MemoryError, MemoryKind,
-    NodeId, ReadError, Reservation, Rounding, par,
+    ByteSink, ByteSource, InsufficientBudget, MAX_SEGMENT_BYTES, Memory, MemoryKind, ReadError,
+    Reservation, Rounding, widen,
 };
 
 use crate::adjacency::{
-    AdjacencyEvents, AdjacencyIndex, Decoder, FormatError, InLists, InListsCounter, ListCounts,
-    events_section_bytes, index_bytes_bound, record_bound,
+    AdjacencyEvents, AdjacencyIndex, FormatError, SLACK, events_section_bytes, index_bytes_bound,
+    record_bound,
 };
 use crate::columns::{ColumnError, ColumnLayout, ColumnReader, MAX_LAYOUT_BYTES};
 use crate::container::layout::small;
@@ -40,6 +39,12 @@ use crate::container::{
     ColumnDigest, ContainerError, Entry, GRAPH_ADJACENCY, GraphIdentity, IN_ADJACENCY, Kind,
     Provenance, RESULTS, Section, Writer,
 };
+
+mod hash;
+mod scan;
+
+pub(crate) use hash::ColumnHasher;
+pub(crate) use scan::{Bytes, Pass, Scan, Stop, in_lists, scan, whole};
 
 /// Nodes, and entries, per group of the lists (module docs).
 pub const GROUP: u32 = 1 << 16;
@@ -94,11 +99,6 @@ impl Digests {
         .into_iter()
         .chain(columns)
     }
-}
-
-/// 64 lowercase hexadecimal digits.
-pub(crate) fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// What a graph identity was computed from (spec § 6): BLAKE3 of the 32-byte hashes of
@@ -366,7 +366,7 @@ pub fn pass_bytes(
         let group = (u64::from(GROUP) + list).min(entries);
         (record_bound(group) + u64::from(GROUP))
             .min(data_bytes)
-            .saturating_add(4 * (list + 3))
+            .saturating_add(4 * (list + widen(SLACK)))
             .saturating_add(rounding.most(2))
     };
     let mut longest = longest.to_vec();
@@ -448,450 +448,11 @@ pub(crate) fn graph_identity(
     GraphIdentity::from_bytes(*hasher.finalize().as_bytes())
 }
 
-/// The hash of one group of lists: for each node its degree (`u64`), then each
-/// neighbour (`u32`), each followed by its number of events (`u64`) when the graph has
-/// more events than pairs. The bytes are gathered on the stack, so that the hash
-/// function sees whole runs of its chunks and the pass allocates nothing for them.
-struct Leaf {
-    hasher: blake3::Hasher,
-    buf: [u8; HASH_BUFFER],
-    len: usize,
-    events: bool,
-}
-
-impl Leaf {
-    fn new(events: bool) -> Self {
-        Self {
-            hasher: blake3::Hasher::new(),
-            buf: [0; HASH_BUFFER],
-            len: 0,
-            events,
-        }
-    }
-
-    fn degree(&mut self, d: u32) {
-        self.put(&u64::from(d).to_le_bytes());
-    }
-
-    fn entry(&mut self, target: u32, events: u64) {
-        self.put(&target.to_le_bytes());
-        if self.events {
-            self.put(&events.to_le_bytes());
-        }
-    }
-
-    fn put(&mut self, bytes: &[u8]) {
-        if self.len + bytes.len() > HASH_BUFFER {
-            self.hasher.update(&self.buf[..self.len]);
-            self.len = 0;
-        }
-        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
-        self.len += bytes.len();
-    }
-
-    fn finish(mut self) -> [u8; 32] {
-        self.hasher.update(&self.buf[..self.len]);
-        *self.hasher.finalize().as_bytes()
-    }
-}
-
-/// The digest of a column's values, fed row by row (spec § 6, "Column digests"). Short
-/// values are gathered on the stack, as in [`Leaf`]: the digest allocates nothing.
-pub(crate) struct ColumnHasher {
-    head: [u8; 25],
-    values: blake3::Hasher,
-    nulls: blake3::Hasher,
-    buf: [u8; HASH_BUFFER],
-    len: usize,
-}
-
-impl ColumnHasher {
-    /// A digest of a column of `rows` rows whose type has the layout code `code` and
-    /// parameters `p1`, `p2`.
-    pub(crate) fn new(code: u8, p1: u32, p2: u32, rows: u64) -> Self {
-        let mut head = [0u8; 25];
-        head[..8].copy_from_slice(COLUMN_TAG);
-        head[8] = code;
-        head[9..13].copy_from_slice(&p1.to_le_bytes());
-        head[13..17].copy_from_slice(&p2.to_le_bytes());
-        head[17..].copy_from_slice(&rows.to_le_bytes());
-        Self {
-            head,
-            values: blake3::Hasher::new(),
-            nulls: blake3::Hasher::new(),
-            buf: [0; HASH_BUFFER],
-            len: 0,
-        }
-    }
-
-    /// The bytes of the next values, in row order. The hash function sees the same
-    /// bytes in the same order however they are split.
-    pub(crate) fn values(&mut self, bytes: &[u8]) {
-        if self.len + bytes.len() > HASH_BUFFER {
-            self.flush();
-        }
-        if bytes.len() >= HASH_BUFFER {
-            self.values.update(bytes);
-            return;
-        }
-        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
-        self.len += bytes.len();
-    }
-
-    /// Row `row` is null.
-    pub(crate) fn null(&mut self, row: u64) {
-        self.nulls.update(&row.to_le_bytes());
-    }
-
-    fn flush(&mut self) {
-        self.values.update(&self.buf[..self.len]);
-        self.len = 0;
-    }
-
-    pub(crate) fn finish(mut self) -> ColumnDigest {
-        self.flush();
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(&self.head);
-        hasher.update(self.values.finalize().as_bytes());
-        hasher.update(self.nulls.finalize().as_bytes());
-        ColumnDigest::from_bytes(*hasher.finalize().as_bytes())
-    }
-}
-
-/// What one pass over the lists of an adjacency found.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Scan {
-    /// The counts of the lists for the `.stats` section.
-    pub(crate) lists: ListCounts,
-    /// The sum of `pair(v, t)` times its stored events over every entry `t` of the list
-    /// of `v`.
-    pub(crate) forward: u64,
-    /// The sum of `pair(t, v)` over the same entries.
-    pub(crate) backward: u64,
-    /// The hash of each group, in order, when asked for.
-    pub(crate) leaves: Vec<[u8; 32]>,
-}
-
-impl Scan {
-    fn add(&mut self, other: Self) {
-        self.lists.add(other.lists);
-        self.forward = self.forward.wrapping_add(other.forward);
-        self.backward = self.backward.wrapping_add(other.backward);
-        self.leaves.extend(other.leaves);
-    }
-}
-
-/// What a pass over the lists computes besides its checks.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Pass {
-    /// The hash of each group (the graph identity's leaves).
-    pub(crate) digest: bool,
-    /// The counts of the lists and the sums of pair hashes of [`Scan`] (`verify`'s
-    /// `.stats`, symmetry and transposition checks).
-    pub(crate) sums: bool,
-}
-
-/// A 64-bit hash of the ordered pair `(u, v)`: the finalizer of `SplitMix64`, a
-/// bijection, so two different pairs never share a hash. Damage makes the sums of
-/// [`Scan`] of two different sets of pairs equal only by a 2^-64 accident; a file
-/// crafted to make them collide can, which the section hashes do not prevent either.
-fn pair(u: u32, v: u32) -> u64 {
-    let mut z = (u64::from(u) << 32) | u64::from(v);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
-/// Why a scan stopped.
-pub(crate) enum Stop {
-    /// A list is wrong: at this node, this.
-    Bad(u32, &'static str),
-    /// A buffer does not fit in the memory budget.
-    Budget(InsufficientBudget),
-    /// A buffer of this many bytes would pass the limit on a single allocation.
-    TooLarge(u64),
-    /// The source failed.
-    Read(ReadError),
-}
-
-/// The bytes of one section: borrowed when the source is in memory or mapped, read in
-/// pieces otherwise.
-pub(crate) struct Bytes<'f, S> {
-    source: &'f S,
-    pub(crate) mapped: Option<&'f [u8]>,
-    offset: u64,
-    pub(crate) len: u64,
-}
-
-impl<'f, S: ByteSource> Bytes<'f, S> {
-    pub(crate) fn of(source: &'f S, entry: &Entry) -> Self {
-        Self {
-            source,
-            mapped: source.slice(entry.offset..entry.offset.saturating_add(entry.len)),
-            offset: entry.offset,
-            len: entry.len,
-        }
-    }
-
-    /// Bytes `range` of the section, borrowed or read into `buf` (reserved in `held`).
-    pub(crate) fn get<'b, A: Allocator>(
-        &self,
-        start: u64,
-        end: u64,
-        buf: &'b mut Vec<u8, A>,
-        held: &mut Reservation,
-    ) -> Result<&'b [u8], Stop>
-    where
-        'f: 'b,
-    {
-        if let Some(all) = self.mapped {
-            return Ok(&all[small(start)..small(end)]);
-        }
-        lengthen(buf, small(end - start), held)?;
-        self.source
-            .read_at(self.offset + start, buf)
-            .map_err(Stop::Read)?;
-        Ok(buf)
-    }
-}
-
-/// The bytes of the section `entry`, whole, borrowed or read into a buffer reserved in
-/// `held`.
-pub(crate) fn whole<'f, S: ByteSource>(
-    source: &'f S,
-    entry: &Entry,
-    held: &mut Reservation,
-) -> Result<Cow<'f, [u8]>, Stop> {
-    let bytes = Bytes::of(source, entry);
-    if let Some(all) = bytes.mapped {
-        return Ok(Cow::Borrowed(all));
-    }
-    let mut buf = Vec::new();
-    bytes.get(0, bytes.len, &mut buf, held)?;
-    Ok(Cow::Owned(buf))
-}
-
-/// Makes `buf` `len` long, `held` (its own reservation) covering its capacity in whole
-/// pages. A buffer that grows gets exactly `len`, in a new block made after the old one
-/// is freed: every caller overwrites the whole buffer, so nothing is copied, and the two
-/// blocks are never held together. A doubled capacity would be memory no reservation
-/// holds, as large as the longest list (a hub's).
-fn lengthen<T: Copy + Default, A: Allocator>(
-    buf: &mut Vec<T, A>,
-    len: usize,
-    held: &mut Reservation,
-) -> Result<(), Stop> {
-    if len > buf.capacity() {
-        let new = len as u64 * size_of::<T>() as u64;
-        if new > MAX_READ {
-            return Err(Stop::TooLarge(new));
-        }
-        let rounding = held.memory().pages().rounding();
-        held.try_resize(held.bytes().max(rounding.block(new)))
-            .map_err(Stop::Budget)?;
-        buf.clear();
-        buf.shrink_to_fit();
-        buf.reserve_exact(len);
-    }
-    buf.resize(len, T::default());
-    Ok(())
-}
-
-/// The groups of the lists of `index` (module docs), as the node each starts at, then
-/// the node count.
-fn group_starts(index: &AdjacencyIndex) -> Vec<u32> {
-    let nodes = index.nodes();
-    let entry = |v: u32| index.entry_offset(NodeId::new(v)).get();
-    // The first node at or after `from` whose list starts at entry `at` or later.
-    let first_from = |from: u32, at: u64| {
-        let (mut lo, mut hi) = (from, nodes);
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if entry(mid) < at {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    };
-    let mut starts = vec![0];
-    let mut v = 0;
-    while v < nodes {
-        let run = entry(v) / u64::from(GROUP);
-        let next_multiple = (v / GROUP + 1).saturating_mul(GROUP).min(nodes);
-        let next_run = first_from(v + 1, (run + 1) * u64::from(GROUP));
-        v = next_multiple.min(next_run);
-        starts.push(v);
-    }
-    starts
-}
-
-/// Decodes every list of an adjacency, in parallel by groups, and checks it: every
-/// neighbour below the node count, every list strictly increasing, the events whole.
-/// With `digest`, hashes each group too.
-pub(crate) fn scan<S: ByteSource + Sync>(
-    index: &AdjacencyIndex,
-    data: &Bytes<'_, S>,
-    events: Option<&AdjacencyEvents<'_>>,
-    memory: &Memory,
-    Pass { digest, sums }: Pass,
-) -> Result<(Scan, Reservation), Stop> {
-    let nodes = index.nodes();
-    let many_events = events.is_some_and(|e| e.events() > index.entries());
-    // The group starts, and the leaves once: at most a group per GROUP nodes and per
-    // GROUP entries, and one more.
-    let groups = u64::from(nodes / GROUP) + index.entries() / u64::from(GROUP) + 2;
-    let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-    held.try_grow(groups * (4 + if digest { 32 } else { 0 }))
-        .map_err(Stop::Budget)?;
-    let starts = group_starts(index);
-    let decoder = Decoder::best();
-    let per_task = par::map_ranges(starts.len() - 1, GROUPS_PER_TASK, |groups| {
-        // From the budget's pages: a buffer as long as a hub's list goes back to the
-        // system when the task ends, not to its thread's heap.
-        // The reservations first: each is released after the buffer it covers is freed.
-        let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-        let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-        let pages = memory.pages().allocator();
-        let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
-        let mut found = Scan::default();
-        for g in groups {
-            let group: Range<u32> = starts[g]..starts[g + 1];
-            let mut leaf = digest.then(|| Leaf::new(many_events));
-            let first = index.entry_offset(NodeId::new(group.start)).get();
-            let mut multiplicities = match events {
-                Some(e) => Some(
-                    e.multiplicities_from(first)
-                        .map_err(|_| Stop::Bad(group.start, "its events do not read"))?,
-                ),
-                None => None,
-            };
-            // A group holds about GROUP entries but for one long list, as a block of
-            // the encoding does: its records are read at once.
-            let range = index.data_range(group.clone());
-            let bytes = data.get(range.start, range.end, &mut piece, &mut piece_held)?;
-            for v in group {
-                let d = index.degree(NodeId::new(v));
-                if let Some(leaf) = &mut leaf {
-                    leaf.degree(d);
-                }
-                if d == 0 {
-                    continue;
-                }
-                // Room for the SIMD decoders' last group (the codec's `Batch` keeps it).
-                let room = usize::try_from(d).map_or(usize::MAX, |d| d.saturating_add(3));
-                if list.len() < room {
-                    lengthen(&mut list, room, &mut list_held)?;
-                }
-                let record = index.record_range(NodeId::new(v));
-                let corrupt = || Stop::Bad(v, "its record does not decode");
-                let rec = &bytes[small(record.start - range.start)..];
-                let used = decoder
-                    .list(rec, v, small(u64::from(d)), small(u64::from(d)), &mut list)
-                    .map_err(|_| corrupt())?;
-                if used as u64 != record.end - record.start {
-                    return Err(corrupt());
-                }
-                let mut previous = None;
-                for &t in &list[..small(u64::from(d))] {
-                    if t >= nodes {
-                        return Err(Stop::Bad(v, "a neighbour is not below the number of nodes"));
-                    }
-                    if previous.is_some_and(|p| t <= p) {
-                        return Err(Stop::Bad(v, "its list is not strictly increasing"));
-                    }
-                    previous = Some(t);
-                    let m = match multiplicities.as_mut() {
-                        Some(m) => m.next().ok_or(Stop::Bad(v, "its events end early"))?,
-                        None => 1,
-                    };
-                    if let Some(leaf) = &mut leaf {
-                        leaf.entry(t, m);
-                    }
-                    if sums {
-                        found.forward = found.forward.wrapping_add(pair(v, t).wrapping_mul(m));
-                        found.backward = found.backward.wrapping_add(pair(t, v).wrapping_mul(m));
-                    }
-                }
-                if sums {
-                    found
-                        .lists
-                        .add_list(v, list[..small(u64::from(d))].iter().copied());
-                }
-            }
-            if let Some(leaf) = leaf {
-                found.leaves.push(leaf.finish());
-            }
-        }
-        Ok(found)
-    });
-    let mut all = Scan {
-        leaves: Vec::with_capacity(if digest { starts.len() - 1 } else { 0 }),
-        ..Scan::default()
-    };
-    for task in per_task {
-        all.add(task?);
-    }
-    Ok((all, held))
-}
-
-/// The size of the in-lists of an adjacency ([`InListsCounter`]): its lists decoded
-/// in node order, on one thread, since each in-list grows in that order.
-pub(crate) fn in_lists<S: ByteSource>(
-    index: &AdjacencyIndex,
-    data: &Bytes<'_, S>,
-    memory: &Memory,
-) -> Result<InLists, Stop> {
-    let mut counter = InListsCounter::new(memory, index.nodes()).map_err(|e| match e {
-        MemoryError::Budget(b) => Stop::Budget(b),
-        _ => Stop::TooLarge(8 * u64::from(index.nodes())),
-    })?;
-    // The reservations first: each is released after the buffer it covers is freed.
-    let mut piece_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-    let mut list_held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-    let pages = memory.pages().allocator();
-    let (mut piece, mut list) = (Vec::new_in(pages), Vec::new_in(pages));
-    let decoder = Decoder::best();
-    let starts = group_starts(index);
-    for group in starts.windows(2) {
-        let range = index.data_range(group[0]..group[1]);
-        let bytes = data.get(range.start, range.end, &mut piece, &mut piece_held)?;
-        for v in group[0]..group[1] {
-            let d = small(u64::from(index.degree(NodeId::new(v))));
-            if d == 0 {
-                continue;
-            }
-            if list.len() < d + 3 {
-                lengthen(&mut list, d + 3, &mut list_held)?;
-            }
-            let record = index.record_range(NodeId::new(v));
-            decoder
-                .list(
-                    &bytes[small(record.start - range.start)..],
-                    v,
-                    d,
-                    d,
-                    &mut list,
-                )
-                .map_err(|_| Stop::Bad(v, "its record does not decode"))?;
-            for &t in &list[..d] {
-                // The data part is read again: a source that changed since the scan must
-                // not reach the counter with a target outside it.
-                if t >= index.nodes() {
-                    return Err(Stop::Bad(v, "a neighbour is not below the number of nodes"));
-                }
-                counter.add(v, t);
-            }
-        }
-    }
-    Ok(counter.finish())
-}
-
 #[cfg(test)]
 mod tests {
     use everygraph_core::MemorySource;
 
+    use super::scan::group_starts;
     use super::*;
     use crate::adjacency::{Encoded, encode};
 

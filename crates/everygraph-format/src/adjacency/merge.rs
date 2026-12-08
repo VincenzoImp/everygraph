@@ -7,12 +7,14 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{InsufficientBudget, Memory, MemoryKind, NodeId, Reservation, par, widen};
+use everygraph_core::{
+    InsufficientBudget, Memory, MemoryKind, NodeId, Reservation, index as to_usize, par, widen,
+};
 
-use super::decode::Adjacency;
 use super::ef::EliasFano;
 use super::encode::{Encoded, block_starts};
 use super::index::AdjacencyIndex;
+use super::reader::Adjacency;
 use super::stream::index_bytes_bound;
 use super::{EncodeError, ListError, svb};
 
@@ -31,10 +33,6 @@ fn failed(e: ListError) -> EncodeError {
         ListError::Budget(e) => EncodeError::Budget(e),
         ListError::OutOfMemory { bytes } => EncodeError::OutOfMemory { bytes },
     }
-}
-
-fn to_usize(x: u64) -> usize {
-    usize::try_from(x).expect("checked: fits in memory")
 }
 
 /// The adjacency whose list of `v` is the union of the lists of `v` in `a` and in `b`,

@@ -4,15 +4,9 @@
 //! part of the plan document, from the facts of the run that made the result the plan
 //! serves. They say what that run did on this machine, not what another run will do.
 
+use everygraph_core::seconds;
 use everygraph_kernels::result::RunFacts;
 use serde_json::{Value, json};
-
-use super::document::to_f64;
-
-/// Seconds of `ns` nanoseconds.
-fn seconds(ns: u64) -> f64 {
-    to_f64(ns) / 1e9
-}
 
 /// The `measured` part of a plan whose result `run` made; null for a run that was not
 /// timed.

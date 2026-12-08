@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 
 use everygraph_core::rng::{Purpose, draw};
-use everygraph_core::{Held, Memory, MemoryKind, NodeArray, par};
+use everygraph_core::{Held, Memory, MemoryKind, NodeArray, index, par};
 use everygraph_kernels::edge_map::{EdgeMap, Error, Node, Reduce, Row, Source, Worker};
 
 use super::{
@@ -107,7 +107,7 @@ impl Schedule {
                 let mut entity = entity(b);
                 ranks.each(b, |v, r| {
                     let x = draw(ctx.options.seed, purpose, ctx.counter(entity(v, r))) >> bits;
-                    sink.push(usize::try_from(x).expect("below the round count"), v);
+                    sink.push(index(x), v);
                 });
                 Ok::<(), Error>(())
             },

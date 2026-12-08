@@ -1,0 +1,738 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The distinct-key pass: the [`Collector`] and its [`Worker`]s.
+
+use std::io::Write;
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+
+use everygraph_core::{ByteSource, InsufficientBudget, MemoryAccountant, par, widen};
+
+use super::needs::bitmap_limit;
+use super::phases::Distinct;
+use super::runs::{NO_RUN, Runs, Sample, Spilled, for_each_record, sample_bytes};
+use super::{
+    Added, BITMAP_WORKER, BITMAP_WORKERS, BuildOptions, DISTINCT_KEYS, FLUSH_BYTES, InvalidKeys,
+    KeySource, MAX_WORKERS, READ_WINDOW, SAMPLE_BITS, SKETCH_BYTES, SKETCHED_BASE, TABLE_BASE,
+    WORKER_BASE, lock, refused, worker_cap,
+};
+use crate::ids::dense::{DenseBits, Near, SetBytes};
+use crate::ids::hash::{FINE, KeyHash};
+use crate::ids::kind::{IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_index};
+use crate::ids::lengths::{KeyLengths, KeySketch};
+use crate::ids::scratch::{Reservation, Scratch, Spill, buf, filled};
+use crate::ids::table::{Credit, Inserted, KeyTable};
+use crate::ids::{DictionaryError, IdOrder, Layout};
+
+pub(super) fn collect<Sc: Scratch>(
+    source: &dyn KeySource,
+    collector: &mut Collector<'_, Sc>,
+) -> Result<(), DictionaryError> {
+    source.begin()?;
+    // A count takes its set from what the source leaves of the budget.
+    if let Some(counting) = &mut collector.counting {
+        counting.set = DenseBits::counting(collector.accountant).ok();
+    }
+    let collector = &*collector;
+    let stop = AtomicBool::new(false);
+    // The error of the first chunk that failed: one slot, however many chunks there are.
+    let failed: Mutex<Option<(usize, DictionaryError)>> = Mutex::new(None);
+    par::for_each_range(source.chunks(), NonZeroUsize::MIN, |r| {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let result = collector.worker().and_then(|mut worker| {
+            source.read_chunk(r.start, &mut |pos, key| worker.add(pos, key).map(|_| ()))
+        });
+        if let Err(e) = result {
+            stop.store(true, Ordering::Relaxed);
+            let mut failed = lock(&failed);
+            if failed.as_ref().is_none_or(|(chunk, _)| r.start < *chunk) {
+                *failed = Some((r.start, e));
+            }
+        }
+    });
+    source.end();
+    let failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
+    failed.map_or(Ok(()), |(_, e)| Err(e))
+}
+
+impl<W: Write> Pool<'_, W> {
+    /// Counts out a worker that ends before the pass does, keeping its invalid keys.
+    fn end(&mut self, st: &WorkerState<'_, W>) {
+        self.invalid.merge(&st.invalid);
+        self.created -= 1;
+        self.keeping -= u64::from(st.keep.is_some());
+    }
+}
+
+/// What a worker holds between its uses: its table, its memory and what it spilled.
+struct WorkerState<'a, W: Write> {
+    table: KeyTable,
+    /// The table's memory, never below [`TABLE_BASE`].
+    credit: Credit<'a>,
+    /// What a spill needs ([`FLUSH_BYTES`]), held throughout.
+    _flush: Reservation<'a>,
+    /// The worker's scratch files, made when it first spills.
+    spilled: Option<Spilled<W>>,
+    /// The worker's sketch of its distinct keys, and its memory.
+    sketch: (KeySketch, Reservation<'a>),
+    invalid: InvalidKeys,
+    /// The largest key read, in a count of the keys of a refused bitmap.
+    largest: Option<u32>,
+    /// Whether this is a worker of a bitmap beyond those the first base holds.
+    beyond: bool,
+    /// What such a worker keeps of the budget ([`BITMAP_WORKER`]) while it holds
+    /// anything: until it ends, or gives its room for the bitmap
+    /// ([`Collector::give_room`]).
+    keep: Option<Reservation<'a>>,
+}
+
+struct Pool<'a, W: Write> {
+    idle: Vec<WorkerState<'a, W>>,
+    created: u64,
+    /// The most workers there can be.
+    cap: u64,
+    /// The first worker's base, until that worker is made.
+    first: Option<Reservation<'a>>,
+    /// The workers of a bitmap beyond those the first base holds that keep room
+    /// ([`WorkerState::keep`]).
+    keeping: u64,
+    /// Whether the bitmap asked for their room ([`Collector::give_room`]): they end as
+    /// they are returned, and no other is made.
+    gave: bool,
+    /// The rooms kept by workers that threads waiting in [`Collector::give_room`] hold:
+    /// they come back only once their thread stops waiting.
+    held_waiting: u64,
+    /// The waits of [`Collector::give_room`] that ended: a wait ends for every thread
+    /// in it at once.
+    waits_ended: u64,
+    /// The invalid keys of the workers given up since.
+    invalid: InvalidKeys,
+}
+
+/// The distinct-key pass: gathers the keys of one input from any number of threads,
+/// each through a [`Worker`], spilling to the scratch whenever their tables reach the
+/// budget. A worker appends every run it spills to one scratch file of its own.
+///
+/// At most `available budget / (32 × 352 KiB)` workers exist — one per 11 MiB, 1 to
+/// 1,024. The first one's base is reserved when the collector is made, the others' are
+/// asked of the budget as threads need them, so a build fits a budget with one worker
+/// whatever the number of threads: a thread that finds every worker in use and no room
+/// for another waits for one (a native thread pool only; without threads there is one
+/// worker and no wait). The workers of a bitmap keep no table: 53 of them share the
+/// first one's base, and each one more, up to 1,024, takes 6 KiB of the budget while it
+/// has them. When the bitmap then lacks room for a block, these end, the idle ones at
+/// once and the others with the chunks they read, each keeping its room until then,
+/// and the block waits for them: none keeps room the bitmap needs, and none holds
+/// anything outside its room.
+pub struct Collector<'a, Sc: Scratch> {
+    column: IdColumnType,
+    kind: KeyKind,
+    order: IdOrder,
+    layout: Layout,
+    seed: u64,
+    accountant: &'a dyn MemoryAccountant,
+    scratch: &'a Sc,
+    pool: Mutex<Pool<'a, Sc::Writer>>,
+    returned: Condvar,
+    /// What each worker after the first reserves for the whole pass: a bitmap's workers
+    /// nothing.
+    base: u64,
+    pub(super) dense: Option<DenseBits<'a>>,
+    /// Keys at or above this end the bitmap ([`BuildOptions::max_keys`]).
+    dense_limit: u64,
+    /// Whether more than one worker was made: threads then share the bitmap.
+    shared: AtomicBool,
+    /// The pass counts the keys of a bitmap that the budget refused: the workers
+    /// follow the largest key ([`Collector::largest`]), end at one the bitmap does not
+    /// hold, and keep in their tables the keys of the sample alone: the count needs no
+    /// other, and a table of every key would write every key read to the scratch. The
+    /// keys are set in a set that counts ([`DenseBits::counting`]) while the budget
+    /// holds it.
+    counting: Option<Counting<'a>>,
+}
+
+/// The count of the keys of a refused bitmap.
+struct Counting<'a> {
+    /// The set that counts, made once the source holds what it reads in, if the budget
+    /// then held its first block.
+    set: Option<DenseBits<'a>>,
+    /// Whether the budget refused it a block: it then counts no more.
+    refused: AtomicBool,
+}
+
+impl<Sc: Scratch> std::fmt::Debug for Collector<'_, Sc> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Collector")
+            .field("column", &self.column)
+            .field("kind", &self.kind)
+            .field("order", &self.order)
+            .field("workers", &lock(&self.pool).cap)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, Sc: Scratch> Collector<'a, Sc> {
+    /// A collector for keys of `kind` from a column of type `column`. With
+    /// `options.dense`, integer keys in sorted order are collected in a bitmap; a key
+    /// outside `0..2^32` then makes [`Worker::add`] fail with
+    /// [`DictionaryError::NotDense`], and the pass must start again without it.
+    ///
+    /// # Errors
+    ///
+    /// [`DictionaryError::Budget`] if the first worker's base does not fit the budget.
+    pub fn new(
+        column: IdColumnType,
+        kind: KeyKind,
+        options: &BuildOptions,
+        accountant: &'a dyn MemoryAccountant,
+        scratch: &'a Sc,
+    ) -> Result<Self, DictionaryError> {
+        let order = options.order.resolve(kind);
+        let dense_limit = bitmap_limit(options.max_keys);
+        let dense = if options.dense && kind == KeyKind::Integers && order == IdOrder::SortedKey {
+            Some(DenseBits::new(accountant)?)
+        } else {
+            None
+        };
+        let (cap, first, base) = match dense {
+            Some(_) => (MAX_WORKERS, WORKER_BASE, 0),
+            None => (
+                worker_cap(accountant.available()),
+                SKETCHED_BASE,
+                SKETCHED_BASE,
+            ),
+        };
+        let first = Reservation::new(accountant, DISTINCT_KEYS, first)?;
+        Ok(Self {
+            column,
+            kind,
+            order,
+            layout: options.layout,
+            seed: options.hash_seed,
+            accountant,
+            scratch,
+            pool: Mutex::new(Pool {
+                idle: Vec::new(),
+                created: 0,
+                cap,
+                first: Some(first),
+                keeping: 0,
+                gave: false,
+                held_waiting: 0,
+                waits_ended: 0,
+                invalid: InvalidKeys::default(),
+            }),
+            returned: Condvar::new(),
+            base,
+            dense,
+            dense_limit,
+            shared: AtomicBool::new(false),
+            counting: None,
+        })
+    }
+
+    /// From here on the pass counts the keys of a bitmap that the budget refused.
+    pub(super) fn count(&mut self) {
+        self.counting = Some(Counting {
+            set: None,
+            refused: AtomicBool::new(false),
+        });
+    }
+
+    pub(super) fn counts(&self) -> bool {
+        self.counting.is_some()
+    }
+
+    /// What the set of the keys counted holds, when the budget held the set that counts
+    /// them to the end; the set is given back.
+    pub(super) fn counted(&mut self) -> Option<SetBytes> {
+        let counting = self.counting.take()?;
+        let set = counting.set.filter(|_| !counting.refused.into_inner())?;
+        Some(set.counted())
+    }
+
+    /// A worker for the calling thread: an idle one, the first one, a new one while
+    /// fewer than the collector's limit exist and the budget has room for its base, or
+    /// else the next one returned (this waits). A thread that already holds one of this
+    /// collector's workers never waits — its own worker could only come back through it
+    /// — but gets one more, with a base asked of the budget.
+    ///
+    /// # Errors
+    ///
+    /// [`DictionaryError::Budget`] only in that nested case, when the budget cannot
+    /// give the extra base; the first worker's base was reserved by
+    /// [`Collector::new`].
+    pub fn worker(&self) -> Result<Worker<'_, 'a, Sc>, DictionaryError> {
+        let me = std::ptr::from_ref(self).addr();
+        let nested = HOLDING.with(|h| h.borrow().iter().any(|&(c, _)| c == me));
+        let mut pool = lock(&self.pool);
+        let (base, keep) = loop {
+            if let Some(state) = pool.idle.pop() {
+                drop(pool);
+                return Ok(self.lend(state));
+            }
+            if let Some(first) = pool.first.take() {
+                pool.created += 1;
+                break (first, None);
+            }
+            let beyond = self.dense.is_some() && pool.created >= BITMAP_WORKERS;
+            let reserve = |bytes| Reservation::new(self.accountant, DISTINCT_KEYS, bytes);
+            if pool.created < pool.cap
+                && let Ok(keep) = beyond.then(|| reserve(BITMAP_WORKER)).transpose()
+                && let Ok(base) = reserve(self.base)
+            {
+                pool.created += 1;
+                pool.keeping += u64::from(beyond);
+                self.shared.store(true, Ordering::Relaxed);
+                break (base, keep);
+            }
+            if nested {
+                drop(pool);
+                self.shared.store(true, Ordering::Relaxed);
+                break (reserve(self.base)?, None);
+            }
+            pool = self
+                .returned
+                .wait(pool)
+                .unwrap_or_else(PoisonError::into_inner);
+        };
+        let mut base = base;
+        let (flush, sketch) = match self.dense {
+            None => (
+                base.split_off(FLUSH_BYTES),
+                (KeySketch::new(), base.split_off(SKETCH_BYTES)),
+            ),
+            Some(_) => (base.split_off(0), (KeySketch::default(), base.split_off(0))),
+        };
+        Ok(self.lend(WorkerState {
+            table: KeyTable::new(self.accountant.pages()),
+            credit: Credit::from_reservation(base),
+            _flush: flush,
+            spilled: None,
+            sketch,
+            invalid: InvalidKeys::default(),
+            largest: None,
+            beyond: keep.is_some(),
+            keep,
+        }))
+    }
+
+    /// Asks the workers of a bitmap beyond those the first base holds for their room,
+    /// when the bitmap lacked room for a block, and waits until none keeps any but
+    /// those the waiting threads hold. No such worker is made from here on. The idle ones end
+    /// now; the others as they are returned, with the chunk they read, each with its
+    /// room until then; `st`, the caller's, gives its invalid keys to the pool and its
+    /// room now, and holds nothing from here. Says whether there was any room, given
+    /// back now or before: a block may have been refused just before another thread
+    /// asked.
+    ///
+    /// A worker a waiting thread holds besides its `st` (a parallel call nested in
+    /// [`KeySource::read_chunk`]) is returned only once its thread stops waiting: its
+    /// room is not waited for, and the block may then be refused again. The wait ends
+    /// for all the threads in it at once, so that none waits again for the room of
+    /// one that has left.
+    fn give_room(&self, st: &mut WorkerState<'a, Sc::Writer>) -> bool {
+        let me = std::ptr::from_ref(self).addr();
+        let mut pool = lock(&self.pool);
+        if pool.keeping == 0 {
+            return pool.gave;
+        }
+        pool.gave = true;
+        pool.cap = BITMAP_WORKERS;
+        let (ended, idle) = std::mem::take(&mut pool.idle)
+            .into_iter()
+            .partition(|st| st.beyond);
+        pool.idle = idle;
+        for st in ended {
+            pool.end(&st);
+        }
+        if st.keep.take().is_some() {
+            held_here(me, true, Some(false));
+            pool.keeping -= 1;
+            pool.invalid.merge(&std::mem::take(&mut st.invalid));
+            // The last room may be this one: for the threads that wait for it.
+            self.returned.notify_all();
+        }
+        let mine = widen(HOLDING.with(|h| h.borrow().iter().filter(|&&e| e == (me, true)).count()));
+        let wait = pool.waits_ended;
+        pool.held_waiting += mine;
+        self.returned.notify_all();
+        while pool.waits_ended == wait && pool.keeping > pool.held_waiting {
+            pool = self
+                .returned
+                .wait(pool)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        if pool.waits_ended == wait {
+            pool.waits_ended += 1;
+            self.returned.notify_all();
+        }
+        pool.held_waiting -= mine;
+        true
+    }
+
+    /// Sets `bit` in `dense` once more, when its block was `refused` while the workers
+    /// beyond the base kept room ([`Collector::give_room`]).
+    #[cold]
+    fn set_again(
+        &self,
+        dense: &DenseBits<'a>,
+        bit: u32,
+        refused: DictionaryError,
+        st: &mut WorkerState<'a, Sc::Writer>,
+    ) -> Result<(), DictionaryError> {
+        match refused {
+            DictionaryError::Budget(_) if self.give_room(st) => dense.set(bit, &mut None, true),
+            refused => Err(refused),
+        }
+    }
+
+    fn lend(&self, state: WorkerState<'a, Sc::Writer>) -> Worker<'_, 'a, Sc> {
+        let me = std::ptr::from_ref(self).addr();
+        HOLDING.with(|h| h.borrow_mut().push((me, state.keep.is_some())));
+        Worker {
+            collector: self,
+            state: Some(state),
+            near: None,
+        }
+    }
+
+    /// Every key the workers counted, as often as they did ([`KeySketch::read`]).
+    pub(super) fn read(&self) -> KeyLengths {
+        let mut read = KeyLengths::default();
+        for st in &lock(&self.pool).idle {
+            read.merge(&st.sketch.0.read());
+        }
+        read
+    }
+
+    /// The largest key read, in a count of the keys of a refused bitmap.
+    pub(super) fn largest(&self) -> Option<u32> {
+        let pool = lock(&self.pool);
+        pool.idle.iter().filter_map(|st| st.largest).max()
+    }
+
+    /// Spills `st`'s table as one more run of its scratch file and empties it.
+    fn flush(&self, st: &mut WorkerState<'a, Sc::Writer>) -> Result<(), DictionaryError> {
+        if st.table.is_empty() {
+            return Ok(());
+        }
+        let fixed = self.kind.width().is_some();
+        st.table.group_entries_by(FINE, |e| e.hash.fine());
+        let spilled = match &mut st.spilled {
+            Some(spilled) => spilled,
+            None => st.spilled.insert(Spilled {
+                runs: Spill::new(self.scratch, "id dictionary run")?,
+                last: NO_RUN,
+                sample: Spill::new(self.scratch, "id dictionary sample")?,
+            }),
+        };
+        let Spilled { runs, last, sample } = spilled;
+        let mut starts = vec![runs.bytes; FINE + 1];
+        // The record of the longest key, made once: grown as keys come, it would double
+        // past what `FLUSH_BYTES` holds for it.
+        let mut record = Vec::with_capacity(28 + MAX_KEY_BYTES);
+        let mut fine = 0;
+        for e in st.table.entries() {
+            while fine < e.hash.fine() {
+                fine += 1;
+                starts[fine] = runs.bytes;
+            }
+            let key = st.table.key(e);
+            record.clear();
+            record.extend_from_slice(&e.hash.hi.to_le_bytes());
+            record.extend_from_slice(&e.hash.lo.to_le_bytes());
+            record.extend_from_slice(&e.pos.to_le_bytes());
+            if !fixed {
+                let len = u32::try_from(key.len()).expect("a key shorter than 4 GiB");
+                record.extend_from_slice(&len.to_le_bytes());
+            }
+            record.extend_from_slice(key);
+            runs.write(&record)?;
+            if e.hash.lo.trailing_zeros() >= SAMPLE_BITS {
+                sample.write(&record)?;
+            }
+        }
+        while fine < FINE {
+            fine += 1;
+            starts[fine] = runs.bytes;
+        }
+        let index_at = runs.bytes;
+        runs.write_le(&starts, u64::to_le_bytes)?;
+        runs.write(&last.to_le_bytes())?;
+        *last = index_at;
+        st.table = KeyTable::new(self.accountant.pages());
+        st.credit.reset();
+        Ok(())
+    }
+
+    /// Ends the pass: spills what the workers hold and seals their scratch files.
+    /// Every [`Worker`] must have been dropped.
+    ///
+    /// # Errors
+    ///
+    /// Scratch errors.
+    pub fn finish(self) -> Result<Distinct<'a, Sc>, DictionaryError> {
+        let (mut states, mut invalid) = {
+            let mut pool = lock(&self.pool);
+            (
+                std::mem::take(&mut pool.idle),
+                std::mem::take(&mut pool.invalid),
+            )
+        };
+        let (mut runs, mut samples) = (Vec::new(), Vec::new());
+        for st in &mut states {
+            self.flush(st)?;
+            invalid.merge(&st.invalid);
+            if let Some(spilled) = st.spilled.take() {
+                runs.push(Runs {
+                    source: spilled.runs.seal(self.scratch)?,
+                    last: spilled.last,
+                });
+                samples.push(spilled.sample.seal(self.scratch)?);
+            }
+        }
+        // The workers' sketches merged into the first one's, through a buffer of one
+        // sketch. A bitmap counts its keys itself: its workers give back all they hold.
+        if self.dense.is_some() {
+            states.clear();
+        }
+        let mut states = states.into_iter();
+        let sketch = match states.next() {
+            Some(first) => {
+                let mut sketch = first.sketch;
+                let _spare =
+                    Reservation::new(self.accountant, "id dictionary sample", SKETCH_BYTES)?;
+                let mut spare = Vec::with_capacity(sketch.0.capacity());
+                for mut st in states {
+                    sketch.0.merge(&mut st.sketch.0, &mut spare);
+                }
+                sketch.0.settle();
+                sketch
+            }
+            None => (
+                KeySketch::default(),
+                Reservation::new(self.accountant, "id dictionary sample", 0)?,
+            ),
+        };
+        // One entry per sampled key (a key spilled twice was sampled twice), with its
+        // smallest position; then copied into arrays of exactly its size, so that the
+        // memory held from here on depends on the input only.
+        let fixed = self.kind.width();
+        let mut credit = Credit::new(self.accountant, "id dictionary sample", 0)?;
+        credit.require(widen(READ_WINDOW))?;
+        let mut window = filled(self.accountant.pages(), READ_WINDOW, 0_u8)?;
+        let mut table = KeyTable::new(self.accountant.pages());
+        for run in samples {
+            for_each_record(&run, 0, run.len(), fixed, &mut window, |hash, pos, key| {
+                if table.insert(hash, pos, key, Some(&mut credit))? == Inserted::Full {
+                    return Err(refused(self.accountant));
+                }
+                Ok(())
+            })?;
+        }
+        drop(window);
+        let key_bytes: usize = table.entries().iter().map(|e| table.key(e).len()).sum();
+        let sample_memory = Reservation::new(
+            self.accountant,
+            "id dictionary sample",
+            sample_bytes(widen(table.len()), widen(key_bytes)),
+        )?;
+        let pages = self.accountant.pages();
+        let mut sample = Sample {
+            items: buf(pages, table.len())?,
+            arena: buf(pages, key_bytes)?,
+        };
+        for e in table.entries() {
+            let key = table.key(e);
+            sample
+                .items
+                .push((e.hash, e.pos, sample.arena.len(), key.len()));
+            sample.arena.extend_from_slice(key);
+        }
+        drop(table);
+        drop(credit);
+        Ok(Distinct {
+            column: self.column,
+            kind: self.kind,
+            order: self.order,
+            layout: self.layout,
+            seed: self.seed,
+            accountant: self.accountant,
+            scratch: self.scratch,
+            runs,
+            sample,
+            _sample_memory: sample_memory,
+            sketch,
+            dense: self.dense.map(DenseBits::settle).transpose()?,
+            invalid,
+        })
+    }
+}
+
+/// What one thread uses to add keys to a [`Collector`]. Dropping it hands its table
+/// back to the collector for the next thread.
+pub struct Worker<'c, 'a, Sc: Scratch> {
+    collector: &'c Collector<'a, Sc>,
+    state: Option<WorkerState<'a, Sc::Writer>>,
+    /// Where this thread set its last key of a bitmap.
+    near: Option<Near<'c>>,
+}
+
+impl<Sc: Scratch> std::fmt::Debug for Worker<'_, '_, Sc> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Worker").finish_non_exhaustive()
+    }
+}
+
+thread_local! {
+    /// A worker this thread holds: its collector (by address), and whether it keeps
+    /// room ([`WorkerState::keep`]). Entries alike stand for any of their workers.
+    static HOLDING: std::cell::RefCell<Vec<(usize, bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Takes from this thread's [`HOLDING`] a worker of collector `me` that keeps room, or
+/// not; and puts it back as `then`, if any.
+fn held_here(me: usize, keeps: bool, then: Option<bool>) {
+    HOLDING.with(|h| {
+        let mut h = h.borrow_mut();
+        if let Some(at) = h.iter().position(|&e| e == (me, keeps)) {
+            h.swap_remove(at);
+        }
+        h.extend(then.map(|keeps| (me, keeps)));
+    });
+}
+
+impl<Sc: Scratch> Drop for Worker<'_, '_, Sc> {
+    fn drop(&mut self) {
+        let me = std::ptr::from_ref(self.collector).addr();
+        if let Some(state) = self.state.take() {
+            held_here(me, state.keep.is_some(), None);
+            let mut pool = lock(&self.collector.pool);
+            if state.beyond && pool.gave {
+                pool.end(&state);
+                drop(state);
+            } else {
+                pool.idle.push(state);
+            }
+            drop(pool);
+            // Every thread that waits: for a worker, or for the room of those that end.
+            self.collector.returned.notify_all();
+        }
+    }
+}
+
+impl<'a, Sc: Scratch> Worker<'_, 'a, Sc> {
+    /// Adds `key`, seen at `position`. A key that does not fit the collector's kind
+    /// (or is longer than [`MAX_KEY_BYTES`]) is an invalid row: counted, not added.
+    ///
+    /// # Errors
+    ///
+    /// [`DictionaryError::NotDense`] when the collector gathers a bitmap, or counts the
+    /// keys of one, and the key is outside `0..2^32`; budget and scratch errors.
+    ///
+    /// # Panics
+    ///
+    /// Never: a worker holds its state from [`Collector::worker`] until it is dropped.
+    pub fn add(&mut self, position: u64, key: Key<'_>) -> Result<Added, DictionaryError> {
+        let c = self.collector;
+        let st = self
+            .state
+            .as_mut()
+            .expect("a worker holds its state until dropped");
+        let mut copy = [0_u8; MAX_FIXED_WIDTH];
+        let Some(len) = c.kind.normalize(c.column, key, &mut copy).map(<[u8]>::len) else {
+            if st.beyond && st.keep.is_none() {
+                // A worker that gave its room keeps nothing: the pool takes the key.
+                lock(&c.pool).invalid.add(position, key);
+            } else {
+                st.invalid.add(position, key);
+            }
+            return Ok(Added::Invalid);
+        };
+        // Bytes keys are their own normalized form; the others are in `copy`.
+        let norm: &[u8] = match (c.kind, key) {
+            (KeyKind::Bytes, Key::Bytes(b)) => b,
+            _ => &copy[..len],
+        };
+        if let Some(dense) = &c.dense {
+            let Some(bit) = dense_index(c.column, norm).filter(|&b| u64::from(b) < c.dense_limit)
+            else {
+                return Err(DictionaryError::NotDense);
+            };
+            let shared = c.shared.load(Ordering::Relaxed);
+            if let Err(refused) = dense.set(bit, &mut self.near, shared) {
+                c.set_again(dense, bit, refused, st)?;
+            }
+            return Ok(Added::Kept);
+        }
+        if let Some(counting) = &c.counting {
+            let Some(bit) = dense_index(c.column, norm).filter(|&b| u64::from(b) < c.dense_limit)
+            else {
+                return Err(DictionaryError::NotDense);
+            };
+            st.largest = st.largest.max(Some(bit));
+            if let Some(set) = &counting.set
+                && !counting.refused.load(Ordering::Relaxed)
+                && set.set(bit, &mut self.near, true).is_err()
+            {
+                counting.refused.store(true, Ordering::Relaxed);
+            }
+        }
+        Self::insert(c, st, position, norm)?;
+        Ok(Added::Kept)
+    }
+
+    /// Adds an already normalized key.
+    pub(crate) fn add_normalized(
+        &mut self,
+        position: u64,
+        norm: &[u8],
+    ) -> Result<(), DictionaryError> {
+        let c = self.collector;
+        let st = self
+            .state
+            .as_mut()
+            .expect("a worker holds its state until dropped");
+        Self::insert(c, st, position, norm)
+    }
+
+    fn insert(
+        c: &Collector<'a, Sc>,
+        st: &mut WorkerState<'a, Sc::Writer>,
+        position: u64,
+        norm: &[u8],
+    ) -> Result<(), DictionaryError> {
+        let hash = KeyHash::of(norm, c.seed);
+        st.sketch.0.add(hash.hi, widen(norm.len()));
+        if c.counts() && hash.lo.trailing_zeros() < SAMPLE_BITS {
+            return Ok(());
+        }
+        if st
+            .table
+            .insert(hash, position, norm, Some(&mut st.credit))?
+            == Inserted::Done
+        {
+            return Ok(());
+        }
+        // The budget is taken (by this table or by others): spill, keep the base, retry.
+        // The base holds a table for any key up to MAX_KEY_BYTES, so this succeeds.
+        c.flush(st)?;
+        if st
+            .table
+            .insert(hash, position, norm, Some(&mut st.credit))?
+            == Inserted::Done
+        {
+            return Ok(());
+        }
+        Err(DictionaryError::Budget(InsufficientBudget::new(
+            DISTINCT_KEYS,
+            widen(norm.len()) + TABLE_BASE,
+            c.accountant.available(),
+        )))
+    }
+}

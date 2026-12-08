@@ -5,7 +5,7 @@
 //! runs under Miri. Select samples (the position of every 64th one) are rebuilt in
 //! memory, never stored.
 
-use everygraph_core::{usize_of, widen};
+use everygraph_core::{index, usize_of, widen};
 
 /// Ones between two select samples.
 const SAMPLE: usize = 64;
@@ -110,7 +110,7 @@ impl EliasFano {
                 }
                 bit += usize_of(l);
             }
-            let h = usize::try_from(x >> l).expect("fits: bounded by the high words") + i;
+            let h = index(x >> l) + i;
             high[h / 64] |= 1 << (h % 64);
         }
         Some(Self {

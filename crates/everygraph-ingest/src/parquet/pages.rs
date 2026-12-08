@@ -11,7 +11,9 @@ use std::io::Read;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use everygraph_core::{ByteSource, Memory, MemoryKind, MemorySource, Pages, Reservation, widen};
+use everygraph_core::{
+    ByteSource, Memory, MemoryKind, MemorySource, Pages, Reservation, index, widen,
+};
 use flate2::read::MultiGzDecoder;
 use parquet::basic::Encoding;
 use parquet::column::page::{Page, PageMetadata, PageReader};
@@ -795,8 +797,7 @@ fn decompress(codec: Codec, input: &[u8], out: &mut [u8]) -> Result<(), ParquetE
                     Frame::Data(end) => end,
                     Frame::Larger => unreachable!("no frame is larger than u64::MAX"),
                 };
-                let frame = &input[usize::try_from(at).expect("in memory")
-                    ..usize::try_from(end).expect("in memory")];
+                let frame = &input[index(at)..index(end)];
                 let mut decoder = StreamingDecoder::new(frame).map_err(|_| damaged("zstd"))?;
                 filled += fill(&mut decoder, &mut out[filled..], || damaged("zstd"))?;
                 check_checksum(&decoder.decoder).map_err(|_| damaged("zstd"))?;

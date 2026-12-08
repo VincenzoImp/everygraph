@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use everygraph_core::le::{u32_at, u64_at};
-use everygraph_core::{Memory, MemoryError, NodeArray, par, usize_of};
+use everygraph_core::{Memory, MemoryError, NodeArray, index, par, usize_of};
 
 use super::FormatError;
 use super::index::AdjacencyIndex;
@@ -95,7 +95,7 @@ impl DegreeProfile {
         let range_shift = range_shift(nodes);
         // A task holds whole ranges and whole lines.
         let task = TASK_NODES.max(1 << range_shift);
-        let tasks = usize::try_from(u64::from(nodes).div_ceil(task)).expect("at most 2^16 tasks");
+        let tasks = index(u64::from(nodes).div_ceil(task));
         let grain = NonZeroUsize::new(tasks.div_ceil(PARTS)).unwrap_or(NonZeroUsize::MIN);
         let parts = par::map_ranges(tasks, grain, |tasks| {
             let mut part = Self::empty(nodes, entries, range_shift);

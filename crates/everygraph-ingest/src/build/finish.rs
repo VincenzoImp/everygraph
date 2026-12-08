@@ -8,7 +8,7 @@ use std::io::{self, BufWriter, Write};
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::{
-    ByteSink, ByteSource, Memory, MemoryKind, Reservation, SegColumns, usize_of, widen,
+    ByteSink, ByteSource, Memory, MemoryKind, Reservation, SegColumns, leb128, usize_of, widen,
 };
 use everygraph_format::adjacency::{IndexBuilder, ListCounts, append_record};
 use everygraph_format::container::SectionWriter;
@@ -106,7 +106,7 @@ fn finish_bucket<T: Item>(
         let mut next = starts.clone();
         for (&t, &l) in items.iter().zip(locals) {
             let at = &mut next[usize::from(l)];
-            ordered[usize::try_from(*at).expect("32 bits")] = t;
+            ordered[usize_of(*at)] = t;
             *at += 1;
         }
     }
@@ -287,12 +287,11 @@ impl<W: Write> Multiplicities<W> {
             self.ones += out.counts.entries;
             return Ok(());
         };
-        let mut code = [0_u8; 5];
+        let mut code = [0_u8; leb128::MAX_BYTES];
         match &out.multiplicities {
             Some(ms) => {
                 for &m in ms {
-                    let n = leb128(m, &mut code);
-                    file.write_all(&code[..n])?;
+                    file.write_all(leb128::encode(u64::from(m), &mut code))?;
                 }
             }
             None => {
@@ -315,20 +314,6 @@ impl<W: Write> Multiplicities<W> {
         };
         let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
         Ok(Some((self.ones, scratch.seal(file)?)))
-    }
-}
-
-fn leb128(mut m: u32, out: &mut [u8; 5]) -> usize {
-    let mut n = 0;
-    loop {
-        let byte = u8::try_from(m & 0x7f).expect("7 bits");
-        m >>= 7;
-        if m == 0 {
-            out[n] = byte;
-            return n + 1;
-        }
-        out[n] = byte | 0x80;
-        n += 1;
     }
 }
 

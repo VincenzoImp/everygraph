@@ -169,6 +169,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+pub(crate) use everygraph_core::index as ix;
 use everygraph_core::{Memory, NodeArray, SegVec};
 
 pub use body::{Flow, ListAccess, Row, Worker, all};
@@ -232,11 +233,6 @@ const HUB_BLOCKS: u32 = 4;
 /// Entries of the long lists that `EdgeMap::push_set` holds copied out at a time, if the
 /// longest list of the frontier is shorter: 256 KiB of nodes.
 pub(crate) const WAVE: usize = 1 << 16;
-
-/// A `u64` as an index into memory.
-pub(crate) fn ix(x: u64) -> usize {
-    usize::try_from(x).expect("an index into memory")
-}
 
 /// What a kernel meets when state is cut into segments: only on wasm32, for an array
 /// above 1 GiB (ADR 0002), which the planner refuses first.

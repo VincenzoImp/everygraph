@@ -47,7 +47,7 @@ pub enum Domain {
 
 impl Domain {
     /// Every domain.
-    pub const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Nodes,
         Self::Pairs,
         Self::Levels,
@@ -69,7 +69,7 @@ impl Domain {
 
     /// The domain named `name`.
     #[must_use]
-    pub fn parse(name: &str) -> Option<Self> {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|d| d.name() == name)
     }
 }
@@ -96,7 +96,7 @@ impl Role {
 
     /// Its name in a key (`schema.column.<name>`).
     #[must_use]
-    pub const fn name(self) -> &'static str {
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Node => "node",
             Self::Group => "group",
@@ -168,7 +168,7 @@ impl Descriptor {
     /// result whose descriptor is not is of a later version: listed, never served, and
     /// not checked (spec § 6).
     #[must_use]
-    pub fn is_known(parameters: &BTreeMap<String, String>) -> bool {
+    pub(crate) fn is_known(parameters: &BTreeMap<String, String>) -> bool {
         parameters
             .range(SCHEMA.to_owned()..)
             .take_while(|(k, _)| k.starts_with(SCHEMA))
@@ -188,7 +188,7 @@ impl Descriptor {
 
     /// The role of column `name`, if the result has it.
     #[must_use]
-    pub fn role(&self, name: &str) -> Option<Role> {
+    pub(crate) fn role(&self, name: &str) -> Option<Role> {
         self.columns
             .iter()
             .find(|(n, _)| n == name)
