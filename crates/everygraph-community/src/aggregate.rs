@@ -12,7 +12,7 @@
 //!
 //! In-memory and member-ordered: a community's row is built at its smallest node, from
 //! its members' lists read by random access. Out of core (#60) the same quotient comes
-//! from one sequential pass into buckets (`lab/m1-02-ooc-leiden`, FINDINGS § M1-02); the
+//! from one sequential pass into buckets (FINDINGS § M1-02); the
 //! partition does not depend on which, because every sum is an integer and no step
 //! depends on the order of a list.
 

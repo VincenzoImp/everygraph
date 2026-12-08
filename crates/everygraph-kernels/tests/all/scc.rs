@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Strong components (#223) on generated directed graphs, against the oracle's Tarjan:
+//! Strong components on generated directed graphs, against the oracle's Tarjan:
 //!
 //! - **Same answer streamed.** Labels and work counts on raw arrays at 1 thread equal
 //!   those on the compressed format streamed at 8 threads in tasks of 16 entries.

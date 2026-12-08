@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Single-source shortest paths over a per-entry cost column (#49): Δ*-stepping (Dong,
+//! Single-source shortest paths over a per-entry cost column: Δ*-stepping (Dong,
 //! Gu, Sun and Zhang, SPAA'21) with bucket fusion (Zhang et al., `GraphIt`, CGO'20).
 //!
 //! The cost of an entry is the pair's smallest event cost (`docs/spec/graph-semantics.md`

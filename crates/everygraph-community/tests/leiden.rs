@@ -621,8 +621,8 @@ fn no_community_spans_two_parts_of_a_union() {
 }
 
 /// Nodes without edges, added after the others, change nothing for the others: they
-/// draw no sub-round or tie of another node, and the stopping test leaves them out (#19:
-/// counting them stopped aggregation one level early). On a planted partition and on
+/// draw no sub-round or tie of another node, and the stopping test leaves them out:
+/// counting them stopped aggregation one level early. On a planted partition and on
 /// the oracle's CI corpus.
 #[test]
 fn isolated_nodes_change_nothing_else() {

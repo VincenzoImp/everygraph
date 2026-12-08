@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The kernels of the crate through the correctness oracle: `PageRank` (weighted,
-//! directed, personalized, with kept loops) and eigenvector centrality (#47), BFS with
-//! its parents and SSSP (#49), weak components (#48), strong components (#223), core
-//! numbers and degrees (#50), triangles, clustering and transitivity (#51).
+//! directed, personalized, with kept loops) and eigenvector centrality, BFS with
+//! its parents and SSSP, weak components, strong components, core
+//! numbers and degrees, triangles, clustering and transitivity.
 //! Each runs on the CI corpus under every configuration that must not change a result —
 //! 1, 3 and 8 threads,
 //! chunks of 64 and 65,536 entries, and four sources: raw arrays, the compressed format

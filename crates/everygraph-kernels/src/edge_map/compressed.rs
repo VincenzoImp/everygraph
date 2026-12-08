@@ -21,7 +21,7 @@
 //! Each pass of a kernel costs about one sequential read of the data part. So a kernel
 //! that is cheap in memory slows down by the ratio of the read time to its compute time:
 //! components on Friendster took 0.34 s in memory and 3.55 s streamed under 8 GB, both
-//! on raw arrays (FINDINGS § B1, lab). Iterative kernels such as `PageRank` lose less.
+//! on raw arrays (FINDINGS § B1). Iterative kernels such as `PageRank` lose less.
 //!
 //! - **Scans read ahead.** When a task needs a record outside the window, one read fills
 //!   the window from that record, up to the window's size or the task's end. The bytes

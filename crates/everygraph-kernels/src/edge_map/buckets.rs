@@ -401,7 +401,7 @@ mod tests {
     }
 
     /// A node added again after its pop, with a key above an old copy's, comes out with
-    /// its new key (review of PR #662: the split filter is needed).
+    /// its new key: the split filter is needed.
     #[test]
     fn a_node_added_again_with_a_higher_key_leaves_its_old_copy() {
         let offsets = [0_u64; 4];

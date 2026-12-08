@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Metamorphic relations of the components, core-number and degree kernels (#48, #50),
+//! Metamorphic relations of the components, core-number and degree kernels,
 //! on generated undirected graphs with kept loops; the graph runs on 1 thread, its
 //! relabelling and the union on 4, so each relation holds across thread counts too:
 //!

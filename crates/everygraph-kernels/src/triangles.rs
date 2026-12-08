@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Triangles and clustering coefficients (#51), as `docs/spec/graph-semantics.md` § 5.3
+//! Triangles and clustering coefficients, as `docs/spec/graph-semantics.md` § 5.3
 //! and § 5.4 define them, and the local clustering coefficient of LDBC Graphalytics on
 //! a directed graph (specification § 2.3.5).
 //!
@@ -16,9 +16,8 @@
 //! - **Intersection.** Each triangle `v < u < w` in rank is found once, from `v`: `w`
 //!   is in the forward list of `u`, and after `u` in that of `v`. The two are
 //!   intersected by merge, or by galloping through the longer one when it is more than
-//!   `SKEW` times the other. Ranks, not ids, take 19% fewer instructions and 15% fewer
-//!   cycles on orkut at 16 threads (exploratory, `perf stat` on a loaded host, PR of
-//!   #51).
+//!   `SKEW` times the other. Ranks, not ids, take fewer instructions and cycles
+//!   (FINDINGS § K).
 //! - **Counts per node.** The task of `v` counts its own triangles, and for each node of
 //!   its forward list the triangles that list position takes part in; it then adds each
 //!   to the node's counter, once per position. So a counter takes an atomic add per
@@ -46,10 +45,8 @@ pub(crate) use entry::{DIRECTED, ENTRY};
 
 /// A list more than this many times longer than the other is searched by galloping, not
 /// merged. A merge reads `a + b` entries; galloping makes about `c · a · log2(b / a)`
-/// probes, each dearer than a step of the merge by a factor `c` that is not measured.
-/// The value is provisional: no model or measurement gives it yet. #438 validates it on
-/// the matrix (orkut, twitter-sym, a web graph, a road graph; instruction and cycle
-/// counts).
+/// probes, each dearer than a step of the merge by a factor `c` that is not measured
+/// (FINDINGS § K).
 const SKEW: usize = 32;
 
 /// Nodes per chunk of the sums over all nodes.

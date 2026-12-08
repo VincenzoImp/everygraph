@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Triangles and clustering coefficients (#51) on generated graphs of every family of
+//! Triangles and clustering coefficients on generated graphs of every family of
 //! the oracle, with kept loops and without, on raw arrays at 1 thread and on the
 //! compressed format at 16 threads, both with the same bits:
 //!

@@ -347,7 +347,7 @@ fn relocate<'g, S: Source>(
 /// most 1,000. Two of them deciding at once can each join a community that does not yet
 /// hold the other, and lose `2·k_u·k_v / (2W)²` together; on Friendster's coarse levels
 /// such pairs cycled until the sweep cap and made the asynchronous result collapse
-/// (#17, `lab/m1-03-louvain-collapse`).
+/// (FINDINGS § M1-03).
 pub(super) fn heavy<'g, S: Source>(g: LevelGraph<'_, '_, 'g, S>, total: u64) -> Vec<Node<'g>> {
     let n = g.plan.nodes() as usize;
     let parts = par::map_ranges(n, GRAIN, |r| {

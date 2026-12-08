@@ -133,9 +133,9 @@
 //! many times per entry, and the compiler cannot see that they are in range. Each
 //! source checks its lists once, in the memory it hands them out from, and a `Node<'g>`
 //! carries the proof (a generative lifetime brand, as in `GhostCell`). The bounds checks
-//! cost up to a third of the time of WCC on orkut at one thread (interleaved A/B against
-//! `79446ebc88b2:lab/b1-core`, PR #202). `Raw` over a memory map relies also on the
-//! invariant of `everygraph-io`'s `src/sys.rs`: no writer changes a mapped file.
+//! cost up to a third of the time of WCC (FINDINGS § K). `Raw` over a memory map relies
+//! also on the invariant of `everygraph-io`'s `src/sys.rs`: no writer changes a mapped
+//! file.
 //!
 //! Miri test: `MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri
 //! test -p everygraph-kernels --lib edge_map::`, and `everygraph-memtest`'s `--test
@@ -204,7 +204,7 @@ pub fn set_tasks_bytes<A>(nodes: u32, sets: u64) -> u64 {
 /// that would take it past this many entries (a node counts its degree plus one). A run
 /// is one task, so a body that does little per entry keeps the work per task of a group
 /// of [`FRONTIER_GRAIN`] nodes of degree up to 127: a fork costs more than such a body
-/// (`frontier` on orkut, 300 nodes per call: PR #291).
+/// (FINDINGS § K).
 pub const RUN_ENTRIES: usize = 1 << 15;
 
 /// Entries of a part of a long list: `EdgeMap::push_set` cuts a list of more entries into
@@ -227,7 +227,7 @@ const BLOCKS: u32 = 4096;
 /// A reduction block ends early past the entries of this many full blocks of nodes of
 /// average degree. Higher ends fewer blocks early: each block costs its start, a seek of
 /// the source and a partial value. 4 keeps a block of hubs short on the graphs
-/// measured (#531).
+/// measured.
 const HUB_BLOCKS: u32 = 4;
 
 /// Entries of the long lists that `EdgeMap::push_set` holds copied out at a time, if the
