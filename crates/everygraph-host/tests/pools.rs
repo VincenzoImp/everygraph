@@ -10,15 +10,13 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use everygraph_core::{Memory, MemorySource};
+use everygraph_core::Memory;
 use everygraph_engine::planner::{self, Request};
 use everygraph_engine::run::{self, Session};
-use everygraph_format::adjacency::encode;
-use everygraph_format::container::{Container, Kind, Provenance, Writer};
-use everygraph_format::identity;
+use everygraph_format::container::Container;
 use everygraph_host::{DataParts, GraphFile};
 
 const NODES: u32 = 200_000;
@@ -34,39 +32,13 @@ fn ring() -> PathBuf {
             [a.min(b), a.max(b)]
         })
         .collect();
-    let e = encode(&offsets, &targets).unwrap();
-    let mut w = Writer::create(MemorySource::new(Vec::new())).unwrap();
-    let mut record = Provenance {
-        engine: "everygraph test".into(),
-        operation: "ingest".into(),
-        parameters: [
-            ("directed", "false".to_owned()),
-            ("self_loops", "drop".to_owned()),
-            ("counts.edges", n.to_string()),
-        ]
-        .map(|(k, v)| (k.to_owned(), v))
-        .into_iter()
-        .collect(),
-        ..Provenance::default()
-    };
-    let sections = ["adjacency.out.index", "adjacency.out.data"];
-    for (name, kind, bytes) in [
-        (sections[0], Kind::ADJACENCY_INDEX, &e.index),
-        (sections[1], Kind::ADJACENCY_DATA, &e.data),
-    ] {
-        w.add_section(name, kind, bytes, None).unwrap();
-    }
-    let digests = identity::compute(w.sink(), w.entries(), false, &Memory::unlimited());
-    record.parameters.extend(digests.unwrap().parameters());
-    w.add_provenance("provenance/ingest", &record).unwrap();
-    for name in sections {
-        w.set_provenance(name, Some("provenance/ingest")).unwrap();
-    }
-    w.commit().unwrap();
-    let dir = std::env::temp_dir().join(format!("everygraph-host-pools-{}", std::process::id()));
+    let bytes = everygraph_fixtures::file::undirected(&offsets, &targets)
+        .into_sink()
+        .into_inner();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pools");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("ring.eg");
-    std::fs::write(&path, w.into_sink().into_inner()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
     path
 }
 
