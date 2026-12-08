@@ -9,26 +9,26 @@
 #   tools/gate.sh changed     the tests (nextest, EVERYGRAPH_TIER=pr) of the packages that
 #                             differ from origin/dev ($EVERYGRAPH_BASE) and of those that
 #                             depend on them (tools/changed_crates.py), and the oracle's
-#                             seeded half when the oracle or a kernel crate differs (about
-#                             200 s): before a pull request
-#   tools/gate.sh merge [--miri] [--oracle] [--only NAME[,NAME...]]
+#                             seeded half (about 200 s) when what it builds differs
+#                             (tools/changed_crates.py --oracle): before a pull request
+#   tools/gate.sh merge [--miri] [--oracle] [--seeded] [--only NAME[,NAME...]]
 #                             `fast` and the steps that catch a broken build or a wrong
 #                             result: the tests, the doctests, the golden transcripts, the
 #                             Python package and readers, the tests of these tools.
 #                             tools/merge.sh runs it on the merge result, with --oracle
-#                             when the batch changes what the oracle checks.
-#   tools/gate.sh full [--miri] [--oracle] [--only NAME[,NAME...]]
+#                             and --seeded when the batch changes what that half builds.
+#   tools/gate.sh full [--miri] [--oracle] [--seeded] [--only NAME[,NAME...]]
 #                             `merge` and every other Linux x86_64 check of `ci-ok` and of
 #                             docs.yml (release build, i686, wasm and MSRV targets, canary,
 #                             fuzz corpora, docs checks), which hosted CI runs on every push
 #                             to dev. --only runs only the steps named, or those of the
-#                             jobs named, those of --miri and --oracle included.
+#                             jobs named, those of --miri, --oracle and --seeded included.
 #   tools/gate.sh list        the steps, one `TIER JOB NAME COMMAND` per line
 #
 # Each step names its jobs; hosted CI (.github/workflows/ci.yml) runs the steps on clean
 # runners with `full --only`, a few jobs of steps per runner. `--miri` adds the jobs
-# sanitizers and miri-core, `--oracle` the oracle's corpus half (step `oracle`), and with
-# `full` its seeded half too (`oracle-seeded`; the long-run queue runs it daily as
+# sanitizers and miri-core, `--oracle` the oracle's corpus half (step `oracle-corpus`),
+# `--seeded` its seeded half (`oracle-seeded`; the long-run queue runs it daily as
 # `gate merge --only oracle-seeded`). GitHub alone runs macOS, Windows,
 # Linux aarch64 and the no-OOM nightly sizes. Run a gate under a hard memory limit:
 #
@@ -37,7 +37,7 @@
 #
 # A green `merge` or `full` run of every step on a work tree with no change against HEAD
 # records its tree with tools/green_tree.sh (flags `merge` or `merge+full`, then `+miri`,
-# `+oracle`); tools/merge.sh then skips the gate on that tree.
+# `+oracle`, `+seeded`); tools/merge.sh then skips the gate on that tree.
 #
 # `merge`, `full` and `changed` run on the half of the cores of the host lock's class `gate`
 # (tools/host_lock.sh), so a long run (a mutant run, the nightly sizes) on the other half
@@ -69,13 +69,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { echo "usage: tools/gate.sh fast | changed | merge | full [--miri] [--oracle] [--only NAME[,NAME...]] | list" >&2; exit 2; }
+usage() { echo "usage: tools/gate.sh fast | changed | merge | full [--miri] [--oracle] [--seeded] [--only NAME[,NAME...]] | list" >&2; exit 2; }
 mode=${1:-}; [ $# -gt 0 ] && shift
 case $mode in fast | changed | merge | full | list) ;; *) usage ;; esac
-miri=0 oracle=0 only=""
+miri=0 oracle=0 seeded=0 only=""
 while [ $# -gt 0 ]; do
   case $1 in
-    --miri) miri=1 ;; --oracle) oracle=1 ;;
+    --miri) miri=1 ;; --oracle) oracle=1 ;; --seeded) seeded=1 ;;
     --only) [ $# -gt 1 ] || usage; only=$2; shift ;;
     *) usage ;;
   esac
@@ -100,13 +100,10 @@ i686_libc() {
 }
 msrv_differs() { [ "$(rustc +1.100 -V)" != "$(rustc -V)" ]; }
 no_changed_crate() { [ ${#changed[@]} -gt 0 ] || echo "no package differs from ${EVERYGRAPH_BASE:-origin/dev}"; }
-# In `changed`, the seeded bugs run only when what they check differs (new files count):
-# the oracle or a kernel crate.
-oracle_or_kernel_changed() {
+# In `changed`, the seeded bugs run only when what they build differs.
+seeded_changed() {
   [ "$mode" = changed ] || return 0
-  local paths=(oracle crates/everygraph-oracle crates/everygraph-kernels crates/everygraph-community)
-  [ -n "$(git diff --name-only "$(git merge-base "${EVERYGRAPH_BASE:-origin/dev}" HEAD)" -- "${paths[@]}"
-    git ls-files --others --exclude-standard -- "${paths[@]}")" ]
+  [[ $'\n'$(python3 tools/changed_crates.py --oracle "${EVERYGRAPH_BASE:-origin/dev}")$'\n' == *$'\nseeded\n'* ]]
 }
 
 pass=0 failed=() skipped=()
@@ -194,7 +191,7 @@ s() {
     full) [ "$mode" = full ] || return 0 ;;
     miri) [ $miri = 1 ] || [ -n "$only" ] || return 0 ;;
     oracle) [ $oracle = 1 ] || [ -n "$only" ] || return 0 ;;
-    seeded) [ "$mode" = changed ] || { [ "$mode" = full ] && [ $oracle = 1 ]; } || [ -n "$only" ] || return 0 ;;
+    seeded) [ "$mode" = changed ] || [ $seeded = 1 ] || [ -n "$only" ] || return 0 ;;
   esac
   [ -z "$only" ] || [[ ",$only," == *",$name,"* || ",$only," == *",$job,"* ]] || return 0
   if [ -n "$cond" ]; then
@@ -310,8 +307,8 @@ s miri miri-core miri-core-i686-doc cargo "+$nightly" miri test -p everygraph-co
 s miri miri-core miri-core-rayon env NEXTEST_PROFILE=$miri_profile MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri nextest run -p everygraph-core --locked -E 'not test(full_size)'
 s miri miri-core miri-core-rayon-doc env MIRIFLAGS="$tree_borrows" cargo "+$nightly" miri test -p everygraph-core --locked --doc
 
-s oracle oracle oracle env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=corpus oracle/run-ci.sh
-s seeded oracle oracle-seeded if:oracle_or_kernel_changed env CARGO_TARGET_DIR="$target/oracle" \
+s oracle oracle oracle-corpus env CARGO_TARGET_DIR="$target/oracle" ORACLE_PART=corpus oracle/run-ci.sh
+s seeded oracle oracle-seeded if:seeded_changed env CARGO_TARGET_DIR="$target/oracle" \
   ORACLE_PART=seeded ORACLE_SKIP_RUST_TESTS=1 oracle/run-ci.sh
 }
 
@@ -350,6 +347,7 @@ verdict=green; [ ${#failed[@]} = 0 ] || verdict=red
 echo "[gate] $mode: $pass passed, ${#failed[@]} failed, ${#skipped[@]} skipped" >&2
 if [ $verdict = green ] && [ -n "$tree" ]; then
   flags=merge; [ "$mode" = merge ] || flags+=+full; [ $miri = 0 ] || flags+=+miri; [ $oracle = 0 ] || flags+=+oracle
+  [ $seeded = 0 ] || flags+=+seeded
   tools/green_tree.sh record "$tree" "$flags"
 fi
 echo "gate: $verdict $mode $(git rev-parse --short HEAD)${failed[0]:+ failed=$(list "${failed[@]}")}${skipped[0]:+ skipped=$(list "${skipped[@]}")} log=$log"

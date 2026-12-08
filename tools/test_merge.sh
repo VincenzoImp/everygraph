@@ -4,7 +4,9 @@
 # Tests of tools/merge.sh, tools/promote.sh and tools/hooks/pre-push, in a scratch
 # repository with a local origin: no network, no GitHub. The gate is a stub that fails
 # when the merge result has the file `marker/bad`; a red batch must be halved down to
-# the pull request that adds it.
+# the pull request that adds it. A stub `cargo metadata` gives the packages: the oracle,
+# the kernels (a root of the oracle's corpus half), io (a dependency of the kernels) and
+# the command line (which nothing of the oracle builds).
 #
 #   tools/test_merge.sh
 set -euo pipefail
@@ -26,7 +28,7 @@ git clone -q "$tmp/origin.git" "$tmp/repo" 2>/dev/null
 cd "$tmp/repo"
 git config user.name test; git config user.email test@example.org
 mkdir -p tools/hooks
-cp "$src/tools/merge.sh" "$src/tools/promote.sh" "$src/tools/green_tree.sh" tools/
+cp "$src/tools/merge.sh" "$src/tools/promote.sh" "$src/tools/green_tree.sh" "$src/tools/changed_crates.py" tools/
 cp "$src/tools/hooks/pre-push" tools/hooks/
 printf 'one\ntwo\n' >base.txt
 git add -A; git commit -q -m base; git push -q origin dev
@@ -34,10 +36,10 @@ for b in a b bad d; do
   git switch -q -c "$b" dev; mkdir -p marker; echo "$b" >"marker/$b"
   git add -A; git commit -q -m "add $b"
 done
-git switch -q -c crate dev; mkdir -p crates/everygraph-kernels; echo x >crates/everygraph-kernels/lib.rs
-git add -A; git commit -q -m "add a file of a crate the oracle checks"
-git switch -q -c io dev; mkdir -p crates/everygraph-io; echo x >crates/everygraph-io/lib.rs
-git add -A; git commit -q -m "add a file of a crate the oracle does not check"
+for b in kernels io cli oracle; do
+  git switch -q -c "$b" dev; mkdir -p "crates/everygraph-$b"; echo x >"crates/everygraph-$b/lib.rs"
+  git add -A; git commit -q -m "add a file of $b"
+done
 for b in e f; do
   git switch -q -c "$b" dev; printf 'one\n%s\n' "$b" >base.txt; git commit -q -am "edit $b"
 done
@@ -45,6 +47,14 @@ git switch -q dev
 
 runs=$tmp/gate-runs
 : >"$runs"
+mkdir "$tmp/cargo"
+cat >"$tmp/cargo/cargo" <<'STUB'
+#!/bin/sh
+p() { printf '{"name": "everygraph-%s", "manifest_path": "%s/crates/everygraph-%s/Cargo.toml", "dependencies": [%s]}' "$1" "$PWD" "$1" "$2"; }
+echo "{\"packages\": [$(p oracle ''), $(p kernels '{"name": "everygraph-io"}, {"name": "everygraph-oracle", "kind": "dev"}'), $(p io ''), $(p cli '{"name": "everygraph-kernels"}')]}"
+STUB
+chmod +x "$tmp/cargo/cargo"
+export PATH=$tmp/cargo:$PATH
 cat >"$tmp/gate" <<EOF
 #!/bin/sh
 echo run >>"$runs"
@@ -80,7 +90,7 @@ tools/green_tree.sh record "$(git rev-parse "HEAD^{tree}")" merge
 expect "a dirty work tree records nothing" none "$(if [ -s "$green" ]; then echo some; else echo none; fi)"
 rm untracked.txt
 tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge
-for b in crate io; do
+for b in kernels io cli oracle; do
   git switch -q $b
   tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge
 done
@@ -88,23 +98,32 @@ git switch -q dev
 out=$(tools/merge.sh --dry-run --head a 2>&1 || true)
 expect "a tree recorded green skips the gate" "merge: tested a, 0 gate runs, reused" \
   "$(last <<<"$out"), $(wc -l <"$runs") gate runs, $(grep -o 'reused' <<<"$out")"
-out=$(tools/merge.sh --dry-run --head io 2>&1 || true)
-expect "a batch that changes a crate the oracle does not check needs no +oracle" \
-  "merge: tested io, 0 gate runs" "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
-out=$(tools/merge.sh --dry-run --head crate 2>&1 || true)
-expect "a tree green without +oracle does not satisfy a batch that changes a crate the oracle checks" \
-  "merge: tested crate, 1 gate runs" "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
-git switch -q crate
+out=$(tools/merge.sh --dry-run --head cli 2>&1 || true)
+expect "a batch that changes a crate the oracle does not build needs no +oracle" \
+  "merge: tested cli, 0 gate runs" "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+for b in kernels io; do
+  out=$(tools/merge.sh --dry-run --head $b 2>&1 || true)
+  expect "a tree green without +oracle does not satisfy a batch that changes $b, which the corpus half builds" \
+    "merge: tested $b, 1 gate runs" "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+  : >"$runs"
+done
+git switch -q kernels
 tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge+full+miri+oracle
+git switch -q oracle
+tools/green_tree.sh record "$(tools/green_tree.sh tree)" merge+oracle
 git switch -q dev
-out=$(tools/merge.sh --dry-run --head crate 2>&1 || true)
-expect "a tree green with +oracle satisfies it (no second gate run)" "merge: tested crate, 1 gate runs" \
+out=$(tools/merge.sh --dry-run --head kernels 2>&1 || true)
+expect "a tree green with +oracle satisfies it (no second gate run)" "merge: tested kernels, 0 gate runs" \
   "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+out=$(tools/merge.sh --dry-run --head oracle 2>&1 || true)
+expect "a change of the oracle needs +seeded too" "merge: tested oracle, 1 gate runs" \
+  "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
+: >"$runs"
 out=$(EVERYGRAPH_MERGE_GATE="$tmp/gate full" tools/merge.sh --dry-run --head a 2>&1 || true)
-expect "a tree green for merge does not satisfy a gate that asks for full" "merge: tested a, 2 gate runs" \
+expect "a tree green for merge does not satisfy a gate that asks for full" "merge: tested a, 1 gate runs" \
   "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
-out=$(EVERYGRAPH_MERGE_GATE="$tmp/gate full" tools/merge.sh --dry-run --head crate 2>&1 || true)
-expect "a tree green for merge+full satisfies it" "merge: tested crate, 2 gate runs" \
+out=$(EVERYGRAPH_MERGE_GATE="$tmp/gate full" tools/merge.sh --dry-run --head kernels 2>&1 || true)
+expect "a tree green for merge+full satisfies it" "merge: tested kernels, 1 gate runs" \
   "$(last <<<"$out"), $(wc -l <"$runs") gate runs"
 
 # The closing keywords that count (#768): each at the start of a line, after a list mark or

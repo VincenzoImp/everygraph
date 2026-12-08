@@ -141,6 +141,7 @@ def last_runs(results: list[str]) -> dict[str, tuple[dt.datetime, str, str]]:
         key = ("mutants diff" if job.startswith("mutants diff") else
                "oracle seeded" if job == "gate merge --only oracle-seeded" else
                "gate full --miri" if re.fullmatch(r"gate full --miri( --oracle)?", job) else
+               "tier release" if job.startswith("tier release") else
                "matrix validation (whole)" if re.fullmatch(r"matrix validation( --shapes host)?( --limit \S+)?", job) else
                "matrix" if job.startswith("matrix ") else job.split()[0])
         last[key] = (dt.datetime.fromisoformat(m.group(1)), m.group(2), m.group(4))
@@ -155,12 +156,14 @@ SIZES_PATHS = ("crates/everygraph-core/src/memory", "crates/everygraph-core/src/
 
 def cadence(last: dict, now: dt.datetime, changed_since) -> list[str]:
     """Each queued job of docs/checks.md, "When each check runs", with its age and `due`:
-    a daily job a day after its last run when product code merged since, a weekly one a
+    a daily job a day after its last run when product code (or, for the seeded half,
+    `oracle/`) merged since, a weekly one a
     week after, the nightly sizes when a merge reached SIZES_PATHS. `changed_since(commit,
     paths)` says whether dev changed them since the commit."""
     out = []
     for key, every in (("mutants diff", DAY), ("oracle seeded", DAY), ("gate full --miri", 7 * DAY),
-                       ("matrix validation (whole)", 7 * DAY), ("matrix", None), ("sizes", None)):
+                       ("tier release", 7 * DAY), ("matrix validation (whole)", 7 * DAY), ("matrix", None),
+                       ("sizes", None)):
         if key not in last:
             out.append(f"  {key}: never on dev" + (" - due" if every or key == "sizes" else ""))
             continue
@@ -169,7 +172,8 @@ def cadence(last: dict, now: dt.datetime, changed_since) -> list[str]:
         if key == "sizes":
             due = changed_since(commit, SIZES_PATHS)
         else:
-            due = every is not None and a > every and (every > DAY or changed_since(commit, ("crates/",)))
+            paths = ("crates/", "oracle/") if key == "oracle seeded" else ("crates/",)
+            due = every is not None and a > every and (every > DAY or changed_since(commit, paths))
         out.append(f"  {key}: {age(a)} ago at {commit}, {verdict}" + (" - due" if due else ""))
     return out
 

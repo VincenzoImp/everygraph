@@ -102,6 +102,7 @@ class Cadence(unittest.TestCase):
         "2026-12-02T12:00:00 fff6 gate full --miri: ok steps=90 failed=0 exit=0 wall=1s log=x",
         "2026-12-09T12:00:00 ggg7 sizes: ok tests=9 failed=0 exit=0 wall=1s log=x",
         "2026-12-09T13:00:00 hhh8 fuzz text 600: ok runs=9 exit=0 wall=1s log=x",
+        "2026-12-08T12:00:00 iii9 tier release: ok tests=900 passed=900 exit=0 wall=1s log=x",
     ]
 
     def test_the_last_run_on_dev_of_each_job_and_when_it_is_due(self):
@@ -114,6 +115,7 @@ class Cadence(unittest.TestCase):
             "  mutants diff: 26h ago at aaa1, ok - due",
             "  oracle seeded: 25h ago at eee5, ok - due",
             "  gate full --miri: 8d ago at fff6, ok - due",
+            "  tier release: 2d ago at iii9, ok",
             "  matrix validation (whole): 9d ago at ccc3, ok - due",
             "  matrix: 24h ago at ddd4, ok",
             "  sizes: 24h ago at ggg7, ok - due"])
@@ -123,9 +125,13 @@ class Cadence(unittest.TestCase):
             "  mutants diff: 26h ago at aaa1, ok",
             "  oracle seeded: 25h ago at eee5, ok",
             "  gate full --miri: 8d ago at fff6, ok - due",
+            "  tier release: 2d ago at iii9, ok",
             "  matrix validation (whole): 9d ago at ccc3, ok - due",
             "  matrix: 24h ago at ddd4, ok",
             "  sizes: 24h ago at ggg7, ok"])
+        seeded = status.cadence(last, now, lambda c, paths: "oracle/" in paths)
+        self.assertEqual(seeded[:2], ["  mutants diff: 26h ago at aaa1, ok",
+                                      "  oracle seeded: 25h ago at eee5, ok - due"])
         self.assertEqual(status.cadence({}, now, lambda c, paths: False)[-1], "  sizes: never on dev - due")
 
     def test_a_sweep_is_due_after_six_hours_and_five_product_merges(self):

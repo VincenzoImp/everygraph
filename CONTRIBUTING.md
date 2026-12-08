@@ -37,10 +37,10 @@ names the CI job that runs it, and hosted CI runs its steps with `--only`:
 ```sh
 tools/gate.sh fast            # fmt, the lint job, the Windows-target clippy, the nested crates
 tools/gate.sh changed         # the tests of the changed packages and their dependents; the oracle's
-                              # seeded half when the oracle or a kernel crate changes
+                              # seeded half when the change reaches what it builds
 tools/gate.sh merge           # fast, tests, doctests, the document checks, Python checks
 tools/gate.sh full            # merge and every other Linux x86_64 check of ci.yml and docs.yml
-tools/gate.sh merge --oracle  # and the oracle's corpus half; with full, its seeded half too
+tools/gate.sh merge --oracle  # and the oracle's corpus half; --seeded, its seeded half
 tools/gate.sh full --miri     # and the Miri and ThreadSanitizer runs, on the pinned nightly
 tools/gate.sh list            # each step: its tier, its CI job, its command
 ```

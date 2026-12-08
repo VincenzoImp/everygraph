@@ -7,11 +7,12 @@
 # is compared with a number from another run or another machine (REPORT § 8.3). The job
 # fails when a pair is slower by more than δ, or has too few rounds to judge.
 #
-# Called by ci.yml each night and each week on dev: the base is `main`, the last commit
-# whose push run passed, so one run judges every commit merged since; with no `main`, or
-# `main` equal to dev, the gate is skipped with a notice. About 28 runner minutes, so it
-# does not run on each push. By hand it compares a branch with dev:
-# gh workflow run gate.yml --ref <branch>
+# Called by ci.yml each night and each week on dev: the base is the head of the last
+# scheduled run whose paired rounds passed, so one run judges every commit merged since,
+# and a slower commit stays judged until it is fixed. With no such run the base is
+# `main`; with no base, or a base equal to dev, the gate is skipped with a notice. About
+# 28 runner minutes, so it does not run on each push. By hand it compares a branch with
+# dev: gh workflow run gate.yml --ref <branch>
 
 name: Gate
 
@@ -31,6 +32,10 @@ jobs:
     name: base commit
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # The scheduled runs of ci.yml whose paired rounds passed.
+      actions: read
     outputs:
       sha: ${{ steps.base.outputs.sha }}
     steps:
@@ -39,13 +44,31 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - name: main, or dev by hand
+      - name: the last gated commit, main, or dev by hand
         id: base
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          base=origin/main
-          [ "$EVENT_NAME" != workflow_dispatch ] || base=origin/dev
+          base=""
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            base=origin/dev
+          else
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=schedule&branch=dev&per_page=20"
+            for id in $(gh api "$runs" --jq '.workflow_runs[].id' || true); do
+              passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+                --jq '[.jobs[] | select(.name == "gate / paired rounds" and .conclusion == "success")] | length' || echo 0)"
+              if [ "$passed" != 0 ]; then
+                base="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .head_sha)"
+                echo "last scheduled run whose paired rounds passed: $id"
+                break
+              fi
+            done
+            if [ -z "$base" ]; then
+              echo "::notice::No scheduled run's paired rounds passed yet: the base is main"
+              base=origin/main
+            fi
+          fi
           sha="$(git rev-parse -q --verify "$base^{commit}" || true)"
           if [ -z "$sha" ] || [ "$sha" = "$(git rev-parse HEAD)" ]; then
             echo "::notice::No base to compare with ($base): the gate is skipped"

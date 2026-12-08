@@ -55,9 +55,9 @@ dead job is seen, and the reporter issues of every workflow); merge what is read
 count the open defects (§ 4); queue what the cadence has due (`docs/checks.md`, "When
 each check runs"; `plan/status.py` marks it): daily, the mutants of what merged and the
 oracle's seeded half; the nightly sizes after a memory, planner or ingest merge; weekly,
-the validation matrix on `host` and `gate full --miri`; the matrix also after a merge
-that changes the planner, memory accounting or a kernel. Start what is free (§ 6) and the
-sweep when it is due (`docs/WORKER.md` § 3).
+the validation matrix on `host`, `gate full --miri` and `tier release`; the matrix also
+after a merge that changes the planner, memory accounting or a kernel. Start what is free
+(§ 6) and the sweep when it is due (`docs/WORKER.md` § 3).
 
 Where the rules live: the coordinator's here; a worker's in `docs/WORKER.md`; the product
 principles and the coding and test rules in `CONTRIBUTING.md`; which check runs when and
@@ -253,7 +253,7 @@ the F1 close (2026-12-08: 30 pull requests in one day), as a guide, not a target
    lane that must not change the product keeps it equal. Before the lanes, fix every test
    or check that failed in the milestone without a defect: in F1, tests sensitive to the
    host's load caused 3 of the 8 red merge gates until lane D1 fixed them. Queue the full
-   mutant runs of core, io, format and engine on the baseline commit now (step 8).
+   mutant runs of core, io, format, ingest and engine on the baseline commit now (step 8).
 3. **Lanes a, one per group of crates** (Opus medium or high, the coordinator's read;
    20 to 70 minutes from open to merge): moves, names, visibility and shared helpers, from
    the retrospective's plan and a reread of each module (can it be smaller, with fewer
@@ -278,10 +278,10 @@ the F1 close (2026-12-08: 30 pull requests in one day), as a guide, not a target
    `bench/results/matrix/`, and the other checks of the row "Milestone close" of
    `docs/checks.md`. The weekly runs mean that it
    confirms; a broken guarantee is a correctness box, fixed before the close.
-8. **Full mutants of core, io, format and engine** (the long-run queue; 1 to 4 hours a
-   crate, the large crates in shards; the kernels and community crates are the oracle's,
-   `docs/checks.md`, "Mutation testing"): `mutants crate` on the baseline commit and on the
-   closing commit; the caught sets compared; each missed mutant killed or explained.
+8. **Full mutants of core, io, format, ingest and engine** (the long-run queue; 1 to 4
+   hours a crate, the large crates in shards; the kernels, community and query crates are
+   the oracle's, `docs/checks.md`, "Mutation testing"): `mutants crate` on the baseline
+   commit and on the closing commit; the caught sets compared; each missed mutant killed or explained.
 9. **The dogfood pass** (Opus high; no files; beside the lanes, from the baseline on): an
    agent uses the product as a user would, through the command line and Python, on real
    datasets and the user stories of `docs/api-sketch.md`, and lists what is wrong or

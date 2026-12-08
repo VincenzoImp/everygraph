@@ -199,12 +199,17 @@ def check(root, closed=None):
 def closed_issues(root):
     """The numbers of the closed GitHub issues. Exits when `gh` cannot list them (offline,
     or not logged in): --github asks for exactly that state."""
-    cmd = ["gh", "issue", "list", "--state", "closed", "--json", "number", "-L", "2000"]
+    limit = 5000
+    cmd = ["gh", "issue", "list", "--state", "closed", "--json", "number", "-L", str(limit)]
     try:
         r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=60)
         if r.returncode == 0:
-            return {i["number"] for i in json.loads(r.stdout)}
-        why = (r.stderr.strip().splitlines() or [f"exit status {r.returncode}"])[0]
+            closed = {i["number"] for i in json.loads(r.stdout)}
+            if len(closed) < limit:
+                return closed
+            why = f"{limit} closed issues or more: the list may be cut; raise the limit"
+        else:
+            why = (r.stderr.strip().splitlines() or [f"exit status {r.returncode}"])[0]
     except (OSError, subprocess.TimeoutExpired, ValueError) as e:
         why = str(e)
     raise SystemExit(f"FAIL `gh issue list` failed ({why}); --github needs GitHub's closed issues")
