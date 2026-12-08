@@ -159,7 +159,7 @@ fn counts() -> bool {
         .unwrap_or(open == NO_SCOPE)
 }
 
-/// Bytes in use now ([`LIVE`]).
+/// Bytes in use now; in a scope, below zero after frees of blocks allocated outside it.
 pub fn live() -> isize {
     LIVE.load(Relaxed)
 }
