@@ -20,7 +20,7 @@ const ANON: MemoryKind = MemoryKind::Anonymous;
 /// The ledger counts each byte a call reserves once: a call's own reservations, in its
 /// budget, but neither the root's part for its calls (their claims) nor the process's
 /// part of the reserve; and once released, nothing. The heap a counting allocator
-/// reports is measured against it.
+/// reports is measured against it, over the window of the oldest measurement alive.
 #[test]
 fn the_ledger_counts_each_reserved_byte_once() {
     let measure = untracked::Measure::start();
@@ -38,4 +38,14 @@ fn the_ledger_counts_each_reserved_byte_once() {
     drop((state, file, itself, call));
     untracked::allocated(4_001);
     assert_eq!(measure.peak(), Some(4_001), "released, nothing is counted");
+
+    // A measurement that starts after the last one ended sees only its own window; one
+    // that starts while another runs shares the older window.
+    drop(measure);
+    let measure = untracked::Measure::start();
+    assert_eq!(measure.peak(), Some(0));
+    untracked::allocated(300);
+    let inner = untracked::Measure::start();
+    untracked::allocated(100);
+    assert_eq!((measure.peak(), inner.peak()), (Some(300), Some(300)));
 }

@@ -6,7 +6,8 @@
 use std::ops::Range;
 
 use everygraph_core::{
-    AlignedBuf, ByteSource, MemorySource, ReadError, SEGMENT_ALIGN, SegmentReader, Segments, widen,
+    AlignedBuf, ByteSource, DEFAULT_SEGMENT_SIZE, MemorySource, ReadError, SEGMENT_ALIGN,
+    SegmentReader, Segments, widen,
 };
 use proptest::prelude::*;
 
@@ -92,7 +93,9 @@ fn a_reader_reassembles_the_source_with_and_without_a_slice() {
     let bytes = sample(5 * SEGMENT_ALIGN + 123);
     let copying = Copying(bytes.clone());
     let in_memory = MemorySource::new(bytes.as_slice());
-    for size in [1, ALIGN_U64, 2 * ALIGN_U64] {
+    let default = Segments::new(0, DEFAULT_SEGMENT_SIZE).size();
+    assert_eq!(default, DEFAULT_SEGMENT_SIZE, "whole alignment units");
+    for size in [1, ALIGN_U64, 2 * ALIGN_U64, default] {
         for source in [&copying as &dyn ByteSource, &in_memory] {
             let mut reader = SegmentReader::new();
             let mut out = Vec::new();
@@ -138,6 +141,8 @@ fn an_aligned_buffer_has_the_length_asked_for_and_is_zeroed() {
         let mut buf = AlignedBuf::try_zeroed(len).unwrap();
         assert_eq!(buf.len(), len);
         assert_eq!(buf.is_empty(), len == 0);
+        assert_eq!(buf.as_slice().len(), len);
+        assert_eq!(buf.as_slice().as_ptr().addr() % SEGMENT_ALIGN, 0, "aligned");
         assert!(buf.as_slice().iter().all(|&b| b == 0));
         buf.as_mut_slice().fill(3);
         assert!(buf.as_slice().iter().all(|&b| b == 3));

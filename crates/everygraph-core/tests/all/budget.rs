@@ -65,6 +65,13 @@ fn calls_inside_a_root_share_its_limit_and_balance() {
     drop(memories);
     drop(calls);
     assert_eq!(root.used(), 0);
+    // A call dropped while it still holds reservations, within and beyond its claim (a
+    // panic between a reservation and its release), gives the root all of it back.
+    let call = Budget::within(&root, 3_000, 500).unwrap();
+    call.try_reserve("lost", ANON, 800).unwrap();
+    assert_eq!(root.used(), 800);
+    drop(call);
+    assert_eq!(root.used(), 0);
 }
 
 /// A call that does not fit beside what others hold is refused when it claims, before
@@ -254,7 +261,8 @@ fn file_backed_memory_is_recorded_in_the_root() {
     assert_eq!(root.report().file_backed, 0);
 }
 
-/// Kept bytes, and the last room the root told them.
+/// Kept bytes, and the last room the root told them. Asked to give back only when the
+/// root is over its limit: giving back may wait for the drive.
 struct Shelf(AtomicU64, AtomicU64);
 
 impl Kept for Shelf {
@@ -263,6 +271,7 @@ impl Kept for Shelf {
     }
 
     fn give_back(&self, bytes: u64) {
+        assert!(bytes > 0, "asked to give back nothing");
         let kept = self.0.load(Ordering::Relaxed);
         self.0.store(kept.saturating_sub(bytes), Ordering::Relaxed);
     }
@@ -296,6 +305,9 @@ fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
     // kept blocks to the root.
     let call = Arc::new(Budget::within(&root, 1_000, 0).unwrap());
     assert_eq!(call.pages().name(), "kept");
+    // Nor does a reservation of nothing, or its release.
+    call.try_reserve("none", ANON, 0).unwrap();
+    call.release("none", ANON, 0);
     let purposes = root.report().purposes;
     assert_eq!(
         purposes.len(),
@@ -450,8 +462,45 @@ fn the_root_report_balances_whatever_the_order_of_release() {
     );
 }
 
+/// Purposes first reserved on many threads at once get one line each: threads that race
+/// for the same free slot of the report, for the same purpose or for another, each end
+/// in the line of their own purpose.
+#[test]
+fn purposes_first_reserved_at_once_get_one_line_each() {
+    const PURPOSES: [&str; 4] = ["a", "b", "c", "d"];
+    const THREADS: u64 = 8;
+    for round in 0..if cfg!(miri) { 2 } else { 200 } {
+        let budget = Budget::unlimited();
+        let ready = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            for thread in 0..THREADS {
+                let (budget, ready) = (&budget, &ready);
+                scope.spawn(move || {
+                    ready.fetch_add(1, Ordering::AcqRel);
+                    while ready.load(Ordering::Acquire) < THREADS {
+                        std::hint::spin_loop();
+                    }
+                    let purpose = PURPOSES[usize::try_from(thread % 4).unwrap()];
+                    budget.try_reserve(purpose, ANON, 1).unwrap();
+                });
+            }
+        });
+        let lines: Vec<_> = budget
+            .report()
+            .purposes
+            .iter()
+            .map(|p| (p.purpose, p.current))
+            .collect();
+        assert_eq!(
+            lines,
+            [("a", 2), ("b", 2), ("c", 2), ("d", 2)],
+            "round {round}"
+        );
+    }
+}
+
 /// The ledger a budget leaves beside the reserve is the largest that fits, over budgets
-/// from below the reserve to far above it; the reserve grows with each of its terms.
+/// from below the reserve to the top of `u64`; the reserve grows with each of its terms.
 #[test]
 fn the_ledger_within_a_budget_is_the_largest_that_fits() {
     assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
@@ -475,9 +524,13 @@ fn the_ledger_within_a_budget_is_the_largest_that_fits() {
                 base + 513,
                 base + 100_003,
                 1 << 40,
+                u64::MAX - 1,
             ] {
                 let ledger = ledger_within(budget, threads, mapped);
-                let largest = |l: u64| l + reserve(threads, mapped, l) <= budget;
+                let largest = |l: u64| {
+                    l.checked_add(reserve(threads, mapped, l))
+                        .is_some_and(|total| total <= budget)
+                };
                 assert!(
                     budget < base || largest(ledger),
                     "{budget} {threads} {mapped}"
