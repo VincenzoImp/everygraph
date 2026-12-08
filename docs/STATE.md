@@ -29,15 +29,18 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   - the mutant audits of core (#848), io (#850) and format (#859);
   - two panics found by them (#860 wide fixed-size binary columns, #861 wide identifier
     keys).
+- After the lanes: the Fable review of the method, applied by #863 (rules and tools: one
+  defect counter, who checks fixes, the session restart, the close's long jobs in one
+  queue) and #864 (F2's plan: the memory knot of f2-48 untied, priorities by the critical
+  path, the F2 lane map in `docs/ROADMAP.md`).
 - Running for the close:
-  - the cold `validation` matrix on every shape, outside the queue, rows under the scratch
-    area, to be committed under `bench/results/matrix/`;
-  - the queue's whole-crate mutants of engine and ingest, then their audits;
-  - the cleanup lane is merged (#862): 24 lab directories and old results removed, their
-    citations pinned to `9f0476a5d069`.
+  - the cold `validation` matrix on every shape, outside the queue (started before #863),
+    rows under the scratch area, to be committed under `bench/results/matrix/`;
+  - the queue's whole-crate mutants of engine, then ingest, then their audits.
 
-  Then a Fable review of the whole method, the report `docs/reports/F1.md` (draft #826), and
-  the closes of #332, #429 and #417.
+  Then the report `docs/reports/F1.md` (draft #826), the last boxes of f1-12, the rename
+  of the work area, and the closes of #332, #429 and #417. The session restarts after the
+  close, so that the next one reads the rules of #863.
 - Reporter issues open: #853 (the fuzz corpus job; fixed by #855, closed after the next
   green nightly run).
 
