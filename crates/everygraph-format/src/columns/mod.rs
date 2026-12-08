@@ -22,7 +22,7 @@
 //! ```
 //! use everygraph_core::MemorySource;
 //! use everygraph_format::columns::{
-//!     Column, ColumnLayout, ColumnSpec, ColumnStats, ColumnType, SectionNames, write_column,
+//!     ColumnLayout, ColumnReader, ColumnSpec, ColumnStats, ColumnType, SectionNames, write_column,
 //! };
 //! use everygraph_format::container::{Container, Writer};
 //! use everygraph_core::ByteSource;
@@ -37,7 +37,7 @@
 //! let mut bytes = vec![0; file.get(&names.layout).unwrap().len as usize];
 //! file.section(&names.layout).unwrap().read_at(0, &mut bytes).unwrap();
 //! let layout = ColumnLayout::parse(&bytes).unwrap();
-//! let column = Column::open(&layout, file.section(&names.column).unwrap()).unwrap();
+//! let column = ColumnReader::open(&layout, file.section(&names.column).unwrap()).unwrap();
 //! let values = &layout.batches()[0].values;
 //! assert_eq!(values.start % 4096, 0);
 //! let mut raw = [0; 8];

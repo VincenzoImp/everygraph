@@ -33,12 +33,12 @@ use crate::weights::{EdgeWeights, Scaled, power_of_two, scaled};
 /// them (`array`). A table cannot be built from outside:
 ///
 /// ```compile_fail,E0639
-/// use everygraph_community::Table;
+/// use everygraph_community::CommunityTable;
 /// use everygraph_core::{Memory, NodeArray};
 ///
 /// let m = Memory::unlimited();
 /// let ones = || NodeArray::try_from_fn_segmented(&m, "p", 40, 4, |_| 1_u64).unwrap();
-/// let t = Table {
+/// let t = CommunityTable {
 ///     nodes: NodeArray::try_from_fn_segmented(&m, "p", 40, 4, |_| 1_u32).unwrap(),
 ///     internal: ones(),
 ///     volume: ones(),

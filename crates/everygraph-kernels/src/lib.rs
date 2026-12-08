@@ -39,7 +39,7 @@
 //!
 //! ```
 //! use everygraph_core::{ExactSum, Memory};
-//! use everygraph_kernels::edge_map::{Plan, Raw, Settings, all};
+//! use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings, all};
 //!
 //! // Node 0 lists 1 and 2; node 1 lists 0; node 2 lists 0.
 //! let (offsets, targets) = ([0, 2, 3, 4], [1, 2, 0, 0]);
@@ -47,7 +47,7 @@
 //! let weight = [1.0_f64, 10.0, 100.0];
 //!
 //! let mut heaviest = [0_u32; 3];
-//! let total: ExactSum = Plan::with(&csr, &Memory::unlimited(), Settings::default(), |plan| {
+//! let total: ExactSum = EdgeMap::with(&csr, &Memory::unlimited(), Settings::default(), |plan| {
 //!     let w = plan.per_node(&weight).unwrap(); // indexed by nodes, without bounds checks
 //!     // For each node: its heaviest neighbour (an output), and the sum of the weights
 //!     // of the neighbours of all nodes (a reduction, exact in any order).

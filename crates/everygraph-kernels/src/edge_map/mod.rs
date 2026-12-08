@@ -861,12 +861,12 @@ impl<'s, S: Source> EdgeMap<'s, '_, S> {
     /// # use std::sync::Mutex;
     /// # use std::sync::atomic::Ordering::Relaxed;
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{NodeList, Plan, Raw, Settings};
+    /// # use everygraph_kernels::edge_map::{EdgeMap, NodeList, Raw, Settings};
     /// # let (offsets, targets, values) = ([0_u64, 0], [0_u32; 0], [1.0_f64]);
     /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
     /// # let leak = Mutex::new(None);
-    /// let id = Plan::with(&csr, &m, Settings::default(), |a| {
+    /// let id = EdgeMap::with(&csr, &m, Settings::default(), |a| {
     ///     let v = a.node(0).unwrap();
     ///     assert_eq!(a.per_node(&values).unwrap()[v], 1.0);
     ///     assert!(a.node_set(&m).unwrap().insert(v));
@@ -885,13 +885,13 @@ impl<'s, S: Source> EdgeMap<'s, '_, S> {
     ///
     /// ```compile_fail,E0521
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
+    /// # use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
     /// # let (offsets, targets, values) = ([0_u64, 0], [0_u32; 0], [1.0_f64]);
     /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
-    /// Plan::with(&csr, &m, Settings::default(), |a| {
+    /// EdgeMap::with(&csr, &m, Settings::default(), |a| {
     ///     let v = a.node(0).unwrap();
-    ///     Plan::with(&csr, &m, Settings::default(), |b| {
+    ///     EdgeMap::with(&csr, &m, Settings::default(), |b| {
     ///         let _ = b.per_node(&values).unwrap()[v];
     ///     });
     /// });
@@ -899,13 +899,13 @@ impl<'s, S: Source> EdgeMap<'s, '_, S> {
     ///
     /// ```compile_fail,E0521
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
+    /// # use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
     /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
-    /// Plan::with(&csr, &m, Settings::default(), |a| {
+    /// EdgeMap::with(&csr, &m, Settings::default(), |a| {
     ///     let v = a.node(0).unwrap();
-    ///     Plan::with(&csr, &m, Settings::default(), |b| {
+    ///     EdgeMap::with(&csr, &m, Settings::default(), |b| {
     ///         b.node_set(&m).unwrap().insert(v);
     ///     });
     /// });
@@ -914,13 +914,13 @@ impl<'s, S: Source> EdgeMap<'s, '_, S> {
     /// ```compile_fail,E0521
     /// # use std::sync::atomic::Ordering::Relaxed;
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
+    /// # use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
     /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
-    /// Plan::with(&csr, &m, Settings::default(), |a| {
+    /// EdgeMap::with(&csr, &m, Settings::default(), |a| {
     ///     let v = a.node(0).unwrap();
-    ///     Plan::with(&csr, &m, Settings::default(), |b| {
+    ///     EdgeMap::with(&csr, &m, Settings::default(), |b| {
     ///         b.node_cells(&m).unwrap().store(v, v, Relaxed);
     ///     });
     /// });
@@ -928,14 +928,14 @@ impl<'s, S: Source> EdgeMap<'s, '_, S> {
     ///
     /// ```compile_fail,E0521
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{NodeList, Plan, Raw, Settings};
+    /// # use everygraph_kernels::edge_map::{NodeList, EdgeMap, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
     /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
-    /// Plan::with(&csr, &m, Settings::default(), |a| {
+    /// EdgeMap::with(&csr, &m, Settings::default(), |a| {
     ///     let mut list = NodeList::new(&m);
     ///     list.push(a.node(0).unwrap()).unwrap();
-    ///     Plan::with(&csr, &m, Settings::default(), |b| {
+    ///     EdgeMap::with(&csr, &m, Settings::default(), |b| {
     ///         b.frontier(list.as_slice().unwrap(), |(): &mut (), _, _| ()).unwrap();
     ///     });
     /// });
@@ -944,23 +944,23 @@ impl<'s, S: Source> EdgeMap<'s, '_, S> {
     /// ```compile_fail,E0521
     /// # use std::sync::Mutex;
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
+    /// # use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
     /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
     /// # let leak = Mutex::new(None);
-    /// Plan::with(&csr, &m, Settings::default(), |a| {
+    /// EdgeMap::with(&csr, &m, Settings::default(), |a| {
     ///     *leak.lock().unwrap() = Some(a.node(0).unwrap());
     /// });
     /// ```
     ///
     /// ```compile_fail
     /// # use everygraph_core::Memory;
-    /// # use everygraph_kernels::edge_map::{Plan, Raw, Settings};
+    /// # use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
     /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
     /// # let csr = Raw::new(&offsets, &targets).unwrap();
     /// # let m = Memory::unlimited();
-    /// let v = Plan::with(&csr, &m, Settings::default(), |a| a.node(0).unwrap());
+    /// let v = EdgeMap::with(&csr, &m, Settings::default(), |a| a.node(0).unwrap());
     /// ```
     pub fn with<R>(
         source: &'s S,
