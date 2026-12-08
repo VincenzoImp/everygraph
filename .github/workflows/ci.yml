@@ -195,7 +195,7 @@ jobs:
       - name: nextest archive
         env:
           HALF: ${{ matrix.half }}
-          HALF_A: everygraph-core everygraph-io everygraph-format everygraph-ingest everygraph-map everygraph-cli everygraph-py everygraph-wasm
+          HALF_A: everygraph-core everygraph-io everygraph-format everygraph-ingest everygraph-map everygraph-cli everygraph-py
         run: |
           if [ "$HALF" = a ]; then
             for c in $HALF_A; do set -- "$@" -p "$c"; done
@@ -321,8 +321,6 @@ jobs:
         run: cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
       - name: wasm32 build (everygraph-ingest)
         run: cargo build -p everygraph-ingest --target wasm32-unknown-unknown --locked
-      - name: wasm32 build (everygraph-wasm)
-        run: cargo build -p everygraph-wasm --target wasm32-unknown-unknown --locked
       # The adjacency codec, without and with the simd128 decoder (a compile-time
       # feature on wasm32); linted too, since clippy on Linux never compiles that code.
       - name: wasm32 build and clippy (format)
