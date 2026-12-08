@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# cargo-mutants (CONTRIBUTING.md, "Mutation testing"). Read by every run, local or CI.
+# cargo-mutants (CONTRIBUTING.md, "Mutation testing"). Read by every run of tools/mutants.sh.
 
 test_tool = "nextest"
 additional_cargo_args = ["--locked"]
