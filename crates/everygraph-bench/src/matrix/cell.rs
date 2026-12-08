@@ -20,8 +20,9 @@ use std::time::Instant;
 
 use everygraph_core::{
     Budget, ByteSource, Memory, MemoryAccountant, MemoryKind, NodeArray, ReadMode, ReadModes,
+    SystemMemory,
 };
-use everygraph_engine::planner::{self, Force, Machine, Origin, Regime, Request};
+use everygraph_engine::planner::{self, Force, GraphFacts, Machine, Origin, Plan, Regime, Request};
 use everygraph_engine::run::{self, Call, Column, FileAdjacency, RunError, Session, Table};
 use everygraph_host::message::{self, PythonCall, refused_document};
 use everygraph_host::{FileError, GraphFile, MapError};
@@ -143,7 +144,7 @@ pub struct Cell {
 /// (`everygraph_host`), with what the planner reads of it and of the machine.
 struct Opened {
     file: GraphFile<MmapSource>,
-    facts: planner::GraphFacts,
+    facts: GraphFacts,
     machine: Machine,
 }
 
@@ -173,7 +174,7 @@ fn open(path: &Path, memory: &Memory) -> Result<Opened, String> {
             FileError::Open(e) => fail("cannot open", path)(&e),
             FileError::Io(e) => fail("cannot read", path)(&e),
         })?;
-    let facts = planner::GraphFacts {
+    let facts = GraphFacts {
         stored: file.stream().map(|s| planner::Stored::of(s)),
         ..file.facts().clone()
     };
@@ -468,73 +469,217 @@ struct Point {
     read: u64,
 }
 
-fn point(op: &Call, g: &Opened, budget: u64, threads: Option<NonZeroUsize>) -> Option<Point> {
-    let p = planner::plan(
-        op,
-        &g.facts,
-        &g.machine,
-        &request(Some(budget), threads, None, None),
-    )
-    .ok()?;
-    let read = p
-        .phases()
-        .iter()
-        .filter_map(|ph| ph.bytes_read.map(|e| e.value))
-        .sum();
-    Some(Point {
-        budget,
-        fits: p.fits(),
-        regime: p.regime(),
-        threads: p.threads().get(),
-        peak: p.peak_bytes(),
-        read,
-    })
+impl Point {
+    /// What the planner chose: a switch is a change of it.
+    fn choice(self) -> (Regime, usize, bool) {
+        (self.regime, self.threads, self.fits)
+    }
+}
+
+/// How a sweep plans: an operation on a graph, on at most `threads` threads, on the
+/// machine as a cell's process sees it.
+struct Planner<'a> {
+    op: &'a Call,
+    g: &'a Opened,
+    threads: Option<NonZeroUsize>,
+    /// `(slack, own)`: plan each budget as a process whose memory limit is the budget
+    /// plus `slack`, rounded up to a page, of which it holds `own` already, as
+    /// `tools/matrix.py` runs a cell under `MemoryMax`. The limit moves the planner's
+    /// regime: the page cache beside the run is what the limit leaves (M of ADR 0031).
+    limited: Option<(u64, u64)>,
+}
+
+impl Planner<'_> {
+    fn machine(&self, budget: u64) -> Machine {
+        let mut machine = self.g.machine;
+        if let (Some((slack, own)), Some(m)) = (self.limited, machine.memory) {
+            let page = machine.pages.page.max(1);
+            let limit = budget
+                .saturating_add(slack)
+                .div_ceil(page)
+                .saturating_mul(page);
+            machine.memory = Some(SystemMemory::new(
+                m.machine_total,
+                m.machine_available,
+                Some(limit),
+                Some(limit.saturating_sub(own)),
+            ));
+        }
+        machine
+    }
+
+    fn plan(&self, facts: &GraphFacts, budget: u64, regime: Option<Forced>) -> Option<Plan> {
+        let asked = request(Some(budget), self.threads, regime, None);
+        planner::plan(self.op, facts, &self.machine(budget), &asked).ok()
+    }
+
+    fn fits(&self, facts: &GraphFacts, budget: u64, regime: Option<Forced>) -> bool {
+        self.plan(facts, budget, regime).is_some_and(|p| p.fits())
+    }
+
+    fn point(&self, budget: u64) -> Option<Point> {
+        let p = self.plan(&self.g.facts, budget, None)?;
+        let read = p
+            .phases()
+            .iter()
+            .filter_map(|ph| ph.bytes_read.map(|e| e.value))
+            .sum();
+        Some(Point {
+            budget,
+            fits: p.fits(),
+            regime: p.regime(),
+            threads: p.threads().get(),
+            peak: p.peak_bytes(),
+            read,
+        })
+    }
+
+    /// The smallest budget that the refusal at a budget of 1 byte names (P-14), or that
+    /// refusal when it names none.
+    fn smallest(&self, facts: &GraphFacts, regime: Option<Forced>) -> Result<u64, Value> {
+        let asked = request(Some(1), self.threads, regime, None);
+        match planner::plan(self.op, facts, &self.g.machine, &asked) {
+            Err(r) => Err(refusal_json(&r, self.op)),
+            Ok(p) => {
+                let refusal = p.refusal();
+                refusal
+                    .and_then(|r| r.shortfall.as_ref()?.smallest_budget_bytes)
+                    .ok_or_else(|| refusal.map_or(Value::Null, |r| refusal_json(r, self.op)))
+            }
+        }
+    }
+
+    /// What is wrong with `smallest` as the smallest budget of the plan: it does not
+    /// fit, or one byte less fits.
+    fn inexact(&self, smallest: u64, regime: Option<Forced>) -> Option<&'static str> {
+        if !self.fits(&self.g.facts, smallest, regime) {
+            Some("the smallest budget a refusal names does not fit")
+        } else if self.fits(&self.g.facts, smallest - 1, regime) {
+            Some("a budget below the smallest a refusal names fits")
+        } else {
+            None
+        }
+    }
+
+    /// The exact budget where the choice of `a` changes on the way to `z`, a larger
+    /// budget of another choice: the smallest above `a` whose choice is not `a`'s.
+    fn change(&self, a: Point, z: Point) -> u64 {
+        let (mut low, mut high) = (a.budget, z.budget);
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if self.point(mid).is_some_and(|m| m.choice() == a.choice()) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        high
+    }
+}
+
+/// Two views of `g` (ADR 0010) as the planner sees them: masks over the open file, whose
+/// indexes stay held and whose data part they read, one of half the entries (an edge
+/// filter), one of half the nodes and a quarter of the entries (a node filter). Each
+/// keeps the longest list, the most a view's can be, and the largest component, a bound
+/// of a view's; the levels of a search do not carry to a sub-graph.
+fn views(g: &GraphFacts) -> [(&'static str, GraphFacts); 2] {
+    let view = |node_share: u32, entry_share: u64| {
+        let mut v = GraphFacts {
+            nodes: g.nodes / node_share,
+            edges: g.edges / entry_share,
+            entries: g.entries / entry_share,
+            kept: false,
+            ..g.clone()
+        };
+        v.hints.levels = None;
+        v
+    };
+    [("edge view", view(1, 2)), ("node view", view(2, 4))]
+}
+
+/// One threshold of a sweep: a budget where the planner's choice changes, with the plan
+/// there. A cell runs at it when `at`, and one byte below it, refused, when `below`.
+fn threshold(name: String, role: &str, q: &Point, below: bool, at: bool) -> Value {
+    json!({"name": name, "role": role, "bytes": q.budget, "below": below, "at": at,
+           "regime": regime_name(q.regime), "threads": q.threads})
+}
+
+/// The forced regime of `r`.
+fn forced(r: Regime) -> Forced {
+    match r {
+        Regime::InMemory => Forced::InMemory,
+        Regime::Mapped => Forced::Mapped,
+        Regime::Streamed => Forced::Streamed,
+    }
 }
 
 /// Plans `op` on `graph` at budgets 1% apart, from the smallest that fits to twice the
 /// smallest that runs in memory (or the machine's memory, if lower), and checks each
-/// step: the smallest budget a refusal names fits, a plan that fits still fits at a
-/// larger budget, its peak stays within its budget and the bytes it reads do not grow.
-/// Returns the smallest budget, the in-memory need, the switches of regime or thread
-/// count, every violation, and as findings the steps where the thread count falls.
+/// step: a plan that fits still fits at a larger budget, its peak stays within its
+/// budget and the bytes it reads do not grow. With `limited`, each budget is planned as
+/// a cell's process sees it under a memory limit of the budget plus `limited` bytes.
+///
+/// Returns the smallest budget, the in-memory need and the thresholds, each with the
+/// plan there: the smallest budget of the chosen plan and of each regime forced, each
+/// checked to be exact (it fits, one byte less does not); of each regime the chosen plan
+/// changes to, the change on the fewest threads and the one on the most, each found to
+/// the byte and checked to be where the named plan starts; and at the change into memory
+/// on the most threads, the in-memory plan and the regime it changes from, both forced.
+/// Checks too that a view's estimate needs no more than its parent's: no larger smallest
+/// budget, and it fits at every budget where its parent fits. Returns every violation,
+/// and as findings the steps where the thread count falls.
 ///
 /// # Errors
 ///
 /// The graph file cannot be opened.
-pub fn sweep(graph: &Path, op: Op, threads: Option<NonZeroUsize>) -> Result<Value, String> {
+pub fn sweep(
+    graph: &Path,
+    op: Op,
+    threads: Option<NonZeroUsize>,
+    limited: Option<u64>,
+) -> Result<Value, String> {
     let g = open(graph, &Memory::from(Arc::new(budget(u64::MAX))))?;
     let op = op.operation();
     let ceiling = g.machine.memory.map_or(u64::MAX, |m| m.total());
-    let at = |b: u64| point(&op, &g, b.min(ceiling), threads);
-    let mut record = json!({ "graph": graph.display().to_string(), "op": op.name() });
-    let first = planner::plan(
-        &op,
-        &g.facts,
-        &g.machine,
-        &request(Some(1), threads, None, None),
-    )
-    .map_err(|r| {
-        let document = refused_document(&r, PythonCall::Call(&op));
-        document["message"].as_str().unwrap_or_default().to_owned()
-    })?;
+    // What this process holds of its own limit, as the probe counts it (the anonymous
+    // and kernel memory of its control group): about what a cell holds when it plans,
+    // having opened the same graph alike.
+    let own = g
+        .machine
+        .memory
+        .and_then(|m| Some(m.limit?.saturating_sub(m.limit_available?)))
+        .unwrap_or(0);
+    let p = Planner {
+        op: &op,
+        g: &g,
+        threads,
+        limited: limited.map(|slack| (slack, own)),
+    };
+    let mut record = json!({
+        "graph": graph.display().to_string(),
+        "op": op.name(),
+        "limited": limited.map(|slack| json!({"slack_bytes": slack, "own_bytes": own})),
+    });
     // A smallest budget above this machine's memory names a larger machine (P-15).
-    let Some(smallest) = first
-        .refusal()
-        .and_then(|r| r.shortfall.as_ref()?.smallest_budget_bytes)
-        .filter(|&s| s <= ceiling)
-    else {
-        let refusal = first.refusal();
-        record["refusal"] = refusal.map_or(Value::Null, |r| refusal_json(r, &op));
-        return Ok(record);
+    let smallest = match p.smallest(&g.facts, None) {
+        Ok(s) if s <= ceiling => s,
+        Ok(s) => {
+            record["refusal"] = json!({"smallest_budget_bytes": s, "beyond_machine": true});
+            return Ok(record);
+        }
+        Err(refusal) => {
+            record["refusal"] = refusal;
+            return Ok(record);
+        }
     };
     let mut points = Vec::new();
     let mut b = smallest;
     let mut in_memory = None;
-    while let Some(p) = at(b) {
-        if in_memory.is_none() && p.fits && p.regime == Regime::InMemory {
+    while let Some(pt) = p.point(b.min(ceiling)) {
+        if in_memory.is_none() && pt.fits && pt.regime == Regime::InMemory {
             in_memory = Some(b);
         }
-        points.push(p);
+        points.push(pt);
         let end = in_memory.map_or(ceiling, |m| m.saturating_mul(2).min(ceiling));
         if b >= end {
             break;
@@ -542,13 +687,16 @@ pub fn sweep(graph: &Path, op: Op, threads: Option<NonZeroUsize>) -> Result<Valu
         b = (b + b.div_ceil(100)).min(end);
     }
     let mut violations = Vec::new();
-    if points.first().is_none_or(|p| !p.fits) {
-        violations.push(json!({"from": smallest, "to": smallest, "what": "the smallest budget a refusal names does not fit"}));
+    if let Some(what) = p.inexact(smallest, None) {
+        violations.push(json!({"from": smallest, "to": smallest, "what": what}));
     }
-    let mut switches = Vec::new();
+    // Every change of the chosen plan, to the byte, with the plan below it and the plan at
+    // it. Where one thread's step is under the 1% between two points, the changes between
+    // them are found one after the other.
+    let mut changes: Vec<(Point, Point)> = Vec::new();
     let mut findings = Vec::new();
     for w in points.windows(2) {
-        let (a, z) = (w[0], w[1]);
+        let (mut a, z) = (w[0], w[1]);
         let mut bad =
             |what: &str| violations.push(json!({"from": a.budget, "to": z.budget, "what": what}));
         if a.fits && !z.fits {
@@ -561,24 +709,136 @@ pub fn sweep(graph: &Path, op: Op, threads: Option<NonZeroUsize>) -> Result<Valu
         if a.fits && z.fits && z.read > a.read {
             bad("the bytes read grow with the budget");
         }
-        if (a.regime, a.threads, a.fits) != (z.regime, z.threads, z.fits) {
-            switches.push(json!({
-                "below": a.budget,
-                "above": z.budget,
-                "from": {"regime": regime_name(a.regime), "threads": a.threads, "fits": a.fits},
-                "to": {"regime": regime_name(z.regime), "threads": z.threads, "fits": z.fits},
-            }));
+        while a.choice() != z.choice() {
+            let Some(q) = p.point(p.change(a, z)) else {
+                break;
+            };
+            changes.push((a, q));
+            a = q;
         }
     }
-    for p in points.iter().filter(|p| p.fits && p.peak > p.budget) {
-        violations.push(json!({"from": p.budget, "to": p.budget, "what": "the estimated peak is above the budget"}));
+    let most = points
+        .iter()
+        .chain(changes.iter().map(|c| &c.1))
+        .filter(|q| q.fits)
+        .map(|q| q.threads)
+        .max();
+    // Where the chosen plan changes regime or first takes its most threads; its smallest
+    // budget first. Of each regime, the change to it on the fewest threads and the one on
+    // the most: between them the plans differ in their thread count only, whose part of
+    // the estimate grows by the same bytes with each thread.
+    let candidates: Vec<Point> = points
+        .first()
+        .copied()
+        .into_iter()
+        .chain(changes.iter().filter_map(|&(below, q)| {
+            let more = Some(q.threads) == most && below.threads != q.threads;
+            (q.fits && (below.regime != q.regime || more)).then_some(q)
+        }))
+        .collect();
+    let mut chosen: Vec<Point> = Vec::new();
+    for r in [Regime::InMemory, Regime::Mapped, Regime::Streamed] {
+        let of = || candidates.iter().copied().filter(|q| q.regime == r);
+        let ends = [
+            of().min_by_key(|q| (q.threads, q.budget)),
+            of().max_by_key(|q| (q.threads, std::cmp::Reverse(q.budget))),
+        ];
+        for end in ends.into_iter().flatten() {
+            if !chosen.contains(&end) {
+                chosen.push(end);
+            }
+        }
+    }
+    chosen.sort_by_key(|q| q.budget);
+    let mut thresholds = Vec::new();
+    for q in &chosen {
+        let name = if q.budget == smallest {
+            "smallest".to_owned()
+        } else {
+            format!("{} on {} threads", regime_name(q.regime), q.threads)
+        };
+        let at_smallest = q.budget == smallest;
+        thresholds.push(threshold(name, "chosen", q, at_smallest, true));
+        // The plan at a threshold is the one it names; one byte below, another.
+        let named = |b: u64| p.point(b).is_some_and(|o| o.choice() == q.choice());
+        if !named(q.budget) || (!at_smallest && named(q.budget - 1)) {
+            violations.push(json!({"from": q.budget - 1, "to": q.budget,
+                "what": "the plan at a threshold is not the one it names, or is one byte below"}));
+        }
+    }
+    let forced_point = |r: Forced, budget: u64| {
+        let plan = p.plan(&g.facts, budget, Some(r))?;
+        Some(Point {
+            budget,
+            fits: plan.fits(),
+            regime: r.regime(),
+            threads: plan.threads().get(),
+            peak: plan.peak_bytes(),
+            read: 0,
+        })
+    };
+    for r in [Forced::InMemory, Forced::Mapped, Forced::Streamed] {
+        let name = regime_name(r.regime());
+        let Some(s) = p.smallest(&g.facts, Some(r)).ok().filter(|&s| s <= ceiling) else {
+            continue;
+        };
+        if let Some(what) = p.inexact(s, Some(r)) {
+            let what = format!("{what} ({name} forced)");
+            violations.push(json!({"from": s, "to": s, "what": what}));
+        }
+        // A chosen threshold at the same budget in this regime runs the same plan.
+        let same = chosen
+            .iter()
+            .any(|q| q.budget == s && q.regime == r.regime());
+        if let Some(q) = forced_point(r, s) {
+            let role = format!("forced:{name}");
+            thresholds.push(threshold("smallest".into(), &role, &q, true, !same));
+        }
+    }
+    // At the change into memory on the most threads, the regime it changes from runs at
+    // the largest budget the planner gives it, where a stream's readers have their widest
+    // window; and the in-memory plan, forced, since a process's own memory decides which
+    // of the two the chosen plan is.
+    let into_memory = changes
+        .iter()
+        .filter(|(below, q)| q.fits && q.regime == Regime::InMemory && below.regime != q.regime)
+        .max_by_key(|(_, q)| (q.threads, std::cmp::Reverse(q.budget)));
+    if let Some(&(below, q)) = into_memory {
+        for r in [Forced::InMemory, forced(below.regime)] {
+            if let Some(f) = forced_point(r, q.budget) {
+                let name = format!("into memory on {} threads", q.threads);
+                let role = format!("forced:{}", regime_name(r.regime()));
+                thresholds.push(threshold(name, &role, &f, false, true));
+            }
+        }
+    }
+    for q in points.iter().filter(|q| q.fits && q.peak > q.budget) {
+        violations.push(json!({"from": q.budget, "to": q.budget, "what": "the estimated peak is above the budget"}));
+    }
+    let mut view_violations = Vec::new();
+    for (name, v) in views(&g.facts) {
+        match p.smallest(&v, None) {
+            Ok(s) if s > smallest => view_violations.push(json!({"view": name,
+                "from": smallest, "to": s, "what": "its smallest budget is above its parent's"})),
+            Ok(_) => {}
+            Err(refusal) => view_violations.push(json!({"view": name, "from": smallest,
+                "to": null, "what": format!("it names no smallest budget: {refusal}")})),
+        }
+        if let Some(q) = points
+            .iter()
+            .find(|q| q.fits && !p.fits(&v, q.budget, None))
+        {
+            view_violations.push(json!({"view": name, "from": q.budget, "to": q.budget,
+                "what": "it does not fit where its parent fits"}));
+        }
     }
     record["smallest_bytes"] = json!(smallest);
     record["in_memory_bytes"] = json!(in_memory);
     record["machine_bytes"] = json!(g.machine.memory.map(|m| m.total()));
     record["steps"] = json!(points.len());
-    record["switches"] = json!(switches);
+    record["thresholds"] = json!(thresholds);
     record["violations"] = json!(violations);
+    record["view_violations"] = json!(view_violations);
     record["findings"] = json!(findings);
     Ok(record)
 }

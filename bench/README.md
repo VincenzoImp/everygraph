@@ -481,6 +481,7 @@ the matrix of graph families × sizes × budgets × machine shapes × operations
 checks the guarantees and records comparisons; there are no bars.
 
 ```sh
+python3 -I tools/matrix.py run validation --limit 32G        # the guarantees at the thresholds
 python3 -I tools/matrix.py run calibration --limit 16G       # one subset on this machine
 python3 -I tools/matrix.py run runner --ingest --only web-google
 python3 -I tools/matrix.py laptop                            # build, fetch, ingest, run `runner`, report
@@ -488,7 +489,9 @@ everygraph-bench matrix report ROWS.jsonl… [--references bench/results/referen
 ```
 
 **Subsets** (`matrix.toml`). `calibration` is what a constant or a rule is fitted on;
-`validation` is where it is judged, and the F1 exit uses it; `runner` is the tier-1 set
+`validation` is where it is judged, and the F1 exit uses it: the guarantees at the
+planner's thresholds, one run per cell; `timing` is the regret and the steps, run in a
+measurement window; `runner` is the tier-1 set
 for the free runners, the owner's laptop and CI; `scale` is the cells above 2^27 nodes
 (tier-3 generated graphs of 2^29 ids, which `--ingest` generates and ingests: about 10 to
 80 GB of text each).
@@ -499,16 +502,32 @@ them only with a reason in the commit.
 each graph, operation, thread cap and machine shape of the subset:
 
 1. `everygraph-bench matrix sweep` plans the operation at budgets 1% apart, from the
-   smallest that fits to twice the in-memory need, and runs nothing. It checks that the
-   smallest budget fits, that a plan that fits still fits at a larger budget, that no
-   estimated peak is above its budget and that the estimated bytes read do not grow with
-   the budget. It lists every switch of regime or thread count; a thread count that falls
-   as the budget grows is a finding.
-2. From the sweep: the measured budgets are one byte below the smallest (a refusal), the
-   smallest, both sides of every switch of regime, the in-memory need and twice it, and
-   points spaced evenly in ratio between them up to the subset's count; then the fixed
-   budgets of the subset that the machine has.
-3. At each measured budget, `everygraph-bench matrix cell` runs the planner's choice and,
+   smallest that fits to twice the in-memory need, and runs nothing. Under `systemd-run`
+   scopes (`--limited`) it plans each budget as a cell's process limited to that budget
+   plans it: the limit sets what the page cache can keep beside the run, and so the
+   regime. It checks that the smallest budget fits and one byte less does not, for the
+   chosen plan and for each regime forced; that a plan that fits still fits at a larger
+   budget; that no estimated peak is above its budget; that the estimated bytes read do
+   not grow with the budget; and that the estimates of two views of the graph (half its
+   entries; half its nodes and a quarter of its entries) need no larger smallest budget
+   and fit wherever the graph's fit. It lists every switch of regime or thread count, each found to the
+   byte, and the thresholds (ADR 0030, "The thresholds"), each with the plan that starts
+   there: the smallest budget of the chosen plan and of each regime forced; of each
+   regime the chosen plan changes to, the change on the fewest threads and on the most;
+   and at the change into memory on the most threads, the in-memory plan and the regime
+   it changes from, both forced. It checks that the plan at each threshold is the one it
+   names and one byte below it is not. A thread count that falls as the budget grows is
+   a finding.
+2. A `thresholds` subset (`validation`) runs one process per cell, each once: one byte
+   below each smallest budget (a refusal that must name it), at each threshold (a run),
+   each other thread count once at the largest threshold of the first, and a
+   default-budget cell (step 4). Nothing is timed. A cell above the run's `--limit` is
+   written as a `skipped` row, which the report counts.
+3. A `grid` subset (`timing`, `calibration`, `runner`, `scale`) measures one byte below
+   the smallest (a refusal), the chosen plan's thresholds, the in-memory need and twice
+   it, and points spaced evenly in ratio between them up to the subset's count; then the
+   fixed budgets of the subset that the machine has.
+   At each measured budget, `everygraph-bench matrix cell` runs the planner's choice and,
    with `forced`, every regime forced, in `rounds` rounds whose order alternates (a new
    seeded order, then its reverse). Each run is a process of its own; the cell plans and
    runs the operation as the Python package does, with `repetitions` runs in the process,
@@ -553,10 +572,12 @@ peak footprint on macOS, the peak commit charge on Windows; else the parent's pe
 the cell's own where the parent measured none.
 
 **Rows.** One JSON object per line, in `exploratory/matrix/` unless `--out` says
-otherwise: `kind` (`sweep`, `cell`, `absent`), `machine` (an id hashed from the host
+otherwise: `kind` (`sweep`, `cell`, `skipped`, `absent`), `machine` (an id hashed from the host
 name, the processor and the memory; the system, the architecture, the page size,
-the shape), `matrix` (subset, shape, graph, family, operation, thread cap, read mode,
-budget, whether the budget bounds the process), `role` (`chosen`, `forced:<regime>`,
+the shape), `matrix` (subset and its kind, shape, graph, family, operation, thread cap,
+read mode, budget, whether the budget bounds the process; in a `thresholds` subset the
+threshold's name and bytes, what the cell must do there, `refused` or `runs`, and the
+plan the sweep found there), `role` (`chosen`, `forced:<regime>`,
 `default`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
 regime, threads and budget, the status and refusal, the hash, the times, the ledger's
 peak, the bytes read and their rate, and on the slow drive what was cached at the start
@@ -568,14 +589,18 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
 
 - every cell with its status, regime, threads, budget, estimate, ledger peak, process
   peak and bytes read;
-- the broken guarantees: an OOM; an exit that is neither a result nor a refusal, or a
-  signal; a refusal whose smallest budget did not then run; two result hashes for one
-  graph and operation, across budgets, thread counts, regimes, read modes and machines;
-  a sweep that is not monotone; an anonymous (or, where only that is known, total) peak
-  above the budget. With `--known bench/matrix.toml`, a guarantee broken on a cell of
+- the guarantees, each with the number of times it was checked, then the broken ones:
+  an OOM; an exit that is neither a result nor a refusal, or a signal; a refusal whose
+  smallest budget did not then run; a cell one byte below a threshold that was not
+  refused naming it, or a cell at a threshold that did not run; two result hashes for
+  one graph and operation, across budgets, thread counts, regimes, read modes and
+  machines; a sweep that is not monotone, or a view whose estimate needs more than its
+  parent's; an anonymous (or, where only that is known, total) peak above the budget.
+  It counts the cells at a threshold that ran another plan than the threshold's, and the
+  cells not run because they were above the run's limit. With `--known bench/matrix.toml`, a guarantee broken on a cell of
   the `[[known]]` list (a cause an issue tracks) names that issue and does not fail the
   report; `tools/matrix.py` and `matrix.yml` pass it;
-- the regret of each cell, paired by round as the regression gate pairs its cases: in
+- from the timed rows only (a `grid` subset's), the regret of each cell, paired by round as the regression gate pairs its cases: in
   each round the chosen plan's time over the time of a forced plan of the same round;
   the median of those ratios against the forced plan where it is largest, with its rank
   interval (95% from 6 rounds, else `[min, max]` at its confidence); the largest step
@@ -588,8 +613,9 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
 Times are ratios inside one run; a matrix run is exploratory (docs/WORKER.md § 1). A large
 regret, a step or a gap is a finding with an issue and a named cause.
 
-Not built yet: the resident share's three ways (`f2-14-planner-adaptation`), a view against its parent, and
-the sweeps of fixed constants (no product setting overrides them yet).
+Not built yet: the resident share's three ways (`f2-14-planner-adaptation`), a view's run
+against its parent's (the sweep checks the planner's estimates only), and the sweeps of
+fixed constants (no product setting overrides them yet).
 
 ## Comparison runners
 

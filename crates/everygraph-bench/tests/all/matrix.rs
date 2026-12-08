@@ -16,7 +16,9 @@ use std::time::Instant;
 
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
-use everygraph_bench::matrix::report::{Known, guarantees, regrets, steps, text};
+use everygraph_bench::matrix::report::{
+    Known, guarantees, other_plans, regrets, steps, text, verdict,
+};
 use everygraph_bench::matrix::throttle::{Throttle, Wait};
 use everygraph_core::{ByteSource, Clock, MemorySource, ReadError};
 use everygraph_ingest::build::{Duplicates, GraphOptions, SelfLoops};
@@ -211,8 +213,36 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
     for graph in families(&dir) {
         let mut seen = BTreeMap::new();
         for op in [Op::Pagerank, Op::Wcc, Op::Kcore] {
-            let sweep = cell::sweep(&graph, op, None).expect("sweep");
+            let sweep = cell::sweep(&graph, op, None, None).expect("sweep");
             assert_eq!(sweep["violations"], json!([]), "{sweep}");
+            assert_eq!(sweep["view_violations"], json!([]), "{sweep}");
+            // The sweep's thresholds are the cell's: one byte below a smallest budget the
+            // cell is refused and names it, and at each threshold it runs.
+            for t in sweep["thresholds"].as_array().expect("thresholds") {
+                let bytes = t["bytes"].as_u64().expect("bytes");
+                let role = t["role"].as_str().expect("role");
+                let regime = [
+                    ("forced:in_memory", Forced::InMemory),
+                    ("forced:mapped", Forced::Mapped),
+                    ("forced:streamed", Forced::Streamed),
+                ]
+                .into_iter()
+                .find_map(|(name, f)| (name == role).then_some(f));
+                if t["below"] == true {
+                    let r = run(&graph, op, bytes - 1, None, regime, None);
+                    assert_eq!(r["status"], "refused", "{t}: {r}");
+                    assert_eq!(r["refusal"]["smallest_budget_bytes"], bytes, "{t}: {r}");
+                }
+                if t["at"] == true {
+                    let r = run(&graph, op, bytes, None, regime, None);
+                    assert_eq!(r["status"], "ok", "{t}: {r}");
+                    assert_eq!(
+                        (&r["regime"], &r["threads"]),
+                        (&t["regime"], &t["threads"]),
+                        "{t}: {r}"
+                    );
+                }
+            }
             let smallest = sweep["smallest_bytes"].as_u64().expect("a smallest budget");
             let need = sweep["in_memory_bytes"]
                 .as_u64()
@@ -293,6 +323,61 @@ fn a_cell_gives_one_result_at_every_budget_regime_thread_count_and_read_mode() {
     }
 }
 
+/// The sweep's thresholds on a graph that gives work to several threads (300,000
+/// entries, about five tasks of `chunk_entries`), capped at 4: the smallest budget on
+/// one thread, and the change to the most threads, each where the plan it names starts.
+/// The cell planned at each budget is the source of truth.
+#[test]
+fn the_sweep_names_the_plan_that_runs_at_each_threshold() {
+    let dir = scratch("threads");
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let edges: Vec<(u32, u32)> = (0..150_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let a = u32::try_from(x % 60_000).expect("below n");
+            (a, u32::try_from((x >> 32) % 60_000).expect("below n"))
+        })
+        .collect();
+    let graph = graph_file(&dir, "wide", &edges, false);
+    let four = NonZeroUsize::new(4);
+    let sweep = cell::sweep(&graph, Op::Pagerank, four, None).expect("sweep");
+    assert_eq!(sweep["violations"], json!([]), "{sweep}");
+    let chosen: Vec<&Value> = sweep["thresholds"]
+        .as_array()
+        .expect("thresholds")
+        .iter()
+        .filter(|t| t["role"] == "chosen")
+        .collect();
+    let threads: Vec<u64> = chosen
+        .iter()
+        .filter_map(|t| t["threads"].as_u64())
+        .collect();
+    assert_eq!(
+        (threads.first(), threads.iter().max()),
+        (Some(&1), Some(&4)),
+        "{sweep}"
+    );
+    for t in chosen {
+        let bytes = t["bytes"].as_u64().expect("bytes");
+        let at = run(&graph, Op::Pagerank, bytes, Some(4), None, None);
+        assert_eq!(
+            (&at["regime"], &at["threads"]),
+            (&t["regime"], &t["threads"]),
+            "{t}: {at}"
+        );
+        if t["name"] != "smallest" {
+            let below = run(&graph, Op::Pagerank, bytes - 1, Some(4), None, None);
+            assert_ne!(
+                (&below["regime"], &below["threads"]),
+                (&t["regime"], &t["threads"]),
+                "{t}"
+            );
+        }
+    }
+}
+
 /// Rows in which every guarantee holds: a refusal and its smallest budget, the chosen
 /// plan and a forced one at two budgets, and a sweep.
 fn good_rows() -> Vec<Value> {
@@ -308,15 +393,26 @@ fn good_rows() -> Vec<Value> {
             "process": {"peak_kind": "peak resident", "peak_bytes": budget, "exit_code": 0},
         })
     };
-    vec![
+    let mut rows = vec![
         row("chosen", 99, "refused", "", 0.0, "mapped"),
         row("chosen", 100, "ok", "h", 2.0, "mapped"),
         row("forced:in_memory", 100, "refused", "", 0.0, "in_memory"),
         row("chosen", 200, "ok", "h", 1.5, "streamed"),
         row("forced:mapped", 200, "ok", "h", 1.0, "mapped"),
         json!({"kind": "sweep", "machine": machine, "matrix": {"graph": "g", "op": "pagerank"},
-               "sweep": {"violations": [], "findings": []}}),
-    ]
+               "sweep": {"violations": [], "view_violations": [], "findings": []}}),
+    ];
+    // The refusal one byte below the smallest budget, and the run at it, as a thresholds
+    // subset marks them.
+    for (i, expect) in [(0, "refused"), (1, "runs")] {
+        let m = &mut rows[i]["matrix"];
+        m["threshold"] = json!("smallest");
+        m["threshold_bytes"] = json!(100);
+        m["expect"] = json!(expect);
+    }
+    rows[1]["matrix"]["threshold_regime"] = json!("mapped");
+    rows[1]["matrix"]["threshold_threads"] = Value::Null;
+    rows
 }
 
 #[test]
@@ -401,6 +497,51 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         broken(&|r| r[5]["sweep"]["violations"] = json!([{"what": "x", "from": 1, "to": 2}])),
         ["estimates monotone in the budget"]
     );
+    assert_eq!(
+        broken(&|r| r[5]["sweep"]["view_violations"] =
+            json!([{"view": "edge view", "what": "x", "from": 1, "to": 1}])),
+        ["a view's estimate never above its parent's"]
+    );
+    // A refusal that names a budget one byte too small, as a seeded bug in the planner's
+    // arithmetic would: the threshold that ran is not the one it names.
+    assert_eq!(
+        broken(&|r| r[0]["cell"]["refusal"]["smallest_budget_bytes"] = json!(99)),
+        [
+            "a refusal's smallest budget runs",
+            "refused one byte below a threshold, naming it"
+        ]
+    );
+    assert_eq!(
+        broken(&|r| {
+            r[0]["cell"]["status"] = json!("ok");
+            r[0]["cell"]["hash"] = json!("h");
+        }),
+        ["refused one byte below a threshold, naming it"]
+    );
+    assert_eq!(
+        broken(&|r| {
+            r[1]["cell"]["status"] = json!("refused");
+            r[1]["cell"]["refusal"]["smallest_budget_bytes"] = json!(101);
+        }),
+        // The refusal one byte below names 100, which no longer runs; this one names 101.
+        [
+            "a refusal's smallest budget runs",
+            "a refusal's smallest budget runs",
+            "runs at a threshold"
+        ]
+    );
+    // A cell at a threshold that ran another plan is counted, not broken.
+    assert!(other_plans(&good_rows()).is_empty());
+    let mut rows = good_rows();
+    rows[1]["cell"]["regime"] = json!("streamed");
+    assert_eq!(guarantees(&rows, &[]), vec![]);
+    assert_eq!(other_plans(&rows).len(), 1);
+    assert!(text(&rows, &[], &[]).contains("1 of 1 cells at a threshold ran another plan"));
+    let (checked, _) = verdict(&good_rows(), &[]);
+    assert_eq!(checked["refused one byte below a threshold, naming it"], 1);
+    assert_eq!(checked["runs at a threshold"], 1);
+    assert_eq!(checked["no OOM"], 5);
+    assert_eq!(checked["a view's estimate never above its parent's"], 1);
 }
 
 #[test]
@@ -459,6 +600,12 @@ fn regret_is_the_chosen_plan_over_the_best_and_a_step_the_largest_jump() {
     assert_eq!(step.len(), 1);
     assert_eq!((step[0].below.0, step[0].above.0), (100, 200));
     assert!((step[0].ratio - 0.75).abs() < 1e-12);
+    // A thresholds subset runs each cell once: its rows time nothing.
+    let mut once = rows;
+    for r in &mut once {
+        r["matrix"]["kind"] = json!("thresholds");
+    }
+    assert!(regrets(&once).is_empty() && steps(&once).is_empty());
 }
 
 /// Regret pairs the plans by round, as the regression gate does (`harness::compare`):
@@ -524,7 +671,7 @@ fn spread_graph(dir: &Path) -> PathBuf {
 fn on_the_slow_drive_every_run_starts_with_the_file_out_of_the_page_cache() {
     let dir = scratch("slow");
     let graph = spread_graph(&dir);
-    let sweep = cell::sweep(&graph, Op::Wcc, None).expect("sweep");
+    let sweep = cell::sweep(&graph, Op::Wcc, None, None).expect("sweep");
     let need = sweep["in_memory_bytes"]
         .as_u64()
         .expect("an in-memory need");
@@ -672,6 +819,24 @@ fn the_subsets_name_registered_graphs_and_calibration_is_disjoint_from_validatio
                 shapes.contains(sh.as_str().expect("shape")),
                 "{name}: no shape {sh}"
             );
+        }
+        assert!(
+            ["grid", "thresholds"]
+                .contains(&s.get("kind").map_or("grid", |k| k.as_str().expect("kind")))
+        );
+        for (shape, only) in s
+            .get("shape_graphs")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flatten()
+        {
+            assert!(shapes.contains(shape.as_str()), "{name}: no shape {shape}");
+            for g in only.as_array().expect("graphs") {
+                assert!(
+                    names.contains(g.as_str().expect("graph")),
+                    "{name}: {shape} names {g}, not in the subset"
+                );
+            }
         }
         for op in s["ops"].as_array().expect("ops") {
             assert!(["pagerank", "wcc", "kcore", "degrees"].contains(&op.as_str().expect("op")));

@@ -3,15 +3,19 @@
 //! `everygraph-bench matrix report`: the guarantees of every cell and the comparisons of
 //! ADR 0030, from the rows that `tools/matrix.py` writes, of one machine or of several.
 //!
-//! - **Guarantees**, each a [`Broken`] when it fails: no OOM; a process runs or refuses
-//!   (no other exit status, no signal); a refusal names a smallest budget, and that
-//!   budget then runs; one result hash per graph and operation across budgets, thread
-//!   counts, regimes, read modes and machines; the estimates of a sweep monotone in the
-//!   budget; the process's peak, as the operating system counts it, not above the budget
-//!   (the part the budget covers: anonymous on Linux, the footprint on macOS).
+//! - **Guarantees**, each a [`Broken`] when it fails, each counted where it is checked:
+//!   no OOM; a process runs or refuses (no other exit status, no signal); a refusal names
+//!   a smallest budget, and that budget then runs; one byte below a threshold of the
+//!   sweep the cell is refused and names that threshold, and at a threshold it runs; one
+//!   result hash per graph and operation across budgets, thread counts, regimes, read
+//!   modes and machines; the estimates of a sweep monotone in the budget, and a view's
+//!   estimate never needing more than its parent's; the process's peak, as the operating system
+//!   counts it, not above the budget (the part the budget covers: anonymous on Linux, the
+//!   footprint on macOS).
 //!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
 //!   the report.
-//! - **Comparisons**, recorded and never judged: the regret of the chosen plan (the
+//! - **Comparisons**, recorded and never judged, from timed rows only (not those of a
+//!   thresholds subset, which run once): the regret of the chosen plan (the
 //!   median over rounds of its time over the time of the fastest plan forced at the same
 //!   budget in the same round), the steps in time between neighbouring budgets, and the gap to
 //!   the best known implementation from the `references` spec's rows.
@@ -183,11 +187,25 @@ fn seconds(r: &Value) -> Option<f64> {
 /// The broken guarantees of `rows`, sorted, each with its issue when `known` covers it.
 #[must_use]
 pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
+    verdict(rows, known).1
+}
+
+/// How many times each guarantee was checked in `rows`, and the broken ones, sorted.
+#[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one check after another, each in a few lines"
+)]
+pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize>, Vec<Broken>) {
+    let mut checked: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut check = |guarantee: &'static str| *checked.entry(guarantee).or_default() += 1;
     let mut broken = BTreeSet::new();
     let cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
     let mut hashes: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for r in &cells {
         let key = cell_key(r);
+        check("no OOM");
+        check("runs or refuses");
         if killed(r) {
             broken.insert(broken_on(
                 known,
@@ -224,6 +242,7 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
             .zip(r["cell"]["machine"]["total_bytes"].as_u64())
             .is_some_and(|(s, total)| s > total);
         if status(r) == "refused" && r["role"] == "chosen" && !beyond {
+            check("a refusal's smallest budget runs");
             let ran = smallest.is_some() && {
                 cells.iter().any(|o| {
                     o["machine"]["id"] == r["machine"]["id"]
@@ -248,7 +267,48 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
                 ));
             }
         }
+        // A threshold of the sweep: one byte below a smallest budget it is refused and
+        // names that budget; at a threshold it runs.
+        let threshold = r["matrix"]["threshold_bytes"].as_u64();
+        match (r["matrix"]["expect"].as_str(), threshold) {
+            (Some("refused"), Some(t)) => {
+                check("refused one byte below a threshold, naming it");
+                if status(r) != "refused" || smallest != Some(t) {
+                    broken.insert(broken_on(
+                        known,
+                        "refused one byte below a threshold, naming it",
+                        r,
+                        format!(
+                            "{key} {}: {}, naming {} for a threshold of {}",
+                            r["role"].as_str().unwrap_or(""),
+                            status(r),
+                            smallest.map_or_else(|| "no budget".into(), human_size),
+                            human_size(t)
+                        ),
+                    ));
+                }
+            }
+            (Some("runs"), Some(t)) => {
+                check("runs at a threshold");
+                if status(r) != "ok" {
+                    broken.insert(broken_on(
+                        known,
+                        "runs at a threshold",
+                        r,
+                        format!(
+                            "{key} {}: {} at {} ({})",
+                            r["role"].as_str().unwrap_or(""),
+                            status(r),
+                            human_size(t),
+                            r["matrix"]["threshold"].as_str().unwrap_or("?")
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
         if let (Some(h), "ok") = (r["cell"]["hash"].as_str(), status(r)) {
+            check("the same bits");
             let what = format!(
                 "{} {}",
                 r["matrix"]["graph"].as_str().unwrap_or("?"),
@@ -265,6 +325,7 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
         if let (Some(b), Some(p), Some(true)) =
             (budget, peak, r["matrix"]["budget_bound"].as_bool())
         {
+            check("the process within its budget");
             if p > b {
                 broken.insert(broken_on(
                     known,
@@ -291,23 +352,75 @@ pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
         });
     }
     for r in rows.iter().filter(|r| r["kind"] == "sweep") {
-        for v in r["sweep"]["violations"].as_array().into_iter().flatten() {
-            broken.insert(Broken {
-                guarantee: "estimates monotone in the budget",
-                detail: format!(
-                    "{} {} {}: {} ({} to {})",
-                    r["machine"]["id"].as_str().unwrap_or("?"),
-                    r["matrix"]["graph"].as_str().unwrap_or("?"),
-                    r["matrix"]["op"].as_str().unwrap_or("?"),
-                    v["what"].as_str().unwrap_or("?"),
-                    v["from"],
-                    v["to"]
-                ),
-                known: None,
-            });
+        let series = format!(
+            "{} {} {}",
+            r["machine"]["id"].as_str().unwrap_or("?"),
+            r["matrix"]["graph"].as_str().unwrap_or("?"),
+            r["matrix"]["op"].as_str().unwrap_or("?"),
+        );
+        for (guarantee, list) in [
+            ("estimates monotone in the budget", "violations"),
+            (
+                "a view's estimate never above its parent's",
+                "view_violations",
+            ),
+        ] {
+            let Some(found) = r["sweep"][list].as_array() else {
+                continue;
+            };
+            check(guarantee);
+            for v in found {
+                let view = v["view"]
+                    .as_str()
+                    .map_or_else(String::new, |v| format!("the {v}: "));
+                broken.insert(Broken {
+                    guarantee,
+                    detail: format!(
+                        "{series}: {view}{} ({} to {})",
+                        v["what"].as_str().unwrap_or("?"),
+                        v["from"],
+                        v["to"]
+                    ),
+                    known: None,
+                });
+            }
         }
     }
-    broken.into_iter().collect()
+    (checked, broken.into_iter().collect())
+}
+
+/// The cells at a threshold that ran another plan than the threshold's: the process
+/// planned with another share of its limit than the sweep's (ADR 0030, "The
+/// thresholds"). Each still checked the guarantees at that budget.
+#[must_use]
+pub fn other_plans(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .filter(|r| {
+            r["kind"] == "cell" && status(r) == "ok" && r["matrix"]["threshold_regime"].is_string()
+        })
+        .filter(|r| {
+            r["cell"]["regime"] != r["matrix"]["threshold_regime"]
+                || r["cell"]["threads"] != r["matrix"]["threshold_threads"]
+        })
+        .map(|r| {
+            format!(
+                "{} {} ({}): ran {} on {} threads, the threshold's is {} on {}",
+                cell_key(r),
+                r["role"].as_str().unwrap_or(""),
+                r["matrix"]["threshold"].as_str().unwrap_or("?"),
+                r["cell"]["regime"].as_str().unwrap_or("?"),
+                r["cell"]["threads"],
+                r["matrix"]["threshold_regime"].as_str().unwrap_or("?"),
+                r["matrix"]["threshold_threads"],
+            )
+        })
+        .collect()
+}
+
+/// Whether a row is timed: a row of a thresholds subset runs once and checks
+/// guarantees only (ADR 0030).
+fn timed(r: &Value) -> bool {
+    r["matrix"]["kind"] != "thresholds"
 }
 
 /// One row of the regret table.
@@ -338,7 +451,7 @@ pub fn regrets(rows: &[Value]) -> Vec<Regret> {
     let mut chosen_regime: BTreeMap<String, String> = BTreeMap::new();
     for r in rows
         .iter()
-        .filter(|r| r["kind"] == "cell" && status(r) == "ok")
+        .filter(|r| r["kind"] == "cell" && status(r) == "ok" && timed(r))
     {
         let (Some(role), Some(round), Some(s)) =
             (r["role"].as_str(), r["round"].as_u64(), seconds(r))
@@ -402,7 +515,7 @@ pub fn steps(rows: &[Value]) -> Vec<Step> {
     let mut series: BTreeMap<String, Points> = BTreeMap::new();
     for r in rows
         .iter()
-        .filter(|r| r["kind"] == "cell" && r["role"] == "chosen" && status(r) == "ok")
+        .filter(|r| r["kind"] == "cell" && r["role"] == "chosen" && status(r) == "ok" && timed(r))
     {
         let (Some(b), Some(s)) = (r["cell"]["budget_bytes"].as_u64(), seconds(r)) else {
             continue;
@@ -540,6 +653,10 @@ fn page_cache(records: &[&Value]) -> String {
     }
 }
 
+fn cells_checked(rows: &[Value]) -> usize {
+    rows.iter().filter(|r| r["kind"] == "cell").count()
+}
+
 fn opt_size(v: &Value) -> String {
     v.as_u64().map_or_else(|| "-".into(), human_size)
 }
@@ -575,7 +692,7 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\n| cell | role | status | regime | threads | budget | estimate | ledger peak | error | process peak | read |\n|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|"
+        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\n| cell | role | threshold | status | regime | threads | budget | estimate | ledger peak | error | process peak | read |\n|---|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|"
     );
     let mut cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
     cells.sort_by_key(|r| {
@@ -592,9 +709,17 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
         let (peak_kind, peak) = process_peak(r);
         let _ = writeln!(
             out,
-            "| {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} {} | {} |",
+            "| {} | {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} {} | {} |",
             cell_key(r),
             r["role"].as_str().unwrap_or(""),
+            match (
+                r["matrix"]["threshold"].as_str(),
+                r["matrix"]["expect"].as_str()
+            ) {
+                (Some(t), Some("refused")) => format!("one byte below: {t}"),
+                (Some(t), _) => t.to_owned(),
+                _ => "-".into(),
+            },
             c["regime"].as_str().unwrap_or("-"),
             c["threads"],
             opt_size(&c["budget_bytes"]),
@@ -606,16 +731,50 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
             opt_size(&c["read"]["bytes"]),
         );
     }
-    let broken = guarantees(rows, known);
-    let _ = writeln!(out, "\n## Guarantees\n");
-    let checked = rows.iter().filter(|r| r["kind"] == "cell").count();
+    let (checked, broken) = verdict(rows, known);
     let sweeps = rows.iter().filter(|r| r["kind"] == "sweep").count();
     let _ = writeln!(
         out,
-        "{checked} cell rows and {sweeps} sweeps checked; {} broken, {} of them known.\n",
+        "\n## Guarantees\n\n{} cell rows and {sweeps} sweeps checked; {} broken, {} of them known.\n\n| guarantee | checked | broken | known |\n|---|--:|--:|--:|",
+        cells_checked(rows),
         broken.len(),
         broken.iter().filter(|b| b.known.is_some()).count()
     );
+    for (guarantee, n) in &checked {
+        let of = broken.iter().filter(|b| b.guarantee == *guarantee);
+        let _ = writeln!(
+            out,
+            "| {guarantee} | {n} | {} | {} |",
+            of.clone().count(),
+            of.filter(|b| b.known.is_some()).count()
+        );
+    }
+    let at = rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && r["matrix"]["threshold_regime"].is_string())
+        .count();
+    let other = other_plans(rows);
+    let skipped: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "skipped").collect();
+    let _ = writeln!(
+        out,
+        "\n{} of {at} cells at a threshold ran another plan than the threshold's; {} cells were not run, above the run's limit.\n",
+        other.len(),
+        skipped.len()
+    );
+    for o in &other {
+        let _ = writeln!(out, "- another plan: {o}");
+    }
+    for r in &skipped {
+        let _ = writeln!(
+            out,
+            "- not run: {} {} ({}): {}",
+            cell_key(r),
+            r["role"].as_str().unwrap_or(""),
+            r["matrix"]["threshold"].as_str().unwrap_or("?"),
+            r["why"].as_str().unwrap_or("?")
+        );
+    }
+    let _ = writeln!(out);
     for b in &broken {
         let known = b
             .known

@@ -6,8 +6,10 @@
     python3 -I tools/matrix.py laptop          # build, fetch, ingest, run `runner`, report
 
 For each graph and operation of the subset it asks `everygraph-bench matrix sweep`
-where the budgets are, then runs each cell in a process of its own with
-`everygraph-bench matrix cell`, and writes one JSON row per process. The process's
+where the planner's thresholds are, then runs each cell in a process of its own with
+`everygraph-bench matrix cell`, and writes one JSON row per process: once per cell at
+the thresholds for a `thresholds` subset (the guarantees), on a grid of budgets in
+rounds for the others (the timing). The process's
 peak is the operating system's: on Linux, where `systemd-run --user` works, the cgroup's
 `memory.peak` and its anonymous part under `MemoryMax` = the budget (through
 `everygraph-bench measure`, as the harness runs it); elsewhere the peak resident memory
@@ -417,8 +419,9 @@ class Runner:
         for shape_name in self.args.shapes or subset["shapes"]:
             shape = self.shapes[shape_name]
             self.machine = machine(shape_name)
+            only = subset.get("shape_graphs", {}).get(shape_name)
             for name in subset["graphs"]:
-                if self.args.only and name not in self.args.only:
+                if (self.args.only and name not in self.args.only) or (only is not None and name not in only):
                     continue
                 path = self.graph(name)
                 if path is None:
@@ -427,25 +430,78 @@ class Runner:
                                 "machine": self.machine})
                     continue
                 for op in subset["ops"]:
-                    for threads in subset["threads"]:
-                        self.series(subset, shape, name, path, op, threads)
+                    if subset.get("kind") == "thresholds":
+                        self.thresholds(subset, shape, name, path, op)
+                    else:
+                        for threads in subset["threads"]:
+                            self.grid(subset, shape, name, path, op, threads)
 
-    def series(self, subset: dict, shape: dict, name: str, path: Path, op: str, threads: str) -> None:
-        cap = shape.get("threads")
-        if threads != "default":
-            cap = min(int(threads), cap or int(threads))
-        family = self.registry.get(name, {}).get("family")
-        base = {"subset": subset["name"], "shape": shape["name"], "graph": name, "family": family, "op": op,
-                "threads": threads, "read": "slow" if shape.get("read_rate") else "plan"}
-        sweep_argv = [str(BENCH), "matrix", "sweep", str(path), "--op", op] + (["--threads", str(cap)] if cap else [])
-        sweep = self.execute(sweep_argv, self.limit, shape)
+    def base(self, subset: dict, shape: dict, name: str, op: str, threads: str) -> dict:
+        return {"subset": subset["name"], "kind": subset.get("kind", "grid"), "shape": shape["name"], "graph": name,
+                "family": self.registry.get(name, {}).get("family"), "op": op, "threads": threads,
+                "read": "slow" if shape.get("read_rate") else "plan"}
+
+    def sweep(self, base: dict, shape: dict, path: Path, op: str, cap: int | None) -> dict | None:
+        """The sweep of one series, written as a row; None when it names no smallest budget.
+        Under scopes it plans each budget as the cell's process sees it, limited to it."""
+        argv = [str(BENCH), "matrix", "sweep", str(path), "--op", op] + (["--threads", str(cap)] if cap else [])
+        if self.scoped:
+            argv += ["--limited", str(self.args.slack)]
+        sweep = self.execute(argv, self.limit, shape)
         self.write({"kind": "sweep", "matrix": base, "machine": self.machine, "sweep": sweep.get("output"),
                     "process": strip(sweep)})
         s = sweep.get("output") or {}
         if "smallest_bytes" not in s:
-            say(f"{name} {op}: no sweep ({sweep.get('error') or s.get('refusal')})")
+            say(f"{base['graph']} {op}: no sweep ({sweep.get('error') or s.get('refusal')})")
+            return None
+        return s
+
+    def ceiling(self, shape: dict) -> int:
+        return min(self.limit, size(shape.get("memory", self.limit)))
+
+    def thresholds(self, subset: dict, shape: dict, name: str, path: Path, op: str) -> None:
+        """One run at each threshold of the sweep of the subset's first thread count, one
+        byte below each smallest budget (a refusal), and each other thread count once, at
+        the largest threshold of the first (bench/README.md, "The validation matrix")."""
+        first, *others = subset["threads"]
+        cap = thread_cap(shape, first)
+        base = self.base(subset, shape, name, op, first)
+        s = self.sweep(base, shape, path, op, cap)
+        if s is None:
             return
-        ceiling = min(self.limit, size(shape.get("memory", self.limit)))
+        ceiling = self.ceiling(shape)
+        cells = [(t["bytes"] - 1, t, "refused") for t in s["thresholds"] if t["below"]]
+        cells += [(t["bytes"], t, "runs") for t in s["thresholds"] if t["at"]]
+        say(f"{self.machine['shape']} {name} {op} t={first}: {len(cells)} threshold cells")
+        for budget, t, expect in cells:
+            check = {"threshold": t["name"], "threshold_bytes": t["bytes"], "expect": expect}
+            if expect == "runs":
+                check.update(threshold_regime=t["regime"], threshold_threads=t["threads"])
+            if budget > ceiling:
+                # A run whose limit is below a threshold does not check it: the report
+                # counts it, so that such a run does not look complete.
+                self.write({"kind": "skipped", "role": t["role"], "machine": self.machine,
+                            "matrix": {**base, "budget": str(budget), **check},
+                            "why": f"above the run's limit of {ceiling} bytes"})
+                continue
+            self.cell(base, shape, path, op, cap, budget, t["role"], 1, 1, check)
+        top = max((b for b, t, e in cells if e == "runs" and t["role"] == "chosen" and b <= ceiling), default=None)
+        for threads in others if top else []:
+            check = {"threshold": f"the largest of threads {first}", "threshold_bytes": top, "expect": "runs"}
+            self.cell(self.base(subset, shape, name, op, threads), shape, path, op, thread_cap(shape, threads),
+                      top, "chosen", 1, 1, check)
+        if subset.get("default"):
+            self.default_cell(subset, shape, base, path, op, cap, 1)
+
+    def grid(self, subset: dict, shape: dict, name: str, path: Path, op: str, threads: str) -> None:
+        """Every measured budget of the sweep, each plan in `rounds` rounds of alternating
+        order: the regret and the steps."""
+        cap = thread_cap(shape, threads)
+        base = self.base(subset, shape, name, op, threads)
+        s = self.sweep(base, shape, path, op, cap)
+        if s is None:
+            return
+        ceiling = self.ceiling(shape)
         measured = budgets(s, subset["budgets"], ceiling)
         fixed = [b for b in map(size, subset.get("fixed", [])) if b <= ceiling and b not in measured]
         say(f"{self.machine['shape']} {name} {op} t={threads}: {len(measured)} measured budgets, {len(fixed)} fixed")
@@ -456,7 +512,7 @@ class Runner:
         for b in fixed:
             self.rounds(subset, shape, base, path, op, cap, b, ["chosen"])
         if subset.get("default"):
-            self.default_cell(subset, shape, base, path, op, cap)
+            self.default_cell(subset, shape, base, path, op, cap, subset["repetitions"])
 
     def cell_argv(self, path: Path, op: str, cap: int | None, budget: int | None, regime: str | None,
                   shape: dict, reps: int) -> list[str]:
@@ -471,6 +527,18 @@ class Runner:
             argv += ["--read-rate", str(shape["read_rate"])]
         return argv
 
+    def cell(self, base, shape, path, op, cap, budget, role, round_, reps, check=None) -> dict | None:
+        """Runs one cell in a process of its own under its budget, writes its row and
+        returns its record."""
+        regime = role.split(":", 1)[1] if ":" in role else None
+        p = self.execute(self.cell_argv(path, op, cap, budget, regime, shape, reps), budget, shape)
+        cell = p.pop("output")
+        self.write({"kind": "cell", "role": role, "round": round_, "machine": self.machine,
+                    "matrix": {**base, "budget": str(budget), "budget_bound": True,
+                               "slack_bytes": self.args.slack if self.scoped else None, **(check or {})},
+                    "cell": cell, "process": p})
+        return cell
+
     def rounds(self, subset, shape, base, path, op, cap, budget, roles) -> None:
         order = list(roles)
         for r in range(1, subset["rounds"] + 1):
@@ -479,20 +547,13 @@ class Runner:
             else:
                 order.reverse()
             for role in order:
-                regime = role.split(":", 1)[1] if ":" in role else None
-                argv = self.cell_argv(path, op, cap, budget, regime, shape, subset["repetitions"])
-                p = self.execute(argv, budget, shape)
-                cell = p.pop("output")
-                self.write({"kind": "cell", "role": role, "round": r, "machine": self.machine,
-                            "matrix": {**base, "budget": str(budget), "budget_bound": True,
-                                       "slack_bytes": self.args.slack if self.scoped else None},
-                            "cell": cell, "process": p})
+                cell = self.cell(base, shape, path, op, cap, budget, role, r, subset["repetitions"])
                 if role == "chosen" and (cell or {}).get("status") == "refused":
                     return  # a refusal is the same in every round
 
-    def default_cell(self, subset, shape, base, path, op, cap) -> None:
+    def default_cell(self, subset, shape, base, path, op, cap, reps) -> None:
         held = int(subset["default"] * self.limit)
-        argv = self.cell_argv(path, op, cap, None, None, shape, subset["repetitions"])
+        argv = self.cell_argv(path, op, cap, None, None, shape, reps)
         holder = [sys.executable, "-I", str(Path(__file__).resolve()), "hold", str(held), "--", *argv]
         p = self.execute(holder, self.limit, shape)
         inner = p.get("output") or {}
@@ -515,17 +576,22 @@ def strip(p: dict) -> dict:
     return {k: v for k, v in p.items() if k != "output"}
 
 
+def thread_cap(shape: dict, threads: str) -> int | None:
+    """The most threads of a cell: the shape's cap, and a thread count below it."""
+    cap = shape.get("threads")
+    return cap if threads == "default" else min(int(threads), cap or int(threads))
+
+
 def budgets(sweep: dict, count: int, ceiling: int) -> list[int]:
-    """The measured budgets: one byte below the smallest (a refusal), the smallest, both
-    sides of every switch of regime, the in-memory need and twice it, then points evenly
-    spaced in ratio between the smallest and the top until `count` of them run."""
+    """The measured budgets of a grid: one byte below the smallest (a refusal), the
+    chosen plan's thresholds (its smallest budget, its changes of regime on the fewest and
+    the most threads), the in-memory need and twice it, then points evenly spaced in
+    ratio between the smallest and the top until `count` of them run."""
     smallest = sweep["smallest_bytes"]
     need = sweep.get("in_memory_bytes")
     top = min(2 * need if need else ceiling, ceiling)
     picked = {smallest - 1, smallest, top}
-    for s in sweep.get("switches", []):
-        if s["from"]["regime"] != s["to"]["regime"]:
-            picked |= {s["below"], s["above"]}
+    picked |= {t["bytes"] for t in sweep.get("thresholds", []) if t["role"] == "chosen"}
     if need:
         picked.add(need)
     picked = {b for b in picked if 0 < b <= ceiling}
