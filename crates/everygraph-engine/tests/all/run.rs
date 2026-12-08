@@ -602,7 +602,8 @@ fn nulls_are_a_validity_in_memory_and_on_disk() {
 
     // More rows than one read of a validity: a column all null keeps its nulls.
     let n = 5_000;
-    let (offsets, targets) = (vec![0_u64; n as usize + 1], Vec::<u32>::new());
+    let offsets: Vec<u64> = std::iter::repeat_n(0, n as usize + 1).collect();
+    let targets = Vec::<u32>::new();
     let csr = Raw::new(&offsets, &targets).unwrap();
     let table = computed(&mixed, &csr, n).unwrap();
     let expected = rows_of(&table);

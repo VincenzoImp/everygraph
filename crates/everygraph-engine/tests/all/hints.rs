@@ -295,7 +295,7 @@ fn the_most_levels_of_a_whole_search_are_kept() {
         [("source", Arg::Node(0)), ("direction", Arg::Choice("in"))],
     )
     .unwrap();
-    let (file, _) = kept(&g, &[inward.clone()]);
+    let (file, _) = kept(&g, std::slice::from_ref(&inward));
     assert_eq!(
         Hints::of(&file, false, n).unwrap().levels,
         Some(Hint {
