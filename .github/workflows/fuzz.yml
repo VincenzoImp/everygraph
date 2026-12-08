@@ -107,7 +107,9 @@ jobs:
           set -euo pipefail
           # The entries of earlier nights that dev does not have yet.
           if git fetch -q origin "$BRANCH"; then
-            git checkout FETCH_HEAD -- crates/*/fuzz/corpus
+            # A git pathspec, not a shell glob: it matches the corpora the branch has, so a
+            # crate whose fuzz corpus the branch does not have yet is not an error.
+            git checkout FETCH_HEAD -- 'crates/*/fuzz/corpus/*'
           fi
           # Each artifact holds CRATE/fuzz/corpus/TARGET (the path after the wildcard of
           # crates/*/...); file names are content hashes, so a new name is a new input.
