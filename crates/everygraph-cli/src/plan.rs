@@ -10,16 +10,16 @@ use std::path::{Path, PathBuf};
 
 use everygraph_core::{ByteSource, Storage};
 use everygraph_engine::planner::{self, BuildPlan, BuildSite, Origin, Request};
+use everygraph_host::build;
 use everygraph_host::message::PythonCall;
 use everygraph_host::render::{Event, Input, Surface, render};
-use everygraph_host::{budget, build};
 use everygraph_ingest::build::{BuildOptions, DirectedFrom, GraphOptions, Sample};
 use everygraph_ingest::text::TextReader;
 use serde_json::Value;
 
 use crate::failure::{self, Failure};
 use crate::ingest::Args;
-use crate::machine::Machine;
+use crate::machine::{Machine, UNKNOWN_FREE_BUDGET};
 use crate::render::{Style, WIDTH};
 
 /// The plan of one ingest.
@@ -60,7 +60,7 @@ impl IngestPlan {
             // Where the system reports no memory figure, the least of a build is not a
             // budget it is known to work in before its cut: the command line keeps its
             // own default there (`f1-08-cli-planner`).
-            (None, None) => Some((budget::UNKNOWN_FREE_BUDGET, Origin::Default)),
+            (None, None) => Some((UNKNOWN_FREE_BUDGET, Origin::Default)),
             (None, Some(_)) => None,
         };
         let request = Request {
@@ -190,7 +190,7 @@ mod tests {
 
         use super::IngestPlan;
         use crate::args::{Command, parse};
-        use everygraph_host::budget::UNKNOWN_FREE_BUDGET;
+        use crate::machine::UNKNOWN_FREE_BUDGET;
 
         let text: Vec<u8> = (0..3_000_u64)
             .flat_map(|i| format!("{i} {}\n", i + 1).into_bytes())

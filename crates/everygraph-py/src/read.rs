@@ -489,8 +489,8 @@ fn make(
         )])));
     }
     let root = match (&run.temp_dir, &opened.target) {
-        (Some(dir), _) => dir.clone(),
-        (None, Target::File(out)) => build::directory(out).to_path_buf(),
+        (temp_dir, Target::File(out)) => build::scratch_root(temp_dir.as_deref(), out),
+        (Some(dir), Target::Memory) => dir.clone(),
         // Not a shared directory: another user could name the job's scratch there.
         (None, Target::Memory) => native::user_root()
             .map_err(|e| Fail::Os(e, std::env::temp_dir().display().to_string()))?,
