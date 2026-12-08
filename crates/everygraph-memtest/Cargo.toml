@@ -26,6 +26,10 @@ everygraph-kernels = { path = "../everygraph-kernels" }
 # Bytes in memory read as a file is read (`faults::Faulty` lends no slice).
 everygraph-io = { path = "../everygraph-io", features = ["faults"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# `posix_fadvise(DONTNEED)`: a file out of the page cache before a cold read.
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+
 # One test each, on the main thread (`harness`).
 [[test]]
 name = "counting"
