@@ -5,13 +5,10 @@ absolute paths (`/home/tux/graphlab`), lab-only build flags (`target-cpu=native`
 tested options and `unsafe` shared-memory code that has not been through Miri or
 ThreadSanitizer.
 
-**What stays.** A lab directory stays while a benchmark spec or a tool builds or runs its
-code. It is frozen: it is not extended, and bugs in it are not fixed. When nothing runs it
-any more, it is deleted, and every citation of its files names the last commit that holds
-them, in git's revision syntax: `9f0476a5d069:lab/<dir>/<file>`
-(`git show 9f0476a5d069:lab/<dir>/<file>`). Code deleted earlier is cited at
-`79446ebc88b2`. `docs/tools/check_adrs.py` checks that each such path in an ADR exists at
-its commit.
+**What stays** is the rule of `CONTRIBUTING.md`, "Nothing unused". The directories
+deleted last are cited at `9f0476a5d069` (`9f0476a5d069:lab/<dir>/<file>`), those deleted
+earlier at `79446ebc88b2`. `docs/tools/check_adrs.py` checks that each such path in an
+ADR exists at its commit.
 
 | Directory | Question | Record | Run by |
 |---|---|---|---|

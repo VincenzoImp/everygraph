@@ -139,9 +139,11 @@ echo '{"i-open": 9007, "i-done": 9008}' >plan/published.json
 printf -- '- [x] met\n- [ ] not met\n' >plan/issues/i-open.md
 printf -- '- [x] met\n' >plan/issues/i-done.md
 git add plan; git commit -q -m plan; git push -q origin dev
-git push -q origin a:refs/pull/41/head b:refs/pull/42/head
+git push -q origin a:refs/pull/41/head b:refs/pull/42/head d:refs/pull/9043/head
 echo 'Closes #9007' >"$tmp/pr/body-41"
 printf 'Some text.\n\nCloses #9008\n' >"$tmp/pr/body-42"
+# shellcheck disable=SC2016  # the backquotes are Markdown
+printf 'Part of #9007\n\n- [x] met, test `a::b`\n- [ ] not met\n  - [X] a sub-box, `c`\n' >"$tmp/pr/body-9043"
 cat >"$tmp/pr/gh" <<'STUB'
 #!/bin/sh
 case "$1 $2" in
@@ -153,10 +155,15 @@ esac
 STUB
 chmod +x "$tmp/pr/gh"
 : >"$runs"
-out=$(PATH=$tmp/pr:$PATH PRS=$tmp/pr tools/merge.sh --dry-run 41 42 2>&1 || true)
-expect "a pull request that closes an issue with an open box is refused" "merge: tested 42 refused 41" \
+out=$(PATH=$tmp/pr:$PATH PRS=$tmp/pr tools/merge.sh --dry-run 41 42 9043 2>&1 || true)
+expect "a pull request that closes an issue with an open box is refused" "merge: tested 42 9043 refused 41" \
   "$(last <<<"$out")"
 expect "and says which" 1 "$(grep -c 'refused #41: it closes an issue with open boxes: #9007 (i-open: 1 open)' <<<"$out")"
+# For a pull request that is part of an issue, the boxes its body ticks (#429, M6).
+expect "the boxes that a part of an issue ticks are listed for the record step" \
+  "[merge] #9043 is Part of #9007; the boxes its body ticks:|- [x] met, test \`a::b\`|  - [X] a sub-box, \`c\`" \
+  "$(grep -A2 '^\[merge\] #9043 is' <<<"$out" | paste -sd'|')"
+expect "and only for such a pull request" 1 "$(grep -c 'the boxes its body ticks' <<<"$out")"
 
 out=$(flock "$(git rev-parse --git-common-dir)/everygraph-merge.lock" tools/merge.sh --dry-run --head a 2>/dev/null || true)
 expect "a second run is refused while one holds the lock" "merge: busy" "$out"

@@ -36,6 +36,8 @@
 #   merge: merged N... | merge: tested N... (dry run)    then any of
 #   red N log=PATH | conflict N... | refused N...
 #   merge: nothing | merge: busy | merge: moved | merge: mismatch ... log=PATH
+# Before it, for each pull request merged (tested in a dry run) that says `Part of #N`, the
+# boxes its body ticks, for the record step to tick in the issue's file (CLAUDE.md § 2).
 # Status 0 when every pull request asked for was merged (tested in a dry run).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -117,7 +119,7 @@ elif [ "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)" != "$
   echo "merge: refused: $wt is not a worktree of $root"; exit 2
 fi
 
-declare -A sha title body branch
+declare -A sha title body branch met
 labels=() refused=() conflicts=() reds=() accepted=() applied=()
 declare -A redlog
 owner=""
@@ -146,6 +148,10 @@ for it in "${items[@]}"; do
   branch[$it]=$(jq -r .headRefName <<<"$json")
   keywords=$(jq -r .body <<<"$json" | closing_keywords)
   body[$it]=$keywords
+  if parts=$(grep -ioE '^part of #[0-9]+' <<<"$keywords"); then
+    met[$it]="#$it is $(paste -sd, <<<"$parts"); the boxes its body ticks:"$'\n'
+    met[$it]+=$(jq -r .body <<<"$json" | grep -E '^[[:space:]]*- \[[xX]\] ' | cut -c1-200 || echo "  none")
+  fi
   # An issue closes only when its file has no open box: each box is met (ticked, with its
   # evidence, in a plan commit before the merge) or moved to an open issue. Otherwise the
   # pull request says `Part of #N`.
@@ -239,7 +245,12 @@ for l in "${reds[@]}"; do rest+=" red $l log=${redlog[$l]}"; done
 [ ${#refused[@]} = 0 ] || rest+=" refused ${refused[*]}"
 status=0; [ -z "$rest" ] || status=1
 if [ ${#accepted[@]} = 0 ]; then echo "merge:${rest:- nothing}"; exit 1; fi
-if [ $dry = 1 ]; then echo "merge: tested ${accepted[*]}$rest"; exit $status; fi
+# The boxes that the pull requests in $@ tick for the issues they are part of.
+show_met() {
+  local l
+  for l in "$@"; do [ -z "${met[$l]:-}" ] || say "${met[$l]}"; done
+}
+if [ $dry = 1 ]; then show_met "${accepted[@]}"; echo "merge: tested ${accepted[*]}$rest"; exit $status; fi
 
 git fetch -q origin dev
 if [ "$(git rev-parse origin/dev)" != "$tip" ]; then
@@ -275,7 +286,9 @@ if [ "$(git rev-parse "origin/dev^{tree}")" != "$expected" ]; then
   say "the tree of origin/dev is not the tested tree; the gate runs on origin/dev"
   tip=$(git rev-parse origin/dev); apply
   verdict=green; run_gate || verdict=red
+  show_met "${merged[@]}"
   echo "merge: mismatch merged ${merged[*]} gate=$verdict log=$last_log"; exit 3
 fi
+show_met "${merged[@]}"
 echo "merge: merged ${merged[*]}$rest"
 exit $status

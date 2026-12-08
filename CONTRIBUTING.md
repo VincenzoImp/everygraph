@@ -4,7 +4,8 @@ Issues and pull requests are welcome. In short:
 
 1. Before larger work, find the issue for it or open one. The planned work is a set of
    issue files under `plan/issues/`, published as GitHub issues.
-2. One pull request per issue. Run `tools/gate.sh fast` before you push ("Checks").
+2. One pull request per lane: the work of one or more issues on the same crates
+   (`docs/WORKER.md` § 7). Run `tools/gate.sh fast` before you push ("Checks").
 
 What the project asks of every change:
 
@@ -143,8 +144,10 @@ its reason in a comment beside it.
 public item whose only caller is a test, no second copy of a helper (move it to the crate
 both callers depend on), no old implementation beside its replacement, and no branch,
 scratch directory or prototype once the product has the feature. Each crate states what
-it owns in its crate docs. A `lab/` prototype is frozen once its production counterpart
-lands, and deleted once no document cites it and no benchmark runs it. The repository
+it owns in its crate docs. A `lab/` directory stays only while a benchmark spec or a tool
+builds or runs its code, and it is frozen: not extended, its bugs not fixed. Then it is
+deleted, and evidence from it is cited as `COMMIT:path`, the last commit that holds the
+file (`git show COMMIT:path`). The repository
 names no host path: tools and documents use the variables of `.env.local.example`
 (`tools/check_host_paths.py`). There is no line
 limit: the question is whether each piece serves a needed feature in its simplest form.
@@ -154,7 +157,11 @@ Prefer a property, an oracle comparison or a metamorphic relation, run on small 
 several families (a path, a star, a grid, a random and a skewed graph, with duplicates,
 self-loops and isolated nodes). Mutation testing makes tests stronger, not more numerous:
 a test that no mutant can make fail is rewritten or removed. A writer's tests open its own
-output with the strictest reader (`verify --deep`). Tests of public behaviour go in the
+output with the strictest reader (`verify --deep`). A planner bound that drops is tested
+against the run's reservation, stage by stage, on a graph larger than the block slack. A
+golden transcript or an expected text comes from inputs that do not depend on the
+platform (read mode, page size, thread count, the system's error texts). Tests of public
+behaviour go in the
 crate's `tests/` directory; a source file keeps a `#[cfg(test)] mod tests` only for its
 private items; shared helpers live once.
 
@@ -170,7 +177,8 @@ private items; shared helpers live once.
 **Performance changes: the paired-round gate.** A claim that a change is faster or
 slower comes from A and B run in paired, interleaved rounds inside one harness run, with
 one of three verdicts: faster, slower, or no detectable change (`run --interleave
---compare-by`, `bench/README.md` "The regression gate"; `gate.yml` nightly, `dev` against `main`). Never compare against a stored
+--compare-by`, `bench/README.md` "The regression gate"; `gate.yml` nightly, `dev` against
+the last commit it passed). Never compare against a stored
 number from another day. `docs/WORKER.md` § 1 says which numbers are official.
 
 **The validation-matrix rule.** No default, constant or threshold rests on a few graphs

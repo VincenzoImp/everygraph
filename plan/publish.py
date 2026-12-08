@@ -13,6 +13,9 @@ starts with a front matter block:
     labels: area:storage, type:feature, P0
     ---
     <markdown body>
+The validation, which --dry-run runs alone: every label and milestone is known, titles are
+unique, every '{{#slug}}' names a file, and no open issue but a milestone close waits
+("**Depends on**") on an open issue of a lower priority.
 Files are published in filename order, so issue numbers follow the plan order. A '{{#slug}}'
 placeholder in a body is replaced with the issue number of the file whose name is slug
 (two passes: create everything, then patch bodies that contain references).
@@ -85,6 +88,25 @@ slugs = {i["slug"] for i in issues}
 for i in issues:
     for ref in re.findall(r"\{\{#([^}]+)\}\}", i["body"]):
         assert ref in slugs, f"{i['slug']}: unknown reference {ref}"
+# A priority never waits on a lower one (labels.json: no P0 issue waits for a P1). An
+# issue is open while its file has an open box: a closed issue has none (checked below).
+# The dependencies are those of plan/next.py: the "**Depends on**" and "**Blocked by" lines.
+# A milestone close waits on its whole milestone by design, so it is not checked.
+by_slug = {i["slug"]: i for i in issues}
+rank = lambda i: next((p for p in ("P0", "P1", "P2") if p in i["labels"]), "P9")  # noqa: E731
+inversions = []
+for i in issues:
+    if "type:epic" in i["labels"] or i["slug"].endswith("-close") or "- [ ]" not in i["body"]:
+        continue
+    for line in i["body"].splitlines():
+        if line.startswith(("**Depends on**", "**Blocked by")):
+            for ref in re.findall(r"\{\{#([^}]+)\}\}", line):
+                d = by_slug[ref]
+                if "- [ ]" in d["body"] and rank(d) > rank(i):
+                    inversions.append(f"  {i['slug']} ({rank(i)}) waits on {ref} ({rank(d)})")
+if inversions:
+    raise SystemExit("an open issue waits on one of a lower priority: raise the blocker's priority, "
+                     "or lower the waiting issue's, or drop the dependency:\n" + "\n".join(inversions))
 print(f"{len(issues)} issues, {len(milestones)} milestones, {len(labels)} labels validated")
 if dry:
     for m in milestones:

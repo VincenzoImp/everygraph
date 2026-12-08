@@ -21,8 +21,8 @@ page says how.
 | Daily, queue | `mutants diff last`; the oracle's seeded half; the nightly sizes after a memory, planner or ingest merge | Host |
 | Each push to `dev` | Lint, tests, the three platforms; Miri and TSan when an `unsafe` module changes | GitHub |
 | Nightly | Fuzz 1 h a target; the determinism grid; the no-OOM sizes; the performance gate | GitHub |
-| Weekly | Matrix `validation` on `host`; `gate.sh full --miri`; the tests at tier `release`; the matrix's runner subset; every CI job; the fuzz canary and the Miri corpus | Host, then GitHub |
-| Milestone close | The matrix on every shape; whole-crate mutants of core, io, format, ingest, engine; coverage once; the baseline; the dogfood pass | Host |
+| Weekly | Matrix `validation` on `host`; the tests at tier `release`; the matrix's runner subset; every CI job, Miri and TSan included; the fuzz canary and the Miri corpus | Host, then GitHub |
+| Milestone close | The steps of `CLAUDE.md` § 10 | Host |
 | Release | Everything on the tag; the double build; the wheels | GitHub |
 
 - **Every push.** `tools/gate.sh fast`: format, lints, the Windows-target clippy, the
@@ -58,17 +58,12 @@ page says how.
   `determinism.yml`: the full grid and Miri over many schedules; `ci.yml`: the no-OOM
   nightly sizes, the performance gate (`gate.yml`: paired rounds of `dev` against the
   last commit it passed, so that no batch goes ungated), and every job when `dev`'s commit has no passing push run (else lint only).
-- **Weekly.** On this host, in the queue: `matrix validation --shapes host --limit 32G`,
-  `gate full --miri` and `tier release` (the workspace's tests at their largest sizes). On GitHub: every job of `ci.yml`, Miri and TSan included;
-  `matrix.yml`, the validation matrix's runner subset; `fuzz.yml`'s canary and the Miri
-  run on the `adjacency` corpus.
-- **Milestone close** (the steps of `CLAUDE.md` § 10). The validation matrix on every
-  shape: its `validation` subset on this host, its `runner` subset on the runners; every
-  mutant of core, io, format, ingest and engine (the kernels, community and query crates
-  are the oracle's, "Mutation testing"); line coverage per crate once, for the report (`cargo llvm-cov
-  nextest --profile coverage`); the baseline (`tools/baseline.sh`); the dogfood pass. The
-  `timing` subset of the matrix and the official runs (`docs/WORKER.md` § 2) go to the
-  measurement window, on an idle host, never at a close.
+- **Weekly.** On this host, in the queue: `matrix validation --shapes host --limit 32G`
+  and `tier release` (the workspace's tests at their largest sizes). On GitHub: every job
+  of `ci.yml`, Miri and TSan included, which runs every step of `tools/gate.sh full
+  --miri` (`tools/gate.sh list` names each step's job); `matrix.yml`, the validation
+  matrix's runner subset; `fuzz.yml`'s canary and the Miri run on the `adjacency` corpus.
+- **Milestone close.** The steps of `CLAUDE.md` § 10.
 - **Release.** Everything on the tagged commit, the validation matrix's `validation`
   subset, the double-build check (`reproducible.yml`) and the wheels. The release
   workflow is not built yet (`plan/issues/m8-08-release.md`).
@@ -105,15 +100,15 @@ week of its merge, not at the milestone close. The coordinator queues at each ti
   (every one for the planner or memory accounting), and `--only GRAPH…` when the change
   concerns one kind of graph (weighted, directed). One queued job covers every merge
   before it starts: no second one is queued while one waits.
-- `gate full --miri` and `tier release`, weekly.
-- At a milestone close, `mutants crate` of core, io, format, ingest and engine, in shards.
+- `tier release`, weekly.
+- At a milestone close, the jobs of `CLAUDE.md` § 10, steps 7 and 8.
 
 Fuzzing is not queued: `fuzz.yml` fuzzes every target an hour a night. The job `fuzz`
 stays only to reproduce a find of that run.
 
 A missed mutant or a broken guarantee fails its job and becomes a box that day (a broken
 guarantee is a correctness box, `CLAUDE.md` § 2). The matrix rows stay under the queue's
-`matrix/`; a milestone close commits its run under `bench/results/matrix/`. A matrix job
+`matrix/`. A matrix job
 runs on the half of the cores of the class `long`, so the shape `host` has that half's
 threads there.
 
@@ -251,11 +246,9 @@ What is mutated:
   core's `memory` module). Diff-only mutants keep a run to the changed code, most of them
   useful (Petrović et al., TSE'21). No hosted workflow runs mutants: a runner takes 2 to 3
   times as long, and the same mutants run here.
-- **At each milestone close**, every mutant of core, io, format, ingest and engine
-  (`tools/mutants.sh crate CRATE`, one run at a time, in shards for the large crates), on
-  the baseline commit and on the closing commit. The report lists the missed mutants per
-  crate, each killed by a new test or explained. The kernels, community and query crates
-  get no whole-crate run: their faults are mostly the changed algorithms and overflows
+- **At each milestone close**, the whole-crate runs of `CLAUDE.md` § 10, step 8
+  (`tools/mutants.sh crate CRATE`). The kernels, community and query crates get no
+  whole-crate run: their faults are mostly the changed algorithms and overflows
   that no mutant stands for, and the oracle checks them (its corpus at each merge that
   reaches them, its seeded bugs daily).
 - **Capacity arithmetic is kept.** cargo-mutants skips the arguments of `with_capacity`

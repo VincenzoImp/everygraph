@@ -53,21 +53,3 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 - REPORT § 10: multi-socket servers for a day, a run script on the owner's laptop, a slow
   drive, the colour rule of the map (preview first), RAPL access, a second release-rights
   holder (D-20).
-
-## Lessons that still change behaviour
-
-- A planner bound that drops is checked against the run's reservation, stage by stage, on
-  a graph larger than the block slack.
-- A golden transcript or a test text written on Linux can hold figures of the platform
-  (read mode, page size, thread count, the system's error texts): write it from inputs
-  that do not depend on the platform.
-- Cite items in issues by name, not by line number.
-- `cmd | grep -q` under `pipefail` can be false on a large output (SIGPIPE): read the
-  whole output, or test the status of `grep` alone.
-- A process killed for memory inside a `systemd-run --scope` stops the whole scope unless
-  it runs with `-p OOMPolicy=continue`.
-- Resume after a usage limit in two waves: the critical path and reviews first.
-- A window script of official suites waits for the load to fall between suites.
-- Screen trademark registers before proposing a name; measure palettes and contrast and
-  the configuration that ships; use the owner's OpenAlex key from
-  `~/.config/openalex/key`.
