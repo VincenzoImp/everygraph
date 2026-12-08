@@ -600,7 +600,7 @@ fn call_on<S: everygraph_kernels::operation::KernelSource>(
     })
 }
 
-/// The `communities` operation through its registry entry (#429), on the lists the
+/// The `communities` operation through its registry entry, on the lists the
 /// engine gives it: the undirected projection with its kept loops, and the summed
 /// weight of each entry when it counts edges. Leiden's partition is not unique, so
 /// what is exact is checked: one community per node, numbered by its smallest node,

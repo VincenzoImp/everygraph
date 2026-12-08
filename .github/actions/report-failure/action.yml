@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# A failed scheduled or hand-started run opens an issue, or comments on the open one
-# (issue #608). Every workflow that runs on a schedule or by hand calls it from a last
-# job, `issue`, with `if: failure()` and `issues: write` on that job only:
+# A failed run on dev, or a failed scheduled run, opens an issue, or comments on the
+# open one (docs/checks.md, "CI"). Each workflow that reports calls it from a last job,
+# `issue`, with `if: failure()` and `issues: write` on that job only:
 #
 #   issue:
 #     needs: [...every other job...]
-#     if: failure() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+#     if: failure() && (github.event_name == 'schedule' || github.ref == 'refs/heads/dev')
 #     permissions: {contents: read, actions: read, issues: write}
 #     steps:
 #       - uses: actions/checkout@...
@@ -70,7 +70,7 @@ runs:
             url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
               --body "The run of \`$file\` failed $seen$extra
 
-        Find the cause before anything merges on top of it; close this issue with the fix. The next failure of this job comments here while the issue is open (\`.github/actions/report-failure\`)." </dev/null)"
+        \`main..dev\` is the suspect list; the fix goes to the author of that lane while other lanes keep merging (\`CLAUDE.md\` § 4). Close this issue with the fix. The next failure of this job comments here while the issue is open (\`.github/actions/report-failure\`)." </dev/null)"
             echo "opened $url: $title"
           fi
         done < "$RUNNER_TEMP/failed.tsv"

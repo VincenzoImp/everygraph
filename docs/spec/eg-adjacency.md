@@ -488,7 +488,7 @@ is the structure alone: the per-pair columns a graph with repeated pairs also st
   Counts that the file already holds are not repeated. A record a reader cannot use is
   ignored, not refused: a later version adds counts without making older readers refuse
   new files. Bit lengths of gaps, not the real logarithm, keep `gap_bits` a count
-  (CLAUDE.md § 3): its mean is within one bit of the log-gap cost of
+  (docs/WORKER.md § 1): its mean is within one bit of the log-gap cost of
   `lab/m1-09-hierarchy-order` (`⌊log2 g⌋ + 1` against `log2 g`).
 - Targets need not be below `n`: the codec stores any sorted `u32` sets; that they are
   node ids of the same graph is the graph's invariant (oracle `targets_in_range`).

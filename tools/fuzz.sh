@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# The fuzz targets (issue #191; CONTRIBUTING.md, "Fuzzing"), as CI runs them.
+# The fuzz targets (CONTRIBUTING.md, "Fuzzing"), as CI runs them.
 #
 #   tools/fuzz.sh list                    the targets, as CRATE/TARGET
 #   tools/fuzz.sh replay [TARGET...]      run each corpus once (seconds; every PR)

@@ -50,7 +50,7 @@ pub fn check_start(r: &StartReadings, gate: &Gate, need: u64, max_load: f64) -> 
     if r.load.one > max_load {
         return Err(format!(
             "the machine is not idle: the 1-minute load average is {:.2}, above {max_load:.2}. \
-             Official results are measured on an idle machine only (CLAUDE.md § 3): wait \
+             Official results are measured on an idle machine only (docs/WORKER.md § 1): wait \
              until nothing else runs (`uptime`; the average falls by about 63% a minute), \
              or run without --official",
             r.load.one

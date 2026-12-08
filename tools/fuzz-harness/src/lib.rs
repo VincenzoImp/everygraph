@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! What every fuzz target shares (issue #191; CONTRIBUTING.md, "Fuzzing").
+//! What every fuzz target shares (CONTRIBUTING.md, "Fuzzing").
 //!
 //! A target is a function of the input bytes that panics when an oracle fails. Around it,
 //! [`check`] adds two oracles that hold for every input:

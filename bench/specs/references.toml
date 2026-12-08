@@ -65,7 +65,7 @@
 # in-lists of their directed graph files; uk-2005 also drops the 5,462 nodes its crawl
 # leaves without a link (the tools differ on them).
 #
-# Ratios between tools are read only from an official run (CLAUDE.md § 3; #265). The
+# Ratios between tools are read only from an official run (docs/WORKER.md § 1). The
 # official window, each command after the one before (preparation first: builds,
 # conversions, downloads; then validation; then the timed cases without preparation):
 #   everygraph-bench run references --prepare-only --data "$EVERYGRAPH_DATA"

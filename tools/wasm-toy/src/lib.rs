@@ -9,8 +9,8 @@
 //! per-chunk counts folded in chunk order. Natively (feature `parallel`) the chunks run
 //! on rayon; in wasm32 on the calling thread. The hash must be the same.
 //!
-//! [`kernels_hash`] runs kernels of the edge-map framework (#44) — `PageRank` with f64
-//! state (#47), the proof WCC, BFS (#49) — on the same graph made symmetric, over the raw and the
+//! [`kernels_hash`] runs kernels of the edge-map framework — `PageRank` with f64
+//! state, the proof WCC, BFS — on the same graph made symmetric, over the raw and the
 //! compressed source, and hashes their results: the same kernels must compile to wasm32
 //! and give the native bytes.
 //!

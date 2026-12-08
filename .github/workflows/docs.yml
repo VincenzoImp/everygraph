@@ -8,7 +8,8 @@
 # `tokens.css`, contrast and palette measured, no literal colours in product stylesheets).
 # Python standard library and the runner's Node only, except the schema check, which needs
 # `jsonschema`; about a minute. They run on every pull request and push to dev, including
-# documentation-only ones, which ci.yml skips. A push to dev is never cancelled.
+# documentation-only ones, which ci.yml skips. A push to dev is never cancelled, and its
+# failure opens an issue (job `issue`).
 
 name: Docs
 
@@ -52,3 +53,22 @@ jobs:
       - run: python3 design/system/tools/build.py --check
       - run: node design/system/tools/measure.mjs
       - run: python3 design/system/tools/lint_colours.py
+
+  # A failed push run on dev opens an issue, or comments on the open one
+  # (.github/actions/report-failure).
+  issue:
+    name: open or update an issue (failed run)
+    needs: [check]
+    if: failure() && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/report-failure

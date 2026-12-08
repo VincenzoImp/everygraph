@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# The double-build check (issue #441): two clean builds of the command line and of the
+# The double-build check: two clean builds of the command line and of the
 # Python wheel, on two runners, must give the same bytes (tools/check_reproducible.sh).
 # The release workflow calls it before it publishes; by hand:
 #   gh workflow run reproducible.yml --ref <branch>

@@ -31,8 +31,8 @@ run. What a later phase finds becomes a box the same day (`CLAUDE.md` § 4).
 
 `tools/longrun.sh` is the queue of the checks too slow for a gate: `add [@REF] JOB…`
 appends a job, `start` starts the runner unless one runs, `list` shows the running job,
-the queue and the last results. Its header lists the jobs, the memory limit and time
-limit of each, and the line each job writes to `results.txt`. A job that finds nothing to
+the queue and the last results. Its header lists the jobs, the memory and time limits of
+a job, and the line each job writes to `results.txt`. A job that finds nothing to
 run counts as not run.
 
 The host lock (`tools/host_lock.sh`) has two classes, each a lock of its own on its own
@@ -95,9 +95,8 @@ names. A renamed or moved test fails the merge, not a later job that names it.
 
 ## Fuzzing
 
-Code that parses bytes has a fuzz target (`CONTRIBUTING.md`, "Clean code and honest
-numbers"), in a `fuzz/`
-package of its crate that is not part of the workspace: `everygraph-format` has
+The fuzz targets (`CONTRIBUTING.md`, "Fuzzing") are in a `fuzz/` package of their crate,
+outside the workspace: `everygraph-format` has
 `adjacency`, `container`, `columns`, `hierarchy` and `egmap` (the map file of
 `everygraph-map`), `everygraph-ingest` has `text` and `parquet`, `everygraph-engine` has
 `stats` (statistics that lie to the planner). A target is a module of the package's
@@ -124,11 +123,9 @@ build that has them, and requires the same digest for every input. Each package'
 `tools/check_fuzz_readers.py` gives the files the `container` and `egmap` corpora reach
 to the Rust and the Python readers, which must agree. A build with `--cfg
 everygraph_canary` plants an off-by-one in the adjacency encoder; `tools/fuzz.sh canary
-SECONDS` must find it from an empty corpus. A crash leaves its input under
-`fuzz/artifacts/TARGET`; the fix commits it to the corpus, so that the replay keeps it
-fixed. Code that writes
-has a fault-injection sweep: `everygraph_io::faults` (feature `faults`) fails the k-th
-operation of any source or sink, and a test runs the work for every k
+SECONDS` must find it from an empty corpus. The replay keeps a crash's input, once committed to the
+corpus, fixed. The fault-injection sweep, `everygraph_io::faults` (feature `faults`),
+fails the k-th operation of any source or sink, and a test runs the work for every k
 (`crates/everygraph-format/tests/all/faults.rs`).
 
 ## Mutation testing
@@ -176,8 +173,7 @@ What is mutated:
   counting allocator of `everygraph-memtest`, included by `#[path]`) hold such tests for
   every sizing rule of these crates, since a mutant of a crate does not run the no-OOM suite of
   `everygraph-memtest`. A survivor that only makes a reservation larger, or a plan more
-  careful, is explained as such in the audit; one that makes a reservation smaller than
-  what it covers is a test gap.
+  careful, is explained as such in the audit (`CONTRIBUTING.md`, "Mutation testing").
 - **Arid code is not mutated**: `Display` and `Debug` implementations (message text) and
   the build's progress output (`exclude_re` in `.cargo/mutants.toml`). Add a pattern
   there, with its reason, rather than `#[mutants::skip]` in product code.
@@ -190,11 +186,11 @@ What is mutated:
 Each workflow says in its header comment when it runs and what its jobs do; each job's
 `name:` says its concern. `tools/gate.sh list` names the CI job of each local step.
 
-**A failed scheduled run opens an issue.** The workflows that run on a schedule or by
-hand (`ci.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`, `mutants.yml`) end with a
-job `issue`, which runs only when another job of the run failed and the run was
-scheduled, started by hand on `dev`, or (`ci.yml`) a push (never on a pull request or a
-branch). It calls `.github/actions/report-failure`: for each failed job, the open issue
+**A failed run on `dev` opens an issue.** Every workflow that runs on `dev` (`ci.yml`,
+which calls `gate.yml`, `docs.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`,
+`mutants.yml`) ends with a job `issue`, which runs only when another job of the run
+failed and the run was scheduled, started by hand on `dev`, or (`ci.yml`, `docs.yml`) a
+push (never on a pull request or a branch). It calls `.github/actions/report-failure`: for each failed job, the open issue
 titled "WORKFLOW: JOB failed" gets a comment with the run, the commit and the failing
 input; when none is open, a new one is opened with the same. The failing input is the
 commits since `main` and the failed no-OOM records (`ci.yml`), the inputs that crashed
@@ -212,11 +208,10 @@ error fails one cheap job, not every job of every platform.
 
 The caches (`Swatinem/rust-cache`, sccache's entries in the GitHub Actions cache
 (`SCCACHE_GHA_RW_MODE`), and `astral-sh/setup-uv`'s cache of the oracle's Python
-packages) are written by runs on `dev` and read by every branch. Third-party actions
-are pinned to a commit, with the version in a comment; workflows get `contents: read` and nothing
-else (the jobs `plan` of `ci.yml` and of `mutants.yml` read Actions runs; each `issue` job reads
-Actions runs and writes issues; the docs check reads issues; the fuzz `corpus` job
-pushes its branch).
+packages) are written by runs on `dev` and read by every branch. The jobs that need more
+than `contents: read` (`CONTRIBUTING.md`, "CI"): the jobs `plan` of `ci.yml` and of
+`mutants.yml` read Actions runs; each `issue` job reads Actions runs and writes issues;
+the docs check reads issues; the fuzz `corpus` job pushes its branch.
 
 What the checks of the checks in `tools/gate.sh` are for:
 
@@ -234,8 +229,7 @@ What the checks of the checks in `tools/gate.sh` are for:
 - **`tools/check_wasm_toy.py`** runs a toy kernel (degrees of a generated graph,
   through `ByteSource`, `NodeId` and `par`; `tools/wasm-toy/`) and the edge-map
   framework's kernels (PageRank, the proof WCC, BFS over the raw and the compressed source)
-  natively with rayon and as wasm32 in Node, and compares the hashes. The determinism
-  CI (m3-11) replaces it.
+  natively with rayon and as wasm32 in Node, and compares the hashes.
 - **`tools/check_wasm_codec.py`** applies the wasm toy's pattern to the adjacency codec:
   the `simd128` decoder in Node must agree with the scalar one.
 - **`tools/check_container_python.py`** has `everygraph-io`'s example `container_sample`
@@ -255,11 +249,12 @@ What the checks of the checks in `tools/gate.sh` are for:
   agree with the input as the script reads it. `--big` runs the 2^27-row check of the
   research decision B17
   (about 3 GB of memory, two minutes).
-- **`tools/check_tsan.py`** runs the core's tests with default features (rayon) under
-  ThreadSanitizer on the pinned nightly (`-Zsanitizer=thread -Zbuild-std`), and then
-  `tools/canary/tsan/`, a toy kernel on `par` with a deliberate data race, which must be
-  reported. Parallel kernels join it by having tests in their crate; the script then
-  needs their package added next to the core's.
+- **`tools/check_tsan.py`** runs the tests of the parallel code under ThreadSanitizer
+  on the pinned nightly (`-Zsanitizer=thread -Zbuild-std`): the core's with default
+  features (rayon), the edge-map framework's (`everygraph-kernels`, its unit tests and
+  `tests/framework.rs`) and three tests of Leiden (`everygraph-community`). Then
+  `tools/canary/tsan/`, a toy kernel on `par` with a deliberate data race, must be
+  reported. A crate with parallel state joins by a line in the script's `TESTS`.
 
 Not in CI yet: the threaded wasm32 build (issue #108, which describes the job).
 
@@ -290,17 +285,10 @@ review. The list does not apply to `everygraph-io` (`CONTRIBUTING.md`, "Crates")
 
 ## The allocation rule
 
-Every large buffer is reserved against the user's memory budget before it is allocated
-(DESIGN D11; issue #31). Code that allocates takes a `Memory` handle and holds memory
-through the types of `everygraph-core` that own both the buffer and its reservation:
-`NodeArray` for an array of fixed length (per node, per community, per entry; one
-segment on 64-bit targets, segments of at most 1 GiB on wasm32), `SegVec` for a vector
-that grows (growth reserves first; segments of at most 1 GiB), `ScratchPool` for per-thread scratch (one buffer per chunk that can run at once, the
-plan's thread count), and a `Reservation` kept next to anything else (a hash table) —
-sized by the caller, so it is the last resort. A refusal is a typed error
-(`MemoryError::Budget` carrying `InsufficientBudget { needed, available }`), never an
-abort. A plan adds up the sizes first (`NodeArray::<T>::bytes_for` and `SegVec::<T>::bytes_for`, in `u64`) so that a
-kernel is refused before it allocates anything.
+The rule is in `CONTRIBUTING.md`, "The allocation rule". The core's types size their
+segments for the target: a `NodeArray` is one segment on 64-bit targets, and a
+`NodeArray` or a `SegVec` has segments of at most 1 GiB on wasm32; a `ScratchPool` holds
+one buffer per chunk that can run at once (the plan's thread count).
 
 In the kernel crates (`everygraph-kernels`, `everygraph-engine`, `everygraph-community`,
 `everygraph-map`, `everygraph-query`) and in `everygraph-io`, the allocation list of

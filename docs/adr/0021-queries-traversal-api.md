@@ -32,7 +32,7 @@ review, `docs/research/sota-review-2026-11.md` S13).
   warm; `lab/f2-python/results/goalA_summary.txt`): shortest path Neo4j 6.4 ms, igraph
   291 ms, LadybugDB 2,550 ms, rustworkx 4,785 ms; DuckPGQ ran out of memory above 6 GB.
 - **Not like for like**: an in-process kernel on raw arrays against calls through a query
-  interface, at different thread counts — different measurement levels (CLAUDE.md § 3).
+  interface, at different thread counts — different measurement levels (docs/WORKER.md § 1).
   It shows where the cost lies, not a speed-up to quote.
 - **Reuse is possible**: Rust parsers exist (`ocg`, Grafeo's GQL parser); SQL/PGQ was
   reverted from PostgreSQL 19 (FINDINGS R8, web research).

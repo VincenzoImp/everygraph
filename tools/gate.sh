@@ -27,7 +27,8 @@
 # sanitizers and miri-core, `--oracle` the job oracle. GitHub alone runs macOS, Windows,
 # Linux aarch64 and the no-OOM nightly sizes. Run a gate under a hard memory limit:
 #
-#   systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 tools/gate.sh merge
+#   systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 -p OOMPolicy=continue \
+#     tools/gate.sh merge
 #
 # A green `merge` or `full` run of every step on a work tree with no change against HEAD
 # records its tree with tools/green_tree.sh (flags `merge` or `merge+full`, then `+miri`,
@@ -225,11 +226,11 @@ s merge gate merge-test tools/test_merge.sh
 s merge gate start-test tools/test_start.sh
 s merge gate gate-test tools/test_gate.sh
 s merge gate longrun-test tools/test_longrun.sh
-s full docs docs-adrs python3 docs/tools/check_adrs.py
-s full docs docs-drift python3 docs/tools/check_drift.py
-s full docs docs-drift-tests python3 docs/tools/test_check_drift.py
-s full docs docs-api-sketch python3 docs/tools/check_api_sketch.py
-s full docs docs-graph-semantics python3 docs/tools/check_graph_semantics.py
+s merge docs docs-adrs python3 docs/tools/check_adrs.py
+s merge docs docs-drift python3 docs/tools/check_drift.py
+s merge docs docs-drift-tests python3 docs/tools/test_check_drift.py
+s merge docs docs-api-sketch python3 docs/tools/check_api_sketch.py
+s merge docs docs-graph-semantics python3 docs/tools/check_graph_semantics.py
 s merge docs docs-transcripts python3 docs/tools/check_transcripts.py docs/ux-contract.md
 s full docs docs-schemas uv run -q --no-project --with jsonschema==4.26.0 python3 docs/tools/check_schemas.py docs/ux-contract.md docs/api-sketch.md
 s full docs plan-publish python3 plan/publish.py VincenzoImp/everygraph --dry-run

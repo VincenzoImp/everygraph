@@ -1178,7 +1178,7 @@ Causes of every mismatch:
    fixed point. The formulas agree: S1 with uniform teleport and sinks spread uniformly
    equals LDBC's equation 2.3 (the `spec` PageRank run for 300 iterations equals the S1
    reference within 1e-9 on every generated graph, property test in
-   `crates/everygraph-oracle/tests/ldbc.rs`). A conforming PageRank needs a fixed
+   `crates/everygraph-oracle/tests/all/ldbc.rs`). A conforming PageRank needs a fixed
    iteration count with no convergence stop. Oddity: on test-pr-directed (14 iterations)
    the reference equals the fixed point (relative error 5.9e-16) better than 14 iterations
    (1.3e-6); on test-pr-undirected (26 iterations) it equals 26 iterations (5.9e-8 against

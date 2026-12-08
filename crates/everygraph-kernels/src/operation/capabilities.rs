@@ -15,7 +15,8 @@ pub enum Category {
     Structure,
 }
 
-/// How far an operation has passed the quality gates of CLAUDE.md § 6.
+/// How far an operation has passed the quality gates of `CONTRIBUTING.md`, "A kernel or
+/// a format is done only with".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stability {
     /// Not all of them yet.

@@ -42,7 +42,7 @@ This is a design decision; the evidence is about what each choice costs.
 
 - **The constraints of one file are met** (#28, tests in the pull request): opening
   reads the two header blocks and the table of contents — two reads on a synthetic
-  15 GB file (`opening_a_15_gb_file_costs_one_header_read_and_one_table_read`); a crash
+  15 GB file (`opening_a_15_gb_file_costs_the_same_two_reads`); a crash
   at any step of an update, under every image the sync model allows (a model argued in
   the specification, not measured on hardware), leaves the previous or the new commit and
   changes no section the file held

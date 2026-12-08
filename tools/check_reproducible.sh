@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# The double-build check of a release (issue #441): two clean builds of the command line
+# The double-build check of a release: two clean builds of the command line
 # and of the Python wheel must give the same bytes. Run each build in a clean checkout at
 # the same path, as a verifier rebuilding a release would; a different path ends up in
 # the binary (paths of dependency sources in panic messages).

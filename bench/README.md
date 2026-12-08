@@ -249,7 +249,7 @@ interval". The default is therefore 6 repetitions (`repetitions = 3` stays allow
 The column `n for ±2%` (`--target` to change it) estimates the repetitions a 95%
 interval within ±2% of the primary metric's median needs: `(1.96 · sqrt(π/2) · σ / (h ·
 median))²`, with σ = 1.4826 × the median absolute deviation, at least 6. It is a
-normal-theory estimate; `tests/stats.rs` checks all three statistics on normal,
+normal-theory estimate; `tests/all/stats.rs` checks all three statistics on normal,
 lognormal and exponential samples.
 
 **What a row ran.** Every row records the spec's SHA-256 and path, the SHA-256 of each
@@ -458,7 +458,7 @@ to one A/A run alarmed on 47% of unchanged cases).
   "Producing wrong data without doing anything obviously wrong", ASPLOS'09).
 - The exit status is 1 when a pair is slower or not comparable.
 
-`tests/compare.rs` checks the rule on simulated runs with drift between rounds and
+`tests/all/compare.rs` checks the rule on simulated runs with drift between rounds and
 outliers (12 pairs, 20 rounds): no verdict on a change of 0 or δ in at least 95% of
 runs; a change of 5% found in at least 75% of pairs and of 10% in at least 99%.
 
