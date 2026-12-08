@@ -16,6 +16,10 @@
 # One issue per failed job, titled "WORKFLOW: JOB failed" (and "on BRANCH" off dev):
 # the first failure opens it, each later one comments on it. Closing the issue with the
 # fix lets the next failure open a new one.
+#
+# A workflow with fast and slow jobs reports each group from its own job, so that a fast
+# failure is not reported only when the slowest job ends: each reporter `needs` its group
+# and names it with `jobs`, and the last one names those groups in `others`.
 
 name: Report a failed run
 description: Opens or updates one issue for each failed job of this run.
@@ -24,10 +28,22 @@ inputs:
     description: A Markdown file with the failing input (a fuzz crash, a no-OOM record, a matrix cell), added to each issue
     required: false
     default: ""
-  ignore:
-    description: Job names that only repeat other jobs' failures (an aggregate such as ci-ok), one per line
+  jobs:
+    description: Report only the jobs whose names start with one of these, one per line (default every job)
     required: false
     default: ""
+  ignore:
+    description: Jobs that only repeat other jobs' failures (an aggregate such as ci-ok), by name prefix, one per line
+    required: false
+    default: ""
+  others:
+    description: Jobs that another reporter of this run covers, by name prefix, one per line
+    required: false
+    default: ""
+  suspects:
+    description: When true, add the commits since `main` (the suspects of a run on dev) to each issue
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -35,7 +51,10 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         DETAILS: ${{ inputs.details }}
+        JOBS: ${{ inputs.jobs }}
         IGNORE: ${{ inputs.ignore }}
+        OTHERS: ${{ inputs.others }}
+        SUSPECTS: ${{ inputs.suspects }}
       run: |
         set -euo pipefail
         run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -43,17 +62,43 @@ runs:
         file="${file%@*}"
         where=""
         [ "$GITHUB_REF" = refs/heads/dev ] || where=" on $GITHUB_REF_NAME"
-        extra=""
-        if [ -n "$DETAILS" ] && [ -s "$DETAILS" ]; then
-          extra="$(printf '\n\n%s' "$(head -c 50000 "$DETAILS")")"
-        fi
-        # The failed jobs of this attempt of the run, without the ignored ones.
+        # The failed jobs of this attempt of the run so far, as NAME TAB URL.
         gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-          --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | [.name, .html_url] | @tsv' |
-          awk -F'\t' -v ignore="$IGNORE" 'BEGIN { n = split(ignore, a, "\n"); for (i = 1; i <= n; i++) skip[a[i]] = 1 } !($1 in skip)' \
-          > "$RUNNER_TEMP/failed.tsv"
+          --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | [.name, .html_url] | @tsv' \
+          > "$RUNNER_TEMP/all-failed.tsv"
+        # Those that start with a prefix of the list $1, or (with -v) the others.
+        pick() {
+          awk -F'\t' -v list="$1" -v invert="${2:-}" '
+            BEGIN { n = split(list, a, "\n") }
+            { hit = 0; for (i = 1; i <= n; i++) if (a[i] != "" && index($1, a[i]) == 1) hit = 1 }
+            hit != (invert == "-v")'
+        }
+        if [ -n "$JOBS" ]; then
+          pick "$JOBS" < "$RUNNER_TEMP/all-failed.tsv"
+        else
+          cat "$RUNNER_TEMP/all-failed.tsv"
+        fi | pick "$IGNORE" -v | pick "$OTHERS" -v > "$RUNNER_TEMP/failed.tsv"
+        # Nothing of this reporter's own: the run itself, unless a group reporter, or
+        # another reporter's job, covers the failure.
         if [ ! -s "$RUNNER_TEMP/failed.tsv" ]; then
+          if [ -n "$JOBS" ] || [ -n "$(pick "$OTHERS" < "$RUNNER_TEMP/all-failed.tsv")" ]; then
+            echo "no failed job for this reporter"
+            exit 0
+          fi
           printf 'run\t%s\n' "$run" > "$RUNNER_TEMP/failed.tsv"
+        fi
+        extra=""
+        if [ "$SUSPECTS" = true ]; then
+          # The commits since `main`, newest first, from the API (no history to fetch).
+          if log="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" \
+              --jq '.commits | reverse | .[] | "\(.sha[0:9]) \(.commit.message | split("\n")[0])"' 2>/dev/null)"; then
+            extra="$(printf '\n\nCommits since `main` (`main...%s`):\n\n```\n%s\n```' "$GITHUB_SHA" "$(head -n 100 <<<"$log")")"
+          else
+            extra="$(printf '\n\nNo branch `main` to compare with: look at the commits before %s.' "$GITHUB_SHA")"
+          fi
+        fi
+        if [ -n "$DETAILS" ] && [ -s "$DETAILS" ]; then
+          extra="$extra$(printf '\n\n%s' "$(head -c 50000 "$DETAILS")")"
         fi
         # The open issues this workflow opened, by title (the list is current; a search
         # lags behind a new issue).

@@ -522,7 +522,51 @@ jobs:
 
   # A failed run on dev (push, nightly, or by hand) opens an issue per failed job, or
   # comments on the open one, with the commits since `main` (the suspects) and the
-  # failed no-OOM records (.github/actions/report-failure).
+  # failed no-OOM records (.github/actions/report-failure). The Linux and sanitizer jobs
+  # are reported as soon as their group ends, not after the platforms (up to 40 min).
+  issue-linux:
+    name: open or update an issue (failed lint or Linux job)
+    needs: [plan, lint, linux]
+    if: failure() && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/report-failure
+        with:
+          suspects: true
+          jobs: |
+            which jobs run
+            lint
+            gate (
+
+  issue-sanitizers:
+    name: open or update an issue (failed sanitizer job)
+    needs: [sanitizers]
+    if: failure() && needs.sanitizers.result == 'failure' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/report-failure
+        with:
+          suspects: true
+          jobs: Miri and TSan (
+
   issue:
     name: open or update an issue (failed run)
     needs: [ci-ok, gate]
@@ -538,31 +582,26 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/actions
-          fetch-depth: 0
-          filter: blob:none
       # Only the details are lost if the records are missing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           pattern: no-oom-records
           path: ${{ runner.temp }}/records
-      - name: The suspect commits and the failed no-OOM records
+      - name: The failed no-OOM records
         run: |
-          {
-            if git rev-parse -q --verify origin/main >/dev/null; then
-              echo 'Commits since `main` (`git log --oneline origin/main..'"$GITHUB_SHA"'`):'
-              range=("origin/main..$GITHUB_SHA")
-            else
-              echo 'No branch `main` yet; the last 20 commits:'
-              range=(-20 "$GITHUB_SHA")
-            fi
-            printf '\n```\n%s\n```\n' "$(git log --oneline "${range[@]}" | head -100)"
-            failed="$(cat "$RUNNER_TEMP"/records/*/no-oom-records.txt 2>/dev/null | grep ' verdict=fail ' | head -50 || true)"
-            if [ -n "$failed" ]; then
-              printf '\nFailed no-OOM records (all in the artifact `no-oom-records`):\n\n```\n%s\n```\n' "$failed"
-            fi
-          } > "$RUNNER_TEMP/details.md"
+          failed="$(cat "$RUNNER_TEMP"/records/*/no-oom-records.txt 2>/dev/null | grep ' verdict=fail ' | head -50 || true)"
+          if [ -n "$failed" ]; then
+            printf 'Failed no-OOM records (all in the artifact `no-oom-records`):\n\n```\n%s\n```\n' "$failed"
+          fi > "$RUNNER_TEMP/details.md"
       - uses: ./.github/actions/report-failure
         with:
           details: ${{ runner.temp }}/details.md
+          suspects: true
           ignore: ci-ok
+          # Reported by the jobs above.
+          others: |
+            which jobs run
+            lint
+            gate (
+            Miri and TSan (

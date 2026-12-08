@@ -96,6 +96,7 @@ fn threads_are_the_physical_cores_and_fewer_for_a_small_graph() {
 }
 
 proptest! {
+    #![proptest_config(everygraph_oracle::strategies::config(256))]
     /// The advice of a phase (ADR 0029), for every regime and on each side of its room:
     /// a graph in memory is warmed, a stream reads in order, and a mapped phase is random
     /// only when it reads at random and its working set is above the room.

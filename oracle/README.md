@@ -63,7 +63,7 @@ each is rejected.
 | PageRank | the fixed-point residual: one step of S1 moves the answer by at most (1 + α) × its tolerance, so it is within the residual / (1 − α) of the fixed point | relabel, union, scale (weighted), reverse (undirected) |
 | eigenvector centrality | none: non-negative values and a unit norm only | relabel, diagonal, reverse (undirected) |
 | Leiden (`everygraph-community`) | none for optimality; each community connected, the modularity equal to the oracle's formula (`crates/everygraph-community/tests/all/leiden.rs`) and to that of the quotient graph (`src/tests.rs`) | on the CI corpus: no community spans two parts of a union, isolated nodes change nothing else; on clear planted partitions: relabel and union keep the partition |
-| triangles, clustering, transitivity | `Σ T(v)` is three times the total, and each `T(v)` equals the edges among `v`'s neighbours, found by merges of their lists (`crates/everygraph-kernels/tests/all/triangles.rs`) | relabel, union, cut, reverse; adding an edge (R4) adds exactly its ends' common neighbours (`tests/triangles.rs`) |
+| triangles, clustering, transitivity | `Σ T(v)` is three times the total, and each `T(v)` equals the edges among `v`'s neighbours, found by merges of their lists (`crates/everygraph-kernels/tests/all/triangles.rs`) | relabel, union, cut, reverse; adding an edge (R4) adds exactly its ends' common neighbours )|
 
 The relations (R numbers are those of `docs/research/sota-testing.md`, challenge 2):
 

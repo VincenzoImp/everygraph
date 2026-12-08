@@ -625,7 +625,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
+        #![proptest_config(everygraph_oracle::strategies::config(64))]
 
         /// Lists `skew` times longer than the other, around the switch to galloping and
         /// far past it, with both ends of the long list in the short one.
