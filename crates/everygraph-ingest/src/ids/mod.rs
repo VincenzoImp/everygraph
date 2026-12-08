@@ -96,7 +96,7 @@
 //! recently placed buckets protected, the eviction limit, the seeds tried, the order of
 //! remap entries), the part count chosen from the sample, and the byte-identity of two
 //! builds are properties of this implementation, documented in its code
-//! (`ids/mphf.rs`, `ids/build.rs`), not of the format. A second builder only has to
+//! (`ids/mphf.rs`, `ids/build/`), not of the format. A second builder only has to
 //! produce sections a reader accepts.
 //!
 //! **Normalized bytes** — what is hashed, stored and compared:
