@@ -33,9 +33,6 @@
     reason = "a sample program sizes its buffers directly"
 )]
 
-#[path = "../tests/support/bytes.rs"]
-mod support;
-
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
@@ -50,7 +47,7 @@ use everygraph_format::container::{
 };
 use everygraph_format::identity;
 use everygraph_io::{FileSink, FileSource, persist};
-use support::bytes;
+use everygraph_oracle::rng::SplitMix64;
 
 fn record(operation: &str) -> Provenance {
     Provenance {
@@ -117,7 +114,12 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         AdjacencyStats::binding(&hash("adjacency.out.index"), &hash("adjacency.out.data"));
     let stats = stats.to_bytes(&binding);
     w.add_section("adjacency.out.stats", Kind::ADJACENCY_STATS, &stats, None)?;
-    w.add_section("ids.header", Kind::ID_DICTIONARY, &bytes(1, 64), None)?;
+    w.add_section(
+        "ids.header",
+        Kind::ID_DICTIONARY,
+        &SplitMix64::new(1).bytes(64),
+        None,
+    )?;
     // A property column, with its layout and statistics: its digest is in the record.
     let degrees: Vec<u64> = (0..n).map(|v| u64::from(v % 3 + 2)).collect();
     let spec = ColumnSpec::new("degree", ColumnType::UInt64, u64::from(n));
@@ -131,12 +133,22 @@ fn write(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         w.set_provenance(name, Some("provenance/ingest"))?;
     }
     w.add_section("empty", private, &[], None)?;
-    w.add_section("x.chunk-boundary", private, &bytes(2, 1024), None)?;
-    w.add_section("x.many-chunks", private, &bytes(3, 70_000), None)?;
+    w.add_section(
+        "x.chunk-boundary",
+        private,
+        &SplitMix64::new(2).bytes(1024),
+        None,
+    )?;
+    w.add_section(
+        "x.many-chunks",
+        private,
+        &SplitMix64::new(3).bytes(70_000),
+        None,
+    )?;
     w.add_section(
         "x.unknown-kind",
         Kind::new(0xC0DE).ok_or("kind")?,
-        &bytes(4, 17),
+        &SplitMix64::new(4).bytes(17),
         None,
     )?;
     w.commit()?;

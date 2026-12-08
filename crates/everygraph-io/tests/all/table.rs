@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Result tables as CSV and JSON text: every column type, nulls, values that are not
-//! finite, text to escape, and rows spread over batches.
+//! Result tables in every format: every column type, nulls, values that are not
+//! finite, text to escape, and rows spread over batches. Parquet and Arrow files are
+//! read back with arrow-rs; a failed write reaches the caller as the file's own error.
 
 #![forbid(unsafe_code)]
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write as _};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use arrow_array::{
+    Array, ArrayRef, Float32Array, Float64Array, Int64Array, RecordBatch, StringArray, UInt32Array,
+    UInt64Array,
+};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 use crate::scratch::scratch;
 use everygraph_io::table::{Format, TableWriter, Type, Values};
@@ -14,7 +23,7 @@ use everygraph_io::table::{Format, TableWriter, Type, Values};
 const COLUMNS: [(&str, Type); 6] = [
     ("name", Type::Text(true)),
     ("n", Type::I64(true)),
-    ("u", Type::U64(false)),
+    ("u", Type::U64(true)),
     ("k", Type::U32(true)),
     ("x", Type::F64),
     ("y", Type::F32),
@@ -22,6 +31,11 @@ const COLUMNS: [(&str, Type); 6] = [
 
 /// The table, written in two batches, as the file's text.
 fn written(format: Format) -> String {
+    fs::read_to_string(write(format)).unwrap()
+}
+
+/// The table, written in two batches; the file's path.
+fn write(format: Format) -> PathBuf {
     let path = scratch(&format!("{format:?}")).join("t");
     let mut table = TableWriter::create(File::create(&path).unwrap(), format, &COLUMNS).unwrap();
     table
@@ -61,7 +75,7 @@ fn written(format: Format) -> String {
         "columns of different lengths"
     );
     table.finish().unwrap();
-    fs::read_to_string(path).unwrap()
+    path
 }
 
 #[test]
@@ -86,4 +100,86 @@ fn json_has_null_for_nulls_and_for_values_that_are_not_finite() {
             "\n]\n",
         )
     );
+}
+
+/// Parquet and Arrow IPC files hold the rows of both batches with their types and nulls,
+/// as arrow-rs reads them back.
+#[test]
+fn parquet_and_arrow_files_hold_every_row_with_its_type_and_nulls() {
+    let expected: Vec<ArrayRef> = vec![
+        Arc::new(StringArray::from(vec![Some("a,b"), None, Some("a b\u{1}")])),
+        Arc::new(Int64Array::from(vec![Some(-1), None, Some(3)])),
+        Arc::new(UInt64Array::from(vec![Some(1), Some(2), None])),
+        Arc::new(UInt32Array::from(vec![Some(7), None, Some(9)])),
+        Arc::new(Float64Array::from(vec![1.5, f64::NAN, f64::NEG_INFINITY])),
+        Arc::new(Float32Array::from(vec![f32::INFINITY, 0.25, -0.5])),
+    ];
+    for format in [Format::Parquet, Format::Arrow] {
+        let file = File::open(write(format)).unwrap();
+        let batches: Vec<RecordBatch> = match format {
+            Format::Parquet => ParquetRecordBatchReaderBuilder::try_new(file)
+                .unwrap()
+                .build()
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap(),
+            _ => arrow_ipc::reader::FileReader::try_new(file, None)
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap(),
+        };
+        let schema = batches[0].schema();
+        let names: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
+        assert_eq!(names, COLUMNS.map(|(name, _)| name), "{format:?}");
+        let nullable: Vec<bool> = schema.fields().iter().map(|f| f.is_nullable()).collect();
+        assert_eq!(
+            nullable,
+            [true, true, true, true, false, false],
+            "{format:?}"
+        );
+        let mut row = 0;
+        for batch in &batches {
+            for (got, want) in batch.columns().iter().zip(&expected) {
+                let want = want.slice(row, batch.num_rows());
+                assert_eq!(got.to_data(), want.to_data(), "{format:?}, from row {row}");
+            }
+            row += batch.num_rows();
+        }
+        assert_eq!(row, 3, "{format:?}");
+    }
+}
+
+/// A file opened for reading only: whichever step writes first fails with the system's
+/// error, not a wrapped one. Parquet's writer gives back the error of its last flush as
+/// text only: there the message names the system's error.
+#[test]
+fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
+    for format in [Format::Parquet, Format::Arrow, Format::Csv, Format::Json] {
+        let path = scratch(&format!("read-only-{format:?}")).join("t");
+        File::create(&path).unwrap();
+        let read_only = File::open(&path).unwrap();
+        let system = (&read_only).write_all(b"x").unwrap_err();
+        let error = TableWriter::create(read_only, format, &COLUMNS)
+            .and_then(|mut table| {
+                table.write(&[
+                    Values::Text(&[None]),
+                    Values::I64(&[None]),
+                    Values::U64(&[Some(1)]),
+                    Values::U32(&[1], None),
+                    Values::F64(&[1.0]),
+                    Values::F32(&[1.0]),
+                ])?;
+                table.finish()
+            })
+            .unwrap_err();
+        if format == Format::Parquet {
+            assert!(error.to_string().contains(&system.to_string()), "{error:?}");
+        } else {
+            let os = system.raw_os_error();
+            assert!(
+                os.is_some() && error.raw_os_error() == os,
+                "{format:?}: {error:?}"
+            );
+        }
+    }
 }

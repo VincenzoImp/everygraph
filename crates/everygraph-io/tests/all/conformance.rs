@@ -13,7 +13,6 @@ use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
 
-use crate::bytes::bytes;
 use crate::scratch::scratch;
 use everygraph_core::{
     AccessHint, AlignedBuf, ByteSource, MemorySource, ReadError, ReadMode, ReadModes,
@@ -238,7 +237,7 @@ fn to_usize(n: u64) -> usize {
 fn every_backend_conforms() {
     let dir = scratch("conformance");
     for (seed, &len) in LENGTHS.iter().enumerate() {
-        every_backend(&dir, &bytes(seed as u64, len));
+        every_backend(&dir, &SplitMix64::new(seed as u64).bytes(len));
     }
     fs::remove_dir_all(dir).unwrap();
 }
@@ -249,7 +248,7 @@ fn every_backend_conforms() {
 fn a_file_that_shrinks_gives_a_backend_error() {
     let dir = scratch("shrink");
     let path = dir.join("shrinking");
-    let bytes = bytes(5, 4 * A);
+    let bytes = SplitMix64::new(5).bytes(4 * A);
     write_file(&path, &bytes);
     let sources = [
         FileSource::open(&path).unwrap(),
@@ -278,7 +277,7 @@ fn a_file_that_shrinks_gives_a_backend_error() {
 fn an_append_sink_writes_what_it_is_given_and_counts_it() {
     let dir = scratch("append");
     let path = dir.join("appended");
-    let bytes = bytes(9, (3 << 20) + 11);
+    let bytes = SplitMix64::new(9).bytes((3 << 20) + 11);
     let mut sink = AppendSink::create(&path).unwrap();
     let mut rng = SplitMix64::new(3);
     let mut written = 0;
@@ -305,7 +304,7 @@ fn a_block_writer_assembles_the_file_from_parallel_writes() {
     for direct in [false, true] {
         for len in [0, 1, A, 5 * A + 123, (2 << 20) + A + 1] {
             let path = dir.join(format!("blocks-{direct}-{len}"));
-            let bytes = bytes(len as u64 + 1, len);
+            let bytes = SplitMix64::new(len as u64 + 1).bytes(len);
             let writer = BlockWriter::create(&path, len as u64, direct).unwrap();
             assert_eq!(writer.len(), len as u64);
             assert_eq!(writer.is_empty(), len == 0);

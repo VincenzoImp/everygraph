@@ -444,132 +444,181 @@ mod tests {
         }
     }
 
+    /// The limit and what it leaves, from fake `/proc` and cgroup trees: the tightest
+    /// of `memory.max` and `memory.high` over every level of the process's group, less
+    /// the usage that cannot be reclaimed (the file cache, but not shared memory); cgroup
+    /// v1 too, without its "unlimited" value; none when no file says one.
     #[test]
-    fn without_a_limit_the_machine_is_the_bound() {
-        let root = Root::new();
-        root.write("proc/self/cgroup", "0::/user.slice/a.scope\n");
-        root.write("cgroup/user.slice/a.scope/memory.max", "max\n");
-        root.write("cgroup/user.slice/memory.max", "max\n");
-        let memory = root.probe().unwrap();
-        assert_eq!(
-            memory,
-            SystemMemory::new(65_536_000 * 1024, 40_960_000 * 1024, None, None)
+    fn the_limit_is_the_tightest_level_less_what_cannot_be_reclaimed() {
+        let g = |n: u64| format!("{}\n", n * GIB / 4);
+        // A case: its name, its files, and the limit and what it leaves in quarters of
+        // a GiB.
+        type Case = (
+            &'static str,
+            Vec<(&'static str, String)>,
+            Option<(u64, u64)>,
         );
-    }
-
-    /// The limit sits on a parent and the leaf says `max`: the lab's accountant read
-    /// only the leaf, found nothing, and panicked.
-    #[test]
-    fn a_limit_on_a_parent_group_is_found() {
-        let root = Root::new();
-        root.write("proc/self/cgroup", "0::/slice/job.scope\n");
-        root.write("cgroup/slice/job.scope/memory.max", "max\n");
-        root.write("cgroup/slice/job.scope/memory.current", "1073741824\n");
-        root.write("cgroup/slice/memory.max", &format!("{}\n", 8 * GIB));
-        root.write("cgroup/slice/memory.current", &format!("{}\n", 3 * GIB));
-        root.write(
-            "cgroup/slice/memory.stat",
-            &format!(
-                "anon {}\nfile {GIB}\nkernel 0\nshmem 0\nactive_file {}\ninactive_file {}\n",
-                2 * GIB,
-                GIB / 4,
-                3 * GIB / 4
+        let cases: Vec<Case> = vec![
+            ("no file", vec![], None),
+            (
+                "no group",
+                vec![("proc/self/cgroup", "0::/nowhere\n".into())],
+                None,
             ),
-        );
-        let memory = root.probe().unwrap();
-        assert_eq!(memory.limit, Some(8 * GIB));
-        // 8 GiB minus 3 GiB used, of which 1 GiB is file cache.
-        assert_eq!(memory.limit_available, Some(6 * GIB));
-        assert_eq!((memory.total(), memory.available()), (8 * GIB, 6 * GIB));
-    }
-
-    /// tmpfs and `/dev/shm` pages are counted in `file` (v2) and `total_cache` (v1) but
-    /// sit on the anonymous LRU lists: without swap they free nothing, so 400 MiB in
-    /// `/dev/shm` must not count as free.
-    #[test]
-    fn shared_memory_is_not_reclaimable() {
-        let root = Root::new();
-        root.write("proc/self/cgroup", "0::/job\n");
-        root.write("cgroup/job/memory.max", &format!("{}\n", 4 * GIB));
-        root.write("cgroup/job/memory.current", &format!("{}\n", 2 * GIB));
-        root.write(
-            "cgroup/job/memory.stat",
-            &format!("anon {GIB}\nfile {GIB}\nshmem {GIB}\nactive_file 0\ninactive_file 0\n"),
-        );
-        assert_eq!(root.probe().unwrap().limit_available, Some(2 * GIB));
-
-        let root = Root::new();
-        root.write("proc/self/cgroup", "4:memory:/job\n");
-        root.write(
-            "cgroup/memory/job/memory.limit_in_bytes",
-            &format!("{}\n", 4 * GIB),
-        );
-        root.write(
-            "cgroup/memory/job/memory.usage_in_bytes",
-            &format!("{}\n", 2 * GIB),
-        );
-        root.write(
-            "cgroup/memory/job/memory.stat",
-            &format!(
-                "total_cache {GIB}\ntotal_shmem {GIB}\ntotal_active_file 0\ntotal_inactive_file 0\n"
+            (
+                "max everywhere",
+                vec![
+                    ("proc/self/cgroup", "0::/user.slice/a.scope\n".into()),
+                    ("cgroup/user.slice/a.scope/memory.max", "max\n".into()),
+                    ("cgroup/user.slice/memory.max", "max\n".into()),
+                ],
+                None,
             ),
-        );
-        assert_eq!(root.probe().unwrap().limit_available, Some(2 * GIB));
-    }
-
-    #[test]
-    fn the_tightest_level_wins() {
-        let root = Root::new();
-        root.write("proc/self/cgroup", "0::/outer/inner\n");
-        root.write("cgroup/outer/inner/memory.max", &format!("{}\n", 4 * GIB));
-        root.write("cgroup/outer/inner/memory.current", &format!("{GIB}\n"));
-        root.write("cgroup/outer/memory.max", &format!("{}\n", 6 * GIB));
-        root.write("cgroup/outer/memory.current", &format!("{}\n", 5 * GIB));
-        let memory = root.probe().unwrap();
-        assert_eq!(memory.limit, Some(4 * GIB));
-        assert_eq!(
-            memory.limit_available,
-            Some(GIB),
-            "the outer group has 1 GiB left"
-        );
-    }
-
-    /// `memory.high` binds like `memory.max` at each v2 level, the tighter of the two:
-    /// `systemd-run -p MemoryHigh=…` with no `MemoryMax`, or the memory `QoS` of
-    /// Kubernetes, sets it alone.
-    #[test]
-    fn memory_high_is_a_limit_too() {
-        let root = Root::new();
-        root.write("proc/self/cgroup", "0::/pod/app\n");
-        root.write("cgroup/pod/app/memory.max", &format!("{}\n", 8 * GIB));
-        root.write("cgroup/pod/app/memory.high", &format!("{}\n", 6 * GIB));
-        root.write("cgroup/pod/app/memory.current", &format!("{GIB}\n"));
-        root.write("cgroup/pod/memory.max", "max\n");
-        root.write("cgroup/pod/memory.high", "max\n");
-        let memory = root.probe().unwrap();
-        assert_eq!(memory.limit, Some(6 * GIB));
-        assert_eq!(memory.limit_available, Some(5 * GIB));
-
-        // `memory.high` alone, on a parent, under a leaf whose `memory.max` is looser.
-        root.write("cgroup/pod/app/memory.high", "max\n");
-        root.write("cgroup/pod/memory.high", &format!("{}\n", 4 * GIB));
-        root.write("cgroup/pod/memory.current", &format!("{}\n", 3 * GIB));
-        let memory = root.probe().unwrap();
-        assert_eq!(memory.limit, Some(4 * GIB));
-        assert_eq!(memory.limit_available, Some(GIB));
-    }
-
-    /// A container with its own cgroup namespace (Docker, Kubernetes): the process's
-    /// group is `/`, and the limit is on the root of the mount.
-    #[test]
-    fn a_limit_on_the_root_of_a_private_cgroup_namespace_is_found() {
-        let root = Root::new();
-        root.write("proc/self/cgroup", "0::/\n");
-        root.write("cgroup/memory.max", &format!("{}\n", 2 * GIB));
-        root.write("cgroup/memory.current", &format!("{}\n", GIB / 2));
-        let memory = root.probe().unwrap();
-        assert_eq!(memory.limit, Some(2 * GIB));
-        assert_eq!(memory.limit_available, Some(3 * GIB / 2));
+            // The leaf says `max` and the limit sits on its parent: the lab's accountant
+            // read only the leaf, found nothing, and panicked. 3 GiB used, 1 GiB of it
+            // file cache.
+            (
+                "on a parent",
+                vec![
+                    ("proc/self/cgroup", "0::/slice/job.scope\n".into()),
+                    ("cgroup/slice/job.scope/memory.max", "max\n".into()),
+                    ("cgroup/slice/job.scope/memory.current", g(4)),
+                    ("cgroup/slice/memory.max", g(32)),
+                    ("cgroup/slice/memory.current", g(12)),
+                    (
+                        "cgroup/slice/memory.stat",
+                        format!(
+                            "anon {}\nfile {GIB}\nkernel 0\nshmem 0\nactive_file {}\ninactive_file {}\n",
+                            2 * GIB,
+                            GIB / 4,
+                            3 * GIB / 4
+                        ),
+                    ),
+                ],
+                Some((32, 24)),
+            ),
+            // tmpfs and `/dev/shm` pages are counted as file cache but live on the
+            // anonymous lists: without swap they free nothing.
+            (
+                "shared memory, v2",
+                vec![
+                    ("proc/self/cgroup", "0::/job\n".into()),
+                    ("cgroup/job/memory.max", g(16)),
+                    ("cgroup/job/memory.current", g(8)),
+                    (
+                        "cgroup/job/memory.stat",
+                        format!(
+                            "anon {GIB}\nfile {GIB}\nshmem {GIB}\nactive_file 0\ninactive_file 0\n"
+                        ),
+                    ),
+                ],
+                Some((16, 8)),
+            ),
+            (
+                "shared memory, v1",
+                vec![
+                    ("proc/self/cgroup", "4:memory:/job\n".into()),
+                    ("cgroup/memory/job/memory.limit_in_bytes", g(16)),
+                    ("cgroup/memory/job/memory.usage_in_bytes", g(8)),
+                    (
+                        "cgroup/memory/job/memory.stat",
+                        format!(
+                            "total_cache {GIB}\ntotal_shmem {GIB}\ntotal_active_file 0\ntotal_inactive_file 0\n"
+                        ),
+                    ),
+                ],
+                Some((16, 8)),
+            ),
+            // The outer group has 1 GiB left of its looser limit.
+            (
+                "tightest level",
+                vec![
+                    ("proc/self/cgroup", "0::/outer/inner\n".into()),
+                    ("cgroup/outer/inner/memory.max", g(16)),
+                    ("cgroup/outer/inner/memory.current", g(4)),
+                    ("cgroup/outer/memory.max", g(24)),
+                    ("cgroup/outer/memory.current", g(20)),
+                ],
+                Some((16, 4)),
+            ),
+            // `systemd-run -p MemoryHigh=…` or the memory QoS of Kubernetes sets
+            // `memory.high` alone.
+            (
+                "memory.high on the leaf",
+                vec![
+                    ("proc/self/cgroup", "0::/pod/app\n".into()),
+                    ("cgroup/pod/app/memory.max", g(32)),
+                    ("cgroup/pod/app/memory.high", g(24)),
+                    ("cgroup/pod/app/memory.current", g(4)),
+                    ("cgroup/pod/memory.max", "max\n".into()),
+                    ("cgroup/pod/memory.high", "max\n".into()),
+                ],
+                Some((24, 20)),
+            ),
+            (
+                "memory.high on a parent",
+                vec![
+                    ("proc/self/cgroup", "0::/pod/app\n".into()),
+                    ("cgroup/pod/app/memory.max", g(32)),
+                    ("cgroup/pod/app/memory.high", "max\n".into()),
+                    ("cgroup/pod/app/memory.current", g(4)),
+                    ("cgroup/pod/memory.high", g(16)),
+                    ("cgroup/pod/memory.current", g(12)),
+                ],
+                Some((16, 4)),
+            ),
+            // A container with its own cgroup namespace: the group is `/`.
+            (
+                "private namespace",
+                vec![
+                    ("proc/self/cgroup", "0::/\n".into()),
+                    ("cgroup/memory.max", g(8)),
+                    ("cgroup/memory.current", g(2)),
+                ],
+                Some((8, 6)),
+            ),
+            (
+                "cgroup v1",
+                vec![
+                    (
+                        "proc/self/cgroup",
+                        "12:cpu,cpuacct:/x\n7:memory:/docker/abc\n0::/\n".into(),
+                    ),
+                    ("cgroup/memory/docker/abc/memory.limit_in_bytes", g(8)),
+                    ("cgroup/memory/docker/abc/memory.usage_in_bytes", g(4)),
+                    (
+                        "cgroup/memory/memory.limit_in_bytes",
+                        "9223372036854771712\n".into(),
+                    ),
+                ],
+                Some((8, 4)),
+            ),
+        ];
+        for (name, files, expected) in cases {
+            let root = Root::new();
+            for (path, text) in &files {
+                root.write(path, text);
+            }
+            let memory = root.probe().unwrap();
+            assert_eq!(
+                (memory.machine_total, memory.machine_available),
+                (65_536_000 * 1024, 40_960_000 * 1024),
+                "{name}"
+            );
+            let got = memory.limit.zip(memory.limit_available);
+            assert_eq!(
+                got,
+                expected.map(|(l, a)| (l * GIB / 4, a * GIB / 4)),
+                "{name}"
+            );
+            if let Some((limit, available)) = got {
+                assert_eq!(
+                    (memory.total(), memory.available()),
+                    (limit, available),
+                    "{name}"
+                );
+            }
+        }
     }
 
     /// A cgroup file the process may not read (an `AppArmor` or sandbox profile) is
@@ -591,39 +640,6 @@ mod tests {
         assert_eq!(memory.machine_total, 65_536_000 * 1024);
         assert_eq!(memory.limit, Some(4 * GIB));
         assert_eq!(memory.limit_available, Some(3 * GIB));
-    }
-
-    #[test]
-    fn cgroup_v1_is_read_and_its_unlimited_value_ignored() {
-        let root = Root::new();
-        root.write(
-            "proc/self/cgroup",
-            "12:cpu,cpuacct:/x\n7:memory:/docker/abc\n0::/\n",
-        );
-        root.write(
-            "cgroup/memory/docker/abc/memory.limit_in_bytes",
-            &format!("{}\n", 2 * GIB),
-        );
-        root.write(
-            "cgroup/memory/docker/abc/memory.usage_in_bytes",
-            &format!("{GIB}\n"),
-        );
-        root.write(
-            "cgroup/memory/memory.limit_in_bytes",
-            "9223372036854771712\n",
-        );
-        let memory = root.probe().unwrap();
-        assert_eq!(memory.limit, Some(2 * GIB));
-        assert_eq!(memory.limit_available, Some(GIB));
-    }
-
-    #[test]
-    fn missing_cgroup_files_mean_no_limit() {
-        let root = Root::new();
-        let memory = root.probe().unwrap();
-        assert_eq!(memory.limit, None);
-        root.write("proc/self/cgroup", "0::/nowhere\n");
-        assert_eq!(root.probe().unwrap().limit, None);
     }
 
     #[test]

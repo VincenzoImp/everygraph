@@ -7,11 +7,10 @@
     reason = "test code sizes its buffers directly"
 )]
 
-#[path = "../support/bytes.rs"]
-mod bytes;
 #[path = "../support/scratch.rs"]
 mod scratch;
 
+mod clock;
 mod conformance;
 mod container;
 mod enospc;
@@ -21,4 +20,5 @@ mod give_back;
 mod machine;
 mod memory_query;
 mod mmap_read_ahead;
+mod monitor;
 mod table;
