@@ -75,7 +75,7 @@ impl SystemMemoryProbe {
     /// A probe that reads `proc` instead of `/proc` and `cgroup` instead of
     /// `/sys/fs/cgroup` (for tests, and for a probe run on another root).
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub fn with_roots(proc: impl Into<PathBuf>, cgroup: impl Into<PathBuf>) -> Self {
+    pub(crate) fn with_roots(proc: impl Into<PathBuf>, cgroup: impl Into<PathBuf>) -> Self {
         Self {
             proc: proc.into(),
             cgroup: cgroup.into(),
