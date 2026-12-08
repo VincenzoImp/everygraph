@@ -464,6 +464,31 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
         broken(&cold(json!({"evicted": false, "error": "no fadvise"}))),
         ["a cold cell starts cold"]
     );
+    // A cell stopped at its timeout is an outcome of its own: it checked no OOM up to
+    // then, and nothing else; the refusal that named its budget was not refused there.
+    let late = |r: &mut Vec<Value>| {
+        r[1]["cell"] = Value::Null;
+        r[1]["process"] =
+            json!({"timed_out": true, "signal": 9, "exit_code": null, "wall_seconds": 7.0});
+    };
+    assert_eq!(broken(&late), Vec::<&str>::new());
+    let mut rows = good_rows();
+    late(&mut rows);
+    let (checked, _) = verdict(&rows, &[]);
+    assert!(!checked.contains_key("runs at a threshold"), "{checked:?}");
+    assert!(text(&rows, &[], &[]).contains("1 cells timed out"));
+    assert_eq!(
+        broken(&|r| {
+            late(r);
+            r[1]["process"]["oom_kills"] = json!(1);
+        }),
+        // Killed for memory before the timeout: the kill counts.
+        [
+            "a refusal's smallest budget runs",
+            "no OOM",
+            "runs at a threshold"
+        ]
+    );
     // A smallest budget above the machine's memory names a larger machine (P-15).
     assert_eq!(
         broken(&|r| {

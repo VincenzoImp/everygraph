@@ -268,16 +268,11 @@ fn process() -> Value {
     })
 }
 
-/// `g` closed, so that no page of the file stays mapped by this process, the file
-/// dropped from the page cache, and opened again: the start of a cold run. With the bytes
-/// of the file that the page cache held between the two (`None` where the system does not
-/// say), or why the file could not be dropped.
-fn evicted(
-    path: &Path,
-    memory: &Memory,
-    g: Opened,
-) -> Result<(Opened, Result<Option<u64>, String>), String> {
-    drop(g);
+/// The file at `path` dropped from the page cache: the start of a cold run, made while
+/// no page of it is mapped by this process. With the bytes of the file that the page
+/// cache still holds (`None` where the system does not say), or why the file could not
+/// be dropped.
+fn dropped(path: &Path) -> Result<Option<u64>, String> {
     let left = cache::evict(path).and_then(|()| {
         let file = File::open(path).map_err(|e| fail("cannot open", path)(&e))?;
         let len = file
@@ -294,15 +289,16 @@ fn evicted(
     };
     // A cell killed for memory prints no record; its row keeps the end of its stderr.
     let _ = writeln!(std::io::stderr(), "{said}");
-    Ok((open(path, memory)?, left))
+    left
 }
 
 /// Runs `cell` and returns its record (`bench/README.md`, "The validation matrix").
 ///
-/// A cold cell (`cold`) starts every run with the file out of the page cache
-/// (`evicted`), so that the run's group is the first to read it: the kernel charges the
-/// page cache's index of a file to that group (ADR 0030). The record says how much of
-/// the file was still cached. On the slow drive (`read_rate`) only positional reads go
+/// A cold cell (`cold`) drops the file from the page cache (`dropped`) before it opens
+/// it, so that it plans as a cold process does (the planner reads what is cached), and
+/// again before each further run, with its map closed: the run's group is the first to
+/// read the file, and the kernel charges the page cache's index of a file to that group
+/// (ADR 0030). The record says how much of the file was still cached each time. On the slow drive (`read_rate`) only positional reads go
 /// through the rate limiter: mapped reads cannot be slowed from user space without
 /// copying the file into anonymous memory, which the budget would then count; a cold
 /// mapped run reads from the drive at the drive's own speed.
@@ -313,6 +309,10 @@ fn evicted(
 /// two repetitions gave different results.
 pub fn run(cell: &Cell) -> Result<Value, String> {
     let opened_under = Memory::from(Arc::new(budget(cell.memory.unwrap_or(u64::MAX))));
+    let mut left = Vec::new();
+    if cell.cold {
+        left.push(dropped(&cell.graph));
+    }
     let mut g = open(&cell.graph, &opened_under)?;
     let op = cell.op.operation();
     let mut record = json!({
@@ -362,15 +362,12 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         return Ok(record);
     }
     let (mut seconds, mut hashes, mut ledger, mut kept) = (Vec::new(), Vec::new(), 0_u64, 0_u64);
-    let (mut traffic, mut resident, mut not_evicted) = (Traffic::default(), Vec::new(), None);
-    for _ in 0..cell.repetitions.max(1) {
-        if cell.cold {
-            let (cold, left) = evicted(&cell.graph, &opened_under, g)?;
-            g = cold;
-            match left {
-                Ok(bytes) => resident.push(bytes),
-                Err(e) => not_evicted = Some(e),
-            }
+    let mut traffic = Traffic::default();
+    for repetition in 0..cell.repetitions.max(1) {
+        if cell.cold && repetition > 0 {
+            drop(g);
+            left.push(dropped(&cell.graph));
+            g = open(&cell.graph, &opened_under)?;
         }
         let graph = g.file.graph();
         let data = graph
@@ -457,14 +454,14 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         "rate": traffic.rate(),
     });
     if cell.cold {
-        record["cache"] = match not_evicted {
-            None => json!({
+        record["cache"] = match left.into_iter().collect::<Result<Vec<_>, _>>() {
+            Ok(resident) => json!({
                 "evicted": true,
                 "file_bytes": std::fs::metadata(&cell.graph).map(|m| m.len()).ok(),
                 "part_bytes": g.file.stream().map(|p| p.stream(ReadMode::Buffered).0.len()),
                 "resident_bytes": resident,
             }),
-            Some(e) => json!({"evicted": false, "error": e}),
+            Err(e) => json!({"evicted": false, "error": e}),
         };
     }
     record["process"] = process();

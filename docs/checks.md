@@ -19,7 +19,7 @@ scheduled runs; nothing waits on it.
 | GitHub, each push to `dev` | `ci.yml`: lint; the gate's Linux lanes on clean runners; the platforms (macOS, Windows, Linux aarch64), each with the read modes; Miri and TSan only when the push changes `unsafe` code or what it relies on; the paired-round performance gate (`gate.yml`). `docs.yml` on each push to `dev` and each pull request | GitHub-hosted runners |
 | GitHub, nightly | `ci.yml`: the no-OOM nightly sizes, and every job when `dev`'s commit has no passing push run (else lint only); `determinism.yml`: the full grid and Miri over many schedules; `fuzz.yml`: an hour per target, the canary, Miri on a corpus | GitHub-hosted runners |
 | GitHub, weekly | `ci.yml`: every job, Miri and TSan included; `matrix.yml`: the validation matrix's runner subset | GitHub-hosted runners |
-| Milestone close | Everything: `tools/gate.sh full --miri --oracle`; the validation matrix: its `validation` subset (the guarantees at the planner's thresholds, every graph, one run per cell, in hours) on this host, its `runner` subset on the runners; every mutant of the crates the milestone audits; line coverage per crate (`cargo llvm-cov nextest --profile coverage`); the dogfood pass; the order of these steps is `CLAUDE.md` § 10 | This host and GitHub |
+| Milestone close | Everything: `tools/gate.sh full --miri --oracle`; the validation matrix: its `validation` subset (the guarantees at the planner's thresholds, every graph, one run per cell, about 17 hours on this host with every bounded cell cold: an extrapolation, PR 847) on this host, its `runner` subset on the runners; every mutant of the crates the milestone audits; line coverage per crate (`cargo llvm-cov nextest --profile coverage`); the dogfood pass; the order of these steps is `CLAUDE.md` § 10 | This host and GitHub |
 | Measurement window | The `timing` subset of the validation matrix (regret against the forced plans, steps across budgets: rounds and repetitions on a quiet host) and the official runs (`docs/WORKER.md` § 2); never at a milestone close | This host, idle |
 | Release | Everything on the tagged commit, the validation matrix's `validation` subset, the double-build check (`reproducible.yml`) and the wheels. The release workflow is not built yet (`plan/issues/m8-08-release.md`) | GitHub |
 
@@ -43,7 +43,10 @@ defect is seen within a day or a week of its merge, not at the milestone close.
 - `mutants diff last` once a day when product code merged since the last one: the
   mutants of what merged since then, so a test gap is seen within a day. With no earlier
   run on `dev`, queue `mutants diff COMMIT` once.
-- `matrix validation --shapes host --limit 32G`, the whole subset, once a week (hours).
+- `matrix validation --shapes host --limit 32G`, the whole subset, once a week: about 17
+  hours on this host (an extrapolation from com-orkut and twitter-2010 cold, PR 847), so
+  it is queued in parts that each fit the queue's 12-hour job limit, by `--only GRAPH…`
+  (com-friendster and wdc-host-2012 take about 3 hours each).
 - After a merge that changes the planner, memory accounting or a kernel of an operation
   the subset runs: `matrix validation --shapes host --limit 32G --ops OP…`, the
   operations the change reaches (every one for the planner or memory accounting), and

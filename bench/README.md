@@ -538,18 +538,23 @@ each graph, operation, thread cap and machine shape of the subset:
 
 **Cold cells.** On Linux every process of a graph reads a private copy of its `.eg` file,
 made under `--work` before the graph's sweep and deleted after its last cell: one copy at
-a time, as large as the graph's file (11 GB for com-friendster). A cell that checks a
-memory bound starts cold (`matrix cell --cold`): every cell of a `thresholds` subset,
-every cell at a grid's smallest budget and every cell on the slow drive. Before each run
-the cell closes its map, drops the file from the page cache with
-`posix_fadvise(DONTNEED)`, records how much of the file the system still counts as cached
-(`cachestat`, or `mincore` before Linux 6.5) and opens it again. So the cell's control
-group reads the file first and holds what the kernel charges for it: the page cache's
-index of the file stays charged to the group that read a page first (ADR 0030). The copy
-is private because a page that another process maps is not dropped. The report counts a
-cold cell whose runs did not each start with at most 1% of the file cached as a broken
-check. A cell killed for memory prints no record; the end of its stderr in the row says
-how cold it started. Elsewhere the files are not copied and the rows say `cold: false`.
+a time, as large as the graph's file (11 GB for com-friendster). A run locks `--work`,
+removes the copies a stopped run left there, and removes its own copy also when it is
+stopped by `SIGTERM` or `SIGHUP`; a copy that cannot be made is a `skipped` row. A sweep
+drops the copy from the page cache before it plans. A cell that checks a memory bound
+starts cold (`matrix cell --cold`): every cell of a `thresholds` subset, every cell at a
+grid's smallest budget and every cell on the slow drive. The cell drops the file from the
+page cache with `posix_fadvise(DONTNEED)` before it opens it, so that it plans as a cold
+process does (the planner reads what is cached), and again before each further run with
+its map closed; each time it records how much of the file the system still counts as
+cached (`cachestat`, or `mincore` before Linux 6.5). So the cell's control group reads
+the file first and holds what the kernel charges for it: the page cache's index of the
+file is charged to the group that reads a page first (ADR 0030). The copy is private
+because a page that another process maps is not dropped. The report counts a cold cell
+whose runs did not each start with at most 1% of the file cached as a broken check. A
+cell killed for memory prints no record; the end of its stderr in the row says how cold
+it started. Elsewhere the files are not copied and the rows say `cold: false`. A grid
+subset's cells above the smallest budget stay warm, for timing.
 
 **Machine shapes.** `host` is the machine as it is; `laptop` caps the threads and the
 budgets and, on Linux, sets `CPUQuota`; `slow-drive` reads a streamed plan's data part
@@ -607,8 +612,12 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   one graph and operation, across budgets, thread counts, regimes, read modes and
   machines; a sweep that is not monotone, or a view whose estimate needs more than its
   parent's; an anonymous (or, where only that is known, total) peak above the budget;
-  a cold cell with more than 1% of its file cached after an eviction. It counts the cells at a threshold that ran another plan than the threshold's, and the
-  cells not run because they were above the run's limit. With `--known bench/matrix.toml`, a guarantee broken on a cell of
+  a cold cell with more than 1% of its file cached after an eviction. It counts the
+  cells at a threshold that ran another plan than the threshold's, the cells not run
+  (above the run's limit, or no private copy), and the cells stopped at their timeout,
+  which check no OOM up to it and nothing else. A process may run `--timeout` seconds
+  (1800), or `--timeout-per-gib` seconds (900) for each GiB of the graph's file when
+  that is longer: a cold cell at its smallest budget reads its file again and again. With `--known bench/matrix.toml`, a guarantee broken on a cell of
   the `[[known]]` list (a cause an issue tracks) names that issue and does not fail the
   report; `tools/matrix.py` and `matrix.yml` pass it;
 - from the timed rows only (a `grid` subset's), the regret of each cell, paired by round as the regression gate pairs its cases: in

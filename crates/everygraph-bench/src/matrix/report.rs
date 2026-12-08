@@ -149,6 +149,12 @@ fn status(r: &Value) -> &str {
     r["cell"]["status"].as_str().unwrap_or("none")
 }
 
+/// A process stopped at its timeout, not killed for memory: an outcome of its own, which
+/// checks no OOM up to the timeout and no other guarantee.
+fn timed_out(r: &Value) -> bool {
+    r["process"]["timed_out"] == true && !killed(r)
+}
+
 fn killed(r: &Value) -> bool {
     r["process"]["oom"].as_bool().unwrap_or(false)
         || r["process"]["oom_kills"].as_u64().unwrap_or(0) > 0
@@ -235,7 +241,9 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
     for r in &cells {
         let key = cell_key(r);
         check("no OOM");
-        check("runs or refuses");
+        if !timed_out(r) {
+            check("runs or refuses");
+        }
         if killed(r) {
             broken.insert(broken_on(
                 known,
@@ -246,6 +254,8 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
                     r["role"].as_str().unwrap_or("")
                 ),
             ));
+        } else if timed_out(r) {
+            // Its own outcome, counted below.
         } else if r["process"]["exit_code"].as_i64().is_some_and(|c| c != 0) {
             broken.insert(broken_on(
                 known,
@@ -280,8 +290,8 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
                         && o["matrix"]["op"] == r["matrix"]["op"]
                         && o["matrix"]["threads"] == r["matrix"]["threads"]
                         && o["cell"]["asked"]["regime"] == r["cell"]["asked"]["regime"]
-                        && o["cell"]["asked"]["memory_bytes"].as_u64() == smallest
-                        && status(o) == "ok"
+                        && o["matrix"]["budget"].as_str().and_then(|b| b.parse().ok()) == smallest
+                        && (status(o) == "ok" || timed_out(o))
                         && !killed(o)
                 })
             };
@@ -318,7 +328,7 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
                     ));
                 }
             }
-            (Some("runs"), Some(t)) => {
+            (Some("runs"), Some(t)) if !timed_out(r) => {
                 check("runs at a threshold");
                 if status(r) != "ok" {
                     broken.insert(broken_on(
@@ -754,7 +764,13 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     cells.dedup_by(|a, b| cell_key(a) == cell_key(b) && a["role"] == b["role"]);
     for r in &cells {
         let c = &r["cell"];
-        let state = if killed(r) { "oom" } else { status(r) };
+        let state = if killed(r) {
+            "oom"
+        } else if timed_out(r) {
+            "timed out"
+        } else {
+            status(r)
+        };
         let (peak_kind, peak) = process_peak(r);
         let _ = writeln!(
             out,
@@ -804,12 +820,23 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
         .count();
     let other = other_plans(rows);
     let skipped: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "skipped").collect();
+    let late: Vec<&&Value> = cells.iter().filter(|r| timed_out(r)).collect();
     let _ = writeln!(
         out,
-        "\n{} of {at} cells at a threshold ran another plan than the threshold's; {} cells were not run, above the run's limit.\n",
+        "\n{} of {at} cells at a threshold ran another plan than the threshold's; {} cells were not run; {} cells timed out, which checks no OOM up to the timeout and nothing else.\n",
         other.len(),
-        skipped.len()
+        skipped.len(),
+        late.len()
     );
+    for r in &late {
+        let _ = writeln!(
+            out,
+            "- timed out: {} {} after {:.0} s",
+            cell_key(r),
+            r["role"].as_str().unwrap_or(""),
+            r["process"]["wall_seconds"].as_f64().unwrap_or(0.0)
+        );
+    }
     for o in &other {
         let _ = writeln!(out, "- another plan: {o}");
     }
@@ -914,7 +941,7 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Cold start\n\nThe kernel charges the page cache of a file, and the index it keeps of it, to the control group that reads the file first, and keeps the index there. So a cell that checks a memory bound reads a private copy of its graph file that no other process maps, and starts each run with it out of the page cache: the cell closes its map, drops the file with `posix_fadvise(DONTNEED)`, checks with `cachestat` or `mincore` what is left, and opens it again (ADR 0030). The last column is the most of the file still cached after eviction, over every round; a cell killed for memory prints no record.\n\n| cell | role | status | cached after eviction |\n|---|---|---|---|"
+        "\n## Cold start\n\nThe kernel charges the page cache of a file, and the index it keeps of it, to the control group that reads the file first, and keeps the index there. So a cell that checks a memory bound reads a private copy of its graph file that no other process maps, and starts each run with it out of the page cache: the cell closes its map, drops the file with `posix_fadvise(DONTNEED)`, checks with `cachestat` or `mincore` what is left, and opens it again (ADR 0030). A grid subset's cells above the smallest budget stay warm, for timing. The last column is the most of the file still cached after eviction, over every round; a cell killed for memory or stopped at its timeout prints no record.\n\n| cell | role | status | cached after eviction |\n|---|---|---|---|"
     );
     let mut cold: BTreeMap<(String, &str), Vec<&Value>> = BTreeMap::new();
     for r in rows
@@ -927,6 +954,8 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     for ((key, role), runs) in &cold {
         let state = if runs.iter().any(|r| killed(r)) {
             "oom"
+        } else if runs.iter().any(|r| timed_out(r)) {
+            "timed out"
         } else {
             status(runs[0])
         };

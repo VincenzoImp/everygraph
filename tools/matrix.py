@@ -38,6 +38,7 @@ import os
 import platform
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -48,6 +49,7 @@ REPO = Path(__file__).resolve().parent.parent
 EXE = ".exe" if os.name == "nt" else ""
 OPS = {"pagerank", "wcc", "kcore", "degrees"}
 REGIMES = ["in_memory", "mapped", "streamed"]
+TIMEOUT_PER_GIB = 900  # the slowest cold cells measured: about 850 s a GiB (PR 847)
 HELPER_RESERVE = 64 << 20  # the harness's: `measure` runs beside the command (bench/README.md)
 UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
 
@@ -400,6 +402,17 @@ class Runner:
         self.limit = size(args.limit) if args.limit else self.total
         # Where the system can drop a file from its page cache.
         self.cold = sys.platform.startswith("linux") and hasattr(os, "posix_fadvise")
+        if self.cold:
+            import fcntl
+
+            # One run at a time in --work: the private copies under it are this run's,
+            # and a stopped run's are removed.
+            self.lock = open(self.work / "lock", "w")
+            try:
+                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise SystemExit(f"another run of tools/matrix.py uses {self.work}")
+            shutil.rmtree(self.work / "cold", ignore_errors=True)
 
     def write(self, row: dict) -> None:
         self.out.write(json.dumps(row) + "\n")
@@ -426,12 +439,7 @@ class Runner:
         copy.parent.mkdir(exist_ok=True)
         say(f"copying {path} to {copy}")
         shutil.copyfile(path, copy)
-        fd = os.open(copy, os.O_RDONLY)
-        try:
-            os.fsync(fd)  # a dirty page is not dropped
-            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
-        finally:
-            os.close(fd)
+        drop(copy)
         return copy
 
     def run(self, subset: dict) -> None:
@@ -454,17 +462,23 @@ class Runner:
                 ops = [op for op in subset["ops"] if not self.args.ops or op in self.args.ops]
                 if not ops:
                     continue
-                copy = self.private(path) if self.cold else path
+                copy = path
                 try:
+                    if self.cold:
+                        copy = self.private(path)
                     for op in ops:
                         if subset.get("kind") == "thresholds":
                             self.thresholds(subset, shape, name, copy, op)
                         else:
                             for threads in subset["threads"]:
                                 self.grid(subset, shape, name, copy, op, threads)
+                except OSError as e:
+                    say(f"{name}: {e}; skipped")
+                    self.write({"kind": "skipped", "matrix": {"subset": subset["name"], "graph": name},
+                                "machine": self.machine, "why": f"no private copy: {e}"})
                 finally:
                     if copy != path:
-                        copy.unlink()
+                        copy.unlink(missing_ok=True)
 
     def base(self, subset: dict, shape: dict, name: str, op: str, threads: str) -> dict:
         return {"subset": subset["name"], "kind": subset.get("kind", "grid"), "shape": shape["name"], "graph": name,
@@ -475,6 +489,8 @@ class Runner:
         """The sweep of one series, written as a row; None when it names no smallest budget.
         Under scopes it plans each budget as the cell's process sees it, limited to it."""
         argv = [str(BENCH), "matrix", "sweep", str(path), "--op", op] + (["--threads", str(cap)] if cap else [])
+        if self.cold:
+            drop(path)  # it plans as a cold cell's process does: the planner reads what is cached
         if self.scoped:
             argv += ["--limited", str(self.args.slack)]
         sweep = self.execute(argv, self.limit, shape)
@@ -567,7 +583,7 @@ class Runner:
         cache, where the system can drop it."""
         regime = role.split(":", 1)[1] if ":" in role else None
         cold = cold and self.cold
-        p = self.execute(self.cell_argv(path, op, cap, budget, regime, shape, reps, cold), budget, shape)
+        p = self.execute(self.cell_argv(path, op, cap, budget, regime, shape, reps, cold), budget, shape, path)
         cell = p.pop("output")
         self.write({"kind": "cell", "role": role, "round": round_, "machine": self.machine,
                     "matrix": {**base, "budget": str(budget), "budget_bound": True, "cold": cold,
@@ -592,21 +608,43 @@ class Runner:
         cold = cold and self.cold
         argv = self.cell_argv(path, op, cap, None, None, shape, reps, cold)
         holder = [sys.executable, "-I", str(Path(__file__).resolve()), "hold", str(held), "--", *argv]
-        p = self.execute(holder, self.limit, shape)
+        p = self.execute(holder, self.limit, shape, path)
         inner = p.get("output") or {}
         cell = inner.get("output")
-        process = {**strip(inner), **{k: v for k, v in strip(p).items() if k.startswith(("oom", "limit", "max_"))}}
+        process = {**strip(inner),
+                   **{k: v for k, v in strip(p).items() if k.startswith(("oom", "limit", "max_", "file_peak", "timed_out"))}}
         if p.get("peak_kind", "").startswith("cgroup"):
             process.update(peak_kind="cgroup memory.peak, both processes", peak_bytes=p.get("peak_bytes"))
         self.write({"kind": "cell", "role": "default", "round": 1, "machine": self.machine,
                     "matrix": {**base, "budget": "default", "budget_bound": False, "held_bytes": held, "cold": cold},
                     "cell": cell, "process": process})
 
-    def execute(self, argv: list[str], limit: int, shape: dict) -> dict:
+    def execute(self, argv: list[str], limit: int, shape: dict, graph: Path | None = None) -> dict:
+        """Runs `argv` under `limit`. A cell of `graph` may run --timeout seconds, or
+        --timeout-per-gib for each GiB of the graph's file when that is longer: a cell at
+        its smallest budget reads its file again and again. A process stopped at its
+        timeout is an outcome of its own in the report, not a broken guarantee."""
         timeout = self.args.timeout
+        if graph is not None:
+            timeout = max(timeout, self.args.timeout_per_gib * graph.stat().st_size / (1 << 30))
         if self.scoped:
             return run_scoped(argv, limit + self.args.slack, timeout, self.work, shape.get("cpu_quota"))
         return run_direct(argv, timeout, self.work, limit + self.args.slack)
+
+
+def drop(path: Path) -> None:
+    """Drops `path` from the page cache, but for the pages another process maps."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)  # a dirty page is not dropped
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    finally:
+        os.close(fd)
+
+
+def stop(signum: int, _frame: object) -> None:
+    """A stop by signal unwinds like an error, so that a run removes its private copy."""
+    raise SystemExit(128 + signum)
 
 
 def strip(p: dict) -> dict:
@@ -663,7 +701,9 @@ def main() -> int:
         c.add_argument("--shapes", nargs="*", help="these shapes instead of the subset's")
         c.add_argument("--ingest", action="store_true", help="fetch and ingest a graph whose .eg is missing")
         c.add_argument("--limit", help="the most memory any run may have (default: the machine's)")
-        c.add_argument("--timeout", type=float, default=1800, help="seconds per process")
+        c.add_argument("--timeout", type=float, default=1800, help="seconds per process, at least")
+        c.add_argument("--timeout-per-gib", type=float, default=TIMEOUT_PER_GIB,
+                       help="seconds per process for each GiB of the graph file, when that is longer")
         c.add_argument("--seed", type=int, default=1, help="the order of the rounds")
         c.add_argument("--no-scope", action="store_true", help="run without systemd-run even where it works")
         c.add_argument("--check", action="store_true", help="exit 1 when the report finds a broken guarantee")
@@ -691,6 +731,9 @@ def main() -> int:
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         a.out = str(REPO / "bench" / "exploratory" / "matrix" / f"{stamp}-{machine('host')['id']}.jsonl")
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), stop)
     started = time.monotonic()
     runner = Runner(a)
     say(f"subset {a.subset} -> {a.out} ({'under systemd-run scopes' if runner.scoped else 'direct children'})")
