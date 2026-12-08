@@ -8,7 +8,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use everygraph_core::{
     ByteSource, InsufficientBudget, Memory, MemoryError, MemoryKind, NodeArray, ReadError,
-    Reservation, Rounding, par, widen,
+    Reservation, Rounding, par, usize_of, widen,
 };
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -786,7 +786,7 @@ impl ItemCounts {
     }
 
     pub(super) fn new(memory: &Memory, nodes: u32, ends: Ends) -> Result<Self, MemoryError> {
-        let n = usize::try_from(nodes).expect("usize has at least 32 bits");
+        let n = usize_of(nodes);
         let (words, into) = match ends {
             Ends::None => (0, 0),
             Ends::Marked => (n.div_ceil(64), 0),
@@ -815,7 +815,7 @@ impl ItemCounts {
     }
 
     fn count(counts: &NodeArray<AtomicU32>, v: u32, overflow: &AtomicBool) {
-        let v = usize::try_from(v).expect("usize has at least 32 bits");
+        let v = usize_of(v);
         if counts[v].fetch_add(1, Ordering::Relaxed) == u32::MAX {
             overflow.store(true, Ordering::Relaxed);
         }
@@ -829,7 +829,7 @@ impl ItemCounts {
     /// `v` is the target of an item (directed graphs only).
     pub(super) fn target(&self, v: u32) {
         if self.into.is_empty() {
-            let v = usize::try_from(v).expect("usize has at least 32 bits");
+            let v = usize_of(v);
             self.targets[v / 64].fetch_or(1 << (v % 64), Ordering::Relaxed);
         } else {
             Self::count(&self.into, v, &self.overflow);

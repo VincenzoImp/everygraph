@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use everygraph_core::hex;
 use everygraph_format::container::Input;
 use everygraph_io::now_ns;
 use serde_json::{Map, Value, json};
@@ -13,10 +14,6 @@ use serde_json::{Map, Value, json};
 use super::hash::{file_hash, graph_hash};
 use super::{Call, Done, JobError, KeptFile, Leftover, Manifest, Restart, Spec, Store, VERSIONS};
 use crate::build::{BuildPhase, Progress, Regime, Report};
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
 
 /// The name of this computer, as the manifest's `owner` records it.
 fn host() -> String {

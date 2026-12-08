@@ -23,6 +23,7 @@ use std::error::Error;
 use std::fmt;
 use std::num::NonZeroUsize;
 
+pub(crate) use everygraph_core::hex;
 use everygraph_core::{
     ByteSink, ByteSource, InsufficientBudget, MAX_SEGMENT_BYTES, Memory, MemoryKind, ReadError,
     Reservation, Rounding, widen,
@@ -98,11 +99,6 @@ impl Digests {
         .into_iter()
         .chain(columns)
     }
-}
-
-/// 64 lowercase hexadecimal digits.
-pub(crate) fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// What a graph identity was computed from (spec § 6): BLAKE3 of the 32-byte hashes of

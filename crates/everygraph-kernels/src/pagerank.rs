@@ -59,7 +59,7 @@
 //! simple (two components with the same largest eigenvalue), the result is the limit
 //! from the uniform start.
 
-use everygraph_core::{ExactSum, Memory, NodeArray, usize_of};
+use everygraph_core::{ExactSum, Memory, NodeArray, to_f64 as float, usize_of};
 
 use crate::degrees::{Loop, scaled_strengths};
 use crate::edge_map::{
@@ -130,12 +130,6 @@ fn round_f32(x: f64) -> f32 {
     x as f32
 }
 real!(f32, 120, round_f32);
-
-/// A count as an `f64` (exact below 2^53).
-#[expect(clippy::cast_precision_loss, reason = "counts below 2^53 are exact")]
-fn float(x: u64) -> f64 {
-    x as f64
-}
 
 /// The lists that a power iteration pulls along, with their weights.
 #[derive(Clone, Copy, Debug)]

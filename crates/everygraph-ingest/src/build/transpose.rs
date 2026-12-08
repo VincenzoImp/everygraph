@@ -27,6 +27,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::{Condvar, Mutex, PoisonError};
 
+use everygraph_core::index as to_usize;
 use everygraph_core::{ByteSink, ByteSource, Memory, MemoryKind, NodeId, Reservation, Rounding};
 use everygraph_format::adjacency::{
     Adjacency, AdjacencyEvents, AdjacencyIndex, Batch, FormatError, InLists, InListsCounter,
@@ -1082,8 +1083,4 @@ where
     }
     writer.commit()?;
     Ok((writer.into_sink(), true))
-}
-
-fn to_usize(x: u64) -> usize {
-    usize::try_from(x).expect("a range of bytes held in memory")
 }

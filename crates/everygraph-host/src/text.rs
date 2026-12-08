@@ -5,6 +5,7 @@
 //! and the facts of a run in the words their entry gives them. Pure: what a stream is (a
 //! terminal, its locale) is the caller's to find out.
 
+pub use everygraph_core::to_f64;
 use everygraph_engine::planner::rounded;
 use everygraph_kernels::result::{Fact, FactSpec};
 
@@ -329,16 +330,6 @@ pub fn timestamp(ns: i64) -> String {
         second / 60 % 60,
         second % 60
     )
-}
-
-/// For ratios and sizes in text, where exactness is not asked.
-pub fn to_f64(x: u64) -> f64 {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a printed figure of a few digits"
-    )]
-    let x = x as f64;
-    x
 }
 
 /// `8GB`, `512MB`, `1.5GB`, `6G`, `256MiB`, or bytes: powers of 10 for `kB`, `MB`,

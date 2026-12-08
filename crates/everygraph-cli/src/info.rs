@@ -151,10 +151,8 @@ fn facts(result: &ListedResult) -> (Vec<(FactSpec, Fact)>, RunFacts) {
 
 /// The seconds a record's run took, when it says.
 fn seconds(started: Option<i64>, finished: Option<i64>) -> Option<f64> {
-    let ns = finished?.checked_sub(started?)?;
-    #[expect(clippy::cast_precision_loss, reason = "a printed duration")]
-    let seconds = ns as f64 / 1e9;
-    (seconds >= 0.0).then_some(seconds)
+    let ns = u64::try_from(finished?.checked_sub(started?)?).ok()?;
+    Some(everygraph_core::seconds(ns))
 }
 
 struct Info<'a> {

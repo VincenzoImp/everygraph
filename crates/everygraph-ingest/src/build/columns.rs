@@ -13,8 +13,8 @@
 
 use std::io::{self, BufWriter, Write};
 
-use everygraph_core::math::canonical;
 use everygraph_core::{ByteSink, ExactSum, Memory, MemoryKind, Reservation, widen};
+use everygraph_core::{index, math::canonical};
 use everygraph_format::columns::{ColumnSpec, ColumnType, ColumnWriter, TimeUnit, Values};
 use everygraph_format::container::Writer;
 
@@ -449,7 +449,7 @@ impl<W: Write> Stored<W> {
                     let n = batch.min(512);
                     batch -= n;
                     let bytes = reader
-                        .take(usize::try_from(n * 8).expect("small"))?
+                        .take(index(n * 8))?
                         .ok_or_else(|| io::Error::other("a column file ends early"))?;
                     push(&mut out, column.ty(), bytes, &mut buf)?;
                 }
