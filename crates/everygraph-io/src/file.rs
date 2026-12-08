@@ -23,7 +23,8 @@ const REQUEST: usize = 8 << 20;
 /// Bytes of direct reads one source lets be in flight at once: 32 MiB. A thread whose
 /// read would exceed it waits until enough reads have finished (one read always goes).
 ///
-/// Without the bound, more threads made the device slower (`docs/FINDINGS.md`, "Memory and native I/O").
+/// Without the bound, more threads made the device slower (`docs/FINDINGS.md`, "Memory
+/// and native I/O").
 const MAX_IN_FLIGHT: u64 = 32 << 20;
 
 /// A file read with positional reads, from any number of threads at once.

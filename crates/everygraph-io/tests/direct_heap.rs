@@ -2,7 +2,7 @@
 
 //! The bounce buffers of direct reads and writes are not heap: reads and writes that
 //! are not aligned, on 1 and on 16 threads, leave what the process allocates beyond its
-//! ledger where it was (#416). `Heap` is the global allocator of this test binary, and
+//! ledger where it was. `Heap` is the global allocator of this test binary, and
 //! the binary holds one test, so that no other test allocates meanwhile.
 
 #![forbid(unsafe_code)]
@@ -78,7 +78,7 @@ fn direct_reads_and_writes_bounce_without_heap() {
         drop(measure);
         // The threads' own small blocks: each may hold up to `LARGE_BLOCK` bytes that
         // its count has not added yet. A bounce buffer of 64 KiB on the heap would not
-        // be seen under this; one of 1 MiB per thread, as before #416, would.
+        // be seen under this; one of 1 MiB per thread would.
         let slack = ((threads + 2) * LARGE_BLOCK) as u64;
         assert!(
             grew <= slack,

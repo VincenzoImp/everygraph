@@ -474,9 +474,8 @@ mod tests {
                 ],
                 None,
             ),
-            // The leaf says `max` and the limit sits on its parent: the lab's accountant
-            // read only the leaf, found nothing, and panicked. 3 GiB used, 1 GiB of it
-            // file cache.
+            // The leaf says `max` and the limit sits on its parent. 3 GiB used, 1 GiB of
+            // it file cache.
             (
                 "on a parent",
                 vec![
@@ -605,13 +604,10 @@ mod tests {
                 (65_536_000 * 1024, 40_960_000 * 1024),
                 "{name}"
             );
-            let got = memory.limit.zip(memory.limit_available);
-            assert_eq!(
-                got,
-                expected.map(|(l, a)| (l * GIB / 4, a * GIB / 4)),
-                "{name}"
-            );
-            if let Some((limit, available)) = got {
+            let got = (memory.limit, memory.limit_available);
+            let quarters = expected.map(|(l, a)| (l * GIB / 4, a * GIB / 4));
+            assert_eq!(got, quarters.unzip(), "{name}");
+            if let Some((limit, available)) = quarters {
                 assert_eq!(
                     (memory.total(), memory.available()),
                     (limit, available),

@@ -3,23 +3,24 @@
 //! [`PAGES`]: buffers of [`LARGE_BLOCK`] bytes or more get pages of their own.
 //!
 //! A general allocator keeps blocks that were freed and hands them out again. glibc does
-//! that for every block below its mmap threshold, which starts at 128 KiB and rises
-//! after each free of a mapped block, up to 32 MiB (mallopt(3)), and a process then
-//! holds more than its ledger (`docs/FINDINGS.md`, "Memory and native I/O"). Here a large block is mapped on its own, so what
-//! the process keeps of freed blocks is a choice this module makes and a ledger can see.
-//! Smaller blocks go to the global allocator; glibc maps none of them, so the blocks that
-//! come through here never raise its threshold. Blocks that other code takes from the
-//! global allocator directly still can, unless that allocator is [`Heap`](crate::Heap),
-//! which maps them as this module does.
+//! that for every block below its mmap threshold, which starts at 128 KiB and rises after
+//! each free of a mapped block, up to 32 MiB (mallopt(3)), and a process then holds more
+//! than its ledger (`docs/FINDINGS.md`, "Memory and native I/O"). Here a large block is
+//! mapped on its own, so what the process keeps of freed blocks is a choice this module
+//! makes and a ledger can see. Smaller blocks go to the global allocator; glibc maps none
+//! of them, so the blocks that come through here never raise its threshold. Blocks that
+//! other code takes from the global allocator directly still can, unless that allocator
+//! is [`Heap`](crate::Heap), which maps them as this module does.
 //!
 //! **Freed blocks are kept for reuse** (`Kept`), at most [`KEPT_BLOCKS`] of them. A
 //! kernel called again, or one that makes and drops its arrays at every level, then gets
 //! pages that are already faulted in: unmapping every freed block made kernels called
-//! again slower, with several times the minor page faults (`docs/FINDINGS.md`, "Memory and native I/O"). A request takes the smallest kept block that holds it, and
-//! the tail it does not need is unmapped. A root [`Budget`](everygraph_core::Budget)
-//! counts the kept bytes as held: after every reservation made in it, by itself or by a
-//! budget inside it (a call's claim included), it has blocks given back until the ledger
-//! and the kept blocks together are within its limit. A block is mapped only after the
+//! again slower, with several times the minor page faults (`docs/FINDINGS.md`, "Memory
+//! and native I/O"). A request takes the smallest kept block that holds it, and the tail
+//! it does not need is unmapped. A root [`Budget`](everygraph_core::Budget) counts the
+//! kept bytes as held: after every reservation made in it, by itself or by a budget
+//! inside it (a call's claim included), it has blocks given back until the ledger and the
+//! kept blocks together are within its limit. A block is mapped only after the
 //! reservation that pays for it, and a free turns a live block into a kept one, so what
 //! the process maps stays within the root's limit, as long as every budget that uses
 //! these pages is the process's one root or inside it.
@@ -63,7 +64,8 @@ use crate::written;
 
 /// Blocks of this size or more are mapped on their own: 128 KiB, glibc's own mmap
 /// threshold before it rises. At 1 MiB the blocks between the two stayed in glibc's
-/// arenas, and a dictionary build held more than its ledger (`docs/FINDINGS.md`, "Memory and native I/O").
+/// arenas, and a dictionary build held more than its ledger (`docs/FINDINGS.md`, "Memory
+/// and native I/O").
 pub const LARGE_BLOCK: usize = 128 << 10;
 
 /// Freed blocks kept for reuse, at most. A kernel makes a few dozen per-node arrays and

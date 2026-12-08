@@ -2312,11 +2312,11 @@ cites this section where a choice rests on one of them.
   host, 1 to 4 on the GitHub runners, every graph read through the page cache) are in
   PR #546 and its result files.
 - **Copies out of a map.** One `memcpy` may run back to front, and the kernel reads
-  nothing ahead of a descending read of a map: the check of a 2.2 GB graph took 8 s
-  against 2 s when each piece was first touched front to back (PR #576). Pieces of 64 KiB
+  nothing ahead of a descending read of a map: the check of a 2.2 GB graph took four
+  times as long as when each piece was first touched front to back (PR #576). Pieces of 64 KiB
   copied a warm map at 0.83× the speed of one copy, 256 KiB at 0.96×, a page at a time at
   0.4× (PR #589).
 - **Direct reads in flight.** orkut `targets.u32` read with `O_DIRECT`, one 8 MiB read
-  per segment per thread, with no bound: 4 threads 7.2–7.4 GB/s, 8 threads 5.5–5.8,
-  32 threads 5.0–5.5 (PR #151). The official numbers, on Friendster, are in
+  per segment per thread, with no bound: 8 threads read at 0.74–0.81 of the rate of 4
+  threads, 32 threads at 0.68–0.76 (PR #151). The official numbers, on Friendster, are in
   `bench/results/io/20261125T205022Z-21498df39590.jsonl`.

@@ -222,8 +222,7 @@ fn commit_one(path: &Path, i: u64) {
 
 /// The recipe of spec § 11 reads the commit it probed, whatever is committed between
 /// the probe and the map: one commit could make the second header read fall back
-/// (the file then looks damaged), two could put the table past the map (review of
-/// PR #216).
+/// (the file then looks damaged), two could put the table past the map.
 #[test]
 fn a_range_map_reads_the_commit_it_probed_even_after_more_commits() {
     for between in [1, 2] {

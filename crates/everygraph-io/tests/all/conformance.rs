@@ -600,8 +600,8 @@ fn a_file_sink_writes_beside_a_range_map_and_never_into_it() {
 }
 
 /// A map reads the file's length and registers its range in one step, so a `FileSink`
-/// of another thread that shortens the file can never leave a map past its end. Before
-/// that, this loop ended the process with `SIGBUS` within seconds (review of PR #216).
+/// of another thread that shortens the file can never leave a map past its end; a map
+/// past it would end the process with `SIGBUS`.
 #[cfg(unix)]
 #[test]
 fn a_map_never_reaches_past_the_end_while_another_thread_shortens_the_file() {

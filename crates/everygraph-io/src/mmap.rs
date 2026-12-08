@@ -185,8 +185,9 @@ impl MmapSource {
 }
 
 /// Bytes [`MmapSource::read_at`] reads in and copies out of the map at a time. Small
-/// enough that the pages read in are still there when the copy reaches them; large
-/// enough that the copy runs at about the speed of one `memcpy` (`docs/FINDINGS.md`, "Memory and native I/O").
+/// enough that the pages read in are still there when the copy reaches them; large enough
+/// that the copy runs at about the speed of one `memcpy` (`docs/FINDINGS.md`, "Memory and
+/// native I/O").
 const COPY_PIECE: usize = 1 << 20;
 
 impl ByteSource for MmapSource {

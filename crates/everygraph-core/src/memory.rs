@@ -370,7 +370,8 @@ impl Error for MemoryError {
 
 /// A shared handle on an accountant: what kernels receive, and what every
 /// [`Reservation`], [`NodeArray`](crate::NodeArray), [`SegVec`](crate::SegVec) and
-/// [`ScratchPool`](crate::ScratchPool) keeps so that it can give its memory back when dropped. Cloning it is cheap.
+/// [`ScratchPool`](crate::ScratchPool) keeps so that it can give its memory back when
+/// dropped. Cloning it is cheap.
 ///
 /// ```
 /// use std::sync::Arc;

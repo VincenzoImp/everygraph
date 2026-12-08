@@ -784,8 +784,8 @@ fn scatter_returns_the_first_error_of_the_emitter() {
     }
 }
 
-/// The acceptance property of issue #189: each write helper gives the same bytes at
-/// 1, 3 and 8 threads, flat and segmented, equal to the sequential model.
+/// Each write helper gives the same bytes at 1, 3 and 8 threads, flat and segmented,
+/// equal to the sequential model.
 #[cfg(feature = "parallel")]
 #[test]
 fn writes_do_not_depend_on_the_thread_count() {

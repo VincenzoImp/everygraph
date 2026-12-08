@@ -43,13 +43,13 @@ use crate::pages::{self, REMAP, mapped, sys};
 /// thresholds each time such a block is freed (mallopt(3)), and each thread's heap then
 /// keeps what it frees below them, outside every ledger: a directed ingest on 16 threads
 /// held its thread heaps outside every ledger and was killed at a budget it fits
-/// (`docs/FINDINGS.md`, "Memory and native I/O"). This allocator gives glibc no large block of the Rust code it serves. In
-/// the command line, which has no other code, no threshold then moves. In a Python
-/// process the host's own code (the interpreter and its libraries) still frees large
-/// glibc blocks and raises the thresholds for the whole process; glibc may then keep the
-/// small blocks of this allocator too, outside every count, and the reserve covers that
-/// (`docs/ux-contract.md` P-21). It sets nothing for the process (no `mallopt`), so an
-/// extension module can use it.
+/// (`docs/FINDINGS.md`, "Memory and native I/O"). This allocator gives glibc no large
+/// block of the Rust code it serves. In the command line, which has no other code, no
+/// threshold then moves. In a Python process the host's own code (the interpreter and its
+/// libraries) still frees large glibc blocks and raises the thresholds for the whole
+/// process; glibc may then keep the small blocks of this allocator too, outside every
+/// count, and the reserve covers that (`docs/ux-contract.md` P-21). It sets nothing for
+/// the process (no `mallopt`), so an extension module can use it.
 ///
 /// **What it counts.** The bytes of the blocks in use, mapped or not, less what the
 /// ledger holds, is a fact of each run (`everygraph_core::untracked`). Mapped blocks are
@@ -158,7 +158,8 @@ fn signed(size: usize) -> i64 {
 // method unwinds.
 //
 // Not inlined: they are called from every allocation site, and inlined they made the
-// Python extension ten times larger than called (`docs/FINDINGS.md`, "Memory and native I/O").
+// Python extension grow ten times as much as called (`docs/FINDINGS.md`, "Memory and
+// native I/O").
 unsafe impl GlobalAlloc for Heap {
     #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
