@@ -190,14 +190,17 @@ Each workflow says in its header comment when it runs and what its jobs do; each
 which calls `gate.yml`, `docs.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`,
 `mutants.yml`) ends with a job `issue`, which runs only when another job of the run
 failed and the run was scheduled, started by hand on `dev`, or (`ci.yml`, `docs.yml`) a
-push (never on a pull request or a branch). It calls `.github/actions/report-failure`: for each failed job, the open issue
+push (never on a pull request or a branch). `ci.yml` reports its lint and Linux jobs
+(`issue-linux`) and its sanitizer jobs (`issue-sanitizers`) as soon as each group ends,
+and the rest from `issue`, so that a fast failure does not wait for the platforms. Each
+calls `.github/actions/report-failure`: for each failed job, the open issue
 titled "WORKFLOW: JOB failed" gets a comment with the run, the commit and the failing
 input; when none is open, a new one is opened with the same. The failing input is the
 commits since `main` and the failed no-OOM records (`ci.yml`), the inputs that crashed
 (`fuzz.yml`), the missed mutants (`mutants.yml`), or the matrix cells broken outside the
 known list (`matrix.yml`). Close the issue with the fix. When the next run is green and the cause needs more than
 a small fix (a flaky test, a figure of one platform), close it with a comment that names
-the box that holds the cause. The next failure opens a new one. Only the `issue` job gets `issues: write`.
+the box that holds the cause. The next failure opens a new one. Only the reporting jobs get `issues: write`.
 
 The job `plan` of `ci.yml` decides which jobs a run starts ("When each check runs"; the
 header of `ci.yml` has the details). A merged commit gets every job but Miri and TSan in
