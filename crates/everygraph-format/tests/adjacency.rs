@@ -101,6 +101,8 @@ fn round_trip(offsets: &[u64], targets: &[u32]) -> Encoded {
             for from in (4..d).step_by(4).take(if MIRI { 1 } else { 4 }) {
                 for to in [from + 1, from + 4, from + 5, (from + 13).min(d), d] {
                     let to = to.min(d);
+                    // Room for the part and the decoders' slack, no more.
+                    assert!(adj.part_entries(from, to) <= Batch::entries_for(to - from));
                     batch.reserve(adj.part_entries(from, to), 1);
                     let held = batch.heap_bytes();
                     adj.decode_part(id(v), (from, want[from - 1]), to, &mut batch)
@@ -134,9 +136,16 @@ fn round_trip(offsets: &[u64], targets: &[u32]) -> Encoded {
                 let mut at = r.start;
                 let mut seen = Vec::new();
                 while at < r.end {
-                    // Sized first, the decode does not allocate.
+                    // Sized first, the decode does not allocate. It asks for no more
+                    // than the slack and the entries it may decode: those left in the
+                    // range, and of them the first list and lists up to the budget.
                     let lists = ix(r.end - at);
-                    batch.reserve(adj.batch_entries(at..r.end, budget), lists);
+                    let left = to_usize(offsets[ix(r.end)] - offsets[ix(at)]);
+                    let first = list(offsets, targets, ix(at)).len();
+                    let most = budget.max(first).min(left);
+                    let entries = adj.batch_entries(at..r.end, budget);
+                    assert!(entries <= Batch::entries_for(most), "{name} {r:?}");
+                    batch.reserve(entries, lists);
                     let held = batch.heap_bytes();
                     let next = adj.decode_nodes(at..r.end, budget, &mut batch).unwrap();
                     assert_eq!(batch.heap_bytes(), held, "{name} batch {r:?} grew");
@@ -590,7 +599,8 @@ fn apis_agree(adj: Adjacency<'_>) {
 
 /// One damaged byte in node 0's record: every API must report the damage at node 0.
 /// With records checked only where a batch ends, `decode_nodes` and `decode_all` would
-/// return `[128, 0]` while `neighbors(0)` failed.
+/// return `[128, 0]` while `neighbors(0)` failed. A damaged control byte that puts a
+/// later word past the end of the data is an error of a part read too.
 #[test]
 fn one_damaged_byte_is_an_error_at_its_node_in_every_api() {
     let mut e = encode(&[0, 1, 2], &[0, 129]).unwrap();
@@ -636,6 +646,23 @@ fn one_damaged_byte_is_an_error_at_its_node_in_every_api() {
         );
         apis_agree(adj);
     }
+    // Six entries of one byte each; the first group's control byte then claims four
+    // words of four bytes, so word 4 starts at byte 18 of an 8-byte record.
+    let mut e = encode(&[0, 6], &[0, 1, 2, 3, 4, 5]).unwrap();
+    assert_eq!(e.data.len(), 8);
+    e.data[0] = 0xff;
+    let index = AdjacencyIndex::parse(&e.index).unwrap();
+    for decoder in Decoder::available() {
+        let adj = Adjacency::new(&index, &e.data)
+            .unwrap()
+            .with_decoder(decoder);
+        assert_eq!(
+            adj.decode_part(id(0), (4, 3), 6, &mut Batch::default()),
+            Err(at_node_0),
+            "{}",
+            decoder.name()
+        );
+    }
 }
 
 /// The check of `a_merge_is_the_encoded_union`: the merge of the first lists of `a` and
@@ -668,7 +695,11 @@ fn merge_is_the_encoded_union(a: (Vec<u64>, Vec<u32>), b: (Vec<u64>, Vec<u32>)) 
     )
     .unwrap();
     assert!(merged == encode(&offsets, &targets).unwrap());
-    assert!(held.bytes() >= merged.data.len() as u64);
+    // What it keeps, and no more, stays reserved.
+    assert_eq!(
+        held.bytes(),
+        (merged.data.len() + merged.index.len()) as u64
+    );
     // Its first step holds the entry and byte offsets, two `u64` for each node and one
     // more: a budget one byte short of them is refused at once, for them.
     let offsets_bytes = 16 * (n as u64 + 1);

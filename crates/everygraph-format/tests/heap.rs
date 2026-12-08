@@ -360,6 +360,19 @@ fn dictionary_entries(bytes: &Mem) {
     }
 }
 
+/// A commit holds its table of contents, not the file: its heap does not grow with the
+/// sections it commits (the sink here has room for the file in advance).
+#[test]
+fn a_commit_holds_its_table_not_the_file() {
+    counted(|| {
+        let section = vec![7_u8; 1 << 20];
+        let mut w = Writer::create(Mem::new(Vec::with_capacity(4 << 20))).unwrap();
+        w.add_section("big", Kind::PRIVATE, &section, None).unwrap();
+        let (_, peak) = peak_of(|| w.commit().unwrap());
+        assert!(peak < 1 << 16, "a commit of a file of 1 MiB held {peak} B");
+    });
+}
+
 #[test]
 fn every_sizing_rule_covers_the_heap_it_sizes() {
     counted(|| {
@@ -417,7 +430,8 @@ fn the_digests_hold_a_hub_list_in_their_reservation() {
 /// byte beyond the ledger, on shapes whose blocks, select samples and padding each take
 /// their largest share of the bound (lists of more than half a block, each a block of
 /// its own; full blocks; nodes without an edge, blocks of 2^16 nodes; one list; mixed
-/// degrees).
+/// degrees). And the bound is not loose: on 64-bit targets, where a select sample takes
+/// the 8 bytes it counts, the peak is within 1/64 of it and 512 B.
 #[test]
 fn an_index_built_holds_no_more_than_its_bound() {
     const FULL: u32 = 1 << 16;
@@ -437,18 +451,28 @@ fn an_index_built_holds_no_more_than_its_bound() {
     let beyond = counted(|| {
         let mut beyond = Vec::new();
         for (shape, lists, degree) in shapes {
-            let (_, phases) = beyond_ledger(|memory| {
+            let ((_, peak), phases) = beyond_ledger(|memory| {
                 let mut builder = IndexBuilder::new(memory, lists).unwrap();
                 for v in 0..lists {
                     let d = degree(v);
                     builder.push(d, u64::from(d.div_ceil(4) + d)).unwrap();
                 }
                 // The measure of `finish` alone: the degrees and record ends are held.
-                counting::start();
-                builder.finish(false).unwrap()
+                peak_of(|| builder.finish(false).unwrap())
             });
             if !phases.is_empty() {
                 beyond.push((shape, phases));
+            }
+            let entries: u64 = (0..lists).map(|v| u64::from(degree(v))).sum();
+            let data: u64 = (0..lists)
+                .map(|v| u64::from(degree(v).div_ceil(4) + degree(v)))
+                .sum();
+            let bound = index_bytes_bound(u64::from(lists), entries, data).unwrap();
+            if cfg!(target_pointer_width = "64") {
+                assert!(
+                    bound <= peak + peak / 64 + 512,
+                    "{shape}: a bound of {bound} B for a peak of {peak} B"
+                );
             }
         }
         beyond
@@ -499,9 +523,10 @@ fn the_statistics_add_at_most_their_reservation() {
     let counting = 64 * size_of::<DegreeProfile>() + ranges + 3 * ranges;
     let writing = ranges + AdjacencyStats::section_bytes(u32::MAX);
     let most = counting.max(writing);
+    // And not far above it: a looser reservation refuses budgets that fit.
     assert!(
-        most <= STATS_HEAP_BYTES,
-        "the statistics can hold {most} B, above their {STATS_HEAP_BYTES} B"
+        most <= STATS_HEAP_BYTES && STATS_HEAP_BYTES < 2 * most,
+        "the statistics can hold {most} B, against their {STATS_HEAP_BYTES} B"
     );
     counted(|| {
         for nodes in [1_000_u32, 70_000, 1 << 22] {
