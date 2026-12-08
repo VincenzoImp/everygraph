@@ -81,7 +81,7 @@ Numbers are exploratory (loaded host).
 - **C1 One set of checks.** Every push: `gate.sh fast`. Before a pull request: the tests
   of the changed crates and their dependents at `pr` (`gate.sh changed`), the oracle when
   kernels, engine or memory accounting change. Every merge batch: `gate.sh merge` (5 min).
-  Long-run queue, any hour: no-OOM sizes, fuzzing in rotation, mutants (changed lines and
+  Long-run queue, any hour: no-OOM sizes after a memory merge, mutants (changed lines and
   a crate in rotation), `gate.sh full --miri`, tier `release`. GitHub on every push: the
   three platforms with read modes, one clean Linux run of the gate lanes, the performance
   gate; Miri and TSan only when `unsafe` modules change. GitHub nightly and weekly: Miri
