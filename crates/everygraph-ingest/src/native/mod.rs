@@ -216,10 +216,10 @@ pub fn default_output(input: &Path) -> PathBuf {
     input.with_file_name(format!("{name}.eg"))
 }
 
-/// The first 16 hexadecimal digits of a job's fingerprint (`docs/ux-contract.md` R-4,
-/// G-19), [`fingerprint`] of `parts`.
+/// The identifier of a job (`docs/ux-contract.md` R-4, G-19): the first 16 hexadecimal
+/// digits of its [`fingerprint`], of `parts`.
 #[must_use]
-pub fn job_id(parts: &[&str]) -> String {
+pub fn job_id<S: AsRef<str>>(parts: &[S]) -> String {
     format!("{:016x}", fingerprint(parts) >> 64)
 }
 
@@ -528,9 +528,11 @@ mod tests {
     #[test]
     fn the_user_root_is_private_or_refused() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = std::env::temp_dir().join(format!("eg-user-root-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        // The build directory, not the system's temporary one: `CARGO_TARGET_TMPDIR` is
+        // set only for integration tests.
+        let exe = std::env::current_exe().unwrap();
+        let held = everygraph_oracle::scratch::Dir::new(exe.parent().unwrap(), "eg-user-root");
+        let dir = held.path().to_path_buf();
         let cache = dir.join("cache");
         assert_eq!(
             user_root_in(Some(&cache), &dir).unwrap(),
@@ -546,6 +548,5 @@ mod tests {
         std::fs::remove_dir(&made).unwrap();
         std::os::unix::fs::symlink(&dir, &made).unwrap();
         assert!(user_root_in(None, &temp).is_err(), "a link");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

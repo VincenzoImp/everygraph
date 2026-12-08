@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The heap of the crate against what it reserves, as the counting allocator sees it.
-//! Every reservation of a build covers the heap it is for (issue #610): a sizing rule
+//! Every reservation of a build covers the heap it is for: a sizing rule
 //! that says fewer bytes than its buffers hold shows as heap beyond the ledger. The
 //! heap a dictionary build uses stays within the budget its accountant was given
 //! (spilled bytes go to files, so they are not on the heap). And the heap of the text
-//! reader on zstd frames that declare a large window (issue #191).
+//! reader on zstd frames that declare a large window.
 //!
 //! This measures the heap as the program asks for it; the allocator's own retention on
 //! top of it is in the reserve (`docs/ux-contract.md` P-21). The cases here are small
@@ -85,11 +85,13 @@ struct Case {
 
 /// Builds `case` and returns (heap peak above the start, ledger peak).
 fn measure(case: &Case) -> (u64, u64) {
-    let scratch = Files::new(std::env::temp_dir().join(format!(
-        "everygraph-heap-{}-{}",
-        std::process::id(),
-        case.name
-    )));
+    let scratch = Files::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "everygraph-heap-{}-{}",
+            std::process::id(),
+            case.name
+        )),
+    );
     let ledger = Budget::new(case.budget);
     let source = Synthetic {
         column: case.column,
@@ -315,7 +317,7 @@ fn untracked_in_dictionary(
 fn every_reservation_of_a_dictionary_covers_its_heap() {
     let _alone = alone();
     /// The small vectors of the control flow: the runs and workers listed, the invalid
-    /// keys kept as examples (at most 10.6 KiB in these builds, exploratory, #445).
+    /// keys kept as examples (at most 10.6 KiB in these builds, exploratory).
     const UNRESERVED: u64 = 32 << 10;
     /// The set of integers holds no vector of the control flow, and frees each block
     /// before it gives its bytes back: less than a group of it (8 KiB).
@@ -541,7 +543,7 @@ fn frame_with_a_large_window(text: &[u8]) -> Vec<u8> {
 /// `ruzstd` 0.9.1 reserves a frame's declared window when a decoder is reused for
 /// another frame (`DecodeBuffer::reset`), not when a decoder is new: a reader that
 /// reused decoders would request up to 128 MiB per frame decoded at once, outside the
-/// ledger (issue #191). The reader makes a decoder per frame; this fails if it reuses
+/// ledger. The reader makes a decoder per frame; this fails if it reuses
 /// one.
 #[test]
 fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
@@ -647,7 +649,6 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
     let _alone = alone();
     use everygraph_core::{Memory, MemorySource, Pages};
     use everygraph_ingest::text::{TextError, TextOptions, TextReader};
-    use flate2::write::GzEncoder;
     use flate2::{Compression, GzBuilder};
     use std::io::Write;
 
@@ -662,11 +663,7 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
         let short: String = (0..40_000).map(|i| format!("{i} {}\n", i + 1)).collect();
         let long = [long("1 2"), long("2 3"), long("3 4")].concat();
         let blank = format!("1 2\n{}", "\n".repeat(3 << 20));
-        let gzip = |text: &str| {
-            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-            encoder.write_all(text.as_bytes()).unwrap();
-            encoder.finish().unwrap()
-        };
+        let gzip = |text: &str| support::gzip(text.as_bytes());
         let zstd = |text: &str| {
             ruzstd::encoding::compress_to_vec(
                 text.as_bytes(),
@@ -693,8 +690,8 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
             ("a header of many columns", wide.into_bytes(), 0),
             ("short lines", short.clone().into_bytes(), (64 << 10) + 1),
             ("long lines", long.clone().into_bytes(), (3 << 20) + 2),
-            // One row in the sample at its largest: the layout keeps no list of its lines
-            // (75 MB of them in the fuzz input of issue #769, a zstd frame of 155 bytes).
+            // One row in the sample at its largest, after 3 Mi empty lines: the layout
+            // keeps no list of its lines.
             ("a row and line ends", blank.into_bytes(), (3 << 20) + 2),
             ("gzip, short lines", gzip(&short), 0),
             ("gzip, long lines", gzip(&long), 0),
@@ -844,8 +841,8 @@ fn the_tallies_hold_no_more_heap_than_they_count() {
 }
 
 /// The heap of whole builds, against their budget: a directed and an undirected random
-/// graph, built in memory. Printed, so that two revisions of the build can be compared
-/// (the peak change of the `.stats` sections, #422).
+/// graph, built in memory. Printed, so that two revisions of the build can be
+/// compared.
 #[test]
 fn the_heap_of_a_build_stays_within_its_budget() {
     let _alone = alone();
@@ -1052,7 +1049,7 @@ fn every_reservation_of_a_build_covers_its_heap() {
     use everygraph_ingest::build::Duplicates::{Collapse, Events, Sum};
 
     /// What a build may hold without a reservation: small vectors of the control flow
-    /// and of the file's metadata, at most 15 KiB in these builds (exploratory, #610).
+    /// and of the file's metadata, at most 15 KiB in these builds (exploratory).
     /// About twice that, because the unreserved vectors of up to 4 threads can add up
     /// on these pools. A buffer that a rule under-reserves by 100 KiB still shows.
     const UNRESERVED: u64 = 32 << 10;

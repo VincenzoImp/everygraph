@@ -12,9 +12,7 @@
 //!
 //! The excess is read after the build, not at its peak. The ledger counts a block when
 //! it is reserved and the kernel counts a page when it is first written, so the two
-//! peaks fall at different moments. In exploratory runs (PR #270, with the kernel's
-//! high-water mark `VmHWM`) the anonymous peak was 1.5–7.7 MB below the ledger's, by an
-//! amount that changed from run to run and was largest at the smallest build.
+//! peaks fall at different moments (`docs/FINDINGS.md`, "Memory and native I/O").
 //!
 //! What it catches: buffers that go back to glibc's heap instead of the page backend,
 //! at these sizes. What it does not: the choice of the backend's threshold, whose effect
@@ -24,7 +22,7 @@
 //! Each build runs in a child process, this test binary again, so that no allocator
 //! state carries from one size to the next. The control test runs the same builds on
 //! the heap, where glibc's retention grows; it depends on glibc, so it is ignored by
-//! default: `cargo test -p everygraph-ingest --test retention -- --ignored`.
+//! default: `cargo test -p everygraph-ingest --test all retention -- --ignored`.
 
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
@@ -46,9 +44,9 @@ const BUDGET: u64 = 32 << 20;
 const SIZES: [u64; 3] = [250_000, 500_000, 1_000_000];
 /// Threads of every build: retention is kept per allocator arena, about one per thread.
 const THREADS: usize = 8;
-/// Most bytes the excess may grow from the smallest build to the largest. In
-/// exploratory runs of this test (a loaded machine, four cores, PR #270) it grew by
-/// 18–52 MB on glibc's heap in 5 runs and by 3 MB or less with the page backend in 50.
+/// Most bytes the excess may grow from the smallest build to the largest: well above
+/// its growth with the page backend, well below its growth on glibc's heap
+/// (`docs/FINDINGS.md`, "Memory and native I/O").
 const GROWTH_LIMIT: i64 = 8 << 20;
 
 /// Set in a child: how many keys to build, and where the buffers come from.
@@ -69,7 +67,7 @@ fn the_excess_above_the_ledger_does_not_grow_with_the_input() {
 
 /// The measurement sees retention: on glibc's heap the excess grows.
 #[test]
-#[ignore = "depends on glibc's allocator: cargo test -p everygraph-ingest --test retention -- --ignored"]
+#[ignore = "depends on glibc's allocator: cargo test -p everygraph-ingest --test all retention -- --ignored"]
 fn on_the_heap_the_excess_grows() {
     let excess = excess_by_size("heap");
     let growth = excess[SIZES.len() - 1] - excess[0];

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use parquet::basic::{Compression, Encoding, GzipLevel};
 use parquet::column::writer::ColumnWriter;
-use parquet::data_type::ByteArray;
+use parquet::data_type::{ByteArray, Int96};
 use parquet::file::properties::{WriterProperties, WriterVersion};
 use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::parser::parse_message_type;
@@ -269,6 +269,56 @@ impl Table {
             _ => unreachable!("the schema's types"),
         }
     }
+}
+
+/// The values of one required column.
+pub enum Values {
+    Int64(Vec<i64>),
+    Int32(Vec<i32>),
+    Double(Vec<f64>),
+    /// Each value as the three little-endian words of an `INT96`.
+    Int96(Vec<[u32; 3]>),
+}
+
+/// A file whose schema is the message `schema`, of required columns: one row group of
+/// `columns`, in their order, or no row group when there is no column.
+pub fn columns(schema: &str, columns: &[Values]) -> Vec<u8> {
+    let schema = Arc::new(parse_message_type(schema).unwrap());
+    let props = Arc::new(WriterProperties::builder().build());
+    let mut writer = SerializedFileWriter::new(Vec::new(), schema, props).unwrap();
+    if !columns.is_empty() {
+        let mut group = writer.next_row_group().unwrap();
+        for values in columns {
+            let mut col = group.next_column().unwrap().unwrap();
+            match (col.untyped(), values) {
+                (ColumnWriter::Int64ColumnWriter(w), Values::Int64(v)) => {
+                    w.write_batch(v, None, None).unwrap();
+                }
+                (ColumnWriter::Int32ColumnWriter(w), Values::Int32(v)) => {
+                    w.write_batch(v, None, None).unwrap();
+                }
+                (ColumnWriter::DoubleColumnWriter(w), Values::Double(v)) => {
+                    w.write_batch(v, None, None).unwrap();
+                }
+                (ColumnWriter::Int96ColumnWriter(w), Values::Int96(v)) => {
+                    let v: Vec<Int96> = v
+                        .iter()
+                        .map(|&[a, b, c]| Int96::from(vec![a, b, c]))
+                        .collect();
+                    w.write_batch(&v, None, None).unwrap();
+                }
+                _ => panic!("a column of another type than the schema's"),
+            }
+            col.close().unwrap();
+        }
+        group.close().unwrap();
+    }
+    writer.into_inner().unwrap()
+}
+
+/// A file of no rows whose schema is the message `schema`.
+pub fn empty(schema: &str) -> Vec<u8> {
+    columns(schema, &[])
 }
 
 /// A gzip level for [`Writing::compression`].
@@ -586,7 +636,7 @@ pub fn delta_run(first: i64, step: i32, count: u32, last: u32) -> Vec<u8> {
 /// A `DELTA_LENGTH_BYTE_ARRAY` page with no bytes after its lengths, and its number of
 /// values. As 64-bit integers its lengths are not negative and add up to exactly 2^64,
 /// so that a sum that wraps finds them right; as `parquet` decodes them, 32-bit
-/// integers whose sums wrap, most are negative (issue #33).
+/// integers whose sums wrap, most are negative.
 pub fn wrapping_lengths() -> (Vec<u8>, u32) {
     let step = u128::from(i32::MAX.cast_unsigned());
     let sum = |n: u128| step * n * (n - 1) / 2;

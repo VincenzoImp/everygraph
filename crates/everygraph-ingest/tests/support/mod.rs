@@ -6,6 +6,10 @@
 
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use everygraph_core::{ByteSource, ReadError};
 
 pub mod build;
 // Positioned reads through `FileExt`; its tests (heap_peak, retention) are Unix-only.
@@ -38,4 +42,46 @@ pub fn text_of(g: &everygraph_oracle::graph::Graph) -> Vec<u8> {
         text.extend_from_slice(format!("{u}\t{v}\n").as_bytes());
     }
     text
+}
+
+/// A source that gives other bytes once `switched` is set: a file overwritten in
+/// place, or cut short (reads past its new end fail as a truncated file's do).
+pub struct Changing {
+    before: Vec<u8>,
+    after: Vec<u8>,
+    pub switched: Arc<AtomicBool>,
+}
+
+impl Changing {
+    pub fn new(before: Vec<u8>, after: Vec<u8>) -> Self {
+        Self {
+            before,
+            after,
+            switched: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+impl ByteSource for Changing {
+    fn len(&self) -> u64 {
+        u64::try_from(self.before.len()).unwrap()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        let bytes = if self.switched.load(Ordering::Relaxed) {
+            &self.after
+        } else {
+            &self.before
+        };
+        let start = usize::try_from(offset).unwrap();
+        match bytes.get(start..start + buf.len()) {
+            Some(src) => {
+                buf.copy_from_slice(src);
+                Ok(())
+            }
+            None => Err(ReadError::Backend(Box::new(std::io::Error::from(
+                std::io::ErrorKind::UnexpectedEof,
+            )))),
+        }
+    }
 }

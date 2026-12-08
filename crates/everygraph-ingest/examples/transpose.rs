@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The in-adjacency of a large directed graph (issue #38), added to a graph file that
+//! The in-adjacency of a large directed graph, added to a graph file that
 //! holds only its out-adjacency.
 //!
 //! ```text

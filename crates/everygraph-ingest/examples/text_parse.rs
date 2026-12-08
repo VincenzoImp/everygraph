@@ -10,8 +10,7 @@
 //!
 //! `--digest` adds an order-sensitive hash of every (source, target) pair, to check that
 //! plain, gzip and zstd copies of a file give the same rows; it is off for timings.
-//! The file is read through a small positional-read adapter until `everygraph-io`
-//! (#29) provides the file backend.
+//! The file is read through a small positional-read adapter of its own.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]

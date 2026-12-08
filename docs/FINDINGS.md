@@ -2356,3 +2356,12 @@ cites this section where a choice rests on one of them.
   per segment per thread, with no bound: 8 threads read at 0.74–0.81 of the rate of 4
   threads, 32 threads at 0.68–0.76 (PR #151). The official numbers, on Friendster, are in
   `bench/results/io/20261125T205022Z-21498df39590.jsonl`.
+- **What a build holds above its ledger as the input grows** (the retention test of
+  `everygraph-ingest`). After dictionary builds of 250,000 to 1,000,000 keys at a 32 MiB
+  budget on 8 threads, the excess over the ledger grew by 18–52 MB on glibc's heap in 5
+  runs, and by 3 MB or less with the page backend in 50 (four cores, a loaded machine,
+  PR #270). During a build the kernel's anonymous peak (`VmHWM`) was 1.5–7.7 MB below
+  the ledger's, by an amount that changed from run to run and was largest at the
+  smallest build: the ledger counts a block when it is reserved, the kernel a page when
+  it is first written. Hence the test reads the excess after the build, and allows it to
+  grow by 8 MiB.
