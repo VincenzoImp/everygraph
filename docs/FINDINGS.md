@@ -2359,7 +2359,8 @@ cites this section where a choice rests on one of them.
   each (the whole file is 2,621,646 pages and 41,617 nodes, 24.6 MB). Under the run's
   limit the kernel freed none of them (`workingset_nodereclaim` 0). Hence the reserve's
   term for the index of a mapped file, the file's bytes / 435; with it the smallest
-  budget is 2,333,280,984 bytes, and 3 cold runs of 3 passed the point of the kill with
+  budget is 2,333,330,682 bytes with the page tables' upper levels counted too; 3 cold
+  runs of 3 passed the point of the kill at 49,698 bytes less (the stricter case), with
   18.0 MB of file pages beside 49.1 MB of kernel memory (PR #846).
   The term is a bound. A file of 4 GiB (16,645 nodes, 9,853,840 bytes at 592), read
   once from cold, left this much `slab_reclaimable` in the reader's group (one run

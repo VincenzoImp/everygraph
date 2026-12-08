@@ -221,8 +221,9 @@ documents, nothing run):
   killed in 12 runs of 12 that started with the file out of the page cache. At the kill
   the group held 2,259.2 MB of anonymous memory, 25.0 MB of page tables, 24.0 MB of the
   index and no file page; the reserve was 44.3 MB, with nothing for the index. With the
-  term the smallest budget is 2,333,280,984 bytes: 3 cold runs of 3 passed the point of
-  the kill, and one byte less is refused (exploratory, PR 846). The term is a bound of
+  terms the smallest budget is 2,333,330,682 bytes and one byte less is refused; 3 cold
+  runs of 3 passed the point of the kill at 49,698 bytes less, the stricter case
+  (exploratory, PR 846). The term is a bound of
   what the kernel charges, not a count of it: `m / 435` is the whole index of the file
   at 592 bytes a node. A run holds that much when it reads the whole file cold through
   its map and its limit is large against the index; it holds less when the kernel frees
