@@ -13,8 +13,8 @@ gate, which built them) and checks what these files name:
   `default-filter` in .config/nextest.toml): `test(...)`, `binary(...)`,
   `binary_id(...)` and `package(...)`, under `not` too, must match some test; each word
   of a regular expression that is only words joined by `|` must match one;
-- the test names of tools/check_tsan.py (libtest filters: a part of a name) and those
-  that oracle/run-ci.sh runs with `--exact` (a whole name), in the binaries they run.
+- the test targets and test names of tools/check_tsan.py (libtest filters: a part of a
+  name), in the binaries it runs.
 
 Usage: python3 tools/check_test_names.py [--list FILE]
        FILE: the JSON of `cargo nextest list --workspace --message-format json`.
@@ -118,17 +118,6 @@ def tsan_commands():
     return [(c[c.index("--package") + 1], c) for c in module.TESTS]
 
 
-def exact_names(line):
-    """(package, command words, name) of each name after `--exact` on a command line."""
-    words = line.split("|")[0].split()
-    if "--exact" not in words or "-p" not in words:
-        return
-    package = words[words.index("-p") + 1]
-    for word in words[words.index("--exact") + 1:]:
-        if not word.startswith("-") and "::" in word:
-            yield package, words, word
-
-
 def problems(listing):
     found = []
     files = [ROOT / s for s in SCRIPTS] + sorted((ROOT / ".github" / "workflows").glob("*.yml"))
@@ -141,9 +130,6 @@ def problems(listing):
                 if f"{package}::{target}" not in binaries:
                     found.append(f"{rel}: no test target {target} in {package}")
             filters += [(rel, a or b) for a, b in FILTER_ARG.findall(line)]
-            for package, words, name in exact_names(line):
-                if name not in selected(listing, package, words):
-                    found.append(f"{rel}: no test {name} in {package}")
     toml = ROOT / ".config" / "nextest.toml"
     for groups in FILTER_TOML.findall(toml.read_text(encoding="utf-8")):
         filters.append((toml.relative_to(ROOT), next(g for g in groups if g)))

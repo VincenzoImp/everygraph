@@ -90,8 +90,8 @@ runner) and their times; the gate shows that list under each Miri step that pass
 `tools/check_test_names.py`, a step of `merge`, checks that every test a tool names
 exists, from the list of `cargo nextest list`: the test targets (`--test`) and the
 nextest filters of `tools/gate.sh`, `oracle/run-ci.sh`, the workflows and
-`.config/nextest.toml`, and the tests that `tools/check_tsan.py` and `oracle/run-ci.sh`
-name. A renamed or moved test fails the merge, not a later job that names it.
+`.config/nextest.toml`, and the test targets and tests that `tools/check_tsan.py`
+names. A renamed or moved test fails the merge, not a later job that names it.
 
 ## Fuzzing
 
