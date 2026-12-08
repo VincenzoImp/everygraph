@@ -12,14 +12,18 @@
 )]
 
 use std::alloc::Global;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{
     Budget, Held, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages,
-    ledger_within, par, reserve,
+    ledger_within, par, reserve, widen,
 };
 use everygraph_core::{MemoryAccountant, Reservation};
+use proptest::prelude::*;
+
+use crate::support::config;
 
 const ANON: MemoryKind = MemoryKind::Anonymous;
 
@@ -462,40 +466,43 @@ fn the_root_report_balances_whatever_the_order_of_release() {
     );
 }
 
-/// Purposes first reserved on many threads at once get one line each: threads that race
-/// for the same free slot of the report, for the same purpose or for another, each end
-/// in the line of their own purpose.
-#[test]
-fn purposes_first_reserved_at_once_get_one_line_each() {
-    const PURPOSES: [&str; 4] = ["a", "b", "c", "d"];
-    const THREADS: u64 = 8;
-    for round in 0..if cfg!(miri) { 2 } else { 200 } {
-        let budget = Budget::unlimited();
-        let ready = AtomicU64::new(0);
-        std::thread::scope(|scope| {
-            for thread in 0..THREADS {
-                let (budget, ready) = (&budget, &ready);
-                scope.spawn(move || {
-                    ready.fetch_add(1, Ordering::AcqRel);
-                    while ready.load(Ordering::Acquire) < THREADS {
-                        std::hint::spin_loop();
-                    }
-                    let purpose = PURPOSES[usize::try_from(thread % 4).unwrap()];
-                    budget.try_reserve(purpose, ANON, 1).unwrap();
-                });
-            }
-        });
-        let lines: Vec<_> = budget
-            .report()
-            .purposes
-            .iter()
-            .map(|p| (p.purpose, p.current))
+proptest! {
+    #![proptest_config(config())]
+
+    /// Purposes first reserved on every thread of a pool at once get one line each:
+    /// threads that race for the same free slot of the report, for the same purpose or
+    /// for another, each end in the line of their own purpose.
+    #[test]
+    fn purposes_first_reserved_at_once_get_one_line_each(turn in 0..4_usize) {
+        const PURPOSES: [&str; 4] = ["a", "b", "c", "d"];
+        let (threads, lines) = par::with_threads(NonZeroUsize::new(8).unwrap(), || {
+            let threads = par::sum_over_threads(|| Some(1)).unwrap();
+            let budget = Budget::unlimited();
+            let arrived = AtomicU64::new(0);
+            par::sum_over_threads(|| {
+                let thread = arrived.fetch_add(1, Ordering::AcqRel);
+                while arrived.load(Ordering::Acquire) < threads {
+                    std::hint::spin_loop();
+                }
+                let purpose = PURPOSES[(usize::try_from(thread).unwrap() + turn) % 4];
+                budget.try_reserve(purpose, ANON, 1).unwrap();
+                Some(0)
+            });
+            let lines: Vec<_> = budget
+                .report()
+                .purposes
+                .iter()
+                .map(|p| (p.purpose, p.current))
+                .collect();
+            (threads, lines)
+        })
+        .unwrap();
+        let expected: Vec<_> = (0..4)
+            .map(|p| (PURPOSES[p], (0..threads).filter(|t| (usize::try_from(*t).unwrap() + turn) % 4 == p).count()))
+            .filter(|&(_, count)| count > 0)
+            .map(|(purpose, count)| (purpose, widen(count)))
             .collect();
-        assert_eq!(
-            lines,
-            [("a", 2), ("b", 2), ("c", 2), ("d", 2)],
-            "round {round}"
-        );
+        prop_assert_eq!(lines, expected);
     }
 }
 

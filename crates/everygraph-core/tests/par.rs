@@ -13,7 +13,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod support;
@@ -819,25 +819,23 @@ fn scatter_returns_the_first_error_of_the_emitter() {
         assert!(calls.iter().all(|&c| c == expected), "{calls:?}");
     }
     // First by block order, not by time: block 0 fails after a later block failed. A
-    // thread runs its blocks one after the other, so once another thread starts its
-    // second block, the error of its first is recorded. Three threads run the other
-    // blocks while block 0 waits.
+    // thread runs its blocks one after the other, so once a thread starts its second
+    // block, the error of its first is recorded. Three threads run the other blocks
+    // while block 0 waits: the pool cuts the 16 blocks into at least two parts.
     #[cfg(feature = "parallel")]
     {
-        let started = Mutex::new(Vec::new());
+        thread_local! {
+            static STARTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        }
+        let second = AtomicBool::new(false);
         let mut out = [0_u8; 0];
         let emit = |block: usize, _: &mut Sink<'_, &mut [u8]>| {
-            let me = std::thread::current().id();
             if block == 0 {
-                let second_block = |ids: &[std::thread::ThreadId]| {
-                    ids.iter()
-                        .any(|id| *id != me && ids.iter().filter(|&x| x == id).count() > 1)
-                };
-                while !second_block(&started.lock().unwrap()) {
+                while !second.load(Ordering::Acquire) {
                     std::hint::spin_loop();
                 }
-            } else {
-                started.lock().unwrap().push(me);
+            } else if STARTED.with(|n| n.replace(n.get() + 1)) == 1 {
+                second.store(true, Ordering::Release);
             }
             Err(Failure::Block(block))
         };
