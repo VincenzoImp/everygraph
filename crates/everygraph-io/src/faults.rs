@@ -24,7 +24,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use everygraph_core::{AccessHint, ByteSink, ByteSource, ReadError, WriteError};
+use everygraph_core::{AccessHint, ByteSink, ByteSource, ReadError, WriteError, index};
 
 /// The kinds of operation counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -194,7 +194,7 @@ impl<S: ByteSource> Faulty<S> {
 }
 
 fn read_all<S: ByteSource>(source: &S) -> Vec<u8> {
-    let len = usize::try_from(source.len()).expect("a test source fits in memory");
+    let len = index(source.len());
     let mut bytes = vec![0; len];
     source
         .read_at(0, &mut bytes)
@@ -262,16 +262,14 @@ impl<S: ByteSink> ByteSink for Faulty<S> {
         if !self.faults.count(Op::Sync).1 {
             self.inner.sync()?;
             if let Some(cut) = self.cut.take() {
-                self.durable
-                    .truncate(usize::try_from(cut).expect("in memory"));
+                self.durable.truncate(index(cut));
             }
             let len = self.inner.len();
-            self.durable
-                .resize(usize::try_from(len).expect("in memory"), 0);
+            self.durable.resize(index(len), 0);
             for range in self.pending.drain(..) {
                 let range = range.start.min(len)..range.end.min(len);
-                let at = usize::try_from(range.start).expect("in memory");
-                let end = usize::try_from(range.end).expect("in memory");
+                let at = index(range.start);
+                let end = index(range.end);
                 self.inner
                     .read_at(range.start, &mut self.durable[at..end])
                     .expect("a test sink can be read");

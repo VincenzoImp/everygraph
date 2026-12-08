@@ -31,7 +31,7 @@ use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use everygraph_core::rng::{Purpose, below, draw};
+use everygraph_core::rng::{Purpose, below, draw, mix64};
 use everygraph_core::{Memory, MemoryError, MemoryKind, NodeArray, par, usize_of};
 
 use crate::edge_map::{
@@ -73,10 +73,7 @@ fn unpack(key: u64) -> (u32, u32) {
 /// The `SplitMix64` finalizer (Steele, Lea and Flood, OOPSLA 2014) of `s` and a direction:
 /// the term that source `s` adds to the part of a node it reaches, or that reaches it.
 fn spread(s: u32, forward: bool) -> u64 {
-    let mut z = (u64::from(s) << 1 | u64::from(forward)).wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+    mix64((u64::from(s) << 1 | u64::from(forward)).wrapping_add(0x9E37_79B9_7F4A_7C15))
 }
 
 /// The error of a set of pairs larger than any budget.

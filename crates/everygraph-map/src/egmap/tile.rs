@@ -2,7 +2,7 @@
 
 //! The tile payload (§ 4): what one tile holds at its zoom, as columns in blocks.
 
-use everygraph_core::{le, usize_of, widen};
+use everygraph_core::{le, pad8, usize_of, widen};
 
 use super::{EgmapError, MAX_DECODED_BYTES, MAX_ZOOM, invalid, malformed};
 
@@ -301,10 +301,6 @@ impl Record for Label {
         }
         Ok(())
     }
-}
-
-const fn pad8(n: usize) -> usize {
-    n.div_ceil(8) * 8
 }
 
 /// Zeros after the bytes from `start`, to a multiple of 8.

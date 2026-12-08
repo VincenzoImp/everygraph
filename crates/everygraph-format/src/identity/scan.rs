@@ -7,6 +7,7 @@ use std::alloc::Allocator;
 use std::borrow::Cow;
 use std::ops::Range;
 
+use everygraph_core::rng::mix64;
 use everygraph_core::{
     ByteSource, InsufficientBudget, Memory, MemoryError, MemoryKind, NodeId, ReadError,
     Reservation, par,
@@ -58,10 +59,7 @@ pub(crate) struct Pass {
 /// [`Scan`] of two different sets of pairs equal only by a 2^-64 accident; a file
 /// crafted to make them collide can, which the section hashes do not prevent either.
 fn pair(u: u32, v: u32) -> u64 {
-    let mut z = (u64::from(u) << 32) | u64::from(v);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
+    mix64((u64::from(u) << 32) | u64::from(v))
 }
 
 /// Why a scan stopped.

@@ -5,6 +5,7 @@
 use std::alloc::Allocator;
 use std::ops::Range;
 
+pub(super) use everygraph_core::index as to_usize;
 use everygraph_core::{NodeId, Pages, Reservation, widen};
 
 #[cfg(doc)]
@@ -188,10 +189,6 @@ pub(super) fn run(
         node: stop,
         entries: s,
     })
-}
-
-pub(super) fn to_usize(x: u64) -> usize {
-    usize::try_from(x).expect("an offset inside data held in memory")
 }
 
 /// Grows `buf` to at least `len` elements; never shrinks it, so a reused buffer is not

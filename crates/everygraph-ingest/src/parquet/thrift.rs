@@ -6,6 +6,8 @@
 //! against the bytes left before anything uses it, and every step consumes at least one
 //! byte, so the work is linear in the input.
 
+use everygraph_core::leb128::{self, Leb128Error};
+
 /// Type ids of the compact protocol.
 pub(super) mod ty {
     pub(crate) const TRUE: u8 = 1;
@@ -80,19 +82,10 @@ impl<'a> Input<'a> {
 
     /// An unsigned LEB128 varint of at most 64 bits.
     fn varint(&mut self) -> Result<u64> {
-        let mut value = 0_u64;
-        for shift in (0..64).step_by(7) {
-            let b = self.byte()?;
-            let bits = u64::from(b & 0x7f);
-            if shift == 63 && bits > 1 {
-                return Err(Malformed("a varint does not fit in 64 bits"));
-            }
-            value |= bits << shift;
-            if b & 0x80 == 0 {
-                return Ok(value);
-            }
-        }
-        Err(Malformed("a varint does not fit in 64 bits"))
+        leb128::read(self.bytes, &mut self.pos).map_err(|e| match e {
+            Leb128Error::End => Malformed(END),
+            Leb128Error::TooLarge => Malformed("a varint does not fit in 64 bits"),
+        })
     }
 
     fn zigzag(&mut self) -> Result<i64> {

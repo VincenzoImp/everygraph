@@ -35,7 +35,7 @@ use std::ops::{ControlFlow, Range};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
-use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par};
+use everygraph_core::{Memory, MemoryKind, NodeArray, SegVec, par, to_f64};
 
 use crate::edge_map::{
     EdgeMap, Error, Raw, Settings, Source, all, ids, ix, one_segment, one_segment_mut,
@@ -148,9 +148,8 @@ fn pairs(k: u32) -> u64 {
 
 /// `a / b`, 0 when `b` is 0: correctly rounded while both are below 2^53, which a
 /// neighbourhood of fewer than 94 million nodes keeps.
-#[expect(clippy::cast_precision_loss, reason = "exact below 2^53")]
 fn ratio(a: u64, b: u64) -> f64 {
-    if b == 0 { 0.0 } else { a as f64 / b as f64 }
+    if b == 0 { 0.0 } else { to_f64(a) / to_f64(b) }
 }
 
 /// The sum of `f` over chunks of `0..len`, its partial sums reserved.

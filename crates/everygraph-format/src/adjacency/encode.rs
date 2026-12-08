@@ -4,7 +4,7 @@
 
 use std::num::NonZeroUsize;
 
-use everygraph_core::{EdgeOffset, par};
+use everygraph_core::{index as to_index, par};
 
 use super::ef::EliasFano;
 use super::index::AdjacencyIndex;
@@ -44,12 +44,6 @@ fn zeroed<T: Copy + Default>(len: usize) -> Result<Vec<T>, EncodeError> {
     v.try_reserve_exact(len).map_err(|_| oom())?;
     v.resize(len, T::default());
     Ok(v)
-}
-
-fn to_index(offset: u64) -> usize {
-    EdgeOffset::new(offset)
-        .to_index()
-        .expect("checked: offsets end at targets.len()")
 }
 
 /// Encodes a CSR: `offsets` has `n + 1` entries, from 0 to `targets.len()`, and the
