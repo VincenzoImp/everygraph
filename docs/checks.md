@@ -195,8 +195,9 @@ titled "WORKFLOW: JOB failed" gets a comment with the run, the commit and the fa
 input; when none is open, a new one is opened with the same. The failing input is the
 commits since `main` and the failed no-OOM records (`ci.yml`), the inputs that crashed
 (`fuzz.yml`), the missed mutants (`mutants.yml`), or the matrix cells broken outside the
-known list (`matrix.yml`). Close the issue with the fix; the next failure opens a new
-one. Only the `issue` job gets `issues: write`.
+known list (`matrix.yml`). Close the issue with the fix. When the next run is green and the cause needs more than
+a small fix (a flaky test, a figure of one platform), close it with a comment that names
+the box that holds the cause. The next failure opens a new one. Only the `issue` job gets `issues: write`.
 
 The job `plan` of `ci.yml` decides which jobs a run starts ("When each check runs"; the
 header of `ci.yml` has the details). A merged commit gets every job but Miri and TSan in
