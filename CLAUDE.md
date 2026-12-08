@@ -100,7 +100,12 @@ records may be committed directly to `dev` under the merge lock
   which goes back to its author with the log. Two stacked pull requests do not go in one
   batch: merge the first, merge `dev` into the second, then merge it.
 - **One record commit per batch:** the rows of `design/DECISIONS.md` and `docs/DESIGN.md`
-  § 4 from the pull request bodies, the boxes ticked, the plan republished, `docs/STATE.md`.
+  § 4 from the pull request bodies, the boxes ticked, the plan republished, each issue left
+  with no open box closed with a comment that says where its work went (then
+  `docs/tools/check_adrs.py`: an ADR or a DESIGN row that cites it names the open issue that
+  holds the rest), `docs/STATE.md`.
+  The owner reads the plan on GitHub: `plan/status.py`, "plan and GitHub", shows each
+  difference, and one older than a tick is a defect of the process.
 - **Small tool fixes** found during a tick go together into one tools pull request per
   tick, not one each.
 - **After a merge nothing is left over:** no unused dependency or public item, no
@@ -279,7 +284,9 @@ the F1 close (2026-12-08: 30 pull requests in one day), as a guide, not a target
    datasets and the user stories of `docs/api-sketch.md`, and lists what is wrong or
    awkward. What a user meets in the first minutes is fixed before the close; the rest
    becomes boxes.
-10. **The report** (Opus medium; the coordinator runs the numbers it cites):
+10. **The plan and GitHub the same** (the coordinator): `plan/status.py`, "plan and GitHub",
+    says "the same" before the report.
+11. **The report** (Opus medium; the coordinator runs the numbers it cites):
     `docs/reports/<milestone>.md`: each exit criterion with its evidence and result file,
     each gap to the best known implementation with its cause and issue, what slipped and
     why, decisions changed, the reviews with their must-fixes, and what the

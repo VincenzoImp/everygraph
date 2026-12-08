@@ -124,5 +124,27 @@ class Cadence(unittest.TestCase):
         self.assertEqual(status.sweep(prs, NOW), "  sweep: #1 11h ago; 5 product merges since - due")
 
 
+
+class PlanAndGitHub(unittest.TestCase):
+    def test_every_difference_between_the_files_and_github_is_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "a.md").write_text("- [x] done\n")
+            (d / "b.md").write_text("- [ ] open\n")
+            (d / "c.md").write_text("- [ ] new\n")
+            (d / "e.md").write_text("- [x] done\n")
+            lines = "\n".join(status.plan_and_github(
+                d, {"a": 1, "b": 2, "e": 5}, {1: "OPEN", 2: "CLOSED", 5: "CLOSED"}))
+            self.assertIn("not published (1): c", lines)
+            self.assertIn("open with no open box (1): #1 a", lines)
+            self.assertIn("closed with an open box (1): #2 b", lines)
+            self.assertNotIn("#5", lines)
+
+    def test_files_that_match_github_say_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "a.md").write_text("- [ ] open\n")
+            self.assertEqual(status.plan_and_github(d, {"a": 1}, {1: "OPEN"}), ["  the same"])
+
 if __name__ == "__main__":
     unittest.main()
