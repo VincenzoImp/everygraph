@@ -1,9 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The counter-based generator: purposes are distinct, every part of the key changes a
-//! draw, and the conversions stay in range.
+//! draw, and the conversions stay in range. The hash mix is `SplitMix64`'s finalizer.
 
-use everygraph_core::rng::{Purpose, below, draw, unit_f64};
+use everygraph_core::rng::{Purpose, below, draw, mix64, unit_f64};
+use everygraph_oracle::rng::SplitMix64;
+use proptest::prelude::*;
+
+use crate::support::config;
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// `mix64` is the finalizer of `SplitMix64`: the oracle's generator, written apart,
+    /// returns `mix64` of its state after each step of the golden gamma.
+    #[test]
+    fn mix64_is_the_finalizer_of_splitmix64(seed in any::<u64>()) {
+        let mut generator = SplitMix64::new(seed);
+        let mut state = seed;
+        for _ in 0..4 {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            prop_assert_eq!(mix64(state), generator.next_u64());
+        }
+    }
+}
 
 #[test]
 fn purposes_are_distinct() {

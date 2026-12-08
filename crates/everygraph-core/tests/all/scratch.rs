@@ -9,21 +9,40 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{
-    Budget, InsufficientBudget, MAX_ALLOCATION_BYTES, Memory, MemoryError, ScratchPool, par,
+    Budget, InsufficientBudget, MAX_ALLOCATION_BYTES, Memory, MemoryError, ScratchPool, par, widen,
 };
 
+/// A pool reserves every slot when it is made, lends each buffer filled, refuses what
+/// does not fit before it allocates, and gives everything back when dropped.
 #[test]
 fn the_pool_is_reserved_up_front_and_released_on_drop() {
-    let budget = Arc::new(Budget::new(1000));
-    let memory = Memory::from(Arc::clone(&budget));
-    let pool = ScratchPool::try_new(&memory, "local moving", 4, 25, 0_u64).unwrap();
-    assert_eq!((pool.reserved_bytes(), budget.used()), (800, 800));
-    assert_eq!(
-        ScratchPool::try_new(&memory, "refinement", 2, 13, 0_u64).unwrap_err(),
-        MemoryError::Budget(InsufficientBudget::new("refinement", 208, 200))
-    );
-    drop(pool);
-    assert_eq!(budget.used(), 0);
+    for (slots, len) in [(4, 25), (1, 0)] {
+        let budget = Arc::new(Budget::new(1000));
+        let memory = Memory::from(Arc::clone(&budget));
+        let pool = ScratchPool::try_new(&memory, "local moving", slots, len, 7_u64).unwrap();
+        assert_eq!(
+            (pool.slots(), pool.len(), pool.is_empty()),
+            (slots, len, len == 0)
+        );
+        let bytes = widen(slots * len * 8);
+        assert_eq!((pool.reserved_bytes(), budget.used()), (bytes, bytes));
+        assert_eq!(pool.with(|buffer| buffer.to_vec()).unwrap(), vec![7; len]);
+        let left = 1000 - bytes;
+        assert_eq!(
+            ScratchPool::try_new(&memory, "refinement", 2, 13, 0_u64).map(|_| ()),
+            if left >= 208 {
+                Ok(())
+            } else {
+                Err(MemoryError::Budget(InsufficientBudget::new(
+                    "refinement",
+                    208,
+                    left,
+                )))
+            }
+        );
+        drop(pool);
+        assert_eq!(budget.used(), 0);
+    }
 }
 
 /// Chunks running in parallel each get a clean buffer, and whatever the schedule

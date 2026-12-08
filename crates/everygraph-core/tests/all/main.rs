@@ -13,6 +13,7 @@
 mod budget;
 mod byte_source;
 mod exact_sum;
+mod helpers;
 mod ids;
 mod math;
 mod memory;

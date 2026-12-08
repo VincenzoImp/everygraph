@@ -15,7 +15,7 @@ use std::num::NonZeroUsize;
 use crate::support;
 
 use everygraph_core::*;
-use support::{Lcg, budget};
+use support::{Rng, budget};
 
 /// A vector of `len` copies of `value`.
 fn filled<T: Copy>(
@@ -72,7 +72,7 @@ fn random_operations_keep_the_books_exact() {
     for bits in [0, 2, 5] {
         for limit in [64, 300, u64::MAX] {
             let (budget, memory) = budget(limit);
-            let mut rng = Lcg(u64::from(bits) * 1000 + limit % 1000);
+            let mut rng = Rng::new(u64::from(bits) * 1000 + limit % 1000);
             let mut vec = SegVec::<u32>::with_segment_bits(&memory, "test", bits);
             let mut model: Vec<u32> = Vec::new();
             for round in 0..rounds {

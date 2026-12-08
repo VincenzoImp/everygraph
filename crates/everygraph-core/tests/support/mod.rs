@@ -6,7 +6,9 @@
 
 use std::sync::Arc;
 
-use everygraph_core::{Budget, Memory};
+use everygraph_core::{Budget, Memory, index, widen};
+use everygraph_oracle::rng::SplitMix64;
+use proptest::prelude::ProptestConfig;
 
 /// A budget of `limit` bytes, and the memory that draws on it.
 pub fn budget(limit: u64) -> (Arc<Budget>, Memory) {
@@ -15,15 +17,21 @@ pub fn budget(limit: u64) -> (Arc<Budget>, Memory) {
     (budget, memory)
 }
 
-/// A small deterministic generator, so that the tests need no dependency.
-pub struct Lcg(pub u64);
+/// Few cases under Miri, which interprets every instruction.
+pub fn config() -> ProptestConfig {
+    everygraph_oracle::strategies::config(if cfg!(miri) { 4 } else { 256 })
+}
 
-impl Lcg {
+/// Indexes from the oracle's generator, whose stream is fixed.
+pub struct Rng(SplitMix64);
+
+impl Rng {
+    pub const fn new(seed: u64) -> Self {
+        Self(SplitMix64::new(seed))
+    }
+
+    /// A uniform index in `0..bound`; `bound` is above zero.
     pub fn below(&mut self, bound: usize) -> usize {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        usize::try_from((self.0 >> 33) % everygraph_core::widen(bound)).unwrap()
+        index(self.0.below(widen(bound)))
     }
 }

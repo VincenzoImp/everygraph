@@ -6,11 +6,14 @@
 use std::ops::Range;
 
 use everygraph_core::{
-    AlignedBuf, ByteSource, DEFAULT_SEGMENT_SIZE, MemorySource, ReadError, SEGMENT_ALIGN,
-    SegmentReader, Segments, widen,
+    AlignedBuf, ByteSource, MemorySource, ReadError, SEGMENT_ALIGN, SegmentReader, Segments, widen,
 };
+use proptest::prelude::*;
 
-const ALIGN_U64: u64 = SEGMENT_ALIGN as u64;
+use crate::support::config;
+
+const ALIGN_U64: u64 = widen(SEGMENT_ALIGN);
+
 /// A source without `as_slice`, so that the reader's buffer is used.
 struct Copying(Vec<u8>);
 
@@ -30,69 +33,55 @@ fn sample(len: usize) -> Vec<u8> {
         .collect()
 }
 
-#[test]
-fn sizes_are_rounded_up_to_the_alignment() {
-    assert_eq!(Segments::new(10, 0).size(), ALIGN_U64);
-    assert_eq!(Segments::new(10, 1).size(), ALIGN_U64);
-    assert_eq!(Segments::new(10, ALIGN_U64).size(), ALIGN_U64);
-    assert_eq!(Segments::new(10, ALIGN_U64 + 1).size(), 2 * ALIGN_U64);
-    assert_eq!(
-        Segments::new(10, u64::MAX).size(),
-        u64::MAX / ALIGN_U64 * ALIGN_U64
-    );
-    assert_eq!(Segments::new(10, u64::MAX).size() % ALIGN_U64, 0);
+/// Values near zero, near the alignment, near the top of `u64`, and any other.
+fn edges(align: u64) -> impl Strategy<Value = u64> {
+    prop_oneof![0..6 * align, u64::MAX - 2 * align..=u64::MAX, any::<u64>(),]
 }
 
-/// The segments tile `0..len` exactly, in order, each `size` long but the last,
-/// and `get` agrees with the iterator, for lengths around every boundary.
-#[test]
-fn segments_tile_the_source() {
-    for len in [
-        0,
-        1,
-        ALIGN_U64 - 1,
-        ALIGN_U64,
-        ALIGN_U64 + 1,
-        3 * ALIGN_U64,
-        5 * ALIGN_U64 + 17,
-    ] {
-        for size in [1, ALIGN_U64, 2 * ALIGN_U64, 3 * ALIGN_U64 + 5, u64::MAX] {
-            let segments = Segments::new(len, size);
+proptest! {
+    #![proptest_config(config())]
+
+    /// The size is the asked size rounded up to the alignment (one unit for 0, the
+    /// largest multiple when rounding up overflows). The segments tile `0..len` in
+    /// order, each of that size but the last, and random access agrees with the
+    /// iterator; a source of any length counts and reaches its last segment without
+    /// overflow.
+    #[test]
+    fn segments_tile_the_source_in_aligned_ranges(len in edges(ALIGN_U64), size in edges(ALIGN_U64)) {
+        let largest = u64::MAX / ALIGN_U64 * ALIGN_U64;
+        let expected_size = match size {
+            0 => ALIGN_U64,
+            s if s > largest => largest,
+            s => s.div_ceil(ALIGN_U64) * ALIGN_U64,
+        };
+        let segments = Segments::new(len, size);
+        prop_assert_eq!(segments.size(), expected_size);
+        let count = len.div_ceil(expected_size);
+        prop_assert_eq!(segments.count_all(), count);
+        prop_assert_eq!(segments.get(count), None);
+        prop_assert_eq!(segments.get(u64::MAX), None);
+        if count > 0 {
+            let last = (count - 1) * expected_size;
+            prop_assert_eq!(segments.get(count - 1), Some(last..len));
+            prop_assert_eq!(segments.get(0), Some(0..len.min(expected_size)));
+        }
+        if count <= 64 {
             let all: Vec<_> = segments.clone().collect();
-            assert_eq!(
-                widen(all.len()),
-                segments.count_all(),
-                "len {len}, size {size}"
-            );
-            assert_eq!(segments.size_hint(), (all.len(), Some(all.len())));
-            let mut expected_start = 0;
+            prop_assert_eq!(widen(all.len()), count);
+            prop_assert_eq!(segments.size_hint(), (all.len(), Some(all.len())));
+            let mut start = 0;
             for (i, range) in all.iter().enumerate() {
-                assert_eq!(range.start, expected_start);
-                assert!(range.end > range.start);
-                assert_eq!(range.start % ALIGN_U64, 0);
-                if i + 1 < all.len() {
-                    assert_eq!(range.end - range.start, segments.size());
-                }
-                assert_eq!(segments.get(widen(i)).as_ref(), Some(range));
-                expected_start = range.end;
+                prop_assert_eq!(range.start, start);
+                prop_assert!(range.end > range.start && range.start % ALIGN_U64 == 0);
+                prop_assert!(range.end - range.start == expected_size || i + 1 == all.len());
+                prop_assert_eq!(segments.get(widen(i)), Some(range.clone()));
+                start = range.end;
             }
-            assert_eq!(expected_start, len);
-            assert_eq!(segments.get(widen(all.len())), None);
-            assert_eq!(segments.get(u64::MAX), None);
+            prop_assert_eq!(start, len);
         }
     }
 }
 
-#[test]
-fn segments_of_a_huge_source_do_not_overflow() {
-    let segments = Segments::new(u64::MAX, DEFAULT_SEGMENT_SIZE);
-    let last = segments.count_all() - 1;
-    assert_eq!(segments.get(last).unwrap().end, u64::MAX);
-    assert_eq!(segments.get(last + 1), None);
-}
-
-/// Reading every segment reassembles the source, through the buffer and in place,
-/// and the in-place path really hands out the source's own bytes.
 #[test]
 fn a_reader_reassembles_the_source_with_and_without_a_slice() {
     let bytes = sample(5 * SEGMENT_ALIGN + 123);
