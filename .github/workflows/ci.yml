@@ -15,8 +15,9 @@
 # - push to dev: every job, but Miri and TSan only when the push changes a module that
 #   allows `unsafe`, the safe code it relies on, its Miri tests, or what they run with
 #   (UNSAFE_PATHS below), since the last push run that passed;
-# - nightly: the no-OOM nightly sizes; every other job too when dev's commit has no push
-#   run that passed, else only lint (new advisories, a new stable toolchain);
+# - nightly: the no-OOM nightly sizes and the performance gate (gate.yml, dev against the
+#   last commit it passed); every other job too when dev's commit has no push run that passed, else only
+#   lint (new advisories, a new stable toolchain);
 # - weekly (Sunday): every job, Miri and TSan included;
 # - by hand: what a push runs, Miri and TSan included, or one group (input `only`).
 # `ci-ok` is the summary of the run; tools/promote.sh moves `main` only to a commit whose
@@ -108,8 +109,12 @@ jobs:
         with:
           persist-credentials: false
       # Besides the modules that allow `unsafe` (docs/tools/check_drift.py --unsafe): the
-      # safe code that their `unsafe` blocks rely on (the whole core, for `par`), the tests
-      # that the Miri and TSan steps of tools/gate.sh run, and what they run with.
+      # rest of a module that is a directory; the safe code that their SAFETY comments rely
+      # on (`par.rs` for the core's `node_array/fill.rs`, io's `claim.rs` and `mmap.rs` for
+      # the file maps of `sys/`); the code and tests that the Miri and TSan steps of
+      # tools/gate.sh run beyond those (the kernels' unit tests, Leiden's shared state,
+      # memtest's readers, the core's test support); and what they run with. A change
+      # elsewhere gets Miri and TSan in the weekly run.
       - name: Which jobs run
         id: jobs
         env:
@@ -120,10 +125,13 @@ jobs:
           UNSAFE_PATHS: >-
             ^(Cargo\.(lock|toml)|tools/nightly-toolchain|tools/gate\.sh|\.config/nextest\.toml
             |\.github/workflows/ci\.yml|\.github/actions/gate/
-            |crates/everygraph-core/|crates/everygraph-io/|crates/everygraph-memtest/|crates/everygraph-community/
+            |crates/everygraph-core/
+            |crates/everygraph-io/(Cargo\.toml|src/(heap|pages|claim|mmap)\.rs|src/sys/|tests/(allocation_failure|pages|page_blocks)\.rs)
+            |crates/everygraph-memtest/(Cargo\.toml|src/(counting|ledger|probe)\.rs|tests/(counting|readers)\.rs)
+            |crates/everygraph-community/
             |crates/everygraph-format/(Cargo\.toml|src/adjacency/|tests/adjacency)
             |crates/everygraph-ingest/(Cargo\.toml|tests/heap_peak)
-            |crates/everygraph-kernels/(Cargo\.toml|src/edge_map/|tests/framework\.rs)
+            |crates/everygraph-kernels/(Cargo\.toml|src/|tests/framework\.rs)
             |tools/check_tsan\.py|tools/canary/tsan/)
         run: |
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
@@ -500,12 +508,16 @@ jobs:
       - name: wasm32 build (core, no default features)
         run: cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
 
-  # The regression gate (gate.yml) on each push, against `main`: beside the other jobs,
-  # not in ci-ok, but a red gate makes the run red, so `main` does not move past it.
+  # The performance gate (gate.yml) each night and each week, dev against the last commit
+  # it passed: beside the other jobs, not in ci-ok; a red gate makes the run red and opens
+  # an issue.
   gate:
     name: gate
     needs: lint
-    if: github.event_name == 'push'
+    if: github.event_name == 'schedule'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/gate.yml
 
   # The summary of the run: every job above passed or was not needed.

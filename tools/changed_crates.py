@@ -13,7 +13,14 @@ file that names a file of another package (`#[path = "..."]`, `include_str!`,
 `include_bytes!`). Nothing when no package is touched. Standard library only; reads
 `cargo metadata`.
 
-Usage: python3 tools/changed_crates.py BASE
+With --oracle, it prints which halves of the oracle (oracle/run-ci.sh) the change can
+affect, one per line: `corpus` and `seeded`. A half is affected when a changed file is
+in a package that its run builds or tests (ORACLE_ROOTS, with their dev dependencies),
+in a workspace package those depend on (normal and build dependencies, transitively, and
+files named by `#[path]` or `include_*!`), or under ORACLE_FILES. So the list follows
+the manifests and cannot drift from them.
+
+Usage: python3 tools/changed_crates.py [--oracle] BASE
 """
 
 import json
@@ -25,6 +32,13 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NO_PACKAGE = ("plan/", "lab/", "design/", "docs/research/")
+# The packages each half of oracle/run-ci.sh builds or tests, and the other inputs of
+# both: the lock file, the registry of datasets, the Python references.
+ORACLE_ROOTS = {
+    "corpus": ("everygraph-oracle", "everygraph-bench", "everygraph-kernels", "everygraph-query"),
+    "seeded": ("everygraph-oracle",),
+}
+ORACLE_FILES = ("Cargo.lock", "Cargo.toml", "datasets/", "oracle/")
 NAMED_FILE = re.compile(r'(?:#\[path\s*=\s*|include_(?:str|bytes)!\(\s*)"([^"]+)"')
 
 
@@ -41,7 +55,8 @@ def changed_files(base):
 
 
 def packages():
-    """{name: (directory relative to the root, {names of its workspace dependencies})}."""
+    """{name: (directory relative to the root, {names of its workspace dependencies},
+    {those of them that are normal or build dependencies})}."""
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
         cwd=ROOT, check=True, capture_output=True, text=True).stdout)
@@ -50,16 +65,19 @@ def packages():
     for p in meta["packages"]:
         rel = pathlib.Path(p["manifest_path"]).parent.relative_to(ROOT).as_posix()
         deps = {d["name"] for d in p["dependencies"]} & names
-        out[p["name"]] = (rel, deps)
-    for name, (rel, deps) in out.items():
-        deps |= named_packages(rel, out) - {name}
+        normal = {d["name"] for d in p["dependencies"] if d.get("kind") != "dev"} & names
+        out[p["name"]] = (rel, deps, normal)
+    for name, (rel, deps, normal) in out.items():
+        named = named_packages(rel, out) - {name}
+        deps |= named
+        normal |= named
     return out
 
 
 def owner(f, pkgs):
     """The package whose directory holds the file `f` (relative to the root), or None."""
     best = None
-    for name, (rel, _) in pkgs.items():
+    for name, (rel, *_) in pkgs.items():
         if rel != "." and f.startswith(rel + "/"):
             if best is None or len(rel) > len(pkgs[best][0]):
                 best = name
@@ -94,18 +112,42 @@ def with_dependents(names, pkgs):
     out, todo = set(names), list(names)
     while todo:
         n = todo.pop()
-        for name, (_, deps) in pkgs.items():
+        for name, (_, deps, _) in pkgs.items():
             if n in deps and name not in out:
                 out.add(name)
                 todo.append(name)
     return out
 
 
+def oracle_halves(files, pkgs):
+    """The halves of the oracle that a change of `files` can affect."""
+    out = []
+    for half, roots in ORACLE_ROOTS.items():
+        reach = {r for r in roots if r in pkgs}
+        todo = [d for r in reach for d in pkgs[r][1]]
+        while todo:
+            n = todo.pop()
+            if n not in reach:
+                reach.add(n)
+                todo += pkgs[n][2]
+        dirs = tuple(pkgs[n][0] + "/" for n in reach)
+        if any(f.startswith(dirs + ORACLE_FILES) or f in ORACLE_FILES for f in files):
+            out.append(half)
+    return out
+
+
 def main():
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    oracle = args[:1] == ["--oracle"]
+    if oracle:
+        args = args[1:]
+    if len(args) != 1:
         sys.exit(__doc__.strip().splitlines()[-1])
     pkgs = packages()
-    hit = touched(changed_files(sys.argv[1]), pkgs)
+    if oracle:
+        print("\n".join(oracle_halves(changed_files(args[0]), pkgs)))
+        return
+    hit = touched(changed_files(args[0]), pkgs)
     if hit is None:
         print("--workspace")
         return

@@ -14,7 +14,8 @@
 # A job runs on origin/dev as fetched when it starts, or on origin's REF. Jobs:
 #
 #   sizes                      the no-OOM nightly sizes (memtest's ignored tests, release)
-#   fuzz TARGET [SECONDS]      tools/fuzz.sh run (default 1800 s); a find is copied to finds/
+#   fuzz TARGET [SECONDS]      tools/fuzz.sh run (default 1800 s); a find is copied to finds/.
+#                              Only to reproduce a find: fuzz.yml fuzzes each target nightly
 #   mutants crate PACKAGE [k/n]  tools/mutants.sh crate
 #   mutants diff BASE          the mutants of the product-code diff since BASE; BASE `last`
 #                              is the commit of the last `mutants diff` on dev that tested
@@ -23,7 +24,8 @@
 #   matrix SUBSET [ARGS...]    tools/matrix.py run SUBSET --check ARGS on release builds;
 #                              the rows go to matrix/<date>-SUBSET.jsonl
 #   tier TIER [ARGS...]        cargo nextest run --workspace at EVERYGRAPH_TIER=TIER
-#   gate ARGS...               tools/gate.sh ARGS, for example `gate full --miri`
+#   gate ARGS...               tools/gate.sh ARGS, for example `gate full --miri`, or
+#                              `gate merge --only oracle-seeded` (the oracle's seeded half)
 #   repeat PACKAGE TEST NAME N  N runs of test NAME of test binary TEST of PACKAGE
 #                              (release), as many at once as the half has CPUs
 #
@@ -51,7 +53,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 
-usage() { sed -n '8,29p' "$root/tools/longrun.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '8,31p' "$root/tools/longrun.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 dir=${EVERYGRAPH_LONGRUN:-}
 if [ -z "$dir" ]; then
   dir=${EVERYGRAPH_SCRATCH:-$(dirname "${EVERYGRAPH_DATA:?set EVERYGRAPH_LONGRUN, EVERYGRAPH_SCRATCH or EVERYGRAPH_DATA}")/scratch}/longrun
