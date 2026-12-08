@@ -57,7 +57,8 @@ TESTS = [
      "--test", "framework", *COMMON],
     # Leiden's shared state (#57).
     ["cargo", f"+{TOOLCHAIN}", "test", "--package", "everygraph-community", "--features", "arms", "--test",
-     "leiden", *COMMON, "--", "parallel_sub_rounds", "stars_refine", "modularity_is_within"],
+     "all", *COMMON, "--", "weights::weighted_results_do_not_depend_on_threads",
+     "leiden::stars_refine", "leiden::modularity_is_within"],
 ]
 CANARY = [
     "cargo", f"+{TOOLCHAIN}", "run", "--manifest-path",
