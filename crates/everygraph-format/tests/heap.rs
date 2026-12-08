@@ -21,7 +21,7 @@ use std::sync::Arc;
 use everygraph_core::{ByteSource, Memory, MemoryKind, MemorySource, NodeId, Pages, Reservation};
 use everygraph_format::adjacency::{
     Adjacency, AdjacencyIndex, AdjacencyStats, Batch, DegreeProfile, InLists, IndexBuilder,
-    ListCounts, STATS_HEAP_BYTES, append_record, encode_events, events_section_bytes,
+    ListCounts, MAX_RANGES, STATS_HEAP_BYTES, append_record, encode_events, events_section_bytes,
     index_bytes_bound, merge,
 };
 use everygraph_format::columns::{
@@ -485,8 +485,19 @@ fn a_parsed_index_of_many_blocks_holds_its_heap_bytes() {
 /// build counts them in the pass that writes the index, or from the index alone with all
 /// the partial counts at once (2^22 nodes are 64 tasks): the heap they add stays within
 /// what the build reserves for them, [`STATS_HEAP_BYTES`], whatever the node count.
+///
+/// The reservation also covers each of its terms at its largest, which no graph reaches
+/// at once: the 64 partial counts, each a whole [`DegreeProfile`]; the entries per range
+/// while they grow, the old block and a new one of at most twice [`MAX_RANGES`]; and the
+/// largest section.
 #[test]
 fn the_statistics_add_at_most_their_reservation() {
+    let parts = 64 * size_of::<DegreeProfile>();
+    let ranges = 3 * usize::try_from(MAX_RANGES).unwrap() * size_of::<u64>();
+    assert!(
+        parts + ranges + AdjacencyStats::section_bytes(u32::MAX) <= STATS_HEAP_BYTES,
+        "{STATS_HEAP_BYTES} B below its terms"
+    );
     counted(|| {
         for nodes in [1_000_u32, 70_000, 1 << 22] {
             let mut index = IndexBuilder::new(&Memory::unlimited(), nodes).unwrap();
