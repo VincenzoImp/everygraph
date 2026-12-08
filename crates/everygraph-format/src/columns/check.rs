@@ -24,19 +24,30 @@ use crate::verify::{AdjacencyFacts, Report};
 /// Rows read at a time: a multiple of 8, so that a piece of a bitmap is whole bytes.
 const ROWS: u64 = 1 << 13;
 
+/// The most bytes of values read at a time: [`ROWS`] rows of the widest numeric type.
+const PIECE_BYTES: u64 = ROWS * 32;
+
+/// Rows of values `width` bytes wide read at a time: [`ROWS`], or fewer when the values
+/// are wider than 32 bytes, so that the values take at most [`PIECE_BYTES`]; at least 8
+/// rows, and a multiple of 8.
+fn piece_rows(width: u64) -> u64 {
+    (PIECE_BYTES / width.max(1)).clamp(8, ROWS) & !7
+}
+
 /// Bytes of a dictionary string read at a time, on the stack.
 const STRING_CHUNK: usize = 1 << 12;
 
 impl<S: ByteSource> ColumnReader<'_, S> {
     /// The most heap [`check_values`](Self::check_values) holds: the values and the
-    /// validity bits of [`ROWS`] rows, or of every row when there are fewer, and 16
+    /// validity bits of [`piece_rows`] rows, or of every row when there are fewer, and 16
     /// bytes for the smallest blocks of these two buffers (8 bytes each). The strings of
     /// a dictionary and the digest's buffer are on the stack: the figure does not grow
     /// with the column.
     #[must_use]
     pub(crate) fn check_bytes(&self) -> u64 {
-        let rows = ROWS.min(self.layout().rows());
-        rows * self.layout().ty().width().max(1) + rows.div_ceil(8) + 16
+        let width = self.layout().ty().width();
+        let rows = piece_rows(width).min(self.layout().rows());
+        rows * width.max(1) + rows.div_ceil(8) + 16
     }
 
     /// Reads every value and checks what [`open`](Self::open) does not: floats are
@@ -53,6 +64,7 @@ impl<S: ByteSource> ColumnReader<'_, S> {
         let layout = self.layout();
         let ty = layout.ty();
         let width = ty.width();
+        let piece = piece_rows(width);
         let codes = layout.dictionary().map(|d| d.values);
         let mut stats = ty.is_numeric().then(|| Accumulator::new(ty));
         let (code, p1, p2) = encode_type(ty);
@@ -68,8 +80,8 @@ impl<S: ByteSource> ColumnReader<'_, S> {
             if let Some(s) = &mut stats {
                 s.null(batch.null_count);
             }
-            for first in (0..rows).step_by(small(ROWS)) {
-                let n = ROWS.min(rows - first);
+            for first in (0..rows).step_by(small(piece)) {
+                let n = piece.min(rows - first);
                 validity.clear();
                 if batch.null_count > 0 {
                     validity.resize(small(n.div_ceil(8)), 0);
@@ -173,8 +185,15 @@ fn check_value(
     codes: Option<u64>,
     stats: Option<&mut Accumulator>,
 ) -> Result<(), ColumnError> {
-    let mut wide = [0u8; 32];
-    wide[..x.len()].copy_from_slice(x);
+    let wide = match ty {
+        ColumnType::FixedSizeBinary(_) | ColumnType::Bool => return Ok(()),
+        // Every other type is at most 32 bytes wide (`Decimal256`).
+        _ => {
+            let mut wide = [0u8; 32];
+            wide[..x.len()].copy_from_slice(x);
+            wide
+        }
+    };
     let fits = match ty {
         ColumnType::Float32 => {
             let v = f32::from_le_bytes(array(x, 0));
@@ -194,7 +213,6 @@ fn check_value(
             let code = u64::from_le_bytes(array(&wide, 0));
             codes.is_some_and(|values| code < values)
         }
-        ColumnType::FixedSizeBinary(_) | ColumnType::Bool => true,
         ColumnType::Decimal256 { precision, .. } => {
             if let Some(s) = stats {
                 s.wide(wide);

@@ -284,6 +284,10 @@ const TYPES: &[ColumnType] = &[
         precision: 76,
         scale: 18,
     },
+    // Wider than the widest number: the value check reads fewer rows at a time. Here,
+    // after the types the saved regressions name by their index.
+    ColumnType::FixedSizeBinary(33),
+    ColumnType::FixedSizeBinary(64),
     ColumnType::Dictionary(CodeWidth::U8),
     ColumnType::Dictionary(CodeWidth::U16),
     ColumnType::Dictionary(CodeWidth::U32),
@@ -454,7 +458,10 @@ fn generate(ty: ColumnType, rows: usize, seed: u64, nullable: bool) -> Case {
             let w = usize::try_from(w).unwrap();
             let v: Vec<u8> = raw
                 .iter()
-                .flat_map(|r| r.to_le_bytes()[..w].to_vec())
+                .flat_map(|&r| {
+                    let mut rng = SplitMix64::new(r);
+                    (0..w).map(move |_| rng.next_u64() as u8)
+                })
                 .collect();
             let s = v.chunks(w).map(<[u8]>::to_vec).collect();
             (Owned::Bytes(v, w), s, none)
@@ -760,8 +767,8 @@ proptest! {
 
     /// What `verify --deep` reads of every value (`ColumnReader::check_values`) does not
     /// depend on how the rows are cut: in batches of 2^15 rows, read 2^13 rows at a
-    /// time, a column gives the statistics computed here and the digest of the same
-    /// column in batches of 2^10.
+    /// time (fewer for values wider than 32 bytes), a column gives the statistics
+    /// computed here and the digest of the same column in batches of 2^10.
     #[test]
     fn checked_values_do_not_depend_on_batches(
         t in 0..TYPES.len(),

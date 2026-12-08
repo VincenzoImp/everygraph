@@ -26,7 +26,7 @@ use everygraph_format::adjacency::{
 };
 use everygraph_format::columns::{
     CodeWidth, ColumnLayout, ColumnReader, ColumnSpec, ColumnType, Dictionary, SectionNames,
-    write_column,
+    Values, write_column,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::identity::{compute, seal};
@@ -251,6 +251,11 @@ fn file(lists: &Lists, directed: bool) -> Mem {
     let weights: Vec<f64> = (0..rows).map(|i| (i % 1000) as f64 / 8.0).collect();
     let spec = ColumnSpec::new("weight", ColumnType::Float64, widen(rows));
     write_column(&mut w, "edges", &spec, &weights[..], None).unwrap();
+    // Values wider than a number: the value check reads fewer rows at a time.
+    #[allow(clippy::cast_possible_truncation)]
+    let hashes: Vec<u8> = (0..rows * 100).map(|i| i as u8).collect();
+    let spec = ColumnSpec::new("hash", ColumnType::FixedSizeBinary(100), widen(rows));
+    write_column(&mut w, "edges", &spec, Values::Bytes(&hashes), None).unwrap();
     let long = ["c".repeat(16_000), "a".repeat(100_000), "b".repeat(100_001)];
     let (offsets, bytes) = Dictionary::parts(&[
         "mint",
@@ -280,7 +285,7 @@ fn file(lists: &Lists, directed: bool) -> Mem {
     let (digests, phases) =
         beyond_ledger(|memory| compute(w.sink(), w.entries(), directed, memory).unwrap());
     within("the digests", &phases, UNRESERVED);
-    assert_eq!(digests.columns.len(), 2);
+    assert_eq!(digests.columns.len(), 3);
     let record = Provenance {
         parameters: [
             ("directed", directed.to_string()),
