@@ -273,8 +273,7 @@ impl TableWriter {
             Format::Parquet => {
                 let handle = file.try_clone()?;
                 Sink::Parquet(
-                    ArrowWriter::try_new(file, Arc::clone(&schema), None)
-                        .map_err(from_parquet)?,
+                    ArrowWriter::try_new(file, Arc::clone(&schema), None).map_err(from_parquet)?,
                     handle,
                 )
             }

@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use everygraph_core::{Budget, Memory, MemoryKind, NodeId, Reservation};
 use everygraph_format::adjacency::{
-    Adjacency, AdjacencyIndex, BLOCK_ENTRIES, BLOCK_NODES, Batch, DecodeError, Decoder, Encoded,
-    EncodeError, FormatError, IndexBuilder, ListError, append_record, encode, merge,
+    Adjacency, AdjacencyIndex, BLOCK_ENTRIES, BLOCK_NODES, Batch, DecodeError, Decoder,
+    EncodeError, Encoded, FormatError, IndexBuilder, ListError, append_record, encode, merge,
     union_degrees,
 };
 use everygraph_oracle::corpus::{Tier, specs};
