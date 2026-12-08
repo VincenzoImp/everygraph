@@ -585,23 +585,24 @@ fn columns_that_do_not_exist() {
         ),
         Err(TextError::NoHeader { .. })
     ));
-    // Under `Header::Auto` a name asked for does not make a first line of data a
-    // header: a line of numbers, or of identifiers above identifiers, is data. A line
-    // that holds a name asked for, or a word above numbers, is a header.
+    // Under `Header::Auto` a name asked for does not make a first line of numbers a
+    // header: it is data. A first line with text can be a header, and is taken as one:
+    // a name it lacks is refused with the names it has.
     for (text, name, header) in [
         (&b"1 2 5\n2 3 6\n"[..], "w", false),
         (b"1 2 5\n2 3 6\n", "2", false),
-        (b"alice bob 3\ncarol dave 4\n", "w", false),
-        (b"1\t2\t0.5\n", "w", false),
+        (b"1\t2\t-0.5e3\n", "w", false),
+        (b"0x1f 0x2A 3\n", "w", false),
         (b"u v w\n1 2 3\n", "w", true),
         (b"id1,id2,w2\n1,2,0.5\n", "w", true),
         (b"a,b,W\nx,y,z\n", "w", true),
+        (b"user_id,friend_id\nalice,bob\n", "user", true),
     ] {
         let found = open(text, named(name));
         let shown = String::from_utf8_lossy(text);
         if header {
             assert!(
-                !matches!(found, Err(TextError::NoHeader { .. })),
+                matches!(found, Ok(()) | Err(TextError::UnknownColumn { .. })),
                 "{shown}: {found:?}"
             );
         } else {

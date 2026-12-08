@@ -82,7 +82,7 @@ pub(super) fn detect(
         Delimiter::Byte(d) => Some(d),
         Delimiter::Auto | Delimiter::Whitespace => None,
     };
-    let named: Vec<&str> = [
+    let named = [
         &options.source,
         &options.target,
         &options.weight,
@@ -92,18 +92,13 @@ pub(super) fn detect(
     .into_iter()
     .flatten()
     .chain(&options.extra)
-    .filter_map(|c| match c {
-        ColumnSelector::Name(name) => Some(name.as_str()),
-        ColumnSelector::Index(_) => None,
-    })
-    .collect();
+    .any(|c| matches!(c, ColumnSelector::Name(_)));
     let has_header = !content.is_empty()
         && match options.header {
             Header::Present => true,
             Header::Absent => false,
             Header::Auto => {
-                looks_like_header(&content, byte)
-                    || (!named.is_empty() && names_columns(&content, byte, &named))
+                looks_like_header(&content, byte) || (named && names_columns(content[0].1, byte))
             }
         };
     let (header, data_start, lines_before, rows) = if has_header {
@@ -231,40 +226,21 @@ fn looks_like_header(content: &[(usize, &[u8])], delimiter: Option<u8>) -> bool 
     known || (!digit(first) && content.len() > 1 && content[1..].iter().all(|(_, l)| digit(l)))
 }
 
-/// Whether the first line names columns when `named` are asked for by name: it holds
-/// one of them that is not a number, or a field that is not a number above a column of
-/// numbers. A first line of data, as in a file with no header, does neither.
-fn names_columns(content: &[(usize, &[u8])], delimiter: Option<u8>, named: &[&str]) -> bool {
-    let first = content[0].1;
-    let number =
-        |field: &[u8]| std::str::from_utf8(field).is_ok_and(|t| t.trim().parse::<f64>().is_ok());
-    let mut values = Vec::new();
-    fields(first, delimiter, |f| values.push(f.value(first)));
-    let holds_a_name = values.iter().any(|v| {
-        !number(v)
-            && named
-                .iter()
-                .any(|name| v.eq_ignore_ascii_case(name.as_bytes()))
-    });
-    let above_numbers = |column: usize| {
-        content.len() > 1
-            && content[1..].iter().all(|(_, line)| {
-                let mut at = 0;
-                let mut is_number = false;
-                fields(line, delimiter, |f| {
-                    if at == column {
-                        is_number = number(f.value(line));
-                    }
-                    at += 1;
-                });
-                is_number
-            })
+/// Whether the first line can name columns asked for by name: it has a field that is
+/// not a number. A first line of numbers is data, as in a file with no header; a line
+/// of text may be either, and is taken as a header so that a name it lacks is refused
+/// with the names it has.
+fn names_columns(first: &[u8], delimiter: Option<u8>) -> bool {
+    let number = |field: &[u8]| {
+        let hex = field
+            .strip_prefix(b"0x")
+            .or_else(|| field.strip_prefix(b"0X"))
+            .is_some_and(|h| !h.is_empty() && h.iter().all(u8::is_ascii_hexdigit));
+        hex || std::str::from_utf8(field).is_ok_and(|t| t.trim().parse::<f64>().is_ok())
     };
-    holds_a_name
-        || values
-            .iter()
-            .enumerate()
-            .any(|(column, v)| !number(v) && above_numbers(column))
+    let mut text = false;
+    fields(first, delimiter, |f| text |= !number(f.value(first)));
+    text
 }
 
 fn resolve(column: &ColumnSelector, header: Option<&[String]>) -> Result<usize, TextError> {

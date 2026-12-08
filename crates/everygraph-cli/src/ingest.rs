@@ -477,7 +477,7 @@ fn old_scratch_text(others: &[StaleScratch], style: Style) -> String {
 
 /// `path` relative to the working directory when it is inside it, absolute otherwise
 /// (§ 5.4, `discard:`).
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     let path = native::canonical(path);
     std::env::current_dir()
         .ok()

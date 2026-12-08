@@ -14,7 +14,7 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use clap::{ArgMatches, Command, FromArgMatches};
@@ -145,8 +145,22 @@ fn phase_detail(output: &Table) -> String {
     everygraph_host::text::phase_detail(output.facts(), crate::render::stderr().dot())
 }
 
-/// The call of `args` on `machine`: [`main`], with the machine as an argument.
+/// The call of `args` on `machine`: [`main`], with the machine as an argument. A signal
+/// stops it from the start (C-7): see [`watch`].
 fn execute(args: &Args, machine: &Machine) -> Result<u8, Failure> {
+    let at = Shared::default();
+    let watch =
+        watch(args, &at).map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
+    let done = call_of(args, machine, &at);
+    match (done, watch.end()) {
+        // The signal came while the result was kept: it is whole, and the run ends there.
+        (Ok(_), Some(reason)) => Ok(reason.status()),
+        (done, _) => done,
+    }
+}
+
+/// The call of `args` on `machine`, its stage told to `at`.
+fn call_of(args: &Args, machine: &Machine, at: &Shared) -> Result<u8, Failure> {
     let started = (Instant::now(), everygraph_io::now_ns());
     let common = &args.common;
     if let (Some(out), false) = (&common.out, args.dry_run) {
@@ -173,7 +187,7 @@ fn execute(args: &Args, machine: &Machine) -> Result<u8, Failure> {
         Ok(root) => {
             let done = planned(args, machine, (&root, limits), given, |call| {
                 opened = true;
-                carry_out(call, args, limits, started)
+                carry_out(call, args, (limits, at), started)
             });
             match done {
                 Err(failure) if !opened && failure.status() == failure::NO_MEMORY => failure,
@@ -301,7 +315,7 @@ fn planned<T>(
 fn carry_out(
     call: Opened<'_, '_>,
     args: &Args,
-    limits: Limits,
+    (limits, at): (Limits, &Shared),
     (started, started_at): (Instant, Option<i64>),
 ) -> Result<u8, Failure> {
     let Opened {
@@ -318,8 +332,9 @@ fn carry_out(
     } = call;
     let common = &args.common;
     let corrupt = |e: DictionaryError| failure::corrupt(&args.graph, &e);
+    let integers = nodes.dictionary().kind() == KeyKind::Integers;
+    lock(at).integers = Some(integers);
     if args.dry_run {
-        let integers = nodes.dictionary().kind() == KeyKind::Integers;
         return Ok(dry_run(&plan, args, integers));
     }
     // The refusal is that of the refused plan, also when another call took memory since
@@ -333,10 +348,6 @@ fn carry_out(
     })?;
     let plan = grant.plan();
     let style = crate::render::stderr();
-    // From before its plan block is shown, a signal stops the run (C-7); the result is
-    // kept only once the run has ended (§ 5.1).
-    let watch = watch(op, args, style)
-        .map_err(|e| failure::internal(&format!("Cannot handle signals: {e}.")))?;
     // A long operation prints its plan block, and then its phase line (P-3).
     let document = everygraph_host::document::plan(plan);
     let long = everygraph_host::render::long(&document);
@@ -361,7 +372,6 @@ fn carry_out(
         Some(&clock),
     )
     .map_err(|e| kernel_failure(e, op, &args.graph, (plan.budget(), limits.1)))?;
-    watch.end();
     let cached = plan.kept();
     let mut stored_in = None;
     if cached {
@@ -375,6 +385,8 @@ fn carry_out(
             lines.done_if_long(name, &phase_detail(&output));
         }
         if plan.stored() {
+            // A signal waits until the result is whole in the file, or not in it.
+            lock(at).stage = Stage::Keep;
             match everygraph_host::keep(file, op, &output, started_at, &grant.memory()) {
                 Ok(()) => stored_in = Some(args.graph.display().to_string()),
                 Err(why) => {
@@ -385,12 +397,20 @@ fn carry_out(
             }
         }
     }
+    lock(at).stage = if common.out.is_some() {
+        Stage::Output {
+            kept: stored_in.is_some(),
+        }
+    } else {
+        Stage::Print
+    };
     // The rows are held once the run has given back its grant: the plan counts them in
     // the stage after the run.
     drop(grant);
     let shown = shown(&output, args, (memory, limits))?;
     if let Some(out) = &common.out {
         let bytes = table::write_result(out, nodes, (memory, limits), &output, &corrupt)?;
+        lock(at).stage = Stage::Print;
         stored_in = Some(out.display().to_string());
         if !common.json {
             let rows = counted(u64::from(file.graph().nodes()), "row", "rows");
@@ -436,37 +456,136 @@ fn carry_out(
     Ok(0)
 }
 
-/// Watches for a signal while the operation `op` of `args` runs: on one, prints the
-/// stop block of § 5.4 in `style` (and with `--json` the stop document) and ends the
-/// process with its status. The run keeps nothing until it ends, so the graph file is
-/// unchanged.
-fn watch(op: &Call, args: &Args, style: crate::render::Style) -> io::Result<stop::Watch> {
-    let name = op.name().to_owned();
-    let file = args
-        .graph
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+/// Where a call of `run` or `explain` is, for what a signal stops (§ 5.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stage {
+    /// Until the result is kept: the graph file is as it was.
+    #[default]
+    Run,
+    /// The result is being kept in the graph file.
+    Keep,
+    /// The result is kept in the graph file, or is not to be, and is written to
+    /// `--out`.
+    Output { kept: bool },
+    /// The result is printed, or is written: what is left is output, which a stop cuts
+    /// short.
+    Print,
+}
+
+/// What the watch of a call knows of it: its stage, and whether the graph's identifiers
+/// are integers, once the graph is open.
+#[derive(Debug, Default)]
+struct At {
+    stage: Stage,
+    integers: Option<bool>,
+}
+
+type Shared = Arc<Mutex<At>>;
+
+fn lock(at: &Shared) -> std::sync::MutexGuard<'_, At> {
+    at.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Watches for a signal while the call of `args` runs, from its start: on one, prints
+/// the stop block of § 5.4 (and with `--json` the stop document) and ends the process
+/// with its status. Until the result is kept the graph file is as it was; while it is
+/// kept the signal waits; once it is kept, a stop while `--out` is written leaves only
+/// `FILE.partial`, and one once the rows are printed or written cuts the output short,
+/// with no block.
+fn watch(args: &Args, at: &Shared) -> io::Result<stop::Watch> {
+    let at = Arc::clone(at);
+    let name = args.asked.name;
+    let shown = |p: &Path| {
+        p.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    };
+    let file = shown(&args.graph);
+    let out = args.common.out.clone();
+    let asked = args.asked.clone();
     let command = stop::typed();
-    let python = message::PythonCall::Call(op).text();
     let graph = native::canonical(&args.graph).display().to_string();
     let job = native::job_id(&["run", &graph, &command]);
     let json = args.common.json;
+    let style = crate::render::stderr();
     stop::Watch::start(move |reason| {
+        let At { stage, integers } = *lock(&at);
+        let (during, kept) = match (stage, &out) {
+            (Stage::Keep, _) => return stop::Act::Wait,
+            (Stage::Print, _) => return stop::Act::End,
+            (Stage::Output { kept }, _) => ("writing", kept),
+            (Stage::Run, _) => (name, false),
+        };
+        let partial = out
+            .as_ref()
+            .map(|o| PathBuf::from(format!("{}.partial", o.display())))
+            .filter(|p| p.exists())
+            .map(|p| crate::ingest::shown(&p));
+        let written = match (&out, stage) {
+            (Some(out), Stage::Output { kept: true }) => {
+                format!("{name} kept in {file}; no {} yet", shown(out))
+            }
+            (Some(out), Stage::Output { kept: false }) => {
+                format!("nothing: there is no {} yet", shown(out))
+            }
+            _ => format!("nothing: {file} is unchanged"),
+        };
         let stopped = json!({
             "reason": reason.name(),
-            "during": name,
+            "during": during,
             "fraction": null,
-            "kept": [],
-            "dropped": [name],
+            "kept": if kept { vec![name] } else { Vec::new() },
+            "dropped": [during],
             "scratch": null,
-            "partial": null,
+            "partial": partial,
             "written": [],
-            "resume": {"python": python, "command": command},
-            "discard": [],
+            "resume": {"python": python_call(&asked, integers), "command": command},
+            "discard": partial.iter().collect::<Vec<_>>(),
         });
-        let written = format!("nothing: {file} is unchanged");
-        stop::report(&stopped, &written, (&name, &job), json, style);
+        stop::report(&stopped, &written, (name, &job), json, style);
+        stop::Act::End
     })
+}
+
+/// A node as typed on the command line, as Python gives it: a number where the graph's
+/// identifiers are `integers`, else text.
+fn typed_node(text: &str, integers: bool) -> Value {
+    let number = text
+        .parse::<i64>()
+        .map(Value::from)
+        .or_else(|_| text.parse::<u64>().map(Value::from));
+    match number {
+        Ok(number) if integers => number,
+        _ => Value::from(text),
+    }
+}
+
+/// The Python call that `asked` makes, as the stop block's `resume` writes it (§ 5.4):
+/// its nodes, typed as the graph's identifiers (`integers`; a number where it is not
+/// known yet), then each option given, by name.
+fn python_call(asked: &ParsedCall, integers: Option<bool>) -> String {
+    let mut given: Vec<String> = asked
+        .nodes
+        .iter()
+        .map(|(_, text)| typed_node(text, integers.unwrap_or(true)).to_string())
+        .collect();
+    for (name, value) in &asked.given {
+        let value = match value {
+            Arg::Real(x) => format!("{x:?}"),
+            Arg::Count(x) => x.to_string(),
+            Arg::Int(x) => x.to_string(),
+            Arg::Bool(b) => (if *b { "True" } else { "False" }).to_owned(),
+            Arg::Choice(c) => json!(c).to_string(),
+            Arg::Text(t) => json!(t).to_string(),
+            _ => continue,
+        };
+        given.push(format!("{name}={value}"));
+    }
+    match &asked.weight {
+        Some(Weight::Pairs) => given.push("weight=False".to_owned()),
+        Some(Weight::Column(column)) => given.push(format!("weight={}", json!(column))),
+        Some(Weight::Default) | None => {}
+    }
+    format!("g.{}({})", asked.name, given.join(", "))
 }
 
 /// The call `asked` names on the graph of `file`, at `path`, with its nodes resolved by
@@ -565,16 +684,7 @@ fn dry_run(plan: &Plan, args: &Args, integers: bool) -> u8 {
         crate::render::stdout()
     };
     let mut document = everygraph_host::document::plan(plan);
-    // A node as typed, of the type of the graph's identifiers, as Python gives it.
-    let typed = args.asked.nodes.iter().map(|(name, text)| {
-        let number = |t: &str| {
-            t.parse::<i64>()
-                .map(Value::from)
-                .or_else(|_| t.parse::<u64>().map(Value::from))
-        };
-        let node = integers.then(|| number(text).ok()).flatten();
-        (*name, node.unwrap_or_else(|| Value::from(text.as_str())))
-    });
+    let typed = (args.asked.nodes.iter()).map(|(name, text)| (*name, typed_node(text, integers)));
     everygraph_host::document::typed(&mut document, typed);
     // The figures of the stages are aligned with the symbols the stream shows.
     let shown = explain(&document, Surface::Command, style.unicode, None);
@@ -855,6 +965,41 @@ mod tests {
             args.common.memory = None;
         }
         super::execute(&args, machine).map_err(|failure| failure.document())
+    }
+
+    /// The Python call of a stopped run (§ 5.4, `resume`) is the whole call: the nodes
+    /// given, typed as the graph's identifiers, then every option given, by name.
+    #[test]
+    fn the_python_call_of_a_run_is_the_whole_call() {
+        let asked = |line: &[&str]| {
+            let (Command::Run(super::RunArgs(args)) | Command::Explain(super::ExplainArgs(args))) =
+                command(line)
+            else {
+                panic!("{line:?} is not a call");
+            };
+            args.asked
+        };
+        let bfs = asked(&["run", "bfs", "g.eg", "5", "--max-hops", "3"]);
+        assert_eq!(
+            super::python_call(&bfs, Some(false)),
+            r#"g.bfs("5", max_hops=3)"#
+        );
+        assert_eq!(super::python_call(&bfs, Some(true)), "g.bfs(5, max_hops=3)");
+        let line = ["run", "pagerank", "g.eg", "--damping", "0.5", "--no-weight"];
+        assert_eq!(
+            super::python_call(&asked(&line), None),
+            "g.pagerank(damping=0.5, weight=False)"
+        );
+        let line = ["explain", "components", "g.eg", "--strong"];
+        assert_eq!(
+            super::python_call(&asked(&line), None),
+            "g.components(strong=True)"
+        );
+        let line = ["run", "communities", "g.eg", "--fast", "--method", "leiden"];
+        assert_eq!(
+            super::python_call(&asked(&line), None),
+            r#"g.communities(method="leiden", deterministic=False)"#
+        );
     }
 
     /// A machine of 16 cores that states `available` bytes free of `total`.

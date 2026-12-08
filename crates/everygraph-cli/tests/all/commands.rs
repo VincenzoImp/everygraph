@@ -551,6 +551,14 @@ fn export_writes_each_pair_once_and_says_what_it_leaves_out() {
         &["export", "w.eg", "--out", "w-alone.csv", "--topology-only"],
     );
     assert!(!stderr(&out).contains("Not exported"), "{}", stderr(&out));
+    // The edge count of each pair, stored under `--duplicates sum`, is no column of the
+    // input: it is not named.
+    std::fs::write(dir.join("s.txt"), "a b\na b\nb c\n").unwrap();
+    let out = run(&dir, &["ingest", "s.txt", "--duplicates", "sum"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let out = run(&dir, &["export", "s.eg", "--out", "s-out.csv"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("Not exported"), "{}", stderr(&out));
 }
 
 #[test]
@@ -1919,8 +1927,6 @@ fn a_reader_that_closes_the_pipe_ends_the_command_quietly() {
     assert!(out.stderr.is_empty(), "{}", stderr(&out));
 }
 
-/// A run whose counted work reaches `B_PLAN` prints its plan block and then its phase
-/// line on standard error, as Python does; a short one prints neither (P-3).
 /// C-7 and § 5.4 for `run`: SIGINT or SIGTERM while a whole-graph algorithm runs
 /// stops it with 130 or 143, the stop block and the stop document; nothing is kept, and
 /// the graph file is unchanged. The signal is sent once the plan block is shown.
@@ -1986,10 +1992,19 @@ fn an_interrupted_run_stops_cleanly_and_keeps_nothing() {
         schema::check("stop", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
         assert_eq!(doc["operation"], "pagerank");
         assert_eq!(doc["stopped"]["kept"], serde_json::json!([]));
+        // The whole call, on both surfaces.
+        let resume = &doc["stopped"]["resume"];
+        assert_eq!(resume["python"], "g.pagerank(max_iter=100000000, tol=0.0)");
+        assert_eq!(
+            resume["command"],
+            "everygraph run pagerank g.eg --max-iter 100000000 --tol 0 --memory 1GB --json"
+        );
         assert_eq!(std::fs::read(dir.join("g.eg")).unwrap(), before);
     }
 }
 
+/// A run whose counted work reaches `B_PLAN` prints its plan block and then its phase
+/// line on standard error, as Python does; a short one prints neither (P-3).
 #[test]
 fn a_long_run_prints_its_plan_block_first() {
     let dir = graph("commands", "long");

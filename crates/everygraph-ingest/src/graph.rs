@@ -24,8 +24,8 @@ use everygraph_format::container::{Container, ContainerError, Kind, Section};
 use everygraph_format::verify::{Depth, verify};
 
 use crate::build::{
-    BuildError, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS, OUT_DATA, OUT_EVENTS, OUT_INDEX, OUT_SCOPE,
-    OUT_STATS, PROVENANCE, read_section,
+    BuildError, IN_DATA, IN_EVENTS, IN_INDEX, IN_STATS, OUT_DATA, OUT_EVENTS, OUT_INDEX, OUT_STATS,
+    PROVENANCE, read_section,
 };
 use crate::ids::{Dictionary, DictionaryError};
 
@@ -205,6 +205,7 @@ pub struct Graph<S> {
     directed: bool,
     edges: u64,
     weight: Option<String>,
+    time: Option<String>,
 }
 
 impl<S> fmt::Debug for Graph<S> {
@@ -281,6 +282,7 @@ impl<S: ByteSource + Sync> Graph<S> {
             directed,
             edges,
             weight: provenance.parameters.get("weight").cloned(),
+            time: provenance.parameters.get("time").cloned(),
         })
     }
 
@@ -447,21 +449,14 @@ impl<S: ByteSource + Sync> Graph<S> {
         Ok(d)
     }
 
-    /// The names of the edge columns stored with the lists, each once, in name order:
-    /// those of the pairs and of the events of the out-adjacency
-    /// (`docs/spec/eg-columns.md` § 6).
+    /// The edge columns declared when the graph was read, each once, in name order: its
+    /// weight and its time. The columns the build derives from them (a pair's sum, its
+    /// first and last time) and the edge count of each pair are not named.
     #[must_use]
     pub fn edge_columns(&self) -> Vec<&str> {
-        let scopes = [format!("{OUT_SCOPE}.pair"), format!("{OUT_SCOPE}.event")];
-        let mut names: Vec<&str> = self
-            .file
-            .entries()
-            .iter()
-            .filter(|e| e.kind == Kind::COLUMN)
-            .filter_map(|e| {
-                let (scope, column) = e.name.split_once("/arrow/")?;
-                scopes.iter().any(|s| s == scope).then_some(column)
-            })
+        let mut names: Vec<&str> = [&self.weight, &self.time]
+            .into_iter()
+            .filter_map(Option::as_deref)
             .collect();
         names.sort_unstable();
         names.dedup();

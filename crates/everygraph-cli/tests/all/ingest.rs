@@ -437,6 +437,10 @@ fn a_parquet_file_is_not_read_as_text() {
         );
     }
     only(&dir, &["edges.bin", "edges.parquet"]);
+    // A text whose first identifier starts with the magic is text.
+    std::fs::write(dir.join("par.txt"), "PAR1 b\nb c\n").unwrap();
+    let out = run(&dir, &["ingest", "par.txt"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 }
 
 #[test]

@@ -131,31 +131,42 @@ pub(crate) fn report(
 /// How often a [`Watch`] looks for a signal: well within the 2 s of C-4.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 
+/// What a [`Watch`] does about a signal that came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    /// End the process with the signal's status: what the work holds can be dropped.
+    End,
+    /// Look again later: the work writes a file that must be whole first.
+    Wait,
+}
+
 /// Ends the process after a signal, while work that has no checks of its own runs (a
-/// whole-graph algorithm, which keeps nothing until it ends: § 5.1). The work holds no
-/// file open for writing until the watch ends, so ending the process at any moment
-/// leaves every file as it was (C-2).
+/// whole-graph algorithm, which keeps nothing until it ends: § 5.1). The caller says,
+/// at each signal, whether the process can end now or must wait for a write to finish,
+/// so that ending it leaves every file whole (C-1, C-2).
 pub(crate) struct Watch {
     end: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Watch {
-    /// Handles SIGINT and SIGTERM, and on the first one calls `stopped` with the reason,
-    /// then ends the process with its status (C-7).
+    /// Handles SIGINT and SIGTERM, and on the first one calls `stopped` with the reason
+    /// until it says [`Act::End`] (it prints the stop block then); then ends the process
+    /// with the signal's status (C-7).
     ///
     /// # Errors
     ///
     /// A handler cannot be installed, or the thread that watches cannot be started.
-    pub(crate) fn start(stopped: impl FnOnce(Reason) + Send + 'static) -> io::Result<Self> {
+    pub(crate) fn start(stopped: impl Fn(Reason) -> Act + Send + 'static) -> io::Result<Self> {
         handle()?;
         let (end, ended) = mpsc::channel::<()>();
         let thread = std::thread::Builder::new()
             .name("everygraph-stop".into())
             .spawn(move || {
                 loop {
-                    if let Some(reason) = requested() {
-                        stopped(reason);
+                    if let Some(reason) = requested()
+                        && stopped(reason) == Act::End
+                    {
                         std::process::exit(i32::from(reason.status()));
                     }
                     match ended.recv_timeout(LOOK_EVERY) {
@@ -170,10 +181,11 @@ impl Watch {
         })
     }
 
-    /// The work has ended: a signal from now on no longer ends the process here. A stop
-    /// the watch already began ends the process before this returns.
-    pub(crate) fn end(mut self) {
+    /// The work has ended: returns the signal that came while the watch waited, if one
+    /// did. A stop the watch already began ends the process before this returns.
+    pub(crate) fn end(mut self) -> Option<Reason> {
         self.stop();
+        requested()
     }
 
     fn stop(&mut self) {

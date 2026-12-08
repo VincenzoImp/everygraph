@@ -140,15 +140,19 @@ struct Plan {
 }
 
 /// Whether `path`, whose bytes are `source`, is a Parquet file: its name ends in
-/// `.parquet`, or its bytes start with the magic `PAR1`. Its bytes are not lines: a text
-/// reader must not take it.
+/// `.parquet`, or its bytes start and end with the magic `PAR1`. Its bytes are not
+/// lines: a text reader must not take it.
 #[must_use]
 pub fn is_parquet<S: ByteSource>(path: &std::path::Path, source: &S) -> bool {
     let named = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("parquet"));
-    let mut head = [0_u8; 4];
-    named || (source.len() >= 4 && source.read_at(0, &mut head).is_ok() && head == *MAGIC)
+    let magic = |at: u64| {
+        let mut bytes = [0_u8; 4];
+        source.read_at(at, &mut bytes).is_ok() && bytes == *MAGIC
+    };
+    let len = source.len();
+    named || (len >= 8 && magic(0) && magic(len - 4))
 }
 
 /// A Parquet edge table ready to be read, once or several times.
