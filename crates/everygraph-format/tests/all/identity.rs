@@ -15,7 +15,6 @@ use crate::support;
 use std::sync::Arc;
 
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, Rounding};
-use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::columns::{
     Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, MAX_LAYOUT_BYTES, Values,
     write_column,
@@ -26,7 +25,7 @@ use everygraph_format::container::{
 use everygraph_format::identity::{Digests, GROUP, compute, pass_bytes, seal};
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
-use support::Unmapped;
+use support::{Unmapped, add_with_events};
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -36,42 +35,6 @@ type Lists = Vec<Vec<(u32, u64)>>;
 /// Spec § 6, "Graph identity", from its text (the oracle's).
 fn oracle(directed: bool, lists: &Lists) -> [u8; 32] {
     everygraph_oracle::identity::graph_identity(directed, lists, |b| *blake3::hash(b).as_bytes())
-}
-
-/// Adds adjacency `name` holding `lists`, with a `.events` section when some pair has
-/// more than one event.
-fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &Lists) {
-    let memory = Memory::unlimited();
-    let mut index = IndexBuilder::new(&memory, u32::try_from(lists.len()).unwrap()).unwrap();
-    let mut data = Vec::new();
-    for (v, list) in lists.iter().enumerate() {
-        let before = data.len();
-        let targets = list.iter().map(|&(t, _)| t);
-        let degree = append_record(u32::try_from(v).unwrap(), targets, &mut data).unwrap();
-        index.push(degree, (data.len() - before) as u64).unwrap();
-    }
-    let ms: Vec<u64> = lists.iter().flatten().map(|&(_, m)| m).collect();
-    let repeated = ms.iter().any(|&m| m > 1);
-    let index = index.finish(repeated).unwrap();
-    w.add_section(
-        &format!("{name}.index"),
-        Kind::ADJACENCY_INDEX,
-        &index,
-        None,
-    )
-    .unwrap();
-    w.add_section(&format!("{name}.data"), Kind::ADJACENCY_DATA, &data, None)
-        .unwrap();
-    if repeated {
-        let events = encode_events(ms.len() as u64, ms.iter().sum(), ms).unwrap();
-        w.add_section(
-            &format!("{name}.events"),
-            Kind::ADJACENCY_EVENTS,
-            &events,
-            None,
-        )
-        .unwrap();
-    }
 }
 
 /// The lists of the transpose of `lists`.
@@ -92,7 +55,7 @@ fn digests(w: &Writer<Mem>, directed: bool) -> Digests {
 /// A file holding `lists` as its out-adjacency, and nothing else.
 fn graph(lists: &Lists) -> Writer<Mem> {
     let mut w = Writer::create(Mem::default()).unwrap();
-    add_adjacency(&mut w, "adjacency.out", lists);
+    add_with_events(&mut w, "adjacency.out", lists);
     w
 }
 
@@ -270,8 +233,8 @@ fn the_identity_changes_with_the_graph_and_with_nothing_else() {
     let mut w = Writer::create(Mem::default()).unwrap();
     w.add_section("x.private", Kind::PRIVATE, b"first", None)
         .unwrap();
-    add_adjacency(&mut w, "adjacency.out", &lists);
-    add_adjacency(&mut w, "adjacency.in", &transpose(&lists));
+    add_with_events(&mut w, "adjacency.out", &lists);
+    add_with_events(&mut w, "adjacency.in", &transpose(&lists));
     w.add_section(
         "ids.keys",
         Kind::ID_DICTIONARY,
@@ -609,7 +572,7 @@ fn sealing_records_the_digests_for_the_sections_without_a_record() {
         .unwrap();
     w.add_section("x.private", Kind::PRIVATE, b"x", Some("provenance/other"))
         .unwrap();
-    add_adjacency(&mut w, "adjacency.out", &lists);
+    add_with_events(&mut w, "adjacency.out", &lists);
     let spec = ColumnSpec::new("age", ColumnType::UInt32, 40);
     write_column(&mut w, "nodes", &spec, &vec![3_u32; 40][..], None).unwrap();
     seal(

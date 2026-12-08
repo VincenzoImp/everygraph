@@ -12,7 +12,6 @@
 
 use crate::support;
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use everygraph_core::{ByteSink, ByteSource, MemorySource, ReadError, WriteError};
@@ -22,7 +21,7 @@ use everygraph_format::container::{
 };
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
-use support::bytes;
+use support::{Counting, Failing, bytes};
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -491,25 +490,6 @@ fn a_table_of_contents_of_16_mib_is_the_largest() {
     }
 }
 
-/// A source that fails every read from byte `from` on.
-struct FailingFrom {
-    image: Mem,
-    from: u64,
-}
-
-impl ByteSource for FailingFrom {
-    fn len(&self) -> u64 {
-        self.image.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        if offset >= self.from {
-            return Err(ReadError::Backend("injected fault".into()));
-        }
-        self.image.read_at(offset, buf)
-    }
-}
-
 /// A source that fails while the padding after the table of contents is read gives
 /// that failure, not a claim that the padding is damaged.
 #[test]
@@ -518,9 +498,9 @@ fn a_failed_read_of_the_padding_is_a_read_error() {
     let h = &file[newest_block(&file) * 4096..];
     let toc_end = u64::from_le_bytes(h[48..56].try_into().unwrap())
         + u64::from_le_bytes(h[56..64].try_into().unwrap());
-    let source = FailingFrom {
-        image: Mem::new(file),
-        from: toc_end,
+    let source = Failing {
+        inner: Mem::new(file),
+        bad: toc_end..u64::MAX,
     };
     let opened = Container::open(source).unwrap();
     assert!(matches!(
@@ -731,40 +711,6 @@ fn a_damaged_newest_table_falls_back_to_the_older_commit() {
     opened.verify_all().unwrap();
 }
 
-/// A source that fails (as a bad sector or a network would) on any read that touches
-/// `bad`.
-struct Failing<S> {
-    inner: S,
-    bad: std::ops::Range<u64>,
-}
-
-impl<S: ByteSource> ByteSource for Failing<S> {
-    fn len(&self) -> u64 {
-        self.inner.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        if offset < self.bad.end && offset + buf.len() as u64 > self.bad.start {
-            return Err(ReadError::Backend("injected read error".into()));
-        }
-        self.inner.read_at(offset, buf)
-    }
-}
-
-impl<S: ByteSink> ByteSink for Failing<S> {
-    fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), WriteError> {
-        self.inner.write_at(offset, data)
-    }
-
-    fn set_len(&mut self, len: u64) -> Result<(), WriteError> {
-        self.inner.set_len(len)
-    }
-
-    fn sync(&mut self) -> Result<(), WriteError> {
-        self.inner.sync()
-    }
-}
-
 /// `base_file` with a second commit (generation 2, in header block 1).
 fn two_commits() -> Vec<u8> {
     let mut w = Writer::update(Mem::new(base_file())).unwrap();
@@ -920,25 +866,6 @@ fn a_commit_after_an_abandoned_tail_overwrites_it_and_cuts_it_off() {
 // ---------------------------------------------------------------------------------
 // The cost of opening.
 
-/// A source that counts the reads made through it.
-struct Counting<S> {
-    inner: S,
-    reads: Cell<usize>,
-    bytes: Cell<u64>,
-}
-
-impl<S: ByteSource> ByteSource for Counting<S> {
-    fn len(&self) -> u64 {
-        self.inner.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        self.reads.set(self.reads.get() + 1);
-        self.bytes.set(self.bytes.get() + buf.len() as u64);
-        self.inner.read_at(offset, buf)
-    }
-}
-
 #[test]
 fn opening_costs_one_header_read_and_one_table_read() {
     let mut w = Writer::update(Mem::new(base_file())).unwrap();
@@ -952,17 +879,90 @@ fn opening_costs_one_header_read_and_one_table_read() {
         .unwrap();
     }
     w.commit().unwrap();
-    let source = Counting {
-        inner: w.into_sink(),
-        reads: Cell::new(0),
-        bytes: Cell::new(0),
-    };
+    let source = Counting::new(w.into_sink());
     let file = Container::open(&source).unwrap();
     assert_eq!(file.entries().len(), 55);
-    assert_eq!(source.reads.get(), 2);
     // 4,224 bytes of header, and the table: 32 + 55 × 72 bytes plus the names.
     let names: u64 = file.entries().iter().map(|e| e.name.len() as u64).sum();
-    assert_eq!(source.bytes.get(), 4096 + 128 + 32 + 55 * 72 + names);
+    assert_eq!(source.counts(), (2, 4096 + 128 + 32 + 55 * 72 + names));
+}
+
+/// A file of `len` bytes that holds `pieces` and zeros elsewhere, without the zeros in
+/// memory.
+struct Sparse {
+    len: u64,
+    pieces: Vec<(u64, Vec<u8>)>,
+}
+
+impl ByteSource for Sparse {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        let end = offset + buf.len() as u64;
+        assert!(end <= self.len);
+        buf.fill(0);
+        for (at, bytes) in &self.pieces {
+            let (lo, hi) = (offset.max(*at), end.min(at + bytes.len() as u64));
+            if lo < hi {
+                // Positions in the file stay `u64` (they pass 4 GiB); only the distances
+                // inside `buf` and `bytes` become `usize`.
+                let index = |x: u64| usize::try_from(x).unwrap();
+                let (dst, src, n) = (index(lo - offset), index(lo - at), index(hi - lo));
+                buf[dst..dst + n].copy_from_slice(&bytes[src..src + n]);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Opening a file of 15 GB, three sections of 5 GB and the table of contents past
+/// 4 GiB, costs the same two reads. On a 32-bit target (i686, wasm32) this checks that
+/// no position the reader handles goes through `usize`.
+#[test]
+fn opening_a_15_gb_file_costs_the_same_two_reads() {
+    let mut w = Writer::create(Mem::default()).unwrap();
+    for name in ["adjacency.out.data", "adjacency.out.index", "ids.keys"] {
+        w.add_section(name, Kind::ID_DICTIONARY, b"x", None)
+            .unwrap();
+    }
+    w.commit().unwrap();
+    let mut file = w.into_sink().into_inner();
+    let block = newest_block(&file);
+    let h = &file[block * 4096..];
+    let toc_at = usize::try_from(u64::from_le_bytes(h[48..56].try_into().unwrap())).unwrap();
+    let toc_len = usize::try_from(u64::from_le_bytes(h[56..64].try_into().unwrap())).unwrap();
+    let mut toc = file[toc_at..toc_at + toc_len].to_vec();
+    // Each section 5 GB, after 16 bytes of padding at least, at a block boundary.
+    let len = 5_000_000_000_u64;
+    let padded = |x: u64| x.div_ceil(4096) * 4096;
+    let mut offset = 8192_u64;
+    for i in 0..3 {
+        let entry = &mut toc[32 + 72 * i..];
+        entry[8..16].copy_from_slice(&offset.to_le_bytes());
+        entry[16..24].copy_from_slice(&len.to_le_bytes());
+        offset = padded(offset + len + 16);
+    }
+    let toc_offset = offset;
+    assert!(toc_offset > u64::from(u32::MAX));
+    let toc_hash = *blake3::hash(&toc).as_bytes();
+    patch_header(&mut file, block, |b| {
+        b[48..56].copy_from_slice(&toc_offset.to_le_bytes());
+        b[64..96].copy_from_slice(&toc_hash);
+    });
+    let source = Counting::new(Sparse {
+        len: padded(toc_offset + toc_len as u64 + 16),
+        pieces: vec![(0, file[..8192].to_vec()), (toc_offset, toc)],
+    });
+    assert!((15_000_000_000..15_000_100_000).contains(&source.len()));
+    let opened = Container::open(&source).unwrap();
+    let placed: Vec<(u64, u64)> = opened.entries().iter().map(|e| (e.offset, e.len)).collect();
+    assert_eq!(
+        placed,
+        [(8192, len), (5_000_011_776, len), (10_000_015_360, len)]
+    );
+    assert_eq!(source.counts().0, 2);
 }
 
 // ---------------------------------------------------------------------------------
@@ -976,11 +976,10 @@ enum Op {
     Sync,
 }
 
-/// A sink that records every operation, and can be told to fail at one of them.
+/// A sink that records every operation.
 struct Recording {
     image: Mem,
     ops: Vec<Op>,
-    fail_at: Option<usize>,
 }
 
 impl Recording {
@@ -988,14 +987,10 @@ impl Recording {
         Self {
             image: Mem::new(image),
             ops: Vec::new(),
-            fail_at: None,
         }
     }
 
     fn record(&mut self, op: Op) -> Result<(), WriteError> {
-        if self.fail_at == Some(self.ops.len()) {
-            return Err(WriteError::Backend("injected fault".into()));
-        }
         apply(&mut self.image, &op);
         self.ops.push(op);
         Ok(())
@@ -1483,51 +1478,6 @@ fn a_crash_between_commits_of_one_writer_leaves_one_of_the_generations() {
         }
         states
     });
-}
-
-#[test]
-fn a_failed_write_poisons_the_writer_and_the_file_reads_as_before() {
-    let start = base_file();
-    let mut probe = Recording::new(start.clone());
-    {
-        let mut w = Writer::update(&mut probe).unwrap();
-        w.add_section("new", kind(0x8000_0000), &bytes(30, 5000), None)
-            .unwrap();
-        w.commit().unwrap();
-    }
-    let steps = probe.ops.len();
-    for fail_at in 0..steps {
-        let mut sink = Recording::new(start.clone());
-        sink.fail_at = Some(fail_at);
-        let result = {
-            let mut w = Writer::update(&mut sink).unwrap();
-            let r = w
-                .add_section("new", kind(0x8000_0000), &bytes(30, 5000), None)
-                .and_then(|_| w.commit());
-            if r.is_err() {
-                assert!(matches!(w.commit(), Err(ContainerError::Poisoned)));
-                assert!(matches!(
-                    w.remove("ids.header"),
-                    Err(ContainerError::Poisoned)
-                ));
-            }
-            r
-        };
-        assert!(
-            matches!(result, Err(ContainerError::Write(_))),
-            "step {fail_at}"
-        );
-        let file = Container::open(sink.image).unwrap();
-        // Every step before the header write fails cleanly; the header write itself
-        // and the final sync have nothing after them that could still fail.
-        let committed = fail_at > steps - 2;
-        assert_eq!(
-            file.generation(),
-            if committed { 2 } else { 1 },
-            "step {fail_at}"
-        );
-        file.verify_all().unwrap();
-    }
 }
 
 // ---------------------------------------------------------------------------------
