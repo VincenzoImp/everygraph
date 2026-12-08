@@ -33,9 +33,14 @@ fn sample(len: usize) -> Vec<u8> {
         .collect()
 }
 
-/// Values near zero, near the alignment, near the top of `u64`, and any other.
+/// Zero, values up to a few alignments, near the top of `u64`, and any other.
 fn edges(align: u64) -> impl Strategy<Value = u64> {
-    prop_oneof![0..6 * align, u64::MAX - 2 * align..=u64::MAX, any::<u64>(),]
+    prop_oneof![
+        Just(0),
+        0..6 * align,
+        u64::MAX - 2 * align..=u64::MAX,
+        any::<u64>(),
+    ]
 }
 
 proptest! {
