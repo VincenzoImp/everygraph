@@ -803,10 +803,11 @@ proptest! {
 
 /// A window of a data part of more than 4 GiB: node 1's record starts past 2^32, so its
 /// offsets fit a 32-bit `usize` only relative to the window, and they decode there.
-/// Node 0 has a record of 5 GB that no test holds.
+/// Node 0 has a record of 5 GB that no test holds, of the longest list there is
+/// (2^32 − 1 entries): the index that names it is accepted.
 #[test]
 fn a_window_past_4_gib_decodes_on_every_target() {
-    let hub: u32 = 4_000_000_000;
+    let hub = u32::MAX;
     let mut builder = IndexBuilder::new(&Memory::unlimited(), 3).unwrap();
     builder
         .push(hub, u64::from(hub.div_ceil(4)) + u64::from(hub))
