@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The kernels of the crate against the LDBC Graphalytics reference outputs (#177), with
+//! The kernels of the crate against the LDBC Graphalytics reference outputs, with
 //! the specification's match rules: BFS (direction-optimizing, bottom-up along the
 //! in-lists of a directed graph, from the in-adjacency `everygraph-ingest` derives), `PageRank` (f64, the data set's fixed iteration count:
 //! `tol = 0`, directed and undirected), SSSP on weighted data sets, and WCC,

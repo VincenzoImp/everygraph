@@ -326,8 +326,8 @@ fn reference_graphs() -> Vec<(&'static str, Pairs)> {
 /// modes are pinned with a small margin: default 0.2588, quality 0.2792, against 0.2909.
 /// The fast mode is not deterministic (ADR 0014) and on this graph moves with the
 /// schedule: 0.2422-0.2849 in local runs, down to 0.216 on loaded and arm64 CI runners
-/// (PR #299). Its gate there asks only for two thirds of the best: the structure is
-/// found, the last sweeps may not be.
+/// (the same issue). Its gate there asks only for two thirds of the best: the structure
+/// is found, the last sweeps may not be.
 #[test]
 fn modularity_is_within_the_gates_of_networkx_and_igraph() {
     let text = std::fs::read_to_string(concat!(
@@ -609,7 +609,7 @@ fn call_on<S: everygraph_kernels::operation::KernelSource>(
 /// the call sets `deterministic` to false, the same bits on raw arrays at 1 thread and
 /// on the compressed lists at 4 threads with small chunks. Counting edges on a directed
 /// graph is declared unsupported. Modularity is not compared with the singletons':
-/// nodes that decide together can end below it (#776).
+/// nodes that decide together can end below it.
 fn communities_of_the_registry(
     g: &everygraph_oracle::graph::Graph,
     resolution: f64,
@@ -738,7 +738,7 @@ proptest::proptest! {
 
 /// A star at a resolution where one leaf with the hub is the best partition: nodes of
 /// one sub-round decide together, so three leaves join the hub at once, a modularity
-/// below that of the singletons (−0.5158 against −0.5095 at γ = 1.834, issue #776).
+/// below that of the singletons (−0.5158 against −0.5095 at γ = 1.834).
 /// Neither mode promises the singletons' modularity; what is exact still holds.
 #[test]
 fn a_star_at_a_high_resolution_keeps_what_is_exact() {

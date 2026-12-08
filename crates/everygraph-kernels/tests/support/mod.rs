@@ -3,7 +3,7 @@
 //! Helpers that more than one test uses, here and in `everygraph-engine`'s
 //! `tests/planner.rs` (included by path): the in-adjacency of a directed
 //! graph as a graph file stores it, derived from the out-adjacency by
-//! `everygraph-ingest` (#38), and an analytic adjacency with its kept loops written in.
+//! `everygraph-ingest`, and an analytic adjacency with its kept loops written in.
 
 #![allow(dead_code, reason = "each test uses part of it")]
 #![allow(clippy::disallowed_methods, reason = "test code")]

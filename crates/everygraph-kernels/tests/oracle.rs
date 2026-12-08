@@ -16,7 +16,7 @@
 //! The adjacency is stored as the engine stores it: a kept loop is the entry `v` in the
 //! list of `v`, with the loop's weight, and a cost of 0, which must never shorten a
 //! path. On a directed graph the in-lists are the in-adjacency that `everygraph-ingest`
-//! derives from the out-adjacency (#38), and the undirected projection (core numbers,
+//! derives from the out-adjacency, and the undirected projection (core numbers,
 //! degrees) merges the out-lists with it; both are checked equal to the oracle's own.
 //!
 //! With `EVERYGRAPH_ORACLE_CORPUS` set to a corpus directory that `oracle-ref run` has
