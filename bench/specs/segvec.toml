@@ -22,7 +22,7 @@
 #   harness's `anon_peak_bytes` next to `accountant_peak` is the untracked memory.
 #
 # Run (about 12 minutes, most of it Friendster's loading):
-#   everygraph-bench run segvec --official --data /home/tux/graphlab/data
+#   everygraph-bench run segvec --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "segvec"

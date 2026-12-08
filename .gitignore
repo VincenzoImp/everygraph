@@ -33,6 +33,9 @@ oracle/.cache/
 /bench/work/
 /bench/exploratory/
 
+# The host's paths and sizes (.env.local.example lists them)
+.env.local
+
 # Claude Code: local settings and agents' worktrees
 .claude/settings.local.json
 .claude/worktrees/

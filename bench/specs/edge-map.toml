@@ -26,7 +26,7 @@
 # 6.6 minutes of command time on a loaded machine, and an official run has four processes
 # per case instead of two; the orkut store is encoded once under {work}/{spec}, about
 # 2 s more):
-#   everygraph-bench run edge-map --official --data /home/tux/graphlab/data
+#   everygraph-bench run edge-map --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "edge-map"

@@ -111,10 +111,11 @@ GitHub project:
 ## 4. This machine
 
 - Ryzen 9 7950X (16 cores / 32 threads), 61 GB RAM, NVMe, RTX 4090 (never required).
-- Datasets live in `/home/tux/graphlab/data` (`$EVERYGRAPH_DATA`); treat `raw/` as
-  read-only. Scratch goes under `/home/tux/graphlab/scratch` (never `/tmp`) and is deleted
-  when the task ends. Leave no build outputs, virtualenvs or downloads outside the
-  repository's ignored directories or the scratch directory.
+- The host's paths are in `.env.local` (ignored; `.env.local.example` lists them).
+  Datasets live in `$EVERYGRAPH_DATA`; treat `raw/` as read-only. Scratch goes under
+  `$EVERYGRAPH_SCRATCH` (never `/tmp`) and is deleted when the task ends. Leave no build
+  outputs, virtualenvs or downloads outside the repository's ignored directories or the
+  scratch directory.
 - **The host has a public IP.** Any server binds to `127.0.0.1` only.
 - No `sudo`.
 - **Anything that loads a graph runs under a hard memory limit:**

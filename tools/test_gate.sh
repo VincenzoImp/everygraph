@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Tests of tools/gate.sh with a fake `cargo` on the PATH and a lock file of its own. The
-# host's test lock: two gates at once run their nextest step one after the other, the
-# second says that it waits and for how long; `fast` takes no lock. The lanes: steps of
-# two lanes run at once, and the messages, the log, the failed and the skipped lists keep
-# the order of the list, also when two steps fail at once.
+# Tests of tools/gate.sh with a fake `cargo` on the PATH and lock files of their own. The
+# host lock's class `gate`: two gates at once run their nextest step one after the other,
+# the second says that it waits and for how long; `fast` takes no lock. The class `long`:
+# a mutant run waits only for another long run, and a gate's test step and a mutant run
+# go at once, each on its half of the cores. The lanes: steps of two lanes run at once,
+# and the messages, the log, the failed and the skipped lists keep the order of the list,
+# also when two steps fail at once. `changed`: the tests of the changed packages and of
+# their dependents, in a scratch repository.
 #
 #   tools/test_gate.sh
 set -euo pipefail
 # This test may run inside a gate step; its gates take their own lock file and logs.
-unset EVERYGRAPH_GATE_LOCKED EVERYGRAPH_GATE_LOG EVERYGRAPH_GATE_LOGS
+# The host lock is off under CI; these tests check it everywhere.
+unset CI EVERYGRAPH_LOCK_HELD EVERYGRAPH_HOST_CLASS EVERYGRAPH_GATE_LOG EVERYGRAPH_GATE_LOGS
 src=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-gate.XXXXXX")
 pids=()
@@ -28,17 +32,20 @@ await() {
   echo "FAIL: no [$2] in $1 after 60 s"; cat "$1" 2>/dev/null; exit 1
 }
 
-# The fake test step: says it started, waits for its release file (60 s at most), ends.
+# The fake test step: says it started and on which CPUs, waits for its release file (60 s
+# at most), ends.
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/cargo" <<EOF
 #!/bin/sh
 echo "start \$FAKE" >>"$tmp/steps"
+taskset -pc \$\$ | sed 's/.*: //' >"$tmp/cpus-\$FAKE"
+sed -n 's/^SigIgn:[[:space:]]*//p' /proc/\$\$/status >"$tmp/sigign-\$FAKE"
 for _ in \$(seq 600); do [ -e "$tmp/release-\$FAKE" ] && break; sleep 0.1; done
 echo "end \$FAKE" >>"$tmp/steps"
 EOF
 cp "$tmp/bin/cargo" "$tmp/bin/rustfmt"
 chmod +x "$tmp/bin/cargo" "$tmp/bin/rustfmt"
-export PATH=$tmp/bin:$PATH EVERYGRAPH_GATE_LOCK=$tmp/gate.lock
+export PATH=$tmp/bin:$PATH EVERYGRAPH_LOCK_DIR=$tmp
 : >"$tmp/steps"
 gate() {  # gate ID ARGS...: tools/gate.sh ARGS... with its stderr in $tmp/err-ID
   local id=$1; shift
@@ -49,7 +56,7 @@ gate() {  # gate ID ARGS...: tools/gate.sh ARGS... with its stderr in $tmp/err-I
 gate a full --only nextest >"$tmp/out-a" & pids+=($!)
 await "$tmp/steps" "start a"
 gate b full --only nextest >"$tmp/out-b" & pids+=($!)
-await "$tmp/err-b" "waits for the host's test lock"
+await "$tmp/err-b" "waits for the host's gate lock"
 expect "the second gate waits while the first runs its test step" "start a" "$(cat "$tmp/steps")"
 expect "the waiting gate names the holder" 1 \
   "$(grep -c "held by pid [0-9]*, step nextest of the gate in $src" "$tmp/err-b")"
@@ -60,27 +67,61 @@ expect "the test steps ran one after the other" "start a,end a,start b,end b" \
 expect "both gates are green" "gate: green full,gate: green full" \
   "$(cat "$tmp/out-a" "$tmp/out-b" | paste -sd,)"
 expect "the second gate says how long it waited" 1 \
-  "$(grep -c "nextest waited [0-9]* s for the host's test lock" "$tmp/err-b")"
+  "$(grep -c "nextest waited [0-9]* s for the host's gate lock" "$tmp/err-b")"
 expect "the first gate did not wait" 0 "$(grep -c wait "$tmp/err-a" || true)"
 
-# While another holds the lock: `fast` runs without it; a test step gives up after
-# $EVERYGRAPH_GATE_LOCK_WAIT seconds.
+# While another gate holds the class: `fast` runs without it; a test step gives up after
+# $EVERYGRAPH_LOCK_WAIT_S seconds.
 : >"$tmp/steps"
 touch "$tmp/release-c" "$tmp/release-d"
-exec 7>>"$tmp/gate.lock"
+exec 7>>"$tmp/everygraph-gate.lock"
 flock -n 7
 expect "fast takes no lock" "gate: green fast" \
-  "$(EVERYGRAPH_GATE_LOCK_WAIT=0 gate c fast --only fmt)"
+  "$(EVERYGRAPH_LOCK_WAIT_S=0 gate c fast --only fmt)"
 expect "a test step fails when the lock stays taken" "gate: red full failed=nextest" \
-  "$(EVERYGRAPH_GATE_LOCK_WAIT=1 gate d full --only nextest || true)"
+  "$(EVERYGRAPH_LOCK_WAIT_S=1 gate d full --only nextest || true)"
 expect "and does not run" 0 "$(grep -c "start d" "$tmp/steps" || true)"
-: >"$tmp/steps"
-EVERYGRAPH_GATE_LOCK_WAIT=1 "$src/tools/mutants.sh" crate x >/dev/null 2>"$tmp/err-m" && status=0 || status=$?
-expect "tools/mutants.sh takes the same lock, says that it waits, and gives up" \
-  "75 1 1 0" "$status $(grep -c "^\[mutants\] crate waits for the host's test lock $tmp/gate.lock" "$tmp/err-m") \
-$(grep -c "^\[mutants\] crate: the host's test lock is still taken after" "$tmp/err-m") \
-$(grep -c "start" "$tmp/steps" || true)"
 exec 7>&-
+
+# The class `long`: a mutant run waits for another long run and gives up, ...
+: >"$tmp/steps"
+exec 7>>"$tmp/everygraph-long.lock"
+flock -n 7
+EVERYGRAPH_LOCK_WAIT_S=1 "$src/tools/mutants.sh" crate x >/dev/null 2>"$tmp/err-m" && status=0 || status=$?
+expect "tools/mutants.sh takes the class long, says that it waits, and gives up" \
+  "75 1 1 0" "$status $(grep -c "^\[mutants\] crate waits for the host's long lock $tmp/everygraph-long.lock" "$tmp/err-m") \
+$(grep -c "^\[mutants\] crate: the host's long lock is still taken after" "$tmp/err-m") \
+$(grep -c "start" "$tmp/steps" || true)"
+# ... a gate goes on while a long run holds its class ...
+touch "$tmp/release-e"
+expect "a gate's test step runs while a long run holds the class long" "gate: green full" \
+  "$(EVERYGRAPH_LOCK_WAIT_S=1 gate e full --only nextest)"
+exec 7>&-
+# ... and a mutant run and a gate's test step run at once, each on its half of the cores.
+: >"$tmp/steps"
+(FAKE=m "$src/tools/mutants.sh" crate x >/dev/null 2>"$tmp/err-m") & pids+=($!)
+await "$tmp/steps" "start m"
+gate f full --only nextest >"$tmp/out-f" & pids+=($!)
+await "$tmp/steps" "start f"
+expect "the mutant run and the gate's test step both run" "start f,start m" "$(sort "$tmp/steps" | paste -sd,)"
+touch "$tmp/release-m" "$tmp/release-f"
+wait "${pids[@]}"; pids=()
+expect "both end, the gate green" "end f,end m gate: green full" \
+  "$(grep end "$tmp/steps" | sort | paste -sd,) $(cat "$tmp/out-f")"
+if [ "$(lscpu -p=CORE | grep -v '^#' | sort -u | wc -l)" -gt 1 ]; then
+  . "$src/tools/host_lock.sh"
+  cpus() { taskset -c "$1" sh -c 'taskset -pc $$' | sed 's/.*: //'; }
+  expect "the halves are disjoint and hold every CPU" "$(lscpu -p=CPU | grep -v '^#' | sort -n | paste -sd,)" \
+    "$(printf '%s,%s' "$(host_half gate)" "$(host_half long)" | tr , '\n' | sort -n | paste -sd,)"
+  expect "the gate runs on the class gate's half, the mutants on the class long's" \
+    "$(cpus "$(host_half gate)") $(cpus "$(host_half long)")" "$(cat "$tmp/cpus-f") $(cat "$tmp/cpus-m")"
+fi
+
+# A gate started from a shell that ignores SIGINT (a background job) runs its steps with
+# SIGINT at its default: the Python package's Ctrl-C tests need it.
+touch "$tmp/release-s"
+(trap '' INT; gate s full --only nextest >/dev/null)
+expect "a step gets SIGINT back when the gate's shell ignores it" 0 "$((0x$(cat "$tmp/sigign-s") & 2))"
 
 # Without $EVERYGRAPH_GATE_LOG, the log is a new file of $EVERYGRAPH_GATE_LOGS, which keeps
 # the last 20.
@@ -136,5 +177,50 @@ PATH=$tmp/lanes:$PATH gate i full --only miri-io-allocation >/dev/null
 expect "--only runs a step of --miri without the flag" "miri-io-allocation ok" "$(messages i)"
 PATH=$tmp/lanes:$PATH gate j full --only nested,deny >/dev/null
 expect "--only takes a job's name for its steps" "deny ok,nested-crates ok" "$(messages j)"
+
+# `changed`, in a scratch repository: package b depends on a, d names a file of a
+# (#[path]), c depends on nothing. The fake cargo gives that metadata and records the
+# arguments of nextest.
+repo=$tmp/repo
+mkdir -p "$repo/tools" "$repo/crates/a" "$repo/crates/b" "$repo/crates/c" "$repo/crates/d" "$repo/docs" \
+  "$repo/plan" "$tmp/changed"
+cp "$src/tools/gate.sh" "$src/tools/host_lock.sh" "$src/tools/changed_crates.py" "$src/tools/nightly-toolchain" \
+  "$repo/tools/"
+for c in a b c d; do echo "$c" >"$repo/crates/$c/lib.rs"; done
+echo '#[path = "../a/lib.rs"]' >"$repo/crates/d/heap.rs"
+echo base >"$repo/docs/x.md"; echo base >"$repo/plan/x.md"
+package() { printf '{"name": "%s", "manifest_path": "%s/crates/%s/Cargo.toml", "dependencies": [%s]}' "$1" "$repo" "$1" "$2"; }
+cat >"$tmp/changed/cargo" <<EOF
+#!/bin/sh
+case \$1 in
+  metadata) echo '{"packages": [$(package a ""), $(package b '{"name": "a"}, {"name": "serde"}'), $(package c ""), $(package d "")]}' ;;
+  nextest) shift 2; echo "\$EVERYGRAPH_TIER \$*" >>"$tmp/nextest" ;;
+esac
+EOF
+chmod +x "$tmp/changed/cargo"
+(
+  cd "$repo"
+  git init -q -b dev
+  git add -A
+  git -c user.name=test -c user.email=test@example.org commit -q -m base
+  git update-ref refs/remotes/origin/dev HEAD
+)
+changed() {  # changed ID: tools/gate.sh changed in the scratch repository; prints its verdict
+  : >"$tmp/nextest"
+  (cd "$repo" && PATH=$tmp/changed:$PATH EVERYGRAPH_GATE_LOG=$tmp/log-$1 tools/gate.sh changed 2>"$tmp/err-$1") |
+    tail -n 1 | sed 's/ log=.*//; s/ [0-9a-f]\{7,\}//'
+}
+echo new >>"$repo/plan/x.md"
+expect "no package changed: the step is skipped" "gate: green changed skipped=changed, " \
+  "$(changed k), $(cat "$tmp/nextest")"
+echo new >>"$repo/crates/a/lib.rs"
+expect "a changed package and its dependents, by Cargo.toml and by #[path], at tier pr" \
+  "gate: green changed, pr --locked --no-tests=fail -p a -p b -p d" "$(changed l), $(cat "$tmp/nextest")"
+git -C "$repo" checkout -q crates/a/lib.rs
+echo new >"$repo/crates/c/new.rs"
+expect "a new file counts" "pr --locked --no-tests=fail -p c" "$(changed m >/dev/null; cat "$tmp/nextest")"
+echo new >>"$repo/docs/x.md"
+expect "a file outside every package: the workspace" "pr --locked --no-tests=fail --workspace" \
+  "$(changed n >/dev/null; cat "$tmp/nextest")"
 
 if [ $fails = 0 ]; then echo "test_gate: all passed"; else echo "test_gate: $fails failed"; exit 1; fi
