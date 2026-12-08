@@ -25,25 +25,25 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- `main` follows the newest green `dev` run (all platforms green on 2d2b5acb). Reporter
-  issues open: #710, #762 (missed mutants: the long-run queue), #769 (the input is fixed by
-  PR #775; closed by hand after a green fuzz run).
-- F1's code lanes are merged: planner (#669 parts 1–3 and leftovers: PRs #760, #761,
-  #772, #785), ingest (#711 slices 1–6 and its engine side: PRs #759, #775, #780, #788),
-  CLI and text (PR #777; #701, #424, #425 closed), gate speed (PR #784: lanes and a merge
-  tier). Their open boxes are follow-ups, previews and long runs.
-- In flight: the workspace's test and lint hygiene (one lane: #332 one test binary per
-  crate and one tier switch, #166 one lint configuration, #427's small defects).
-- Long-run queue (`$EVERYGRAPH_SCRATCH/longrun/results.txt`): nightly sizes green on
-  dev (27 min); local fuzzing found two defects in 30 minutes (fixed in PR #788) and runs
-  the other targets in rotation; mutants wait until no lane needs the gate.
-- Next: #666 (nightly no-OOM green on `main`), then the F1 close (#429): the Fable
-  retrospective, then one reorganization of code, tests, CI, process, agentic setup and
-  work area, from the evidence collected in #429 and the memory note on the F1 close.
-- Process (CLAUDE.md § 4): local first; checks matched to the phase (tests of what changed;
-  a light merge gate on batches; slow checks in the long-run queue at any hour; the
-  strict set at milestone closes); one review round, only must-fixes before merge; fixes
-  back to the author; one lane per pull request; the speed regulated by open defects.
+- F1's code lanes are merged; F1 is in its close (#429), by `plan/f1-close-plan.md` (the
+  Fable retrospective of 2026-12-08). #711, #669, #700, #607, #666 moved to F2; f1-40
+  holds the defects of the dogfood pass that a user meets first.
+- Close lanes merged: B0 baseline (`tools/baseline.sh`, `bench/results/close/`), N names,
+  W work area and library index, T1 local checks (host lock with two classes,
+  `tools/longrun.sh`, `gate.sh changed`), C1 a, C2 a, C3 a, C5 a (moves, visibility,
+  helpers in core). In flight: D1 (heap tests count their own threads; merging), C4 a
+  (aligning with C1 a), T2 (hosted CI through the gate's lanes), C6 a (one build driver
+  and one budget rule in host). Next: f1-40, the **b** lanes (tests, comments), R
+  (rules), the close (matrix, baseline, report).
+- Every product lane proves the product unchanged: the baseline equal to
+  `bench/results/close/1743d89a82cb.txt`, the same test list, the move check.
+- Long-run queue (`tools/longrun.sh list`): `gate full --miri`, the nightly sizes, mutants
+  of core and io.
+- Reporter issues open: #710, #762 (missed mutants), #769 (fixed by PR #775; closed after a
+  green fuzz run).
+- The session runs in `/home/tux`: the project's deny rules and data variables are copied
+  into `~/.claude/settings.json`, its agents linked into `~/.claude/agents/`,
+  `/home/tux/CLAUDE.md` imports this repository's `CLAUDE.md`.
 
 ## Waiting on the owner's hands
 
