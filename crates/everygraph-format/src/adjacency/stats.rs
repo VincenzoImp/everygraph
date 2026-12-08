@@ -681,3 +681,30 @@ impl AdjacencyStats {
         .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Past 2^26 nodes a range is longer than a task's 2^16 nodes: the tasks still count
+    /// whole ranges, and each range holds the entries of its own nodes.
+    #[test]
+    #[cfg_attr(miri, ignore = "2^26 nodes")]
+    fn ranges_longer_than_a_task_hold_the_entries_of_their_nodes() {
+        let nodes = (1_u32 << 26) + 1;
+        let degree = |v: u32| v % 7;
+        let entries = (0..nodes).map(|v| u64::from(degree(v))).sum();
+        let profile = DegreeProfile::from_degrees(nodes, entries, |r| r.map(degree));
+        let per = u32::try_from(profile.range_nodes()).unwrap();
+        assert!(u64::from(per) > TASK_NODES);
+        let want: Vec<u64> = (0..nodes)
+            .step_by(usize_of(per))
+            .map(|start| {
+                (start..start.saturating_add(per).min(nodes))
+                    .map(|v| u64::from(degree(v)))
+                    .sum()
+            })
+            .collect();
+        assert_eq!(profile.range_entries(), want);
+    }
+}

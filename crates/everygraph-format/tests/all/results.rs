@@ -307,7 +307,8 @@ fn section_input(e: &everygraph_format::container::Entry) -> Input {
 
 /// A result written through the container's public calls, by another writer, need not
 /// list the inputs of the results it read: the reader finds a change below anyway; and
-/// a section of the file it read that is gone makes it stale.
+/// a section of the file it read that is gone makes it stale. Only the records of
+/// results are followed (spec § 6, "Lineage").
 #[test]
 fn the_reader_checks_the_inputs_of_the_results_a_result_read() {
     let mut w = graph();
@@ -333,7 +334,12 @@ fn the_reader_checks_the_inputs_of_the_results_a_result_read() {
         "b",
     );
     let (c, c_record) = from(section_input(w.get("ids.keys").unwrap()), "c");
-    for (key, record) in [(&b, &b_record), (&c, &c_record)] {
+    // `d` names `notes`, whose record reads `age` but is not a result's: not followed.
+    w.add_provenance("notes.provenance", &reads_age).unwrap();
+    w.add_section("notes", Kind::PRIVATE, b"notes", Some("notes.provenance"))
+        .unwrap();
+    let (d, d_record) = from(section_input(w.get("notes").unwrap()), "d");
+    for (key, record) in [(&b, &b_record), (&c, &c_record), (&d, &d_record)] {
         let name = key.section_name().unwrap();
         let record_name = format!("{name}.provenance");
         w.add_provenance(&record_name, record).unwrap();
@@ -365,6 +371,11 @@ fn the_reader_checks_the_inputs_of_the_results_a_result_read() {
     assert!(
         file.find_result(&c).unwrap().is_none(),
         "c read a section now gone"
+    );
+    assert_eq!(
+        find::<u32>(&file, &d),
+        Some(vec![7]),
+        "d read a section whose record is not a result's"
     );
 }
 

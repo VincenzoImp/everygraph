@@ -15,7 +15,7 @@ use everygraph_format::adjacency::{
     AdjacencyIndex, AdjacencyStats, DegreeProfile, InListsCounter, ListCounts, MAX_SECTION_BYTES,
     encode, encode_events,
 };
-use everygraph_format::container::{Container, Kind, Provenance, Writer};
+use everygraph_format::container::{Container, Kind, MAX_TOC_BYTES, Provenance, Writer};
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use proptest::prelude::*;
 
@@ -654,6 +654,7 @@ fn adjacency_sections_must_come_in_pairs_with_the_right_names() {
 
 /// Three commits; then the newest table of contents, or the newest header block, is
 /// damaged. Either way the file reads as generation 2, whole, and generation 3 is named.
+/// A damaged block names a lost table only up to the largest a reader accepts, 16 MiB.
 #[test]
 fn a_file_that_reads_as_an_older_commit_names_the_lost_one() {
     let mut w = Writer::create(Mem::default()).unwrap();
@@ -676,6 +677,31 @@ fn a_file_that_reads_as_an_older_commit_names_the_lost_one() {
         );
     }
     assert_eq!(check(&file, Depth::Fast).lost_generation, None);
+
+    // Generation 3's block points at a region of the file with its hash: a table as long
+    // as `MAX_TOC_BYTES` is named, one byte more is not.
+    let mut w = Writer::create(Mem::default()).unwrap();
+    let big = vec![7u8; usize::try_from(MAX_TOC_BYTES).unwrap() + 1];
+    for (name, bytes) in [("a", &b"a"[..]), ("big", &big), ("c", b"c")] {
+        w.add_section(name, Kind::PRIVATE, bytes, None).unwrap();
+        w.commit().unwrap();
+    }
+    let at = w.get("big").unwrap().offset;
+    let file = w.into_sink().into_inner();
+    for (len, lost) in [(MAX_TOC_BYTES, Some(3)), (MAX_TOC_BYTES + 1, None)] {
+        let mut damaged = file.clone();
+        let start = usize::try_from(at).unwrap();
+        let hash = blake3::hash(&file[start..start + usize::try_from(len).unwrap()]);
+        damaged[48..56].copy_from_slice(&at.to_le_bytes());
+        damaged[56..64].copy_from_slice(&len.to_le_bytes());
+        damaged[64..96].copy_from_slice(hash.as_bytes());
+        let report = check(&damaged, Depth::Fast);
+        assert_eq!(
+            (report.generation, report.lost_generation),
+            (Some(2), lost),
+            "a table of {len} bytes"
+        );
+    }
 }
 
 /// Two crashes in a row: a power cut leaves garbage in header block 1, and the

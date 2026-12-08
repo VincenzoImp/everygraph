@@ -312,8 +312,10 @@ mod tests {
                 decode(&rec, v, d, k, &mut out).unwrap();
                 prop_assert_eq!(&out[..], &list[..k]);
             }
-            // Any shorter slice is too short.
-            prop_assert_eq!(decode(&rec[..len - 1], v, d, d, &mut vec![0; d]), Err(Corrupt));
+            // Any shorter slice is too short, the empty one and a cut control part too.
+            for cut in 0..len {
+                prop_assert_eq!(decode(&rec[..cut], v, d, d, &mut vec![0; d]), Err(Corrupt));
+            }
         }
 
         #[test]
