@@ -205,6 +205,7 @@ pub struct Graph<S> {
     directed: bool,
     edges: u64,
     weight: Option<String>,
+    time: Option<String>,
 }
 
 impl<S> fmt::Debug for Graph<S> {
@@ -281,6 +282,7 @@ impl<S: ByteSource + Sync> Graph<S> {
             directed,
             edges,
             weight: provenance.parameters.get("weight").cloned(),
+            time: provenance.parameters.get("time").cloned(),
         })
     }
 
@@ -445,6 +447,20 @@ impl<S: ByteSource + Sync> Graph<S> {
             ));
         }
         Ok(d)
+    }
+
+    /// The edge columns declared when the graph was read, each once, in name order: its
+    /// weight and its time. The columns the build derives from them (a pair's sum, its
+    /// first and last time) and the edge count of each pair are not named.
+    #[must_use]
+    pub fn edge_columns(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = [&self.weight, &self.time]
+            .into_iter()
+            .filter_map(Option::as_deref)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// The container.

@@ -19,7 +19,7 @@ pub use engine::{
 };
 pub use input::{
     Problem, busy, changed, column_clash, corrupt, internal, invalid_keys, invalid_rows,
-    output_exists, short_header, unkept, unknown_column, unknown_node, unreadable,
+    output_exists, parquet, short_header, unkept, unknown_column, unknown_node, unreadable,
 };
 pub use memory::{
     Reserve, Shortfall, below_reserve, budget, budget_above_machine, default_zero, process,

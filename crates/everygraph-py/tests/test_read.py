@@ -283,6 +283,38 @@ def test_a_missing_column_is_invalid_input(tmp_path, validate):
     validate(e.value.to_dict(), "urn:everygraph:schema:error:1")
 
 
+def test_a_parquet_file_is_not_read_as_text(tmp_path, validate):
+    # Known by its magic bytes or by its name, as the command knows it.
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    pq.write_table(pa.table({"a": [1, 2], "b": [2, 3]}), tmp_path / "edges.bin")
+    (tmp_path / "edges.parquet").write_text("1 2\n2 3\n")
+    for name in ("edges.bin", "edges.parquet"):
+        with pytest.raises(eg.Unsupported) as e:
+            eg.read(tmp_path / name, progress=False)
+        text = " ".join(str(e.value).split())
+        assert f"eg.read() cannot be done on {tmp_path / name}." in text, text
+        assert "It is a Parquet file, and Parquet is not read yet" in text, text
+        assert "valid row" not in text, text
+        validate(e.value.to_dict(), "urn:everygraph:schema:error:1")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["edges.bin", "edges.parquet"]
+
+
+def test_a_file_with_no_header_has_no_named_column(tmp_path, validate):
+    # Naming a column does not make the first line of data a header; a position is
+    # refused the same way, not with a TypeError.
+    path = tmp_path / "h.txt"
+    path.write_text("1 2 5\n2 3 6\n3 1 7\n")
+    for column in ("w", 2):
+        with pytest.raises(eg.InvalidInput) as e:
+            eg.read(path, weight=column, progress=False)
+        text = " ".join(str(e.value).split())
+        assert f"it has no header, so there is no column named {column}." in text, text
+        assert "The header has" not in text and "add a header line" in text, text
+        validate(e.value.to_dict(), "urn:everygraph:schema:error:1")
+
+
 def test_system_errors_keep_their_class(tmp_path, validate):
     import os
 
@@ -392,6 +424,10 @@ def test_progress_events_follow_the_event_schema(tmp_path, validate):
         validate(event, "urn:everygraph:schema:event:1")
     finals = [e["name"] for e in events if e.get("state") == "done"]
     assert finals == ["reading", "identifiers", "building", "checking"]
+    # A phase's time runs from the end of the one before it: the lines add up.
+    done = [e for e in events if e.get("state") == "done"]
+    for before, after in zip(done, done[1:]):
+        assert after["elapsed_seconds"] == after["t"] - before["t"], (before, after)
     assert len({e["job"] for e in events}) == 1
     # The plan admitted first, with the build's own holders; the result last (G-16).
     assert (events[0]["event"], events[-1]["event"]) == ("plan", "result")
@@ -592,8 +628,12 @@ def test_weight_and_time_columns_are_read_and_part_of_the_graph(tmp_path, capsys
     with pytest.raises(eg.OutputExists):
         eg.read(path, out=tmp_path / "t.eg", weight="at", progress=False)
     # The operations do not read weight columns yet: asking for one is refused, not ignored.
+    # A count of distinct neighbors reads none, so `degrees` runs, as the command's does.
     with pytest.raises(eg.Unsupported):
-        g.degrees(progress=False)
+        g.pagerank(progress=False)
+    with pytest.raises(eg.Unsupported):
+        g.degrees(weight="value", progress=False)
+    assert pa.table(g.degrees(progress=False)).num_rows == 3
     assert pa.table(g.degrees(weight=False, progress=False)).num_rows == 3
 
 

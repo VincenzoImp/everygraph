@@ -94,7 +94,14 @@ fn ingest_writes_a_graph_and_says_so() {
     );
     let text = stderr(&out);
     assert!(text.contains("ok edges.eg | "), "{text}");
-    assert!(text.contains("next: everygraph map edges.eg"), "{text}");
+    // The hint is a command that runs (G-13).
+    let next = text
+        .lines()
+        .find_map(|l| l.strip_prefix("  next: everygraph "))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(next, "info edges.eg");
+    let hinted = run(&dir, &next.split(' ').collect::<Vec<_>>());
+    assert_eq!(hinted.status.code(), Some(0), "{}", stderr(&hinted));
     for phase in ["reading", "identifiers", "building", "checking"] {
         assert!(text.contains(&format!("  {phase} ")), "{text}");
     }
@@ -405,6 +412,37 @@ fn usage_errors_exit_with_two() {
     }
 }
 
+/// A Parquet file, known by its magic bytes or by its name, is not read as text: its
+/// bytes are not lines. It is refused as an input the build does not read yet, and
+/// nothing is written.
+#[test]
+fn a_parquet_file_is_not_read_as_text() {
+    let dir = dir("parquet");
+    let mut bytes = b"PAR1".to_vec();
+    bytes.extend_from_slice(&[0, 1, 2, 0xff, b'\n', 7, 8]);
+    bytes.extend_from_slice(b"\n1 2\nPAR1");
+    std::fs::write(dir.join("edges.bin"), &bytes).unwrap();
+    std::fs::write(dir.join("edges.parquet"), edges(10)).unwrap();
+    for file in ["edges.bin", "edges.parquet"] {
+        let out = run(&dir, &["ingest", file, "--json"]);
+        assert_eq!(out.status.code(), Some(2), "{file}: {}", stderr(&out));
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        schema::check("error", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
+        assert_eq!(doc["error"], "Unsupported");
+        assert_eq!(doc["message"], format!("ingest cannot be done on {file}."));
+        let why = doc["why"].as_str().unwrap();
+        assert!(
+            why.starts_with("It is a Parquet file, and Parquet is not read yet"),
+            "{why}"
+        );
+    }
+    only(&dir, &["edges.bin", "edges.parquet"]);
+    // A text whose first identifier starts with the magic is text.
+    std::fs::write(dir.join("par.txt"), "PAR1 b\nb c\n").unwrap();
+    let out = run(&dir, &["ingest", "par.txt"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}
+
 #[test]
 fn a_dry_run_prints_the_plan_and_writes_nothing() {
     let dir = dir("dry-run");
@@ -466,6 +504,10 @@ fn a_dry_run_prints_the_plan_and_writes_nothing() {
     schema::check("plan", &plan).unwrap_or_else(|e| panic!("{e}: {plan}"));
     assert_eq!(plan["fits"], false);
     assert_eq!(plan["refusal"]["error"], "InsufficientBudget");
+    // Its text says nothing was written, and no way to run it: the refusal follows.
+    let text = stderr(&out);
+    assert!(text.contains("Dry run: nothing was written.\n"), "{text}");
+    assert!(!text.contains("to run it"), "{text}");
 
     // The least it names is the smallest budget admitted before any work; one byte less
     // is refused. Admitted, the build is decided at its cut: until then it holds its

@@ -227,11 +227,7 @@ pub fn unknown_column(file: &str, reason: &str, column: &str, header: Option<&st
         .key("column", column)
         .ways(vec![match header {
             Some(_) => Way::phrase("name a column the header has", ""),
-            // A file with no header is read by position.
-            None => Way::phrase(
-                "leave out the names: the first two columns are the source and target",
-                "",
-            ),
+            None => Way::phrase("add a header line that names the columns", ""),
         }])
 }
 
@@ -245,6 +241,23 @@ pub fn short_header(file: &str, reason: &str, column: &str) -> Message {
             Way::phrase("name the source and target columns the header has", ""),
             again("correct the file"),
         ])
+}
+
+/// A Parquet file given to a build on `surface`, which reads text edge lists only for
+/// now.
+#[must_use]
+pub fn parquet(surface: Surface, file: &str) -> Message {
+    let operation = match surface {
+        Surface::Command => "ingest",
+        Surface::Python => "eg.read",
+    };
+    let reason = "it is a Parquet file, and Parquet is not read yet: edges are read from \
+                  text (CSV, TSV or whitespace; plain, .gz or .zst)";
+    let ways = vec![Way::phrase(
+        "write it as CSV with DuckDB or pandas, then read the CSV",
+        "",
+    )];
+    super::unsupported(surface, operation, file, reason, ways)
 }
 
 /// An input that cannot be read for `reason`, which no other entry says.

@@ -31,7 +31,7 @@ _TYPES = {"bool": "bool", "count": "int", "int": "int", "real": "float", "node":
           "property": "str"}
 
 
-_WEIGHT = "True: a pair counts its edges; False: each pair counts 1 (§ 2.4)"
+_WEIGHT = "True: a pair counts its edges. False: each pair counts 1. Weight columns are not read yet: a named column, or the graph's own with True, is refused (§ 2.4)"
 
 
 def is_weight(param: dict[str, Any]) -> bool:

@@ -186,12 +186,17 @@ def read(
     temp, temp_from = temp_dir, "argument"
     if temp is None:
         temp, temp_from = os.environ.get("EVERYGRAPH_TEMP_DIR"), "environment"
+    # A column is asked for by name, as on the command line: a position is read as its
+    # name there, and refused the same way when no column has that name.
+    def named(column: Any) -> Any:
+        return str(column) if isinstance(column, int) and not isinstance(column, bool) else column
+
     asked = {
         "out": None if out is None else str(out),
-        "source": source,
-        "target": target,
-        "weight": weight,
-        "time": time,
+        "source": named(source),
+        "target": named(target),
+        "weight": named(weight),
+        "time": named(time),
         "directed": directed,
         "self_loops": self_loops,
         "duplicates": duplicates,
@@ -388,10 +393,11 @@ class Graph(Operations):
 
             >>> g.degrees().top(3, by="degree")
         """
-        # `weight` is not in the registry's entry yet: it has no weight column
-        # (`f2-07-expose-kernels`). A weight changes nothing of a count of distinct
-        # neighbors, so `meta` records none, as the command's does.
-        self._no_weight(weight, "degrees")
+        # `weight` is not in the registry's entry yet (`f2-07-expose-kernels`), and the
+        # command has no `--weight` for it. A weight changes nothing of a count of
+        # distinct neighbors, so a declared column is not refused and `meta` records
+        # none, as the command's does; a column named is refused.
+        self._no_weight(weight, "degrees", reads_declared=False)
         return self._operation(LISTING["degrees"], {"nodes": nodes}, (memory, threads, dry_run, progress))
 
     def top(self, by: str, n: int = 10, **run: Any) -> Table:
@@ -422,10 +428,12 @@ class Graph(Operations):
         """The graph as messages name it: its file's name, or `this graph`."""
         return self.file.name if self.file else "this graph"
 
-    def _no_weight(self, weight: bool | str, operation: str) -> None:
+    def _no_weight(self, weight: bool | str, operation: str, reads_declared: bool = True) -> None:
+        """Refuses a weight column that `operation` would read: one named, or when it
+        `reads_declared`, the graph's own when `weight` is `True` (§ 2.4)."""
         if not isinstance(weight, (bool, str)):
             raise TypeError("weight must be True, False or the name of a weight column")
-        declared = self._native.weight_column
+        declared = self._native.weight_column if reads_declared else None
         if isinstance(weight, str) or (weight is True and declared is not None):
             name = weight if isinstance(weight, str) else declared
             raise _errors.native("Unsupported", {"kind": "weight", "column": name}, operation,

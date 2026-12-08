@@ -91,6 +91,12 @@ impl PythonCall<'_> {
             Self::Read(read) => format!("{}, ", read.trim_end_matches(')')),
         }
     }
+
+    /// The whole call: `g.pagerank()`, `g.bfs(source)`.
+    #[must_use]
+    pub fn text(self) -> String {
+        format!("{})", self.prefix().trim_end_matches(", "))
+    }
 }
 
 /// The keyword of a Python call that sets the flag `p` to `value`, against its default:
