@@ -2,7 +2,8 @@
 
 Written by `tests/all/commands.rs` (`EVERYGRAPH_BLESS=1` writes them again); checked by
 `docs/tools/check_transcripts.py`. Times, dates, ages and the sizes of kept
-results (page rounding, the figures of their runs) are masked.
+results (the figures of their runs) are masked. The plans count pages of 16 KiB
+on every platform.
 Piped: standard output, then standard error.
 
 ```console
@@ -124,17 +125,17 @@ Plan for components() on g.eg
   plan     in memory - the graph fits the memory budget
   known    largest component 4 nodes (50.00%), from components()
 
-  1  read the kept result  memory  <paged>
+  1  read the kept result  memory  32.8 kB
 
   stages
     opening                                                    18.9 MB
     components                                                 18.9 MB
       graph indexes                                              219 B
-      kept result                                           <= <paged>
+      kept result                                           <= 32.8 kB
       outside the ledger         reserve                       18.9 MB
     result, at its peak                                        18.9 MB
       graph indexes                                              219 B
-      result                                                <= <paged>
+      result                                                <= 32.8 kB
       rows                                                      2.0 kB
       outside the ledger         reserve                       18.9 MB
 

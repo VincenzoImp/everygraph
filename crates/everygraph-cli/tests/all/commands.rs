@@ -1734,15 +1734,13 @@ fn progress_is_plain_in_a_terminal_under_term_dumb_and_with_progress_plain() {
     }
 }
 
-/// `text` with what changes from run to run masked: times, dates and ages; and the
-/// size of a kept result: in a plan its pages, which change from platform to platform
-/// (`paged`), and in `info` its bytes, which hold the figures of its run (the threads,
+/// `text` with what changes from run to run masked: times, dates and ages; and in
+/// `info` the size of a kept result, which holds the figures of its run (the threads,
 /// the memory, the nanoseconds) in as many digits as they take.
 fn masked(text: &str) -> String {
     let mut out = String::new();
     let mut computed = false;
     for line in text.lines() {
-        let line = &paged(line);
         computed = line == "  computed so far" || (computed && line.starts_with("    "));
         let mut words: Vec<String> = Vec::new();
         let tokens: Vec<&str> = line.split(' ').collect();
@@ -1783,42 +1781,6 @@ fn masked(text: &str) -> String {
     out
 }
 
-/// `line` with the size of a kept result, or of the result in the stage after the run,
-/// masked, right-aligned where the figure ends. The plan counts the most that the pages
-/// of the result's arrays hold beyond their bytes (one page less one byte per array):
-/// 4 KiB pages on Linux x86-64, 16 KiB on macOS arm64, none on Windows, where the
-/// heap's rounding is not counted.
-fn paged(line: &str) -> String {
-    let mut parts = line.rsplitn(3, ' ');
-    let (Some(unit), Some(figure), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
-        return line.to_owned();
-    };
-    let result = line.trim_start().split("  ").next() == Some("result");
-    if !(line.contains("kept result") || result)
-        || !["B", "kB", "MB", "GB"].contains(&unit)
-        || figure.parse::<f64>().is_err()
-    {
-        return line.to_owned();
-    }
-    // The bound's sign moves with the figure's width, so it goes into the mask.
-    let rest = rest.trim_end();
-    let (label, mask) = match ["<=", "≤"].iter().find(|s| rest.ends_with(**s)) {
-        Some(sign) => (
-            rest[..rest.len() - sign.len()].trim_end(),
-            format!("{sign} <paged>"),
-        ),
-        None => (rest, "<paged>".to_owned()),
-    };
-    // A step's column is as wide as its figure: its mask is two spaces after the label.
-    let step = line.starts_with("  1  ");
-    let pad = if step {
-        mask.chars().count() + 2
-    } else {
-        (line.chars().count() - label.chars().count()).max(mask.chars().count() + 1)
-    };
-    format!("{label}{mask:>pad$}")
-}
-
 /// Compares `md` with the stored transcripts `name`, which `EVERYGRAPH_BLESS=1`
 /// writes again, and checks them against the terminal rules.
 fn golden(name: &str, md: &str) {
@@ -1847,7 +1809,12 @@ fn golden(name: &str, md: &str) {
 const PREAMBLE: &str = "# Golden transcripts of the command\n\nWritten by `tests/all/commands.rs` \
      (`EVERYGRAPH_BLESS=1` writes them again); checked by\n\
      `docs/tools/check_transcripts.py`. Times, dates, ages and the sizes of kept\n\
-     results (page rounding, the figures of their runs) are masked.\n";
+     results (the figures of their runs) are masked. The plans count pages of 16 KiB\n\
+     on every platform.\n";
+
+/// The page the transcripts' plans count: macOS arm64's, the largest of the platforms,
+/// set on every one, so that no transcript holds a figure of the host it ran on.
+const PAGE: (&str, &str) = (everygraph_host::TEST_PAGE_VARIABLE, "16384");
 
 #[test]
 fn golden_transcripts() {
@@ -1867,7 +1834,7 @@ fn golden_transcripts() {
     ];
     let mut md = format!("{PREAMBLE}Piped: standard output, then standard error.\n");
     for args in sessions {
-        let out = run(&dir, args);
+        let out = run_with(&dir, args, &[PAGE]);
         md.push_str(&format!("\n```console\n$ everygraph {}\n", args.join(" ")));
         md.push_str(&masked(&stdout(&out)));
         md.push_str(&masked(&stderr(&out)));
@@ -1882,7 +1849,7 @@ fn golden_transcripts() {
         &["info", "g.eg"],
         &["explain", "components", "g.eg", "--memory", "1GB"],
     ];
-    let env = [("LANG", "C.UTF-8"), ("TERM", "dumb")];
+    let env = [("LANG", "C.UTF-8"), ("TERM", "dumb"), PAGE];
     let mut md = format!("{PREAMBLE}On a terminal under `TERM=dumb`: no colour.\n");
     for args in terminal {
         let Some(shown) = in_terminal(&dir, args, &env) else {

@@ -84,16 +84,26 @@ pub fn map(path: &Path) -> Result<(File, MmapSource), MapError> {
     Ok((file, map))
 }
 
+/// The variable that makes [`machine`] plan for pages of its size in bytes, a power of
+/// two, as a Unix host with that page size: the golden transcripts of the command set
+/// it, so that the plans they print are the same on every platform. Not for users.
+pub const TEST_PAGE_VARIABLE: &str = "EVERYGRAPH_TEST_PAGE";
+
 /// What the machine has (P-2): the cores and the memory this process may use, and the
-/// storage of `dir`.
+/// storage of `dir`. The page rounding is [`TEST_PAGE_VARIABLE`]'s where it is set.
 #[must_use]
 pub fn machine(dir: Option<&Path>) -> Machine {
+    let simulated = std::env::var(TEST_PAGE_VARIABLE).ok().and_then(|v| {
+        let page = v.parse::<u64>().ok().filter(|p| p.is_power_of_two())?;
+        let from = everygraph_core::widen(everygraph_io::LARGE_BLOCK);
+        Some(everygraph_core::Rounding { from, page })
+    });
     Machine {
         cores: everygraph_io::physical_cores(),
         hardware_threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
         memory: everygraph_io::SystemMemoryProbe::new().probe().ok(),
         storage: dir.and_then(everygraph_io::storage),
-        pages: everygraph_io::PAGES.rounding(),
+        pages: simulated.unwrap_or_else(|| everygraph_io::PAGES.rounding()),
     }
 }
 
