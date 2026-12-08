@@ -23,6 +23,8 @@
 use std::io::Write as _;
 use std::path::Path;
 
+use everygraph_core::{ByteSource as _, ReadModes as _, reserve};
+use everygraph_io::{FileRange, MmapSource, Reading};
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
 use everygraph_memtest::ops::{DIRECTED_INGESTS, Input, OPS, Op, THREADS, WIDE_INGEST, known};
@@ -272,6 +274,111 @@ fn a_dictionary_at_one_worker_of_a_large_input_stays_within_its_budget() {
         let outcomes: Vec<&str> = outcomes.iter().map(|(_, outcome)| &**outcome).collect();
         assert_eq!(outcomes, ["done", "refused", "refused", "refused"]);
     }
+}
+
+/// The test below, which the parent starts again in a scope.
+const COLD: &str = "a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve";
+/// The file the child reads; set in the child.
+const COLD_FILE: &str = "EVERYGRAPH_MEMTEST_COLD_FILE";
+/// The file: its index is 2,081 nodes, 1.2 MB, beside 1 MiB of page tables.
+const COLD_BYTES: u64 = 512 << 20;
+/// Twice the file, so that the group keeps every page it reads and the kernel frees no
+/// node: the whole index is measured. (Of a dropped page the node stays, until such
+/// nodes are many against the group's memory.)
+const COLD_SCOPE: u64 = 2 * COLD_BYTES;
+/// What the kernel may hold for the read beyond the reserve's two terms: the upper
+/// levels of the page tables, the file's inode and mapping, and the counts that
+/// `memory.stat` has not added yet (a few pages for each processor the reader ran on).
+const COLD_SLACK: u64 = 256 << 10;
+
+/// The memory the kernel holds for a file that a process reads through its map (the
+/// file's page tables, and the page cache's index of its pages) is within the reserve's
+/// terms for a mapped file (`docs/ux-contract.md` P-21). The file is not in the page
+/// cache before, so the reader's group is charged for the whole index, as a run is on a
+/// graph that no process read before. The source of truth is `kernel` of the group's
+/// `memory.stat`. With the page tables alone in the reserve, `PageRank` on a graph file
+/// of 10.7 GB was killed at the smallest budget its plan named: the index held 24 MB
+/// that no term counted (`docs/FINDINGS.md`, "Memory and native I/O").
+#[test]
+fn a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve() {
+    if let Some(path) = std::env::var_os(COLD_FILE) {
+        read_cold(Path::new(&path));
+        return;
+    }
+    if !cgroup::required() {
+        return;
+    }
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("everygraph-memtest-cold-{}", std::process::id()));
+    let mut file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .expect("a file");
+    let piece = vec![b'c'; 1 << 20];
+    for _ in 0..COLD_BYTES >> 20 {
+        file.write_all(&piece).expect("a write");
+    }
+    // Written pages are dropped only once they are on the drive.
+    file.sync_all().expect("a sync");
+    rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed).expect("the advice");
+    let cached = FileRange::new(&file, 0..COLD_BYTES)
+        .expect("the file")
+        .cached_bytes();
+    let out = cgroup::scoped(
+        COLD,
+        COLD_SCOPE,
+        &[(COLD_FILE, path.to_str().expect("a path in UTF-8"))],
+    );
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        cached.is_none_or(|bytes| bytes == 0),
+        "{cached:?} bytes of the file stayed in the page cache: the read was not cold"
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "the child failed: {text}");
+    for line in text.lines().filter(|l| l.starts_with("cold:")) {
+        eprintln!("{line}");
+    }
+}
+
+/// In the scope: maps the file at `path`, reads each of its pages, and checks the kernel
+/// memory the group gained against the reserve of the map.
+fn read_cold(path: &Path) {
+    let group = everygraph_io::own_group().expect("a cgroup v2 membership");
+    let kernel = || {
+        // A read of `cpu.stat` makes the kernel add the counts it keeps per processor.
+        let _ = std::fs::read_to_string(group.join("cpu.stat"));
+        Reading::of(&group).expect("the group's memory")
+    };
+    let before = kernel();
+    let map = MmapSource::open(path).expect("the file");
+    let touched: u64 = map
+        .as_slice()
+        .expect("a whole-file map")
+        .chunks(4 << 10)
+        .map(|page| u64::from(page[0]))
+        .sum();
+    let after = kernel();
+    assert_eq!(touched, u64::from(b'c') * (COLD_BYTES >> 12));
+    let held = after.kernel - before.kernel;
+    let terms = reserve(1, map.len(), 0) - reserve(1, 0, 0);
+    eprintln!(
+        "cold: a map of {} bytes read under MemoryMax={COLD_SCOPE}: kernel memory {held} \
+         bytes, page tables {} of them; the reserve's terms for the map {terms}",
+        map.len(),
+        after.pagetables - before.pagetables,
+    );
+    assert!(
+        held <= terms + COLD_SLACK,
+        "the kernel holds {held} bytes for a map of {} bytes; the reserve counts {terms}",
+        map.len()
+    );
 }
 
 /// The nightly matrix: larger graphs of four families, budgets across each operation's

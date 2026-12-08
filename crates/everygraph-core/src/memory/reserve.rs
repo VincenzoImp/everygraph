@@ -28,15 +28,28 @@ const PER_THREAD: u64 = 2 << 20;
 /// mapped file or of anonymous memory. Larger pages need fewer.
 const PAGE_TABLE_SHARE: u64 = 512;
 
+/// Bytes of a mapped file per byte of the index that the page cache keeps of its pages.
+/// On Linux the index is a tree of nodes: one for each 64 pages of 4 KiB that were read,
+/// and one above each 64 nodes. A control group is charged 584 bytes for a node (576, and
+/// 8 for the charge itself), so the share is `4096 × 63 / 584`. The charge goes to the
+/// group that reads a page first, as kernel memory. It stays when the page is dropped:
+/// the node then holds the page's shadow entry, and the kernel frees such nodes only
+/// once they are many against the group's memory. So a run that reads a cold file under
+/// a hard limit holds the whole index beside its ledger (`docs/FINDINGS.md`, "Memory and
+/// native I/O").
+const PAGE_INDEX_SHARE: u64 = 441;
+
 /// The reserve of a call on `threads` threads that maps `mapped` bytes of files and
-/// holds `ledger` bytes in its ledger: the process, the threads, and the page tables of
-/// both.
+/// holds `ledger` bytes in its ledger: the process, the threads, the page tables of
+/// both, and the page cache's index of the files.
 ///
 /// ```
 /// use everygraph_core::{PROCESS_RESERVE, reserve};
 ///
 /// assert!(reserve(1, 0, 0) < reserve(16, 0, 0));
-/// assert_eq!(reserve(1, 1 << 30, 1 << 30) - reserve(1, 0, 0), 4 << 20);
+/// assert_eq!(reserve(1, 0, 1 << 30) - reserve(1, 0, 0), 2 << 20);
+/// let index = (1_u64 << 30).div_ceil(441);
+/// assert_eq!(reserve(1, 1 << 30, 0) - reserve(1, 0, 0), (2 << 20) + index);
 /// assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
 /// ```
 #[must_use]
@@ -44,6 +57,7 @@ pub fn reserve(threads: usize, mapped: u64, ledger: u64) -> u64 {
     PROCESS_RESERVE
         .saturating_add(crate::widen(threads).saturating_mul(PER_THREAD))
         .saturating_add(mapped.saturating_add(ledger).div_ceil(PAGE_TABLE_SHARE))
+        .saturating_add(mapped.div_ceil(PAGE_INDEX_SHARE))
 }
 
 /// The most a ledger can hold within `budget`, beside the reserve of a call on `threads`

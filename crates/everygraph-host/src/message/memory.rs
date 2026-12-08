@@ -262,8 +262,8 @@ pub fn process(surface: Surface, s: &Shortfall<'_>) -> Message {
 }
 
 /// The reserve of a command that does not plan (`info`, `export`, `verify`), which its
-/// budget cannot hold (P-21): the process, the command's threads and the page tables of
-/// its mapped file.
+/// budget cannot hold (P-21): the process, the command's threads, and the page tables
+/// and the page cache's index of its mapped file.
 #[derive(Clone, Copy, Debug)]
 pub struct Reserve<'a> {
     /// The reserve on the command's threads.

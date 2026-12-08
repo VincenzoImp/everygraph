@@ -405,7 +405,7 @@ Plan for ranking() on com-orkut.eg
   3  write the result     disk          —
 
   stages
-    opening                                                     122 MB
+    opening                                                     123 MB
     ranking, at its peak                                             #
       graph indexes                                            18.4 MB
       strengths                  3,072,441 × 8 bytes           24.6 MB
@@ -434,7 +434,7 @@ Plan for pagerank() on com-orkut.eg
   3  write the result                 disk                    —
 
   stages
-    opening                                                     122 MB
+    opening                                                     123 MB
     pagerank, at its peak                                       172 MB
       graph indexes                                            18.4 MB
       strengths                  3,072,441 × 8 bytes           24.6 MB
@@ -472,7 +472,7 @@ Plan for ranking() on com-orkut.eg
   3  write the result     disk                   —
 
   stages
-    opening                                                     122 MB
+    opening                                                     123 MB
     ranking, at its peak                                             #
       graph indexes                                            18.4 MB
       strengths                  3,072,441 × 8 bytes           24.6 MB
@@ -504,7 +504,7 @@ Plan for pagerank() on com-orkut.eg
   3  write the result                 disk                    —
 
   stages
-    opening                                                     122 MB
+    opening                                                     123 MB
     pagerank, at its peak                                       286 MB
       graph indexes                                            18.4 MB
       strengths                  3,072,441 × 8 bytes           24.6 MB
@@ -547,7 +547,7 @@ Plan for ranking() on twitter-2010.eg
     transposing, at its peak                                   13.4 GB
       graph indexes                                             250 MB
       edges turned around                                    ≤ 13.0 GB
-      outside the ledger         reserve                       88.6 MB
+      outside the ledger         reserve                        103 MB
     ranking                                                          #
       graph indexes                                             250 MB
       strengths                  41,652,230 × 8 bytes           333 MB
@@ -582,7 +582,7 @@ Plan for pagerank() on twitter-2010.eg
     transposing, at its peak                                   13.4 GB
       graph indexes                                             250 MB
       edges turned around                                    ≤ 13.0 GB
-      outside the ledger         reserve                       88.6 MB
+      outside the ledger         reserve                        103 MB
     pagerank                                                   11.4 GB
       graph indexes                                             250 MB
       strengths                  41,652,230 × 8 bytes           333 MB
@@ -848,7 +848,7 @@ Plan for grouping() on com-orkut.eg
   3  write the result     disk         —
 
   stages
-    opening                                                     122 MB
+    opening                                                     123 MB
     grouping, at its peak                                            #
       graph indexes                                            18.4 MB
       levels                     3,072,441 × 36 bytes         ≤ 111 MB
@@ -878,7 +878,7 @@ Plan for communities() on com-orkut.eg
   2  find communities                 memory             6.9 MB   at most 24 passes
 
   stages
-    opening                                                     122 MB
+    opening                                                     123 MB
     communities, at its peak                                   10.1 GB
       graph indexes                                            18.4 MB
       strengths                  3,072,441 × 8 bytes         ≤ 24.6 MB

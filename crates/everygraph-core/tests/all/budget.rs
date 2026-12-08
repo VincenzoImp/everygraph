@@ -456,8 +456,12 @@ fn the_root_report_balances_whatever_the_order_of_release() {
 fn the_ledger_within_a_budget_is_the_largest_that_fits() {
     assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
     assert_eq!(reserve(3, 0, 0) - reserve(2, 0, 0), 2 << 20);
-    assert_eq!(reserve(0, 512, 0), PROCESS_RESERVE + 1);
-    assert_eq!(reserve(0, 512, 1), PROCESS_RESERVE + 2);
+    // A mapped byte holds its page table and its part of the page cache's index; a byte
+    // of the ledger holds its page table.
+    assert_eq!(reserve(0, 0, 512), PROCESS_RESERVE + 1);
+    assert_eq!(reserve(0, 0, 513), PROCESS_RESERVE + 2);
+    assert_eq!(reserve(0, 441 * 512, 0), PROCESS_RESERVE + 441 + 512);
+    assert_eq!(reserve(0, 441 * 512, 1), PROCESS_RESERVE + 442 + 512);
     // The largest inputs do not overflow; on 64-bit targets the thread term alone saturates.
     let largest = reserve(usize::MAX, u64::MAX, u64::MAX);
     assert!(largest >= u64::MAX / 512, "{largest}");

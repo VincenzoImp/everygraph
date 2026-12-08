@@ -839,7 +839,8 @@ fn the_budget_comes_from_memory_then_the_environment() {
 }
 
 /// `info`, `verify` and `export` check their reserve first (P-21: the process, their
-/// threads and the page tables of the mapped file), as `run` checks the process's part:
+/// threads, and the page tables and the page cache's index of the mapped file), as `run`
+/// checks the process's part:
 /// every budget below it is refused with that exact figure, whatever the budget, not
 /// with the budget plus the step that failed. These commands do not plan: the reserve is
 /// a least, so the refusal names no smallest budget (M-5), and its way says "at least".
