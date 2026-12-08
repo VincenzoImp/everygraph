@@ -41,9 +41,9 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   of core and io.
 - Reporter issues open: #710, #762 (missed mutants), #769 (fixed by PR #775; closed after a
   green fuzz run).
-- The session runs in `/home/tux`: the project's deny rules and data variables are copied
-  into `~/.claude/settings.json`, its agents linked into `~/.claude/agents/`,
-  `/home/tux/CLAUDE.md` imports this repository's `CLAUDE.md`.
+- The session runs in the home directory: the project's deny rules and data variables are
+  copied into `~/.claude/settings.json`, its agents linked into `~/.claude/agents/`, and
+  `~/CLAUDE.md` imports this repository's `CLAUDE.md`.
 
 ## Waiting on the owner's hands
 
