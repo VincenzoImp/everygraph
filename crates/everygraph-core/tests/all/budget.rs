@@ -21,9 +21,8 @@ use everygraph_core::{
     ledger_within, par, reserve, widen,
 };
 use everygraph_core::{MemoryAccountant, Reservation};
-use proptest::prelude::*;
 
-use crate::support::config;
+use crate::support;
 
 const ANON: MemoryKind = MemoryKind::Anonymous;
 
@@ -466,43 +465,50 @@ fn the_root_report_balances_whatever_the_order_of_release() {
     );
 }
 
-proptest! {
-    #![proptest_config(config())]
-
-    /// Purposes first reserved on every thread of a pool at once get one line each:
-    /// threads that race for the same free slot of the report, for the same purpose or
-    /// for another, each end in the line of their own purpose.
-    #[test]
-    fn purposes_first_reserved_at_once_get_one_line_each(turn in 0..4_usize) {
-        const PURPOSES: [&str; 4] = ["a", "b", "c", "d"];
-        let (threads, lines) = par::with_threads(NonZeroUsize::new(8).unwrap(), || {
-            let threads = par::sum_over_threads(|| Some(1)).unwrap();
-            let budget = Budget::unlimited();
-            let arrived = AtomicU64::new(0);
-            par::sum_over_threads(|| {
-                let thread = arrived.fetch_add(1, Ordering::AcqRel);
-                while arrived.load(Ordering::Acquire) < threads {
-                    std::hint::spin_loop();
-                }
-                let purpose = PURPOSES[(usize::try_from(thread).unwrap() + turn) % 4];
-                budget.try_reserve(purpose, ANON, 1).unwrap();
-                Some(0)
-            });
-            let lines: Vec<_> = budget
-                .report()
-                .purposes
-                .iter()
-                .map(|p| (p.purpose, p.current))
+/// Purposes first reserved on every thread of a pool at once get one line each:
+/// threads that race for the same free slot of the report, for the same purpose or for
+/// another, each end in the line of their own purpose. Each of the four turns of the
+/// purposes over the threads, many times.
+#[test]
+fn purposes_first_reserved_at_once_get_one_line_each() {
+    const PURPOSES: [&str; 4] = ["a", "b", "c", "d"];
+    for _ in 0..support::sized(32, 1) {
+        for turn in 0..4 {
+            let (threads, lines) = par::with_threads(NonZeroUsize::new(8).unwrap(), || {
+                let threads = par::sum_over_threads(|| Some(1)).unwrap();
+                let budget = Budget::unlimited();
+                let arrived = AtomicU64::new(0);
+                par::sum_over_threads(|| {
+                    let thread = arrived.fetch_add(1, Ordering::AcqRel);
+                    while arrived.load(Ordering::Acquire) < threads {
+                        std::hint::spin_loop();
+                    }
+                    let purpose = PURPOSES[(usize::try_from(thread).unwrap() + turn) % 4];
+                    budget.try_reserve(purpose, ANON, 1).unwrap();
+                    Some(0)
+                });
+                let lines: Vec<_> = budget
+                    .report()
+                    .purposes
+                    .iter()
+                    .map(|p| (p.purpose, p.current))
+                    .collect();
+                (threads, lines)
+            })
+            .unwrap();
+            let threads = usize::try_from(threads).unwrap();
+            let expected: Vec<_> = (0..4)
+                .map(|p| {
+                    (
+                        PURPOSES[p],
+                        (0..threads).filter(|t| (t + turn) % 4 == p).count(),
+                    )
+                })
+                .filter(|&(_, count)| count > 0)
+                .map(|(purpose, count)| (purpose, widen(count)))
                 .collect();
-            (threads, lines)
-        })
-        .unwrap();
-        let expected: Vec<_> = (0..4)
-            .map(|p| (PURPOSES[p], (0..threads).filter(|t| (usize::try_from(*t).unwrap() + turn) % 4 == p).count()))
-            .filter(|&(_, count)| count > 0)
-            .map(|(purpose, count)| (purpose, widen(count)))
-            .collect();
-        prop_assert_eq!(lines, expected);
+            assert_eq!(lines, expected, "turn {turn}");
+        }
     }
 }
 

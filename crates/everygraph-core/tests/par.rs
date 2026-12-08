@@ -386,6 +386,16 @@ fn ranged_writes_hand_out_each_range_once_flat_and_segmented() {
         let result = ranged(len, &offsets, g, &[0, 2, 4, 27]);
         assert_eq!(result, marked(len, &offsets), "case {case}");
     }
+    // Many short ranges in tasks of 64: the ranges are cut at the middle task, so the
+    // cuts nest only as deep as the log of the tasks, and no thread's stack overflows.
+    let ranges = support::sized(1 << 22, 1 << 8);
+    let offsets: Vec<usize> = (0..=ranges).collect();
+    let mut data = vec![0_u32; ranges];
+    with_threads(grain(4), || {
+        for_each_range_mut(&mut data[..], &offsets, grain(64), |i, r| r.fill(to_u32(i)));
+    })
+    .unwrap();
+    assert!(data.iter().enumerate().all(|(i, &x)| x == to_u32(i)));
 }
 
 #[test]
