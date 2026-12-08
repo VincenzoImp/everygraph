@@ -11,6 +11,7 @@ labels: type:experiment, area:engine, P1, risk:medium, size:M
 - Read mode: direct only when M < S and the page cache does not already hold the data part; buffered otherwise (f1-36, Design step 2; r11 G1 and E4b evidence, exploratory).
 
 **Acceptance criteria**
+- [ ] `memory_query::the_macos_figures_are_those_of_sysctl_and_vm_stat` holds on the hosted macOS runner: on run 48003130493 the probe read the same 3,627,679,744 B ten times while `vm_stat` moved between 3.54 and 3.56 GB, 63–89 MB away, beyond the 32 MiB slack (passed on the next run); find whether the probe's figure is cached or coarse, then fix the probe or the test (#822)
 - [ ] Default budget cells on Linux, macOS and Windows: runs at the planner's default with other memory held by a second process at run start; no OOM, the default leaves the other processes enough, and on macOS the process's peak against what the query called available. The share and the reserve are kept, or changed, by the result
 - [ ] The memory query runs on the Linux, macOS and Windows GitHub runners and the default budget there follows the rule (a CI job; a Windows test inside a job object with a memory limit)
 - [ ] Two thread rules of the planner, each provisional on one measurement: a scan whose stream does not fit reads the map on its threads rather than streaming on fewer (livejournal PageRank 2.09×, PR #625), and whether a run to a checkpoint keeps its threads (once a kernel has a checkpoint; f1-36, leftover 5b)
