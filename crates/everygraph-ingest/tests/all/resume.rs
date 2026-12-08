@@ -30,20 +30,16 @@ use everygraph_ingest::text::{TextOptions, TextReader};
 use everygraph_io::FileSource;
 use everygraph_oracle::corpus::{Tier, specs};
 use everygraph_oracle::generators::generate;
+use everygraph_oracle::scratch::Dir;
 
 use crate::support;
 
 use support::stores::{Quick, Unsynced};
 use support::{names, text_of};
 
-/// A fresh directory for one test.
-fn dir(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("resume")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A fresh directory for one test, removed on drop.
+fn dir(name: &str) -> Dir {
+    Dir::new(env!("CARGO_TARGET_TMPDIR"), &format!("resume-{name}"))
 }
 
 /// The job of building `text` with `graph` into `out`.
@@ -214,7 +210,8 @@ const PHASES: [BuildPhase; 4] = [
 /// of an uninterrupted build, which the strictest reader finds intact.
 #[test]
 fn a_stop_at_each_phase_continues_to_the_same_bytes_on_every_oracle_graph() {
-    let root = dir("corpus");
+    let held = dir("corpus");
+    let root = held.path();
     let budgets = [(96 << 20, 4), (32 << 20, 2)];
     for (g_at, spec) in specs(Tier::Ci).into_iter().enumerate() {
         let g = generate(&spec);
@@ -235,16 +232,16 @@ fn a_stop_at_each_phase_continues_to_the_same_bytes_on_every_oracle_graph() {
                 .unwrap();
             let case = format!("{} {options:?}, stopped in {}", g.name, at.name());
             let (reference, _) =
-                run_on(Quick, &text, options, &root, budgets[0], &StopAt::new(None));
+                run_on(Quick, &text, options, root, budgets[0], &StopAt::new(None));
             let (reference, report) = reference.unwrap_or_else(|e| panic!("{case}: {e:?}"));
-            assert_eq!(names(&root), ["g.eg"], "{case}");
+            assert_eq!(names(root), ["g.eg"], "{case}");
             std::fs::remove_file(root.join("g.eg")).unwrap();
 
             let (stopped, _) = run_on(
                 Quick,
                 &text,
                 options,
-                &root,
+                root,
                 budgets[0],
                 &StopAt::new(Some(at)),
             );
@@ -252,8 +249,7 @@ fn a_stop_at_each_phase_continues_to_the_same_bytes_on_every_oracle_graph() {
                 matches!(stopped, Err(WriteError::Build(BuildError::Stopped))),
                 "{case}: {stopped:?}"
             );
-            let (again, kept) =
-                run_on(Quick, &text, options, &root, budgets[1], &StopAt::new(None));
+            let (again, kept) = run_on(Quick, &text, options, root, budgets[1], &StopAt::new(None));
             let expected = match at {
                 BuildPhase::Reading | BuildPhase::Identifiers => vec![],
                 BuildPhase::Building => vec![BuildPhase::Reading, BuildPhase::Identifiers],
@@ -280,7 +276,7 @@ fn a_stop_at_each_phase_continues_to_the_same_bytes_on_every_oracle_graph() {
             let file = FileSource::open(root.join("g.eg")).unwrap();
             let deep = verify(&file, Depth::Deep, &Memory::unlimited()).unwrap();
             assert!(deep.is_intact(), "{case}");
-            assert_eq!(names(&root), ["g.eg"], "{case}");
+            assert_eq!(names(root), ["g.eg"], "{case}");
             std::fs::remove_file(root.join("g.eg")).unwrap();
         }
     }
@@ -292,14 +288,15 @@ fn a_stop_at_each_phase_continues_to_the_same_bytes_on_every_oracle_graph() {
 /// to the bytes of an uninterrupted build.
 #[test]
 fn a_late_stop_at_any_event_keeps_the_phases_ended_before_it() {
-    let root = dir("late");
+    let held = dir("late");
+    let root = held.path();
     let (text, graph, budget) = (small(), GraphOptions::default(), (64 << 20, 2));
-    let (reference, _) = run_on(Quick, &text, graph, &root, budget, &StopAt::new(None));
+    let (reference, _) = run_on(Quick, &text, graph, root, budget, &StopAt::new(None));
     let (reference, _) = reference.unwrap();
     std::fs::remove_file(root.join("g.eg")).unwrap();
     // Each phase sends a begin and an end: event `k` comes after `k / 2` ends.
     for k in 1..=2 * PHASES.len() {
-        let (stopped, _) = run_on(Quick, &text, graph, &root, budget, &Late::new(k));
+        let (stopped, _) = run_on(Quick, &text, graph, root, budget, &Late::new(k));
         assert!(
             matches!(
                 stopped,
@@ -312,16 +309,16 @@ fn a_late_stop_at_any_event_keeps_the_phases_ended_before_it() {
             0 | 1 => vec![],
             ended => PHASES[..ended.min(3)].to_vec(),
         };
-        let mut left = names(&root);
+        let mut left = names(root);
         if !expected.is_empty() {
             assert!(left.remove(0).starts_with(".everygraph-"), "event {k}");
         }
         let partial = expected.contains(&BuildPhase::Building);
         assert_eq!(left, ["g.eg.partial"][..usize::from(partial)], "event {k}");
-        let (again, kept) = run_on(Quick, &text, graph, &root, budget, &StopAt::new(None));
+        let (again, kept) = run_on(Quick, &text, graph, root, budget, &StopAt::new(None));
         assert_eq!(kept, Some(expected), "event {k}");
         assert!(again.unwrap().0 == reference, "event {k}: other bytes");
-        assert_eq!(names(&root), ["g.eg"], "event {k}");
+        assert_eq!(names(root), ["g.eg"], "event {k}");
         std::fs::remove_file(root.join("g.eg")).unwrap();
     }
 }
@@ -439,21 +436,23 @@ fn each_check_of_r7_decides_what_is_kept() {
     };
 
     // No directory: a new run, nothing said.
-    let root = dir("r7-new");
-    let job = open(&root, &small(), 1 << 30).unwrap();
+    let held = dir("r7-new");
+    let root = held.path();
+    let job = open(root, &small(), 1 << 30).unwrap();
     assert_eq!((job.found().kept.len(), job.found().restarts.len()), (0, 0));
     assert_eq!(job.found().stopped, None);
 
     // A live run holds the directory: refused, nothing touched.
-    let busy = open(&root, &small(), 1 << 30);
+    let busy = open(root, &small(), 1 << 30);
     assert!(matches!(busy, Err(JobError::Busy(_))), "{busy:?}");
     drop(job);
-    assert!(names(&root).is_empty(), "{:?}", names(&root));
+    assert!(names(root).is_empty(), "{:?}", names(root));
 
     // Kept, and used.
-    let root = dir("r7-kept");
-    stopped_in_building(&root);
-    let job = open(&root, &small(), 1 << 20).unwrap();
+    let held = dir("r7-kept");
+    let root = held.path();
+    stopped_in_building(root);
+    let job = open(root, &small(), 1 << 20).unwrap();
     assert_eq!(
         job.found().kept,
         [BuildPhase::Reading, BuildPhase::Identifiers]
@@ -463,7 +462,7 @@ fn each_check_of_r7_decides_what_is_kept() {
 
     // The input changed: the kept files are gone, the run starts from the first phase.
     let changed = b"a b\nb c\nc a\nhub a\nhub b\na c\n";
-    let job = open(&root, changed, 1 << 30);
+    let job = open(root, changed, 1 << 30);
     let job = job.unwrap();
     assert_eq!(job.found().restarts, [Restart::InputChanged]);
     assert!(job.found().kept.is_empty());
@@ -502,23 +501,25 @@ fn each_check_of_r7_decides_what_is_kept() {
         ),
     ];
     for (name, damage, restart) in cases {
-        let root = dir(&format!("r7-{name}"));
-        stopped_in_building(&root);
-        damage(&root);
-        let job = open(&root, &small(), 1 << 30).unwrap();
+        let held = dir(&format!("r7-{name}"));
+        let root = held.path();
+        stopped_in_building(root);
+        damage(root);
+        let job = open(root, &small(), 1 << 30).unwrap();
         assert_eq!(job.found().restarts, [restart], "{name}");
         assert!(job.found().kept.is_empty(), "{name}");
         drop(job);
-        assert!(names(&root).is_empty(), "{name}: {:?}", names(&root));
+        assert!(names(root).is_empty(), "{name}: {:?}", names(root));
     }
 
     // A layout that needs exactly the budget fits it.
-    let root = dir("r7-layout-fits");
-    stopped_in_building(&root);
-    edit(&root, &|m| {
+    let held = dir("r7-layout-fits");
+    let root = held.path();
+    stopped_in_building(root);
+    edit(root, &|m| {
         m["phases"][1]["layout"]["memory_bytes"] = (1_u64 << 30).into();
     });
-    let job = open(&root, &small(), 1 << 30).unwrap();
+    let job = open(root, &small(), 1 << 30).unwrap();
     assert!(job.found().restarts.is_empty());
     assert_eq!(
         job.found().kept,
@@ -527,12 +528,13 @@ fn each_check_of_r7_decides_what_is_kept() {
     drop(job);
 
     // A damaged partial graph: `building` again, the dictionary kept.
-    let root = dir("r7-partial");
+    let held = dir("r7-partial");
+    let root = held.path();
     let (stopped, _) = run_on(
         Quick,
         &small(),
         graph,
-        &root,
+        root,
         (64 << 20, 1),
         &StopAt::new(Some(BuildPhase::Checking)),
     );
@@ -548,7 +550,7 @@ fn each_check_of_r7_decides_what_is_kept() {
         .unwrap()
         .set_len(len - 1)
         .unwrap();
-    let job = open(&root, &small(), 1 << 30).unwrap();
+    let job = open(root, &small(), 1 << 30).unwrap();
     assert_eq!(
         job.found().restarts,
         [Restart::Missing(BuildPhase::Building)]
@@ -571,9 +573,10 @@ fn the_time_a_job_stopped_is_its_stop_its_last_phase_or_its_start() {
         (serde_json::Value::Null, [2_000, 3_000], 3_000),
     ];
     for (i, (stop, finished, expected)) in cases.into_iter().enumerate() {
-        let root = dir(&format!("stopped-at-{i}"));
-        stopped_in_building(&root);
-        let path = job_dir(&root).join("manifest.json");
+        let held = dir(&format!("stopped-at-{i}"));
+        let root = held.path();
+        stopped_in_building(root);
+        let path = job_dir(root).join("manifest.json");
         let mut m: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         m["started"] = 1_000.into();
@@ -583,12 +586,12 @@ fn the_time_a_job_stopped_is_its_stop_its_last_phase_or_its_start() {
             m["phases"][phase]["finished"] = at.into();
         }
         std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
-        let listed = others(&root, &root.join("none"));
+        let listed = others(root, &root.join("none"));
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].stopped, Some(expected), "{i}");
         let job = Job::open_in(
             Quick,
-            &root,
+            root,
             &spec(
                 &small(),
                 GraphOptions::default(),
@@ -602,15 +605,16 @@ fn the_time_a_job_stopped_is_its_stop_its_last_phase_or_its_start() {
         assert_eq!(job.found().stopped, Some(expected), "{i}");
     }
     // No phase done and no stop: its start.
-    let root = dir("stopped-at-start");
-    stopped_in_building(&root);
-    let path = job_dir(&root).join("manifest.json");
+    let held = dir("stopped-at-start");
+    let root = held.path();
+    stopped_in_building(root);
+    let path = job_dir(root).join("manifest.json");
     let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     m["started"] = 1_000.into();
     m["stopped"] = serde_json::Value::Null;
     m["phases"] = serde_json::json!([]);
     std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
-    assert_eq!(others(&root, &root.join("none"))[0].stopped, Some(1_000));
+    assert_eq!(others(root, &root.join("none"))[0].stopped, Some(1_000));
 }
 
 /// R-7, a kept file: it is used exactly when its length and XXH3-128 are those its
@@ -635,8 +639,9 @@ fn a_kept_file_is_used_exactly_when_it_has_the_recorded_hash() {
     };
     const MIB: usize = 1 << 20;
     for len in [1, MIB - 1, MIB, MIB + 1, 3 * MIB + 5] {
-        let root = dir(&format!("kept-hash-{len}"));
-        stopped_in_building(&root);
+        let held = dir(&format!("kept-hash-{len}"));
+        let root = held.path();
+        stopped_in_building(root);
         // `blocks` replaced by other bytes, and their length and hash recorded.
         let mut bytes = vec![0_u8; len];
         let mut x = len as u64;
@@ -644,9 +649,9 @@ fn a_kept_file_is_used_exactly_when_it_has_the_recorded_hash() {
             x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             *b = (x >> 56) as u8;
         }
-        let blocks = job_dir(&root).join("blocks");
+        let blocks = job_dir(root).join("blocks");
         std::fs::write(&blocks, &bytes).unwrap();
-        let path = job_dir(&root).join("manifest.json");
+        let path = job_dir(root).join("manifest.json");
         let mut m: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let file = m["phases"]
@@ -659,7 +664,7 @@ fn a_kept_file_is_used_exactly_when_it_has_the_recorded_hash() {
         file["bytes"] = len.into();
         file["hash"] = format!("{:032x}", xxhash_rust::xxh3::xxh3_128(&bytes)).into();
         std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
-        let job = open(&root);
+        let job = open(root);
         assert_eq!(
             job.found().kept,
             [BuildPhase::Reading, BuildPhase::Identifiers],
@@ -673,7 +678,7 @@ fn a_kept_file_is_used_exactly_when_it_has_the_recorded_hash() {
             let mut damaged = bytes.clone();
             damaged[at] ^= 1;
             std::fs::write(&blocks, &damaged).unwrap();
-            let job = open(&root);
+            let job = open(root);
             assert_eq!(
                 job.found().restarts,
                 [Restart::Missing(BuildPhase::Reading)],
@@ -682,7 +687,7 @@ fn a_kept_file_is_used_exactly_when_it_has_the_recorded_hash() {
             assert!(job.found().kept.is_empty(), "{len} {at}");
             drop(job);
             // Each damage is tried on the job as it was.
-            stopped_in_building(&root);
+            stopped_in_building(root);
             std::fs::write(&blocks, &bytes).unwrap();
             std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
         }
@@ -693,9 +698,10 @@ fn a_kept_file_is_used_exactly_when_it_has_the_recorded_hash() {
 /// run; a live run's is not listed.
 #[test]
 fn other_scratch_is_reported_and_left_alone() {
-    let root = dir("others");
-    stopped_in_building(&root);
-    let stopped = job_dir(&root);
+    let held = dir("others");
+    let root = held.path();
+    stopped_in_building(root);
+    let stopped = job_dir(root);
     let old = root.join(".everygraph-dead");
     Disk.create_dir(&old).unwrap();
     std::fs::write(old.join("x"), b"12345").unwrap();
@@ -709,7 +715,7 @@ fn other_scratch_is_reported_and_left_alone() {
     let text = b"x y\n".to_vec();
     let live = Job::open_in(
         Quick,
-        &root,
+        root,
         &spec(
             &text,
             GraphOptions::default(),
@@ -720,7 +726,7 @@ fn other_scratch_is_reported_and_left_alone() {
         &StopAt::new(None),
     )
     .unwrap();
-    let listed = others(&root, live.dir());
+    let listed = others(root, live.dir());
     let dirs: Vec<&Path> = listed.iter().map(|o| o.dir.as_path()).collect();
     let mut expected = [old.as_path(), stopped.as_path()];
     expected.sort();
@@ -735,7 +741,7 @@ fn other_scratch_is_reported_and_left_alone() {
             .call
             .is_some()
     );
-    assert!(others(&root, &stopped).iter().all(|o| o.dir != live.dir()));
+    assert!(others(root, &stopped).iter().all(|o| o.dir != live.dir()));
     let reader = TextReader::open(MemorySource::new(&text[..]), &TextOptions::default()).unwrap();
     native::write(
         &reader,
@@ -835,18 +841,19 @@ impl Store for FullDisk {
 /// which the next run uses.
 #[test]
 fn what_success_failure_and_a_full_disk_leave() {
-    let root = dir("cleanup");
+    let held = dir("cleanup");
+    let root = held.path();
     let graph = GraphOptions::default();
     let (built, _) = run_on(
         Disk,
         &small(),
         graph,
-        &root,
+        root,
         (64 << 20, 1),
         &StopAt::new(None),
     );
     built.unwrap();
-    assert_eq!(names(&root), ["g.eg"]);
+    assert_eq!(names(root), ["g.eg"]);
     std::fs::remove_file(root.join("g.eg")).unwrap();
 
     // An invalid row, in `reading`.
@@ -854,7 +861,7 @@ fn what_success_failure_and_a_full_disk_leave() {
         Quick,
         b"a b\nc\n",
         graph,
-        &root,
+        root,
         (64 << 20, 1),
         &StopAt::new(None),
     );
@@ -862,14 +869,14 @@ fn what_success_failure_and_a_full_disk_leave() {
         matches!(failed, Err(WriteError::Build(BuildError::Text(_)))),
         "{failed:?}"
     );
-    assert!(names(&root).is_empty(), "{:?}", names(&root));
+    assert!(names(root).is_empty(), "{:?}", names(root));
 
     // A budget that cannot hold the build.
     let (failed, _) = run_on(
         Quick,
         &small(),
         graph,
-        &root,
+        root,
         (4 << 10, 1),
         &StopAt::new(None),
     );
@@ -877,13 +884,13 @@ fn what_success_failure_and_a_full_disk_leave() {
         matches!(failed, Err(WriteError::Build(BuildError::Budget(_)))),
         "{failed:?}"
     );
-    assert!(names(&root).is_empty(), "{:?}", names(&root));
+    assert!(names(root).is_empty(), "{:?}", names(root));
 
     // The disk fills up in `building`: kept, and used by the next run.
     let out = root.join("g.eg");
     let job = Job::open_in(
         FullDisk,
-        &root,
+        root,
         &spec(&small(), graph, &out, 1 << 30, 1),
         &StopAt::new(None),
     )
@@ -912,14 +919,14 @@ fn what_success_failure_and_a_full_disk_leave() {
     let left = job.fail(native::disk_full(&failed));
     assert_eq!(left.kept, [BuildPhase::Reading, BuildPhase::Identifiers]);
     drop(job);
-    let mut kept = names(&job_dir(&root));
+    let mut kept = names(&job_dir(root));
     kept.retain(|n| n.starts_with("ids.") || n == "blocks");
     assert!(!kept.is_empty());
     let (built, found) = run_on(
         Quick,
         &small(),
         graph,
-        &root,
+        root,
         (64 << 20, 1),
         &StopAt::new(None),
     );
@@ -928,7 +935,7 @@ fn what_success_failure_and_a_full_disk_leave() {
         found,
         Some(vec![BuildPhase::Reading, BuildPhase::Identifiers])
     );
-    assert_eq!(names(&root), ["g.eg"]);
+    assert_eq!(names(root), ["g.eg"]);
 }
 
 /// The job's scratch directory name in `root` with `digits` hexadecimal digits.
@@ -986,7 +993,8 @@ impl Store for Foreign {
 /// another user in a shared directory) or another user's: it passes over the name.
 #[test]
 fn a_planted_link_or_another_users_directory_is_passed_over() {
-    let root = dir("planted");
+    let held = dir("planted");
+    let root = held.path();
     let spec = spec(
         &small(),
         GraphOptions::default(),
@@ -1000,24 +1008,24 @@ fn a_planted_link_or_another_users_directory_is_passed_over() {
     std::fs::write(victim.join("manifest.json"), b"{}").unwrap();
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(&victim, named(&root, &spec, 4)).unwrap();
-        let job = Job::open(&root, &spec, &StopAt::new(None)).unwrap();
-        assert_eq!(job.dir(), named(&root, &spec, 5));
+        std::os::unix::fs::symlink(&victim, named(root, &spec, 4)).unwrap();
+        let job = Job::open(root, &spec, &StopAt::new(None)).unwrap();
+        assert_eq!(job.dir(), named(root, &spec, 5));
         drop(job);
         assert_eq!(names(&victim), ["manifest.json", "thesis.tex"]);
         assert!(
-            std::fs::symlink_metadata(named(&root, &spec, 4))
+            std::fs::symlink_metadata(named(root, &spec, 4))
                 .unwrap()
                 .is_symlink()
         );
-        std::fs::remove_file(named(&root, &spec, 4)).unwrap();
+        std::fs::remove_file(named(root, &spec, 4)).unwrap();
     }
     // Another user's directory (the store says so): left as it is.
-    let theirs = named(&root, &spec, 4);
+    let theirs = named(root, &spec, 4);
     std::fs::create_dir(&theirs).unwrap();
     std::fs::write(theirs.join("x"), b"theirs").unwrap();
-    let job = Job::open_in(Foreign, &root, &spec, &StopAt::new(None)).unwrap();
-    assert_eq!(job.dir(), named(&root, &spec, 5));
+    let job = Job::open_in(Foreign, root, &spec, &StopAt::new(None)).unwrap();
+    assert_eq!(job.dir(), named(root, &spec, 5));
     drop(job);
     assert_eq!(names(&theirs), ["x"]);
 }
@@ -1026,7 +1034,8 @@ fn a_planted_link_or_another_users_directory_is_passed_over() {
 /// and has not yet written its manifest; a live run of another job is passed over.
 #[test]
 fn a_second_run_of_a_job_is_refused_from_its_first_instant() {
-    let root = dir("second");
+    let held = dir("second");
+    let root = held.path();
     let spec = spec(
         &small(),
         GraphOptions::default(),
@@ -1034,19 +1043,19 @@ fn a_second_run_of_a_job_is_refused_from_its_first_instant() {
         1 << 30,
         1,
     );
-    let first = named(&root, &spec, 4);
+    let first = named(root, &spec, 4);
     Disk.create_dir(&first).unwrap();
     let full = format!("{:032x}", spec.fingerprint());
     let held = Disk.lock(&first.join("lock"), &full).unwrap().unwrap();
-    let second = Job::open(&root, &spec, &StopAt::new(None));
+    let second = Job::open(root, &spec, &StopAt::new(None));
     assert!(matches!(second, Err(JobError::Busy(_))), "{second:?}");
     drop(held);
     let other = Disk
         .lock(&first.join("lock"), "another job")
         .unwrap()
         .unwrap();
-    let job = Job::open(&root, &spec, &StopAt::new(None)).unwrap();
-    assert_eq!(job.dir(), named(&root, &spec, 5));
+    let job = Job::open(root, &spec, &StopAt::new(None)).unwrap();
+    assert_eq!(job.dir(), named(root, &spec, 5));
     drop((job, other));
 }
 
@@ -1054,10 +1063,11 @@ fn a_second_run_of_a_job_is_refused_from_its_first_instant() {
 /// work it belonged to.
 #[test]
 fn an_unused_kept_partial_graph_is_removed() {
-    let root = dir("unused-partial");
+    let held = dir("unused-partial");
+    let root = held.path();
     let graph = GraphOptions::default();
     let at_checking = StopAt::new(Some(BuildPhase::Checking));
-    let (stopped, _) = run_on(Quick, &small(), graph, &root, (64 << 20, 1), &at_checking);
+    let (stopped, _) = run_on(Quick, &small(), graph, root, (64 << 20, 1), &at_checking);
     assert!(matches!(
         stopped,
         Err(WriteError::Build(BuildError::Stopped))
@@ -1066,7 +1076,7 @@ fn an_unused_kept_partial_graph_is_removed() {
     let changed = b"a b\nb c\nc d\n";
     let job = Job::open_in(
         Quick,
-        &root,
+        root,
         &spec(changed, graph, &root.join("g.eg"), 1 << 30, 1),
         &StopAt::new(None),
     )
@@ -1079,10 +1089,11 @@ fn an_unused_kept_partial_graph_is_removed() {
 /// `building` runs again while the identifiers stay kept.
 #[test]
 fn a_damaged_section_of_the_kept_graph_makes_building_again() {
-    let root = dir("damaged-section");
+    let held = dir("damaged-section");
+    let root = held.path();
     let graph = GraphOptions::default();
     let at_checking = StopAt::new(Some(BuildPhase::Checking));
-    let (stopped, _) = run_on(Quick, &small(), graph, &root, (64 << 20, 1), &at_checking);
+    let (stopped, _) = run_on(Quick, &small(), graph, root, (64 << 20, 1), &at_checking);
     assert!(matches!(
         stopped,
         Err(WriteError::Build(BuildError::Stopped))
@@ -1101,7 +1112,7 @@ fn a_damaged_section_of_the_kept_graph_makes_building_again() {
         Quick,
         &small(),
         graph,
-        &root,
+        root,
         (64 << 20, 1),
         &StopAt::new(None),
     );
@@ -1113,7 +1124,7 @@ fn a_damaged_section_of_the_kept_graph_makes_building_again() {
         Quick,
         &small(),
         graph,
-        &dir("damaged-reference"),
+        dir("damaged-reference").path(),
         (64 << 20, 1),
         &StopAt::new(None),
     );
@@ -1124,10 +1135,11 @@ fn a_damaged_section_of_the_kept_graph_makes_building_again() {
 /// compressed input is copied keeps nothing.
 #[test]
 fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
-    let root = dir("stop-checks");
-    stopped_in_building(&root);
-    let before = names(&job_dir(&root));
-    let manifest = std::fs::read(job_dir(&root).join("manifest.json")).unwrap();
+    let held = dir("stop-checks");
+    let root = held.path();
+    stopped_in_building(root);
+    let before = names(&job_dir(root));
+    let manifest = std::fs::read(job_dir(root).join("manifest.json")).unwrap();
     let spec = spec(
         &small(),
         GraphOptions::default(),
@@ -1135,25 +1147,26 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
         1 << 30,
         1,
     );
-    let stopped = Job::open_in(Quick, &root, &spec, &StopAt::new(Some(BuildPhase::Reading)));
+    let stopped = Job::open_in(Quick, root, &spec, &StopAt::new(Some(BuildPhase::Reading)));
     let Err(JobError::Stopped(left)) = stopped else {
         panic!("{stopped:?}")
     };
     assert_eq!(left.kept, [BuildPhase::Reading, BuildPhase::Identifiers]);
-    assert_eq!(names(&job_dir(&root)), before);
+    assert_eq!(names(&job_dir(root)), before);
     assert_eq!(
-        std::fs::read(job_dir(&root).join("manifest.json")).unwrap(),
+        std::fs::read(job_dir(root).join("manifest.json")).unwrap(),
         manifest
     );
 
     // Stopped in `checking`: the partial graph is kept beside the scratch, whose bytes
     // are those of the files in it.
-    let root = dir("stop-checks-partial");
+    let held = dir("stop-checks-partial");
+    let root = held.path();
     let (stopped, _) = run_on(
         Quick,
         &small(),
         GraphOptions::default(),
-        &root,
+        root,
         (64 << 20, 1),
         &StopAt::new(Some(BuildPhase::Checking)),
     );
@@ -1165,7 +1178,7 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
         output: root.join("g.eg").display().to_string(),
         ..spec.clone()
     };
-    let stopped = Job::open_in(Quick, &root, &here, &StopAt::new(Some(BuildPhase::Reading)));
+    let stopped = Job::open_in(Quick, root, &here, &StopAt::new(Some(BuildPhase::Reading)));
     let Err(JobError::Stopped(left)) = stopped else {
         panic!("{stopped:?}")
     };
@@ -1175,20 +1188,22 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
         left.partial.as_deref().map(canonical),
         Some(canonical(&root.join("g.eg.partial")))
     );
-    let scratch: u64 = names(&job_dir(&root))
+    let scratch: u64 = names(&job_dir(root))
         .iter()
         .filter(|n| !["lock", "manifest.json"].contains(&n.as_str()))
-        .map(|n| std::fs::metadata(job_dir(&root).join(n)).unwrap().len())
+        .map(|n| std::fs::metadata(job_dir(root).join(n)).unwrap().len())
         .sum();
     assert!(scratch > 0);
     assert_eq!(left.bytes, scratch);
 
-    let root = dir("stop-copy");
+    let held = dir("stop-copy");
+
+    let root = held.path();
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     std::io::Write::write_all(&mut gz, &small()).unwrap();
     let packed = gz.finish().unwrap();
     let reader = TextReader::open(MemorySource::new(&packed[..]), &TextOptions::default()).unwrap();
-    let job = Job::open_in(Quick, &root, &spec, &StopAt::new(None)).unwrap();
+    let job = Job::open_in(Quick, root, &spec, &StopAt::new(None)).unwrap();
     let copied = job.plain(
         &reader,
         &TextOptions::default(),
@@ -1202,7 +1217,7 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
     let left = job.stop();
     assert!(left.kept.is_empty() && left.scratch.is_none());
     drop(job);
-    assert!(names(&root).is_empty(), "{:?}", names(&root));
+    assert!(names(root).is_empty(), "{:?}", names(root));
 }
 
 /// The close race: a run that ends removes its lock file while it holds it, then lets
@@ -1211,7 +1226,8 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
 #[cfg(unix)]
 #[test]
 fn a_lock_taken_on_a_removed_file_is_taken_again() {
-    let root = dir("lock-race");
+    let held = dir("lock-race");
+    let root = held.path();
     let path = root.join("lock");
     let ending = Disk.lock(&path, "a").unwrap().unwrap();
     // The arriving run opened the file before the ending run removed it.

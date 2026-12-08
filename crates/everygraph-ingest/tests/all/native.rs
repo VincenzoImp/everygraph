@@ -8,7 +8,7 @@
 use std::num::NonZeroUsize;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use everygraph_core::{Memory, MemorySource};
 use everygraph_format::container::{Input, Provenance};
@@ -19,29 +19,13 @@ use everygraph_ingest::build::{
 use everygraph_ingest::ids::Scratch;
 use everygraph_ingest::native::*;
 use everygraph_ingest::text::{ColumnSelector, TextOptions, TextReader};
+use everygraph_oracle::scratch::Dir;
 
-/// A directory of its own under the system's temporary directory, removed on drop.
-struct Dir(PathBuf);
+use crate::support::names;
 
-impl Dir {
-    fn new(name: &str) -> Self {
-        let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("eg-native-{name}-{pid}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a temporary directory");
-        Self(dir)
-    }
-
-    fn names(&self) -> Vec<std::ffi::OsString> {
-        let entries = std::fs::read_dir(&self.0).expect("the directory");
-        entries.map(|e| e.expect("an entry").file_name()).collect()
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// A directory of the test's own, removed on drop.
+fn dir(name: &str) -> Dir {
+    Dir::new(env!("CARGO_TARGET_TMPDIR"), &format!("native-{name}"))
 }
 
 fn spec(name: &str) -> Spec {
@@ -67,7 +51,7 @@ fn write_text(
     let source = MemorySource::new(text.as_bytes());
     let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
     let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-    let job = Job::open(&dir.0, &spec(text), &Silent).expect("a job");
+    let job = Job::open(dir.path(), &spec(text), &Silent).expect("a job");
     let memory = Memory::unlimited();
     let provenance = Provenance::default();
     write(
@@ -87,17 +71,17 @@ fn write_text(
 /// (`a_killed_ingest_leaves_no_damaged_graph` once failed so).
 #[test]
 fn a_scratch_file_left_by_a_stopped_run_is_skipped() {
-    let dir = Dir::new("stale-scratch");
+    let dir = dir("stale-scratch");
     let job = job_id(&["stale"]);
-    let left = dir.0.join(format!(".everygraph-{job}"));
+    let left = dir.path().join(format!(".everygraph-{job}"));
     std::fs::create_dir(&left).expect("the stopped run's directory");
     std::fs::write(left.join("00000000-ids"), b"stale").expect("its file");
-    let scratch = JobScratch::create(&dir.0, &job).expect("taken over");
+    let scratch = JobScratch::create(dir.path(), &job).expect("taken over");
     scratch
         .create("ids")
         .expect("a new file beside the stale one");
     drop(scratch);
-    assert!(dir.names().is_empty(), "{:?}", dir.names());
+    assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
 }
 
 #[test]
@@ -117,21 +101,27 @@ fn a_job_id_is_the_first_sixteen_hex_digits_of_its_fingerprint() {
     let id = job_id(&["a", "b"]);
     assert_eq!(id, format!("{:032x}", fingerprint(&["a", "b"]))[..16]);
     assert_eq!(id, "39797789ed4c7ea0");
-    assert_eq!(fingerprint(&["a", "b"]), 0x3979_7789_ed4c_7ea0_d5a0_6cd0_7812_5351);
+    assert_eq!(
+        fingerprint(&["a", "b"]),
+        0x3979_7789_ed4c_7ea0_d5a0_6cd0_7812_5351
+    );
     assert_ne!(id, job_id(&["ab"]));
     let mut s = spec("id");
     s.parameters.insert("weight".into(), "w".into());
     assert_eq!(s.job_id(), job_id(&["ingest", "id", "id", "weight=w"]));
-    assert_eq!(s.fingerprint(), fingerprint(&["ingest", "id", "id", "weight=w"]));
-    let dir = Dir::new("job-id");
-    let job = Job::open(&dir.0, &s, &Silent).expect("a job");
+    assert_eq!(
+        s.fingerprint(),
+        fingerprint(&["ingest", "id", "id", "weight=w"])
+    );
+    let dir = dir("job-id");
+    let job = Job::open(dir.path(), &s, &Silent).expect("a job");
     assert_eq!(job.id(), s.job_id());
 }
 
 #[test]
 fn a_file_appears_whole_and_the_scratch_goes() {
-    let dir = Dir::new("whole");
-    let out = dir.0.join("g.eg");
+    let dir = dir("whole");
+    let out = dir.path().join("g.eg");
     let (written, report, checked) =
         write_text("1 2\n2 3\n", &dir, Output::File(&out)).expect("a graph");
     let Written::File(_, bytes) = written else {
@@ -139,22 +129,26 @@ fn a_file_appears_whole_and_the_scratch_goes() {
     };
     assert_eq!(bytes, std::fs::metadata(&out).expect("the file").len());
     assert_eq!((report.nodes, report.edges, checked.nodes), (3, 2, 3));
-    assert_eq!(dir.names(), ["g.eg"], "no partial file and no scratch");
+    assert_eq!(
+        names(dir.path()),
+        ["g.eg"],
+        "no partial file and no scratch"
+    );
 }
 
 #[test]
 fn a_failed_build_leaves_nothing() {
-    let dir = Dir::new("failed");
-    let out = dir.0.join("g.eg");
+    let dir = dir("failed");
+    let out = dir.path().join("g.eg");
     let failed = write_text("1 2\n3\n", &dir, Output::File(&out));
     let refused = matches!(failed, Err(WriteError::Build(BuildError::Text(_))));
     assert!(refused, "{failed:?}");
-    assert!(dir.names().is_empty(), "{:?}", dir.names());
+    assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
 }
 
 #[test]
 fn a_graph_in_memory_is_checked_too() {
-    let dir = Dir::new("memory");
+    let dir = dir("memory");
     let (written, _, checked) = write_text("1 2\n", &dir, Output::Memory).expect("a graph");
     assert!(matches!(written, Written::Memory(b) if !b.is_empty()));
     assert_eq!(checked.nodes, 2);
@@ -181,8 +175,8 @@ fn the_provenance_finishes_once_the_last_section_is_written() {
         }
     }
 
-    let dir = Dir::new("finished");
-    let out = dir.0.join("g.eg");
+    let dir = dir("finished");
+    let out = dir.path().join("g.eg");
     for output in [Output::Memory, Output::File(&out)] {
         let reader = TextReader::open(
             MemorySource::new(&b"1 2\n2 3\n"[..]),
@@ -190,7 +184,7 @@ fn the_provenance_finishes_once_the_last_section_is_written() {
         )
         .expect("an edge list");
         let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-        let job = Job::open(&dir.0, &spec("finished"), &Silent).expect("a job");
+        let job = Job::open(dir.path(), &spec("finished"), &Silent).expect("a job");
         let built = Built::default();
         let provenance = Provenance {
             started: Some(0),
@@ -242,13 +236,13 @@ fn the_provenance_finishes_once_the_last_section_is_written() {
 
 #[test]
 fn a_withdrawn_graph_leaves_the_file_in_the_way_as_it_was() {
-    let dir = Dir::new("withdrawn");
-    let out = dir.0.join("g.eg");
+    let dir = dir("withdrawn");
+    let out = dir.path().join("g.eg");
     std::fs::write(&out, b"mine").expect("a file");
     let source = MemorySource::new(&b"1 2\n"[..]);
     let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
     let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-    let job = Job::open(&dir.0, &spec("w"), &Silent).expect("a job");
+    let job = Job::open(dir.path(), &spec("w"), &Silent).expect("a job");
     let memory = Memory::unlimited();
     let output = Output::File(&out);
     let provenance = Provenance::default();
@@ -270,7 +264,7 @@ fn a_withdrawn_graph_leaves_the_file_in_the_way_as_it_was() {
     let _ = job.fail(false);
     drop(job);
     assert_eq!(std::fs::read(&out).expect("the file"), b"mine");
-    assert_eq!(dir.names(), ["g.eg"]);
+    assert_eq!(names(dir.path()), ["g.eg"]);
 }
 
 /// What a path holds for a build: nothing only where there is no file, the same graph
@@ -278,8 +272,8 @@ fn a_withdrawn_graph_leaves_the_file_in_the_way_as_it_was() {
 /// build of the file read and the new build does not is another graph).
 #[test]
 fn only_a_missing_path_holds_nothing() {
-    let dir = Dir::new("held");
-    let input = dir.0.join("e.txt");
+    let dir = dir("held");
+    let input = dir.path().join("e.txt");
     let text = b"1 2 5\n";
     std::fs::write(&input, text).expect("an input");
     let (_, identity) = open_input(&input).expect("its identity");
@@ -296,19 +290,19 @@ fn only_a_missing_path_holds_nothing() {
     let plain = build::parameters(&GraphOptions::default(), &layout(&TextOptions::default()));
     let parameters = build::parameters(&GraphOptions::default(), &layout(&weighted));
     assert_eq!(
-        held(&dir.0.join("none.eg"), &identity, &parameters),
+        held(&dir.path().join("none.eg"), &identity, &parameters),
         Held::Nothing
     );
     assert_eq!(held(&input, &identity, &parameters), Held::NotOurs);
     assert_eq!(
-        held(&dir.0, &identity, &parameters),
+        held(dir.path(), &identity, &parameters),
         Held::NotOurs,
         "a directory"
     );
-    let out = dir.0.join("g.eg");
+    let out = dir.path().join("g.eg");
     let reader = TextReader::open(MemorySource::new(&text[..]), &weighted).expect("an edge list");
     let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-    let job = Job::open(&dir.0, &spec("h"), &Silent).expect("a job");
+    let job = Job::open(dir.path(), &spec("h"), &Silent).expect("a job");
     let provenance = Provenance {
         inputs: vec![identity.clone()],
         ..Provenance::default()
@@ -337,7 +331,7 @@ fn only_a_missing_path_holds_nothing() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let locked = dir.0.join("locked.eg");
+        let locked = dir.path().join("locked.eg");
         std::fs::write(&locked, b"mine").expect("a file");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("mode");
         let readable = std::fs::File::open(&locked).is_ok();
@@ -349,8 +343,8 @@ fn only_a_missing_path_holds_nothing() {
 
 #[test]
 fn the_identity_sees_a_change_of_the_same_size_and_time() {
-    let dir = Dir::new("identity");
-    let input = dir.0.join("e.txt");
+    let dir = dir("identity");
+    let input = dir.path().join("e.txt");
     std::fs::write(&input, b"1,2\n2,3\n").expect("an input");
     let (_, first) = open_input(&input).expect("its identity");
     let time = std::fs::metadata(&input)
@@ -369,7 +363,7 @@ fn the_identity_sees_a_change_of_the_same_size_and_time() {
     );
     assert_ne!(first.digest, second.digest);
     assert_eq!(
-        open_input(&dir.0.join(".").join("e.txt"))
+        open_input(&dir.path().join(".").join("e.txt"))
             .expect("again")
             .1
             .name,

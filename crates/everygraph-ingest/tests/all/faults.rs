@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use everygraph_core::Memory;
@@ -34,6 +34,7 @@ use everygraph_ingest::text::{TextOptions, TextReader};
 use everygraph_io::faults::{FaultPlan, Faults, Faulty, FaultyWriter, Op};
 use everygraph_io::{FileSource, MmapSource, ScratchFile};
 use everygraph_oracle::rng::SplitMix64;
+use everygraph_oracle::scratch::Dir;
 
 use crate::support;
 
@@ -192,14 +193,12 @@ fn path_of(error: &WriteError) -> String {
 
 #[test]
 fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trace() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("ingest-faults-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let held = Dir::new(env!("CARGO_TARGET_TMPDIR"), "ingest-faults");
+    let root = held.path();
     let output = root.join("g.eg");
     let text = edges();
     // The previous graph at the output, and the count of a clean run.
-    let (clean, faults) = build(&text, &root, &output, FaultPlan::NONE, true);
+    let (clean, faults) = build(&text, root, &output, FaultPlan::NONE, true);
     clean.unwrap();
     let ops = faults.ops();
     assert!(ops > 10, "the build used the scratch {ops} times");
@@ -217,7 +216,7 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
                 short_read,
                 ..FaultPlan::at(k)
             };
-            let (outcome, faults) = build(&text, &root, &output, plan, true);
+            let (outcome, faults) = build(&text, root, &output, plan, true);
             runs += 1;
             let op = faults.failed().expect("operation k was reached");
             if op == Op::Read && !short_read {
@@ -235,7 +234,7 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
                 Ok(()) => panic!("k = {k}: {op:?} failed and the build succeeded"),
             }
             assert_eq!(
-                names(&root),
+                names(root),
                 ["g.eg"],
                 "k = {k}: scratch or partial file left"
             );
@@ -258,7 +257,6 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
             paths.len()
         );
     }
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// A read of the scratch that fails, with an error or short, never ends the build in a
@@ -267,13 +265,11 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
 /// name the input.)
 #[test]
 fn a_failed_scratch_read_is_a_scratch_error() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("ingest-scratch-reads-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let held = Dir::new(env!("CARGO_TARGET_TMPDIR"), "ingest-scratch-reads");
+    let root = held.path();
     let output = root.join("g.eg");
     let text = edges();
-    let (clean, faults) = build(&text, &root, &output, FaultPlan::NONE, false);
+    let (clean, faults) = build(&text, root, &output, FaultPlan::NONE, false);
     clean.unwrap();
     let mut scratch = 0;
     for k in 0..faults.ops() {
@@ -282,7 +278,7 @@ fn a_failed_scratch_read_is_a_scratch_error() {
                 short_read,
                 ..FaultPlan::at(k)
             };
-            let (outcome, faults) = build(&text, &root, &output, plan, false);
+            let (outcome, faults) = build(&text, root, &output, plan, false);
             if faults.failed() != Some(Op::Read) {
                 break;
             }
@@ -305,7 +301,6 @@ fn a_failed_scratch_read_is_a_scratch_error() {
         }
     }
     assert!(scratch > 0, "no failed read ended in a scratch error");
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// A build refused at its cut (`docs/ux-contract.md` P-22) ends in a refusal for memory
@@ -332,13 +327,11 @@ fn a_build_refused_at_its_cut_leaves_no_trace() {
         }
     }
 
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("ingest-cut-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let held = Dir::new(env!("CARGO_TARGET_TMPDIR"), "ingest-cut");
+    let root = held.path();
     let output = root.join("g.eg");
     let text = edges();
-    let (clean, _) = build(&text, &root, &output, FaultPlan::NONE, false);
+    let (clean, _) = build(&text, root, &output, FaultPlan::NONE, false);
     clean.unwrap();
     let previous = std::fs::read(&output).unwrap();
     let reader = TextReader::open(
@@ -359,7 +352,7 @@ fn a_build_refused_at_its_cut_leaves_no_trace() {
         budget_bytes: 64 << 20,
         threads: 2,
     };
-    let job = Job::open_in(Disk, &root, &spec, &Silent).unwrap();
+    let job = Job::open_in(Disk, root, &spec, &Silent).unwrap();
     let ledger = Arc::new(Budget::new(64 << 20));
     let memory = Memory::from(Arc::clone(&ledger));
     let refuse = Refuse(0.into());
@@ -392,8 +385,7 @@ fn a_build_refused_at_its_cut_leaves_no_trace() {
     );
     let _ = job.fail(false);
     drop(job);
-    assert_eq!(names(&root), ["g.eg"], "scratch or partial file left");
+    assert_eq!(names(root), ["g.eg"], "scratch or partial file left");
     assert_eq!(std::fs::read(&output).unwrap(), previous);
     assert_eq!(ledger.used(), 0, "a reservation was kept");
-    std::fs::remove_dir_all(&root).unwrap();
 }
