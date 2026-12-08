@@ -238,9 +238,10 @@ impl<S: ByteSource + Sync> Graph<S> {
             });
         }
         let file = Container::open(source)?;
-        let provenance = file
-            .read_provenance(PROVENANCE)
-            .map_err(|e| corrupt(PROVENANCE, e))?;
+        let provenance = file.read_provenance(PROVENANCE).map_err(|e| match e {
+            ContainerError::Read(e) => OpenError::Read(e),
+            other => corrupt(PROVENANCE, other),
+        })?;
         let parameter = |key: &str| {
             provenance
                 .parameters

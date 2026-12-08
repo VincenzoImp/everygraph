@@ -568,13 +568,8 @@ fn every_failed_read_of_a_graph_is_an_error() {
     let mut failed = 0;
     for fail_from in 0.. {
         let source = Flaky::new(&bytes, fail_from, true);
-        // A failed read of the provenance is reported as a damaged provenance, with the
-        // system's sentence: the one read that is not `OpenError::Read`.
         let read = |e: &OpenError| {
-            let provenance =
-                matches!(e, OpenError::Corrupt { section: Some(s), .. } if s == PROVENANCE);
-            (matches!(e, OpenError::Read(_)) || provenance)
-                && e.to_string().contains("the disk is gone")
+            matches!(e, OpenError::Read(_)) && e.to_string().contains("the disk is gone")
         };
         let g = match Graph::open(source, &memory) {
             Ok(g) => g,
@@ -599,6 +594,12 @@ fn every_failed_read_of_a_graph_is_an_error() {
         }
         for e in parts.iter().filter_map(|p| p.as_ref().err()) {
             assert!(read(e), "{fail_from}: {e:?}");
+        }
+        if let Err(e) = dictionary {
+            assert!(
+                matches!(e, DictionaryError::Read(_)) && e.to_string().contains("the disk is gone"),
+                "{fail_from}: {e:?}"
+            );
         }
         failed += 1;
     }
