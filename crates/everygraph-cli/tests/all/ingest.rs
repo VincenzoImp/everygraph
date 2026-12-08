@@ -7,34 +7,13 @@
 #![forbid(unsafe_code)]
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 use everygraph_format::container::{Container, Kind};
 use everygraph_io::MmapSource;
 
-use crate::support;
-use support::schema;
-
-fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_everygraph"))
-        .current_dir(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .env_remove("EVERYGRAPH_MEMORY")
-        .output()
-        .unwrap()
-}
-
-/// A fresh directory for one test.
-fn dir(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("ingest")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use crate::support::{dir, run, schema, stderr};
 
 /// Rows with loops, repeats in both directions and a few hubs.
 fn edges(rows: u64) -> String {
@@ -78,13 +57,9 @@ fn only(dir: &Path, expected: &[&str]) {
     assert_eq!(names, expected);
 }
 
-fn stderr(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).into_owned()
-}
-
 #[test]
 fn ingest_writes_a_graph_and_says_so() {
-    let dir = dir("writes");
+    let dir = dir("ingest", "writes");
     std::fs::write(dir.join("edges.txt"), edges(2_000)).unwrap();
     let out = run(&dir, &["ingest", "edges.txt"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -176,7 +151,7 @@ fn ingest_writes_a_graph_and_says_so() {
 
 #[test]
 fn the_graph_does_not_depend_on_threads_or_the_budget() {
-    let dir = dir("threads");
+    let dir = dir("ingest", "threads");
     // More than three blocks of 4 MiB of text.
     let text = edges(1_400_000);
     assert!(text.len() > 3 * (4 << 20));
@@ -224,7 +199,7 @@ fn the_graph_does_not_depend_on_threads_or_the_budget() {
 
 #[test]
 fn a_budget_that_cannot_hold_the_build_is_refused_before_any_work() {
-    let dir = dir("refused");
+    let dir = dir("ingest", "refused");
     std::fs::write(dir.join("edges.txt"), edges(1_000)).unwrap();
     let out = run(&dir, &["ingest", "edges.txt", "--memory", "1MB", "--json"]);
     assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
@@ -246,7 +221,7 @@ fn a_budget_that_cannot_hold_the_build_is_refused_before_any_work() {
 /// at which the build completes, and nothing written.
 #[test]
 fn a_refused_build_offers_one_thread_and_that_way_completes() {
-    let dir = dir("one-thread");
+    let dir = dir("ingest", "one-thread");
     let text: String = (0..250_000_u64)
         .map(|i| format!("{i} {}\n", i + 1_000_000))
         .collect();
@@ -313,7 +288,7 @@ fn a_refused_build_offers_one_thread_and_that_way_completes() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_budget_above_the_machine_is_a_usage_error() {
-    let dir = dir("too-much");
+    let dir = dir("ingest", "too-much");
     std::fs::write(dir.join("edges.txt"), edges(10)).unwrap();
     let out = run(&dir, &["ingest", "edges.txt", "--memory", "900TB"]);
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
@@ -323,7 +298,7 @@ fn a_budget_above_the_machine_is_a_usage_error() {
 
 #[test]
 fn invalid_rows_are_refused_with_their_lines() {
-    let dir = dir("invalid");
+    let dir = dir("ingest", "invalid");
     std::fs::write(dir.join("edges.txt"), "1 2\n3\n4 5\n").unwrap();
     let out = run(&dir, &["ingest", "edges.txt"]);
     assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
@@ -341,7 +316,7 @@ fn invalid_rows_are_refused_with_their_lines() {
 /// (`docs/api-sketch.md` § 2.7, `docs/ux-contract.md` § 6.3).
 #[test]
 fn an_existing_file_is_replaced_only_when_asked() {
-    let dir = dir("exists");
+    let dir = dir("ingest", "exists");
     std::fs::write(dir.join("edges.txt"), edges(100)).unwrap();
     std::fs::write(dir.join("edges.eg"), "mine").unwrap();
     let out = run(&dir, &["ingest", "edges.txt"]);
@@ -400,7 +375,7 @@ fn an_existing_file_is_replaced_only_when_asked() {
 
 #[test]
 fn usage_errors_exit_with_two() {
-    let dir = dir("usage");
+    let dir = dir("ingest", "usage");
     for args in [
         &["ingest"][..],
         &["ingest", "a.txt", "--duplicates", "some"],
@@ -417,7 +392,7 @@ fn usage_errors_exit_with_two() {
 /// nothing is written.
 #[test]
 fn a_parquet_file_is_not_read_as_text() {
-    let dir = dir("parquet");
+    let dir = dir("ingest", "parquet");
     let mut bytes = b"PAR1".to_vec();
     bytes.extend_from_slice(&[0, 1, 2, 0xff, b'\n', 7, 8]);
     bytes.extend_from_slice(b"\n1 2\nPAR1");
@@ -445,7 +420,7 @@ fn a_parquet_file_is_not_read_as_text() {
 
 #[test]
 fn a_dry_run_prints_the_plan_and_writes_nothing() {
-    let dir = dir("dry-run");
+    let dir = dir("ingest", "dry-run");
     std::fs::write(dir.join("edges.txt"), edges(100)).unwrap();
     let out = run(&dir, &["ingest", "edges.txt", "--dry-run"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -557,7 +532,7 @@ fn a_dry_run_prints_the_plan_and_writes_nothing() {
 
 #[test]
 fn a_compressed_input_gives_the_same_graph() {
-    let dir = dir("gzip");
+    let dir = dir("ingest", "gzip");
     let text = edges(5_000);
     std::fs::write(dir.join("edges.txt"), &text).unwrap();
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -603,7 +578,7 @@ fn a_compressed_input_gives_the_same_graph() {
 #[cfg(unix)]
 #[test]
 fn a_killed_ingest_leaves_no_damaged_graph() {
-    let dir = dir("killed");
+    let dir = dir("ingest", "killed");
     std::fs::write(dir.join("edges.txt"), edges(150_000)).unwrap();
     let out = run(&dir, &["ingest", "edges.txt", "--out", "reference.eg"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -666,7 +641,7 @@ fn a_killed_ingest_leaves_no_damaged_graph() {
 #[test]
 fn an_interrupted_ingest_continues_to_the_same_graph() {
     use std::io::{BufRead, BufReader};
-    let dir = dir("interrupted");
+    let dir = dir("ingest", "interrupted");
     std::fs::write(dir.join("edges.txt"), edges(400_000)).unwrap();
     let out = run(&dir, &["ingest", "edges.txt", "--out", "reference.eg"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -825,7 +800,7 @@ fn an_interrupted_ingest_continues_to_the_same_graph() {
 #[cfg(unix)]
 #[test]
 fn a_changed_input_starts_again_and_says_so() {
-    let dir = dir("changed");
+    let dir = dir("ingest", "changed");
     let text = edges(400_000);
     std::fs::write(dir.join("edges.txt"), &text).unwrap();
     for _ in 0..5 {
@@ -879,7 +854,7 @@ fn a_changed_input_starts_again_and_says_so() {
 /// `everygraph verify --deep` finds it intact.
 #[test]
 fn a_graph_with_repeated_pairs_passes_the_deep_check() {
-    let dir = dir("repeated");
+    let dir = dir("ingest", "repeated");
     std::fs::write(dir.join("edges.csv"), "u,v\n1,2\n2,3\n1,2\n").unwrap();
     let out = run(&dir, &["ingest", "edges.csv"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -894,7 +869,7 @@ fn a_graph_with_repeated_pairs_passes_the_deep_check() {
 /// operations that would weigh the edges refuse.
 #[test]
 fn weight_and_time_columns_are_stored() {
-    let dir = dir("columns");
+    let dir = dir("ingest", "columns");
     let text = "from,to,amount,at\n1,2,0.5,2024-01-01T00:00:00Z\n2,3,1.5,10\n1,2,2.0,5\n";
     std::fs::write(dir.join("edges.csv"), text).unwrap();
     let args = [
@@ -948,7 +923,7 @@ fn weight_and_time_columns_are_stored() {
 /// any work, naming the clash, and no graph is written.
 #[test]
 fn a_weight_column_named_like_a_stored_one_is_refused() {
-    let dir = dir("clash");
+    let dir = dir("ingest", "clash");
     std::fs::write(dir.join("edges.csv"), "from,to,edges\n1,2,0.5\n2,3,1.5\n").unwrap();
     let args = [
         "ingest",
