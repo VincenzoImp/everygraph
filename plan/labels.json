@@ -33,6 +33,7 @@
  {"name": "size:L", "color": "ededed", "description": "2-3 weeks"},
  {"name": "size:XL", "color": "ededed", "description": "A month or more; split before starting"},
  {"name": "lab-evidence", "color": "5ebeff", "description": "Design backed by a graphlab measurement"},
+ {"name": "correctness", "color": "b60205", "description": "Holds a correctness finding: plan/next.py lists it first, and a release waits for it"},
  {"name": "later", "color": "cfd3d7", "description": "Frozen until its milestone's close writes the next wave"},
  {"name": "full-ci", "color": "b60205", "description": "Pull requests: run every CI job (CONTRIBUTING.md, CI)"}
 ]

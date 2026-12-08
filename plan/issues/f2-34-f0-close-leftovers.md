@@ -11,6 +11,6 @@ labels: type:infra, area:foundations, P2, risk:low, size:S
 - The whole-input text reader is not the product path, yet the text-reader spec times it.
 
 **Acceptance criteria**
-- [ ] Each item above is deleted, made crate-private for its tests, or given a product caller: no source outside its defining file names it except re-exports and docs, and the `KEPT` entries of `tools/unused_pub.py` go.
-- [ ] `tools/unused_pub.py` finds what it misses today: it counts `pub use` re-exports, doc links and uses inside the defining file as callers, so `ScratchPool`, `SpillLogs`, `zip_pieces`, `range_slices`, `verify_result`, `open_range` and `NUMERICS`/`LIBM_VERSION` pass though no other file uses them.
-- [ ] The text-reader spec times the product path.
+- Merged into {{#f2-99-close}}'s cleanup pass on 2026-12-08: the items still without a product caller
+- Merged into {{#f2-99-close}}: what `tools/unused_pub.py` misses
+- Merged into {{#f2-99-close}}: the text-reader spec on the product path

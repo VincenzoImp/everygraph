@@ -32,5 +32,7 @@ labels: type:feature, area:ingest, P0, risk:medium, size:L, lab-evidence
 - [ ] The `slow-gzip` warning of `docs/ux-contract.md` § 6.2 (worked example "slow gzip input") is printed when a gzip input is read on one core of several, with the faster way offered only when the disk has room; or it is retired, in the contract and its schema, if the parallel gzip arm above is adopted
 - [ ] Thread scaling of the product build: time and GB/s per phase at 1, 2, 4, 8 and 16 threads on orkut, in one harness run; each serial phase or page-fault cost it finds is fixed or filed (from m2-08)
 - [ ] An ingest's scratch estimate is never below what it writes (friendster: 27 GB planned, the plain copy alone 32.4 GB) and its output estimate is near the result (21 GB planned, 10.5 GB written; orkut 1.0 GB against 488 MB): the free-disk check depends on it (dogfood of the F1 close)
+- [ ] A compressed input is sampled before its plain copy (`Sample::of`), so its plan has `sampled` figures and `MODEL_COMPRESSION_RATIO` goes (`everygraph_host::build`, used by `crates/everygraph-py/src/read.rs`; review of PR #712); `Sample` says explicitly when it is a model's guess (from {{#f1-39-ingest-holds-what-it-plans}})
+- [ ] One thread on dense identifiers from 0 is 1.04 of the time before the containers (3.5 % more instructions; it was 1.45 on dev): remove the rest or record why (review of PR #775) (from {{#f1-39-ingest-holds-what-it-plans}})
 
 **Depends on** {{#m3-28-ingest-first-pass}}, {{#m2-06-parquet-reader}}

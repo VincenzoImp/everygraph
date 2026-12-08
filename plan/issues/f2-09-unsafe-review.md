@@ -14,7 +14,7 @@ labels: type:infra, area:engine, P2, risk:medium, size:S
 **Acceptance criteria**
 - [ ] CONTRIBUTING.md rule 3 gains the checklist (unwind, aliasing, initialization, bounds). The `// SAFETY:` line is already enforced (`Cargo.toml`: `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` at `deny`).
 - [ ] A property test per SIMD routine compares it with the scalar path; it runs on the x86-64, arm64 Linux, macOS arm64 runners and on wasm32 in Node.
-- [ ] Miri runs the tests of the modules with `unsafe` nightly.
+- [ ] Miri covers every module with `unsafe`: the tests of each run under `miri-core` (`tools/gate.sh full --miri`, long-run queue) or under `ci.yml`'s Miri on a push that changes `unsafe` code; a module that neither runs is added (the cadence is `docs/checks.md`'s, not nightly)
 - [ ] No code assumes a 4 KiB page where the system's page size matters: macOS arm64 and some Linux arm64 kernels use 16 KiB pages. Every use of a fixed 4096 (`SEGMENT_ALIGN`, the container's `BLOCK`, the Arrow column `PAGE`, `madvise` ranges, direct-I/O alignment, the written-pages count) is either a format constant independent of the page size, said so in its comment, or reads the page size from the system; a test on the macOS arm64 runner maps, advises and reads a file at offsets that are 4 KiB but not 16 KiB aligned (2026-12-06)
 
 **Depends on** {{#m0-02-ci}}, {{#f0-11-close}}

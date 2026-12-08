@@ -12,7 +12,7 @@ labels: type:experiment, area:engine, P2, risk:low, size:S
 **Design.** Keep the result exact; change only the representation. Lab arm in `everygraph-core`: today's accumulator against one per reduction block with a used-digit range, merged in the fixed block order.
 
 **Acceptance criteria**
-- [ ] Golden vectors of {{#m2-26-core-math}} pass unchanged on the four targets.
-- [ ] An interleaved A/B on PageRank (f64, orkut and Friendster, 16 threads) and on a micro-benchmark of the accumulator, recorded in the pull request; the arm lands only if it is faster on both.
+- Merged into {{#f2-05-kernel-gaps}}'s PageRank arm on 2026-12-08: the golden vectors of {{#m2-26-core-math}} unchanged
+- Merged into {{#f2-05-kernel-gaps}}: the interleaved A/B of one `ExactSum` per block with a used-digit range
 
 **Depends on** {{#m2-26-core-math}}

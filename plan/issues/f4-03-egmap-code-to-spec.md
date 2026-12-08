@@ -1,7 +1,7 @@
 ---
 title: .egmap reader and writer brought to the spec text: unknown codes, map order, second-level tables, the 16 KiB head
 milestone: F4 · The map
-labels: type:feature, area:map, P0, risk:medium, size:M
+labels: type:feature, area:map, P0, risk:medium, size:M, later
 ---
 **Goal.** The Rust writer and reader of `.egmap` (`crates/everygraph-map/src/egmap/`) and the independent Python reader (`tools/egmap.py`) implement the text of `docs/spec/egmap.md` as it stands after the review, before the layout and the tile builder write files with them. The decisions that still wait on a measurement or a choice stay in {{#f4-01-egmap-freeze}}.
 

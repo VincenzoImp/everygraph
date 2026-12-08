@@ -7,20 +7,22 @@ Tracking issue for milestone F2 (`docs/research/review-2026-12/REPORT.md` § 9.1
 
 **Goal.** Every 0.1 kernel runs inside any feasible budget, on any machine, with the same bits, and uses the budget smoothly. Out of core, the engine reads in the read mode the plan chooses for each run (direct or buffered, {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}), runs frontier kernels by active-list reads chosen per level by bytes ({{#f2-15-frontier-out-of-core}}), and with direct reads fills the leftover budget with resident data unless the rates measured during the run show it gains nothing ({{#f2-14-planner-adaptation}}). Every kernel that exists reaches the command line and Python. Each kernel has a recorded like-for-like comparison with the best known implementation. F2 ends with an unfrozen pre-release of the engine, the command line and Python ({{#f2-98-pre-release}}).
 
-**Starts when** F1 has the registry, the sealed source with read modes, the per-node array and planner v2 ({{#f1-01-engine-registry}}, {{#f1-03-node-array}}, {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}). Issues with no F1 dependency may start earlier where their files do not overlap F0 or F1 work: the oracle's certificates ({{#m3-16-metamorphic-oracle}}) are in the first ready set.
+**Starts when** F1 closes ({{#f1-12-close}}); F1's registry, sealed source, per-node array and planner v2 are built ({{#f1-01-engine-registry}}, {{#f1-03-node-array}}, {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}).
 
 **Issues**
-- Reads and residency, in this order (one owner of the compressed stream at a time): {{#f2-16-result-hints}}, {{#f2-11-pass-counts}}, {{#f1-13-ledger-reclaim}}, {{#f2-01-read-mode-residency}}, {{#f2-14-planner-adaptation}}, {{#f2-02-directed-streams}}, {{#m7-11-stream-list-part}}
-- Frontier kernels out of core: {{#f2-04-bfs-parents}}, {{#f2-40-frontier-per-level-cost}}, {{#f2-15-frontier-out-of-core}}, {{#f2-03-streamed-kcore}}
-- Kernels: {{#m3-08-triangles}}, {{#m4-09-label-propagation}}, {{#f2-05-kernel-gaps}}
-- Exposure: {{#f2-07-expose-kernels}}, {{#f2-39-one-declaration-per-operation}}, {{#f2-44-progress-and-stop-checks}} (progress and stops in every phase)
-- Memory guarantee: {{#m3-10-no-oom-ci}}, {{#f2-21-cgroup-monitor}}, {{#f2-12-dictionary-untracked-heap}}, {{#f2-13-small-untracked-slopes}}, {{#m3-28-ingest-first-pass}}, {{#m3-32-kernel-memory-bounds}}, {{#m3-30-thrashing-refusal}}
-- Identical results and correct results: {{#m3-11-determinism-ci}}, {{#m3-16-metamorphic-oracle}}, {{#f2-10-exactsum-cost}}
-- Measurement: {{#m3-12-perf-tracking}}, {{#m3-33-harness-iteration-level}}, {{#m7-08-query-performance}}, {{#f2-18-matrix-extensions}}, {{#f2-42-planner-evidence}}, {{#f2-45-bvgraph-import}} (the LAW web graphs for the matrix)
-- Ingest: {{#f2-41-dictionary-leftovers}}, {{#f2-06-ingest-product}} (P0: the `.eg` freeze waits for its measurement)
+- First, the correctness findings of the F1 close (`correctness`, listed first by `plan/next.py`): {{#f2-13-small-untracked-slopes}} (the streamed window's memory), {{#f2-48-reports-say-what-ran}} (the matrix's fixes and the macOS memory figure), {{#f2-49-refusal-words}} (the figures a refusal prints)
+- Reads and residency, in this order (one owner of the compressed stream at a time): {{#f2-11-pass-counts}}, {{#f1-13-ledger-reclaim}}, {{#f2-01-read-mode-residency}}, {{#f2-14-planner-adaptation}}, {{#f2-02-directed-streams}}, {{#m7-11-stream-list-part}}, {{#f2-31-read-advice}}
+- Frontier kernels out of core: {{#f2-15-frontier-out-of-core}}, {{#f2-03-streamed-kcore}}, {{#f2-40-frontier-per-level-cost}}
+- Kernels: {{#m4-09-label-propagation}}, {{#f2-05-kernel-gaps}}, {{#f2-54-connectivity-gaps}}
+- Exposure: {{#f2-30-representations-by-declaration}}, {{#f2-39-one-declaration-per-operation}}, {{#f2-07-expose-kernels}}, {{#f2-56-queries-and-views-exposed}}, {{#f2-44-progress-and-stop-checks}} (progress and stops in every phase), {{#f2-53-dogfood-friction}}
+- Memory guarantee: {{#m3-10-no-oom-ci}}, {{#f2-21-cgroup-monitor}}, {{#m3-32-kernel-memory-bounds}}, {{#f2-51-bounds-audited}}, {{#m3-30-thrashing-refusal}}, {{#f2-36-written-pages-leftovers}}, {{#f2-35-node-array-one-allocation}}
+- Identical results and correct results: {{#m3-11-determinism-ci}}, {{#f2-17-relations-at-scale}}
+- Measurement: {{#f2-42-planner-evidence}}, {{#f2-50-representation-measurements}}, {{#f2-18-matrix-extensions}}, {{#f2-45-bvgraph-import}} (the LAW web graphs for the matrix), {{#m7-08-query-performance}}
+- Ingest, in this order: {{#f2-41-dictionary-leftovers}}, {{#f2-52-ingest-buffers-reserved}}, {{#m2-06-parquet-reader}}, {{#f2-06-ingest-product}} (P0: the `.eg` freeze waits for its measurement); beside them {{#f2-47-identifier-sketch-per-bin}}, {{#f2-43-parquet-arrow-rest}}, {{#f2-55-property-columns-round-trip}}, {{#f2-37-signed-ids-leftovers}}, {{#m2-14-verify}}, {{#f1-30-ids-mutation-audit}} (after the ingest code settles)
 - Packages and the pre-release: {{#m6-02-wheels}}, {{#f2-98-pre-release}}
-- Process: {{#f2-46-process-register-and-status}}
-- Hygiene: {{#f2-08-supply-chain}}, {{#f2-09-unsafe-review}}, {{#m3-21-flaky-heap-test}}, {{#m2-29-fault-injection-io}}, {{#m2-30-fuzz-ci}}, {{#f2-35-node-array-one-allocation}}
+- Process and design: {{#f2-46-process-register-and-status}}, {{#f2-26-architecture-review}}
+- Hygiene: {{#f2-09-unsafe-review}}
+- Merged on 2026-12-08, each file says where its scope went: {{#f2-10-exactsum-cost}}, {{#f2-16-result-hints}}, {{#f2-19-prefix-decode-pieces}}, {{#f2-23-dictionary-read-errors}}, {{#f2-34-f0-close-leftovers}}, {{#f2-38-verify-hash-buffers-reserved}}; and F1's leftovers {{#f1-25-cli-python-shared-pieces}}, {{#f1-33-nightly-no-oom-green}}, {{#f1-36-planner-v2-leftovers}}, {{#f1-37-explain-preview-gaps}}, {{#f1-39-ingest-holds-what-it-plans}}
 - Close: {{#f2-99-close}}
 
 **Exit criteria.** No numeric bars (REPORT § 8.2).

@@ -16,4 +16,4 @@ labels: type:feature, area:python, P1, risk:low, size:S, later
 - [ ] An ego network (2 hops, `limit=10_000` nodes) of a node in Friendster becomes a NetworkX graph with its properties and original ids; the time is recorded against `networkx.ego_graph` on the same subgraph.
 - [ ] Size guards refuse or sample a neighbourhood that explodes, and say which.
 
-**Depends on** {{#m6-05-import-export}}, {{#f5-01-python-core}}, {{#f2-07-expose-kernels}}, {{#m5-01-layout}}
+**Depends on** {{#m6-05-import-export}}, {{#f5-01-python-core}}, {{#f2-56-queries-and-views-exposed}}, {{#m5-01-layout}}

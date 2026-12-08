@@ -1,7 +1,7 @@
 ---
 title: Per-community summary statistics of node properties, for map labels
 milestone: F4 · The map
-labels: type:feature, area:community, P0, risk:low, size:M
+labels: type:feature, area:community, P0, risk:low, size:M, later
 ---
 **Why.** A map label names a region by what is in it: the most common categories of its nodes and its most central nodes. {{#m4-06-hierarchy-artifact}} stores the exact counts of every community at every level, but not these summaries. The build stores the property columns they read ({{#m2-34-build-columns}}).
 
