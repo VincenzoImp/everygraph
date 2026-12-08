@@ -53,8 +53,8 @@
 //! The budget bounds the process's anonymous memory, not only the ledger
 //! (`design/DECISIONS.md`, "The memory promise covers the process"). A general
 //! allocator keeps blocks that were freed, so the process can hold more than the
-//! ledger says: glibc kept 1.2–2.3× the budget in the dictionary builds of PR #158 and
-//! PR #203 (exploratory runs). So the buffers that [`SegVec`](crate::SegVec) and
+//! ledger says: glibc kept more than the budget in the dictionary builds
+//! (`docs/FINDINGS.md`, "Memory and native I/O"). So the buffers that [`SegVec`](crate::SegVec) and
 //! [`ScratchPool`](crate::ScratchPool) allocate come from the accountant's [`Pages`]: an
 //! allocator that a native build points at `everygraph_io::PAGES`, which maps every
 //! large block on its own and unmaps it when the block is freed. The core makes no

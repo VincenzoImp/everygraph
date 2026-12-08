@@ -846,7 +846,7 @@ impl<T: Copy> Index<usize> for SegVec<T> {
     fn index(&self, index: usize) -> &T {
         // The first segment is checked on its own: in a loop the compiler keeps its
         // address in a register, and an array of one segment then costs what a slice
-        // costs (issue #31).
+        // costs.
         if let Some(first) = self.segments.first() {
             if index < first.len() {
                 return &first[index];

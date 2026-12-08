@@ -42,8 +42,8 @@ use crate::pages::{self, REMAP, mapped, sys};
 /// hash set of std, the columns of a piece of text. glibc raises its mmap and trim
 /// thresholds each time such a block is freed (mallopt(3)), and each thread's heap then
 /// keeps what it frees below them, outside every ledger: a directed ingest on 16 threads
-/// held 64 MiB in its thread heaps and was OOM-killed at a budget it fits (exploratory,
-/// PR #576). This allocator gives glibc no large block of the Rust code it serves. In
+/// held its thread heaps outside every ledger and was killed at a budget it fits
+/// (`docs/FINDINGS.md`, "Memory and native I/O"). This allocator gives glibc no large block of the Rust code it serves. In
 /// the command line, which has no other code, no threshold then moves. In a Python
 /// process the host's own code (the interpreter and its libraries) still frees large
 /// glibc blocks and raises the thresholds for the whole process; glibc may then keep the
@@ -157,9 +157,8 @@ fn signed(size: usize) -> i64 {
 // change by allocate, copy, free. Counting touches no block and allocates nothing. No
 // method unwinds.
 //
-// Not inlined: they are called from every allocation site. Inlined, they made the
-// Python extension 2.0 MB larger than with the system allocator; called, 0.2 MB
-// (stripped, exploratory, #582).
+// Not inlined: they are called from every allocation site, and inlined they made the
+// Python extension ten times larger than called (`docs/FINDINGS.md`, "Memory and native I/O").
 unsafe impl GlobalAlloc for Heap {
     #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {

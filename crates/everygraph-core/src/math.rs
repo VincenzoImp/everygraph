@@ -30,16 +30,15 @@
 //!   Where two values can be equal up to the sign of zero, or NaN, compare with
 //!   `total_cmp`: `f64::max` may return either input.
 //!
-//! What a result was computed with goes into its provenance: [`NUMERICS`] and
-//! [`LIBM_VERSION`], as the parameters `numerics` and `libm`
-//! (`docs/spec/eg-container.md` § 6).
+//! [`NUMERICS`] and [`LIBM_VERSION`] are the values of the provenance parameters
+//! `numerics` and `libm` (`docs/spec/eg-container.md` § 6). No writer records them.
 
 /// The version of the rule list of `docs/research/sota-numerics.md` § 4 that the
-/// engine follows. Written into provenance as the parameter `numerics`.
+/// engine follows: the provenance parameter `numerics`.
 pub const NUMERICS: u32 = 1;
 
 /// The version of the `libm` crate behind the functions of this module, pinned with
-/// `=` in `Cargo.toml`. Written into provenance as the parameter `libm`.
+/// `=` in `Cargo.toml`: the provenance parameter `libm`.
 pub const LIBM_VERSION: &str = "0.2.16";
 
 /// The NaN every result stores: quiet, positive, no payload (`docs/spec/eg-container.md` § 2).

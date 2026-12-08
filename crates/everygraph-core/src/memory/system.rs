@@ -8,9 +8,8 @@ use std::io;
 use super::reserve;
 
 /// The most of the memory a process may use that its default budget takes: four fifths,
-/// the default of `DuckDB`'s `memory_limit`. A placeholder until the validation matrix
-/// (#525, `f2-18-matrix-extensions`) finds that no cell runs out of memory at the
-/// default (ADR 0030, P-11).
+/// the default of `DuckDB`'s `memory_limit` (P-11). The validation matrix has not yet
+/// checked it on every cell (ADR 0030).
 const SHARE: (u64, u64) = (4, 5);
 
 /// What the operating system states about memory, as read by a [`MemoryProbe`].
@@ -104,8 +103,8 @@ impl SystemMemory {
     pub fn default_budget(&self, threads: usize) -> u64 {
         let share = u128::from(self.total()) * u128::from(SHARE.0) / u128::from(SHARE.1);
         let share = u64::try_from(share).unwrap_or(u64::MAX);
-        // Taking the reserve off what is available is a placeholder until the validation
-        // matrix (#525) finds that the rest leaves the other processes enough.
+        // The reserve is taken off what is available, so that the other processes keep
+        // what they hold; the validation matrix has not yet checked that it is enough.
         share.min(self.available().saturating_sub(reserve(threads, 0, 0)))
     }
 }

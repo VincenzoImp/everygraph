@@ -23,8 +23,7 @@
 //! integer ([`trim_heap`]).
 //!
 //! Miri test: none possible. Miri cannot run foreign calls or map files, nor model the
-//! real hazard of a map, a writer outside the process (accepted in the review of PR
-//! #151). The crate's tests reach every block natively instead: `tests/all/conformance.rs`
+//! real hazard of a map, a writer outside the process. The crate's tests reach every block natively instead: `tests/all/conformance.rs`
 //! (and that `fallocate` allocated the blocks on Linux); `tests/written.rs`
 //! (`sync_file_range`); `sys::tests::cached_bytes_follow_the_page_cache` (`cachestat`
 //! and `mincore` against a read and `POSIX_FADV_DONTNEED`);

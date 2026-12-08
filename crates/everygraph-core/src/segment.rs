@@ -10,8 +10,8 @@
 //!
 //! Segment boundaries depend only on the length and the size passed in, never on the
 //! machine, like the chunks of [`par`](crate::par). A parallel scan gives each worker
-//! its own reader and distributes segment indices; the lab's direct reader used 8 MiB
-//! per worker ([`DEFAULT_SEGMENT_SIZE`]).
+//! its own reader and distributes segment indices, of [`DEFAULT_SEGMENT_SIZE`] by
+//! default.
 
 use std::alloc::{Allocator, Global};
 use std::collections::TryReserveError;
@@ -24,7 +24,7 @@ use crate::{ByteSource, ReadError};
 /// I/O requires on them.
 pub const SEGMENT_ALIGN: usize = crate::PAGE;
 
-/// The segment size the lab's direct reader used per worker: 8 MiB.
+/// The segment of one worker of a scan: 8 MiB.
 pub const DEFAULT_SEGMENT_SIZE: u64 = 8 << 20;
 
 const ALIGN: u64 = SEGMENT_ALIGN as u64;

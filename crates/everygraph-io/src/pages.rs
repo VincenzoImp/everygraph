@@ -4,9 +4,8 @@
 //!
 //! A general allocator keeps blocks that were freed and hands them out again. glibc does
 //! that for every block below its mmap threshold, which starts at 128 KiB and rises
-//! after each free of a mapped block, up to 32 MiB (mallopt(3)). In the dictionary
-//! builds of PR #158 and PR #203 the process held 1.2–2.3× the budget while the ledger
-//! stayed within it (exploratory runs). Here a large block is mapped on its own, so what
+//! after each free of a mapped block, up to 32 MiB (mallopt(3)), and a process then
+//! holds more than its ledger (`docs/FINDINGS.md`, "Memory and native I/O"). Here a large block is mapped on its own, so what
 //! the process keeps of freed blocks is a choice this module makes and a ledger can see.
 //! Smaller blocks go to the global allocator; glibc maps none of them, so the blocks that
 //! come through here never raise its threshold. Blocks that other code takes from the
@@ -15,10 +14,8 @@
 //!
 //! **Freed blocks are kept for reuse** (`Kept`), at most [`KEPT_BLOCKS`] of them. A
 //! kernel called again, or one that makes and drops its arrays at every level, then gets
-//! pages that are already faulted in. Unmapping every freed block made `wcc` called 9
-//! times on orkut 1.10× slower than with glibc's reuse, and Leiden on roadNet-CA 1.08×
-//! slower, with 116,155 minor page faults against 18,225 (exploratory A/B, PR #527 and
-//! the review of PR #536). A request takes the smallest kept block that holds it, and
+//! pages that are already faulted in: unmapping every freed block made kernels called
+//! again slower, with several times the minor page faults (`docs/FINDINGS.md`, "Memory and native I/O"). A request takes the smallest kept block that holds it, and
 //! the tail it does not need is unmapped. A root [`Budget`](everygraph_core::Budget)
 //! counts the kept bytes as held: after every reservation made in it, by itself or by a
 //! budget inside it (a call's claim included), it has blocks given back until the ledger
@@ -66,8 +63,7 @@ use crate::written;
 
 /// Blocks of this size or more are mapped on their own: 128 KiB, glibc's own mmap
 /// threshold before it rises. At 1 MiB the blocks between the two stayed in glibc's
-/// arenas, and the 500 M-key dictionary build held 1.08–1.10× its ledger against 0.95×
-/// at 128 KiB (exploratory A/B, PR #219).
+/// arenas, and a dictionary build held more than its ledger (`docs/FINDINGS.md`, "Memory and native I/O").
 pub const LARGE_BLOCK: usize = 128 << 10;
 
 /// Freed blocks kept for reuse, at most. A kernel makes a few dozen per-node arrays and
