@@ -71,7 +71,8 @@ operation adds an arm to a central `match`.
 - The framework (#44) runs PageRank, WCC and BFS written once, byte-identical over every
   source, compiled to wasm32 with native-identical output. Its cost against the
   `79446ebc88b2:lab/b1-core` kernels is in "Measured" below. A kernel is compared with the best known
-  implementation, not with our lab (CLAUDE.md § 6, quality gates).
+  implementation, not with our lab (`CONTRIBUTING.md`, "A kernel or a format is done only
+  with").
 - The F0 rework (`docs/research/review-2026-12/REPORT.md` § 6.13) seals the trait,
   reduces the sources to three, and replaces the four frontier loops with the frontier
   primitive.

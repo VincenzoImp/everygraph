@@ -4,7 +4,7 @@ Issues and pull requests are welcome. In short:
 
 1. Before larger work, find the issue for it or open one. The planned work is a set of
    issue files under `plan/issues/`, published as GitHub issues.
-2. One pull request per issue. Run `tools/gate.sh` ("Checks") before you push.
+2. One pull request per issue. Run `tools/gate.sh fast` before you push ("Checks").
 
 What the project asks of every change:
 
@@ -13,47 +13,45 @@ What the project asks of every change:
   numbers").
 - **The simplest code that serves a needed feature.** Nothing unused, nothing duplicated,
   no old path left beside its replacement. A large refactor or a rename is welcome when
-  the result is clearer.
-- **Production practice first, papers second,** as the source of a design.
+  the result is clearer. Complexity comes in only with a measured benefit, and a useful
+  feature is never cut to make the code simpler.
+- **Production practice first, papers second,** as the source of a design (DuckDB, Spark,
+  Neo4j GDS, Polars, …).
 - **Few strong tests,** on small graphs of several families: property, oracle and
   metamorphic tests rather than many hand-written cases.
 - **Only the present.** Code comments and documents describe what is; git history is the
   archive.
 
-This file holds the coding rules of the Rust workspace and the rules of CI. How each rule
-is checked is in [docs/checks.md](docs/checks.md). How work is planned, reviewed and
-merged is in [CLAUDE.md](CLAUDE.md) and [docs/WORKER.md](docs/WORKER.md); why the engine
+This file holds the coding and test rules of the Rust workspace and the rules of CI. Which
+check runs when, and how each rule is checked, is in [docs/checks.md](docs/checks.md). How
+work is planned, reviewed and merged is in [CLAUDE.md](CLAUDE.md) and
+[docs/WORKER.md](docs/WORKER.md); why the engine
 is shaped this way is in [docs/DESIGN.md](docs/DESIGN.md). Licensing, review, the code of
 conduct and the security policy are in the last section, "Licensing and review".
 
 ## Checks
 
-Every pull request passes `tools/gate.sh` on current stable Rust. It is the one list of
-the local checks, and each step names the CI job it runs:
+`tools/gate.sh` is the one list of the Linux checks, on current stable Rust; each step
+names the CI job that runs it, and hosted CI runs its steps with `--only`:
 
 ```sh
 tools/gate.sh fast            # fmt, the lint job, the Windows-target clippy, the nested crates
+tools/gate.sh changed         # the tests of the changed packages and of those that depend on them
 tools/gate.sh merge           # fast, tests, doctests, golden transcripts, Python checks
-tools/gate.sh full            # merge and every other Linux x86_64 check of ci-ok and of docs.yml
+tools/gate.sh full            # merge and every other Linux x86_64 check of ci.yml and docs.yml
 tools/gate.sh merge --oracle  # and the correctness oracle (also with full)
 tools/gate.sh full --miri     # and the Miri and ThreadSanitizer runs, on the pinned nightly
 tools/gate.sh list            # each step: its tier, its CI job, its command
 ```
 
 Run `fast` before every push (`git config core.hooksPath tools/hooks` makes the `pre-push`
-hook run it). `tools/merge.sh` runs `merge` once, on the merge result of a batch, with
-`--oracle` when the batch changes a crate, under a hard memory limit
-(`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`); hosted CI runs every
-job of `full` on each push to `dev`. Steps of different CI jobs run at once, and the steps
-that use every core run one at a time on the host; the output keeps the order of the list
-(the header of `tools/gate.sh`). Hosted CI runs the steps of `full` with `--only`, so the
-gate is the one list of the Linux checks. GitHub alone runs macOS, Windows and
-Linux aarch64; the no-OOM nightly sizes run on this host in the long-run queue
-(`CLAUDE.md` § 4) and on GitHub's schedule. Offline, `cargo deny check bans licenses
-sources` skips the advisories. Why the
-clippy runs, Miri and the pinned nightly are set up as they are: `docs/checks.md`, "The
-local gate". Moving the nightly pin (`tools/nightly-toolchain`) is a pull request of its
-own.
+hook run it) and run a gate under a hard memory limit
+(`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`). Which check runs at
+each phase (a push, a pull request, a merge, the long-run queue, GitHub, a milestone
+close, a release) is in `docs/checks.md`, "When each check runs"; why the clippy runs,
+Miri and the pinned nightly are set up as they are is in its "The local gate". Offline,
+`cargo deny check bans licenses sources` skips the advisories. Moving the nightly pin
+(`tools/nightly-toolchain`) is a pull request of its own.
 
 ### Tests
 
@@ -81,7 +79,7 @@ own.
 
 ### Fuzzing
 
-Code that parses bytes has a fuzz target (`docs/WORKER.md` § 3) in a `fuzz/`
+Code that parses bytes has a fuzz target ("Clean code and honest numbers") in a `fuzz/`
 package of its crate, with its corpus committed under `fuzz/corpus/TARGET`. A crash leaves
 its input under `fuzz/artifacts/TARGET`; the fix commits it to the corpus. Code that
 writes has a fault-injection sweep (`everygraph_io::faults`). The commands, the bounds of
@@ -91,33 +89,31 @@ each run and the checks around the targets are in `docs/checks.md`, "Fuzzing".
 
 **A mutation score is never presented as a correctness argument.** It measures how
 strongly the tests react to small changes; the oracle and its metamorphic relations catch
-the faults no mutant couples to. The nightly run mutates the lines `dev` changed; every
-mutant of each product crate runs in the long-run queue and at each milestone close, and its report lists the
-missed mutants per crate, each killed by a new test or explained. Capacity arithmetic is
-mutated: a survivor that makes a reservation smaller than what it covers is a test gap.
-The heap tests a crate's mutants meet compare the ledger with the counting allocator of
-`everygraph-memtest`, included by `#[path]`: `everygraph-format`'s `tests/heap.rs`,
-`everygraph-ingest`'s `tests/heap_peak.rs` and `everygraph-community`'s `tests/heap.rs`.
-Arid code is excluded by a pattern with its reason in `.cargo/mutants.toml`, never by
-`#[mutants::skip]` in product code. The commands (`tools/mutants.sh`), the pinned version
-and the details are in `docs/checks.md`, "Mutation testing".
+the faults no mutant couples to. Each missed mutant is killed by a new test or explained.
+Capacity arithmetic is mutated: a survivor that makes a reservation smaller than what it
+covers is a test gap. Arid code is excluded by a pattern with its reason in
+`.cargo/mutants.toml`, never by `#[mutants::skip]` in product code. The commands
+(`tools/mutants.sh`), when each run happens, the heap tests that kill capacity mutants
+and the pinned version are in `docs/checks.md`, "Mutation testing".
 
 ## CI
 
 GitHub Actions, the workflows under `.github/workflows/`, on GitHub-hosted runners only.
-A pull request gets no hosted run (one branch alone: `gh workflow run ci.yml --ref <branch>`);
-a push to a pull request starts only `docs.yml`. The workflows follow these rules:
+When each workflow runs is in `docs/checks.md`, "When each check runs". The workflows
+follow these rules:
 
 1. One cheap gate, `lint` (at most 3 minutes), that every other job needs, the other
    platforms included.
 2. One job per concern. Its name says the concern in a few words. A rerun repeats only
    that job.
-3. Build once (`cargo nextest archive`, in two halves), test in partitions
-   (`--partition hash:k/2`), and the tests of a minute or more in a job of their own.
+3. A Linux check is a step of `tools/gate.sh`, and a Linux job runs a lane of it
+   (`tools/gate.sh full --only LANE`), so a failure is reproduced locally with the same
+   command.
 4. Time limits come from measurement: the 99th percentile × 1.5, rounded up, and at
    least 10 minutes until the job has 20 measured runs. A job that reaches its limit is
    a defect to fix.
-5. Tiers. A push to `dev` runs every job; nightly adds the exhaustive checks.
+5. A check runs in the cheapest phase that still finds its defects soon. A new job needs
+   a kind of defect that was seen and that no phase catches today.
 6. A test runs where its property can differ. Platform-neutral computation runs on Linux
    only. Miri runs only the tests that reach `unsafe` code ("`unsafe`" below).
 7. Steps that use the network are separate steps, retried once.
@@ -126,7 +122,7 @@ a push to a pull request starts only `docs.yml`. The workflows follow these rule
 9. Nothing but Rust build output goes under `target/`.
 10. One aggregate job, `ci-ok`.
 
-A failed scheduled run opens an issue; close it with the fix. Third-party actions are
+A failed run on `dev` or on a schedule opens an issue; close it with the fix. Third-party actions are
 pinned to a commit, with the version in a comment; workflows get `contents: read` and
 nothing else unless a job needs more. The `issue` job, the caches, the permissions, the
 checks of the checks and the wasm32 builds are in `docs/checks.md`, "CI".
@@ -145,15 +141,30 @@ its reason in a comment beside it.
 (`cargo machete` reports nothing; `tools/gate.sh` and the `lint` job of CI run it), no
 public item whose only caller is a test, no second copy of a helper (move it to the crate
 both callers depend on), no old implementation beside its replacement, and no branch,
-scratch directory or prototype once the product has the feature. There is no line limit: the
-question is whether each piece serves a needed feature in its simplest form.
+scratch directory or prototype once the product has the feature. Each crate states what
+it owns in its crate docs. A `lab/` prototype is frozen once its production counterpart
+lands, and deleted once no document cites it and no benchmark runs it. The repository
+names no host path: tools and documents use the variables of `.env.local.example`
+(`tools/check_host_paths.py`). There is no line
+limit: the question is whether each piece serves a needed feature in its simplest form.
 
 **Tests.** A test earns its place by the faults it would catch (`docs/WORKER.md` § 5).
 Prefer a property, an oracle comparison or a metamorphic relation, run on small graphs of
 several families (a path, a star, a grid, a random and a skewed graph, with duplicates,
-self-loops and isolated nodes). A test that no mutant can make fail is rewritten or
-removed. Tests of public behaviour go in the crate's `tests/` directory; a source file
-holds only a short `#[cfg(test)] mod tests` for private helpers; shared helpers live once.
+self-loops and isolated nodes). Mutation testing makes tests stronger, not more numerous:
+a test that no mutant can make fail is rewritten or removed. A writer's tests open its own
+output with the strictest reader (`verify --deep`). Tests of public behaviour go in the
+crate's `tests/` directory; a source file keeps a `#[cfg(test)] mod tests` only for its
+private items; shared helpers live once.
+
+**A kernel or a format is done only with:**
+
+- an independent oracle or metamorphic relation that would catch a wrong answer;
+- a fuzz target replayed in CI, if it parses bytes;
+- fault injection, if it writes;
+- a mutation audit with no surviving mutant left unexplained;
+- an interleaved A/B against the best known implementation, not only against our own
+  previous code.
 
 **Performance changes: the paired-round gate.** A claim that a change is faster or
 slower comes from A and B run in paired, interleaved rounds inside one harness run, with
@@ -281,8 +292,13 @@ glue); the browser bindings (#108) are where it is expected next.
 
 ## Comments and documents
 
-The rules for language, comments and documents are in the introduction of
-[CLAUDE.md](CLAUDE.md).
+- Everything in the repository and on GitHub is in **Simple Technical English**: short
+  sentences, one idea each, common words, active voice.
+- Documents describe the project as it is: no history, no plans outside `plan/`.
+- A code comment says only what the code cannot: why, an invariant, a reference. It names
+  no pull request, closed issue or `lab/` path, says nothing is "provisional", and keeps
+  no measurement history: a measurement goes to `docs/FINDINGS.md` or its ADR.
+- Each rule is written in one place; other files link to it.
 
 ## Rust version
 
