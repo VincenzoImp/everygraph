@@ -432,6 +432,35 @@ fn a_long_plan_line_breaks_at_its_clause() {
         "  plan      build on disk — the graph is 0.2× the memory budget, and the rest of the build leaves 23.9 MB of it
 "
     );
+    // A build's regime in the words of § 3.2, with its reason (P-6) worded from the
+    // engine's code and ratio, as § 3.4's ingest plan says it.
+    for (name, because, ratio, line) in [
+        (
+            "in_memory",
+            "build_fits",
+            0.3,
+            "build in memory — the graph fits the memory budget (0.3×)",
+        ),
+        (
+            "on_disk",
+            "ratio",
+            4.6,
+            "build on disk — the graph is 4.6× the memory budget",
+        ),
+    ] {
+        let mut engine = plan.clone();
+        engine["regime"] = json!({"name": name, "ratio": ratio, "because": {"code": because}});
+        let worded = everygraph_host::document::worded(
+            engine,
+            message::PythonCall::Read("eg.read(\"transfers.parquet\")"),
+        );
+        let event = Event::Plan {
+            document: &worded,
+            long: true,
+        };
+        let text = render(&[event], Surface::Command, Style::PLAIN, 80);
+        assert!(text.contains(&format!("\n  plan      {line}\n")), "{text}");
+    }
 }
 
 /// E11 of `design/preview/explain.md`: a default budget of 0 says why in the refusal's
@@ -1064,12 +1093,67 @@ fn the_words_of_a_refusal_come_from_its_cause() {
         ),
         (&json!("leave out --strong"), &json!("g.components()"))
     );
+    // P-15: when no budget on this machine is enough, the sentence says so, as the
+    // contract's refusal of 2.6 B nodes (§ 3.5) on a machine of 8.0 GB.
+    let beyond = json!({
+        "schema": 1, "error": "InsufficientBudget", "step": "pagerank",
+        "needs_bytes": 83_700_000_000_u64, "budget_bytes": 4_000_000_000_u64,
+        "smallest_budget_bytes": 83_700_000_000_u64,
+        "arithmetic": {"count": 2_600_000_000_u64, "unit": "nodes", "bytes_each": 32},
+        "machine_memory_bytes": 8_000_000_000_u64,
+        "cause": {"code": "budget", "threads": 16,
+                  "parts": {"state_bytes": 83_200_000_000_u64, "with": null},
+                  "on_disk": true, "beyond_machine": true, "ways": []},
+        "changed": false,
+    });
+    let doc = message::refusal(&beyond, message::PythonCall::Call(&pagerank));
+    assert_eq!(
+        doc["why"],
+        "pagerank needs 83.7 GB on 16 threads: 83.2 GB for per-node state (2,600,000,000 \
+         nodes × 32 bytes), and 500 MB for buffers and the graph's indexes. The budget is \
+         4.0 GB, and this machine has 8.0 GB of memory in all, so no budget on it is \
+         enough. The edges stay on disk either way."
+    );
+    // P-13 names the parts of what it needs and the rest; parts that are all of it leave
+    // no rest, and one part alone is not joined: a build's stage of two holders and its
+    // reserve, and a stage of one holder.
+    let named = |needs: u64, holders: serde_json::Value| {
+        let engine = json!({
+            "schema": 1, "error": "InsufficientBudget", "step": "ingest",
+            "needs_bytes": needs, "budget_bytes": 1_000_000_000_u64,
+            "smallest_budget_bytes": needs,
+            "cause": {"code": "budget", "threads": 1, "parts": {"holders": holders},
+                      "on_disk": false, "beyond_machine": false, "ways": []},
+            "changed": false,
+        });
+        let doc = message::refusal(&engine, message::PythonCall::Read("eg.read(\"e.txt\")"));
+        doc["why"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        named(
+            2_500_000_000,
+            json!([{"name": "identifier dictionary", "bytes": 2_000_000_000_u64},
+                   {"name": "key buffers", "bytes": 300_000_000},
+                   {"name": "memory outside the ledger", "bytes": 200_000_000}])
+        ),
+        "ingest needs 2.5 GB on 1 thread: 2.0 GB for the identifier dictionary, 300 MB for \
+         the key buffers and 200 MB for the memory outside the ledger. The budget is 1.0 GB."
+    );
+    assert_eq!(
+        named(
+            2_500_000_000,
+            json!([{"name": "identifier dictionary", "bytes": 2_500_000_000_u64}])
+        ),
+        "ingest needs 2.5 GB on 1 thread: 2.5 GB for the identifier dictionary. The budget \
+         is 1.0 GB."
+    );
 }
 
 /// The sizes in the words of a refusal are the host's `size`, as every size the product
 /// prints: a tie rounds half up (17,250,000 B is 17.3 MB), and a size that rounds to 100
 /// of a unit drops its decimal (99,960,000 B is 100 MB). The engine's own copy, deleted
-/// with its words, wrote 17.2 MB and 100.0 MB.
+/// with its words, wrote 17.2 MB and 100.0 MB. The size each behind a count, and two
+/// sizes at a count that round alike, keep their own rules.
 #[test]
 fn the_sizes_of_a_refusal_round_as_every_size_the_product_prints() {
     let pagerank = everygraph_engine::call("pagerank", []).unwrap();
@@ -1095,4 +1179,48 @@ fn the_sizes_of_a_refusal_round_as_every_size_the_product_prints() {
         doc["ways_forward"][0]["note"],
         "on 1 thread it works in 100 MB"
     );
+    // The size of each item behind a count is in bytes below 1 kB, and a size of § 2.6
+    // from 1 kB on.
+    for (each, words) in [(1, "1 byte"), (999, "999 bytes"), (1000, "1.0 kB")] {
+        let mut counted = engine.clone();
+        counted["cause"]["parts"]["holders"][0]["count"] = json!(16);
+        counted["cause"]["parts"]["holders"][0]["each_bytes"] = json!(each);
+        let doc = message::refusal(&counted, message::PythonCall::Call(&pagerank));
+        let why = doc["why"].as_str().unwrap();
+        assert!(
+            why.contains(&format!("17.3 MB for the ranks (16 × {words}) and")),
+            "{why}"
+        );
+    }
+    // At a count, the two sizes take as many more decimals as they need to read apart
+    // (`design/DECISIONS.md`, "The refusal of a build at its cut"), and none when they
+    // read apart already.
+    for (needs, budget, said) in [
+        (2_540_000_000_u64, 2_500_000_000_u64, ("2.54 GB", "2.50 GB")),
+        (1500, 1499, ("1.500 kB", "1.499 kB")),
+        (
+            5_000_000_001,
+            5_000_000_000,
+            ("5.000000001 GB", "5.000000000 GB"),
+        ),
+        (2_500_000_000, 2_000_000_000, ("2.5 GB", "2.0 GB")),
+        (999, 998, ("999 B", "998 B")),
+    ] {
+        let exact = json!({
+            "schema": 1, "error": "InsufficientBudget", "step": "ingest",
+            "needs_bytes": needs, "budget_bytes": budget, "smallest_budget_bytes": needs,
+            "when": "checkpoint",
+            "cause": {"code": "budget", "threads": 1, "named": "exact", "on_disk": false,
+                      "beyond_machine": false, "ways": []},
+            "changed": false,
+        });
+        let doc = message::refusal(&exact, message::PythonCall::Read("eg.read(\"e.txt\")"));
+        assert_eq!(
+            doc["why"],
+            format!(
+                "ingest needs {}, now counted exactly. The budget is {}.",
+                said.0, said.1
+            )
+        );
+    }
 }
