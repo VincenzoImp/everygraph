@@ -11,7 +11,7 @@ labels: type:infra, area:foundations, P1, risk:low, size:S
 
 **Acceptance criteria**
 - [ ] The register is written (read-only: no code, no format change) and committed beside the handoff; each "reserve now" item is a box on {{#m2-36-format-freeze}} or {{#f4-01-egmap-freeze}}, and {{#f2-26-architecture-review}} starts from it.
-- [ ] `plan/status.py` prints the tick's state listed in the Context in one screen, with a test that text not written by the owner's account is shown as data.
+- [x] `plan/status.py` prints the tick's state listed in the Context in one screen, with a test that text not written by the owner's account is shown as data. — PR #830: `plan/status.py` and `plan/test_status.py` (text of other accounts shown as data), the first step of each tick (CLAUDE.md § 1)
 - [ ] `plan/status.py --numbers` computes the five numbers of the Context from `gh` and `git` over a window it names; their values at the start are recorded in `docs/STATE.md`.
 
 **Depends on** nothing.
