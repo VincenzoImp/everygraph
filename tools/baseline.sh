@@ -12,9 +12,9 @@
 # oracle's CI corpus and four medium graphs of the registry:
 #
 #   eg       the built .eg at threads 1 and 4 and budgets 128MB and 1GB; the four builds
-#            must be equal. The hash skips the times of the provenance records (when the
-#            build started and finished, the input's modification time): they are the
-#            only bytes that change from build to build.
+#            must be equal. The hash skips what the provenance records say of the host:
+#            when the build started and finished, the input's modification time and the
+#            directory of its path. Only these bytes change from build to build.
 #   explain  `explain CALL --json` at 17MB, 24MB and 1GB, 4 threads, without what
 #            describes the host (`machine`, `machine_memory_bytes`, a disk's
 #            `free_bytes`, the free memory the page cache had); a plan that does not
@@ -89,7 +89,8 @@ def canonical(doc):
 
 
 def timeless(record):
-    """A provenance record (docs/spec/eg-container.md § 6) with its times zeroed."""
+    """A provenance record (docs/spec/eg-container.md § 6) without what changes from build
+    to build: its times, each input's modification time and the directory of its path."""
     d = bytearray(record)
     d[16:32] = bytes(16)  # started, finished
     at = 32
@@ -102,7 +103,11 @@ def timeless(record):
     inputs = struct.unpack_from("<I", d, at)[0]
     at += 4
     for _ in range(inputs):
+        start = at
         skip()  # name
+        name = os.path.basename(d[start + 4:at].decode()).encode()
+        d[start:at] = struct.pack("<I", len(name)) + name
+        at = start + 4 + len(name)
         d[at + 8:at + 16] = bytes(8)  # modified; the length stays
         at += 16
         skip(), skip()  # algorithm, digest
@@ -116,9 +121,10 @@ def eg_hash(path):
         for name, kind, codec, offset, length, _, prov in found:
             f.seek(offset)
             data = f.read(length)
+            place = f"{offset}\0{length}"
             if kind == 1:
-                data = timeless(data)
-            h.update(f"{name}\0{kind}\0{codec}\0{offset}\0{length}\0{prov}\0".encode())
+                data, place = timeless(data), ""  # a record's length follows its path
+            h.update(f"{name}\0{kind}\0{codec}\0{place}\0{prov}\0".encode())
             h.update(hashlib.sha256(data).digest())
     return h.hexdigest()[:16]
 
