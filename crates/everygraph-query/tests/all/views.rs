@@ -191,7 +191,7 @@ fn lists<S: Source>(source: &S) -> Vec<(u64, Vec<u32>)> {
         let mut scanned = rows.into_inner().unwrap();
         scanned.sort_unstable();
         let pushed = Mutex::new(Vec::new());
-        let every: Vec<_> = plan.all_nodes().collect();
+        let every: Vec<_> = (0..plan.nodes()).filter_map(|v| plan.node(v)).collect();
         plan.frontier(&every, |(): &mut (), row, _| {
             pushed
                 .lock()

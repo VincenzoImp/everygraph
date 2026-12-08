@@ -155,8 +155,8 @@ fn refinement_against_a_reference(n: u32, seed: u64, resolution: f64) -> (usize,
         let g = Graph::new(&plan, Weights::Unit, &k);
         let tables = Tables::new(&memory);
         let r = refine(g, &memory, &ranks, &st, &schedule, &tables, &ctx).unwrap();
-        let got: Vec<u32> = plan
-            .all_nodes()
+        let got: Vec<u32> = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
             .map(|v| r.rcomm.load(v, Relaxed).get())
             .collect();
 
@@ -263,8 +263,8 @@ fn local_moving_against_a_reference(n: u32, seed: u64, resolution: f64, tol: f64
         let schedule = Schedule::moving(g, &ranks, &memory, &ctx).unwrap();
         let tables = Tables::new(&memory);
         let moved = local_move(g, &st, &schedule, &tables, &ctx, tol).unwrap();
-        let got: Vec<u32> = plan
-            .all_nodes()
+        let got: Vec<u32> = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
             .map(|v| st.comm.load(v, Relaxed).get())
             .collect();
 
@@ -442,8 +442,8 @@ fn commit_case(bound: &[u32], moves: &[(u32, u32, u32, u64)]) -> (Vec<u32>, Vec<
             .collect();
         list.sort_unstable_by_key(|m| (m.pair, m.node));
         let (gain, made) = commit(Graph::new(&plan, Weights::Unit, &k), &st, &list);
-        let comm = plan
-            .all_nodes()
+        let comm = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
             .map(|v| st.comm.load(v, Relaxed).get())
             .collect();
         let active = st.active.iter().map(|a| a.load(Relaxed)).collect();
@@ -583,8 +583,8 @@ fn the_split_does_not_follow_zero_weights() {
         })
         .unwrap();
         let parts = split(&plan, &memory, Weights::Entries(&weights), &one).unwrap();
-        let got: Vec<u32> = plan
-            .all_nodes()
+        let got: Vec<u32> = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
             .map(|v| parts.load(v, Relaxed).get())
             .collect();
         assert_eq!(got, [0, 0, 0, 3, 3, 3]);

@@ -85,7 +85,7 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     let mut session = Session::new();
     let (plan, got) = planned_in(&s, &bfs, budget, raw, &mut session, &memory);
     assert!(got.is_ok() && plan.builds_raw(), "{plan:?}");
-    let held = session.raw_bytes().expect("the copy is built");
+    let held = raw_bytes(&session).expect("the copy is built");
     assert!(
         alone + held > room,
         "the test needs a copy that does not fit beside"
@@ -93,16 +93,16 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     let (plan, got) = planned_in(&s, &core, budget, one, &mut session, &memory);
     assert!(plan.fits() && plan.drops(Rep::Raw), "{plan:?}");
     assert_eq!(got.unwrap(), bits(&s.in_memory(&core).unwrap()));
-    assert!(session.raw_bytes().is_none());
+    assert!(raw_bytes(&session).is_none());
     // Beside an operation that fits with it, the copy is kept and counted.
     let mut kept = Session::new();
     let _ = planned(&s, &bfs, PLENTY, raw, &mut kept);
-    let held = kept.raw_bytes().unwrap();
+    let held = raw_bytes(&kept).unwrap();
     let (plan, _, _) = planned(&s, &degrees(), PLENTY, one, &mut kept);
     let degrees = planned(&s, &degrees(), PLENTY, one, &mut Session::new()).0;
     let ledger = |p: &Plan| p.peak_bytes() - p.reserve();
     assert!(!plan.drops(Rep::Raw) && ledger(&plan) == ledger(&degrees) + held);
-    assert!(kept.raw_bytes().is_some());
+    assert!(raw_bytes(&kept).is_some());
 }
 
 /// A forced choice meets the checks of an automatic one: a forced raw tier that cannot
@@ -169,11 +169,11 @@ fn a_session_belongs_to_one_graph() {
     };
     let mut session = Session::new();
     let _ = planned(&p, &bfs, PLENTY, raw, &mut session);
-    assert!(session.raw_bytes().is_some());
+    assert!(raw_bytes(&session).is_some());
     let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
     assert!(plan.drops(Rep::Raw) && plan.tier() == Tier::Compressed);
     assert_eq!(got.unwrap(), bits(&s.in_memory(&bfs).unwrap()));
-    assert!(session.raw_bytes().is_none());
+    assert!(raw_bytes(&session).is_none());
 }
 
 /// A plan sized for serving a kept result serves it from the file, by the lookup it was

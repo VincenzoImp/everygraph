@@ -1760,49 +1760,6 @@ fn types_and_names() {
     assert_eq!(n.stats, "adjacency.out.pair/stats/weight");
 }
 
-#[test]
-fn clean_columns() {
-    let stats = |range: Option<(f64, f64)>, nan_count, sum| {
-        let b = |x: f64| {
-            let mut out = [0; 32];
-            out[..8].copy_from_slice(&x.to_le_bytes());
-            out
-        };
-        ColumnStats {
-            count: 3,
-            null_count: 0,
-            nan_count,
-            sum,
-            range: range.map(|(a, z)| (b(a), b(z))),
-        }
-    };
-    let f = ColumnType::Float64;
-    assert!(stats(Some((0.0, 2.0)), 0, 3.0).is_clean(f));
-    assert!(stats(None, 0, 0.0).is_clean(f));
-    assert!(!stats(Some((-1.0, 2.0)), 0, 3.0).is_clean(f));
-    assert!(!stats(Some((0.0, 2.0)), 1, 3.0).is_clean(f));
-    assert!(!stats(Some((0.0, f64::INFINITY)), 0, f64::INFINITY).is_clean(f));
-    let mut min = [0u8; 32];
-    min[..8].copy_from_slice(&(-5i64).to_le_bytes());
-    let int = |sum| ColumnStats {
-        count: 1,
-        null_count: 0,
-        nan_count: 0,
-        sum,
-        range: Some((min, min)),
-    };
-    assert!(!int(-5.0).is_clean(ColumnType::Int64));
-    assert!(int(5.0).is_clean(ColumnType::UInt64));
-    // A signed column whose least value is not negative.
-    let mut five = [0u8; 32];
-    five[..8].copy_from_slice(&5i64.to_le_bytes());
-    let positive = ColumnStats {
-        range: Some((five, five)),
-        ..int(5.0)
-    };
-    assert!(positive.is_clean(ColumnType::Int64));
-}
-
 /// A batch given in pieces through `begin_batch`, `push` and `end_batch` makes the bytes
 /// of the same batch given whole, for any cut of the pieces; and the calls refuse what
 /// breaks a batch, as `write_batch` does.

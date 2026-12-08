@@ -645,7 +645,7 @@ impl Plan {
             what: "keep per-node state",
             place: "memory",
             memory: Some(self.state_bytes()),
-            how: match cost.unknown {
+            how: match self.unbounded() {
                 Some((name, _)) => json!({"code": "unbounded", "holder": name}),
                 None if cost.more() > 0 => json!({
                     "code": "grows",

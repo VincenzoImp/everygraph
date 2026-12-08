@@ -96,7 +96,7 @@ fn what_a_plan_drops_is_given_back_before_its_claim() {
     let grant = first.admit(&root, &mut session).unwrap();
     run(&grant, &mut session);
     drop(grant);
-    let copy = session.raw_bytes().expect("the copy is built");
+    let copy = raw_bytes(&session).expect("the copy is built");
     assert_eq!(root.used(), own + copy);
 
     let core = kcore();
@@ -110,7 +110,7 @@ fn what_a_plan_drops_is_given_back_before_its_claim() {
     assert!(second.fits() && second.drops(Rep::Raw), "{second:?}");
     assert_eq!(second.budget(), peak);
     let grant = second.admit(&root, &mut session).unwrap();
-    assert!(session.raw_bytes().is_none());
+    assert!(raw_bytes(&session).is_none());
     assert_eq!(root.used(), others + peak);
     assert_eq!(
         run(&grant, &mut session),
@@ -131,7 +131,7 @@ fn a_call_planned_again_does_not_count_what_its_session_dropped() {
         let ask = request(PLENTY, raw_tier());
         let plan = planner::plan(&search(0, None, "out"), &s.graph(), &machine(), &ask).unwrap();
         execute(&plan, &s.lists(false), memory, session, &|_| {}, None).unwrap();
-        session.raw_bytes().expect("the copy is built")
+        raw_bytes(session).expect("the copy is built")
     };
     let copy = build(&Memory::unlimited(), &mut Session::new());
     let alone = planner::plan(&op, &g, &machine(), &Request::default()).unwrap();
@@ -163,7 +163,7 @@ fn a_call_planned_again_does_not_count_what_its_session_dropped() {
         .unwrap();
     let grant = first.admit(&root, &mut session).unwrap();
     let p = grant.plan();
-    assert!(session.raw_bytes().is_none());
+    assert!(raw_bytes(&session).is_none());
     assert!(p.threads() < first.threads() && !p.drops(Rep::Raw), "{p:?}");
     assert_eq!(beside(p), Vec::<&str>::new(), "{p:?}");
     assert_eq!(root.used(), copy + p.peak_bytes());

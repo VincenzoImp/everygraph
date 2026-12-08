@@ -92,6 +92,11 @@ mod registry;
 mod representations;
 mod sessions;
 
+/// Bytes the session's raw copy holds, if it has one.
+fn raw_bytes(session: &Session) -> Option<u64> {
+    session.held().find(|&(rep, _)| rep == Rep::Raw).map(|(_, bytes)| bytes)
+}
+
 fn threads(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).unwrap()
 }

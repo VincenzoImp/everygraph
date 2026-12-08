@@ -176,7 +176,7 @@ pub use node::{Node, NodeCells, NodeList, NodeSet, PerNode, ids};
 pub use source::{Raw, Source};
 pub use view::{View, ViewReader};
 
-use node::{Brand, Taker, as_nodes, node_range};
+use node::{Brand, Taker, as_nodes};
 
 /// Nodes of a frontier per group of [`Plan::frontier`]: a group is cut into runs by
 /// entries, and the frontier's partial reductions are taken over its runs.
@@ -1081,12 +1081,6 @@ impl<'s, 'g, S: Source> Plan<'s, 'g, S> {
     pub fn node(&self, id: u32) -> Option<Node<'g>> {
         // SAFETY: `id` is below the node count, checked here.
         (id < self.nodes()).then(|| unsafe { Node::new_unchecked(id) })
-    }
-
-    /// Every node, in order.
-    pub fn all_nodes(&self) -> impl Iterator<Item = Node<'g>> + use<'g, S> {
-        // SAFETY: the range ends at the node count.
-        unsafe { node_range(0..self.nodes()) }
     }
 
     /// The degree of `v`.

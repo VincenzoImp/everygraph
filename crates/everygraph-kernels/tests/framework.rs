@@ -182,7 +182,7 @@ fn probe<S: Source>(source: &S, settings: Settings, threads: usize) -> Seen {
                 })
                 .unwrap();
             let frontier: Vec<Node<'_>> =
-                plan.all_nodes().filter(|v| in_frontier(v.get())).collect();
+                (0..plan.nodes()).filter_map(|v| plan.node(v)).filter(|v| in_frontier(v.get())).collect();
             let pushed: Tree = plan
                 .frontier(&frontier, |acc: &mut Tree, row, _| {
                     acc.0 += value(row.node.get(), ids(row.list));
@@ -371,8 +371,8 @@ fn node_set_lists_in_order(n: usize) {
     let csr = Raw::new(&offsets, &targets).unwrap();
     Plan::with(&csr, &memory, Settings::default(), |plan| {
         let mut set = plan.node_set(&memory).unwrap();
-        let mut nodes: Vec<Node<'_>> = plan
-            .all_nodes()
+        let mut nodes: Vec<Node<'_>> = (0..plan.nodes())
+            .filter_map(|v| plan.node(v))
             .filter(|v| v.get() % 3 == 0 || v.get() % 64 == 63)
             .collect();
         let sorted = nodes.clone();
@@ -713,7 +713,7 @@ fn a_body_that_breaks_stops_the_pass() {
     let raw = Raw::new(&offsets, &targets).unwrap();
     let stop = 5000;
     Plan::with(&raw, &Memory::unlimited(), settings(255, 64), |plan| {
-        let every: Vec<Node<'_>> = plan.all_nodes().collect();
+        let every: Vec<Node<'_>> = (0..plan.nodes()).filter_map(|v| plan.node(v)).collect();
         for threads in [1, 4] {
             par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
                 let calls = AtomicU32::new(0);

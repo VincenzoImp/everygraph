@@ -1275,7 +1275,7 @@ fn check_crashes(start: Vec<u8>, script: impl Fn(&mut Writer<&mut Recording>) ->
             file.verify_all().unwrap();
             assert_eq!(contents(&file), states[&generation], "crash before op {k}");
             // The file can be written again, and the new commit holds everything.
-            let mut w = Writer::update(file.into_source()).unwrap();
+            let mut w = Writer::update(file.source().clone()).unwrap();
             w.add_section("after-crash", kind(0x8000_0009), &bytes(77, 33), None)
                 .unwrap();
             w.commit().unwrap();
@@ -1588,7 +1588,7 @@ proptest! {
                     prop_assert_eq!(contents(&file), committed.clone());
                     file.verify_all().unwrap();
                     pending = committed.clone();
-                    w = Writer::update(file.into_source()).unwrap();
+                    w = Writer::update(file.source().clone()).unwrap();
                 }
             }
         }

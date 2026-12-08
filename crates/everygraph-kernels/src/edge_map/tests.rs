@@ -162,7 +162,7 @@ fn drive<S: Source>(source: &S, offsets: &[u64]) -> Result<[u64; 5], Error> {
             *acc += row.list.iter().map(|&u| per[u]).sum::<u64>() + per[row.node];
         })?;
         let scanned = scanned ^ filtered << 32;
-        let frontier: Vec<Node<'_>> = plan.all_nodes().filter(|v| v.get() % 3 != 0).collect();
+        let frontier: Vec<Node<'_>> = (0..plan.nodes()).filter_map(|v| plan.node(v)).filter(|v| v.get() % 3 != 0).collect();
         let pushed: u64 = plan.frontier(&frontier, |acc: &mut u64, row, _| {
             *acc += row.list.iter().map(|&u| per[u]).sum::<u64>();
         })?;
@@ -558,7 +558,7 @@ fn frontier_set_ends_empty_after_an_error() {
     let memory = Memory::unlimited();
     Plan::with(&csr, &memory, Settings::default(), |plan| {
         let mut set = plan.node_set(&memory).unwrap();
-        for v in plan.all_nodes().step_by(2) {
+        for v in (0..plan.nodes()).filter_map(|v| plan.node(v)).step_by(2) {
             set.insert(v);
         }
         let got = plan.frontier_set(&mut set, 2500, |_: &mut u64, row, _| {
@@ -570,7 +570,7 @@ fn frontier_set_ends_empty_after_an_error() {
         });
         assert!(matches!(got, Err(Error::Invalid("stop"))), "{got:?}");
         assert!(
-            plan.all_nodes().all(|v| !set.contains(v)),
+            (0..plan.nodes()).filter_map(|v| plan.node(v)).all(|v| !set.contains(v)),
             "the set ends empty"
         );
     });

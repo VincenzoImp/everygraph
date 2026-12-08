@@ -639,7 +639,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
     drop(alone);
     assert_eq!(root.used(), baseline);
 
-    let copy = keeping().raw_bytes().unwrap();
+    let copy = raw_bytes(&keeping()).unwrap();
     assert_eq!(root.used(), baseline, "a session that ended holds nothing");
     // The copy is smaller than what the lie hides: some budget keeps it beside a plan
     // that fits, below the smallest budget of the run alone.
@@ -665,7 +665,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
             // The plan dropped the copy before the run: the run is alone. No larger
             // budget does.
             assert!(!keeps, "at {budget}");
-            assert_eq!(session.raw_bytes(), None, "at {budget}");
+            assert_eq!(raw_bytes(&session), None, "at {budget}");
             continue;
         }
         keeps = true;
@@ -673,7 +673,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
             Ok(bits) => {
                 assert!(budget >= beside_copy, "ran at {budget}");
                 assert_eq!(bits, expected, "at {budget}");
-                assert_eq!(session.raw_bytes(), Some(copy), "at {budget}");
+                assert_eq!(raw_bytes(&session), Some(copy), "at {budget}");
                 ran += 1;
             }
             Err(RunError::Refused(r)) => {
@@ -695,7 +695,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
                     between += 1;
                 }
                 // The session dropped its copy: the ledger is at its start.
-                assert_eq!(session.raw_bytes(), None, "at {budget}");
+                assert_eq!(raw_bytes(&session), None, "at {budget}");
                 assert_eq!(root.used(), baseline, "at {budget}");
                 // The same session runs the call at the budget named, and at this one
                 // too when the run alone fits it.
@@ -734,7 +734,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
         panic!("the run on the copy fits its plan");
     };
     assert!(name(&r) > planned.peak_bytes());
-    assert_eq!(session.raw_bytes(), Some(copy));
+    assert_eq!(raw_bytes(&session), Some(copy));
     assert_eq!(root.used(), baseline + copy);
     // The plan counts the copy at what it holds, not at what the statistics say: the
     // same session runs on it at the budget named, and at every larger budget.
@@ -745,7 +745,7 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
     {
         let (again, _) = call_with(&mut session, budget, raw_tier());
         assert_eq!(again.unwrap(), expected, "at {budget}");
-        assert_eq!(session.raw_bytes(), Some(copy), "at {budget}");
+        assert_eq!(raw_bytes(&session), Some(copy), "at {budget}");
     }
     drop(session);
     assert_eq!(root.used(), baseline);

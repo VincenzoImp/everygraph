@@ -169,7 +169,7 @@ fn a_run_whose_kth_reservation_is_refused_leaves_no_trace() {
                         u64::MAX,
                         &what,
                     );
-                    assert!(built.is_some() && session.raw_bytes().is_some(), "{what}");
+                    assert!(built.is_some() && raw_bytes(&session).is_some(), "{what}");
                 }
                 let mut k = 1;
                 let got = loop {

@@ -219,7 +219,7 @@ impl Session {
     }
 
     /// What it keeps, and the bytes of each.
-    fn held(&self) -> impl Iterator<Item = (Rep, u64)> + '_ {
+    pub fn held(&self) -> impl Iterator<Item = (Rep, u64)> + '_ {
         let raw = self.raw.as_ref().map(|r| (Rep::Raw, r.held()));
         let inn = self.inn.as_ref().map(|e| (Rep::InLists, e.held()));
         let projection = self
@@ -233,12 +233,6 @@ impl Session {
     #[must_use]
     pub fn held_bytes(&self) -> u64 {
         self.held().map(|(_, bytes)| bytes).sum()
-    }
-
-    /// Bytes the raw copy holds, if the session has one.
-    #[must_use]
-    pub fn raw_bytes(&self) -> Option<u64> {
-        self.raw.as_ref().map(Raw::held)
     }
 
     /// The session, emptied when it belongs to another graph than `graph`, or when the

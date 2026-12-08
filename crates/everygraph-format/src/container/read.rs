@@ -393,12 +393,6 @@ impl<S: ByteSource> Container<S> {
         &self.source
     }
 
-    /// Gives the source back.
-    #[must_use]
-    pub fn into_source(self) -> S {
-        self.source
-    }
-
     pub(crate) fn header(&self) -> &Header {
         &self.header
     }

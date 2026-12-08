@@ -290,7 +290,7 @@ mod tests {
                 let mut b = Buckets::new(&plan, &memory).unwrap();
                 b.insert(plan.node(1).unwrap());
                 assert_eq!(b.peek(key).unwrap(), Some(10));
-                plan.all_nodes().for_each(|v| b.insert(v));
+                (0..plan.nodes()).filter_map(|v| plan.node(v)).for_each(|v| b.insert(v));
                 low.store(9, Relaxed);
                 let e = b.peek(key).unwrap_err();
                 assert!(matches!(e, Error::Invalid(_)), "{e}");
@@ -323,7 +323,7 @@ mod tests {
                     .map(|v| (keys[v as usize].load(Relaxed), v))
                     .collect();
                 let mut b = Buckets::new(&plan, &memory).unwrap();
-                for v in plan.all_nodes() {
+                for v in (0..plan.nodes()).filter_map(|v| plan.node(v)) {
                     b.insert(v);
                 }
                 let mut out = Frontier::new(&plan, &memory).unwrap();
@@ -373,7 +373,7 @@ mod tests {
         Plan::with(&csr, &memory, Settings::default(), |plan| {
             let keys = [5_u32, 9, 9, 40];
             let mut b = Buckets::new(&plan, &memory).unwrap();
-            plan.all_nodes().for_each(|v| b.insert(v));
+            (0..plan.nodes()).filter_map(|v| plan.node(v)).for_each(|v| b.insert(v));
             let mut out = Frontier::new(&plan, &memory).unwrap();
             let live = AtomicU32::new(0b1111);
             let key =
@@ -410,7 +410,7 @@ mod tests {
                 (live.load(Relaxed) >> v.get() & 1 == 1).then(|| keys[v.index()].load(Relaxed))
             };
             let mut b = Buckets::new(&plan, &memory).unwrap();
-            plan.all_nodes().for_each(|v| b.insert(v));
+            (0..plan.nodes()).filter_map(|v| plan.node(v)).for_each(|v| b.insert(v));
             let mut out = Frontier::new(&plan, &memory).unwrap();
             assert_eq!(b.pop(key, &mut out).unwrap(), Some(1));
             live.fetch_and(!0b100, Relaxed);
