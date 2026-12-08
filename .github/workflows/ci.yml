@@ -1,16 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Continuous integration: every push to dev, nightly, and by hand. A pull request gets
-# no run here: tools/merge.sh runs tools/gate.sh full on the merge result, and one branch
+# Continuous integration: every push to dev, nightly, weekly, and by hand. A pull request
+# gets no run here: tools/merge.sh runs tools/gate.sh on the merge result, and one branch
 # alone is checked with `gh workflow run ci.yml --ref <branch>`. The rules it follows are
-# in CONTRIBUTING.md, "CI". Its Linux jobs mirror the steps of tools/gate.sh
-# (tools/check_gate_coverage.py checks it), so that anything that fails here can be
-# reproduced locally with the same command.
+# in CONTRIBUTING.md, "CI".
 #
-# Every run runs every job, with no job or package selection, except a nightly run of a
-# commit whose push run already passed (then only `lint`, for new advisories and a new
-# stable toolchain). Every job needs `lint`. `ci-ok` is the summary of the run;
-# tools/promote.sh moves `main` only to a commit whose push run passed.
+# The Linux jobs run steps of tools/gate.sh on clean runners (`tools/gate.sh full --only
+# NAMES`, .github/actions/gate): the gate is the one list of the Linux checks, and a
+# failure here is reproduced locally with the same command. Not here: the gate's `docs`
+# steps (docs.yml), `clippy-windows` (the platforms job lints on Windows itself) and
+# `changed`.
+#
+# Which jobs run (the job `plan` decides; every job but the no-OOM one also needs lint):
+# - push to dev: every job, but Miri and TSan only when the push changes a module that
+#   allows `unsafe`, the safe code it relies on, its Miri tests, or what they run with
+#   (UNSAFE_PATHS below), since the last push run that passed;
+# - nightly: the no-OOM nightly sizes; every other job too when dev's commit has no push
+#   run that passed, else only lint (new advisories, a new stable toolchain);
+# - weekly (Sunday): every job, Miri and TSan included;
+# - by hand: what a push runs, Miri and TSan included, or one group (input `only`).
+# `ci-ok` is the summary of the run; tools/promote.sh moves `main` only to a commit whose
+# push run passed.
 
 name: CI
 
@@ -34,13 +44,20 @@ on:
       - "datasets/README.md"
       - "docs/tools/**"
   schedule:
-    # 03:41 UTC (off the hour, when scheduled runs are less often delayed).
-    - cron: "41 3 * * *"
-  # By hand everything runs; the two inputs narrow the `platforms` job, while one
-  # platform's failure is being fixed:
-  #   gh workflow run ci.yml --ref <branch> -f platform=macos -f packages="-p everygraph-bench"
+    # 03:41 UTC (off the hour, when scheduled runs are less often delayed). The Sunday
+    # run is the weekly one.
+    - cron: "41 3 * * 1-6"
+    - cron: "41 3 * * 0"
+  # A branch run of one group costs a fraction of the whole; `platform` and `packages`
+  # narrow the platforms job while one platform's failure is being fixed:
+  #   gh workflow run ci.yml --ref <branch> -f only=platforms -f platform=macos -f packages="-p everygraph-bench"
   workflow_dispatch:
     inputs:
+      only:
+        description: "Which jobs run: all (what a push runs, with Miri and TSan), or one group"
+        type: choice
+        options: [all, platforms, linux, sanitizers, no-oom]
+        default: all
       platform:
         description: Which platforms the platforms job runs on
         type: choice
@@ -70,32 +87,90 @@ env:
   EVERYGRAPH_TIER: nightly
 
 jobs:
-  lint:
-    name: lint
+  # Which jobs run. Apart from lint, so that a lint failure (a new advisory) does not
+  # stop the no-OOM nightly sizes. When it cannot tell (an API or a script fails), every
+  # job runs.
+  plan:
+    name: which jobs run
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
     permissions:
       contents: read
-      # The nightly run asks whether dev's commit already passed.
+      # The nightly and push runs ask which commits already passed.
       actions: read
     outputs:
-      test: ${{ steps.checked.outputs.test }}
+      linux: ${{ steps.jobs.outputs.linux }}
+      platforms: ${{ steps.jobs.outputs.platforms }}
+      sanitizers: ${{ steps.jobs.outputs.sanitizers }}
+      no-oom: ${{ steps.jobs.outputs.no-oom }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Already checked? (nightly run only)
-        id: checked
+      # Besides the modules that allow `unsafe` (docs/tools/check_drift.py --unsafe): the
+      # safe code that their `unsafe` blocks rely on (the whole core, for `par`), the tests
+      # that the Miri and TSan steps of tools/gate.sh run, and what they run with.
+      - name: Which jobs run
+        id: jobs
         env:
           EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          ONLY: ${{ inputs.only }}
           GH_TOKEN: ${{ github.token }}
+          UNSAFE_PATHS: >-
+            ^(Cargo\.(lock|toml)|tools/nightly-toolchain|tools/gate\.sh|\.config/nextest\.toml
+            |\.github/workflows/ci\.yml|\.github/actions/gate/
+            |crates/everygraph-core/|crates/everygraph-io/|crates/everygraph-memtest/|crates/everygraph-community/
+            |crates/everygraph-format/(Cargo\.toml|src/adjacency/|tests/adjacency)
+            |crates/everygraph-ingest/(Cargo\.toml|tests/heap_peak)
+            |crates/everygraph-kernels/(Cargo\.toml|src/edge_map/|tests/framework\.rs)
+            |tools/check_tsan\.py|tools/canary/tsan/)
         run: |
-          n=0
-          if [ "$EVENT_NAME" = schedule ]; then
-            n="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count)"
-            echo "successful push runs of $GITHUB_SHA: $n"
-          fi
-          if [ "$n" = 0 ]; then echo "test=true" >> "$GITHUB_OUTPUT"; else echo "test=false" >> "$GITHUB_OUTPUT"; fi
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          linux=true platforms=true sanitizers=true no_oom=false
+          case $EVENT_NAME in
+            schedule)
+              no_oom=true
+              if [ "$SCHEDULE" != "41 3 * * 0" ]; then
+                n="$(gh api "$runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count)" || n=0
+                echo "successful push runs of $GITHUB_SHA: $n"
+                [ "$n" = 0 ] || linux=false platforms=false sanitizers=false
+              fi
+              ;;
+            push)
+              base="$(gh api "$runs?branch=dev&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')" || base=""
+              echo "last push run that passed: ${base:-none}"
+              if [ -n "$base" ] && git fetch -q --depth=1 origin "$base" &&
+                git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt" &&
+                python3 docs/tools/check_drift.py --unsafe > "$RUNNER_TEMP/unsafe.txt"; then
+                if ! grep -qxF -f "$RUNNER_TEMP/unsafe.txt" "$RUNNER_TEMP/changed.txt" &&
+                  ! grep -qE "${UNSAFE_PATHS// /}" "$RUNNER_TEMP/changed.txt"; then
+                  sanitizers=false
+                fi
+              fi
+              ;;
+            workflow_dispatch)
+              if [ "$ONLY" != all ]; then
+                linux=false platforms=false sanitizers=false
+                case $ONLY in
+                  linux) linux=true ;; platforms) platforms=true ;;
+                  sanitizers) sanitizers=true ;; no-oom) no_oom=true ;;
+                esac
+              fi
+              ;;
+          esac
+          for job in linux platforms sanitizers no-oom; do
+            v=${job//-/_}; echo "$job: ${!v}"; echo "$job=${!v}" >> "$GITHUB_OUTPUT"
+          done
+
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install stable Rust
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt --target i686-unknown-linux-gnu
@@ -107,500 +182,170 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-deny@0.22.2,cargo-machete@0.10.1
-      - name: cargo fmt
-        run: tools/check_fmt.sh
-      - name: cargo clippy (workspace)
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: cargo clippy (core, no default features)
-        run: cargo clippy -p everygraph-core --no-default-features --all-targets --locked -- -D warnings
-      - name: cargo clippy (core, i686)
-        run: cargo clippy -p everygraph-core --target i686-unknown-linux-gnu --all-targets --locked -- -D warnings
-      - name: cargo clippy (core, i686, no default features)
-        run: cargo clippy -p everygraph-core --target i686-unknown-linux-gnu --no-default-features --all-targets --locked -- -D warnings
-      - name: cargo clippy (format, i686)
-        run: cargo clippy -p everygraph-format --target i686-unknown-linux-gnu --all-targets --locked -- -D warnings
-      - name: cargo clippy (kernels, i686)
-        run: cargo clippy -p everygraph-kernels --target i686-unknown-linux-gnu --all-targets --locked -- -D warnings
-      - name: cargo clippy (engine, i686)
-        run: cargo clippy -p everygraph-engine --target i686-unknown-linux-gnu --all-targets --locked -- -D warnings
-      - name: Portability checks of the core
-        run: python3 tools/check_core_portability.py
-      - name: Every clippy.toml is the one tools/lints.toml makes
-        run: python3 tools/lints.py --check
-      # The advisory database is fetched from the network on every run (the runner has
-      # it): a newly published advisory against a dependency fails the next run, which
-      # is the point; the nightly run hears of one without a push.
-      - name: cargo deny
-        run: cargo deny --locked check
-      # Lab and review experiments are not product code: their manifests stay as measured.
-      - name: No unused dependency (cargo machete)
-        run: cargo machete crates tools bench/references
-      # Lab and review experiments keep the lock they were measured with; the rest builds today.
-      - name: Nested lock files outside lab/ and experiments are current
-        run: |
-          find . -name Cargo.lock -not -path ./Cargo.lock -not -path './lab/*' -not -path './docs/research/*' -not -path '*/target/*' |
-            while read -r lock; do
-              cargo metadata --locked --format-version 1 --manifest-path "$(dirname "$lock")/Cargo.toml" >/dev/null ||
-                { echo "::error::$lock is stale: run cargo update --workspace in $(dirname "$lock")"; exit 1; }
-            done
-      - name: cargo doc
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --no-deps --locked
+      # cargo deny fetches the advisory database on every run: a newly published advisory
+      # against a dependency fails the next run, which is the point; the nightly run hears
+      # of one without a push.
+      - uses: ./.github/actions/gate
+        with:
+          only: lint
 
-  # Two archives built on two runners: the test binaries, two thirds of the build's time
-  # (PR run 47532008021), split by crate. Half a is the crates up to the command line;
-  # half b is the rest of the workspace, so that a new crate lands in it. rust-cache
-  # restores the dependencies; sccache serves the workspace crates that the change did
-  # not reach, which rust-cache never keeps. Both are written by dev only.
-  build:
-    name: build ${{ matrix.half }}
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
+  # The other Linux steps of the gate, a few jobs of the gate per runner. Each runner
+  # builds what its steps need; rust-cache restores the dependencies, written by dev only.
+  linux:
+    name: gate (${{ matrix.lane }})
+    needs: [plan, lint]
+    if: needs.plan.outputs.linux == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        half: [a, b]
-    env: &sccache
-      RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: "true"
-      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/dev' && 'READ_WRITE' || 'READ_ONLY' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustc --version
-      # Before rust-cache, whose `cargo metadata` already calls the wrapper.
-      - &sccache-install
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.21.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ${{ matrix.half }}
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: cargo-nextest@0.9.152
-      # The oracle crate's seeded-bug tests run in the oracle job only
-      # (.config/nextest.toml). The examples are left out: they were a sixth of this
-      # build's CPU time (cargo --timings, 2026-11-27), lint's clippy compiles them, and
-      # the readers job runs the ones it needs.
-      - name: nextest archive
-        env:
-          HALF: ${{ matrix.half }}
-          HALF_A: everygraph-core everygraph-io everygraph-format everygraph-ingest everygraph-map everygraph-cli everygraph-py
-        run: |
-          if [ "$HALF" = a ]; then
-            for c in $HALF_A; do set -- "$@" -p "$c"; done
-          else
-            set -- --workspace
-            for c in $HALF_A; do set -- "$@" --exclude "$c"; done
-          fi
-          cargo nextest archive "$@" --lib --bins --tests --locked --archive-file "$RUNNER_TEMP/tests.tar.zst"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tests-${{ matrix.half }}
-          path: ${{ runner.temp }}/tests.tar.zst
-          retention-days: 1
-          compression-level: 0
-
-  # Beside build, so that the test jobs start as soon as the archive is uploaded.
-  doctests:
-    name: doc tests
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env: *sccache
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustc --version
-      - *sccache-install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: Doc tests (nextest does not run them)
-        run: cargo test --workspace --doc --locked
-      - name: cargo test (core, no default features)
-        run: cargo test -p everygraph-core --no-default-features --locked
-
-  # Each archive is unpacked where its build job built it, so that the paths compiled
-  # into the tests (`CARGO_BIN_EXE_*`, `CARGO_TARGET_TMPDIR`) hold. The tests of a minute
-  # or more (test group `long`, .config/nextest.toml) run in a job of their own, so that
-  # no hash partition gathers several of them.
-  test:
-    name: test ${{ matrix.half }} ${{ matrix.part }}
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { half: a, part: 1/2 }
-          - { half: a, part: 2/2 }
-          - { half: b, part: 1/2 }
-          - { half: b, part: 2/2 }
-          - { half: b, part: long }
+          # nextest and the doc tests. sccache serves the workspace crates that the change
+          # did not reach, which rust-cache never keeps.
+          - lane: tests
+            only: nextest,doctests
+            timeout: 40
+            tools: cargo-nextest@0.9.152
+            sccache: true
+          - lane: wasm
+            only: wasm,canary
+            timeout: 20
+            targets: wasm32-unknown-unknown
+          # The readers in Python and JavaScript, and the Python package.
+          - lane: readers
+            only: readers
+            timeout: 20
+            uv: |
+              tools/check_columns_python.py
+              tools/check_egmap_readers.py
+          # The nested crates, the 32-bit tests (they link with the 32-bit C runtime),
+          # the release build and the tests of the gate's own tools.
+          - lane: builds
+            only: nested,i686,release,gate
+            timeout: 20
+            targets: i686-unknown-linux-gnu
+            multilib: true
+            workspaces: |
+              . -> target
+              . -> target/nested
+              . -> target/nested-fuzzing
+          # The workspace's tests on Rust 1.100: nothing while it is the current stable.
+          - lane: msrv
+            only: msrv
+            timeout: 40
+            tools: cargo-nextest@0.9.152
+          # The correctness oracle (issue #6): its two parts at once, each with 2 workers
+          # of 2 GiB of address space, so that an oversized case becomes a recorded
+          # MemoryError, not an OOM kill.
+          - lane: oracle
+            only: oracle
+            timeout: 25
+            uv: oracle/uv.lock
+          # Each fuzz corpus once, and in a release build against a build with overflow
+          # checks (issue #191). The longer runs are in fuzz.yml.
+          - lane: fuzz
+            only: fuzz-replay,fuzz-release
+            timeout: 20
+            fuzz: true
+    env:
+      # The `tests` job runs the oracle crate's Rust tests.
+      ORACLE_SKIP_RUST_TESTS: "1"
+      ORACLE_JOBS: "2"
+      ORACLE_MEMORY_GIB: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: cargo-nextest@0.9.152
-      # A download hung once until the job's limit (push run 46641201069); its slowest
-      # took 3 minutes in 195 runs.
-      - name: Download the test archive
-        id: archive
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        timeout-minutes: 4
-        continue-on-error: true
-        with:
-          name: tests-${{ matrix.half }}
-          path: ${{ runner.temp }}
-      - name: Download the test archive (retried once)
-        if: steps.archive.outcome == 'failure'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        timeout-minutes: 4
-        with:
-          name: tests-${{ matrix.half }}
-          path: ${{ runner.temp }}
-      # A small disk for the real ENOSPC test (crates/everygraph-io/tests/all/enospc.rs):
-      # these runners refuse the unprivileged user namespace the test mounts one in.
-      - name: Mount a 256 KiB tmpfs
-        run: |
-          sudo mkdir -p /mnt/eg-small-disk
-          sudo mount -t tmpfs -o "size=256k,uid=$(id -u),gid=$(id -g)" tmpfs /mnt/eg-small-disk
-          echo "EVERYGRAPH_TEST_SMALL_DISK=/mnt/eg-small-disk" >> "$GITHUB_ENV"
-      # The long tests are all in half b; in half a, a partition runs any test.
-      - name: nextest
+      - name: Install stable Rust
         env:
-          HALF: ${{ matrix.half }}
-          PART: ${{ matrix.part }}
+          TARGETS: ${{ matrix.targets }}
         run: |
-          if [ "$PART" = long ]; then set -- -E 'group(long)'
-          elif [ "$HALF" = b ]; then set -- -E 'not group(long)' --partition "hash:$PART"
-          else set -- --partition "hash:$PART"; fi
-          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst" \
-            --workspace-remap . --extract-to . --extract-overwrite "$@"
-
-  wasm:
-    name: wasm32
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
+          args=()
+          for t in $TARGETS; do args+=(--target "$t"); done
+          rustup toolchain install stable --profile minimal --component clippy "${args[@]}"
           rustup default stable
           rustc --version
-          node --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: wasm32 build (core, no default features)
-        run: cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
-      - name: wasm32 build (everygraph-ingest)
-        run: cargo build -p everygraph-ingest --target wasm32-unknown-unknown --locked
-      # The adjacency codec, without and with the simd128 decoder (a compile-time
-      # feature on wasm32); linted too, since clippy on Linux never compiles that code.
-      - name: wasm32 build and clippy (format)
-        run: cargo clippy -p everygraph-format --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: wasm32 build and clippy (format, simd128)
-        env:
-          RUSTFLAGS: -C target-feature=+simd128
-          CARGO_TARGET_DIR: target/wasm-simd128
-        run: cargo clippy -p everygraph-format --target wasm32-unknown-unknown --locked -- -D warnings
-      # The edge-map framework and its kernels (#44), linted as wasm32 compiles them.
-      - name: wasm32 build and clippy (kernels)
-        run: cargo clippy -p everygraph-kernels --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: wasm32 build and clippy (engine)
-        run: cargo clippy -p everygraph-engine --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: wasm32 build and clippy (community)
-        run: cargo clippy -p everygraph-community --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: wasm32 build and clippy (map)
-        run: cargo clippy -p everygraph-map --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: wasm32 build and clippy (query)
-        run: cargo clippy -p everygraph-query --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: Toy kernel and the edge-map kernels, native and wasm32 in Node, same hash
-        run: python3 tools/check_wasm_toy.py
-      # The simd128 adjacency decoder against the scalar one, in Node.
-      - name: Adjacency codec, simd128 in Node against scalar, same as native
-        run: python3 tools/check_wasm_codec.py
-
-  readers:
-    name: readers
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustc --version
-          node --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      # The .eg container: an independent Python reader, written from the specification,
-      # lists and verifies a file the Rust writer made (#28).
-      - name: Container, Python reader against the Rust writer
-        run: python3 tools/check_container_python.py
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "0.13.13"
-          enable-cache: true
-          cache-dependency-glob: |
-            tools/check_columns_python.py
-            tools/check_egmap_readers.py
-          save-cache: ${{ github.ref == 'refs/heads/dev' }}
-      - name: The scripts' Python packages, from PyPI (retried once)
-        run: |
-          for script in tools/check_columns_python.py tools/check_egmap_readers.py; do
-            uv sync --script "$script" || { sleep 15; uv sync --script "$script"; }
-          done
-      # Property columns: pyarrow and Polars read the columns the Rust writer made,
-      # without Everygraph, and the statistics match an exact recomputation (#37).
-      - name: Columns, pyarrow and Polars against the Rust writer
-        run: uv run --script tools/check_columns_python.py
-      # The map file (#68): the independent Python reader, written from the specification,
-      # against the Rust reader; the official PMTiles readers for Python and JavaScript
-      # fetch every tile the Rust writer wrote.
-      - name: Map file, the Python reader and the official PMTiles readers
-        run: uv run --script tools/check_egmap_readers.py
-      # The Python package (#81): its wheel built by maturin, its tests against NetworkX.
-      - name: Python package, built and tested
-        run: tools/check_python_package.sh
-
-  # Breaks the portability rule on purpose, one probe at a time, on a scratch copy;
-  # fails if any probe is accepted.
-  canary:
-    name: portability canary
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
-          rustup default stable
-          rustc --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: Portability canary
-        run: python3 tools/check_portability_canary.py
-
-  # The crates outside the workspace with a lock of their own (reference drivers, the
-  # wasm32 checks' programs, the TSan canary, the fuzz packages), linted against the
-  # product crates of this commit.
-  nested:
-    name: nested crates
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-          rustc --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: nested
-          workspaces: |
-            . -> target/nested
-            . -> target/nested-fuzzing
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: tools/check_nested_crates.sh
-        run: tools/check_nested_crates.sh
-
-  # Native tests with a 32-bit usize, with and without rayon. Linking for i686 needs the
-  # 32-bit C runtime.
-  i686:
-    name: i686
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust and the i686 target
-        run: |
-          rustup toolchain install stable --profile minimal --target i686-unknown-linux-gnu
-          rustup default stable
-          rustc --version
+      - name: Install Rust 1.100 (MSRV)
+        if: contains(matrix.only, 'msrv')
+        run: rustup toolchain install 1.100 --profile minimal
       # Only Ubuntu's own archive: a third-party repository of the runner image that
       # refuses the update (packages.microsoft.com, 403) must not fail the job.
       - name: Install gcc-multilib (retried once)
+        if: matrix.multilib
         run: |
           install() {
             sudo apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- &&
               sudo apt-get install -y -qq --no-install-recommends gcc-multilib
           }
           install || { sleep 15; install; }
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Before rust-cache, whose `cargo metadata` already calls the wrapper.
+      - name: Install sccache
+        if: matrix.sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: cargo test (core, i686)
-        run: cargo test -p everygraph-core --target i686-unknown-linux-gnu --locked
-      - name: cargo test (core, i686, no default features)
-        run: cargo test -p everygraph-core --target i686-unknown-linux-gnu --no-default-features --locked
-      - name: cargo test (format, i686)
-        run: cargo test -p everygraph-format --target i686-unknown-linux-gnu --locked -- --test-threads=1
-
-  # The release profile (fat LTO): what a manifest or a profile can break.
-  release:
-    name: release build
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
+          version: v0.21.0
+      - name: Use sccache
+        if: matrix.sccache
+        env:
+          MODE: ${{ github.ref == 'refs/heads/dev' && 'READ_WRITE' || 'READ_ONLY' }}
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustc --version
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_GHA_ENABLED=true"
+            echo "SCCACHE_GHA_RW_MODE=$MODE"
+          } >> "$GITHUB_ENV"
+      # Before the cargo-fuzz install, so that the cargo-fuzz it builds is new to the
+      # cache and gets saved (binaries already in ~/.cargo/bin at restore are left out).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ matrix.lane }}
+          workspaces: ${{ matrix.workspaces || '. -> target' }}
           save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: Release build
-        run: cargo build --workspace --release --locked
-
-  # The correctness oracle (issue #6): the CI corpus through NetworkX, python-igraph and
-  # scipy, the in-process references, the toy kernel, the seeded bugs and the golden files
-  # that need no network. The oracle crate's other Rust tests run in the `test` jobs, so
-  # the script skips them here. uv is pinned like every other tool; the Python
-  # interpreter and the packages are cached, written by dev only. Two parallel parts:
-  # the planner and the seeded bugs, and the rest (11.5 min median as one job, 16 at
-  # most, over the 20 pull-request runs before PR #622).
-  oracle:
-    name: oracle (${{ matrix.part }})
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [corpus, planner]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
+      - name: Install the pinned nightly and cargo-fuzz
+        if: matrix.fuzz
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustc --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          rustup toolchain install "$(cat tools/nightly-toolchain)" --profile minimal
+          command -v cargo-fuzz || cargo install cargo-fuzz --version 0.13.2 --locked
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        if: matrix.tools
         with:
-          key: oracle-${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
+          tool: ${{ matrix.tools }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        if: matrix.uv
         with:
           version: "0.13.13"
           enable-cache: true
           cache-python: true
-          cache-dependency-glob: oracle/uv.lock
+          cache-dependency-glob: ${{ matrix.uv }}
           save-cache: ${{ github.ref == 'refs/heads/dev' }}
-      - name: oracle/run-ci.sh
-        env:
-          ORACLE_SKIP_RUST_TESTS: "1"
-          ORACLE_PART: ${{ matrix.part }}
-          # 2 workers × 2 GiB of address space each stay below the runner's memory, so an
-          # oversized case becomes a recorded MemoryError, not an OOM kill.
-          ORACLE_JOBS: "2"
-          ORACLE_MEMORY_GIB: "2"
-        run: oracle/run-ci.sh
-
-  # Newer *std* APIs are also caught by clippy's `incompatible_msrv` lint, which reads
-  # rust-version; newer *language* features only here.
-  msrv:
-    name: MSRV (1.100)
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # While the minimum is also the current stable release, the test jobs have already
-      # run these tests on the same compiler: the job stops after this step.
-      - name: Install Rust 1.100, and compare it with stable
-        id: toolchain
+      - name: The scripts' Python packages, from PyPI (retried once)
+        if: matrix.lane == 'readers'
         run: |
-          rustup toolchain install 1.100 stable --profile minimal
-          rustc +1.100 -V
-          rustc +stable -V
-          if [ "$(rustc +1.100 -V)" = "$(rustc +stable -V)" ]; then
-            echo "same=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Rust 1.100 is the current stable release; the test job ran these tests"
-          fi
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.toolchain.outputs.same != 'true'
-        with:
-          key: msrv
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        if: steps.toolchain.outputs.same != 'true'
-        with:
-          tool: cargo-nextest@0.9.152
-      # nextest, so that the settings of .config/nextest.toml apply here too; it does not
-      # run doc tests, hence the second command.
-      - name: cargo +1.100 test
-        if: steps.toolchain.outputs.same != 'true'
+          for script in tools/check_columns_python.py tools/check_egmap_readers.py; do
+            uv sync --script "$script" || { sleep 15; uv sync --script "$script"; }
+          done
+      # A small disk for the real ENOSPC test (crates/everygraph-io/tests/all/enospc.rs):
+      # these runners refuse the unprivileged user namespace the test mounts one in.
+      - name: Mount a 256 KiB tmpfs
+        if: matrix.lane == 'tests'
         run: |
-          cargo +1.100 nextest run --workspace --locked
-          cargo +1.100 test --workspace --doc --locked
+          sudo mkdir -p /mnt/eg-small-disk
+          sudo mount -t tmpfs -o "size=256k,uid=$(id -u),gid=$(id -g)" tmpfs /mnt/eg-small-disk
+          echo "EVERYGRAPH_TEST_SMALL_DISK=/mnt/eg-small-disk" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/gate
+        with:
+          only: ${{ matrix.only }}
 
   # Miri and ThreadSanitizer, on the pinned nightly, over the tests that reach `unsafe`
-  # code (`docs/tools/check_drift.py --unsafe` lists the modules, each with its Miri
-  # test in its module comment). Each part runs its tests through
-  # nextest: one Miri process per test, as many at once as the runner has cores.
+  # code (`docs/tools/check_drift.py --unsafe` lists the modules, each with its Miri test
+  # in its module comment), and the core under Miri: all of its tests, the standard
+  # library and rayon, and the 32-bit `usize`. One Miri process per test, as many at once
+  # as the runner has cores, each stopped after 20 minutes (.config/nextest.toml).
   sanitizers:
     name: Miri and TSan (${{ matrix.title }})
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
+    needs: [plan, lint]
+    if: needs.plan.outputs.sanitizers == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -609,108 +354,22 @@ jobs:
         include:
           - part: io
             title: "I/O, codec, ingest"
+            only: miri-io-allocation,miri-io-pages-lib,miri-io-pages,miri-io-page-blocks,miri-codec-scalar,miri-codec-ssse3,miri-ingest-heap
           - part: fill
             title: "NodeArray fill"
+            only: miri-fill
           - part: kernels
             title: "edge map, memtest"
+            only: miri-edge-map,miri-memtest,kernels-doc-nightly
           - part: tsan
             title: "TSan"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned nightly with Miri and rust-src
-        run: |
-          NIGHTLY="$(cat tools/nightly-toolchain)"
-          echo "NIGHTLY=$NIGHTLY" >> "$GITHUB_ENV"
-          rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
-          cargo "+$NIGHTLY" miri --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: sanitizers-${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: Cache the Miri sysroots
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/miri
-          key: miri-sysroot-${{ env.NIGHTLY }}
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: Miri, the refusing global allocator (everygraph-io/tests/allocation_failure.rs)
-        if: matrix.part == 'io'
-        run: cargo "+$NIGHTLY" miri test -p everygraph-io --test allocation_failure --locked
-      - name: Miri, the page backend (everygraph-io/src/pages.rs)
-        if: matrix.part == 'io'
-        run: |
-          cargo "+$NIGHTLY" miri test -p everygraph-io --lib --locked pages::
-          cargo "+$NIGHTLY" miri test -p everygraph-io --test pages --locked
-          cargo "+$NIGHTLY" miri test -p everygraph-io --test page_blocks --locked
-      # The adjacency codec: the scalar decoder, then the SSSE3 one (the only SIMD path
-      # Miri interprets on this runner; compiled in so that run-time detection finds it).
-      # The crate's other tests reach no `unsafe` code.
-      - name: Miri, adjacency codec (scalar)
-        if: matrix.part == 'io'
-        run: cargo "+$NIGHTLY" miri nextest run -p everygraph-format --locked --lib --test adjacency --test adjacency_index -E 'binary(adjacency) | binary(adjacency_index) | test(/^adjacency::/)'
-      - name: Miri, adjacency codec (SSSE3)
-        if: matrix.part == 'io'
-        env:
-          RUSTFLAGS: -C target-feature=+ssse3
-        run: cargo "+$NIGHTLY" miri nextest run -p everygraph-format --locked --test adjacency
-      # Tree Borrows because rayon's dependencies need it; isolation off because the
-      # test's scratch is files.
-      - name: Miri, the ingest heap counter (everygraph-ingest/tests/heap_peak.rs), Tree Borrows
-        if: matrix.part == 'io'
-        env:
-          MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-disable-isolation -Zmiri-ignore-leaks
-        run: cargo "+$NIGHTLY" miri nextest run -p everygraph-ingest --test heap_peak --locked
-      # The core's one `unsafe` block, the parallel fill of a `NodeArray`, on rayon.
-      - name: Miri, the parallel fill of NodeArray (everygraph-core/src/node_array/fill.rs), Tree Borrows
-        if: matrix.part == 'fill'
-        env:
-          MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-ignore-leaks
-        run: cargo "+$NIGHTLY" miri nextest run -p everygraph-core --test node_array --locked
-      # The edge-map framework's node brand and unchecked indexing (#44), on rayon. The
-      # kernels built on it reach no `unsafe` code of their own.
-      - name: Miri, edge-map framework, Tree Borrows
-        if: matrix.part == 'kernels'
-        env:
-          MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-ignore-leaks
-        run: cargo "+$NIGHTLY" miri nextest run -p everygraph-kernels --lib --locked -E 'test(/^edge_map::/)'
-      # The readers on threads, under the no-OOM suite's counting allocator.
-      - name: Miri, the counting allocator and the readers' heap (everygraph-memtest), Tree Borrows
-        if: matrix.part == 'kernels'
-        env:
-          MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-ignore-leaks
-        run: cargo "+$NIGHTLY" miri nextest run -p everygraph-memtest --test counting --test readers --locked
-      # On nightly, rustdoc checks the error code of `compile_fail,E0521`: the tests
-      # that a node of one plan cannot index the state of another.
-      - name: Node brand compile-fail tests (kernels doc tests, nightly)
-        if: matrix.part == 'kernels'
-        run: cargo "+$NIGHTLY" test -p everygraph-kernels --doc --locked
-      - name: ThreadSanitizer (core tests, and a racy canary that must be caught)
-        if: matrix.part == 'tsan'
-        run: python3 tools/check_tsan.py
-
-  # The core under Miri. The core's only `unsafe` is in `node_array/fill.rs`, which the
-  # sanitizers job also runs; these runs check it, the standard library and rayon under
-  # all of the core's tests, and the 32-bit `usize`. Tests named `*full_size` are skipped: the numerics
-  # golden vectors and the exact sum over chunks of 65,536 take minutes under Miri, and
-  # run natively on every target. nextest does not run doc tests, hence the `--doc` runs.
-  miri-core:
-    name: Miri, core (${{ matrix.title }})
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
+            only: tsan
           - part: core
-            title: "no default features, x86_64 and i686"
+            title: "core, no default features, x86_64 and i686"
+            only: miri-core-nodefault,miri-core-nodefault-doc,miri-core-i686,miri-core-i686-doc
           - part: rayon
-            title: "rayon, Tree Borrows"
+            title: "core, rayon, Tree Borrows"
+            only: miri-core-rayon,miri-core-rayon-doc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -723,7 +382,7 @@ jobs:
           cargo "+$NIGHTLY" miri --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: sanitizers-${{ matrix.part }}
+          key: ${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Cache the Miri sysroots
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -733,32 +392,19 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.152
-      - name: Miri, no default features
-        if: matrix.part == 'core'
-        run: |
-          cargo "+$NIGHTLY" miri nextest run -p everygraph-core --no-default-features --locked -E 'not test(full_size)'
-          cargo "+$NIGHTLY" miri test -p everygraph-core --no-default-features --locked --doc
-      - name: Miri, no default features, i686 (the 32-bit usize run)
-        if: matrix.part == 'core'
-        run: |
-          cargo "+$NIGHTLY" miri nextest run -p everygraph-core --no-default-features --target i686-unknown-linux-gnu --locked -E 'not test(full_size)'
-          cargo "+$NIGHTLY" miri test -p everygraph-core --no-default-features --target i686-unknown-linux-gnu --locked --doc
-      - name: Miri, default features (rayon), Tree Borrows
-        if: matrix.part == 'rayon'
-        env:
-          MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-ignore-leaks
-        run: |
-          cargo "+$NIGHTLY" miri nextest run -p everygraph-core --locked -E 'not test(full_size)'
-          cargo "+$NIGHTLY" miri test -p everygraph-core --locked --doc
+      - uses: ./.github/actions/gate
+        with:
+          only: ${{ matrix.only }}
 
   # The no-OOM suite at the nightly sizes (issue #53): the slope test up to 2^18 nodes,
   # the long search, and the cgroup matrix (graphs up to 2^22 nodes, budgets from a
   # quarter of each operation's peak to 8 GiB, each run in a `systemd-run` scope). Every
   # night, whatever dev's last run did: its records are the evidence of the promise.
-  # The small sizes run in the `test` jobs.
+  # The small sizes run in the job `gate (tests)`.
   no-oom:
     name: no-OOM, nightly sizes
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: plan
+    if: needs.plan.outputs.no-oom == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -796,14 +442,17 @@ jobs:
           path: ${{ runner.temp }}/no-oom-records.txt
           if-no-files-found: warn
 
-
   # macOS arm64, Windows x86_64 and Linux aarch64, over the workspace (a run by hand may
   # narrow it). The no-OOM suite (everygraph-memtest) measures Linux cgroups and the Linux
-  # allocator path, so it runs on Linux x86_64 only.
+  # allocator path, so it runs on Linux x86_64 only. The workspace's tests include the
+  # read modes: a stream of a graph file reads direct on Linux and buffered on macOS and
+  # Windows, and gives the hashes recorded on Linux x86-64 (everygraph-determinism's
+  # read_modes), and it times its reads with the platform's clock (everygraph-engine's
+  # measured).
   platforms:
     name: platforms (${{ matrix.os }})
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
+    needs: [plan, lint]
+    if: needs.plan.outputs.platforms == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -841,130 +490,15 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       # The adjacency codec's tests run its SIMD decoder for the platform (NEON on
-      # arm64). The read modes test runs in its own job. nextest does not run doc tests,
-      # hence the second command.
+      # arm64). nextest does not run doc tests, hence the second command.
       - name: nextest
         run: |
-          cargo nextest run $PACKAGES -E 'not binary_id(everygraph-determinism::read_modes)' --no-tests=warn --locked
+          cargo nextest run $PACKAGES --no-tests=warn --locked
           cargo test $PACKAGES --doc --locked
       - name: cargo test (core, no default features)
         run: cargo test -p everygraph-core --no-default-features --locked
       - name: wasm32 build (core, no default features)
         run: cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked
-
-  # A stream of a graph file reads direct on Linux and buffered on macOS and Windows, and
-  # gives the hashes recorded on Linux x86-64 (everygraph-determinism's read modes test).
-  # Beside the platforms job: its crates build with other features than the platforms
-  # job's (3.7 min on Windows, PR run 47523331284).
-  read-modes:
-    name: read modes (${{ matrix.os }})
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: >-
-          ${{ fromJSON(
-            inputs.platform == 'macos' && '["macos-15"]'
-            || inputs.platform == 'windows' && '["windows-2025"]'
-            || inputs.platform == 'linux-arm' && '["ubuntu-24.04-arm"]'
-            || '["macos-15", "windows-2025", "ubuntu-24.04-arm"]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustc --version --verbose
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: read modes
-        run: cargo nextest run -p everygraph-determinism --test read_modes --locked
-      # A streamed run reads the bytes recorded on Linux x86-64 in each read mode, and
-      # times its reads and its processor time with the platform's clock.
-      - name: measured rates
-        run: cargo nextest run -p everygraph-engine --test measured --locked
-
-  # Each fuzz target's committed corpus, once (CONTRIBUTING.md, "Fuzzing"). The longer
-  # runs are in fuzz.yml.
-  fuzz-replay:
-    name: fuzz replay
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Before the install step, so that the cargo-fuzz it builds is new to the cache and
-      # gets saved (binaries already in ~/.cargo/bin at restore are left out).
-      # `shared-key`: fuzz.yml's jobs read the same cache.
-      - &fuzz-cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: fuzz
-          workspaces: |
-            crates/everygraph-format/fuzz -> target
-            crates/everygraph-ingest/fuzz -> target
-            crates/everygraph-engine/fuzz -> target
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - &fuzz-nightly
-        name: Install the pinned nightly and cargo-fuzz
-        run: |
-          rustup toolchain install "$(cat tools/nightly-toolchain)" --profile minimal
-          command -v cargo-fuzz || cargo install cargo-fuzz --version 0.13.2 --locked
-      - name: tools/fuzz.sh replay
-        run: tools/fuzz.sh replay
-
-  # Each corpus replayed in a release build, which has no overflow checks, and in a build
-  # that has them, as a fuzz build does: every input must give the same digest
-  # (`tools/fuzz.sh compare`; issue #191). Stable toolchain, no libFuzzer.
-  fuzz-release:
-    name: fuzz release replay (${{ matrix.package }})
-    needs: lint
-    if: needs.lint.outputs.test == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - package: format
-            targets: adjacency container columns hierarchy egmap
-          - package: ingest
-            targets: text parquet
-          - package: engine
-            targets: stats
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: fuzz-release-${{ matrix.package }}
-          workspaces: |
-            crates/everygraph-${{ matrix.package }}/fuzz -> target
-            . -> target
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: tools/fuzz.sh compare ${{ matrix.targets }}
-        run: tools/fuzz.sh compare ${{ matrix.targets }}
-      # The files the `container` and `egmap` corpora reach, read by the Rust and the
-      # Python readers.
-      - name: tools/check_fuzz_readers.py
-        if: matrix.package == 'format'
-        run: python3 tools/check_fuzz_readers.py
 
   # The regression gate (gate.yml) on each push, against `main`: beside the other jobs,
   # not in ci-ok, but a red gate makes the run red, so `main` does not move past it.
@@ -977,7 +511,7 @@ jobs:
   # The summary of the run: every job above passed or was not needed.
   ci-ok:
     name: ci-ok
-    needs: [lint, build, doctests, test, wasm, readers, canary, nested, i686, release, oracle, msrv, sanitizers, miri-core, no-oom, platforms, read-modes, fuzz-replay, fuzz-release]
+    needs: [plan, lint, linux, sanitizers, no-oom, platforms]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
