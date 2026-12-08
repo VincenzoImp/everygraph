@@ -15,7 +15,6 @@ use crate::support;
 use std::sync::Arc;
 
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, Rounding};
-use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::columns::{
     Bits, CodeWidth, ColumnSpec, ColumnType, ColumnWriter, Dictionary, MAX_LAYOUT_BYTES, Values,
     write_column,
@@ -26,7 +25,7 @@ use everygraph_format::container::{
 use everygraph_format::identity::{Digests, GROUP, compute, pass_bytes, seal};
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
-use support::Unmapped;
+use support::{Unmapped, add_with_events, streamed};
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -36,42 +35,6 @@ type Lists = Vec<Vec<(u32, u64)>>;
 /// Spec § 6, "Graph identity", from its text (the oracle's).
 fn oracle(directed: bool, lists: &Lists) -> [u8; 32] {
     everygraph_oracle::identity::graph_identity(directed, lists, |b| *blake3::hash(b).as_bytes())
-}
-
-/// Adds adjacency `name` holding `lists`, with a `.events` section when some pair has
-/// more than one event.
-fn add_adjacency(w: &mut Writer<Mem>, name: &str, lists: &Lists) {
-    let memory = Memory::unlimited();
-    let mut index = IndexBuilder::new(&memory, u32::try_from(lists.len()).unwrap()).unwrap();
-    let mut data = Vec::new();
-    for (v, list) in lists.iter().enumerate() {
-        let before = data.len();
-        let targets = list.iter().map(|&(t, _)| t);
-        let degree = append_record(u32::try_from(v).unwrap(), targets, &mut data).unwrap();
-        index.push(degree, (data.len() - before) as u64).unwrap();
-    }
-    let ms: Vec<u64> = lists.iter().flatten().map(|&(_, m)| m).collect();
-    let repeated = ms.iter().any(|&m| m > 1);
-    let index = index.finish(repeated).unwrap();
-    w.add_section(
-        &format!("{name}.index"),
-        Kind::ADJACENCY_INDEX,
-        &index,
-        None,
-    )
-    .unwrap();
-    w.add_section(&format!("{name}.data"), Kind::ADJACENCY_DATA, &data, None)
-        .unwrap();
-    if repeated {
-        let events = encode_events(ms.len() as u64, ms.iter().sum(), ms).unwrap();
-        w.add_section(
-            &format!("{name}.events"),
-            Kind::ADJACENCY_EVENTS,
-            &events,
-            None,
-        )
-        .unwrap();
-    }
 }
 
 /// The lists of the transpose of `lists`.
@@ -92,7 +55,7 @@ fn digests(w: &Writer<Mem>, directed: bool) -> Digests {
 /// A file holding `lists` as its out-adjacency, and nothing else.
 fn graph(lists: &Lists) -> Writer<Mem> {
     let mut w = Writer::create(Mem::default()).unwrap();
-    add_adjacency(&mut w, "adjacency.out", lists);
+    add_with_events(&mut w, "adjacency.out", lists);
     w
 }
 
@@ -270,8 +233,8 @@ fn the_identity_changes_with_the_graph_and_with_nothing_else() {
     let mut w = Writer::create(Mem::default()).unwrap();
     w.add_section("x.private", Kind::PRIVATE, b"first", None)
         .unwrap();
-    add_adjacency(&mut w, "adjacency.out", &lists);
-    add_adjacency(&mut w, "adjacency.in", &transpose(&lists));
+    add_with_events(&mut w, "adjacency.out", &lists);
+    add_with_events(&mut w, "adjacency.in", &transpose(&lists));
     w.add_section(
         "ids.keys",
         Kind::ID_DICTIONARY,
@@ -609,7 +572,7 @@ fn sealing_records_the_digests_for_the_sections_without_a_record() {
         .unwrap();
     w.add_section("x.private", Kind::PRIVATE, b"x", Some("provenance/other"))
         .unwrap();
-    add_adjacency(&mut w, "adjacency.out", &lists);
+    add_with_events(&mut w, "adjacency.out", &lists);
     let spec = ColumnSpec::new("age", ColumnType::UInt32, 40);
     write_column(&mut w, "nodes", &spec, &vec![3_u32; 40][..], None).unwrap();
     seal(
@@ -680,4 +643,78 @@ fn the_bound_grows_with_the_longest_list_as_the_pass_does() {
         pass <= bound,
         "the pass grows by {pass}, the bound by {bound}"
     );
+}
+
+/// A graph the digests cannot be computed from is refused with the reason: a part of the
+/// out-adjacency missing (an `.events` section the index announces included), data of
+/// another length than the index says, a column without its layout, and a budget with no
+/// room for the first buffer.
+#[test]
+fn a_graph_without_its_parts_or_its_memory_is_refused_for_its_reason() {
+    let lists: Vec<Vec<u32>> = vec![vec![1, 2], vec![0], vec![0]];
+    let parts = |events: bool, extra: usize| {
+        let (index, mut data) = streamed(&lists, events);
+        data.resize(data.len() + extra, 0);
+        (index, data)
+    };
+    let file = |sections: &[(&str, Kind, &[u8])]| {
+        let mut w = Writer::create(Mem::default()).unwrap();
+        for &(name, kind, bytes) in sections {
+            w.add_section(name, kind, bytes, None).unwrap();
+        }
+        w
+    };
+    let (index, data) = parts(false, 0);
+    let (announcing, _) = parts(true, 0);
+    let (_, longer) = parts(false, 1);
+    let (i, d) = (Kind::ADJACENCY_INDEX, Kind::ADJACENCY_DATA);
+    let cases: [(Writer<Mem>, Memory, &str); 6] = [
+        (
+            file(&[("adjacency.out.data", d, &data)]),
+            Memory::unlimited(),
+            "no section adjacency.out.index",
+        ),
+        (
+            file(&[("adjacency.out.index", i, &index)]),
+            Memory::unlimited(),
+            "no section adjacency.out.data",
+        ),
+        (
+            file(&[
+                ("adjacency.out.index", i, &announcing),
+                ("adjacency.out.data", d, &data),
+            ]),
+            Memory::unlimited(),
+            "no section adjacency.out.events",
+        ),
+        (
+            file(&[
+                ("adjacency.out.index", i, &index),
+                ("adjacency.out.data", d, &longer),
+            ]),
+            Memory::unlimited(),
+            "its header implies",
+        ),
+        (
+            file(&[
+                ("adjacency.out.index", i, &index),
+                ("adjacency.out.data", d, &data),
+                ("nodes/arrow/x", Kind::COLUMN, b"x"),
+            ]),
+            Memory::unlimited(),
+            "no section nodes/layout/x",
+        ),
+        (
+            file(&[
+                ("adjacency.out.index", i, &index),
+                ("adjacency.out.data", d, &data),
+            ]),
+            Memory::from(Arc::new(Budget::new(1))),
+            "of the memory budget",
+        ),
+    ];
+    for (w, memory, why) in cases {
+        let error = compute(w.sink(), w.entries(), true, &memory).unwrap_err();
+        assert!(error.to_string().contains(why), "{why}: {error}");
+    }
 }

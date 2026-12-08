@@ -16,7 +16,7 @@ everygraph-core = { path = "../everygraph-core", default-features = false }
 # files (deny.toml).
 memmap2 = "0.9"
 # `everygraph_io::table` (feature `tables`): result tables as Parquet and Arrow IPC files,
-# the formats the plan reads and writes through arrow-rs (#33, #85). No compression codec
+# the formats the plan reads and writes through arrow-rs. No compression codec
 # is built in.
 arrow-array = { version = "58.4", default-features = false, optional = true }
 arrow-ipc = { version = "58.4", default-features = false, optional = true }
@@ -25,7 +25,7 @@ parquet = { version = "58.4", default-features = false, features = ["arrow"], op
 
 [features]
 # `everygraph_io::faults`: a source and sink that fail the k-th operation, for the
-# fault-injection tests of other crates (issue #190). Never enabled by a shipped crate.
+# fault-injection tests of other crates. Never enabled by a shipped crate.
 faults = []
 # `everygraph_io::table`: tables written as Parquet, Arrow IPC, CSV or JSON files.
 tables = ["dep:arrow-array", "dep:arrow-ipc", "dep:arrow-schema", "dep:parquet"]

@@ -5,13 +5,12 @@
 //! # Why `unsafe`
 //!
 //! A per-node array is written once, when it is made. Safe code can write a `Vec` in
-//! parallel only after its elements exist, so it would first write every element on
-//! one thread: a second pass, and every page touched by that one thread. That costs
-//! 1.70× the parallel fill at 2^24 four-byte elements and 2.12× at 2^27, at 16 threads
-//! (exploratory, interleaved, on a loaded host; PR #527). At 3 M
-//! elements the two are within noise. So the elements are written in parallel into the
-//! vector's spare capacity, and one `set_len` takes them. This is the core's only
-//! `unsafe` code (CONTRIBUTING.md, "`unsafe`").
+//! parallel only after its elements exist, so it would first write every element on one
+//! thread: a second pass, and every page touched by that one thread. On large arrays that
+//! costs 1.7 to 2.1 times the parallel fill (`docs/FINDINGS.md`, "Memory and native
+//! I/O"). So the elements are written in parallel into the vector's spare capacity, and
+//! one `set_len` takes them. This is the core's only `unsafe` code (CONTRIBUTING.md,
+//! "`unsafe`").
 //!
 //! # Miri test
 //!

@@ -57,7 +57,7 @@ impl<S: ByteSink> Writer<S> {
     ///
     /// # Errors
     ///
-    /// [`ContainerError::Write`] if the sink cannot be emptied.
+    /// [`ContainerError::Write`] when the sink cannot be emptied.
     pub fn create(mut sink: S) -> Result<Self, ContainerError> {
         sink.set_len(0)?;
         sink.set_len(HEADER_BYTES)?;
@@ -317,8 +317,8 @@ impl<S: ByteSink> Writer<S> {
     ///
     /// # Errors
     ///
-    /// [`ContainerError::NoSuchSection`] if either is missing;
-    /// [`ContainerError::NotProvenance`] if `record` is not a provenance record or
+    /// [`ContainerError::NoSuchSection`] when either is missing;
+    /// [`ContainerError::NotProvenance`] when `record` is not a provenance record or
     /// `name` is one (records do not refer to records); [`ContainerError::Poisoned`].
     pub fn set_provenance(
         &mut self,

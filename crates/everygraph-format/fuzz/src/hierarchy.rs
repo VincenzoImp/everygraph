@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The check of a stored community hierarchy and map tree on untrusted bytes (issues #62,
-//! #63): what `everygraph verify --deep` runs after the format's own checks. Nothing may
-//! panic.
+//! The check of a stored community hierarchy and map tree on untrusted bytes: what
+//! `everygraph verify --deep` runs after the format's own checks. Nothing may panic.
 //!
 //! The first byte picks the mode:
 //! - 0: a whole file, opened and checked;

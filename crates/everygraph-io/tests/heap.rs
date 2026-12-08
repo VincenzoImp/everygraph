@@ -184,7 +184,7 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
 
     // Freed large blocks go back to the system, also once a large block was freed:
     // glibc alone raises its mmap threshold to that block's size, and its heap then
-    // keeps the later blocks (34 MB of the 32 MiB freed here, PR #576).
+    // keeps the later blocks (`docs/FINDINGS.md`, "Memory and native I/O").
     #[cfg(target_os = "linux")]
     {
         drop(std::hint::black_box(vec![1_u8; 8 * MIB]));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! A real full disk (issue #190): a commit to a graph file on a 256 KiB `tmpfs` fails
+//! A real full disk: a commit to a graph file on a 256 KiB `tmpfs` fails
 //! with `ENOSPC`, and the file still reads as its last commit. CI mounts the `tmpfs`
 //! with `sudo` and names it in `EVERYGRAPH_TEST_SMALL_DISK` (GitHub's Ubuntu 24.04
 //! runners refuse unprivileged user namespaces). Elsewhere the test mounts it inside an

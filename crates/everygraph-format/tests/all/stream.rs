@@ -157,55 +157,61 @@ fn encode_events_refuses_bad_multiplicities() {
     assert!(encode_events(2, 3, [1, 2]).is_ok());
 }
 
-/// Header fields of a `.events` section.
+/// `section` with `value` written at byte `at`.
 fn with_header(section: &[u8], at: usize, value: &[u8]) -> Vec<u8> {
     let mut s = section.to_vec();
     s[at..at + value.len()].copy_from_slice(value);
     s
 }
 
+/// An `.events` section that breaks a rule of its header or does not fit its index is
+/// refused when it is opened, for its reason. Huge counts never wrap: the length is
+/// computed with checked arithmetic.
 #[test]
 fn hostile_events_sections_are_refused_at_open() {
+    type Matches = fn(&FormatError) -> bool;
     let section = encode_events(3, 5, [1, 3, 1]).unwrap();
-    let index = one_list_index(3, true);
-    let refused = |bytes: &[u8], index: &AdjacencyIndex| {
-        AdjacencyEvents::parse(bytes, index).expect_err("must be refused")
-    };
-    assert!(AdjacencyEvents::parse(&section, &index).is_ok());
-    assert_eq!(refused(&section[..31], &index), FormatError::Truncated);
-    assert_eq!(
-        refused(&with_header(&section, 0, b"X"), &index),
-        FormatError::BadMagic
-    );
-    assert_eq!(
-        refused(&with_header(&section, 8, &2u32.to_le_bytes()), &index),
-        FormatError::UnsupportedVersion(2)
-    );
-    assert_eq!(
-        refused(&with_header(&section, 12, &1u32.to_le_bytes()), &index),
-        FormatError::UnsupportedFlags(1)
-    );
-    let invalid = |e: FormatError| assert!(matches!(e, FormatError::Invalid(_)), "{e:?}");
-    invalid(refused(&section, &one_list_index(3, false)));
-    invalid(refused(&section, &one_list_index(4, true)));
-    invalid(refused(
-        &with_header(&section, 24, &3u64.to_le_bytes()),
-        &index,
-    ));
-    // Huge counts: the length is computed with checked arithmetic, never wraps.
-    for events in [u64::MAX, u64::MAX / 3, 1 << 40] {
-        let e = refused(&with_header(&section, 24, &events.to_le_bytes()), &index);
-        assert!(
-            matches!(e, FormatError::Length { .. } | FormatError::Invalid(_)),
-            "{e:?}"
-        );
-    }
+    let index = || one_list_index(3, true);
+    assert!(AdjacencyEvents::parse(&section, &index()).is_ok());
+    let length: Matches = |e| matches!(e, FormatError::Length { .. });
+    let events = |n: u64| with_header(&section, 24, &n.to_le_bytes());
     let mut longer = section.clone();
     longer.extend_from_slice(&[0; 8]);
-    assert!(matches!(
-        refused(&longer, &index),
-        FormatError::Length { .. }
-    ));
+    let cases: [(Vec<u8>, AdjacencyIndex, Matches); 11] = [
+        (section[..31].to_vec(), index(), |e| {
+            *e == FormatError::Truncated
+        }),
+        (with_header(&section, 0, b"X"), index(), |e| {
+            *e == FormatError::BadMagic
+        }),
+        (
+            with_header(&section, 8, &2u32.to_le_bytes()),
+            index(),
+            |e| *e == FormatError::UnsupportedVersion(2),
+        ),
+        (
+            with_header(&section, 12, &1u32.to_le_bytes()),
+            index(),
+            |e| *e == FormatError::UnsupportedFlags(1),
+        ),
+        (section.clone(), one_list_index(3, false), |e| {
+            *e == FormatError::Invalid("a .events section for an index without flag bit 1")
+        }),
+        (section.clone(), one_list_index(4, true), |e| {
+            *e == FormatError::Invalid(".events entries differ from the index")
+        }),
+        (events(3), index(), |e| {
+            *e == FormatError::Invalid("a .events section with no repeated pair")
+        }),
+        (events(u64::MAX), index(), length),
+        (events(u64::MAX / 3), index(), length),
+        (events(1 << 40), index(), length),
+        (longer, index(), length),
+    ];
+    for (i, (bytes, index, matches)) in cases.into_iter().enumerate() {
+        let e = AdjacencyEvents::parse(&bytes, &index).expect_err("must be refused");
+        assert!(matches(&e), "case {i}: {e:?}");
+    }
 }
 
 /// Every bit of the sequence flipped: the parse refuses it at first use, or reads

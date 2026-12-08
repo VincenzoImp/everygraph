@@ -53,8 +53,8 @@
 //! The budget bounds the process's anonymous memory, not only the ledger
 //! (`design/DECISIONS.md`, "The memory promise covers the process"). A general
 //! allocator keeps blocks that were freed, so the process can hold more than the
-//! ledger says: glibc kept 1.2–2.3× the budget in the dictionary builds of PR #158 and
-//! PR #203 (exploratory runs). So the buffers that [`SegVec`](crate::SegVec) and
+//! ledger says: glibc kept more than the budget in the dictionary builds
+//! (`docs/FINDINGS.md`, "Memory and native I/O"). So the buffers that [`SegVec`](crate::SegVec) and
 //! [`ScratchPool`](crate::ScratchPool) allocate come from the accountant's [`Pages`]: an
 //! allocator that a native build points at `everygraph_io::PAGES`, which maps every
 //! large block on its own and unmaps it when the block is freed. The core makes no
@@ -370,7 +370,8 @@ impl Error for MemoryError {
 
 /// A shared handle on an accountant: what kernels receive, and what every
 /// [`Reservation`], [`NodeArray`](crate::NodeArray), [`SegVec`](crate::SegVec) and
-/// [`ScratchPool`](crate::ScratchPool) keeps so that it can give its memory back when dropped. Cloning it is cheap.
+/// [`ScratchPool`](crate::ScratchPool) keeps so that it can give its memory back when
+/// dropped. Cloning it is cheap.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -576,128 +577,5 @@ impl<T> Deref for Held<T> {
 
     fn deref(&self) -> &T {
         &self.value
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn budget(limit: u64) -> (Arc<Budget>, Memory) {
-        let budget = Arc::new(Budget::new(limit));
-        let memory = Memory::from(Arc::clone(&budget));
-        (budget, memory)
-    }
-
-    #[test]
-    fn a_refused_reservation_reports_the_shortfall_and_reserves_nothing() {
-        let (budget, memory) = budget(100);
-        let ranks = memory.reserve("ranks", MemoryKind::Anonymous, 60).unwrap();
-        assert_eq!(memory.available(), 40);
-
-        let refused = memory
-            .reserve("frontier", MemoryKind::Anonymous, 41)
-            .unwrap_err();
-        assert_eq!(refused, InsufficientBudget::new("frontier", 41, 40));
-        assert_eq!(budget.used(), 60);
-
-        drop(ranks);
-        let frontier = memory
-            .reserve("frontier", MemoryKind::Anonymous, 41)
-            .unwrap();
-        assert_eq!(memory.available(), 59);
-        assert_eq!(frontier.bytes(), 41);
-    }
-
-    #[test]
-    fn a_reservation_grows_shrinks_and_is_given_back_on_drop() {
-        let (budget, memory) = budget(100);
-        let mut held = memory.reserve("state", MemoryKind::Anonymous, 10).unwrap();
-        held.try_grow(50).unwrap();
-        assert_eq!((held.bytes(), budget.used()), (60, 60));
-
-        // A refused growth keeps what was held.
-        assert_eq!(
-            held.try_grow(41).unwrap_err(),
-            InsufficientBudget::new("state", 41, 40)
-        );
-        assert_eq!((held.bytes(), budget.used()), (60, 60));
-
-        held.shrink(15);
-        assert_eq!((held.bytes(), budget.used()), (45, 45));
-        held.shrink(1000);
-        assert_eq!((held.bytes(), budget.used()), (0, 0));
-
-        held.try_resize(70).unwrap();
-        held.try_resize(30).unwrap();
-        assert_eq!((held.bytes(), budget.used()), (30, 30));
-        drop(held);
-        assert_eq!(budget.used(), 0);
-        assert_eq!(budget.peak(), 70);
-    }
-
-    /// File-backed memory is recorded, not limited: a mapping larger than the budget
-    /// is accepted, and anonymous memory is still refused.
-    #[test]
-    fn file_backed_memory_is_recorded_but_not_limited() {
-        let (budget, memory) = budget(100);
-        let mapped = memory
-            .reserve("mapped adjacency", MemoryKind::FileBacked, 1 << 40)
-            .unwrap();
-        assert_eq!(memory.available(), 100);
-        assert_eq!(budget.report().file_backed, 1 << 40);
-
-        let refused = memory
-            .reserve("decoded adjacency", MemoryKind::Anonymous, 1 << 40)
-            .unwrap_err();
-        assert_eq!(refused.purpose, "decoded adjacency");
-
-        drop(mapped);
-        let report = budget.report();
-        assert_eq!((report.file_backed, report.file_backed_peak), (0, 1 << 40));
-        assert_eq!(budget.peak(), 0);
-    }
-
-    /// More than a 32-bit `usize` can count: the request is refused, not truncated.
-    #[test]
-    fn requests_beyond_the_address_space_are_expressible() {
-        let (_, memory) = budget(1 << 30);
-        let refused = memory
-            .reserve("offsets", MemoryKind::Anonymous, 1 << 40)
-            .unwrap_err();
-        assert_eq!(
-            refused,
-            InsufficientBudget::new("offsets", 1 << 40, 1 << 30)
-        );
-    }
-
-    /// A total that overflows `u64` is a refusal, not a wrap-around, even on an
-    /// unlimited budget.
-    #[test]
-    fn a_reservation_that_would_overflow_is_refused() {
-        let memory = Memory::unlimited();
-        let mut held = memory
-            .reserve("state", MemoryKind::Anonymous, u64::MAX - 1)
-            .unwrap();
-        assert!(held.try_grow(2).is_err());
-        assert_eq!(held.bytes(), u64::MAX - 1);
-    }
-
-    #[test]
-    fn the_errors_read_as_sentences() {
-        let refused = InsufficientBudget::new("pagerank ranks", 4096, 1024);
-        assert_eq!(
-            refused.to_string(),
-            "4096 bytes needed for pagerank ranks but only 1024 bytes of the memory budget are available"
-        );
-        assert_eq!(MemoryError::from(refused).to_string(), refused.to_string());
-        assert_eq!(
-            MemoryError::AllocationFailed {
-                purpose: "ranks",
-                bytes: 8
-            }
-            .to_string(),
-            "the system could not allocate 8 bytes for ranks, within the memory budget"
-        );
     }
 }

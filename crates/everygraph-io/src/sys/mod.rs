@@ -23,18 +23,18 @@
 //! integer ([`trim_heap`]).
 //!
 //! Miri test: none possible. Miri cannot run foreign calls or map files, nor model the
-//! real hazard of a map, a writer outside the process (accepted in the review of PR
-//! #151). The crate's tests reach every block natively instead: `tests/all/conformance.rs`
-//! (and that `fallocate` allocated the blocks on Linux); `tests/written.rs`
-//! (`sync_file_range`); `sys::tests::cached_bytes_follow_the_page_cache` (`cachestat`
-//! and `mincore` against a read and `POSIX_FADV_DONTNEED`);
+//! real hazard of a map, a writer outside the process. The crate's tests reach every
+//! block natively instead: `tests/all/conformance.rs` (and that `fallocate` allocated the
+//! blocks on Linux); `tests/written.rs` (`sync_file_range`);
+//! `sys::tests::cached_bytes_follow_the_page_cache` (`cachestat` and `mincore` against a
+//! read and `POSIX_FADV_DONTNEED`);
 //! `sinks_refuse_a_mapped_file_and_maps_refuse_a_file_being_written` and
 //! `a_file_sink_writes_beside_a_range_map_and_never_into_it` (the guard);
 //! `tests/all/container.rs` (the lock across processes,
 //! `a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9`, and a range
 //! map against another process's commits); and, on the macOS and Windows runners of
-//! `ci.yml`'s platforms job, `tests/all/memory_query.rs` (the process's peak against an array
-//! it wrote, the figures against `sysctl` and `vm_stat`, and against
+//! `ci.yml`'s platforms job, `tests/all/memory_query.rs` (the process's peak against an
+//! array it wrote, the figures against `sysctl` and `vm_stat`, and against
 //! `GlobalMemoryStatusEx`), `tests/commit_limit.rs` and `tests/job_memory_limit.rs`.
 //! `malloc_trim` is reached by `everygraph-cli`'s runs, through the monitor.
 //!

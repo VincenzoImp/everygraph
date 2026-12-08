@@ -136,7 +136,7 @@ const BOUNCE: usize = 64 << 10;
 /// An aligned buffer for the parts of a direct read or write that are not aligned
 /// ([`FileSource`], [`BlockWriter`]). It is on the stack of the thread that copies, and
 /// only while it copies, so it is not heap outside the memory ledger that grows with the
-/// threads (#416). A longer copy is cut into pieces of [`BOUNCE`] bytes.
+/// threads. A longer copy is cut into pieces of [`BOUNCE`] bytes.
 #[repr(C, align(4096))]
 struct Bounce([u8; BOUNCE]);
 

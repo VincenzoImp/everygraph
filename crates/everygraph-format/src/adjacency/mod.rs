@@ -241,19 +241,3 @@ impl fmt::Display for ListError {
 }
 
 impl Error for ListError {}
-
-/// Proptest settings of the unit tests: few cases under Miri, and no failure file
-/// (Miri's isolation hides the file system).
-#[cfg(test)]
-fn test_config(miri_cases: u32, cases: u32) -> proptest::test_runner::Config {
-    let default = proptest::test_runner::Config::default();
-    proptest::test_runner::Config {
-        cases: if cfg!(miri) { miri_cases } else { cases },
-        failure_persistence: if cfg!(miri) {
-            None
-        } else {
-            default.failure_persistence.clone()
-        },
-        ..default
-    }
-}

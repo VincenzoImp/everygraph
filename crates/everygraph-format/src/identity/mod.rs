@@ -451,23 +451,11 @@ pub(crate) fn graph_identity(
 #[cfg(test)]
 mod tests {
     use everygraph_core::MemorySource;
+    use everygraph_io::faults::{FaultPlan, Faulty};
 
     use super::scan::group_starts;
     use super::*;
     use crate::adjacency::{Encoded, encode};
-
-    /// A source that is never mapped, as a file written through a sink.
-    struct Unmapped(MemorySource<Vec<u8>>);
-
-    impl ByteSource for Unmapped {
-        fn len(&self) -> u64 {
-            self.0.len()
-        }
-
-        fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-            self.0.read_at(offset, buf)
-        }
-    }
 
     /// A writer holding the adjacency of `n` nodes of up to two neighbours each, and its
     /// encoding.
@@ -500,7 +488,8 @@ mod tests {
         let (w, e) = graph(20_000);
         let entries: Vec<Entry> = w.entries().cloned().collect();
         let mapped = compute(w.sink(), &entries, true, &Memory::unlimited()).unwrap();
-        let source = Unmapped(w.into_sink());
+        // Never mapped, as a file written through a sink.
+        let source = Faulty::new(w.into_sink(), FaultPlan::NONE);
         let limit = e.index.len() as u64 - 1;
         let memory = Memory::unlimited();
         let by_parts = compute_within(&source, &entries, true, &memory, limit).unwrap();

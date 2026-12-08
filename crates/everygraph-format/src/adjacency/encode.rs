@@ -55,9 +55,9 @@ fn zeroed<T: Copy + Default>(len: usize) -> Result<Vec<T>, EncodeError> {
 ///
 /// # Errors
 ///
-/// [`EncodeError::Offsets`] if `offsets` is not a valid CSR offset array for `targets`
+/// [`EncodeError::Offsets`] when `offsets` is not a valid CSR offset array for `targets`
 /// with at most `2^32 − 1` nodes, [`EncodeError::NotIncreasing`] at the first list
-/// that is not strictly increasing, and [`EncodeError::OutOfMemory`] if the record
+/// that is not strictly increasing, and [`EncodeError::OutOfMemory`] when the record
 /// lengths (`8 (n + 1)` bytes) or the data part cannot be allocated.
 ///
 /// The data part is one allocation, which DESIGN D2 (chunks of at most 2 GiB, budgeted

@@ -12,7 +12,6 @@
 
 use crate::support;
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use everygraph_core::{ByteSink, ByteSource, MemorySource, ReadError, WriteError};
@@ -22,7 +21,7 @@ use everygraph_format::container::{
 };
 use everygraph_oracle::rng::SplitMix64;
 use proptest::prelude::*;
-use support::bytes;
+use support::{Counting, Failing, bytes};
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -69,8 +68,6 @@ fn contents<S: ByteSource>(file: &Container<S>) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-/// A small graph-like file: a provenance record, two sections that refer to it, one
-/// of an unknown kind, one empty.
 /// What the identity of `base_file`'s record was computed from: BLAKE3 of the hashes of
 /// its adjacency's index and data.
 fn base_sections() -> String {
@@ -79,6 +76,8 @@ fn base_sections() -> String {
     blake3::hash(&hashes).to_hex().to_string()
 }
 
+/// A small graph-like file: a provenance record, two sections that refer to it, one
+/// of an unknown kind, one empty.
 fn base_file() -> Vec<u8> {
     let mut w = Writer::create(Mem::default()).unwrap();
     w.add_provenance("provenance/ingest", &record("ingest"))
@@ -255,57 +254,94 @@ fn compaction_keeps_the_live_sections_and_drops_everything_else() {
     assert_eq!(hashes(&small), hashes(&file));
 }
 
+/// Each change the specification forbids is refused for its reason and changes nothing:
+/// a name taken, empty or past 1024 bytes; a provenance reference to no section or to a
+/// section that is not a record; a record given as a section; a record still referred
+/// to, or a missing section, removed; and the names and the manifest kind reserved for
+/// segments, which 1.0 does not write.
 #[test]
 fn the_writer_refuses_what_the_specification_forbids() {
-    let mut w = Writer::update(Mem::new(base_file())).unwrap();
+    type Change = fn(&mut Writer<Mem>) -> Result<Entry, ContainerError>;
+    type Matches = fn(&ContainerError) -> bool;
     let k = kind(0x8000_0000);
-    assert!(matches!(
-        w.add_section("ids.header", k, b"", None),
-        Err(ContainerError::NameTaken(_))
-    ));
-    assert!(matches!(
-        w.add_section("", k, b"", None),
-        Err(ContainerError::InvalidName)
-    ));
-    assert!(matches!(
-        w.add_section(&"n".repeat(1025), k, b"", None),
-        Err(ContainerError::InvalidName)
-    ));
-    assert!(w.add_section(&"n".repeat(1024), k, b"", None).is_ok());
-    assert!(matches!(
-        w.add_section("a", k, b"", Some("nope")),
-        Err(ContainerError::NoSuchSection(_))
-    ));
-    assert!(matches!(
-        w.add_section("a", k, b"", Some("x.unknown")),
-        Err(ContainerError::NotProvenance(_))
-    ));
-    assert!(matches!(
-        w.add_section("a", Kind::PROVENANCE, b"", None),
-        Err(ContainerError::NotProvenance(_))
-    ));
-    assert!(matches!(
-        w.remove("provenance/ingest"),
-        Err(ContainerError::StillReferenced { .. })
-    ));
-    assert!(matches!(
-        w.remove("nope"),
-        Err(ContainerError::NoSuchSection(_))
-    ));
+    let cases: [(Change, Matches); 11] = [
+        (
+            |w| w.add_section("ids.header", kind(0x8000_0000), b"", None),
+            |e| matches!(e, ContainerError::NameTaken(_)),
+        ),
+        (
+            |w| w.add_section("", kind(0x8000_0000), b"", None),
+            |e| matches!(e, ContainerError::InvalidName),
+        ),
+        (
+            |w| w.add_section(&"n".repeat(1025), kind(0x8000_0000), b"", None),
+            |e| matches!(e, ContainerError::InvalidName),
+        ),
+        (
+            |w| w.add_section("a", kind(0x8000_0000), b"", Some("nope")),
+            |e| matches!(e, ContainerError::NoSuchSection(_)),
+        ),
+        (
+            |w| w.add_section("a", kind(0x8000_0000), b"", Some("x.unknown")),
+            |e| matches!(e, ContainerError::NotProvenance(_)),
+        ),
+        (
+            |w| w.add_section("a", Kind::PROVENANCE, b"", None),
+            |e| matches!(e, ContainerError::NotProvenance(_)),
+        ),
+        (
+            |w| w.remove("provenance/ingest"),
+            |e| matches!(e, ContainerError::StillReferenced { .. }),
+        ),
+        (
+            |w| w.remove("nope"),
+            |e| matches!(e, ContainerError::NoSuchSection(_)),
+        ),
+        (
+            |w| {
+                w.add_section(
+                    "seg/0000002a/adjacency.out.index",
+                    kind(0x8000_0000),
+                    b"",
+                    None,
+                )
+            },
+            |e| matches!(e, ContainerError::Reserved(_)),
+        ),
+        (
+            |w| w.add_section("segments", Kind::SEGMENTS, b"", None),
+            |e| matches!(e, ContainerError::Reserved(_)),
+        ),
+        (
+            |w| {
+                w.add_provenance("p", &Provenance::default())
+                    .and_then(|_| w.add_provenance("p", &Provenance::default()))
+            },
+            |e| matches!(e, ContainerError::NameTaken(_)),
+        ),
+    ];
+    let mut w = Writer::update(Mem::new(base_file())).unwrap();
+    for (i, (change, matches)) in cases.into_iter().enumerate() {
+        let error = change(&mut w).unwrap_err();
+        assert!(matches(&error), "case {i}: {error:?}");
+    }
     assert_eq!(Kind::new(0), None);
-    // Names and the manifest kind reserved for segments are not written by 1.0.
-    assert!(matches!(
-        w.add_section("seg/0000002a/adjacency.out.index", k, b"", None),
-        Err(ContainerError::Reserved(_))
-    ));
-    assert!(matches!(
-        w.add_section("segments", Kind::SEGMENTS, b"", None),
-        Err(ContainerError::Reserved(_))
-    ));
     // `.events` sections (kind 5) are part of 1.0.
     assert!(Kind::ADJACENCY_EVENTS.is_known());
-    // Nothing above changed what the file holds except the one valid section.
+    // Nothing above changed what the file holds, but the one record of the last case
+    // and the name of 1024 bytes, the longest.
+    w.add_section(&"n".repeat(1024), k, b"", None).unwrap();
     assert_eq!(w.commit().unwrap(), 2);
+    let names: Vec<String> = w.entries().map(|e| e.name.to_string()).collect();
+    let mut expected: Vec<String> = Container::open(Mem::new(base_file()))
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|e| e.name.to_string())
+        .chain(["n".repeat(1024), "p".to_owned()])
+        .collect();
+    expected.sort();
+    assert_eq!(names, expected);
     // A commit with nothing new writes nothing.
     let len = w.sink().len();
     assert_eq!(w.commit().unwrap(), 2);
@@ -319,24 +355,6 @@ fn an_empty_container_is_valid() {
     let file = Container::open(w.into_sink()).unwrap();
     assert!(file.entries().is_empty());
     assert_eq!(file.source().len(), 8192 + 4096);
-}
-
-#[test]
-fn what_is_not_a_container_is_refused_plainly() {
-    assert!(matches!(
-        Container::open(Mem::new(Vec::new())),
-        Err(ContainerError::NotAContainer)
-    ));
-    assert!(matches!(
-        Container::open(Mem::new(vec![0; 20_000])),
-        Err(ContainerError::NotAContainer)
-    ));
-    // Created, never committed.
-    let w = Writer::create(Mem::default()).unwrap();
-    assert!(matches!(
-        Container::open(w.into_sink()),
-        Err(ContainerError::NotAContainer)
-    ));
 }
 
 // ---------------------------------------------------------------------------------
@@ -491,25 +509,6 @@ fn a_table_of_contents_of_16_mib_is_the_largest() {
     }
 }
 
-/// A source that fails every read from byte `from` on.
-struct FailingFrom {
-    image: Mem,
-    from: u64,
-}
-
-impl ByteSource for FailingFrom {
-    fn len(&self) -> u64 {
-        self.image.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        if offset >= self.from {
-            return Err(ReadError::Backend("injected fault".into()));
-        }
-        self.image.read_at(offset, buf)
-    }
-}
-
 /// A source that fails while the padding after the table of contents is read gives
 /// that failure, not a claim that the padding is damaged.
 #[test]
@@ -518,9 +517,9 @@ fn a_failed_read_of_the_padding_is_a_read_error() {
     let h = &file[newest_block(&file) * 4096..];
     let toc_end = u64::from_le_bytes(h[48..56].try_into().unwrap())
         + u64::from_le_bytes(h[56..64].try_into().unwrap());
-    let source = FailingFrom {
-        image: Mem::new(file),
-        from: toc_end,
+    let source = Failing {
+        inner: Mem::new(file),
+        bad: toc_end..u64::MAX,
     };
     let opened = Container::open(source).unwrap();
     assert!(matches!(
@@ -542,49 +541,129 @@ fn a_later_minor_version_is_read_but_not_updated() {
     ));
 }
 
+/// Each file a reader must not read is refused at open for its own reason, and a writer
+/// refuses it the same way: what is not a container or was never committed; required
+/// feature bits it does not know (bit 0, `segments`, is reserved: a file built by appends
+/// is never read as its base run alone); a segment manifest or a `seg/` name without that
+/// bit (damage, so that no reader, writer or `compact` meets one in a file it accepts); a
+/// later major version, also in the block beside a valid one (it may hold the newest
+/// commit, which an update would destroy); the other byte order; a damaged table of
+/// contents with no older commit.
 #[test]
-fn unknown_required_features_and_versions_are_refused_unknown_optional_ones_kept() {
-    let mut file = base_file();
-    patch_header(&mut file, 0, |b| b[32] = 0b100);
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::UnsupportedFeatures { required: 0b100 })
-    ));
+fn a_file_a_reader_must_not_read_is_refused_for_its_reason() {
+    type Matches = fn(&ContainerError) -> bool;
+    let header = |file: Vec<u8>, block: usize, edit: &dyn Fn(&mut [u8])| {
+        let mut file = file;
+        patch_header(&mut file, block, |b| edit(b));
+        file
+    };
+    let toc = |edit: &dyn Fn(&mut [u8])| {
+        let mut file = base_file();
+        patch_toc(&mut file, |t| edit(t));
+        file
+    };
+    let damaged_toc = {
+        let mut file = base_file();
+        let at = file.len() - 4096 + 40;
+        file[at] ^= 1;
+        file
+    };
+    let never_committed = Writer::create(Mem::default())
+        .unwrap()
+        .into_sink()
+        .into_inner();
+    let cases: [(&str, Vec<u8>, Matches, &str); 11] = [
+        (
+            "empty",
+            Vec::new(),
+            |e| matches!(e, ContainerError::NotAContainer),
+            "not an Everygraph graph file",
+        ),
+        (
+            "zeros",
+            vec![0; 20_000],
+            |e| matches!(e, ContainerError::NotAContainer),
+            "not an Everygraph graph file",
+        ),
+        (
+            "never committed",
+            never_committed,
+            |e| matches!(e, ContainerError::NotAContainer),
+            "not an Everygraph graph file",
+        ),
+        (
+            "an unknown required bit",
+            header(base_file(), 0, &|b| b[32] = 0b100),
+            |e| matches!(e, ContainerError::UnsupportedFeatures { required: 0b100 }),
+            "does not have (bits 0x4)",
+        ),
+        (
+            "the segments bit",
+            header(base_file(), 0, &|b| b[32] = 1),
+            |e| matches!(e, ContainerError::UnsupportedFeatures { required } if *required == REQUIRED_SEGMENTS),
+            "built by appends (segments)",
+        ),
+        (
+            "a manifest without the segments bit",
+            toc(&|t| {
+                t[32 + 4 * 72..32 + 4 * 72 + 4]
+                    .copy_from_slice(&Kind::SEGMENTS.code().to_le_bytes());
+            }),
+            |e| matches!(e, ContainerError::Corrupt(_)),
+            "damaged",
+        ),
+        (
+            "a seg/ name without the segments bit",
+            toc(&|t| {
+                let end = t.len();
+                assert_eq!(&t[end - 9..], b"x.unknown");
+                t[end - 9..].copy_from_slice(b"seg/known");
+            }),
+            |e| matches!(e, ContainerError::Corrupt(_)),
+            "damaged",
+        ),
+        (
+            "major version 2",
+            header(base_file(), 0, &|b| b[12] = 2),
+            |e| matches!(e, ContainerError::UnsupportedVersion { major: 2, minor: 0 }),
+            "format version 2.0",
+        ),
+        (
+            "major version 2 beside a valid block",
+            header(two_commits(), 1, &|b| b[12] = 2),
+            |e| matches!(e, ContainerError::UnsupportedVersion { major: 2, .. }),
+            "format version 2.",
+        ),
+        (
+            "big-endian",
+            header(base_file(), 0, &|b| b[8..12].reverse()),
+            |e| matches!(e, ContainerError::UnsupportedByteOrder),
+            "big-endian",
+        ),
+        (
+            "a damaged table and no older commit",
+            damaged_toc,
+            |e| matches!(e, ContainerError::Corrupt(_)),
+            "damaged",
+        ),
+    ];
+    for (what, file, matches, says) in cases {
+        let Err(opened) = Container::open(Mem::new(file.clone())) else {
+            panic!("{what}: opened");
+        };
+        assert!(matches(&opened), "{what}: {opened:?}");
+        assert!(opened.to_string().contains(says), "{what}: {opened}");
+        let Err(updated) = Writer::update(Mem::new(file)) else {
+            panic!("{what}: updated");
+        };
+        assert_eq!(updated.to_string(), opened.to_string(), "{what}");
+    }
+}
 
-    // Bit 0, `segments`, is reserved: a file built by appends is refused, never read
-    // as its base run alone (an older graph).
-    let mut file = base_file();
-    patch_header(&mut file, 0, |b| b[32] = 1);
-    let refused = Container::open(Mem::new(file)).unwrap_err();
-    assert!(matches!(
-        refused,
-        ContainerError::UnsupportedFeatures {
-            required: REQUIRED_SEGMENTS
-        }
-    ));
-    assert!(refused.to_string().contains("segments"));
-    // And the manifest goes with the bit: a manifest without it is damage.
-    let mut file = base_file();
-    patch_toc(&mut file, |toc| {
-        toc[32 + 4 * 72..32 + 4 * 72 + 4].copy_from_slice(&Kind::SEGMENTS.code().to_le_bytes());
-    });
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::Corrupt(_))
-    ));
-    // So do `seg/` names: a segment's section without the bit is damage, so that no
-    // reader, writer or `compact` ever meets one in a file it accepts.
-    let mut file = base_file();
-    patch_toc(&mut file, |toc| {
-        let end = toc.len();
-        assert_eq!(&toc[end - 9..], b"x.unknown");
-        toc[end - 9..].copy_from_slice(b"seg/known");
-    });
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::Corrupt(_))
-    ));
-
+/// Optional feature bits a reader does not know are read, and kept by an update and by
+/// a compaction.
+#[test]
+fn unknown_optional_features_are_kept() {
     let mut file = base_file();
     patch_header(&mut file, 0, |b| b[40] = 1);
     let opened = Container::open(Mem::new(file.clone())).unwrap();
@@ -601,32 +680,6 @@ fn unknown_required_features_and_versions_are_refused_unknown_optional_ones_kept
             .unwrap(),
         1
     );
-
-    let mut file = base_file();
-    patch_header(&mut file, 0, |b| b[12] = 2);
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::UnsupportedVersion { major: 2, minor: 0 })
-    ));
-    // A foreign block refuses the file even beside a valid one: it may hold the newest
-    // commit, which an update would destroy.
-    let mut file = two_commits();
-    patch_header(&mut file, 1, |b| b[12] = 2);
-    assert!(matches!(
-        Container::open(Mem::new(file.clone())),
-        Err(ContainerError::UnsupportedVersion { major: 2, .. })
-    ));
-    assert!(matches!(
-        Writer::update(Mem::new(file)),
-        Err(ContainerError::UnsupportedVersion { major: 2, .. })
-    ));
-
-    let mut file = base_file();
-    patch_header(&mut file, 0, |b| b[8..12].reverse());
-    assert!(matches!(
-        Container::open(Mem::new(file)),
-        Err(ContainerError::UnsupportedByteOrder)
-    ));
 }
 
 #[test]
@@ -690,15 +743,6 @@ fn damage_is_detected_and_never_copied() {
         c.provenance("adjacency.out.data"),
         Err(ContainerError::Damaged { .. })
     ));
-
-    // A damaged table of contents with no older commit: the file cannot be opened.
-    let mut damaged = file;
-    let toc = at(opened.committed_len()) - 4096;
-    damaged[toc + 40] ^= 1;
-    assert!(matches!(
-        Container::open(Mem::new(damaged)),
-        Err(ContainerError::Corrupt(_))
-    ));
 }
 
 #[test]
@@ -729,40 +773,6 @@ fn a_damaged_newest_table_falls_back_to_the_older_commit() {
     assert_eq!(opened.recovered_from(), None);
     assert!(opened.get("again").is_some());
     opened.verify_all().unwrap();
-}
-
-/// A source that fails (as a bad sector or a network would) on any read that touches
-/// `bad`.
-struct Failing<S> {
-    inner: S,
-    bad: std::ops::Range<u64>,
-}
-
-impl<S: ByteSource> ByteSource for Failing<S> {
-    fn len(&self) -> u64 {
-        self.inner.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        if offset < self.bad.end && offset + buf.len() as u64 > self.bad.start {
-            return Err(ReadError::Backend("injected read error".into()));
-        }
-        self.inner.read_at(offset, buf)
-    }
-}
-
-impl<S: ByteSink> ByteSink for Failing<S> {
-    fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), WriteError> {
-        self.inner.write_at(offset, data)
-    }
-
-    fn set_len(&mut self, len: u64) -> Result<(), WriteError> {
-        self.inner.set_len(len)
-    }
-
-    fn sync(&mut self) -> Result<(), WriteError> {
-        self.inner.sync()
-    }
 }
 
 /// `base_file` with a second commit (generation 2, in header block 1).
@@ -920,25 +930,6 @@ fn a_commit_after_an_abandoned_tail_overwrites_it_and_cuts_it_off() {
 // ---------------------------------------------------------------------------------
 // The cost of opening.
 
-/// A source that counts the reads made through it.
-struct Counting<S> {
-    inner: S,
-    reads: Cell<usize>,
-    bytes: Cell<u64>,
-}
-
-impl<S: ByteSource> ByteSource for Counting<S> {
-    fn len(&self) -> u64 {
-        self.inner.len()
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        self.reads.set(self.reads.get() + 1);
-        self.bytes.set(self.bytes.get() + buf.len() as u64);
-        self.inner.read_at(offset, buf)
-    }
-}
-
 #[test]
 fn opening_costs_one_header_read_and_one_table_read() {
     let mut w = Writer::update(Mem::new(base_file())).unwrap();
@@ -952,17 +943,99 @@ fn opening_costs_one_header_read_and_one_table_read() {
         .unwrap();
     }
     w.commit().unwrap();
-    let source = Counting {
-        inner: w.into_sink(),
-        reads: Cell::new(0),
-        bytes: Cell::new(0),
-    };
+    let source = Counting::new(w.into_sink());
     let file = Container::open(&source).unwrap();
     assert_eq!(file.entries().len(), 55);
-    assert_eq!(source.reads.get(), 2);
     // 4,224 bytes of header, and the table: 32 + 55 × 72 bytes plus the names.
     let names: u64 = file.entries().iter().map(|e| e.name.len() as u64).sum();
-    assert_eq!(source.bytes.get(), 4096 + 128 + 32 + 55 * 72 + names);
+    assert_eq!(source.counts(), (2, 4096 + 128 + 32 + 55 * 72 + names));
+}
+
+/// A file of `len` bytes that holds `pieces` and zeros elsewhere, without the zeros in
+/// memory.
+struct Sparse {
+    len: u64,
+    pieces: Vec<(u64, Vec<u8>)>,
+}
+
+impl ByteSource for Sparse {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        let end = offset + buf.len() as u64;
+        assert!(end <= self.len);
+        buf.fill(0);
+        for (at, bytes) in &self.pieces {
+            let (lo, hi) = (offset.max(*at), end.min(at + bytes.len() as u64));
+            if lo < hi {
+                // Positions in the file stay `u64` (they pass 4 GiB); only the distances
+                // inside `buf` and `bytes` become `usize`.
+                let index = |x: u64| usize::try_from(x).unwrap();
+                let (dst, src, n) = (index(lo - offset), index(lo - at), index(hi - lo));
+                buf[dst..dst + n].copy_from_slice(&bytes[src..src + n]);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Opening a file of 15 GB, three sections of 5 GB and the table of contents past
+/// 4 GiB, costs the same two reads. The i686 lane of `tools/gate.sh full` runs it on a
+/// 32-bit target, where it checks that no position the reader handles goes through
+/// `usize`.
+#[test]
+fn opening_a_15_gb_file_costs_the_same_two_reads() {
+    let mut w = Writer::create(Mem::default()).unwrap();
+    for name in ["adjacency.out.data", "adjacency.out.index", "ids.keys"] {
+        w.add_section(name, Kind::ID_DICTIONARY, b"x", None)
+            .unwrap();
+    }
+    w.commit().unwrap();
+    let mut file = w.into_sink().into_inner();
+    let block = newest_block(&file);
+    let h = &file[block * 4096..];
+    let toc_at = usize::try_from(u64::from_le_bytes(h[48..56].try_into().unwrap())).unwrap();
+    let toc_len = usize::try_from(u64::from_le_bytes(h[56..64].try_into().unwrap())).unwrap();
+    let mut toc = file[toc_at..toc_at + toc_len].to_vec();
+    // Each section 5 GB, after 16 bytes of padding at least, at a block boundary.
+    let len = 5_000_000_000_u64;
+    let padded = |x: u64| x.div_ceil(4096) * 4096;
+    let mut offset = 8192_u64;
+    for i in 0..3 {
+        let entry = &mut toc[32 + 72 * i..];
+        entry[8..16].copy_from_slice(&offset.to_le_bytes());
+        entry[16..24].copy_from_slice(&len.to_le_bytes());
+        offset = padded(offset + len + 16);
+    }
+    let toc_offset = offset;
+    assert!(toc_offset > u64::from(u32::MAX));
+    let toc_hash = *blake3::hash(&toc).as_bytes();
+    patch_header(&mut file, block, |b| {
+        b[48..56].copy_from_slice(&toc_offset.to_le_bytes());
+        b[64..96].copy_from_slice(&toc_hash);
+    });
+    let source = Counting::new(Sparse {
+        len: padded(toc_offset + toc_len as u64 + 16),
+        pieces: vec![(0, file[..8192].to_vec()), (toc_offset, toc)],
+    });
+    assert!((15_000_000_000..15_000_100_000).contains(&source.len()));
+    let opened = Container::open(&source).unwrap();
+    let placed: Vec<(&str, u64, u64)> = opened
+        .entries()
+        .iter()
+        .map(|e| (&*e.name, e.offset, e.len))
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            ("adjacency.out.data", 8192, len),
+            ("adjacency.out.index", 5_000_011_776, len),
+            ("ids.keys", 10_000_015_360, len)
+        ]
+    );
+    assert_eq!(source.counts().0, 2);
 }
 
 // ---------------------------------------------------------------------------------
@@ -976,11 +1049,10 @@ enum Op {
     Sync,
 }
 
-/// A sink that records every operation, and can be told to fail at one of them.
+/// A sink that records every operation.
 struct Recording {
     image: Mem,
     ops: Vec<Op>,
-    fail_at: Option<usize>,
 }
 
 impl Recording {
@@ -988,14 +1060,10 @@ impl Recording {
         Self {
             image: Mem::new(image),
             ops: Vec::new(),
-            fail_at: None,
         }
     }
 
     fn record(&mut self, op: Op) -> Result<(), WriteError> {
-        if self.fail_at == Some(self.ops.len()) {
-            return Err(WriteError::Backend("injected fault".into()));
-        }
         apply(&mut self.image, &op);
         self.ops.push(op);
         Ok(())
@@ -1394,7 +1462,7 @@ fn crash_recover_commit_crash() {
                 _ => 0,
             };
             // Garbage in a header block: the second update writes that block and its
-            // own tears leave the new magic over the garbage (#519).
+            // own tears leave the new magic over the garbage.
             let garbage = is_flip(op).then_some(Fate::Garbage(0x6A12_BA6E ^ k as u64));
             for fate in [Fate::Whole, Fate::Prefix(half)].into_iter().chain(garbage) {
                 let mut one = vec![Fate::Lost; n];
@@ -1483,51 +1551,6 @@ fn a_crash_between_commits_of_one_writer_leaves_one_of_the_generations() {
         }
         states
     });
-}
-
-#[test]
-fn a_failed_write_poisons_the_writer_and_the_file_reads_as_before() {
-    let start = base_file();
-    let mut probe = Recording::new(start.clone());
-    {
-        let mut w = Writer::update(&mut probe).unwrap();
-        w.add_section("new", kind(0x8000_0000), &bytes(30, 5000), None)
-            .unwrap();
-        w.commit().unwrap();
-    }
-    let steps = probe.ops.len();
-    for fail_at in 0..steps {
-        let mut sink = Recording::new(start.clone());
-        sink.fail_at = Some(fail_at);
-        let result = {
-            let mut w = Writer::update(&mut sink).unwrap();
-            let r = w
-                .add_section("new", kind(0x8000_0000), &bytes(30, 5000), None)
-                .and_then(|_| w.commit());
-            if r.is_err() {
-                assert!(matches!(w.commit(), Err(ContainerError::Poisoned)));
-                assert!(matches!(
-                    w.remove("ids.header"),
-                    Err(ContainerError::Poisoned)
-                ));
-            }
-            r
-        };
-        assert!(
-            matches!(result, Err(ContainerError::Write(_))),
-            "step {fail_at}"
-        );
-        let file = Container::open(sink.image).unwrap();
-        // Every step before the header write fails cleanly; the header write itself
-        // and the final sync have nothing after them that could still fail.
-        let committed = fail_at > steps - 2;
-        assert_eq!(
-            file.generation(),
-            if committed { 2 } else { 1 },
-            "step {fail_at}"
-        );
-        file.verify_all().unwrap();
-    }
 }
 
 // ---------------------------------------------------------------------------------
@@ -1666,39 +1689,6 @@ fn sections_can_be_pointed_at_a_record_added_after_them() {
         file.provenance("adjacency.out.data").unwrap(),
         Some(record("ingest"))
     );
-}
-
-/// A failure of the bytes below is the source of the error that carries it, through the
-/// container and the columns; other errors have no source.
-#[test]
-fn a_read_or_write_failure_is_the_source_of_the_error() {
-    use std::error::Error as _;
-
-    use everygraph_format::columns::ColumnError;
-
-    let read = || ReadError::Backend("the disk".into());
-    let write = || WriteError::Backend("the disk".into());
-    let carried: [(Box<dyn std::error::Error>, String); 4] = [
-        (Box::new(ContainerError::Read(read())), read().to_string()),
-        (
-            Box::new(ContainerError::Write(write())),
-            write().to_string(),
-        ),
-        (Box::new(ColumnError::Read(read())), read().to_string()),
-        (
-            Box::new(ColumnError::Container(ContainerError::Read(read()))),
-            ContainerError::Read(read()).to_string(),
-        ),
-    ];
-    for (error, cause) in carried {
-        assert_eq!(
-            error.source().map(ToString::to_string),
-            Some(cause),
-            "{error}"
-        );
-    }
-    assert!(ContainerError::NotAContainer.source().is_none());
-    assert!(ColumnError::Invalid("a column").source().is_none());
 }
 
 /// A source that records the ranges it is advised of.

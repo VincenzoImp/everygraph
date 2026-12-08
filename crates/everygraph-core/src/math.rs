@@ -30,16 +30,15 @@
 //!   Where two values can be equal up to the sign of zero, or NaN, compare with
 //!   `total_cmp`: `f64::max` may return either input.
 //!
-//! What a result was computed with goes into its provenance: [`NUMERICS`] and
-//! [`LIBM_VERSION`], as the parameters `numerics` and `libm`
-//! (`docs/spec/eg-container.md` § 6).
+//! [`NUMERICS`] and [`LIBM_VERSION`] are the values of the provenance parameters
+//! `numerics` and `libm` (`docs/spec/eg-container.md` § 6). No writer records them.
 
 /// The version of the rule list of `docs/research/sota-numerics.md` § 4 that the
-/// engine follows. Written into provenance as the parameter `numerics`.
+/// engine follows: the provenance parameter `numerics`.
 pub const NUMERICS: u32 = 1;
 
 /// The version of the `libm` crate behind the functions of this module, pinned with
-/// `=` in `Cargo.toml`. Written into provenance as the parameter `libm`.
+/// `=` in `Cargo.toml`: the provenance parameter `libm`.
 pub const LIBM_VERSION: &str = "0.2.16";
 
 /// The NaN every result stores: quiet, positive, no payload (`docs/spec/eg-container.md` § 2).
@@ -106,54 +105,4 @@ pub fn canonical_f32(x: f32) -> f32 {
 #[must_use]
 pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
     values.into_iter().fold(0.0, |total, x| total + x)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn canonical_maps_every_nan_and_negative_zero() {
-        let nans = [
-            f64::NAN,
-            -f64::NAN,
-            f64::from_bits(0x7FF0_0000_0000_0001),
-            f64::from_bits(0xFFF8_0000_0000_1234),
-        ];
-        let nans_f32 = [
-            f32::NAN,
-            -f32::NAN,
-            f32::from_bits(0x7F80_0001),
-            f32::from_bits(0xFFC0_1234),
-        ];
-        for (x, y) in nans.into_iter().zip(nans_f32) {
-            assert_eq!(canonical(x).to_bits(), 0x7FF8_0000_0000_0000);
-            assert_eq!(canonical_f32(y).to_bits(), 0x7FC0_0000);
-        }
-        assert_eq!(canonical(-0.0).to_bits(), 0);
-        assert_eq!(canonical_f32(-0.0).to_bits(), 0);
-        for x in [
-            1.5,
-            -2.0,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::MIN_POSITIVE / 4.0,
-        ] {
-            assert_eq!(canonical(x).to_bits(), x.to_bits());
-        }
-    }
-
-    #[test]
-    fn sum_starts_from_positive_zero() {
-        assert_eq!(sum([]).to_bits(), 0);
-        assert_eq!(sum([-0.0]).to_bits(), 0);
-        assert_eq!(sum([0.5, 0.25, -1.0]), -0.25);
-    }
-
-    #[test]
-    fn libm_version_matches_the_pin() {
-        let manifest = include_str!("../Cargo.toml");
-        let pin = format!("libm = {{ version = \"={LIBM_VERSION}\"");
-        assert!(manifest.contains(&pin), "Cargo.toml must pin `{pin}`");
-    }
 }

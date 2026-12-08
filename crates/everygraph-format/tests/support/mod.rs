@@ -4,7 +4,11 @@
 
 #![allow(dead_code, reason = "each test crate uses a part of it")]
 
-use everygraph_core::{ByteSink, ByteSource, Memory, MemorySource, ReadError};
+use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use everygraph_core::{ByteSink, ByteSource, Memory, ReadError, WriteError};
+use everygraph_format::adjacency::{IndexBuilder, append_record, encode_events};
 use everygraph_format::container::{Kind, Provenance, Writer};
 use everygraph_format::identity;
 use everygraph_oracle::rng::SplitMix64;
@@ -56,14 +60,133 @@ pub fn seal<S: ByteSink + Sync>(w: &mut Writer<S>, name: &str, record: Provenanc
 
 /// A source read only by copies, as a file being written is: a reader reads each part
 /// it needs into a buffer.
-pub struct Unmapped<'a>(pub &'a MemorySource<Vec<u8>>);
+pub struct Unmapped<S>(pub S);
 
-impl ByteSource for Unmapped<'_> {
+impl<S: ByteSource> ByteSource for Unmapped<S> {
     fn len(&self) -> u64 {
         self.0.len()
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
         self.0.read_at(offset, buf)
+    }
+}
+
+/// A source that counts the reads made through it and their bytes; never mapped, so
+/// that every byte is counted.
+pub struct Counting<S> {
+    pub inner: S,
+    pub reads: AtomicU64,
+    pub bytes: AtomicU64,
+}
+
+impl<S> Counting<S> {
+    pub const fn new(inner: S) -> Self {
+        Self {
+            inner,
+            reads: AtomicU64::new(0),
+            bytes: AtomicU64::new(0),
+        }
+    }
+
+    /// Reads so far, and their bytes.
+    pub fn counts(&self) -> (u64, u64) {
+        (
+            self.reads.load(Ordering::Relaxed),
+            self.bytes.load(Ordering::Relaxed),
+        )
+    }
+}
+
+impl<S: ByteSource> ByteSource for Counting<S> {
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.bytes.fetch_add(buf.len() as u64, Ordering::Relaxed);
+        self.inner.read_at(offset, buf)
+    }
+}
+
+/// A source that fails, as a bad sector does, every read that touches `bad`; writes go
+/// through. The failures of the k-th operation are `everygraph_io::faults`'s.
+pub struct Failing<S> {
+    pub inner: S,
+    pub bad: Range<u64>,
+}
+
+impl<S: ByteSource> ByteSource for Failing<S> {
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        if offset < self.bad.end && offset + buf.len() as u64 > self.bad.start {
+            return Err(ReadError::Backend("injected read error".into()));
+        }
+        self.inner.read_at(offset, buf)
+    }
+}
+
+impl<S: ByteSink> ByteSink for Failing<S> {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), WriteError> {
+        self.inner.write_at(offset, data)
+    }
+
+    fn set_len(&mut self, len: u64) -> Result<(), WriteError> {
+        self.inner.set_len(len)
+    }
+
+    fn sync(&mut self) -> Result<(), WriteError> {
+        self.inner.sync()
+    }
+}
+
+/// The index and data of `lists`, written list by list ([`IndexBuilder`],
+/// [`append_record`]), with index flag bit 1 when `events`.
+pub fn streamed(lists: &[Vec<u32>], events: bool) -> (Vec<u8>, Vec<u8>) {
+    let memory = Memory::unlimited();
+    let mut index = IndexBuilder::new(&memory, u32::try_from(lists.len()).unwrap()).unwrap();
+    let mut data = Vec::new();
+    for (v, list) in lists.iter().enumerate() {
+        let before = data.len();
+        let degree = append_record(u32::try_from(v).unwrap(), list.iter().copied(), &mut data);
+        index
+            .push(degree.unwrap(), (data.len() - before) as u64)
+            .unwrap();
+    }
+    (index.finish(events).unwrap().to_vec(), data)
+}
+
+/// Adds adjacency `name` holding `lists` of (neighbour, events), with a `.events`
+/// section when some pair has more than one event.
+pub fn add_with_events<S: ByteSink>(w: &mut Writer<S>, name: &str, lists: &[Vec<(u32, u64)>]) {
+    let targets: Vec<Vec<u32>> = lists
+        .iter()
+        .map(|l| l.iter().map(|&(t, _)| t).collect())
+        .collect();
+    let ms: Vec<u64> = lists.iter().flatten().map(|&(_, m)| m).collect();
+    let repeated = ms.iter().any(|&m| m > 1);
+    let (index, data) = streamed(&targets, repeated);
+    w.add_section(
+        &format!("{name}.index"),
+        Kind::ADJACENCY_INDEX,
+        &index,
+        None,
+    )
+    .unwrap();
+    w.add_section(&format!("{name}.data"), Kind::ADJACENCY_DATA, &data, None)
+        .unwrap();
+    if repeated {
+        let events = encode_events(ms.len() as u64, ms.iter().sum(), ms).unwrap();
+        w.add_section(
+            &format!("{name}.events"),
+            Kind::ADJACENCY_EVENTS,
+            &events,
+            None,
+        )
+        .unwrap();
     }
 }

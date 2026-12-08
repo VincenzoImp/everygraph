@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Fuzz targets of the format crate: the adjacency decoder (issue #30), the container
-# (issue #191), the column reader (issue #37), the check of a stored community
-# hierarchy (issue #62, `everygraph-community`, which `verify --deep` runs) and the map
-# file (issue #68, `everygraph-map`). Not a member of the workspace: it needs
-# nightly and libFuzzer. Run tools/fuzz.sh (CONTRIBUTING.md, "Fuzzing"), or cargo
-# +nightly fuzz run TARGET from this crate's directory, crates/everygraph-format.
+# Fuzz targets of the format crate: the adjacency decoder, the container, the column
+# reader, the check of a stored community hierarchy (`everygraph-community`, which
+# `verify --deep` runs) and the map file (`everygraph-map`). Not a member of the
+# workspace: it needs nightly and libFuzzer. Run tools/fuzz.sh (CONTRIBUTING.md,
+# "Fuzzing"), or cargo +nightly fuzz run TARGET from this crate's directory,
+# crates/everygraph-format.
 # Each target is a module of src/; fuzz_targets/ holds its libFuzzer binary, and
 # examples/replay.rs runs a corpus on any toolchain. Corpora are in corpus/TARGET.
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Each sizing rule of the format against the heap it sizes, as the counting allocator
-//! sees it (issue #610): a rule that says fewer bytes than its buffers hold is memory
+//! sees it: a rule that says fewer bytes than its buffers hold is memory
 //! outside the ledger. The structures a caller sizes before it reserves (a decode batch,
 //! a parsed index, a degree profile, an `.events` section) hold what their rule says;
 //! the operations that reserve for themselves (an index built, a merge, the digests,
@@ -304,7 +304,7 @@ fn file(lists: &Lists, directed: bool) -> Mem {
 fn operations(lists: &Lists, other: &Lists) {
     let bytes = file(lists, true);
     // From a source that lends no slice, the sections are hashed before any reservation,
-    // in a buffer of 1 MiB per thread that no reservation counts (a follow-up of #610).
+    // in a buffer of 1 MiB per thread that no reservation counts.
     let deep = |source: &(dyn ByteSource + Sync), before: u64| {
         let (report, phases) =
             beyond_ledger(|memory| verify(&source, Depth::Deep, memory).unwrap());

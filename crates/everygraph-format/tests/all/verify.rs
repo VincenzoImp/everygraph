@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Tests of `verify` (issue #41): every single-bit flip of a graph file is found, and so
+//! Tests of `verify`: every single-bit flip of a graph file is found, and so
 //! is every structural fault that the hashes cannot see because the writer hashed it.
 //!
 //! Not run under Miri: they hash and decode a file tens of thousands of times.
@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 
 use everygraph_core::{ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::adjacency::{
-    AdjacencyIndex, AdjacencyStats, DegreeProfile, InListsCounter, IndexBuilder, ListCounts,
-    MAX_SECTION_BYTES, append_record, encode, encode_events,
+    AdjacencyIndex, AdjacencyStats, DegreeProfile, InListsCounter, ListCounts, MAX_SECTION_BYTES,
+    encode, encode_events,
 };
 use everygraph_format::container::{Container, Kind, Provenance, Writer};
 use everygraph_format::verify::{Depth, Problem, Report, verify};
@@ -21,7 +21,7 @@ use proptest::prelude::*;
 
 use crate::support;
 
-use support::{csr, seal};
+use support::{Counting, Failing, Unmapped, add_with_events, csr, seal, streamed};
 
 type Mem = MemorySource<Vec<u8>>;
 
@@ -74,24 +74,16 @@ fn check(file: &[u8], depth: Depth) -> Report {
     verify(&MemorySource::new(file), depth, &Memory::unlimited()).unwrap()
 }
 
-/// A source that is not in memory: every byte comes through `read_at`.
-struct NotMapped<'a>(&'a [u8]);
-
-impl ByteSource for NotMapped<'_> {
-    fn len(&self) -> u64 {
-        self.0.len() as u64
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        MemorySource::new(self.0).read_at(offset, buf)
-    }
-}
-
 /// The problems a deep check finds, the same whether the file is mapped or read.
 fn problems(file: &[u8]) -> Vec<Problem> {
     let report = check(file, Depth::Deep);
     assert_eq!(
-        verify(&NotMapped(file), Depth::Deep, &Memory::unlimited()).unwrap(),
+        verify(
+            &Unmapped(MemorySource::new(file)),
+            Depth::Deep,
+            &Memory::unlimited()
+        )
+        .unwrap(),
         report
     );
     report.problems
@@ -296,24 +288,6 @@ fn records_that_do_not_decode_or_do_not_increase_are_found() {
     );
 }
 
-/// A source that counts the bytes read through it.
-struct Counting<'a> {
-    bytes: &'a [u8],
-    read: std::sync::atomic::AtomicU64,
-}
-
-impl ByteSource for Counting<'_> {
-    fn len(&self) -> u64 {
-        self.bytes.len() as u64
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
-        self.read
-            .fetch_add(buf.len() as u64, std::sync::atomic::Ordering::Relaxed);
-        MemorySource::new(self.bytes).read_at(offset, buf)
-    }
-}
-
 /// Spec § 7, "No amplification": one large provenance record that a hundred adjacencies
 /// refer to is read once, not once for each.
 #[test]
@@ -335,16 +309,13 @@ fn a_provenance_record_is_read_once_however_many_sections_refer_to_it() {
     w.commit().unwrap();
     let file = w.into_sink().into_inner();
     assert!(file.len() > 1 << 20);
-    let source = Counting {
-        bytes: &file,
-        read: 0.into(),
-    };
+    let source = Counting::new(MemorySource::new(&file));
     let report = verify(&source, Depth::Deep, &Memory::unlimited()).unwrap();
     assert!(
         report.is_intact() && report.unchecked.is_empty(),
         "{report:?}"
     );
-    let read = source.read.into_inner();
+    let (_, read) = source.counts();
     assert!(
         read < 3 * file.len() as u64,
         "{read} bytes read of a file of {}",
@@ -374,7 +345,8 @@ fn a_source_that_is_not_mapped_is_read_in_pieces_within_the_budget() {
         let report = source(&Memory::from(Arc::clone(&budget)));
         (report, budget.peak())
     };
-    let read = |memory: &Memory| verify(&NotMapped(&file), Depth::Deep, memory).unwrap();
+    let read =
+        |memory: &Memory| verify(&Unmapped(MemorySource::new(&file)), Depth::Deep, memory).unwrap();
     let mapped = |memory: &Memory| verify(&MemorySource::new(&file), Depth::Deep, memory).unwrap();
     let (report, peak) = with(data / 2, &read);
     assert!(
@@ -576,40 +548,13 @@ fn an_in_adjacency_must_be_the_transpose_of_its_out_adjacency() {
 
 /// Adds adjacency `name` with the pairs of `arcs` and their stored events (the times a
 /// pair is listed); with a `.events` section when a pair repeats.
-fn add_with_events(w: &mut Writer<Mem>, name: &str, nodes: usize, arcs: &[(u32, u32)]) {
+fn add_arcs(w: &mut Writer<Mem>, name: &str, nodes: usize, arcs: &[(u32, u32)]) {
     let mut lists = vec![std::collections::BTreeMap::new(); nodes];
     for &(u, v) in arcs {
         *lists[u as usize].entry(v).or_insert(0_u64) += 1;
     }
-    let memory = Memory::unlimited();
-    let mut index = IndexBuilder::new(&memory, u32::try_from(nodes).unwrap()).unwrap();
-    let mut data = Vec::new();
-    for (v, list) in lists.iter().enumerate() {
-        let before = data.len();
-        let v = u32::try_from(v).unwrap();
-        let degree = append_record(v, list.keys().copied(), &mut data).unwrap();
-        index.push(degree, (data.len() - before) as u64).unwrap();
-    }
-    let ms: Vec<u64> = lists.iter().flat_map(|l| l.values().copied()).collect();
-    let repeated = ms.iter().any(|&m| m > 1);
-    let index = index.finish(repeated).unwrap();
-    let provenance = None;
-    let kinds = [Kind::ADJACENCY_INDEX, Kind::ADJACENCY_DATA];
-    for (part, kind, bytes) in [("index", kinds[0], &*index), ("data", kinds[1], &data)] {
-        w.add_section(&format!("{name}.{part}"), kind, bytes, provenance)
-            .unwrap();
-    }
-    if repeated {
-        let total = ms.iter().sum();
-        let events = encode_events(ms.len() as u64, total, ms).unwrap();
-        w.add_section(
-            &format!("{name}.events"),
-            Kind::ADJACENCY_EVENTS,
-            &events,
-            provenance,
-        )
-        .unwrap();
-    }
+    let lists: Vec<Vec<(u32, u64)>> = lists.into_iter().map(|l| l.into_iter().collect()).collect();
+    add_with_events(w, name, &lists);
 }
 
 /// A directed graph whose out-adjacency holds the events `arcs` and whose in-adjacency
@@ -617,8 +562,8 @@ fn add_with_events(w: &mut Writer<Mem>, name: &str, nodes: usize, arcs: &[(u32, 
 fn directed_events(nodes: usize, arcs: &[(u32, u32)], in_arcs: &[(u32, u32)]) -> Vec<u8> {
     let reversed: Vec<(u32, u32)> = in_arcs.iter().map(|&(u, v)| (v, u)).collect();
     let mut w = Writer::create(Mem::default()).unwrap();
-    add_with_events(&mut w, "adjacency.out", nodes, arcs);
-    add_with_events(&mut w, "adjacency.in", nodes, &reversed);
+    add_arcs(&mut w, "adjacency.out", nodes, arcs);
+    add_arcs(&mut w, "adjacency.in", nodes, &reversed);
     let params = [("directed", "true"), ("self_loops", "keep")];
     seal(&mut w, "provenance/ingest", built_with(&params));
     w.commit().unwrap();
@@ -733,7 +678,7 @@ fn a_file_that_reads_as_an_older_commit_names_the_lost_one() {
     assert_eq!(check(&file, Depth::Fast).lost_generation, None);
 }
 
-/// Two crashes in a row (#519): a power cut leaves garbage in header block 1, and the
+/// Two crashes in a row: a power cut leaves garbage in header block 1, and the
 /// next commit, which writes that block, is torn after `cut` bytes. Its magic, byte
 /// order and even a major version from the garbage must not make the file foreign: it
 /// opens at generation 1, and a deep check notes the torn block. Once the cut keeps the
@@ -783,17 +728,12 @@ fn what_is_not_a_graph_file_is_a_problem_and_a_failing_source_an_error() {
     assert_eq!(report.generation, None);
     assert_eq!(report.problems.len(), 1);
 
-    struct Failing;
-    impl ByteSource for Failing {
-        fn len(&self) -> u64 {
-            1 << 20
-        }
-        fn read_at(&self, _: u64, _: &mut [u8]) -> Result<(), ReadError> {
-            Err(ReadError::Backend("injected EIO".into()))
-        }
-    }
+    let failing = Failing {
+        inner: MemorySource::new(vec![0; 1 << 20]),
+        bad: 0..u64::MAX,
+    };
     assert!(matches!(
-        verify(&Failing, Depth::Fast, &Memory::unlimited()),
+        verify(&failing, Depth::Fast, &Memory::unlimited()),
         Err(ReadError::Backend(_))
     ));
 }
@@ -828,22 +768,6 @@ fn a_cycle_one_way_is_not_symmetric() {
     let found = problems(&graph(&[vec![1], vec![2], vec![0]], UNDIRECTED));
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].what.contains("not symmetric"), "{found:?}");
-}
-
-/// The index of `lists` and its data, written list by list, with flag bit 1 when
-/// `events`.
-fn streamed(lists: &[Vec<u32>], events: bool) -> (Vec<u8>, Vec<u8>) {
-    let memory = Memory::unlimited();
-    let mut index = IndexBuilder::new(&memory, u32::try_from(lists.len()).unwrap()).unwrap();
-    let mut data = Vec::new();
-    for (v, list) in lists.iter().enumerate() {
-        let before = data.len();
-        let degree = append_record(u32::try_from(v).unwrap(), list.iter().copied(), &mut data);
-        index
-            .push(degree.unwrap(), (data.len() - before) as u64)
-            .unwrap();
-    }
-    (index.finish(events).unwrap().to_vec(), data)
 }
 
 /// An adjacency with repeated pairs: index flag bit 1 and a `.events` section, both or
@@ -1443,7 +1367,7 @@ fn a_column_has_a_row_per_pair_or_per_event_of_its_adjacency() {
     let arcs = [(0, 1), (0, 1), (0, 2), (1, 2), (1, 2)];
     let file = |pair_rows: u64, event_rows: u64| {
         let mut w = Writer::create(Mem::default()).unwrap();
-        add_with_events(&mut w, "adjacency.out", 3, &arcs);
+        add_arcs(&mut w, "adjacency.out", 3, &arcs);
         for (scope, rows) in [
             ("adjacency.out.pair", pair_rows),
             ("adjacency.out.event", event_rows),

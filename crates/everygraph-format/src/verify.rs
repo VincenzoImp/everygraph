@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Checking a graph file: what `everygraph verify` runs (issue #41).
+//! Checking a graph file: what `everygraph verify` runs.
 //!
 //! [`verify`] checks a `.eg` container against `docs/spec/eg-container.md` and every
 //! adjacency in it against `docs/spec/eg-adjacency.md` § 5. It does not stop at the

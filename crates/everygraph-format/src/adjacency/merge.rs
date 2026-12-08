@@ -44,10 +44,10 @@ fn failed(e: ListError) -> EncodeError {
 ///
 /// # Errors
 ///
-/// [`EncodeError::Offsets`] if the two do not have the same nodes;
+/// [`EncodeError::Offsets`] when the two do not have the same nodes;
 /// [`EncodeError::Decode`] for records that do not decode; [`EncodeError::NotIncreasing`]
-/// for a list that does not increase; [`EncodeError::Budget`] if something does not fit
-/// the budget of `memory`, [`EncodeError::OutOfMemory`] if it cannot be allocated.
+/// for a list that does not increase; [`EncodeError::Budget`] when something does not fit
+/// the budget of `memory`, [`EncodeError::OutOfMemory`] when it cannot be allocated.
 ///
 /// # Panics
 ///

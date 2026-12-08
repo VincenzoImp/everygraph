@@ -134,40 +134,63 @@ fn a_toc_round_trips_and_larger_entries_of_a_later_minor_are_read() {
     assert_eq!(decode_toc(&wide, 1 << 20).unwrap(), entries);
 }
 
+/// A table that breaks a rule is refused with that rule's reason.
 #[test]
-fn a_toc_with_broken_structure_is_refused() {
-    let entries = [entry("a", 8192, 100), entry("b", 12288, 100)];
-    let toc = encode_toc(entries.iter()).unwrap();
+fn a_toc_with_broken_structure_is_refused_for_its_reason() {
+    let refers = |name: &str, record: bool, to: Option<&str>| Entry {
+        kind: if record {
+            Kind::PROVENANCE
+        } else {
+            entry(name, 0, 0).kind
+        },
+        provenance: to.map(Into::into),
+        ..entry(name, if name.ends_with('b') { 12288 } else { 8192 }, 1)
+    };
+    let written: [(Vec<Entry>, &str); 6] = [
+        (
+            vec![entry("a", 8192, 5000), entry("b", 12288, 100)],
+            "two sections overlap",
+        ),
+        (
+            vec![entry("b", 8192, 1), entry("a", 12288, 1)],
+            "increasing byte order",
+        ),
+        (
+            vec![entry("a", 8193, 1)],
+            "does not start at a block boundary",
+        ),
+        (
+            vec![refers("a", true, Some("a"))],
+            "a provenance record has a provenance reference",
+        ),
+        (
+            vec![entry("a", 8192, 1), refers("b", false, Some("a"))],
+            "names an entry that is not a provenance record",
+        ),
+        // `compact` could not copy records that refer to records in an order that keeps
+        // every reference, cycles included.
+        (
+            vec![refers("p_a", true, Some("p_b")), refers("p_b", true, None)],
+            "a provenance record has a provenance reference",
+        ),
+    ];
+    for (entries, why) in written {
+        let error = decode_toc(&encode_toc(entries.iter()).unwrap(), 1 << 20).unwrap_err();
+        assert!(error.to_string().contains(why), "{why}: {error}");
+    }
+    let toc = encode_toc([entry("a", 8192, 100), entry("b", 12288, 100)].iter()).unwrap();
     assert!(decode_toc(&toc, 16384).is_ok());
-    // A section that runs into the table of contents.
-    assert!(decode_toc(&toc, 12288).is_err());
-    // Overlap, names out of order, kind 0, a bad name, a bad length.
-    let overlapping = [entry("a", 8192, 5000), entry("b", 12288, 100)];
-    assert!(decode_toc(&encode_toc(overlapping.iter()).unwrap(), 1 << 20).is_err());
-    let unordered = [entry("b", 8192, 1), entry("a", 12288, 1)];
-    assert!(decode_toc(&encode_toc(unordered.iter()).unwrap(), 1 << 20).is_err());
-    let mut c = toc.clone();
-    c[TOC_HEADER..TOC_HEADER + 4].fill(0);
-    assert!(decode_toc(&c, 1 << 20).is_err());
-    let mut c = toc.clone();
-    let last = c.len() - 1;
-    c[last] = 0xFF;
-    assert!(decode_toc(&c, 1 << 20).is_err());
-    assert!(decode_toc(&toc[..toc.len() - 1], 1 << 20).is_err());
-    let misaligned = [entry("a", 8193, 1)];
-    assert!(decode_toc(&encode_toc(misaligned.iter()).unwrap(), 1 << 20).is_err());
-    let mut self_ref = entry("a", 8192, 1);
-    self_ref.kind = Kind::PROVENANCE;
-    self_ref.provenance = Some("a".into());
-    assert!(decode_toc(&encode_toc([self_ref].iter()).unwrap(), 1 << 20).is_err());
-    let mut not_a_record = [entry("a", 8192, 1), entry("b", 12288, 1)];
-    not_a_record[1].provenance = Some("a".into());
-    assert!(decode_toc(&encode_toc(not_a_record.iter()).unwrap(), 1 << 20).is_err());
-    // A provenance record with a provenance of its own (which `compact` could not
-    // copy in an order that satisfies every reference, cycles included).
-    let mut records = [entry("p_a", 8192, 1), entry("p_b", 12288, 1)];
-    records[0].kind = Kind::PROVENANCE;
-    records[1].kind = Kind::PROVENANCE;
-    records[0].provenance = Some("p_b".into());
-    assert!(decode_toc(&encode_toc(records.iter()).unwrap(), 1 << 20).is_err());
+    type Edit = fn(&mut Vec<u8>);
+    let edited: [(Edit, u64, &str); 4] = [
+        (|_| {}, 12288, "does not end before the table of contents"),
+        (|c| c[TOC_HEADER..TOC_HEADER + 4].fill(0), 1 << 20, "kind 0"),
+        (|c| *c.last_mut().unwrap() = 0xFF, 1 << 20, "not UTF-8"),
+        (|c| _ = c.pop(), 1 << 20, "the length its header implies"),
+    ];
+    for (edit, toc_offset, why) in edited {
+        let mut c = toc.clone();
+        edit(&mut c);
+        let error = decode_toc(&c, toc_offset).unwrap_err();
+        assert!(error.to_string().contains(why), "{why}: {error}");
+    }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Sequential scan of one file, for the acceptance of issue #29 (`bench/specs/io.toml`).
+//! Sequential scan of one file (`bench/specs/io.toml`).
 //!
 //! ```text
 //! scan <raw|direct|pread|mmap> <file> [--threads N] [--segment-mib M]
