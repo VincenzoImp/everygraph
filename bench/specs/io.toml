@@ -31,7 +31,7 @@
 # Inputs: export/friendster/targets.u32 (14.4 GB) for the record; export/orkut/targets.u32
 # (0.94 GB) as the quick development check (`--only orkut`), too short to quote.
 #
-# Run: everygraph-bench run io --official --only friendster --data /home/tux/graphlab/data
+# Run: everygraph-bench run io --official --only friendster --data "$EVERYGRAPH_DATA"
 # (about 4 minutes, estimated: 33 runs of 2-3 s plus the settle windows, and a release
 # build of the example the first time.)
 

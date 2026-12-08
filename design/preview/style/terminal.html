@@ -337,7 +337,7 @@ table.t td.mono { font-family: var(--font-mono); font-size: var(--text-sm); whit
       --weight value --time block_time
 <b>transfers.parquet</b> · 38.2 GB · 1,830,402,118 rows
 
-  <d>ids</d>       hex addresses (20 bytes) · ~212.4 M distinct
+  <d>ids</d>       hex addresses (20 bytes) · ~212 M distinct
   <d>edges</d>     directed · duplicates kept as events · 4,201 self-loops dropped
   <d>columns</d>   value → weight · block_time → time · ignored: gas, nonce, input
 
@@ -360,7 +360,7 @@ table.t td.mono { font-family: var(--font-mono); font-size: var(--text-sm); whit
       --weight value --time block_time
 <b>transfers.parquet</b> · 38.2 GB · 1,830,402,118 rows
 
-  <d>ids</d>       hex addresses (20 bytes) · ~212.4 M distinct
+  <d>ids</d>       hex addresses (20 bytes) · ~212 M distinct
   <d>edges</d>     directed · duplicates kept as events · 4,201 self-loops dropped
   <d>columns</d>   value → weight · block_time → time · ignored: gas, nonce, input
 
@@ -576,7 +576,7 @@ Stopped at your request, during identifiers.
       --weight value --time block_time --dry-run
 <b>transfers.parquet</b> · 38.2 GB · 1,830,402,118 rows
 
-  <d>ids</d>       hex addresses (20 bytes) · ~212.4 M distinct
+  <d>ids</d>       hex addresses (20 bytes) · ~212 M distinct
   <d>edges</d>     directed · duplicates kept as events · 4,201 self-loops dropped
   <d>columns</d>   value → weight · block_time → time · ignored: gas, nonce, input
 
@@ -642,7 +642,7 @@ $ everygraph ingest transfers.parquet --source from --target to \
 $ cat ingest.log
 transfers.parquet · 38.2 GB · 1,830,402,118 rows
 
-  ids       hex addresses (20 bytes) · ~212.4 M distinct
+  ids       hex addresses (20 bytes) · ~212 M distinct
   edges     directed · duplicates kept as events · 4,201 self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 

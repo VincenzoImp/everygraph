@@ -8,7 +8,7 @@ You run one experiment for the Everygraph project. You are given its issue file 
 
 Read `docs/WORKER.md` § 1 (evidence), § 2 (measurements) and § 4 (this machine), and
 the related section of `docs/FINDINGS.md` first. Data is in `$EVERYGRAPH_DATA`
-(`/home/tux/graphlab/data`, `raw/` read-only). Your scratch directory is `/home/tux/graphlab/scratch/<issue-slug>`
+(`raw/` read-only). Your scratch directory is `$EVERYGRAPH_SCRATCH/<issue-slug>`
 (never `/tmp`); remove it when you finish.
 
 Rules:
