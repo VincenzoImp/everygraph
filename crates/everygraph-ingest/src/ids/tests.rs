@@ -303,6 +303,13 @@ fn users(distinct: u64, len: u64) -> Vec<In> {
         .collect()
 }
 
+/// 64 bytes from `seed`.
+fn wide(seed: u64) -> Vec<u8> {
+    (0..8)
+        .flat_map(|j| splitmix(seed * 8 + j).to_le_bytes())
+        .collect()
+}
+
 const HEX40: KeyKind = KeyKind::Hex {
     prefixed: true,
     digits: 40,
@@ -380,6 +387,32 @@ fn every_kind_order_and_layout_matches_the_reference_and_survives_reopening() {
                 .collect(),
             KeyKind::Base58 { width: 25 },
         ),
+        // The widest of each fixed-width kind: 64 bytes.
+        (
+            IdColumnType::FixedBinary { width: 64 },
+            (0..1000).map(|i| In::Bytes(wide(i % 300))).collect(),
+            KeyKind::Fixed { width: 64 },
+        ),
+        (
+            utf8,
+            (0..1000)
+                .map(|i| {
+                    let hex: String = wide(i % 300).iter().map(|b| format!("{b:02x}")).collect();
+                    text(hex)
+                })
+                .collect(),
+            KeyKind::Hex {
+                prefixed: false,
+                digits: 128,
+            },
+        ),
+        (
+            utf8,
+            (0..1000)
+                .map(|i| In::Bytes(super::kind::base58_encode(&wide(i % 300))))
+                .collect(),
+            KeyKind::Base58 { width: 64 },
+        ),
     ];
     for (column, keys, kind) in &cases {
         for order in [
@@ -406,6 +439,84 @@ fn every_kind_order_and_layout_matches_the_reference_and_survives_reopening() {
             }
         }
     }
+}
+
+/// The header stores fixed widths of 1 to 64 bytes ("Header codes" in the module
+/// documentation; the table above builds 64): a column or a kind outside them is
+/// refused by the build and by a collector before a key is read, not met by a key
+/// buffer of 64 bytes.
+#[test]
+fn widths_the_header_cannot_store_are_refused_before_a_key_is_read() {
+    struct Unread(IdColumnType);
+    impl KeySource for Unread {
+        fn column(&self) -> IdColumnType {
+            self.0
+        }
+        fn chunks(&self) -> usize {
+            1
+        }
+        fn read_chunk(
+            &self,
+            _: usize,
+            _: &mut dyn FnMut(u64, Key<'_>) -> Result<(), DictionaryError>,
+        ) -> Result<(), DictionaryError> {
+            panic!("a key was read before the refusal")
+        }
+    }
+    let budget = Budget::new(1 << 28);
+    let utf8 = IdColumnType::Utf8;
+    let fixed = |width| {
+        (
+            IdColumnType::FixedBinary { width },
+            KeyKind::Fixed { width },
+        )
+    };
+    let hex = |digits| KeyKind::Hex {
+        prefixed: false,
+        digits,
+    };
+    let refused = [
+        fixed(0),
+        fixed(65),
+        fixed(u8::MAX),
+        (utf8, hex(0)),
+        (utf8, hex(129)),
+        (utf8, hex(u8::MAX)),
+        (utf8, KeyKind::Base58 { width: 0 }),
+        (utf8, KeyKind::Base58 { width: 65 }),
+        (utf8, KeyKind::Base58 { width: u8::MAX }),
+        (IdColumnType::Int { bits: 7 }, KeyKind::Integers),
+    ];
+    for (column, kind) in refused {
+        let options = BuildOptions {
+            kind: Some(kind),
+            ..BuildOptions::default()
+        };
+        let built = build_dictionary(&Unread(column), &options, &budget, &MemoryScratch);
+        assert!(
+            matches!(built, Err(DictionaryError::Unsupported(_))),
+            "{kind:?}"
+        );
+        let collector = Collector::new(column, kind, &options, &budget, &MemoryScratch);
+        assert!(
+            matches!(collector, Err(DictionaryError::Unsupported(_))),
+            "{kind:?}"
+        );
+        if column != utf8 {
+            // Refused before the sample is read to detect the kind.
+            let built = build_dictionary(
+                &Unread(column),
+                &BuildOptions::default(),
+                &budget,
+                &MemoryScratch,
+            );
+            assert!(
+                matches!(built, Err(DictionaryError::Unsupported(_))),
+                "{column:?}"
+            );
+        }
+    }
+    assert_eq!(budget.available(), budget.limit(), "nothing reserved");
 }
 
 #[test]

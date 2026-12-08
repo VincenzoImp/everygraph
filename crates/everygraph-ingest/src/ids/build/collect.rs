@@ -19,7 +19,9 @@ use super::{
 };
 use crate::ids::dense::{DenseBits, Near, SetBytes};
 use crate::ids::hash::{FINE, KeyHash};
-use crate::ids::kind::{IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, dense_index};
+use crate::ids::kind::{
+    IdColumnType, Key, KeyKind, MAX_FIXED_WIDTH, MAX_KEY_BYTES, check_stored, dense_index,
+};
 use crate::ids::lengths::{KeyLengths, KeySketch};
 use crate::ids::scratch::{Reservation, Scratch, Spill, buf, filled};
 use crate::ids::table::{Credit, Inserted, KeyTable};
@@ -182,7 +184,9 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
     ///
     /// # Errors
     ///
-    /// [`DictionaryError::Budget`] if the first worker's base does not fit the budget.
+    /// [`DictionaryError::Unsupported`] for a column type or a kind the dictionary
+    /// cannot store (a width outside 1 to 64 bytes); [`DictionaryError::Budget`] if the
+    /// first worker's base does not fit the budget.
     pub fn new(
         column: IdColumnType,
         kind: KeyKind,
@@ -190,6 +194,7 @@ impl<'a, Sc: Scratch> Collector<'a, Sc> {
         accountant: &'a dyn MemoryAccountant,
         scratch: &'a Sc,
     ) -> Result<Self, DictionaryError> {
+        check_stored(column, Some(kind))?;
         let order = options.order.resolve(kind);
         let dense_limit = bitmap_limit(options.max_keys);
         let dense = if options.dense && kind == KeyKind::Integers && order == IdOrder::SortedKey {
