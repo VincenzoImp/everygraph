@@ -288,8 +288,9 @@ impl<'a, D: ByteSource> Keys<'a, D> {
 ///
 /// # Errors
 ///
-/// [`BuildError::Compressed`] for a compressed input; [`BuildError::ColumnClash`] before
-/// any work; [`BuildError::Text`] when the input cannot be read or has invalid rows under
+/// [`BuildError::Compressed`] for a compressed input; [`BuildError::ColumnClash`], and
+/// [`BuildError::Dictionary`] for a kind of identifiers the dictionary cannot store
+/// ([`ids::BuildOptions::kind`]), before any work; [`BuildError::Text`] when the input cannot be read or has invalid rows under
 /// [`OnInvalid::Refuse`]; [`BuildError::InvalidKeys`] likewise for identifiers;
 /// [`BuildError::Budget`] when the dictionary cannot fit the budget, before it allocates;
 /// [`BuildError::Stopped`] when `progress` asked to stop; the other variants for
@@ -310,6 +311,7 @@ where
     if let Some(name) = columns::clash(&columns) {
         return Err(BuildError::ColumnClash(name.to_owned()));
     }
+    ids::check_stored(rows::id_column(reader.layout().ids), options.ids.kind)?;
     progress.admit()?;
     progress.begin(BuildPhase::Reading, Some(widen(blocks)));
     let fingerprints = rows::Fingerprints::new(memory, blocks)?;

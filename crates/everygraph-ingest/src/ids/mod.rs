@@ -25,9 +25,9 @@
 //! as they are, all at a fixed width with no offsets; anything else as bytes (at most
 //! [`MAX_KEY_BYTES`]) with offsets. A fixed width is 1 to 64 bytes (1 to 128
 //! hexadecimal digits): a column type or a given kind outside that is refused before a
-//! key is read ([`DictionaryError::Unsupported`]). Hexadecimal keys are matched in any case and given
-//! back in lowercase, with `0x` when the input had a prefix (`0x` or `0X`); UUIDs in
-//! lowercase.
+//! key is read ([`DictionaryError::Unsupported`]). Hexadecimal keys are matched in any
+//! case and given back in lowercase, with `0x` when the input had a prefix (`0x` or
+//! `0X`); UUIDs in lowercase.
 //!
 //! # Graph order
 //!
@@ -199,6 +199,7 @@ pub(crate) use build::{Working, bitmap_limit};
 pub(crate) use dense::SetBytes;
 pub use dict::{Dictionary, SECTION_NAMES};
 pub(crate) use dict::{bitmap_tried, resident_least, working_for};
+pub(crate) use kind::check_stored;
 pub use kind::{IdColumnType, Key, KeyKind, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
 pub(crate) use lengths::KeyLengths;
 pub(crate) use scratch::{Buf, buf};

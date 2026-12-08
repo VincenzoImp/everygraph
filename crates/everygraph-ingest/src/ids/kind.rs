@@ -450,12 +450,17 @@ pub(crate) fn check_stored(
     kind: Option<KeyKind>,
 ) -> Result<(), DictionaryError> {
     const WIDTH: &str = "a key width outside 1 to 64 bytes";
-    let why = match column {
-        _ if IdColumnType::decode(column.encode()).is_some() => kind
-            .filter(|k| KeyKind::decode(k.encode()).is_none())
-            .map(|_| WIDTH),
-        IdColumnType::FixedBinary { .. } => Some(WIDTH),
-        _ => Some("an integer column of other than 8, 16, 32 or 64 bits"),
+    let why = if IdColumnType::decode(column.encode()).is_some() {
+        kind.filter(|k| KeyKind::decode(k.encode()).is_none())
+            .map(|_| WIDTH)
+    } else {
+        match column {
+            IdColumnType::FixedBinary { .. } => Some(WIDTH),
+            IdColumnType::Int { .. } | IdColumnType::UInt { .. } => {
+                Some("an integer column of other than 8, 16, 32 or 64 bits")
+            }
+            IdColumnType::Utf8 | IdColumnType::Binary => unreachable!("always stored"),
+        }
     };
     why.map_or(Ok(()), |why| Err(DictionaryError::Unsupported(why)))
 }
