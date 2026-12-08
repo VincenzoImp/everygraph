@@ -187,6 +187,15 @@ pub fn start() -> usize {
     now
 }
 
+/// Runs `f` as a measurement ([`start`]): its result, and the bytes the heap gained at
+/// its peak.
+pub fn peak_of<R>(f: impl FnOnce() -> R) -> (R, u64) {
+    let start = start();
+    let result = f();
+    let gained = peak() - start;
+    (result, u64::try_from(gained).unwrap_or(u64::MAX))
+}
+
 /// The most bytes in use above the start and beyond the ledger, by phase, for each
 /// phase where it was above zero.
 pub fn untracked_by_phase() -> Vec<(&'static str, u64)> {

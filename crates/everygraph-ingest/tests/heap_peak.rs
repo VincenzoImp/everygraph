@@ -50,6 +50,8 @@ mod counting;
 )]
 mod ledger;
 
+use counting::peak_of;
+
 #[global_allocator]
 static HEAP: counting::Counting = counting::Counting;
 
@@ -520,13 +522,6 @@ fn frame_with_a_large_window(text: &[u8]) -> Vec<u8> {
     raw_frame(0x88, text)
 }
 
-/// Bytes the heap gained at its peak while `f` ran.
-fn peak_of(f: impl FnOnce()) -> usize {
-    let start = counting::start();
-    f();
-    counting::peak() - start
-}
-
 /// `ruzstd` 0.9.1 reserves a frame's declared window when a decoder is reused for
 /// another frame (`DecodeBuffer::reset`), not when a decoder is new: a reader that
 /// reused decoders would request up to 128 MiB per frame decoded at once, outside the
@@ -546,7 +541,7 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     scope(|| {
         let one = frame_with_a_large_window(b"1 2\n");
         // What ruzstd does, pinned: if this changes, the reasoning above is to be redone.
-        let fresh = peak_of(|| {
+        let ((), fresh) = peak_of(|| {
             let mut text = Vec::new();
             StreamingDecoder::new(one.as_slice())
                 .unwrap()
@@ -554,7 +549,7 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
                 .unwrap();
             assert_eq!(text, b"1 2\n");
         });
-        let reused = peak_of(|| {
+        let ((), reused) = peak_of(|| {
             let mut decoder = FrameDecoder::new();
             decoder.reset(one.as_slice()).unwrap();
             decoder.reset(one.as_slice()).unwrap();
@@ -569,7 +564,7 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
             .flat_map(|i| frame_with_a_large_window(format!("{i} {}\n", i + 1).as_bytes()))
             .collect();
         let mut rows = 0;
-        let reader = peak_of(|| {
+        let ((), reader) = peak_of(|| {
             let text =
                 TextReader::open(MemorySource::new(frames), &TextOptions::default()).unwrap();
             rows = text.read(|batch| batch.len()).unwrap().summary.rows;
@@ -603,9 +598,9 @@ fn a_read_reserves_rows_for_the_lines_that_hold_them_a_batch_at_a_time() {
             ("blank lines in a zstd frame", raw_frame(0x88, &blank), true),
             ("short rows", short, false),
         ] {
-            let plain = if compressed { blank.len() } else { text.len() };
+            let plain = widen(if compressed { blank.len() } else { text.len() });
             let mut rows = 0;
-            let held = peak_of(|| {
+            let ((), held) = peak_of(|| {
                 let reader =
                     TextReader::open(MemorySource::new(&text[..]), &TextOptions::default());
                 rows = reader.unwrap().read(|b| b.len()).unwrap().summary.rows;
@@ -757,7 +752,7 @@ fn a_line_of_many_fields_is_parsed_in_the_buffers_of_its_block() {
             TextReader::open(MemorySource::new(text.as_bytes()), &TextOptions::default()).unwrap();
         let mut buffers = reader.block_buffers(Pages::HEAP);
         let mut rows = 0;
-        let heap = peak_of(|| {
+        let ((), heap) = peak_of(|| {
             for block in 0..reader.blocks().unwrap().unwrap() {
                 let mut pieces = reader.read_block_into(block, &mut buffers).unwrap();
                 while let Some(batch) = pieces.next() {
@@ -1300,7 +1295,7 @@ fn parquet_sizes_a_file_declares_are_not_allocated() {
         for crafted in hostile {
             let bytes = crafted.bytes();
             let mut result = None;
-            let peak = peak_of(|| {
+            let ((), peak) = peak_of(|| {
                 let opened =
                     ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited());
                 result = Some(matches!(opened, Err(ParquetError::InvalidInput(_))));

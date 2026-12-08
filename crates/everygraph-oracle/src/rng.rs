@@ -77,6 +77,22 @@ impl SplitMix64 {
     pub const fn fork(&mut self) -> Self {
         Self::new(self.next_u64())
     }
+    /// A uniform permutation of `0..n` (Fisher-Yates).
+    #[must_use]
+    pub fn permutation(&mut self, n: u32) -> Vec<u32> {
+        let mut p: Vec<u32> = (0..n).collect();
+        for i in (1..p.len()).rev() {
+            let j = self.below(crate::to_u64(i) + 1);
+            p.swap(i, crate::to_usize(j));
+        }
+        p
+    }
+
+    /// `len` bytes: the low byte of each next value.
+    #[must_use]
+    pub fn bytes(&mut self, len: usize) -> Vec<u8> {
+        (0..len).map(|_| self.next_u64().to_le_bytes()[0]).collect()
+    }
 }
 
 #[cfg(test)]
@@ -100,5 +116,15 @@ mod tests {
             let u = r.unit();
             assert!((0.0..1.0).contains(&u));
         }
+        // A permutation holds each node once, whatever the seed.
+        for seed in 0..20 {
+            let mut p = SplitMix64::new(seed).permutation(100);
+            p.sort_unstable();
+            assert_eq!(p, (0..100).collect::<Vec<u32>>());
+        }
+        assert_ne!(
+            SplitMix64::new(1).permutation(100),
+            SplitMix64::new(2).permutation(100)
+        );
     }
 }

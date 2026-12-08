@@ -49,6 +49,8 @@ mod counting;
 )]
 mod ledger;
 
+use counting::peak_of;
+
 #[global_allocator]
 static HEAP: counting::Counting = counting::Counting;
 
@@ -112,13 +114,6 @@ fn within(what: &str, phases: &[(&str, u64)], before: u64) {
             "{what}: {bytes} B beyond the ledger in {phase:?}, above {limit}"
         );
     }
-}
-
-/// Bytes the heap gained at its peak while `f` ran, and its result.
-fn peak_of<R>(f: impl FnOnce() -> R) -> (R, u64) {
-    let start = counting::start();
-    let result = f();
-    (result, (counting::peak() - start) as u64)
 }
 
 /// Bytes the heap holds after `f`, above what it held before (below zero if it holds
