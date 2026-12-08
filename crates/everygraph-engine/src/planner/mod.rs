@@ -45,11 +45,11 @@
 //! - **Threads** (DESIGN D13): the physical cores for the memory-bound kernels of this
 //!   crate, fewer for a small graph, at most what was asked, and fewer again only when
 //!   the plan does not fit the budget on more. A scan whose stream does not fit on them
-//!   reads the map on them rather than streaming on fewer: provisional, from one A/B
-//!   (PR #625), until the validation matrix (f1-09) checks it.
+//!   reads the map on them rather than streaming on fewer (ADR 0031, step 2, gives the
+//!   measurement it rests on).
 //! - **The form of a view** ([`view_form`]): a mask, or materialized when the work reads
-//!   its lists more than once and the copy fits (ADR 0010; provisional until #93's
-//!   crossover measurement). Either gives the same bits.
+//!   its lists more than once and the copy fits (ADR 0010, which does not ratify a
+//!   threshold yet). Either gives the same bits.
 //! - **A kept result** (`run::kept`): served from the file in place of the kernel, by
 //!   the lookup `run::execute` serves it with.
 //! - **The read mode** (ux-contract § 3.2, `regime.read_mode`): a streamed plan reads the

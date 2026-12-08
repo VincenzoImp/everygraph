@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Fuzz target of the planner on graph files whose `.stats` sections lie (issue #669). Not
+# Fuzz target of the planner on graph files whose `.stats` sections lie. Not
 # a member of the workspace: it needs nightly and libFuzzer. Run tools/fuzz.sh
 # (CONTRIBUTING.md, "Fuzzing"), or cargo +nightly fuzz run stats from this crate's
 # directory, crates/everygraph-engine.
