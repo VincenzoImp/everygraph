@@ -606,7 +606,7 @@ type Refusal = (String, Result<(), Error>, fn(&Error) -> bool);
 
 /// Bad weights and arguments are refused before any work.
 #[test]
-fn refusals() {
+fn bad_weights_and_arguments_are_refused() {
     let weight = |e: &Error| matches!(e, Error::Weight { entry: 17, .. });
     let argument = |e: &Error| matches!(e, Error::Argument(_));
     let invalid = |e: &Error| matches!(e, Error::Invalid(_));
@@ -774,7 +774,7 @@ fn fixed_iterations_keep_the_last_iterate() {
 
 /// A graph without edges: every node `1/n`, after one iteration as after many.
 #[test]
-fn pagerank_without_edges() {
+fn pagerank_without_edges_is_uniform_or_its_seeds() {
     let g = G::new(4, true, Vec::new());
     assert_eq!(ranks(&g, false, None), vec![0.25; 4]);
     let seeded = ranks(&g, false, Some(&[2]));

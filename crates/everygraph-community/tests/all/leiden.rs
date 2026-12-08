@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 #[cfg(feature = "arms")]
 use everygraph_community::{Arms, Refinement, SplitAt};
-use everygraph_community::{Communities, Mode, Options, leiden, modularity, table};
+use everygraph_community::{Communities, Mode, Options, leiden, modularity};
 use everygraph_core::{Budget, Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_kernels::edge_map::{Compressed, Error, Raw, Settings};
@@ -535,7 +535,7 @@ fn stars_refine_into_connected_communities_in_the_fast_mode() {
 }
 
 #[test]
-fn edge_cases() {
+fn the_smallest_graphs_give_their_known_communities() {
     let memory = Memory::unlimited();
     let cases: [(Pairs, u32); 5] = [
         ((0, vec![]), 0),
@@ -563,40 +563,6 @@ fn a_budget_too_small_is_refused_not_exceeded() {
         let e = leiden(&csr, &memory, Settings::default(), &Options::default()).unwrap_err();
         assert!(matches!(e, Error::Memory(_)), "{e}");
     }
-}
-
-#[test]
-fn bad_options_are_refused() {
-    let lists = Lists::from_pairs(3, &[(0, 1), (1, 2)]);
-    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
-    let memory = Memory::unlimited();
-    #[cfg_attr(not(feature = "arms"), allow(unused_mut))]
-    let mut bad = vec![
-        Options {
-            resolution: f64::NAN,
-            ..Options::default()
-        },
-        Options {
-            resolution: -1.0,
-            ..Options::default()
-        },
-    ];
-    #[cfg(feature = "arms")]
-    bad.push(Options {
-        arms: Arms {
-            refinement: Refinement::Randomized { theta: 0.0 },
-            ..Arms::default()
-        },
-        ..Options::default()
-    });
-    for o in bad {
-        let e = leiden(&csr, &memory, Settings::default(), &o).unwrap_err();
-        assert!(matches!(e, Error::Invalid(_)), "{e}");
-    }
-    let e = table(&csr, &memory, Settings::default(), &[0, 1]).unwrap_err();
-    assert!(matches!(e, Error::Invalid(_)), "{e}");
-    let e = table(&csr, &memory, Settings::default(), &[0, 1, 3]).unwrap_err();
-    assert!(matches!(e, Error::Invalid(_)), "{e}");
 }
 
 /// The summed weight of each entry of `lists`, the lists of `p`'s undirected projection

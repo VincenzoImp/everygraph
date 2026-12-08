@@ -246,7 +246,7 @@ fn layered(n: u32) -> Digraph {
 }
 
 #[test]
-fn many_batches_parts_and_a_high_diameter() {
+fn a_high_diameter_graph_of_many_batches_gives_tarjans_components() {
     let g = layered(6000);
     let labels = everywhere(&g);
     let components = (0..g.n).filter(|&v| labels[v as usize] == v).count();
@@ -255,7 +255,7 @@ fn many_batches_parts_and_a_high_diameter() {
 }
 
 #[test]
-fn refusals() {
+fn in_lists_of_another_graph_and_a_small_budget_are_refused() {
     let g = layered(500);
     let ((oo, ot), (io, it)) = (g.lists(false), g.lists(true));
     let (out, inn) = (Raw::new(&oo, &ot).unwrap(), Raw::new(&io, &it).unwrap());

@@ -1219,7 +1219,7 @@ mod tests {
     /// left on any level after `clear`.
     #[test]
     #[cfg_attr(miri, ignore = "levels of up to 2^20 words")]
-    fn marks_at_every_depth() {
+    fn marks_are_set_and_cleared_at_every_depth() {
         let memory = Memory::unlimited();
         for (words, lens) in [
             (0, &[0][..]),

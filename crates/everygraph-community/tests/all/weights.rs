@@ -591,6 +591,8 @@ fn budgeted<S: Source + Sync>(
     })
 }
 
+/// Bad weights, options and memberships are refused: each weight by its entry and
+/// column, the rest as invalid; a weighted hierarchy is not stored.
 #[test]
 fn bad_weights_and_options_are_refused() {
     let g = weighted(ring(4, 3), 1);
@@ -646,7 +648,22 @@ fn bad_weights_and_options_are_refused() {
         out: &l.out,
         inn: &l.out,
     };
-    for (w, o) in [
+    #[cfg_attr(not(feature = "arms"), allow(unused_mut))]
+    let mut invalid = vec![
+        (
+            EdgeWeights::Unit,
+            Options {
+                resolution: f64::NAN,
+                ..o
+            },
+        ),
+        (
+            EdgeWeights::Unit,
+            Options {
+                resolution: -1.0,
+                ..o
+            },
+        ),
         (EdgeWeights::Unit, directed),
         (EdgeWeights::Pairs(&l.out), directed),
         (
@@ -670,8 +687,24 @@ fn bad_weights_and_options_are_refused() {
                 ..cpm
             },
         ),
-    ] {
+    ];
+    #[cfg(feature = "arms")]
+    invalid.push((
+        EdgeWeights::Unit,
+        Options {
+            arms: Arms {
+                refinement: Refinement::Randomized { theta: 0.0 },
+                ..Arms::default()
+            },
+            ..o
+        },
+    ));
+    for (w, o) in invalid {
         let e = leiden_weighted(&csr, w, &memory, s, &o).unwrap_err();
+        assert!(matches!(e, Error::Invalid(_)), "{e}");
+    }
+    for membership in [&[0, 1][..], &[12; 12]] {
+        let e = weighted_table(&csr, EdgeWeights::Unit, &memory, s, membership).unwrap_err();
         assert!(matches!(e, Error::Invalid(_)), "{e}");
     }
     // A weighted hierarchy is not stored: its volumes are in the units of its scale.
