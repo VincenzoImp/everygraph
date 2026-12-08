@@ -9,7 +9,7 @@
 #
 #   tools/test_longrun.sh
 set -euo pipefail
-unset CI EVERYGRAPH_LOCK_HELD EVERYGRAPH_HOST_CLASS EVERYGRAPH_LOCK_WAIT_S
+unset CI EVERYGRAPH_LOCK_HELD EVERYGRAPH_HOST_CLASS EVERYGRAPH_LOCK_WAIT_S EVERYGRAPH_TIER
 src=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-longrun.XXXXXX")
 pids=()
