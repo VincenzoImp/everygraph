@@ -945,7 +945,7 @@ fn communities_of_the_registry(
 }
 
 proptest::proptest! {
-    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(128))]
+    #![proptest_config(everygraph_oracle::strategies::config(128))]
 
     #[test]
     fn the_registry_entry_gives_connected_communities_of_the_oracles_modularity(

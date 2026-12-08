@@ -13,17 +13,9 @@ use proptest::prelude::ProptestConfig;
 /// Miri interprets the tests about 1000 times slower: it runs a sample.
 pub const MIRI: bool = cfg!(miri);
 
-/// Few cases under Miri, and no failure file (Miri's isolation hides the file system).
+/// Few cases under Miri.
 pub fn config() -> ProptestConfig {
-    ProptestConfig {
-        cases: if MIRI { 2 } else { 256 },
-        failure_persistence: if MIRI {
-            None
-        } else {
-            ProptestConfig::default().failure_persistence
-        },
-        ..ProptestConfig::default()
-    }
+    everygraph_oracle::strategies::config(if MIRI { 2 } else { 256 })
 }
 
 /// `lists` as offsets and targets.

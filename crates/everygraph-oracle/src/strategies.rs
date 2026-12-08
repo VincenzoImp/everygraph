@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `proptest` strategies over [`GraphSpec`]s, for property-based tests in any crate.
+//! `proptest` strategies over [`GraphSpec`]s, for property-based tests in any crate, and
+//! the configuration of every property test ([`config`]).
 //!
 //! A strategy produces a spec (family parameters, decorations, seed), not raw edges, so a
 //! failing case shrinks towards a smaller family and fewer decorations, and the reported
@@ -19,7 +20,11 @@
 //!     .expect("every generated graph is valid");
 //! ```
 
+use std::any::Any;
+use std::fmt::Debug;
+
 use proptest::prelude::*;
+use proptest::test_runner::{FailurePersistence, FileFailurePersistence, PersistedSeed};
 
 use crate::generators::{Decorations, Family, GraphSpec, Weights, generate};
 use crate::graph::{Duplicates, Graph, SelfLoops, Semantics};
@@ -154,4 +159,63 @@ pub fn arb_undirected_graph(max_n: u32) -> impl Strategy<Value = Graph> {
         s.decorations.reciprocal_permille = 0;
         generate(&s)
     })
+}
+
+/// The configuration of a property test of `cases` cases. A failing case is saved beside
+/// the test's source file, in `<file>.proptest-regressions`, and replayed first from
+/// there; its seed is printed, also under Miri, which reads and writes no file, and
+/// where the file cannot be written.
+#[must_use]
+pub fn config(cases: u32) -> ProptestConfig {
+    ProptestConfig {
+        cases,
+        failure_persistence: Some(Box::new(Saved)),
+        ..ProptestConfig::default()
+    }
+}
+
+/// Where the failing cases are kept: beside the source file, which works for an
+/// integration test in `tests/` as well as for a unit test in `src/`.
+const FILE: FileFailurePersistence = FileFailurePersistence::WithSource("proptest-regressions");
+
+/// The failure persistence of [`config`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Saved;
+
+impl FailurePersistence for Saved {
+    fn load_persisted_failures2(&self, source_file: Option<&'static str>) -> Vec<PersistedSeed> {
+        if cfg!(miri) {
+            return Vec::new();
+        }
+        FILE.load_persisted_failures2(source_file)
+    }
+
+    #[expect(
+        clippy::print_stderr,
+        reason = "the seed is for the person reading the log"
+    )]
+    fn save_persisted_failure2(
+        &mut self,
+        source_file: Option<&'static str>,
+        seed: PersistedSeed,
+        shrunken_value: &dyn Debug,
+    ) {
+        eprintln!("proptest: the seed of this failure, for a regressions file: {seed}");
+        if !cfg!(miri) {
+            let mut file = FILE;
+            file.save_persisted_failure2(source_file, seed, shrunken_value);
+        }
+    }
+
+    fn box_clone(&self) -> Box<dyn FailurePersistence> {
+        Box::new(*self)
+    }
+
+    fn eq(&self, other: &dyn FailurePersistence) -> bool {
+        other.as_any().is::<Self>()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }

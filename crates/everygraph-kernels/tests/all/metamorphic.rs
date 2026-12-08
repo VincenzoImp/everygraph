@@ -242,7 +242,7 @@ fn check(g: &Lists, seed: u64) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(if cfg!(debug_assertions) { 24 } else { 128 }))]
+    #![proptest_config(everygraph_oracle::strategies::config(if cfg!(debug_assertions) { 24 } else { 128 }))]
 
     #[test]
     fn components_cores_and_degrees_keep_their_relations(g in arb_undirected_graph(60), seed in any::<u64>()) {

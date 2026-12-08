@@ -749,7 +749,7 @@ fn every_operation_of_the_registry_matches_its_reference_on_the_smallest_shapes(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(everygraph_oracle::strategies::config(256))]
 
     #[test]
     fn every_operation_of_the_registry_matches_its_reference(g in arb_graph(40), k in knobs()) {

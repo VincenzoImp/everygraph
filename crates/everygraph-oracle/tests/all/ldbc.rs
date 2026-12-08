@@ -291,7 +291,7 @@ fn reals(v: Values) -> Vec<f64> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(tier().pick(96, 96, 2000)))]
+    #![proptest_config(everygraph_oracle::strategies::config(tier().pick(96, 96, 2000)))]
 
     /// Where LDBC and Everygraph define the same thing, the specification's algorithms
     /// equal the oracle's references: BFS, WCC, SSSP, undirected LCC, and PageRank once

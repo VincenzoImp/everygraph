@@ -355,7 +355,7 @@ fn swept(nodes: u32) -> Vec<Call> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(everygraph_oracle::strategies::config(256))]
 
     /// The plan on synthetic counts, with no graph, is monotone at every budget and names
     /// the smallest budget that runs ([`sweep`]), on every machine, session and forced
@@ -399,7 +399,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(everygraph_oracle::strategies::config(256))]
 
     /// The unforced plan runs wherever the forced-compressed plan runs, on the sites of
     /// [`sites`] with a usable raw copy of any size in every session: at a grid of budgets
@@ -505,7 +505,7 @@ fn pagerank_on_friendsters_counts_names_its_smallest_budget() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(everygraph_oracle::strategies::config(128))]
 
     /// The obvious choice (ADR 0031, step 2) on synthetic counts and machine figures. A
     /// plan that fits is in memory exactly when its holders fit and its data part S is in
@@ -581,7 +581,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(everygraph_oracle::strategies::config(128))]
 
     /// The default budget (P-11) on synthetic counts and machine figures. With figures it
     /// is the rule of `SystemMemory::default_budget` on the threads the plan would take

@@ -1552,10 +1552,7 @@ fn action() -> impl Strategy<Value = Action> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 64,
-        ..ProptestConfig::default()
-    })]
+    #![proptest_config(everygraph_oracle::strategies::config(64))]
 
     #[test]
         fn random_appends_removals_and_reopens_round_trip(actions in prop::collection::vec(action(), 1..40)) {

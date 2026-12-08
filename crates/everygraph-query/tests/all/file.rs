@@ -96,7 +96,7 @@ fn queries_read_a_built_file() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(everygraph_oracle::strategies::config(64))]
 
     /// Any bytes given as an identifier resolve to nothing, or to a node whose key
     /// resolves to it again; every node's own key resolves to it. The input's keys are

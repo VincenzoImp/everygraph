@@ -615,10 +615,7 @@ fn run_case(
 }
 
 fn config() -> ProptestConfig {
-    ProptestConfig {
-        cases: 512,
-        ..ProptestConfig::default()
-    }
+    everygraph_oracle::strategies::config(512)
 }
 
 proptest! {
@@ -759,7 +756,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+    #![proptest_config(everygraph_oracle::strategies::config(24))]
 
     /// What `verify --deep` reads of every value (`ColumnReader::check_values`) does not
     /// depend on how the rows are cut: in batches of 2^15 rows, read 2^13 rows at a

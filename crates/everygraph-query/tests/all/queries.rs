@@ -351,7 +351,7 @@ fn degrees_of(m: &Model, nodes: &[u32]) -> <Degrees as Query>::Out {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(everygraph_oracle::strategies::config(48))]
 
     /// One reader and one set of rows reused for a run of queries answer each as a
     /// fresh reader does: what a query keeps for the next changes no answer.

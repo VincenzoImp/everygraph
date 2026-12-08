@@ -799,7 +799,7 @@ fn what_is_not_a_graph_file_is_a_problem_and_a_failing_source_an_error() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(everygraph_oracle::strategies::config(64))]
 
     /// The pair-hash symmetry check against the definition: an undirected graph is
     /// sound exactly when every arc has its reverse.

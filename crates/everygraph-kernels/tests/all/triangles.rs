@@ -292,7 +292,7 @@ fn the_partial_sums_are_reserved_chunk_by_chunk() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(everygraph_oracle::strategies::config(48))]
 
     #[test]
     fn counts_match_the_oracle_under_a_permutation(g in arb_undirected_graph(60), seed: u64) {

@@ -304,7 +304,7 @@ fn ask(rng: &mut SplitMix64, n: u32) -> Ask {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(200))]
+    #![proptest_config(everygraph_oracle::strategies::config(200))]
 
     #[test]
     fn a_view_keeps_what_its_definition_says(seed: u64, n in 0_u32..60) {
