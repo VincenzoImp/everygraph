@@ -194,8 +194,9 @@ impl From<ContainerError> for DigestError {
 /// directed or not, and the digest of each of its property columns but those of the
 /// in-adjacency (derived from the out-adjacency) and of results. Buffers are reserved
 /// against `memory`: for the lists, at most [`pass_bytes`]; then, one column at a time,
-/// twice its layout and the buffers of one read of its values: at most 8,192 rows of
-/// its type's width and their validity bits, however long the column and its strings.
+/// twice its layout and the buffers of one read of its values: at most 8,192 rows and
+/// 256 KiB of values (8 rows, up to 8 MiB, for values wider than 32 KiB) and their
+/// validity bits, however long the column and its strings.
 ///
 /// # Errors
 ///

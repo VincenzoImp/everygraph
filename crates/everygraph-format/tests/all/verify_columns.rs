@@ -654,13 +654,16 @@ fn first_and_last_need_room_for_both_layouts() {
 
 /// A column is checked when its layout, read and parsed, and the buffers of the rows a
 /// check reads at a time fit the budget: the values and the validity bits, each at least
-/// a smallest block of 8 bytes. The rows are those of the column, 3 of 8 bytes here, or
-/// 8 of the 17 rows of values of 2^20 bytes, the widest. Just below that it alone is
-/// left unchecked.
+/// a smallest block of 8 bytes. The rows are those of the column, 3 of 8 bytes here;
+/// 2,616 of 3,000 rows of 100 bytes, the most rows, a multiple of 8, whose values fit
+/// in 256 KiB; or 8 of the 17 rows of values of 2^20 bytes, the widest. Just below that it
+/// alone is left unchecked.
 #[test]
 fn a_column_needs_room_for_its_layout_and_the_buffers_of_its_rows() {
     let times = Values::Times(vec![Some(5), None, Some(2)]);
     budget_of_the_check(PAIR, times, 3 * 8 + 1 + 16);
+    let middle = Values::Bytes(100, vec![7; 3000 * 100]);
+    budget_of_the_check("nodes", middle, 2616 * 100 + 2616 / 8 + 16);
     let widest = Values::Bytes(1 << 20, vec![7; 17 << 20]);
     budget_of_the_check("nodes", widest, (8 << 20) + 1 + 16);
 }

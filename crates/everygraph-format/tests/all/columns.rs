@@ -284,8 +284,7 @@ const TYPES: &[ColumnType] = &[
         precision: 76,
         scale: 18,
     },
-    // Wider than the widest number: the value check reads fewer rows at a time. Here,
-    // after the types the saved regressions name by their index.
+    // Wider than the widest number: the value check reads fewer rows at a time.
     ColumnType::FixedSizeBinary(33),
     ColumnType::FixedSizeBinary(64),
     ColumnType::Dictionary(CodeWidth::U8),

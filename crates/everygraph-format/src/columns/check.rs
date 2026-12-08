@@ -28,8 +28,8 @@ const ROWS: u64 = 1 << 13;
 const PIECE_BYTES: u64 = ROWS * 32;
 
 /// Rows of values `width` bytes wide read at a time: [`ROWS`], or fewer when the values
-/// are wider than 32 bytes, so that the values take at most [`PIECE_BYTES`]; at least 8
-/// rows, and a multiple of 8.
+/// are wider than 32 bytes, so that the values take at most [`PIECE_BYTES`]; a multiple
+/// of 8, and at least 8 rows, so values wider than 32 KiB take up to 8 MiB.
 fn piece_rows(width: u64) -> u64 {
     (PIECE_BYTES / width.max(1)).clamp(8, ROWS) & !7
 }
@@ -39,14 +39,17 @@ const STRING_CHUNK: usize = 1 << 12;
 
 impl<S: ByteSource> ColumnReader<'_, S> {
     /// The most heap [`check_values`](Self::check_values) holds: the values and the
-    /// validity bits of [`piece_rows`] rows, or of every row when there are fewer, and 16
+    /// validity bits of [`piece_rows`] rows, or of a batch or every row when there are
+    /// fewer, and 16
     /// bytes for the smallest blocks of these two buffers (8 bytes each). The strings of
     /// a dictionary and the digest's buffer are on the stack: the figure does not grow
     /// with the column.
     #[must_use]
     pub(crate) fn check_bytes(&self) -> u64 {
         let width = self.layout().ty().width();
-        let rows = piece_rows(width).min(self.layout().rows());
+        let rows = piece_rows(width)
+            .min(self.layout().batch_rows())
+            .min(self.layout().rows());
         rows * width.max(1) + rows.div_ceil(8) + 16
     }
 
