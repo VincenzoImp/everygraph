@@ -125,7 +125,7 @@ jobs:
           UNSAFE_PATHS: >-
             ^(Cargo\.(lock|toml)|tools/nightly-toolchain|tools/gate\.sh|\.config/nextest\.toml
             |\.github/workflows/ci\.yml|\.github/actions/gate/
-            |crates/everygraph-core/(Cargo\.toml|src/node_array|src/par\.rs|tests/(node_array|par)\.rs|tests/support/)
+            |crates/everygraph-core/
             |crates/everygraph-io/(Cargo\.toml|src/(heap|pages|claim|mmap)\.rs|src/sys/|tests/(allocation_failure|pages|page_blocks)\.rs)
             |crates/everygraph-memtest/(Cargo\.toml|src/(counting|ledger|probe)\.rs|tests/(counting|readers)\.rs)
             |crates/everygraph-community/
