@@ -2376,9 +2376,17 @@ cites this section where a choice rests on one of them.
   | Buffered | 256 MiB | 5,697,064 | 7,040 |
   | Direct | 256 MiB | 4,000 | 0 |
 
-  A file of 2 GiB read cold through a map in a scope of 4 GiB held 4,923,048 to
-  4,928,376 bytes in 4 runs (8,320 nodes at 592 are 4,925,440), beside 4,206,592 to
-  4,210,688 bytes of page tables: the test of the term in `everygraph-memtest`.
+  A file of 2 GiB read cold through a map in a scope of 4 GiB held 4,912,984 to
+  4,928,968 bytes in 10 runs (8,320 nodes at 592 are 4,925,440): the test of the term in
+  `everygraph-memtest`.
+- **Page tables have upper levels.** A map of 4 GiB read whole held 8,404,992 bytes of
+  page tables in each of 4 runs: 2,048 tables of 512 entries and the 4 tables above
+  them. The reserve's term counted the last level alone, 8,388,608 bytes: a page short
+  for each GiB mapped. Hence `(m + l) / 511`, which counts every level (8,405,025 for
+  that map). A table is a whole page: 4 maps of a 2 GiB file, each read whole, held
+  16,814,080 to 16,818,176 bytes in 6 runs against 16,810,049 in the term, one or two
+  pages more, for the top tables and for what the reader itself touched; the term
+  without the upper levels is 16,777,216 (PR #846, the same test).
 - **Copies out of a map.** One `memcpy` may run back to front, and the kernel reads
   nothing ahead of a descending read of a map: the check of a 2.2 GB graph took four
   times as long as when each piece was first touched front to back (PR #576). Pieces of 64 KiB

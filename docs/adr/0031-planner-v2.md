@@ -61,7 +61,8 @@ documentation):
 
 - **Linux.** A cgroup `MemoryMax` makes the budget enforceable for the command line when
   it is the only tenant of its cgroup. Memory outside the ledger remains: page tables of
-  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB), the
+  mapped files (about 2 MiB per GiB mapped with 4 KiB pages, so about 2 GB per TB, and
+  a page for each GiB in the level above), the
   page cache's index of the files that the process is the first to read (a node of 592
   bytes for each 64 pages and a node above each 64 nodes, about 2.5 MB per GiB; it stays
   when the pages are dropped), the
@@ -228,7 +229,9 @@ documents, nothing run):
   nodes under a smaller limit, and nothing for a part it reads direct or for a file that
   another group read first (`docs/FINDINGS.md`, "Memory and native I/O"). The plan
   counts the bound in every regime, as it counts the page tables: before a run nothing
-  says which pages another group has read.
+  says which pages another group has read. The page tables' term counts every level of
+  them, `(m + l) / 511`: with the last level alone it was a page short for each GiB
+  mapped (8,404,992 bytes held for a map of 4 GiB, 8,388,608 counted; same PR).
 - **Allocators.** Large blocks come from the page backend on every platform. The command
   line and the Python module have one global allocator, `everygraph_io::Heap`, declared
   in each artifact; it sets no process-wide option (no `mallopt`), so the Python module

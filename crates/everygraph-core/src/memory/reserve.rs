@@ -25,8 +25,11 @@ pub const PROCESS_ITSELF: &str = "the process itself";
 const PER_THREAD: u64 = 2 << 20;
 
 /// Bytes of memory per byte of page table: an 8-byte entry for each 4 KiB page, of a
-/// mapped file or of anonymous memory. Larger pages need fewer.
-const PAGE_TABLE_SHARE: u64 = 512;
+/// mapped file or of anonymous memory, and for each table of 512 entries an entry in
+/// the level above, up to the top: `1/512 + 1/512² + …` is `1/511`. Larger pages need
+/// fewer, so the term is a bound. A table is a whole page: the part of a page that the
+/// last table of each upper level leaves is in the process's part.
+const PAGE_TABLE_SHARE: u64 = 511;
 
 /// Bytes of a mapped file per byte of the index that the page cache keeps of its pages,
 /// at the most. On Linux the index is a tree of nodes: one for each 64 pages of 4 KiB
@@ -48,7 +51,8 @@ const PAGE_INDEX_SHARE: u64 = 435;
 /// use everygraph_core::{PROCESS_RESERVE, reserve};
 ///
 /// assert!(reserve(1, 0, 0) < reserve(16, 0, 0));
-/// assert_eq!(reserve(1, 0, 1 << 30) - reserve(1, 0, 0), 2 << 20);
+/// // A GiB holds 2 MiB of page tables, and a page of the level above them.
+/// assert!(reserve(1, 0, 1 << 30) - reserve(1, 0, 0) >= (2 << 20) + 4096);
 /// // A mapped byte holds more than a byte of the ledger: its part of the index.
 /// assert!(reserve(1, 1 << 30, 0) > reserve(1, 0, 1 << 30));
 /// assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
@@ -80,10 +84,15 @@ pub fn ledger_within(budget: u64, threads: usize, mapped: u64) -> u64 {
     if !fits(0) {
         return 0;
     }
-    // `ledger × 513 / 512` is about what the ledger and its page tables take: start just
-    // above the answer and step down; the rounding of `div_ceil` moves it by a few bytes.
+    // The ledger and its page tables take about `ledger × (1 + 1 / PAGE_TABLE_SHARE)`:
+    // start just above the answer and step down; the rounding of `div_ceil` moves it by
+    // a few bytes.
     let room = budget - reserve(threads, mapped, 0);
-    let mut ledger = u64::try_from(u128::from(room) * 512 / 513).unwrap_or(u64::MAX) + 2;
+    let (share, whole) = (
+        u128::from(PAGE_TABLE_SHARE),
+        u128::from(PAGE_TABLE_SHARE + 1),
+    );
+    let mut ledger = u64::try_from(u128::from(room) * share / whole).unwrap_or(u64::MAX) + 2;
     while ledger > 0 && !fits(ledger) {
         ledger -= 1;
     }

@@ -287,14 +287,18 @@ const COLD_BYTES: u64 = 2 << 30;
 /// node: the whole index is measured. (Of a dropped page the node stays, until such
 /// nodes are many against the group's memory.)
 const COLD_SCOPE: u64 = 2 * COLD_BYTES;
-/// What the kernel may hold for the read beyond each term of the reserve: the upper
-/// levels of the page tables (a page for each GiB and one above them, 12 KiB here), a
-/// page of tables for what the reader itself touches, and the file's inode and mapping.
-const COLD_SLACK: u64 = 32 << 10;
+/// Maps of the file, each read whole: the page tables are held for each map, so 8 GiB
+/// are mapped and a term without the upper levels of the tables is 32 KiB short.
+const COLD_MAPS: usize = 4;
+/// What the kernel may hold for the read beyond each term of the reserve: the top
+/// tables of the maps, a whole page each (one or two here), a page of tables for what
+/// the reader itself touches, and the file's inode and mapping.
+const COLD_SLACK: u64 = 16 << 10;
 
 /// The memory the kernel holds for a file that a process reads through its map is
 /// within the reserve's terms for a mapped file (`docs/ux-contract.md` P-21), each on
-/// its own: the file's page tables, and the page cache's index of its pages. The file is
+/// its own: the page tables of its maps, every level of them, and the page cache's index
+/// of its pages. The file is
 /// not in the page cache before, so the reader's group is charged for the whole index,
 /// as a run is on a graph that no process read before. The source of truth is the
 /// group's `memory.stat`: `pagetables` and `slab_reclaimable`. A run was killed at
@@ -348,8 +352,9 @@ fn a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve() {
     }
 }
 
-/// In the scope: maps the file at `path`, reads each of its pages, and checks the kernel
-/// memory the group gained against the two terms of the reserve of the map.
+/// In the scope: maps the file at `path` [`COLD_MAPS`] times, reads each page through
+/// each map, and checks the kernel memory the group gained against the two terms of the
+/// reserve: the page tables of every map, and the index of the one file.
 fn read_cold(path: &Path) {
     let group = everygraph_io::own_group().expect("a cgroup v2 membership");
     let held = || {
@@ -359,34 +364,39 @@ fn read_cold(path: &Path) {
         ["pagetables", "slab_reclaimable"].map(|key| stat[key])
     };
     let before = held();
-    let map = MmapSource::open(path).expect("the file");
-    let touched: u64 = map
-        .as_slice()
-        .expect("a whole-file map")
-        .chunks(4 << 10)
-        .map(|page| u64::from(page[0]))
-        .sum();
+    let maps: Vec<MmapSource> = (0..COLD_MAPS)
+        .map(|_| MmapSource::open(path).expect("the file"))
+        .collect();
+    for map in &maps {
+        let touched: u64 = map
+            .as_slice()
+            .expect("a whole-file map")
+            .chunks(4 << 10)
+            .map(|page| u64::from(page[0]))
+            .sum();
+        assert_eq!(touched, u64::from(b'c') * (COLD_BYTES >> 12));
+    }
     let after = held();
-    assert_eq!(touched, u64::from(b'c') * (COLD_BYTES >> 12));
-    let len = map.len();
-    // A byte of a ledger holds its page table alone; a mapped byte its part of the index
-    // too.
-    let tables = reserve(1, 0, len) - reserve(1, 0, 0);
+    let len = maps[0].len();
+    let mapped = len * COLD_MAPS as u64;
+    // A byte of a ledger holds its page tables alone; a mapped byte its part of the
+    // index too.
+    let tables = reserve(1, 0, mapped) - reserve(1, 0, 0);
     let index = reserve(1, len, 0) - reserve(1, 0, len);
     let [held_tables, held_index] = [0, 1].map(|i| after[i].saturating_sub(before[i]));
     eprintln!(
-        "cold: a map of {len} bytes read under MemoryMax={COLD_SCOPE}: page tables \
-         {held_tables} bytes, {tables} in the reserve; slab {held_index} bytes, {index} \
-         in the reserve for the index"
+        "cold: {COLD_MAPS} maps of {len} bytes read under MemoryMax={COLD_SCOPE}: page \
+         tables {held_tables} bytes, {tables} in the reserve; slab {held_index} bytes, \
+         {index} in the reserve for the index"
     );
     assert!(
         held_tables <= tables + COLD_SLACK,
-        "the kernel holds {held_tables} bytes of page tables for a map of {len} bytes; \
-         the reserve counts {tables}"
+        "the kernel holds {held_tables} bytes of page tables for {COLD_MAPS} maps of \
+         {len} bytes; the reserve counts {tables}"
     );
     assert!(
         held_index <= index + COLD_SLACK,
-        "the kernel holds {held_index} bytes of slab for a map of {len} bytes; the \
+        "the kernel holds {held_index} bytes of slab for a file of {len} bytes; the \
          reserve counts {index} for the index"
     );
 }

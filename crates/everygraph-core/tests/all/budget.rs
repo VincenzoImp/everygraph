@@ -456,9 +456,18 @@ fn the_root_report_balances_whatever_the_order_of_release() {
 fn the_ledger_within_a_budget_is_the_largest_that_fits() {
     assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
     assert_eq!(reserve(3, 0, 0) - reserve(2, 0, 0), 2 << 20);
-    // A byte of the ledger holds its page table.
-    assert_eq!(reserve(0, 0, 512), PROCESS_RESERVE + 1);
-    assert_eq!(reserve(0, 0, 513), PROCESS_RESERVE + 2);
+    // A byte of the ledger holds its page tables: no less than the 512 tables of a GiB
+    // and the table above them, a page each, and within 0.1 % of them. Of 512 GiB, one
+    // more table at the top.
+    let tables = |ledger: u64| reserve(0, 0, ledger) - PROCESS_RESERVE;
+    let (gib, top) = (513 * 4_096, (512 * 513 + 1) * 4_096);
+    assert_eq!(tables(0), 0);
+    assert!(
+        (gib..gib + gib / 1_000).contains(&tables(1 << 30)),
+        "{} bytes of page tables for a GiB, {gib} held",
+        tables(1 << 30)
+    );
+    assert!((top..top + top / 1_000).contains(&tables(512 << 30)));
     // A mapped byte holds its part of the page cache's index too: no less than what the
     // kernel charges for a GiB read cold, 4,160 nodes of 592 bytes (`docs/FINDINGS.md`,
     // "Memory and native I/O"), and within 1 % of it.

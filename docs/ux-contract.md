@@ -522,7 +522,7 @@ Rules for the lines:
   budget include the reserve, so a run at its smallest budget fits under a hard limit
   equal to the budget (Linux `MemoryMax`). The reserve of a call on `t` threads that
   maps `m` bytes of files and holds `l` bytes in its ledger is
-  `16 MiB + t × 2 MiB + (m + l) / 512 + m / 435`:
+  `16 MiB + t × 2 MiB + (m + l) / 511 + m / 435`:
   - *16 MiB, the process.* The runtime's data, the main thread's stack, the
     allocator's first arena and the kernel's memory for the process. A process holds
     it once, whatever number of calls it makes at a time.
@@ -556,8 +556,12 @@ Rules for the lines:
   blocks after they are freed. Neither that nor what the system allocator keeps of
   freed small blocks is in the count: the reserve covers them, and the matrix's
   anonymous peaks check them.
-  - *`(m + l) / 512`, page tables.* An 8-byte entry for each 4 KiB page of a mapped
-    graph file and of the ledger's memory; fewer with larger pages.
+  - *`(m + l) / 511`, page tables, at the most.* An 8-byte entry for each 4 KiB page
+    of a mapped graph file and of the ledger's memory, and for each table of 512
+    entries an entry in the level above, up to the top (`1/512 + 1/512² + …`); fewer
+    with larger pages. Measured (exploratory, PR #846): a map of 4 GiB read whole held
+    8,404,992 bytes of page tables, 2,048 tables and the 4 above them, against
+    8,405,025 in the term.
   - *`m / 435`, the page cache's index, at the most.* On Linux the page cache keeps a
     node for each 64 pages of a file that were read, and a node above each 64 nodes.
     The control group that reads a page first through the page cache is charged 592
