@@ -9,7 +9,10 @@
 //! the input in integers. The line of a finished phase fits 80 columns for every
 //! operation.
 
-use everygraph_host::text::{duration, figure, phase_detail, rough_count, rough_size, size};
+use everygraph_host::text::{
+    age, count, counted, date, duration, figure, parse_size, phase_detail, printable, rough_count,
+    rough_size, size, timestamp, typed, wrap,
+};
 use everygraph_kernels::result::{Fact, FactType};
 
 const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
@@ -267,6 +270,88 @@ fn the_phase_line_of_every_operation_fits_80_columns() {
                 "{}",
                 listed.entry.name
             );
+        }
+    }
+}
+
+#[test]
+fn the_examples_of_the_contract() {
+    assert_eq!(count(1_830_397_917), "1,830,397,917");
+    assert_eq!(count(999), "999");
+    assert_eq!(count(0), "0");
+    assert_eq!(size(28), "28 B");
+    assert_eq!(size(38_200_000_000), "38.2 GB");
+    assert_eq!(size(8_000_000_000), "8.0 GB");
+    assert_eq!(size(156_475_392), "156 MB");
+    assert_eq!(rough_size(61_000_000_000), "61 GB");
+    assert_eq!(rough_size(1_400_000_000_000), "1.4 TB");
+    assert_eq!(rough_size(512), "512 B");
+    assert_eq!(age(6 * 60 + 5), "6 min ago");
+    assert_eq!(age(3 * 86_400 + 7), "3 days ago");
+    assert_eq!(age(86_400), "1 day ago");
+    assert_eq!(counted(1, "self-loop", "self-loops"), "1 self-loop");
+    assert_eq!(counted(4201, "self-loop", "self-loops"), "4,201 self-loops");
+    assert_eq!(rough_count(212_400_000), "212 M");
+    assert_eq!(rough_count(45_400_000), "45.4 M");
+}
+
+#[test]
+fn dates_are_iso_and_utc() {
+    assert_eq!(date(0), "1970-01-01");
+    assert_eq!(date(-1), "1969-12-31");
+    // 2026-11-24T23:59:59Z.
+    assert_eq!(date(1_795_564_799_000_000_000), "2026-11-24");
+    assert_eq!(date(951_782_400_000_000_000), "2000-02-29");
+    assert_eq!(timestamp(1_795_564_799_000_000_000), "2026-11-24T23:59:59Z");
+    assert_eq!(timestamp(-1), "1969-12-31T23:59:59Z");
+}
+
+#[test]
+fn sizes_are_read_as_the_contract_writes_them() {
+    assert_eq!(parse_size("8GB"), Some(8_000_000_000));
+    assert_eq!(parse_size("1.5GB"), Some(1_500_000_000));
+    assert_eq!(parse_size("512MB"), Some(512_000_000));
+    assert_eq!(parse_size("256MiB"), Some(256 << 20));
+    assert_eq!(parse_size("6G"), Some(6_000_000_000));
+    assert_eq!(parse_size("100"), Some(100));
+    assert_eq!(parse_size(" 2 TiB "), Some(2 << 40));
+    assert_eq!(parse_size("GB"), None);
+    assert_eq!(parse_size("8 parsecs"), None);
+}
+
+#[test]
+fn budgets_are_rounded_up_to_a_value_that_can_be_typed() {
+    assert_eq!(typed(5_598_053_768), "6GB");
+    assert_eq!(typed(1_200_000_000), "1.5GB");
+    assert_eq!(typed(230_000_000), "300MB");
+    assert_eq!(typed(4_000_000_000), "4GB");
+    assert_eq!(typed(1_200_000_001), "1.5GB");
+    assert_eq!(typed(100_000_001), "200MB");
+    assert_eq!(typed(99_000_001), "100MB");
+    assert_eq!(typed(2_860_001), "2.9MB");
+    assert_eq!(typed(1_501), "1.6kB");
+    assert_eq!(typed(64), "64B");
+    assert_eq!(typed(0), "1B");
+}
+
+#[test]
+fn text_is_escaped_and_wrapped() {
+    assert_eq!(printable("a\u{1b}[31mb\u{9b}é"), "a\\u{1b}[31mb\\u{9b}é");
+    let long = "word ".repeat(30);
+    let wrapped = wrap("  label     ", 12, long.trim(), 80);
+    assert!(wrapped.lines().all(|l| l.chars().count() <= 80));
+    assert!(wrapped.starts_with("  label     word word"));
+    assert!(
+        wrapped
+            .lines()
+            .skip(1)
+            .all(|l| l.starts_with("            word"))
+    );
+    let refusal = "it needs 8.5 MB, 1.9 GB/s and 1 min 41 s.";
+    for width in 1..=refusal.len() + 2 {
+        let wrapped = wrap("", 0, refusal, width);
+        for unit in ["8.5 MB,", "1.9 GB/s", "1 min", "41 s."] {
+            assert!(wrapped.contains(unit), "{wrapped:?} at {width}");
         }
     }
 }
