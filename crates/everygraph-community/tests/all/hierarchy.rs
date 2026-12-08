@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The community hierarchy kept in the graph file (#62).
+//! The community hierarchy kept in the graph file.
 //!
 //! - Oracle: on every graph of the oracle's CI corpus (kept loops in the lists), every
 //!   level's node counts and quotient graph equal the oracle's `quotient` of the

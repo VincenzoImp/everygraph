@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Weights, resolutions and objectives (#58) against igraph and leidenalg, and the
+//! Weights, resolutions and objectives against igraph and leidenalg, and the
 //! fixed-point weights' promise: the bits of an unweighted run for weights that are all
 //! 1.0, and the same bits at any thread count, chunking, source and budget for real
 //! weights.
@@ -174,8 +174,8 @@ fn shortfall(l: &Lists, o: &Options, reference: f64, what: &str) -> f64 {
 
 /// Modularity at each resolution against igraph's Leiden, and CPM against leidenalg's,
 /// on weighted graphs with loops: the mean over ten seeds within 1% of the reference's
-/// mean in the quality mode, and within 3% by default (the gates of #57, there against
-/// a best). The margins are printed.
+/// mean in the quality mode, and within 3% by default (the gates of
+/// `plan/issues/m4-05-quality-gates.md`, there against a best). The margins are printed.
 ///
 /// Except `w-karate`, 34 nodes, where the deterministic sub-rounds stop at weaker local
 /// optima: on this head its means are 5.0% (modularity, default), 0.9% (modularity,
