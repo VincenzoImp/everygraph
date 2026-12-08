@@ -25,6 +25,6 @@ labels: type:feature, area:engine, P0, risk:low, size:S
 **Depends on** {{#f1-02-result-model}}, {{#f1-05-graph-stats}}
 
 **Left after the first slice (PR #561)**, which gives the largest component and the levels of a kept BFS (its `hops` and one; a search cut by `max_hops` gives none) to the planner's view and the plan document:
-- [ ] A level count for k-core that the graph and the operation fix: the synchronous peel rounds (each subround peels every node of induced degree at most `k` at once). It is an upper bound on the subrounds of every schedule. The subrounds of the queued peel depend on the schedule and undercount streamed reads 20–40× (roadnet-ca: 5–6 against 112 synchronous rounds; review of #561).
-- [ ] BFS levels in practice: `bfs` results are not kept (`Schema::unstored`), so the level hint is unknown until BFS results, or their `hops`, are kept.
-- The line of the hints in the text form of `explain` (ux-contract § 3.4), after its preview: a case of {{#f1-37-explain-preview-gaps}}.
+- A level count for k-core: moved to {{#f2-11-pass-counts}} (2026-12-08)
+- BFS levels in practice: moved to {{#f2-11-pass-counts}} (2026-12-08)
+- The line of the hints in the text form of `explain` (ux-contract § 3.4): built by {{#f1-37-explain-preview-gaps}} (PR #777).

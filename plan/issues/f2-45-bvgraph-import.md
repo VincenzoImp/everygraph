@@ -8,7 +8,7 @@ labels: type:feature, area:interop, P1, risk:low, size:S, lab-evidence
 **Context**
 - REPORT § 8.1 needs a web graph in crawl order in the matrix. uk-2005 is fetched and verified, never ingested; sk-2005 and twitter-2010 reached `.eg` in {{#m1-10-graph-families}} only through an arc list that a lab CSR wrote. The LAW collection ships only in BVGraph.
 - webgraph-rs decodes at about 100 M arcs/s per core, had four breaking releases in a year and pulls native dependencies that block wasm32, so it is a feature flag, not the core (`docs/DESIGN.md` D5, ADR 0005). The lab needed a zero-copy `BitFieldVec` workaround to avoid a 19 GB copy.
-- {{#f2-05-kernel-gaps}} wants uk-2005 for components on community orders; {{#f2-18-matrix-extensions}} for the web family.
+- {{#f2-54-connectivity-gaps}} wants uk-2005 for components on community orders; the matrix wants it for the web family.
 
 **Design.** A reader behind `--features webgraph` that streams the successor lists of a `.graph/.properties` pair into the product ingest as an arc source (offsets built when missing), with the dependency pinned and its generics behind a small adapter.
 
@@ -17,5 +17,6 @@ labels: type:feature, area:interop, P1, risk:low, size:S, lab-evidence
 - [ ] The default build has no webgraph code or dependencies (a check in CI: `cargo tree` of the default features)
 - [ ] uk-2005, sk-2005 and twitter-2010 are ingested from their BVGraph files under a budget and pass `verify --deep`; for sk-2005 and twitter-2010 the graph identity equals the one built from the lab's arc list; the counts go into the table of `datasets/README.md`
 - [ ] twitter-2010 BV → `.eg` timed against webgraph-rs's own conversion to its offsets and arcs on the same machine (exploratory, like for like)
+- [ ] uk-2005 in crawl order is a graph of the validation matrix: registered with its licence, built under a budget, passing `verify --deep`, so REPORT § 8.1's web family is in the matrix ({{#m1-10-graph-families}} closed with "every family" not met; from {{#f2-18-matrix-extensions}})
 
 **Depends on** {{#f2-06-ingest-product}}

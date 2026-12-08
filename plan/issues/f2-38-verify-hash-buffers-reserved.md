@@ -12,8 +12,8 @@ labels: type:feature, area:format, P2, risk:low, size:S
 **Design.** Reserve the hash buffers with the call's other holders, sized by the thread count, and remove the allowance from the test.
 
 **Acceptance criteria**
-- [ ] `every_sizing_rule_covers_the_heap_it_sizes` passes for an unmapped `verify --deep` with no allowance for the hash buffers
-- [ ] The plan of `verify` names the holder
+- Merged into {{#m2-14-verify}} on 2026-12-08 (the same command, `verify`): the hash buffers reserved
+- Merged into {{#m2-14-verify}}: the holder in `verify`'s plan
 - A build's plan counts the column-digest phase of `seal`: moved to {{#f1-39-ingest-holds-what-it-plans}} (2026-12-06)
 
 **Depends on** {{#f1-28-reservations-against-counting-allocator}}

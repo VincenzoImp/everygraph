@@ -30,6 +30,7 @@ labels: type:feature, area:community, P0, risk:medium, size:M
 - [ ] `use_direction=True` on a directed graph (`docs/api-sketch.md` § 3.2): the projection carries the weights of both arcs of a pair, and the parameter reaches the entry; `Unsupported` on an undirected graph (§ 2.13) (2026-12-06)
 - [ ] Stability of the map beyond lj and orkut: the like-for-like stability measurement of the box above on a web graph, a road graph and a weighted graph of the matrix, at T and T+1; each gap has its cause (2026-12-06)
 - [ ] Leiden's per-thread community tables do not make the memory grow with the threads beyond what the speed needs: on Friendster 4 threads reserve 27.6 GB and 16 threads pass 44 GiB (killed at `MemoryMax=44G`, 2026-12-06); the plan picks the threads that fit, and the tables are shared or bounded
+- [ ] The planner's view carries the lists and entries above a degree (`DegreeProfile::at_least`) that Leiden's bounds read (from {{#f1-36-planner-v2-leftovers}})
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-02-result-model}}, {{#f1-05-graph-stats}}
 

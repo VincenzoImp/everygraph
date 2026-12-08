@@ -18,4 +18,4 @@ labels: type:feature, area:engine, P1, risk:low, size:S
 - [ ] The A/B of the advice in the pull request (exploratory): time and bytes read of the cold first pass, interleaved, on orkut and Friendster.
 - [ ] A cold first pass under the chosen advice has the bytes resident that the plan says (a counting test with `mincore` or `cachestat` on a small file).
 
-**Depends on** {{#f1-25-cli-python-shared-pieces}}
+**Depends on** nothing.
