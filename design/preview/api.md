@@ -21,7 +21,7 @@ Before anything long runs, it says what it is about to do:
 
 ```text
 transfers.parquet · 38.2 GB · 1,830,402,118 rows
-  ids        hex addresses (20 bytes) · ~212.4 M distinct
+  ids        hex addresses (20 bytes) · ~212 M distinct
   edges      directed · duplicates kept as events · self-loops dropped
   columns    value → weight (decimal) · block_time → time · 3 more ignored: gas, nonce, input
 
