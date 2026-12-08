@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The `weighted` column (#50) against the oracle's analytic graph: the strength in the
+//! The `weighted` column against the oracle's analytic graph: the strength in the
 //! undirected projection, a kept loop of weight `w` adding `2w`
 //! (`docs/spec/graph-semantics.md` § 3), at 1 and 4 threads, with the identities
 //! `Σ degree = 2m` and, for a directed graph, out- plus in-strength.

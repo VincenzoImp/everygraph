@@ -83,6 +83,7 @@ shares; `tools/mutants.sh` runs what CI runs:
 tools/mutants.sh diff origin/dev      # the product-code diff of your branch, and its mutant count
 tools/mutants.sh pr 0/1                # test those mutants (k/n: one shard of n)
 tools/mutants.sh crate everygraph-format  # every mutant of a crate: the milestone audit
+tools/mutants.sh file everygraph-io crates/everygraph-io/src/clock.rs  # the mutants of one file
 tools/mutants.sh report                # the last run as Markdown
 ```
 

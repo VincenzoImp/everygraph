@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Core numbers (#50), after Liu, Dong, Gu and Sun, "Parallel k-Core Decomposition:
+//! Core numbers, after Liu, Dong, Gu and Sun, "Parallel k-Core Decomposition:
 //! Theory and Practice" (SIGMOD 2025). Round `k` peels every node whose induced degree
 //! (its neighbours not yet peeled) is at most `k`; such a node has core number `k`.
 //!
@@ -49,9 +49,7 @@ const UNSET: u32 = u32::MAX;
 const QUEUE: usize = 128;
 
 /// Entries of a list that a local queue does not take: 16 parts of [`PART_ENTRIES`].
-/// Lower, the subrounds add up to more than the parts save: on twitter-sym a limit of
-/// 1,024 gave 11,741 subrounds against 2,185 without one, and a slower peel than this
-/// limit (counters, and an interleaved A/B, exploratory: PR #291).
+/// Lower, the subrounds add up to more than the parts save (FINDINGS § K).
 const LONG: usize = 16 * PART_ENTRIES;
 
 /// Nodes per task of the passes outside the drivers.

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Metamorphic relations of the components, core-number and degree kernels (#48, #50),
-//! on generated undirected graphs with kept loops, at 1 and 4 threads:
+//! Metamorphic relations of the components, core-number and degree kernels,
+//! on generated undirected graphs with kept loops; the graph runs on 1 thread, its
+//! relabelling and the union on 4, so each relation holds across thread counts too:
 //!
 //! - **Relabel.** Under a permutation of the nodes, every per-node result moves with its
 //!   node, and the component of `v` holds the same nodes.
@@ -24,6 +25,7 @@ use everygraph_kernels::degrees::{Loop, degrees};
 use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
 use everygraph_kernels::kcore::kcore;
 use everygraph_oracle::projection::Projection;
+use everygraph_oracle::rng::SplitMix64;
 use everygraph_oracle::strategies::arb_undirected_graph;
 use proptest::prelude::*;
 
@@ -165,22 +167,8 @@ fn sizes(component: &[u32]) -> Vec<u32> {
     sizes
 }
 
-/// A permutation of `0..n` from `seed`.
-fn permutation(n: u32, seed: u64) -> Vec<u32> {
-    let mut p: Vec<u32> = (0..n).collect();
-    let mut x = seed | 1;
-    for i in (1..p.len()).rev() {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        p.swap(i, (x % (i as u64 + 1)) as usize);
-    }
-    p
-}
-
 fn check(g: &Lists, seed: u64) {
     let r = results(g, 1);
-    assert_eq!(results(g, 4), r, "threads");
     let n = g.n() as usize;
 
     // Regimes and numbering.
@@ -198,8 +186,8 @@ fn check(g: &Lists, seed: u64) {
     }
 
     // Relabel.
-    let to = permutation(g.n(), seed);
-    let h = results(&g.relabel(&to), 1);
+    let to = SplitMix64::new(seed).permutation(g.n());
+    let h = results(&g.relabel(&to), 4);
     for v in 0..n {
         let w = to[v] as usize;
         assert_eq!((h.core[w], h.degree[w]), (r.core[v], r.degree[v]));
@@ -211,7 +199,7 @@ fn check(g: &Lists, seed: u64) {
     assert_eq!(h.sizes, r.sizes);
 
     // Disjoint union with the relabelled graph.
-    let u = results(&g.union(&g.relabel(&to)), 1);
+    let u = results(&g.union(&g.relabel(&to)), 4);
     let shift = |l: &[u32]| l.iter().map(|&x| x + n as u32).collect::<Vec<_>>();
     assert_eq!(u.labels, [r.labels.clone(), shift(&h.labels)].concat());
     assert_eq!(u.core, [r.core.clone(), h.core.clone()].concat());

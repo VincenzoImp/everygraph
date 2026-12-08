@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The kernels of the crate through the correctness oracle: `PageRank` (weighted,
-//! directed, personalized, with kept loops) and eigenvector centrality (#47), BFS with
-//! its parents and SSSP (#49), weak components (#48), strong components (#223), core
-//! numbers and degrees (#50), triangles, clustering and transitivity (#51).
+//! directed, personalized, with kept loops) and eigenvector centrality, BFS with
+//! its parents and SSSP, weak components, strong components, core
+//! numbers and degrees, triangles, clustering and transitivity.
 //! Each runs on the CI corpus under every configuration that must not change a result —
 //! 1, 3 and 8 threads,
 //! chunks of 64 and 65,536 entries, and four sources: raw arrays, the compressed format
@@ -16,7 +16,7 @@
 //! The adjacency is stored as the engine stores it: a kept loop is the entry `v` in the
 //! list of `v`, with the loop's weight, and a cost of 0, which must never shorten a
 //! path. On a directed graph the in-lists are the in-adjacency that `everygraph-ingest`
-//! derives from the out-adjacency (#38), and the undirected projection (core numbers,
+//! derives from the out-adjacency, and the undirected projection (core numbers,
 //! degrees) merges the out-lists with it; both are checked equal to the oracle's own.
 //!
 //! With `EVERYGRAPH_ORACLE_CORPUS` set to a corpus directory that `oracle-ref run` has

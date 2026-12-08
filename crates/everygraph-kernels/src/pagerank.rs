@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `PageRank` and eigenvector centrality by pull power iteration (#47).
+//! `PageRank` and eigenvector centrality by pull power iteration.
 //!
 //! # The equation
 //!
@@ -295,8 +295,8 @@ pub fn pagerank<S: Source, F: Real>(
         });
         let c = plan.per_node(one_segment(&contrib)?)?;
         let out = (one_segment_mut(&mut next)?, one_segment_mut(&mut rank)?);
-        // Exact sums, so one per worker: one per reduction block cost 4% of the time on
-        // orkut (exploratory A/B, PR #339).
+        // Exact sums, so one per worker: one per reduction block costs more (FINDINGS
+        // § K).
         let (_, kept) = plan.scan_keep(
             out,
             all,

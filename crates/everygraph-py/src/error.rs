@@ -162,6 +162,14 @@ fn system(e: std::io::Error) -> std::io::Error {
     e
 }
 
+/// `input` is a Parquet file, which a read does not take yet.
+pub(crate) fn parquet(input: &Path) -> Fail {
+    Failure::new("Unsupported")
+        .text("kind", "parquet")
+        .text("file", input.display().to_string())
+        .into()
+}
+
 /// A failure of the text reader on `input`.
 pub(crate) fn text(input: &Path, e: TextError) -> Fail {
     let file = input.display().to_string();

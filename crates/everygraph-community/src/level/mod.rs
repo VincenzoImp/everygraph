@@ -29,7 +29,7 @@
 //! # Deterministic mode
 //!
 //! A sweep visits the nodes in sub-rounds; their count per level is
-//! `clamp(next_pow2(m / 65,536), 4, 1,024)` (`lab/m1-04-det-leiden-scaling`, rule L64k).
+//! `clamp(next_pow2(m / 65,536), 4, 1,024)` (rule L64k, FINDINGS § M1-04).
 //! In local moving a sub-round is drawn from the seed for each block of nodes: a run of
 //! consecutive nodes that holds about `E` entries of positive weight, cut at the
 //! multiples of `E` of the prefix sums of those entries ([`block_shift`] gives `E`). So

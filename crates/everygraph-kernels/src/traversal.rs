@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Breadth-first traversals (#49): direction-optimizing BFS from one source, and
+//! Breadth-first traversals: direction-optimizing BFS from one source, and
 //! bit-parallel BFS from batches of sources. Weighted distances are in
 //! [`crate::sssp`].
 //!

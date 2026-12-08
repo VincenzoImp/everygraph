@@ -3,7 +3,7 @@
 Read this first. It says where the project is now; it is not a journal: what was merged
 is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
-## Where we are (2026-12-07, evening)
+## Where we are (2026-12-08)
 
 - **Repository** `VincenzoImp/everygraph` (public). `dev` is the fast default branch:
   every product merge goes through `tools/merge.sh N…` (the heads squashed on the tip of
@@ -28,19 +28,18 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 - F1's code lanes are merged; F1 is in its close (#429), by `plan/f1-close-plan.md` (the
   Fable retrospective of 2026-12-08). #711, #669, #700, #607, #666 moved to F2; f1-40
   holds the defects of the dogfood pass that a user meets first.
-- Close lanes merged: B0 baseline (`tools/baseline.sh`, `bench/results/close/`), N names,
-  W work area and library index, T1 local checks (host lock with two classes,
-  `tools/longrun.sh`, `gate.sh changed`), C1 a, C2 a, C3 a, C5 a (moves, visibility,
-  helpers in core). In flight: D1 (heap tests count their own threads; merging), C4 a
-  (aligning with C1 a), T2 (hosted CI through the gate's lanes), C6 a (one build driver
-  and one budget rule in host). Next: f1-40, the **b** lanes (tests, comments), R
-  (rules), the close (matrix, baseline, report).
+- Close lanes merged: B0 baseline, N names, W work area, T1 local checks, T2 hosted CI
+  (jobs call the gate's lanes; Miri and TSan on a push only when the core or `unsafe`
+  code changed), D1 (heap tests count their own threads), C1–C6 a (moves, visibility,
+  helpers, one build driver, `choose` in stages), C1 b, C2 b, C4 b (tests and comments),
+  f1-40 (#806, the dogfood defects), `tools/mutants.sh file`. In flight: C3 b (ingest),
+  C5 b (engine, with its missed mutants), C6 b (host, cli, py). Next: R (rules), then the
+  close (matrix, baseline, mutant comparison with `close-b-base`, report).
 - Every product lane proves the product unchanged: the baseline equal to
   `bench/results/close/1743d89a82cb.txt`, the same test list, the move check.
-- Long-run queue (`tools/longrun.sh list`): `gate full --miri`, the nightly sizes, mutants
-  of core and io.
-- Reporter issues open: #710, #762 (missed mutants), #769 (fixed by PR #775; closed after a
-  green fuzz run).
+- Long-run queue (`tools/longrun.sh list`): the mutants of every crate on the branch
+  `close-b-base` (dev before the **b** lanes), to compare with the same runs after them.
+- Reporter issues open: #710, #762 (missed mutants; the engine's go with C5 b).
 - The session runs in the home directory: the project's deny rules and data variables are
   copied into `~/.claude/settings.json`, its agents linked into `~/.claude/agents/`, and
   `~/CLAUDE.md` imports this repository's `CLAUDE.md`.

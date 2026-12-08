@@ -76,7 +76,7 @@ pub enum Mode {
     #[default]
     Deterministic,
     /// Moves applied as they are found, by every thread at once, except the heavy nodes,
-    /// which one thread visits after each sweep (#17): faster, and its result changes
+    /// which one thread visits after each sweep: faster, and its result changes
     /// from run to run. Opt-in, and labelled in the output.
     Fast,
 }
@@ -85,7 +85,7 @@ pub enum Mode {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(not(feature = "arms"), allow(dead_code))]
 pub enum Refinement {
-    /// The best positive gain (the lab's choice, `lab/b2-leiden`).
+    /// The best positive gain (the lab's choice, FINDINGS § B2).
     #[default]
     Greedy,
     /// A draw among the gains of at least zero, with probability proportional to

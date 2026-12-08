@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Reference values for tests/leiden.rs and tests/all/weights.rs, from python-igraph, leidenalg
+"""Reference values for tests/all/leiden.rs and tests/all/weights.rs, from python-igraph, leidenalg
 and NetworkX (the oracle's pinned versions). Writes tests/references.json; the Rust tests
 read it and build the same graphs with the same generators.
 
@@ -8,7 +8,7 @@ read it and build the same graphs with the same generators.
 For each graph and each method: the best and the mean modularity over seeds 0-9, at
 resolution 1. igraph's Leiden runs until an iteration changes nothing (n_iterations=-1);
 igraph's multilevel and NetworkX's Louvain run to their own end. Then weighted graphs
-with loops (#58): igraph's Leiden for modularity at several resolutions, leidenalg's for
+with loops: igraph's Leiden for modularity at several resolutions, leidenalg's for
 CPM, the values of fixed partitions; and directed graphs, with leidenalg's Leiden for
 Leicht-Newman modularity and igraph's directed and projected values.
 """

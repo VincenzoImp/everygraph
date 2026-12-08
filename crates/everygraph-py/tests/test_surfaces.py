@@ -227,6 +227,33 @@ def test_each_error_is_the_same_error_on_both_surfaces(tmp_path):
             [w["command"] for w in by_python["ways_forward"]], words
 
 
+def test_a_weighted_graph_takes_the_same_calls_on_both_surfaces(tmp_path):
+    """On a graph with a weight column, which no operation reads yet, every operation
+    runs or is refused alike on both surfaces: by default, and with the weight off."""
+    (tmp_path / "w.csv").write_text("a,b,w\na,b,1\nb,c,2\n")
+    assert command(tmp_path, "ingest", "w.csv", "--weight", "w").returncode == 0
+    g = eg.open(tmp_path / "w.eg")
+    usage = json.loads(command(tmp_path, "--json-usage").stdout)
+    outcomes = set()
+    for op in usage["operations"]:
+        name = op["name"]
+        nodes = ["a" for p in op["params"] if p.get("argument")]
+        calls = [([], {})]
+        if any(p.get("off") == "--no-weight" for p in op["params"]):
+            calls.append((["--no-weight"], {"weight": False}))
+        for words, kwargs in calls:
+            done = command(tmp_path, "run", name, "w.eg", *nodes, *words, "--json")
+            try:
+                getattr(g, name)(*nodes, progress=False, **kwargs)
+                python = None
+            except eg.EverygraphError as e:
+                python = e.to_dict()["error"]
+            by_command = None if done.returncode == 0 else json.loads(done.stdout)["error"]
+            assert by_command == python, (name, words, done.stderr.decode())
+            outcomes.add(python)
+    assert None in outcomes and "Unsupported" in outcomes, outcomes
+
+
 def test_a_long_operation_prints_the_same_plan_block_on_both_surfaces(tmp_path, capsys):
     """An operation whose counted work reaches `B_PLAN` (here a bound of 10^8
     passes over the edges) prints its plan block, then its phase line, on both surfaces;

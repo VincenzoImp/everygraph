@@ -486,7 +486,7 @@ fn read_arrow(path: &Path) -> BTreeMap<String, Vec<Value>> {
 }
 
 #[test]
-fn export_writes_each_pair_once_and_says_it_is_not_anonymized() {
+fn export_writes_each_pair_once_and_says_what_it_leaves_out() {
     let dir = graph("commands", "export");
     let out = run(
         &dir,
@@ -529,7 +529,36 @@ fn export_writes_each_pair_once_and_says_it_is_not_anonymized() {
     // Without --topology-only there is no notice; the export needs --out.
     let out = run(&dir, &["export", "g.eg", "--out", "e.parquet"]);
     assert!(!stderr(&out).contains("anonymized"));
+    assert!(!stderr(&out).contains("Not exported"), "{}", stderr(&out));
     assert_eq!(run(&dir, &["export", "g.eg"]).status.code(), Some(2));
+
+    // A graph with edge columns: the export says which it leaves out, unless
+    // --topology-only asked for the edges alone.
+    std::fs::write(dir.join("w.csv"), "src,dst,w,ts\na,b,1.5,10\nb,c,2,11\n").unwrap();
+    let out = run(&dir, &["ingest", "w.csv", "--weight", "w", "--time", "ts"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let out = run(&dir, &["export", "w.eg", "--out", "w-out.csv"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains(
+            "Not exported: the edge columns ts, w. The output holds source and target only."
+        ),
+        "{}",
+        stderr(&out)
+    );
+    let out = run(
+        &dir,
+        &["export", "w.eg", "--out", "w-alone.csv", "--topology-only"],
+    );
+    assert!(!stderr(&out).contains("Not exported"), "{}", stderr(&out));
+    // The edge count of each pair, stored under `--duplicates sum`, is no column of the
+    // input: it is not named.
+    std::fs::write(dir.join("s.txt"), "a b\na b\nb c\n").unwrap();
+    let out = run(&dir, &["ingest", "s.txt", "--duplicates", "sum"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let out = run(&dir, &["export", "s.eg", "--out", "s-out.csv"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("Not exported"), "{}", stderr(&out));
 }
 
 #[test]
@@ -998,6 +1027,20 @@ fn every_call_runs_at_the_smallest_budget_its_plan_names() {
                 };
                 let out = at(&format!("{}", smallest - 1), &[]);
                 assert_eq!(out.status.code(), Some(4), "{args:?}: {}", stderr(&out));
+                // A dry run of a plan that does not fit says how to run it only once it
+                // fits: the refusal follows it instead.
+                let below = format!("{}", smallest - 1);
+                let mut explain = args.clone();
+                explain[0] = "explain";
+                for (budget, fits) in [(below.as_str(), false), (&format!("{smallest}"), true)] {
+                    let explained = run(&dir, &[&explain[..], &["--memory", budget]].concat());
+                    for out in [at(budget, &["--dry-run"]), explained] {
+                        let text = stdout(&out);
+                        assert!(text.contains("Dry run: nothing was written.\n"), "{text}");
+                        assert_eq!(text.contains("to run it:"), fits, "{args:?}: {text}");
+                        assert_eq!(out.status.code(), Some(if fits { 0 } else { 4 }));
+                    }
+                }
                 let smallest = format!("{smallest}");
                 let plan = document(&at(&smallest, &["--dry-run", "--json"]));
                 let out = at(&smallest, &["--json"]);
@@ -1882,6 +1925,212 @@ fn a_reader_that_closes_the_pipe_ends_the_command_quietly() {
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(out.stderr.is_empty(), "{}", stderr(&out));
+}
+
+/// C-7 and § 5.4 for `run`: SIGINT or SIGTERM while a whole-graph algorithm runs
+/// stops it with 130 or 143, the stop block and the stop document; nothing is kept, and
+/// the graph file is unchanged. The signal is sent once the plan block is shown.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_run_stops_cleanly_and_keeps_nothing() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    let dir = graph("commands", "interrupted");
+    let before = std::fs::read(dir.join("g.eg")).unwrap();
+    for (signal, status, first) in [
+        ("INT", 130, "Stopped at your request, during pagerank."),
+        ("TERM", 143, "Stopped by a signal, during pagerank."),
+    ] {
+        // A bound of 10^8 iterations makes the run long (P-3), and no tolerance
+        // ends it early.
+        let mut child = Command::new(env!("CARGO_BIN_EXE_everygraph"))
+            .current_dir(&dir)
+            .args([
+                "run",
+                "pagerank",
+                "g.eg",
+                "--max-iter",
+                "100000000",
+                "--tol",
+                "0",
+            ])
+            .args(["--memory", "1GB", "--json"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut err = BufReader::new(child.stderr.take().unwrap());
+        let mut text = String::new();
+        loop {
+            let mut line = String::new();
+            assert!(
+                err.read_line(&mut line).unwrap() > 0,
+                "no plan block: {text}"
+            );
+            text.push_str(&line);
+            if line.starts_with("  needs ") {
+                break;
+            }
+        }
+        let kill = Command::new("kill")
+            .args([&format!("-{signal}"), &child.id().to_string()])
+            .status();
+        assert!(kill.unwrap().success());
+        err.read_to_string(&mut text).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(status), "{text}");
+        assert!(
+            text.contains(&format!("{first}\n\n  kept      nothing\n")),
+            "{text}"
+        );
+        assert!(
+            text.contains("  written   nothing: g.eg is unchanged\n"),
+            "{text}"
+        );
+        let doc = document(&output);
+        schema::check("stop", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
+        assert_eq!(doc["operation"], "pagerank");
+        assert_eq!(doc["stopped"]["kept"], serde_json::json!([]));
+        // The whole call, on both surfaces.
+        let resume = &doc["stopped"]["resume"];
+        assert_eq!(
+            resume["python"],
+            r#"g.pagerank(max_iter=100000000, tol=0.0, memory="1GB")"#
+        );
+        assert_eq!(
+            resume["command"],
+            "everygraph run pagerank g.eg --max-iter 100000000 --tol 0 --memory 1GB --json"
+        );
+        assert_eq!(std::fs::read(dir.join("g.eg")).unwrap(), before);
+    }
+}
+
+/// Starts the command in `dir` with `args`, its standard streams piped.
+#[cfg(unix)]
+fn spawn(dir: &Path, args: &[&str]) -> std::process::Child {
+    use std::process::Stdio;
+    Command::new(env!("CARGO_BIN_EXE_everygraph"))
+        .current_dir(dir)
+        .args(args)
+        .env_remove("EVERYGRAPH_MEMORY")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// Sends SIGINT to `child`.
+#[cfg(unix)]
+fn interrupt(child: &std::process::Child) {
+    let kill = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status();
+    assert!(kill.unwrap().success());
+}
+
+/// Makes a named pipe at `path`.
+#[cfg(unix)]
+fn fifo(path: &Path) {
+    let made = Command::new("mkfifo").arg(path).status();
+    assert!(made.unwrap().success());
+}
+
+/// C-7 and § 5.4 at each stage of `run` and `explain` that waits on a file, held there
+/// by a named pipe: opening the graph (also for a dry run and `explain`), and writing
+/// `--out` once the result is kept; and the rows printed into a pipe nobody reads,
+/// which a stop cuts short with no block. Each stop exits with 130.
+#[cfg(unix)]
+#[test]
+fn a_run_stops_at_each_stage_with_its_block() {
+    use std::io::Read;
+    let dir = dir("commands", "stages");
+
+    // Opening the graph, which waits for a writer of the pipe: nothing is changed. Linux
+    // says where a process waits.
+    #[cfg(target_os = "linux")]
+    for args in [
+        &["run", "pagerank", "f.eg", "--json"][..],
+        &["run", "pagerank", "f.eg", "--dry-run", "--json"],
+        &["explain", "pagerank", "f.eg", "--json"],
+    ] {
+        if !dir.join("f.eg").exists() {
+            fifo(&dir.join("f.eg"));
+        }
+        let child = spawn(&dir, args);
+        let wchan = format!("/proc/{}/wchan", child.id());
+        let opening = (0..10_000_000).find(|_| {
+            std::thread::yield_now();
+            std::fs::read_to_string(&wchan).is_ok_and(|w| w == "wait_for_partner")
+        });
+        assert!(opening.is_some(), "{args:?} never waited to open the graph");
+        interrupt(&child);
+        let out = child.wait_with_output().unwrap();
+        let text = stderr(&out);
+        assert_eq!(out.status.code(), Some(130), "{args:?}: {text}");
+        assert!(
+            text.contains("Stopped at your request, during pagerank.\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("  written   nothing: f.eg is unchanged\n"),
+            "{text}"
+        );
+        let doc = document(&out);
+        schema::check("stop", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
+        assert_eq!(doc["stopped"]["written"], serde_json::json!([]));
+    }
+
+    // A path of 30,000 nodes: its rows are far more than a pipe holds.
+    let path: String = (0..30_000).map(|i| format!("{i} {}\n", i + 1)).collect();
+    std::fs::write(dir.join("p.txt"), path).unwrap();
+    let out = run(&dir, &["ingest", "p.txt"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+
+    // Writing --out, once the result is kept: the block says so, and names the
+    // partial file to delete.
+    fifo(&dir.join("rows.csv.partial"));
+    let args = ["run", "components", "p.eg", "--out", "rows.csv", "--json"];
+    let child = spawn(&dir, &args);
+    // Returns once the command has opened the partial file to write it; it then waits
+    // for room in the pipe.
+    let reader = std::fs::File::open(dir.join("rows.csv.partial")).unwrap();
+    interrupt(&child);
+    let out = child.wait_with_output().unwrap();
+    drop(reader);
+    let text = stderr(&out);
+    assert_eq!(out.status.code(), Some(130), "{text}");
+    for line in [
+        "Stopped at your request, during writing.\n",
+        "  kept      components\n",
+        "  written   components kept in p.eg; no rows.csv yet\n",
+        "  discard:   delete rows.csv.partial\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    let doc = document(&out);
+    schema::check("stop", &doc).unwrap_or_else(|e| panic!("{e}: {doc}"));
+    assert_eq!(doc["stopped"]["written"], serde_json::json!(["p.eg"]));
+    assert_eq!(doc["stopped"]["partial"], "rows.csv.partial");
+    std::fs::remove_file(dir.join("rows.csv.partial")).unwrap();
+    // The result is kept: the next run is served from the file.
+    let out = run(&dir, &["run", "components", "p.eg", "--json", "--top", "1"]);
+    assert_eq!(document(&out)["cached"], true);
+
+    // Printing the rows into a pipe nobody reads: they are cut short, with no block.
+    let mut child = spawn(&dir, &["run", "components", "p.eg"]);
+    let mut first = [0_u8; 1];
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut first)
+        .unwrap();
+    interrupt(&child);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("Stopped"), "{}", stderr(&out));
 }
 
 /// A run whose counted work reaches `B_PLAN` prints its plan block and then its phase

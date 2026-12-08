@@ -44,6 +44,7 @@ stable. Extrapolations are marked as such. Code and raw results are in `lab/<exp
 | § F3-05 | Refinement out of core: options B and D (#532) | shared; exploratory |
 | § F2-22 | SSSP's relaxation waited on a row copy (#553) | shared; counts and interleaved A/B |
 | § F2-25 | `Buckets` at 16 threads: one key read per move (#564) | shared; counts and interleaved A/B |
+| § K | Constants of the kernels and queries, measured in their pull requests | shared; exploratory |
 | § Memory and native I/O | What set the allocator, page backend, reserve, maps and direct reads of `everygraph-core` and `everygraph-io` | shared; exploratory |
 
 A new experiment adds a section at the end and a row here. Lab experiments without a
@@ -2283,6 +2284,35 @@ time, median of 3 iterations per process), 8 GiB scope. "Base" is the near/far S
   main's ([0.94, 2.38], 10 rounds at load 25–125). Tasks cut
   by marked words rather than by node ranges would serve both; not done here (the node
   set is shared by every frontier kernel).
+
+## K — constants of the kernels and queries, measured in their pull requests (shared machine)
+
+**Every number here is exploratory**: taken on a loaded host while the constant was set,
+as an interleaved A/B or a count. The code names the constant and points here; the pull
+request holds the command and its output.
+
+- **The proof that a target is in range** (`kernels/src/edge_map/node.rs`). The bounds
+  checks cost up to a third of the time of WCC on orkut at one thread (interleaved A/B
+  against `79446ebc88b2:lab/b1-core`, PR #202).
+- **Triangles by rank, not by id** (`kernels/src/triangles.rs`). Ranks take 19% fewer
+  instructions and 15% fewer cycles on orkut at 16 threads (`perf stat`, the pull
+  request of #51).
+- **`SKEW` of the triangle intersection** (`kernels/src/triangles.rs`): 32, not
+  measured.
+- **One exact sum per worker in `PageRank`** (`kernels/src/pagerank.rs`). One per
+  reduction block cost 4% of the time on orkut (interleaved A/B, PR #339).
+- **`LONG` of k-core** (`kernels/src/kcore.rs`). On twitter-sym a limit of 1,024 entries
+  gave 11,741 subrounds against 2,185 without one, and a slower peel than 16 parts
+  (counters and an interleaved A/B, PR #291).
+- **`RUN_ENTRIES` of a frontier run** (`kernels/src/edge_map/mod.rs`): `frontier` on
+  orkut, 300 nodes per call (PR #291).
+- **`TASK_WORDS` of a node set** (`kernels/src/edge_map/node.rs`): 32. One round of BFS
+  on roadnet-ca at 16 threads: 16 and 32 close, 8 and 64 slower (PR #697).
+- **`PASS_TASKS` of a node set** (`kernels/src/edge_map/node.rs`). 2^14 nodes a task
+  gave SSSP on web-google at 16 threads 0.76 of the time of 2^18 (PR #662; § F2-25).
+- **Bits or a table for the nodes a query has seen** (`query/src/seen.rs`). Bits up to 8
+  times the table's memory made 3-hop queries with a limit of 10,000 on orkut 1.12×
+  slower (interleaved A/B, the pull request of #90).
 
 ---
 

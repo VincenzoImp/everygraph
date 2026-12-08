@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The `.egmap` file (`docs/spec/egmap.md`, #68).
+//! The `.egmap` file (`docs/spec/egmap.md`).
 //!
 //! - Round trip: a random tile that passes § 4.3 decodes to itself, and its bytes are
 //!   the only bytes of that tile: any damaged payload is refused or decodes to a tile

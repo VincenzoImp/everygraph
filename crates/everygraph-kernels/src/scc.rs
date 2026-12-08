@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Strongly connected components (#223) of a directed graph, from its out- and in-lists:
+//! Strongly connected components of a directed graph, from its out- and in-lists:
 //! BGSS, the prefix-doubling algorithm of Blelloch, Gu, Shun and Sun (SPAA 2016), in the
 //! form of Wang, Dong, Gu and Sun (SIGMOD 2023; `docs/research/sota-kernels.md` § 3).
 //!

@@ -77,7 +77,7 @@ use everygraph_core::{
 use crate::text::{Batch, Ids, OnInvalid, Strings, TimeUnit, truncate};
 use cells::{id, push_id, time, weight};
 use decode::{Cell, column_bytes, value_bytes};
-use meta::{Codec, Footer, Physical, Unit};
+use meta::{Codec, Footer, MAGIC, Physical, Unit};
 pub use options::{ParquetLayout, ParquetOptions};
 pub use output::{ParquetError, ParquetOutput, Problem, ProblemKind, Summary, Tally};
 use output::{invalid, unsupported};
@@ -137,6 +137,22 @@ struct Plan {
     time: Option<(usize, Time)>,
     kind: Option<usize>,
     extra: Vec<usize>,
+}
+
+/// Whether `path`, whose bytes are `source`, is a Parquet file: its name ends in
+/// `.parquet`, or its bytes start and end with the magic `PAR1`. Its bytes are not
+/// lines: a text reader must not take it.
+#[must_use]
+pub fn is_parquet<S: ByteSource>(path: &std::path::Path, source: &S) -> bool {
+    let named = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("parquet"));
+    let magic = |at: u64| {
+        let mut bytes = [0_u8; 4];
+        source.read_at(at, &mut bytes).is_ok() && bytes == *MAGIC
+    };
+    let len = source.len();
+    named || (len >= 8 && magic(0) && magic(len - 4))
 }
 
 /// A Parquet edge table ready to be read, once or several times.

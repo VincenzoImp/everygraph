@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Production Leiden (#57) against the correctness oracle, NetworkX and igraph.
+//! Production Leiden against the correctness oracle, NetworkX and igraph.
 //!
 //! - Every graph of the oracle's CI corpus (undirected projection, kept loops in the
-//!   lists): the deterministic result is identical at 1, 3 and 8 threads, with chunks of
-//!   64 and 65,536 entries, over raw arrays, and the compressed format in the heap,
-//!   memory-mapped and streamed from a file. Each result is checked: its
-//!   modularity against the oracle's independent formula, every community connected,
-//!   communities numbered by their smallest node, and on every level the modularity of
-//!   the partition equal, bit for bit, to that of its quotient graph under singletons
-//!   (`docs/spec/graph-semantics.md` § 5.5).
+//!   lists), with each option: the modularity against the oracle's independent formula,
+//!   communities numbered by their smallest node, and every community of every level
+//!   connected. The quotient of each level is checked in `src/tests.rs`; the same bits
+//!   at any thread count, chunking, source and budget in `tests/all/weights.rs` and in
+//!   `everygraph-determinism`.
 //! - Planted partitions, a ring of cliques and Zachary's karate club against the best
 //!   modularity of igraph's Leiden and multilevel and NetworkX's Louvain over ten seeds
 //!   (`tests/references.json`, written by `tests/references.py`).
@@ -21,7 +19,7 @@
 //!   against the oracle (`communities_of_the_registry`).
 
 #![forbid(unsafe_code)]
-// Tests write the files that the mapped and streamed sources read, and print a summary.
+// Tests print a summary.
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_types,
@@ -35,12 +33,11 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 #[cfg(feature = "arms")]
 use everygraph_community::{Arms, Refinement, SplitAt};
-use everygraph_community::{Communities, Mode, Options, leiden, modularity, table};
+use everygraph_community::{Communities, Mode, Options, leiden, modularity};
 use everygraph_core::{Budget, Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode};
 use everygraph_kernels::edge_map::{Compressed, Error, Raw, Settings};
@@ -48,8 +45,8 @@ use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::reference;
 
-mod support;
-use support::{Pairs, SplitMix64, karate, planted, ring, sparse_planted};
+use crate::support;
+use support::{Pairs, SplitMix64, karate, planted, ring};
 
 /// Lists of an undirected graph: each pair in both lists, a kept loop once.
 #[derive(Clone, Debug, PartialEq)]
@@ -114,52 +111,6 @@ impl Lists {
     }
 }
 
-/// One graph in every storage the sources read, with its lists.
-struct Stored {
-    lists: Lists,
-    stored: everygraph_fixtures::Stored,
-}
-
-fn store(lists: &Lists) -> Stored {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leiden");
-    Stored {
-        stored: everygraph_fixtures::Stored::new(&lists.offsets, &lists.targets, &dir),
-        lists: lists.clone(),
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Raw,
-    Heap,
-    Mapped,
-    Streamed,
-}
-
-/// What must be equal between two deterministic runs.
-#[derive(Debug, PartialEq)]
-struct Outcome {
-    membership: Vec<u32>,
-    levels: Vec<Vec<u32>>,
-    modularity: u64,
-    count: u32,
-}
-
-impl From<&Communities> for Outcome {
-    fn from(c: &Communities) -> Self {
-        Self {
-            membership: c.membership.iter().copied().collect::<Vec<_>>(),
-            levels: c
-                .levels
-                .iter()
-                .map(|l| l.iter().copied().collect::<Vec<_>>())
-                .collect(),
-            modularity: c.modularity.to_bits(),
-            count: c.count,
-        }
-    }
-}
-
 fn settings(chunk: u64) -> Settings {
     Settings {
         chunk_entries: chunk,
@@ -168,31 +119,10 @@ fn settings(chunk: u64) -> Settings {
     }
 }
 
-/// Leiden on the pool of the caller (`par::with_threads`).
-fn here(s: &Stored, kind: Kind, chunk: u64, o: &Options) -> Communities {
-    let memory = Memory::unlimited();
-    let st = settings(chunk);
-    let c = match kind {
-        Kind::Raw => {
-            let csr = Raw::new(&s.lists.offsets, &s.lists.targets).unwrap();
-            leiden(&csr, &memory, st, o)
-        }
-        Kind::Heap => {
-            let adj = Compressed::new(s.stored.adjacency());
-            leiden(&adj, &memory, st, o)
-        }
-        Kind::Mapped => leiden(
-            &Compressed::mapped(s.stored.index(), s.stored.map()).unwrap(),
-            &memory,
-            st,
-            o,
-        ),
-        Kind::Streamed => {
-            let stream = Compressed::streamed(s.stored.index(), s.stored.file(), 0).unwrap();
-            leiden(&stream, &memory, st, o)
-        }
-    };
-    c.unwrap()
+/// Leiden on raw arrays, on the pool of the caller (`par::with_threads`).
+fn here(lists: &Lists, chunk: u64, o: &Options) -> Communities {
+    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
+    leiden(&csr, &Memory::unlimited(), settings(chunk), o).unwrap()
 }
 
 /// `f` on a pool of `threads` threads.
@@ -200,8 +130,8 @@ fn on<R: Send>(threads: usize, f: impl FnOnce() -> R + Send) -> R {
     par::with_threads(NonZeroUsize::new(threads).unwrap(), f).unwrap()
 }
 
-fn run(s: &Stored, kind: Kind, threads: usize, chunk: u64, o: &Options) -> Communities {
-    on(threads, || here(s, kind, chunk, o))
+fn run(lists: &Lists, threads: usize, chunk: u64, o: &Options) -> Communities {
+    on(threads, || here(lists, chunk, o))
 }
 
 /// Communities with more than one connected component, by a breadth-first search over
@@ -279,12 +209,12 @@ fn check(name: &str, lists: &Lists, p: Option<&Projection>, c: &Communities, o: 
     }
 }
 
-fn corpus() -> Vec<(String, Projection, Stored)> {
+fn corpus() -> Vec<(String, Projection, Lists)> {
     entries(Tier::Ci)
         .into_iter()
         .map(|e| {
             let p = Projection::new(&e.graph);
-            let s = store(&Lists::of(&p));
+            let s = Lists::of(&p);
             (e.graph.name.clone(), p, s)
         })
         .collect()
@@ -343,90 +273,35 @@ fn variants() -> Vec<(&'static str, Options)> {
     out
 }
 
-/// Every graph at two configurations against one thread, and every tenth graph at all
-/// 24 (1, 3 and 8 threads; chunks of 64 and 65,536 entries; four sources). Debug builds
-/// take every eighth graph at the two.
+/// The deterministic result on every graph of the corpus passes [`check`]; debug builds
+/// take every eighth graph.
 #[test]
-fn deterministic_results_do_not_depend_on_threads_chunks_or_sources() {
-    let debug = cfg!(debug_assertions);
+fn deterministic_communities_of_the_corpus_pass_the_checks() {
     let o = Options::default();
-    let graphs = corpus();
-    let step = if debug { 8 } else { 1 };
-    let expected: Vec<Outcome> = on(1, || {
-        graphs
-            .iter()
-            .step_by(step)
-            .map(|(name, p, s)| {
-                let first = here(s, Kind::Raw, 1 << 16, &o);
-                check(name, &s.lists, Some(p), &first, &o);
-                Outcome::from(&first)
-            })
-            .collect()
-    });
-    let all = [Kind::Raw, Kind::Heap, Kind::Mapped, Kind::Streamed];
-    let mut runs = 0;
-    for t in [1, 3, 8] {
-        runs += on(t, || {
-            let mut runs = 0;
-            for (i, ((name, _, s), expected)) in
-                graphs.iter().step_by(step).zip(&expected).enumerate()
-            {
-                let grid = !debug && i % 10 == 0;
-                for chunk in [64, 1 << 16] {
-                    for kind in all {
-                        let usual = matches!(
-                            (t, chunk, kind),
-                            (8, 64, Kind::Streamed) | (3, 65_536, Kind::Heap)
-                        );
-                        if !(grid || usual) {
-                            continue;
-                        }
-                        let c = here(s, kind, chunk, &o);
-                        let what = format!("{name}: {kind:?}, {t} threads, {chunk}");
-                        assert_eq!(&Outcome::from(&c), expected, "{what}");
-                        runs += 1;
-                    }
-                }
-            }
-            runs
-        });
+    let step = if cfg!(debug_assertions) { 8 } else { 1 };
+    for (name, p, s) in corpus().iter().step_by(step) {
+        let c = here(s, 1 << 16, &o);
+        check(name, s, Some(p), &c, &o);
     }
-    eprintln!(
-        "{} graphs, {runs} runs, every one identical to the first",
-        expected.len()
-    );
 }
 
 #[test]
-fn every_option_gives_valid_and_repeatable_communities() {
+fn every_option_gives_valid_communities() {
     let graphs = corpus();
     let step = if cfg!(debug_assertions) { 30 } else { 3 };
     for (variant, o) in variants() {
-        let first: Vec<Outcome> = on(1, || {
-            graphs
-                .iter()
-                .step_by(step)
-                .map(|(name, p, s)| {
-                    let c = here(s, Kind::Raw, 1 << 16, &o);
-                    check(&format!("{name} ({variant})"), &s.lists, Some(p), &c, &o);
-                    Outcome::from(&c)
-                })
-                .collect()
-        });
-        on(3, || {
-            for ((name, _, s), first) in graphs.iter().step_by(step).zip(&first) {
-                let other = here(s, Kind::Streamed, 64, &o);
-                assert_eq!(&Outcome::from(&other), first, "{name} ({variant})");
-            }
-        });
+        for (name, p, s) in graphs.iter().step_by(step) {
+            let c = here(s, 1 << 16, &o);
+            check(&format!("{name} ({variant})"), s, Some(p), &c, &o);
+        }
     }
     let mut fast = Options::default();
     fast.mode = Mode::Fast;
     on(8, || {
         for (name, p, s) in graphs.iter().step_by(step) {
-            let c = here(s, Kind::Raw, 64, &fast);
+            let c = here(s, 64, &fast);
             assert_eq!(c.mode, Mode::Fast);
-            check(&format!("{name} (fast)"), &s.lists, Some(p), &c, &fast);
+            check(&format!("{name} (fast)"), s, Some(p), &c, &fast);
         }
     });
 }
@@ -442,7 +317,7 @@ fn reference_graphs() -> Vec<(&'static str, Pairs)> {
 }
 
 /// Within 3% of the best reference by default and in the fast mode, within 1% in the
-/// quality mode (the gates of #57 and `plan/issues/m4-05-quality-gates.md`).
+/// quality mode (the gates of `plan/issues/m4-05-quality-gates.md`).
 ///
 /// Except on `planted-20x100-80-8`, a planted partition near the limit of detection
 /// (two thirds of each node's edges leave its block): there the lab's stopping rule
@@ -451,8 +326,8 @@ fn reference_graphs() -> Vec<(&'static str, Pairs)> {
 /// modes are pinned with a small margin: default 0.2588, quality 0.2792, against 0.2909.
 /// The fast mode is not deterministic (ADR 0014) and on this graph moves with the
 /// schedule: 0.2422-0.2849 in local runs, down to 0.216 on loaded and arm64 CI runners
-/// (PR #299). Its gate there asks only for two thirds of the best: the structure is
-/// found, the last sweeps may not be.
+/// (`m4-13-relative-tolerance.md`). Its gate there asks only for two thirds of the best:
+/// the structure is found, the last sweeps may not be.
 #[test]
 fn modularity_is_within_the_gates_of_networkx_and_igraph() {
     let text = std::fs::read_to_string(concat!(
@@ -472,7 +347,7 @@ fn modularity_is_within_the_gates_of_networkx_and_igraph() {
             .iter()
             .map(|m| r[m]["best"].as_f64().unwrap())
             .fold(f64::MIN, f64::max);
-        let s = store(&Lists::from_pairs(n, &pairs));
+        let s = Lists::from_pairs(n, &pairs);
         let gates = if name == "planted-20x100-80-8" {
             [0.255, 0.275, 0.19].map(|q| Some(1.0 - q / best))
         } else {
@@ -484,8 +359,8 @@ fn modularity_is_within_the_gates_of_networkx_and_igraph() {
             ("fast", fast),
         ];
         for ((mode, o), gate) in modes.into_iter().zip(gates) {
-            let c = run(&s, Kind::Raw, 4, 1 << 16, &o);
-            check(name, &s.lists, None, &c, &o);
+            let c = run(&s, 4, 1 << 16, &o);
+            check(name, &s, None, &c, &o);
             eprintln!("{name:22} {mode:8} {:.4} against {best:.4}", c.modularity);
             let Some(gate) = gate else {
                 continue;
@@ -511,22 +386,15 @@ fn hash(c: &Communities) -> u64 {
 }
 
 #[test]
-fn seeds_change_the_result_and_threads_do_not() {
+fn seeds_change_the_result() {
     let (n, pairs) = planted(20, 100, 80, 8, 3);
-    let s = store(&Lists::from_pairs(n, &pairs));
+    let s = Lists::from_pairs(n, &pairs);
     let seeded = |seed| Options {
         seed,
         ..Options::default()
     };
-    let one = hash(&run(&s, Kind::Raw, 1, 1 << 16, &seeded(1)));
-    assert_ne!(one, hash(&run(&s, Kind::Raw, 1, 1 << 16, &seeded(2))));
-    for t in [4, 16] {
-        assert_eq!(
-            one,
-            hash(&run(&s, Kind::Heap, t, 64, &seeded(1))),
-            "{t} threads"
-        );
-    }
+    let one = hash(&run(&s, 1, 1 << 16, &seeded(1)));
+    assert_ne!(one, hash(&run(&s, 1, 1 << 16, &seeded(2))));
 }
 
 /// The same partition up to the names of the communities.
@@ -539,8 +407,8 @@ fn same_partition(a: &[u32], b: &[u32]) -> bool {
 }
 
 fn communities_with(n: u32, pairs: &[(u32, u32)], o: &Options) -> Vec<u32> {
-    let s = store(&Lists::from_pairs(n, pairs));
-    run(&s, Kind::Raw, 3, 1 << 16, o)
+    let s = Lists::from_pairs(n, pairs);
+    run(&s, 3, 1 << 16, o)
         .membership
         .iter()
         .copied()
@@ -602,7 +470,7 @@ fn no_community_spans_two_parts_of_a_union() {
     let graphs = corpus();
     let step = if cfg!(debug_assertions) { 9 } else { 2 };
     for pair in graphs.iter().step_by(step).collect::<Vec<_>>().windows(2) {
-        let (x, y) = (&pair[0].2.lists, &pair[1].2.lists);
+        let (x, y) = (&pair[0].2, &pair[1].2);
         let nx = x.nodes();
         let pairs: Vec<(u32, u32)> = x
             .pairs()
@@ -621,8 +489,8 @@ fn no_community_spans_two_parts_of_a_union() {
 }
 
 /// Nodes without edges, added after the others, change nothing for the others: they
-/// draw no sub-round or tie of another node, and the stopping test leaves them out (#19:
-/// counting them stopped aggregation one level early). On a planted partition and on
+/// draw no sub-round or tie of another node, and the stopping test leaves them out:
+/// counting them stopped aggregation one level early. On a planted partition and on
 /// the oracle's CI corpus.
 #[test]
 fn isolated_nodes_change_nothing_else() {
@@ -634,38 +502,10 @@ fn isolated_nodes_change_nothing_else() {
     }
     let step = if cfg!(debug_assertions) { 9 } else { 2 };
     for (name, _, s) in corpus().iter().step_by(step) {
-        let (n, pairs) = (s.lists.nodes(), s.lists.pairs());
+        let (n, pairs) = (s.nodes(), s.pairs());
         let base = communities_of(n, &pairs);
         let padded = communities_of(n + 100, &pairs);
         assert_eq!(&padded[..n as usize], &base[..], "{name}");
-    }
-}
-
-/// Sub-rounds of at least 1,024 nodes run on several threads. 10,000 nodes in 40 blocks
-/// give 4 sub-rounds of about 2,500 on level 0: the result must still be the same at 1,
-/// 3, 8 and 16 threads, with either refinement.
-#[test]
-fn parallel_sub_rounds_do_not_depend_on_threads() {
-    let (n, pairs) = sparse_planted(40, 250, 8, 2, 5);
-    let s = store(&Lists::from_pairs(n, &pairs));
-    #[cfg_attr(not(feature = "arms"), allow(unused_mut))]
-    let mut variants = vec![Options::default()];
-    #[cfg(feature = "arms")]
-    variants.push(Options {
-        arms: Arms {
-            refinement: Refinement::Randomized { theta: 0.01 },
-            ..Arms::default()
-        },
-        ..Options::default()
-    });
-    for o in variants {
-        let one = run(&s, Kind::Raw, 1, 1 << 16, &o);
-        check("sparse planted", &s.lists, None, &one, &o);
-        assert!(one.stats[0].parallel_rounds > 0, "no parallel sub-round");
-        for t in [3, 8, 16] {
-            let c = run(&s, Kind::Heap, t, 64, &o);
-            assert_eq!(Outcome::from(&c), Outcome::from(&one), "{o:?}, {t} threads");
-        }
     }
 }
 
@@ -681,21 +521,21 @@ fn stars_refine_into_connected_communities_in_the_fast_mode() {
         pairs.push((hub(i), hub((i + 1) % stars)));
         pairs.extend((1..=leaves).map(|l| (hub(i), hub(i) + l)));
     }
-    let s = store(&Lists::from_pairs(stars * (leaves + 1), &pairs));
+    let s = Lists::from_pairs(stars * (leaves + 1), &pairs);
     let fast = Options {
         mode: Mode::Fast,
         ..Options::default()
     };
     let runs = if cfg!(debug_assertions) { 2 } else { 20 };
     for _ in 0..runs {
-        let c = run(&s, Kind::Raw, 16, 1 << 16, &fast);
-        check("stars on a ring", &s.lists, None, &c, &fast);
+        let c = run(&s, 16, 1 << 16, &fast);
+        check("stars on a ring", &s, None, &c, &fast);
         assert!(c.stats.iter().any(|l| l.heavy > 0), "no heavy node");
     }
 }
 
 #[test]
-fn edge_cases() {
+fn the_smallest_graphs_give_their_known_communities() {
     let memory = Memory::unlimited();
     let cases: [(Pairs, u32); 5] = [
         ((0, vec![]), 0),
@@ -723,73 +563,6 @@ fn a_budget_too_small_is_refused_not_exceeded() {
         let e = leiden(&csr, &memory, Settings::default(), &Options::default()).unwrap_err();
         assert!(matches!(e, Error::Memory(_)), "{e}");
     }
-}
-
-/// D14 across budgets: every budget that is enough gives the same result, including the
-/// smallest, and the run never holds more than its budget; one byte less is refused.
-#[test]
-fn results_do_not_depend_on_the_budget() {
-    let (n, pairs) = planted(20, 100, 80, 8, 3);
-    let lists = Lists::from_pairs(n, &pairs);
-    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
-    let o = Options::quality();
-    let under = |limit: u64| {
-        let budget = Arc::new(Budget::new(limit));
-        let c = leiden(&csr, &Memory::new(budget.clone()), Settings::default(), &o);
-        (c, budget.peak())
-    };
-    let free = Arc::new(Budget::unlimited());
-    let c = leiden(&csr, &Memory::new(free.clone()), Settings::default(), &o).unwrap();
-    let expected = Outcome::from(&c);
-    let (mut low, mut high) = (0, free.peak());
-    while high - low > 1 {
-        let mid = low + (high - low) / 2;
-        if under(mid).0.is_ok() {
-            high = mid;
-        } else {
-            low = mid;
-        }
-    }
-    for limit in [high, high + high / 5, 4 * free.peak()] {
-        let (c, peak) = under(limit);
-        assert_eq!(Outcome::from(&c.unwrap()), expected, "budget {limit}");
-        assert!(peak <= limit);
-    }
-    assert!(matches!(under(high - 1).0, Err(Error::Memory(_))));
-}
-
-#[test]
-fn bad_options_are_refused() {
-    let lists = Lists::from_pairs(3, &[(0, 1), (1, 2)]);
-    let csr = Raw::new(&lists.offsets, &lists.targets).unwrap();
-    let memory = Memory::unlimited();
-    #[cfg_attr(not(feature = "arms"), allow(unused_mut))]
-    let mut bad = vec![
-        Options {
-            resolution: f64::NAN,
-            ..Options::default()
-        },
-        Options {
-            resolution: -1.0,
-            ..Options::default()
-        },
-    ];
-    #[cfg(feature = "arms")]
-    bad.push(Options {
-        arms: Arms {
-            refinement: Refinement::Randomized { theta: 0.0 },
-            ..Arms::default()
-        },
-        ..Options::default()
-    });
-    for o in bad {
-        let e = leiden(&csr, &memory, Settings::default(), &o).unwrap_err();
-        assert!(matches!(e, Error::Invalid(_)), "{e}");
-    }
-    let e = table(&csr, &memory, Settings::default(), &[0, 1]).unwrap_err();
-    assert!(matches!(e, Error::Invalid(_)), "{e}");
-    let e = table(&csr, &memory, Settings::default(), &[0, 1, 3]).unwrap_err();
-    assert!(matches!(e, Error::Invalid(_)), "{e}");
 }
 
 /// The summed weight of each entry of `lists`, the lists of `p`'s undirected projection
@@ -836,7 +609,7 @@ fn call_on<S: everygraph_kernels::operation::KernelSource>(
 /// the call sets `deterministic` to false, the same bits on raw arrays at 1 thread and
 /// on the compressed lists at 4 threads with small chunks. Counting edges on a directed
 /// graph is declared unsupported. Modularity is not compared with the singletons':
-/// nodes that decide together can end below it (#776).
+/// nodes that decide together can end below it.
 fn communities_of_the_registry(
     g: &everygraph_oracle::graph::Graph,
     resolution: f64,
@@ -965,7 +738,7 @@ proptest::proptest! {
 
 /// A star at a resolution where one leaf with the hub is the best partition: nodes of
 /// one sub-round decide together, so three leaves join the hub at once, a modularity
-/// below that of the singletons (−0.5158 against −0.5095 at γ = 1.834, issue #776).
+/// below that of the singletons (−0.5158 against −0.5095 at γ = 1.834).
 /// Neither mode promises the singletons' modularity; what is exact still holds.
 #[test]
 fn a_star_at_a_high_resolution_keeps_what_is_exact() {

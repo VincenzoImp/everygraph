@@ -113,7 +113,7 @@ fn run(path: &Path, common: &Common) -> Result<u8, Failure> {
     let sink = FileSink::create(&partial).map_err(|e| failure::io("write", &partial, &e))?;
     let mut guard = Partial(Some(partial.clone()));
     let lines = Lines::new(crate::render::stderr().progress(common.plain()));
-    lines.start("copying");
+    lines.start();
     let sink = compact(&file, sink).map_err(|e| match e {
         ContainerError::Write(e) => failure::io("write", &partial, &io::Error::other(e)),
         e => graph::container_error(path, &e),
