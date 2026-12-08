@@ -340,3 +340,54 @@ fn the_index_is_held_under_the_budget() {
     let refused = Graph::open(MemorySource::new(&bytes[..]), &tiny);
     assert!(matches!(refused, Err(OpenError::Budget(_))), "{refused:?}");
 }
+
+/// The graph file of the edge list `text`, with `provenance`.
+fn built_with_provenance(text: &[u8], provenance: Provenance) -> Vec<u8> {
+    let reader = TextReader::open(MemorySource::new(text), &TextOptions::default()).unwrap();
+    let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
+    let sink = MemorySource::new(Vec::new());
+    let unfinished = build::build(
+        &reader,
+        &options,
+        &Memory::unlimited(),
+        &MemoryScratch,
+        sink,
+        &Silent,
+    )
+    .unwrap();
+    unfinished.commit(provenance).unwrap().0.into_inner()
+}
+
+#[test]
+fn a_graph_gives_back_the_weight_column_it_was_read_with() {
+    for weight in [None, Some("w")] {
+        let mut provenance = Provenance::default();
+        if let Some(w) = weight {
+            provenance.parameters.insert("weight".into(), w.into());
+        }
+        let bytes = built_with_provenance(b"1 2\n2 3\n", provenance);
+        let graph = Graph::open(MemorySource::new(&bytes[..]), &Memory::unlimited()).unwrap();
+        assert_eq!(graph.weight(), weight);
+    }
+}
+
+/// Multiplicities of every size come back, those of one byte and of several (LEB128).
+#[test]
+fn a_graph_gives_back_large_multiplicities() {
+    let counts = [1_u64, 2, 127, 128, 300, 20_000];
+    let mut text = Vec::new();
+    for (pair, &count) in counts.iter().enumerate() {
+        for _ in 0..count {
+            text.extend_from_slice(format!("{pair} {}\n", pair + 100).as_bytes());
+        }
+    }
+    let bytes = built_with_provenance(&text, Provenance::default());
+    let memory = Memory::unlimited();
+    let graph = Graph::open(MemorySource::new(&bytes[..]), &memory).unwrap();
+    let (events, _held) = graph.events(&memory).unwrap().unwrap();
+    let mut got: Vec<u64> = events.multiplicities().unwrap().collect();
+    got.sort_unstable();
+    // Each undirected pair is in the lists of both its nodes.
+    let expected: Vec<u64> = counts.iter().flat_map(|&c| [c, c]).collect();
+    assert_eq!(got, expected);
+}

@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! What the public accessors of a read give back: the columns of a batch, the plain text
-//! of a compressed input, the cause of a failed read, and the weight column a graph file
-//! records.
+//! of a compressed input and the cause of a failed read.
 
 use std::error::Error;
 use std::io::Write;
-use std::num::NonZeroUsize;
 
-use everygraph_core::{ByteSource, Memory, MemorySource, ReadError};
-use everygraph_format::container::Provenance;
-use everygraph_ingest::build::{self, BuildOptions, GraphOptions, Silent};
-use everygraph_ingest::graph::Graph;
-use everygraph_ingest::ids::MemoryScratch;
+use everygraph_core::{ByteSource, MemorySource, ReadError};
 use everygraph_ingest::text::{Delimiter, Ids, Strings, TextError, TextOptions, TextReader};
 
 #[test]
@@ -90,55 +84,4 @@ fn a_failed_read_keeps_its_cause() {
     assert!(matches!(error, TextError::Read(_)), "{error}");
     let cause = error.source().unwrap();
     assert!(cause.is::<ReadError>(), "{cause}");
-}
-
-/// The graph file of the edge list `text`, with `provenance`.
-fn built(text: &[u8], provenance: Provenance) -> Vec<u8> {
-    let reader = TextReader::open(MemorySource::new(text), &TextOptions::default()).unwrap();
-    let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::MIN);
-    let sink = MemorySource::new(Vec::new());
-    let unfinished = build::build(
-        &reader,
-        &options,
-        &Memory::unlimited(),
-        &MemoryScratch,
-        sink,
-        &Silent,
-    )
-    .unwrap();
-    unfinished.commit(provenance).unwrap().0.into_inner()
-}
-
-#[test]
-fn a_graph_gives_back_the_weight_column_it_was_read_with() {
-    for weight in [None, Some("w")] {
-        let mut provenance = Provenance::default();
-        if let Some(w) = weight {
-            provenance.parameters.insert("weight".into(), w.into());
-        }
-        let bytes = built(b"1 2\n2 3\n", provenance);
-        let graph = Graph::open(MemorySource::new(&bytes[..]), &Memory::unlimited()).unwrap();
-        assert_eq!(graph.weight(), weight);
-    }
-}
-
-/// Multiplicities of every size come back, those of one byte and of several (LEB128).
-#[test]
-fn a_graph_gives_back_large_multiplicities() {
-    let counts = [1_u64, 2, 127, 128, 300, 20_000];
-    let mut text = Vec::new();
-    for (pair, &count) in counts.iter().enumerate() {
-        for _ in 0..count {
-            text.extend_from_slice(format!("{pair} {}\n", pair + 100).as_bytes());
-        }
-    }
-    let bytes = built(&text, Provenance::default());
-    let memory = Memory::unlimited();
-    let graph = Graph::open(MemorySource::new(&bytes[..]), &memory).unwrap();
-    let (events, _held) = graph.events(&memory).unwrap().unwrap();
-    let mut got: Vec<u64> = events.multiplicities().unwrap().collect();
-    got.sort_unstable();
-    // Each undirected pair is in the lists of both its nodes.
-    let expected: Vec<u64> = counts.iter().flat_map(|&c| [c, c]).collect();
-    assert_eq!(got, expected);
 }
