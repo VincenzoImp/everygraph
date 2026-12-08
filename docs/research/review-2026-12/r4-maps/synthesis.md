@@ -381,7 +381,7 @@ scale, and the frontier below is not expanded.
 
 ## 10. Cells and power diagrams against nested discs (round 2)
 
-**Our own measurement** [lab] (`lab/m1-07-layout-area/results/README.md`, lj and orkut,
+**Our own measurement** [lab] (`9f0476a5d069:lab/m1-07-layout-area/results/README.md`, lj and orkut,
 same hierarchy, metrics scripts of m1-18): power-diagram cells give node discs 64–66 % of
 the map instead of 1.7–1.9 % (39–40×), zmax 7 instead of 10, 8–11× fewer tiles and a
 3.1–3.4× smaller tile set, byte-identical at 1 and 8 threads. But they lower every local

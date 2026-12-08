@@ -40,7 +40,7 @@ Labels, as CLAUDE.md § 3 asks:
 - `bench/results/semi-external/20261127T002845Z-2510b9c16c0a.jsonl` (official, all
   36 rows);
 - the `planner-kernels` rows of
-  `bench/results/edge-map/20261127T000435Z-2510b9c16c0a.jsonl` (official).
+  `9f0476a5d069:bench/results/edge-map/20261127T000435Z-2510b9c16c0a.jsonl` (official).
 
 **Sources:** 52 cards in `cards.md`.
 - 15 from code or source documents: DuckDB (two), Velox, DataFusion (two), Polars (two),
@@ -157,7 +157,7 @@ The constants come from one graph, orkut (`cost.rs:34-42`). That breaks CLAUDE.m
 - Per entry and iteration:
   - Friendster costs 0.96 ns (f32);
   - orkut costs 0.097 ns (f64, official
-    `bench/results/edge-map/20261127T000435Z-2510b9c16c0a.jsonl`,
+    `9f0476a5d069:bench/results/edge-map/20261127T000435Z-2510b9c16c0a.jsonl`,
     `planner-kernels/kernel=pr64/source=mmap/t16`).
 
   Friendster's per-node state does not fit the last-level cache. GAIL (card

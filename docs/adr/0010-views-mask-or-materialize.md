@@ -21,7 +21,7 @@ rule waits for a measurement.
 
 From the properties and views experiment (FINDINGS § F1; shared machine; orkut; one
 PageRank iteration and one BFS; time relative to the unfiltered graph;
-`lab/f1-query/results/props_orkut_t32.json`, `lab/f1-query/results/props_orkut_t4.json`):
+`9f0476a5d069:lab/f1-query/results/props_orkut_t32.json`, `9f0476a5d069:lab/f1-query/results/props_orkut_t4.json`):
 
 | selectivity | entry-bitset mask, PR iter (32 / 4 threads) | materialized, PR iter (32 / 4) | materialized build (32 / 4) |
 |---|---|---|---|

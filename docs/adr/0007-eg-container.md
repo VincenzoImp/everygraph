@@ -25,7 +25,7 @@ PMTiles v3 file.
 - **Map side, validated** (FINDINGS § E and R5; shared machine): a real PMTiles v3 file
   with a custom payload (tile type 0x00) was written and opened by the official Python
   reader; lj produced 173,017 tiles in one 851 MB file, orkut 63,846 tiles in 460 MB
-  (`lab/e-map/results/tiles_lj_t32.json`, `lab/e-map/results/tiles_orkut_t32.json`).
+  (`9f0476a5d069:lab/e-map/results/tiles_lj_t32.json`, `9f0476a5d069:lab/e-map/results/tiles_orkut_t32.json`).
 - **The `.eg` container, validated by #28** (it was not prototyped: the lab stored graphs
   as loose files, `glab-csr-v0`, `79446ebc88b2:lab/README.md`; its constraints come from other
   experiments: 4 KiB-aligned sections and over-read padding for SIMD decoders (§ C),

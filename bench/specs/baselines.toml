@@ -6,7 +6,7 @@
 # own account of what ran (`tool`, `version`, `algorithm`, `options`), and the SHA-256
 # of the Python interpreter, of run.py and of the GVE binaries.
 #
-# The lab's numbers for these tools (lab/a-baselines/results/, FINDINGS § B1 "NetworKit
+# The lab's numbers for these tools (9f0476a5d069:lab/a-baselines/results/, FINDINGS § B1 "NetworKit
 # 3.42 s", § B2 "GVE-Leiden binary") were taken on a shared machine; this spec has no
 # references for them, so its first official run is their first idle measurement.
 #
@@ -17,7 +17,7 @@
 schema = 1
 name = "baselines"
 description = "NetworKit, igraph, GVE and DuckDB on the kernels, communities and ingest of § B1/B2"
-reference = "lab/a-baselines; docs/FINDINGS.md § B1, § B2"
+reference = "9f0476a5d069:lab/a-baselines; docs/FINDINGS.md § B1, § B2"
 # Every row records the SHA-256 of the interpreter and of the runner.
 binaries = ["{py}", "{repo}/bench/runners/run.py"]
 

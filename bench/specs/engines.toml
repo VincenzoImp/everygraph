@@ -2,7 +2,7 @@
 #
 # The query-engine bar of FINDINGS § F2: embedded engines answering point queries on lj
 # (neighbors, 2-hop count, shortest path) on the lab's seed-42 query set, plus igraph's
-# PageRank. As in the lab: 3 cores (taskset -c 0-2, as lab/f2-python/scripts/engines/
+# PageRank. As in the lab: 3 cores (taskset -c 0-2, as 9f0476a5d069:lab/f2-python/scripts/engines/
 # run_all.sh pinned them; the thread pools size themselves from the affinity, and
 # OMP_NUM_THREADS, POLARS_MAX_THREADS and RAYON_NUM_THREADS say 3 as well), warm, a
 # 6 GiB limit. Runners: bench/runners/run.py.
@@ -17,7 +17,7 @@
 schema = 1
 name = "engines"
 description = "Embedded graph engines on lj point queries, as FINDINGS § F2"
-reference = "docs/FINDINGS.md § F2; lab/f2-python/results/goalA_*"
+reference = "docs/FINDINGS.md § F2; 9f0476a5d069:lab/f2-python/results/goalA_*"
 # Every row records the SHA-256 of the interpreter and of the runner.
 binaries = ["{py}", "{repo}/bench/runners/run.py"]
 

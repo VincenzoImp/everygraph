@@ -20,8 +20,8 @@ u32 edge id.
 ## Evidence
 
 From the properties experiment (FINDINGS § F1; shared machine; orkut; one weighted
-PageRank iteration with an f32 weight; `lab/f1-query/results/props_orkut_t32.json`,
-`lab/f1-query/results/props_orkut_t4.json`):
+PageRank iteration with an f32 weight; `9f0476a5d069:lab/f1-query/results/props_orkut_t32.json`,
+`9f0476a5d069:lab/f1-query/results/props_orkut_t4.json`):
 - Through a u32 edge id: 0.247 s vs 0.117 s with the weight duplicated per entry at 32
   threads (2.10×); 0.668 vs 0.391 s at 4 threads (1.71×). This "1.7–2.1×" is **one kernel,
   one graph, two thread counts**.

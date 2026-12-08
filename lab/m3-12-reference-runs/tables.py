@@ -138,7 +138,7 @@ GAPS = {
           "components arms)",
     "kcore": "sampled hub degrees read again: 1.47x the graph on twitter-sym (f2-05-kernel-gaps, k-core arm)",
     "bfs": "the parents are found in the traversal since f2-04-bfs-parents; the rest of the gap: the cost "
-           "of a level (fork-joins and frontier sets) on graphs of many small levels (lab/f2-04-bfs-parents)",
+           "of a level (fork-joins and frontier sets) on graphs of many small levels (9f0476a5d069:lab/f2-04-bfs-parents)",
     "sssp": "cause not isolated; candidates: the bucket width, the f64 representation (f2-05-kernel-gaps, "
             "SSSP arm)",
 }

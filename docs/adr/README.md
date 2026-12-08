@@ -32,7 +32,7 @@ count, the numeric precision where it matters, and the machine state:
 - **idle** — the idle-machine re-runs of 2026-11-24 (FINDINGS "Idle-machine re-runs"):
   `79446ebc88b2:lab/b1-core/results/bench/`; `lab/b2-leiden/results/scaling/`, `…/quality/`,
   `…/hier/` and `…/refs/` with their whole-machine tables in
-  `lab/b2-leiden/results/summary.txt`; and `lab/a-baselines/results/`;
+  `lab/b2-leiden/results/summary.txt`; and `9f0476a5d069:lab/a-baselines/results/`;
 - **shared** — every other lab number, taken while up to eight experiments ran at once
   (load average 10–45; ±30% typical). Sizes, hashes and modularity are not affected by
   load; timings are.

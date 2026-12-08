@@ -21,15 +21,3 @@ Shipped with the design system (`design/system/`) and used by the previews under
 The OFL allows the fonts to be used, embedded and redistributed with other software,
 provided that the licence text travels with them and the fonts are not sold on their
 own. The licence files sit next to the fonts for that reason; keep them together.
-
-## Generated JavaScript in the browser experiment
-
-`lab/g-wasm/web/pkg-mt/` and `lab/g-wasm/web/pkg-mt-simd/` are build output of
-`wasm-bindgen`, committed so the experiment can be rerun without rebuilding. One file in
-each was copied in by the build from the `wasm-bindgen-rayon` crate:
-
-| Files | Copyright | Licence |
-|---|---|---|
-| `lab/g-wasm/web/pkg-mt*/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.no-bundler.js` | 2022 Google Inc. | Apache-2.0 (notice in the file header) |
-
-The rest of those directories is glue that `wasm-bindgen` generated from our own code.

@@ -25,7 +25,7 @@ step that splits disconnected communities. One iteration is the fast default; th
 All idle, 16 threads, async mode unless noted (FINDINGS § B2 and "Idle-machine re-runs";
 `lab/b2-leiden/results/summary.txt`, `lab/b2-leiden/results/quality/`,
 `lab/b2-leiden/results/scaling/`, `lab/b2-leiden/results/refs/`,
-`lab/a-baselines/results/baselines.jsonl`):
+`9f0476a5d069:lab/a-baselines/results/baselines.jsonl`):
 - **Order vs algorithm**: id order costs lj 1.95 and orkut 2.14 modularity points against
   block-permuted order at one iteration (0.7302 vs 0.7497; 0.6475 vs 0.6689), and 3.45 and
   4.47 points against three iterations. Louvain vs Leiden at the same order differ by at
@@ -171,7 +171,7 @@ out of core, but refinement still draws a sub-round per node and reads about 21.
 per pass on Friendster at 8 GiB (224–225 GB of 288 GB). Option A (blocks in refinement,
 all nodes of a sub-round deciding at once) breaks refinement on roadNet-CA (r3 E1). Two
 other options were built as lab arms on the product's schedule
-(`lab/f3-05-refinement-ooc/`, `arms.patch`):
+(`9f0476a5d069:lab/f3-05-refinement-ooc/`, `arms.patch`):
 
 - *Option B*: refinement draws a sub-round per block of local moving (the same blocks of
   at most `E` entries). In a sub-round each block runs on one worker, visits its nodes in

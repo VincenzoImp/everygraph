@@ -313,7 +313,7 @@ greedily: a block closes before a list that would take it past 65,536 entries, o
 holds 65,536 nodes; a list longer than 65,536 entries therefore has a block of its own,
 and no list is ever split.
 
-**No restart points inside a list** (#174, `lab/m1-17-chunked-hub-records/README.md`).
+**No restart points inside a list** (#174, `9f0476a5d069:lab/m1-17-chunked-hub-records/README.md`).
 A record is decoded from its start; version 1 has no chunk directory. A reader splits
 the work on a long list in other ways: prefix decode stops near the entry a body needs,
 and a list decoded once can be handed out in parts. The decision rests on these
@@ -454,7 +454,7 @@ The `.events` section, on an adjacency with `r = events / entries > 1`, takes `1
 per entry when `r < 2`, and between `2 + ⌊log2 r⌋` and `3 + ⌊log2 r⌋` bits per entry
 otherwise (arithmetic from § 2). Measured once: on college-msg, directed, `r` = 2.95,
 the build of #35 wrote an `.events` section of 8,856 bytes, 3.49 bits per entry with its
-header (`lab/m2-08-build/results/college-msg-events.json`; a size, so the machine's load
+header (`9f0476a5d069:lab/m2-08-build/results/college-msg-events.json`; a size, so the machine's load
 does not change it). That
 is the structure alone: the per-pair columns a graph with repeated pairs also stores (a
 `float64` pair sum is 64 bits per entry) come on top (ADR 0028 compares both).
@@ -489,6 +489,6 @@ is the structure alone: the per-pair columns a graph with repeated pairs also st
   ignored, not refused: a later version adds counts without making older readers refuse
   new files. Bit lengths of gaps, not the real logarithm, keep `gap_bits` a count
   (docs/WORKER.md § 1): its mean is within one bit of the log-gap cost of
-  `lab/m1-09-hierarchy-order` (`⌊log2 g⌋ + 1` against `log2 g`).
+  `9f0476a5d069:lab/m1-09-hierarchy-order` (`⌊log2 g⌋ + 1` against `log2 g`).
 - Targets need not be below `n`: the codec stores any sorted `u32` sets; that they are
   node ids of the same graph is the graph's invariant (oracle `targets_in_range`).

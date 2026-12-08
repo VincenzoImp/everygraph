@@ -19,9 +19,9 @@ only) and a live mode (engine behind it).
 ## Evidence
 
 From the map experiment (FINDINGS § E and R5; shared machine; sizes are unaffected by
-load; `lab/e-map/results/tiles_lj_t32.json`, `lab/e-map/results/tiles_orkut_t32.json`,
-`lab/e-map/results/viewer_lj.json`, `lab/e-map/results/viewer_orkut.json`,
-`lab/e-map/results/viewer_lj_software.json`):
+load; `9f0476a5d069:lab/e-map/results/tiles_lj_t32.json`, `9f0476a5d069:lab/e-map/results/tiles_orkut_t32.json`,
+`9f0476a5d069:lab/e-map/results/viewer_lj.json`, `9f0476a5d069:lab/e-map/results/viewer_orkut.json`,
+`9f0476a5d069:lab/e-map/results/viewer_lj_software.json`):
 - **Format**: a PMTiles v3 file with a custom payload opened in the official Python
   reader.
 - **Network** (lj / orkut): first view 152 / 143 KB in 18 requests; tile gzip median

@@ -117,7 +117,7 @@ the planner now counts the exact bytes of every holder, the intermediate graphs 
 ## Result of #16 (2026-11-25)
 
 FINDINGS § M1-02; idle; Friendster, Leiden, 1 iteration, 16 threads, f64 weights, level 0
-in the D4 compressed store; lab code `lab/m1-02-ooc-leiden`;
+in the D4 compressed store; lab code `9f0476a5d069:lab/m1-02-ooc-leiden`;
 `bench/results/ooc-leiden/20261125T160906Z-e501e2cf5727.jsonl` and
 `…20261125T174959Z-b61036e59740.jsonl` (official, 0 disturbed).
 

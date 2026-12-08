@@ -388,7 +388,7 @@ reuse.
 **Takeaways for Everygraph.**
 - m1-09's `hier` order already is the Rabbit idea with Leiden in place of incremental
   aggregation, and it is deterministic. m1-09 measured it against the input order
-  (`lab/m1-09-hierarchy-order/results/README.md`, size and kernel tables): −12% to −17%
+  (`9f0476a5d069:lab/m1-09-hierarchy-order/results/README.md`, size and kernel tables): −12% to −17%
   bits on lj, orkut, Friendster; PageRank 0.66–0.69 on orkut and Friendster. So no Rabbit
   arm is needed for the decision; cite Rabbit as prior art of "dendrogram DFS" for
   m2-24 / compaction (`docs/research/sota-storage.md` ordering table).
@@ -396,7 +396,7 @@ reuse.
   cheaper than Leiden. Where Leiden has not run, a sequential (deterministic) incremental
   aggregation could give a hierarchy in O(m)-ish time. Cost: a new algorithm; risk low;
   pure Rust; wasm fine sequential. Cheapest test: a sequential incremental-aggregation arm
-  in `lab/m1-09-hierarchy-order/src`, compare log-gap cost and time with `hier` on lj and
+  in `9f0476a5d069:lab/m1-09-hierarchy-order/src`, compare log-gap cost and time with `hier` on lj and
   twitter-sym.
 - Do not reuse the code (evaluation licence).
 
@@ -1338,7 +1338,7 @@ Bit-granular codes decode one integer at a time, with branches.
 - Intervals are cheap to test. They fit the per-node record without cross-list state, so they
   keep D14 and random access intact. Where: `docs/spec/eg-adjacency.md` (a run token). Helps
   only when runs of consecutive ids are common, which needs a locality order (Leiden-DFS or
-  BP, `lab/m1-09-hierarchy-order`).
+  BP, `9f0476a5d069:lab/m1-09-hierarchy-order`).
 - References and copy blocks: they need W previous lists at decode time and break the
   "no list depends on another" property of `.eg`. Batched decode for scans can keep a
   window; random access cannot.
@@ -1413,7 +1413,7 @@ with "typical settings" (§9). No kernel timings. No determinism claim.
 
 Reorder time (our arithmetic, labelled): LiveJournal 79 M arcs at 0.8 M arcs/s ≈ 100 s on
 24 cores (2011 Java). m1-09 measured webgraph-cli LLP at 64 s (lj) and 361 s (orkut) on 16
-threads of a loaded 7950X (`lab/m1-09-hierarchy-order/results/README.md`, reorder cost
+threads of a loaded 7950X (`9f0476a5d069:lab/m1-09-hierarchy-order/results/README.md`, reorder cost
 table). Rabbit Order reports ~70 min for LLP on webbase, 1 G edges (arai-2016-rabbitorder,
 §IV-B).
 
@@ -3510,7 +3510,7 @@ schedule; the docs pin fingerprints rather than claim determinism. It measures k
 **Takeaways for Everygraph.**
 - The `<P,B,L>` model names exactly the design space m1-09 explored by hand: P = Leiden
   level-0 or the whole hierarchy, B = DFS of the dendrogram, L = id, degree or BFS (`flat`,
-  `hier`, `hier-deg`, `hier-bfs`; `lab/m1-09-hierarchy-order/results/README.md`). m1-09
+  `hier`, `hier-deg`, `hier-bfs`; `9f0476a5d069:lab/m1-09-hierarchy-order/results/README.md`). m1-09
   found L changes size by ≤ 0.4% on lj and orkut and makes twitter-sym up to 1.5% worse, so
   "order by id inside a community" stays. GraphBrew adds L = local Gorder and L = RCM, which
   m1-09 did not try. Cheapest test: one `hier-rcm` arm in m1-09 (RCM per leaf community,
@@ -4664,7 +4664,7 @@ traversal orders: RCM and DFS orders are as good in half the cases for 1–2% of
 This supports m1-09's arms (BFS order: BFS 0.31–0.64, PageRank 0.59 on Friendster, 218 s
 sequential there) and argues against adding Gorder. If a kernel-locality order is ever
 wanted, test RCM (a BFS from low-degree starts, deterministic with id tie-breaks) before
-anything heavier. Cheapest test: an `rcm` arm in `lab/m1-09-hierarchy-order/src` beside
+anything heavier. Cheapest test: an `rcm` arm in `9f0476a5d069:lab/m1-09-hierarchy-order/src` beside
 `bfs`, bits and A/B kernels.
 
 **Safe claims and do-not-claim.** Safe: an independent replication confirmed Gorder as best

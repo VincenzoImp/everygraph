@@ -23,13 +23,13 @@ review, `docs/research/sota-review-2026-11.md` S13).
 ## Evidence
 
 - **Our prototype** (FINDINGS § F1; shared machine; mmapped *uncompressed* CSR, warm,
-  single thread, p50; `lab/f1-query/results/pq_lj_warm.json`,
-  `lab/f1-query/results/pq_orkut_warm.json`, `lab/f1-query/results/pq_twitter-dir_warm.json`):
+  single thread, p50; `9f0476a5d069:lab/f1-query/results/pq_lj_warm.json`,
+  `9f0476a5d069:lab/f1-query/results/pq_orkut_warm.json`, `9f0476a5d069:lab/f1-query/results/pq_twitter-dir_warm.json`):
   degree/neighbours 0.1–0.6 µs; 3-hop with a 10k budget 56–115 µs; bidirectional BFS
   0.3 ms (lj), 0.6 ms (orkut), 1.5 ms (twitter-2010). p99 tails on hubs up to 15 ms
   (2-hop) and 113 ms (path). Cold on Friendster, a shortest path took 0.8 s.
 - **Other engines through their query interfaces** (FINDINGS § F2; shared; lj, 3 threads,
-  warm; `lab/f2-python/results/goalA_summary.txt`): shortest path Neo4j 6.4 ms, igraph
+  warm; `9f0476a5d069:lab/f2-python/results/goalA_summary.txt`): shortest path Neo4j 6.4 ms, igraph
   291 ms, LadybugDB 2,550 ms, rustworkx 4,785 ms; DuckPGQ ran out of memory above 6 GB.
 - **Not like for like**: an in-process kernel on raw arrays against calls through a query
   interface, at different thread counts — different measurement levels (docs/WORKER.md § 1).
@@ -42,7 +42,7 @@ review, `docs/research/sota-review-2026-11.md` S13).
   query language without a planner of our own. The LadybugDB and DuckPGQ figures above are
   from older versions and are to be re-run (FINDINGS § F2).
 - **Idle, on the compressed default** (#118, 2026-11-25; FINDINGS § M1-13 and its
-  correction of § F1; `lab/m1-13-compressed/results/pq.jsonl`; in-process, single thread,
+  correction of § F1; `9f0476a5d069:lab/m1-13-compressed/results/pq.jsonl`; in-process, single thread,
   warm, graph in heap): bidirectional BFS p50 0.13 ms (lj) and 0.47 ms (twitter-2010) on raw
   arrays, 0.16 and 0.56 ms on the default storage; across lj, orkut, twitter-sym, Friendster
   and twitter-2010 the default costs 1.13–1.41× at p50 for bidirectional BFS and 2.5–4.2×

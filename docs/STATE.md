@@ -33,7 +33,8 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   - the cold `validation` matrix on every shape, outside the queue, rows under the scratch
     area, to be committed under `bench/results/matrix/`;
   - the queue's whole-crate mutants of engine and ingest, then their audits;
-  - the cleanup lane (only the present).
+  - the cleanup lane is merged (#862): 24 lab directories and old results removed, their
+    citations pinned to `9f0476a5d069`.
 
   Then a Fable review of the whole method, the report `docs/reports/F1.md` (draft #826), and
   the closes of #332, #429 and #417.

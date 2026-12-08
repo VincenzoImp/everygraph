@@ -53,7 +53,7 @@ Neither the advice nor the cache changes a result (ADR 0014).
 
 ## Evidence
 
-All from `lab/m1-15-mmap-hints-block-cache/results/README.md` and its row files
+All from `9f0476a5d069:lab/m1-15-mmap-hints-block-cache/results/README.md` and its row files
 (`layout_16g.jsonl`, `layout_32g.jsonl`, `leiden_ooc.jsonl`, `leiden_cache.jsonl`,
 `leiden_cache_pf.jsonl`, `leiden_inram.jsonl`, `pq_cold.jsonl`). Friendster, 16 threads,
 each run under `systemd-run --user --scope -p MemoryMax=<limit> -p MemorySwapMax=0`, on a
@@ -113,7 +113,7 @@ an idle machine with free memory it may not happen. The rule "never when it fits
 either way: when the working set fits, the advice can only lose the read-around.
 
 **5. The prototype cache meets the byte target, not the time target.** The prototype is
-`lab/m1-02-ooc-leiden/src/bcache.rs` (282 lines with its test, no `unsafe`): 4 or 16 KiB
+`9f0476a5d069:lab/m1-02-ooc-leiden/src/bcache.rs` (282 lines with its test, no `unsafe`): 4 or 16 KiB
 frames, CLOCK per shard, `O_DIRECT` misses, 3.0 GiB at 8G and 0.75 GiB at 4G. With
 `--cache-prefetch` the missing frames of each 64-node block are read with one `pread` per
 run of neighbouring frames.
