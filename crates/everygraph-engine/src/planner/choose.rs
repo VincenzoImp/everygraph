@@ -81,16 +81,23 @@ pub(super) fn reads_kept(
 /// The stages of a run in the ledger, in order, each with what it holds.
 type Stages = Vec<(&'static str, Vec<PlanHolder>)>;
 
-/// A plan on the streamed regime: its cost, its readers' window and its stages, with what
-/// the session drops first.
-type Stream = (cost::Cost, usize, (Stages, Vec<Representation>));
+/// A plan on the streamed regime.
+struct Stream {
+    cost: cost::Cost,
+    /// Its readers' window.
+    window: usize,
+    stages: Stages,
+    /// What the session keeps that the run drops first.
+    drops: Vec<Representation>,
+}
 
 /// The plan of `call` on `threads` threads within `budget`, before the refusal. Its steps
 /// are the module's decisions, in order: what the call needs and where it takes it from
 /// ([`Choice::new`]), what a run costs on each tier ([`Choice::cost`]), the decode tier
-/// ([`Choice::tier`]), the stages in the ledger ([`Choice::stages`]), the regime
-/// ([`Choice::regime`]), how the run reads ([`Choice::settings`], [`Choice::resident`],
-/// the read mode, the advice) and its phases ([`Choice::phases`]).
+/// ([`Choice::tier`]), the stages in the ledger ([`Choice::stages`]), the plan on a
+/// stream ([`Choice::stream`]), the regime ([`Choice::regime`]), how the run reads
+/// ([`Choice::settings`], [`Choice::resident`], the read mode, the advice) and its phases
+/// ([`Choice::phases`]).
 pub(super) fn choose(
     call: &Call,
     graph: &GraphFacts,
@@ -105,24 +112,19 @@ pub(super) fn choose(
     let cost = if tier == Tier::Raw { raw } else { compressed };
     let build_raw = c.builds_raw(tier);
     let (stages, drops) = c.stages(tier, &cost);
-    // What the budget leaves beside the plan on its tier, before the regime: the
-    // residency and the advice read it, also of a streamed plan.
-    let room = c.budget.saturating_sub(ledger(&stages));
     let stream = c.stream(tier, &cost);
     let regime = c.regime(tier, &cost, &stages, stream.as_ref());
     let (cost, window, stages, drops) = match stream {
-        Some((cost, window, (stages, drops))) if regime == Regime::Streamed => {
-            (cost, window, stages, drops)
-        }
+        Some(s) if regime == Regime::Streamed => (s.cost, s.window, s.stages, s.drops),
         _ => (cost, 0, stages, drops),
     };
     let settings = c.settings(regime, window, &cost);
-    let resident = c.resident(regime, tier, &cost, &stages, room);
+    let resident = c.resident(regime, tier, &cost, &stages);
     let free = page_cache(machine.memory, request.elsewhere, c.peak(&stages));
     let (read_mode, read_why) = read_mode(regime, graph, free, request.force.read_mode);
     let advice = request.force.advice.unwrap_or(match tier {
         Tier::Raw => AccessHint::Normal,
-        Tier::Compressed => advice(false, regime, cost.data, room),
+        Tier::Compressed => advice(false, regime, cost.data, c.room(&stages)),
     });
     let phases = c.phases(tier, &cost, advice);
     // The process holds memory no ledger counts (P-21): each stage holds a reserve of its
@@ -217,11 +219,6 @@ impl<'a> Choice<'a> {
         }
     }
 
-    /// Whether the session keeps `rep` of this graph.
-    fn usable(&self, rep: Representation) -> bool {
-        usable(self.request, rep)
-    }
-
     /// What the run counted at its checkpoint, when it is under way.
     fn counted(&self) -> Option<&'a RunCounts> {
         self.request.counted.as_ref()
@@ -229,7 +226,7 @@ impl<'a> Choice<'a> {
 
     /// Whether a run on `tier` decodes the raw copy first.
     fn builds_raw(&self, tier: Tier) -> bool {
-        tier == Tier::Raw && !self.usable(Representation::Raw) && !self.graph.kept
+        tier == Tier::Raw && !usable(self.request, Representation::Raw) && !self.graph.kept
     }
 
     /// Whether a run on `tier` builds `rep` first, in a stage of its own.
@@ -298,7 +295,7 @@ impl<'a> Choice<'a> {
     fn tier(&self, raw: &cost::Cost, compressed: &cost::Cost) -> Tier {
         self.request.force.tier.unwrap_or_else(|| {
             let reads = !self.graph.kept
-                && self.usable(Representation::Raw)
+                && usable(self.request, Representation::Raw)
                 && self.needs.reads(Representation::Raw)
                 && self.request.force.regime != Some(Regime::Streamed)
                 && self.supplies.inn.is_none()
@@ -318,7 +315,12 @@ impl<'a> Choice<'a> {
     fn stages(&self, tier: Tier, cost: &cost::Cost) -> (Stages, Vec<Representation>) {
         let mut stages = self.run_stages(tier, cost);
         let (beside, drops) = self.keep_beside(tier, cost, &stages);
-        self.hold_in_every_stage(tier, &mut stages, &beside);
+        self.mark_read_before(tier, &mut stages);
+        self.hold_in_every_stage(&mut stages, &beside);
+        if self.graph.opened > 0 {
+            let opening = PlanHolder::exact("opening the graph file", self.graph.opened);
+            stages.insert(0, (OPENING, vec![opening]));
+        }
         (stages, drops)
     }
 
@@ -395,30 +397,30 @@ impl<'a> Choice<'a> {
         (beside, drops)
     }
 
-    /// Adds to `stages` what they all hold: the open file holds its indexes in every
-    /// stage after its opening, and so does what the session keeps `beside` the run.
-    /// What the run reads of what the session keeps is held before it starts.
-    fn hold_in_every_stage(&self, tier: Tier, stages: &mut Stages, beside: &[PlanHolder]) {
-        let indexes = PlanHolder {
-            before: true,
-            ..PlanHolder::exact("graph indexes", self.graph.held)
-        };
+    /// Marks in the run's `stages` what a run on `tier` reads of what the session keeps:
+    /// it is held before the run starts.
+    fn mark_read_before(&self, tier: Tier, stages: &mut Stages) {
         let read = [
             Representation::Raw,
             Representation::InLists,
             Representation::Projection,
         ]
         .map(|rep| self.uses(tier, rep).then(|| represent::built(rep).holds));
+        for h in stages.iter_mut().flat_map(|(_, s)| s.iter_mut()) {
+            h.before = read.contains(&Some(h.name));
+        }
+    }
+
+    /// Adds to each of the run's `stages` what they all hold: the open file's indexes and
+    /// what the session keeps `beside` the run.
+    fn hold_in_every_stage(&self, stages: &mut Stages, beside: &[PlanHolder]) {
+        let indexes = PlanHolder {
+            before: true,
+            ..PlanHolder::exact("graph indexes", self.graph.held)
+        };
         for (_, s) in stages.iter_mut() {
-            for h in s.iter_mut() {
-                h.before = read.contains(&Some(h.name));
-            }
             s.insert(0, indexes);
             s.extend(beside);
-        }
-        if self.graph.opened > 0 {
-            let opening = PlanHolder::exact("opening the graph file", self.graph.opened);
-            stages.insert(0, (OPENING, vec![opening]));
         }
     }
 
@@ -430,6 +432,11 @@ impl<'a> Choice<'a> {
             self.graph.bytes,
             ledger,
         ))
+    }
+
+    /// What the budget leaves beside the plan of `stages`.
+    fn room(&self, stages: &Stages) -> u64 {
+        self.budget.saturating_sub(ledger(stages))
     }
 
     /// M of the in-memory plan, or where the system reports no memory figure, what the
@@ -455,8 +462,13 @@ impl<'a> Choice<'a> {
         (tier == Tier::Compressed && scans).then(|| {
             let reads = self.counted().map(|c| c.window);
             let (cost, window) = cost::streamed(cost.clone(), self.graph, self.budget, reads);
-            let stages = self.stages(tier, &cost);
-            (cost, window, stages)
+            let (stages, drops) = self.stages(tier, &cost);
+            Stream {
+                cost,
+                window,
+                stages,
+                drops,
+            }
         })
     }
 
@@ -479,7 +491,7 @@ impl<'a> Choice<'a> {
             if in_memory && ledger(stages) <= self.budget {
                 Regime::InMemory
             } else if cost.access == Access::Scan
-                && stream.is_some_and(|(_, _, (stages, _))| ledger(stages) <= self.budget)
+                && stream.is_some_and(|s| ledger(&s.stages) <= self.budget)
             {
                 Regime::Streamed
             } else {
@@ -501,22 +513,14 @@ impl<'a> Choice<'a> {
         }
     }
 
-    /// Where the data part of an in-memory plan stays resident; `room` is what the budget
-    /// leaves beside the plan.
-    fn resident(
-        &self,
-        regime: Regime,
-        tier: Tier,
-        cost: &cost::Cost,
-        stages: &Stages,
-        room: u64,
-    ) -> Resident {
+    /// Where the data part of an in-memory plan of `stages` stays resident.
+    fn resident(&self, regime: Regime, tier: Tier, cost: &cost::Cost, stages: &Stages) -> Resident {
         let cached = self.graph.stored.and_then(|s| s.cached).unwrap_or(0);
         if regime != Regime::InMemory
             || tier == Tier::Raw
             || self.graph.stored.is_none()
             || self.machine.memory.is_none()
-            || cost.data <= room
+            || cost.data <= self.room(stages)
         {
             Resident::Budget
         } else if cached >= cost.data {
