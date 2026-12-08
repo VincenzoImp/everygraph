@@ -58,4 +58,7 @@ test(=suite::kernels_give_the_same_bits_everywhere) | test(=suite::leiden_gives_
 | test(=untracked_heap_does_not_grow_with_the_graph) | test(=every_read_mode_gives_the_hashes_of_linux)
 """
 test-group = "long"
+# A hosted runner of 4 cores ran the kernels' grid past 300 s on dev (#857); 10 minutes
+# is the platforms profile's limit too.
+slow-timeout = { period = "60s", terminate-after = 10 }
 priority = 100
