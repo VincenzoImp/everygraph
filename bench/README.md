@@ -95,8 +95,8 @@ registry implies (its files, or for `export/<name>` the arrays its counts imply)
 also runs in CI. A dataset in the work directory (`{work}/…`) is checked to exist after the
 preparation steps, which make it.
 
-`--data` (or `$EVERYGRAPH_DATA`) is the data root; on the lab machine
-`/home/tux/graphlab/data`. Progress goes to standard error, the report of the run to
+`--data` (or `$EVERYGRAPH_DATA`) is the data root (`.env.local.example` lists the
+host's paths). Progress goes to standard error, the report of the run to
 standard output. Exit status: 0; 1 (failure, a row that did not complete, a report
 with a reference off or unchecked, a gate verdict *slower* or *not comparable*, a
 failed self-test); 2 (usage); 3 (an official run refused to start).

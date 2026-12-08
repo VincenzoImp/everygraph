@@ -27,7 +27,7 @@
 #
 # Run (about 40 minutes, an estimate: 30 runs of 10–90 s, plus the stores once, encoded
 # under {work}/stores like kernels.toml):
-#   everygraph-bench run semi-external --official --data /home/tux/graphlab/data
+#   everygraph-bench run semi-external --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "semi-external"

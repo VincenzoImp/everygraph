@@ -11,7 +11,7 @@
 # repeats the whole process. `load_seconds` is each engine's own load path (text edge
 # list for igraph and rustworkx, a Parquet COPY for LadybugDB, a polars frame for GFQL).
 #
-# Run: everygraph-bench run engines --official --data /home/tux/graphlab/data
+# Run: everygraph-bench run engines --official --data "$EVERYGRAPH_DATA"
 # (about 25 minutes: rustworkx's shortest paths take seconds each, 50 of them per run).
 
 schema = 1

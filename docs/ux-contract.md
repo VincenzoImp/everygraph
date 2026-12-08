@@ -3205,7 +3205,7 @@ records that change in its row of 2026-11-30.
    file.** The previews print `4,201 self-loops dropped` before reading and, in `api.md`,
    `212,418,907 distinct (estimated)`. The first becomes `self-loops dropped` in the
    summary and `dropped: 4,201 self-loops` in the result block; the second is
-   `~212.4 M distinct`. *A preflight that samples cannot know them, and exact-looking
+   `~212 M distinct`. *A preflight that samples cannot know them, and exact-looking
    estimates are how numbers stop being trusted.*
 4. **One text renderer for the command and for Python.** `api.md` and the text
    equivalents in `notebook.html` drew a 20-cell bar in brackets and a different plan

@@ -43,7 +43,7 @@ spacing, not through colour or rounded shapes.
 - UI at 14 px; long-form reading at 16 px in a 720 px column; headings 600 weight with
   tight tracking from 24 px up. Two weights in running UI (400, 500/600); bold is rare.
 - Exact numbers with thousands separators in results (`1,830,397,917`); rounded forms only
-  in running text (`about 212.4 M`). Units follow a thin space: `9.3 GB`, `3 min 40 s`.
+  in running text (`about 212 M`). Units follow a thin space: `9.3 GB`, `3 min 40 s`.
 
 ## Colour
 

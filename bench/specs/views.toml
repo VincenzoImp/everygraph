@@ -26,7 +26,7 @@
 # Run (an estimate, not measured: 150 cases at 16 threads and 8 at 1 thread, four
 # processes each; on a shared machine an orkut case took 3 to 20 s, and twitter-sym
 # has ten times the entries, so about three hours, most of them twitter-sym's):
-#   everygraph-bench run views --official --data /home/tux/graphlab/data
+#   everygraph-bench run views --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "views"
