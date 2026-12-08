@@ -25,11 +25,9 @@ pub fn materialized_bytes(nodes: u32, entries: u64) -> u64 {
 /// when the work reads its lists more than once and the copy fits `room`; a mask
 /// otherwise.
 ///
-/// This rule is provisional (ADR 0010: the selectivity threshold is not ratified). In
-/// the lab the materialized view ran each `PageRank` iteration faster than the mask at
-/// every selectivity measured (1–90 %, orkut), and its build cost about one to two and a
-/// half unfiltered iterations; the mask was ahead for work of one pass (BFS at 50 %)
-/// and on memory. #93's crossover measurement replaces it.
+/// The rule follows the evidence of ADR 0010, where the materialized view was faster per
+/// pass and the mask ahead for work of one pass and on memory; the ADR ratifies no
+/// selectivity threshold.
 #[must_use]
 pub fn view_form(passes: u32, nodes: u32, entries: u64, room: u64) -> ViewForm {
     if passes >= 2 && materialized_bytes(nodes, entries) <= room {

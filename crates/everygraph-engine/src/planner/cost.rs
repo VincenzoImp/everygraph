@@ -321,6 +321,8 @@ impl Cost {
             nodes: n,
             kernel,
             buffers: work.readers * workers * reader,
+            // Only a stream reads it (`streamed`), and a call that reads the in-lists
+            // never streams (`choose`): the in-lists' readers are counted for no plan.
             readers: work.readers * workers * (1 + u64::from(inn.is_some())),
             per_reader: reader,
             raw,

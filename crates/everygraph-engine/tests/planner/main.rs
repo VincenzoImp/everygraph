@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The planner (#45) through `run::execute`, on the oracle's CI corpus:
+//! The planner through `run::execute`, on the oracle's CI corpus:
 //!
 //! - every choice it can make — tier, regime, threads, read mode, advice — gives the
 //!   bits of the in-memory run on raw arrays (DESIGN D14), the mapped regime reading a
@@ -64,6 +64,7 @@ use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings};
 use everygraph_kernels::operation::{Fact, Representation, Shape, Usage, Value as Arg};
 use everygraph_oracle::corpus::{Tier as Corpus, entries};
 use everygraph_oracle::projection::Projection;
+use everygraph_oracle::tier::{TestTier, tier};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -91,6 +92,18 @@ mod real_graphs;
 mod registry;
 mod representations;
 mod sessions;
+
+/// Every `step`-th graph of the oracle's CI corpus, generated, with the graph of 2^21
+/// sparse identifiers only where `large`: in a debug build it takes minutes, and it is the
+/// one graph with more than 2^20 nodes, 4-byte gaps and reduction blocks above 64 nodes.
+fn corpus(step: usize, large: bool) -> impl Iterator<Item = everygraph_oracle::graph::Graph> {
+    use everygraph_oracle::generators::{Family, generate};
+    everygraph_oracle::corpus::specs(Corpus::Ci)
+        .into_iter()
+        .filter(move |s| large || !matches!(s.family, Family::SparseIds { .. }))
+        .step_by(step)
+        .map(|s| generate(&s))
+}
 
 /// Bytes the session's raw copy holds, if it has one.
 fn raw_bytes(session: &Session) -> Option<u64> {
@@ -1342,40 +1355,28 @@ fn beside(plan: &Plan) -> Vec<&'static str> {
         .collect()
 }
 
-/// [`build_input`] with each identifier after `prefix`: text identifiers when it is not
-/// empty.
+/// The input of a build of `rows` random rows of `nodes` identifiers, read in blocks of
+/// `block` bytes, and its text: text identifiers `n<i>` when `text` is set, else integers.
 fn build_keys(
     rows: u64,
     nodes: u64,
     block: usize,
     directed: bool,
-    prefix: &str,
+    text: bool,
 ) -> (Vec<u8>, BuildInput) {
-    use everygraph_ingest::build::{BuildOptions, GraphOptions, Sample};
-    use everygraph_ingest::hooks::open_with_chunk;
-    use everygraph_ingest::ids::KeyKind;
-    use everygraph_ingest::text::TextOptions;
-    let mut state = rows ^ nodes;
-    let mut next = || {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1);
-        (state >> 33) % nodes
-    };
-    let text: Vec<u8> = (0..rows)
-        .flat_map(|_| format!("{prefix}{} {prefix}{}\n", next(), next()).into_bytes())
-        .collect();
-    let reader =
-        open_with_chunk(MemorySource::new(&text[..]), &TextOptions::default(), block).unwrap();
-    let sample = Sample::of(&reader).unwrap().unwrap();
-    let graph = GraphOptions {
+    builds::Case {
+        rows,
+        nodes,
+        block,
         directed,
-        ..GraphOptions::default()
-    };
-    let mut options = BuildOptions::new(graph, threads(1));
-    if !prefix.is_empty() {
-        options.ids = options.ids.with_kind(KeyKind::Bytes);
+        in_adjacency: true,
+        names: if text {
+            builds::Names::TEXT
+        } else {
+            builds::Names::INTEGERS
+        },
+        shape: builds::InputShape::PLAIN,
+        cores: 1,
     }
-    let input = BuildInput { sample, options };
-    (text, input)
+    .input()
 }

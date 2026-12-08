@@ -177,8 +177,8 @@ impl GraphFacts {
     }
 }
 
-/// Choices made by the caller instead of the planner: every choice can be forced
-/// (#45). A forced choice that does not fit is refused like any other.
+/// Choices made by the caller instead of the planner: every choice can be forced. A
+/// forced choice that does not fit is refused like any other.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Force {
     /// The regime.

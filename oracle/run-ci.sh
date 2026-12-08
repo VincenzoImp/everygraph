@@ -13,13 +13,11 @@
 #   ORACLE_SKIP_RUST_TESTS=1 oracle/run-ci.sh   # when `cargo test --workspace` already ran
 #                                               # them (the CI job `gate (tests)` does)
 #   ORACLE_PART=corpus oracle/run-ci.sh   # one of the two halves CI runs in parallel:
-#   ORACLE_PART=seeded oracle/run-ci.sh   # `seeded` is the planner's corpus tests and
-#                                         # the seeded bugs, `corpus` the rest (default:
-#                                         # both)
+#   ORACLE_PART=seeded oracle/run-ci.sh   # `seeded` is the seeded bugs, `corpus` the
+#                                         # rest (default: both)
 #
-# Of the planner's tests (everygraph-engine --test planner) only the three that take the
-# whole CI corpus in release run here, by name: nextest runs them all in every gate and CI
-# test job in a debug build, on a part of the corpus or not at all (minutes in debug).
+# The planner's tests on the CI corpus are not here: nextest runs them in every gate and
+# CI test job, on a part of the corpus that EVERYGRAPH_TIER sets.
 #
 # On a shared machine run it under a memory limit, for example
 #   systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 oracle/run-ci.sh
@@ -60,7 +58,6 @@ if part corpus; then
 fi
 if part seeded; then
     cargo test --release --locked --no-run -p everygraph-oracle --test seeded_bugs
-    cargo test --release --locked --no-run -p everygraph-engine --test planner
 fi
 RELEASE="${CARGO_TARGET_DIR:-$ROOT/target}/release"
 ORACLE="$RELEASE/everygraph-oracle"
@@ -116,15 +113,6 @@ if part corpus; then
 fi
 
 if part seeded; then
-    step "The planner on the whole CI corpus: every choice's bits, pages and holders (#45)"
-    cargo test -p everygraph-engine --release --locked --test planner -- --exact \
-        bits::every_choice_gives_the_bits_of_the_in_memory_run_on_the_corpus \
-        choices::a_plan_counts_the_pages_its_arrays_are_rounded_to \
-        registry::exact_holders_equal_what_runs_reserve 2>&1 | tee "$WORK/planner.log"
-    # A renamed test would leave its filter matching nothing.
-    grep -q '^test result: ok. 3 passed' "$WORK/planner.log" ||
-        { echo "the three planner tests did not all run"; exit 1; }
-
     step "Seeded bugs, with the Python references"
     EVERYGRAPH_ORACLE_CORPUS="$WORK/ci" cargo test -p everygraph-oracle --release --locked \
         --test seeded_bugs -- --nocapture

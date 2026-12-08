@@ -46,7 +46,7 @@ const SIZES: [u32; 3] = [1 << 12, 1 << 14, 1 << 16];
 const SLOPE_LIMIT: f64 = 1.0;
 
 /// Most untracked bytes of any run: an ingest's, outside its known phases, is the
-/// largest (up to about 370 KB on `sparse text ids` at 2^12 nodes, the PR of #445).
+/// largest (up to about 370 KB on `sparse text ids` at 2^12 nodes).
 const UNTRACKED_LIMIT: u64 = 512 << 10;
 
 /// Most heap a refusal below the declared minimum may allocate: a refusal before any
@@ -151,8 +151,8 @@ fn untracked_heap_does_not_grow_with_the_graph() {
 }
 
 /// The dictionary looks at the first 4,096 identifiers to choose their kind. Below that
-/// many, a copy of them grew with the graph before any reservation (issue #445): the
-/// slope test fails on a graph with fewer identifiers at each of its sizes.
+/// many, a copy of them would grow with the graph before any reservation: the slope test
+/// fails on a graph with fewer identifiers at each of its sizes.
 #[test]
 fn the_dictionary_holds_no_untracked_heap_while_it_chooses_the_kind() {
     alone(|| {

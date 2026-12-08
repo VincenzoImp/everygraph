@@ -1455,7 +1455,7 @@ fn the_cut_counts_the_in_lists_of_a_directed_graph_with_its_in_adjacency_alone()
 /// counts that room, no less, so that it holds at least the ledger's peak until then.
 /// From the least budget that reaches the cut up, where the room caps the dictionary.
 /// A cap tighter than the room (`digests + 4 × tallies`) fails here; one looser than it
-/// fails `everygraph-memtest`'s `builds`.
+/// fails the planner's build tests (`everygraph-engine`, `tests/planner/builds.rs`).
 #[test]
 fn the_cut_counts_what_the_ledger_held_before_it() {
     /// The first stage of the cut's plan, the dictionary's working set in it, and the
