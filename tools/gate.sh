@@ -239,7 +239,7 @@ s full docs design-colours python3 design/system/tools/lint_colours.py
 s changed gate,test changed if:no_changed_crate locked env EVERYGRAPH_TIER=pr \
   cargo nextest run --locked --no-tests=fail "${changed[@]}"
 s merge test,build nextest locked cargo nextest run --workspace --locked
-s merge test,build test-names python3 tools/check_test_names.py
+s merge test,build test-names locked python3 tools/check_test_names.py
 s merge doctests doctest locked cargo test --workspace --doc --locked
 s merge doctests test-core-nodefault cargo test -p everygraph-core --no-default-features --locked
 s full wasm wasm-core cargo build -p everygraph-core --target wasm32-unknown-unknown --no-default-features --locked

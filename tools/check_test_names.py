@@ -11,8 +11,9 @@ gate, which built them) and checks what these files name:
   oracle/run-ci.sh and .github/workflows/*.yml: a binary of the package;
 - each predicate of a nextest filter (`-E '...'` in those files, `filter` and
   `default-filter` in .config/nextest.toml): `test(...)`, `binary(...)`,
-  `binary_id(...)` and `package(...)`, under `not` too, must match some test; each word
-  of a regular expression that is only words joined by `|` must match one;
+  `binary_id(...)` and `package(...)`, under `not` too, must match some test of the
+  packages its command names with `-p` (of any package without one); each word of a
+  regular expression that is only words joined by `|` must match one;
 - the test targets and test names of tools/check_tsan.py (libtest filters: a part of a
   name), in the binaries it runs.
 
@@ -35,7 +36,7 @@ SCRIPTS = ["tools/gate.sh", "oracle/run-ci.sh"]
 FILTER_ARG = re.compile(r"""-E\s+(?:'([^']*)'|"([^"]*)")""")
 FILTER_TOML = re.compile(r"""^(?:default-)?filter\s*=\s*(?:\"\"\"(.*?)\"\"\"|'([^']*)'|"([^"]*)")""",
                          re.S | re.M)
-PREDICATE = re.compile(r"\b(test|binary_id|binary|package)\(([^)]*)\)")
+PREDICATE = re.compile(r"\b(test|binary_id|binary|package)\(")
 
 
 def tests(listing):
@@ -61,10 +62,22 @@ def matcher(kind, text):
     return lambda s: fnmatch.fnmatchcase(s, text)
 
 
+def parsed(expression):
+    """(kind, argument) of each predicate of a filter, the argument up to its balanced
+    closing parenthesis."""
+    for found in PREDICATE.finditer(expression):
+        depth, start = 1, found.end()
+        for at in range(start, len(expression)):
+            depth += {"(": 1, ")": -1}.get(expression[at], 0)
+            if depth == 0:
+                yield found.group(1), expression[start:at]
+                break
+
+
 def predicates(expression):
     """Each predicate of a filter, split into one per word of a regular expression made
     only of words joined by `|`."""
-    for kind, text in PREDICATE.findall(expression):
+    for kind, text in parsed(expression):
         body = text[1:-1] if text.startswith("/") and text.endswith("/") else None
         if body is not None and "|" in body and re.fullmatch(r"[\w:]+(\|[\w:]+)+", body):
             for word in body.split("|"):
@@ -73,14 +86,19 @@ def predicates(expression):
             yield kind, text
 
 
-def matches(listing, kind, text):
+def matches(listing, kind, text, packages):
     """Whether a predicate matches a test, or for a binary or a package, a binary: one
-    that the default filter leaves out lists no test."""
+    that the default filter leaves out lists no test. Only the tests and binaries of
+    `packages` count, when it names any."""
     match = matcher(kind, text)
     if kind == "test":
-        return any(match(t[3]) for t in tests(listing))
+        return any(match(t[3]) for t in tests(listing) if not packages or t[0] in packages)
     field = {"binary": "binary-name", "binary_id": "binary-id", "package": "package-name"}[kind]
-    return any(match(suite[field]) for suite in listing["rust-suites"].values())
+    return any(
+        match(suite[field])
+        for suite in listing["rust-suites"].values()
+        if not packages or suite["package-name"] in packages
+    )
 
 
 def commands(path):
@@ -88,16 +106,25 @@ def commands(path):
     return (path.read_text(encoding="utf-8").replace("\\\n", " ")).splitlines()
 
 
-def targets(line):
-    """(package, test target) of each `--test NAME` on a command line with a package."""
+def split(line):
     try:
-        words = shlex.split(line, comments=True)
+        return shlex.split(line, comments=True)
     except ValueError:
-        words = line.split()
+        return line.split()
+
+
+def packages(words):
+    """The packages a command line names with `-p`; one that a workflow fills in at run
+    time (`${{ matrix.package }}`) is left out."""
+    return {v for f, v in zip(words, words[1:]) if f in ("-p", "--package") and "$" not in v}
+
+
+def targets(words):
+    """(package, test target) of each `--test NAME` on a command line with a package."""
     package = None
     for flag, value in zip(words, words[1:]):
         if flag in ("-p", "--package"):
-            package = value
+            package = None if "$" in value else value
         elif flag == "--test" and package:
             yield package, value
 
@@ -115,7 +142,7 @@ def tsan_commands():
     spec = importlib.util.spec_from_file_location("check_tsan", ROOT / "tools" / "check_tsan.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return [(c[c.index("--package") + 1], c) for c in module.TESTS]
+    return [(c[c.index("--package") + 1], c, module.filters(c)) for c in module.TESTS]
 
 
 def problems(listing):
@@ -126,23 +153,24 @@ def problems(listing):
     for path in files:
         rel = path.relative_to(ROOT)
         for line in commands(path):
-            for package, target in targets(line):
+            words = split(line)
+            for package, target in targets(words):
                 if f"{package}::{target}" not in binaries:
                     found.append(f"{rel}: no test target {target} in {package}")
-            filters += [(rel, a or b) for a, b in FILTER_ARG.findall(line)]
+            filters += [(rel, a or b, packages(words)) for a, b in FILTER_ARG.findall(line)]
     toml = ROOT / ".config" / "nextest.toml"
     for groups in FILTER_TOML.findall(toml.read_text(encoding="utf-8")):
-        filters.append((toml.relative_to(ROOT), next(g for g in groups if g)))
-    for rel, expression in filters:
+        filters.append((toml.relative_to(ROOT), next(g for g in groups if g), set()))
+    for rel, expression, scope in filters:
         for kind, text in predicates(expression):
-            if not matches(listing, kind, text):
-                found.append(f"{rel}: {kind}({text}) matches no test")
-    for package, command in tsan_commands():
+            if not matches(listing, kind, text, scope):
+                where = f" of {', '.join(sorted(scope))}" if scope else ""
+                found.append(f"{rel}: {kind}({text}) matches no test{where}")
+    for package, command, names in tsan_commands():
         for flag, target in zip(command, command[1:]):
             if flag == "--test" and f"{package}::{target}" not in binaries:
                 found.append(f"tools/check_tsan.py: no test target {target} in {package}")
-        filters = command[command.index("--") + 1:] if "--" in command else []
-        for name in (w for w in filters if not w.startswith("-")):
+        for name in names:
             if not any(name in t for t in selected(listing, package, command)):
                 found.append(f"tools/check_tsan.py: {name} matches no test of {package}")
     return found

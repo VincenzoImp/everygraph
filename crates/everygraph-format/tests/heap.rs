@@ -486,17 +486,22 @@ fn a_parsed_index_of_many_blocks_holds_its_heap_bytes() {
 /// the partial counts at once (2^22 nodes are 64 tasks): the heap they add stays within
 /// what the build reserves for them, [`STATS_HEAP_BYTES`], whatever the node count.
 ///
-/// The reservation also covers each of its terms at its largest, which no graph reaches
-/// at once: the 64 partial counts, each a whole [`DegreeProfile`]; the entries per range
-/// while they grow, the old block and a new one of at most twice [`MAX_RANGES`]; and the
-/// largest section.
+/// The most heap the code can hold, as it holds it, is below the reservation, and every
+/// count measured is below that: while the profile is counted, the 64 partial counts,
+/// each a whole [`DegreeProfile`] with its own entries per range (at most [`MAX_RANGES`]
+/// in all), and the merged entries per range as they grow (the old block and a new one
+/// of at most twice as many); then the merged entries and the largest section. About
+/// 70,656 B on 64-bit targets, 3,728 B below the reservation, which counts a partial
+/// count as the section's fixed part.
 #[test]
 fn the_statistics_add_at_most_their_reservation() {
-    let parts = 64 * size_of::<DegreeProfile>();
-    let ranges = 3 * usize::try_from(MAX_RANGES).unwrap() * size_of::<u64>();
+    let ranges = usize::try_from(MAX_RANGES).unwrap() * size_of::<u64>();
+    let counting = 64 * size_of::<DegreeProfile>() + ranges + 3 * ranges;
+    let writing = ranges + AdjacencyStats::section_bytes(u32::MAX);
+    let most = counting.max(writing);
     assert!(
-        parts + ranges + AdjacencyStats::section_bytes(u32::MAX) <= STATS_HEAP_BYTES,
-        "{STATS_HEAP_BYTES} B below its terms"
+        most <= STATS_HEAP_BYTES,
+        "the statistics can hold {most} B, above their {STATS_HEAP_BYTES} B"
     );
     counted(|| {
         for nodes in [1_000_u32, 70_000, 1 << 22] {
@@ -524,8 +529,8 @@ fn the_statistics_add_at_most_their_reservation() {
             });
             for heap in [heap, counted] {
                 assert!(
-                    heap <= widen(STATS_HEAP_BYTES) + NOISE,
-                    "{nodes} nodes: {heap} bytes above {STATS_HEAP_BYTES}"
+                    heap <= widen(most) + NOISE,
+                    "{nodes} nodes: {heap} bytes above the {most} B the code can hold"
                 );
             }
         }

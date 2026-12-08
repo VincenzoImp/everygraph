@@ -68,6 +68,24 @@ CANARY = [
 RACE = "WARNING: ThreadSanitizer: data race"
 
 
+# The options of a test binary that take a value as the next word.
+VALUED = {"--test-threads", "--skip", "--format", "--logfile", "--color", "--shuffle-seed", "-Z"}
+
+
+def filters(command):
+    """The test name filters that a command passes to its test binaries, after `--`."""
+    words = command[command.index("--") + 1:] if "--" in command else []
+    out, value = [], False
+    for word in words:
+        if value:
+            value = False
+        elif word.startswith("-"):
+            value = word in VALUED
+        else:
+            out.append(word)
+    return out
+
+
 def run(command):
     print(f"$ RUSTFLAGS={ENV['RUSTFLAGS']} RAYON_NUM_THREADS={ENV['RAYON_NUM_THREADS']} "
           + " ".join(command), flush=True)
@@ -83,10 +101,9 @@ def main():
         status, output = run(tests)
         races = output.count(RACE)
         # A filter that names no test would pass with nothing run.
-        words = tests[tests.index("--") + 1:] if "--" in tests else []
-        filters = [w for w in words if not w.startswith("-")]
+        unmatched = filters(tests)
         ran = re.findall(r"^test (\S+) \.\.\. ", output, re.M)
-        unmatched = [f for f in filters if not any(f in name for name in ran)]
+        unmatched = [f for f in unmatched if not any(f in name for name in ran)]
         if unmatched:
             failed = True
             print(f"FAILED: no test of {package} ran for {', '.join(unmatched)}")
