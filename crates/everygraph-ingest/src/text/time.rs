@@ -170,7 +170,8 @@ mod tests {
 
     /// Fields with a known reading: numbers in each unit, with digits beyond a
     /// microsecond dropped, the ends of the range, and ISO forms the property below
-    /// does not write (a leap second, a comma, seven digits, an offset of hours only).
+    /// does not write (a leap second, a comma, seven digits, an offset of hours only),
+    /// and the last days of short months.
     #[test]
     fn a_field_reads_as_its_microseconds_or_its_problem() {
         let iso = 1_709_377_475 * S;
@@ -201,6 +202,9 @@ mod tests {
             ("2024-03-02t11:04:35z", Ms, Ok(iso)),
             ("2016-12-31T23:59:60Z", Sec, Ok(1_483_228_800 * S)),
             ("0000-03-01", Sec, Ok(-62_162_035_200 * S)),
+            ("2000-02-29", Sec, Ok(951_782_400 * S)),
+            ("2024-02-29", Sec, Ok(1_709_164_800 * S)),
+            ("2024-04-30", Sec, Ok(1_714_435_200 * S)),
         ] {
             assert_eq!(parse(text.as_bytes(), unit), expected, "{text}");
         }
@@ -219,6 +223,7 @@ mod tests {
             "2024-03-02T11:04:35+24",
             "2024-03-02T11:04:35+01:00:",
             "1900-02-29",
+            "2001-02-29",
             "2024-3-02",
             "2024/03/02",
             "2024-03-02T",
@@ -240,31 +245,27 @@ mod tests {
         }
     }
 
+    fn leap(year: i64) -> bool {
+        year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    }
+
+    /// The days of each month of `year`: a source of truth apart from
+    /// [`days_in_month`].
+    fn month_days(year: i64) -> [i64; 12] {
+        let february = if leap(year) { 29 } else { 28 };
+        [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    }
+
     /// Days from 1970-01-01, counted a year and a month at a time: a source of truth
     /// apart from [`days_from_civil`].
     fn days_counted(year: i64, month: i64, day: i64) -> i64 {
-        let leap = |y: i64| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
         let year_days = |y: i64| if leap(y) { 366 } else { 365 };
-        let month_days = [
-            31,
-            if leap(year) { 29 } else { 28 },
-            31,
-            30,
-            31,
-            30,
-            31,
-            31,
-            30,
-            31,
-            30,
-            31,
-        ];
         let years: i64 = if year >= 1970 {
             (1970..year).map(year_days).sum()
         } else {
             -(year..1970).map(year_days).sum::<i64>()
         };
-        let months: i64 = month_days[..usize::try_from(month - 1).unwrap()]
+        let months: i64 = month_days(year)[..usize::try_from(month - 1).unwrap()]
             .iter()
             .sum();
         years + months + day - 1
@@ -277,14 +278,15 @@ mod tests {
         /// is the microseconds since the epoch that a count of the days gives.
         #[test]
         fn an_iso_time_is_the_microseconds_a_count_of_the_days_gives(
-            year in 0_i64..=9999,
-            month in 1_i64..=12,
-            day in 1_i64..=31,
+            // Century years and the ends of months half the time: the leap rules.
+            year in prop_oneof![0_i64..=9999, (0_i64..100).prop_map(|c| c * 100)],
+            month in prop_oneof![1_i64..=12, Just(2)],
+            day in prop_oneof![1_i64..=31, 28_i64..=31],
             time in (0_i64..24, 0_i64..60, 0_i64..60, 0_i64..S),
             offset in (any::<bool>(), 0_i64..=23, 0_i64..60),
             form in 0_u8..6,
         ) {
-            let day = day.min(days_in_month(year, month));
+            let day = day.min(month_days(year)[usize::try_from(month - 1).unwrap()]);
             let (hour, minute, second, micros) = time;
             let (west, hours, minutes) = offset;
             let (sign, east) = if west { ('-', -1) } else { ('+', 1) };
