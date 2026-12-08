@@ -5,7 +5,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{NodeId, Reservation, par};
+use everygraph_core::{NodeId, Reservation, par, usize_of};
 
 use super::decode::{Batch, Done, Ends, Job, SLACK, grow, grow_held, to_usize};
 use super::index::AdjacencyIndex;
@@ -147,7 +147,7 @@ impl<'a> Adjacency<'a> {
         held: &mut Reservation,
     ) -> Result<&'b [u32], ListError> {
         let d = self.index.degree(v);
-        let d = usize::try_from(d).expect("usize has at least 32 bits");
+        let d = usize_of(d);
         let k = self.prefix(v, d, d, buf, held)?;
         Ok(&buf[..k])
     }

@@ -6,6 +6,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 
+use everygraph_core::index;
 use everygraph_core::le::{u32_at, u64_at};
 
 use super::FormatError;
@@ -137,7 +138,7 @@ impl<'a> AdjacencyEvents<'a> {
     /// If `entry` is not below [`entries`](Self::entries).
     pub fn event_range(&self, entry: u64) -> Result<Range<u64>, FormatError> {
         assert!(entry < self.entries, "entry {entry} of {}", self.entries);
-        let at = usize::try_from(entry).expect("checked against an in-memory sequence");
+        let at = index(entry);
         let (start, end) = self.sequence()?.get_pair(at);
         Ok(start..end)
     }
@@ -165,7 +166,7 @@ impl<'a> AdjacencyEvents<'a> {
         entry: u64,
     ) -> Result<impl Iterator<Item = u64> + '_, FormatError> {
         assert!(entry <= self.entries, "entry {entry} of {}", self.entries);
-        let at = usize::try_from(entry).expect("checked against an in-memory sequence");
+        let at = index(entry);
         let mut offsets = self.sequence()?.iter_from(at);
         let mut previous = offsets.next().unwrap_or(0);
         Ok(offsets.map(move |x| {

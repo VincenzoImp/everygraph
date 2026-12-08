@@ -3,6 +3,7 @@
 //! The whole-file check (§ 2.4): every tile and every chunk, the rules of the arrays
 //! (§ 5.3), what ties tiles to the arrays and to each other (§ 3.6), and the census.
 
+use everygraph_core::rng::mix64;
 use everygraph_core::{ByteSource, Memory, NodeArray, usize_of};
 
 use super::census::{Census, CensusReport};
@@ -380,10 +381,7 @@ impl<S: ByteSource> MapReader<S> {
 
 /// `SplitMix64`'s finalizer of `x` under the key `k`.
 fn mix(x: u64, k: u64) -> u64 {
-    let mut z = x ^ k.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+    mix64(x ^ k.wrapping_mul(0x9E37_79B9_7F4A_7C15))
 }
 
 /// The metadata rules of § 2.2.

@@ -16,7 +16,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::{
-    ByteSource, Memory, MemoryError, MemoryKind, Reservation, SegColumns, SegVec, par, widen,
+    ByteSource, Memory, MemoryError, MemoryKind, Reservation, SegColumns, SegVec, index, par, widen,
 };
 
 use super::columns::Item;
@@ -63,7 +63,7 @@ impl<W: Write> Spills<W> {
         let files = (0..rounds)
             .map(|_| {
                 let file = scratch.create("bucket spill")?;
-                let capacity = usize::try_from(SPILL_BUFFER).expect("64 KiB");
+                let capacity = index(SPILL_BUFFER);
                 Ok(Mutex::new(BufWriter::with_capacity(capacity, file)))
             })
             .collect::<io::Result<_>>()?;
@@ -333,8 +333,7 @@ impl<'s, R: ByteSource> Chunked<'s, R> {
             self.buf.copy_within(self.start.., 0);
             self.buf.truncate(kept);
             self.start = 0;
-            let more =
-                usize::try_from(left.min(widen(READ_BUFFER - self.buf.len()))).expect("small");
+            let more = index(left.min(widen(READ_BUFFER - self.buf.len())));
             let old = self.buf.len();
             self.buf.resize(old + more, 0);
             self.source

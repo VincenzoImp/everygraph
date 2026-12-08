@@ -5,7 +5,7 @@
 //! of the prefix it shares with the one before and the rest), with the id of each key.
 //! Built from the key store on first use; held in memory.
 
-use everygraph_core::{ByteSource, MemoryAccountant, NodeId, widen};
+use everygraph_core::{ByteSource, MemoryAccountant, NodeId, usize_of, widen};
 
 use super::DictionaryError;
 use super::dict::Dictionary;
@@ -61,7 +61,7 @@ enum Piece<'k> {
 }
 
 fn var_len(x: u64) -> usize {
-    usize::try_from(x.max(1).ilog2() / 7 + 1).expect("at most 10")
+    usize_of(x.max(1).ilog2() / 7 + 1)
 }
 
 /// Front-codes `keys` (sorted) in blocks of [`BLOCK`]: calls `put(starts_a_block, piece)`

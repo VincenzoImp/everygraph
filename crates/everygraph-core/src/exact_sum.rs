@@ -62,7 +62,6 @@ impl ExactSum {
     }
 
     /// Adds `x`.
-    #[expect(clippy::missing_panics_doc, reason = "every conversion is in range")]
     pub fn add(&mut self, x: f64) {
         if !x.is_finite() {
             if x.is_nan() {
@@ -85,7 +84,7 @@ impl ExactSum {
         if mantissa == 0 {
             return;
         }
-        let index = usize::try_from(position / u64::from(DIGIT_BITS)).expect("below 64");
+        let index = crate::index(position / u64::from(DIGIT_BITS));
         let shifted = u128::from(mantissa) << (position % u64::from(DIGIT_BITS));
         let negative = bits >> 63 == 1;
         for (k, digit) in self.digits[index..index + 3].iter_mut().enumerate() {
