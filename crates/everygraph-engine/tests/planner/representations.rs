@@ -321,6 +321,35 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     };
     assert_eq!(read(&g), both);
     assert!(got.is_ok() && step(&plan, "merge both directions into memory").is_some());
+    // The kernel on the merged lists is planned as on an undirected graph of the
+    // projection's bound: both lists, every entry twice, at most 3 bytes a node more.
+    let inn = g.inn.unwrap();
+    let union = GraphFacts {
+        entries: 2 * g.entries,
+        data_bytes: g.data_bytes + inn.data_bytes + 3 * u64::from(g.nodes),
+        max_degree: g.max_degree + inn.max_degree,
+        directed: false,
+        inn: None,
+        in_size: None,
+        ..g.clone()
+    };
+    let kernel = |graph: &GraphFacts| {
+        let plan = planner::plan(&kcore(), graph, &machine(), &request(PLENTY, one)).unwrap();
+        let last = plan.stages().last().unwrap().holders.clone();
+        let apart = ["graph indexes", "memory outside the ledger"];
+        let mut held: Vec<(&str, Option<u64>)> = last
+            .iter()
+            .filter(|h| !apart.contains(&h.name))
+            .map(|h| (h.name, h.most))
+            .collect();
+        held.sort_unstable();
+        held
+    };
+    let (merged, plain) = (kernel(&g), kernel(&union));
+    assert!(!plain.is_empty());
+    for h in &plain {
+        assert!(merged.contains(h), "{h:?} of {plain:?} in {merged:?}");
+    }
     let strong = strong();
     let plan = planner::plan(&strong, &s.graph(), &machine(), &request(10, one)).unwrap();
     assert!(!plan.bounded());
