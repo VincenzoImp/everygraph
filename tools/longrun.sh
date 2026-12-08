@@ -172,9 +172,11 @@ case ${1:-} in
         { echo "$(date +%FT%T) $commit $line: empty no long lock exit=75 wall=0s" >>"$results"; continue; }
       t0=$SECONDS status=0
       mark=$dir/tmp/start; touch "$mark"
+      # SIGINT back to its default: a runner started in the background ignores it, and the
+      # Python package's Ctrl-C tests then fail.
       (EVERYGRAPH_LOCK_HELD=long systemd-run --user --scope -q \
         -p MemoryMax="${EVERYGRAPH_LONGRUN_MEMORY:-24G}" -p MemorySwapMax=0 \
-        timeout -k 60 "${EVERYGRAPH_LONGRUN_TIMEOUT:-43200}" "$root/tools/longrun.sh" job "$wt" "${words[@]}") \
+        env --default-signal=INT timeout -k 60 "${EVERYGRAPH_LONGRUN_TIMEOUT:-43200}" "$root/tools/longrun.sh" job "$wt" "${words[@]}") \
         8>&- 9>&- </dev/null >"$log" 2>&1 || status=$?
       [ "$host_lock_taken" = 0 ] || exec 8>&-
       if [ "${words[0]}" = fuzz ]; then

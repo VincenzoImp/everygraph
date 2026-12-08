@@ -13,7 +13,8 @@
 #   tools/test_gate.sh
 set -euo pipefail
 # This test may run inside a gate step; its gates take their own lock file and logs.
-unset EVERYGRAPH_LOCK_HELD EVERYGRAPH_HOST_CLASS EVERYGRAPH_GATE_LOG EVERYGRAPH_GATE_LOGS
+# The host lock is off under CI; these tests check it everywhere.
+unset CI EVERYGRAPH_LOCK_HELD EVERYGRAPH_HOST_CLASS EVERYGRAPH_GATE_LOG EVERYGRAPH_GATE_LOGS
 src=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-gate.XXXXXX")
 pids=()
@@ -106,7 +107,7 @@ touch "$tmp/release-m" "$tmp/release-f"
 wait "${pids[@]}"; pids=()
 expect "both end, the gate green" "end f,end m gate: green full" \
   "$(grep end "$tmp/steps" | sort | paste -sd,) $(cat "$tmp/out-f")"
-if [ "${CI:-}" != true ] && [ "$(lscpu -p=CORE | grep -v '^#' | sort -u | wc -l)" -gt 1 ]; then
+if [ "$(lscpu -p=CORE | grep -v '^#' | sort -u | wc -l)" -gt 1 ]; then
   . "$src/tools/host_lock.sh"
   cpus() { taskset -c "$1" sh -c 'taskset -pc $$' | sed 's/.*: //'; }
   expect "the gate runs on the class gate's half, the mutants on the class long's" \
