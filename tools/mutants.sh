@@ -8,6 +8,9 @@
 #                                          target/mutants/pr.diff; print its mutant count
 #   tools/mutants.sh pr SHARD              test the mutants of that diff (SHARD is k/n)
 #   tools/mutants.sh crate PACKAGE [SHARD] test every mutant of PACKAGE (milestone audit)
+#   tools/mutants.sh file PACKAGE FILE...  test the mutants of FILE (a glob relative to the
+#                                          repository) with PACKAGE's tests: a check that a
+#                                          rewritten test still kills its file's mutants
 #   tools/mutants.sh report [TITLE]        Markdown summary of the last run, for a PR
 #
 # Each run tests only the mutated crate's own tests. Under CI (CI=true) it mutates the
@@ -85,6 +88,12 @@ case "$mode" in
     crate)
         [ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: tools/mutants.sh crate PACKAGE [k/n]" >&2; exit 2; }
         mutants --package "$2" ${3:+--shard "$3"}
+        ;;
+    file)
+        [ $# -ge 3 ] || { echo "usage: tools/mutants.sh file PACKAGE FILE..." >&2; exit 2; }
+        package=$2; shift 2
+        files=(); for f in "$@"; do files+=(--file "$f"); done
+        mutants --package "$package" "${files[@]}"
         ;;
     report)
         title="${2:-cargo-mutants}"

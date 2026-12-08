@@ -17,6 +17,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 - In Python the chunk boundaries are where the engine asks Python whether a signal arrived (C-6).
 
 **Acceptance criteria**
+- [ ] A test stops `run` while its result is kept and sees the stop block (PR #811 handles it, checked by hand; a signal sent on the phase line can arrive after printing starts, so no reliable test yet: a test-only pause or a slow keep)
 - [ ] Every registry entry's phases emit `running` events with `done` in their own unit between the phase's start and its end; writing and checking phases too (G-21; a sequence check over recorded streams of every entry).
 - [ ] A stop is checked at chunk boundaries in every kernel, Leiden and the map phases: an instrumented run counts the work between two checks and it never exceeds C-4's bounds (the C-4 test of § 8).
 - [ ] The properties of G-5 to G-9 hold on recorded streams (percentages never fall, never 100 before the final event, no time left before G-7's thresholds or with no total), and the renderer's redraws follow G-10 under a fake clock.
