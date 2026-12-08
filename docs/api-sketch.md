@@ -157,7 +157,7 @@ The plan is printed before the work starts, and nothing is asked
 ```text
 transfers.parquet · 38.2 GB · 1,830,402,118 rows
 
-  ids       hex addresses (20 bytes) · ~212.4 M distinct
+  ids       hex addresses (20 bytes) · ~212 M distinct
   edges     directed · duplicates kept as events · self-loops dropped
   columns   value → weight · block_time → time · ignored: gas, nonce, input
 

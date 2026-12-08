@@ -42,7 +42,7 @@
 # Run (about 25 minutes, an estimate: 90 orkut and roadnet-ca cases of a few seconds
 # each, plus the Friendster store, encoded once under {work}/stores in about 5 minutes
 # and 16 GiB):
-#   everygraph-bench run kernels --official --data /home/tux/graphlab/data
+#   everygraph-bench run kernels --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "kernels"

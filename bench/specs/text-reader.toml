@@ -16,7 +16,7 @@
 # by ruzstd, and pzstd's frames are decoded in parallel.
 #
 # Run (about 3 minutes, plus a release build and about 30 s of preparation the first
-# time): everygraph-bench run text-reader --official --data /home/tux/graphlab/data
+# time): everygraph-bench run text-reader --official --data "$EVERYGRAPH_DATA"
 
 schema = 1
 name = "text-reader"

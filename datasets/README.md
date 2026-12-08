@@ -512,7 +512,7 @@ Orkut friendship network with ground-truth communities (SNAP com-Orkut)
 - **Licence / terms:** No licence stated by SNAP. SNAP asks that the dataset be cited.
 - **Use:** local only
 - **Cite:** J. Yang and J. Leskovec. Defining and Evaluating Network Communities based on Ground-truth. ICDM, 2012.
-- **Notes:** SHA-256 computed from the lab's copy (/home/tux/graphlab/data/raw, downloaded 2026-11-24), whose size equals the server's Content-Length; SNAP publishes no checksum to compare with.
+- **Notes:** SHA-256 computed from the lab's copy ($EVERYGRAPH_DATA/raw, downloaded 2026-11-24), whose size equals the server's Content-Length; SNAP publishes no checksum to compare with.
 - **Not verified:** licence
 - **File:** [`com-orkut.ungraph.txt.gz`](https://snap.stanford.edu/data/bigdata/communities/com-orkut.ungraph.txt.gz), 447251958 bytes, SHA-256 `f73e33fb685f411a10c952f2ba3ea788380b91a17bc636e38da1a23f6c6b2bc6`
 
@@ -526,7 +526,7 @@ Friendster friendship network with ground-truth communities (SNAP com-Friendster
 - **Licence / terms:** No licence stated by SNAP. SNAP asks that the dataset be cited.
 - **Use:** local only
 - **Cite:** J. Yang and J. Leskovec. Defining and Evaluating Network Communities based on Ground-truth. ICDM, 2012.
-- **Notes:** 9.4 GB compressed; at SNAP's ~0.7 MB/s per connection a single stream takes hours. SHA-256 computed from the lab's copy (/home/tux/graphlab/data/raw, downloaded 2026-11-24), whose size equals the server's Content-Length; it was not downloaded again, and SNAP publishes no checksum to compare with.
+- **Notes:** 9.4 GB compressed; at SNAP's ~0.7 MB/s per connection a single stream takes hours. SHA-256 computed from the lab's copy ($EVERYGRAPH_DATA/raw, downloaded 2026-11-24), whose size equals the server's Content-Length; it was not downloaded again, and SNAP publishes no checksum to compare with.
 - **Not verified:** licence
 - **File:** [`com-friendster.ungraph.txt.gz`](https://snap.stanford.edu/data/bigdata/communities/com-friendster.ungraph.txt.gz), 9371322431 bytes, SHA-256 `2efc60acf958220467b0bfc4ffcd2be9f46804dbfd9899e9796204d0ee41a5c6`
 
@@ -540,7 +540,7 @@ Twitter follower graph, 2010 crawl (LAW twitter-2010)
 - **Licence / terms:** No licence stated by LAW. LAW asks to acknowledge WebGraph and LLP when publishing results; the crawl is by Kwak et al.
 - **Use:** local only
 - **Cite:** H. Kwak, C. Lee, H. Park, S. Moon. What is Twitter, a social network or a news media? WWW 2010. Plus WebGraph (Boldi, Vigna, WWW 2004) and LLP (Boldi, Rosa, Santini, Vigna, WWW 2011).
-- **Notes:** Reading it needs the optional webgraph feature (issue #42). SHA-256 computed from the lab's copy (/home/tux/graphlab/data/raw); its MD5 equals the one LAW publishes in twitter-2010.md5sums, for both files. The direction of an arc (follower to followed or the reverse) is as described by LAW; not checked here.
+- **Notes:** Reading it needs the optional webgraph feature (issue #42). SHA-256 computed from the lab's copy ($EVERYGRAPH_DATA/raw); its MD5 equals the one LAW publishes in twitter-2010.md5sums, for both files. The direction of an arc (follower to followed or the reverse) is as described by LAW; not checked here.
 - **Not verified:** licence
 - **File:** [`twitter-2010.graph`](http://data.law.di.unimi.it/webdata/twitter-2010/twitter-2010.graph), 2591013817 bytes, SHA-256 `e29ef53ba00f9dd441e142454745f4bb1c4274d19815b2983b5d7e640f9e58bb`
 - **File:** [`twitter-2010.properties`](http://data.law.di.unimi.it/webdata/twitter-2010/twitter-2010.properties), 1272 bytes, SHA-256 `79fa8752cc95cc1e9ae7aec455c0076d490d5e9f9b883262fa7d357e0076543c`
