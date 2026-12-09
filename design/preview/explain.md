@@ -947,7 +947,7 @@ so 14 columns are left for it. Rows from the plans above:
   1  keep per-node state                memory  1.6 MB
   2  merge both directions into memory  memory  2.8 MB
      once, kept for later calls
-  3  peel cores                         memory  1.2 MB  2 passes
+  3  peel cores                         memory  1.2 MB  a peel round at a time
   4  write the result                   disk         —
 ```
 
