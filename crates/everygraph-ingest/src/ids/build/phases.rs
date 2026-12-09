@@ -140,6 +140,19 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         }
     }
 
+    /// The runs that the workers spilled, counted from their indexes in the scratch.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn spilled_runs(&self) -> Result<u64, DictionaryError> {
+        let mut runs = 0;
+        for worker in &self.runs {
+            worker.for_each_span(0, 0, |_, _| {
+                runs += 1;
+                Ok(())
+            })?;
+        }
+        Ok(runs)
+    }
+
     /// Builds the dictionary.
     ///
     /// # Errors

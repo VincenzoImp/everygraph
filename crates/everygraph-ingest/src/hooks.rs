@@ -11,7 +11,7 @@ use everygraph_core::{ByteSink, ByteSource, Memory};
 use everygraph_format::adjacency::AdjacencyIndex;
 
 use crate::build::{self, BuildError, BuildOptions, Progress, Unfinished};
-use crate::ids::Scratch;
+use crate::ids::{DictionaryError, Distinct, Scratch};
 use crate::parquet::ParquetReader;
 use crate::text::{BlockBuffers, TextError, TextOptions, TextReader};
 
@@ -113,6 +113,16 @@ pub fn parquet_with_step<S: ByteSource + Send + Sync + 'static>(
     step: usize,
 ) -> ParquetReader<S> {
     reader.with_step(step)
+}
+
+/// The runs that the workers of the distinct-key pass spilled before `distinct`: one each
+/// time a table reached its share of the budget, and one for what each held at the end.
+///
+/// # Errors
+///
+/// A run's index could not be read back.
+pub fn spilled_runs<Sc: Scratch>(distinct: &Distinct<'_, Sc>) -> Result<u64, DictionaryError> {
+    distinct.spilled_runs()
 }
 
 /// The halves of the hash a dictionary gives a normalized key with seed `seed`:

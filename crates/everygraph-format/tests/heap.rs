@@ -435,8 +435,7 @@ fn the_digests_hold_a_hub_list_in_their_reservation() {
 /// byte beyond the ledger, on shapes whose blocks, select samples and padding each take
 /// their largest share of the bound (lists of more than half a block, each a block of
 /// its own; full blocks; nodes without an edge, blocks of 2^16 nodes; one list; mixed
-/// degrees). And the bound is not loose: on 64-bit targets, where a select sample takes
-/// the 8 bytes it counts, the peak is within 1/64 of it and 512 B.
+/// degrees). And the bound is not loose: the peak is within 1/64 of it and 512 B.
 #[test]
 fn an_index_built_holds_no_more_than_its_bound() {
     const FULL: u32 = 1 << 16;
@@ -473,12 +472,10 @@ fn an_index_built_holds_no_more_than_its_bound() {
                 .map(|v| u64::from(degree(v).div_ceil(4) + degree(v)))
                 .sum();
             let bound = index_bytes_bound(u64::from(lists), entries, data).unwrap();
-            if cfg!(target_pointer_width = "64") {
-                assert!(
-                    bound <= peak + peak / 64 + 512,
-                    "{shape}: a bound of {bound} B for a peak of {peak} B"
-                );
-            }
+            assert!(
+                bound <= peak + peak / 64 + 512,
+                "{shape}: a bound of {bound} B for a peak of {peak} B"
+            );
         }
         beyond
     });

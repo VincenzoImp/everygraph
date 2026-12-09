@@ -196,9 +196,62 @@ read equals scratch written in B; in A every file is read at least once.
 
 Consequences: `ids/` is kept (6,447 source lines before, 6,448 after). Its 1 GiB caps now
 follow the segment rule of ADR 0002 (same pull request): the prefix index takes
-more than 2^26 keys, and reserves exactly what it holds (83 M text keys built and searched
-under a 4 GiB budget: heap peak 4.16 GB; the index alone reserved 3.06 GB and allocated 9 bytes more, its key buffer). The per-worker tables' scratch goes to
-`x-scale-01-ingest-at-scale`.
+more than 2^26 keys (83 M text keys built and searched under a 4 GiB budget: heap peak
+4.16 GB). What the index reserves is in the amendment of 2026-12-09, below. The
+per-worker tables' scratch goes to `x-scale-01-ingest-at-scale`.
+
+## Amendment (2026-12-09, #836): the prefix index as built, and the key buffers of a check and of a renumbering
+
+The decision stands: an optional front-coded index gives prefix search. This amendment
+states the index as it is built, and how the dictionary follows ADR 0035, decision 1 (a
+buffer is reserved when it grows with the keys or the threads), outside its build.
+
+**The prefix index.** It serves the kinds whose keys are stored as they are: text,
+bytes and fixed-size binary. The first prefix search builds it from the key store; it
+then stays in memory, inside the budget of the dictionary. The build reserves each part
+before it allocates it, at its exact size:
+
+- First the working set: every key, read straight into one buffer of the size that the
+  sections give, and 16 bytes per key for the sort. There is no buffer for one key and
+  no buffer that grows by doubling. Keys longer than their sections say are refused as
+  corrupt.
+- Then what stays: the keys in sorted order, front-coded in blocks of 16, with 8 bytes
+  per block and 4 bytes per key (its id). The working set is given back once these are
+  built.
+
+A search reads the front-coded keys in place and decodes none. Each array is one
+allocation, so the segment rule of ADR 0002 limits the index on 32-bit targets only
+(1 GiB of keys, 67 million keys).
+
+**A check and a renumbering.** `Dictionary::verify` (`everygraph verify --deep`) reads
+each key into a buffer with room for the longest key of the kind (64 KiB for text and
+bytes), one buffer for each thread that checks, reserved while that thread checks.
+`Dictionary::renumber` counts the longest key or record in its staging reservation, and
+writes each record through the reserved write buffer of its range: it holds no second
+buffer per range. Both buffers are allocated once at their full size. A buffer that
+grows with its keys can hold twice what is reserved for it.
+
+**The runs of the distinct-key pass.** A worker appends every run it spills to one
+scratch file, and the index of each run is in that file. The pass holds nothing in
+memory for a run.
+
+Evidence (exploratory, the counting allocator of `crates/everygraph-ingest/tests/heap_peak.rs`,
+pull request 877):
+
+- The heap peak of the index's build equals its reservation to the byte: 7,085,803 B on
+  short text keys, 22,737,299 B on URL-like keys and 14,153,483 B on 20-byte binary
+  keys, each on 450,000 draws from 300,000 keys
+  (`the_prefix_index_reserves_what_it_holds`).
+- A build, a prefix search, a look-up of every key, a check, a renumbering and a check
+  of its result hold less than 12 KB beyond the ledger in any phase (11,578 B at the
+  most in three runs), on nine sets of keys, among them 1.1 M short keys and keys of up
+  to 64 KiB (`every_reservation_of_a_dictionary_covers_its_heap`; its bound is 32 KiB).
+- One worker that reads the same keys holds the same heap beyond the ledger when it
+  spills 24 runs and when it spills 192
+  (`the_distinct_key_pass_holds_the_same_heap_however_many_runs_it_spills`).
+
+Not measured again: the 83 M keys of 2026-12-05 (the ignored test
+`a_dictionary_above_2_26_keys_builds_and_searches_by_prefix`).
 
 ## Rules for files built by appends (2026-11-25, ADR 0028; for #111, not built in 0.1)
 

@@ -82,7 +82,12 @@ fn check_all<S: ByteSource>(source: S, memory: &Memory) -> Result<Checked, Build
         )
         .into());
     }
-    let dictionary = Dictionary::open(memory.accountant(), |name| file.section(name).ok())?;
+    let dictionary = Dictionary::open(memory.accountant(), |name| file.section(name).ok())
+        .map_err(|e| match e {
+            // The sections are the file's, not the scratch's.
+            DictionaryError::Read(e) => ContainerError::Read(e).into(),
+            e => BuildError::from(e),
+        })?;
     if dictionary.len() != nodes {
         return Err(
             DictionaryError::Corrupt("the dictionary and the adjacency differ in nodes").into(),

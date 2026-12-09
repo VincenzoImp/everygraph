@@ -642,31 +642,46 @@ proptest! {
     }
 }
 
-/// No figure saturates at 2^32 − 1 nodes and 2^40 entries: each plan's least, peak and
-/// high are far below 2^64, and above those of a graph of half the counts.
+/// Checks that no figure of a plan on `large` saturates: each plan's least, peak and
+/// high are far below 2^64, and above those of `half`, a graph of half the counts.
+fn no_figure_saturates(large: &GraphFacts, half: &GraphFacts) {
+    for op in operations(u32::MAX) {
+        let plan = |g: &GraphFacts| {
+            planner::plan(&op, g, &machine(), &request(1, Force::default())).unwrap()
+        };
+        let (p, q) = (plan(large), plan(half));
+        let directed = large.directed;
+        let what = format!("{} {:?} directed {directed}", op.name(), op.parameters());
+        assert_eq!(p.bounded(), q.bounded(), "{what}");
+        let highs = p.high_bytes().zip(q.high_bytes());
+        let pairs = [
+            (p.least_bytes(), q.least_bytes()),
+            (p.peak_bytes(), q.peak_bytes()),
+        ];
+        for (a, b) in pairs.into_iter().chain(highs) {
+            assert!(a < 1 << 60 && a > b, "{what}: {a} against {b}");
+        }
+    }
+}
+
+/// No figure saturates at 2^32 − 1 nodes and 2^40 entries.
 #[test]
 fn plans_do_not_saturate_at_the_largest_counts() {
     for directed in [false, true] {
         let large = counted_graph(u32::MAX, 1 << 40, u32::MAX, directed, true);
         let half = counted_graph(u32::MAX / 2, 1 << 39, u32::MAX / 2, directed, true);
-        for op in operations(u32::MAX) {
-            let plan = |g: &GraphFacts| {
-                planner::plan(&op, g, &machine(), &request(1, Force::default())).unwrap()
-            };
-            let (p, q) = (plan(&large), plan(&half));
-            if p.refusal().is_some_and(|r| r.error == "Unsupported") {
-                continue;
-            }
-            let what = format!("{} {:?} directed {directed}", op.name(), op.parameters());
-            assert_eq!(p.bounded(), q.bounded(), "{what}");
-            let highs = p.high_bytes().zip(q.high_bytes());
-            let pairs = [
-                (p.least_bytes(), q.least_bytes()),
-                (p.peak_bytes(), q.peak_bytes()),
-            ];
-            for (a, b) in pairs.into_iter().chain(highs) {
-                assert!(a < 1 << 60 && a > b, "{what}: {a} against {b}");
-            }
-        }
+        no_figure_saturates(&large, &half);
+    }
+}
+
+/// A plan counts sizes, the same on every target: no figure saturates where the index
+/// of the in-lists to build has a sequence part of 2^32 bits, more than a 32-bit target
+/// addresses (2^29 − 1 nodes and 2^35 entries, their records 2^8 bytes a node).
+#[test]
+fn plans_count_an_index_too_long_for_a_32_bit_target() {
+    for directed in [false, true] {
+        let large = counted_graph((1 << 29) - 1, 1 << 35, 1 << 20, directed, false);
+        let half = counted_graph((1 << 28) - 1, 1 << 34, 1 << 19, directed, false);
+        no_figure_saturates(&large, &half);
     }
 }
