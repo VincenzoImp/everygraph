@@ -55,11 +55,11 @@ pub struct WccOptions {
 }
 
 impl Default for WccOptions {
-    /// Symmetric lists, sampled.
+    /// Symmetric lists, each read once.
     fn default() -> Self {
         Self {
             symmetric: true,
-            sample: true,
+            sample: false,
         }
     }
 }

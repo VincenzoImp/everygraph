@@ -95,10 +95,10 @@ pub(crate) static DIRECTED: Entry = Entry::new(
 /// forward list (8), and a forward list holds at most `√Σ d` nodes, each of degree `d`
 /// at least its length (`Σ d` being the entries, or twice the entries on a directed
 /// graph, whose rank adds in- and out-degrees); undirected, no more than the longest
-/// list. Besides: 12 bytes per reduction block, the starts and ends of the scans' chunks
-/// and later the block starts of the forward lists' plan, and 16 per [`GRAIN`] nodes for
-/// the partial sums. The count phase needs at least the forward offsets, the node of each
-/// rank and the counters.
+/// list. Besides: 8 bytes per reduction block, the ends of the scans' chunks and later
+/// the block starts of the forward lists' plan, and 16 per [`GRAIN`] nodes for the
+/// partial sums. The count phase needs at least the forward
+/// offsets, the node of each rank and the counters.
 fn work(c: &Counts, per_entry: u64) -> Work {
     let longest = if c.directed {
         (2 * c.entries).isqrt()
@@ -106,7 +106,7 @@ fn work(c: &Counts, per_entry: u64) -> Work {
         c.entries.isqrt().min(c.max_degree.into())
     };
     let sums = u64::from(c.nodes).div_ceil(GRAIN.get() as u64) * 16;
-    let chunks = (u64::from(blocks(c.nodes)) + 1) * 12;
+    let chunks = (u64::from(blocks(c.nodes)) + 1) * 8;
     Work {
         step: "count triangles",
         holders: vec![

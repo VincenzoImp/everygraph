@@ -201,7 +201,10 @@ fn components_read_one_pass_and_the_small_components() {
     let load = |cells: NodeArray<AtomicU32>| -> Vec<u32> {
         cells.iter().map(|a| a.load(Relaxed)).collect()
     };
-    let options = WccOptions::default();
+    let options = WccOptions {
+        symmetric: true,
+        sample: true,
+    };
     let heap = Compressed::new(Adjacency::new(&index, &encoded.data).unwrap());
     let expected = EdgeMap::with(&heap, &memory, Settings::default(), |plan| {
         load(wcc(&plan, &memory, options).unwrap())
@@ -280,7 +283,10 @@ fn each_pass_reads_the_same_bytes_in_every_read_mode() {
 fn a_stream_of_bytes_in_memory_reads_nothing() {
     let (encoded, index) = encoded(20_000);
     let memory = Memory::unlimited();
-    let options = WccOptions::default();
+    let options = WccOptions {
+        symmetric: true,
+        sample: true,
+    };
     let components = |source: &Compressed<'_>, settings| {
         EdgeMap::with(source, &memory, settings, |plan| {
             let labels = wcc(&plan, &memory, options).unwrap();
@@ -479,8 +485,8 @@ fn pass_bytes(data: u64) -> u64 {
 /// Every call of every operation whose counted passes are a number, on lists streamed in
 /// 4 KiB windows at 4 threads, on graphs with a giant component (random, a road-like
 /// grid, hubs; undirected, and directed with its in-lists) and without one (trees, small
-/// cliques): it reads at most its most passes over the data parts it reads, and on one
-/// part at least its fewest. A convergence pass reads as many times as the run's
+/// cliques): it reads at most its most passes over each data part it reads (the out-lists
+/// and the in-lists each on its own), and over the out-lists alone at least its fewest. A convergence pass reads as many times as the run's
 /// `iterations`. A count that the structure sets (a search's levels, a peel's rounds)
 /// states no bound to check here.
 #[test]
@@ -559,8 +565,9 @@ fn every_operation_reads_its_counted_passes() {
                 };
                 let weighted = needs.reads(Representation::Events);
                 let output = out.run(&call, inn, directed, weighted, &memory);
-                let read = out.counted.take() + inn.map_or(0, |i| i.counted.take());
-                let data = out.counted.len() + inn.map_or(0, |i| i.counted.len());
+                let (read_out, data_out) = (out.counted.take(), out.counted.len());
+                let (read_in, data_in) =
+                    inn.map_or((0, 0), |i| (i.counted.take(), i.counted.len()));
                 let fixed: u64 = work
                     .passes
                     .iter()
@@ -574,7 +581,7 @@ fn every_operation_reads_its_counted_passes() {
                     _ => (low == high).then_some(low),
                 };
                 let at = format!(
-                    "{name}, {} {:?}: {read} B read of {data} B, made {made:?}",
+                    "{name}, {} {:?}: {read_out} B read of {data_out} B out, {read_in} B of {data_in} B in, made {made:?}",
                     call.name(),
                     call.parameters()
                 );
@@ -583,9 +590,10 @@ fn every_operation_reads_its_counted_passes() {
                     low <= fewest && most <= high,
                     "{at}, declared {low} to {high}"
                 );
-                assert!(read <= most * pass_bytes(data), "{at}");
+                assert!(read_out <= most * pass_bytes(data_out), "{at}: out");
+                assert!(read_in <= most * pass_bytes(data_in), "{at}: in");
                 if inn.is_none() {
-                    assert!(read >= fewest * data, "{at}");
+                    assert!(read_out >= fewest * data_out, "{at}");
                 }
                 checked += 1;
             }
