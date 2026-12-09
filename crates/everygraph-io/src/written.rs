@@ -76,7 +76,7 @@ static SEALED: AtomicUsize = AtomicUsize::new(0);
 /// The files that count, for the writer that waits for the largest.
 static FILES: Mutex<Vec<Weak<Pending>>> = Mutex::new(Vec::new());
 
-/// Signalled, under `FILES`'s lock, when a writer that wrote a file back lets it go.
+/// Signalled, under `FILES`'s lock, once a writer that wrote a file back has let it go.
 static LET_GO: Condvar = Condvar::new();
 
 /// The one handle of a file being written, and its bytes written since its last
@@ -375,10 +375,13 @@ pub(crate) fn give_back(bytes: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Lets go of a file held for its writeback, and wakes a `into_file` that waits for it.
+/// Lets go of a file held for its writeback, and wakes an `into_file` that waits for
+/// it. The hold goes before the lock is taken, so that a file that closes with it does
+/// not close under the lock; `into_file` checks under the lock and waits in one step, so
+/// the signal is not lost.
 fn let_go(file: Arc<Pending>) {
-    let _files = lock();
     drop(file);
+    let _files = lock();
     LET_GO.notify_all();
 }
 

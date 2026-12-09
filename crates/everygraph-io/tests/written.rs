@@ -228,8 +228,10 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     assert_eq!(std::fs::read(&named).expect("the file").len(), 1 << 20);
 
     // A sink's claim goes when the sink ends, in its thread, also while another thread
-    // writes its file back: the path is free at once for the next sink or map. Three
-    // threads write spill files past the room meanwhile, and write the largest back.
+    // writes its file back: the path is free at once for the next sink or map. A file
+    // that leaves the count (`into_file`, `finish`) waits for such a writeback to let it
+    // go. Three threads write spill files past the room meanwhile, and write the
+    // largest back.
     let stop = AtomicBool::new(false);
     let refused = std::thread::scope(|s| {
         for t in 0..3 {
@@ -240,7 +242,7 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
                         break;
                     }
                     let mut spill = unlinked(dir, &format!("busy-{t}-{i}"));
-                    let _ = spill.write_all(&vec![b'b'; 3 << 20]);
+                    spill.write_all(&vec![b'b'; 3 << 20]).expect("a busy write");
                 }
             });
         }
@@ -248,16 +250,29 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         let piece = vec![b'r'; 2 << 20];
         let mut refused = Vec::new();
         for round in 0..400 {
-            let again = match round % 3 {
+            let again = match round % 5 {
                 0 => FileSink::create(&path)
                     .and_then(|mut sink| sink.write_at(0, &piece).map_err(std::io::Error::other))
                     .and_then(|()| FileSink::open(&path).map(drop)),
                 1 => AppendSink::create(&path)
                     .and_then(|mut sink| sink.write_all(&piece))
                     .and_then(|()| AppendSink::create(&path).map(drop)),
-                _ => AppendSink::create(&path)
+                2 => AppendSink::create(&path)
                     .and_then(|mut sink| sink.write_all(&piece))
                     .and_then(|()| MmapSource::open(&path).map(drop)),
+                3 => AppendSink::create(&path)
+                    .and_then(|mut sink| sink.write_all(&piece).map(|()| sink))
+                    .and_then(AppendSink::finish)
+                    .and_then(|_| AppendSink::create(&path).map(drop)),
+                _ => File::create(&path)
+                    .map(ScratchFile::new)
+                    .and_then(|mut file| file.write_all(&piece).map(|()| file))
+                    .and_then(ScratchFile::into_file)
+                    .and_then(|file| file.metadata())
+                    .and_then(|meta| match meta.len() == widen(piece.len()) {
+                        true => Ok(()),
+                        false => Err(std::io::Error::other(format!("{} bytes", meta.len()))),
+                    }),
             };
             if let Err(e) = again {
                 refused.push(format!("round {round}: {e}"));
