@@ -134,8 +134,7 @@ use everygraph_kernels::result::RunFacts;
 pub use admit::{Band, Grant, process_ledger};
 pub use build::{BuildInput, BuildPlan, BuildSite, Checkpoint, build};
 pub use choose::Supply;
-use choose::{choose, reads_kept};
-use cost::Supplies;
+use choose::{Supplies, choose, reads_kept};
 pub use cost::advice;
 pub use document::{rounded, rounded_down};
 use read_mode::{ReadWhy, Resident};
@@ -172,7 +171,6 @@ pub struct Plan {
     threads_from: Origin,
     regime: Regime,
     tier: Tier,
-    build_raw: bool,
     supplies: Supplies,
     drops: Vec<Representation>,
     settings: Settings,
@@ -295,7 +293,7 @@ pub fn plan(
 
 /// Why `plan` of `call` cannot run on `graph`, whatever its budget, if it cannot.
 fn cannot_run(call: &Call, graph: &GraphFacts, plan: &Plan) -> Option<CannotRun> {
-    let builds_in = plan.supplies.inn == Some(Supply::Build);
+    let builds_in = plan.supplies.get(Representation::InLists) == Some(Supply::Build);
     if let Some(refused) = run::unsupported(call, graph.directed) {
         Some(CannotRun::Declared(refused))
     } else if !cost::one_segment(graph, &plan.needs) {
@@ -428,23 +426,17 @@ impl Plan {
         self.tier
     }
 
-    /// Whether the run decodes the raw copy first, for the session to keep.
+    /// Where the run takes the derived representation `rep` from, when it reads it.
     #[must_use]
-    pub fn builds_raw(&self) -> bool {
-        self.build_raw
+    pub fn supply(&self, rep: Representation) -> Option<Supply> {
+        self.supplies.get(rep)
     }
 
-    /// Where the run takes a directed graph's in-lists from, when it reads them.
+    /// Whether the run builds `rep` first, for the session to keep, or for its call
+    /// alone: it reads it and does not serve a kept result.
     #[must_use]
-    pub fn in_lists(&self) -> Option<Supply> {
-        self.supplies.inn
-    }
-
-    /// Where the run takes a directed graph's undirected projection from, when it reads
-    /// it.
-    #[must_use]
-    pub fn projection(&self) -> Option<Supply> {
-        self.supplies.projection
+    pub fn builds(&self, rep: Representation) -> bool {
+        !self.graph.kept && self.supply(rep) == Some(Supply::Build)
     }
 
     /// Whether the run drops what the session keeps of `rep` first: it does not fit
@@ -454,13 +446,11 @@ impl Plan {
         self.drops.contains(&rep)
     }
 
-    /// Whether the run reads what its session keeps of `rep`: the raw copy it runs on,
-    /// the in-lists or the projection it takes from the session. What the session keeps
+    /// Whether the run reads what its session keeps of `rep`. What the session keeps
     /// and the run neither reads nor drops is counted beside the run.
     #[must_use]
     pub fn reads_kept(&self, rep: Representation) -> bool {
-        let tier = (self.tier, self.build_raw);
-        reads_kept(self.graph.kept, tier, self.supplies, rep)
+        reads_kept(self.graph.kept, self.supplies, rep)
     }
 
     /// Whether the run serves the result the file keeps instead of computing it.
@@ -584,11 +574,13 @@ impl Plan {
     /// Whether the run reads a directed graph's in-lists, or the projection made with
     /// them.
     fn reads_in(&self) -> bool {
-        self.supplies.projection.is_some() || (self.supplies.inn.is_some() && self.needs.reads_in())
+        let reads = |rep| self.supplies.get(rep).is_some();
+        reads(Representation::Projection)
+            || (reads(Representation::InLists) && self.needs.reads_in())
     }
 
     /// Whether the run reads the out-lists alone, which a stream can.
     fn streams(&self) -> bool {
-        self.supplies.inn.is_none() && self.supplies.projection.is_none()
+        self.supplies.is_empty()
     }
 }

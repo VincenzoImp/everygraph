@@ -11,9 +11,7 @@ pub(super) use everygraph_core::to_f64;
 use everygraph_core::{AccessHint, NoDirect, SystemMemory};
 use serde_json::{Map, Value, json};
 
-use everygraph_kernels::operation::{
-    Call, Literal, Representation, Stability, Times, Value as Arg,
-};
+use everygraph_kernels::operation::{Call, Literal, Stability, Times, Value as Arg};
 use everygraph_kernels::result::regime_name;
 
 use super::{
@@ -21,7 +19,7 @@ use super::{
     PlanHolder, ReadWhy, Refusal, RefusedAt, Regime, Resident, Shortfall, Stage, StillNeeds,
     Supply, Tier, Way, WayNote,
 };
-use crate::represent;
+use crate::represent::{self, Read};
 
 /// The step between two budgets that can be typed (P-14), at `bytes`: one unit of their
 /// second significant digit.
@@ -258,7 +256,10 @@ pub(super) fn refusal(full: &Plan, least: &Plan, on: &dyn Fn(&Call) -> Plan) -> 
             .as_ref()
             .zip(call.entry().checkpoint)
             .map(|(c, words)| (words, c.lists)),
-        on_disk: cost.raw.planned() == 0 && cost.projection.planned() == 0,
+        on_disk: !cost.held.iter().any(|(rep, h)| {
+            h.planned() > 0
+                && represent::derived(*rep).is_some_and(|d| matches!(d.read, Read::Lists(_)))
+        }),
         budget_bytes: full.budget,
         smallest_budget_bytes: known.then_some(smallest),
         beyond_machine: !fits_machine(smallest),
@@ -371,12 +372,9 @@ impl Way {
 fn parts_json(parts: &Breakdown) -> Value {
     match parts {
         Breakdown::PerNode { bytes, with } => {
-            let with = match with {
-                Some(Representation::Raw) => json!("raw"),
-                Some(Representation::Projection) => json!("projection"),
-                Some(Representation::InLists) => json!("in_lists"),
-                _ => Value::Null,
-            };
+            let with = with
+                .and_then(represent::derived)
+                .map_or(Value::Null, |d| json!(d.name));
             json!({"state_bytes": bytes, "with": with})
         }
         Breakdown::Holders(holders) => {
@@ -558,8 +556,7 @@ impl Plan {
     /// The state the kernel holds, with the pages its arrays are rounded to: the first
     /// step, without the representations it reads.
     fn state_bytes(&self) -> u64 {
-        let c = &self.cost;
-        c.state() - c.raw.planned() - c.projection.planned() - c.inn.planned()
+        self.cost.state() - self.cost.held_bytes()
     }
 
     /// The state of P-13's arithmetic: with the representations the run holds, or the
@@ -613,15 +610,10 @@ impl Plan {
     pub(super) fn parts(&self) -> Breakdown {
         let stage = self.peak_stage().map(|i| &self.stages[i]);
         if self.mostly_per_node() && stage.is_none_or(|s| s.name != super::RESULT) {
-            let cost = &self.cost;
-            let with = [
-                (Representation::Raw, cost.raw.planned()),
-                (Representation::Projection, cost.projection.planned()),
-                (Representation::InLists, cost.inn.planned()),
-            ]
-            .into_iter()
-            .find(|&(_, bytes)| bytes > 0)
-            .map(|(rep, _)| rep);
+            // The last it holds: what those before it were built for.
+            let with = (self.cost.held.iter().rev())
+                .find(|(_, h)| h.planned() > 0)
+                .map(|&(rep, _)| rep);
             return Breakdown::PerNode {
                 bytes: self.held_state(),
                 with,
@@ -654,45 +646,21 @@ impl Plan {
                 None => Value::Null,
             },
         }];
-        let kept = |supply, uses| match supply {
-            Some(Supply::Build) => json!({"code": "built", "for": uses}),
-            Some(Supply::Held) => json!({"code": "held", "for": uses}),
-            _ => Value::Null,
-        };
-        for (rep, bytes, supply) in [
-            (
-                Representation::InLists,
-                cost.inn.planned(),
-                self.supplies.inn,
-            ),
-            (
-                Representation::Projection,
-                cost.projection.planned(),
-                self.supplies.projection,
-            ),
-        ] {
-            let how = kept(supply, "calls");
-            if !how.is_null() && bytes > 0 {
+        for &(rep, h) in &cost.held {
+            let how = match self.supplies.get(rep) {
+                Some(Supply::Build) => "built",
+                Some(Supply::Held) => "held",
+                _ => continue,
+            };
+            let kept = represent::kept(rep);
+            if h.planned() > 0 {
                 steps.push(Step {
-                    what: represent::built(rep).step,
+                    what: kept.step,
                     place: "memory",
-                    memory: Some(bytes),
-                    how,
+                    memory: Some(h.planned()),
+                    how: json!({"code": how, "for": kept.reused_by}),
                 });
             }
-        }
-        if self.tier == Tier::Raw {
-            let supply = if self.build_raw {
-                Supply::Build
-            } else {
-                Supply::Held
-            };
-            steps.push(Step {
-                what: represent::built(Representation::Raw).step,
-                place: "memory",
-                memory: Some(cost.raw.planned()),
-                how: kept(Some(supply), "searches"),
-            });
         }
         let place = if self.regime != Regime::InMemory && self.tier == Tier::Compressed {
             "edges from disk"

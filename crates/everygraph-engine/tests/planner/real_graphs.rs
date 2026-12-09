@@ -54,7 +54,7 @@ fn the_plan_bounds_what_runs_reserve_on_real_graphs() {
             eprintln!(
                 "{name} bfs run {run}: {:?}, builds {}, reserved {peak} of {}",
                 plan.tier(),
-                plan.builds_raw(),
+                plan.builds(Representation::Raw),
                 plan.peak_bytes()
             );
         }
@@ -152,7 +152,7 @@ fn twitter_plans_a_raw_copy_in_parts_of_one_segment() {
         eprintln!(
             "twitter bfs, tier {tier:?}: {:?}, builds {}, peak {}",
             plan.tier(),
-            plan.builds_raw(),
+            plan.builds(Representation::Raw),
             plan.peak_bytes()
         );
         assert_eq!(plan.tier(), tier.unwrap_or(Tier::Compressed));

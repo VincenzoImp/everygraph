@@ -90,7 +90,7 @@ fn in_lists_built_within_their_plan(s: &Stored, what: &str, smallest: Option<u64
     let g = s.graph();
     for op in [pagerank("full"), kcore()] {
         let (plan, out, accountant) = at_smallest(s, &g, &op);
-        assert!(plan.in_lists().is_some(), "{plan:?}");
+        assert!(plan.supply(Representation::InLists).is_some(), "{plan:?}");
         if let (Some(budget), "pagerank") = (smallest, op.name()) {
             assert_eq!(plan.budget(), budget);
         }
@@ -239,7 +239,7 @@ fn a_file_without_statistics_plans_the_same() {
             };
             for budget in [1, 1 << 16, 1 << 20, PLENTY] {
                 let (pa, pb) = (plan(&a, budget), plan(&b, budget));
-                if in_built && pb.in_lists().is_some() {
+                if in_built && pb.supply(Representation::InLists).is_some() {
                     assert_eq!(in_size.max_degree, 299);
                     assert!(pa.peak_bytes() <= pb.peak_bytes(), "{}", op.name());
                     building += 1;
@@ -299,7 +299,7 @@ fn a_kept_raw_copy_is_not_chosen_for_a_search_that_builds_in_lists() {
     };
     let mut session = Session::new();
     let (plan, got, _) = planned(&s, &search(7, None, "out"), PLENTY, raw, &mut session);
-    assert!(got.is_ok() && plan.builds_raw(), "{plan:?}");
+    assert!(got.is_ok() && plan.builds(Representation::Raw), "{plan:?}");
     for direction in ["in", "both"] {
         let op = search(7, None, direction);
         let (plan, got, _) = planned(&s, &op, PLENTY, Force::default(), &mut session);
@@ -451,6 +451,10 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
             Some(json!({"code": "held", "for": "calls"})),
             "{plan:?}"
         );
+        if rep == Representation::Projection {
+            // The kept projection is all the call reads: no in-lists are supplied.
+            assert_eq!(plan.supply(Representation::InLists), None, "{plan:?}");
+        }
         let request = session.request(&s.lists(false), request(PLENTY, one));
         assert!(request.held.iter().any(|h| h.rep == rep && h.usable));
     }
@@ -462,7 +466,11 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
     let kernel = plan.stages().last().unwrap();
     assert_eq!(fresh.held().count(), 2);
     for (rep, bytes) in fresh.held() {
-        let name = everygraph_engine::represent::builder(rep).unwrap().holds;
+        let name = everygraph_engine::represent::derived(rep)
+            .unwrap()
+            .kept
+            .unwrap()
+            .holds;
         let counted: u64 = kernel
             .holders
             .iter()
@@ -475,7 +483,10 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
     let both = search(7, None, "both");
     let (plan, got, _) = planned(&s, &both, PLENTY, one, &mut session);
     assert_eq!(got.unwrap(), bits(&full.in_memory(&both).unwrap()));
-    assert_eq!(plan.projection(), Some(planner::Supply::Held));
+    assert_eq!(
+        plan.supply(Representation::Projection),
+        Some(planner::Supply::Held)
+    );
     // What does not fit beside a call is dropped first.
     let alone = planned(&s, &wcc(), PLENTY, one, &mut Session::new())
         .0

@@ -588,7 +588,7 @@ fn the_plan_document_says_where_each_choice_came_from() {
         ..Force::default()
     };
     let (copied, d) = doc(&pagerank("full"), PLENTY, asked(raw));
-    assert!(copied.builds_raw());
+    assert!(copied.builds(Representation::Raw));
     let phases = d["phases"].as_array().unwrap();
     assert_eq!(phases.len(), 2);
     assert_eq!(phases[0]["advice"], "sequential");
@@ -612,7 +612,7 @@ fn the_plan_document_says_where_each_choice_came_from() {
             &request(PLENTY, Force::default()),
         );
         let plan = plan.unwrap();
-        assert!(plan.projection().is_some());
+        assert!(plan.supply(Representation::Projection).is_some());
         assert_eq!(json(&plan.to_json())["regime"]["working_bytes"], file(s));
     }
     // A holder of no bound with no checkpoint to count it at: the plan runs, and its

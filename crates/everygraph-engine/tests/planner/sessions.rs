@@ -20,26 +20,28 @@ fn the_raw_copy_is_built_only_on_request_and_read_while_it_fits() {
     for _ in 0..8 {
         let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
         assert_eq!(got.unwrap(), reference);
-        assert!(plan.tier() == Tier::Compressed && !plan.builds_raw());
+        assert!(plan.tier() == Tier::Compressed && !plan.builds(Representation::Raw));
     }
     let (plan, got, _) = planned(&s, &bfs, PLENTY, raw, &mut session);
     assert_eq!(got.unwrap(), reference);
-    assert!(plan.builds_raw());
+    assert!(plan.builds(Representation::Raw));
     let names: Vec<&str> = plan.phases().iter().map(|p| p.name).collect();
     assert_eq!(names, ["decoding", "bfs"]);
     let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
     assert_eq!(got.unwrap(), reference);
-    assert!(plan.tier() == Tier::Raw && !plan.builds_raw());
+    assert!(plan.tier() == Tier::Raw && !plan.builds(Representation::Raw));
     let near = search(0, Some(1), "out");
     for op in [wcc(), near] {
         let (plan, got, _) = planned(&s, &op, PLENTY, force, &mut session);
-        assert!(got.is_ok() && plan.tier() == Tier::Compressed && !plan.builds_raw());
+        assert!(
+            got.is_ok() && plan.tier() == Tier::Compressed && !plan.builds(Representation::Raw)
+        );
     }
     // A held copy is read while the plan on it fits. A byte less fits neither the copy
     // nor the lists: the plan refused is the one that needs less, here the one on the
     // copy, and it names the smallest budget.
     let on_copy = planned(&s, &bfs, PLENTY, raw, &mut session).0;
-    assert!(!on_copy.builds_raw());
+    assert!(!on_copy.builds(Representation::Raw));
     let tight = on_copy.peak_bytes();
     let at = |budget, session: &mut Session| planned(&s, &bfs, budget, force, session).0;
     assert_eq!(at(tight, &mut session).tier(), Tier::Raw);
@@ -54,7 +56,10 @@ fn the_raw_copy_is_built_only_on_request_and_read_while_it_fits() {
     planned(&s, &bfs, PLENTY, raw, &mut session).1.unwrap();
     let tight = planned(&s, &bfs, PLENTY, raw, &mut session).0.peak_bytes();
     let (plan, got, accountant) = planned_budget(&s, &bfs, tight, force, &mut session);
-    assert!(plan.tier() == Tier::Raw && !plan.builds_raw(), "{plan:?}");
+    assert!(
+        plan.tier() == Tier::Raw && !plan.builds(Representation::Raw),
+        "{plan:?}"
+    );
     assert_eq!(got.unwrap(), bits(&s.in_memory(&bfs).unwrap()));
     check_stages(&plan, &accountant, s.graph().held, "bfs on a held copy");
 }
@@ -84,7 +89,7 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     let memory = Memory::from(Arc::clone(&accountant));
     let mut session = Session::new();
     let (plan, got) = planned_in(&s, &bfs, budget, raw, &mut session, &memory);
-    assert!(got.is_ok() && plan.builds_raw(), "{plan:?}");
+    assert!(got.is_ok() && plan.builds(Representation::Raw), "{plan:?}");
     let held = raw_bytes(&session).expect("the copy is built");
     assert!(
         alone + held > room,

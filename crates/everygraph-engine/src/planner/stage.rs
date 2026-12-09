@@ -141,17 +141,12 @@ impl PlanHolder {
 
     /// `bytes` of a representation, as exact as the build of `built` says.
     pub(super) fn built(rep: Representation, bytes: u64, built: &represent::Built) -> Self {
-        let name = represent::built(rep).holds;
+        let name = represent::kept(rep).holds;
         if built.exact {
             Self::exact(name, bytes)
         } else {
             Self::upper(name, bytes)
         }
-    }
-
-    /// A representation that a run does not hold.
-    pub(super) fn none(rep: Representation) -> Self {
-        Self::exact(represent::built(rep).holds, 0)
     }
 
     /// The bytes a plan counts for it: its most, or its least when it works in less or
