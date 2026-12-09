@@ -176,9 +176,9 @@ A milestone close: `CLAUDE.md` § 10.
   one or more issues, in one pull request with a commit per mechanism. Each extra pull
   request costs a full round of review, fixes, gate and merge, and those rounds are what
   makes a milestone slow. Split only where a box would hold the rest back: it needs a
-  crate or lock the lane lacks, or a preview the owner has not approved. `risk:high`
-  memory, format and `unsafe` work goes in pull requests of about 800 changed Rust lines
-  at most, so that one review still reads every line.
+  crate or lock the lane lacks, or a preview the owner has not approved. The block sets the size, not a line
+  count: the reviewer reads it commit by commit. A size cap returns only if a large pull
+  request's review is shown to miss a defect that a later check finds.
 - **Checks per pull request, not per box:** `tools/gate.sh fast` while working, `changed`
   once before the pull request, and once more after the whole fix round.
 - **Scope caps.** The brief names the lane's boxes, crates and locks. Hand over when the
