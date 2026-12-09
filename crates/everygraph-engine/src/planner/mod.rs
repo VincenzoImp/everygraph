@@ -372,7 +372,8 @@ impl Plan {
     }
 
     /// The bytes of the graph file that the run holds through the system, as the terms
-    /// of its reserve count them: what it maps, and what it reads through the page cache.
+    /// of its reserve count them: what it reads through the map, and what it reads
+    /// through the page cache. They follow the regime and the read mode.
     #[must_use]
     pub fn files(&self) -> FileBytes {
         self.files
@@ -380,8 +381,8 @@ impl Plan {
 
     /// The part of the plan's peak that the process holds outside the ledger (P-21):
     /// the process itself, its threads, the page tables of the ledger and of what the
-    /// run maps of the graph file, and the page cache's index of what it reads through
-    /// it ([`Plan::files`]).
+    /// run reads of the graph file through the map, and the page cache's index of what
+    /// it reads through it ([`Plan::files`]).
     #[must_use]
     pub fn reserve(&self) -> u64 {
         self.reserve

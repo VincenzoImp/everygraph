@@ -34,7 +34,9 @@
   edges of its bound (Context, "Linux"; Decision, "Written pages"). The same day, by
   the first slice of `f2-57-reserve-counts-what-the-plan-holds`: a stream counts no
   page tables for the data part, and the refused plan is the one that needs less
-  (Decision, "The reserve"; step 2).
+  (Decision, "The reserve"; step 2). The same day, by its slice of the index's term: a
+  direct stream counts no index of the data part, and a stream reads direct when its
+  budget does not hold the stream that reads through the page cache (the same places).
 
 ## Context
 
