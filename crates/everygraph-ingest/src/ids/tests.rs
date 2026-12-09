@@ -1175,7 +1175,8 @@ fn verify_returns_the_first_failure_in_id_order_at_any_thread_count() {
     let first_pairs: Vec<(usize, usize)> = (2..=16).map(|r| (at(r, 0), at(r, 1))).collect();
     // The ids given a slot out of range, the pairs of ids whose slots are swapped, and
     // the error expected.
-    let layouts: [(&[usize], &[(usize, usize)], &str); 8] = [
+    type Damage<'a> = (&'a [usize], &'a [(usize, usize)], &'a str);
+    let layouts: [Damage<'_>; 8] = [
         (
             &[at(2, 5)],
             &[(at(5, 1), at(9, 7)), (at(9, 8), n - 1)],
