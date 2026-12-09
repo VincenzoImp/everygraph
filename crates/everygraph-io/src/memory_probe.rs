@@ -407,14 +407,15 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
 
-    /// A fake `/proc` and `/sys/fs/cgroup` under a fresh directory, removed on drop.
+    /// A fake `/proc` and `/sys/fs/cgroup` under a fresh directory beside the test binary,
+    /// removed on drop.
     struct Root(PathBuf);
 
     impl Root {
         fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "everygraph-probe-{}-{}",
+            let dir = std::env::current_exe().unwrap().with_file_name(format!(
+                "probe-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

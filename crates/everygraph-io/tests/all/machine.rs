@@ -86,8 +86,8 @@ fn siblings(cpu: usize) -> Option<Vec<usize>> {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn the_storage_of_a_directory_says_whether_it_is_memory_and_its_free_bytes() {
     use everygraph_io::{memory_backed, storage};
-    let dir = std::env::temp_dir();
-    let s = storage(&dir).expect("statvfs of the temporary directory");
+    let dir = crate::scratch::scratch("storage");
+    let s = storage(&dir).expect("statvfs of the scratch directory");
     // Memory-backed exactly when `memory_backed` says so, as the plan's scratch needs.
     assert_eq!(s.memory_backed, memory_backed(&dir), "{s:?}");
     assert!(s.free_bytes > 0, "{s:?}");
