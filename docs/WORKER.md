@@ -172,11 +172,15 @@ A milestone close: `CLAUDE.md` § 10.
 
 ## 7. Lanes
 
-- **One pull request per lane:** the compatible work of one or more issues on the same
-  crates, when the pieces do not wait on each other's review. Each extra pull request
-  costs a full round of implementation, review, fixes and gate. `risk:high` memory,
-  format and `unsafe` work goes in slices of one mechanism each, under about 400 changed
-  Rust lines.
+- **One pull request per lane:** every open box of the lane's crates that is ready, from
+  one or more issues, in one pull request with a commit per mechanism. Each extra pull
+  request costs a full round of review, fixes, gate and merge, and those rounds are what
+  makes a milestone slow. Split only where a box would hold the rest back: it needs a
+  crate or lock the lane lacks, or a preview the owner has not approved. `risk:high`
+  memory, format and `unsafe` work goes in pull requests of about 800 changed Rust lines
+  at most, so that one review still reads every line.
+- **Checks per pull request, not per box:** `tools/gate.sh fast` while working, `changed`
+  once before the pull request, and once more after the whole fix round.
 - **Scope caps.** The brief names the lane's boxes, crates and locks. Hand over when the
   work leaves that scope (a box needs another crate or lock, a design of the issue does
   not hold, or a box turns out to be a lane of its own): push the branch and report what
