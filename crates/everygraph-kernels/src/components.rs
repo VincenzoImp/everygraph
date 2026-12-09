@@ -48,17 +48,18 @@ pub struct WccOptions {
     /// the undirected projection of a directed one). If false, the lists are out-lists of
     /// a directed graph and every list is read in the finish.
     pub symmetric: bool,
-    /// Sample before the finish. False makes one pass over each list, which is what a
-    /// streamed source wants (the semi-external regime).
+    /// Sample before the finish: a second read of the lists, which spares the finish
+    /// those of the giant component only on symmetric lists that have one. False reads
+    /// each list once.
     pub sample: bool,
 }
 
 impl Default for WccOptions {
-    /// Symmetric lists, sampled.
+    /// Symmetric lists, each read once.
     fn default() -> Self {
         Self {
             symmetric: true,
-            sample: true,
+            sample: false,
         }
     }
 }

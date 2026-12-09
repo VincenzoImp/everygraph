@@ -192,20 +192,24 @@ fn orient<'s, 'g, S: Source>(
     let before = |a: u32, b: u32| rank[ix(a.into())] < rank[ix(b.into())];
     let mut neighbours = NodeArray::try_from_fn(memory, "triangle neighbours", n, |_| 0_u32)?;
     let mut offsets = NodeArray::try_from_fn(memory, "forward offsets", n + 1, |_| 0_u64)?;
-    // The chunks are the reduction blocks: their first nodes and the end.
-    let cuts = out.block_starts()?;
+    // The chunks are the scans' tasks, so that a stream reads each window once.
     let read = Read {
         out,
         inn,
         memory,
         batch,
-        cuts,
+        tasks: out.tasks(),
+        starts: out.block_starts()?,
     };
+    // The chunks' first nodes and the end, then where their forward lists begin and end.
+    let mut ends = NodeArray::try_from_fn(memory, "triangle chunk ends", read.tasks.len(), |i| {
+        u64::from(read.tasks[i].0)
+    })?;
     {
         let at = one_segment_mut(&mut offsets)?;
         let k = one_segment_mut(&mut neighbours)?;
         let rows = (&mut at[1..], k);
-        read.by_nodes(rows, cuts, |first, (at, k), v, row| {
+        read.by_nodes(rows, one_segment(&ends)?, |first, (at, k), v, row| {
             let (mut forward, mut all) = (0_u64, 0_u32);
             for u in row {
                 all += 1;
@@ -224,9 +228,9 @@ fn orient<'s, 'g, S: Source>(
     let at = &*at;
     let entries = ix(at[n]);
     let mut targets = NodeArray::try_from_fn(memory, "forward lists", entries, |_| 0_u32)?;
-    let ends = NodeArray::try_from_fn(memory, "triangle chunk ends", cuts.len(), |i| {
-        at[ix(cuts[i].into())]
-    })?;
+    for end in one_segment_mut(&mut ends)?.iter_mut() {
+        *end = at[ix(*end)];
+    }
     let ends = one_segment(&ends)?;
     let fill = |first: u32, rows: &mut dyn Rows, v: u32, row: Neighbours<'_>| {
         let base = at[ix(first.into())];
@@ -329,13 +333,16 @@ impl Rows for (&mut [u32], &mut [u8]) {
     }
 }
 
-/// The lists [`orient`] reads, in chunks of nodes `cuts[i]..cuts[i + 1]`.
+/// The lists [`orient`] reads, in chunks that are the tasks of `out`'s scans.
 struct Read<'a, 'p, 's, 'g, S: Source> {
     out: &'p EdgeMap<'s, 'g, S>,
     inn: Option<&'p EdgeMap<'s, 'g, S>>,
     memory: &'a Memory,
     batch: usize,
-    cuts: &'a [u32],
+    /// [`EdgeMap::tasks`] of `out`.
+    tasks: &'p [(u32, u32)],
+    /// [`EdgeMap::block_starts`] of `out`.
+    starts: &'p [u32],
 }
 
 impl<S: Source> Read<'_, '_, '_, '_, S> {
@@ -358,8 +365,7 @@ impl<S: Source> Read<'_, '_, '_, '_, S> {
     {
         let failed = Mutex::new(None);
         par::for_each_range_mut(data, ends, NonZeroUsize::MIN, |i, mut rows| {
-            let nodes = self.cuts[i]..self.cuts[i + 1];
-            if let Err(e) = self.chunk(nodes, &mut rows, &body) {
+            if let Err(e) = self.chunk(i, &mut rows, &body) {
                 let mut first = failed.lock().unwrap_or_else(PoisonError::into_inner);
                 if first.as_ref().is_none_or(|(j, _)| i < *j) {
                     *first = Some((i, e));
@@ -372,13 +378,15 @@ impl<S: Source> Read<'_, '_, '_, '_, S> {
         }
     }
 
-    /// [`by_nodes`](Self::by_nodes) on one chunk.
+    /// [`by_nodes`](Self::by_nodes) on chunk `i`.
     fn chunk<D>(
         &self,
-        nodes: Range<u32>,
+        i: usize,
         rows: &mut D,
         body: &impl Fn(u32, &mut D, u32, Neighbours<'_>),
     ) -> Result<(), Error> {
+        let (t0, t1) = (self.tasks[i], self.tasks[i + 1]);
+        let nodes = t0.0..t1.0;
         let lists = ix(self.out.block_nodes().into());
         let source = self.out.source();
         let mut reader = source.reader(self.memory, self.batch, lists)?;
@@ -391,27 +399,31 @@ impl<S: Source> Read<'_, '_, '_, '_, S> {
             None => None,
         };
         let mut failed = None;
-        source.scan(
-            &mut reader,
-            nodes.clone(),
-            |_| true,
-            |v, _, a| {
-                if failed.is_some() {
-                    return;
-                }
-                let b = match &mut back {
-                    Some((s, r)) => match s.list(r, v) {
-                        Ok((_, b)) => b,
-                        Err(e) => {
-                            failed = Some(e);
-                            return;
-                        }
-                    },
-                    None => &[],
-                };
-                body(nodes.start, rows, v, Neighbours { v, a, b });
-            },
-        )?;
+        // A block at a time, as a scan reads its task: a decode batch holds one block's
+        // lists at the most.
+        for block in self.starts[ix(t0.1.into())..=ix(t1.1.into())].windows(2) {
+            source.scan(
+                &mut reader,
+                block[0]..block[1],
+                |_| true,
+                |v, _, a| {
+                    if failed.is_some() {
+                        return;
+                    }
+                    let b = match &mut back {
+                        Some((s, r)) => match s.list(r, v) {
+                            Ok((_, b)) => b,
+                            Err(e) => {
+                                failed = Some(e);
+                                return;
+                            }
+                        },
+                        None => &[],
+                    };
+                    body(nodes.start, rows, v, Neighbours { v, a, b });
+                },
+            )?;
+        }
         failed.map_or(Ok(()), Err)
     }
 }

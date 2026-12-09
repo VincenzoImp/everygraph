@@ -61,10 +61,8 @@ pub(crate) fn numbering(c: &Counts) -> Bytes {
     Bytes::nodes(12).and((2 * ranges + 1) * 8)
 }
 
-/// The numbering, after the labels: a sample of every list when the graph has 3 entries a
-/// node, then a scan that skips the largest component found (`components::wcc`).
+/// The numbering, after the labels of one pass over every list (`components::wcc`).
 fn work(_: &Args, c: &Counts) -> Work {
-    let sampled = u64::from(c.entries >= 3 * u64::from(c.nodes));
     Work {
         step: "join components",
         holders: vec![Holder::exact(
@@ -78,7 +76,7 @@ fn work(_: &Args, c: &Counts) -> Work {
             ],
         )],
         readers: 1,
-        passes: vec![Pass::scan("labels", Times::Between(1, 1 + sampled))],
+        passes: vec![Pass::scan("labels", Times::exactly(1))],
     }
 }
 
@@ -93,7 +91,7 @@ impl Kernel for Components {
     ) -> Result<Output, Error> {
         let options = WccOptions {
             symmetric: !lanes.directed,
-            sample: true,
+            sample: false,
         };
         Ok(numbered(number(&wcc(lanes.out, memory, options)?, memory)?))
     }
