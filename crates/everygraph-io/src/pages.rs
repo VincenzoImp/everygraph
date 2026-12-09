@@ -209,12 +209,15 @@ impl Shelf {
     /// Keeps the freed block at `start` of `len` bytes, a whole number of pages; `false`
     /// when [`KEPT_BLOCKS`] are kept already.
     fn keep(&self, start: NonNull<u8>, len: usize) -> bool {
-        if !self.lock().push(Block { start, len }) {
+        let mut blocks = self.lock();
+        if !blocks.push(Block { start, len }) {
             return false;
         }
+        // Under the lock: a `take` of the block subtracts only after these adds.
         self.bytes
             .fetch_add(everygraph_core::widen(len), Ordering::Relaxed);
         written::held(everygraph_core::widen(len));
+        drop(blocks);
         true
     }
 
@@ -736,6 +739,46 @@ pub(crate) mod tests {
         // SAFETY: allocated above with `anchor`, not used again.
         unsafe { pages.deallocate(live.cast(), anchor) };
         give_back_blocks();
+    }
+
+    /// Blocks freed and taken again by 8 threads at once never make the kept bytes read
+    /// more than the shelf can hold: a block is counted before any `take` can find it,
+    /// so the count never wraps below zero. The source of truth is the shelf's capacity.
+    #[test]
+    #[cfg_attr(miri, ignore = "160,000 maps take hours under Miri")]
+    fn the_kept_bytes_stay_within_the_shelf_while_threads_free_and_take() {
+        use std::sync::atomic::AtomicBool;
+
+        let _alone = alone();
+        let layout = Layout::from_size_align(LARGE_BLOCK, 8).unwrap();
+        let most = u64::try_from(KEPT_BLOCKS * LARGE_BLOCK).unwrap();
+        let done = AtomicBool::new(false);
+        let highest = std::thread::scope(|s| {
+            let reader = s.spawn(|| {
+                let mut highest = 0;
+                while !done.load(Ordering::Relaxed) {
+                    highest = highest.max(kept_blocks());
+                }
+                highest
+            });
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        let pages = PAGES.allocator();
+                        for _ in 0..20_000 {
+                            let block = pages.allocate(layout).unwrap();
+                            // SAFETY: allocated above with this layout, not used again.
+                            unsafe { pages.deallocate(block.cast(), layout) };
+                        }
+                    })
+                })
+                .collect();
+            workers.into_iter().for_each(|w| w.join().unwrap());
+            done.store(true, Ordering::Relaxed);
+            reader.join().unwrap()
+        });
+        give_back_blocks();
+        assert!(highest <= most, "{highest} kept bytes read, {most} at most");
     }
 
     /// Maps of 2 MiB or more start on a 2 MiB boundary, where huge pages can back them;
