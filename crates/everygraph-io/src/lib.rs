@@ -98,7 +98,7 @@ mod mmap;
 mod monitor;
 mod pages;
 mod sys;
-// Its tests are those of Unix.
+// Used by the Unix tests only.
 #[cfg(all(test, unix))]
 mod test_dir;
 mod written;

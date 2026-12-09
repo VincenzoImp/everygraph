@@ -292,20 +292,23 @@ impl Drop for Claim {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
-    /// The inode a test watches, and whether a map of it was listed in
-    /// `/proc/self/maps` when its claim was released.
+    /// The file a test watches, by device and inode, and whether a map of it was listed
+    /// in `/proc/self/maps` when its claim was released.
     #[cfg(target_os = "linux")]
-    static WATCHED: Mutex<Option<(u64, Option<bool>)>> = Mutex::new(None);
+    static WATCHED: Mutex<Option<((u64, u64), Option<bool>)>> = Mutex::new(None);
 
     /// Called by `Claim`'s drop before it releases the claim of `key`.
     #[cfg(target_os = "linux")]
     pub(super) fn releasing(key: (u64, u64)) {
         let mut watched = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((ino, seen @ None)) = watched.as_mut()
-            && *ino == key.1
+        if let Some((watched, seen @ None)) = watched.as_mut()
+            && *watched == key
         {
-            let ino = ino.to_string();
+            // The maps name the device of the file system, which on btrfs and overlayfs
+            // is not the file's `st_dev`: the inode and the directory's name say it.
+            let ino = key.1.to_string();
             let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
             *seen = Some(
                 maps.lines()
@@ -322,8 +325,8 @@ mod tests {
     #[test]
     fn a_map_releases_its_claim_while_it_still_holds_the_inode() {
         use std::io::Write as _;
-        let exe = std::env::current_exe().unwrap();
-        let path = exe.with_file_name(format!("unlinked-{}", std::process::id()));
+        let dir = TestDir::new("unlinked");
+        let path = dir.join("file");
         let unlinked = |bytes: &[u8]| {
             let mut file = File::options()
                 .read(true)
@@ -337,7 +340,7 @@ mod tests {
             (file, key)
         };
         let released_while_mapped = |source: crate::MmapSource, key: (u64, u64)| {
-            *WATCHED.lock().unwrap() = Some((key.1, None));
+            *WATCHED.lock().unwrap() = Some((key, None));
             drop(source);
             WATCHED.lock().unwrap().take().and_then(|(_, seen)| seen)
         };
@@ -366,9 +369,8 @@ mod tests {
     /// long-lived process keeps no entry for each file it ever wrote or mapped.
     #[test]
     fn an_entry_leaves_the_list_once_nothing_holds_the_file() {
-        let exe = std::env::current_exe().unwrap();
-        let path = exe.with_file_name(format!("claim-{}", std::process::id()));
-        let file = File::create(&path).unwrap();
+        let dir = TestDir::new("claim");
+        let file = File::create(dir.join("file")).unwrap();
         std::io::Write::write_all(&mut &file, b"x").unwrap();
         let key = file_id(&file).unwrap().unwrap();
         let listed = || claims().iter().any(|e| e.id == key);
@@ -383,7 +385,5 @@ mod tests {
         assert!(Claim::take(&file, Use::Write).is_err());
         drop(map);
         assert!(!listed());
-        drop(file);
-        std::fs::remove_file(path).unwrap();
     }
 }
