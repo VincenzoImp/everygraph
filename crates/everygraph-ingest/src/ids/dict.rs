@@ -1068,8 +1068,8 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
     {
         const GRAIN: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1 << 14).expect("> 0");
         let longest = self.header.kind.width().unwrap_or(MAX_KEY_BYTES);
-        // The ranges that run at once: one a thread. A buffer grown as keys come would
-        // double past what is reserved for it.
+        // The ranges that run at once: one a thread of the pool that runs them. A buffer
+        // grown as keys come would double past what is reserved for it.
         let ranges = index(self.header.n).div_ceil(GRAIN.get());
         let threads = everygraph_core::par::sum_over_threads(|| Some(1)).unwrap_or(1);
         let _held = Reservation::new(
