@@ -132,7 +132,7 @@ fn in_lists_work(g: &GraphFacts, _: usize, inn: InLists) -> Built {
     let index = index_bytes_bound(n, g.entries, inn.data_bytes).unwrap_or(u64::MAX);
     let block = 4 * u64::from(g.max_degree).max(1 << 16);
     let held = inn.data_bytes.saturating_add(index.saturating_mul(3));
-    let encoding = 16 * (n + 1) + 4 * g.entries + block + inn.data_bytes + index;
+    let encoding = (16 * (n + 1) + 4 * g.entries + block + inn.data_bytes).saturating_add(index);
     Built {
         held,
         peak: encoding.max(held),
@@ -173,7 +173,8 @@ fn projection_work(g: &GraphFacts, threads: usize, inn: InLists) -> Built {
     let n = u64::from(g.nodes);
     let both = projection_graph(g, inn);
     let index = index_bytes_bound(n, both.entries, both.data_bytes).unwrap_or(u64::MAX);
-    let merging = 16 * (n + 1) + both.data_bytes + index + union_buffers(g, threads, inn);
+    let merging =
+        (16 * (n + 1) + both.data_bytes + union_buffers(g, threads, inn)).saturating_add(index);
     let held = both.data_bytes.saturating_add(index.saturating_mul(3));
     Built {
         held,
@@ -344,7 +345,7 @@ pub(crate) fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded,
     let mut held = memory.reserve(
         "in-lists",
         MemoryKind::Anonymous,
-        8 * (u64::from(n) + 1) + data_bytes + index_bound,
+        (8 * (u64::from(n) + 1) + data_bytes).saturating_add(index_bound),
     )?;
     let encoded = encode(offsets_slice, targets_slice).map_err(encode_error)?;
     drop((offsets, targets));
