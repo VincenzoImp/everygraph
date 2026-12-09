@@ -464,26 +464,28 @@ fn the_peak_is_the_largest_stage() {
 
 /// What every entry declares: a unique name and flag, the name a phase name, parameters
 /// that bind at their defaults, at most one edge property, a bound kind for every
-/// holder, none without a bound in a stable entry, and a listing. The engine builds
-/// every representation it keeps, and no other.
+/// holder, none without a bound in a stable entry, and a listing. The engine declares
+/// every representation it derives, and no other.
 #[test]
 fn every_entry_declares_what_the_engine_reads() {
-    use everygraph_engine::represent::builder;
+    use everygraph_engine::represent::derived;
     use everygraph_kernels::operation::{Counts, Stability, Type};
-    // A new representation fails to compile here until it is placed.
+    // A new representation fails to compile here until it is placed: its place, and
+    // whether the engine derives it and keeps it.
     let place = |rep: Representation| match rep {
-        Representation::Raw => (0, true),
-        Representation::InLists => (1, true),
-        Representation::Projection => (2, true),
-        Representation::Degrees => (3, false),
-        Representation::Events => (4, false),
-        Representation::Property => (5, false),
+        Representation::Raw => (0, Some(true)),
+        Representation::InLists => (1, Some(true)),
+        Representation::Projection => (2, Some(true)),
+        Representation::Degrees => (3, Some(false)),
+        Representation::Events => (4, None),
+        Representation::Property => (5, None),
     };
     assert_eq!(Representation::ALL.len(), 6);
     for (i, rep) in Representation::ALL.into_iter().enumerate() {
         let (at, kept) = place(rep);
         assert_eq!(at, i);
-        assert_eq!(builder(rep).map(|b| b.rep), kept.then_some(rep));
+        let declared = derived(rep).map(|d| (d.rep, d.kept.is_some()));
+        assert_eq!(declared, kept.map(|k| (rep, k)));
     }
     let entries = everygraph_engine::operations();
     let mut names: Vec<_> = entries.iter().map(|e| (e.name, e.flag)).collect();
@@ -606,7 +608,7 @@ fn exact_holders_equal_what_runs_reserve() {
             let memory = Memory::from(Arc::clone(&budget));
             let (plan, got) = planned_in(s, &op, PLENTY, in_memory, &mut Session::new(), &memory);
             got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
-            if plan.projection().is_some() {
+            if plan.supply(Representation::Projection).is_some() {
                 continue;
             }
             let counts = Counts {
@@ -614,7 +616,7 @@ fn exact_holders_equal_what_runs_reserve() {
                 entries: g.entries,
                 max_degree: g.max_degree,
                 directed: g.directed,
-                in_lists: plan.in_lists().is_some(),
+                in_lists: plan.supply(Representation::InLists).is_some(),
                 repeats: g.repeats && plan.needs().reads(Representation::Events),
                 workers: 1,
             };

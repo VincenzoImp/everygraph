@@ -633,7 +633,10 @@ fn a_run_records_the_regime_threads_and_passes_of_its_plan() {
             ..Force::default()
         };
         let (plan, facts) = run(&s, &s.graph(), force);
-        assert_eq!(plan.in_lists(), Some(planner::Supply::File));
+        assert_eq!(
+            plan.supply(Representation::InLists),
+            Some(planner::Supply::File)
+        );
         assert_eq!(facts.regime, Some(Regime::InMemory));
         assert_eq!(facts.threads, Some(t as u32));
         let (low, high) = passes(&plan);

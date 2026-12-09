@@ -26,6 +26,7 @@
 mod results;
 mod timed;
 
+use std::any::Any;
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -47,7 +48,7 @@ pub use everygraph_kernels::result::{
 };
 
 use crate::planner::{self, CannotRun, Request, Supply, Tier};
-use crate::represent::{self, Encoded};
+use crate::represent::{self, DERIVED, Encoded};
 pub use results::{kept, key, run_json, store, stored};
 use timed::Timed;
 
@@ -149,9 +150,22 @@ pub struct FileAdjacency<'a, S: ByteSource> {
 pub struct Session {
     graph: Option<GraphIdentity>,
     left: FileBytes,
-    raw: Option<Raw<'static>>,
-    inn: Option<Encoded>,
-    projection: Option<Encoded>,
+    /// What it keeps, in the order of the declarations (`represent::DERIVED`).
+    kept: Vec<Kept>,
+}
+
+/// A derived representation a session keeps.
+struct Kept {
+    rep: Representation,
+    value: Box<dyn Any + Send + Sync>,
+    /// The bytes it holds of its budget.
+    held: u64,
+}
+
+impl fmt::Debug for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?} of {} bytes", self.rep, self.held)
+    }
 }
 
 impl Session {
@@ -185,22 +199,29 @@ impl Session {
 
     /// What it keeps, and the bytes of each.
     pub fn held(&self) -> impl Iterator<Item = (Representation, u64)> + '_ {
-        let raw = self.raw.as_ref().map(|r| (Representation::Raw, r.held()));
-        let inn = self
-            .inn
-            .as_ref()
-            .map(|e| (Representation::InLists, e.held()));
-        let projection = self
-            .projection
-            .as_ref()
-            .map(|e| (Representation::Projection, e.held()));
-        raw.into_iter().chain(inn).chain(projection)
+        self.kept.iter().map(|k| (k.rep, k.held))
     }
 
     /// Bytes it holds in all.
     #[must_use]
     pub fn held_bytes(&self) -> u64 {
         self.held().map(|(_, bytes)| bytes).sum()
+    }
+
+    /// What it keeps of `rep`, as the value its build made.
+    fn get<T: 'static>(&self, rep: Representation) -> Option<&T> {
+        let kept = self.kept.iter().find(|k| k.rep == rep)?;
+        kept.value.downcast_ref()
+    }
+
+    /// Keeps `value` of `rep`, which holds `held` bytes of its budget, in place of what it
+    /// kept of it.
+    fn keep(&mut self, rep: Representation, (value, held): represent::Value) {
+        self.kept.retain(|k| k.rep != rep);
+        let at = self
+            .kept
+            .partition_point(|k| (k.rep as usize) < rep as usize);
+        self.kept.insert(at, Kept { rep, value, held });
     }
 
     /// The session, emptied when it belongs to another graph than `graph`, or when the
@@ -217,52 +238,24 @@ impl Session {
 
     /// Drops what `plan` drops.
     pub(crate) fn drop_for(&mut self, plan: &planner::Plan) {
-        if plan.drops(Representation::Raw) {
-            self.raw = None;
-        }
-        if plan.drops(Representation::InLists) {
-            self.inn = None;
-        }
-        if plan.drops(Representation::Projection) {
-            self.projection = None;
-        }
+        self.kept.retain(|k| !plan.drops(k.rep));
     }
 
     /// Drops what it keeps beside the run of `plan`: every representation the run does
     /// not read.
     fn drop_beside(&mut self, plan: &planner::Plan) {
-        if !plan.reads_kept(Representation::Raw) {
-            self.raw = None;
-        }
-        if !plan.reads_kept(Representation::InLists) {
-            self.inn = None;
-        }
-        if !plan.reads_kept(Representation::Projection) {
-            self.projection = None;
-        }
+        self.kept.retain(|k| plan.reads_kept(k.rep));
     }
 
-    /// Which representations it keeps: the raw copy, the in-lists, the projection.
-    fn keeps(&self) -> [bool; 3] {
-        [
-            self.raw.is_some(),
-            self.inn.is_some(),
-            self.projection.is_some(),
-        ]
+    /// Which representations it keeps.
+    fn keeps(&self) -> Vec<Representation> {
+        self.kept.iter().map(|k| k.rep).collect()
     }
 
     /// Drops what it did not keep when `kept` was taken ([`Session::keeps`]): what a
     /// run built since.
-    fn drop_built(&mut self, [raw, inn, projection]: [bool; 3]) {
-        if !raw {
-            self.raw = None;
-        }
-        if !inn {
-            self.inn = None;
-        }
-        if !projection {
-            self.projection = None;
-        }
+    fn drop_built(&mut self, kept: &[Representation]) {
+        self.kept.retain(|k| kept.contains(&k.rep));
     }
 }
 
@@ -381,7 +374,7 @@ pub fn execute_then<S: ByteSource + Sync, T>(
         let estimate = gate.counted.get().unwrap_or(plan).run_bytes();
         let shape = Shape {
             directed: lists.directed,
-            in_lists: plan.in_lists().is_some(),
+            in_lists: plan.supply(Representation::InLists).is_some(),
         };
         let mut table = Table::new(call.result(shape), ran.output, lists.index.nodes())?;
         let end = clock.map(read);
@@ -416,14 +409,14 @@ pub fn execute_then<S: ByteSource + Sync, T>(
 struct Built<'a> {
     session: &'a mut Session,
     /// What the session kept when the run began ([`Session::keeps`]).
-    kept: [bool; 3],
+    kept: Vec<Representation>,
     completed: bool,
 }
 
 impl Drop for Built<'_> {
     fn drop(&mut self) {
         if !self.completed {
-            self.session.drop_built(self.kept);
+            self.session.drop_built(&self.kept);
         }
     }
 }
@@ -553,7 +546,9 @@ fn compute<S: ByteSource + Sync>(
 ) -> Result<Ran, RunError> {
     let (call, directed, settings) = (plan.call(), lists.directed, plan.settings());
     let counted = plan.needs().reads(Representation::Events);
-    let file_inn = lists.inn.filter(|_| plan.in_lists() == Some(Supply::File));
+    let file_inn = lists
+        .inn
+        .filter(|_| plan.supply(Representation::InLists) == Some(Supply::File));
     let advise = |hint| {
         lists.data.advise(0..lists.data.len(), hint);
         if let Some((_, data)) = file_inn {
@@ -571,18 +566,36 @@ fn compute<S: ByteSource + Sync>(
         }
         phase
     };
+    // What the plan builds first, in the order of the declarations, each from the
+    // out-lists and the lists it is built from; the session keeps it.
+    for d in DERIVED.iter().filter(|d| plan.builds(d.rep)) {
+        let Some(kept) = d.kept else {
+            continue;
+        };
+        next(true);
+        session.kept.retain(|k| k.rep != d.rep);
+        let built = {
+            let out = adjacency(lists.index, lists.data)?;
+            let from = (d.from.iter())
+                .map(
+                    |&rep| match file_inn.filter(|_| plan.supply(rep) == Some(Supply::File)) {
+                        Some((index, data)) => adjacency(index, data),
+                        None => session
+                            .get::<Encoded>(rep)
+                            .ok_or(Error::Invalid("a representation not built"))?
+                            .adjacency(),
+                    },
+                )
+                .collect::<Result<Vec<_>, _>>()?;
+            (kept.build)(&out, &from, memory)
+        };
+        advise(AccessHint::Normal);
+        session.keep(d.rep, built?);
+    }
     if plan.tier() == Tier::Raw {
-        if session.raw.is_none() || plan.builds_raw() {
-            if plan.builds_raw() {
-                next(true);
-            }
-            session.raw = None;
-            let built = represent::decode(&adjacency(lists.index, lists.data)?, memory);
-            advise(AccessHint::Normal);
-            session.raw = Some(built?);
-        }
         next(false);
-        let source = session.raw.as_ref().ok_or(Error::Invalid("no raw copy"))?;
+        let source = (session.get::<Raw<'static>>(Representation::Raw))
+            .ok_or(Error::Invalid("no raw copy"))?;
         let weights = edge_weights(counted, lists.events[0], memory)?;
         let (output, passes) = single(
             call,
@@ -644,35 +657,17 @@ fn compute<S: ByteSource + Sync>(
         });
     }
     let out_lists = adjacency(lists.index, lists.data)?;
-    if plan.in_lists() == Some(Supply::Build) {
-        next(true);
-        session.inn = None;
-        let built = represent::transpose(&out_lists, memory);
-        advise(AccessHint::Normal);
-        session.inn = Some(built?);
-    }
-    let in_lists = match (plan.in_lists(), file_inn) {
+    let in_lists = match (plan.supply(Representation::InLists), file_inn) {
         (Some(Supply::File), Some((index, data))) => Some(adjacency(index, data)?),
-        (Some(Supply::Held | Supply::Build), _) => {
-            session.inn.as_ref().map(Encoded::adjacency).transpose()?
-        }
+        (Some(Supply::Held | Supply::Build), _) => (session
+            .get::<Encoded>(Representation::InLists))
+        .map(Encoded::adjacency)
+        .transpose()?,
         _ => None,
     };
-    if let Some(supply) = plan.projection() {
-        if supply == Supply::Build {
-            next(true);
-            session.projection = None;
-            let inn = in_lists
-                .as_ref()
-                .ok_or(Error::Invalid("a projection without in-lists"))?;
-            let merged = represent::project(&out_lists, inn, memory);
-            advise(AccessHint::Normal);
-            session.projection = Some(merged?);
-        }
+    if plan.supply(Representation::Projection).is_some() {
         next(false);
-        let projection = session
-            .projection
-            .as_ref()
+        let projection = (session.get::<Encoded>(Representation::Projection))
             .ok_or(Error::Invalid("no projection"))?;
         let both = Compressed::new(projection.adjacency()?);
         let (output, passes) = single(call, &both, false, None, memory, settings, gate)?;
@@ -705,7 +700,7 @@ fn compute<S: ByteSource + Sync>(
                     };
                     run(call, &lanes, memory).map(|output| (output, o.scans() + i.scans()))
                 })??;
-            if plan.needs().reads(Representation::Degrees) {
+            if plan.builds(Representation::Degrees) {
                 let degrees = represent::projection_degrees(&out_lists, inn, memory)?;
                 output
                     .columns
