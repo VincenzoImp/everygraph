@@ -182,10 +182,15 @@ the change to the open pull requests that implement it.
   review is in § 4. **Opus medium** does docs, moves, audits, edits from a decided list
   and experiments that only count. The coordinator itself makes small tooling changes. Use the cheapest model and
   effort the work allows.
-- **Disjoint pieces.** One open code PR per crate, one owner at a time for each lock of
-  `tools/locks.txt`: start every worker with `tools/start.sh N --crates … --locks …`,
-  which refuses a held piece. When parallel work causes conflicts or re-runs, run fewer.
-  A lane that changes a crate's public items runs alone among its dependents.
+- **Disjoint pieces.** Each lock of `tools/locks.txt` has one owner at a time. A crate is
+  building from a lane's start until its pull request leaves draft, then in review. A
+  building crate has one owner. A crate in review takes one more lane, only a correctness
+  or critical-path lane, whose `--paths` meet no file of the diff in review. Start every
+  worker with `tools/start.sh N --crates … --locks … [--paths …]`, which refuses a held
+  piece. The pull request in review merges first; the later lane merges `dev` after it
+  and runs `changed` once. If more than one in three lanes that share a crate merge `dev`
+  again twice, that crate goes back to one lane at a time. A lane that changes a crate's
+  public items, moves or renames runs alone among its dependents.
   At most about 6 agents compile at once (`CARGO_BUILD_JOBS=6`, `sccache` shared; keep
   the CI caches working). Start long commands in the background; do not start agents
   only to fill a wait.

@@ -10,3 +10,6 @@ eg-format crates/everygraph-format/ docs/spec/eg-*
 cargo-lock Cargo.lock
 toolchain rust-toolchain* Cargo.toml:rust-version
 ci-yml .github/workflows/ci.yml
+engine-run crates/everygraph-engine/src/run/ crates/everygraph-engine/src/represent.rs crates/everygraph-engine/src/lib.rs
+cli-run crates/everygraph-cli/src/run.rs
+ingest-dict crates/everygraph-ingest/src/ids/dict.rs
