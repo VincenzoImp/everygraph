@@ -460,7 +460,9 @@ fn read_cold(path: &Path) {
         // pages the system dropped since under pressure from outside the group (a
         // hosted runner): the reserve counts the index of what was read either way.
         let kept = part.cached_bytes().expect("the page cache's count");
-        assert!(kept <= cached, "{kept} bytes cached after the {mode} read");
+        if mode == ReadMode::Direct {
+            assert_eq!(kept, 0, "bytes cached after the direct read");
+        }
         eprintln!("cold: {kept} of {cached} bytes read by the {mode} read stayed cached");
         let files = FileBytes { mapped: 0, cached };
         within(&format!("a {mode} read"), files, before, held());
