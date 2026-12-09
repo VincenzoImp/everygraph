@@ -341,7 +341,7 @@ pub fn evicted(path: &Path) -> Value {
 /// The graph file cannot be opened or read; the threads cannot start; the kernel failed;
 /// two repetitions gave different results.
 pub fn run(cell: &Cell) -> Result<Value, String> {
-    let start = system::held();
+    let start = everygraph_host::kernel_json();
     let opened_under = Memory::from(Arc::new(budget(cell.memory.unwrap_or(u64::MAX))));
     let mut left = Vec::new();
     if cell.cold {
@@ -368,7 +368,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             "available_bytes": g.machine.memory.map(|m| m.available()),
             "total_bytes": g.machine.memory.map(|m| m.total()),
         },
-        "system": system::record(&cell.graph, None, g.machine.pages.page),
+        "system": everygraph_host::system_json(&cell.graph, None, g.machine.pages.page),
         "kernel": {"start": start, "end": null},
     });
     let plan = match planner::plan(
@@ -471,7 +471,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         hashes.push(hash(&output));
         // What the kernel holds at the end of the run, its maps and its result still
         // held: a run too short for its parent's samples has it too.
-        record["kernel"]["end"] = system::held();
+        record["kernel"]["end"] = everygraph_host::kernel_json();
         ledger = ledger.max(grant.peak());
         // The freed blocks the page backend keeps, inside the root's limit: most at the
         // end of a run, when its buffers are freed.

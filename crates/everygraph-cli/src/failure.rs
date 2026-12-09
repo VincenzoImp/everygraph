@@ -224,10 +224,11 @@ pub(crate) fn changed(input: &Path) -> Failure {
     Failure::of(message::changed(&input.display().to_string()), INVALID)
 }
 
-/// A failure of the text reader on `input`.
-pub(crate) fn text(input: &Path, e: TextError) -> Failure {
+/// A failure of the text reader on `input`, which reads within `limits`.
+pub(crate) fn text(input: &Path, limits: Limits, e: TextError) -> Failure {
     let file = input.display().to_string();
     match e {
+        TextError::Budget(refused) => memory("The read", limits, &refused),
         TextError::Read(cause) => {
             Failure::new("IoError", format!("Cannot read {file}: {cause}."), FAILED)
                 .key("path", file)
@@ -273,7 +274,7 @@ pub(crate) fn text(input: &Path, e: TextError) -> Failure {
 /// A failure of the build of `input` within `limits`.
 pub(crate) fn build(input: &Path, limits: Limits, e: BuildError) -> Failure {
     match e {
-        BuildError::Text(e) => text(input, e),
+        BuildError::Text(e) => text(input, limits, e),
         BuildError::Budget(refused) => memory("The build", limits, &refused),
         BuildError::InputChanged => changed(input),
         BuildError::InvalidKeys(keys) => {
@@ -391,4 +392,34 @@ pub(crate) fn refused(r: &Refusal, asked: PythonCall<'_>, graph: &Path) -> Failu
         graph: &graph,
     };
     Failure::of(message::refused(Surface::Command, &refused), status)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use everygraph_core::InsufficientBudget;
+    use everygraph_ingest::build::BuildError;
+    use everygraph_ingest::text::TextError;
+
+    /// A text reader refused memory is a refusal for memory (P-13: exit 4, with the
+    /// smallest budget that holds the step), not invalid input, whether it comes as the
+    /// reader's error or inside the build's.
+    #[test]
+    fn a_reader_refused_memory_is_a_refusal_for_memory() {
+        let refused = InsufficientBudget::new("layout sample", 3_000_000, 1_000_000);
+        let (input, limits) = (Path::new("edges.csv.zst"), (20_000_000, Some(1 << 36)));
+        for failure in [
+            super::text(input, limits, TextError::Budget(refused)),
+            super::build(input, limits, BuildError::Text(TextError::Budget(refused))),
+        ] {
+            let doc = failure.document();
+            assert_eq!(failure.status(), super::NO_MEMORY, "{doc}");
+            assert_eq!(doc["step"], "layout sample", "{doc}");
+            assert!(
+                doc["ways_forward"][0]["needs_bytes"].as_u64() > Some(20_000_000),
+                "{doc}"
+            );
+        }
+    }
 }

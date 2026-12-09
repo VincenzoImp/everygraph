@@ -80,10 +80,16 @@ def _parse_size(value: str | int, name: str = "memory") -> int:
 def _process() -> None:
     """Sets the budget of the process the first time a graph or a call needs it:
     `EVERYGRAPH_MEMORY`, else the default. Every graph and call of the process shares it;
-    a larger budget given to one raises it (ADR 0031, "Promise 2"). A variable larger
-    than the machine is a `ValueError` before the budget is set (P-16)."""
+    a larger budget given to one raises it (ADR 0031, "Promise 2"). A variable that is
+    not a size, or larger than the machine (P-16), is a `ValueError` before the budget
+    is set."""
     value = os.environ.get("EVERYGRAPH_MEMORY")
-    budget = _parse_size(value) if value else None
+    budget = None
+    if value:
+        budget = _native.parse_size(value)
+        if budget is None:
+            # The command line's words, as the variable is set in a shell.
+            raise ValueError(f"EVERYGRAPH_MEMORY={value} is not a size, such as 8GB.")
     machine = _machine()
     if budget is not None and machine is not None and budget > machine[0]:
         raise _errors.usage(json.loads(_native.budget_above_machine(f"EVERYGRAPH_MEMORY={value}", budget, *machine)))

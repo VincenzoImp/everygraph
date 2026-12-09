@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 use everygraph_core::{ByteSource, Storage};
 use everygraph_engine::planner::{self, BuildPlan, BuildSite, Origin, Request};
-use everygraph_host::build;
 use everygraph_host::message::PythonCall;
 use everygraph_host::render::{Event, Input, Surface, render};
+use everygraph_host::{budget, build};
 use everygraph_ingest::build::{BuildOptions, DirectedFrom, GraphOptions, Sample};
 use everygraph_ingest::text::TextReader;
 use serde_json::Value;
@@ -50,7 +50,9 @@ impl IngestPlan {
         directed: (bool, DirectedFrom),
         (output, scratch_root): (&Path, &Path),
     ) -> Result<Self, Failure> {
-        let sample = build::sample(reader).map_err(|e| failure::text(&args.input, e))?;
+        // The sample is read within no budget.
+        let limits = (budget::NO_LIMIT, machine.memory.map(|m| m.total()));
+        let sample = build::sample(reader).map_err(|e| failure::text(&args.input, limits, e))?;
         let graph = GraphOptions {
             directed: directed.0,
             self_loops: args.self_loops,

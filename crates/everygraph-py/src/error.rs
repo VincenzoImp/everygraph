@@ -170,10 +170,11 @@ pub(crate) fn parquet(input: &Path) -> Fail {
         .into()
 }
 
-/// A failure of the text reader on `input`.
-pub(crate) fn text(input: &Path, e: TextError) -> Fail {
+/// A failure of the text reader on `input`, which reads within `budget_bytes`.
+pub(crate) fn text(input: &Path, budget_bytes: u64, e: TextError) -> Fail {
     let file = input.display().to_string();
     match e {
+        TextError::Budget(refused) => budget(&refused, budget_bytes).into(),
         TextError::Read(cause) => Fail::Os(std::io::Error::other(cause), file),
         TextError::InvalidRows(summary) => {
             let problems = summary
@@ -238,7 +239,7 @@ pub(crate) fn write(input: &Path, budget_bytes: u64, e: WriteError) -> Fail {
 
 fn build(input: &Path, budget_bytes: u64, e: BuildError) -> Fail {
     match e {
-        BuildError::Text(e) => text(input, e),
+        BuildError::Text(e) => text(input, budget_bytes, e),
         BuildError::Budget(refused) => budget(&refused, budget_bytes).into(),
         BuildError::Memory(e) => memory(e, budget_bytes).into(),
         BuildError::InputChanged => Failure::new("InvalidInput")
@@ -312,5 +313,40 @@ pub(crate) fn kernel(operation: &str, e: KernelError, budget_bytes: u64) -> Fail
         }
         other => Failure::new("EverygraphError")
             .text("message", format!("{operation}() failed: {other}.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use everygraph_core::InsufficientBudget;
+    use everygraph_ingest::build::BuildError;
+    use everygraph_ingest::text::TextError;
+
+    use super::{Fail, Value};
+
+    /// A text reader refused memory raises `InsufficientBudget` with its step and the
+    /// read's budget, not `InvalidInput`, whether it comes as the reader's error or
+    /// inside the build's.
+    #[test]
+    fn a_reader_refused_memory_is_a_refusal_for_memory() {
+        let refused = InsufficientBudget::new("layout sample", 3_000_000, 1_000_000);
+        let input = Path::new("edges.csv.zst");
+        for fail in [
+            super::text(input, 20_000_000, TextError::Budget(refused)),
+            super::build(
+                input,
+                20_000_000,
+                BuildError::Text(TextError::Budget(refused)),
+            ),
+        ] {
+            let Fail::Engine(failure) = fail else {
+                panic!("an operating-system error");
+            };
+            assert_eq!(failure.class, "InsufficientBudget");
+            let budget = failure.fields.iter().find(|(k, _)| *k == "budget_bytes");
+            assert!(matches!(budget, Some((_, Value::Count(20_000_000)))));
+        }
     }
 }
