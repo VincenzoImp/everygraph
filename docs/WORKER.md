@@ -163,26 +163,34 @@ A milestone close: `CLAUDE.md` § 10.
   reference" paragraph, `design/DECISIONS.md` and the page it points to under
   `design/preview/`. A change to what the user sees needs a preview first (`CLAUDE.md`
   § 8); without one, stop that part and say so.
-- Run the checks of the phases "every push" and "before a pull request" of
-  `docs/checks.md`, "When each check runs", and only the runs your brief names. The merge
+- Run the checks of the phases "every push" and "beside the review" of `docs/checks.md`,
+  "When each check runs", and only the runs your brief names. The merge
   gate runs at the merge, on a batch; a red merge comes back to you with its log. Use the
   shared compiler cache (`sccache` as `RUSTC_WRAPPER`). After a push, check `git status`:
   `git push -q` hides a rejected push.
-- You stop when the pull request is open; a red gate or a must-fix review comes back to
-  you, with the findings and the log.
+- You stop when the pull request leaves draft and your `changed` run is green or its
+  failures are in your report (§ 7); a red gate or a must-fix review comes back to you,
+  with the findings and the log.
 - You cannot write `.md` report files: your report is your final message, as text.
 
 ## 7. Lanes
 
-- **One pull request per lane:** every open box of the lane's crates that is ready, from
-  one or more issues, in one pull request with a commit per mechanism. Each extra pull
-  request costs a full round of review, fixes, gate and merge, and those rounds are what
-  makes a milestone slow. Split only where a box would hold the rest back: it needs a
-  crate or lock the lane lacks, or a preview the owner has not approved. The block sets the size, not a line
-  count: the reviewer reads it commit by commit. A size cap returns only if a large pull
-  request's review is shown to miss a defect that a later check finds.
-- **Checks per pull request, not per box:** `tools/gate.sh fast` while working, `changed`
-  once before the pull request, and once more after the whole fix round.
+- **A lane is a crate set with a queue of blocks.** A block is every ready box on those
+  crates, bugs first, from one or more issues (several whole issues included), in one
+  pull request with a commit per mechanism. Each extra pull request costs a full round of
+  review, fixes, gate and merge, and those rounds are what makes a milestone slow. Split
+  only where a box would hold the rest back: it needs a crate or lock the lane lacks, or
+  a preview the owner has not approved. The block sets the size, not a line count (1,000
+  to 2,000 changed lines is normal): the reviewer reads it commit by commit. A size cap
+  returns only if a large pull request's review is shown to miss a defect that a later
+  check finds.
+- **The pull request belongs to the lane, not to the agent:** it opens as a draft at the
+  first push, a successor after a handover pushes to the same branch, and it leaves draft
+  when the block's code is pushed with `fast` green.
+- **Checks per pull request, not per box:** `tools/gate.sh fast` before every push. When
+  the pull request leaves draft its review starts at once, and `changed` runs beside it; a
+  red `changed` is fixed in the fix round. After the fix round, `fast` only: the merge
+  gate, on the merge result, decides.
 - **Scope caps.** The brief names the lane's boxes, crates and locks. Hand over when the
   work leaves that scope (a box needs another crate or lock, a design of the issue does
   not hold, or a box turns out to be a lane of its own): push the branch and report what

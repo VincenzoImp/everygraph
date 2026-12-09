@@ -10,7 +10,7 @@
 #                             differ from origin/dev ($EVERYGRAPH_BASE) and of those that
 #                             depend on them (tools/changed_crates.py), and the oracle's
 #                             seeded half (about 200 s) when what it builds differs
-#                             (tools/changed_crates.py --oracle): before a pull request
+#                             (tools/changed_crates.py --oracle): beside the review
 #   tools/gate.sh merge [--miri] [--oracle] [--seeded] [--only NAME[,NAME...]]
 #                             `fast` and the steps that catch a broken build or a wrong
 #                             result: the tests, the doctests, the golden transcripts, the

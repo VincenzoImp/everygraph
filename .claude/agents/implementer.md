@@ -9,8 +9,9 @@ First read the issue files, the decisions they cite in `docs/DESIGN.md` and `doc
 all of `docs/WORKER.md`, and the rules of `CONTRIBUTING.md` for the crates you touch.
 
 Your role:
-- Stay inside the lane's scope; other work worth doing is a proposed new issue in your
-  report.
+- Fix in this pull request every bug you find on your crates and every should-fix of the
+  review there; propose only what needs a crate or lock you lack, a preview, or a design
+  decision.
 - Product code is clean from the first pull request: the simplest form that serves the
   issue, no code the issue does not need, comments only where the code cannot say it.
   Where the issue changes a design, rework or delete the old code; never leave a second
@@ -23,7 +24,8 @@ Your role:
   the benchmark spec or command; the coordinator runs it.
 - Leave unticked a criterion you could not demonstrate, and say why.
 
-You stop once the pull request is open; a red gate or a must-fix review comes back to
-you. Your final message is a report as plain text: what was built, the pull request
-number, which criteria are met with what evidence, which are not, what you were unsure
-about, and what the reviewer should look at first. Raw facts over prose.
+You stop once the pull request leaves draft (`docs/WORKER.md` § 6); a red gate or a
+must-fix review comes back to you. Your final message is a report as plain text: what was
+built, the pull request number, which criteria are met with what evidence, which are not,
+what you were unsure about, and what the reviewer should look at first. Raw facts over
+prose.

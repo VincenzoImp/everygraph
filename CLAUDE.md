@@ -140,19 +140,24 @@ Moved to `docs/WORKER.md` § 1.
   `unsafe`, the planner, memory accounting, test rewrites, and experiments that change a
   decision or a public number.
 
-A tier 2 review is one round, never skipped. The reviewer gets the diff and the issue,
-not the author's reasoning. Before the merge the author fixes the must-fixes (a wrong
-result, a broken guarantee, a criterion not met); a should-fix or a nit is fixed only when
-it is small, else it becomes a box. Fixes go back to their author, resumed with its
-context, the findings and the log; a fresh fixer only when that context is gone or the
-author failed the same finding twice. **Who checks the fixes**, reading only their diff:
-the coordinator, for a small fix of tests or documents; an Opus high `reviewer`, for any
-other fix; and a second full review, for a fix of a must-fix in memory accounting or a
-format. One reviewer takes every ready pull request of an area at once, and one check
-covers every fix round ready at a tick. The coordinator posts each verdict, and each check of fixes, as a comment on the
-pull request whose first line starts with `Review:` and gives the verdict, the model and
-the number of must-fixes, with a line `BOX <slug>: <text>` for each finding that becomes a
-box; `plan/status.py` and `plan/record.py` read it.
+A tier 2 review is one round, never skipped. It starts when the pull request leaves
+draft, beside the author's `changed` run (`docs/WORKER.md` § 7). The reviewer gets the diff
+and the issue, not the author's reasoning; one reviewer takes every ready pull request of
+an area at once. Before the merge the author fixes the must-fixes (a wrong result, a
+broken guarantee, a criterion not met) and a red `changed`, in one fix round. A should-fix
+on the lane's crates is fixed in the same fix round; it becomes a box only when it needs
+another crate, a preview or a decision. A nit is fixed when it is small, else it is polish
+(§ 2). Fixes go back to their author, resumed with its context, the findings and the log;
+a fresh fixer only when that context is gone. A second must-fix on the same finding goes
+to a Fable fixer at once. **Who checks the fixes**, reading only their diff: the
+coordinator, for tests, documents and a fix that changes no mechanism; the reviewer that
+wrote the findings, resumed with its context, for a fix that changes a mechanism, every
+fix round of its pull requests ready at a tick in one check. One later review per area
+covers the memory-accounting and format fixes merged since. The coordinator posts each
+verdict, and each check of fixes, as a comment on the pull request whose first line
+starts with `Review:` and gives the verdict, the model and the number of must-fixes, with
+a line `BOX <slug>: <text>` for each finding that becomes a box; `plan/status.py` and
+`plan/record.py` read it.
 
 **Checks.** `docs/checks.md`, "When each check runs", says which check runs in which
 phase and where. Every check that decides a merge runs on this host; GitHub runs only
@@ -187,15 +192,16 @@ the change to the open pull requests that implement it.
 
 ## 6. Subagents
 
-- **Models.** **Fable** implements and reviews the critical parts (the planner, memory
-  accounting, the formats), writes the retrospective of a milestone, and takes
-  escalations: a re-run after two correctness failures in review, a criterion missed
-  twice, or a design the agent shows does not work (reason in `docs/STATE.md` first, then
-  improve the issues). **Opus high** builds features with risk (`risk:medium`,
-  `risk:high`), runs first reviews and experiments that decide; who checks the fixes of a
-  review is in § 4. **Opus medium** does docs, moves, audits, edits from a decided list
-  and experiments that only count. The coordinator itself makes small tooling changes. Use the cheapest model and
-  effort the work allows.
+- **Models.** **Fable** implements and reviews the `risk:high` design of the critical
+  parts (the planner, memory accounting, the formats), writes the retrospective of a
+  milestone, and takes escalations: a second must-fix on the same finding (§ 4), a
+  criterion missed twice, or a design the agent shows does not work (reason in
+  `docs/STATE.md` first, then improve the issues). **Opus high** builds the other features
+  with risk (`risk:medium`, `risk:high`), runs first reviews and experiments that decide;
+  who checks the fixes of a review is in § 4. **Opus medium** does `risk:low` work and its
+  reviews, docs, moves, audits, edits from a decided list and experiments that only count.
+  The coordinator itself makes small tooling changes. Use the cheapest model and effort
+  the work allows.
 - **Disjoint pieces.** Each lock of `tools/locks.txt` has one owner at a time. A crate is
   building from a lane's start until its pull request leaves draft, then in review. A
   building crate has one owner. A crate in review takes one more lane, only a correctness
