@@ -224,10 +224,11 @@ pub fn plan(
         }
         // The default (P-11). Where the platform reports no memory figure, it is the
         // smallest budget that fits the plan on the threads it chooses: the peak of the
-        // plan with no limit. The budget then stands for the memory the page cache could
-        // use and leaves it none, so a stored data part stays on disk.
+        // plan that no budget fits, which is the one that needs least. The budget then
+        // stands for the memory the page cache could use and leaves it none, so a stored
+        // data part stays on disk.
         None => memory.map_or_else(
-            || choose(call, graph, machine, request, u64::MAX, first).peak_bytes(),
+            || choose(call, graph, machine, request, 0, first).peak_bytes(),
             |m| m.default_budget(first.get()),
         ),
     };

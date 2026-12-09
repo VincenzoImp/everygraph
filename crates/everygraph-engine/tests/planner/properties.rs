@@ -594,7 +594,8 @@ proptest! {
     /// with no limit. With none it is the smallest budget that fits on those threads: the
     /// plan fits wherever the plan with no limit does and keeps its threads, a byte less
     /// does not fit on them, a written graph with edges is never planned in memory, and
-    /// a graph never written is.
+    /// a graph never written is. It is the peak of the plan with no limit, or less where
+    /// a scan's stream, which does not map the data part, needs less.
     #[test]
     fn the_default_budget_follows_the_figures_or_is_the_smallest_that_fits(
         g in counts(),
@@ -632,11 +633,14 @@ proptest! {
         prop_assert!(p.threads() <= first);
 
         let p = plan(&machine(), None, Force::default());
-        prop_assert_eq!(p.budget(), unlimited.peak_bytes());
+        prop_assert!(p.budget() <= unlimited.peak_bytes(), "{:?}", p);
         prop_assert_eq!(p.threads(), first, "{:?}", p);
         prop_assert_eq!(p.fits(), unlimited.fits(), "{:?}", p);
         if p.fits() {
-            prop_assert!(p.peak_bytes() <= p.budget(), "{:?}", p);
+            prop_assert_eq!(p.peak_bytes(), p.budget(), "{:?}", p);
+            if p.regime() != Regime::Streamed {
+                prop_assert_eq!(p.budget(), unlimited.peak_bytes(), "{:?}", p);
+            }
             let fixed = Force { threads: Some(first), ..Force::default() };
             let below = plan(&machine(), Some(p.budget() - 1), fixed);
             prop_assert!(!below.fits(), "{} fits a byte below its default: {:?}", op.name(), below);
