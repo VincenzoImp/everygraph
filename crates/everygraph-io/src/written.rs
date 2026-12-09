@@ -139,13 +139,12 @@ impl Pending {
 
     /// Writes the file back and waits for it when the room is bounded; otherwise takes
     /// its bytes off the count.
-    fn settle(&self) -> io::Result<()> {
+    fn settle(&self) {
         if LIMIT.load(Acquire) == u64::MAX {
             self.forget();
         } else {
             self.write_back();
         }
-        self.kept()
     }
 }
 
@@ -238,7 +237,8 @@ impl Written {
     ///
     /// A writeback of this file failed, now or before.
     pub(crate) fn settle(&self) -> io::Result<()> {
-        self.pending().settle()
+        self.pending().settle();
+        self.checked()
     }
 
     /// Syncs the file (`fsync`), which then leaves the count.
@@ -250,16 +250,34 @@ impl Written {
     pub(crate) fn sync(&self) -> io::Result<()> {
         let pending = self.pending();
         pending.file().sync_all()?;
-        pending.kept()?;
+        self.checked()?;
         pending.forget();
         Ok(())
+    }
+
+    /// The error of a failed writeback of the file, read once no other thread writes it
+    /// back: a give-back that holds the file may have met an error that this thread's
+    /// own writeback or sync no longer sees, and keeps it before it lets go.
+    fn checked(&self) -> io::Result<()> {
+        let pending = self
+            .pending
+            .as_ref()
+            .expect("the file is taken out only with the count");
+        // A give-back takes the file out of the list under this lock, and lets it go
+        // before it signals under it, so no signal is lost between check and wait.
+        let mut files = lock();
+        while Arc::strong_count(pending) > 1 {
+            files = LET_GO.wait(files).unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(files);
+        pending.kept()
     }
 
     /// The file, once [settled](Self::settle): it leaves the count.
     ///
     /// # Errors
     ///
-    /// The writeback failed.
+    /// A writeback of this file failed, now or before.
     pub(crate) fn into_file(mut self) -> io::Result<File> {
         self.settle()?;
         let mut pending = self
@@ -272,6 +290,7 @@ impl Written {
         loop {
             match Arc::try_unwrap(pending) {
                 Ok(mut alone) => {
+                    alone.kept()?;
                     return Ok(alone
                         .file
                         .take()
@@ -298,7 +317,7 @@ impl Drop for Written {
         // A file without a name and without a map loses its pages with its last handle,
         // and its bytes leave the count then (`Pending`'s drop).
         if !unlinked(pending.file()) {
-            let _ = pending.settle();
+            pending.settle();
         }
     }
 }
@@ -481,6 +500,45 @@ mod tests {
             let file = taker.join().expect("no panic").expect("the file");
             assert_eq!(file.as_raw_fd(), fd, "the file's own handle");
         });
+    }
+
+    /// A writeback that another thread holds the file for, and that fails, fails the
+    /// file's `into_file`, `sync` and `settle` though their own writeback found nothing
+    /// left to write: each waits until the give-back lets the file go and reads the
+    /// error it kept. The test thread plays the give-back: it holds the file, keeps an
+    /// `EIO`, and lets go. The source of truth is the error put in.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_failed_writeback_in_another_thread_fails_into_file_sync_and_settle() {
+        let dir = crate::test_dir::TestDir::new("written-held");
+        let ends: [(&str, fn(Written) -> io::Result<()>); 3] = [
+            ("into_file", |w| w.into_file().map(drop)),
+            ("sync", |w| w.sync()),
+            ("settle", |w| w.settle()),
+        ];
+        for (k, (call, end)) in ends.into_iter().enumerate() {
+            let file = File::create(dir.join(format!("file-{k}"))).expect("a file");
+            let written = Written::new(file, None);
+            let held = Arc::clone(written.pending.as_ref().expect("the count"));
+            std::thread::scope(|s| {
+                let ender = s.spawn(|| end(written));
+                for _ in 0..10_000 {
+                    if ender.is_finished() {
+                        break;
+                    }
+                    std::thread::yield_now();
+                }
+                assert!(!ender.is_finished(), "{call} waits for the give-back");
+                held.keep(Err(io::Error::from_raw_os_error(libc::EIO)));
+                let_go(held);
+                let code = ender.join().expect("no panic").err();
+                assert_eq!(
+                    code.and_then(|e| e.raw_os_error()),
+                    Some(libc::EIO),
+                    "{call}"
+                );
+            });
+        }
     }
 
     /// A kept block counts as held while it is kept, and leaves the count when it is
