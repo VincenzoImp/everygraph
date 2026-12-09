@@ -155,6 +155,13 @@ pub(super) fn fill<T: Item, I: Items<T>, Sc: Scratch>(
         };
         let mut columns = (&mut targets, &mut locals);
         let parts = columns.parts(0..items);
+        let _offsets = memory
+            .reserve(
+                "scatter table",
+                MemoryKind::Anonymous,
+                widen(resident + 1) * widen(size_of::<usize>()),
+            )
+            .map_err(MemoryError::from)?;
         let offsets = par::scatter(
             memory,
             "scatter table",

@@ -295,7 +295,8 @@ impl Layout {
         let mut resident = 0;
         while resident < buckets {
             let next = resident + 1;
-            let table = scatter_table(blocks, next).1;
+            let table = scatter_table(blocks, next).1
+                + scatter_rest(offsets[next], next, tuning.segment_bits);
             if costs.item * offsets[next] + table > resident_limit
                 || offsets[next] > tuning.resident_items
             {
@@ -343,7 +344,11 @@ impl Layout {
         let resident_items = costs.item * offsets[resident];
         let items_bytes = match resident {
             0 => 0,
-            _ => resident_items + scatter_table(blocks, resident).1,
+            _ => {
+                resident_items
+                    + scatter_table(blocks, resident).1
+                    + scatter_rest(offsets[resident], resident, tuning.segment_bits)
+            }
         };
         let spill_bytes = match spilled {
             0 => 0,
@@ -475,9 +480,52 @@ fn scatter_table(blocks: usize, buckets: usize) -> (usize, u64) {
     (usize::try_from(group).unwrap_or(usize::MAX), bytes)
 }
 
+/// What `par::scatter` holds beside its table for `items` items in `buckets` buckets:
+/// a further part where a cell crosses the end of a segment of the bucket columns, in
+/// lists that grow by one beside their old buffer, and the bucket offsets it returns.
+fn scatter_rest(items: u64, buckets: usize, segment_bits: u32) -> u64 {
+    const PART: usize = size_of::<(usize, (&mut [u32], &mut [u16]))>();
+    let ends = items >> segment_bits;
+    (2 * ends + 1) * widen(PART) + (widen(buckets) + 1) * widen(size_of::<usize>())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cut counts what core's `scatter` reserves beside its table: one bucket of
+    /// 1,024 items over segments of 16 rows crosses 63 segment ends, a further part each
+    /// in one list that grows by one. The ledger's peak, with the bucket offsets that
+    /// `fill` reserves, stays within the cut's count, and passes it without the further
+    /// parts or with them counted once.
+    #[test]
+    fn the_cut_counts_the_further_parts_of_the_scatter() {
+        use everygraph_core::{Budget, Memory, SegColumns, SegVec, par};
+        use std::num::NonZeroUsize;
+        use std::sync::Arc;
+
+        let (items, bits) = (1024_usize, 4);
+        let budget = Arc::new(Budget::new(1 << 30));
+        let memory = Memory::from(budget.clone());
+        let mut targets = SegVec::with_segment_bits(&memory, "targets", bits);
+        targets.try_resize(items, 0_u32).unwrap();
+        let mut locals = SegVec::with_segment_bits(&memory, "sources", bits);
+        locals.try_resize(items, 0_u16).unwrap();
+        let columns = budget.used();
+        let mut out = (&mut targets, &mut locals);
+        let emit = |_, sink: &mut par::Sink<'_, (&mut [u32], &mut [u16])>| {
+            (0..1024).for_each(|i| sink.push(0, (i, 0)));
+            Ok::<_, MemoryError>(())
+        };
+        let parts = out.parts(0..items);
+        par::scatter(&memory, "scatter", 1, NonZeroUsize::MIN, emit, parts).unwrap();
+        let peak = budget.peak() - columns + 2 * widen(size_of::<usize>());
+        let counted = scatter_table(1, 1).1 + scatter_rest(widen(items), 1, bits);
+        let part = widen(size_of::<(usize, (&mut [u32], &mut [u16]))>());
+        let ends = widen(items) >> bits;
+        assert!(peak <= counted, "{peak} above {counted}");
+        assert!(peak > counted - (ends + 1) * part, "{peak}, {counted}");
+    }
 
     /// The cut checks the digest of a column, made after the lists, with its other steps:
     /// a room after the reads that holds every step but the digest is refused before any
