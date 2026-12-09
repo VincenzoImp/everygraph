@@ -275,7 +275,6 @@ fn every_backend_conforms() {
         .unwrap();
         assert!(got == bytes[offset..], "the long read at {offset}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// A file that shrinks under a reader is a backend error, never a panic or stale bytes.
@@ -306,7 +305,6 @@ fn a_file_that_shrinks_gives_a_backend_error() {
             }
         }
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -332,7 +330,6 @@ fn an_append_sink_writes_what_it_is_given_and_counts_it() {
         &FileSource::open(&path).unwrap(),
         &bytes,
     );
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// Many threads fill a preallocated file block by block, from buffers aligned in memory
@@ -420,7 +417,6 @@ fn a_block_writer_assembles_the_file_from_parallel_writes() {
             );
         }
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -451,7 +447,6 @@ fn a_block_writer_refuses_writes_that_break_the_block_rule() {
         writer.write_at(0, &block).unwrap();
         writer.write_at(len, &[]).unwrap_err(); // not a block boundary
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// Threads append records to shards; each shard reads back exactly its records, and on
@@ -517,7 +512,6 @@ fn spill_logs_read_back_per_shard_and_leave_nothing_behind() {
     }
     drop(sources);
     assert_eq!(fs::read_dir(&dir).unwrap().count(), left);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// A file is mapped and its slice borrowed, then this crate's sinks are pointed at it,
@@ -593,7 +587,6 @@ fn sinks_refuse_a_mapped_file_and_maps_refuse_a_file_being_written() {
     assert_eq!(AppendSink::create(&path).unwrap_err().kind(), ResourceBusy);
     MmapSource::open(&path).unwrap();
     drop(sink);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// The kind of the I/O error a `FileSink` returned.
@@ -654,7 +647,6 @@ fn a_file_sink_writes_beside_a_range_map_and_never_into_it() {
     drop((map, head));
     sink.write_at(start, &[4]).unwrap();
     sink.set_len(0).unwrap();
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// A map reads the file's length and registers its range in one step, so a `FileSink`
@@ -701,5 +693,4 @@ fn a_map_never_reaches_past_the_end_while_another_thread_shortens_the_file() {
         }
     });
     assert!(maps > 0);
-    fs::remove_dir_all(dir).unwrap();
 }

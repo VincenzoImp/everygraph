@@ -103,7 +103,6 @@ fn a_file_sink_writes_in_place_extends_with_zeros_and_truncates() {
     assert_eq!(sink.len(), 6);
     drop(sink);
     assert_eq!(fs::read(&path).unwrap(), b"xy\0\0\0a");
-    fs::remove_dir_all(dir).unwrap();
 }
 
 // The in-process guard identifies files by device and inode: Unix only (`src/claim.rs`).
@@ -145,7 +144,6 @@ fn a_file_sink_holds_its_file_alone_in_the_process() {
     );
     drop(append);
     FileSink::open(&link).unwrap();
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// Set in the child of the persist test, which runs in the test's directory.
@@ -178,7 +176,6 @@ fn persist_replaces_the_destination_whole() {
         .unwrap();
     assert!(status.success());
     assert_eq!(fs::read(dir.join("bare.eg")).unwrap(), b"bare");
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -218,7 +215,6 @@ fn a_container_written_to_a_file_reads_back_through_every_source() {
         assert_eq!(check_file(&path), 2);
     }
     drop(mapped);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// Maps the committed sections of the graph file at `path`, as a reader should
@@ -267,7 +263,6 @@ fn a_range_map_reads_the_commit_it_probed_even_after_more_commits() {
         assert!(base.as_slice().expect("mapped") == SplitMix64::new(0).bytes(10_000));
         drop(graph);
         assert_eq!(check_file(&path), 1 + between);
-        fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -311,7 +306,6 @@ fn a_process_commits_a_result_to_a_graph_it_holds_mapped() {
     assert_eq!(got, sums);
     drop(graph);
     drop(again);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// Waits for a line that ends with `want` from a child (the test harness may have
@@ -396,7 +390,6 @@ fn a_second_writer_is_refused_while_the_first_lives_and_not_after_kill_9() {
     w.commit().unwrap();
     drop(w);
     assert_eq!(check_file(&path), 2);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// Set in the child of the range-map test, to the file it commits to.
@@ -458,7 +451,6 @@ fn another_process_commits_100_times_to_a_file_this_one_maps_by_range() {
     assert!(reads > 0);
     drop(graph);
     assert_eq!(check_file(&path), 101);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// The child of the kill test: commits one section after another to `path`, printing
@@ -540,7 +532,6 @@ fn a_writer_killed_at_any_moment_leaves_a_valid_file_with_every_acknowledged_com
         drop(w);
         assert_eq!(check_file(&path), generation + 1);
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// A sink releases its claim before its file closes: the inode of a file without a name
@@ -572,5 +563,4 @@ fn a_freed_inode_is_never_held_by_the_claim_of_a_sink_that_ended() {
             });
         }
     });
-    fs::remove_dir_all(dir).unwrap();
 }

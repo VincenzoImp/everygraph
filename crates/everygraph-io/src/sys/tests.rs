@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io;
 
 #[cfg(target_os = "linux")]
-use super::cache::{cached_bytes, cachestat, may_see_cache, mincore};
+use super::cache::{SYS_CACHESTAT, cached_bytes, cachestat, may_see_cache, mincore};
 use super::file::read_up_to_with;
 use super::process::job_limit;
 
@@ -90,6 +90,100 @@ fn the_cache_of_a_file_of_another_user_is_unknown() {
     let len = file.metadata().unwrap().len();
     assert!(!may_see_cache(&file));
     assert_eq!(cached_bytes(&file, 0..len), None);
+}
+
+/// Set in the child of the seccomp test, to the error its filter gives `cachestat`.
+#[cfg(target_os = "linux")]
+const SECCOMP_ERRNO: &str = "EVERYGRAPH_TEST_SECCOMP_ERRNO";
+
+/// Where `cachestat` fails for a file the process may see: under a seccomp filter that
+/// answers it with `EPERM`, the query says it does not know (as a container runtime's
+/// filter that predates the call makes it); with `ENOSYS` (before Linux 6.5) it asks
+/// `mincore`. The filter is installed by an unprivileged child (`no_new_privs`), in the
+/// thread that queries.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cachestat_refused_by_seccomp_is_unknown_and_a_missing_one_asks_mincore() {
+    if let Some(errno) = std::env::var_os(SECCOMP_ERRNO) {
+        let errno: u16 = errno.to_str().unwrap().parse().unwrap();
+        refuse_cachestat(errno);
+        let path = std::env::current_exe()
+            .unwrap()
+            .with_file_name(format!("seccomp-{}", std::process::id()));
+        std::fs::write(&path, [1_u8; 4096]).unwrap();
+        let file = File::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            cachestat(&file, 0..4096).unwrap_err().raw_os_error(),
+            Some(i32::from(errno))
+        );
+        let known = cached_bytes(&file, 0..4096);
+        if i32::from(errno) == libc::EPERM {
+            assert_eq!(known, None);
+        } else {
+            assert!(known.is_some(), "mincore answers");
+        }
+        return;
+    }
+    for errno in [libc::EPERM, libc::ENOSYS] {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sys::tests::a_cachestat_refused_by_seccomp_is_unknown_and_a_missing_one_asks_mincore",
+                "--nocapture",
+            ])
+            .env(SECCOMP_ERRNO, errno.to_string())
+            .status()
+            .unwrap();
+        assert!(status.success(), "errno {errno}: {status}");
+    }
+}
+
+/// Installs a seccomp filter on the calling thread that fails `cachestat` with `errno`
+/// and allows every other call.
+#[cfg(target_os = "linux")]
+fn refuse_cachestat(errno: u16) {
+    let code = |c: u32| u16::try_from(c).unwrap();
+    let mut program = [
+        // The number of the call: the first field of `struct seccomp_data`.
+        libc::sock_filter {
+            code: code(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS),
+            jt: 0,
+            jf: 0,
+            k: 0,
+        },
+        libc::sock_filter {
+            code: code(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K),
+            jt: 0,
+            jf: 1,
+            k: u32::try_from(SYS_CACHESTAT).unwrap(),
+        },
+        libc::sock_filter {
+            code: code(libc::BPF_RET | libc::BPF_K),
+            jt: 0,
+            jf: 0,
+            k: libc::SECCOMP_RET_ERRNO | u32::from(errno),
+        },
+        libc::sock_filter {
+            code: code(libc::BPF_RET | libc::BPF_K),
+            jt: 0,
+            jf: 0,
+            k: libc::SECCOMP_RET_ALLOW,
+        },
+    ];
+    let filter = libc::sock_fprog {
+        len: u16::try_from(program.len()).unwrap(),
+        filter: program.as_mut_ptr(),
+    };
+    let one: libc::c_ulong = 1;
+    // SAFETY: `prctl(PR_SET_NO_NEW_PRIVS)` takes integers and touches no memory of ours.
+    let status = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, 0_u64, 0_u64, 0_u64) };
+    assert_eq!(status, 0, "{}", io::Error::last_os_error());
+    let mode = libc::c_ulong::from(libc::SECCOMP_MODE_FILTER);
+    // SAFETY: `prctl(PR_SET_SECCOMP)` reads the live `filter` and the live array of
+    // `filter.len` instructions it points to, and copies them into the kernel.
+    let status = unsafe { libc::prctl(libc::PR_SET_SECCOMP, mode, &raw const filter) };
+    assert_eq!(status, 0, "{}", io::Error::last_os_error());
 }
 
 #[cfg(target_os = "linux")]

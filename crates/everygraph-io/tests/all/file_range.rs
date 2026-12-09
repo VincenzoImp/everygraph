@@ -32,10 +32,12 @@ fn direct_reads_are_used_on_linux_disks_only() {
     let got = direct_at(&dir.join("on-disk"));
     if cfg!(target_os = "linux") {
         assert_eq!(got, (Ok(()), ReadMode::Direct));
+        // procfs refuses `O_DIRECT` (`EINVAL`), and holds no file in memory.
+        let proc = FileRange::new(&File::open("/proc/self/stat").unwrap(), 0..0).unwrap();
+        assert_eq!(proc.direct(), Err(NoDirect::Refused));
     } else {
         assert_eq!(got, (Err(NoDirect::Platform), ReadMode::Buffered));
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// tmpfs takes `O_DIRECT` since Linux 6.6, but every byte there is in memory: the range
@@ -85,16 +87,15 @@ fn a_file_system_that_refuses_direct_reads_is_read_through_the_cache() {
         .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
         .arg(r#"mount -t ramfs none "$1" || exit 77; shift; exec "$@""#)
         .arg("sh")
-        .arg(&dir)
+        .arg(&*dir)
         .arg(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "file_range::a_file_system_that_refuses_direct_reads_is_read_through_the_cache",
             "--nocapture",
         ])
-        .env(RAMFS, &dir)
+        .env(RAMFS, &*dir)
         .status();
-    fs::remove_dir_all(dir).unwrap();
     match status {
         Ok(s) if s.success() => {}
         // No `unshare` here, or it refused (1) or the mount did (77).
@@ -123,5 +124,4 @@ fn the_cached_bytes_are_known_on_linux_only() {
     } else {
         assert_eq!(cached, None);
     }
-    fs::remove_dir_all(dir).unwrap();
 }
