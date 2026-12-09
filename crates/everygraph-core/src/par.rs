@@ -641,6 +641,8 @@ where
                 if parts[cell].rows() == 0 {
                     parts[cell] = part;
                 } else {
+                    // The list's new buffer is reserved beside the old one, which is
+                    // given back once the parts have moved.
                     let held = widen(more.len()) * widen(size_of::<(usize, D)>());
                     let grown = held + widen(size_of::<(usize, D)>());
                     reservation.try_grow(grown).map_err(MemoryError::from)?;

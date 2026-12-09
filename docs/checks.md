@@ -254,8 +254,8 @@ What is mutated:
 - **Capacity arithmetic is kept.** cargo-mutants skips the arguments of `with_capacity`
   by default, as Google treats capacity arithmetic as arid. Here a wrong capacity breaks
   the memory promise, so `skip_calls_defaults = false`. Only a test that compares the
-  budget's ledger with what a counting allocator saw can kill them: the format's
-  `tests/heap.rs`, ingest's `tests/heap_peak.rs` and community's `tests/heap.rs` (the
+  budget's ledger with what a counting allocator saw can kill them: the `tests/heap.rs`
+  of the core, the format and community, and ingest's `tests/heap_peak.rs` (the
   counting allocator of `everygraph-memtest`, included by `#[path]`) hold such tests for
   every sizing rule of these crates, since a mutant of a crate does not run the no-OOM suite of
   `everygraph-memtest`. A survivor that only makes a reservation larger, or a plan more
