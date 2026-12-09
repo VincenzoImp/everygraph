@@ -874,6 +874,20 @@ fn info_export_and_verify_check_their_reserve_first() {
         (&["verify", "g.eg", "--deep", "--json"], 1, true),
         (&[&export[..], &["--threads", "3"]].concat(), 3, false),
         (&[&export[..], &["--threads", "1"]].concat(), 1, false),
+        (
+            &[
+                "export",
+                "g.eg",
+                "--out",
+                "e.arrow",
+                "--overwrite",
+                "--json",
+                "--threads",
+                "1",
+            ],
+            1,
+            false,
+        ),
     ] {
         let at = |budget: u64| {
             let budget = budget.to_string();
@@ -930,9 +944,10 @@ fn info_export_and_verify_check_their_reserve_first() {
                 "{what}: {doc}"
             );
         }
-        // Past the reserve: each failed step names more than the budget had, and the
-        // budgets it names lead to one that completes.
-        let (mut budget, mut steps) = (needs, 0);
+        // Past the reserve: each failed step names more than the budget had, a budget
+        // that the step does not refuse again, and the budgets it names lead to one that
+        // completes.
+        let (mut budget, mut steps, mut refused) = (needs, 0, Value::Null);
         let completes = loop {
             let out = at(budget);
             if out.status.code() == Some(0) {
@@ -942,6 +957,11 @@ fn info_export_and_verify_check_their_reserve_first() {
             assert_eq!(out.status.code(), Some(4), "{what}: {}", stderr(&out));
             let doc = document(&out);
             assert_ne!(doc["step"], "the process itself", "{what}: {doc}");
+            assert_ne!(
+                doc["step"], refused,
+                "{what}: the budget named for it: {doc}"
+            );
+            refused = doc["step"].clone();
             assert!(doc["smallest_budget_bytes"].is_null(), "{what}: {doc}");
             let more = doc["ways_forward"][0]["needs_bytes"].as_u64().unwrap();
             assert!(more > budget, "{what}: {doc}");
