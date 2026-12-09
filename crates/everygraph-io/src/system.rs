@@ -136,7 +136,7 @@ fn file_system(path: &Path) -> Option<String> {
 /// A mount point of `mountinfo`, whose space, tab, newline and backslash are written as
 /// three octal digits after a backslash.
 fn unescape(field: &str) -> PathBuf {
-    let mut out = String::with_capacity(field.len());
+    let mut out = String::new();
     let mut rest = field;
     while let Some(at) = rest.find('\\') {
         out.push_str(&rest[..at]);
