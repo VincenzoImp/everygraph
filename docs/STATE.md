@@ -30,30 +30,32 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   32-bit figures (#888, #893, #894), kernels' and strong components' bounds (#918, #931),
   the determinism grid in time (#913, #924), representations by declaration (#929, the
   first box of the critical path f2-30), and the rules of block pull requests (#932).
-- Open pull requests, each with its review as a comment (start there):
-  - #927 (f2-53, cli/host/py/bench): one must-fix left, the F2 memory note can say
-    something false in Python; the smallest correct rule is in the review.
-  - #930 (f2-66, io, the slab heap that ends glibc's kept blocks): a criterion ticked
-    without a build, a lib test that fails 3 in 1000, `fork` can deadlock a child, one
-    global lock slow at 8 and 32 threads, tests of give-back and alignment.
+- Lanes running (session of 2026-12-09 evening), each with its worktree in
+  `~/everygraph-work/scratch/wt-<branch>`:
+  - io, the fix round of #930 (f2-66) with f2-36, io's boxes of f2-59 and f2-73 (Opus high).
+  - Command line, the fix round of #927 (f2-53: the F2 memory note in Python); then
+    f2-49's bugs as its next block (Opus high).
+  - Exposure, the critical path: f2-70's red test and mutants, f2-39 with f2-30's boxes 2
+    and 3, branch `f2-39-one-declaration-per-operation` (Opus high).
+  - Planner memory: the planner boxes of f2-57, f2-13, f2-65, m3-32, f2-59's two timeout
+    tests, f2-71; branch `f2-57-reserve-counts-what-the-plan-holds` (Fable).
+  - F4 planning (then F3): issues, lanes and previews only, branch `f4-00-epic` (Fable).
+  - Waiting for a slot: Ingest (f2-52 with the Windows resume test of #892, f2-57's build
+    slice, f2-41, f2-72's missed mutants).
 - Long-run queue: the build cells of the matrix on dev (since 21:32), then `sizes`;
   they show whether #915 and the reserve slices ended the build kills and the red
   nightly sizes (f2-57, f2-66).
-- Red now: `tier release` (two planner tests at 300 s, f2-59), `sizes` and the build
-  cells until their reruns, reporter issues #892, #899, #914, #926 (check them against
-  #924, #928 and the reruns).
+- Red now, each with its box: `tier release` and #899 (f2-59, Planner memory), `sizes`,
+  the build cells and #914 (f2-57), #892 (f2-52, Ingest), #926 (f2-70, Exposure), the
+  51 missed mutants of `mutants diff` at 4b2d094a1 (f2-70, f2-72, f2-13, m4-07).
 
 ## Next
 
-1. Red first: #927's and #930's fix rounds (fresh fixers: their authors' contexts are
-   gone), the red items above with owners (`plan/status.py`, "red now").
-2. The critical path, always running: f2-39 with f2-30's boxes 2 and 3 (engine-run,
-   kernels; ROADMAP "F2's lanes", Exposure).
-3. Planner memory (Fable): the planner boxes of f2-57, f2-13, f2-65, m3-32 and f2-59's
-   two timeout tests.
-4. Ingest: f2-52's rest, f2-57's build slice, f2-41.
-5. F4's planning lane (Fable, plan and previews only), beside F2; then Map. F3's after.
-6. At the session's end: queue the whole matrix and `tier release`.
+1. Merge #927 and #930 after their checks of fixes; the Ingest lane at the first free slot.
+2. The critical path always running: Exposure's block 1, then f2-07 with f2-44.
+3. Planner memory's block 1, then f2-14 with f2-31.
+4. F4's lanes once the planning pull request merges and the owner approves its previews.
+5. At the session's end: queue the whole matrix and `tier release`.
 
 ## Announced, to be done in a later session
 
