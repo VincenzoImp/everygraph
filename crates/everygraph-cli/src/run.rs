@@ -276,11 +276,13 @@ fn planned<T>(
     } else {
         shown_rows(args, rows)
     };
+    let aligned =
+        args.common.out.is_none() && !args.common.json && crate::render::stdout().terminal;
     let printing = table::rows_bytes(
         &nodes,
         &op,
         (rows, file.graph().directed()),
-        (batch, args.top.is_some()),
+        (batch, args.top.is_some(), aligned),
         args.common.out.as_deref(),
     )
     .map_err(|e| failure::corrupt(&args.graph, &e))?;
@@ -453,13 +455,13 @@ fn carry_out(
     } else if common.out.is_none() {
         if stdout.terminal {
             let facts = facts_text(&output, stdout);
-            let mut text = if facts.is_empty() {
+            let head = if facts.is_empty() {
                 String::new()
             } else {
                 format!("{facts}\n\n")
             };
-            text.push_str(&shown.aligned(nodes, memory, stdout, &corrupt)?);
-            let _ = io::stdout().write_all(text.as_bytes());
+            let mut out = io::BufWriter::new(io::stdout().lock());
+            shown.aligned(nodes, memory, (stdout, &head), &mut out, &corrupt)?;
             footer(
                 &args.graph,
                 name,

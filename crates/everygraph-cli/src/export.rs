@@ -157,9 +157,10 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
 /// Writes every pair of `adjacency` to `writer`; returns how many. On an undirected
 /// graph each pair is in both lists and is written once, from its smaller node.
 ///
-/// A batch decodes at most [`BATCH_ENTRIES`] lists, and its buffer, which a long list
-/// grows past [`BATCH_ENTRIES`] entries, is reserved in `memory`, within `limits`. The
-/// rows go to `writer` [`BATCH_ENTRIES`] at a time.
+/// A batch decodes at most [`BATCH_ENTRIES`] lists. The rows go to `writer`
+/// [`BATCH_ENTRIES`] at a time. Both are reserved in `memory`, within `limits`: the
+/// rows, as pairs of nodes and as their identifiers, and the batch's buffer, which a
+/// long list grows past [`BATCH_ENTRIES`] entries.
 fn pairs<S: everygraph_core::ByteSource>(
     adjacency: &Adjacency<'_>,
     directed: bool,
@@ -169,12 +170,19 @@ fn pairs<S: everygraph_core::ByteSource>(
     graph: &Path,
 ) -> Result<u64, Failure> {
     let n = adjacency.index().nodes();
-    let mut batch = Batch::default();
+    let corrupt = |e| failure::corrupt(graph, &e);
+    let refused = |e| failure::memory("The export", limits, &e);
+    let most = usize::try_from(adjacency.index().entries())
+        .map_or(BATCH_ENTRIES, |e| e.min(BATCH_ENTRIES));
+    let pairs = 2 * (most * size_of::<Option<u32>>()) as u64
+        + 2 * nodes.ids_bytes(most).map_err(corrupt)?;
+    // Declared first, the reservation is released after what it covers is freed.
     let mut held = Reservation::empty(memory, "export batch", MemoryKind::Anonymous);
-    let (mut sources, mut targets) = (Vec::new(), Vec::new());
+    held.try_resize(pairs).map_err(refused)?;
+    let mut batch = Batch::default();
+    let (mut sources, mut targets) = (Vec::with_capacity(most), Vec::with_capacity(most));
     let mut rows = 0;
     let mut flush = |sources: &mut Vec<Option<u32>>, targets: &mut Vec<Option<u32>>| {
-        let corrupt = |e| failure::corrupt(graph, &e);
         let s = nodes.ids(sources.iter().copied()).map_err(corrupt)?;
         let t = nodes.ids(targets.iter().copied()).map_err(corrupt)?;
         writer.write(&[s.values(), t.values()]).map_err(failed)?;
@@ -191,8 +199,8 @@ fn pairs<S: everygraph_core::ByteSource>(
         if entries > batch.capacity().0 {
             // The old buffers go first: a decode overwrites them.
             batch.shrink_to(0, 0);
-            held.try_resize(Batch::bytes_for(entries, BATCH_ENTRIES) as u64)
-                .map_err(|e| failure::memory("The export", limits, &e))?;
+            held.try_resize(pairs + Batch::bytes_for(entries, BATCH_ENTRIES) as u64)
+                .map_err(refused)?;
             batch.reserve(entries, BATCH_ENTRIES);
         }
         next = adjacency
@@ -210,4 +218,39 @@ fn pairs<S: everygraph_core::ByteSource>(
     }
     flush(&mut sources, &mut targets)?;
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use everygraph_core::untracked;
+
+    use crate::args::{self, Command};
+    use crate::table::tests::{RESOLUTION, cycle, long};
+
+    /// An export allocates no more beyond its ledger than the counted allocator's
+    /// resolution: a batch of pairs of identifiers of 4,000 bytes, as nodes and as text,
+    /// is reserved before it is held.
+    #[test]
+    fn an_export_holds_its_rows_in_its_budget() {
+        let dir = std::env::temp_dir().join(format!("everygraph-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let graph = cycle(&dir, "long", 2_000, long);
+        let out = dir.join("edges.csv");
+        let line: Vec<OsString> = ["export", &graph.display().to_string(), "--out"]
+            .into_iter()
+            .map(Into::into)
+            .chain([out.into(), "--memory".into(), "1GB".into()])
+            .collect();
+        let Ok(Ok(Command::Export(export))) = args::parse(&line) else {
+            panic!("not an export");
+        };
+        let measure = untracked::Measure::start();
+        assert_eq!(super::main(&export), 0);
+        let beyond = measure.peak().unwrap();
+        assert!(beyond <= RESOLUTION, "{beyond} bytes beyond the ledger");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
