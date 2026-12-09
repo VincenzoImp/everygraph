@@ -2357,10 +2357,31 @@ cites this section where a choice rests on one of them.
   host. Under a limit equal to the budget, glibc's build was killed and the slabs'
   build ran (anonymous peak 312.2 MB), and one byte below it was refused. On 1 thread
   the anonymous peak was 255.0 and 257.7 MB with the slabs against 317.4 and 319.9 MB.
-  The test of `tests/heap.rs` (buffers of 16 to 64 KiB freed below small blocks that
-  live on, then as many bytes in one block): 29.6, 59.0, 118.0, 236.0 and 473.0 MB
-  beyond the ledger's peak at 1, 2, 4, 8 and 16 threads with glibc, and at most 0.8 MB
-  with the slabs (PR of `f2-66-freed-small-blocks-held`).
+  The test of `tests/heap.rs` (buffers of 16 to 64 KiB, the build's sizes and larger
+  ones of the same kind, freed below small blocks that live on, then as many bytes in
+  one block): 29.6, 59.0, 118.0, 236.0 and 473.0 MB beyond the ledger's peak at 1, 2,
+  4, 8 and 16 threads with glibc, and at most 0.8 MB with the slabs (PR #930).
+- **One lock for the slabs made threads wait; per-shard bounds trade memory for
+  faults.** Each of T threads made 20,000 blocks of 16 to 64 KiB at random, filled
+  each and kept the last 16 (exploratory, a load of 12 to 20; a microbenchmark in
+  PR #930's fix round). glibc: 0.019 s at 8 threads, 0.028 at 16, 0.051 to 0.068 at 32.
+  One lock and one bound of 2 MiB for the process: 0.19 to 0.23, 0.42 to 0.63 and 1.4
+  to 1.7 s, with 7 to 8 times glibc's minor faults (315,000 against 44,000 at 8
+  threads) and most of the time in the system. One lock with the bound at 32 MiB: the
+  faults fell to 3,400 and 9,400, and 32 threads still took 0.84 s, 9.6 s of it in
+  the system (the lock's waits). In 64 shards, a thread's own, each bound to 512 KiB,
+  1, 2 and 4 MiB: 0.44, 0.19, 0.041 and 0.046 s at 8 threads; 0.99, 0.45, 0.10 and
+  0.09 at 16; 2.4, 1.1, 0.22 and 0.15 at 32, with peaks of 40, 53, 79 and 109 MB
+  against glibc's 31 at 32 threads. The faults are pages given back and faulted in
+  again: a shard's freed slots serve only blocks of their own slot size, and twelve
+  sizes in turn need about 2 MiB of them. The product takes 1 MiB a shard, half of the
+  reserve's term for a thread. In product runs the shards changed nothing measurable:
+  Leiden on com-livejournal (`run communities`, 4 GB, 16 and 32 threads, 3 rounds
+  each, interleaved) took 4.4 to 6.0 s with one lock and 4.3 to 7.0 s with shards of
+  1 MiB, with 6 to 10 MB more anonymous peak; the build of dblp-author-paper (2 GB, 16
+  and 32 threads) took 9.7 to 16.5 s against 11.0 to 19.0 s, at 58 to 78 s of
+  processor time in both, and counted 0.6 to 1.5 MB more beyond the ledger, the
+  header pages of more slabs.
 - **`Heap` is not inlined.** Inlined at every allocation site, it made the Python
   extension 2.0 MB larger than the system allocator; called, 0.2 MB (stripped, PR #582).
 - **The reserve.** The terms of `everygraph_core::reserve` and the validation matrix runs

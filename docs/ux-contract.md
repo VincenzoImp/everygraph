@@ -541,7 +541,8 @@ Rules for the lines:
     allocator's first arena and the kernel's memory for the process. A process holds
     it once, whatever number of calls it makes at a time.
   - *2 MiB a thread.* The touched pages of its stack, its kernel stack (16 KiB on
-    Linux), and the heap it holds beyond the ledger.
+    Linux), the heap it holds beyond the ledger, and up to 1 MiB of blocks it freed
+    that the allocator keeps (below).
 
   The heap beyond the ledger is a count. The command line and the Python module have
   one allocator (`everygraph_io::Heap`, ADR 0031): it maps every block of 128 KiB or
@@ -566,17 +567,18 @@ Rules for the lines:
   read 0 for the ptwiki clickstream ×4 and its three kernels at 1 and 16 threads, and
   for pagerank on soc-Epinions1 where the command line reads 86 kB: the graph and the
   results a Python process keeps hold reservations larger than what they use.
-  A freed slot of a slab is free for every thread, and the pages of freed slots go
-  back to the system once they pass 2 MiB: what the allocator keeps of freed blocks
-  from a page up is at most that, on every thread count. glibc kept them in each
-  thread's heap below any small block made later: 39 to 57 MB beyond the ledger's peak
-  in the build of dblp-author-paper on 8 threads, against 0 with the slabs
-  (exploratory, `docs/FINDINGS.md`, "Memory and native I/O").
+  The slabs are in shards, a thread's blocks from its own shard; the pages of a shard's
+  freed slots go back to the system once they pass 1 MiB, and all of them when its
+  thread ends: what the allocator keeps of freed blocks from a page up is at most
+  1 MiB for each live thread that made one. glibc kept them in each thread's heap
+  below any small block made later: 39 to 57 MB beyond the ledger's peak in the build
+  of dblp-author-paper on 8 threads, against 0 with the slabs (exploratory,
+  `docs/FINDINGS.md`, "Memory and native I/O").
   In the command line, no block of a page or more reaches the system allocator, so
   glibc's thresholds stay at 128 KiB. In Python the host's own code frees large glibc
   blocks and raises them for the whole process. What the system allocator keeps of
-  freed blocks below a page, and the 2 MiB of freed slots, are not in the count: the
-  reserve covers them, and the matrix's anonymous peaks check them.
+  freed blocks below a page, and the freed slots, are not in the count: the reserve
+  covers them, and the matrix's anonymous peaks check them.
   - *`(m + l) / 511`, page tables, at the most.* An 8-byte entry for each 4 KiB page
     of a mapped graph file and of the ledger's memory, and for each table of 512
     entries an entry in the level above, up to the top (`1/512 + 1/512² + …`); fewer
@@ -647,9 +649,9 @@ Rules for the lines:
   charged to the limit and cannot be dropped until the drive has them. They stay in the
   room the limit leaves beside the ledger: a write past that room waits until the
   files with the most such bytes are written back. A part of a claim not used yet is
-  room until the call uses it. A spill file sealed for reading keeps its count with its
-  map, so the seal does not wait for the drive. With no limit, nothing is written back
-  and nothing waits. Each write is cut into
+  room until the call uses it. A writeback that fails fails every later write and sync
+  of its file, so no output is renamed as durable without its pages. With no limit,
+  nothing is written back and nothing waits. Each write is cut into
   pieces of 256 KiB, so the count passes the room by at most one piece per thread that
   writes, which the thread's 2 MiB holds. In Python
   the budget is the engine's: what the host program allocates itself is not counted.
