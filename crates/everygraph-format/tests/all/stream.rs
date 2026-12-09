@@ -157,6 +157,31 @@ fn encode_events_refuses_bad_multiplicities() {
     assert!(encode_events(2, 3, [1, 2]).is_ok());
 }
 
+/// On a 32-bit target, a sequence with a part of more bits than a `usize` counts is not
+/// encoded: 2^31 offsets up to 2^31 + 64 have a high part of 2^32 + 64 bits. The sizing
+/// rules give its size, as on every target, and `encode_events` refuses with it before it
+/// reads a multiplicity; so it does for more entries than a `usize` counts. On a 64-bit
+/// target the same counts are a section of 512 MiB.
+#[cfg(target_pointer_width = "32")]
+#[test]
+fn a_sequence_too_long_for_the_target_is_not_encoded() {
+    use everygraph_format::adjacency::index_bytes_bound;
+
+    let (entries, events) = ((1_u64 << 31) - 1, (1_u64 << 31) + 64);
+    let section = (1 << 29) + 8 + 32;
+    assert_eq!(events_section_bytes(entries, events), Some(section));
+    assert!(index_bytes_bound(entries, 0, events).is_some_and(|b| b > 2 * section));
+    for (entries, events, bytes) in [
+        (entries, events, section),
+        (1 << 32, (1 << 32) + 1, (1 << 30) + 8 + 32),
+    ] {
+        assert_eq!(
+            encode_events(entries, events, std::iter::empty()),
+            Err(EncodeError::OutOfMemory { bytes })
+        );
+    }
+}
+
 /// `section` with `value` written at byte `at`.
 fn with_header(section: &[u8], at: usize, value: &[u8]) -> Vec<u8> {
     let mut s = section.to_vec();
