@@ -298,7 +298,6 @@ impl Written {
         loop {
             match Arc::try_unwrap(pending) {
                 Ok(mut alone) => {
-                    alone.kept()?;
                     return Ok(alone
                         .file
                         .take()
