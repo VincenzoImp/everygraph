@@ -33,5 +33,6 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M, correctness
 - [ ] `Dictionary::verify` reserves its per-thread buffers before the work, not inside each range (a refusal today comes after part of the work; review of PR #877)
 - [ ] A dictionary build holds no heap beyond its ledger that grows with its keys before phase B ("id dictionary write buffers": 1,628 B at 2^17 keys, 6,804 B at 2^22, 13,376 B at 2^23, exploratory, 4 threads; cause not found) (PR #886's lane)
 - [ ] Opening a dictionary (the `ids.parts` read and its `Vec<PartRow>`) and finishing one (`Mphf::rows`) hold their part rows inside a reservation: about 24 B a part, 1.5 MB at 2^16 parts (PR #886's lane)
+- [ ] A valid zstd Parquet page holds no more than `codec_bytes` reserves (`parquet/mod.rs`, `Codec::Zstd => (1 << 20) + page`): a 30-byte frame of a raw block and two compressed blocks of 43,689 and 43,690 sequences, as a page of 262,141 B, reserves 1,310,717 B and its decoder holds 1,712,722 B, per page and thread (the review of PR #884). A correctness finding
 
 **Depends on** nothing.
