@@ -1112,8 +1112,14 @@ fn info_export_and_verify_check_their_reserve_first() {
         };
         assert!(steps > 0, "{args:?}: completes at its reserve");
         // `verify` checks on the one thread its reserve counts: the size of the global
-        // pool changes nothing.
+        // pool changes nothing at the least budget that completes, which may be below
+        // the one the refusals named: they count the page tables of the larger ledger.
         if args[0] == "verify" {
+            let mut least = completes;
+            while at(least - 1).status.code() == Some(0) {
+                least -= 1;
+                assert!(completes - least < 64, "{args:?}: completes far below {completes}");
+            }
             for pool in ["1", "64"] {
                 let at = |budget: u64| {
                     let budget = budget.to_string();
@@ -1121,7 +1127,7 @@ fn info_export_and_verify_check_their_reserve_first() {
                     run_with(&dir, args, &env).status.code()
                 };
                 assert_eq!(
-                    (at(completes - 1), at(completes)),
+                    (at(least - 1), at(least)),
                     (Some(4), Some(0)),
                     "{pool}"
                 );
