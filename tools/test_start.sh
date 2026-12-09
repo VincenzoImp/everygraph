@@ -37,6 +37,7 @@ case "$1 $2" in
   "pr list") cat "$STUB/prs" ;;
   "pr diff") if [ "${4:-}" = --name-only ]; then cat "$STUB/names-$3"; else cat "$STUB/patch-$3"; fi ;;
   "repo view") echo test ;;
+  "api user") echo test ;;
   "pr view") printf '{"author":{"login":"test"},"headRepositoryOwner":{"login":"test"},"isCrossRepository":false,"state":"OPEN","baseRefName":"dev","headRefName":"%s","title":"t","body":""}' \
     "$(awk -v n="$3" '$1 == n { print $2 }' "$STUB/prs")" ;;
   "pr merge") git -C "$EVERYGRAPH_MERGE_WT" push -q origin HEAD:dev ;;
