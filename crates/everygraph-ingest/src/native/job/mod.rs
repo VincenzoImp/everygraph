@@ -594,24 +594,37 @@ impl<F: Store> Job<F> {
         self.write_manifest(state)
     }
 
-    /// The plain copy of the compressed input of `reader`, opened with `options`: the
-    /// kept one when `identifiers` is kept, else a new one, kept with the dictionary.
+    /// [`plain_copy`](Self::plain_copy), opened with `options` in no budget
+    /// ([`TextReader::open`]): for a caller that holds no budget when it opens its input.
     ///
     /// # Errors
     ///
-    /// [`WriteError::Build`] when the input cannot be decompressed, or the copy read;
-    /// [`WriteError::Io`] when the copy cannot be written.
+    /// As [`plain_copy`](Self::plain_copy), and [`WriteError::Build`] when the copy
+    /// cannot be read.
     pub fn plain<S: ByteSource + Sync>(
         &self,
         reader: &TextReader<S>,
         options: &TextOptions,
         progress: &dyn Progress,
     ) -> Result<TextReader<F::Source>, WriteError> {
+        let copy = self.plain_copy(reader, progress)?;
+        TextReader::open(copy, options).map_err(|e| WriteError::Build(e.into()))
+    }
+
+    /// The plain copy of the compressed input of `reader`: the kept one when
+    /// `identifiers` is kept, else a new one, kept with the dictionary.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::Build`] when the input cannot be decompressed;
+    /// [`WriteError::Io`] when the copy cannot be written or opened.
+    pub fn plain_copy<S: ByteSource + Sync>(
+        &self,
+        reader: &TextReader<S>,
+        progress: &dyn Progress,
+    ) -> Result<F::Source, WriteError> {
         let path = self.dir.join(PLAIN);
-        let reopen = |path: &Path| {
-            let copy = self.store.open(path).map_err(io_error(path))?;
-            TextReader::open(copy, options).map_err(|e| WriteError::Build(e.into()))
-        };
+        let reopen = |path: &Path| self.store.open(path).map_err(io_error(path));
         if self.kept(BuildPhase::Identifiers) {
             return reopen(&path);
         }

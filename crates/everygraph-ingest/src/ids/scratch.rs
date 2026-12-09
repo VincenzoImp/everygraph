@@ -140,7 +140,7 @@ pub(crate) fn filled<T: Clone>(pages: Pages, len: usize, value: T) -> Result<Buf
     Ok(v)
 }
 
-/// Reads `len` bytes at `offset` of `source` into a new buffer.
+/// Reads `len` bytes at `offset` of `source`, a section, into a new buffer.
 pub(crate) fn read_range(
     source: &dyn ByteSource,
     offset: u64,
@@ -153,14 +153,16 @@ pub(crate) fn read_range(
     Ok(buf)
 }
 
-/// Reads a whole source into a buffer from `pages`.
+/// Reads a whole file of the scratch into a buffer from `pages`.
 pub(crate) fn read_all(source: &dyn ByteSource, pages: Pages) -> Result<Buf<u8>, DictionaryError> {
     let len = usize::try_from(source.len())
-        .map_err(|_| DictionaryError::Corrupt("a section larger than memory"))?;
+        .map_err(|_| DictionaryError::Corrupt("a scratch file larger than memory"))?;
     // Zeroed first: `read_at` fills initialized bytes, and safe code has no zeroed
     // allocation through an allocator other than the global one.
     let mut bytes = filled(pages, len, 0)?;
-    source.read_at(0, &mut bytes)?;
+    source
+        .read_at(0, &mut bytes)
+        .map_err(DictionaryError::ScratchRead)?;
     Ok(bytes)
 }
 
@@ -369,9 +371,17 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
         self.ranges.len()
     }
 
-    /// The range a target falls in.
-    pub(crate) fn range_of(&self, target: u32) -> usize {
-        index(u64::from(target) / self.range_len)
+    /// What a record starts with, and how many of its bytes: the target and, for a
+    /// payload of any length, that length.
+    fn head(width: Option<usize>, target: u32, payload: &[u8]) -> ([u8; 8], usize) {
+        let mut head = [0; 8];
+        head[..4].copy_from_slice(&target.to_le_bytes());
+        if width.is_some() {
+            return (head, 4);
+        }
+        let len = u32::try_from(payload.len()).expect("a key shorter than 4 GiB");
+        head[4..].copy_from_slice(&len.to_le_bytes());
+        (head, 8)
     }
 
     /// Encodes one record into `out` (the caller groups records by range).
@@ -381,12 +391,18 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
         payload: &[u8],
         out: &mut Vec<u8, A>,
     ) {
-        out.extend_from_slice(&target.to_le_bytes());
-        if width.is_none() {
-            let len = u32::try_from(payload.len()).expect("a key shorter than 4 GiB");
-            out.extend_from_slice(&len.to_le_bytes());
-        }
+        let (head, len) = Self::head(width, target, payload);
+        out.extend_from_slice(&head[..len]);
         out.extend_from_slice(payload);
+    }
+
+    /// Appends the record of `target` to the file of its range, through that file's
+    /// write buffer.
+    pub(crate) fn put(&mut self, target: u32, payload: &[u8]) -> io::Result<()> {
+        let (head, len) = Self::head(self.width, target, payload);
+        let range = &mut self.ranges[index(u64::from(target) / self.range_len)];
+        range.write(&head[..len])?;
+        range.write(payload)
     }
 
     /// Appends encoded records, all for range `range`.
@@ -544,12 +560,8 @@ mod tests {
         let mut by_range: Vec<Vec<u8>> = vec![Vec::new(); s.range_count()];
         for i in 0..n {
             let t = u32::try_from((u64::from(i) * 7919) % u64::from(n)).unwrap();
-            Scatter::<'_, MemoryScratch>::encode(
-                width,
-                t,
-                &payload(t),
-                &mut by_range[s.range_of(t)],
-            );
+            let range = index(u64::from(t) / s.range_len());
+            Scatter::<'_, MemoryScratch>::encode(width, t, &payload(t), &mut by_range[range]);
         }
         for (r, bytes) in by_range.iter().enumerate() {
             s.append(r, bytes).unwrap();

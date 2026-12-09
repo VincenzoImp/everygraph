@@ -15,7 +15,7 @@ name = "_native"
 crate-type = ["cdylib"]
 # The package is tested from Python (`crates/everygraph-py/tests`, pytest). An
 # extension module does not link to libpython: the unit tests reach no Python, only how
-# results are lent to Arrow (`table`).
+# results are lent to Arrow (`table`) and the ledger of a read's sample (`read`).
 doctest = false
 
 [dependencies]
