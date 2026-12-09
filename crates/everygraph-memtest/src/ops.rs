@@ -589,7 +589,7 @@ pub fn known(op: Op) -> Option<&'static Known> {
 ///
 /// # Panics
 ///
-/// When an entry runs in neither regime here, or [`Called::of`] cannot call it: the
+/// When an entry runs in neither regime here, or the suite cannot call it: the
 /// suite would not cover it.
 #[must_use]
 pub fn ops() -> Vec<Op> {
