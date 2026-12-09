@@ -283,12 +283,19 @@ fn sweep(
         if unsupported {
             continue;
         }
-        // The reserve counts the file as the run holds it: read through the page cache,
-        // and mapped but for the data part that a stream reads by positional reads.
-        let apart = p.regime() == Regime::Streamed && p.read_mode() != ReadMode::Mapped;
-        let mapped = g.bytes - if apart { g.data_bytes } else { 0 };
-        let cached = g.bytes;
-        prop_assert_eq!(p.files(), FileBytes { mapped, cached }, "{}", what(b));
+        // The reserve counts the file as the run holds it: read through its map, but
+        // for the data part that a stream reads by positional reads, through the page
+        // cache or direct.
+        let rest = FileBytes::mapped(g.bytes - g.data_bytes);
+        let files = match p.read_mode() {
+            ReadMode::Mapped => FileBytes::mapped(g.bytes),
+            ReadMode::Buffered => FileBytes {
+                cached: g.bytes,
+                ..rest
+            },
+            ReadMode::Direct => rest,
+        };
+        prop_assert_eq!(p.files(), files, "{}", what(b));
         prop_assert!(
             order(p.band()) >= order(band),
             "{}: {band:?}, then {:?}",
@@ -517,9 +524,11 @@ proptest! {
     /// plan that fits is in memory exactly when its holders fit and its data part S is in
     /// memory: a graph never written, or S ≤ M, where M = min(machine available, limit
     /// available) − the ledger's use elsewhere − the in-memory plan's peak; each figure
-    /// counts the cached bytes once, so what the page cache holds does not decide alone. A streamed plan reads direct exactly when M of its own
-    /// peak is less than S and the page cache does not hold S. The thread count of a plan
-    /// that fits never falls as the budget rises, so the switch to in memory keeps it.
+    /// counts the cached bytes once, so what the page cache holds does not decide alone.
+    /// A streamed plan reads direct exactly when M beside the stream that reads through
+    /// the page cache is less than S and the page cache does not hold S, or the budget
+    /// does not hold that stream. The thread count of a plan that fits never falls as the
+    /// budget rises, so the switch to in memory keeps it.
     #[test]
     fn the_obvious_choice_follows_the_page_cache_beside_the_run(
         g in counts(),
@@ -579,7 +588,14 @@ proptest! {
                 "{} at {}: {:?}", op.name(), b, p
             );
             if p.regime() == Regime::Streamed {
-                let direct = free(p.peak_bytes()) < data && cached < data;
+                let buffered = Force {
+                    regime: Some(Regime::Streamed),
+                    read_mode: Some(ReadMode::Buffered),
+                    threads: Some(p.threads()),
+                    ..Force::default()
+                };
+                let buffered = plan(b, buffered).peak_bytes();
+                let direct = (free(buffered) < data && cached < data) || buffered > b;
                 prop_assert_eq!(p.read_mode() == ReadMode::Direct, direct, "{:?}", p);
             }
         }
@@ -595,7 +611,7 @@ proptest! {
     /// plan fits wherever the plan with no limit does and keeps its threads, a byte less
     /// does not fit on them, a written graph with edges is never planned in memory, and
     /// a graph never written is. It is the peak of the plan with no limit, or less where
-    /// a scan's stream, which does not map the data part, needs less.
+    /// a scan's stream, which does not read the data part through the map, needs less.
     #[test]
     fn the_default_budget_follows_the_figures_or_is_the_smallest_that_fits(
         g in counts(),

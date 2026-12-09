@@ -287,7 +287,7 @@ contract fixes the names and the words.
 |---|---|---|
 | `in_memory` | `in memory` (ingest: `build in memory`) | Every holder fits the budget, and the graph's edges are in memory: a graph that was never written, or edges the page cache can keep beside the run (below). |
 | `mapped` | `edges on disk, read as needed` | Every holder fits, the edges are not in memory, and the operation reads lists at random (point queries, frontier kernels), reads a directed graph's in-lists, or scans with readers that do not fit as a stream's. |
-| `streamed` | `edges on disk, read in passes` | The operation scans the edges, every holder of its stream fits, and it does not run in memory: the edges are not in memory, or the holders fit only on a stream, whose reserve counts no page tables for the edges it does not map (P-21). |
+| `streamed` | `edges on disk, read in passes` | The operation scans the edges, every holder of its stream fits, and it does not run in memory: the edges are not in memory, or the holders fit only on a stream, whose reserve counts no page tables for the edges, which it does not read through the map (P-21). |
 | `on_disk` | `build on disk` | A build (ingest, tiles) whose working data does not fit. |
 
 The edges are in memory when their bytes S are no more than M, the memory the operating
@@ -306,15 +306,19 @@ regime never changes the thread count.
 `regime.read_mode` is how the operation reads the edges, chosen per run. `mapped`: in
 place, through the graph file's memory map or from memory; every regime but `streamed`
 reads so, and so does a graph that was never written. A streamed operation reads the
-data part `direct` (around the page cache) only when the page cache can neither keep it
-nor already holds it: M, beside the streamed plan's peak, is less than the edge bytes,
-and the page cache (`cachestat` or `mincore` on Linux) does not hold them all. A few
+data part `direct` (around the page cache) in two cases. The page cache can neither keep
+it nor already holds it: M, beside the peak of the stream that reads through the page
+cache, is less than the edge bytes, and the page cache (`cachestat` or `mincore` on
+Linux) does not hold them all. Or the budget does not hold that stream: its reserve
+counts the page cache's index of the edges (the edge bytes / 435, P-21) and a direct
+stream's does not, so the smallest budget of a stream is the direct one's, the same
+whatever memory is free (ADR 0035, decision 7). A few
 cached pages, such as the read-ahead of opening the file's index, do not decide. It reads `buffered` otherwise, because the page cache then serves the repeated
 passes and the repeated calls; the number of passes does not decide. Direct reads are
 used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
 ramfs), a file system that refuses a direct open or a direct read of one block, and a
 system where the file cannot be opened again for direct reads read buffered, and the
-reason says so. Where the page cache's figure is unknown (other platforms, a file of
+reason says so; the smallest budget of a stream is larger there by the index. Where the page cache's figure is unknown (other platforms, a file of
 another user), it counts as none. `regime.read_mode_reason` says why, in the words the `reads` line prints, and `regime.read_mode_because` by its code:
 
 | Reason | Code | When |
@@ -325,6 +329,7 @@ another user), it counts as none. `regime.read_mode_reason` says why, in the wor
 | `the page cache holds 2.1 GB of the edges` | `cached` | buffered: the page cache can keep the edges only with the bytes it holds of them |
 | `the free memory is not known` | `unknown` | buffered: the platform reports no memory figure |
 | `the page cache cannot keep the edges: 1.2 GB free` | `too_small` | direct: M, its cached bytes of the edges included once, is less than the edge bytes |
+| `the budget lacks 423 kB to read through the page cache` | `budget` | direct: the memory free does not ask for it, and the budget lacks these bytes, rounded up, of the stream that reads through the page cache |
 | `this platform reads through the page cache` | `platform` | buffered in place of direct: macOS, Windows |
 | `the graph file is on a file system held in memory` | `memory_backed` | buffered in place of direct: tmpfs, ramfs |
 | `the file system refuses direct reads` | `refused` | buffered in place of direct: the direct open, or the direct read of one block, failed |
@@ -579,11 +584,13 @@ Rules for the lines:
     index, the bytes of files that the plan reads through the page cache, mapped or
     buffered. A part that the plan reads direct counts in neither, and a build counts
     its own files with the same function (ADR 0035). A plan that reads the edges
-    through the graph file's map counts the file in both terms. A streamed plan maps
-    the file less the data part, which it reads by positional reads: its page tables'
-    term counts the rest of the file alone. Today its index's term still counts the
-    data part when it is read direct, and a build counts none of its files
-    (`f2-57-reserve-counts-what-the-plan-holds`).
+    through the graph file's map counts the file in both terms. A streamed plan does
+    not read the data part through the map: it reads it by positional reads, and its
+    page tables' term counts the rest of the file alone. Its index's term counts the
+    whole file when those reads go through the page cache, and the rest of the file
+    alone when they are direct (§ 3.2). Where direct reads are not possible, a stream
+    counts the index of the data part at every budget. Today a build counts none of
+    its files (`f2-57-reserve-counts-what-the-plan-holds`).
   - *What gets no term.* Everything else the system holds for the process. The 16 MiB
     and the 2 MiB a thread are its margin, checked as a whole. A term needs the three
     conditions of ADR 0035.
@@ -1303,7 +1310,7 @@ result document of `docs/api-sketch.md` § 5.3:
                 "code": {
                   "enum": [
                     "map", "memory", "forced", "cached", "fits", "too_small",
-                    "unknown", "platform", "memory_backed", "refused",
+                    "budget", "unknown", "platform", "memory_backed", "refused",
                     "unopened"
                   ]
                 },
@@ -1485,7 +1492,8 @@ use for `cache_keeps`, what the state leaves of the budget for a `ratio` below 1
 its checkpoint for a plan admitted to it, and for a build what the rest of the build
 leaves for its items, what the build gives them, absent at 0; `forced` when the caller forced the regime),
 `regime.read_mode_because` says so of the read mode (`bytes`: what the page cache holds
-for `cached`, what it could use for `fits` and `too_small`; the four reasons that direct
+for `cached`, what it could use for `fits` and `too_small`, what the budget lacks for
+`budget`; the four reasons that direct
 reads cannot be used by their names), and a step's `how` says its work (the holder of
 no bound, what the state may grow by and its scratch, a representation `built` or
 `held` for later `calls` or `searches`, the bounds of its passes, or the words of an

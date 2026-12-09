@@ -23,7 +23,7 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use everygraph_core::{ByteSource as _, FileBytes, ReadModes as _, reserve};
+use everygraph_core::{AlignedBuf, ByteSource as _, FileBytes, ReadMode, ReadModes as _, reserve};
 use everygraph_io::{FileRange, MmapSource};
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
@@ -329,7 +329,7 @@ fn a_dictionary_at_one_worker_of_a_large_input_stays_within_its_budget() {
 }
 
 /// The test below, which the parent starts again in a scope.
-const COLD: &str = "a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve";
+const COLD: &str = "a_file_read_cold_holds_kernel_memory_within_the_reserve_of_its_read_mode";
 /// The file the child reads; set in the child.
 const COLD_FILE: &str = "EVERYGRAPH_MEMTEST_COLD_FILE";
 /// The file: large enough that an index term 1.4 % too small (a node counted at 584
@@ -342,22 +342,25 @@ const COLD_SCOPE: u64 = 2 * COLD_BYTES;
 /// Maps of the file, each read whole: the page tables are held for each map, so 8 GiB
 /// are mapped and a term without the upper levels of the tables is 32 KiB short.
 const COLD_MAPS: usize = 4;
-/// What the kernel may hold for the read beyond each term of the reserve: the top
+/// What the kernel may hold for a read beyond each term of the reserve: the top
 /// tables of the maps, a whole page each (one or two here), a page of tables for what
 /// the reader itself touches, and the file's inode and mapping.
 const COLD_SLACK: u64 = 16 << 10;
+/// The buffer of a positional read: its page tables are a page, within [`COLD_SLACK`].
+const COLD_BUFFER: usize = 1 << 20;
 
-/// The memory the kernel holds for a file that a process reads through its map is
-/// within the reserve's terms for a mapped file (`docs/ux-contract.md` P-21), each on
-/// its own: the page tables of its maps, every level of them, and the page cache's index
-/// of its pages. The file is
+/// The memory the kernel holds for a file that a process reads is within the terms of
+/// the reserve for the way it is read (`docs/ux-contract.md` P-21), each on its own:
+/// none for a direct read; the page cache's index of its pages for a buffered read; the
+/// page tables of its maps, every level of them, for a read through its maps, and no
+/// second index. The file is
 /// not in the page cache before, so the reader's group is charged for the whole index,
 /// as a run is on a graph that no process read before. The source of truth is the
 /// group's `memory.stat`: `pagetables` and `slab_reclaimable`. A run was killed at
 /// the smallest budget its plan named while the reserve had no term for the index
 /// (`docs/FINDINGS.md`, "Memory and native I/O").
 #[test]
-fn a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve() {
+fn a_file_read_cold_holds_kernel_memory_within_the_reserve_of_its_read_mode() {
     if let Some(path) = std::env::var_os(COLD_FILE) {
         read_cold(Path::new(&path));
         return;
@@ -404,15 +407,56 @@ fn a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve() {
     }
 }
 
-/// In the scope: maps the file at `path` [`COLD_MAPS`] times, reads each page through
-/// each map, and checks the kernel memory the group gained against the two terms of the
-/// reserve: the page tables of every map, and the index of the one file.
+/// In the scope: reads the file at `path` whole by direct reads, by buffered reads and
+/// through [`COLD_MAPS`] maps, in that order, and after each checks the kernel memory
+/// the group gained against the two terms of the reserve for what that read holds
+/// ([`FileBytes`]). A direct read leaves the file out of the page cache, so the buffered
+/// read after it is cold and is charged the index; the file has one index, so the maps
+/// add their page tables alone.
 fn read_cold(path: &Path) {
     let group = everygraph_io::own_group().expect("a cgroup v2 membership");
     let held = || {
         let stat = cgroup::stat(&group);
         ["pagetables", "slab_reclaimable"].map(|key| stat[key])
     };
+    let none = reserve(1, FileBytes::NONE, 0);
+    let within = |read: &str, files: FileBytes, before: [u64; 2], after: [u64; 2]| {
+        let tables = reserve(1, FileBytes { cached: 0, ..files }, 0) - none;
+        let index = reserve(1, FileBytes { mapped: 0, ..files }, 0) - none;
+        let [held_tables, held_index] = [0, 1].map(|i| after[i].saturating_sub(before[i]));
+        eprintln!(
+            "cold: {read} of {COLD_BYTES} bytes under MemoryMax={COLD_SCOPE}: page tables \
+             {held_tables} bytes, {tables} in the reserve; slab {held_index} bytes, {index} \
+             in the reserve for the index"
+        );
+        assert!(
+            held_tables <= tables + COLD_SLACK,
+            "the kernel holds {held_tables} bytes of page tables for {read}; the reserve \
+             counts {tables}"
+        );
+        assert!(
+            held_index <= index + COLD_SLACK,
+            "the kernel holds {held_index} bytes of slab for {read}; the reserve counts \
+             {index} for the index"
+        );
+    };
+    let file = std::fs::File::open(path).expect("the file");
+    let part = FileRange::new(&file, 0..COLD_BYTES).expect("the file");
+    let mut buffer = AlignedBuf::try_zeroed(COLD_BUFFER).expect("a buffer");
+    for (mode, cached) in [(ReadMode::Direct, 0), (ReadMode::Buffered, COLD_BYTES)] {
+        let before = held();
+        let (stream, read) = part.stream(mode);
+        assert_eq!(read, mode, "{:?}", part.direct());
+        for at in (0..COLD_BYTES).step_by(COLD_BUFFER) {
+            stream
+                .read_at(at, buffer.as_mut_slice())
+                .expect("a read of the file");
+            assert_eq!(buffer.as_slice()[0], b'c');
+        }
+        assert_eq!(part.cached_bytes(), Some(cached), "after the {mode} read");
+        let files = FileBytes { mapped: 0, cached };
+        within(&format!("a {mode} read"), files, before, held());
+    }
     let before = held();
     let maps: Vec<MmapSource> = (0..COLD_MAPS)
         .map(|_| MmapSource::open(path).expect("the file"))
@@ -426,37 +470,12 @@ fn read_cold(path: &Path) {
             .sum();
         assert_eq!(touched, u64::from(b'c') * (COLD_BYTES >> 12));
     }
-    let after = held();
-    let len = maps[0].len();
-    let mapped = len * COLD_MAPS as u64;
-    // Each map holds its page tables; the file has one index, whatever number of maps
-    // read it.
-    let none = reserve(1, FileBytes::NONE, 0);
-    let tables = reserve(1, FileBytes { mapped, cached: 0 }, 0) - none;
-    let index = reserve(
-        1,
-        FileBytes {
-            mapped: 0,
-            cached: len,
-        },
-        0,
-    ) - none;
-    let [held_tables, held_index] = [0, 1].map(|i| after[i].saturating_sub(before[i]));
-    eprintln!(
-        "cold: {COLD_MAPS} maps of {len} bytes read under MemoryMax={COLD_SCOPE}: page \
-         tables {held_tables} bytes, {tables} in the reserve; slab {held_index} bytes, \
-         {index} in the reserve for the index"
-    );
-    assert!(
-        held_tables <= tables + COLD_SLACK,
-        "the kernel holds {held_tables} bytes of page tables for {COLD_MAPS} maps of \
-         {len} bytes; the reserve counts {tables}"
-    );
-    assert!(
-        held_index <= index + COLD_SLACK,
-        "the kernel holds {held_index} bytes of slab for a file of {len} bytes; the \
-         reserve counts {index} for the index"
-    );
+    // Each map holds its page tables.
+    let files = FileBytes {
+        mapped: COLD_BYTES * COLD_MAPS as u64,
+        cached: 0,
+    };
+    within(&format!("{COLD_MAPS} maps"), files, before, held());
 }
 
 /// The nightly matrix: larger graphs of four families, budgets across each operation's

@@ -201,10 +201,10 @@ impl Plan {
 
     /// The same run at its checkpoint, where its kernel `counted` that each holder named
     /// there holds exactly these bytes: the same function plans it again, on the
-    /// threads and with the regime, the tier and the read window it runs with, and
-    /// beside all that its session keeps since it was admitted: a run under way drops
-    /// nothing. A count below a holder's least counts as its least. The plan fits, or is
-    /// the refusal at the checkpoint, with the exact smallest budget.
+    /// threads and with the regime, the tier, the read mode and the read window it runs
+    /// with, and beside all that its session keeps since it was admitted: a run under
+    /// way drops nothing. A count below a holder's least counts as its least. The plan
+    /// fits, or is the refusal at the checkpoint, with the exact smallest budget.
     #[must_use]
     pub fn counted(&self, counted: Counted<'_>) -> Self {
         self.counted_beside(counted, self.held())
@@ -274,6 +274,7 @@ impl Plan {
                 regime: Some(self.regime),
                 tier: Some(self.tier),
                 threads: Some(self.threads),
+                read_mode: Some(self.read_mode),
                 ..self.request.force
             },
             ..self.request.clone()

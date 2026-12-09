@@ -25,9 +25,9 @@
 //!   data part is read through the graph file's memory map, whose pages the budget never
 //!   counts (`docs/api-sketch.md` § 2.4). Otherwise an operation that scans is `streamed` when the stream's readers
 //!   fit: the edges are read in passes by positional reads (`Compressed::streamed`),
-//!   each reader's window in the budget. A stream does not map the data part, so its
-//!   reserve counts no page tables for it (P-21, `read_mode::files`): it can fit where
-//!   no plan on the map does. An operation that reads lists at random (a
+//!   each reader's window in the budget. A stream does not read the data part through
+//!   the map, so its reserve counts no page tables for it (P-21, `read_mode::files`): it
+//!   can fit where no plan on the map does. An operation that reads lists at random (a
 //!   frontier kernel), one that reads a directed graph's in-lists too, and a scan whose
 //!   readers do not fit are `mapped`: read as needed from the map. When neither fits, the
 //!   refused plan is the one that needs less. The regime never changes the thread count.
@@ -54,11 +54,13 @@
 //! - **A kept result** (`run::kept`): served from the file in place of the kernel, by
 //!   the lookup `run::execute` serves it with.
 //! - **The read mode** (ux-contract § 3.2, `regime.read_mode`): a streamed plan reads the
-//!   graph file's data part around the page cache (`direct`) only when M is less than its
-//!   bytes and the page cache does not hold them; through the cache (`buffered`)
-//!   otherwise, and where the platform or the file system cannot read direct
-//!   (`ReadModes::direct`). The other regimes, and a graph in memory, read in place
-//!   (`mapped`).
+//!   graph file's data part around the page cache (`direct`) when M is less than its
+//!   bytes and the page cache does not hold them, or when the budget does not hold the
+//!   stream that reads through the cache, whose reserve counts the index of that part:
+//!   the smallest budget of a stream does not follow the memory free (ADR 0035, decision
+//!   7). It reads through the cache (`buffered`) otherwise, and where the platform or
+//!   the file system cannot read direct (`ReadModes::direct`). The other regimes, and a
+//!   graph in memory, read in place (`mapped`).
 //! - **Access advice per phase** (ADR 0029): `MADV_RANDOM` only for a random-access
 //!   phase whose working set exceeds the budget; a scan resets `MADV_NORMAL`; a graph
 //!   that fits is advised `WillNeed`, so that the map is warm.

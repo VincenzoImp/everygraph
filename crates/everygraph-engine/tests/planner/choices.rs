@@ -411,9 +411,10 @@ fn edges_that_do_not_fit_are_streamed_within_the_planned_peak() {
 }
 
 /// The reserve of a plan counts what the plan holds of its graph file (P-21, ADR 0035):
-/// the index of the file, which it reads through the page cache, and the page tables of
-/// what it maps: the file on the map, the file less the data part on a stream that reads
-/// that part by positional reads. So where the data part's page tables are more than a
+/// the page tables of what it reads through the map, and the index of what it reads
+/// through the page cache. That is the file on the map; on a stream, which reads the data
+/// part by positional reads, the file less that part in the page tables, and in the index
+/// too when the reads are direct. So where the data part's page tables are more than a
 /// stream's readers, the smallest budget of a scan is its stream's, and a budget
 /// between that and the smallest on the map, where no plan on the map runs, runs.
 #[test]
@@ -437,15 +438,16 @@ fn a_stream_counts_no_page_tables_for_the_data_part_it_reads_apart() {
         planner::plan(&op, g, &machine(), &request(budget, force)).unwrap()
     };
     let whole = FileBytes::mapped(g.bytes);
-    let rest = FileBytes {
-        mapped: g.bytes - g.data_bytes,
-        ..whole
+    let rest = FileBytes::mapped(g.bytes - g.data_bytes);
+    let through_cache = FileBytes {
+        cached: g.bytes,
+        ..rest
     };
     for (regime, read_mode, files) in [
         (Regime::InMemory, None, whole),
         (Regime::Mapped, None, whole),
         (Regime::Streamed, Some(ReadMode::Mapped), whole),
-        (Regime::Streamed, Some(ReadMode::Buffered), rest),
+        (Regime::Streamed, Some(ReadMode::Buffered), through_cache),
         (Regime::Streamed, Some(ReadMode::Direct), rest),
     ] {
         let plan = at(&g, PLENTY, forced(Some(regime), read_mode));
@@ -470,12 +472,16 @@ fn a_stream_counts_no_page_tables_for_the_data_part_it_reads_apart() {
         shortfall.smallest_budget_bytes.unwrap()
     };
     let on_map = smallest(&g, forced(Some(Regime::Mapped), None));
-    let on_stream = smallest(&g, stream);
+    let buffered = smallest(&g, forced(Some(Regime::Streamed), Some(ReadMode::Buffered)));
     let tables = g.data_bytes / 511;
     assert!(
-        on_stream < on_map && on_map - on_stream <= tables + 1,
-        "{on_stream} on a stream, {on_map} on the map, {tables} of page tables"
+        buffered < on_map && on_map - buffered <= tables + 1,
+        "{buffered} on a buffered stream, {on_map} on the map, {tables} of page tables"
     );
+    let on_stream = smallest(&g, stream);
+    let index = reserve(1, through_cache, 0) - reserve(1, rest, 0);
+    assert_eq!(buffered - on_stream, index);
+    assert!(index.abs_diff(g.data_bytes / 435) <= 1, "{index}");
     assert_eq!(smallest(&g, forced(None, None)), on_stream);
     let plan = at(&g, on_stream, forced(None, None));
     assert!(plan.fits() && plan.regime() == Regime::Streamed, "{plan:?}");
@@ -485,6 +491,29 @@ fn a_stream_counts_no_page_tables_for_the_data_part_it_reads_apart() {
     let plan = at(&g, between, forced(None, None));
     assert!(plan.fits() && plan.regime() == Regime::Streamed, "{plan:?}");
     assert!(!at(&g, between, forced(Some(Regime::Mapped), None)).fits());
+    // Where the plan on the map fits too, the stream is judged in its own ledger, which
+    // its reserve leaves larger: at the smallest budget on the map the stream holds more
+    // than the ledger of the plan on the map has, and is the plan.
+    let on_the_map = at(&g, on_map, forced(Some(Regime::Mapped), None));
+    let plan = at(&g, on_map, forced(None, None));
+    let held = plan.peak_bytes() - plan.reserve();
+    assert!(on_the_map.fits() && plan.regime() == Regime::Streamed);
+    assert!(
+        on_the_map.ledger() < held && held <= plan.ledger(),
+        "{held} of {}, {} on the map",
+        plan.ledger(),
+        on_the_map.ledger()
+    );
+    // A reader's window is half of what the stream's own ledger leaves, in whole blocks
+    // of 4 KiB. The ledger of a direct stream has the index more, less the page tables
+    // of those bytes.
+    let reading = |mode| {
+        let plan = at(&g, on_map, forced(Some(Regime::Streamed), Some(mode)));
+        (plan.window() as u64, plan.ledger())
+    };
+    let (through_cache, direct) = (reading(ReadMode::Buffered), reading(ReadMode::Direct));
+    assert!((direct.1 - through_cache.1).abs_diff(index * 511 / 512) <= 1);
+    assert!((direct.0 - through_cache.0).abs_diff((direct.1 - through_cache.1) / 2) < 4096);
     // The readers of a stream of a small data part are more than its page tables: the
     // smallest budget is the one on the map.
     let small = written(1000, 50_000);

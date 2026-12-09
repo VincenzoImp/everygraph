@@ -4,12 +4,14 @@ use super::*;
 /// (`regime.read_mode_because`).
 fn read_mode_of(plan: &Plan) -> (ReadMode, Value) {
     let doc: Value = serde_json::from_str(&plan.to_json()).unwrap();
+    check_schema("plan:1", &doc);
     let regime = &doc["regime"];
     assert_eq!(regime["read_mode"], plan.read_mode().name());
     (plan.read_mode(), regime["read_mode_because"].clone())
 }
 
-/// A streamed plan reads direct only when M, the memory the page cache could use beside
+/// A streamed plan whose budget holds the stream that reads through the page cache reads
+/// direct only when M, the memory the page cache could use beside
 /// the run (what the page cache holds of the data part counted once), is less than its
 /// bytes and the page cache does not hold them; it reads buffered otherwise, and where
 /// direct reads are not possible, saying why. A plan that does not stream a graph file
@@ -227,6 +229,120 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         read(Some(0), None, streamed),
         (ReadMode::Mapped, json!({"code": "memory"}))
     );
+}
+
+/// The smallest budget of a stream does not follow the memory free (ADR 0035, decision
+/// 7). A stream reads direct when its budget does not hold the stream that reads through
+/// the page cache, whose reserve counts the index of the data part (P-21), and says what
+/// the budget lacks of that stream. So a machine whose page cache can keep the edges, one
+/// whose page cache cannot and one that reports no figure name the same smallest budget
+/// and run at it. A budget that holds the stream through the page cache reads so again.
+/// Where direct reads are not possible, the stream reads buffered and its smallest budget
+/// is larger by the index.
+#[test]
+fn the_smallest_budget_of_a_stream_is_the_same_whatever_memory_is_free() {
+    let op = pagerank("full");
+    let on_disk = |cached, direct| GraphFacts {
+        stored: Some(planner::Stored {
+            cached: Some(cached),
+            direct,
+        }),
+        ..counted_graph(1 << 20, 1 << 30, 1000, false, false)
+    };
+    let g = on_disk(0, Ok(()));
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let at = |memory: Option<SystemMemory>, g: &GraphFacts, budget, force| {
+        let m = Machine {
+            memory,
+            ..machine()
+        };
+        planner::plan(&op, g, &m, &request(budget, force)).unwrap()
+    };
+    let smallest = |memory, g: &GraphFacts, force| {
+        let refused = at(memory, g, 1, force);
+        let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+        shortfall.smallest_budget_bytes.unwrap()
+    };
+    let stream = |mode| Force {
+        regime: Some(Regime::Streamed),
+        read_mode: Some(mode),
+        ..one
+    };
+    let direct = smallest(None, &g, stream(ReadMode::Direct));
+    let buffered = smallest(None, &g, stream(ReadMode::Buffered));
+    let rest = FileBytes::mapped(g.bytes - g.data_bytes);
+    let through_cache = FileBytes {
+        cached: g.bytes,
+        ..rest
+    };
+    let index = reserve(1, through_cache, 0) - reserve(1, rest, 0);
+    assert_eq!(buffered - direct, index);
+
+    let roomy = Some(SystemMemory::new(1 << 44, 1 << 43, None, None));
+    let tight = Some(SystemMemory::new(1 << 44, g.data_bytes / 2, None, None));
+    for (memory, why) in [(roomy, "budget"), (tight, "too_small"), (None, "budget")] {
+        assert_eq!(smallest(memory, &g, one), direct, "{why}");
+        let plan = at(memory, &g, direct, one);
+        assert!(plan.fits() && plan.regime() == Regime::Streamed, "{plan:?}");
+        assert_eq!((plan.peak_bytes(), plan.files()), (direct, rest), "{why}");
+        let (mode, because) = read_mode_of(&plan);
+        assert_eq!((mode, &because["code"]), (ReadMode::Direct, &json!(why)));
+        let below = at(memory, &g, direct - 1, one);
+        assert!(!below.fits(), "{below:?}");
+        assert_eq!(below.read_mode(), ReadMode::Direct, "{why}");
+    }
+    // What the budget lacks is the way to the stream that reads through the page cache.
+    let lacks = |budget, bytes| {
+        assert_eq!(
+            read_mode_of(&at(roomy, &g, budget, one)),
+            (ReadMode::Direct, json!({"code": "budget", "bytes": bytes}))
+        );
+    };
+    lacks(direct, index);
+    lacks(buffered - 1, 1);
+    let plan = at(roomy, &g, buffered, one);
+    assert_eq!(read_mode_of(&plan).1["code"], "fits");
+    assert_eq!(
+        (plan.read_mode(), plan.peak_bytes(), plan.files()),
+        (ReadMode::Buffered, buffered, through_cache)
+    );
+    assert_eq!(at(tight, &g, buffered, one).read_mode(), ReadMode::Direct);
+    // Edges that the page cache holds are read around it too, below that budget.
+    let warm = on_disk(g.data_bytes, Ok(()));
+    assert_eq!(
+        read_mode_of(&at(tight, &warm, direct, one)),
+        (ReadMode::Direct, json!({"code": "budget", "bytes": index}))
+    );
+    assert_eq!(
+        read_mode_of(&at(tight, &warm, buffered, one)).1["code"],
+        "cached"
+    );
+    // A forced read mode is not changed: its plan is refused.
+    let forced = at(roomy, &g, buffered - 1, stream(ReadMode::Buffered));
+    assert!(!forced.fits(), "{forced:?}");
+    assert_eq!(
+        read_mode_of(&forced),
+        (ReadMode::Buffered, json!({"code": "forced"}))
+    );
+    let apart = on_disk(0, Err(NoDirect::Platform));
+    for memory in [roomy, tight, None] {
+        assert_eq!(smallest(memory, &apart, one), buffered);
+        let plan = at(memory, &apart, buffered, one);
+        assert!(plan.fits() && plan.regime() == Regime::Streamed, "{plan:?}");
+        assert_eq!(
+            (plan.read_mode(), plan.files()),
+            (ReadMode::Buffered, through_cache)
+        );
+        let below = at(memory, &apart, buffered - 1, one);
+        assert!(!below.fits(), "{below:?}");
+        assert_eq!(
+            read_mode_of(&below),
+            (ReadMode::Buffered, json!({"code": "platform"}))
+        );
+    }
 }
 
 /// A streamed run opens the read mode its plan gives, through the graph's file range:

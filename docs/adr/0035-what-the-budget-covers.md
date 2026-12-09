@@ -115,6 +115,15 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    plan is the same on every machine (ADR 0031: no probe, no stored profile). The
    ledger is never set to the system's figure: it stays exact, and the monitor acts on
    the run. The matrix, run on each system, is the calibration, by observation.
+   The read mode of a stream follows the memory that is free, and the index's term
+   follows the read mode (decision 3). So that the smallest budget does not follow the
+   free memory too, a stream reads direct when its budget does not hold the stream
+   that reads through the page cache. What differs is what the file allows, not what
+   is free: where direct reads are not possible (macOS, Windows, a file system held in
+   memory such as tmpfs, one that refuses them), a stream reads through the page cache
+   at every budget, and its smallest budget is larger by the index of the data part,
+   its bytes / 435. On macOS and Windows that term is a bound that the system does not
+   charge to the process (Context).
 8. **Verified on named systems.** Promise 2 is two statements (P-21):
    - *everywhere*, the engine's own memory stays within the budget less the reserve,
      and a refusal names the smallest budget;

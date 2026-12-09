@@ -4,12 +4,12 @@
 
 use std::num::NonZeroUsize;
 
-use everygraph_core::{AccessHint, FileBytes};
+use everygraph_core::{AccessHint, FileBytes, ReadMode};
 use everygraph_kernels::edge_map::{Compressed, Settings};
 use everygraph_kernels::operation::{Access, Call, Needs, Regime, Representation, Shape, Times};
 
 use super::cost::{self, Supplies};
-use super::read_mode::{Resident, files, page_cache, read_mode};
+use super::read_mode::{ReadWhy, Resident, files, page_cache, read_mode};
 use super::{
     Estimate, GraphFacts, Machine, OPENING, Origin, Phase, Plan, PlanHolder, RESULT, Request,
     RunCounts, Stage, Tier, advice, total,
@@ -89,6 +89,8 @@ struct Stream {
     stages: Stages,
     /// What the session keeps that the run drops first.
     drops: Vec<Representation>,
+    /// How it reads the data part.
+    mode: ReadMode,
     /// What it holds of the graph file through the system.
     files: FileBytes,
     /// What is left of the budget once its reserve is out.
@@ -99,8 +101,8 @@ struct Stream {
 /// are the module's decisions, in order: what the call needs and where it takes it from
 /// ([`Choice::new`]), what a run costs on each tier ([`Choice::cost`]), the decode tier
 /// ([`Choice::tier`]), the stages in the ledger ([`Choice::stages`]), the plan on a
-/// stream ([`Choice::stream`]), the regime ([`Choice::regime`]), how the run reads
-/// ([`Choice::settings`], [`Choice::resident`], the read mode, the advice) and its phases
+/// stream and its read mode ([`Choice::stream`]), the regime ([`Choice::regime`]), how the
+/// run reads ([`Choice::settings`], [`Choice::resident`], the advice) and its phases
 /// ([`Choice::phases`]).
 pub(super) fn choose(
     call: &Call,
@@ -117,15 +119,19 @@ pub(super) fn choose(
     let build_raw = c.builds_raw(tier);
     let (stages, drops) = c.stages(tier, &cost, c.budget);
     let stream = c.stream(tier, &cost);
-    let regime = c.regime(tier, &cost, &stages, stream.as_ref());
-    let (cost, window, stages, drops, files) = match stream {
-        Some(s) if regime == Regime::Streamed => (s.cost, s.window, s.stages, s.drops, s.files),
-        _ => (cost, 0, stages, drops, c.files),
+    let regime = c.regime(tier, &cost, &stages, stream.as_ref().map(|(s, _)| s));
+    let in_place = match graph.stored {
+        Some(_) => ReadWhy::Map,
+        None => ReadWhy::Memory,
+    };
+    let (cost, window, stages, drops, files, read_mode, read_why) = match stream {
+        Some((s, why)) if regime == Regime::Streamed => {
+            (s.cost, s.window, s.stages, s.drops, s.files, s.mode, why)
+        }
+        _ => (cost, 0, stages, drops, c.files, ReadMode::Mapped, in_place),
     };
     let settings = c.settings(regime, window, &cost);
     let resident = c.resident(regime, tier, &cost, &stages);
-    let free = page_cache(machine.memory, request.elsewhere, c.peak(&stages, files));
-    let (read_mode, read_why) = read_mode(regime, graph, free, request.force.read_mode);
     let advice = request.force.advice.unwrap_or(match tier {
         Tier::Raw => AccessHint::Normal,
         Tier::Compressed => advice(false, regime, cost.data, c.room(&stages)),
@@ -208,7 +214,7 @@ impl<'a> Choice<'a> {
     ) -> Self {
         // The process holds memory no ledger counts: the reserve comes out of the budget
         // first, and every choice is made in what is left (P-21).
-        let files = files(graph, false, request.force.read_mode);
+        let files = files(graph, ReadMode::Mapped);
         let (whole, budget) = (
             budget,
             everygraph_core::ledger_within(budget, threads.get(), files),
@@ -458,28 +464,55 @@ impl<'a> Choice<'a> {
         })
     }
 
-    /// A stream of the edges, when the run could read one: its readers' windows are in
-    /// the budget, which leaves it more than a plan on the map, whose page tables its
-    /// reserve does not count.
-    fn stream(&self, tier: Tier, cost: &cost::Cost) -> Option<Stream> {
+    /// A stream of the edges, when the run could read one, in its read mode
+    /// ([`read_mode`]), and why it reads so: its readers' windows are in the budget, which
+    /// leaves it more than a plan on the map, whose page tables its reserve does not
+    /// count, and more again when it reads direct. A graph that was never written is
+    /// read in place.
+    fn stream(&self, tier: Tier, cost: &cost::Cost) -> Option<(Stream, ReadWhy)> {
         let scans = self.supplies.inn.is_none()
             && self.supplies.projection.is_none()
             && self.call.entry().sheet.regimes.contains(&Regime::Streamed);
         (tier == Tier::Compressed && scans).then(|| {
-            let files = files(self.graph, true, self.request.force.read_mode);
-            let budget = everygraph_core::ledger_within(self.whole, self.threads.get(), files);
-            let reads = self.counted().map(|c| c.window);
-            let (cost, window) = cost::streamed(cost.clone(), self.graph, budget, reads);
-            let (stages, drops) = self.stages(tier, &cost, budget);
-            Stream {
-                cost,
-                window,
-                stages,
-                drops,
-                files,
-                budget,
+            let Some(stored) = self.graph.stored else {
+                let in_place = self.stream_reading(tier, cost, ReadMode::Mapped);
+                return (in_place, ReadWhy::Memory);
+            };
+            // The stream that reads through the page cache: what the page cache could
+            // use beside it, and what the budget lacks of it, decide.
+            let through_cache = self.stream_reading(tier, cost, ReadMode::Buffered);
+            let peak = self.peak(&through_cache.stages, through_cache.files);
+            let (mode, why) = read_mode(
+                stored,
+                self.graph.data_bytes,
+                self.request.force.read_mode,
+                page_cache(self.machine.memory, self.request.elsewhere, peak),
+                peak.saturating_sub(self.whole),
+            );
+            if mode == through_cache.mode {
+                (through_cache, why)
+            } else {
+                (self.stream_reading(tier, cost, mode), why)
             }
         })
+    }
+
+    /// The plan on a stream that reads the data part in `mode`.
+    fn stream_reading(&self, tier: Tier, cost: &cost::Cost, mode: ReadMode) -> Stream {
+        let files = files(self.graph, mode);
+        let budget = everygraph_core::ledger_within(self.whole, self.threads.get(), files);
+        let reads = self.counted().map(|c| c.window);
+        let (cost, window) = cost::streamed(cost.clone(), self.graph, budget, reads);
+        let (stages, drops) = self.stages(tier, &cost, budget);
+        Stream {
+            cost,
+            window,
+            stages,
+            drops,
+            mode,
+            files,
+            budget,
+        }
     }
 
     /// The regime of the plan of `cost` on `tier` in `stages`. The data part is in

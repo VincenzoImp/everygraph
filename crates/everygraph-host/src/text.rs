@@ -189,16 +189,17 @@ pub fn rough_count(n: u64) -> String {
 
 const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
 
-/// `bytes` in the smallest unit whose figure, rounded half up at its last digit, stays
-/// below 1000: with one decimal below `decimal_below`, whole below `whole_below`, then
-/// in tens. The figure is rounded before its unit is chosen, so 999.96 MB prints
-/// `1.0 GB`, not `1000 MB`. The last unit takes any figure.
-fn scaled(bytes: u64, decimal_below: u128, whole_below: u128) -> String {
+/// `bytes` in the smallest unit whose figure, rounded at its last digit, stays below
+/// 1000: with one decimal below `decimal_below`, whole below `whole_below`, then in
+/// tens. It is rounded half up, or up when `up`. The figure is rounded before its unit
+/// is chosen, so 999.96 MB prints `1.0 GB`, not `1000 MB`. The last unit takes any
+/// figure.
+fn scaled(bytes: u64, decimal_below: u128, whole_below: u128, up: bool) -> String {
     let bytes = u128::from(bytes);
     if bytes < 1000 {
         return format!("{bytes} B");
     }
-    let at = |step: u128| (bytes + step / 2) / step;
+    let at = |step: u128| (bytes + if up { step - 1 } else { step / 2 }) / step;
     let mut scale = 1000;
     for (unit, name) in UNITS.iter().enumerate().skip(1) {
         let last = unit == UNITS.len() - 1;
@@ -225,14 +226,20 @@ fn scaled(bytes: u64, decimal_below: u128, whole_below: u128) -> String {
 /// An exact size or a budget: powers of 10, one decimal below 100 (§ 2.6).
 #[must_use]
 pub fn size(bytes: u64) -> String {
-    scaled(bytes, 100, 1000)
+    scaled(bytes, 100, 1000, false)
+}
+
+/// What a budget lacks, in the digits of [`size`], rounded up as a budget is: `423 kB`
+/// for 422,100 bytes.
+pub(crate) fn size_up(bytes: u64) -> String {
+    scaled(bytes, 100, 1000, true)
 }
 
 /// An estimate or what the machine reports: two significant digits (§ 2.6): `9.9 MB`,
 /// `61 GB`, `610 MB`.
 #[must_use]
 pub fn rough_size(bytes: u64) -> String {
-    scaled(bytes, 10, 100)
+    scaled(bytes, 10, 100, false)
 }
 
 /// A duration (§ 2.6): `ms` below 1 s, whole seconds below 1 min, then `M min S s` and
