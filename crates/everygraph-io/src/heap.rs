@@ -326,8 +326,12 @@ pub(crate) mod fork {
         static HELD: RefCell<Option<Held>> = const { RefCell::new(None) };
     }
 
-    /// Registers the handlers, once: before the first lock is taken.
-    pub(crate) fn register() {
+    /// Registers the handlers, once: when the program or the module is loaded, before
+    /// any thread can lock, and again (in vain) before each lock. Registered at a
+    /// thread's first lock instead, a fork while it registered left the child with the
+    /// registration marked as running, and the child's first lock waited for it
+    /// forever: 12 times in 1,000 runs of the fork test.
+    pub(crate) extern "C" fn register() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
             // SAFETY: the handlers take and release locks of this crate and allocate
@@ -335,6 +339,17 @@ pub(crate) mod fork {
             unsafe { libc::pthread_atfork(Some(hold), Some(release), Some(release)) };
         });
     }
+
+    /// [`register`] among the functions the loader runs at load time.
+    // SAFETY: the loader calls each entry of this section once, with no arguments, as
+    // the C runtime's constructors; the entry is a function of that type.
+    #[used]
+    #[cfg_attr(
+        target_vendor = "apple",
+        unsafe(link_section = "__DATA,__mod_init_func")
+    )]
+    #[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = ".init_array"))]
+    static AT_LOAD: extern "C" fn() = register;
 
     extern "C" fn hold() {
         let _ = HELD.try_with(|held| {
