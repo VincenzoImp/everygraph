@@ -330,9 +330,8 @@ static SHELF: Shelf = Shelf::new();
 
 /// A root counts what its pages keep: a reservation that would take the ledger and what
 /// is kept above the limit has some given back first, and the reservation is never
-/// refused for it. After each change of the ledger the root tells the pages the room
-/// left beside what it holds; the part of a claim not used yet is room, until the call
-/// uses it.
+/// refused for it. The pages read their room as the limit less what the root holds; the
+/// part of a claim not used yet is room, until the call uses it.
 #[test]
 fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
     let room = || SHELF.room();
@@ -436,10 +435,10 @@ fn a_new_claim_has_nothing_given_back() {
 
 static TOLD: Shelf = Shelf::new();
 
-/// A root tells its pages its room when it is made, so a bounded root made after an
+/// A root tells its pages its limit when it is made, so a bounded root made after an
 /// unbounded one holds what is kept to its own room before its first reservation.
 #[test]
-fn a_root_tells_its_room_when_it_is_made() {
+fn a_root_tells_its_limit_when_it_is_made() {
     let room = || TOLD.room();
     let pages = Pages::new("told", &Global).keeping(&TOLD);
     drop(Budget::unlimited().with_pages(pages));
@@ -454,11 +453,45 @@ fn a_root_tells_its_room_when_it_is_made() {
     drop(call);
 }
 
+static MOVED: Shelf = Shelf::new();
+
+/// A root given its pages after a reservation tells them what it holds already, and a
+/// root or a call dropped with a reservation never released frees it: the room is the
+/// limit less what the root holds at every step.
+#[test]
+fn a_root_tells_its_pages_what_it_holds_when_it_gets_them_and_when_it_is_dropped() {
+    let room = || MOVED.room();
+    let pages = Pages::new("moved", &Global).keeping(&MOVED);
+    let root = Budget::new(1_000);
+    root.try_reserve("early", ANON, 400).unwrap();
+    let root = root.with_pages(pages);
+    assert_eq!(room(), 600);
+    root.release("early", ANON, 400);
+    assert_eq!(room(), 1_000);
+    root.try_reserve("never released", ANON, 400).unwrap();
+    assert_eq!(room(), 600);
+    drop(root);
+    let root = Arc::new(Budget::new(1_000).with_pages(pages));
+    assert_eq!(room(), 1_000);
+    // So does a call dropped with a reservation never released, beyond its claim.
+    let call = Budget::within(&root, 1_000, 100).unwrap();
+    call.try_reserve("never released", ANON, 250).unwrap();
+    assert_eq!(room(), 750);
+    drop(call);
+    assert_eq!(room(), 1_000);
+    // A root that leaves its pages frees what it holds there.
+    let root = Arc::into_inner(root).unwrap();
+    root.try_reserve("leaving", ANON, 300).unwrap();
+    let root = root.with_pages(Pages::HEAP);
+    assert_eq!(MOVED.held.load(Ordering::Relaxed), 0);
+    root.release("leaving", ANON, 300);
+}
+
 static CLAIMS: Shelf = Shelf::new();
 
 /// Claims made and dropped on many threads beside threads that raise the limit and read
 /// the room: a claim not used holds nothing, so every room read is the limit less what
-/// the root holds, never more.
+/// the root holds, never more, and the last raise is read.
 #[test]
 fn a_room_read_beside_claims_is_never_more_than_the_limit_leaves() {
     let pages = Pages::new("claims", &Global).keeping(&CLAIMS);
@@ -470,18 +503,18 @@ fn a_room_read_beside_claims_is_never_more_than_the_limit_leaves() {
     let rounds = support::sized(20_000, 20);
     par::with_threads(NonZeroUsize::new(24).unwrap(), || {
         par::for_each_range(24, NonZeroUsize::MIN, |range| {
-            for _ in 0..rounds {
+            for round in 0..rounds {
                 if range.start % 2 == 0 {
                     drop(Budget::within(&root, 1_000, 30).unwrap());
                 } else {
-                    root.raise_to(1_000);
+                    root.raise_to(1_000 + everygraph_core::widen(round));
                     highest.fetch_max(CLAIMS.room(), Ordering::Relaxed);
                 }
             }
         });
     })
     .unwrap();
-    assert_eq!(highest.load(Ordering::Relaxed), 400);
+    assert_eq!(highest.load(Ordering::Relaxed), root.limit() - 600);
     drop(held);
 }
 
@@ -543,7 +576,7 @@ static LATE: Late = Late {
 #[test]
 fn a_reservation_during_a_raise_leaves_no_room_beyond_the_ledger() {
     let pages = Pages::new("late", &Global).keeping(&LATE);
-    let root = Arc::new(Budget::new(1_000).with_pages(pages));
+    let root = Arc::new(Budget::new(500).with_pages(pages));
     *LATE.then.lock().unwrap() = Some(Arc::clone(&root));
     root.raise_to(1_000);
     LATE.excess(&root);

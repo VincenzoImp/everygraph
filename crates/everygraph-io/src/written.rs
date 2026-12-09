@@ -41,8 +41,10 @@
 //!
 //! The root tells its limit when it is made and when it is raised (`raise_to`), and
 //! each change of what its ledger holds, in it or in a budget inside it, as a change;
-//! no room is ever stored, so none can be stale. The limit is that of the root made
-//! last; after the last root is dropped it stays. Before the first root, and under a
+//! when it is dropped, it frees what it still holds. The pages keep the limit and the
+//! sum of the changes, and read the room from them when a write asks. The bound holds
+//! for one root of [`PAGES`](crate::PAGES) at a time: the limit is that of the root made
+//! last, and stays after it is dropped. Before the first root, and under a
 //! root without a limit, the room is unbounded: nothing is written back and nothing
 //! waits (ADR 0031, "Written pages"). Only Linux charges the page cache to a limit that
 //! the process runs under, so elsewhere nothing is counted; nor is a write to a pipe, a
@@ -365,9 +367,10 @@ pub(crate) fn freed(bytes: u64) {
 }
 
 /// The room left to the written bytes: the limit less what the root and the kept blocks
-/// hold, `u64::MAX` with no limit. The limit is read first: while a root lives it only
-/// rises, so the limit read is at most the limit when what is held is read, and the room
-/// is at most the room at that moment.
+/// hold, `u64::MAX` with no limit. With one root of [`PAGES`](crate::PAGES) at a time,
+/// the limit is read first: while the root lives it only rises, so the limit read is at
+/// most the limit when what is held is read, and the room is at most the room at that
+/// moment.
 fn room() -> u64 {
     match LIMIT.load(Acquire) {
         u64::MAX => u64::MAX,
@@ -443,5 +446,21 @@ mod tests {
             let file = taker.join().expect("no panic").expect("the file");
             assert_eq!(file.as_raw_fd(), fd, "the file's own handle");
         });
+    }
+
+    /// A kept block counts as held while it is kept, and leaves the count when it is
+    /// reused or given back.
+    #[test]
+    fn a_kept_block_leaves_what_is_held_when_it_is_reused() {
+        let beside = || HELD.load(Acquire).wrapping_sub(crate::pages::kept_blocks());
+        let before = beside();
+        for _ in 0..2 {
+            let mut block: Vec<u8, _> = Vec::new_in(crate::PAGES.allocator());
+            block
+                .try_reserve_exact(crate::LARGE_BLOCK)
+                .expect("a block");
+        }
+        crate::pages::give_back_blocks();
+        assert_eq!(beside(), before);
     }
 }

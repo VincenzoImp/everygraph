@@ -142,13 +142,14 @@ pub trait Kept: Sync {
     /// Gives back to the system at least `bytes` of what is kept, or all of it.
     fn give_back(&self, bytes: u64);
 
-    /// A root of these pages is made, with a limit of `limit` bytes (`u64::MAX`: none),
-    /// before anything is reserved in it. Its limit replaces any root's before.
+    /// A root of these pages is made, with a limit of `limit` bytes (`u64::MAX`: none).
+    /// Its limit replaces any root's before; what it holds already follows as
+    /// [`held`](Self::held).
     fn rooted(&self, limit: u64) {
         let _ = limit;
     }
 
-    /// The root's limit rose to `limit` (it never falls).
+    /// The root's limit rose to `limit`, from a lower one. A root's limit never falls.
     fn raised(&self, limit: u64) {
         let _ = limit;
     }
@@ -158,7 +159,8 @@ pub trait Kept: Sync {
         let _ = bytes;
     }
 
-    /// The root holds `bytes` fewer.
+    /// The root holds `bytes` fewer: a release, or the root left these pages or was
+    /// dropped.
     fn freed(&self, bytes: u64) {
         let _ = bytes;
     }

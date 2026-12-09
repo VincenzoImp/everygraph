@@ -228,19 +228,18 @@ impl Budget {
         if claim > 0 {
             root.book(INSIDE, MemoryKind::Anonymous, claim)?;
         }
-        Ok(Self {
-            pages: root.pages,
-            root: Some(Link {
-                root: Arc::clone(root),
-                claim: Mutex::new(Claim {
-                    claimed: claim,
-                    left: claim,
-                    extra: 0,
-                    settled: false,
-                }),
+        let mut budget = Self::new(limit);
+        budget.pages = root.pages;
+        budget.root = Some(Link {
+            root: Arc::clone(root),
+            claim: Mutex::new(Claim {
+                claimed: claim,
+                left: claim,
+                extra: 0,
+                settled: false,
             }),
-            ..Self::new(limit)
-        })
+        });
+        Ok(budget)
     }
 
     /// Gives the root what is left of the claim: the call it was for has ended, and what
@@ -265,16 +264,21 @@ impl Budget {
     }
 
     /// The same budget, with its buffers allocated from `pages` instead of the heap. A
-    /// root tells the pages its limit at once ([`Kept::rooted`](super::Kept::rooted)),
-    /// so it is given its pages before anything is reserved in it.
+    /// root tells the new pages its limit ([`Kept::rooted`](super::Kept::rooted)) and
+    /// what it holds already, and the pages it had that it no longer holds it.
     #[must_use]
     pub fn with_pages(mut self, pages: Pages) -> Self {
-        self.pages = pages;
-        if self.root.is_none()
-            && let Some(kept) = pages.kept
-        {
-            kept.rooted(self.limit());
+        if self.root.is_none() {
+            let held = *self.held.get_mut();
+            if let Some(kept) = self.pages.kept {
+                kept.freed(held);
+            }
+            if let Some(kept) = pages.kept {
+                kept.rooted(self.limit());
+                kept.held(held);
+            }
         }
+        self.pages = pages;
         self
     }
 
@@ -293,8 +297,9 @@ impl Budget {
     /// Raises the limit to `bytes` if it is lower: a budget the user gave a graph or a
     /// call is honoured inside the process's root (P-17).
     pub fn raise_to(&self, bytes: u64) {
-        self.limit.fetch_max(bytes, Ordering::Relaxed);
-        if self.root.is_none()
+        let previous = self.limit.fetch_max(bytes, Ordering::Relaxed);
+        if bytes > previous
+            && self.root.is_none()
             && let Some(kept) = self.pages.kept
         {
             kept.raised(bytes);
@@ -442,6 +447,16 @@ impl Drop for Link {
         self.root
             .unbook(INSIDE, MemoryKind::Anonymous, claim.claimed + claim.extra);
         self.root.free(claim.claimed - claim.left + claim.extra);
+    }
+}
+
+impl Drop for Budget {
+    fn drop(&mut self) {
+        // A root dropped with reservations never released no longer holds them.
+        if self.root.is_none() {
+            let held = *self.held.get_mut();
+            self.free(held);
+        }
     }
 }
 

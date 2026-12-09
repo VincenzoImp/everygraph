@@ -286,12 +286,12 @@ documents, nothing run):
   whatever limit a root that is gone told before, and when the limit is raised
   (`raise_to`). It tells each change of what its ledger holds, in it or in a budget
   inside it, as a change: an increase before its reservation returns, a decrease after
-  its release. The pages add the changes, with the kept blocks, in one count, and a
-  write reads the room as the limit less that count. Additions give the same sum in any
-  order, and the limit only rises while a root lives, so no room is ever stored stale:
-  a write never reads more room than the limit leaves beside the ledger and the kept
-  blocks at the moment it reads what they hold. After the last root is dropped, its
-  limit stays.
+  its release; a root dropped frees what it still holds. The pages add the changes,
+  with the kept blocks, in one count, and a write reads the room as the limit less that
+  count. Additions give the same sum in any order, and the limit only rises while a root
+  lives, so with one root of the pages at a time a write never reads more room than the
+  limit leaves beside the ledger and the kept blocks at the moment it reads what they
+  hold. After the last root is dropped, its limit stays.
 - **The guarantee, per platform.** ADR 0035 says on which systems each line is
   verified and what holds on the others; the table is in `docs/ux-contract.md` P-21.
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
