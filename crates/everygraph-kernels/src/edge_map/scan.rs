@@ -45,15 +45,21 @@ impl<'s, 'g, S: Source> EdgeMap<'s, 'g, S> {
             (blocks as u64).saturating_mul(size_of::<A>() as u64),
         )?;
         let mut partials: Vec<A> = (0..blocks).map(|_| A::ZERO).collect();
-        let mut pieces = Vec::new();
-        let (mut out, mut rest) = (out, partials.as_mut_slice());
-        for t in self.tasks.windows(2) {
-            let (mine, others) = out.split_at(ix((t[1].0 - t[0].0).into()));
-            let (sums, more) = rest.split_at_mut(ix((t[1].1 - t[0].1).into()));
-            let task = &starts[ix(t[0].1.into())..=ix(t[1].1.into())];
-            pieces.push((task, Some(mine), sums, Ok(())));
-            (out, rest) = (others, more);
-        }
+        let (mut out, mut rest) = (Some(out), partials.as_mut_slice());
+        // Collected from an iterator of known length: no more room than the tasks.
+        let mut pieces: Vec<_> = self
+            .tasks
+            .windows(2)
+            .map(|t| {
+                let whole = out.take().expect("the rest of the outputs");
+                let (mine, others) = whole.split_at(ix((t[1].0 - t[0].0).into()));
+                let (sums, more) =
+                    std::mem::take(&mut rest).split_at_mut(ix((t[1].1 - t[0].1).into()));
+                (out, rest) = (Some(others), more);
+                let task = &starts[ix(t[0].1.into())..=ix(t[1].1.into())];
+                (task, Some(mine), sums, Ok(()))
+            })
+            .collect();
         if backward {
             pieces.reverse();
         }

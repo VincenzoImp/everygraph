@@ -12,7 +12,7 @@
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use everygraph_core::{Memory, NodeArray, par, usize_of};
+use everygraph_core::{Memory, NodeArray, SegVec, par, usize_of};
 
 use crate::edge_map::{
     EdgeMap, Error, Node, PerNode, Reduce, Source, Traversal, one_segment, one_segment_mut,
@@ -171,13 +171,31 @@ pub const BATCH: usize = 64;
 /// The result of [`multi_bfs`].
 #[derive(Debug)]
 pub struct MultiHops {
-    /// `levels[d][k]`: the number of nodes at distance `d` from source `k`, for `d` up to
-    /// the largest distance from any source.
-    pub levels: Vec<Vec<u64>>,
+    /// The number of nodes at distance `d` from source `k`, at `d · sources + k`, for `d`
+    /// up to the largest distance from any source.
+    levels: SegVec<u64>,
+    sources: usize,
     /// Per node: the sum of its distances from the sources that reach it.
     pub distance_sum: NodeArray<u64>,
     /// Per node: the number of sources that reach it.
     pub reached: NodeArray<u32>,
+}
+
+impl MultiHops {
+    /// The levels: one more than the largest distance from any source, or none without
+    /// sources.
+    #[must_use]
+    pub fn levels(&self) -> usize {
+        self.levels.len().checked_div(self.sources).unwrap_or(0)
+    }
+
+    /// The number of nodes at distance `d` from source `k`; `None` past the levels or
+    /// the sources.
+    #[must_use]
+    pub fn count(&self, d: usize, k: usize) -> Option<u64> {
+        let at = d.checked_mul(self.sources)?.checked_add(k)?;
+        (k < self.sources).then(|| self.levels.get(at).copied())?
+    }
 }
 
 /// One count per source of a batch, added lane by lane.
@@ -220,7 +238,7 @@ pub fn multi_bfs<S: Source>(
     let max_hops = max_hops.unwrap_or(u32::MAX);
     let mut distance_sum = NodeArray::try_from_fn(memory, "distance sums", n, |_| 0)?;
     let mut reached = NodeArray::try_from_fn(memory, "sources reached", n, |_| 0)?;
-    let mut levels: Vec<Vec<u64>> = Vec::new();
+    let mut levels = SegVec::new(memory, "hop counts");
     let seen = NodeArray::try_from_fn(memory, "seen bits", n, |_| AtomicU64::new(0))?;
     let mut frontier = NodeArray::try_from_fn(memory, "frontier bits", n, |_| 0_u64)?;
     let mut next = NodeArray::try_from_fn(memory, "next bits", n, |_| 0_u64)?;
@@ -242,7 +260,13 @@ pub fn multi_bfs<S: Source>(
             at[v].fetch_or(1 << k, Relaxed);
             frontier[v.index()] |= 1 << k;
         }
-        add_level(&mut levels, 0, first, &[1; BATCH][..batch.len()]);
+        add_level(
+            &mut levels,
+            sources.len(),
+            0,
+            first,
+            &[1; BATCH][..batch.len()],
+        )?;
         let mut level = 0;
         while level < max_hops {
             level += 1;
@@ -276,36 +300,42 @@ pub fn multi_bfs<S: Source>(
             }
             add_level(
                 &mut levels,
+                sources.len(),
                 usize_of(level),
                 first,
                 &counts.0[..batch.len()],
-            );
+            )?;
             std::mem::swap(&mut frontier, &mut next);
         }
         inn.vertices(one_segment_mut(&mut reached)?, |(): &mut (), r, i, v, _| {
             r[i] += at[v].load(Relaxed).count_ones();
         })?;
     }
-    for l in &mut levels {
-        l.extend(std::iter::repeat_n(0, sources.len() - l.len()));
-    }
     Ok(MultiHops {
         levels,
+        sources: sources.len(),
         distance_sum,
         reached,
     })
 }
 
-/// Writes the counts of the batch starting at source `first` into level `d`.
-fn add_level(levels: &mut Vec<Vec<u64>>, d: usize, first: usize, counts: &[u64]) {
-    while levels.len() <= d {
-        levels.push(Vec::new());
+/// Writes the counts of the batch starting at source `first` into level `d` of the
+/// counts of `sources` sources, adding the level, with no node at that distance from
+/// the other sources, if it is the first at that distance. Levels come in order.
+fn add_level(
+    levels: &mut SegVec<u64>,
+    sources: usize,
+    d: usize,
+    first: usize,
+    counts: &[u64],
+) -> Result<(), Error> {
+    while levels.len() < (d + 1) * sources {
+        levels.try_push(0)?;
     }
-    let l = &mut levels[d];
-    if l.len() < first + counts.len() {
-        l.extend(std::iter::repeat_n(0, first + counts.len() - l.len()));
+    for (k, &count) in counts.iter().enumerate() {
+        levels[d * sources + first + k] = count;
     }
-    l[first..first + counts.len()].copy_from_slice(counts);
+    Ok(())
 }
 
 #[cfg(test)]

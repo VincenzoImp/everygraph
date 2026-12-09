@@ -247,7 +247,7 @@ fn time_plan<S: Source>(
                 let hash = fnv(r.distance_sum.iter().copied());
                 (
                     hash,
-                    format!("{{\"sources\": 64, \"levels\": {}}}", r.levels.len()),
+                    format!("{{\"sources\": 64, \"levels\": {}}}", r.levels()),
                 )
             }
             "sssp" => {

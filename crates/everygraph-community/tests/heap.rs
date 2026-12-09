@@ -46,9 +46,10 @@ mod ledger;
 #[global_allocator]
 static HEAP: counting::Counting = counting::Counting;
 
-/// What a run may allocate without a reservation: small vectors of its control flow. A
-/// frontier rule 4 B per id short is 256 KiB at 2^16 nodes.
-const UNRESERVED: u64 = 64 << 10;
+/// What a run may allocate without a reservation: small vectors of its control flow,
+/// about 4 KiB in a phase on this graph. A frontier rule 4 B per id short is 256 KiB at
+/// 2^16 nodes.
+const UNRESERVED: u64 = 8 << 10;
 
 /// Leiden, in each mode, holds no heap beyond its reservations at any phase, on a graph
 /// of 2^16 nodes. The frontiers it filters (`level/schedule.rs`, `take`) are the largest buffers

@@ -465,8 +465,10 @@ fn multi(g: &G, sources: &[u32], max_hops: Option<u32>, read: Read) -> Multi {
         EdgeMap::with(inn, &memory, read.settings(), |pi| {
             par::with_threads(read.threads(), || {
                 let m = multi_bfs(&pi, sources, max_hops, &memory).unwrap();
+                let level = |d| (0..sources.len()).map(|k| m.count(d, k).unwrap()).collect();
+                assert_eq!(m.count(m.levels(), 0), None);
                 Multi {
-                    levels: m.levels,
+                    levels: (0..m.levels()).map(level).collect(),
                     distance_sum: m.distance_sum.iter().copied().collect(),
                     reached: m.reached.iter().copied().collect(),
                 }

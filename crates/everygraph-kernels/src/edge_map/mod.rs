@@ -115,10 +115,14 @@
 //!
 //! The readers' buffers, the blocks' partial values, a frontier's runs and results, and
 //! the copies and parts of its long lists are reserved against the plan's [`Memory`], and
-//! a reader frees a buffer that a long list grew when it goes back to the pool. Some
-//! small allocations are not counted: the task list (`O(n / block)`) and the pool
-//! itself (one entry per worker). The no-OOM suite (`everygraph-memtest`) checks that
-//! what is not counted does not grow with the graph.
+//! a reader frees a buffer that a long list grew when it goes back to the pool. Two
+//! things are bounded instead (ADR 0035, decision 1). A scan has at most 4,096 tasks
+//! (`MAX_TASKS`): their list and a scan's pieces stay below 1 MiB, within the process's
+//! part of the reserve. The pools of readers and of scratch values hold a value for
+//! each worker that runs a task, of at most 16 KiB (`MAX_POOLED`, checked when a driver
+//! is compiled), and at most three such values a worker while a pool grows: within the
+//! thread's part of the reserve (`docs/ux-contract.md` P-21). A value's own buffers are
+//! reserved, as a reader's are.
 //!
 //! # `unsafe`
 //!
@@ -218,6 +222,17 @@ const PART: NonZeroUsize = NonZeroUsize::new(if cfg!(miri) { 64 } else { 1024 })
 /// list is shorter. A multiple of four, the codec's group of words.
 pub const PREFIX: usize = 16;
 
+/// Most tasks of a scan. A task holds about [`Settings::chunk_entries`] entries, or a
+/// share of the entries large enough that the tasks are no more than this: the task
+/// list (8 bytes a task) and a scan's pieces (`EdgeMap::run`, about 100 bytes a task)
+/// then hold less than 1 MiB on every graph. Below 2^28 entries no graph has more tasks
+/// than this at the default chunk; at 256 threads each still has 16 tasks.
+const MAX_TASKS: u32 = 1 << 12;
+
+/// Most bytes of a value in a pool of readers or of scratch values (module
+/// documentation, "Memory").
+const MAX_POOLED: usize = 16 << 10;
+
 /// Fewest nodes in a full reduction block.
 const MIN_BLOCK: u32 = 64;
 /// Most nodes in a reduction block.
@@ -293,7 +308,8 @@ pub fn one_segment_mut<V: Segmented>(v: &mut V) -> Result<&mut [V::Item], Error>
 /// How a [`EdgeMap`] cuts and reads. None of it changes a result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// Entries per parallel task, about. A task is at least one reduction block.
+    /// Entries per parallel task, about. A task is at least one reduction block, and a
+    /// scan has at most 4,096 tasks: on a graph of more entries, a task holds more.
     pub chunk_entries: u64,
     /// Entries per decoded or read batch, about. A batch holds at least one list.
     pub batch_entries: usize,
@@ -441,6 +457,12 @@ fn take<T>(pool: &Mutex<Vec<T>>, make: impl FnOnce() -> T) -> T {
 
 /// Gives a value back to `pool`.
 fn give<T>(pool: &Mutex<Vec<T>>, value: T) {
+    const {
+        assert!(
+            size_of::<T>() <= MAX_POOLED,
+            "a pooled value above MAX_POOLED"
+        );
+    };
     if size_of::<T>() == 0 {
         return;
     }
@@ -599,11 +621,16 @@ impl<'s, 'g, S: Source> EdgeMap<'s, 'g, S> {
     fn new(source: &'s S, memory: &Memory, settings: Settings) -> Self {
         let n = source.nodes();
         let (block, most) = (block_nodes(n), block_entries(source));
-        let mut tasks = Vec::new();
         let (mut start, mut at, mut count) = (0, source.entry_offset(0), 0);
+        // Every task but the last holds `chunk` entries or more.
+        let chunk = settings
+            .chunk_entries
+            .max((source.entry_offset(n) - at).div_ceil(MAX_TASKS.into()))
+            .max(1);
+        let mut tasks = Vec::new();
         while start < n {
             tasks.push((start, count));
-            let limit = at.saturating_add(settings.chunk_entries.max(1));
+            let limit = at.saturating_add(chunk);
             loop {
                 (start, at) = block_end(source, block, most, start, at);
                 count += 1;
