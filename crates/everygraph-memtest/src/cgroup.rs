@@ -6,13 +6,13 @@
 //! the kernel killed it.
 //!
 //! A scope's control group goes away with its last process, so the child reads its own:
-//! it samples `anon` of `memory.stat` while the operation runs (cgroup v2 keeps a peak
-//! of the total only, `memory.peak`, which counts the mapped graph file too), then
-//! prints a [`Record`]. The parent ([`run`]) starts it in a slice of its own, which
-//! outlives the scope, and reads the record. A child killed before it prints one (by
-//! the kernel's OOM killer, in the scope or for the whole machine, or by a signal) still
-//! gets a record: the parent writes it from the exit status and `oom_kill` of the
-//! slice's `memory.events`.
+//! it samples its anonymous memory and the kernel's figures of `memory.stat` while the
+//! operation runs (cgroup v2 keeps a peak of the total only, `memory.peak`, which counts
+//! the mapped graph file too), then prints a [`Record`]. The parent ([`run`]) starts it
+//! in a slice of its own, which outlives the scope, and reads the record. A child killed
+//! before it prints one (by the kernel's OOM killer, in the scope or for the whole
+//! machine, or by a signal) still gets a record: the parent writes it from the exit
+//! status and `oom_kill` of the slice's `memory.events`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -55,11 +55,19 @@ pub struct Record {
     pub anon_peak: u64,
     /// `memory.peak`: the largest total since the scope began, page cache included.
     pub memory_peak: u64,
-    /// `pagetables`, `kernel` and `shmem` of `memory.stat` at the end.
-    pub pagetables: u64,
-    /// See [`pagetables`](Self::pagetables).
-    pub kernel: u64,
-    /// See [`pagetables`](Self::pagetables).
+    /// `pagetables` of `memory.stat` just before the operation.
+    pub pagetables_before: u64,
+    /// The largest `pagetables` sampled while it ran (every millisecond).
+    pub pagetables_peak: u64,
+    /// `slab_reclaimable` of `memory.stat` just before the operation: among it, the page
+    /// cache's index of the files that the group read first.
+    pub slab_reclaimable_before: u64,
+    /// The largest `slab_reclaimable` sampled while it ran.
+    pub slab_reclaimable_peak: u64,
+    /// The largest `kernel` sampled while it ran: the kernel's memory charged to the
+    /// group, page tables and slab among it.
+    pub kernel_peak: u64,
+    /// `shmem` of `memory.stat` at the end.
     pub shmem: u64,
     /// `oom_kill` of `memory.events`.
     pub oom_kill: u64,
@@ -96,15 +104,19 @@ impl Record {
     fn line(&self) -> String {
         format!(
             "{MARK} outcome={} ledger_peak={} anon_before={} anon_peak={} memory_peak={} \
-             pagetables={} kernel={} shmem={} oom_kill={} untracked={} unsynced_peak={} \
-             uncounted_peak={}",
+             pagetables_before={} pagetables_peak={} slab_reclaimable_before={} \
+             slab_reclaimable_peak={} kernel_peak={} shmem={} oom_kill={} untracked={} \
+             unsynced_peak={} uncounted_peak={}",
             self.outcome,
             self.ledger_peak,
             self.anon_before,
             self.anon_peak,
             self.memory_peak,
-            self.pagetables,
-            self.kernel,
+            self.pagetables_before,
+            self.pagetables_peak,
+            self.slab_reclaimable_before,
+            self.slab_reclaimable_peak,
+            self.kernel_peak,
             self.shmem,
             self.oom_kill,
             self.untracked,
@@ -126,8 +138,11 @@ impl Record {
             anon_before: n("anon_before")?,
             anon_peak: n("anon_peak")?,
             memory_peak: n("memory_peak")?,
-            pagetables: n("pagetables")?,
-            kernel: n("kernel")?,
+            pagetables_before: n("pagetables_before")?,
+            pagetables_peak: n("pagetables_peak")?,
+            slab_reclaimable_before: n("slab_reclaimable_before")?,
+            slab_reclaimable_peak: n("slab_reclaimable_peak")?,
+            kernel_peak: n("kernel_peak")?,
             shmem: n("shmem")?,
             oom_kill: n("oom_kill")?,
             untracked: n("untracked")?,
@@ -363,13 +378,19 @@ pub fn child() -> bool {
     // child is alone in its scope.
     let anon_before = rss_anon();
     let peak = AtomicU64::new(anon_before);
+    let before = stat(&group);
     let (unsynced_peak, uncounted_peak) = (AtomicU64::new(0), AtomicU64::new(0));
-    let sample_unsynced = || {
-        let before = everygraph_io::unsynced();
-        let unsynced = unsynced(&group);
-        let counted = before.max(everygraph_io::unsynced());
+    let kernel_peaks = KERNEL_FIGURES.map(|k| AtomicU64::new(figure(&before, k)));
+    let sample = || {
+        let counted_before = everygraph_io::unsynced();
+        let now = stat(&group);
+        let counted = counted_before.max(everygraph_io::unsynced());
+        let unsynced = figure(&now, "file_dirty") + figure(&now, "file_writeback");
         unsynced_peak.fetch_max(unsynced, Relaxed);
         uncounted_peak.fetch_max(unsynced.saturating_sub(counted), Relaxed);
+        for (peak, key) in kernel_peaks.iter().zip(KERNEL_FIGURES) {
+            peak.fetch_max(figure(&now, key), Relaxed);
+        }
     };
     let done = AtomicBool::new(false);
     let untracked = untracked::Measure::start();
@@ -377,7 +398,7 @@ pub fn child() -> bool {
         s.spawn(|| {
             while !done.load(Relaxed) {
                 peak.fetch_max(rss_anon(), Relaxed);
-                sample_unsynced();
+                sample();
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
@@ -390,9 +411,10 @@ pub fn child() -> bool {
         Err(Failure::Budget(_)) => "refused",
         Err(Failure::Other(_)) => "failed",
     };
-    sample_unsynced();
-    let stat = stat(&group);
-    let get = |k: &str| stat.get(k).copied().unwrap_or(0);
+    sample();
+    let end = stat(&group);
+    let [pagetables_peak, slab_reclaimable_peak, kernel_peak] =
+        kernel_peaks.each_ref().map(|p| p.load(Relaxed));
     let events = flat(&group.join("memory.events"));
     let record = Record {
         outcome: outcome.into(),
@@ -400,9 +422,12 @@ pub fn child() -> bool {
         anon_before,
         anon_peak: peak.into_inner().max(rss_anon()),
         memory_peak: read(&group.join("memory.peak")).trim().parse().unwrap_or(0),
-        pagetables: get("pagetables"),
-        kernel: get("kernel"),
-        shmem: get("shmem"),
+        pagetables_before: figure(&before, "pagetables"),
+        pagetables_peak,
+        slab_reclaimable_before: figure(&before, "slab_reclaimable"),
+        slab_reclaimable_peak,
+        kernel_peak,
+        shmem: figure(&end, "shmem"),
         oom_kill: events.get("oom_kill").copied().unwrap_or(0),
         untracked: untracked
             .peak()
@@ -420,11 +445,12 @@ pub fn child() -> bool {
     true
 }
 
-/// `file_dirty` + `file_writeback` of the group's `memory.stat`.
-fn unsynced(group: &Path) -> u64 {
-    let stat = stat(group);
-    let get = |k: &str| stat.get(k).copied().unwrap_or(0);
-    get("file_dirty") + get("file_writeback")
+/// The kernel's figures of `memory.stat` whose peaks a record holds, in its order.
+const KERNEL_FIGURES: [&str; 3] = ["pagetables", "slab_reclaimable", "kernel"];
+
+/// The figure `key` of a `memory.stat`, 0 where it is absent.
+fn figure(stat: &BTreeMap<String, u64>, key: &str) -> u64 {
+    stat.get(key).copied().unwrap_or(0)
 }
 
 /// `RssAnon` of the process, in bytes.
@@ -450,10 +476,13 @@ fn flat(path: &Path) -> BTreeMap<String, u64> {
         .collect()
 }
 
-/// The figures of `memory.stat` of the control group at `group`; none when it cannot be
-/// read.
+/// The figures of `memory.stat` of the control group at `group`, the counts the kernel
+/// keeps per processor added; none when it cannot be read.
 #[must_use]
 pub fn stat(group: &Path) -> BTreeMap<String, u64> {
+    // A read of `cpu.stat` makes the kernel add them: else `memory.stat` lags by up to 64
+    // pages a processor (`memcg_vmstats_needs_flush` in `mm/memcontrol.c`).
+    let _ = read(&group.join("cpu.stat"));
     flat(&group.join("memory.stat"))
 }
 
@@ -469,8 +498,11 @@ mod tests {
             anon_before: 2,
             anon_peak: 30,
             memory_peak: 4,
-            pagetables: 5,
-            kernel: 6,
+            pagetables_before: 5,
+            pagetables_peak: 50,
+            slab_reclaimable_before: 6,
+            slab_reclaimable_peak: 60,
+            kernel_peak: 600,
             shmem: 7,
             oom_kill: 0,
             untracked: 8,

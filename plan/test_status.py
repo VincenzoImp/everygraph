@@ -115,13 +115,19 @@ class Cadence(unittest.TestCase):
         "2026-12-09T10:00:00 aaa1 mutants diff last: ok mutants=4 exit=0 wall=9s log=x",
         "2026-12-09T11:00:00 bbb2 @side mutants diff last: ok mutants=4 exit=0 wall=9s log=x",
         "2026-12-09T12:00:00 - bogus: refused, not a job",
-        "2026-12-01T12:00:00 ccc3 matrix validation --shapes host --limit 32G: ok cells=700 exit=0 wall=1s log=x",
+        "2026-12-01T12:00:00 ccc3 matrix validation --shapes host --limit 32G --jobs 8: ok cells=700 exit=0 wall=1s log=x",
         "2026-12-09T12:00:00 ddd4 matrix validation --shapes host --ops pagerank: ok cells=90 exit=0 wall=1s log=x",
         "2026-12-09T11:00:00 eee5 gate merge --only oracle-seeded: ok steps=1 failed=0 exit=0 wall=1s log=x",
         "2026-12-09T12:00:00 ggg7 sizes: ok tests=9 failed=0 exit=0 wall=1s log=x",
         "2026-12-09T13:00:00 hhh8 fuzz text 600: ok runs=9 exit=0 wall=1s log=x",
         "2026-12-08T12:00:00 iii9 tier release: ok tests=900 passed=900 exit=0 wall=1s log=x",
     ]
+
+    def test_a_filtered_matrix_run_is_not_the_whole_subset(self):
+        self.assertEqual(status.job_key("matrix validation --limit 32G --jobs 8 --shapes host"),
+                         "matrix validation (whole)")
+        self.assertEqual(status.job_key("matrix validation --shapes host --limit 32G --only com-friendster"),
+                         "matrix")
 
     def test_the_last_run_on_dev_of_each_job_and_when_it_is_due(self):
         last = status.last_runs(self.RESULTS)

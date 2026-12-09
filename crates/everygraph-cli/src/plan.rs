@@ -19,8 +19,13 @@ use serde_json::Value;
 
 use crate::failure::{self, Failure};
 use crate::ingest::Args;
-use crate::machine::{Machine, UNKNOWN_FREE_BUDGET};
+use crate::machine::Machine;
 use crate::render::{Style, WIDTH};
+
+/// The budget of a build where the system reports no memory figure and none is given.
+/// The engine's default there is the least the build needs before its cut, which is not
+/// a budget it is known to work in: the cut can refuse it.
+const NO_FIGURE_BUDGET: u64 = 8_000_000_000;
 
 /// The plan of one ingest.
 pub(crate) struct IngestPlan {
@@ -57,10 +62,7 @@ impl IngestPlan {
         crate::machine::within(asked, machine.memory.as_ref(), threads)?;
         let memory = match (asked, machine.memory) {
             (Some(given), _) => Some((given.bytes, given.origin)),
-            // Where the system reports no memory figure, the least of a build is not a
-            // budget it is known to work in before its cut: the command line keeps its
-            // own default there.
-            (None, None) => Some((UNKNOWN_FREE_BUDGET, Origin::Default)),
+            (None, None) => Some((NO_FIGURE_BUDGET, Origin::Default)),
             (None, Some(_)) => None,
         };
         let request = Request {
@@ -185,11 +187,11 @@ pub(crate) fn dry_run_end(fits: bool, run_it: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// Where the system reports no memory figure, `ingest` takes the command line's own
-    /// default, as `info`, `export` and `verify` do: the least of its plan is not a budget
-    /// it is known to work in. With a figure, the default is the machine's.
+    /// Where the system reports no memory figure, `ingest` takes its own budget, not the
+    /// least before its cut, which the cut can refuse; with a figure, the machine's
+    /// default (P-11).
     #[test]
-    fn with_no_memory_figure_ingest_takes_the_command_lines_default() {
+    fn with_no_memory_figure_ingest_takes_its_own_budget() {
         use std::ffi::OsString;
         use std::path::Path;
 
@@ -199,7 +201,6 @@ mod tests {
 
         use super::IngestPlan;
         use crate::args::{Command, parse};
-        use crate::machine::UNKNOWN_FREE_BUDGET;
 
         let text: Vec<u8> = (0..3_000_u64)
             .flat_map(|i| format!("{i} {}\n", i + 1).into_bytes())
@@ -216,8 +217,8 @@ mod tests {
         };
         machine.memory = None;
         let unknown = plan(&machine);
-        assert_eq!(unknown.budget(), UNKNOWN_FREE_BUDGET);
         assert!(unknown.fits());
+        assert_eq!(unknown.budget(), super::NO_FIGURE_BUDGET);
         let memory = SystemMemory::new(64 << 30, 32 << 30, None, None);
         machine.memory = Some(memory);
         let known = plan(&machine);

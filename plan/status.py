@@ -136,7 +136,7 @@ def job_key(job: str) -> str:
     return ("mutants diff" if job.startswith("mutants diff") else
             "oracle seeded" if job == "gate merge --only oracle-seeded" else
             "tier release" if job.startswith("tier release") else
-            "matrix validation (whole)" if re.fullmatch(r"matrix validation( --shapes host)?( --limit \S+)?", job) else
+            "matrix validation (whole)" if re.fullmatch(r"matrix validation(?: --(?:shapes host|limit \S+|jobs \d+))*", job) else
             "matrix" if job.startswith("matrix ") else job.split()[0])
 
 

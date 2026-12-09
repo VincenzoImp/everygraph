@@ -22,20 +22,18 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- F2 lanes, started 2026-12-09 with `tools/start.sh` (correctness first):
-  - tools: f2-48 (#832), branch `f2-48-reports-say-what-ran`;
-  - engine step 1: f2-49 (#833), branch `f2-49-refusal-words` (its preview boxes go to
-    the owner); f2-36 waits for it;
-  - ingest step 1: f2-52 (#836), branch `f2-52-ingest-buffers-reserved` (ingest and py;
-    the cli/host callers follow once the engine lane frees them);
-  - f2-13 (#446) in slices: core's heap (`f2-13-small-untracked-slopes`), format
-    (`…-format`), io's result column (`…-io`); the window and the view wait for f2-57;
-  - the sweep, branch `sweep-2026-12-09`.
-- Long-run queue: `sizes`, then `matrix validation --shapes host --limit 32G` in four
-  parts by `--only` (com-friendster; wdc-host-2012; twitter-2010, sk-2005, openalex,
-  kron-25; the rest).
-- Open defects found after a merge: #853 (the fuzz corpus job; fixed by PR #855, closed
-  after the next green nightly run) and the tier `release` timeouts (f2-59).
+- F2 lanes (correctness first):
+  - tools: f2-48 (#832): PR #876 merged; its build box waits for the queue's build
+    cells, then #832 closes and f2-57 (engine step 2) is free;
+  - engine step 1: f2-49 (#833): PR #870 merged; the approved previews R1–R5 are next
+    (R6 needs ingest's dictionary header, R7 is built); f2-36 is free once it starts;
+  - ingest: f2-52 (#836), PR #877 in tier-2 review;
+  - f2-13 (#446): core's heap PR #871 and the format slice PR #872 in their second full
+    review; the result column and the Parquet row group follow on io and cli; the format
+    heap test waits for f2-62 (#875); the window and the view for f2-57.
+- Long-run queue: `matrix validation --shapes host --limit 32G --jobs 8`, then the build
+  cells and `sizes` after PR #876.
+- Open defects found after a merge: the tier `release` timeouts (f2-59).
 
 ## Waiting on the owner's hands
 

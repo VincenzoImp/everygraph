@@ -464,6 +464,20 @@ pub(crate) fn wrap_clauses(first: &str, indent: usize, text: &str, width: usize)
     }
 }
 
+/// The note of a way forward whose way ends at column `start`, from there (E18 of
+/// `design/preview/explain.md`): broken at a clause and going on under itself. After a
+/// call that passes the note column of its surface, `column`, and leaves the note's first
+/// clause no room, the note starts the next line at `column` instead.
+pub(crate) fn way_note(start: usize, column: usize, note: &str, width: usize) -> String {
+    let clause = note.split_inclusive([',', ';']).next().unwrap_or(note);
+    if start > column && start + clause.trim_end().chars().count() > width {
+        let lines = wrap_clauses(&" ".repeat(column), column, note, width);
+        format!("\n{lines}")
+    } else {
+        wrap_clauses(&" ".repeat(start), start, note, width)[start..].to_owned()
+    }
+}
+
 /// The words of `text`, a figure with its unit as one word.
 fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();

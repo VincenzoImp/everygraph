@@ -23,19 +23,15 @@ use super::{
 };
 use crate::represent;
 
-/// The step between two budgets that can be typed (P-14), at `bytes`.
+/// The step between two budgets that can be typed (P-14), at `bytes`: one unit of their
+/// second significant digit.
 fn step(bytes: u64) -> u64 {
-    match bytes {
-        b if b < 100_000_000 => 10_u64.pow(b.max(1).ilog10().saturating_sub(1)),
-        b if b < 1_000_000_000 => 100_000_000,
-        b if b < 4_000_000_000 => 500_000_000,
-        _ => 1_000_000_000,
-    }
+    10_u64.pow(bytes.max(1).ilog10().saturating_sub(1))
 }
 
-/// A budget rounded up to a value that can be typed (P-14): a multiple of 1 GB from
-/// 4 GB, of 0.5 GB from 1 GB, of 100 MB from 100 MB; below, two significant digits.
-/// Two budgets that round to one value are one way forward.
+/// A budget rounded up to a value that can be typed (P-14): two significant digits, so
+/// it is at most a tenth above the bytes. Two budgets that round to one value are one
+/// way forward.
 #[must_use]
 pub fn rounded(bytes: u64) -> u64 {
     let step = step(bytes);
@@ -79,7 +75,8 @@ pub(super) fn too_much(
 ) -> Refusal {
     let free = memory.available();
     let ways = vec![
-        Way::budget(free, WayNote::Free),
+        // Rounded down, so that it is never more than is free (P-16).
+        Way::budget(rounded_down(free), WayNote::Free),
         Way {
             change: Change::Default,
             note: WayNote::Default(memory.default_budget(threads)),

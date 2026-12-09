@@ -43,7 +43,9 @@
 # the next one.
 #
 # `ok` for a matrix job is exit 0 with cells= above zero; `failed` includes a broken
-# guarantee outside the known list of bench/matrix.toml (--check).
+# guarantee outside the known list of bench/matrix.toml (--check). A matrix job's cells
+# run in systemd-run scopes of their own (tools/matrix.py), outside the job's MemoryMax:
+# their memory is the job's --limit.
 #
 # The directory is $EVERYGRAPH_LONGRUN (default `longrun` in $EVERYGRAPH_SCRATCH, by
 # default the `scratch` beside $EVERYGRAPH_DATA): the queue (one job per line), results.txt,

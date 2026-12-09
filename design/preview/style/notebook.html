@@ -247,7 +247,7 @@
           <div class="eg-head"><span class="title m">transfers.parquet</span><span class="kind"><span class="m">38.2<span class="u"> GB</span></span> · <span class="m">1,830,402,118</span> rows</span><span class="right">reading · <span class="m">48%</span></span></div>
           <div class="eg-body">
             <dl class="eg-kv">
-              <dt>ids</dt><dd>hex addresses (<span class="m">20</span> bytes) · <span class="m">212,418,907</span> distinct (estimated)</dd>
+              <dt>ids</dt><dd>hex addresses (<span class="m">20</span> bytes) · <span class="m">~212&#8239;M</span> distinct</dd>
               <dt>edges</dt><dd>directed · duplicates kept as events · <span class="m">4,201</span> self-loops will be dropped</dd>
               <dt>columns</dt><dd><code>value</code> → weight (decimal) · <code>block_time</code> → time · <span class="m">3</span> more ignored: <code>gas</code>, <code>nonce</code>, <code>input</code></dd>
               <dt>plan</dt><dd>build on disk (graph is <span class="m">4.6×</span> the memory budget)</dd>
@@ -335,7 +335,7 @@ InsufficientBudget: communities() needs 5.1 GB for per-node state on this graph
 <div class="term"><span class="p">&gt;&gt;&gt;</span> g = eg.read("transfers.parquet", source="from", target="to",
 <span class="p">...</span>             weight="value", time="block_time", directed=True)
 transfers.parquet · 38.2 GB · 1,830,402,118 rows
-  ids        hex addresses (20 bytes)          212,418,907 distinct (estimated)
+  ids        hex addresses (20 bytes)          ~212 M distinct
   edges      directed · duplicates kept as events · 4,201 self-loops will be dropped
   columns    value → weight (decimal) · block_time → time · 3 more ignored: gas, nonce, input
 
@@ -354,7 +354,7 @@ Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
   fits     peak 5.6 GB of 8.0 GB budget
 
   1  keep per-node state              memory            5.1 GB
-  2  move nodes between communities   edges from disk   0.5 GB   about 12 passes
+  2  move nodes between communities   edges from disk   500 MB   about 12 passes
   3  merge communities and repeat     memory          < 0.4 GB   4 levels
   4  write the result                 disk                   —
 
@@ -377,7 +377,7 @@ Plan for communities() on transfers.eg — Leiden, resolution 1.0, deterministic
 <span class="p">&gt;&gt;&gt;</span> c
 Communities of transfers.eg — Leiden, resolution 1.0, deterministic
   31,960 communities · modularity 0.6033 · 0 disconnected
-  levels   212.4 M nodes → 17.7 M → 1.55 M → 153 k → 31,960
+  levels   212 M nodes → 17.7 M → 1.55 M → 153 k → 31,960
   largest  18,204,551 nodes (8.6%) · median 37 · 12,877 singletons
   took     2 min 11 s</div></div>
 

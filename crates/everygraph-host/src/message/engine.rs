@@ -218,7 +218,7 @@ fn words(d: &Value) -> (String, String) {
                 Some(m) if cause["beyond_machine"] == true => why.push_str(&format!(
                     " The budget is {budget}, and this machine has {} of memory in all, so no \
                      budget on it is enough.",
-                    size(m)
+                    rough_size(m)
                 )),
                 _ => why.push_str(&format!(" The budget is {budget}.")),
             }
@@ -232,7 +232,7 @@ fn words(d: &Value) -> (String, String) {
             format!(
                 "The budget asks for {}; this machine has {} of memory in all.",
                 size(figure(&cause["asked_bytes"])),
-                size(figure(&d["machine_memory_bytes"]))
+                rough_size(figure(&d["machine_memory_bytes"]))
             ),
         ),
         "not_kept" => (
@@ -684,7 +684,7 @@ pub fn refused(surface: Surface, r: &Refused<'_>) -> Message {
             if let (Some(machine), true) = (machine, cause["beyond_machine"] == true) {
                 after.push(format!(
                     "This machine has {} of memory in all, so no budget on it is enough.",
-                    size(machine)
+                    rough_size(machine)
                 ));
             }
             if cause["on_disk"] == true && !counted {

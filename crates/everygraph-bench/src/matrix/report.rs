@@ -12,9 +12,12 @@
 //!   estimate never needing more than its parent's; the process's peak, as the operating system
 //!   counts it, not above the budget (the part the budget covers: anonymous on Linux, the
 //!   footprint on macOS); a cold cell's runs each started with at most 1% of the file in
-//!   the page cache.
+//!   the page cache; on Linux, the kernel's memory of the cell's control group within the
+//!   reserve, each figure within its term.
 //!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
 //!   the report.
+//! - **Systems**: the row of the table of `docs/ux-contract.md` P-21 that each machine's
+//!   cells belong to ([`System`]).
 //! - **Comparisons**, recorded and never judged, from timed rows only (not those of a
 //!   thresholds subset, which run once): the regret of the chosen plan (the
 //!   median over rounds of its time over the time of the fastest plan forced at the same
@@ -65,17 +68,105 @@ pub struct Known {
     pub issue: String,
 }
 
-impl Known {
-    /// The `[[known]]` entries of a matrix file.
+/// A row of the table of `docs/ux-contract.md` P-21 (ADR 0035, decision 8): an entry of
+/// `[[system]]` in `bench/matrix.toml`, with the systems it holds. A field left out
+/// matches every system.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct System {
+    /// The row's system, as P-21 names it.
+    pub row: String,
+    /// The operating system, as `tools/matrix.py` records it (`linux`, `darwin`).
+    pub os: Option<String>,
+    /// The architectures, as `tools/matrix.py` records them.
+    #[serde(default)]
+    pub arch: Vec<String>,
+    /// The start of the kernel's release (`6.12.`).
+    pub kernel: Option<String>,
+    /// The page size.
+    pub page_bytes: Option<u64>,
+    /// The control-group version.
+    pub cgroup: Option<u64>,
+    /// The file systems that the data and the scratch may be on.
+    #[serde(default)]
+    pub file_systems: Vec<String>,
+    /// Whether the process ran alone in a control group or a job whose hard limit is its
+    /// budget.
+    pub limited: Option<bool>,
+}
+
+impl System {
+    fn holds(&self, r: &Value) -> bool {
+        let (machine, system) = (&r["machine"], &r["cell"]["system"]);
+        let kernel = system["kernel"].as_str().or(machine["release"].as_str());
+        let page = system["page_bytes"]
+            .as_u64()
+            .or(machine["page_bytes"].as_u64());
+        let file_systems = [&system["data_fs"], &system["scratch_fs"]];
+        self.os
+            .as_ref()
+            .is_none_or(|os| machine["os"].as_str() == Some(os))
+            && (self.arch.is_empty()
+                || self
+                    .arch
+                    .iter()
+                    .any(|a| machine["arch"].as_str() == Some(a)))
+            && self
+                .kernel
+                .as_ref()
+                .is_none_or(|k| kernel.is_some_and(|r| r.starts_with(k.as_str())))
+            && self.page_bytes.is_none_or(|p| page == Some(p))
+            && self
+                .cgroup
+                .is_none_or(|c| system["cgroup"].as_u64() == Some(c))
+            && (self.file_systems.is_empty()
+                || file_systems.iter().all(|fs| {
+                    fs.is_null() || self.file_systems.iter().any(|f| fs.as_str() == Some(f))
+                }))
+            && self.limited.is_none_or(|l| limited(r) == l)
+    }
+}
+
+/// Whether the cell of row `r` ran alone in a control group or a job whose hard limit
+/// is its budget, rounded up to a page as `tools/matrix.py` sets it: the limit and the
+/// company that the cell saw of itself, or else that its parent set.
+fn limited(r: &Value) -> bool {
+    let (system, process) = (&r["cell"]["system"], &r["process"]);
+    let page = system["page_bytes"].as_u64().unwrap_or(1).max(1);
+    let limit = system["limit_bytes"]
+        .as_u64()
+        .or(process["limit_bytes"].as_u64());
+    r["matrix"]["budget_bound"] == true
+        && system["alone"] != false
+        && limit
+            .zip(r["cell"]["budget_bytes"].as_u64())
+            .is_some_and(|(l, b)| l <= b.div_ceil(page) * page)
+}
+
+/// What `bench/matrix.toml` lists for the report: the known broken cells and the rows
+/// of P-21.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Matrix {
+    /// The `[[known]]` entries.
+    pub known: Vec<Known>,
+    /// The `[[system]]` entries, in the order of P-21's table.
+    pub systems: Vec<System>,
+}
+
+impl Matrix {
+    /// The `[[known]]` and `[[system]]` entries of a matrix file.
     ///
     /// # Errors
     ///
-    /// The text is not TOML, or an entry lacks a field or has a bad size.
-    pub fn parse(text: &str) -> Result<Vec<Self>, String> {
+    /// The text is not TOML, or an entry lacks a field, has one it should not, or has a
+    /// bad size.
+    pub fn parse(text: &str) -> Result<Self, String> {
         #[derive(Deserialize)]
         struct File {
             #[serde(default)]
             known: Vec<Entry>,
+            #[serde(default)]
+            system: Vec<System>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -90,10 +181,11 @@ impl Known {
             cause: String,
         }
         let file: File = toml::from_str(text).map_err(|e| e.to_string())?;
-        file.known
+        let known = file
+            .known
             .into_iter()
             .map(|e| {
-                Ok(Self {
+                Ok(Known {
                     budgets_up_to: parse_size(&e.budgets_up_to)?,
                     guarantee: e.guarantee,
                     os: e.os,
@@ -102,9 +194,15 @@ impl Known {
                     issue: e.issue,
                 })
             })
-            .collect()
+            .collect::<Result<_, String>>()?;
+        Ok(Self {
+            known,
+            systems: file.system,
+        })
     }
+}
 
+impl Known {
     fn covers(&self, guarantee: &str, r: &Value) -> bool {
         let is =
             |v: &Value, list: &[String]| v.as_str().is_some_and(|s| list.iter().any(|l| l == s));
@@ -220,6 +318,64 @@ fn not_cold(cache: &Value) -> Option<String> {
     None
 }
 
+/// What the kernel may hold for a run beyond the page tables' term, which the fixed part
+/// of the reserve holds (`docs/ux-contract.md` P-21): the tables of the code and data
+/// that the run touches first and the top tables of its maps (about 23 KiB on one
+/// thread; exploratory, a cell of `PageRank` on soc-epinions1 on this host, in the pull
+/// request of #832).
+const TABLES_SLACK: u64 = 64 << 10;
+/// The page tables of a thread's stack and heap, which its part of the reserve holds:
+/// about 9 KiB a thread in the same cell on 8 threads.
+const THREAD_TABLES: u64 = 16 << 10;
+/// What the kernel may hold for a run beyond the index's term in its reclaimable slab,
+/// which the fixed part of the reserve holds: the inodes and directory entries of the
+/// files it opens, its own under `/proc` among them (about 7 KiB in the same cell).
+const SLAB_SLACK: u64 = 32 << 10;
+
+/// The kernel's memory of the cell of row `r` beside the part of its plan's reserve that
+/// holds it (ADR 0035, decision 6): `(guarantee, held, allowed)` for its page tables,
+/// its reclaimable slab (the page cache's index among it) and its kernel memory whole.
+/// None where the budget does not bound the cell (a default cell), where no
+/// `memory.stat` was read (not Linux under a scope), or where its plan named no reserve.
+///
+/// A figure is the larger of its parent's samples and the cell's own reading at the end
+/// of its run. The page tables and the slab are what the run added to the reading at its
+/// start, where the process made one (a build's command line makes none yet: its
+/// figures are whole), each against its term and the slack the fixed part of the
+/// reserve holds; the kernel's memory whole is against the whole reserve.
+fn kernel_terms(r: &Value) -> Option<[(&'static str, u64, u64); 3]> {
+    let (process, reserve, kernel) = (&r["process"], &r["cell"]["reserve"], &r["cell"]["kernel"]);
+    if r["matrix"]["budget_bound"] != true {
+        return None;
+    }
+    let peak = process["kernel_peak_bytes"].as_u64()?;
+    let seen = |sampled: &str, key: &str| {
+        let seen = process[sampled].as_u64().unwrap_or(0);
+        seen.max(kernel["end"][key].as_u64().unwrap_or(0))
+    };
+    let added = |sampled: &str, key: &str| {
+        seen(sampled, key).saturating_sub(kernel["start"][key].as_u64().unwrap_or(0))
+    };
+    let threads = r["cell"]["threads"].as_u64().unwrap_or(1);
+    Some([
+        (
+            "the page tables within their term",
+            added("pagetables_peak_bytes", "pagetables"),
+            reserve["page_tables_bytes"].as_u64()? + TABLES_SLACK + threads * THREAD_TABLES,
+        ),
+        (
+            "the page cache's index within its term",
+            added("slab_reclaimable_peak_bytes", "slab_reclaimable"),
+            reserve["index_bytes"].as_u64()? + SLAB_SLACK,
+        ),
+        (
+            "the kernel's memory within the reserve",
+            peak.max(kernel["end"]["kernel"].as_u64().unwrap_or(0)),
+            reserve["bytes"].as_u64()?,
+        ),
+    ])
+}
+
 /// The broken guarantees of `rows`, sorted, each with its issue when `known` covers it.
 #[must_use]
 pub fn guarantees(rows: &[Value], known: &[Known]) -> Vec<Broken> {
@@ -256,7 +412,10 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
             ));
         } else if timed_out(r) {
             // Its own outcome, counted below.
-        } else if r["process"]["exit_code"].as_i64().is_some_and(|c| c != 0) {
+        } else if r["process"]["exit_code"].as_i64().is_some_and(|c| c != 0)
+            // A refusal of the command line (a build) exits with a status of its own.
+            && status(r) != "refused"
+        {
             broken.insert(broken_on(
                 known,
                 "runs or refuses",
@@ -281,7 +440,13 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
         let beyond = smallest
             .zip(r["cell"]["machine"]["total_bytes"].as_u64())
             .is_some_and(|(s, total)| s > total);
-        if status(r) == "refused" && r["role"] == "chosen" && !beyond {
+        // A build's refusal names the least it needs, not a smallest budget (P-16): the
+        // bisection of `tools/matrix.py` finds that.
+        if status(r) == "refused"
+            && r["role"] == "chosen"
+            && !beyond
+            && r["matrix"]["op"] != "build"
+        {
             check("a refusal's smallest budget runs");
             let ran = smallest.is_some() && {
                 cells.iter().any(|o| {
@@ -376,6 +541,22 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
                     "a cold cell starts cold",
                     r,
                     format!("{key} {}: {why}", r["role"].as_str().unwrap_or("")),
+                ));
+            }
+        }
+        for (guarantee, held, allowed) in kernel_terms(r).into_iter().flatten() {
+            check(guarantee);
+            if held > allowed {
+                broken.insert(broken_on(
+                    known,
+                    guarantee,
+                    r,
+                    format!(
+                        "{key} {}: {} held, {} allowed",
+                        r["role"].as_str().unwrap_or(""),
+                        human_size(held),
+                        human_size(allowed)
+                    ),
                 ));
             }
         }
@@ -725,17 +906,69 @@ fn cells_checked(rows: &[Value]) -> usize {
     rows.iter().filter(|r| r["kind"] == "cell").count()
 }
 
-/// The kernel's peaks of a cell's scope, as the report's cells table shows them.
-fn kernel(process: &Value) -> String {
-    if process["kernel_peak_bytes"].is_null() {
-        return "-".into();
-    }
+/// The kernel's peaks of a cell's scope and the reserve of its plan, as the report's
+/// cells table shows them.
+fn kernel(r: &Value) -> String {
+    let (process, reserve) = (&r["process"], &r["cell"]["reserve"]);
+    let three = |a: &Value, b: &Value, c: &Value| {
+        if a.is_null() {
+            "-".into()
+        } else {
+            format!("{} ({}, {})", opt_size(a), opt_size(b), opt_size(c))
+        }
+    };
     format!(
-        "{} ({}, {})",
-        opt_size(&process["kernel_peak_bytes"]),
-        opt_size(&process["pagetables_peak_bytes"]),
-        opt_size(&process["slab_reclaimable_peak_bytes"])
+        "{} | {}",
+        three(
+            &process["kernel_peak_bytes"],
+            &process["pagetables_peak_bytes"],
+            &process["slab_reclaimable_peak_bytes"]
+        ),
+        three(
+            &reserve["bytes"],
+            &reserve["page_tables_bytes"],
+            &reserve["index_bytes"]
+        )
     )
+}
+
+/// The row of P-21's table that each machine's cells belong to, by the first entry of
+/// `systems` that holds the system they ran on: `(machine, system, row)` and the cells.
+/// A cell whose process recorded no system (a build: the command line records none yet)
+/// is left out.
+fn system_rows(rows: &[Value], systems: &[System]) -> BTreeMap<(String, String, String), usize> {
+    let mut found = BTreeMap::new();
+    for r in rows
+        .iter()
+        .filter(|r| r["kind"] == "cell" && r["cell"]["system"].is_object())
+    {
+        let (m, s) = (&r["machine"], &r["cell"]["system"]);
+        let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+        let system = format!(
+            "{} {}, kernel {}, pages of {}, cgroup v{}, data on {}, scratch on {}, {}",
+            text(&m["os"]),
+            text(&m["arch"]),
+            s["kernel"]
+                .as_str()
+                .or(m["release"].as_str())
+                .unwrap_or("?"),
+            opt_size(&s["page_bytes"]),
+            text(&s["cgroup"]),
+            text(&s["data_fs"]),
+            text(&s["scratch_fs"]),
+            if limited(r) {
+                "alone under its budget"
+            } else {
+                "not alone under its budget"
+            }
+        );
+        let row = systems
+            .iter()
+            .find(|e| e.holds(r))
+            .map_or_else(|| "none".to_owned(), |e| e.row.clone());
+        *found.entry((text(&m["id"]), system, row)).or_default() += 1;
+    }
+    found
 }
 
 fn opt_size(v: &Value) -> String {
@@ -763,7 +996,8 @@ fn in_order(rows: &[Value]) -> Vec<Value> {
 /// cells, how cold each cold cell started, and what went through the rate limiter on the
 /// slow drive.
 #[must_use]
-pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
+pub fn text(rows: &[Value], references: &[Row], matrix: &Matrix) -> String {
+    let known = &matrix.known;
     let rows = &in_order(rows);
     let mut out = String::new();
     let machines: BTreeSet<String> = rows
@@ -790,7 +1024,7 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\nThe kernel's column is the peaks of `kernel`, `pagetables` and `slab_reclaimable` in the cell's `memory.stat` (Linux), each sampled on its own.\n\n| cell | role | threshold | status | regime | threads | budget | estimate | ledger peak | error | process peak | kernel (page tables, reclaimable slab) | read |\n|---|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|"
+        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\nThe kernel's column is the peaks of `kernel`, `pagetables` and `slab_reclaimable` in the cell's `memory.stat` (Linux), each sampled on its own; the reserve's is the reserve of the cell's plan and its terms for the page tables and the page cache's index (ux-contract P-21).\n\n| cell | role | threshold | status | regime | threads | budget | estimate | ledger peak | error | process peak | kernel (page tables, reclaimable slab) | reserve (page tables, index) | read |\n|---|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|"
     );
     let mut cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
     cells.sort_by_key(|r| {
@@ -832,7 +1066,7 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
             estimate_error(c),
             peak_kind,
             peak.map_or_else(|| "-".into(), human_size),
-            kernel(&r["process"]),
+            kernel(r),
             opt_size(&c["read"]["bytes"]),
         );
     }
@@ -897,6 +1131,13 @@ pub fn text(rows: &[Value], references: &[Row], known: &[Known]) -> String {
             .as_ref()
             .map_or_else(String::new, |issue| format!(" (known: {issue})"));
         let _ = writeln!(out, "- **{}**: {}{known}", b.guarantee, b.detail);
+    }
+    let _ = writeln!(
+        out,
+        "\n## Systems\n\nThe row of the table of ux-contract P-21 that the cells of each machine belong to: the first row whose system holds the one they ran on (`[[system]]` of `bench/matrix.toml`).\n\n| machine | system | P-21 row | cells |\n|---|---|---|--:|"
+    );
+    for ((machine, system, row), n) in system_rows(rows, &matrix.systems) {
+        let _ = writeln!(out, "| {machine} | {system} | {row} | {n} |");
     }
     let beside = rows
         .iter()

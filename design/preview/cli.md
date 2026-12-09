@@ -84,7 +84,7 @@ $ everygraph run communities transfers.eg --memory 4GB
 ✗ Not enough memory for this step.
 
   communities needs 5.6 GB: 5.1 GB for per-node state (212,418,907 nodes × 24
-  bytes), and 0.5 GB for buffers and the graph's indexes. The budget is 4.0 GB.
+  bytes), and 500 MB for buffers and the graph's indexes. The budget is 4.0 GB.
   The edges stay on disk either way.
 
   Ways forward:

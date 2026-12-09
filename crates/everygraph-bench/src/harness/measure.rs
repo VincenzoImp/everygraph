@@ -176,6 +176,10 @@ fn sample(cg: &Cgroup, peaks: &Mutex<Peaks>) {
     let mut p = peaks
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A read of `cpu.stat` makes the kernel add the counts it keeps per processor;
+    // without it `memory.stat` lags by up to 64 pages a processor, more than a small
+    // run's page tables (`memcg_vmstats_needs_flush` in `mm/memcontrol.c`).
+    let _ = cg.cpu_stat();
     if let Ok(stat) = cg.memory_stat() {
         let at = |key| stat.get(key).copied().unwrap_or(0);
         p.anon = p.anon.max(at("anon"));

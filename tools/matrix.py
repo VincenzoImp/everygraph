@@ -3,6 +3,7 @@
 """Runs a subset of the validation matrix (bench/matrix.toml; ADR 0030) on this machine.
 
     python3 -I tools/matrix.py run SUBSET [--jobs N] [--ingest] [--only GRAPH ...] [--ops OP ...] [--out FILE]
+    python3 -I tools/matrix.py run SUBSET --cell "CELL"   # one cell, named as the report names it
     python3 -I tools/matrix.py laptop          # build, fetch, ingest, run `runner`, report
 
 For each graph and operation of the subset it asks `everygraph-bench matrix sweep`
@@ -23,6 +24,11 @@ On Linux the cells read a private copy of each graph file, made under --work bef
 graph's cells and deleted after them, and every cell that checks a memory bound starts
 cold (`matrix cell --cold`): the kernel charges the page cache's index of a file to the
 control group that reads it first (ADR 0030).
+
+The operation `build` is the build of the graph as a cell (ADR 0035): `everygraph ingest`
+of the registry's file under MemoryMax = its budget, its input dropped from the page cache
+and its scratch and output new, at the smallest budget that a bisection of runs finds it
+accepts.
 
 A thresholds subset runs PageRank for 2 iterations, a grid subset for 20. With --jobs N
 the cells of up to N graphs run at once, each graph's in order, while the memory limits
@@ -56,7 +62,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 EXE = ".exe" if os.name == "nt" else ""
-OPS = {"pagerank", "wcc", "kcore", "degrees"}
+OPS = {"pagerank", "wcc", "kcore", "degrees", "build"}
 REGIMES = ["in_memory", "mapped", "streamed"]
 TIMEOUT_PER_GIB = 900  # the slowest cold cells measured: about 850 s a GiB (PR 847)
 HELPER_RESERVE = 64 << 20  # the harness's: `measure` runs beside the command (bench/README.md)
@@ -494,6 +500,7 @@ class Runner:
         # one at a time, in the reserve beside the pool.
         self.sweeping = threading.Lock()
         self.rng = random.Random(args.seed)
+        self.named = named(args.cell) if getattr(args, "cell", None) else None
         self.limit = size(args.limit) if args.limit else default_limit()
         self.pool = Pool(self.limit)
         # Where the system can drop a file from its page cache.
@@ -519,15 +526,49 @@ class Runner:
         path = Path(self.args.data) / name / f"{name}.eg"
         if path.exists() or not self.args.ingest:
             return path if path.exists() else None
-        if name not in self.registry:
+        if self.unbuilt(name):
             return None
-        bench = [str(BENCH), "--data", self.args.data]
-        subprocess.run(bench + ["fetch", name], check=True)
-        files = subprocess.run(bench + ["path", name], check=True, capture_output=True, text=True).stdout.split()
-        opts = self.config.get("graphs", {}).get(name, {}).get("ingest", [])
+        source = self.source(name, self.work, fetch=True)
+        if source is None:
+            return None
+        opts = self.recipe(name).get("ingest", [])
         say(f"ingest {name} {' '.join(opts)}")
-        subprocess.run([str(CLI), "ingest", files[0], "--out", str(path), "--progress", "plain", *opts], check=True)
+        subprocess.run([str(CLI), "ingest", str(source), "--out", str(path), "--progress", "plain", *opts], check=True)
+        if source.is_relative_to(self.work):
+            source.unlink()  # a converted file
         return path
+
+    def recipe(self, name: str) -> dict:
+        """How the graph `name` is built: [graphs.NAME] of bench/matrix.toml."""
+        return self.config.get("graphs", {}).get(name, {})
+
+    def unbuilt(self, name: str) -> str | None:
+        """Why the graph `name` cannot be built from its registry file here, or None."""
+        if name not in self.registry:
+            return "not in the registry"
+        return self.recipe(name).get("unbuilt")
+
+    def source(self, name: str, into: Path, fetch: bool = False) -> Path | None:
+        """The edge list that the graph `name` is built from, fetched first with `fetch`:
+        the registry's file, or what `datasets/to_edge_list.py` writes of it under `into`
+        where [graphs.NAME] says `convert`. None when the file is absent."""
+        bench = [str(BENCH), "--data", self.args.data]
+        if fetch:
+            subprocess.run(bench + ["fetch", name], check=True)
+        files = subprocess.run(bench + ["path", name], check=True, capture_output=True, text=True).stdout.split()
+        if not files or not Path(files[0]).exists():
+            return None
+        convert = self.recipe(name).get("convert")
+        if convert is None:
+            return Path(files[0])
+        # The converter reads a directory of parts, or one file.
+        source = Path(files[0]).parent if len(files) > 1 else Path(files[0])
+        out = into / f"{name}.tsv"
+        say(f"converting {source} ({convert}) to {out}")
+        with open(out, "w") as edges:
+            subprocess.run([sys.executable, "-I", str(REPO / "datasets" / "to_edge_list.py"), convert, str(source)],
+                           stdout=edges, check=True)
+        return out
 
     def private(self, lane: Lane) -> Path:
         """A copy of the lane's graph file under --work that only its cells read, out of
@@ -535,7 +576,7 @@ class Runner:
         copy = lane.dir / lane.source.name
         say(f"copying {lane.source} to {copy}")
         shutil.copyfile(lane.source, copy)
-        drop(copy)
+        evict(copy)
         return copy
 
     def run(self, subset: dict, jobs: int) -> None:
@@ -546,6 +587,8 @@ class Runner:
             return
         self.jobs = jobs
         lanes = []
+        if self.named:
+            self.args.shapes, self.args.only = [self.named["shape"]], [self.named["graph"]]
         for shape_name in self.args.shapes or subset["shapes"]:
             facts = machine(shape_name)
             only = subset.get("shape_graphs", {}).get(shape_name)
@@ -588,17 +631,23 @@ class Runner:
         """The sweeps and cells of one graph on one shape, in order. The default cells,
         each under the whole limit, run last and together, so that the lane waits once
         for the pool to empty."""
-        ops = [op for op in subset["ops"] if not self.args.ops or op in self.args.ops]
+        ops = [self.named["op"]] if self.named else [
+            op for op in subset["ops"] if not self.args.ops or op in self.args.ops]
         if not ops or self.pool.stopped:
             return
         lane.dir.mkdir(parents=True, exist_ok=True)
         lane.path = lane.source
         try:
-            if self.cold:
+            if self.cold and ops != ["build"]:  # a build reads the registry's file, not the graph's
                 lane.path = self.private(lane)
+            if self.named:
+                self.named_cell(subset, lane)
+                return
             defaults = []
             for op in ops:
-                if subset.get("kind") == "thresholds":
+                if op == "build":
+                    self.builds(subset, lane)
+                elif subset.get("kind") == "thresholds":
                     defaults += self.thresholds(subset, lane, op)
                 else:
                     for threads in subset["threads"]:
@@ -632,7 +681,7 @@ class Runner:
             argv += ["--limited", str(self.args.slack)]
         with self.sweeping:
             if self.cold:
-                drop(lane.path)  # it plans as a cold cell's process does: the planner reads what is cached
+                evict(lane.path)  # it plans as a cold cell's process does: the planner reads what is cached
             sweep = self.execute(lane, argv, self.limit, pooled=False)
         self.write({"kind": "sweep", "matrix": base, "machine": lane.machine, "sweep": sweep.get("output"),
                     "process": strip(sweep)})
@@ -763,6 +812,103 @@ class Runner:
                     "matrix": {**base, "budget": "default", "budget_bound": False, "held_bytes": held, "cold": cold},
                     "cell": cell, "process": process})
 
+    def builds(self, subset: dict, lane: Lane) -> None:
+        """The build of the lane's graph as a cell, on the subset's first thread count at
+        the smallest budget that a bisection of runs finds it accepts, then on each other
+        thread count once at that budget. A build's refusal names the least it needs, not
+        the smallest budget that runs (P-16): a run refused at its plan or at a checkpoint
+        moves the budget up, to the least it names or twice the budget, a run that
+        completes moves it down, until the two are 1% apart; a run that fails otherwise
+        ends the search. Each run is a row."""
+        why = self.unbuilt(lane.name) or (lane.shape.get("read_rate") and "the slow drive slows a cell's reads only")
+        source = None if why else self.source(lane.name, lane.dir)
+        if source is None:
+            self.write({"kind": "skipped", "machine": lane.machine,
+                        "matrix": {"subset": subset["name"], "graph": lane.name, "op": "build"},
+                        "why": why or "no registry file"})
+            return
+        first, *others = subset["threads"]
+        base, cap = self.base(subset, lane, "build", first), thread_cap(lane.shape, first)
+        plan = self.build_plan(lane, source, cap)
+        refused, accepted = 0, None
+        budget = (plan.get("refusal") or {}).get("needs_bytes") or plan["budget"]["memory_bytes"]
+        ceiling = self.ceiling(lane.shape)
+        while accepted is None or accepted - refused > accepted // 100:
+            if budget > ceiling:
+                self.write({"kind": "skipped", "role": "chosen", "machine": lane.machine,
+                            "matrix": {**base, "budget": str(budget)}, "why": f"above the run's limit of {ceiling} bytes"})
+                return
+            status, needs = self.build_cell(lane, base, source, budget, cap)
+            if status == "ok":
+                accepted = budget
+            elif status == "refused":
+                refused = max(budget, (needs or 0) - 1)
+            else:
+                return  # an error or a kill, which its row records: no budget to find
+            budget = max(needs or 0, budget * 2) if accepted is None else (refused + accepted) // 2
+        say(f"{lane.shape['name']} {lane.name} build t={first}: smallest accepted {accepted} bytes")
+        for threads in others:
+            self.build_cell(lane, self.base(subset, lane, "build", threads), source, accepted,
+                            thread_cap(lane.shape, threads))
+
+    def build_plan(self, lane: Lane, source: Path, cap: int | None) -> dict:
+        """The plan of the build at a budget of one byte: its refusal names the least the
+        build needs (`--dry-run`, which writes nothing and exits 4 for the refusal)."""
+        argv = [str(CLI), "ingest", str(source), "--out", str(lane.dir / "plan.eg"), "--memory", "1",
+                "--dry-run", "--json", *self.recipe(lane.name).get("ingest", [])]
+        argv += ["--threads", str(cap)] if cap else []
+        dry = subprocess.run(argv, capture_output=True, text=True)
+        if dry.returncode not in (0, 4):
+            raise SystemExit(f"{lane.name}: the build's plan: {dry.stderr.strip()[-2000:]}")
+        return json.loads(dry.stdout)
+
+    def build_cell(self, lane: Lane, base: dict, source: Path, budget: int,
+                   cap: int | None) -> tuple[str | None, int | None]:
+        """One build of the lane's graph under `budget`, its input dropped from the page
+        cache, its scratch and output in a new directory; writes its row and returns its
+        status (`ok`, `refused`, `error`, or None when it printed no document) and the
+        least a refusal names."""
+        scratch = lane.dir / "build"
+        shutil.rmtree(scratch, ignore_errors=True)
+        scratch.mkdir(parents=True)
+        argv = [str(CLI), "ingest", str(source), "--out", str(scratch / f"{lane.name}.eg"), "--temp-dir", str(scratch),
+                "--memory", str(budget), "--json", "--progress", "plain", *self.recipe(lane.name).get("ingest", [])]
+        argv += ["--threads", str(cap)] if cap else []
+        cache = evict(source) if self.cold else None
+        p = self.execute(lane, argv, budget, timed=True)
+        shutil.rmtree(scratch, ignore_errors=True)
+        out = p.pop("output") or {}
+        status = "ok" if "made" in out else "refused" if out.get("error") == "InsufficientBudget" else (
+            "error" if out else None)
+        threads = (out.get("run") or out.get("cause") or {}).get("threads")
+        cell = {"op": "build", "status": status, "budget_bytes": budget, "threads": threads,
+                "ledger_peak_bytes": (out.get("run") or {}).get("peak_memory_bytes"), "cache": cache,
+                # A build's reserve counts none of its files (ADR 0035; #851 changes that).
+                "reserve": build_reserve(budget, threads) if threads else None}
+        if status == "refused":
+            cell["refusal"] = {"error": out["error"], "needs_bytes": out.get("needs_bytes"),
+                               "smallest_budget_bytes": out.get("smallest_budget_bytes")}
+        elif status == "error":
+            cell["error"] = out.get("message")
+        self.write({"kind": "cell", "role": "chosen", "round": 1, "machine": lane.machine,
+                    "matrix": {**base, "budget": str(budget), "budget_bound": True, "cold": self.cold,
+                               "slack_bytes": self.args.slack if self.scoped else None},
+                    "cell": cell, "process": p})
+        return status, out.get("needs_bytes")
+
+    def named_cell(self, subset: dict, lane: Lane) -> None:
+        """The one cell that --cell names, cold where the system can drop a file."""
+        n = self.named
+        base = self.base(subset, lane, n["op"], n["threads"])
+        cap = thread_cap(lane.shape, n["threads"])
+        if n["op"] == "build":
+            source = None if self.unbuilt(lane.name) else self.source(lane.name, lane.dir)
+            if source is None:
+                raise SystemExit(f"{lane.name}: {self.unbuilt(lane.name) or 'no registry file'}")
+            self.build_cell(lane, base, source, n["budget"], cap)
+        else:
+            self.cell(lane, base, n["op"], cap, n["budget"], n["role"], 1, 1, cold=True)
+
     def execute(self, lane: Lane, argv: list[str], limit: int, timed: bool = False, pooled: bool = True) -> dict:
         """Runs `argv` under `limit`, once the pool has room for it (`pooled`). A cell
         (`timed`) may run --timeout seconds, or --timeout-per-gib for each GiB of the
@@ -785,6 +931,28 @@ class Runner:
         if self.pool.stopped:
             raise Stopped  # killed by the stop: no row
         return p
+
+
+def build_reserve(budget: int, threads: int) -> dict:
+    """The reserve that `budget` leaves on `threads` threads, and its terms."""
+    argv = [str(BENCH), "matrix", "reserve", "--budget", str(budget), "--threads", str(threads)]
+    return json.loads(subprocess.run(argv, check=True, capture_output=True, text=True).stdout)
+
+
+def named(name: str) -> dict:
+    """A cell as the report names it, `[MACHINE] SHAPE GRAPH OP t=THREADS READ BUDGET [ROLE]`
+    (`matrix report`, its cells table and its broken guarantees): the machine's id, which
+    the report puts first, may be left out."""
+    words = name.split()
+    at = next((i for i, w in enumerate(words) if w.startswith("t=")), None)
+    if at is None or at < 3 or len(words) < at + 3:
+        raise SystemExit(f"--cell {name!r}: not [MACHINE] SHAPE GRAPH OP t=THREADS READ BUDGET [ROLE]")
+    shape, graph, op = words[at - 3:at]
+    budget, role = words[at + 2], (words[at + 3:] or ["chosen"])[0]
+    if not budget.isdigit():
+        raise SystemExit(f"--cell {name!r}: a budget in bytes, not {budget!r}")
+    return {"shape": shape, "graph": graph, "op": op, "threads": words[at][2:], "budget": int(budget),
+            "role": role.rstrip(":")}
 
 
 def iterations(subset: dict) -> int:
@@ -812,14 +980,11 @@ def default_limit() -> int:
     return max(free - max(total // 16, 1 << 30), 0)
 
 
-def drop(path: Path) -> None:
-    """Drops `path` from the page cache, but for the pages another process maps."""
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)  # a dirty page is not dropped
-        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
-    finally:
-        os.close(fd)
+def evict(path: Path) -> dict:
+    """Drops `path` from the page cache, but for the pages another process maps; returns
+    how much of it the system still caches, as a cold cell records it (`cache`)."""
+    out = subprocess.run([str(BENCH), "matrix", "evict", str(path)], capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
 
 
 def stop(signum: int, _frame: object) -> None:
@@ -878,6 +1043,9 @@ def main() -> int:
         c.add_argument("--out", help="the row file (default: bench/exploratory/matrix/<time>-<machine>.jsonl)")
         c.add_argument("--only", nargs="*", help="these graphs of the subset only")
         c.add_argument("--ops", nargs="*", help="these operations of the subset only")
+        if name == "run":
+            c.add_argument("--cell", help="this one cell only, as the report names it: "
+                                          "[MACHINE] SHAPE GRAPH OP t=THREADS READ BUDGET [ROLE]")
         c.add_argument("--shapes", nargs="*", help="these shapes instead of the subset's")
         c.add_argument("--ingest", action="store_true", help="fetch and ingest a graph whose .eg is missing")
         c.add_argument("--limit", help="the most memory the cells running at once may have together, and so any "
@@ -930,7 +1098,7 @@ def main() -> int:
     runner.out.close()
     say(f"done in {(time.monotonic() - started) / 60:.1f} min; rows in {a.out}")
     report = subprocess.run([str(BENCH), "matrix", "report", a.out,
-                             "--known", str(REPO / "bench" / "matrix.toml")]).returncode
+                             "--matrix", str(REPO / "bench" / "matrix.toml")]).returncode
     # The report exits 1 for a broken guarantee outside the known list: a finding, which
     # --check makes the exit status; without it the run succeeded once its rows are written.
     return report if a.check or report not in (0, 1) else 0
