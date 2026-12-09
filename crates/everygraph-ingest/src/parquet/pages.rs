@@ -18,7 +18,7 @@ use flate2::read::MultiGzDecoder;
 use parquet::basic::Encoding;
 use parquet::column::page::{Page, PageMetadata, PageReader};
 use parquet::errors::ParquetError as DecodeError;
-use ruzstd::decoding::StreamingDecoder;
+use ruzstd::decoding::{DEFAULT_MAX_WINDOW_SIZE, StreamingDecoder};
 
 use super::check::{self, Checked};
 use super::meta::{Chunk, Codec, Leaf, Physical};
@@ -848,20 +848,24 @@ fn window_bytes(descriptor: u8) -> u64 {
     base + base / 8 * u64::from(descriptor & 7)
 }
 
-/// What `ruzstd` 0.9.1 holds to decompress a zstd page of at most `page` bytes:
-/// - its ring of history: the window [`within`] leaves, then a block's output. A block
-///   is refused once it passes 128 KiB, after the sequence that passes it: that one adds
-///   its literals (128 KiB at most, [`frame_end`] checks) and a match of up to 131,074
-///   bytes. The ring takes one byte more, grows to a power of two and 256 KiB more, and
-///   keeps its old ring beside the new one while it grows;
+/// What `ruzstd` 0.9.1 holds to decompress a valid zstd page of at most `page` bytes:
+/// - its ring of history: the window [`within`] leaves, at most ruzstd's 128 MiB, then a
+///   block's output. A block is refused once it passes 128 KiB, after the sequence that
+///   passes it: that one adds its literals (128 KiB at most, [`frame_end`] checks) and a
+///   match of up to 131,074 bytes. The ring takes one byte more, grows to a power of two
+///   and 256 KiB more, and keeps its old ring beside the new one while it grows;
 /// - a compressed block and its literals, 128 KiB each, in lists that double;
 /// - its sequences, 12 bytes each and at most a third of 128 KiB a block ([`frame_end`]
 ///   checks), in a list that doubles, its old list beside the new one;
-/// - its tables: four FSE tables of 512 entries of 8 bytes and 2 KiB of counts at most,
-///   and a Huffman table of 2^11 entries of 2 bytes, under 30 KB.
+/// - its tables: four FSE tables of 512 entries of 8 bytes and 2 KiB of counts, and a
+///   Huffman table of 2^11 entries of 2 bytes, under 30 KB.
+///
+/// A damaged frame can grow its literals and FSE counts past these before ruzstd refuses
+/// it (issue #836).
 pub(super) fn zstd_decoder(page: usize) -> u64 {
     const TABLES: u64 = 32 << 10;
-    let held = window_bytes(window(page)) + 3 * MAX_BLOCK + 3;
+    let window = window_bytes(window(page)).min(DEFAULT_MAX_WINDOW_SIZE);
+    let held = window + 3 * MAX_BLOCK + 3;
     let ring = (held - 2 * MAX_BLOCK).next_power_of_two() + 2 * MAX_BLOCK + 1;
     let sequences = 3 * (MAX_BLOCK / 3) * 12;
     ring + held + 2 * (2 * MAX_BLOCK) + sequences + TABLES
@@ -975,5 +979,12 @@ mod tests {
             assert!(window_bytes(w) >= widen(bytes), "{bytes}");
             assert!(w == 0 || window_bytes(w - 1) < widen(bytes), "{bytes}");
         }
+    }
+
+    /// ruzstd refuses a window above 128 MiB, so a larger page reserves no more window.
+    #[test]
+    fn a_zstd_window_stops_at_128_mib() {
+        assert_eq!(zstd_decoder(512 << 20), zstd_decoder(128 << 20));
+        assert!(zstd_decoder(64 << 20) < zstd_decoder(128 << 20));
     }
 }
