@@ -22,7 +22,8 @@ pub use input::{
     output_exists, parquet, short_header, unkept, unknown_column, unknown_node, unreadable,
 };
 pub use memory::{
-    Reserve, Shortfall, below_reserve, budget, budget_above_machine, default_zero, overrun, process,
+    Reserve, Shortfall, below_reserve, budget, budget_above_machine, default_zero, memory_note,
+    overrun, process,
 };
 pub(crate) use plan::{read_because, regime_because, work};
 

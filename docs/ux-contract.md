@@ -3201,6 +3201,7 @@ Plain sentences with no symbol, each fixed:
 | Dry run | `Dry run: nothing was written.` |
 | A file was up to date | `transfers.eg is up to date with transfers.parquet: opened, not rebuilt.` |
 | A result came from the file | `full result: transfers.eg (cached) · export with --out pagerank.parquet` (dim, under a table on a terminal) |
+| The process peaked above its budget, as the system counts its resident pages | `the process peaked at 9.4 GB resident: the run held 3.9 GB, within its 4.0 GB budget; the rest are pages of lj.eg that the system can drop` (dim, under the result on standard error, without `--json`; in Python `meta["memory_note"]`, not printed) |
 | Serving the map | `Serving on http://127.0.0.1:7461 (this computer only) — opening your browser.` then `Ctrl-C to stop.` (dim) |
 
 ### 6.4 Exit status

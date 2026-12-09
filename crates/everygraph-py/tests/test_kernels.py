@@ -950,6 +950,33 @@ def test_a_process_budget_below_the_process_s_own_memory_is_refused(tmp_path):
     assert "EVERYGRAPH_MEMORY=" in text, text
 
 
+def test_a_process_above_its_budget_says_what_the_rest_is_and_prints_nothing(tmp_path):
+    """After a call whose process peaked above its budget, as the system counts it,
+    `meta["memory_note"]` says the peak, what the ledger held within the budget, and that
+    the rest are pages of the graph file; nothing is printed (`design/preview/friction.md`
+    F2). A process within its budget has no note. The interpreter alone holds more than a
+    budget of 24 MB."""
+    import os
+    import subprocess
+
+    path = write_edges(tmp_path / "e.csv", [(i, (i * 7 + 1) % 1000) for i in range(1000)])
+    g = eg.read(path, out=tmp_path / "e.eg", progress=False)
+    assert "memory_note" not in g.components(progress=False).meta
+    script = (
+        "import sys, everygraph as eg\n"
+        "t = eg.open(sys.argv[1]).components(threads=1)\n"
+        "print(t.meta['memory_note'])\n"
+    )
+    env = {**os.environ, "EVERYGRAPH_MEMORY": "24MB"}
+    done = subprocess.run([sys.executable, "-c", script, str(g.file)], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert "peaked" not in done.stderr, done.stderr
+    words = r"the process peaked at ([\d.]+) MB resident: the run held ([\d.]+) MB, within its 24\.0 MB budget; " \
+            r"the rest are pages of e\.eg that the system can drop\n"
+    note = re.fullmatch(words, done.stdout)
+    assert note and float(note[1]) > 24.0 >= float(note[2]), done.stdout
+
+
 def test_the_result_event_compares_the_peak_with_what_the_plan_counted_for_it(tmp_path, small):
     """P-9: in the `result` event of a call, the estimate and the actual of the peak
     count the same memory, the run's own budget, as `meta["run"]` records them. The

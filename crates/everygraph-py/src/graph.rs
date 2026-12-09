@@ -535,6 +535,16 @@ impl Shared {
         )?;
         info.set_item("peak_memory_bytes", peak)?;
         info.set_item("cached", kept)?;
+        // What the process holds beyond its budget, as its system counts it, said and
+        // not printed (`design/preview/friction.md`, F2).
+        let file = self.path().and_then(Path::file_name);
+        let note = file.zip(everygraph_io::process_peak()).and_then(|(file, peak)| {
+            let held = (root().peak(), root().limit());
+            everygraph_host::message::memory_note(peak, held, &file.to_string_lossy())
+        });
+        if let Some(note) = note {
+            info.set_item("memory_note", note)?;
+        }
         Ok((Some(table), info))
     }
 }

@@ -716,6 +716,61 @@ fn a_node_typed_before_the_graph_is_told_the_order() {
     assert!(stderr(&out).starts_with("error: Cannot read a"));
 }
 
+/// A run whose process peaked above its budget, as the system counts it, says under its
+/// result what its ledger held within the budget and that the rest are pages of the
+/// graph file (F2 of `design/preview/friction.md`): `components` on one thread reads a
+/// graph file of some 15 MB through its map within a budget of 24 MB. Within its budget,
+/// and with `--json`, the process says nothing more.
+#[test]
+fn a_process_above_its_budget_says_what_the_rest_is() {
+    let dir = dir("commands", "memory-note");
+    let n = 40_000_u64;
+    // 150 distinct neighbours a node, so that the file holds each edge.
+    let text: String = (0..6_000_000_u64)
+        .map(|i| format!("{} {}\n", i % n, (i % n + 1 + i / n * 211) % n))
+        .collect();
+    std::fs::write(dir.join("g.txt"), text).unwrap();
+    let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    std::fs::remove_file(dir.join("g.txt")).unwrap();
+    // A copy for `--json`: a run keeps its result in the file it read.
+    std::fs::copy(dir.join("g.eg"), dir.join("h.eg")).unwrap();
+    let components = ["run", "components", "g.eg", "--threads", "1", "--memory"];
+    let note = |args: &[&str]| {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        let text = stderr(&out);
+        let note = text
+            .split_once("the process peaked at ")
+            .map(|(_, note)| note.to_owned());
+        (note, text)
+    };
+    // The peak is of resident pages on Linux; Windows counts the commit charge.
+    if cfg!(target_os = "linux") {
+        let (note, text) = note(&[&components[..], &["24MB"]].concat());
+        let note = note.unwrap_or_else(|| panic!("no note: {text}"));
+        assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+        let note = note.replace('\n', " ");
+        let megabytes = |figure: &str| {
+            let (value, unit) = figure.split_once(' ').unwrap();
+            assert_eq!(unit, "MB", "{note}");
+            value.parse::<f64>().unwrap()
+        };
+        let (peak, rest) = note.split_once(" resident: the run held ").unwrap();
+        let (held, rest) = rest.split_once(", within its ").unwrap();
+        assert!(megabytes(peak) > 24.0 && megabytes(held) <= 24.0, "{note}");
+        assert_eq!(
+            rest,
+            "24.0 MB budget; the rest are pages of g.eg that the system can drop "
+        );
+    }
+    let (within, text) = note(&[&components[..], &["1GB"]].concat());
+    assert_eq!(within, None, "{text}");
+    let json = ["run", "components", "h.eg", "--threads", "1", "--json"];
+    let (json, text) = note(&[&json[..], &["--memory", "26MB"]].concat());
+    assert_eq!(json, None, "{text}");
+}
+
 /// A file that is not a graph is named with the way that fits it, on every command that
 /// opens a graph: a file of edges is offered `ingest`, a `.eg` file `verify`. A container
 /// that holds no graph, and a graph whose index is damaged, are damaged files whose way

@@ -513,7 +513,26 @@ fn carry_out(
             shown.piped(nodes, memory, &mut out, &corrupt)?;
         }
     }
+    if !common.json {
+        memory_note(&args.graph, root);
+    }
     Ok(0)
+}
+
+/// The dim line under the result of a process that peaked above the budget of `root`,
+/// its ledger, as its system counts it: the rest are pages of `graph`
+/// (`design/preview/friction.md`, F2).
+fn memory_note(graph: &Path, root: &Budget) {
+    let file = graph
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let held = (root.peak(), root.limit());
+    let note = everygraph_io::process_peak().and_then(|peak| message::memory_note(peak, held, &file));
+    if let Some(note) = note {
+        let style = crate::render::stderr();
+        let text = crate::render::wrap("", 0, &note, crate::render::WIDTH);
+        let _ = writeln!(io::stderr(), "{}", style.dim(&text));
+    }
 }
 
 /// Where a call of `run` or `explain` is, for what a signal stops (§ 5.4).
