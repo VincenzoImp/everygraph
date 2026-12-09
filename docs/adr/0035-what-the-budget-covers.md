@@ -167,7 +167,7 @@ terms and a margin, watched while a run goes, and verified on named systems.**
   above the budget in the runner subset of the matrix: this host at 1 to 16 threads,
   the Linux runners at 1 to 4 (rows under `bench/results/matrix/exploratory/`, named in
   P-21).
-- **A run on the map at its smallest budget** (exploratory, PR 904; one process alone
+- **A run on the map at its smallest budget** (exploratory, PR 906; one process alone
   in a control group whose limit is the budget, the file out of the page cache, a
   read-ahead of 128 KiB; the group's `workingset_refault_file` and `pgmajfault`).
   PageRank, 2 iterations, read again only the pages of the passes after the first: on

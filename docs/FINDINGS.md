@@ -2386,7 +2386,7 @@ cites this section where a choice rests on one of them.
   19 to 224 MB at the end of the runs below. A scan needs no more. PageRank, 2
   iterations, each run a process alone in its group, on a private copy out of the page
   cache (the group's `workingset_refault_file` and `pgmajfault`; read-ahead 128 KiB;
-  exploratory, PR #904):
+  exploratory, PR #906):
 
   | Graph | Budget, bytes | Threads | Pages of the lists of a pass | Passes | Pages read again | Major faults |
   |---|--:|--:|--:|--:|--:|--:|
