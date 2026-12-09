@@ -509,7 +509,7 @@ fn block_bytes<const N: usize>(
 /// its end is damaged.
 fn sections(source: &impl ByteSource, block: Range<u64>) -> Result<(u64, u64), FrameError> {
     let short = || FrameError::Damaged("a zstd block ends inside its headers".to_owned());
-    let (head, n) = block_bytes::<5>(source, block.start, block.end)?;
+    let (head, _) = block_bytes::<5>(source, block.start, block.end)?;
     let kind = head[0] & 3;
     // Header bytes, and the width in bits of the size the literals decode to, which
     // starts at bit 4 (bit 3 in a header of one byte); a compressed size as wide follows.
@@ -521,9 +521,6 @@ fn sections(source: &impl ByteSource, block: Range<u64>) -> Result<(u64, u64), F
         (_, 2) => (4, 14),
         _ => (5, 18),
     };
-    if len > n {
-        return Err(short());
-    }
     let mut header = [0_u8; 8];
     header[..len].copy_from_slice(&head[..len]);
     let header = u64::from_le_bytes(header);

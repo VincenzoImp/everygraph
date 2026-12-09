@@ -966,6 +966,17 @@ fn a_zstd_block_that_declares_more_than_128_kib_is_damaged() {
         .flat_map(|kind| (0..4).map(move |format| (kind, format)))
         .filter(|&(kind, format)| kind >= 2 || format != 2)
         .flat_map(|(kind, format)| [(kind, format, false), (kind, format, true)]);
+    // Each sequence decodes to 3 bytes or more: a block holds at most 43,690 beside no
+    // literals. `ruzstd` takes room for as many as a block declares, up to 98,047.
+    let sequences = [
+        (0, 127),
+        (0, 0x7EFF),
+        (0, 43_690),
+        (2, 43_690),
+        (3, 43_690),
+        (0, 43_691),
+        (0, 98_047),
+    ];
     for (kind, format, declared) in cases {
         let bits = match (kind, format) {
             (0 | 1, 0) => 5,
@@ -988,23 +999,13 @@ fn a_zstd_block_that_declares_more_than_128_kib_is_damaged() {
                 assert!(result.is_err() && !refused(&result), "{case}: {result:?}");
             }
         }
-    }
-    // Each sequence decodes to 3 bytes or more: a block holds at most 43,690 beside no
-    // literals. `ruzstd` takes room for as many as a block declares, up to 98,047.
-    let sequences = [
-        (0, 127),
-        (0, 0x7EFF),
-        (0, 43_690),
-        (2, 43_690),
-        (3, 43_690),
-        (0, 43_691),
-        (0, 98_047),
-    ];
-    for (n, sequences) in sequences {
-        for declared in [false, true] {
-            let (bytes, _) = literals_frame(0, 0, n, sequences, declared);
+        for (n, sequences) in sequences {
+            let (bytes, _) = literals_frame(kind, format, n, sequences, declared);
             let result = read_with(&bytes, &options, TEXT_TUNING);
-            let case = format!("{n} literals, {sequences} sequences, declared {declared}");
+            let case = format!(
+                "kind {kind}, format {format}, {n} literals, {sequences} sequences, \
+                 declared {declared}"
+            );
             if n + 3 * sequences > MAX_BLOCK {
                 assert!(refused(&result), "{case}: {result:?}");
             } else {
@@ -1015,18 +1016,23 @@ fn a_zstd_block_that_declares_more_than_128_kib_is_damaged() {
     let found = b"\x28\xb5\x2f\xfd\x00\x38\x65\0\0\0\xff\xff\xff\0\x11\x22\x33\x44\x55\x66\x77";
     let found = read_with(found, &options, TEXT_TUNING);
     assert!(refused(&found), "{found:?}");
-    // A block that ends inside its literals or before its sequences section.
-    for block in [&[0x10][..], &[0x08, b'\n'][..]] {
+    // A block that ends inside its literals or before its sequences section, last or
+    // followed by a raw block of 3 line ends.
+    let blocks = [&[0x10][..], &[0x08, b'\n'][..]];
+    for (block, last) in blocks.into_iter().flat_map(|b| [(b, 1), (b, 0)]) {
         let mut bytes = [0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x50].to_vec();
-        let header = u32::try_from(block.len()).unwrap() << 3 | 2 << 1 | 1;
+        let header = u32::try_from(block.len()).unwrap() << 3 | 2 << 1 | last;
         bytes.extend_from_slice(&header.to_le_bytes()[..3]);
         bytes.extend_from_slice(block);
+        if last == 0 {
+            bytes.extend_from_slice(&[3 << 3 | 1, 0, 0, b'\n', b'\n', b'\n']);
+        }
         let result = read_with(&bytes, &options, TEXT_TUNING);
         assert!(
             result
                 .as_ref()
                 .is_err_and(|e| e.contains("a zstd block ends inside its headers")),
-            "{block:?}: {result:?}"
+            "{block:?}, last {last}: {result:?}"
         );
     }
     // RLE blocks, whose size is the size they decode to.
