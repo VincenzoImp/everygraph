@@ -41,10 +41,9 @@ const APPEND_BUFFER: usize = 1 << 20;
 /// the file cannot be mapped until the sink is finished or dropped.
 #[derive(Debug)]
 pub struct AppendSink {
-    // Declared before the claim: the file is flushed and closed first.
+    /// The file holds the sink's claim (`Written`).
     out: BufWriter<ScratchFile>,
     position: u64,
-    claim: Claim,
 }
 
 /// A file written front to back by one writer, through the caller's buffer: a spill
@@ -58,7 +57,7 @@ impl ScratchFile {
     /// Writes through `file`.
     #[must_use]
     pub fn new(file: File) -> Self {
-        Self(Written::new(file))
+        Self(Written::new(file, None))
     }
 
     /// The file, once what was written is on the drive when a memory limit needs it.
@@ -122,10 +121,10 @@ impl AppendSink {
     }
 
     fn with_claim(file: File, claim: Claim) -> Self {
+        let file = ScratchFile(Written::new(file, Some(claim)));
         Self {
-            out: BufWriter::with_capacity(APPEND_BUFFER, ScratchFile::new(file)),
+            out: BufWriter::with_capacity(APPEND_BUFFER, file),
             position: 0,
-            claim,
         }
     }
 
@@ -143,13 +142,10 @@ impl AppendSink {
     ///
     /// The final write failed.
     pub fn finish(self) -> io::Result<File> {
-        let Self { out, claim, .. } = self;
-        let file = out
+        self.out
             .into_inner()
             .map_err(io::IntoInnerError::into_error)
-            .and_then(ScratchFile::into_file);
-        drop(claim);
-        file
+            .and_then(ScratchFile::into_file)
     }
 }
 
@@ -180,11 +176,10 @@ impl Write for AppendSink {
 /// maps, and holds the file against mapping until it is finished.
 #[derive(Debug)]
 pub struct BlockWriter {
-    // Declared before the claim: the file is settled and closed first.
+    /// With the writer's claim.
     file: Written,
     len: u64,
     direct: bool,
-    claim: Claim,
 }
 
 impl BlockWriter {
@@ -213,10 +208,9 @@ impl BlockWriter {
         file.set_len(0)?;
         sys::preallocate(&file, len)?;
         Ok(Self {
-            file: Written::new(file),
+            file: Written::new(file, Some(claim)),
             len,
             direct,
-            claim,
         })
     }
 
@@ -299,13 +293,8 @@ impl BlockWriter {
     ///
     /// The length cannot be set, or the writeback failed.
     pub fn finish(self) -> io::Result<File> {
-        let Self {
-            file, len, claim, ..
-        } = self;
-        file.file().set_len(len)?;
-        let file = file.into_file()?;
-        drop(claim);
-        Ok(file)
+        self.file.file().set_len(self.len)?;
+        self.file.into_file()
     }
 }
 
@@ -350,11 +339,9 @@ impl BlockWriter {
 /// shorter length, and [`create`](Self::create), fail with the system's error.
 #[derive(Debug)]
 pub struct FileSink {
-    // Declared before the claim: the lock is released, and the file settled and
-    // closed, first.
+    /// With the sink's claim.
     file: Locked,
     len: u64,
-    claim: Claim,
 }
 
 impl FileSink {
@@ -369,7 +356,7 @@ impl FileSink {
     /// this process maps any of it ([`io::ErrorKind::ResourceBusy`]; nothing is
     /// truncated then).
     pub fn create(path: impl AsRef<Path>) -> io::Result<Self> {
-        let (file, claim) = open_alone(
+        let file = open_alone(
             OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -378,7 +365,7 @@ impl FileSink {
             path.as_ref(),
         )?;
         let len = file.0.file().metadata()?.len();
-        let mut sink = Self { file, len, claim };
+        let mut sink = Self { file, len };
         sink.resize(0, false)?;
         Ok(sink)
     }
@@ -391,9 +378,9 @@ impl FileSink {
     /// another, or another sink of this process writes it
     /// ([`io::ErrorKind::ResourceBusy`]).
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        let (file, claim) = open_alone(OpenOptions::new().read(true).write(true), path.as_ref())?;
+        let file = open_alone(OpenOptions::new().read(true).write(true), path.as_ref())?;
         let len = file.0.file().metadata()?.len();
-        Ok(Self { file, len, claim })
+        Ok(Self { file, len })
     }
 
     /// Sets the length, unless that would cut off or extend into a mapped range.
@@ -406,7 +393,9 @@ impl FileSink {
     fn resize(&mut self, len: u64, tail_cut: bool) -> io::Result<()> {
         let file = self.file.0.file();
         match self
-            .claim
+            .file
+            .0
+            .claim()
             .guard(self.len.min(len)..u64::MAX, || file.set_len(len))
         {
             Err(e) if tail_cut && sys::is_user_mapped(&e) && file.metadata()?.len() > len => {}
@@ -424,7 +413,7 @@ impl FileSink {
 /// [`persist`]) is not the file at `path` any more, and a commit to it would be lost: so
 /// on Unix the locked file must still be the one at `path`, by device and inode, or it
 /// is opened again.
-fn open_alone(options: &mut OpenOptions, path: &Path) -> io::Result<(Locked, Claim)> {
+fn open_alone(options: &mut OpenOptions, path: &Path) -> io::Result<Locked> {
     let refused = |who: String| {
         io::Error::new(
             io::ErrorKind::ResourceBusy,
@@ -448,9 +437,9 @@ fn open_alone(options: &mut OpenOptions, path: &Path) -> io::Result<(Locked, Cla
             );
             return Err(refused(who));
         }
-        let file = Locked(Written::new(file));
+        let file = Locked(Written::new(file, Some(claim)));
         if sys::same_file(file.0.file(), path)? {
-            return Ok((file, claim));
+            return Ok(file);
         }
     }
     Err(refused(
@@ -492,7 +481,8 @@ impl ByteSink for FileSink {
             return self.resize(end, false).map_err(write_error);
         }
         let written = &self.file.0;
-        self.claim
+        written
+            .claim()
             .guard(offset..end, || {
                 let mut at = offset;
                 for piece in data.chunks(WRITE_PIECE) {

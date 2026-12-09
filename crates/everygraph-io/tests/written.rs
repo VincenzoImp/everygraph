@@ -87,10 +87,9 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         .join(format!("eg-written-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
 
-    // With no limit, whatever the ledger holds, nothing is written back. A pipe cannot
-    // be written back (`sync_file_range` fails with `ESPIPE`), so a writeback would fail
-    // the end of this file.
-    // A block that the pages keep once it is freed does not bound the room either.
+    // With no limit, whatever the ledger holds, nothing is written back: a file that
+    // ends keeps its dirty pages. A block that the pages keep once it is freed does not
+    // bound the room either.
     let open = Arc::new(Budget::unlimited().with_pages(PAGES));
     let unlimited = Memory::from(Arc::clone(&open));
     drop(
@@ -99,13 +98,17 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     let held = unlimited
         .reserve("held", MemoryKind::Anonymous, MIB)
         .expect("no limit");
-    let (mut reader, writer) = std::io::pipe().expect("a pipe");
-    let mut pipe = ScratchFile::new(File::from(OwnedFd::from(writer)));
-    pipe.write_all(&[b'p'; 4096]).expect("a write");
-    drop(pipe.into_file().expect("no writeback"));
-    let mut read = Vec::new();
-    reader.read_to_end(&mut read).expect("the bytes");
-    assert_eq!(read.len(), 4096);
+    let kept = dir.join("kept");
+    let mut file = ScratchFile::new(File::create(&kept).expect("a file"));
+    file.write_all(&[b'k'; 4096]).expect("a write");
+    // `cachestat` sees the page dirty, unless the kernel cannot say or wrote it back
+    // already; then it says nothing here.
+    let dirty = unclean(&kept);
+    drop(file.into_file().expect("the file"));
+    assert!(
+        dirty == 0 || unclean(&kept) > 0,
+        "with no limit, nothing is written back"
+    );
     let mut spill = unlinked(&dir, "open");
     spill.write_all(&[b'o'; 4096]).expect("a write");
     let sealed = spill.seal().expect("a map");
@@ -118,6 +121,17 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         .reserve("held", MemoryKind::Anonymous, 56 * MIB)
         .expect("room");
     let room = 8 * MIB;
+
+    // A pipe has no pages to write back (`sync_file_range` fails with `ESPIPE`): its
+    // writes go through, uncounted, also when the room is bounded.
+    let (mut reader, writer) = std::io::pipe().expect("a pipe");
+    let mut pipe = ScratchFile::new(File::from(OwnedFd::from(writer)));
+    pipe.write_all(&[b'p'; 4096]).expect("a write");
+    assert_eq!(unsynced(), 0, "a pipe is not counted");
+    drop(pipe.into_file().expect("no writeback"));
+    let mut read = Vec::new();
+    reader.read_to_end(&mut read).expect("the bytes");
+    assert_eq!(read.len(), 4096);
 
     // Spill files of every write size, from a byte to several rooms; even threads read
     // theirs back, odd ones drop them.
