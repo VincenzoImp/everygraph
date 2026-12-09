@@ -436,7 +436,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
             Some(mphf),
             None,
             self.accountant,
-            vec![resident],
+            resident,
         )
     }
 
@@ -603,7 +603,7 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
             None,
             Some(bitmap),
             self.accountant,
-            vec![copy],
+            copy,
         )
     }
 

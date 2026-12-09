@@ -497,6 +497,45 @@ fn a_check_of_a_dictionary_reserves_its_buffers_before_it_reads_a_key() {
     assert!(held < 4 << 10, "the check took {held} bytes");
 }
 
+/// `Dictionary::verify` holds no heap beyond its ledger that grows with its ids: a check
+/// of 2^22 ids, 256 ranges of 2^14, holds what one of 2^16 holds, within 1 KiB (each
+/// range's result, 40 bytes, once kept to the end).
+#[test]
+fn a_check_of_a_dictionary_holds_no_heap_per_range() {
+    let _alone = alone();
+    if cfg!(miri) {
+        return;
+    }
+    let scratch = Files::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("heap-{}-ranges", std::process::id())),
+    );
+    let ledger = ledger::Ledger::new(Some(1 << 30), everygraph_core::Pages::HEAP, None);
+    let untracked = |n: u64| {
+        let source = Synthetic {
+            column: IdColumnType::Utf8,
+            n,
+            stream: n,
+            make: short,
+        };
+        let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
+        scope(|| {
+            counting::start();
+            built.dictionary.verify().unwrap();
+            counting::untracked_by_phase()
+                .iter()
+                .map(|p| p.1)
+                .max()
+                .unwrap_or(0)
+        })
+    };
+    let (few, many) = (untracked(1 << 16), untracked(1 << 22));
+    assert!(
+        many <= few + (1 << 10),
+        "{few} B for 2^16 ids, {many} B for 2^22"
+    );
+}
+
 /// Opens the sections of `built` again with a fresh ledger, then builds the prefix
 /// index alone: returns (the heap it allocated at its peak, what it reserved at its
 /// peak). The keys are read from the scratch files, not from the heap.
