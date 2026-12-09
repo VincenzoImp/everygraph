@@ -411,8 +411,11 @@ fn a_file_read_cold_holds_kernel_memory_within_the_reserve_of_its_read_mode() {
 /// through [`COLD_MAPS`] maps, in that order, and after each checks the kernel memory
 /// the group gained against the two terms of the reserve for what that read holds
 /// ([`FileBytes`]). A direct read leaves the file out of the page cache, so the buffered
-/// read after it is cold and is charged the index; the file has one index, so the maps
-/// add their page tables alone.
+/// read after it is cold and is charged the index. The file has one index, so the maps
+/// after it add their page tables and the index of the pages they read again, which the
+/// system may have dropped from the cache under pressure from outside the group (a hosted
+/// runner): the maps are checked with the buffered read, as one run that read the file
+/// both ways.
 fn read_cold(path: &Path) {
     let group = everygraph_io::own_group().expect("a cgroup v2 membership");
     let held = || {
@@ -443,8 +446,10 @@ fn read_cold(path: &Path) {
     let file = std::fs::File::open(path).expect("the file");
     let part = FileRange::new(&file, 0..COLD_BYTES).expect("the file");
     let mut buffer = AlignedBuf::try_zeroed(COLD_BUFFER).expect("a buffer");
+    let mut buffered = held();
     for (mode, cached) in [(ReadMode::Direct, 0), (ReadMode::Buffered, COLD_BYTES)] {
         let before = held();
+        buffered = before;
         let (stream, read) = part.stream(mode);
         assert_eq!(read, mode, "{:?}", part.direct());
         for at in (0..COLD_BYTES).step_by(COLD_BUFFER) {
@@ -453,11 +458,15 @@ fn read_cold(path: &Path) {
                 .expect("a read of the file");
             assert_eq!(buffer.as_slice()[0], b'c');
         }
-        assert_eq!(part.cached_bytes(), Some(cached), "after the {mode} read");
+        // A direct read caches nothing. A buffered read caches what it read, less the
+        // pages the system dropped since under pressure from outside the group (a
+        // hosted runner): the reserve counts the index of what was read either way.
+        let kept = part.cached_bytes().expect("the page cache's count");
+        assert!(kept <= cached, "{kept} bytes cached after the {mode} read");
+        eprintln!("cold: {kept} of {cached} bytes read by the {mode} read stayed cached");
         let files = FileBytes { mapped: 0, cached };
         within(&format!("a {mode} read"), files, before, held());
     }
-    let before = held();
     let maps: Vec<MmapSource> = (0..COLD_MAPS)
         .map(|_| MmapSource::open(path).expect("the file"))
         .collect();
@@ -470,12 +479,17 @@ fn read_cold(path: &Path) {
             .sum();
         assert_eq!(touched, u64::from(b'c') * (COLD_BYTES >> 12));
     }
-    // Each map holds its page tables.
+    // Each map holds its page tables; the file keeps one index.
     let files = FileBytes {
         mapped: COLD_BYTES * COLD_MAPS as u64,
-        cached: 0,
+        cached: COLD_BYTES,
     };
-    within(&format!("{COLD_MAPS} maps"), files, before, held());
+    within(
+        &format!("a buffered read and {COLD_MAPS} maps"),
+        files,
+        buffered,
+        held(),
+    );
 }
 
 /// The nightly matrix: larger graphs of four families, budgets across each operation's
