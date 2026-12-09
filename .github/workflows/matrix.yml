@@ -120,7 +120,7 @@ jobs:
         run: |
           cargo build --release --locked -p everygraph-bench
           set +e
-          target/release/everygraph-bench matrix report rows/*.jsonl --known bench/matrix.toml > report.md
+          target/release/everygraph-bench matrix report rows/*.jsonl --matrix bench/matrix.toml > report.md
           status=$?
           # The summary holds 1 MiB: everything but the table of cells, which is in the
           # uploaded report.

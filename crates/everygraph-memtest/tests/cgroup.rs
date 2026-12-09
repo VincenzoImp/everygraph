@@ -83,6 +83,55 @@ fn online_cpus() -> u64 {
         .sum()
 }
 
+/// What the kernel may hold for a run beyond the page tables' term of the reserve, which
+/// the reserve's fixed part holds: the tables of the code and data that the run touches
+/// first and the top tables of its maps. The same slack as the validation matrix's
+/// (`everygraph-bench`, `matrix::report`).
+const TABLES_SLACK: u64 = 64 << 10;
+/// The page tables of a thread's stack and heap, which its part of the reserve holds.
+const THREAD_TABLES: u64 = 16 << 10;
+/// What the kernel may hold beyond the index's term in its reclaimable slab: the inodes
+/// and directory entries of the files the run opens.
+const SLAB_SLACK: u64 = 32 << 10;
+
+/// The kernel's memory of a run within the part of its reserve that holds it (ADR 0035,
+/// decision 6; `docs/ux-contract.md` P-21): the page tables and the reclaimable slab
+/// that the run added, each within its term of the reserve and its slack, and the
+/// kernel's memory whole within the whole reserve. The terms are taken from
+/// `everygraph_core::reserve` itself: a term taken out of it is a term of 0 here.
+/// Returns what passes its part.
+///
+/// A known finding: a build's reserve counts none of the files it writes, so the index
+/// of its scratch and its output has no term (#851): about 2 MB for the dictionary of
+/// 2^21 nodes at a budget of 26 MB. Its slab is not checked until #851 adds the term.
+fn kernel_beyond_reserve(op: Op, input: &Input, budget: Option<u64>, r: &Record) -> Vec<String> {
+    let writes = matches!(op, Op::Ingest { .. } | Op::Dictionary | Op::Compact);
+    let threads = op.threads();
+    let whole = input.reserve(budget, r.ledger_peak, threads);
+    let mapped = input.mapped_bytes();
+    let index = reserve(0, mapped, 0) - reserve(0, 0, mapped);
+    let tables = whole - reserve(threads.get(), 0, 0) - index;
+    [
+        (
+            "page tables",
+            r.pagetables_peak.saturating_sub(r.pagetables_before),
+            tables + TABLES_SLACK + threads.get() as u64 * THREAD_TABLES,
+        ),
+        (
+            "reclaimable slab (the page cache's index)",
+            r.slab_reclaimable_peak
+                .saturating_sub(r.slab_reclaimable_before),
+            index + SLAB_SLACK,
+        ),
+        ("kernel memory", r.kernel_peak, whole),
+    ]
+    .into_iter()
+    .filter(|(what, _, _)| !(writes && what.starts_with("reclaimable slab")))
+    .filter(|(_, held, allowed)| held > allowed)
+    .map(|(what, held, allowed)| format!("{what}: {held} bytes, {allowed} allowed"))
+    .collect()
+}
+
 /// The scope of an unlimited run.
 const UNLIMITED_SCOPE: u64 = 4 << 30;
 
@@ -98,8 +147,8 @@ fn child() {
 fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record, pass: bool) {
     let line = format!(
         "{} {} n={} budget={} verdict={} outcome={} ledger_peak={} anon_peak={} gap={} \
-         memory_peak={} pagetables={} kernel={} shmem={} oom_kill={} untracked={} \
-         unsynced_peak={} uncounted_peak={}",
+         memory_peak={} pagetables={} slab_reclaimable={} kernel_peak={} shmem={} \
+         oom_kill={} untracked={} unsynced_peak={} uncounted_peak={}",
         op.name(),
         recipe.name.replace(' ', "-"),
         recipe.n,
@@ -110,8 +159,10 @@ fn record(op: Op, recipe: &Recipe, budget: Option<u64>, r: &Record, pass: bool) 
         r.anon_peak - r.anon_before,
         r.gap(),
         r.memory_peak,
-        r.pagetables,
-        r.kernel,
+        r.pagetables_peak.saturating_sub(r.pagetables_before),
+        r.slab_reclaimable_peak
+            .saturating_sub(r.slab_reclaimable_before),
+        r.kernel_peak,
         r.shmem,
         r.oom_kill,
         r.untracked,
@@ -163,12 +214,13 @@ fn matrix(
         // pages"; `docs/ux-contract.md` P-21).
         let uncounted =
             budget.is_some() && r.uncounted_peak > uncounted_allowed(op.threads().get());
+        let kernel = kernel_beyond_reserve(op, input, budget, &r);
         let failure = if let Some(output) = output {
             Some(output)
         } else if !r.measured() {
             Some(format!("{} at {budget:?}: not measured: {r:?}", op.name()))
-        } else if !clean || r.oom_kill > 0 || gap || untracked || uncounted {
-            Some(format!("{} at {budget:?}: {r:?}", op.name()))
+        } else if !clean || r.oom_kill > 0 || gap || untracked || uncounted || !kernel.is_empty() {
+            Some(format!("{} at {budget:?}: {kernel:?} {r:?}", op.name()))
         } else {
             None
         };
@@ -358,8 +410,6 @@ fn a_file_read_cold_through_its_map_holds_kernel_memory_within_the_reserve() {
 fn read_cold(path: &Path) {
     let group = everygraph_io::own_group().expect("a cgroup v2 membership");
     let held = || {
-        // A read of `cpu.stat` makes the kernel add the counts it keeps per processor.
-        let _ = std::fs::read_to_string(group.join("cpu.stat"));
         let stat = cgroup::stat(&group);
         ["pagetables", "slab_reclaimable"].map(|key| stat[key])
     };

@@ -34,6 +34,7 @@ use everygraph_kernels::result::regime_name;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::system;
 use super::throttle::{Throttled, Traffic};
 use crate::harness::cache;
 
@@ -304,6 +305,26 @@ fn dropped(path: &Path) -> Result<Option<u64>, String> {
     left
 }
 
+/// How cold the runs of a file started, from what [`dropped`] left of it each time.
+fn cache(path: &Path, left: Vec<Result<Option<u64>, String>>) -> Value {
+    match left.into_iter().collect::<Result<Vec<_>, _>>() {
+        Ok(resident) => json!({
+            "evicted": true,
+            "file_bytes": std::fs::metadata(path).map(|m| m.len()).ok(),
+            "resident_bytes": resident,
+        }),
+        Err(e) => json!({"evicted": false, "error": e}),
+    }
+}
+
+/// The file at `path` dropped from the page cache, as a cold cell starts, and how cold
+/// that left it, as the cell records it (`cache`): the start of a cold run of a command
+/// that does not drop its file itself (a build).
+#[must_use]
+pub fn evicted(path: &Path) -> Value {
+    cache(path, vec![dropped(path)])
+}
+
 /// Runs `cell` and returns its record (`bench/README.md`, "The validation matrix").
 ///
 /// A cold cell (`cold`) drops the file from the page cache (`dropped`) before it opens
@@ -320,6 +341,7 @@ fn dropped(path: &Path) -> Result<Option<u64>, String> {
 /// The graph file cannot be opened or read; the threads cannot start; the kernel failed;
 /// two repetitions gave different results.
 pub fn run(cell: &Cell) -> Result<Value, String> {
+    let start = system::held();
     let opened_under = Memory::from(Arc::new(budget(cell.memory.unwrap_or(u64::MAX))));
     let mut left = Vec::new();
     if cell.cold {
@@ -346,6 +368,8 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             "available_bytes": g.machine.memory.map(|m| m.available()),
             "total_bytes": g.machine.memory.map(|m| m.total()),
         },
+        "system": system::record(&cell.graph, None, g.machine.pages.page),
+        "kernel": {"start": start, "end": null},
     });
     let plan = match planner::plan(
         &op,
@@ -364,6 +388,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
     record["regime"] = json!(regime_name(plan.regime()));
     record["threads"] = json!(plan.threads());
     record["estimated_peak_bytes"] = json!(plan.peak_bytes());
+    record["reserve"] = system::terms(plan.threads().get(), g.facts.bytes, plan.reserve());
     record["bounded"] = json!(plan.bounded());
     if let Some(r) = plan.refusal() {
         record["status"] = json!(if r.error == "Unsupported" {
@@ -444,6 +469,9 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         };
         record["read_mode"] = json!(output.run.read_mode.map(ReadMode::name));
         hashes.push(hash(&output));
+        // What the kernel holds at the end of the run, its maps and its result still
+        // held: a run too short for its parent's samples has it too.
+        record["kernel"]["end"] = system::held();
         ledger = ledger.max(grant.peak());
         // The freed blocks the page backend keeps, inside the root's limit: most at the
         // end of a run, when its buffers are freed.
@@ -467,15 +495,12 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         "rate": traffic.rate(),
     });
     if cell.cold {
-        record["cache"] = match left.into_iter().collect::<Result<Vec<_>, _>>() {
-            Ok(resident) => json!({
-                "evicted": true,
-                "file_bytes": std::fs::metadata(&cell.graph).map(|m| m.len()).ok(),
-                "part_bytes": g.file.stream().map(|p| p.stream(ReadMode::Buffered).0.len()),
-                "resident_bytes": resident,
-            }),
-            Err(e) => json!({"evicted": false, "error": e}),
-        };
+        record["cache"] = cache(&cell.graph, left);
+        record["cache"]["part_bytes"] = json!(
+            g.file
+                .stream()
+                .map(|p| p.stream(ReadMode::Buffered).0.len())
+        );
     }
     record["process"] = process();
     Ok(record)
