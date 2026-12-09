@@ -29,7 +29,9 @@
   terms count what the plan maps and what it reads through the page cache, one reserve
   serves every platform, the systems on which the guarantee is verified are a table
   of P-21, and a thrashing run is refused, not switched (Decision, "The reserve" and
-  "The guarantee, per platform"; Consequences).
+  "The guarantee, per platform"; Consequences). On 2026-12-09, by
+  `f2-36-written-pages-leftovers`: what the count of written pages leaves out, and the
+  edges of its bound (Context, "Linux"; Decision, "Written pages").
 
 ## Context
 
@@ -72,9 +74,10 @@ documentation):
   when the pages are dropped), the
   rounding of transparent huge pages, and the dirty pages of a direct (`O_DIRECT`) write
   that the file system silently routes through the page cache (ext4 with `data=journal`
-  or inline data, some f2fs cases, ZFS before 2.3): such a write is not counted. Other
-  written pages not yet on the drive are counted with the ledger (Decision, "Written
-  pages").
+  or inline data, some f2fs cases, ZFS before 2.3): such a write is not counted. On NFS
+  a page written back stays held by the client until the server commits it, which
+  `sync_file_range` does not ask for: such pages are not counted. Other written pages
+  not yet on the drive are counted with the ledger (Decision, "Written pages").
 - **macOS.** No limit can be set on a process, so the cgroup monitor (`f2-21-cgroup-monitor`) has nothing
   to read. The runner probe compared the engine's own peak with its estimate; that peak
   does not see memory outside the ledger.
@@ -266,10 +269,19 @@ documents, nothing run):
   waits until the files with the most bytes are written back (`sync_file_range`), as
   `RocksDB`'s `strict_bytes_per_sync` does. The part of a claim not used yet is room
   until the call uses it. A write is cut into pieces of 256 KiB, so the count passes the
-  room by at most one piece per thread that writes; the reserve's term for a thread holds
-  it. A spill file sealed for reading keeps its count with its map, so the seal does not
-  wait for the drive; a file that leaves `everygraph-io`, or is dropped under its name,
-  is written back first. With no limit, nothing is written back and nothing waits.
+  room by at most one piece per thread that writes, whether the threads write one file
+  or several: each counts its piece before it reads the room. The reserve's term for a
+  thread holds it. A spill file sealed for reading keeps its count with its map, so the
+  seal does not wait for the drive; a file that leaves `everygraph-io`, or is dropped
+  under its name, is written back first. A pipe, a FIFO, a socket or a character device
+  has no page to write back, and its writes are not counted; a block device's are. With
+  no limit, nothing is written back and nothing waits. The room is one for the process,
+  as the count is: the root that last reserved or released told it. A root tells its
+  room at its first reservation; until then the room is the one told last, by a root
+  that may be gone, and when that room was larger or unbounded the new root's writes
+  are not held to its own room. The command line and the Python module make their one
+  root with `process_ledger`, which reserves the process's part of the reserve at once,
+  before any write; telling the room when a root is made is a change to `Budget`.
 - **The guarantee, per platform.** ADR 0035 says on which systems each line is
   verified and what holds on the others; the table is in `docs/ux-contract.md` P-21.
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the

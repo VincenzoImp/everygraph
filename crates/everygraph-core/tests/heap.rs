@@ -7,9 +7,6 @@
 //! only in the no-OOM suite of `everygraph-memtest`, so that a mutant of this crate
 //! meets it.
 //!
-//! One test: under `cargo test` the tests of a binary share a process, and the counting
-//! allocator counts a thread that another test starts while one measures.
-//!
 //! This root denies `unsafe_code` where the core's other roots forbid it: the counting
 //! allocator it includes allows it for itself, and nothing here does
 //! (`tools/check_core_portability.py`).
@@ -118,11 +115,11 @@ fn an_aligned_buffer_holds_its_length_and_its_padding() {
     }
 }
 
-/// In a scope of the counting allocator on a pool of one thread: only the threads of
-/// the calls count.
+/// In a scope of the counting allocator on a pool of one thread: only that thread
+/// counts.
 #[test]
 fn the_core_holds_the_heap_that_its_rules_say() {
-    counting::scope(NonZeroUsize::MIN, || {
+    counting::scope_of_pool(NonZeroUsize::MIN, || {
         scatter_holds_what_it_reserves(None, 0);
         // Rows of their own: every item of a cell after its first is a further part.
         scatter_holds_what_it_reserves(Some(1), over_cells(|items| items.saturating_sub(1)));

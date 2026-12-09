@@ -455,6 +455,48 @@ fn the_distinct_key_pass_holds_the_same_heap_however_many_runs_it_spills() {
     assert_eq!(held_many, held_few, "{few} and {many} runs");
 }
 
+/// `Dictionary::verify` reserves a buffer of the longest key for each thread before it
+/// reads a key: in a budget that holds one buffer and not four, a check on four threads
+/// is refused before any buffer is allocated.
+#[test]
+fn a_check_of_a_dictionary_reserves_its_buffers_before_it_reads_a_key() {
+    let _alone = alone();
+    use everygraph_core::{MemoryAccountant, MemoryKind};
+
+    if cfg!(miri) {
+        return;
+    }
+    let scratch = Files::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("heap-{}-check", std::process::id())),
+    );
+    // Four ranges of ids at least, keys of up to 64 KiB.
+    let source = Synthetic {
+        column: IdColumnType::Utf8,
+        n: 100_000,
+        stream: 100_000,
+        make: short,
+    };
+    let ledger = ledger::Ledger::new(Some(64 << 20), everygraph_core::Pages::HEAP, None);
+    let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
+    let room = widen(MAX_KEY_BYTES) * 3 / 2;
+    ledger
+        .try_reserve(
+            "all but one buffer",
+            MemoryKind::Anonymous,
+            ledger.available() - room,
+        )
+        .unwrap();
+    let (checked, held) = counting::scope(NonZeroUsize::new(4).unwrap(), || {
+        peak_of(|| built.dictionary.verify())
+    });
+    assert!(
+        matches!(checked, Err(DictionaryError::Budget(_))),
+        "{checked:?}"
+    );
+    assert!(held < 4 << 10, "the check took {held} bytes");
+}
+
 /// Opens the sections of `built` again with a fresh ledger, then builds the prefix
 /// index alone: returns (the heap it allocated at its peak, what it reserved at its
 /// peak). The keys are read from the scratch files, not from the heap.
@@ -652,13 +694,15 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     });
 }
 
-/// `ruzstd` 0.9.1 takes the size that the literals of a block declare, up to 1 MiB,
-/// whatever a block may hold (128 KiB): a decoder holds megabytes for a frame of 32 bytes
-/// that gives no row (the fuzz corpus entry `89775e72…`). The reader walks the blocks of
-/// a frame before it makes a decoder for it, and refuses this one as damaged: it holds
-/// no more for it than for bytes it cannot read.
+/// `ruzstd` 0.9.1 takes the size that the literals of a block declare, up to 1 MiB, and
+/// room for the sequences it declares, up to 98,047 of 12 bytes, whatever a block may
+/// hold (128 KiB, of 3 bytes or more for each sequence): a decoder holds megabytes for a
+/// frame of a few bytes that gives no row (the fuzz corpus entry `89775e72…`). The
+/// reader walks the blocks of a frame before it makes a decoder for it, and refuses
+/// these as damaged: it holds no more for them than for bytes it cannot read, also in
+/// a read of many such frames.
 #[test]
-fn zstd_literals_that_no_block_holds_get_no_decoder() {
+fn zstd_blocks_that_declare_more_than_they_hold_get_no_decoder() {
     let _alone = alone();
     use std::io::Read;
 
@@ -672,26 +716,57 @@ fn zstd_literals_that_no_block_holds_get_no_decoder() {
     scope(|| {
         // A header with a dictionary id of 0, four empty raw blocks, then a compressed
         // block whose literals, one byte repeated, declare 805,926 bytes.
-        let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x5b];
-        frame.extend_from_slice(&[0; 19]);
-        frame.extend_from_slice(&[0x2d, 0, 0, 0x6d, 0xc2, 0xc4, 0, 0]);
-        // What ruzstd does, pinned: if this changes, the walk's check is to be thought
+        let mut literals = vec![0x28, 0xb5, 0x2f, 0xfd, 0x5b];
+        literals.extend_from_slice(&[0; 19]);
+        literals.extend_from_slice(&[0x2d, 0, 0, 0x6d, 0xc2, 0xc4, 0, 0]);
+        // A window of 128 KiB, then a compressed block of no literals and 98,047
+        // sequences.
+        let sequences = [
+            0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38, 0x65, 0, 0, 0, 0xff, 0xff, 0xff, 0, 0x11, 0x22,
+            0x33, 0x44, 0x55, 0x66, 0x77,
+        ];
+        // What ruzstd does, pinned: if this changes, the walk's checks are to be thought
         // again.
-        let (decoded, decoder) = peak_of(|| {
-            let mut text = Vec::new();
-            let mut decoder = StreamingDecoder::new(frame.as_slice()).unwrap();
-            decoder.read_to_end(&mut text).map(|_| text.len())
-        });
+        let decode = |frame: &[u8]| {
+            peak_of(|| {
+                let mut text = Vec::new();
+                let mut decoder = StreamingDecoder::new(frame).unwrap();
+                decoder.read_to_end(&mut text).map(|_| text.len())
+            })
+        };
+        let (decoded, decoder) = decode(&literals);
         assert_eq!(decoded.unwrap(), 805_926);
         assert!(decoder > 1 << 20, "a decoder took only {decoder} bytes");
-        let (opened, reader) = peak_of(|| {
-            TextReader::open(MemorySource::new(frame.as_slice()), &TextOptions::default()).map(drop)
-        });
-        assert!(
-            matches!(opened, Err(TextError::Damaged { .. })),
-            "{opened:?}"
-        );
-        assert!(reader < 4 << 10, "the reader took {reader} bytes");
+        let (decoded, decoder) = decode(&sequences);
+        assert!(decoded.is_err());
+        assert!(decoder > 1 << 20, "a decoder took only {decoder} bytes");
+        for frame in [&literals[..], &sequences[..]] {
+            let (opened, reader) = peak_of(|| {
+                TextReader::open(MemorySource::new(frame), &TextOptions::default()).map(drop)
+            });
+            assert!(
+                matches!(opened, Err(TextError::Damaged { .. })),
+                "{opened:?}"
+            );
+            assert!(reader < 4 << 10, "the reader took {reader} bytes");
+        }
+        // A frame the reader opens, then such frames, which a read would decode on
+        // every thread at once.
+        let valid = raw_frame(0x88, &b"1 2\n".repeat(600_000));
+        for copies in [8, 512] {
+            let mut bytes = valid.clone();
+            for _ in 0..copies {
+                bytes.extend_from_slice(&sequences);
+            }
+            let reader = TextReader::open(MemorySource::new(bytes), &TextOptions::default());
+            let reader = reader.unwrap();
+            let (read, held) = peak_of(|| reader.read(|batch| batch.len()).map(drop));
+            assert!(matches!(read, Err(TextError::Damaged { .. })), "{read:?}");
+            assert!(
+                held < 4 << 10,
+                "{copies} frames: the read took {held} bytes"
+            );
+        }
     });
 }
 

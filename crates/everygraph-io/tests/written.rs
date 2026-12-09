@@ -29,10 +29,13 @@ use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use everygraph_core::{Budget, ByteSink, ByteSource as _, Memory, MemoryKind, NodeArray, widen};
 use everygraph_io::table::{Format, TableWriter, Type, Values};
-use everygraph_io::{FileSink, LARGE_BLOCK, PAGES, ScratchFile, WRITE_PIECE, unsynced};
+use everygraph_io::{
+    AppendSink, FileSink, LARGE_BLOCK, MmapSource, PAGES, ScratchFile, WRITE_PIECE, unsynced,
+};
 
 const THREADS: usize = 4;
 const MIB: u64 = 1 << 20;
@@ -89,10 +92,9 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         .join(format!("eg-written-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
 
-    // With no limit, whatever the ledger holds, nothing is written back. A pipe cannot
-    // be written back (`sync_file_range` fails with `ESPIPE`), so a writeback would fail
-    // the end of this file.
-    // A block that the pages keep once it is freed does not bound the room either.
+    // With no limit, whatever the ledger holds, nothing is written back: a file that
+    // ends keeps its dirty pages. A block that the pages keep once it is freed does not
+    // bound the room either.
     let open = Arc::new(Budget::unlimited().with_pages(PAGES));
     let unlimited = Memory::from(Arc::clone(&open));
     drop(
@@ -101,13 +103,17 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     let held = unlimited
         .reserve("held", MemoryKind::Anonymous, MIB)
         .expect("no limit");
-    let (mut reader, writer) = std::io::pipe().expect("a pipe");
-    let mut pipe = ScratchFile::new(File::from(OwnedFd::from(writer)));
-    pipe.write_all(&[b'p'; 4096]).expect("a write");
-    drop(pipe.into_file().expect("no writeback"));
-    let mut read = Vec::new();
-    reader.read_to_end(&mut read).expect("the bytes");
-    assert_eq!(read.len(), 4096);
+    let kept = dir.join("kept");
+    let mut file = ScratchFile::new(File::create(&kept).expect("a file"));
+    file.write_all(&[b'k'; 4096]).expect("a write");
+    // `cachestat` sees the page dirty, unless the kernel cannot say or wrote it back
+    // already; then it says nothing here.
+    let dirty = unclean(&kept);
+    drop(file.into_file().expect("the file"));
+    assert!(
+        dirty == 0 || unclean(&kept) > 0,
+        "with no limit, nothing is written back"
+    );
     let mut spill = unlinked(&dir, "open");
     spill.write_all(&[b'o'; 4096]).expect("a write");
     let sealed = spill.seal().expect("a map");
@@ -120,6 +126,17 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         .reserve("held", MemoryKind::Anonymous, 56 * MIB)
         .expect("room");
     let room = 8 * MIB;
+
+    // A pipe has no pages to write back (`sync_file_range` fails with `ESPIPE`): its
+    // writes go through, uncounted, also when the room is bounded.
+    let (mut reader, writer) = std::io::pipe().expect("a pipe");
+    let mut pipe = ScratchFile::new(File::from(OwnedFd::from(writer)));
+    pipe.write_all(&[b'p'; 4096]).expect("a write");
+    assert_eq!(unsynced(), 0, "a pipe is not counted");
+    drop(pipe.into_file().expect("no writeback"));
+    let mut read = Vec::new();
+    reader.read_to_end(&mut read).expect("the bytes");
+    assert_eq!(read.len(), 4096);
 
     // Spill files of every write size, from a byte to several rooms; even threads read
     // theirs back, odd ones drop them.
@@ -211,6 +228,62 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     assert_eq!(unclean(&named), 0, "and holds no dirty page");
     drop(sealed);
     assert_eq!(std::fs::read(&named).expect("the file").len(), 1 << 20);
+
+    // A sink's claim goes when the sink ends, in its thread, also while another thread
+    // writes its file back: the path is free at once for the next sink or map. A file
+    // that leaves the count (`into_file`, `finish`) waits for such a writeback to let it
+    // go. Three threads write spill files past the room meanwhile, and write the
+    // largest back.
+    let stop = AtomicBool::new(false);
+    let refused = std::thread::scope(|s| {
+        for t in 0..3 {
+            let (dir, stop) = (&dir, &stop);
+            s.spawn(move || {
+                for i in 0.. {
+                    if stop.load(Relaxed) {
+                        break;
+                    }
+                    let mut spill = unlinked(dir, &format!("busy-{t}-{i}"));
+                    spill.write_all(&vec![b'b'; 3 << 20]).expect("a busy write");
+                }
+            });
+        }
+        let path = dir.join("reopened");
+        let piece = vec![b'r'; 2 << 20];
+        let mut refused = Vec::new();
+        for round in 0..400 {
+            let again = match round % 5 {
+                0 => FileSink::create(&path)
+                    .and_then(|mut sink| sink.write_at(0, &piece).map_err(std::io::Error::other))
+                    .and_then(|()| FileSink::open(&path).map(drop)),
+                1 => AppendSink::create(&path)
+                    .and_then(|mut sink| sink.write_all(&piece))
+                    .and_then(|()| AppendSink::create(&path).map(drop)),
+                2 => AppendSink::create(&path)
+                    .and_then(|mut sink| sink.write_all(&piece))
+                    .and_then(|()| MmapSource::open(&path).map(drop)),
+                3 => AppendSink::create(&path)
+                    .and_then(|mut sink| sink.write_all(&piece).map(|()| sink))
+                    .and_then(AppendSink::finish)
+                    .and_then(|_| AppendSink::create(&path).map(drop)),
+                _ => File::create(&path)
+                    .map(ScratchFile::new)
+                    .and_then(|mut file| file.write_all(&piece).map(|()| file))
+                    .and_then(ScratchFile::into_file)
+                    .and_then(|file| file.metadata())
+                    .and_then(|meta| match meta.len() == widen(piece.len()) {
+                        true => Ok(()),
+                        false => Err(std::io::Error::other(format!("{} bytes", meta.len()))),
+                    }),
+            };
+            if let Err(e) = again {
+                refused.push(format!("round {round}: {e}"));
+            }
+        }
+        stop.store(true, Relaxed);
+        refused
+    });
+    assert!(refused.is_empty(), "{} refused: {refused:?}", refused.len());
 
     // One large write in place, then a reservation that leaves less room: what is not
     // on the drive is written back before the reservation returns.

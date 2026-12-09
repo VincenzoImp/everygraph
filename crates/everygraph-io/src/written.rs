@@ -40,8 +40,11 @@
 //! back and closes the handle.
 //!
 //! With no limit (an unlimited root, or no root of `PAGES`), the room is unbounded,
-//! nothing is written back and nothing waits. Only Linux charges the page cache to a
-//! limit that the process runs under, so elsewhere nothing is counted. A direct write of
+//! nothing is written back and nothing waits. A root tells its room at its first
+//! reservation; until then the room told last holds (ADR 0031, "Written pages"). Only
+//! Linux charges the page cache to a limit that the process runs under, so elsewhere
+//! nothing is counted; nor is a write to a pipe, a FIFO, a socket or a character
+//! device, which holds no page of the page cache. A direct write of
 //! a [`BlockWriter`](crate::BlockWriter) is not counted: the file system is trusted to
 //! bypass the page cache (ADR 0031, "Linux").
 
@@ -49,10 +52,11 @@ use std::fs::File;
 use std::io;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::sync::atomic::{AtomicU64, AtomicUsize};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
 use everygraph_core::widen;
 
+use crate::claim::Claim;
 use crate::sys;
 
 /// The most bytes written to a file in one call of a sink of this crate.
@@ -71,6 +75,9 @@ static SEALED: AtomicUsize = AtomicUsize::new(0);
 
 /// The files that count, for the writer that waits for the largest.
 static FILES: Mutex<Vec<Weak<Pending>>> = Mutex::new(Vec::new());
+
+/// Signalled, under `FILES`'s lock, once a writer that wrote a file back has let it go.
+static LET_GO: Condvar = Condvar::new();
 
 /// The one handle of a file being written, and its bytes written since its last
 /// writeback.
@@ -125,16 +132,26 @@ pub(crate) struct Written {
     pending: Option<Arc<Pending>>,
     /// Kept with a map, and counted in `SEALED`.
     sealed: bool,
+    /// A regular file or a block device, on Linux. A pipe, a FIFO, a socket or a
+    /// character device has no pages to write back (`sync_file_range` fails with
+    /// `ESPIPE`): its writes go through.
+    counted: bool,
+    /// The claim of the sink that writes the file, released when the sink ends, in its
+    /// thread: before the file closes, which another thread's writeback may delay. Once
+    /// the last handle of a file without a name closes, the system gives its inode to
+    /// the next file, which the claim would hold.
+    claim: Option<Claim>,
 }
 
 impl Written {
-    /// The count of `file`, which it now owns.
-    pub(crate) fn new(file: File) -> Self {
+    /// The count of `file`, which it now owns with the claim of its sink, if any.
+    pub(crate) fn new(file: File, claim: Option<Claim>) -> Self {
+        let counted = cfg!(target_os = "linux") && file.metadata().is_ok_and(|m| has_pages(&m));
         let pending = Arc::new(Pending {
             file: Some(file),
             bytes: AtomicU64::new(0),
         });
-        if cfg!(target_os = "linux") {
+        if counted {
             let mut files = lock();
             files.retain(|f| f.strong_count() > 0);
             files.push(Arc::downgrade(&pending));
@@ -142,6 +159,8 @@ impl Written {
         Self {
             pending: Some(pending),
             sealed: false,
+            counted,
+            claim,
         }
     }
 
@@ -156,6 +175,11 @@ impl Written {
         self.pending().file()
     }
 
+    /// The claim of the sink that writes the file.
+    pub(crate) fn claim(&self) -> &Claim {
+        self.claim.as_ref().expect("only a sink asks for its claim")
+    }
+
     /// Counts `bytes` just written to the file, and writes files back as the room says
     /// (module documentation).
     ///
@@ -163,7 +187,7 @@ impl Written {
     ///
     /// A writeback failed.
     pub(crate) fn wrote(&self, bytes: usize) -> io::Result<()> {
-        if !cfg!(target_os = "linux") {
+        if !self.counted {
             return Ok(());
         }
         let pending = self.pending();
@@ -205,18 +229,26 @@ impl Written {
     /// The writeback failed.
     pub(crate) fn into_file(mut self) -> io::Result<File> {
         self.settle()?;
-        let pending = self
+        let mut pending = self
             .pending
             .take()
             .expect("the file is taken out only with the count");
-        // A writer that writes the largest files back may hold this one for a moment:
-        // the file is then shared, not taken.
-        match Arc::try_unwrap(pending) {
-            Ok(mut alone) => Ok(alone
-                .file
-                .take()
-                .expect("the file closes only with its count")),
-            Err(shared) => shared.file().try_clone(),
+        // A writer that writes the largest files back holds one of them at a time, while
+        // it writes it back: wait until it lets this one go.
+        let mut files = lock();
+        loop {
+            match Arc::try_unwrap(pending) {
+                Ok(mut alone) => {
+                    return Ok(alone
+                        .file
+                        .take()
+                        .expect("the file closes only with its count"));
+                }
+                Err(shared) => {
+                    pending = shared;
+                    files = LET_GO.wait(files).unwrap_or_else(PoisonError::into_inner);
+                }
+            }
         }
     }
 
@@ -244,6 +276,7 @@ impl Written {
 
 impl Drop for Written {
     fn drop(&mut self) {
+        drop(self.claim.take());
         let Some(pending) = &self.pending else {
             return;
         };
@@ -268,6 +301,20 @@ impl Drop for Pending {
     fn drop(&mut self) {
         drop(self.file.take());
         self.forget();
+    }
+}
+
+/// Whether a file of `meta` keeps written pages in the page cache: a regular file or a
+/// block device.
+fn has_pages(meta: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt as _;
+        meta.is_file() || meta.file_type().is_block_device()
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
     }
 }
 
@@ -305,11 +352,12 @@ pub(crate) fn set_room(bytes: u64) {
 ///
 /// A writeback failed.
 pub(crate) fn give_back(bytes: u64) -> io::Result<()> {
-    let mut files: Vec<(u64, Arc<Pending>)> = lock()
+    let mut files: Vec<(u64, Weak<Pending>)> = lock()
         .iter()
-        .filter_map(Weak::upgrade)
-        .map(|f| (f.bytes.load(Acquire), f))
-        .filter(|f| f.0 > 0)
+        .filter_map(|f| {
+            let held = f.upgrade()?.bytes.load(Acquire);
+            (held > 0).then(|| (held, Weak::clone(f)))
+        })
         .collect();
     files.sort_unstable_by_key(|f| std::cmp::Reverse(f.0));
     let mut given = 0;
@@ -317,7 +365,53 @@ pub(crate) fn give_back(bytes: u64) -> io::Result<()> {
         if given >= bytes {
             break;
         }
-        given += file.write_back()?;
+        // One file held at a time, while it is written back (`Written::into_file`).
+        if let Some(file) = file.upgrade() {
+            let done = file.write_back();
+            let_go(file);
+            given += done?;
+        }
     }
     Ok(())
+}
+
+/// Lets go of a file held for its writeback, and wakes an `into_file` that waits for
+/// it. The hold goes before the lock is taken, so that a file that closes with it does
+/// not close under the lock; `into_file` checks under the lock and waits in one step, so
+/// the signal is not lost.
+fn let_go(file: Arc<Pending>) {
+    drop(file);
+    let _files = lock();
+    LET_GO.notify_all();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::fd::{AsRawFd as _, OwnedFd};
+
+    use super::*;
+
+    /// `into_file` gives the file's own handle back, also while a writeback holds the
+    /// file: it waits until the writer lets it go, and needs no free handle.
+    #[test]
+    fn into_file_waits_for_a_writeback_and_keeps_its_handle() {
+        let (_reader, writer) = std::io::pipe().expect("a pipe");
+        let file = File::from(OwnedFd::from(writer));
+        let fd = file.as_raw_fd();
+        let written = Written::new(file, None);
+        let held = Arc::clone(written.pending.as_ref().expect("the count"));
+        std::thread::scope(|s| {
+            let taker = s.spawn(|| written.into_file());
+            for _ in 0..10_000 {
+                if taker.is_finished() {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert!(!taker.is_finished(), "into_file waits for the writeback");
+            let_go(held);
+            let file = taker.join().expect("no panic").expect("the file");
+            assert_eq!(file.as_raw_fd(), fd, "the file's own handle");
+        });
+    }
 }

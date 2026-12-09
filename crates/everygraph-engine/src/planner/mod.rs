@@ -247,8 +247,35 @@ pub fn plan(
             plan = at(NonZeroUsize::new(t).unwrap_or(NonZeroUsize::MIN));
         }
     }
+    if plan.counting_bytes() > budget {
+        // The refused plan is the one on the threads the call would take, whatever
+        // refuses it, so that its figures do not depend on why it cannot run. A refusal
+        // for its budget names what that needs, and the smallest budget, on the fewest
+        // threads. At its checkpoint a run keeps its threads: the refused plan is the one
+        // it runs, and the budget for all the threads the call takes is the other way
+        // forward.
+        let on = |c: &Call| choose(c, graph, machine, request, budget, plan.threads);
+        let full = request.counted.as_ref().map_or(full, |c| at(c.all));
+        let counted = request.counted.is_some();
+        let refusal = match cannot_run(call, graph, if counted { &plan } else { &full }) {
+            Some(cannot) => document::unsupported(call, cannot),
+            None => document::refusal(&full, &plan, &on),
+        };
+        let shown = if counted { plan } else { full };
+        plan = Plan {
+            refusal: Some(refusal),
+            ..shown
+        };
+    } else if let Some(cannot) = cannot_run(call, graph, &plan) {
+        plan.refusal = Some(document::unsupported(call, cannot));
+    }
+    Ok(plan)
+}
+
+/// Why `plan` of `call` cannot run on `graph`, whatever its budget, if it cannot.
+fn cannot_run(call: &Call, graph: &GraphFacts, plan: &Plan) -> Option<CannotRun> {
     let builds_in = plan.supplies.inn == Some(Supply::Build);
-    let refusal = if let Some(refused) = run::unsupported(call, graph.directed) {
+    if let Some(refused) = run::unsupported(call, graph.directed) {
         Some(CannotRun::Declared(refused))
     } else if !cost::one_segment(graph, &plan.needs) {
         Some(CannotRun::Segmented)
@@ -272,28 +299,7 @@ pub fn plan(
         Some(CannotRun::NoBuiltWeights)
     } else {
         None
-    };
-    if let Some(refused) = refusal {
-        plan.refusal = Some(document::unsupported(call, refused));
-    } else if plan.counting_bytes() > budget {
-        // The refused plan is the one on the threads the call would take: its refusal
-        // names what that needs, and the smallest budget, on the fewest threads. At its
-        // checkpoint a run keeps its threads: the refused plan is the one it runs, and
-        // the budget for all the threads the call takes is the other way forward.
-        let on = |c: &Call| choose(c, graph, machine, request, budget, plan.threads);
-        let full = request.counted.as_ref().map_or(full, |c| at(c.all));
-        let refusal = document::refusal(&full, &plan, &on);
-        let shown = if request.counted.is_some() {
-            plan
-        } else {
-            full
-        };
-        plan = Plan {
-            refusal: Some(refusal),
-            ..shown
-        };
     }
-    Ok(plan)
 }
 
 /// The threads `call` takes when its plan fits: those forced, else as many as the graph

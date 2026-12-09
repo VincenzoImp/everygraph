@@ -85,13 +85,15 @@ pub struct MmapSource {
     start: u64,
     /// The length of the file when it was mapped.
     len: u64,
+    // Declared before the handles: a file without a name keeps its inode, which the
+    // claim names, until its last handle closes.
+    _claim: Claim,
     /// For reads outside the map; `None` for a whole-file map.
     file: Option<File>,
     /// A sealed spill file's count of bytes not yet on the drive, with its handle
     /// ([`ScratchFile::seal`](crate::ScratchFile::seal)). Declared after the map: the
     /// file's pages are not mapped any more when the count ends.
     _written: Option<Written>,
-    _claim: Claim,
 }
 
 impl MmapSource {
