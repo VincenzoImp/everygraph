@@ -120,6 +120,11 @@
  "f2-64-build-cells-for-every-validation-graph": 879,
  "f2-65-planner-on-32-bit": 880,
  "f2-66-freed-small-blocks-held": 916,
+ "f2-70-exposure-findings": 933,
+ "f2-71-planner-memory-findings": 934,
+ "f2-72-ingest-findings": 935,
+ "f2-73-io-findings": 936,
+ "f2-74-packages-findings": 937,
  "f2-98-pre-release": 450,
  "f2-99-close": 451,
  "f3-00-epic": 452,
@@ -391,10 +396,5 @@
  "x-scale-03-resumable-kernels": 727,
  "x-ui-00-epic": 502,
  "x-ui-01-pyodide-wheels": 503,
- "x-ui-02-coupling-matrix-icicle": 504,
- "f2-70-exposure-findings": 933,
- "f2-71-planner-memory-findings": 934,
- "f2-72-ingest-findings": 935,
- "f2-73-io-findings": 936,
- "f2-74-packages-findings": 937
+ "x-ui-02-coupling-matrix-icicle": 504
 }
