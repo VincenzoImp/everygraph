@@ -419,8 +419,9 @@ pub fn phrase(spec: &FactSpec, fact: Fact) -> Option<String> {
     Some(if n == 1 { one } else { many }.replace("{}", &text))
 }
 
-/// The detail of a phase line: the facts that have a phrase, in the order the entry
-/// declares them, joined by `dot`, as many as fit in [`PHASE_DETAIL`] columns.
+/// The detail of a phase line: the facts that [`phrase`] says, in the order the entry
+/// declares them, joined by `dot`; a fact that does not fit in [`PHASE_DETAIL`] columns
+/// is left out, and the next ones are said where they fit (`docs/ux-contract.md` § 4.1).
 pub fn phase_detail<'a>(
     facts: impl IntoIterator<Item = (&'a FactSpec, Fact)>,
     dot: &str,
@@ -429,7 +430,7 @@ pub fn phase_detail<'a>(
     for text in facts.into_iter().filter_map(|(f, v)| phrase(f, v)) {
         let dot = if out.is_empty() { "" } else { dot };
         if out.chars().count() + dot.chars().count() + text.chars().count() > PHASE_DETAIL {
-            break;
+            continue;
         }
         out.push_str(dot);
         out.push_str(&text);

@@ -7,8 +7,10 @@
 //! never prints smaller. Estimated counts keep three significant digits the same way.
 //! The source of truth is the printed text read back as an exact number, compared with
 //! the input in integers. The line of a finished phase fits 80 columns for every
-//! operation, and says every fact of a summary. The examples of the contract, dates, budgets as typed and the wrapping of
-//! text are tables of the contract's own cases.
+//! operation: a fact that does not fit is left out, and the next ones are said where
+//! they fit. A fact of a summary is said even without words of its own. The examples of
+//! the contract, dates, budgets as typed and the wrapping of text are tables of the
+//! contract's own cases.
 
 use everygraph_host::text::{
     age, count, counted, date, duration, figure, parse_size, phase_detail, phrase, printable,
@@ -283,28 +285,42 @@ fn the_phase_line_of_every_operation_fits_80_columns() {
 }
 
 /// A fact of a result's summary is said even without words of its own, as its name and
-/// value: the summary of communities reads as `docs/ux-contract.md` § 4.1 draws it, and a
-/// fact outside the summary with no words is not said.
+/// value: the summary of communities reads as `docs/ux-contract.md` § 4.1 draws it. Its
+/// phase line says each fact in turn that fits 32 columns, the modularity only beside
+/// a short count, the iterations where they still fit.
 #[test]
-fn the_summary_of_communities_says_its_modularity() {
+fn communities_say_their_modularity_and_what_fits_their_phase_line() {
     let listing = everygraph_engine::listing();
     let listed = listing
         .iter()
         .find(|l| l.entry.name == "communities")
         .unwrap();
-    let said: Vec<String> = listed
-        .facts
-        .iter()
-        .filter_map(|f| {
-            let value = match f.ty {
-                FactType::Count => Fact::Count(31_960),
-                FactType::Real => Fact::Real(0.6033),
-                FactType::Bool => Fact::Bool(true),
+    let facts = |communities, modularity, iterations| {
+        listed.facts.iter().map(move |f| {
+            let value = match f.name {
+                "communities" => Fact::Count(communities),
+                "modularity" => Fact::Real(modularity),
+                "iterations" => Fact::Count(iterations),
+                _ => Fact::Count(1),
             };
-            phrase(f, value).filter(|_| f.summary || f.phrase.is_none())
+            (f, value)
         })
+    };
+    let summary: Vec<String> = facts(31_960, 0.6033, 3)
+        .filter(|(f, _)| f.summary)
+        .filter_map(|(f, v)| phrase(f, v))
         .collect();
-    assert_eq!(said, ["31,960 communities", "modularity 0.603"]);
+    assert_eq!(summary, ["31,960 communities", "modularity 0.603"]);
+    for (communities, modularity, detail) in [
+        (31_960, 0.6033, "31,960 communities"),
+        (17, 0.835, "17 communities · 3 iterations"),
+        (5, 0.4, "5 communities · modularity 0.400"),
+    ] {
+        assert_eq!(
+            phase_detail(facts(communities, modularity, 3), " · "),
+            detail
+        );
+    }
 }
 
 /// The examples of `docs/ux-contract.md` § 2.6 and § 2.7, as printed.
