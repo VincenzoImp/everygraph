@@ -9,8 +9,7 @@
 //! a table of any length is printed or written in the memory of one batch.
 
 use std::cell::OnceCell;
-use std::collections::BTreeSet;
-use std::fmt::Write as _;
+use std::fmt;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -32,7 +31,7 @@ use crate::render::{Style, WIDTH, count};
 /// Rows per batch.
 const BATCH: usize = 1 << 14;
 /// Bytes reserved per row of a batch, beside the text of its identifiers: its values,
-/// and its text.
+/// and the cells of one row.
 const ROW_BYTES: u64 = 256;
 /// Rows shown on a terminal without `--top` (§ 5.3).
 pub(crate) const SHOWN: usize = 10;
@@ -137,7 +136,7 @@ impl<'a, S: ByteSource> Nodes<'a, S> {
         Ok(self.dictionary.key(NodeId::new(id))?.to_string())
     }
 
-    /// The identifiers of `ids`.
+    /// The identifiers of `ids`, in vectors of the length `ids` says it has.
     pub(crate) fn ids(
         &self,
         ids: impl Iterator<Item = Option<u32>>,
@@ -153,23 +152,32 @@ impl<'a, S: ByteSource> Nodes<'a, S> {
             Ok(u64::from_be_bytes(bytes))
         };
         Ok(match self.kind {
-            Kind::Unsigned => Ids::Unsigned(
-                ids.map(|id| id.map(&mut integer).transpose())
-                    .collect::<Result<_, _>>()?,
-            ),
-            Kind::Signed => Ids::Signed(
-                ids.map(|id| {
-                    id.map(|id| Ok((integer(id)? ^ SIGN).cast_signed()))
-                        .transpose()
-                })
-                .collect::<Result<_, DictionaryError>>()?,
-            ),
-            Kind::Text => Ids::Text(
-                ids.map(|id| id.map(|id| self.text(id)).transpose())
-                    .collect::<Result<_, _>>()?,
-            ),
+            Kind::Unsigned => Ids::Unsigned(each(ids, &mut integer)?),
+            Kind::Signed => Ids::Signed(each(ids, |id| Ok((integer(id)? ^ SIGN).cast_signed()))?),
+            Kind::Text => Ids::Text(each(ids, |id| self.text(id))?),
         })
     }
+
+    /// Bytes [`ids`](Self::ids) holds for `rows` rows at most.
+    pub(crate) fn ids_bytes(&self, rows: usize) -> Result<u64, DictionaryError> {
+        let row = match self.kind {
+            Kind::Text => size_of::<Option<String>>() + self.longest()?,
+            Kind::Unsigned | Kind::Signed => size_of::<Option<u64>>(),
+        };
+        Ok(rows as u64 * row as u64)
+    }
+}
+
+/// `f` of each id of `ids`, `None` where there is none.
+fn each<T>(
+    ids: impl Iterator<Item = Option<u32>>,
+    mut f: impl FnMut(u32) -> Result<T, DictionaryError>,
+) -> Result<Vec<Option<T>>, DictionaryError> {
+    let mut out = Vec::with_capacity(ids.size_hint().0);
+    for id in ids {
+        out.push(id.map(&mut f).transpose()?);
+    }
+    Ok(out)
 }
 
 /// The values of a column as a slice: one segment, which `run::run` and `run::stored`
@@ -213,17 +221,18 @@ impl Rows {
         }
     }
 
+    /// Row `i` of this order.
+    fn row(&self, i: usize) -> u32 {
+        match self {
+            Self::First(_) => u32::try_from(i),
+            Self::Chosen(r) => u32::try_from(r.rows[i]),
+        }
+        .expect("a node number")
+    }
+
     /// Rows `range` of this order.
     fn ids(&self, range: std::ops::Range<usize>) -> Vec<u32> {
-        match self {
-            Self::First(_) => (range.start..range.end)
-                .map(|i| u32::try_from(i).expect("a node number"))
-                .collect(),
-            Self::Chosen(r) => r.rows[range]
-                .iter()
-                .map(|&i| u32::try_from(i).expect("a node number"))
-                .collect(),
-        }
+        range.map(|i| self.row(i)).collect()
     }
 }
 
@@ -256,11 +265,13 @@ impl Shown<'_> {
         names
     }
 
-    /// The budget of one batch of rows.
+    /// The budget of the rows: of one batch, and for the `aligned` form also of the
+    /// values its decimals are chosen from.
     fn reserve<S: ByteSource>(
         &self,
         nodes: &Nodes<'_, S>,
         memory: &Memory,
+        aligned: bool,
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<Reservation, Failure> {
         let ids = 1 + self
@@ -273,7 +284,7 @@ impl Shown<'_> {
             .reserve(
                 "a batch of rows",
                 MemoryKind::Anonymous,
-                batch_bytes(self.rows.len(), text),
+                printing_bytes(self.rows.len(), text, aligned),
             )
             .map_err(|e| failure::memory("Printing the rows", self.limits, &e).on_existing_file())
     }
@@ -286,7 +297,7 @@ impl Shown<'_> {
         f: impl FnMut(&Batch) -> Result<(), Failure>,
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = self.reserve(nodes, memory, corrupt)?;
+        let _held = self.reserve(nodes, memory, false, corrupt)?;
         self.each_batch(nodes, f, corrupt)
     }
 
@@ -366,8 +377,7 @@ impl Shown<'_> {
 
     /// `head`, then the rows as the result document holds them, a JSON array written to
     /// `out` a row at a time: no more than a batch is held while they are written, and
-    /// nothing is written before its budget is reserved. A reader that closes the pipe
-    /// ends the rows quietly, as [`piped`](Self::piped) does.
+    /// nothing is written before its budget is reserved.
     pub(crate) fn json_rows<S: ByteSource>(
         &self,
         nodes: &Nodes<'_, S>,
@@ -375,21 +385,9 @@ impl Shown<'_> {
         (head, out): (&str, &mut impl Write),
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = self.reserve(nodes, memory, corrupt)?;
-        let mut closed = false;
-        let mut send = |out: &mut dyn Write, write: &dyn Fn(&mut dyn Write) -> io::Result<()>| {
-            if closed {
-                return Ok(());
-            }
-            match write(out) {
-                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
-                    closed = true;
-                    Ok(())
-                }
-                other => other.map_err(|e| failure::io("write", Path::new("standard output"), &e)),
-            }
-        };
-        send(out, &|out| write!(out, "{head}["))?;
+        let _held = self.reserve(nodes, memory, false, corrupt)?;
+        let mut out = Pipe::new(out);
+        out.send(|out| write!(out, "{head}["))?;
         let mut first = true;
         self.each_batch(
             nodes,
@@ -413,7 +411,7 @@ impl Shown<'_> {
                         row.push((batch.first + j as u64).into());
                     }
                     let comma = !std::mem::take(&mut first);
-                    send(out, &|out| {
+                    out.send(|out| {
                         if comma {
                             out.write_all(b",")?;
                         }
@@ -424,10 +422,10 @@ impl Shown<'_> {
             },
             corrupt,
         )?;
-        send(out, &|out| out.write_all(b"]"))
+        out.send(|out| out.write_all(b"]"))
     }
 
-    /// The tab-separated form, written to `out` a batch at a time: a header, then every
+    /// The tab-separated form, written to `out` a row at a time: a header, then every
     /// row shown, plain numbers (N-2).
     pub(crate) fn piped<S: ByteSource>(
         &self,
@@ -436,112 +434,153 @@ impl Shown<'_> {
         out: &mut impl Write,
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        // A reader that closes the pipe asked for no more rows: the end is quiet
-        // (`design/DECISIONS.md`, "A closed pipe").
-        let mut closed = false;
-        let send = |out: &mut dyn Write, bytes: &[u8], closed: &mut bool| match out
-            .write_all(bytes)
-            .and_then(|()| out.flush())
-        {
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
-                *closed = true;
-                Ok(())
-            }
-            other => other.map_err(|e| failure::io("write", Path::new("standard output"), &e)),
-        };
-        let header = format!("{}\n", self.names().join("\t"));
-        send(out, header.as_bytes(), &mut closed)?;
-        let mut text = String::new();
+        let mut out = Pipe::new(out);
+        let header = self.names().join("\t");
+        out.send(|out| {
+            writeln!(out, "{header}")?;
+            out.flush()
+        })?;
         self.batches(
             nodes,
             memory,
             |batch| {
-                if closed {
+                if out.closed {
                     return Ok(());
                 }
-                text.clear();
                 for j in 0..batch.ids.len() {
-                    for (k, cell) in self.cells(batch, j, None).iter().enumerate() {
-                        if k > 0 {
-                            text.push('\t');
+                    let cells = self.cells(batch, j, None);
+                    out.send(|out| {
+                        for (k, cell) in cells.iter().enumerate() {
+                            if k > 0 {
+                                out.write_all(b"\t")?;
+                            }
+                            escape(cell, out)?;
                         }
-                        escape(cell, &mut text);
-                    }
-                    text.push('\n');
+                        out.write_all(b"\n")
+                    })?;
                 }
-                send(out, text.as_bytes(), &mut closed)
+                out.send(Write::flush)
             },
             corrupt,
         )
     }
 
-    /// The terminal form: aligned with spaces, a dim header, numbers with separators,
-    /// as many decimals as tell the values shown apart (at least three significant
-    /// digits of the smallest), identifiers shortened in the middle only past 80
-    /// columns (W-4).
+    /// `head`, then the terminal form: aligned with spaces, a dim header, numbers with
+    /// separators, as many decimals as tell the values shown apart (at least three
+    /// significant digits of the smallest), identifiers shortened in the middle only
+    /// past 80 columns (W-4). The rows are read twice, a batch at a time: for the width
+    /// of each column, then to be written to `out`.
     pub(crate) fn aligned<S: ByteSource>(
         &self,
         nodes: &Nodes<'_, S>,
         memory: &Memory,
-        style: Style,
+        (style, head): (Style, &str),
+        out: &mut impl Write,
         corrupt: &dyn Fn(DictionaryError) -> Failure,
-    ) -> Result<String, Failure> {
-        let ids = self.rows.ids(0..self.rows.len());
+    ) -> Result<(), Failure> {
+        let _held = self.reserve(nodes, memory, true, corrupt)?;
         let decimals: Vec<usize> = self
             .table
             .columns()
-            .map(|(_, c, v)| decimals(v, c, &ids))
+            .map(|(_, c, v)| decimals(v, c, &self.rows))
             .collect();
-        let mut cells = Vec::new();
-        self.batches(
+        let header: Vec<String> = self.names().into_iter().map(str::to_owned).collect();
+        let mut widths: Vec<usize> = header.iter().map(String::len).collect();
+        self.each_batch(
             nodes,
-            memory,
             |batch| {
-                cells.extend((0..batch.ids.len()).map(|j| self.cells(batch, j, Some(&decimals))));
+                for j in 0..batch.ids.len() {
+                    let cells = self.cells(batch, j, Some(&decimals));
+                    for (width, cell) in widths.iter_mut().zip(&cells) {
+                        *width = (*width).max(cell.chars().count());
+                    }
+                }
                 Ok(())
             },
             corrupt,
         )?;
-        let names = self.names();
-        let width = |cells: &[Vec<String>], k: usize| {
-            cells
-                .iter()
-                .map(|r| r[k].chars().count())
-                .chain([names[k].len()])
-                .max()
-                .unwrap_or(0)
-        };
-        let mut widths: Vec<usize> = (0..names.len()).map(|k| width(&cells, k)).collect();
         let total: usize = widths.iter().sum::<usize>() + 3 * (widths.len() - 1);
-        if total > WIDTH {
-            let room = widths[0].saturating_sub(total - WIDTH).max(11);
-            for row in &mut cells {
-                row[0] = shorten(&row[0], room, style);
-            }
-            widths[0] = width(&cells, 0);
+        let room = (total > WIDTH).then(|| widths[0].saturating_sub(total - WIDTH).max(11));
+        if let Some(room) = room {
+            widths[0] = widths[0].min(room);
         }
-        let line = |row: &[String]| {
-            let mut l = format!("{:<w$}", row[0], w = widths[0]);
-            for (k, cell) in row.iter().enumerate().skip(1) {
-                let _ = write!(l, "   {cell:>w$}", w = widths[k]);
-            }
-            l
-        };
-        let header: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
-        let mut out = format!("{}\n", style.dim(&line(&header)));
-        for row in &cells {
-            out.push_str(&line(row));
-            out.push('\n');
-        }
-        Ok(out)
+        let mut out = Pipe::new(out);
+        let header = style.dim(&Line(&header, &widths).to_string());
+        out.send(|out| writeln!(out, "{head}{header}"))?;
+        self.each_batch(
+            nodes,
+            |batch| {
+                for j in 0..batch.ids.len() {
+                    let mut row = self.cells(batch, j, Some(&decimals));
+                    if let Some(room) = room {
+                        row[0] = shorten(&row[0], room, style);
+                    }
+                    out.send(|out| writeln!(out, "{}", Line(&row, &widths)))?;
+                }
+                Ok(())
+            },
+            corrupt,
+        )?;
+        out.send(Write::flush)
     }
 }
 
-/// Bytes a batch of `rows` rows at most holds, whose identifiers take `text` bytes of
-/// text a row: [`ROW_BYTES`] a row, and the identifiers' text twice, as identifiers and
-/// as the text printed.
-fn batch_bytes(rows: usize, text: usize) -> u64 {
-    rows.min(BATCH) as u64 * (ROW_BYTES + 2 * text as u64)
+/// A row of the terminal form, its cells padded to their columns' widths: the first on
+/// the left, the others on the right.
+struct Line<'a>(&'a [String], &'a [usize]);
+
+impl fmt::Display for Line<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(row, widths) = *self;
+        write!(f, "{:<w$}", row[0], w = widths[0])?;
+        for (cell, w) in row.iter().zip(widths).skip(1) {
+            write!(f, "   {cell:>w$}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Standard output as rows are written to it. A reader that closes the pipe asked for
+/// no more rows: the rest is dropped and the end is quiet (`design/DECISIONS.md`, "A
+/// closed pipe").
+struct Pipe<'w, W> {
+    out: &'w mut W,
+    closed: bool,
+}
+
+impl<'w, W: Write> Pipe<'w, W> {
+    fn new(out: &'w mut W) -> Self {
+        Self { out, closed: false }
+    }
+
+    /// Writes with `write`, unless the reader closed the pipe.
+    fn send(&mut self, write: impl FnOnce(&mut W) -> io::Result<()>) -> Result<(), Failure> {
+        if self.closed {
+            return Ok(());
+        }
+        match write(self.out) {
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+                self.closed = true;
+                Ok(())
+            }
+            other => other.map_err(|e| failure::io("write", Path::new("standard output"), &e)),
+        }
+    }
+}
+
+/// Bytes the rows hold while they are printed, `rows` of them shown, whose identifiers
+/// take `text` bytes of text a row: a batch, with [`ROW_BYTES`] and the identifiers'
+/// text a row, and one row's identifiers again as its cells; for the `aligned` form,
+/// at least the values of a column of every row shown ([`decimals`]), held before the
+/// batches.
+fn printing_bytes(rows: usize, text: usize, aligned: bool) -> u64 {
+    let text = text as u64;
+    let batch = rows.min(BATCH) as u64 * (ROW_BYTES + text) + text;
+    if aligned {
+        batch.max(rows as u64 * size_of::<f64>() as u64)
+    } else {
+        batch
+    }
 }
 
 /// The file type of a result column `spec`; `None` for one a file cannot take yet.
@@ -558,10 +597,11 @@ fn file_type<S: ByteSource>(spec: &ColumnSpec, nodes: &Nodes<'_, S>) -> Option<T
 }
 
 /// Bytes the rows of the result of `call` on a graph of `rows` nodes, `directed` or not,
-/// hold while `shown` of them are printed or written to `out`: a batch of those, with
-/// its identifiers' text; for `out`, a bound of its file's writer (`write_result`), as
-/// the call declares its columns; and with `ranked` the order of every row that
-/// `Table::top` sorts. A name of no format is refused before the plan.
+/// hold while `shown` of them are printed, `aligned` for a terminal or not, or written to
+/// `out`: a batch of those, with its identifiers' text ([`printing_bytes`]); for `out`, a
+/// bound of its file's writer (`write_result`), as the call declares its columns; and
+/// with `ranked` the order of every row that `Table::top` sorts. A name of no format is
+/// refused before the plan.
 ///
 /// # Errors
 ///
@@ -570,7 +610,7 @@ pub(crate) fn rows_bytes<S: ByteSource>(
     nodes: &Nodes<'_, S>,
     call: &Call,
     (rows, directed): (usize, bool),
-    (shown, ranked): (usize, bool),
+    (shown, ranked, aligned): (usize, bool, bool),
     out: Option<&Path>,
 ) -> Result<u64, DictionaryError> {
     let longest = nodes.longest()?;
@@ -589,7 +629,7 @@ pub(crate) fn rows_bytes<S: ByteSource>(
             let writer = out.and_then(Format::of).map_or(0, |format| {
                 format.bound(&columns, rows as u64, BATCH, longest)
             });
-            batch_bytes(shown, ids * longest) + writer
+            printing_bytes(shown, ids * longest, aligned) + writer
         })
         .max()
         .unwrap_or(0);
@@ -597,14 +637,19 @@ pub(crate) fn rows_bytes<S: ByteSource>(
     Ok(batch + order)
 }
 
-/// The decimals of a floating-point column among `ids`: three significant digits of
-/// the smallest non-zero value, and more while two different values would print alike.
-fn decimals(valid: Option<&Validity>, column: &Column, ids: &[u32]) -> usize {
-    let values: Vec<f64> = ids
-        .iter()
-        .filter_map(|&id| number(valid, column, id as usize))
-        .filter(|x| x.is_finite())
-        .collect();
+/// The decimals of a floating-point column among the rows `rows` shows, 0 for another
+/// column: three significant digits of the smallest non-zero value, and more while two
+/// different values would print alike. Holds the values, 8 bytes a row.
+fn decimals(valid: Option<&Validity>, column: &Column, rows: &Rows) -> usize {
+    if !matches!(column, Column::F32(_) | Column::F64(_)) {
+        return 0;
+    }
+    let mut values = Vec::with_capacity(rows.len());
+    values.extend(
+        (0..rows.len())
+            .filter_map(|i| number(valid, column, rows.row(i) as usize))
+            .filter(|x| x.is_finite()),
+    );
     let mut smallest = values
         .iter()
         .filter(|x| **x != 0.0)
@@ -618,15 +663,15 @@ fn decimals(valid: Option<&Validity>, column: &Column, ids: &[u32]) -> usize {
         smallest *= 10.0;
         digits += 1;
     }
-    let distinct: BTreeSet<u64> = values.iter().map(|x| x.to_bits()).collect();
-    while digits < 17
-        && values
-            .iter()
-            .map(|x| format!("{x:.digits$}"))
-            .collect::<BTreeSet<_>>()
-            .len()
-            < distinct.len()
-    {
+    // Rounding keeps the order, so values that print alike are neighbours in order.
+    values.sort_unstable_by(f64::total_cmp);
+    values.dedup_by_key(|x| x.to_bits());
+    let alike = |digits: usize| {
+        values
+            .windows(2)
+            .any(|w| format!("{:.digits$}", w[0]) == format!("{:.digits$}", w[1]))
+    };
+    while digits < 17 && alike(digits) {
         digits += 1;
     }
     digits
@@ -802,31 +847,188 @@ impl Drop for Partial {
     }
 }
 
-/// Appends `value` to `out` with a tab, a newline, a carriage return and a backslash
+/// Writes `value` to `out` with a tab, a newline, a carriage return and a backslash
 /// written `\t`, `\n`, `\r` and `\\`, as PostgreSQL's text `COPY` does
 /// (`docs/api-sketch.md` § 5.3).
-fn escape(value: &str, out: &mut String) {
-    for c in value.chars() {
-        match c {
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\\' => out.push_str("\\\\"),
-            c => out.push(c),
-        }
+fn escape(value: &str, out: &mut impl Write) -> io::Result<()> {
+    let bytes = value.as_bytes();
+    let mut start = 0;
+    for (i, b) in bytes.iter().enumerate() {
+        let escaped: &[u8] = match b {
+            b'\t' => b"\\t",
+            b'\n' => b"\\n",
+            b'\r' => b"\\r",
+            b'\\' => b"\\\\",
+            _ => continue,
+        };
+        out.write_all(&bytes[start..i])?;
+        out.write_all(escaped)?;
+        start = i + 1;
     }
+    out.write_all(&bytes[start..])
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::ffi::OsString;
+
     use super::*;
+    use crate::args::{self, Command};
+
+    /// What a call may allocate beyond its ledger without a defect: the counted
+    /// allocator's resolution, [`LARGE_BLOCK`](everygraph_io::LARGE_BLOCK) bytes on each
+    /// thread that allocated (the test's, and those an ingest on one thread leaves).
+    pub(crate) const RESOLUTION: u64 = 4 * everygraph_io::LARGE_BLOCK as u64;
+
+    /// Identifier `i` of 4,000 bytes: "n", then digits and backslashes, which the
+    /// tab-separated form escapes to two bytes each.
+    pub(crate) fn long(i: usize) -> String {
+        format!("n{i:0>5}{}", "\\".repeat(3_994))
+    }
+
+    /// The graph of a cycle of `n` nodes named `id(0)`, `id(1)`, …, undirected, ingested
+    /// on one thread from `dir/name.txt` into `dir/name.eg`; returns its path.
+    pub(crate) fn cycle(dir: &Path, name: &str, n: usize, id: fn(usize) -> String) -> PathBuf {
+        let text: String = (0..n)
+            .map(|i| format!("{} {}\n", id(i), id((i + 1) % n)))
+            .collect();
+        let path = dir.join(format!("{name}.txt"));
+        std::fs::write(&path, text).unwrap();
+        let path = path.display().to_string();
+        let line: Vec<OsString> = ["ingest", &path, "--undirected", "--threads", "1"]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        let Ok(Ok(Command::Ingest(ingest))) = args::parse(&line) else {
+            panic!("not an ingest");
+        };
+        assert_eq!(crate::ingest::main(&ingest), 0);
+        dir.join(format!("{name}.eg"))
+    }
 
     #[test]
     fn decimals_tell_the_values_shown_apart() {
         let memory = Memory::unlimited();
         let values = [0.123_456_7, 0.123_456_8, 0.5];
         let v = NodeArray::try_from_fn(&memory, "t", 3, |i| values[i]).unwrap();
-        assert_eq!(decimals(None, &Column::F64(v), &[0, 1, 2]), 7);
+        assert_eq!(decimals(None, &Column::F64(v), &Rows::First(3)), 7);
+        // Repeated values print alike, and a negative zero apart from zero.
+        let values = [1.0, 1.0004, 1.0, -0.0, 0.0];
+        let v = NodeArray::try_from_fn(&memory, "t", 5, |i| values[i]).unwrap();
+        assert_eq!(decimals(None, &Column::F64(v), &Rows::First(5)), 4);
+    }
+
+    /// Each form of a result's rows, in a budget of what the plan counts for them
+    /// (`rows_bytes`), allocates no more beyond its ledger than the counted allocator's
+    /// resolution, in graph order and ranked: identifiers of 4,000 bytes, which the
+    /// piped form escapes to twice their text; and 2^20 rows, more on a terminal than a
+    /// batch, whose values of a column take more than a batch's reservation.
+    #[test]
+    fn the_rows_hold_no_more_than_their_plan_counts() {
+        use everygraph_core::{Budget, untracked};
+        use everygraph_kernels::operation::Value as Arg;
+        use everygraph_kernels::result::Output;
+
+        let dir = std::env::temp_dir().join(format!("everygraph-table-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let graphs = [
+            ("long", 2_000_u32, long as fn(usize) -> String),
+            ("integers", 1 << 20, |i: usize| i.to_string()),
+        ];
+        let style = Style {
+            unicode: true,
+            colour: false,
+            terminal: true,
+            piped: false,
+        };
+        let corrupt = |e: DictionaryError| failure::internal(&e.to_string());
+        let opened = Memory::unlimited();
+        for (name, n, id) in graphs {
+            let path = cycle(&dir, name, n as usize, id);
+            let graph = crate::graph::open(&path, &opened, (u64::MAX, None)).unwrap();
+            let nodes = Nodes::new(graph.dictionary(&opened).unwrap());
+            let calls = [
+                everygraph_engine::call("pagerank", []).unwrap(),
+                everygraph_engine::call("bfs", [("source", Arg::Node(0))]).unwrap(),
+            ];
+            for call in &calls {
+                let schema = call.result(Shape {
+                    directed: false,
+                    in_lists: false,
+                });
+                let columns = schema
+                    .columns
+                    .iter()
+                    .map(|spec| {
+                        let column = match spec.ty {
+                            ResultColumnType::Node => Column::Node(
+                                NodeArray::try_from_fn(&opened, "t", n as usize, |i| {
+                                    (u32::try_from(i).unwrap() * 7 + 1) % n
+                                })
+                                .unwrap(),
+                            ),
+                            ResultColumnType::U32 => Column::U32(
+                                NodeArray::try_from_fn(&opened, "t", n as usize, |i| {
+                                    u32::try_from(i).unwrap()
+                                })
+                                .unwrap(),
+                            ),
+                            ResultColumnType::F64 => Column::F64(
+                                NodeArray::try_from_fn(&opened, "t", n as usize, |i| {
+                                    1.0 / (i + 1) as f64
+                                })
+                                .unwrap(),
+                            ),
+                            other => panic!("a column of {other:?}"),
+                        };
+                        (spec.name, column)
+                    })
+                    .collect();
+                let table = Table::new(schema, Output::columns(columns), n).unwrap();
+                for (form, aligned) in [("aligned", true), ("piped", false), ("json", false)] {
+                    for ranked in [false, true] {
+                        let what = format!("{name} {:?} {form} ranked: {ranked}", call.name());
+                        let counted = rows_bytes(
+                            &nodes,
+                            call,
+                            (n as usize, false),
+                            (n as usize, ranked, aligned),
+                            None,
+                        )
+                        .unwrap();
+                        let budget = std::sync::Arc::new(Budget::new(counted));
+                        let memory = Memory::from(std::sync::Arc::clone(&budget));
+                        let by = table.columns().len() - 1 - usize::from(call.name() == "bfs");
+                        let rows = if ranked {
+                            Rows::Chosen(table.top(by, n as usize, &memory).unwrap())
+                        } else {
+                            Rows::First(n as usize)
+                        };
+                        let shown = Shown {
+                            table: &table,
+                            rows,
+                            ranked,
+                            limits: (counted, None),
+                        };
+                        let measure = untracked::Measure::start();
+                        let out = &mut io::sink();
+                        match form {
+                            "aligned" => shown.aligned(&nodes, &memory, (style, ""), out, &corrupt),
+                            "piped" => shown.piped(&nodes, &memory, out, &corrupt),
+                            _ => shown.json_rows(&nodes, &memory, ("", out), &corrupt),
+                        }
+                        .unwrap_or_else(|f| panic!("{what}: {}", f.document()));
+                        let beyond = measure.peak().unwrap();
+                        assert!(
+                            beyond <= RESOLUTION,
+                            "{what}: {beyond} bytes beyond the ledger"
+                        );
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
