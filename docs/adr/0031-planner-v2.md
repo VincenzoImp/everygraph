@@ -37,7 +37,10 @@
   (Decision, "The reserve"; step 2). The same day, by its slice of the index's term: a
   direct stream counts no index of the data part, and where no plan fits on the fewest
   threads a stream reads direct when its budget does not hold the stream that reads
-  through the page cache (the same places).
+  through the page cache (the same places). The same day, by
+  `f2-66-freed-small-blocks-held`: the allocator serves the blocks from a page up to
+  128 KiB from slabs of its own, whose freed pages go back to the system (Decision,
+  "Allocators"; Evidence).
 
 ## Context
 
@@ -257,14 +260,20 @@ documents, nothing run):
   line and the Python module have one global allocator, `everygraph_io::Heap`, declared
   in each artifact; it sets no process-wide option (no `mallopt`), so the Python module
   changes nothing in its host. A block of 128 KiB or more is mapped on its own, as the
-  page backend's blocks are, and unmapped when it is freed; a smaller block comes from
-  the system allocator. The allocator counts the bytes it holds: mapped blocks exactly,
-  smaller ones per thread, added to the total when a thread's count moves by 128 KiB
-  (as Polars and ClickHouse count theirs). The most bytes it held beyond the ledger is a
+  page backend's blocks are, and unmapped when it is freed. On Unix a block from a page
+  up to that size is a slot of a slab of 2 MiB that the allocator maps: a freed slot is
+  free for every thread, and the pages of freed slots go back to the system once they
+  pass 2 MiB, the oldest first (jemalloc and mimalloc give freed pages back by time;
+  here by bytes, so that the bound needs no clock). A smaller block comes from the
+  system allocator. The allocator counts the bytes it holds: mapped blocks and slots
+  exactly, the system allocator's per thread, added to the total when a thread's count
+  moves by 128 KiB (as Polars and ClickHouse count theirs). The most bytes it held beyond the ledger is a
   fact of each run (`untracked_peak_bytes`), net of bytes reserved and not allocated,
-  and the no-OOM suite checks it against the reserve. In the command line no large block
-  reaches the system allocator, so glibc's thresholds never move; in Python the host's
-  own frees can still move them, and the reserve covers what glibc then keeps.
+  and the no-OOM suite checks it against the reserve. In the command line no block of a
+  page or more reaches the system allocator, so glibc's thresholds never move and its
+  heaps hold only blocks below a page; in Python the host's own frees can still move
+  the thresholds. The reserve covers what the system allocator keeps of blocks below
+  a page.
 - **Written pages.** Bytes written to a file and not yet on the drive are memory the
   process holds: on Linux they are charged to its cgroup, and the kernel cannot drop
   them until the drive has them. On a drive slower than the writes they filled 61 MB
@@ -482,6 +491,18 @@ removes that loss.
   counts per thread the same way. The engine's own large blocks were already mapped,
   so the system allocator serves only small blocks, and in the command line its
   thresholds never move.
+- The blocks from a page up (`f2-66-freed-small-blocks-held`; exploratory, a loaded
+  host; `docs/FINDINGS.md`, "Memory and native I/O", holds the runs). The build of
+  dblp-author-paper on 8 threads held 39 to 57 MB of anonymous memory beyond its
+  ledger's peak, in buffers of 16 to 32 KiB that its threads had freed, and was killed
+  at its smallest budget. No setting of glibc removed it (its per-thread cache off, one
+  arena, or both: 22 to 41 MB). Under the same allocator, jemalloc with no decay time
+  left 4 MB or less and was killed with its default decay; mimalloc left 31 MB with no
+  purge delay and 100 MB with its default. The slabs left none, with no detectable
+  change of the processor time, and the build ran at its smallest budget under a limit
+  equal to it. A bundled jemalloc was not taken: it is a C library with a build of its
+  own on each platform, and its per-thread caches would be outside the allocator's
+  count.
 
 - The default budget in production systems (their documentation, read 2026-12-05,
   nothing run): DuckDB's `memory_limit` is 80% of the physical memory, or of the cgroup

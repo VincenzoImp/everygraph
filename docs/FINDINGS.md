@@ -2342,6 +2342,25 @@ cites this section where a choice rests on one of them.
   glibc's thread heaps and was killed at a budget it fits (PR #576). Hence `Heap`, the
   global allocator of the command line and of the Python module, which maps large blocks
   as `PAGES` does.
+- **Freed blocks of a page to 128 KiB stayed in glibc's thread heaps.** The build of
+  dblp-author-paper (`--ids string`, a budget of 348,586,183 bytes, 8 threads, alone
+  under a limit of 500 MB): the anonymous peak passed the ledger's peak by 39.2 to
+  57.1 MB (5 runs), by 21.5 MB with glibc's per-thread cache off, 37.3 MB with one
+  arena, 41.1 MB with both. With glibc's mmap threshold at 65,536 and 32,768 bytes it
+  passed it by 36.9 and 45.7 MB, and at 16,384 and 4,096 it stayed 25.6 and 18.4 MB
+  below, at 1.4 to 1.8 times the processor time: the blocks are buffers of 16 to
+  32 KiB. With jemalloc 5.3 in place of glibc below 128 KiB: killed with its default
+  decay, 3.7 MB above and 3.2 MB below with `dirty_decay_ms:0,muzzy_decay_ms:0`;
+  with mimalloc 3: 100.3 MB, and 31.4 MB with `MIMALLOC_PURGE_DELAY=0`. With the slabs
+  of `Heap` it stayed 0.6 to 5.6 MB below (3 runs), at 1.05, 0.89 and 1.04 of the
+  processor time of glibc in three pairs, which is no detectable change on a loaded
+  host. Under a limit equal to the budget, glibc's build was killed and the slabs'
+  build ran (anonymous peak 312.2 MB), and one byte below it was refused. On 1 thread
+  the anonymous peak was 255.0 and 257.7 MB with the slabs against 317.4 and 319.9 MB.
+  The test of `tests/heap.rs` (buffers of 16 to 64 KiB freed below small blocks that
+  live on, then as many bytes in one block): 29.6, 59.0, 118.0, 236.0 and 473.0 MB
+  beyond the ledger's peak at 1, 2, 4, 8 and 16 threads with glibc, and at most 0.8 MB
+  with the slabs (PR of `f2-66-freed-small-blocks-held`).
 - **`Heap` is not inlined.** Inlined at every allocation site, it made the Python
   extension 2.0 MB larger than the system allocator; called, 0.2 MB (stripped, PR #582).
 - **The reserve.** The terms of `everygraph_core::reserve` and the validation matrix runs
