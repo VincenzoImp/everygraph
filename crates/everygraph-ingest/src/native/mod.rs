@@ -16,11 +16,12 @@ pub use job::{
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-use everygraph_core::{ByteSource, Memory, MemorySource};
+use everygraph_core::{AccessHint, ByteSource, Memory, MemorySource, ReadError};
 use everygraph_format::container::{Container, Input, Provenance};
 use everygraph_io::{FileSource, MmapSource, ScratchFile, now_ns};
 
@@ -85,7 +86,7 @@ impl Drop for JobScratch {
 }
 
 impl Scratch for JobScratch {
-    type Source = MmapSource;
+    type Source = ReadBack;
     type Writer = ScratchFile;
 
     /// A run stopped between making a file and unlinking it leaves the file behind under
@@ -113,9 +114,57 @@ impl Scratch for JobScratch {
         }
     }
 
+    fn seal(&self, file: ScratchFile) -> io::Result<ReadBack> {
+        Ok(ReadBack::Stream(FileSource::from_file(file.into_file()?)?))
+    }
+
     /// Maps the file: it is never written again (the map's invariant, `MmapSource`).
-    fn seal(&self, file: ScratchFile) -> io::Result<MmapSource> {
-        file.seal()
+    fn seal_lookups(&self, file: ScratchFile) -> io::Result<ReadBack> {
+        file.seal().map(ReadBack::Mapped)
+    }
+}
+
+/// A file of a build read back. A file read front to back is read by positional reads,
+/// which hold no page table. A file whose records are looked up in any order (a section
+/// of the identifier dictionary) is mapped, so that a lookup is not a system call; the
+/// page tables of a map stay until it is dropped, 1/511 of the bytes read through it
+/// (`everygraph_core::reserve`).
+#[derive(Debug)]
+pub enum ReadBack {
+    /// Positional reads through the page cache.
+    Stream(FileSource),
+    /// The whole file, mapped.
+    Mapped(MmapSource),
+}
+
+impl ReadBack {
+    fn source(&self) -> &dyn ByteSource {
+        match self {
+            Self::Stream(file) => file,
+            Self::Mapped(map) => map,
+        }
+    }
+}
+
+impl ByteSource for ReadBack {
+    fn len(&self) -> u64 {
+        self.source().len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.source().read_at(offset, buf)
+    }
+
+    fn as_slice(&self) -> Option<&[u8]> {
+        self.source().as_slice()
+    }
+
+    fn slice(&self, range: Range<u64>) -> Option<&[u8]> {
+        self.source().slice(range)
+    }
+
+    fn advise(&self, range: Range<u64>, hint: AccessHint) {
+        self.source().advise(range, hint);
     }
 }
 

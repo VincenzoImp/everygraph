@@ -7,7 +7,9 @@ use std::io::{self, Write as _};
 use std::path::Path;
 
 use everygraph_core::{ByteSink, ByteSource};
-use everygraph_io::{FileSink, MmapSource};
+use everygraph_io::{FileSink, FileSource, MmapSource};
+
+use crate::native::ReadBack;
 
 /// The file operations of a job's directory: [`Disk`], or in a test a store that fails
 /// or that models what a crash keeps.
@@ -46,12 +48,22 @@ pub trait Store: Sync {
     /// The file cannot be made.
     fn create(&self, path: &Path) -> io::Result<Self::File>;
 
-    /// Opens `path` to read.
+    /// Opens `path` to read it front to back.
     ///
     /// # Errors
     ///
     /// The file cannot be opened.
     fn open(&self, path: &Path) -> io::Result<Self::Source>;
+
+    /// Opens `path` to look its records up in any order: a kept section of the
+    /// identifier dictionary.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    fn open_lookups(&self, path: &Path) -> io::Result<Self::Source> {
+        self.open(path)
+    }
 
     /// Renames `from` over `to` and syncs the directory of `to`
     /// ([`everygraph_io::persist`]).
@@ -89,7 +101,7 @@ pub struct Disk;
 
 impl Store for Disk {
     type File = FileSink;
-    type Source = MmapSource;
+    type Source = ReadBack;
     type Lock = File;
 
     /// Private to the user on Unix (0700).
@@ -155,8 +167,12 @@ impl Store for Disk {
         FileSink::create(path)
     }
 
-    fn open(&self, path: &Path) -> io::Result<MmapSource> {
-        MmapSource::open(path)
+    fn open(&self, path: &Path) -> io::Result<ReadBack> {
+        FileSource::open(path).map(ReadBack::Stream)
+    }
+
+    fn open_lookups(&self, path: &Path) -> io::Result<ReadBack> {
+        MmapSource::open(path).map(ReadBack::Mapped)
     }
 
     fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {

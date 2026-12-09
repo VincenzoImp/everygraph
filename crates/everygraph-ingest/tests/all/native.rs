@@ -84,6 +84,57 @@ fn the_plain_copy_of_a_compressed_input_holds_its_rows() {
     assert_eq!(rows, 4_000);
 }
 
+/// A job maps only the files whose records it looks up in any order, the sections of its
+/// identifier dictionary: a file it reads front to back holds no map, and so no page
+/// table (ADR 0035, decision 4). The source of truth is the map: only a mapped source
+/// hands out its bytes (`ByteSource::as_slice`).
+#[cfg(unix)]
+#[test]
+fn a_job_maps_only_the_sections_of_its_dictionary() {
+    use std::io::Write as _;
+
+    use everygraph_core::{Budget, ByteSource as _};
+    use everygraph_ingest::ids::{self, IdColumnType, build_dictionary};
+
+    use crate::support::dictionary::{Synthetic, hex};
+
+    let dir = dir("read-back");
+    let scratch = JobScratch::create(dir.path(), "read-back").expect("a scratch directory");
+    let spilled = || {
+        let mut file = scratch.create("spill").expect("a spill file");
+        file.write_all(b"spilled").expect("written");
+        file
+    };
+    let stream = scratch.seal(spilled()).expect("sealed");
+    assert_eq!(stream.as_slice(), None);
+    let mut read = [0; 7];
+    stream.read_at(0, &mut read).expect("read back");
+    assert_eq!(&read, b"spilled");
+    let table = scratch.seal_lookups(spilled()).expect("sealed");
+    assert_eq!(table.as_slice(), Some(&b"spilled"[..]));
+
+    let kept = dir.path().join("kept");
+    std::fs::write(&kept, b"kept").expect("a kept file");
+    assert_eq!(Disk.open(&kept).expect("opened").as_slice(), None);
+    let section = Disk.open_lookups(&kept).expect("opened");
+    assert_eq!(section.as_slice(), Some(&b"kept"[..]));
+
+    let keys = Synthetic {
+        column: IdColumnType::Utf8,
+        n: 1_000,
+        stream: 1_500,
+        make: hex,
+    };
+    let ledger = Budget::new(64 << 20);
+    let built = build_dictionary(&keys, &ids::BuildOptions::default(), &ledger, &scratch)
+        .expect("a dictionary");
+    let mut sections = built.dictionary.sections().peekable();
+    assert!(sections.peek().is_some());
+    for (name, section) in sections {
+        assert!(section.as_slice().is_some(), "{name} is not mapped");
+    }
+}
+
 /// A killed run can leave a scratch file under the first name the next run makes
 /// (`a_killed_ingest_leaves_no_damaged_graph` once failed so).
 #[test]

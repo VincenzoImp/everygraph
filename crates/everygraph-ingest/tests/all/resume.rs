@@ -791,7 +791,7 @@ impl everygraph_core::ByteSink for Filling {
 
 impl Store for FullDisk {
     type File = Filling;
-    type Source = everygraph_io::MmapSource;
+    type Source = everygraph_ingest::native::ReadBack;
     type Lock = std::fs::File;
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
@@ -813,6 +813,10 @@ impl Store for FullDisk {
 
     fn open(&self, path: &Path) -> io::Result<Self::Source> {
         Quick.open(path)
+    }
+
+    fn open_lookups(&self, path: &Path) -> io::Result<Self::Source> {
+        Quick.open_lookups(path)
     }
 
     fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -945,7 +949,7 @@ struct Foreign;
 
 impl Store for Foreign {
     type File = Unsynced;
-    type Source = everygraph_io::MmapSource;
+    type Source = everygraph_ingest::native::ReadBack;
     type Lock = std::fs::File;
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
@@ -966,6 +970,10 @@ impl Store for Foreign {
 
     fn open(&self, path: &Path) -> io::Result<Self::Source> {
         Quick.open(path)
+    }
+
+    fn open_lookups(&self, path: &Path) -> io::Result<Self::Source> {
+        Quick.open_lookups(path)
     }
 
     fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {

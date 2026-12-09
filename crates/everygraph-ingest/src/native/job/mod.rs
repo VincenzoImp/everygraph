@@ -756,17 +756,18 @@ impl<F: Store> Job<F> {
                 .ok_or(WriteError::Build(BuildError::InputChanged))?;
             (done.files.clone(), done.detail.clone())
         };
-        let open = |name: &str| {
-            files
-                .iter()
-                .any(|f| f.name == name)
-                .then(|| self.store.open(&self.dir.join(name)).ok())
+        let kept = |name: &str| files.iter().any(|f| f.name == name);
+        let section = |name: &str| {
+            kept(name)
+                .then(|| self.store.open_lookups(&self.dir.join(name)).ok())
                 .flatten()
         };
-        let dictionary =
-            Dictionary::open(memory.accountant(), open).map_err(|e| WriteError::Build(e.into()))?;
+        let dictionary = Dictionary::open(memory.accountant(), section)
+            .map_err(|e| WriteError::Build(e.into()))?;
         let blocks_path = self.dir.join(BLOCKS);
-        let blocks = open(BLOCKS)
+        let blocks = kept(BLOCKS)
+            .then(|| self.store.open(&blocks_path).ok())
+            .flatten()
             .and_then(|s| read_all(&s))
             .ok_or_else(|| io_error(&blocks_path)(io::ErrorKind::NotFound.into()))?;
         let count = |key: &str| detail.get(key).and_then(Value::as_u64).unwrap_or(0);

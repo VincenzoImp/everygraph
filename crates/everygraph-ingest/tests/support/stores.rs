@@ -10,8 +10,8 @@ use std::io;
 use std::path::Path;
 
 use everygraph_core::{ByteSink, ByteSource, ReadError, WriteError};
-use everygraph_ingest::native::{Disk, Store};
-use everygraph_io::{FileSink, MmapSource};
+use everygraph_ingest::native::{Disk, ReadBack, Store};
+use everygraph_io::FileSink;
 
 /// A file whose sync does nothing.
 pub struct Unsynced(pub FileSink);
@@ -46,7 +46,7 @@ pub struct Quick;
 
 impl Store for Quick {
     type File = Unsynced;
-    type Source = MmapSource;
+    type Source = ReadBack;
     type Lock = File;
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
@@ -65,8 +65,12 @@ impl Store for Quick {
         Ok(Unsynced(Disk.create(path)?))
     }
 
-    fn open(&self, path: &Path) -> io::Result<MmapSource> {
+    fn open(&self, path: &Path) -> io::Result<ReadBack> {
         Disk.open(path)
+    }
+
+    fn open_lookups(&self, path: &Path) -> io::Result<ReadBack> {
+        Disk.open_lookups(path)
     }
 
     fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {

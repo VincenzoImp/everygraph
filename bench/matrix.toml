@@ -247,7 +247,7 @@ graphs = [
 ops = ["build"]
 budgets_up_to = "1T"
 issue = "#851"
-cause = "A build's reserve counts none of its files: its mapped scratch has no page tables in it (106.4 MB on com-friendster, the review of PR #846); and the command line records no figure at its start, so the process's own tables count"
+cause = "A build's reserve counts none of its files: the identifier dictionary it maps has no page tables in it (1.5 MB against 0.8 MB allowed on dblp-author-paper at 348.6 MB; ADR 0035, Evidence, \"A build's page tables\"); and the command line records no figure at its start, so the process's own tables count"
 
 [[known]]
 guarantee = "the kernel's memory within the reserve"

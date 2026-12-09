@@ -3,7 +3,7 @@
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D30, and the wording of promise 2 in DESIGN § 2 (where the guarantee is verified). Amends ADR 0031 (what the reserve's terms count, the guarantee per platform) and ADR 0011 (a thrashing run)
 - **Date:** 2026-12-08
-- **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget"). The same day, by its slice of the index's term: where no plan fits on the fewest threads, a stream reads direct when its budget does not hold the stream that reads through the page cache, and what differs where direct reads are not possible or are served through the page cache (decision 7; Evidence, "A direct stream at its smallest budget")
+- **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget"). The same day, by its slice of the index's term: where no plan fits on the fewest threads, a stream reads direct when its budget does not hold the stream that reads through the page cache, and what differs where direct reads are not possible or are served through the page cache (decision 7; Evidence, "A direct stream at its smallest budget"). The same day, by its slice of the build: a build maps only its identifier dictionary, and reads its other files by positional reads (decisions 3 and 4; Evidence, "A build's page tables")
 
 ## Context
 
@@ -86,12 +86,17 @@ terms and a margin, watched while a run goes, and verified on named systems.**
 3. **`m` is what the plan holds.** For the page tables, `m` is the bytes of files that
    the plan maps. For the index, `m` is the bytes of files that the plan reads through
    the page cache, mapped or buffered. A part read direct counts in neither. A build
-   uses the same function with its own figures (its mapped scratch, its input and its
-   output through the page cache): there is no second formula.
+   uses the same function with its own figures (the identifier dictionary it maps; its
+   input, its scratch and its output through the page cache): there is no second
+   formula.
 4. **Avoid before count.** A new charge of the kernel is first removed by the way the
    engine reads or writes (a direct read, a positional read in place of a map), where
    that costs no time on a measurement. It becomes a term only when it cannot be
-   removed.
+   removed. So a build reads by positional reads every file that it reads front to
+   back (its spill files, the plain copy of a compressed input, the files it hashes and
+   checks), and maps only the sections of its identifier dictionary, whose records it
+   looks up in any order: read by positional reads they made each lookup a system call
+   (Evidence).
 5. **The fixed part is a margin.** `16 MiB + t × 2 MiB` covers everything else the
    system holds for the process: buffer heads, extent records, inodes, mappings,
    per-CPU data, the rounding of huge pages, what the system allocator keeps. None of
@@ -216,6 +221,21 @@ terms and a margin, watched while a run goes, and verified on named systems.**
   read cold left
   2,664 bytes of slab after a direct read and 4,924,848 after a buffered read, against
   4,936,745 in the term (the cold test of `everygraph-memtest`, `tests/cgroup.rs`).
+- **A build's page tables** (exploratory, the pull request of the build's slice of
+  `f2-57-reserve-counts-what-the-plan-holds`; a loaded host, 8 threads, one process
+  alone in a control group, its input out of the page cache). The validation matrix
+  killed the builds of com-friendster and wdc-host-2012 at 86.8 MB with 42.0 and
+  39.9 MB of page tables: the tables of the mapped plain copy of their compressed input
+  (`20261209T160814-validation` of the long-run queue). With the files that are read
+  front to back read by positional reads, the build of com-orkut at 304,260,403 bytes
+  held 0.59 to 0.61 MB of page tables against 6.52 MB (5 pairs), and rmat-20-a450 at
+  104,726,079 held 323,584 bytes against 675,840; the time did not change beyond the
+  noise of the host (com-orkut: processor time 0.90 to 1.14 of the mapped build's in 3
+  pairs, wall time 0.93 to 0.96 at a budget of 2 GB in 3 pairs). With the dictionary of
+  text identifiers read by positional reads too, the build of dblp-author-paper took
+  35 to 63 s in its `building` phase against 8.6 to 10.5 s (3 pairs); with the
+  dictionary mapped it took what the mapped build takes (processor time 0.91 and
+  1.09), and held 1.5 MB of page tables against 2.8 MB.
 - **The monitor's readings come early.** On the tracer's Leiden case under 16 GiB the
   file refaults passed the file's size at 65.6 s and the kill came at 559.8 s
   (`f2-21-cgroup-monitor`, the replay of 2026-12-06; one run).
@@ -231,7 +251,11 @@ Not measured:
   Linux, a file above 10.7 GB.
 - What a streamed plan still maps (its indexes), and the index that a buffered window
   leaves (about 1 MB of a file of 4 GiB in one run, PR 846).
-- The kernel's memory of a build, term by term: the 200.7 MB is one run.
+- The page cache's index of the files a build reads and writes, and the page tables
+  of the dictionary it maps: neither has a term yet. Under a hard limit the kernel
+  dropped most of the index: the build of com-friendster held 3.7 MB of reclaimable
+  slab at 86.8 MB once it had written a plain copy of 31 GB (one run, the long-run
+  queue's `20261209T160814-validation`).
 - A scan on the map where the device's read-ahead is above 128 KiB, or on more than 16
   threads; a kernel that reads lists at random other than k-core.
 - The stop rule. That a reading every 100 ms comes before the kernel is an estimate:
