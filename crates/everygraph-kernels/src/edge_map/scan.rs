@@ -110,6 +110,20 @@ impl<'s, 'g, S: Source> EdgeMap<'s, 'g, S> {
     /// The lists could not be read or are corrupt, or a reader does not fit in the
     /// budget, or a body broke with an error. The outputs are then partly written.
     ///
+    /// A scratch value is at most 16 KiB (module documentation, "Memory"): one that
+    /// needs more holds it in a buffer of its own, reserved, as a `SegVec` does. This
+    /// does not compile:
+    ///
+    /// ```compile_fail,E0080
+    /// # use everygraph_core::Memory;
+    /// # use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings, all};
+    /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
+    /// # let csr = Raw::new(&offsets, &targets).unwrap();
+    /// EdgeMap::with(&csr, &Memory::unlimited(), Settings::default(), |plan| {
+    ///     plan.scan_with((), all, || [0_u8; 32 << 10], |_: &mut u64, (), _, _, _| ())
+    /// });
+    /// ```
+    ///
     /// [`Raw`]: super::Raw
     pub fn scan_with<O, A, W, F>(
         &self,
