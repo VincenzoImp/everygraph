@@ -5,8 +5,6 @@
 
 use everygraph_core::{FileBytes, NoDirect, ReadMode, SystemMemory};
 
-#[cfg(doc)]
-use super::Request;
 use super::{GraphFacts, Stored};
 
 /// Where an in-memory plan finds its graph's data part in memory.
@@ -98,11 +96,26 @@ pub(super) fn read_mode(
 /// its map: every plan but a stream of a graph file, and a stream forced to the map. A
 /// stream does not read the data part through the map, so it holds page tables for the
 /// rest of the file alone. Its positional reads go through the page cache, which then
-/// keeps an index of the whole file, or direct, and then of the rest alone. A stream counts
-/// at least what the earlier runs of its session left held ([`Request::left`]), which is
-/// never more than the file on the map.
-pub(super) fn files(graph: &GraphFacts, mode: ReadMode) -> FileBytes {
+/// keeps an index of the whole file, or direct, and then of the rest alone.
+///
+/// A plan that serves a kept result reads no edges: it holds the rest of the file, and
+/// the index of the `result` bytes it reads, which a file read again for the results
+/// committed since it was opened serves through the page cache. A graph that was never
+/// written is memory of the process, not a file: it has page tables and no index.
+pub(super) fn files(graph: &GraphFacts, mode: ReadMode, result: u64) -> FileBytes {
     let rest = graph.bytes.saturating_sub(graph.data_bytes);
+    if graph.stored.is_none() {
+        return FileBytes {
+            mapped: graph.bytes,
+            cached: 0,
+        };
+    }
+    if graph.kept {
+        return FileBytes {
+            mapped: rest,
+            cached: rest.saturating_add(result),
+        };
+    }
     match mode {
         ReadMode::Mapped => FileBytes::mapped(graph.bytes),
         ReadMode::Buffered => FileBytes {

@@ -458,13 +458,46 @@ fn a_stream_counts_no_page_tables_for_the_data_part_it_reads_apart() {
         let within = everygraph_core::ledger_within(PLENTY, 1, files);
         assert_eq!(plan.ledger(), within, "{what}");
     }
-    // A graph that was never written has no part to read apart.
+    // A graph that was never written has no part to read apart, and is memory of the
+    // process: page tables, and no index.
     let unwritten = GraphFacts {
         stored: None,
         ..g.clone()
     };
+    let memory = FileBytes { cached: 0, ..whole };
     let stream = forced(Some(Regime::Streamed), None);
-    assert_eq!(at(&unwritten, PLENTY, stream).files(), whole);
+    for force in [stream, forced(None, None)] {
+        assert_eq!(at(&unwritten, PLENTY, force).files(), memory);
+    }
+    // A kept result is served without the edges: the rest of the file, and the index of
+    // the result's bytes (a rank of 8 bytes a node), which a file read again serves
+    // through the page cache; in any regime and read mode. After a run of its session on
+    // the map it counts what that run left.
+    let kept = GraphFacts {
+        kept: true,
+        ..g.clone()
+    };
+    let served = FileBytes {
+        cached: rest.cached + 8 * u64::from(g.nodes),
+        ..rest
+    };
+    for force in [
+        forced(None, None),
+        forced(Some(Regime::Mapped), None),
+        forced(Some(Regime::Streamed), Some(ReadMode::Buffered)),
+    ] {
+        let plan = at(&kept, PLENTY, force);
+        assert!(plan.kept() && plan.fits());
+        assert_eq!(plan.files(), served, "{force:?}");
+        let ledger = plan.peak_bytes() - plan.reserve();
+        assert_eq!(plan.reserve(), reserve(1, served, ledger), "{force:?}");
+        let after = Request {
+            left: whole,
+            ..request(PLENTY, force)
+        };
+        let plan = planner::plan(&op, &kept, &machine(), &after).unwrap();
+        assert_eq!(plan.files(), whole, "{force:?}");
+    }
 
     let smallest = |g: &GraphFacts, force| {
         let refused = at(g, 1, force);

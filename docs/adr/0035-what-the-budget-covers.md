@@ -6,7 +6,8 @@
 - **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget"). The same day, by its slice of the index's term: where no plan fits on the fewest threads, a stream reads direct when its budget does not hold the stream that reads through the page cache, and what differs where direct reads are not possible or are served through the page cache (decision 7; Evidence, "A direct stream at its smallest budget"). The same day, by its slice of the build: a build maps only the kept copy of its identifier dictionary, and reads its other files by positional reads (decisions 3 and 4; Evidence, "A build's page tables"). The same day, by its slice of a
 process that keeps a graph open: a plan counts what the earlier runs of its session left
 held of the graph file, and a stream that reads direct for its budget runs on one thread
-(decisions 3 and 7)
+(decisions 3 and 7). 2026-12-10, by the planner's slice: a kept result and a graph that
+was never written count what they hold (decision 3)
 
 ## Context
 
@@ -96,7 +97,10 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    the session counts at least that: a stream after a run on the map counts the whole
    file in both terms, and a direct stream after a stream through the page cache counts
    the whole file in the index. A refused plan and a kept result read no edges and leave
-   nothing. A build uses the same function with its own figures (the kept identifier
+   nothing: a plan that serves a kept result counts the file less the data part, and in
+   the index the result's bytes, which a file read again serves through the page cache.
+   A graph that was never written is memory of the process: it counts in the page
+   tables alone. A build uses the same function with its own figures (the kept identifier
    dictionary it maps; its input, its scratch and its output through the page cache):
    there is no second formula.
 4. **Avoid before count.** A new charge of the kernel is first removed by the way the

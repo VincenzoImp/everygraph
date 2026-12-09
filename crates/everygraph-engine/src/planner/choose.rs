@@ -176,12 +176,7 @@ pub(super) fn choose(
         .into_iter()
         .map(|(name, holders)| Stage::new(name, holders, threads.get(), files))
         .collect();
-    let stored = call
-        .result(Shape {
-            directed: graph.directed,
-            in_lists: graph.has_in(),
-        })
-        .stored;
+    let stored = call.result(shape(graph)).stored;
     Plan {
         call: call.clone(),
         needs: c.needs,
@@ -225,7 +220,7 @@ struct Choice<'a> {
     short: bool,
     /// The budget asked for.
     whole: u64,
-    /// What a plan that reads the edges through the file's map holds of the file.
+    /// What a plan that reads the edges in place holds of the file ([`holds`]).
     files: FileBytes,
     /// What is left of the budget once that plan's reserve is out: every choice but a
     /// stream's is made in this.
@@ -247,7 +242,7 @@ impl<'a> Choice<'a> {
     ) -> Self {
         // The process holds memory no ledger counts: the reserve comes out of the budget
         // first, and every choice is made in what is left (P-21).
-        let files = files(graph, ReadMode::Mapped);
+        let files = holds(call, graph, request, ReadMode::Mapped);
         let (whole, budget) = (
             budget,
             everygraph_core::ledger_within(budget, threads.get(), files),
@@ -523,7 +518,7 @@ impl<'a> Choice<'a> {
 
     /// The plan on a stream that reads the data part in `mode`.
     fn stream_reading(&self, tier: Tier, cost: &cost::Cost, mode: ReadMode) -> Stream {
-        let files = files(self.graph, mode).at_least(self.request.left);
+        let files = holds(self.call, self.graph, self.request, mode);
         let budget = everygraph_core::ledger_within(self.whole, self.threads.get(), files);
         let reads = self.counted().map(|c| c.window);
         let (cost, window) = cost::streamed(cost.clone(), self.graph, budget, reads);
@@ -624,6 +619,23 @@ impl<'a> Choice<'a> {
             advice,
         });
         phases
+    }
+}
+
+/// What a plan of `call` that reads the data part in `mode` holds of the graph file
+/// through the system ([`files`]), and at least what the earlier runs of its session left
+/// held ([`Request::left`]): Linux frees the page tables of a map when the file is
+/// unmapped, and the page cache's index stays charged.
+fn holds(call: &Call, graph: &GraphFacts, request: &Request, mode: ReadMode) -> FileBytes {
+    let result = call.result(shape(graph)).bytes(graph.nodes);
+    files(graph, mode, result).at_least(request.left)
+}
+
+/// The shape of `graph`, by which a call's result is declared.
+fn shape(graph: &GraphFacts) -> Shape {
+    Shape {
+        directed: graph.directed,
+        in_lists: graph.has_in(),
     }
 }
 

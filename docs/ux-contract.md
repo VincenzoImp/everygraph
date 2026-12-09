@@ -593,9 +593,13 @@ Rules for the lines:
     index, the bytes of files that the plan reads through the page cache, mapped or
     buffered. A part that the plan reads direct counts in neither, and a build counts
     its own files with the same function (ADR 0035). A plan that reads the edges
-    through the graph file's map counts the file in both terms. A streamed plan does
-    not read the data part through the map: it reads it by positional reads, and its
-    page tables' term counts the rest of the file alone. Its index's term counts the
+    through the graph file's map counts the file in both terms. A plan that serves a
+    kept result reads no edges: it counts the file less the data part in both terms,
+    and the result's bytes in the index too, since a file read again for the results
+    committed since it was opened serves them through the page cache. A graph that was
+    never written is memory of the process: it counts in the page tables alone. A
+    streamed plan does not read the data part through the map: it reads it by
+    positional reads, and its page tables' term counts the rest of the file alone. Its index's term counts the
     whole file when those reads go through the page cache, and the rest of the file
     alone when they are direct (§ 3.2). Where direct reads are not possible, a stream
     counts the index of the data part at every budget. In a process that keeps a

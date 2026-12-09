@@ -187,6 +187,15 @@ impl Site {
     }
 }
 
+/// The bytes of the columns of the result of `op` on `g`, as its schema declares them.
+fn result_bytes(op: &Call, g: &GraphFacts) -> u64 {
+    let shape = Shape {
+        directed: g.directed,
+        in_lists: g.directed && g.inn.is_some(),
+    };
+    op.result(shape).bytes(g.nodes)
+}
+
 /// Sweeps the budget of `op` on `g` and `m`, asked as `ask` says, from 1 byte to well
 /// above the budget at which the edges are in memory, across every change of the plan
 /// (the budget below it and the budget at it) and a grid between. Checks at each budget:
@@ -285,9 +294,19 @@ fn sweep(
         }
         // The reserve counts the file as the run holds it: read through its map, but
         // for the data part that a stream reads by positional reads, through the page
-        // cache or direct.
+        // cache or direct. A graph that was never written is memory, with no index, and
+        // a kept result is served without the data part: the rest of the file, and the
+        // index of the result's bytes.
         let rest = FileBytes::mapped(g.bytes - g.data_bytes);
         let files = match p.read_mode() {
+            _ if g.stored.is_none() => FileBytes {
+                cached: 0,
+                ..FileBytes::mapped(g.bytes)
+            },
+            _ if g.kept => FileBytes {
+                cached: rest.cached + result_bytes(op, g),
+                ..rest
+            },
             ReadMode::Mapped => FileBytes::mapped(g.bytes),
             ReadMode::Buffered => FileBytes {
                 cached: g.bytes,

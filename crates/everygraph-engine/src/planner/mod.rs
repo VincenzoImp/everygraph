@@ -385,8 +385,9 @@ impl Plan {
 
     /// The bytes of the graph file that the run holds through the system, as the terms
     /// of its reserve count them: what it reads through the map, and what it reads
-    /// through the page cache. They follow the regime and the read mode, and are at least
-    /// what the earlier runs of its session left held ([`Request::left`]).
+    /// through the page cache. They follow the regime and the read mode: a kept result is
+    /// served without the edges, and a graph that was never written has no index. They are
+    /// at least what the earlier runs of its session left held ([`Request::left`]).
     #[must_use]
     pub fn files(&self) -> FileBytes {
         self.files
