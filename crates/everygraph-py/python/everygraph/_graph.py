@@ -598,7 +598,10 @@ class Graph(Operations):
         progress = _progress_arg(progress)
         graph = str(self.file) if self.file else f"memory:{self.num_nodes}:{self.num_edges}"
         job = _native.job_id([graph, operation, *(f"{k}={v!r}" for k, v in sorted(parameters.items()))])
-        events = Progress(operation, [operation], job, progress, lines=False)
+        # A plan asked for on its own is the result: it is returned, not printed.
+        dry_run = run[2]
+        events = Progress(operation, [operation], job, False if dry_run and progress is True else progress,
+                          lines=False)
         where = self._where()
         unchanged = f"nothing: {where} is unchanged" if self.file else "nothing: the graph is unchanged"
         began = _clock()

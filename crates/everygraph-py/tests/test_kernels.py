@@ -652,6 +652,10 @@ def test_a_long_call_prints_its_plan_block_first(small, monkeypatch, capsys):
     assert [line[:12] for line in lines[2:6]] == ["  machine   ", "  budget    ", "  plan      ", "  needs     "]
     assert lines[3] == "  budget    2.0 GB memory (memory=)"
     assert lines[4] == "  plan      in memory — the graph fits the memory budget"
+    # A plan asked for on its own is returned, and nothing is printed (ux-contract § 2.1).
+    g.kcore(memory="2GB", dry_run=True)
+    g.explain("kcore", memory="2GB")
+    assert capsys.readouterr().err == ""
 
 
 def test_the_plan_block_leaves_out_what_the_platform_does_not_report(small, validate):
