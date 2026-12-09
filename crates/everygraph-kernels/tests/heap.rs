@@ -72,7 +72,7 @@ fn hubbed(n: u32) -> (Vec<u64>, Vec<u32>) {
         offsets.push(offsets[offsets.len() - 1] + degree);
     }
     let targets = (0..offsets[offsets.len() - 1])
-        .map(|e| (e % u64::from(n)) as u32)
+        .map(|e| u32::try_from(e % u64::from(n)).unwrap())
         .collect();
     (offsets, targets)
 }
