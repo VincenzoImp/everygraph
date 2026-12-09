@@ -18,14 +18,22 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   (which check runs when), `.claude/agents/` (roles: implementer, reviewer, experimenter,
   sweeper).
 - **This host's work area** is `~/everygraph-work/` (`data/`, `scratch/`, `merge-wt/`,
-  `library/`), named in `.env.local` and the user settings. A symlink `~/graphlab` keeps
-  the session that renamed it working; remove that link once a new
-  session has started with the new settings.
+  `library/`), named in `.env.local` and the user settings.
 
 ## In flight
 
-- Nothing. The session that closed F1 ends here, so that the next one starts with the
-  rules of PR #863 and the new work area (`CLAUDE.md` § 1).
+- F2 lanes, started 2026-12-09 with `tools/start.sh` (correctness first):
+  - tools: f2-48 (#832), branch `f2-48-reports-say-what-ran`;
+  - engine step 1: f2-49 (#833), branch `f2-49-refusal-words` (its preview boxes go to
+    the owner); f2-36 waits for it;
+  - ingest step 1: f2-52 (#836), branch `f2-52-ingest-buffers-reserved` (ingest and py;
+    the cli/host callers follow once the engine lane frees them);
+  - f2-13 (#446) in slices: core's heap (`f2-13-small-untracked-slopes`), format
+    (`…-format`), io's result column (`…-io`); the window and the view wait for f2-57;
+  - the sweep, branch `sweep-2026-12-09`.
+- Long-run queue: `sizes`, then `matrix validation --shapes host --limit 32G` in four
+  parts by `--only` (com-friendster; wdc-host-2012; twitter-2010, sk-2005, openalex,
+  kron-25; the rest).
 - Open defects found after a merge: #853 (the fuzz corpus job; fixed by PR #855, closed
   after the next green nightly run) and the tier `release` timeouts (f2-59).
 
