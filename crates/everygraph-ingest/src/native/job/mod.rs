@@ -63,6 +63,9 @@ const VERSIONS: [(BuildPhase, u64); 3] = [
 const MANIFEST: &str = "manifest.json";
 const MANIFEST_TMP: &str = "manifest.json.tmp";
 const LOCK: &str = "lock";
+/// The fingerprint of the run that holds [`LOCK`], beside it: Windows lets no other
+/// process read a locked file.
+const HOLDER: &str = "holder";
 /// The digest of each block's identifiers ([`Keys::blocks`]).
 const BLOCKS: &str = "blocks";
 /// The plain copy of a compressed input.
@@ -362,14 +365,22 @@ impl<F: Store> Job<F> {
             if manifest.as_ref().is_some_and(|m| m.fingerprint != full) {
                 continue;
             }
-            let lock = store.lock(&dir.join(LOCK), &full).map_err(job_io(&dir))?;
+            let lock = store.lock(&dir.join(LOCK)).map_err(job_io(&dir))?;
             let Some(lock) = lock else {
-                // A live run: of this job unless its lock file names another.
-                if holder(&store, &dir).is_some_and(|other| other != full) {
+                // A live run: of this job unless it names another.
+                if holder(&store, &dir, full.len()).is_some_and(|other| other != full) {
                     continue;
                 }
                 return Err(JobError::Busy(dir));
             };
+            if let Err(e) = mark(&store, &dir, &full) {
+                let _ = store.remove_file(&dir.join(HOLDER));
+                if made {
+                    unlock(&store, &dir, lock);
+                    let _ = store.remove_dir(&dir);
+                }
+                return Err(e);
+            }
             return Self::held(store, dir, lock, manifest, spec, fingerprint, progress);
         }
         Err(JobError::Io {
@@ -460,7 +471,7 @@ impl<F: Store> Job<F> {
             .iter()
             .flat_map(|d| &d.files)
             .map(|f| f.name.as_str())
-            .chain([MANIFEST, LOCK])
+            .chain([MANIFEST, LOCK, HOLDER])
             .collect();
         for name in self.store.list(&self.dir).map_err(job_io(&self.dir))? {
             if !listed.contains(&name.as_str()) {
@@ -924,6 +935,12 @@ fn close<F: Store>(store: &F, dir: &Path, state: &mut State<F>) {
         let _ = store.remove_file(&dir.join(name));
     }
     let _ = store.remove_file(&dir.join(MANIFEST));
+    unlock(store, dir, lock);
+    state.leftover = store.remove_dir(dir).is_err();
+}
+
+/// Removes the lock file of `dir` and lets `lock` go.
+fn unlock<F: Store>(store: &F, dir: &Path, lock: F::Lock) {
     if cfg!(unix) {
         // Removed while held: a run that opens it meanwhile finds its file gone when
         // it gets the lock, and takes the lock again on a new one (`Disk::lock`).
@@ -934,7 +951,14 @@ fn close<F: Store>(store: &F, dir: &Path, state: &mut State<F>) {
         drop(lock);
         let _ = store.remove_file(&dir.join(LOCK));
     }
-    state.leftover = store.remove_dir(dir).is_err();
+}
+
+/// Writes the fingerprint `full` of the run that holds `dir` in [`HOLDER`].
+fn mark<F: Store>(store: &F, dir: &Path, full: &str) -> Result<(), JobError> {
+    let path = dir.join(HOLDER);
+    let mut file = store.create(&path).map_err(job_io(&path))?;
+    file.write_at(0, full.as_bytes())
+        .map_err(|e| job_io(&path)(io::Error::other(e)))
 }
 
 impl<F: Store> Drop for Job<F> {
@@ -966,17 +990,17 @@ impl From<JobError> for WriteError {
     }
 }
 
-/// The fingerprint that the live run holding the directory wrote in its lock file. A
-/// run writes it just after it takes the lock, so an empty file is read again for up
-/// to a second.
-fn holder<F: Store>(store: &F, dir: &Path) -> Option<String> {
+/// The fingerprint of `digits` digits that the live run holding the directory wrote in
+/// [`HOLDER`]. A run writes it just after it takes the lock, so a file that is missing
+/// or not yet whole is read again for up to a second.
+fn holder<F: Store>(store: &F, dir: &Path, digits: usize) -> Option<String> {
     for _ in 0..50 {
         let mark = store
-            .open(&dir.join(LOCK))
+            .open(&dir.join(HOLDER))
             .ok()
             .and_then(|s| read_all(&s))
             .and_then(|b| String::from_utf8(b).ok())
-            .filter(|m| !m.is_empty());
+            .filter(|m| m.len() == digits);
         if mark.is_some() {
             return mark;
         }

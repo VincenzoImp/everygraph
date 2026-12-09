@@ -229,10 +229,8 @@ impl Store for Model {
         self.live().image.dirs.contains(path)
     }
 
-    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<()>> {
-        self.create(path)?
-            .write_at(0, mark.as_bytes())
-            .map_err(io::Error::other)?;
+    fn lock(&self, path: &Path) -> io::Result<Option<()>> {
+        self.create(path)?;
         Ok(Some(()))
     }
 
