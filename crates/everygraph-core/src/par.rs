@@ -549,8 +549,10 @@ impl<D> fmt::Debug for Sink<'_, D> {
 /// target. A cell that crosses the end of a piece of `out` holds a further part in its
 /// block's list, `size_of::<(usize, D)>()` bytes: at most one for each piece end. It is
 /// reserved between the two passes, when the list grows, with the list's old buffer
-/// beside the new one. The returned offsets are the caller's, as the vector of
-/// [`collect`] is: one allocation of `(buckets + 1) × size_of::<usize>()` bytes.
+/// beside the new one. The returned offsets are one allocation of
+/// `(buckets + 1) × size_of::<usize>()` bytes outside the budget: a holder of a fixed
+/// size below 1 MiB, which the process's part of the reserve holds (ADR 0035, decision
+/// 1), up to 2^17 − 2 buckets on a 64-bit target.
 ///
 /// # Errors
 ///
@@ -603,7 +605,7 @@ where
     jobs.try_reserve_exact(blocks)
         .map_err(|_| failed(widen(blocks)))?;
 
-    let failure = FirstFailure(std::sync::Mutex::new(None));
+    let mut failure = FirstFailure(std::sync::Mutex::new(None));
     for_each_chunk_mut(&mut counts, buckets, |start, row| {
         let block = start / width;
         let mut sink = Sink {
@@ -694,9 +696,11 @@ impl<X> FirstFailure<X> {
         }
     }
 
-    fn take(&self) -> Option<X> {
+    /// After a pass, without a lock: a mutex of `std` may allocate when it is first
+    /// locked, and a call without an error holds nothing outside its reservation.
+    fn take(&mut self) -> Option<X> {
         self.0
-            .lock()
+            .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
             .map(|(_, error)| error)

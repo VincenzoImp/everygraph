@@ -254,12 +254,14 @@ What is mutated:
 - **Capacity arithmetic is kept.** cargo-mutants skips the arguments of `with_capacity`
   by default, as Google treats capacity arithmetic as arid. Here a wrong capacity breaks
   the memory promise, so `skip_calls_defaults = false`. Only a test that compares the
-  budget's ledger with what a counting allocator saw can kill them: the `tests/heap.rs`
-  of the core, the format and community, and ingest's `tests/heap_peak.rs` (the
+  budget's ledger with what a counting allocator saw can kill them: the format's
+  `tests/heap.rs`, ingest's `tests/heap_peak.rs` and community's `tests/heap.rs` (the
   counting allocator of `everygraph-memtest`, included by `#[path]`) hold such tests for
   every sizing rule of these crates, since a mutant of a crate does not run the no-OOM suite of
-  `everygraph-memtest`. A survivor that only makes a reservation larger, or a plan more
-  careful, is explained as such in the audit (`CONTRIBUTING.md`, "Mutation testing").
+  `everygraph-memtest`. The core's `tests/heap.rs` holds them for `par::scatter` and
+  `AlignedBuf`; its other small holders are a box of `f2-13-small-untracked-slopes`. A
+  survivor that only makes a reservation larger, or a plan more careful, is explained as
+  such in the audit (`CONTRIBUTING.md`, "Mutation testing").
 - **Arid code is not mutated**: `Display` and `Debug` implementations (message text) and
   the build's progress output (`exclude_re` in `.cargo/mutants.toml`). Add a pattern
   there, with its reason, rather than `#[mutants::skip]` in product code.

@@ -2,7 +2,7 @@
 
 //! The core's heap against the rules that size it, as the counting allocator sees it: a
 //! rule that says fewer bytes than its buffers hold is memory outside the ledger.
-//! `par::scatter` holds what it reserves, and the offsets it returns are the caller's;
+//! `par::scatter` holds what it reserves and the offsets it returns, and nothing else;
 //! an `AlignedBuf` holds its length and the padding its caller reserves. Here, and not
 //! only in the no-OOM suite of `everygraph-memtest`, so that a mutant of this crate
 //! meets it.
@@ -105,8 +105,8 @@ fn scatter_holds_what_it_reserves(piece: Option<usize>, further: u64) {
     assert!(out.iter().all(|&item| item == 1));
 }
 
-/// An aligned buffer holds its length and `SEGMENT_ALIGN - 1` bytes of padding: one
-/// byte less than the edge-map window of `everygraph-kernels` reserves for its own.
+/// An aligned buffer holds its length and `SEGMENT_ALIGN - 1` bytes of padding, as its
+/// documentation tells a caller that reserves for it.
 fn an_aligned_buffer_holds_its_length_and_its_padding() {
     for len in [0, 1, SEGMENT_ALIGN, 5 * SEGMENT_ALIGN + 3] {
         let (buf, heap) = counting::peak_of(|| AlignedBuf::try_zeroed(len).unwrap());
