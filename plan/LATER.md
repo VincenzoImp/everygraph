@@ -18,3 +18,4 @@ wave, and moves each line it takes into an issue.
 - One `lock<T>(&Mutex<T>)` helper for everygraph-ingest instead of three copies (`ids/build/mod.rs`, `ids/dense.rs`, `build/rows.rs`) (the review of PR #897).
 - Upstream in ruzstd (KillingSpark/zstd-rs): stop each Huffman stream at its share of the regenerated size and an FSE description's zero runs at max_symbol + 1, as libzstd does; then the shared decoder bound drops its ~3 MiB term for damaged literals. A pull request from the owner's account (PR #905's lane).
 - A power-cut test of `persist`'s directory sync (dm-flakey or a VM) and `reopen_direct` on a disk file system that refuses O_DIRECT: both need root, which the development host lacks (the review of PR #912).
+- The graph file's index and `Counts` carry the number of reciprocated arcs (or the projection's entries), so the triangles entry on a directed graph and the projection's cost are tight, not up to 2× the use (PR #918's lane)
