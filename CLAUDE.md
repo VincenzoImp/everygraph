@@ -139,7 +139,8 @@ context, the findings and the log; a fresh fixer only when that context is gone 
 author failed the same finding twice. **Who checks the fixes**, reading only their diff:
 the coordinator, for a small fix of tests or documents; an Opus high `reviewer`, for any
 other fix; and a second full review, for a fix of a must-fix in memory accounting or a
-format. The coordinator posts each verdict, and each check of fixes, as a comment on the
+format. One reviewer takes every ready pull request of an area at once, and one check
+covers every fix round ready at a tick. The coordinator posts each verdict, and each check of fixes, as a comment on the
 pull request whose first line starts with `Review:` and gives the verdict, the model and
 the number of must-fixes; `plan/status.py` reads it.
 
