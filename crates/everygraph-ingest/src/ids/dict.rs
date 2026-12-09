@@ -542,12 +542,12 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 if parts.len() != rows_len {
                     return Err(DictionaryError::Corrupt("ids.parts has the wrong size"));
                 }
-                let rows: Vec<PartRow> = read_range(parts, 0, rows_len)?
-                    .chunks_exact(PartRow::BYTES)
-                    .map(PartRow::decode)
-                    .collect();
+                let _table = Reservation::new(accountant, "id dictionary part table", rows_len)?;
+                let table = read_range(parts, 0, rows_len)?;
+                let rows = || table.chunks_exact(PartRow::BYTES).map(PartRow::decode);
                 let (mut slot_base, mut buckets, mut remap) = (0_u64, 0_u64, 0_u64);
-                for r in &rows {
+                let mut bytes = 0;
+                for r in rows() {
                     let (slots, nb) = part_shape(r.n);
                     let ok = u64::from(r.slot_base) == slot_base
                         && r.slots == slots
@@ -560,6 +560,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                     slot_base += u64::from(r.n);
                     buckets += u64::from(r.buckets);
                     remap += u64::from(r.slots - r.n);
+                    bytes += Part::bytes_for(r.n) + 4;
                 }
                 if slot_base != header.n
                     || len_of(Sec::Pilots) != buckets
@@ -569,8 +570,6 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                         "the hash function does not cover n keys",
                     ));
                 }
-                let bytes: u64 =
-                    rows.iter().map(|r| Part::bytes_for(r.n)).sum::<u64>() + widen(rows.len()) * 4;
                 let resident = Reservation::new(accountant, HASH_FUNCTION, bytes)?;
                 let pilots = sections[Sec::Pilots as usize]
                     .as_ref()
@@ -578,8 +577,8 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 let remaps = sections[Sec::Remap as usize]
                     .as_ref()
                     .ok_or(DictionaryError::Corrupt("no ids.remap section"))?;
-                let mut mphf = Mphf::with_parts(header.part_bits, rows.len());
-                for r in &rows {
+                let mut mphf = Mphf::with_parts(header.part_bits, index(u64::from(header.parts)));
+                for r in rows() {
                     let remap_len = u64::from(r.slots - r.n);
                     let remap = read_range(remaps, 4 * u64::from(r.remap_base), 4 * remap_len)?
                         .chunks_exact(4)
