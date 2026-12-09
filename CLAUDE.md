@@ -80,9 +80,9 @@ the work in `plan/issues/*.md` (published with `plan/publish.py`).
   `plan/labels.json`. A title names the outcome; only epics and milestone closes start
   with the milestone.
 - Pull requests follow `docs/WORKER.md` § 6 and § 7.
-- **An issue closes only with no open box.** Before merging a pull request that says
-  `Closes #N`, the coordinator ticks each box it met, with its evidence, and moves the rest
-  to an open issue; `tools/merge.sh` refuses it while the file has an open box, and
+- **An issue closes only with no open box.** Before a pull request that says `Closes #N`
+  merges, each box it met is ticked (`plan/record.py`, below) and the rest move to an open
+  issue; `tools/merge.sh` refuses it while the file has an open box, and
   `plan/publish.py` fails while any closed issue has one.
 
 **Merging.** A pull request reaches `dev` only through `tools/merge.sh N…`, run by the
@@ -98,13 +98,16 @@ records may be committed directly to `dev` under the merge lock
   `tools/merge.sh` call. A red batch is halved down to the pull request that breaks it,
   which goes back to its author with the log. Two stacked pull requests do not go in one
   batch: merge the first, merge `dev` into the second, then merge it.
-- **One record commit per batch:** the rows of `design/DECISIONS.md` and `docs/DESIGN.md`
-  § 4 from the pull request bodies, the boxes ticked (for a pull request that says
-  `Part of #N`, `tools/merge.sh` prints the boxes its body ticks), the plan republished,
-  each issue left with no open box closed with a comment that says where its work went
-  (then `docs/tools/check_adrs.py --github` and `docs/tools/check_drift.py --github`: an
-  ADR, a DESIGN row, code or an open issue that cites it names the open issue that holds
-  the rest; the gates check the tree only), `docs/STATE.md`.
+- **One record commit per batch,** before its `tools/merge.sh`: run `plan/record.py N…`
+  on the batch, read its diff, write the issues it lists, add the rows of
+  `design/DECISIONS.md` and `docs/DESIGN.md` § 4 from the pull request bodies, and commit
+  it. It ticks the boxes each body ticks and adds the boxes of the `BOX` lines of the
+  bodies and of the `Review:` comments. A pull request that the batch does not merge gets
+  `plan/record.py --undo N` in the next record commit. After the merge: the plan
+  republished once, each issue left with no open box closed with a comment that says where
+  its work went (then `docs/tools/check_adrs.py --github` and `docs/tools/check_drift.py
+  --github`: an ADR, a DESIGN row, code or an open issue that cites it names the open
+  issue that holds the rest; the gates check the tree only), `docs/STATE.md`.
   The owner reads the plan on GitHub, as its issues and milestones: `plan/status.py`,
   "plan and GitHub", shows each difference, and one older than a tick is a defect of the
   process. No tool keeps the private GitHub project "Everygraph": it is not a view of the
@@ -142,7 +145,8 @@ other fix; and a second full review, for a fix of a must-fix in memory accountin
 format. One reviewer takes every ready pull request of an area at once, and one check
 covers every fix round ready at a tick. The coordinator posts each verdict, and each check of fixes, as a comment on the
 pull request whose first line starts with `Review:` and gives the verdict, the model and
-the number of must-fixes; `plan/status.py` reads it.
+the number of must-fixes, with a line `BOX <slug>: <text>` for each finding that becomes a
+box; `plan/status.py` and `plan/record.py` read it.
 
 **Checks.** `docs/checks.md`, "When each check runs", says which check runs in which
 phase and where. Every check that decides a merge runs on this host; GitHub runs only

@@ -142,8 +142,7 @@ git add plan; git commit -q -m plan; git push -q origin dev
 git push -q origin a:refs/pull/41/head b:refs/pull/42/head d:refs/pull/9043/head
 echo 'Closes #9007' >"$tmp/pr/body-41"
 printf 'Some text.\n\nCloses #9008\n' >"$tmp/pr/body-42"
-# shellcheck disable=SC2016  # the backquotes are Markdown
-printf 'Part of #9007\n\n- [x] met, test `a::b`\n- [ ] not met\n  - [X] a sub-box, `c`\n' >"$tmp/pr/body-9043"
+echo 'Part of #9007' >"$tmp/pr/body-9043"
 cat >"$tmp/pr/gh" <<'STUB'
 #!/bin/sh
 case "$1 $2" in
@@ -165,11 +164,6 @@ expect "and says which" 1 "$(grep -c 'refused #41: it closes an issue with open 
 other=$(PATH=$tmp/pr:$PATH PRS=$tmp/pr AUTHOR=org tools/merge.sh --dry-run 42 2>&1 || true)
 expect "a pull request by another account, the owner's organization too, is refused" \
   "merge: refused 42" "$(last <<<"$other")"
-# For a pull request that is part of an issue, the boxes its body ticks (#429, M6).
-expect "the boxes that a part of an issue ticks are listed for the record step" \
-  "[merge] #9043 is Part of #9007; the boxes its body ticks:|- [x] met, test \`a::b\`|  - [X] a sub-box, \`c\`" \
-  "$(grep -A2 '^\[merge\] #9043 is' <<<"$out" | paste -sd'|')"
-expect "and only for such a pull request" 1 "$(grep -c 'the boxes its body ticks' <<<"$out")"
 
 out=$(flock "$(git rev-parse --git-common-dir)/everygraph-merge.lock" tools/merge.sh --dry-run --head a 2>/dev/null || true)
 expect "a second run is refused while one holds the lock" "merge: busy" "$out"

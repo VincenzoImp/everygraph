@@ -251,6 +251,7 @@ s merge docs docs-adrs python3 docs/tools/check_adrs.py
 s merge docs docs-drift python3 docs/tools/check_drift.py
 s merge docs docs-drift-tests python3 docs/tools/test_check_drift.py
 s merge docs plan-status-tests python3 plan/test_status.py
+s merge docs plan-record-tests python3 plan/test_record.py
 s merge docs docs-api-sketch python3 docs/tools/check_api_sketch.py
 s merge docs docs-graph-semantics python3 docs/tools/check_graph_semantics.py
 s merge docs docs-transcripts python3 docs/tools/check_transcripts.py docs/ux-contract.md
