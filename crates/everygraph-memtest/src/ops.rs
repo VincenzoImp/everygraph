@@ -223,11 +223,14 @@ impl Input {
 }
 
 /// Copies the graph file `from` to `to` without the sections of its in-adjacency, as a
-/// file built without them.
+/// file built without them. The copy replaces `to` whole, as a build does, so that a map
+/// of an earlier `to` stays as it was.
 fn without_in_lists(from: &Path, to: &Path) {
     let map = MmapSource::open(from).expect("the directed graph file");
     let from = Container::open(&map).expect("the directed graph file");
-    let mut writer = Writer::create(FileSink::create(to).expect("a file")).expect("a writer");
+    let written = to.with_extension("partial");
+    let sink = FileSink::create(&written).expect("a file");
+    let mut writer = Writer::create(sink).expect("a writer");
     let mut order: Vec<&ContainerEntry> = from.entries().iter().collect();
     order.sort_by_key(|e| (e.kind != Kind::PROVENANCE, e.offset));
     for entry in order
@@ -237,6 +240,7 @@ fn without_in_lists(from: &Path, to: &Path) {
         writer.copy_section(&from, &entry.name).expect("a section");
     }
     writer.commit().expect("the file");
+    std::fs::rename(&written, to).expect("the copy in place");
 }
 
 /// Where each chunk of [`KEY_CHUNK`] lines starts, and the end.
