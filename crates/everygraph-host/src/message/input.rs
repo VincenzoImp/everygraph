@@ -278,7 +278,7 @@ pub fn busy() -> Message {
 #[must_use]
 pub fn internal(what: &str) -> Message {
     Message::new("EverygraphError", what).ways(vec![Way::phrase(
-        "report it at https://github.com/VincenzoImp/everygraph/issues",
+        "report it at https://github.com/everygraph-org/everygraph/issues",
         "",
     )])
 }

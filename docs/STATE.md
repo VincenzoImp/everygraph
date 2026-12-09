@@ -5,7 +5,8 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## Where we are (2026-12-09)
 
-- **Repository** `VincenzoImp/everygraph` (public). `dev` is the fast default branch;
+- **Repository** `everygraph-org/everygraph` (public; moved from the owner's account on
+  2026-12-09, the old URL redirects). `dev` is the fast default branch;
   `main` is the verified branch (`CLAUDE.md` § 2).
 - **F1 is closed** (#429, #417): the report is `docs/reports/F1.md`. F2 is next: its lane
   map is `docs/ROADMAP.md`, "F2's lanes"; `python3 plan/next.py` lists the ready issues,
@@ -32,11 +33,13 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 - Accounts with 2FA on PyPI, crates.io and npm, and trusted publishers, at the first
   release (the names are reserved as 0.0.0 placeholders).
-- The npm scope `@everygraph`, a trademark professional (#122).
-- Announced: the move of this repository to the organization `everygraph-org` (made by the
-  owner; domains `everygraph.org` and `everygraph.dev` held). The coordinator runs it with
-  the owner's token after F1 closes, in a quiet moment with no open pull request, by
-  `plan/issues/f5-07-organization-repositories.md`.
+- A trademark professional (#122).
+- The allow rule `gh api repos/…/everygraph/*` of `.claude/settings.json` and its copy in
+  the user settings still name the old owner: the owner changes it to `everygraph-org`
+  (the coordinator does not edit its own permissions; the old path redirects meanwhile).
+- The registries' organizations: npm `@everygraph` created and the PyPI Organization
+  `everygraph` requested (2026-12-09; PyPI approves by hand). At the first release:
+  `everygraph` into each, the crates.io team, trusted publishers (f5-07).
 - REPORT § 10: multi-socket servers for a day, a run script on the owner's laptop, a slow
   drive, the colour rule of the map (preview first), RAPL access, a second release-rights
   holder (D-20).

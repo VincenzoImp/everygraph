@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Show which issues are ready to start: open, with every dependency closed.
 
-usage: plan/next.py [OWNER/REPO] [--all]        (default VincenzoImp/everygraph)
+usage: plan/next.py [OWNER/REPO] [--all]        (default everygraph-org/everygraph)
 
 Dependencies are the issues referenced on a "**Depends on**" or "**Blocked by" line of
 plan/issues/<slug>.md. State comes from GitHub; numbers from plan/published.json.
@@ -13,7 +13,7 @@ import json, pathlib, re, subprocess, sys
 
 args = [a for a in sys.argv[1:] if a != "--all"]
 show_all = "--all" in sys.argv
-repo = args[0] if args else "VincenzoImp/everygraph"
+repo = args[0] if args else "everygraph-org/everygraph"
 here = pathlib.Path(__file__).parent
 numbers = json.loads((here / "published.json").read_text())
 raw = subprocess.run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "500",
