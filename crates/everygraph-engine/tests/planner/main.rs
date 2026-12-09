@@ -48,7 +48,7 @@ use everygraph_core::{
 };
 use everygraph_engine::planner::{
     self, Band, BuildInput, Cause, Change, Force, GraphFacts, InLists, Machine, Origin, Plan,
-    Refusal, RefusedAt, Regime, Request, Stage, StillNeeds, Tier, WayNote, advice,
+    Refusal, RefusedAt, Regime, Request, Stage, Tier, WayNote, advice,
 };
 use everygraph_engine::run::{
     self, Call, Column, FileAdjacency, Output, RunError, Session, Table, execute, execute_then,
@@ -701,14 +701,12 @@ fn planned_budget(
     force: Force,
     session: &mut Session,
 ) -> (Plan, Result<Vec<u64>, RunError>, Arc<Apart>) {
-    let unbounded = planner::plan(op, &s.graph(), &machine(), &request(budget, force))
-        .unwrap()
-        .unbounded();
-    // As Python does, the run's own budget leaves out what the plan counts of the open
-    // graph (`held`), which the graph holds in its own.
+    let plan = planner::plan(op, &s.graph(), &machine(), &request(budget, force)).unwrap();
+    // As Python does, the run's own budget is the budget less the reserve, and less what
+    // the plan counts of the open graph (`held`), which the graph holds in its own.
     let accountant = Arc::new(Apart::new(
-        Budget::new(budget.saturating_sub(s.graph().held)),
-        unbounded.map_or(&[][..], |(_, purposes)| purposes),
+        Budget::new(plan.ledger().saturating_sub(s.graph().held)),
+        plan.unbounded().map_or(&[][..], |(_, purposes)| purposes),
     ));
     let memory = Memory::from(Arc::clone(&accountant));
     let begin = |name| accountant.begin(name);
@@ -897,8 +895,9 @@ impl Hook for Failing {
 }
 
 /// Each stage a run went through, as `accountant` measured it, held no more than the plan
-/// counts for it in the ledger, with `held` bytes of the open graph beside it; and the run
-/// went through every stage of the plan after the opening.
+/// counts for it in the ledger, and its elastic holders' most beside, with `held` bytes
+/// of the open graph beside it; and the run went through every stage of the plan after
+/// the opening.
 fn check_stages(plan: &Plan, accountant: &Apart, held: u64, what: &str) {
     let peaks = accountant.stage_peaks();
     let ran: Vec<&str> = peaks.iter().map(|(name, _)| *name).collect();
@@ -914,7 +913,13 @@ fn check_stages(plan: &Plan, accountant: &Apart, held: u64, what: &str) {
         .zip(plan.stages().iter().filter(|s| s.name != "opening"))
     {
         let (_, ledger) = stage.holders.split_last().unwrap();
-        let counted: u64 = ledger.iter().map(planner::PlanHolder::planned).sum();
+        let counted = ledger
+            .iter()
+            .map(|h| match h.most {
+                Some(most) if h.elastic => most,
+                _ => h.planned(),
+            })
+            .fold(0, u64::saturating_add);
         assert!(
             peak + held <= counted,
             "{what}: stage {name} reserved {peak} beside {held}, planned {counted}"
@@ -926,7 +931,7 @@ const PLENTY: u64 = 1 << 40;
 
 /// Checks one graph: every forced choice against the reference, the plan's peak, and
 /// the smallest budget. A raw copy holds the out-lists only, so an operation that reads
-/// the in-lists is refused on it; strong components have no bound to check.
+/// the in-lists is refused on it.
 fn check(name: &str, s: &Stored) -> usize {
     check_against(name, s, s)
 }
@@ -997,10 +1002,10 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                         "{name} {} {tier:?} {regime:?} {t}",
                         op.name()
                     );
-                    // A holder without a bound (strong components' pairs) is kept apart;
-                    // the rest must stay within the plan's ledger, stage by stage.
+                    // The run stays within the plan's ledger, stage by stage, and its
+                    // elastic holders (strong components' pairs) within their most.
                     let what = format!("{name} {} {tier:?} {regime:?} {t} threads", op.name());
-                    let ledger = plan.peak_bytes() - plan.reserve();
+                    let ledger = most_ledger(&plan);
                     assert!(
                         peak + s.graph().held <= ledger,
                         "{what}: reserved {peak}, planned {ledger}"
@@ -1076,7 +1081,7 @@ fn named_budget_runs(what: &str, s: &Stored, op: &Call, force: Force, reference:
         got == reference || !op.deterministic(),
         "{what} at {smallest}"
     );
-    let (held, ledger) = (s.graph().held, plan.peak_bytes() - plan.reserve());
+    let (held, ledger) = (s.graph().held, most_ledger(&plan));
     let peak = accountant.budget.peak();
     assert!(
         peak + held <= ledger,
@@ -1084,6 +1089,14 @@ fn named_budget_runs(what: &str, s: &Stored, op: &Call, force: Force, reference:
     );
     check_stages(&plan, &accountant, held, what);
     smallest
+}
+
+/// The most a run of `plan` holds in its ledger: what the plan counts, and what its
+/// elastic holders take beyond their least ([`Plan::high_bytes`]), within the budget
+/// less the reserve.
+fn most_ledger(plan: &Plan) -> u64 {
+    let high = plan.high_bytes().unwrap_or(plan.peak_bytes());
+    (high - plan.reserve()).min(plan.ledger())
 }
 
 /// A directed graph of `n` nodes with `m` seeded arcs, a kept loop, and every arc

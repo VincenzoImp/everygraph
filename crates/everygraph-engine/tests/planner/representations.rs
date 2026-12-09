@@ -324,8 +324,8 @@ fn a_kept_raw_copy_is_not_chosen_for_a_search_that_builds_in_lists() {
 }
 
 /// A directed graph's core numbers merge the projection in a phase of its own, which
-/// the plan counts; strong components plan their per-node state only and name no
-/// smallest budget.
+/// the plan counts; strong components plan their per-node state and no pairs, which take
+/// what the budget leaves, and name their smallest budget.
 #[test]
 fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     let s = directed(300, 900, 4);
@@ -378,17 +378,19 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
     }
     let strong = strong();
     let plan = planner::plan(&strong, &s.graph(), &machine(), &request(10, one)).unwrap();
-    assert!(!plan.bounded());
-    let pairs = &[everygraph_kernels::scc::PAIRS][..];
-    assert_eq!(plan.unbounded(), Some(("pairs found", pairs)));
+    assert!(plan.bounded());
+    let stage = plan.stages().last().unwrap();
+    let pairs = stage
+        .holders
+        .iter()
+        .find(|h| h.name == "pairs found")
+        .unwrap();
+    assert!(pairs.elastic && pairs.least == 0, "{pairs:?}");
+    assert_eq!(plan.scratch_bytes(), 0);
     let r = plan.refusal().unwrap();
-    assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, None);
-    assert_eq!(r.ways_forward.len(), 1);
-    let unbounded = StillNeeds::Unbounded(plan.unbounded().map(|(name, _)| name));
-    assert_eq!(
-        (r.ways_forward[0].note, r.ways_forward[0].then),
-        (WayNote::Least(None), unbounded)
-    );
+    let smallest = r.shortfall.as_ref().unwrap().smallest_budget_bytes.unwrap();
+    let fits = planner::plan(&strong, &s.graph(), &machine(), &request(smallest, one));
+    assert!(fits.unwrap().fits());
     // Without its in-adjacency the file answers what the out-lists answer.
     let mut bare = s.graph();
     bare.inn = None;
