@@ -11,8 +11,9 @@
 //!   configuration whose result differs from the first.
 //! - [`kernels`], [`directed_kernels`] and [`communities`] hash the whole output (columns,
 //!   validity and facts) of every call of every deterministic entry of the registry
-//!   (`everygraph_engine::operations`, `Entry::variants`) on undirected lists and on the
-//!   out- and in-lists of directed graphs, of the kernels the registry does not list yet,
+//!   (`everygraph_engine::operations`, `Entry::variants`) on undirected lists, with
+//!   weights for a call that reads them, and on the out- and in-lists of directed graphs,
+//!   of the kernels the registry does not list yet,
 //!   and of Leiden with its options (BLAKE3 over the little-endian bytes, floats by their
 //!   bits).
 //!
@@ -39,11 +40,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use everygraph_community::{Communities, EdgeWeights, Options, leiden, leiden_weighted};
-use everygraph_core::{Memory, ReadMode, par};
+use everygraph_core::{Memory, NodeArray, ReadMode, par};
 use everygraph_engine::run::{self, Call, Column, KernelInput, Output, RunError};
 use everygraph_kernels::edge_map::{Compressed, EdgeMap, Raw, Settings, Source};
-use everygraph_kernels::operation::{KernelSource as Dispatched, Value};
-use everygraph_kernels::pagerank::{self, Eigenvector, PageRank};
+use everygraph_kernels::operation::{KernelSource as Dispatched, Representation, Value};
+use everygraph_kernels::pagerank::{self, Eigenvector};
 use everygraph_kernels::result::Fact;
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_oracle::corpus::{Tier, entries};
@@ -546,14 +547,23 @@ pub fn operation(call: &Call) -> String {
     }
 }
 
-/// The hashes of the output of every call of [`calls`] that runs on `lanes`.
+/// The hashes of the output of every call of [`calls`] that runs on `lanes`; a call that
+/// reads the pairs' weights gets `weights`, as the engine gives it their events.
 fn registry<S: Dispatched>(
     lanes: &KernelInput<'_, '_, '_, S>,
+    weights: Option<&NodeArray<f64>>,
     memory: &Memory,
 ) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for call in calls() {
-        match run::run(&call, lanes, memory) {
+        let weighted = call
+            .needs(lanes.directed)
+            .is_ok_and(|n| n.reads(Representation::Events));
+        let lanes = KernelInput {
+            weights: [weights.filter(|_| weighted), None],
+            ..*lanes
+        };
+        match run::run(&call, &lanes, memory) {
             Ok(output) => out.extend(output_hashes(&operation(&call), &output)),
             Err(RunError::Unsupported(_)) => {}
             Err(e) => panic!("{}: {e}", call.name()),
@@ -562,10 +572,10 @@ fn registry<S: Dispatched>(
     out
 }
 
-/// The hashes of the output of every call of [`calls`] on the undirected lists `source`
-/// (a call that cannot run on them, as strong components, is left out), then of weighted
-/// `PageRank`, eigenvector centrality and SSSP from node 0 with the per-entry `weights`,
-/// which the registry does not list yet.
+/// The hashes of the output of every call of [`calls`] on the undirected lists `source`,
+/// with the per-entry `weights` for a call that reads them (a call that cannot run on
+/// them, as strong components, is left out), then of weighted eigenvector centrality and
+/// SSSP from node 0, which have no entry yet.
 #[must_use]
 pub fn kernels<S: Dispatched>(
     source: &S,
@@ -573,26 +583,18 @@ pub fn kernels<S: Dispatched>(
     weights: &[f64],
 ) -> Vec<(String, String)> {
     let memory = Memory::unlimited();
-    let fixed = PageRank {
-        tol: 0.0,
-        max_iter: 30,
-        ..PageRank::default()
-    };
+    let w = NodeArray::try_from_fn(&memory, "weights", weights.len(), |i| weights[i]).unwrap();
     EdgeMap::with(source, &memory, settings, |plan| {
         if plan.nodes() == 0 {
             return Vec::new();
         }
-        let mut out = registry(
-            &KernelInput::out(&plan, false).with_settings(settings),
-            &memory,
-        );
-        let s = pagerank::strength(&plan, Some(weights), false, &memory).unwrap();
+        let lanes = KernelInput::out(&plan, false).with_settings(settings);
+        let mut out = registry(&lanes, Some(&w), &memory);
         let g = pagerank::PullLists {
             lists: &plan,
             weights: Some(weights),
             directed: false,
         };
-        let ranks = pagerank::pagerank::<_, f64>(&g, s.as_slice().unwrap(), &fixed, &memory);
         let e = Eigenvector {
             tol: 0.0,
             max_iter: 30,
@@ -601,12 +603,6 @@ pub fn kernels<S: Dispatched>(
         let d = sssp(&plan, weights, 0, &Sssp::default(), &memory).unwrap();
         let bits = d.bits.iter().map(|b| b.load(Ordering::Relaxed));
         out.extend([
-            (
-                "weighted pagerank".to_owned(),
-                Hash::default()
-                    .f64s(ranks.unwrap().values.iter().copied())
-                    .hex(),
-            ),
             (
                 "weighted eigenvector".to_owned(),
                 Hash::default().f64s(eigen.values.iter().copied()).hex(),
@@ -635,7 +631,7 @@ pub fn directed_kernels<S: Dispatched>(
             inn: Some(&inn),
             ..KernelInput::out(&out, true).with_settings(settings)
         };
-        registry(&lanes, &memory)
+        registry(&lanes, None, &memory)
     })
     .unwrap()
 }

@@ -40,6 +40,8 @@
 0024-tree-u-s112	communities: sweeps	1	ea21c7b3c885cf2f
 0024-tree-u-s112	communities: sweeps	2	1a0d12016999e476
 0024-tree-u-s112	communities: sweeps	3	1a0d12016999e476
+0024-tree-u-s112	communities: weight_unit	0	781b8c9aa98cae83
+0024-tree-u-s112	communities: weight_unit	1	781b8c9aa98cae83
 0024-tree-u-s112	components: component	0	35b9cc951747cc05
 0024-tree-u-s112	components: components	0	1a0d12016999e476
 0024-tree-u-s112	components: largest	0	6207b5854e2da9f0
@@ -64,7 +66,6 @@
 0024-tree-u-s112	triangles: triangles	0	fbb14d59c2e2c4ba
 0024-tree-u-s112	triangles: triangles_total	0	71e0a99173564931
 0024-tree-u-s112	weighted eigenvector	0	753055876cdcf3b4
-0024-tree-u-s112	weighted pagerank	0	3417bcdfc237eca6
 0048-cycle-d-s102	bfs: distance	0	bbe8bb38b0ca3eaf
 0048-cycle-d-s102	bfs: distance	1	bbe8bb38b0ca3eaf
 0048-cycle-d-s102	bfs: distance	2	bbe8bb38b0ca3eaf
@@ -107,6 +108,8 @@
 0048-cycle-d-s102	communities: sweeps	1	ea21c7b3c885cf2f
 0048-cycle-d-s102	communities: sweeps	2	1a0d12016999e476
 0048-cycle-d-s102	communities: sweeps	3	1a0d12016999e476
+0048-cycle-d-s102	communities: weight_unit	0	a77c30c7f74bd46f
+0048-cycle-d-s102	communities: weight_unit	1	a77c30c7f74bd46f
 0048-cycle-d-s102	components: component	0	e572dff82304700b
 0048-cycle-d-s102	components: components	0	1a0d12016999e476
 0048-cycle-d-s102	components: largest	0	846333980f613b6b
@@ -131,7 +134,6 @@
 0048-cycle-d-s102	triangles: triangles	0	2ada83c1819a5372
 0048-cycle-d-s102	triangles: triangles_total	0	71e0a99173564931
 0048-cycle-d-s102	weighted eigenvector	0	b9a22cdf4dd4fc63
-0048-cycle-d-s102	weighted pagerank	0	b51d48c1d4f3d7d3
 0048-cycle-d-s102 directed	bfs: distance	0	bbe8bb38b0ca3eaf
 0048-cycle-d-s102 directed	bfs: distance	1	1faf48f86ab3c47f
 0048-cycle-d-s102 directed	bfs: distance valid	0	107273f28cd36003
@@ -207,6 +209,8 @@
 0072-grid-d-s1004	communities: sweeps	1	e3d5003ead1a9363
 0072-grid-d-s1004	communities: sweeps	2	1a0d12016999e476
 0072-grid-d-s1004	communities: sweeps	3	1a0d12016999e476
+0072-grid-d-s1004	communities: weight_unit	0	58571660f4cd59b5
+0072-grid-d-s1004	communities: weight_unit	1	58571660f4cd59b5
 0072-grid-d-s1004	components: component	0	c763868c628068a9
 0072-grid-d-s1004	components: components	0	b7890e7019b8e244
 0072-grid-d-s1004	components: largest	0	cb0a92dc13101659
@@ -231,7 +235,6 @@
 0072-grid-d-s1004	triangles: triangles	0	628b73b1c26e2c17
 0072-grid-d-s1004	triangles: triangles_total	0	71e0a99173564931
 0072-grid-d-s1004	weighted eigenvector	0	6ce26d11900beca9
-0072-grid-d-s1004	weighted pagerank	0	c2eddd1136d17a66
 0072-grid-d-s1004 directed	bfs: distance	0	bc7847b9bf269950
 0072-grid-d-s1004 directed	bfs: distance	1	bc7847b9bf269950
 0072-grid-d-s1004 directed	bfs: distance valid	0	9e47f644bc214a5e
@@ -307,6 +310,8 @@
 0096-star-d-s1028	communities: sweeps	1	e3d5003ead1a9363
 0096-star-d-s1028	communities: sweeps	2	1a0d12016999e476
 0096-star-d-s1028	communities: sweeps	3	1a0d12016999e476
+0096-star-d-s1028	communities: weight_unit	0	5b17e2f529a065b9
+0096-star-d-s1028	communities: weight_unit	1	5b17e2f529a065b9
 0096-star-d-s1028	components: component	0	3b1cf0c362fced3d
 0096-star-d-s1028	components: components	0	7670a5a683b51199
 0096-star-d-s1028	components: largest	0	e3d5003ead1a9363
@@ -331,7 +336,6 @@
 0096-star-d-s1028	triangles: triangles	0	16f7d7f185c19702
 0096-star-d-s1028	triangles: triangles_total	0	71e0a99173564931
 0096-star-d-s1028	weighted eigenvector	0	f8d336abb7f37fe8
-0096-star-d-s1028	weighted pagerank	0	78a789f2eb3900e2
 0096-star-d-s1028 directed	bfs: distance	0	1f024a613b2e17c6
 0096-star-d-s1028 directed	bfs: distance	1	c0abff58f15f6fd4
 0096-star-d-s1028 directed	bfs: distance valid	0	66cf508d8e95d687
@@ -407,6 +411,8 @@
 0120-gnp-d-s1052	communities: sweeps	1	e3d5003ead1a9363
 0120-gnp-d-s1052	communities: sweeps	2	1a0d12016999e476
 0120-gnp-d-s1052	communities: sweeps	3	1a0d12016999e476
+0120-gnp-d-s1052	communities: weight_unit	0	781b8c9aa98cae83
+0120-gnp-d-s1052	communities: weight_unit	1	781b8c9aa98cae83
 0120-gnp-d-s1052	components: component	0	3de3066b89c248c1
 0120-gnp-d-s1052	components: components	0	1a0d12016999e476
 0120-gnp-d-s1052	components: largest	0	833e85254d72ee34
@@ -431,7 +437,6 @@
 0120-gnp-d-s1052	triangles: triangles	0	db1b564c704dd663
 0120-gnp-d-s1052	triangles: triangles_total	0	a54c4925ccfb6338
 0120-gnp-d-s1052	weighted eigenvector	0	5d95d5aa42414a16
-0120-gnp-d-s1052	weighted pagerank	0	82b11049516e5df5
 0120-gnp-d-s1052 directed	bfs: distance	0	098685276bd34fb9
 0120-gnp-d-s1052 directed	bfs: distance	1	25413d628fb4e823
 0120-gnp-d-s1052 directed	bfs: distance valid	0	0912d4670e45aa5e
@@ -507,6 +512,8 @@
 0144-union-d-s1076	communities: sweeps	1	ea21c7b3c885cf2f
 0144-union-d-s1076	communities: sweeps	2	1a0d12016999e476
 0144-union-d-s1076	communities: sweeps	3	1a0d12016999e476
+0144-union-d-s1076	communities: weight_unit	0	58571660f4cd59b5
+0144-union-d-s1076	communities: weight_unit	1	58571660f4cd59b5
 0144-union-d-s1076	components: component	0	f007ad3f896cc1d0
 0144-union-d-s1076	components: components	0	e3d5003ead1a9363
 0144-union-d-s1076	components: largest	0	b8955078e2c8ea36
@@ -531,7 +538,6 @@
 0144-union-d-s1076	triangles: triangles	0	86ab4924870782f2
 0144-union-d-s1076	triangles: triangles_total	0	7670a5a683b51199
 0144-union-d-s1076	weighted eigenvector	0	a911d37a69c17f7e
-0144-union-d-s1076	weighted pagerank	0	9a328b7a3dbeed38
 0144-union-d-s1076 directed	bfs: distance	0	dfc99ab9dc6eb4f9
 0144-union-d-s1076 directed	bfs: distance	1	7ef7f035879d1a6d
 0144-union-d-s1076 directed	bfs: distance valid	0	10f785c031000006
@@ -607,6 +613,8 @@
 0168-power_law-u-s1100	communities: sweeps	1	e3d5003ead1a9363
 0168-power_law-u-s1100	communities: sweeps	2	1a0d12016999e476
 0168-power_law-u-s1100	communities: sweeps	3	1a0d12016999e476
+0168-power_law-u-s1100	communities: weight_unit	0	8a4435f98f40fb47
+0168-power_law-u-s1100	communities: weight_unit	1	8a4435f98f40fb47
 0168-power_law-u-s1100	components: component	0	9527b73ea0e81645
 0168-power_law-u-s1100	components: components	0	44b8c8a3889b1eba
 0168-power_law-u-s1100	components: largest	0	0b39ff9b68945be2
@@ -631,7 +639,6 @@
 0168-power_law-u-s1100	triangles: triangles	0	765c487309e170f9
 0168-power_law-u-s1100	triangles: triangles_total	0	b7890e7019b8e244
 0168-power_law-u-s1100	weighted eigenvector	0	ec593cac87be5f38
-0168-power_law-u-s1100	weighted pagerank	0	e9942d155ac8305f
 0192-star-u-s1124	bfs: distance	0	5eb2b268d570a6ae
 0192-star-u-s1124	bfs: distance	1	5eb2b268d570a6ae
 0192-star-u-s1124	bfs: distance	2	5eb2b268d570a6ae
@@ -674,6 +681,8 @@
 0192-star-u-s1124	communities: sweeps	1	ea21c7b3c885cf2f
 0192-star-u-s1124	communities: sweeps	2	1a0d12016999e476
 0192-star-u-s1124	communities: sweeps	3	1a0d12016999e476
+0192-star-u-s1124	communities: weight_unit	0	883abd1d034c31eb
+0192-star-u-s1124	communities: weight_unit	1	883abd1d034c31eb
 0192-star-u-s1124	components: component	0	eebd50ede49ff864
 0192-star-u-s1124	components: components	0	1a0d12016999e476
 0192-star-u-s1124	components: largest	0	545e812826fcc661
@@ -698,7 +707,6 @@
 0192-star-u-s1124	triangles: triangles	0	60225d54e5f177bf
 0192-star-u-s1124	triangles: triangles_total	0	71e0a99173564931
 0192-star-u-s1124	weighted eigenvector	0	69be11c7551912b8
-0192-star-u-s1124	weighted pagerank	0	2b62afb6947c5e3b
 0216-grid-u-s1148	bfs: distance	0	5e208b03270c20f1
 0216-grid-u-s1148	bfs: distance	1	5e208b03270c20f1
 0216-grid-u-s1148	bfs: distance	2	5e208b03270c20f1
@@ -741,6 +749,8 @@
 0216-grid-u-s1148	communities: sweeps	1	e3d5003ead1a9363
 0216-grid-u-s1148	communities: sweeps	2	1a0d12016999e476
 0216-grid-u-s1148	communities: sweeps	3	1a0d12016999e476
+0216-grid-u-s1148	communities: weight_unit	0	58571660f4cd59b5
+0216-grid-u-s1148	communities: weight_unit	1	58571660f4cd59b5
 0216-grid-u-s1148	components: component	0	16f7d7f185c19702
 0216-grid-u-s1148	components: components	0	1a0d12016999e476
 0216-grid-u-s1148	components: largest	0	780c6cb710cf3032
@@ -765,7 +775,6 @@
 0216-grid-u-s1148	triangles: triangles	0	09da4dc6a3e1b9e7
 0216-grid-u-s1148	triangles: triangles_total	0	71e0a99173564931
 0216-grid-u-s1148	weighted eigenvector	0	01bb25c0af351b8f
-0216-grid-u-s1148	weighted pagerank	0	38df04369bad3d61
 0240-tree-d-s1172	bfs: distance	0	84c1652e4f8f222b
 0240-tree-d-s1172	bfs: distance	1	84c1652e4f8f222b
 0240-tree-d-s1172	bfs: distance	2	84c1652e4f8f222b
@@ -808,6 +817,8 @@
 0240-tree-d-s1172	communities: sweeps	1	e3d5003ead1a9363
 0240-tree-d-s1172	communities: sweeps	2	1a0d12016999e476
 0240-tree-d-s1172	communities: sweeps	3	1a0d12016999e476
+0240-tree-d-s1172	communities: weight_unit	0	883abd1d034c31eb
+0240-tree-d-s1172	communities: weight_unit	1	883abd1d034c31eb
 0240-tree-d-s1172	components: component	0	ede72a4f5fe7d39d
 0240-tree-d-s1172	components: components	0	1a0d12016999e476
 0240-tree-d-s1172	components: largest	0	bf2997cccf897f1c
@@ -832,7 +843,6 @@
 0240-tree-d-s1172	triangles: triangles	0	b342a2ce83ba2350
 0240-tree-d-s1172	triangles: triangles_total	0	71e0a99173564931
 0240-tree-d-s1172	weighted eigenvector	0	7f626ba02feb7cf1
-0240-tree-d-s1172	weighted pagerank	0	e84a3fc0e2bb9449
 0240-tree-d-s1172 directed	bfs: distance	0	8164e7ff74b3cef1
 0240-tree-d-s1172 directed	bfs: distance	1	f227efdc64a0fdef
 0240-tree-d-s1172 directed	bfs: distance valid	0	9a87293eeb259581
@@ -908,6 +918,8 @@
 0264-star-d-s1196	communities: sweeps	1	ea21c7b3c885cf2f
 0264-star-d-s1196	communities: sweeps	2	1a0d12016999e476
 0264-star-d-s1196	communities: sweeps	3	1a0d12016999e476
+0264-star-d-s1196	communities: weight_unit	0	8c32f1ea4bcbaf8f
+0264-star-d-s1196	communities: weight_unit	1	8c32f1ea4bcbaf8f
 0264-star-d-s1196	components: component	0	245097bfbd7049db
 0264-star-d-s1196	components: components	0	1a0d12016999e476
 0264-star-d-s1196	components: largest	0	b8955078e2c8ea36
@@ -932,7 +944,6 @@
 0264-star-d-s1196	triangles: triangles	0	6b5ebda810f46d5d
 0264-star-d-s1196	triangles: triangles_total	0	71e0a99173564931
 0264-star-d-s1196	weighted eigenvector	0	084d1c8fdec25e3d
-0264-star-d-s1196	weighted pagerank	0	bf84919fc0213b98
 0264-star-d-s1196 directed	bfs: distance	0	078c5c2187c37c38
 0264-star-d-s1196 directed	bfs: distance	1	bd0950f932b18f12
 0264-star-d-s1196 directed	bfs: distance valid	0	b20bf62bb7da2e9b
@@ -1008,6 +1019,8 @@
 0288-sparse_ids-u-s400	communities: sweeps	1	ea21c7b3c885cf2f
 0288-sparse_ids-u-s400	communities: sweeps	2	1a0d12016999e476
 0288-sparse_ids-u-s400	communities: sweeps	3	1a0d12016999e476
+0288-sparse_ids-u-s400	communities: weight_unit	0	883abd1d034c31eb
+0288-sparse_ids-u-s400	communities: weight_unit	1	883abd1d034c31eb
 0288-sparse_ids-u-s400	components: component	0	23ce3f0567949131
 0288-sparse_ids-u-s400	components: components	0	46a097e9252f55e6
 0288-sparse_ids-u-s400	components: largest	0	a7a7dd57a069c938
@@ -1032,4 +1045,3 @@
 0288-sparse_ids-u-s400	triangles: triangles	0	ce8819511fa1dcfc
 0288-sparse_ids-u-s400	triangles: triangles_total	0	71e0a99173564931
 0288-sparse_ids-u-s400	weighted eigenvector	0	906fcbe538a52707
-0288-sparse_ids-u-s400	weighted pagerank	0	3bad7b419d1d7edd
