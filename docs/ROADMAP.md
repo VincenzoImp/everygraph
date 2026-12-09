@@ -150,7 +150,7 @@ The three engine orders interleave so:
 | Format | `everygraph-format`, `eg-format` | 1. The format boxes of `f2-13` (the i686 bound and heap test, the dead code). 2. `m2-14-verify` |
 | Query | `everygraph-query` | `m7-11-stream-list-part` with `m7-08-query-performance` (the single-list decode), after engine steps 10 and 12 |
 | Packages | `everygraph-py` packaging, `ci-yml` | `m6-02-wheels` (ready now) |
-| Documents | none | `f2-46-process-register-and-status` (the register; ready now). `f2-26-architecture-review`, after `f2-39`, `f2-35` and F1's close |
+| Documents | none | `f2-46-process-register-and-status` (the register; ready now). `f2-26-architecture-review`, after `f2-39` and `f2-35` |
 
 Experiments run in the long-run queue and change code only through the lane that owns
 it: `f2-50-representation-measurements` (before engine step 10), `f2-42` and `f2-58`

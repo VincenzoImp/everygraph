@@ -278,13 +278,14 @@ jobs:
         if: contains(matrix.only, 'msrv')
         run: rustup toolchain install 1.100 --profile minimal
       # Only Ubuntu's own archive: a third-party repository of the runner image that
-      # refuses the update (packages.microsoft.com, 403) must not fail the job.
+      # refuses the update (packages.microsoft.com, 403) must not fail the job. A try that
+      # hangs is cut at 3 minutes, so that the retry fits in the job's time.
       - name: Install gcc-multilib (retried once)
         if: matrix.multilib
         run: |
           install() {
-            sudo apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- &&
-              sudo apt-get install -y -qq --no-install-recommends gcc-multilib
+            sudo timeout 180 sh -c 'apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- &&
+              apt-get install -y -qq --no-install-recommends gcc-multilib'
           }
           install || { sleep 15; install; }
       # Before rust-cache, whose `cargo metadata` already calls the wrapper.

@@ -34,8 +34,7 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 - Long-run queue: `sizes`, then `matrix validation --shapes host --limit 32G` in four
   parts by `--only` (com-friendster; wdc-host-2012; twitter-2010, sk-2005, openalex,
   kron-25; the rest).
-- Open defects found after a merge: #853 (the fuzz corpus job; fixed by PR #855, closed
-  after the next green nightly run) and the tier `release` timeouts (f2-59).
+- Open defects found after a merge: the tier `release` timeouts (f2-59).
 
 ## Waiting on the owner's hands
 

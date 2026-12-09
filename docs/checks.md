@@ -58,8 +58,8 @@ page says how.
   `determinism.yml`: the full grid and Miri over many schedules; `ci.yml`: the no-OOM
   nightly sizes, the performance gate (`gate.yml`: paired rounds of `dev` against the
   last commit it passed, so that no batch goes ungated), and every job when `dev`'s commit has no passing push run (else lint only).
-- **Weekly.** On this host, in the queue: `matrix validation --shapes host --limit 32G`
-  and `tier release` (the workspace's tests at their largest sizes). On GitHub: every job
+- **Weekly.** On this host, in the queue: `matrix validation --shapes host --limit 32G
+  --jobs 8` and `tier release` (the workspace's tests at their largest sizes). On GitHub: every job
   of `ci.yml`, Miri and TSan included, which runs every step of `tools/gate.sh full
   --miri` (`tools/gate.sh list` names each step's job); `matrix.yml`, the validation
   matrix's runner subset; `fuzz.yml`'s canary and the Miri run on the `adjacency` corpus.
@@ -91,10 +91,10 @@ week of its merge, not at the milestone close. The coordinator queues at each ti
   product code or `oracle/` changed since the last one.
 - `sizes`, the no-OOM nightly sizes, after a merge that changes memory accounting, the
   planner or ingest (`SIZES_PATHS` in `plan/status.py`). GitHub runs them every night.
-- `matrix validation --shapes host --limit 32G`, the whole subset, weekly: about 17
-  hours on this host (an extrapolation from com-orkut and twitter-2010 cold, PR 847), so
-  it is queued in parts that each fit the queue's 12-hour job limit, by `--only GRAPH…`
-  (com-friendster and wdc-host-2012 take about 3 hours each). After a merge that changes
+- `matrix validation --shapes host --limit 32G --jobs 8`, the whole subset, weekly, as
+  one job, within the queue's 12-hour limit: the F1 close ran the subset on all three of
+  its shapes in 4.5 hours at `--jobs 8`, on the whole host (`docs/reports/F1.md`). Without
+  `--jobs` the cells run one at a time. After a merge that changes
   the planner, memory accounting or a kernel of an operation the subset runs: `matrix
   validation --shapes host --limit 32G --ops OP…`, the operations the change reaches
   (every one for the planner or memory accounting), and `--only GRAPH…` when the change
