@@ -100,46 +100,20 @@ impl WideSum {
 }
 
 /// The value `(top + f) × 2^e`, `top` in [2^63, 2^64), `f` in [0, 1) and non-zero
-/// exactly when `sticky`, rounded to the nearest `f64`, ties to even.
+/// exactly when `sticky`, rounded to the nearest `f64`, ties to even. The value is a
+/// normal number, far from the largest: a sum is at least 1 and below 2^319 before its
+/// scale, which is at most 76 digits either way, so `e + 63` is in −253..=571.
 fn compose(negative: bool, top: u64, sticky: bool, e: i64) -> f64 {
-    let sign = if negative { 1u64 << 63 } else { 0 };
-    let infinity = f64::from_bits(sign | 0x7FF0_0000_0000_0000);
     let lead = e + 63;
-    if lead > 1023 {
-        return infinity;
-    }
-    // Bits of `top` below the last one kept: 11 for a normal result, more below 2^−1022.
-    let drop = 11 + (-1022 - lead).max(0);
-    if drop >= 128 {
-        return 0.0;
-    }
-    let drop = u32::try_from(drop).unwrap_or(127);
-    let x = u128::from(top);
-    let mut kept = x >> drop;
-    let rest = x & ((1u128 << drop) - 1);
-    let half = 1u128 << (drop - 1);
-    if rest > half || (rest == half && (sticky || kept & 1 == 1)) {
+    debug_assert!((-1022..1023).contains(&lead), "not a normal number");
+    let mut kept = top >> 11;
+    let rest = top & 0x7FF;
+    if rest > 0x400 || (rest == 0x400 && (sticky || kept & 1 == 1)) {
         kept += 1;
     }
-    #[allow(clippy::cast_possible_truncation)]
-    let mut kept = kept as u64;
-    if kept == 0 {
-        return 0.0;
-    }
-    if lead < -1022 {
-        // Subnormal, or the smallest normal when the rounding carried into bit 52.
-        return f64::from_bits(sign | kept);
-    }
-    let mut lead = lead;
-    if kept == 1 << 53 {
-        kept >>= 1;
-        lead += 1;
-        if lead > 1023 {
-            return infinity;
-        }
-    }
-    let exponent = u64::try_from(lead + 1023).unwrap_or(0);
-    f64::from_bits(sign | exponent << 52 | (kept & ((1 << 52) - 1)))
+    // A carry leaves 2^53: no mantissa bit, and an exponent one higher.
+    let exponent = (lead + 1023).cast_unsigned() + (kept >> 53);
+    f64::from_bits(u64::from(negative) << 63 | exponent << 52 | (kept & ((1 << 52) - 1)))
 }
 
 /// A 256-bit two's complement integer, little-endian, as its sign and its magnitude

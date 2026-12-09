@@ -126,9 +126,10 @@ impl IndexBuilder {
             .data_bytes()
             .checked_add(record_bytes)
             .ok_or(EncodeError::Offsets("the data part exceeds 2^64 bytes"))?;
-        // Within the capacity reserved by `new`: these pushes do not allocate.
-        self.degrees.try_push(degree).map_err(out_of_memory)?;
-        self.record_ends.try_push(end).map_err(out_of_memory)?;
+        // Within the capacity `new` reserved: these pushes neither reserve nor allocate.
+        if self.degrees.try_push(degree).is_err() || self.record_ends.try_push(end).is_err() {
+            unreachable!("`new` reserved a place for each node");
+        }
         self.entries += d;
         Ok(())
     }
@@ -209,7 +210,8 @@ impl IndexBuilder {
 
 /// The most memory [`IndexBuilder::finish`] holds for `nodes` lists with `entries`
 /// entries and `data_bytes` of records: both Elias–Fano sequences twice (built, then
-/// written), their select samples and the block directory; `None` past `u64`.
+/// written), their select samples (a `usize` each) and the block directory; `None` past
+/// `u64`.
 ///
 /// The greedy block rule closes a block before a list that would take it past 2^16
 /// entries, or at 2^16 nodes, so a block and the list after it hold more than 2^16
@@ -219,7 +221,7 @@ pub fn index_bytes_bound(nodes: u64, entries: u64, data_bytes: u64) -> Option<u6
     let len = nodes.checked_add(1)?;
     let sequences = EliasFano::stored_bytes(len, data_bytes)?
         .checked_add(EliasFano::stored_bytes(len, entries)?)?;
-    let samples = 2 * (len / 64 + 1) * 8;
+    let samples = 2 * (len / 64 + 1) * widen(size_of::<usize>());
     let blocks = (2 * (entries >> 16) + (nodes >> 16) + 2).min(len);
     sequences
         .checked_mul(2)?
@@ -296,12 +298,4 @@ pub fn encode_events(
     out.extend_from_slice(&events.to_le_bytes());
     sequence.write(&mut out);
     Ok(out)
-}
-
-fn out_of_memory(e: MemoryError) -> EncodeError {
-    match e {
-        MemoryError::Budget(refused) => EncodeError::Budget(refused),
-        MemoryError::AllocationFailed { bytes, .. } => EncodeError::OutOfMemory { bytes },
-        _ => EncodeError::OutOfMemory { bytes: u64::MAX },
-    }
 }

@@ -382,16 +382,11 @@ fn select_in_word(w: u64, r: usize) -> usize {
     8 * k + usize_of(byte.trailing_zeros())
 }
 
-/// True if every bit of `words` from bit `used` on is zero.
+/// True if every bit of `words` from bit `used` on is zero. `words` holds more than
+/// `used` bits: the stored words, which hold `used`, and one more.
 fn tail_is_zero(words: &[u64], used: u64) -> bool {
-    let Ok(used) = usize::try_from(used) else {
-        return false;
-    };
-    let (word, shift) = (used / 64, used % 64);
-    let Some(first) = words.get(word) else {
-        return used == words.len() * 64;
-    };
-    first >> shift == 0 && words[word + 1..].iter().all(|&w| w == 0)
+    let word = index(used / 64);
+    words[word] >> (used % 64) == 0 && words[word + 1..].iter().all(|&w| w == 0)
 }
 
 fn low_mask(l: u32) -> u64 {
