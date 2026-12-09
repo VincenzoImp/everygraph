@@ -5,6 +5,8 @@
 - **Date:** 2026-11-30
 - **Amended:** 2026-12-01: a holder declares a range `{least, most, elastic}` in place of
   the kind of its bound (ADR 0031, as amended the same day).
+  2026-12-09: what an operation touches outside its kernel and its entry, point by point
+  ("One declaration per operation, point by point").
 
 ## Context
 
@@ -97,6 +99,32 @@ matrix and Neo4j GDS keeps a projection, and is reused by later calls while it f
 **The test of the design:** port PageRank and Leiden. Each needs no code for its
 operation outside its kernel module and its registry entry, and the CLI and Python list
 both without per-operation code.
+
+### One declaration per operation, point by point
+
+Triangles (PR 638), the first operation added on the registry after F0, touched nine
+things outside its kernel module and its entry (#641). Production systems wire an
+operation once: DuckDB registers a function with one `CreateFunction` that carries its
+bind, statistics and documentation; Neo4j GDS generates the catalog, the memory
+estimation and the documentation page from one specification class per procedure;
+Polars registers an expression in one place. For each point, the decision:
+
+| Point | Decision | Where it stands |
+|---|---|---|
+| 1. The module line and one line per entry in the crate's `operations()` | **By hand.** The list line is the registration, as a DuckDB extension's `Load` calls `RegisterFunction` once per function. A link-time registry (`inventory`, `linkme`) is a dependency whose platforms must include every target of the core (ADR 0002), for the saving of one line per entry. | built |
+| 2. Derived representations are a closed set | **An extension point of the registry.** A derived representation is one declaration that the planner and the session iterate (`represent::DERIVED`, PR 929). An entry declares one of its own (the oriented lists of triangles): the declaration, with its counted work as a formula of `Counts`, its build and how a kernel reads it, moves beside `Entry`, and the planner keys what it supplies by the declaration, not by an index of a closed enum. | #584 (a toy representation; one an entry declares), #641 (triangles' forward lists) |
+| 3. A kernel's work has one stage | **An extension point of the registry.** `Work` declares its holders by stage, and the planner makes each a stage of the run, as it does for a build. | #641 |
+| 4. The framework has no driver that writes one output per entry, and no in-list inside a scan of the out-lists | **An extension point of the framework** (ADR 0012): a scan that gives each node its in-list beside its out-list, and a driver that writes one output per entry; triangles' readers go. | to be filed with the edge-map lock |
+| 5. The oracle plug-in and the LDBC test | **By hand, with a check.** A reference stays independent of the registry: the oracle depends on no crate it checks. The plug-in runs each check through the call of the entry that answers it, and the correspondence between a reference and a part of a result is written there; a test fails when an entry of the registry meets no reference (`every_entry_meets_a_reference` in `everygraph-kernels/tests/oracle.rs`). A new reference or metamorphic relation is the kernel author's work. The LDBC test keeps one arm per algorithm of Graphalytics, a list fixed outside the project. | the kernels' plug-in built; the community crate's and the LDBC test's runs through the entries are open in #641 |
+| 6. The no-OOM suite lists its kernels | **Derived.** The suite runs each entry at its defaults, and with each flag the other way, in each regime its entry supports, on the undirected graph or on the directed one when it runs only there, as `everygraph run` plans and runs it (`everygraph_memtest::ops::ops`). The determinism grid already iterates the registry (#54). | built |
+| 7. The command line | **Derived** (PR 654, #425). | built |
+| 8. The Python stub is checked in | **Generated, with a check.** `tools/python_stubs.py` writes it from the registry, and CI fails when the file differs, as a generated header is. | built |
+| 9. Documents restate the operation | **Generated, with a check.** One reference page of the operations is written from the registry's listing, and a check fails when it differs; `docs/api-sketch.md`, the semantics specification, `oracle/README.md`, `bench/results/README.md`, the bench specification and `eg-driver` name an operation and link to that page, and keep only what the registry does not hold (the semantics, a reference's source, a benchmark's inputs). | #641 |
+
+A point marked "#…" is the open box of that issue. The test of the design stays the one
+above: a toy operation in a test crate, with only a kernel function and an entry, runs
+through the planner (`a_toy_operation_is_listed_planned_and_run_from_its_entry`), Python
+and the command line (#641).
 
 ## Evidence
 
