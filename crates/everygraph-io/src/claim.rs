@@ -355,7 +355,10 @@ mod tests {
 
         let (file, key) = unlinked(&[]);
         let empty = crate::MmapSource::from_file(&file).unwrap();
-        assert!(!claims().iter().any(|e| e.id == key), "an empty map's claim");
+        assert!(
+            !claims().iter().any(|e| e.id == key),
+            "an empty map's claim"
+        );
         drop((empty, file));
     }
 
