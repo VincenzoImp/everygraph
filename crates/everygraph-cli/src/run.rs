@@ -518,13 +518,17 @@ impl Watched {
     /// The call goes on to `next`, unless a signal came: then the stop block of the
     /// stage it came in is printed (once, by the call or by its watch), and its reason
     /// is returned. The stage `Output` is entered before the check, so that a signal
-    /// that waited for the result to be kept says that it is.
+    /// that waited for the result to be kept says that it is; `Print` after it, so that
+    /// a signal before any row is printed has its block.
     fn advance(&self, next: Stage) -> Option<stop::Reason> {
         let mut at = lock(&self.at);
         if next != Stage::Print {
             at.stage = next;
         }
-        let reason = stop::requested()?;
+        let Some(reason) = stop::requested() else {
+            at.stage = next;
+            return None;
+        };
         if !at.stopped {
             at.stopped = true;
             self.stop.block(&at, reason);

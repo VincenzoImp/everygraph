@@ -2253,7 +2253,8 @@ fn a_run_stops_at_each_stage_with_its_block() {
     let out = run(&dir, &["run", "components", "p.eg", "--json", "--top", "1"]);
     assert_eq!(document(&out)["cached"], true);
 
-    // Printing the rows into a pipe nobody reads: they are cut short, with no block.
+    // Printing the rows into a pipe nobody reads: they are cut short, with no block. The
+    // pipe stays full, so the call is still printing when its watch sees the signal.
     let mut child = spawn(&dir, &["run", "components", "p.eg"]);
     let mut first = [0_u8; 1];
     child
@@ -2263,9 +2264,16 @@ fn a_run_stops_at_each_stage_with_its_block() {
         .read_exact(&mut first)
         .unwrap();
     interrupt(&child);
-    let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
-    assert!(!stderr(&out).contains("Stopped"), "{}", stderr(&out));
+    let status = child.wait().unwrap();
+    let mut said = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    assert_eq!(status.code(), Some(130), "{said}");
+    assert!(!said.contains("Stopped"), "{said}");
 }
 
 /// A run whose counted work reaches `B_PLAN` prints its plan block and then its phase
