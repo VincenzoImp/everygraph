@@ -31,5 +31,6 @@ labels: type:feature, area:engine, P0, risk:low, size:S, lab-evidence
 - [ ] BFS levels in practice: `bfs` results are not kept (`Schema::unstored`), so the level hint is unknown until BFS results, or their `hops`, are kept. Keep BFS's `hops`, or decide that the level hint comes only from k-core and components (from {{#f2-16-result-hints}})
 - [ ] Where a pass count reads the lists or entries above a degree (`DegreeProfile::at_least`, written in `.stats`), the planner's view carries them; no formula reads them today (from {{#f1-36-planner-v2-leftovers}})
 - [ ] A pass names the lists it reads, so the planner does not multiply directed PageRank's iterations, which read only the in-lists, by out + in data (about 2× too high on the test graph of PR #890)
+- [ ] The stored giant share reaches the components kernel (`Counts`, `KernelInput`, with the planner) so symmetric lists with a giant sample again: until then one pass runs in RAM too, about 2.1× slower there (C17); memtest's `ops.rs` then exercises the form the product runs (the review of PR #890)
 
 **Depends on** {{#f1-01-engine-registry}}, {{#f1-05-graph-stats}}
