@@ -28,7 +28,7 @@ use everygraph_ingest::build::{
 };
 use everygraph_ingest::ids::KeyKind;
 use everygraph_ingest::native::{
-    self, Call, Held, Job, JobError, Leftover, Restart, Spec, StaleScratch, WriteError,
+    self, Call, Held, Job, JobError, Leftover, Spec, StaleScratch, WriteError,
 };
 use everygraph_ingest::text::{ColumnSelector, IdType, TextOptions, TextReader};
 use everygraph_io::FileSource;
@@ -228,31 +228,11 @@ fn run(args: &Args, machine: &planner::Machine) -> Result<u8, Failure> {
         old_scratch(&root, job.dir());
     }
     let text = plan.text(args, reader, err, long);
-    let found = job.found();
-    let headline = text.lines().next().unwrap_or_default();
-    let since = found.stopped.map_or(0, seconds_since);
-    if !found.restarts.is_empty() {
-        // The kept work that cannot be used, then a full run's summary and plan.
-        let mut lines = String::new();
-        for restart in &found.restarts {
-            lines.push_str(&wrap("  ", 2, &restart_line(*restart, since), WIDTH));
-            lines.push('\n');
-        }
-        let rest = text.split_once('\n').map_or("", |(_, rest)| rest);
-        let _ = writeln!(io::stderr(), "{headline}\n{lines}{rest}");
-    } else if found.kept.is_empty() {
-        let _ = writeln!(io::stderr(), "{text}");
-    } else {
-        let line = format!(
-            "Continuing the run stopped {}: the file has not changed since.",
-            age(since)
-        );
-        let _ = writeln!(
-            io::stderr(),
-            "{headline}\n{}\n",
-            wrap("  ", 2, &line, WIDTH)
-        );
-    }
+    let _ = writeln!(
+        io::stderr(),
+        "{}",
+        build::resumed(&text, job.found(), WIDTH)
+    );
 
     let run = Run {
         args,
@@ -271,7 +251,7 @@ fn run(args: &Args, machine: &planner::Machine) -> Result<u8, Failure> {
         job: &job,
         lines,
     };
-    for phase in &found.kept {
+    for phase in &job.found().kept {
         run.lines.kept(phase.name(), &kept_detail(&job, *phase));
     }
     let limits = (plan.budget(), plan.machine_memory());
@@ -387,35 +367,6 @@ pub(crate) fn call(args: &Args) -> Call {
     }
 }
 
-fn seconds_since(ns: i64) -> u64 {
-    let now = everygraph_io::now_ns().unwrap_or(ns);
-    u64::try_from(now.saturating_sub(ns) / 1_000_000_000).unwrap_or(0)
-}
-
-/// The line of § 5.4 that says why kept work is not used.
-fn restart_line(restart: Restart, since: u64) -> String {
-    let ago = age(since);
-    match restart {
-        Restart::InputChanged => {
-            format!("The file has changed since the run stopped {ago}: starting again.")
-        }
-        Restart::Version(p) => format!(
-            "Everygraph has changed since the run stopped {ago}: starting again from {}.",
-            p.name()
-        ),
-        Restart::Layout(p) => format!(
-            "The kept {} was laid out for a larger memory budget: starting again from {}.",
-            p.name(),
-            p.name()
-        ),
-        Restart::Missing(p) => format!(
-            "Part of the scratch from the run stopped {ago} is missing: starting again \
-             from {}.",
-            p.name()
-        ),
-    }
-}
-
 /// The detail of a kept phase's line: what it made.
 fn kept_detail(job: &Job, phase: BuildPhase) -> String {
     let detail = job.detail(phase).unwrap_or_default();
@@ -441,9 +392,9 @@ fn old_scratch_text(others: &[StaleScratch], style: Style) -> String {
     let mut text = String::new();
     for other in others.iter().take(SHOWN) {
         let name = shown(&other.dir);
-        let when = other
-            .stopped
-            .map_or_else(String::new, |t| format!(", {}", age(seconds_since(t))));
+        let when = other.stopped.map_or_else(String::new, |t| {
+            format!(", {}", age(build::seconds_since(t)))
+        });
         let what = format!(
             "Another stopped run left {} of scratch here{when}.",
             size(other.bytes)
@@ -505,38 +456,28 @@ pub(crate) fn is_graph(path: &Path) -> bool {
 }
 
 /// Prints the plan and what would happen, writes nothing, and returns the exit status
-/// (§ 2.1: all of it on standard output; with `--json` the plan document there and
-/// the text on standard error).
+/// (§ 2.1: all of it on standard output; with `--json` the plan document alone, S-2).
 fn dry_run(args: &Args, reader: &TextReader<FileSource>, plan: &IngestPlan, output: &Path) -> u8 {
-    let style = if args.common.json {
-        crate::render::stderr()
-    } else {
-        crate::render::stdout()
-    };
-    let mut text = plan.text(args, reader, style, true);
-    let arrow = style.arrow();
     let refusal = (!plan.fits()).then(|| plan.refusal(args));
-    text.push_str(&format!(
-        "\n  {}    reading {arrow} identifiers {arrow} building {arrow} checking\n  {}    {}\n\n{}",
-        style.dim("phases"),
-        style.dim("result"),
-        output.display(),
-        crate::plan::dry_run_end(refusal.is_none(), "the same command without --dry-run"),
-    ));
     if args.common.json {
-        let _ = io::stderr().write_all(text.as_bytes());
-        let document = plan.document(args, reader);
-        let _ = writeln!(io::stdout(), "{document}");
+        let _ = writeln!(io::stdout(), "{}", plan.document(args, reader));
     } else {
+        let style = crate::render::stdout();
+        let mut text = plan.text(args, reader, style, true);
+        let arrow = style.arrow();
+        text.push_str(&format!(
+            "\n  {}    reading {arrow} identifiers {arrow} building {arrow} checking\n  {}    {}\n\n{}",
+            style.dim("phases"),
+            style.dim("result"),
+            output.display(),
+            crate::plan::dry_run_end(refusal.is_none(), "the same command without --dry-run"),
+        ));
         let _ = io::stdout().write_all(text.as_bytes());
-    }
-    match refusal {
-        Some(refusal) => {
+        if let Some(refusal) = &refusal {
             refusal.print_text();
-            refusal.status()
         }
-        None => 0,
     }
+    refusal.map_or(0, |refusal| refusal.status())
 }
 
 /// Runs `f` on a pool of `threads` threads: the binary decides how many exist, and the

@@ -86,6 +86,19 @@ pub(crate) fn requested() -> Option<Reason> {
 /// The command as it was typed, each word quoted for a shell where it needs it: what
 /// the stop block's `resume` quotes (§ 5.4).
 pub(crate) fn typed() -> String {
+    command(&arguments())
+}
+
+/// The words typed after `everygraph`.
+pub(crate) fn arguments() -> Vec<String> {
+    std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// `everygraph` and `words`, each quoted for a shell where it needs it.
+pub(crate) fn command(words: &[String]) -> String {
     let quote = |s: &str| {
         if !s.is_empty()
             && s.chars()
@@ -96,7 +109,7 @@ pub(crate) fn typed() -> String {
             format!("'{}'", s.replace('\'', "'\\''"))
         }
     };
-    let words: Vec<String> = std::env::args().skip(1).map(|a| quote(&a)).collect();
+    let words: Vec<String> = words.iter().map(|a| quote(a)).collect();
     format!("everygraph {}", words.join(" "))
 }
 

@@ -360,3 +360,17 @@ def test_numpy_scalars_are_numbers(tmp_path):
         assert pa.table(g.pagerank(damping=damping, max_iter=max_iter, progress=False)).equals(base)
     with pytest.raises(ValueError):
         g.pagerank(max_iter=np.bool_(True))
+
+
+def test_what_help_shows_cites_no_design_document():
+    """A user reads the docstrings with `help()`: they say what a name does, and never
+    send the reader to a section of a design document of this repository."""
+    said = [(eg.__name__, eg.__doc__)]
+    for name in eg.__all__:
+        obj = getattr(eg, name)
+        said.append((name, obj.__doc__))
+        if inspect.isclass(obj):
+            said += [(f"{name}.{member}", getattr(obj, member).__doc__)
+                     for member in dir(obj) if not member.startswith("_")]
+    cited = [name for name, doc in said if doc and re.search(r"§|docs/|\b[A-Z]-\d+\b", doc)]
+    assert not cited, cited

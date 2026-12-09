@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::render::Style;
 
-/// The facts of `table`'s summary that have a phrase, as a person reads them (§ 4.1).
+/// The facts of `table`'s summary, as a person reads them (§ 4.1).
 pub(crate) fn facts_text(table: &Table, style: Style) -> String {
     table
         .facts()
@@ -39,5 +39,44 @@ pub(crate) fn summary_json(table: &Table) -> Value {
         Value::Null
     } else {
         Value::Object(summary)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use everygraph_core::{Memory, NodeArray};
+    use everygraph_engine::run::{Column, Table};
+    use everygraph_kernels::operation::Shape;
+    use everygraph_kernels::result::{Fact, Output};
+
+    use crate::render::Style;
+
+    /// The line above the table of `run communities` on a terminal says the count and
+    /// the modularity it reached, as `docs/ux-contract.md` § 4.1 draws them, and not the
+    /// iterations, which are not of the summary.
+    #[test]
+    fn the_summary_of_communities_says_its_modularity() {
+        let call = everygraph_engine::call("communities", []).unwrap();
+        let schema = call.result(Shape {
+            directed: false,
+            in_lists: false,
+        });
+        let community = NodeArray::try_from_fn(&Memory::unlimited(), "t", 2, |_| 0).unwrap();
+        let output = Output::column("community", Column::U32(community)).with_facts(vec![
+            ("communities", Fact::Count(31_960)),
+            ("modularity", Fact::Real(0.603_3)),
+            ("iterations", Fact::Count(3)),
+        ]);
+        let table = Table::new(schema, output, 2).unwrap();
+        let style = Style {
+            unicode: true,
+            colour: false,
+            terminal: true,
+            piped: false,
+        };
+        assert_eq!(
+            super::facts_text(&table, style),
+            "31,960 communities · modularity 0.603"
+        );
     }
 }

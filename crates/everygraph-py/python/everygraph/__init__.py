@@ -5,8 +5,6 @@
     >>> g = eg.read("friends.csv")       # a text edge list; .gz and .zst too
     >>> g.pagerank().top(5)              # an Arrow table: Polars, pandas, DuckDB read it
     >>> g.components().sizes()
-
-The names, parameters and results are those of `docs/api-sketch.md` § 3.
 """
 
 from ._errors import (

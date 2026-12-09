@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use everygraph_core::InsufficientBudget;
+use everygraph_core::par::ThreadsError;
 use everygraph_engine::planner::{Plan, Refusal};
 use everygraph_host::message::{
     self, Call, LastLine, Message, Problem, PythonCall, Shortfall, Way,
@@ -299,6 +300,11 @@ pub(crate) fn build(input: &Path, limits: Limits, e: BuildError) -> Failure {
 /// An error of the engine that no other class describes.
 pub(crate) fn internal(what: &str) -> Failure {
     Failure::of(message::internal(what), FAILED)
+}
+
+/// The threads of a call could not be started.
+pub(crate) fn threads(e: &ThreadsError) -> Failure {
+    internal(&format!("Cannot start the threads: {e}."))
 }
 
 /// A step that the budget of `limits` cannot hold (P-13 to P-15). `what` is the subject

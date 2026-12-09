@@ -14,7 +14,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_community::hierarchy;
-use everygraph_core::{InsufficientBudget, Memory, ReadError};
+use everygraph_core::{InsufficientBudget, Memory, ReadError, par};
 use everygraph_format::container::Container;
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use everygraph_host::message::Way;
@@ -89,10 +89,15 @@ fn run(path: &Path, options: &Args) -> u8 {
         Ok(budgeted) => budgeted,
         Err(failure) => return failure.by_variable().report(options.json),
     };
+    // The checks run on the one thread the budget counts, not on the global pool, whose
+    // threads would each take a buffer the budget does not hold.
     let outcome = if path.is_dir() {
         Err(Stop::Io("it is a directory".to_owned()))
     } else {
-        check(path, options, &memory)
+        match par::with_threads(NonZeroUsize::MIN, || check(path, options, &memory)) {
+            Ok(outcome) => outcome,
+            Err(e) => return failure::threads(&e).report(options.json),
+        }
     };
     let report = match outcome {
         Ok(report) => report,

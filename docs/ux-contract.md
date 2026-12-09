@@ -82,8 +82,9 @@ These rules apply to everything in §§ 3–6.
   `export`); the plan with `--dry-run`; the error document of § 6.1 when the command
   fails or is refused, a usage error included; the stop document of § 5.4 when it is
   stopped (exit status 130 or 143). Standard error keeps the plan, progress and
-  warnings (with `--dry-run --json`, the text of the plan); it does not repeat the
-  final message.
+  warnings; it does not repeat the final message. A plan asked for on its own
+  (`--dry-run --json`, `explain --json`) is the document alone: standard error is
+  empty.
 - **S-3** A library call prints only through the progress channel, and only when
   `progress=True` (the default). `progress=False` prints nothing; `progress=f` sends
   the events of § 4.6 to `f` and prints nothing. Results never print themselves. The
@@ -3055,7 +3056,7 @@ in `docs/api-sketch.md` § 2.7):
 | `OutputExists` | `FILE exists and holds another graph.` or `FILE exists and was not written by Everygraph.` |
 | `CorruptFile` | `FILE is damaged.` |
 | `IoError` (command line only; in Python the operating system's own `OSError` subclass — `FileNotFoundError`, `PermissionError`, … — with its own text) | `Cannot read FILE: REASON.` or `Cannot write FILE: REASON.`, the reason as the operating system gives it |
-| `UsageError` (command line only; in Python the same case is a `TypeError` or `ValueError` with the same text) | the one thing that is wrong: `Unknown option --memroy.`, `The memory budget is more than this machine has.` (P-16), `EVERYGRAPH_MEMORY=X is not a size, such as 8GB.` |
+| `UsageError` (command line only; in Python the same case is a `TypeError` or `ValueError` with the same text) | the one thing that is wrong: `Unknown option --memroy.`, `The memory budget is more than this machine has.` (P-16), `EVERYGRAPH_MEMORY=X is not a size, such as 8GB.`, `run bfs takes the GRAPH first, then the NODE.` (when the graph named is not a file and the node is; its way forward is the command with the two swapped) |
 | `EverygraphError` (no more specific class) | one sentence of what, for example `Another run of this job is in progress.` |
 
 **Worked example: invalid input rows.** Each problem is located as `file:line`, the line
@@ -3211,6 +3212,7 @@ Plain sentences with no symbol, each fixed:
 | Dry run | `Dry run: nothing was written.` |
 | A file was up to date | `transfers.eg is up to date with transfers.parquet: opened, not rebuilt.` |
 | A result came from the file | `full result: transfers.eg (cached) · export with --out pagerank.parquet` (dim, under a table on a terminal) |
+| The process peaked above its budget, as the system counts its resident pages, and the pages of the graph file that it holds are no less than the rest | `the process peaked at 9.4 GB resident: the run held 3.9 GB, within its 4.0 GB budget; the rest are pages of lj.eg that the system can drop` (dim, under the result on standard error, without `--json`). Never where the words would be false: of a graph file held in memory (tmpfs), whose pages the system cannot drop; where the system does not count the pages of the file (outside Linux); in Python, where the interpreter's memory is outside the ledger |
 | Serving the map | `Serving on http://127.0.0.1:7461 (this computer only) — opening your browser.` then `Ctrl-C to stop.` (dim) |
 
 ### 6.4 Exit status

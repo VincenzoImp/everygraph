@@ -327,9 +327,11 @@ fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
     assert_eq!(info["graph"]["nodes"], 8);
     assert_eq!(info["graph"]["edges"], 6);
     assert_eq!(info["graph"]["directed"], false);
+    assert_eq!(info["graph"]["weight"], Value::Null);
     assert_eq!(info["build"]["dropped"]["self_loops"], 1);
     assert!(info["reclaimable_bytes"].as_u64().unwrap() > 0);
     let text = stdout(&run(&dir, &["info", "g.eg"]));
+    assert!(!text.contains("columns"), "{text}");
     assert!(text.contains("  computed so far\n    pagerank"), "{text}");
     assert!(text.contains(" iterations"), "{text}");
     assert!(text.contains("next: everygraph compact g.eg"), "{text}");
@@ -541,6 +543,18 @@ fn export_writes_each_pair_once_and_says_what_it_leaves_out() {
     std::fs::write(dir.join("w.csv"), "src,dst,w,ts\na,b,1.5,10\nb,c,2,11\n").unwrap();
     let out = run(&dir, &["ingest", "w.csv", "--weight", "w", "--time", "ts"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // `info` names them with their roles, as `design/preview/cli.md` § 4 draws them.
+    let text = stdout(&run(&dir, &["info", "w.eg"]));
+    assert!(
+        text.contains("\n  columns   w (weight), ts (time)\n"),
+        "{text}"
+    );
+    let info = document(&run(&dir, &["info", "w.eg", "--json"]));
+    schema::check("info", &info).unwrap_or_else(|e| panic!("{e}: {info}"));
+    assert_eq!(
+        (&info["graph"]["weight"], &info["graph"]["time"]),
+        (&"w".into(), &"ts".into())
+    );
     let out = run(&dir, &["export", "w.eg", "--out", "w-out.csv"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(
@@ -657,6 +671,114 @@ fn every_failure_has_its_exit_status_and_one_document() {
         );
         assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
     }
+}
+
+/// A node typed before the graph is the usage error that says the order, with the
+/// command to type: the two words swapped, every other word where it was (F1 of
+/// `design/preview/friction.md`). A node that is not a file either is still a graph that
+/// cannot be read.
+#[test]
+fn a_node_typed_before_the_graph_is_told_the_order() {
+    let dir = graph("commands", "graph-first");
+    for (args, way) in [
+        (
+            &["run", "bfs", "a", "g.eg"][..],
+            "everygraph run bfs g.eg a",
+        ),
+        (
+            &["run", "bfs", "a", "--max-hops", "2", "g.eg"],
+            "everygraph run bfs g.eg --max-hops 2 a",
+        ),
+        (
+            &["explain", "bfs", "--threads", "1", "1", "g.eg"],
+            "everygraph explain bfs --threads 1 g.eg 1",
+        ),
+    ] {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "error: {} bfs takes the GRAPH first, then the NODE.\n\n  Ways forward:\n    \
+                 {way}\n\nNothing was changed.\n",
+                args[0]
+            ),
+            "{args:?}"
+        );
+        let doc = document(&run(&dir, &[args, &["--json"]].concat()));
+        schema::check("error", &doc).unwrap_or_else(|e| panic!("{args:?}: {e}: {doc}"));
+        assert_eq!(doc["error"], "UsageError", "{args:?}");
+        assert_eq!(
+            doc["ways_forward"][0]["command"],
+            format!("{way} --json"),
+            "{args:?}"
+        );
+    }
+    let out = run(&dir, &["run", "bfs", "a", "b"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).starts_with("error: Cannot read a"));
+}
+
+/// A run whose process peaked above its budget, as the system counts it, says under its
+/// result what its ledger held within the budget and that the rest are pages of the
+/// graph file (F2 of `design/preview/friction.md`): `components` on one thread reads a
+/// graph file of some 15 MB through its map within a budget of 24 MB. The rest it names
+/// is no more than the file. Within its budget, and with `--json`, the process says
+/// nothing more.
+#[test]
+fn a_process_above_its_budget_says_what_the_rest_is() {
+    let dir = dir("commands", "memory-note");
+    let n = 40_000_u64;
+    // 150 distinct neighbours a node, so that the file holds each edge.
+    let text: String = (0..6_000_000_u64)
+        .map(|i| format!("{} {}\n", i % n, (i % n + 1 + i / n * 211) % n))
+        .collect();
+    std::fs::write(dir.join("g.txt"), text).unwrap();
+    let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    std::fs::remove_file(dir.join("g.txt")).unwrap();
+    // A copy for `--json`: a run keeps its result in the file it read.
+    std::fs::copy(dir.join("g.eg"), dir.join("h.eg")).unwrap();
+    let components = ["run", "components", "g.eg", "--threads", "1", "--memory"];
+    let note = |args: &[&str]| {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        let text = stderr(&out);
+        let note = text
+            .split_once("the process peaked at ")
+            .map(|(_, note)| note.to_owned());
+        (note, text)
+    };
+    // The peak is of resident pages on Linux; Windows counts the commit charge. The
+    // pages of a file held in memory are not pages that the system can drop.
+    if cfg!(target_os = "linux") && !everygraph_io::memory_backed(&dir) {
+        let (note, text) = note(&[&components[..], &["24MB"]].concat());
+        let note = note.unwrap_or_else(|| panic!("no note: {text}"));
+        assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+        let note = note.replace('\n', " ");
+        let megabytes = |figure: &str| {
+            let (value, unit) = figure.split_once(' ').unwrap();
+            assert_eq!(unit, "MB", "{note}");
+            value.parse::<f64>().unwrap()
+        };
+        let (peak, rest) = note.split_once(" resident: the run held ").unwrap();
+        let (held, rest) = rest.split_once(", within its ").unwrap();
+        let (peak, held) = (megabytes(peak), megabytes(held));
+        assert!(peak > 24.0 && held <= 24.0, "{note}");
+        let file = std::fs::metadata(dir.join("g.eg")).unwrap().len();
+        let file = f64::from(u32::try_from(file / 1000).unwrap()) / 1000.0;
+        // Each figure is rounded to a tenth.
+        assert!(peak - held <= file + 0.1, "{note}: a file of {file} MB");
+        assert_eq!(
+            rest,
+            "24.0 MB budget; the rest are pages of g.eg that the system can drop "
+        );
+    }
+    let (within, text) = note(&[&components[..], &["1GB"]].concat());
+    assert_eq!(within, None, "{text}");
+    let json = ["run", "components", "h.eg", "--threads", "1", "--json"];
+    let (json, text) = note(&[&json[..], &["--memory", "26MB"]].concat());
+    assert_eq!(json, None, "{text}");
 }
 
 /// A file that is not a graph is named with the way that fits it, on every command that
@@ -842,6 +964,35 @@ fn the_budget_comes_from_memory_then_the_environment() {
     }
 }
 
+/// `explain` plans the command it explains: with `--top` and `--out` its stages are those
+/// of `run … --dry-run` with the same options, which they change, and nothing is written.
+/// With `--json` the plan document is all they print (S-2).
+#[test]
+fn explain_plans_the_rows_that_run_prints_and_writes() {
+    let dir = graph("commands", "explain-top-out");
+    let stages = |args: &[&str]| {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        assert_eq!(stderr(&out), "", "{args:?}");
+        document(&out)["stages"].clone()
+    };
+    let explain = ["explain", "pagerank", "g.eg", "--json"];
+    let bare = stages(&explain);
+    for more in [&["--top", "3"][..], &["--out", "r.parquet"]] {
+        let explained = stages(&[&explain[..], more].concat());
+        let dry = stages(
+            &[
+                &["run", "pagerank", "g.eg", "--json", "--dry-run"][..],
+                more,
+            ]
+            .concat(),
+        );
+        assert_eq!(explained, dry, "{more:?}");
+        assert_ne!(explained, bare, "{more:?}");
+    }
+    assert!(!dir.join("r.parquet").exists());
+}
+
 /// `info`, `verify` and `export` check their reserve first (P-21: the process, their
 /// threads, and the page tables and the page cache's index of the mapped file), as `run`
 /// checks the process's part:
@@ -970,6 +1121,27 @@ fn info_export_and_verify_check_their_reserve_first() {
             assert!(steps < 64, "{args:?}: no budget completes below {budget}");
         };
         assert!(steps > 0, "{args:?}: completes at its reserve");
+        // `verify` checks on the one thread its reserve counts: the size of the global
+        // pool changes nothing at the least budget that completes, which may be below
+        // the one the refusals named: they count the page tables of the larger ledger.
+        if args[0] == "verify" {
+            let mut least = completes;
+            while at(least - 1).status.code() == Some(0) {
+                least -= 1;
+                assert!(
+                    completes - least < 64,
+                    "{args:?}: completes far below {completes}"
+                );
+            }
+            for pool in ["1", "64"] {
+                let at = |budget: u64| {
+                    let budget = budget.to_string();
+                    let env = [("EVERYGRAPH_MEMORY", &*budget), ("RAYON_NUM_THREADS", pool)];
+                    run_with(&dir, args, &env).status.code()
+                };
+                assert_eq!((at(least - 1), at(least)), (Some(4), Some(0)), "{pool}");
+            }
+        }
         for budget in [completes + 1, completes + 4096, 2 * completes, 1 << 30] {
             let out = at(budget);
             assert_eq!(

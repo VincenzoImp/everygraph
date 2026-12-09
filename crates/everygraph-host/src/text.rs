@@ -400,20 +400,28 @@ pub(crate) fn times(count_of: u64, each_bytes: u64) -> String {
 /// of 13 columns, a bar of 16 and a time of 11, then fits 80 (`docs/ux-contract.md` W-1).
 pub const PHASE_DETAIL: usize = 32;
 
-/// Fact `fact` in the words of `spec`, its count with thousands separators.
+/// Fact `fact` in the words of `spec`, its count with thousands separators. A fact of
+/// the summary with no words of its own is its name and its value, a real number with
+/// three decimals (`modularity 0.603`, `docs/ux-contract.md` § 4.1).
 #[must_use]
 pub fn phrase(spec: &FactSpec, fact: Fact) -> Option<String> {
-    let (one, many) = spec.phrase?;
     let (n, text) = match fact {
         Fact::Count(n) => (n, count(n)),
+        Fact::Real(x) if spec.phrase.is_none() => (2, format!("{x:.3}")),
         Fact::Real(x) => (2, x.to_string()),
         Fact::Bool(_) => return None,
+    };
+    let (one, many) = match spec.phrase {
+        Some(words) => words,
+        None if spec.summary => return Some(format!("{} {text}", spec.name)),
+        None => return None,
     };
     Some(if n == 1 { one } else { many }.replace("{}", &text))
 }
 
-/// The detail of a phase line: the facts that have a phrase, in the order the entry
-/// declares them, joined by `dot`, as many as fit in [`PHASE_DETAIL`] columns.
+/// The detail of a phase line: the facts that [`phrase`] says, in the order the entry
+/// declares them, joined by `dot`; a fact that does not fit in [`PHASE_DETAIL`] columns
+/// is left out, and the next ones are said where they fit (`docs/ux-contract.md` § 4.1).
 pub fn phase_detail<'a>(
     facts: impl IntoIterator<Item = (&'a FactSpec, Fact)>,
     dot: &str,
@@ -422,7 +430,7 @@ pub fn phase_detail<'a>(
     for text in facts.into_iter().filter_map(|(f, v)| phrase(f, v)) {
         let dot = if out.is_empty() { "" } else { dot };
         if out.chars().count() + dot.chars().count() + text.chars().count() > PHASE_DETAIL {
-            break;
+            continue;
         }
         out.push_str(dot);
         out.push_str(&text);

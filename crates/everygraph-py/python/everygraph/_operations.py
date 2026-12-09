@@ -31,7 +31,7 @@ _TYPES = {"bool": "bool", "count": "int", "int": "int", "real": "float", "node":
           "property": "str"}
 
 
-_WEIGHT = "True: a pair counts its edges. False: each pair counts 1. Weight columns are not read yet: a named column, or the graph's own with True, is refused (§ 2.4)"
+_WEIGHT = "True: a pair counts its edges. False: each pair counts 1. Weight columns are not read yet: a named column, or the graph's own with True, is refused"
 
 
 def is_weight(param: dict[str, Any]) -> bool:
@@ -109,7 +109,7 @@ def docstring(op: Op) -> str:
             changed += _facts(flagged) or ["`meta` has none of the facts above."]
         if changed:
             lines += ["", f"With `{flag}=True`:", *(f"    {line}" for line in changed)]
-    lines += ["", "With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4)."]
+    lines += ["", "With `memory`, `threads`, `dry_run` and `progress` as every planned call."]
     return "\n".join(lines)
 
 

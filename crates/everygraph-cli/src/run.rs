@@ -164,12 +164,13 @@ fn execute(args: &Args, machine: &Machine) -> Result<u8, Failure> {
 
 /// The call of `args` on `machine`, its stage told to `at`.
 fn call_of(args: &Args, machine: &Machine, at: &Watched) -> Result<u8, Failure> {
+    graph_first(args)?;
     let started = (Instant::now(), everygraph_io::now_ns());
     let ran_on = RanOn::now(&args.graph, None, machine.pages.page);
     let common = &args.common;
-    if let (Some(out), false) = (&common.out, args.dry_run) {
+    if let Some(out) = &common.out {
         table::format_of(out)?;
-        if out.exists() && !common.overwrite {
+        if !args.dry_run && out.exists() && !common.overwrite {
             return Err(failure::output_exists(out, is_graph(out)));
         }
     }
@@ -223,6 +224,41 @@ fn call_of(args: &Args, machine: &Machine, at: &Watched) -> Result<u8, Failure> 
         Ok(Some(refusal)) => refusal,
         _ => unopened,
     })
+}
+
+/// A node typed before the graph: when the graph named is not a file and the node is,
+/// a usage error says the order, with the command to type (`design/preview/friction.md`,
+/// F1).
+fn graph_first(args: &Args) -> Result<(), Failure> {
+    let Some((_, node)) = args.asked.nodes.first() else {
+        return Ok(());
+    };
+    if args.graph.is_file() || !Path::new(node).is_file() {
+        return Ok(());
+    }
+    let graph = args.graph.to_string_lossy();
+    let mut words = stop::arguments();
+    // The two words as typed: side by side, else the graph's first and the node after.
+    let at = words
+        .windows(2)
+        .position(|w| w[0] == graph && w[1] == *node)
+        .map(|i| (i, i + 1))
+        .or_else(|| {
+            let i = words.iter().position(|w| *w == graph)?;
+            let j = words[i + 1..].iter().position(|w| w == node)?;
+            Some((i, i + 1 + j))
+        });
+    if let Some((i, j)) = at {
+        words.swap(i, j);
+    }
+    let what = format!(
+        "{} {} takes the GRAPH first, then the NODE.",
+        args.verb.word(),
+        args.asked.name
+    );
+    Err(Failure::new("UsageError", what, failure::USAGE)
+        .ways(vec![(stop::command(&words), String::new())])
+        .on_existing_file())
 }
 
 /// A call that is planned: its graph, open in the process's ledger, and its plan.
@@ -477,7 +513,30 @@ fn carry_out(
             shown.piped(nodes, memory, &mut out, &corrupt)?;
         }
     }
+    if !common.json {
+        memory_note(file, root);
+    }
     Ok(0)
+}
+
+/// The dim line under the result of a process that peaked above the budget of `root`,
+/// as its system counts it, the rest being pages of `file`
+/// (`design/preview/friction.md`, F2). The run is the process: what it held is the peak
+/// of `root`, with the reserve that the budget holds (P-21).
+fn memory_note(file: &GraphFile<MmapSource>, root: &Budget) {
+    let name = file
+        .path()
+        .and_then(Path::file_name)
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let note = everygraph_io::process_peak().and_then(|peak| {
+        let held = (root.peak(), root.limit());
+        message::memory_note(peak, || file.resident(), held, &name)
+    });
+    if let Some(note) = note {
+        let style = crate::render::stderr();
+        let text = crate::render::wrap("", 0, &note, crate::render::WIDTH);
+        let _ = writeln!(io::stderr(), "{}", style.dim(&text));
+    }
 }
 
 /// Where a call of `run` or `explain` is, for what a signal stops (§ 5.4).
@@ -790,41 +849,33 @@ fn lookup<S: ByteSource>(nodes: &Nodes<'_, S>, text: &str, graph: &Path) -> Resu
 
 /// Prints the plan and what would happen, writes nothing, and returns the exit status
 /// (`docs/ux-contract.md` § 2.1: all of it on standard output; with `--json` the plan
-/// document there and the text on standard error). A plan that does not fit is
-/// followed by its refusal. A node is shown as typed: a number where the graph's
-/// identifiers are `integers`.
+/// document alone, S-2). A plan that does not fit is followed by its refusal. A node is
+/// shown as typed: a number where the graph's identifiers are `integers`.
 fn dry_run(plan: &Plan, args: &Args, integers: bool) -> u8 {
-    let hint = match args.verb {
-        Verb::Run => "the same command without --dry-run",
-        Verb::Explain => "the same command with run in place of explain",
-    };
-    let style = if args.common.json {
-        crate::render::stderr()
-    } else {
-        crate::render::stdout()
-    };
     let mut document = everygraph_host::document::plan(plan);
     let typed = (args.asked.nodes.iter()).map(|(name, text)| (*name, typed_node(text, integers)));
     everygraph_host::document::typed(&mut document, typed);
-    // The figures of the stages are aligned with the symbols the stream shows.
-    let shown = explain(&document, Surface::Command, style.unicode, None);
-    let fits = plan.refusal().is_none();
-    let text = format!("{shown}\n{}", crate::plan::dry_run_end(fits, hint));
-    let text = style.symbols(&text);
+    let refusal = plan.refusal().map(|r| refused(r, plan.call(), &args.graph));
     if args.common.json {
-        let _ = io::stderr().write_all(text.as_bytes());
         let _ = writeln!(io::stdout(), "{document}");
     } else {
-        let _ = io::stdout().write_all(text.as_bytes());
-    }
-    match plan.refusal() {
-        Some(r) => {
-            let failure = refused(r, plan.call(), &args.graph);
+        let hint = match args.verb {
+            Verb::Run => "the same command without --dry-run",
+            Verb::Explain => "the same command with run in place of explain",
+        };
+        let style = crate::render::stdout();
+        // The figures of the stages are aligned with the symbols the stream shows.
+        let shown = explain(&document, Surface::Command, style.unicode, None);
+        let text = format!(
+            "{shown}\n{}",
+            crate::plan::dry_run_end(refusal.is_none(), hint)
+        );
+        let _ = io::stdout().write_all(style.symbols(&text).as_bytes());
+        if let Some(failure) = &refusal {
             failure.print_text();
-            failure.status()
         }
-        None => 0,
     }
+    refusal.map_or(0, |failure| failure.status())
 }
 
 /// The failure of the refusal of `op` on `graph`, with its error document.
@@ -861,7 +912,7 @@ fn kernel_failure(
                 message::unsupported(Surface::Command, op.name(), &graph, why, Vec::new());
             Failure::of(message, failure::USAGE).on_existing_file()
         }
-        RunError::Threads(e) => failure::internal(&format!("Cannot start the threads: {e}.")),
+        RunError::Threads(e) => failure::threads(&e),
         RunError::Refused(r) => refused(&r, op, graph),
         RunError::Kernel(Error::Memory(MemoryError::Budget(refused))) => match plan {
             Some(plan) => failure::overrun(op.name(), limits, &refused, plan, graph),

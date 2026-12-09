@@ -39,7 +39,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_core::{
-    Budget, ByteSource, Memory, MemoryProbe, ReadError, ReadModes, Reservation, par,
+    Budget, ByteSource, Memory, MemoryProbe, NoDirect, ReadError, ReadModes, Reservation, par,
 };
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, ContainerError, Provenance, Section, Writer};
@@ -252,6 +252,70 @@ impl<S: ByteSource + Sync> GraphFile<S> {
         let (file, _) = self.disk.as_ref()?;
         FileSource::from_file(file.try_clone().ok()?).ok()
     }
+
+    /// The bytes of the file's pages that the process holds resident through its maps:
+    /// pages the system can drop and read again. `None` for a graph in memory, for a
+    /// file held in memory (tmpfs, ramfs), whose pages the system cannot drop, and where
+    /// the system does not count them or does not say what holds the file.
+    pub fn resident(&self) -> Option<u64> {
+        let (file, range) = self.disk.as_ref()?;
+        if range.direct() == Err(NoDirect::MemoryBacked) {
+            return None;
+        }
+        mapped_resident(file)
+    }
+}
+
+/// [`GraphFile::resident`] of `file`, from `/proc/self/smaps`: the maps of its device and
+/// inode, whose resident pages less those copied on write. On Linux only, where a file
+/// held in memory is told from one on a disk.
+#[cfg(target_os = "linux")]
+fn mapped_resident(file: &File) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().ok()?;
+    // The device as `smaps` writes it: its major and minor numbers in hexadecimal, from
+    // the encoding of `st_dev` (glibc's `gnu_dev_major` and `gnu_dev_minor`).
+    let dev = metadata.dev();
+    let major = ((dev >> 32) & 0xffff_f000) | ((dev >> 8) & 0xfff);
+    let minor = ((dev >> 12) & 0xffff_ff00) | (dev & 0xff);
+    let device = format!("{major:02x}:{minor:02x}");
+    let smaps = std::fs::read_to_string("/proc/self/smaps").ok()?;
+    resident_in(&smaps, &device, &metadata.ino().to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn mapped_resident(_: &File) -> Option<u64> {
+    None
+}
+
+/// The resident bytes, less those copied on write, of the maps of `device` and `inode`
+/// in the text of `smaps`; `None` when no map is of them.
+#[cfg(target_os = "linux")]
+fn resident_in(smaps: &str, device: &str, inode: &str) -> Option<u64> {
+    let (mut found, mut ours) = (false, false);
+    let (mut resident, mut copied) = (0_u64, 0_u64);
+    for line in smaps.lines() {
+        let mut words = line.split_whitespace();
+        let Some(first) = words.next() else { continue };
+        match first.strip_suffix(':') {
+            // A map's first line: its range, permissions, offset, device and inode.
+            None => {
+                ours = words.nth(2) == Some(device) && words.next() == Some(inode);
+                found |= ours;
+            }
+            Some(field @ ("Rss" | "Anonymous")) if ours => {
+                let kib = words.next()?.parse::<u64>().ok()?;
+                let sum = if field == "Rss" {
+                    &mut resident
+                } else {
+                    &mut copied
+                };
+                *sum += kib << 10;
+            }
+            Some(_) => {}
+        }
+    }
+    found.then(|| resident.saturating_sub(copied))
 }
 
 /// The events of an adjacency, opened, with the reservation that holds them.
@@ -471,6 +535,32 @@ pub fn keep<S: ByteSource + Sync>(
 #[cfg(test)]
 mod tests {
     use everygraph_core::Rounding;
+
+    /// The resident pages of a file are those of the maps of its device and inode, less
+    /// the pages copied on write; another file's maps, of the same inode on another
+    /// device, and the other fields do not count. A file with no map has none counted.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_resident_pages_of_a_file_are_those_of_its_maps() {
+        let smaps = "\
+7f00-7f10 r--s 00000000 103:02 42                         /data/g.eg
+Size:                 64 kB
+Rss:                  48 kB
+Pss:                  48 kB
+Anonymous:             0 kB
+VmFlags: rd sh mr mw me ms sd
+7f20-7f30 rw-p 00010000 103:02 42                         /data/g.eg
+Rss:                  12 kB
+Anonymous:             4 kB
+7f40-7f50 r--p 00000000 103:03 42                         /other/lib.so
+Rss:                1000 kB
+Anonymous:             0 kB
+7f60-7f70 rw-p 00000000 00:00 0
+Rss:                2000 kB
+";
+        assert_eq!(super::resident_in(smaps, "103:02", "42"), Some(56 << 10));
+        assert_eq!(super::resident_in(smaps, "103:02", "43"), None);
+    }
 
     /// The simulated page only makes a plan larger: it is a power of two from the real
     /// page up to `LARGE_BLOCK`; 2^63, which overflowed a plan's sums, and a page below

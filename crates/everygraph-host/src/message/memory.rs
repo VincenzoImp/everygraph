@@ -5,11 +5,41 @@
 
 use everygraph_core::{FileBytes, SystemMemory, reserve};
 use everygraph_engine::planner::rounded_down;
+use everygraph_io::{PeakKind, ProcessPeak};
 use serde_json::Value;
 
 use super::{Call, MEMORY_VARIABLE, Message, Way};
 use crate::render::Surface;
 use crate::text::{counted, parse_size, rough_size, size, typed};
+
+/// The note of a process that peaked at `peak`, as its system counts it, above its
+/// `budget`, in which the run held `held` at most, as its ledger counts it: the rest are
+/// pages of the graph file `file` that the system can drop
+/// (`design/preview/friction.md`, F2). Said only when it is true: the pages of the file
+/// that the process holds resident, `file_pages`, are no less than the rest, the peak
+/// beyond what the run held. `None` when the peak is within the budget, is not of
+/// resident pages, or the file's pages cannot be counted
+/// ([`crate::GraphFile::resident`], read only past the budget).
+#[must_use]
+pub fn memory_note(
+    peak: ProcessPeak,
+    file_pages: impl FnOnce() -> Option<u64>,
+    (held, budget): (u64, u64),
+    file: &str,
+) -> Option<String> {
+    if peak.kind != PeakKind::Resident || peak.bytes <= budget {
+        return None;
+    }
+    (peak.bytes.saturating_sub(file_pages()?) <= held).then(|| {
+        format!(
+            "the process peaked at {} resident: the run held {}, within its {} budget; the \
+             rest are pages of {file} that the system can drop",
+            size(peak.bytes),
+            size(held),
+            size(budget)
+        )
+    })
+}
 
 /// The least budget a way forward offers when it is not a smallest that the planner
 /// counted: what a refused reservation, or the machine, says is only a bound.
