@@ -5,7 +5,7 @@
 
 use everygraph_core::{MemoryAccountant, widen};
 
-use super::phases::{Located, located_header};
+use super::phases::{BUCKET_LISTS, BUF, Located, PART_LISTS, UNIT_ENTRY, located_header};
 use super::runs::sample_bytes;
 use super::{
     BUCKET_SMALL, KeySource, READ_WINDOW, SAMPLE_BITS, SKETCH_BYTES, SKETCHED_BASE, WORKER_BASE,
@@ -83,6 +83,12 @@ pub(crate) fn hashed_resident(keys: u64, bits: Option<u32>) -> u64 {
     let parts = 1_u64 << bits.unwrap_or(part_bits_range(keys).1);
     // Each part rounds its buckets and its slots up, and has its own header.
     Part::bytes_for(u32::try_from(keys).unwrap_or(u32::MAX)) + parts * (Part::bytes_for(1) + 4)
+}
+
+/// The lists of a hash function of `parts` parts: the parts and the start of each part's
+/// slots.
+pub(crate) fn hash_function_lists(parts: u64) -> u64 {
+    parts * widen(size_of::<Part>() + size_of::<u32>())
 }
 
 /// What [`build_dictionary`] needs at the least for integer keys from 0 kept in a bitmap,
@@ -239,20 +245,26 @@ impl<'a> Passes<'a> {
         } else {
             above(keys / parts).min(keys)
         };
-        let held =
-            sample + buckets * widen(WRITE_BUFFER + BUCKET_SMALL) + hashed_resident(keys, bits);
+        // The first id of each unit, until phase C ends.
+        let unit_bases =
+            ((1_u64 << bits.unwrap_or(part_bits_range(keys).1).min(FINE_BITS)) + 1) * 4;
+        let held = sample
+            + buckets * widen(WRITE_BUFFER + BUCKET_SMALL)
+            + hashed_resident(keys, bits)
+            + unit_bases;
         let (unit_keys, unit_bytes) = placed(units);
         let part_keys = u32::try_from(part_keys).unwrap_or(u32::MAX);
         let header = widen(located_header(IdOrder::FirstAppearance, None));
         let (table, growing) = KeyTable::bytes_for(unit_keys, unit_bytes);
         let solved = unit_keys * 16
-            + per_unit * 24
+            + per_unit * BUF
             + Part::solver_bytes(part_keys)
             + per_unit * Part::bytes_for(part_keys)
             + unit_keys * header
             + unit_bytes
-            + (buckets + 1) * 32
-            + per_unit * 12;
+            + (buckets + 1) * BUCKET_LISTS
+            + per_unit * PART_LISTS
+            + widen(UNIT_ENTRY);
         let unit = (widen(READ_WINDOW) + growing).max(table + solved);
         // Phase C: each bucket sorted, its ids given, its records sent to phase D's ranges;
         // its keys are read, and written once more. A bucket holds the keys between two
