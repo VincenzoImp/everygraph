@@ -550,9 +550,8 @@ impl<'a> Choice<'a> {
         stages: &Stages,
         stream: Option<&Stream>,
     ) -> Regime {
-        let in_memory = tier == Tier::Raw
-            || self.graph.in_memory
-            || cost.data <= self.page_cache_room(stages);
+        let in_memory =
+            tier == Tier::Raw || self.graph.in_memory || cost.data <= self.page_cache_room(stages);
         self.request.force.regime.unwrap_or_else(|| {
             let fits = ledger(stages) <= self.budget;
             let less = |s: &Stream| self.peak(&s.stages, s.files) < self.peak(stages, self.files);
