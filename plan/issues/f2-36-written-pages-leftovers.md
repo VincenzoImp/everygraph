@@ -27,3 +27,4 @@ labels: type:feature, area:foundations, P1, risk:medium, size:S, correctness
 - [ ] Each item of the Context is fixed with a test, or stated in ADR 0031 with its reason
 - [ ] The audit of `try_reserve` callers is in the pull request: each caller, the locks it holds, and the result
 - [ ] A map with no handle (a whole-file map, a settled sealed spill file) releases its claim before its unmap frees the inode of an unlinked file, as a sink now does (PR #882's report)
+- [ ] A writeback error that a give-back meets is kept and returned by the file's next write, settle or sync, so no sink is renamed as durable after it (`Shelf::give_back` ignores it and `sync_file_range` consumes it on the shared file description; the second review of PR #881). A correctness finding

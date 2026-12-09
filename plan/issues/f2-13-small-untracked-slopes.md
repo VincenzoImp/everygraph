@@ -29,5 +29,6 @@ labels: type:feature, area:engine, P0, risk:high, size:L, correctness
 - [ ] `run --out`'s plan counts the table writer's reservation in `printing_bytes`, so a tight budget is refused before the run, not after it (PR #881's report)
 - [ ] `export`'s `pairs` reserves the source and target vectors and the identifiers of each batch (PR #881's report)
 - [ ] The Parquet writer's row-group metadata and page index, held until `close` and growing with the row groups, are inside the budget or shown below ADR 0035's fixed size (read from the code, PR #881's report: one row group per batch)
+- [ ] The table writer's bounds are measured, not guessed: `metadata_bytes` (about 4× the growth per row group), Arrow's `record_blocks` (24 B a batch, unreserved), CSV and JSON's per-row line (grows with the longest value), `ROW_GROUP_BYTES` from a matrix run or the budget, and tests/written.rs's "within the room" check able to fail (the second review of PR #881)
 
 **Depends on** {{#f2-57-reserve-counts-what-the-plan-holds}}
