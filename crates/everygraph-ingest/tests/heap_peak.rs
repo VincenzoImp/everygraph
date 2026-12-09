@@ -498,8 +498,8 @@ fn a_check_of_a_dictionary_reserves_its_buffers_before_it_reads_a_key() {
 }
 
 /// `Dictionary::verify` holds no heap beyond its ledger that grows with its ids: a check
-/// of 2^22 ids, 256 ranges of 2^14, holds what one of 2^16 holds, within 1 KiB (each
-/// range's result, 40 bytes, once kept to the end).
+/// of 2^22 ids, 256 ranges of 2^14, holds what one of 2^16 holds, within 1 KiB. It fails
+/// when the check keeps 5 bytes or more for each range: over 1 KiB for 252 ranges more.
 #[test]
 fn a_check_of_a_dictionary_holds_no_heap_per_range() {
     let _alone = alone();

@@ -1147,6 +1147,79 @@ fn verify_finds_ids_and_keys_that_are_not_a_bijection() {
     }
 }
 
+/// `verify` returns the error of the first id that fails, in id order, whatever the
+/// threads and their schedule. An id whose slot is out of range and two ids whose slots
+/// are swapped fail with different errors; each layout puts its first failure in an
+/// earlier range than failures of the other kind.
+#[test]
+fn verify_returns_the_first_failure_in_id_order_at_any_thread_count() {
+    const RANGE: usize = 1 << 14;
+    const OUT_OF_RANGE: &str = "an id in a section is not below n";
+    const SWAPPED: &str = "the key of an id does not look up to that id";
+    let n = 16 * RANGE + 3;
+    let budget = Budget::new(1 << 28);
+    let keys: Vec<In> = (0..n).map(|i| text(format!("node-{i}"))).collect();
+    let dict = build(
+        IdColumnType::Utf8,
+        &keys,
+        BuildOptions::default().with_layout(Layout::SlotOrdered),
+        &budget,
+        &MemoryScratch,
+    );
+    let sections: Sections = section_bytes(&dict).into_iter().collect();
+    drop(dict);
+    let at = |range: usize, offset: usize| range * RANGE + offset;
+    // Failures at the first id of every range from the second on fail at about the same
+    // time, so the errors of later ranges race the first one.
+    let firsts: Vec<usize> = (2..=16).map(|r| at(r, 0)).collect();
+    let first_pairs: Vec<(usize, usize)> = (2..=16).map(|r| (at(r, 0), at(r, 1))).collect();
+    // The ids given a slot out of range, the pairs of ids whose slots are swapped, and
+    // the error expected.
+    let layouts: [(&[usize], &[(usize, usize)], &str); 8] = [
+        (
+            &[at(2, 5)],
+            &[(at(5, 1), at(9, 7)), (at(9, 8), n - 1)],
+            OUT_OF_RANGE,
+        ),
+        (
+            &[at(5, 1), at(9, 7), n - 1],
+            &[(at(2, 5), at(16, 0))],
+            SWAPPED,
+        ),
+        (&[n - 1], &[], OUT_OF_RANGE),
+        (&[at(3, 0) - 1], &[(at(3, 0), at(3, 1))], OUT_OF_RANGE),
+        (&[at(3, 0)], &[(at(3, 0) - 1, at(10, 0))], SWAPPED),
+        (&[], &[(at(0, 0), n - 1)], SWAPPED),
+        (&[at(1, 0)], &first_pairs, OUT_OF_RANGE),
+        (&firsts, &[(at(1, 0), at(1, 1))], SWAPPED),
+    ];
+    for (out_of_range, swapped, expected) in layouts {
+        let mut damaged = sections.clone();
+        let slots = damaged.get_mut("ids.id_to_slot").unwrap();
+        for &id in out_of_range {
+            slots[4 * id..4 * id + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        }
+        for &(a, b) in swapped {
+            for i in 0..4 {
+                slots.swap(4 * a + i, 4 * b + i);
+            }
+        }
+        let dict = open_bytes(&damaged, &budget).unwrap();
+        let held = budget.used();
+        for threads in [1, 2, 4, 8, 32] {
+            for run in 0..5 {
+                let threads = std::num::NonZeroUsize::new(threads).unwrap();
+                let result = everygraph_core::par::with_threads(threads, || dict.verify()).unwrap();
+                assert!(
+                    matches!(result, Err(DictionaryError::Corrupt(what)) if what == expected),
+                    "{out_of_range:?} {swapped:?} at {threads} threads, run {run}: {result:?}"
+                );
+                assert_eq!(budget.used(), held, "the check gave its buffers back");
+            }
+        }
+    }
+}
+
 /// A digest of every section of builds that spill, printed for
 /// [`ids_do_not_depend_on_the_thread_count`], which runs it in child processes with
 /// different thread counts. It checks there that the small budget spilled.
