@@ -10,7 +10,7 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   `main` is the verified branch (`CLAUDE.md` § 2).
 - **F1 is closed** (#429, #417): the report is `docs/reports/F1.md`. F2 is next: its lane
   map is `docs/ROADMAP.md`, "F2's lanes"; `python3 plan/next.py` lists the ready issues,
-  correctness first (f2-48, f2-49, f2-52, f2-36, then the engine lane's critical path).
+  correctness first (f2-48, f2-49, f2-52, f2-36, then the Exposure lane's critical path).
 - **Plan** in waves: issues labelled `later` are frozen until their milestone's close;
   ideas go to `plan/LATER.md`.
 - **Rules:** `CLAUDE.md` (coordinator, and § 1 says where every other rule lives),
@@ -33,12 +33,6 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   case (f2-49).
 - Long-run queue: the `validation` matrix since 10:22 (com-friendster's slow cold cells),
   then the build cells and `sizes`; f2-48 closes on the build cells.
-- Rules applied since 2026-12-09, to be written into CLAUDE.md § 4 and § 6 at the end of
-  the session: a fix of a must-fix merges on the coordinator's read of its diff (a fix
-  that changes a mechanism gets a check first) and one review later covers the fixes
-  merged since; only a must-fix blocks a merge, a should-fix becomes a box; Fable only
-  for risk:high design in the planner, memory accounting or formats, Opus medium for
-  low-risk work and its reviews; one merge call per tick with every ready PR.
 - Open defects found after a merge: the tier `release` timeouts (f2-59).
 
 ## Announced, to be done in a later session

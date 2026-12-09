@@ -10,7 +10,7 @@
 #                             differ from origin/dev ($EVERYGRAPH_BASE) and of those that
 #                             depend on them (tools/changed_crates.py), and the oracle's
 #                             seeded half (about 200 s) when what it builds differs
-#                             (tools/changed_crates.py --oracle): before a pull request
+#                             (tools/changed_crates.py --oracle): beside the review
 #   tools/gate.sh merge [--miri] [--oracle] [--seeded] [--only NAME[,NAME...]]
 #                             `fast` and the steps that catch a broken build or a wrong
 #                             result: the tests, the doctests, the golden transcripts, the
@@ -43,7 +43,10 @@
 # (tools/host_lock.sh), so a long run (a mutant run, the nightly sizes) on the other half
 # never holds them up. Their test steps that use the whole half (nextest, the doctests,
 # MSRV) take the class's lock, which every gate of this user takes, from any worktree,
-# tools/merge.sh's included: gates at once take turns. `fast` takes no lock and keeps every
+# tools/merge.sh's included: gates at once take turns. The nextest steps (`changed`,
+# `nextest`, `msrv`) come after a step that builds their tests without the lock
+# (`--no-run`, the same profile, features and target directory), so the lock holds only
+# the run. `fast` takes no lock and keeps every
 # core. The oracle and the Python package do not take it: they use a few cores at a time,
 # and other steps fill the rest. Inside a long run (tools/longrun.sh) the gate takes the
 # class `long` instead, which that run already holds.
@@ -248,6 +251,7 @@ s merge docs docs-adrs python3 docs/tools/check_adrs.py
 s merge docs docs-drift python3 docs/tools/check_drift.py
 s merge docs docs-drift-tests python3 docs/tools/test_check_drift.py
 s merge docs plan-status-tests python3 plan/test_status.py
+s merge docs plan-record-tests python3 plan/test_record.py
 s merge docs docs-api-sketch python3 docs/tools/check_api_sketch.py
 s merge docs docs-graph-semantics python3 docs/tools/check_graph_semantics.py
 s merge docs docs-transcripts python3 docs/tools/check_transcripts.py docs/ux-contract.md
@@ -256,8 +260,11 @@ s full docs plan-publish python3 plan/publish.py everygraph-org/everygraph --dry
 s full docs design-build python3 design/system/tools/build.py --check
 s full docs design-measure node design/system/tools/measure.mjs
 s full docs design-colours python3 design/system/tools/lint_colours.py
+s changed gate,test changed-build if:no_changed_crate env EVERYGRAPH_TIER=pr \
+  cargo nextest run --locked --no-run "${changed[@]}"
 s changed gate,test changed if:no_changed_crate locked env EVERYGRAPH_TIER=pr \
   cargo nextest run --locked --no-tests=fail "${changed[@]}"
+s merge test,build nextest-build cargo nextest run --workspace --locked --no-run
 s merge test,build nextest locked cargo nextest run --workspace --locked
 s merge test,build test-names locked python3 tools/check_test_names.py
 s merge doctests doctest locked cargo test --workspace --doc --locked
@@ -286,6 +293,7 @@ s full i686 i686-community if:i686_libc cargo test -p everygraph-community --tar
 s full i686 i686-engine if:i686_libc cargo test -p everygraph-engine --target i686-unknown-linux-gnu --locked
 s full release release cargo build --workspace --release --locked
 # While 1.100 is the current stable, the nextest and doctest steps already ran on it.
+s full msrv msrv-build if:msrv_differs cargo +1.100 nextest run --workspace --locked --no-run
 s full msrv msrv if:msrv_differs locked cargo +1.100 nextest run --workspace --locked
 s full msrv msrv-doctest if:msrv_differs locked cargo +1.100 test --workspace --doc --locked
 s full fuzz-replay fuzz-replay env CARGO_TARGET_DIR="$target/fuzz" tools/fuzz.sh replay
