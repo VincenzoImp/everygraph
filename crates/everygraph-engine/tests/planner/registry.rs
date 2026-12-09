@@ -371,7 +371,7 @@ fn the_peak_is_the_largest_stage() {
     assert!(at(&kept, &strong(), refused.peak_bytes()).fits());
     // A file without its in-lists builds them, and the projection from them, each in a
     // stage of its own.
-    let mut lacking = directed(300, 900, 6);
+    let mut lacking = directed(300, 30_000, 6);
     lacking.inn = None;
     let g = lacking.graph();
     let p = at(&g, &pagerank("full"), PLENTY);
