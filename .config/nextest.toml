@@ -59,9 +59,8 @@ filter = "test(/^suite::(kernels_give|leiden_gives)_the_same_bits_everywhere/)"
 threads-required = 8
 
 # The planner's corpus check runs four calls at once, and its build property four runs of
-# cases at once: at tier `release` each took more than the 300 s of a test on one thread
-# (342 s for the graph of 2^21 sparse identifiers alone, 341 s for 240 builds' cases;
-# exploratory, 2026-12-09).
+# cases at once, so that they end within their timeout at tier `release`: each takes four
+# test threads.
 [[profile.default.overrides]]
 filter = """
 test(=bits::every_choice_gives_the_bits_of_the_in_memory_run_on_the_corpus)

@@ -1034,7 +1034,7 @@ fn a_build_is_decided_at_its_cut_with_the_exact_smallest_budget() {
     const AT_ONCE: u32 = 4;
     let config = Config {
         source_file: Some(file!()),
-        ..everygraph_oracle::strategies::config(tier().pick(8, 24, 240) / AT_ONCE)
+        ..everygraph_oracle::strategies::config(tier().pick(8_u32, 24, 240).div_ceil(AT_ONCE))
     };
     let budgets = (0_u64..1_000, 0_u64..(4 << 20));
     std::thread::scope(|scope| {
