@@ -66,6 +66,21 @@ host_pin() {
   fi
 }
 
+# A merge gate goes first in the class `gate`: `tools/gate.sh merge` writes its pid into
+# everygraph-gate.first while it runs, and a step of another gate waits before it takes
+# the lock while that process lives, at most $EVERYGRAPH_LOCK_WAIT_S seconds. The merge
+# gate's own steps (EVERYGRAPH_GATE_FIRST is its pid) do not wait.
+host_first=$host_lock_dir/everygraph-gate.first
+# wait_for_first PREFIX: returns once no other merge gate is first.
+wait_for_first() {
+  local p t0=$SECONDS said=0
+  while p=$(cat "$host_first" 2>/dev/null) && [ -n "$p" ] && [ "$p" != "${EVERYGRAPH_GATE_FIRST:-}" ] &&
+    kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt "${EVERYGRAPH_LOCK_WAIT_S:-10800}" ]; do
+    [ $said = 1 ] || { echo "$1 lets the merge gate (pid $p) go first" >&2; said=1; }
+    sleep 5
+  done
+}
+
 # take_host_lock CLASS PREFIX HOLDER: takes the class's lock on descriptor 8 and sets
 # host_lock_taken=1; status 1 when it stays taken. When the caller already holds the class
 # (EVERYGRAPH_LOCK_HELD), takes nothing and sets host_lock_taken=0. Messages start with
@@ -74,6 +89,7 @@ take_host_lock() {
   local class=$1 t0=$SECONDS file=$host_lock_dir/everygraph-$1.lock
   host_lock_taken=0
   [ "${EVERYGRAPH_LOCK_HELD:-}" != "$class" ] || return 0
+  [ "$class" != gate ] || wait_for_first "$2"
   exec 8>>"$file"
   if ! flock -n 8; then
     echo "$2 waits for the host's $class lock $file ($(cat "$file" 2>/dev/null))" >&2
