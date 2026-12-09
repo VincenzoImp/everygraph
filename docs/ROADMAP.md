@@ -138,15 +138,16 @@ issues are not yet refined to F2's level starts with a planning lane (Fable; doc
 and plan only, no crate), beside the other milestones' lanes: it refines the milestone's
 issues (decisions, acceptance criteria, crates, lanes, previews for the owner), writes
 its lanes' findings issues, removes the `later` label from the issues it makes ready,
-and writes their lanes here. Its implementation lanes start after it. F4's are written
-in full below; F3's follow its planning.
+and writes their lanes here. Its implementation lanes start after it. F3's and F4's are
+written in full below.
 
 | Lane | Model | Crates and locks | Blocks, in order |
 |---|---|---|---|
-| F3 planning | Fable | none | The issues of F3, refined; then F3's lanes, written in full here |
 | Map (F4) | Opus high, tier 2 review; Fable reviews the freeze | `everygraph-map`, `tools/egmap.py`, `tools/check_egmap_readers.py`, `docs/spec/egmap.md`; `eg-format` by the path `docs/spec/eg-layout.md` in block 2; `oracle/` by path in block 5 | 1. `f4-03-egmap-code-to-spec`. 2. `m5-01-layout`, after `m4-07`, its lab arms in the queue first. 3. `m5-03-tile-builder` with `m5-04-search-index`, the lab variant (r4 X1) in the queue first. 4. `f4-01-egmap-freeze`, after `f2-26`, `f3-04`, `m5-17` and the Viewer's block 1. 5. `m5-15-summary-export` with the export of `m5-09-static-export` |
 | Viewer (F4) | Opus high; tier 2 review of the reader, the coordinator's read of the rest | `viewer/`, a TypeScript package and no crate; `design/system/` by path | 1. `m5-05-viewer-core`, after `f4-03` (its fixtures). 2. `m5-07-edge-strategy` with the structure layer of `m5-16-nonvisual-navigation` and the probes of `m5-11-perf-accessibility`. 3. `m5-06-viewer-ux`, after `m5-04`. 4. `m5-12-honest-map` with the rest of `m5-16`, after `f4-01`. 5. The page, the embed and the recipes of `m5-09` with the rest of `m5-11` |
-| Community (F3, which F4 needs) | Opus high, tier 2 review | `everygraph-community`, when F2's Kernels lane does not hold it; `eg-format` by the path `docs/spec/eg-communities.md` | 1. `m4-07-map-hierarchy` with `m4-16-community-summary-stats`, the lj layout comparison in the queue first. Then F3's blocks: `f4-01` waits for `f3-04-level-strength`, and `m5-17` for `m4-17-friendster-hierarchy` |
+| Community (F3; F4 needs its first and third blocks) | Opus high, tier 2 review; Fable reviews block 4 | `everygraph-community`, when F2's Kernels lane does not hold it; `eg-format` by the path `docs/spec/eg-communities.md` in blocks 1 and 3 | 1. `m4-07-map-hierarchy` with `m4-16-community-summary-stats`, the lj layout comparison in the queue first. 2. The open boxes of `f3-01-leiden-registry` with `m4-19-leiden-thread-budget` and the pinned-result gate of `m4-05`. 3. `f3-04-level-strength` with `m4-18-weighted-hierarchy`, r3 E5 in the queue first. 4. `m4-04-ooc-leiden`, after F2's `f2-01`. 5. `m4-12-performance-pass` with what `f3-03` and `m4-13` chose |
+| Quality (F3) | Opus high | `oracle/` (Python), `bench/specs/` and a workflow of its own; no crate | `m4-05-quality-gates` (the registry entry it measures exists) |
+| Communities in Python (F3) | Opus medium | `everygraph-py`, when F2's Exposure and Packages lanes do not hold it | `m6-10-communities-python`, after `f2-07` |
 | Entry points (F4) | Opus high | `everygraph-cli` with `cli-run` and `cli-output`, `everygraph-py`, `everygraph-host`, the registry line under `engine-run`; when F2's Exposure and Command line lanes do not hold them | `f4-04-map-entry-points`, after `m5-09` |
 
 - **What F4 shares with F2.** Nothing but the wait of `f4-01` for `f2-26-architecture-review`
@@ -159,14 +160,21 @@ in full below; F3's follow its planning.
   `f4-03` writes; only its sessions and measurements on built maps (`m5-06`, `m5-11`)
   wait for `m5-03`.
 - **Experiments** run in the long-run queue and change code only through the lane that
-  owns it: `m5-17-coordinate-precision` (after `m4-17`), the layout's arms and the tile
-  builder's lab variant.
+  owns it. F4: `m5-17-coordinate-precision` (after `m4-17`), the layout's arms and the
+  tile builder's lab variant. F3: r3 E5 of `f3-04`, `m4-17-friendster-hierarchy` (its last
+  box after the Community lane's block 2 or 4), `f3-03-quality-mode` (after `m4-05`),
+  `m4-13-relative-tolerance`, and the phase profile of `m4-12`.
+- **F3 is one crate.** Its feature work is the Community lane's queue, one block at a
+  time; the order puts first what others wait for: the map tree (F4's layout), the tight
+  plan and the thread-independent peak (`m4-04`, `m4-17`), the strength of each level
+  (`f4-01`, `m5-12`). `m4-04` waits for F2's Reads lane (`f1-13` ─► `f2-01`).
 - **Previews.** What a user sees or types and no approved page draws is in
   `design/preview/map.md` and `design/preview/style/map-states.html`; a box that waits
   for one of their choices is not built before its row of `design/DECISIONS.md`.
-- **Findings** of each lane go to its findings issue (`f4-70-map-findings`,
+- **Findings** of each lane go to its findings issue (`f3-70-community-findings`,
+  `f3-71-quality-findings`, `f3-72-communities-python-findings`; `f4-70-map-findings`,
   `f4-71-viewer-findings`, `f4-72-entry-points-findings`) and into the lane's next block.
-  F4 ends with `f4-99-close`.
+  F3 ends with `f3-99-close`, F4 with `f4-99-close`.
 
 ## Critical path to 0.1
 

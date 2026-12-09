@@ -1,7 +1,7 @@
 ---
 title: Leiden quality mode and default iterations, decided by measurement
 milestone: F3 · Communities and hierarchy
-labels: type:experiment, area:community, P1, risk:medium, size:M, later
+labels: type:experiment, area:community, P1, risk:medium, size:M
 ---
 **Goal.** Decide, from interleaved A/B runs on the six graph families, what the default run and the quality mode of `g.communities()` do: iterations, prolongation, refinement rule and when disconnected communities are split. Then build that definition and nothing else.
 
@@ -21,6 +21,10 @@ labels: type:experiment, area:community, P1, risk:medium, size:M, later
 Graphs: the six families of {{#m1-10-graph-families}} (social, web, road, bipartite, weighted, directed) plus Friendster under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`, limit stated. 7 seeds each; Q (deterministic metric), sweeps, time as interleaved ratios.
 
 Rule: a variant becomes part of the default only if it raises Q beyond the seed spread on most families and lowers it on none beyond the spread; the quality mode takes the variants that raise Q at any time cost, with the time ratio stated. A change of the default iterations goes through an ADR (`design/DECISIONS.md`, 2026-11-25).
+
+**Decisions.** The default run and the quality mode are an amendment of ADR 0015 (or a new ADR, "The modes of Leiden", if the heavy-vertex rule of {{#m4-12-performance-pass}} lands with it). A change of the default iterations, or a new parameter a user types, is a row of `design/DECISIONS.md` first (the row of 2026-11-25, "Default number of Leiden iterations", waits for this measurement); a new parameter name needs a preview.
+
+**Lane.** An experiment (`experimenter`, Opus high: it decides a default) in the long-run queue, after {{#m4-05-quality-gates}}; the definition it chooses, and the deletion of the unused options, are built by the Community lane's block 5 (`docs/ROADMAP.md`, "F3's and F4's lanes").
 
 **Acceptance criteria**
 - [ ] The A/B table is in FINDINGS, with the result file and the seed spread per graph.
