@@ -53,7 +53,8 @@ pub(super) struct Cost {
     /// The readers' buffers (P-14's fixed buffers), and the buffers of a build inside the
     /// kernel's phase.
     pub buffers: u64,
-    /// The readers at once that `buffers` holds.
+    /// The readers of the out-lists at once: those of a stream (`streamed`), which reads
+    /// no other lists.
     pub readers: u64,
     /// The bytes each reader holds, when `buffers` is the readers' alone; else 0.
     pub per_reader: u64,
@@ -284,9 +285,7 @@ impl Cost {
             nodes: n,
             kernel,
             buffers: work.readers * workers * reader,
-            // Only a stream reads it (`streamed`), and a call that reads the in-lists
-            // never streams (`choose`): the in-lists' readers are counted for no plan.
-            readers: work.readers * workers * (1 + u64::from(inn.is_some())),
+            readers: work.readers * workers,
             per_reader: reader,
             held: Vec::new(),
             // A kept column, and the validity of a nullable one, is read into an array.
