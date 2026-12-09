@@ -428,7 +428,7 @@ fn threads_fall_before_a_stream_reads_direct_for_its_budget() {
     assert!(p.fits() && p.threads() < threads(4), "{p:?}");
     // Below the smallest budget of one thread through the page cache, a plan that fits
     // is on one thread and reads direct.
-    let mut above = 0;
+    let (mut above, mut direct_below) = (0, 0);
     for budget in (128..=150).map(|mb| mb * 1_000_000) {
         if budget >= one {
             above += 1;
@@ -436,6 +436,7 @@ fn threads_fall_before_a_stream_reads_direct_for_its_budget() {
         } else {
             let p = plan(budget, 16, Force::default());
             if p.fits() {
+                direct_below += 1;
                 let (mode, because) = read_mode_of(&p);
                 assert_eq!(p.threads(), threads(1), "{budget}");
                 assert_eq!(
@@ -445,7 +446,7 @@ fn threads_fall_before_a_stream_reads_direct_for_its_budget() {
             }
         }
     }
-    assert!(above > 10, "{one}");
+    assert!(above > 10 && direct_below > 0, "{one}");
 }
 
 /// A streamed run opens the read mode its plan gives, through the graph's file range:
