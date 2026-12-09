@@ -406,6 +406,73 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Opening a dictionary holds its part table inside its ledger: a dictionary of 2^16
+/// parts, the most a header allows, is opened with at most 8 KiB beyond the ledger,
+/// while its table of 2 MiB is read. Its sections are those of a built dictionary of one
+/// part, followed by 65,535 empty parts.
+#[test]
+fn opening_a_dictionary_holds_its_part_table_inside_its_ledger() {
+    let _alone = alone();
+    use everygraph_core::{ByteSource, Memory, MemorySource, Pages};
+
+    if cfg!(miri) {
+        return;
+    }
+    let scratch = Files::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("heap-{}-parts", std::process::id())),
+    );
+    let source = Synthetic {
+        column: IdColumnType::Utf8,
+        n: 3_000,
+        stream: 3_000,
+        make: short,
+    };
+    let ledger = Budget::new(64 << 20);
+    let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
+    let mut sections: BTreeMap<&str, Vec<u8>> = built
+        .dictionary
+        .sections()
+        .map(|(name, s)| {
+            let mut bytes = vec![0; usize::try_from(s.len()).unwrap()];
+            s.read_at(0, &mut bytes).unwrap();
+            (name, bytes)
+        })
+        .collect();
+    drop(built);
+    let u32_at = |b: &[u8], i: usize| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
+    let (header, parts) = (&sections["ids.header"], &sections["ids.parts"]);
+    assert_eq!((u32_at(header, 10), u32_at(header, 11)), (0, 1));
+    // slot_base, n, slots, bucket_base, buckets, remap_base, seed, 0.
+    let (n, slots, buckets) = (u32_at(parts, 1), u32_at(parts, 2), u32_at(parts, 4));
+    let empty: Vec<u8> = [n, 0, 0, buckets, 0, slots - n, 0, 0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let mut table = parts.clone();
+    for _ in 1..1 << 16 {
+        table.extend_from_slice(&empty);
+    }
+    sections.insert("ids.parts", table);
+    let header = sections.get_mut("ids.header").unwrap();
+    header[40..44].copy_from_slice(&16_u32.to_le_bytes());
+    header[44..48].copy_from_slice(&(1_u32 << 16).to_le_bytes());
+    scope(|| {
+        let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+        let memory = Memory::from(ledger.clone());
+        counting::start();
+        let opened = Dictionary::open(memory.accountant(), |name| {
+            sections.get(name).map(|b| MemorySource::new(b.as_slice()))
+        });
+        let phases = counting::untracked_by_phase();
+        assert_eq!(opened.unwrap().len(), n);
+        assert!(
+            phases.iter().all(|p| p.1 <= 8 << 10),
+            "beyond the ledger {phases:?}"
+        );
+    });
+}
+
 /// The distinct-key pass holds nothing in memory for a run it spilled: a run's index is
 /// in the scratch with its records. One worker reads the same keys in a budget that
 /// spills a few runs and in one that spills many, and holds the same heap beyond the
