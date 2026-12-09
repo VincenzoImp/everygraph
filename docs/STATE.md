@@ -27,9 +27,10 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
     cells, then #832 closes and f2-57 (engine step 2) is free;
   - engine step 1: f2-49 (#833): PR #870 merged; the approved previews R1–R5 are next
     (R6 needs ingest's dictionary header, R7 is built); f2-36 is free once it starts;
-  - ingest: f2-52 (#836), PR #877 in tier-2 review;
-  - f2-13 (#446): core's heap PR #871 and the format slice PR #872 in their second full
-    review; the result column and the Parquet row group follow on io and cli; the format
+  - ingest: f2-52 (#836): PR #877 merged; its zstd sequences box (correctness) and the
+    other reader boxes are the next ingest slice; the cli/host callers follow the io/cli lane;
+  - f2-13 (#446): core's heap merged (PR #871); the format slice PR #872 approved, its last
+    small fixes (with the planner's 32-bit sums) in flight; the result column and the Parquet row group follow on io and cli; the format
     heap test waits for f2-62 (#875); the window and the view for f2-57.
 - Long-run queue: `matrix validation --shapes host --limit 32G --jobs 8`, then the build
   cells and `sizes` after PR #876.
