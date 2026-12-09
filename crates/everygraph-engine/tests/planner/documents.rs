@@ -495,7 +495,8 @@ fn the_plan_document_follows_the_representations_the_tier_and_the_holders() {
 /// regime as its reason; a regime chosen because the edges are more than the budget says
 /// so with no figure; a mapped run keeps no edges in the budget; a run on the projection
 /// reads the lists its file holds, and one whose holder has no bound and no checkpoint
-/// runs. A result is written beside a graph file only when its operation's
+/// runs. A plan on a raw copy builds no in-lists nor projection, and each worker holds
+/// the readers its entry declares. A result is written beside a graph file only when its operation's
 /// results are kept, and a run on a raw copy it decodes first reads the edges once, in
 /// order, and its kernel reads none.
 #[test]
@@ -554,8 +555,8 @@ fn the_plan_document_says_where_each_choice_came_from() {
         d["steps"].as_array().unwrap().last().unwrap()["where"],
         "disk"
     );
-    // A mapped run reads the edges where they are: none of the budget keeps them, even
-    // with no room beside its plan.
+    // A mapped run's edges are resident only in the budget, not in a page cache the plan
+    // counts on, even with no room beside its plan.
     let figure = Machine {
         memory: Some(SystemMemory::new(1 << 40, 1 << 40, None, None)),
         ..machine()
@@ -623,6 +624,59 @@ fn the_plan_document_says_where_each_choice_came_from() {
     assert_eq!(plan.band(), planner::Band::Run);
     let peak = &json(&plan.to_json())["estimate"]["peak_memory_bytes"];
     assert_eq!(peak["value"], plan.peak_bytes());
+    // A raw copy reads neither the in-lists nor the projection: a plan on it, refused,
+    // names no step that builds them.
+    for s in [&held, &bare] {
+        for op in [kcore(), search(0, None, "both"), pagerank("full")] {
+            let raw = Force {
+                tier: Some(Tier::Raw),
+                ..Force::default()
+            };
+            let plan = planner::plan(&op, &s.graph(), &machine(), &request(PLENTY, raw));
+            let d = json(&plan.unwrap().to_json());
+            let steps = d["steps"].as_array().unwrap();
+            assert!(
+                steps
+                    .iter()
+                    .all(|s| s["how"]["code"] != "built" || s["memory_bytes"] != 0),
+                "{}: {steps:?}",
+                op.name()
+            );
+        }
+    }
+    // Each worker holds the readers its entry declares: two for communities, and two for
+    // a search both ways, which reads the projection bottom-up.
+    let readers = |op: &Call, g: &GraphFacts, force: Force| {
+        let plan = planner::plan(op, g, &machine(), &request(PLENTY, force)).unwrap();
+        let d = json(&plan.to_json());
+        let holders = d["holders"].as_array().unwrap();
+        let buffers = holders
+            .iter()
+            .rfind(|h| h["name"] == "read buffers")
+            .unwrap();
+        (
+            buffers["count"].as_u64().unwrap(),
+            plan.threads().get() as u64,
+        )
+    };
+    let streamed = Force {
+        regime: Some(Regime::Streamed),
+        threads: Some(threads(8)),
+        ..Force::default()
+    };
+    let (count, workers) = readers(
+        &call("communities", vec![]),
+        &path(200_001).graph(),
+        streamed,
+    );
+    assert_eq!(count, 2 * workers);
+    let four = Force {
+        threads: Some(threads(4)),
+        ..Force::default()
+    };
+    let wide = directed(30_000, 200_000, 3);
+    let (count, workers) = readers(&search(0, None, "both"), &wide.graph(), four);
+    assert_eq!(count, 2 * workers);
     // In-lists a run builds are read with the advice of its phase.
     let mut built = directed(300, 900, 7);
     built.inn = None;
