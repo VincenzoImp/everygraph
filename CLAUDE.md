@@ -149,7 +149,8 @@ on the lane's crates is fixed in the same fix round; it becomes a box only when 
 another crate, a preview or a decision. A nit is fixed when it is small, else it is polish
 (§ 2). Fixes go back to their author, resumed with its context, the findings and the log;
 a fresh fixer only when that context is gone. A second must-fix on the same finding goes
-to a Fable fixer at once. **Who checks the fixes**, reading only their diff: the
+to a Fable fixer when the author's fix missed it; when the review's own remedy was wrong,
+the author is resumed with the right one. **Who checks the fixes**, reading only their diff: the
 coordinator, for tests, documents and a fix that changes no mechanism; the reviewer that
 wrote the findings, resumed with its context, for a fix that changes a mechanism, every
 fix round of its pull requests ready at a tick in one check. One later review per area
@@ -192,11 +193,13 @@ the change to the open pull requests that implement it.
 
 ## 6. Subagents
 
-- **Models.** **Fable** implements and reviews the `risk:high` design of the critical
-  parts (the planner, memory accounting, the formats), writes the retrospective of a
-  milestone, and takes escalations: a second must-fix on the same finding (§ 4), a
+- **Models.** **Fable** only where it is needed: the work is both critical and hard and
+  large (the `risk:high` design of the planner, memory accounting and the formats, a
+  milestone's planning lane and its retrospective), or Opus high has shown it cannot
+  do it: a second must-fix on the same finding that the author's fix missed (§ 4), a
   criterion missed twice, or a design the agent shows does not work (reason in
-  `docs/STATE.md` first, then improve the issues). **Opus high** builds the other features
+  `docs/STATE.md` first, then improve the issues). Small or routine work on a critical
+  part (a fix round, a test, a document) is Opus's. **Opus high** builds the other features
   with risk (`risk:medium`, `risk:high`), runs first reviews and experiments that decide;
   who checks the fixes of a review is in § 4. **Opus medium** does `risk:low` work and its
   reviews, docs, moves, audits, edits from a decided list and experiments that only count.
@@ -306,7 +309,8 @@ limit, within § 6's sum. Prefer the queue. The times are those of the F1 close
    commit shows only moved lines, headers, `mod`, `use` and visibility), the same mutant
    count.
 4. **Lanes b, one per group of crates, after its lane a** (Opus high, with an Opus high
-   review; Fable for the planner, memory accounting and the formats): tests and comments.
+   review; Fable only for a test lane of the planner, memory accounting or the formats
+   that is large or hard): tests and comments.
    Evidence: `docs/WORKER.md` § 5, "A pull request that merges, rewrites or deletes
    tests".
 5. **The rules lane** (Opus high, checked by Opus medium), after the tooling lanes: this
