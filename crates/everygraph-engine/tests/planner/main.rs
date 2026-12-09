@@ -42,9 +42,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use everygraph_core::{
-    AccessHint, Budget, ByteSource, InsufficientBudget, Memory, MemoryAccountant, MemoryKind,
-    MemorySource, NoDirect, PROCESS_RESERVE, Pages, ReadMode, Rounding, Storage, SystemMemory, par,
-    reserve,
+    AccessHint, Budget, ByteSource, FileBytes, InsufficientBudget, Memory, MemoryAccountant,
+    MemoryKind, MemorySource, NoDirect, PROCESS_RESERVE, Pages, ReadMode, Rounding, Storage,
+    SystemMemory, par, reserve,
 };
 use everygraph_engine::planner::{
     self, Band, BuildInput, Cause, Change, Force, GraphFacts, InLists, Machine, Origin, Plan,
@@ -1013,15 +1013,29 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
                 }
             }
         }
-        // The smallest budget is the one of a single thread: it runs; a byte less is
-        // refused before any reservation, naming it.
+        // The smallest budget is the one of a single thread, on the map or, where a
+        // scan's stream needs less (it does not map the data part), on that stream: it
+        // runs; a byte less is refused before any reservation, naming it.
         let one = Force {
             threads: Some(threads(1)),
             ..Force::default()
         };
-        let smallest = planned(s, &op, PLENTY, one, &mut Session::new())
-            .0
-            .peak_bytes();
+        let peak = |budget, force| {
+            let (plan, _, _) = planned(s, &op, budget, force, &mut Session::new());
+            (plan.peak_bytes(), plan.regime())
+        };
+        let (on_map, _) = peak(PLENTY, one);
+        let smallest = if peak(1, Force::default()).1 == Regime::Streamed {
+            let stream = Force {
+                regime: Some(Regime::Streamed),
+                ..one
+            };
+            let (on_stream, _) = peak(1, stream);
+            assert!(on_stream < on_map, "{name} {}", op.name());
+            on_stream
+        } else {
+            on_map
+        };
         let (plan, _, _) = planned(s, &op, smallest, Force::default(), &mut Session::new());
         assert!(plan.fits(), "{name} {}", op.name());
         if plan.bounded() {

@@ -258,7 +258,7 @@ fn sweep(
             prop_assert!(stage.counting <= stage.bytes);
             let (outside, ledger) = stage.holders.split_last().unwrap();
             let planned: u64 = ledger.iter().map(planner::PlanHolder::planned).sum();
-            let beside = reserve(p.threads().get(), g.bytes, planned);
+            let beside = reserve(p.threads().get(), p.files(), planned);
             prop_assert_eq!(
                 (outside.name, stage.bytes),
                 ("memory outside the ledger", planned + beside)
@@ -283,6 +283,12 @@ fn sweep(
         if unsupported {
             continue;
         }
+        // The reserve counts the file as the run holds it: read through the page cache,
+        // and mapped but for the data part that a stream reads by positional reads.
+        let apart = p.regime() == Regime::Streamed && p.read_mode() != ReadMode::Mapped;
+        let mapped = g.bytes - if apart { g.data_bytes } else { 0 };
+        let cached = g.bytes;
+        prop_assert_eq!(p.files(), FileBytes { mapped, cached }, "{}", what(b));
         prop_assert!(
             order(p.band()) >= order(band),
             "{}: {band:?}, then {:?}",

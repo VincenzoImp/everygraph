@@ -287,7 +287,7 @@ contract fixes the names and the words.
 |---|---|---|
 | `in_memory` | `in memory` (ingest: `build in memory`) | Every holder fits the budget, and the graph's edges are in memory: a graph that was never written, or edges the page cache can keep beside the run (below). |
 | `mapped` | `edges on disk, read as needed` | Every holder fits, the edges are not in memory, and the operation reads lists at random (point queries, frontier kernels), reads a directed graph's in-lists, or scans with readers that do not fit as a stream's. |
-| `streamed` | `edges on disk, read in passes` | Every holder fits, the edges are not in memory, and the operation scans the edges. |
+| `streamed` | `edges on disk, read in passes` | The operation scans the edges, every holder of its stream fits, and it does not run in memory: the edges are not in memory, or the holders fit only on a stream, whose reserve counts no page tables for the edges it does not map (P-21). |
 | `on_disk` | `build on disk` | A build (ingest, tiles) whose working data does not fit. |
 
 The edges are in memory when their bytes S are no more than M, the memory the operating
@@ -578,8 +578,11 @@ Rules for the lines:
   - *What `m` is.* For the page tables, the bytes of files that the plan maps. For the
     index, the bytes of files that the plan reads through the page cache, mapped or
     buffered. A part that the plan reads direct counts in neither, and a build counts
-    its own files with the same function (ADR 0035). Today the planner counts the whole
-    graph file in every regime, and a build counts none of its files
+    its own files with the same function (ADR 0035). A plan that reads the edges
+    through the graph file's map counts the file in both terms. A streamed plan maps
+    the file less the data part, which it reads by positional reads: its page tables'
+    term counts the rest of the file alone. Today its index's term still counts the
+    data part when it is read direct, and a build counts none of its files
     (`f2-57-reserve-counts-what-the-plan-holds`).
   - *What gets no term.* Everything else the system holds for the process. The 16 MiB
     and the 2 MiB a thread are its margin, checked as a whole. A term needs the three

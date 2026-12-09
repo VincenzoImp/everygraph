@@ -2,7 +2,7 @@
 
 //! The stages of a run, the holders of each, and its phases.
 
-use everygraph_core::AccessHint;
+use everygraph_core::{AccessHint, FileBytes};
 use everygraph_kernels::operation::{Bytes, Counts, Representation};
 
 #[cfg(doc)]
@@ -196,16 +196,16 @@ pub struct Stage {
 
 impl Stage {
     /// The stage `name` that holds `ledger` in the ledger, and beside it the reserve of a
-    /// call on `threads` threads that maps `mapped` bytes. Holders of no bytes are left
-    /// out.
+    /// call on `threads` threads that holds `files` through the system. Holders of no
+    /// bytes are left out.
     pub(super) fn new(
         name: &'static str,
         mut ledger: Vec<PlanHolder>,
         threads: usize,
-        mapped: u64,
+        files: FileBytes,
     ) -> Self {
         ledger.retain(|h| h.most != Some(0));
-        let reserve = |bytes| everygraph_core::reserve(threads, mapped, bytes);
+        let reserve = |bytes| everygraph_core::reserve(threads, files, bytes);
         let planned = total(ledger.iter().map(PlanHolder::planned));
         let counting = total(ledger.iter().map(PlanHolder::counting));
         let outside = PlanHolder {

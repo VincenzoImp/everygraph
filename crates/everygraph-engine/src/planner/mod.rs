@@ -25,10 +25,12 @@
 //!   data part is read through the graph file's memory map, whose pages the budget never
 //!   counts (`docs/api-sketch.md` § 2.4). Otherwise an operation that scans is `streamed` when the stream's readers
 //!   fit: the edges are read in passes by positional reads (`Compressed::streamed`),
-//!   each reader's window in the budget. An operation that reads lists at random (a
+//!   each reader's window in the budget. A stream does not map the data part, so its
+//!   reserve counts no page tables for it (P-21, `read_mode::files`): it can fit where
+//!   no plan on the map does. An operation that reads lists at random (a
 //!   frontier kernel), one that reads a directed graph's in-lists too, and a scan whose
-//!   readers do not fit are `mapped`: read as needed from the map. The regime never
-//!   changes the thread count.
+//!   readers do not fit are `mapped`: read as needed from the map. When neither fits, the
+//!   refused plan is the one that needs less. The regime never changes the thread count.
 //! - **The representations a call needs** (`crate::represent`): the in-lists of a
 //!   directed graph whose file does not hold them, transposed in memory (`transposing`),
 //!   and the undirected projection, merged from both lists (`merging`), each as a phase
@@ -119,7 +121,7 @@ mod view;
 
 use std::num::NonZeroUsize;
 
-use everygraph_core::ReadMode;
+use everygraph_core::{FileBytes, ReadMode};
 pub use everygraph_format::adjacency::InLists;
 use everygraph_kernels::edge_map::Settings;
 pub use everygraph_kernels::operation::Regime;
@@ -158,6 +160,8 @@ pub struct Plan {
     /// What was asked: admission and the checkpoint plan again from it.
     request: Request,
     budget: u64,
+    /// What the run holds of the graph file through the system ([`Plan::files`]).
+    files: FileBytes,
     /// The part of the budget the process holds outside the ledger.
     reserve: u64,
     budget_from: Origin,
@@ -364,9 +368,17 @@ impl Plan {
         self.budget
     }
 
+    /// The bytes of the graph file that the run holds through the system, as the terms
+    /// of its reserve count them: what it maps, and what it reads through the page cache.
+    #[must_use]
+    pub fn files(&self) -> FileBytes {
+        self.files
+    }
+
     /// The part of the plan's peak that the process holds outside the ledger (P-21):
-    /// the process itself, its threads, the page tables of the graph file and of the
-    /// ledger, and the page cache's index of the graph file.
+    /// the process itself, its threads, the page tables of the ledger and of what the
+    /// run maps of the graph file, and the page cache's index of what it reads through
+    /// it ([`Plan::files`]).
     #[must_use]
     pub fn reserve(&self) -> u64 {
         self.reserve
@@ -376,7 +388,7 @@ impl Plan {
     /// ([`everygraph_core::ledger_within`]).
     #[must_use]
     pub fn ledger(&self) -> u64 {
-        everygraph_core::ledger_within(self.budget, self.threads.get(), self.graph.bytes)
+        everygraph_core::ledger_within(self.budget, self.threads.get(), self.files)
     }
 
     /// The threads to run on.

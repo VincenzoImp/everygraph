@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use everygraph_core::{ledger_within, reserve};
+use everygraph_core::{FileBytes, ledger_within, reserve};
 use serde_json::{Value, json};
 
 /// The system a run's record names: the kernel's release, the file systems of the data
@@ -55,17 +55,18 @@ pub fn held() -> Value {
     })
 }
 
-/// A reserve of `bytes` (`docs/ux-contract.md` P-21) on `threads` threads that maps
-/// `mapped` bytes of files, and the part of it that each figure of the kernel is checked
-/// against: the page tables their term, the page cache's index its term, the kernel's
-/// memory the whole. The terms are taken from `everygraph_core::reserve` itself, so that
-/// a term taken out of it is a term of 0 here.
+/// A reserve of `bytes` (`docs/ux-contract.md` P-21) on `threads` threads that hold
+/// `files` through the system, and the part of it that each figure of the kernel is
+/// checked against: the page tables their term, the page cache's index its term, the
+/// kernel's memory the whole. The terms are taken from `everygraph_core::reserve` itself,
+/// so that a term taken out of it is a term of 0 here.
 #[must_use]
-pub fn terms(threads: usize, mapped: u64, bytes: u64) -> Value {
-    let index = reserve(0, mapped, 0) - reserve(0, 0, mapped);
+pub fn terms(threads: usize, files: FileBytes, bytes: u64) -> Value {
+    let read = FileBytes { mapped: 0, ..files };
+    let index = reserve(0, read, 0) - reserve(0, FileBytes::NONE, 0);
     json!({
         "bytes": bytes,
-        "page_tables_bytes": bytes.saturating_sub(reserve(threads, 0, 0) + index),
+        "page_tables_bytes": bytes.saturating_sub(reserve(threads, FileBytes::NONE, 0) + index),
         "index_bytes": index,
     })
 }
@@ -74,8 +75,9 @@ pub fn terms(threads: usize, mapped: u64, bytes: u64) -> Value {
 /// `mapped` bytes of files, with its [`terms`].
 #[must_use]
 pub fn budget_terms(budget: u64, threads: usize, mapped: u64) -> Value {
-    let ledger = ledger_within(budget, threads, mapped);
-    terms(threads, mapped, reserve(threads, mapped, ledger))
+    let files = FileBytes::mapped(mapped);
+    let ledger = ledger_within(budget, threads, files);
+    terms(threads, files, reserve(threads, files, ledger))
 }
 
 fn read(path: impl AsRef<Path>) -> Option<String> {
@@ -156,7 +158,7 @@ fn unescape(field: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{terms, unescape};
+    use super::{FileBytes, reserve, terms, unescape};
     use std::path::PathBuf;
 
     #[test]
@@ -166,19 +168,21 @@ mod tests {
     }
 
     /// The terms add up to the reserve of `everygraph_core::reserve`, each its own part
-    /// of P-21's formula: `(m + l) / 511` of page tables and `m / 435` of index.
+    /// of P-21's formula: `(m + l) / 511` of page tables for the bytes mapped and
+    /// `m / 435` of index for the bytes read through the page cache.
     #[test]
     fn the_terms_are_the_parts_of_the_reserve() {
-        let (threads, mapped, ledger) = (4, 1 << 30, 1 << 28);
-        let bytes = everygraph_core::reserve(threads, mapped, ledger);
-        let t = terms(threads, mapped, bytes);
+        let (threads, ledger) = (4, 1 << 28);
+        let files = FileBytes {
+            mapped: 1 << 29,
+            cached: 1 << 30,
+        };
+        let bytes = reserve(threads, files, ledger);
+        let t = terms(threads, files, bytes);
         let index = t["index_bytes"].as_u64().unwrap();
         let tables = t["page_tables_bytes"].as_u64().unwrap();
         assert_eq!(index, (1_u64 << 30).div_ceil(435));
-        assert_eq!(tables, ((1_u64 << 30) + (1 << 28)).div_ceil(511));
-        assert_eq!(
-            bytes,
-            everygraph_core::reserve(threads, 0, 0) + index + tables
-        );
+        assert_eq!(tables, ((1_u64 << 29) + (1 << 28)).div_ceil(511));
+        assert_eq!(bytes, reserve(threads, FileBytes::NONE, 0) + index + tables);
     }
 }

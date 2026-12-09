@@ -20,8 +20,8 @@ pub const PROCESS_ITSELF: &str = "the process itself";
 /// leaves (`everygraph_io::WRITE_PIECE`), and the heap it holds beyond the ledger. The
 /// heap part is a count
 /// ([`untracked`](crate::untracked)), which the no-OOM suite checks against
-/// `reserve(threads, 0, 0)`. The validation matrix checks the whole: no kill and no
-/// anonymous peak above the budget (`docs/FINDINGS.md`, "Memory and native I/O").
+/// `reserve(threads, FileBytes::NONE, 0)`. The validation matrix checks the whole: no kill
+/// and no anonymous peak above the budget (`docs/FINDINGS.md`, "Memory and native I/O").
 const PER_THREAD: u64 = 2 << 20;
 
 /// Bytes of memory per byte of page table: an 8-byte entry for each 4 KiB page, of a
@@ -31,8 +31,9 @@ const PER_THREAD: u64 = 2 << 20;
 /// last table of each upper level leaves is in the process's part.
 const PAGE_TABLE_SHARE: u64 = 511;
 
-/// Bytes of a mapped file per byte of the index that the page cache keeps of its pages,
-/// at the most. On Linux the index is a tree of nodes: one for each 64 pages of 4 KiB
+/// Bytes of a file read through the page cache, through a map or by buffered reads, per
+/// byte of the index that the page cache keeps of its pages, at the most. On Linux the
+/// index is a tree of nodes: one for each 64 pages of 4 KiB
 /// that were read, and one above each 64 nodes. A control group is charged 592 bytes for
 /// a node, so the share is `4096 × 63 / 592`, rounded down. The charge goes to the group
 /// that reads a page first through the page cache, as kernel memory. It stays when the
@@ -43,51 +44,87 @@ const PAGE_TABLE_SHARE: u64 = 511;
 /// charge nothing (`docs/FINDINGS.md`, "Memory and native I/O").
 const PAGE_INDEX_SHARE: u64 = 435;
 
-/// The reserve of a call on `threads` threads that maps `mapped` bytes of files and
-/// holds `ledger` bytes in its ledger: the process, the threads, the page tables of
-/// both, and the page cache's index of the files.
+/// The bytes of files that a call holds through the system, as the terms of the
+/// [`reserve`] count them. A part of a file that the call reads direct is in neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileBytes {
+    /// Bytes that the call maps: the page tables' term.
+    pub mapped: u64,
+    /// Bytes that the call reads through the page cache, through a map or by buffered
+    /// reads: the index's term.
+    pub cached: u64,
+}
+
+impl FileBytes {
+    /// No file.
+    pub const NONE: Self = Self::mapped(0);
+
+    /// Files of `bytes` bytes read through their map.
+    #[must_use]
+    pub const fn mapped(bytes: u64) -> Self {
+        Self {
+            mapped: bytes,
+            cached: bytes,
+        }
+    }
+}
+
+/// The reserve of a call on `threads` threads that holds `files` through the system and
+/// `ledger` bytes in its ledger: the process, the threads, the page tables of the mapped
+/// files and of the ledger, and the page cache's index of the files read through it.
 ///
 /// ```
-/// use everygraph_core::{PROCESS_RESERVE, reserve};
+/// use everygraph_core::{FileBytes, PROCESS_RESERVE, reserve};
 ///
-/// assert!(reserve(1, 0, 0) < reserve(16, 0, 0));
+/// let none = FileBytes::NONE;
+/// assert!(reserve(1, none, 0) < reserve(16, none, 0));
 /// // A GiB holds 2 MiB of page tables, and a page of the level above them.
-/// assert!(reserve(1, 0, 1 << 30) - reserve(1, 0, 0) >= (2 << 20) + 4096);
+/// assert!(reserve(1, none, 1 << 30) - reserve(1, none, 0) >= (2 << 20) + 4096);
 /// // A mapped byte holds more than a byte of the ledger: its part of the index.
-/// assert!(reserve(1, 1 << 30, 0) > reserve(1, 0, 1 << 30));
-/// assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
+/// let file = FileBytes::mapped(1 << 30);
+/// assert!(reserve(1, file, 0) > reserve(1, none, 1 << 30));
+/// // A part read by buffered reads holds its index and no page table.
+/// let buffered = FileBytes { mapped: 0, ..file };
+/// assert!(reserve(1, none, 0) < reserve(1, buffered, 0));
+/// assert!(reserve(1, buffered, 0) < reserve(1, file, 0));
+/// assert_eq!(reserve(0, none, 0), PROCESS_RESERVE);
 /// ```
 #[must_use]
-pub fn reserve(threads: usize, mapped: u64, ledger: u64) -> u64 {
+pub fn reserve(threads: usize, files: FileBytes, ledger: u64) -> u64 {
     PROCESS_RESERVE
         .saturating_add(crate::widen(threads).saturating_mul(PER_THREAD))
-        .saturating_add(mapped.saturating_add(ledger).div_ceil(PAGE_TABLE_SHARE))
-        .saturating_add(mapped.div_ceil(PAGE_INDEX_SHARE))
+        .saturating_add(
+            files
+                .mapped
+                .saturating_add(ledger)
+                .div_ceil(PAGE_TABLE_SHARE),
+        )
+        .saturating_add(files.cached.div_ceil(PAGE_INDEX_SHARE))
 }
 
 /// The most a ledger can hold within `budget`, beside the reserve of a call on `threads`
-/// threads that maps `mapped` bytes: the largest `ledger` with
-/// `ledger + reserve(threads, mapped, ledger) <= budget`, or 0.
+/// threads that holds `files`: the largest `ledger` with
+/// `ledger + reserve(threads, files, ledger) <= budget`, or 0.
 ///
 /// ```
-/// use everygraph_core::{ledger_within, reserve};
+/// use everygraph_core::{FileBytes, ledger_within, reserve};
 ///
-/// let budget = 1 << 30;
-/// let ledger = ledger_within(budget, 4, 1 << 28);
-/// assert!(ledger + reserve(4, 1 << 28, ledger) <= budget);
-/// assert!(ledger + 1 + reserve(4, 1 << 28, ledger + 1) > budget);
-/// assert_eq!(ledger_within(1 << 20, 4, 0), 0);
+/// let (budget, files) = (1 << 30, FileBytes::mapped(1 << 28));
+/// let ledger = ledger_within(budget, 4, files);
+/// assert!(ledger + reserve(4, files, ledger) <= budget);
+/// assert!(ledger + 1 + reserve(4, files, ledger + 1) > budget);
+/// assert_eq!(ledger_within(1 << 20, 4, FileBytes::NONE), 0);
 /// ```
 #[must_use]
-pub fn ledger_within(budget: u64, threads: usize, mapped: u64) -> u64 {
-    let fits = |ledger: u64| ledger.saturating_add(reserve(threads, mapped, ledger)) <= budget;
+pub fn ledger_within(budget: u64, threads: usize, files: FileBytes) -> u64 {
+    let fits = |ledger: u64| ledger.saturating_add(reserve(threads, files, ledger)) <= budget;
     if !fits(0) {
         return 0;
     }
     // The ledger and its page tables take about `ledger × (1 + 1 / PAGE_TABLE_SHARE)`:
     // start just above the answer and step down; the rounding of `div_ceil` moves it by
     // a few bytes.
-    let room = budget - reserve(threads, mapped, 0);
+    let room = budget - reserve(threads, files, 0);
     let (share, whole) = (
         u128::from(PAGE_TABLE_SHARE),
         u128::from(PAGE_TABLE_SHARE + 1),

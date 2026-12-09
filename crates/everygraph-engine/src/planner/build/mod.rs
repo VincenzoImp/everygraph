@@ -36,7 +36,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
-use everygraph_core::{Budget, PROCESS_RESERVE, Storage};
+use everygraph_core::{Budget, FileBytes, PROCESS_RESERVE, Storage};
 use everygraph_ingest::build::{
     self, BuildNeed, BuildNeeds, BuildOptions, BuildPhase, Cut, DirectedFrom, Identifiers,
     MappedRows, Sample, Transposition,
@@ -222,7 +222,7 @@ fn planned(
 ) -> BuildPlan {
     let mut options = input.options;
     options.threads = threads;
-    let ledger = everygraph_core::ledger_within(budget, threads.get(), 0);
+    let ledger = everygraph_core::ledger_within(budget, threads.get(), FileBytes::NONE);
     let needs = needs(&options, ledger);
     let stages: Vec<Stage> = needs
         .stages
@@ -232,7 +232,7 @@ fn planned(
             let rounding = machine.pages.most(s.arrays);
             holders.push(PlanHolder::exact("page rounding", rounding));
             // A build maps no graph file.
-            Stage::new(s.name, holders, threads.get(), 0)
+            Stage::new(s.name, holders, threads.get(), FileBytes::NONE)
         })
         .collect();
     BuildPlan {
@@ -342,7 +342,7 @@ impl BuildPlan {
     /// ([`admit`](Self::admit)).
     #[must_use]
     pub fn ledger(&self) -> u64 {
-        everygraph_core::ledger_within(self.budget, self.threads.get(), 0)
+        everygraph_core::ledger_within(self.budget, self.threads.get(), FileBytes::NONE)
     }
 
     /// The bytes the plan counts for the build's own budget at the most: its largest
@@ -386,7 +386,12 @@ impl BuildPlan {
         let graph = PlanHolder::exact("graph indexes", held);
         Self {
             // The read's ledger counts no mapped file.
-            stages: vec![Stage::new(OPENING, vec![graph], self.threads.get(), 0)],
+            stages: vec![Stage::new(
+                OPENING,
+                vec![graph],
+                self.threads.get(),
+                FileBytes::NONE,
+            )],
             working: 0,
             served: Some((held, output)),
             refusal: None,

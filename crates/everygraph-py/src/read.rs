@@ -12,7 +12,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use everygraph_core::{Budget, ByteSource, Memory, MemoryKind};
+use everygraph_core::{Budget, ByteSource, FileBytes, Memory, MemoryKind};
 use everygraph_engine::planner::{self, Origin, RefusedAt, Request};
 use everygraph_format::container::Provenance;
 use everygraph_host::build::{self, MODEL_COMPRESSION_RATIO, PrepareError, Prepared};
@@ -257,7 +257,8 @@ pub(crate) fn read<'py>(
     let columns = [source, target, weight, time];
     let ask = Ask::new(path, out, columns, directed, [self_loops, duplicates, ids]);
     // The build's ledger leaves out the reserve, which no ledger counts (P-21).
-    let budget = graph::budget(everygraph_core::ledger_within(memory, threads.get(), 0));
+    let ledger = everygraph_core::ledger_within(memory, threads.get(), FileBytes::NONE);
+    let budget = graph::budget(ledger);
     let run_on = Run {
         memory: (memory, crate::kernels::origin(memory_from)),
         budget: Arc::clone(&budget),

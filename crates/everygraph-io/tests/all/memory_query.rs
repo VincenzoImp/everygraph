@@ -13,7 +13,7 @@
 //! Miri test: none possible. Miri cannot run foreign calls; the Windows runner of
 //! `ci.yml`'s platforms job runs the test.
 
-use everygraph_core::MemoryProbe;
+use everygraph_core::{FileBytes, MemoryProbe};
 use everygraph_io::SystemMemoryProbe;
 
 /// Linux, macOS and Windows state their memory, the default budget follows P-11's rule
@@ -63,14 +63,14 @@ fn the_system_states_its_memory_and_the_default_budget_follows_the_rule() {
     let budget = memory.default_budget(threads);
     assert_eq!(
         budget,
-        share.min(free.saturating_sub(reserve(threads, 0, 0))),
+        share.min(free.saturating_sub(reserve(threads, FileBytes::NONE, 0))),
         "{memory:?}"
     );
     assert!(budget > 0 && budget <= free, "{memory:?}");
 
     // The budget is real: the system gives an array inside its ledger, here a sixteenth
     // of it and at most 256 MiB, and every byte of it can be written.
-    let budget = Arc::new(Budget::new(ledger_within(budget, 1, 0)).with_pages(PAGES));
+    let budget = Arc::new(Budget::new(ledger_within(budget, 1, FileBytes::NONE)).with_pages(PAGES));
     let ledger = Memory::from(Arc::clone(&budget));
     let len = usize::try_from((budget.limit() / 16).min(256 << 20) / 8).unwrap();
     let ranks = NodeArray::try_from_fn(&ledger, "ranks", len, |i| i as u64).unwrap();

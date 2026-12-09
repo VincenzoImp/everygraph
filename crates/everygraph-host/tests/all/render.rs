@@ -6,7 +6,7 @@
 //! facts, each in its own form (M-1 – M-3). The words of the engine's refusals come from
 //! the data of their documents.
 
-use everygraph_core::{SystemMemory, reserve};
+use everygraph_core::{FileBytes, SystemMemory, reserve};
 use everygraph_host::message::{self, Call, LastLine, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, Input, MadeReport, Surface, render};
 use everygraph_host::text::{Style, parse_size, typed};
@@ -596,7 +596,10 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
         &'a [(&'a str, &'a str, Option<u64>)],
     );
     let mib = 1_u64 << 20;
-    let (one, all) = (reserve(1, 0, 0), reserve(16, 0, 0));
+    let (one, all) = (
+        reserve(1, FileBytes::NONE, 0),
+        reserve(16, FileBytes::NONE, 0),
+    );
     let at_least = "at least this; the whole run may need more";
     // A container of `limit` MiB with all of it free; the budget given, else the default.
     let refused = |threads: usize, limit: u64, given: Option<u64>| {
@@ -606,7 +609,7 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
             .then(|| message::default_zero(&memory, threads))
             .flatten();
         message::below_reserve(&message::Reserve {
-            needs: reserve(threads, 0, 0),
+            needs: reserve(threads, FileBytes::NONE, 0),
             on_one: one,
             threads,
             budget: given.unwrap_or_else(|| memory.default_budget(threads)),
@@ -735,7 +738,7 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
         let note = way.split_whitespace().skip(2).collect::<Vec<_>>().join(" ");
         Some((parse_size(way.split_whitespace().nth(1)?)?, note))
     };
-    let least = reserve(1, 0, 0);
+    let least = reserve(1, FileBytes::NONE, 0);
     // The least budget offered on a small machine, as it is typed.
     let small = |bound: u64| parse_size(&typed(bound.max(least))).unwrap();
     let (mut ways, mut free_now) = ([0, 0], [0, 0]);

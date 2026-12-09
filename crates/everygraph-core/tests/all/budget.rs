@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use everygraph_core::{
-    Budget, Held, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages,
+    Budget, FileBytes, Held, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages,
     ledger_within, par, reserve, widen,
 };
 use everygraph_core::{MemoryAccountant, Reservation};
@@ -513,15 +513,17 @@ fn purposes_first_reserved_at_once_get_one_line_each() {
 }
 
 /// The ledger a budget leaves beside the reserve is the largest that fits, over budgets
-/// from below the reserve to the top of `u64`; the reserve grows with each of its terms.
+/// from below the reserve to the top of `u64`; the reserve grows with each of its terms,
+/// and each term counts its own bytes of files.
 #[test]
 fn the_ledger_within_a_budget_is_the_largest_that_fits() {
-    assert_eq!(reserve(0, 0, 0), PROCESS_RESERVE);
-    assert_eq!(reserve(3, 0, 0) - reserve(2, 0, 0), 2 << 20);
+    let none = FileBytes::NONE;
+    assert_eq!(reserve(0, none, 0), PROCESS_RESERVE);
+    assert_eq!(reserve(3, none, 0) - reserve(2, none, 0), 2 << 20);
     // A byte of the ledger holds its page tables: no less than the 512 tables of a GiB
     // and the table above them, a page each, and within 0.1 % of them. Of 512 GiB, one
     // more table at the top.
-    let tables = |ledger: u64| reserve(0, 0, ledger) - PROCESS_RESERVE;
+    let tables = |ledger: u64| reserve(0, none, ledger) - PROCESS_RESERVE;
     let (gib, top) = (513 * 4_096, (512 * 513 + 1) * 4_096);
     assert_eq!(tables(0), 0);
     assert!(
@@ -530,10 +532,10 @@ fn the_ledger_within_a_budget_is_the_largest_that_fits() {
         tables(1 << 30)
     );
     assert!((top..top + top / 1_000).contains(&tables(512 << 30)));
-    // A mapped byte holds its part of the page cache's index too: no less than what the
-    // kernel charges for a GiB read cold, 4,160 nodes of 592 bytes (`docs/FINDINGS.md`,
-    // "Memory and native I/O"), and within 1 % of it.
-    let index = |mapped: u64| reserve(0, mapped, 0) - reserve(0, 0, mapped);
+    // A byte read through the page cache holds its part of the index: no less than what
+    // the kernel charges for a GiB read cold, 4,160 nodes of 592 bytes
+    // (`docs/FINDINGS.md`, "Memory and native I/O"), and within 1 % of it.
+    let index = |cached: u64| reserve(0, FileBytes { mapped: 0, cached }, 0) - PROCESS_RESERVE;
     let charged = 4_160 * 592;
     assert_eq!(index(0), 0);
     assert!(
@@ -542,15 +544,32 @@ fn the_ledger_within_a_budget_is_the_largest_that_fits() {
         index(1 << 30)
     );
     assert!(index(8 << 30).abs_diff(8 * index(1 << 30)) < 8);
+    // A mapped byte holds the page tables of a byte of the ledger and no index; a file
+    // read through its map holds both.
+    let mapped = |mapped: u64| reserve(0, FileBytes { mapped, cached: 0 }, 0);
+    assert_eq!(mapped(1 << 30), reserve(0, none, 1 << 30));
+    assert_eq!(
+        reserve(0, FileBytes::mapped(1 << 30), 0),
+        mapped(1 << 30) + index(1 << 30)
+    );
     // The largest inputs do not overflow; on 64-bit targets the thread term alone saturates.
-    let largest = reserve(usize::MAX, u64::MAX, u64::MAX);
+    let largest = reserve(usize::MAX, FileBytes::mapped(u64::MAX), u64::MAX);
     assert!(largest >= u64::MAX / 512, "{largest}");
     if usize::BITS == 64 {
         assert_eq!(largest, u64::MAX);
     }
+    let stream = FileBytes {
+        mapped: 4_095,
+        cached: 1 << 30,
+    };
     for threads in [0, 1, 7] {
-        for mapped in [0, 1, 4_095, 1 << 30] {
-            let base = reserve(threads, mapped, 0);
+        for files in [
+            none,
+            FileBytes::mapped(1),
+            stream,
+            FileBytes::mapped(1 << 30),
+        ] {
+            let base = reserve(threads, files, 0);
             for budget in [
                 0,
                 base - 1,
@@ -561,18 +580,18 @@ fn the_ledger_within_a_budget_is_the_largest_that_fits() {
                 1 << 40,
                 u64::MAX - 1,
             ] {
-                let ledger = ledger_within(budget, threads, mapped);
+                let ledger = ledger_within(budget, threads, files);
                 let largest = |l: u64| {
-                    l.checked_add(reserve(threads, mapped, l))
+                    l.checked_add(reserve(threads, files, l))
                         .is_some_and(|total| total <= budget)
                 };
                 assert!(
                     budget < base || largest(ledger),
-                    "{budget} {threads} {mapped}"
+                    "{budget} {threads} {files:?}"
                 );
                 assert!(
                     !largest(ledger + 1),
-                    "{budget} {threads} {mapped}: {ledger} is not the largest"
+                    "{budget} {threads} {files:?}: {ledger} is not the largest"
                 );
                 if budget < base {
                     assert_eq!(ledger, 0);

@@ -74,7 +74,7 @@ mod system;
 pub mod untracked;
 
 pub use budget::{Budget, MemoryReport, PurposeUsage};
-pub use reserve::{PROCESS_ITSELF, PROCESS_RESERVE, ledger_within, reserve};
+pub use reserve::{FileBytes, PROCESS_ITSELF, PROCESS_RESERVE, ledger_within, reserve};
 pub use system::{MemoryProbe, SystemMemory};
 
 /// How a page backend rounds a block: a block of [`from`](Self::from) bytes or more

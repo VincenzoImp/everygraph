@@ -5,7 +5,7 @@
 
 use std::io;
 
-use super::reserve;
+use super::{FileBytes, reserve};
 
 /// The most of the memory a process may use that its default budget takes: four fifths,
 /// the default of `DuckDB`'s `memory_limit` (P-11); unchecked on some cells of the
@@ -89,7 +89,7 @@ impl SystemMemory {
     /// reserve is free.
     ///
     /// ```
-    /// use everygraph_core::{SystemMemory, reserve};
+    /// use everygraph_core::{FileBytes, SystemMemory, reserve};
     ///
     /// let gib = 1 << 30;
     /// // An idle machine: the share of its memory.
@@ -97,7 +97,7 @@ impl SystemMemory {
     /// assert_eq!(idle.default_budget(8), 64 * gib / 5 * 4);
     /// // A busy one: what is available, less the reserve.
     /// let busy = SystemMemory::new(64 * gib, 20 * gib, None, None);
-    /// assert_eq!(busy.default_budget(8), 20 * gib - reserve(8, 0, 0));
+    /// assert_eq!(busy.default_budget(8), 20 * gib - reserve(8, FileBytes::NONE, 0));
     /// ```
     #[must_use]
     pub fn default_budget(&self, threads: usize) -> u64 {
@@ -105,7 +105,10 @@ impl SystemMemory {
         let share = u64::try_from(share).unwrap_or(u64::MAX);
         // The reserve is taken off what is available, so that the other processes keep
         // what they hold; unchecked on some cells of the validation matrix (ADR 0030).
-        share.min(self.available().saturating_sub(reserve(threads, 0, 0)))
+        share.min(
+            self.available()
+                .saturating_sub(reserve(threads, FileBytes::NONE, 0)),
+        )
     }
 }
 

@@ -860,8 +860,9 @@ fn info_export_and_verify_check_their_reserve_first() {
     std::fs::write(dir.join("g.txt"), text).unwrap();
     let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    let mapped = std::fs::metadata(dir.join("g.eg")).unwrap().len();
-    let reserve = |threads| everygraph_core::reserve(threads, mapped, 0);
+    let file =
+        everygraph_core::FileBytes::mapped(std::fs::metadata(dir.join("g.eg")).unwrap().len());
+    let reserve = |threads| everygraph_core::reserve(threads, file, 0);
     let process = everygraph_core::PROCESS_RESERVE;
     let export = ["export", "g.eg", "--out", "e.csv", "--overwrite", "--json"];
     for (args, threads, by_variable) in [

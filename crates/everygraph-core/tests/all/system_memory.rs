@@ -9,7 +9,7 @@
     clippy::disallowed_macros
 )]
 
-use everygraph_core::{SystemMemory, reserve};
+use everygraph_core::{FileBytes, SystemMemory, reserve};
 
 const GIB: u64 = 1 << 30;
 
@@ -21,7 +21,7 @@ fn share(total: u64) -> u64 {
 /// The cases the issue names (f1-07, "The default budget").
 #[test]
 fn the_default_budget_is_the_smaller_of_the_share_and_what_is_available() {
-    let r = reserve(8, 0, 0);
+    let r = reserve(8, FileBytes::NONE, 0);
     // No limit, an idle machine: the share of the physical memory.
     let idle = SystemMemory::new(64 * GIB, 60 * GIB, None, None);
     assert_eq!(idle.default_budget(8), share(64 * GIB));
@@ -81,7 +81,7 @@ fn holds_its_bounds_on(sizes: &[u64]) -> u32 {
                             };
                             let memory = of(total, available, limit, left, commit);
                             let budget = memory.default_budget(threads);
-                            let r = reserve(threads, 0, 0);
+                            let r = reserve(threads, FileBytes::NONE, 0);
                             let may_use = limit.map_or(total, |l| l.min(total));
                             let free = [left.or(limit), commit]
                                 .into_iter()

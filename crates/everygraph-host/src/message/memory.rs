@@ -3,7 +3,7 @@
 //! The messages of memory: a budget that cannot hold a step, the process or a
 //! command, and a budget above the machine.
 
-use everygraph_core::{SystemMemory, reserve};
+use everygraph_core::{FileBytes, SystemMemory, reserve};
 use everygraph_engine::planner::rounded_down;
 use serde_json::Value;
 
@@ -26,7 +26,8 @@ const AT_LEAST: &str = "at least this; the whole run may need more";
 /// that names the machine the budget needs.
 fn offered(bytes: u64, machine: Option<u64>) -> Result<String, String> {
     let size_of = |budget: &str| parse_size(budget).unwrap_or(bytes);
-    let [least, small] = [LEAST_OFFERED, reserve(1, 0, 0)].map(|floor| typed(bytes.max(floor)));
+    let [least, small] =
+        [LEAST_OFFERED, reserve(1, FileBytes::NONE, 0)].map(|floor| typed(bytes.max(floor)));
     let machine_bytes = rough_size(size_of(&least));
     [least, small]
         .into_iter()
@@ -70,7 +71,7 @@ pub fn default_zero(memory: &SystemMemory, threads: usize) -> Option<String> {
         format!(
             "{} for the process's reserve on {}. The default budget is 0 B: the {} free \
              now is less than the process's reserve",
-            size(reserve(threads, 0, 0)),
+            size(reserve(threads, FileBytes::NONE, 0)),
             counted(threads as u64, "thread", "threads"),
             rough_size(memory.available()),
         )
@@ -204,7 +205,7 @@ fn free_now(free: u64, total: u64) -> Way {
         Way::new(&format!("--memory {budget}"), &python, note)
     };
     let within = rounded_down(free);
-    if within >= reserve(1, 0, 0) {
+    if within >= reserve(1, FileBytes::NONE, 0) {
         return memory(&typed(within), "what is free now");
     }
     match offered(0, Some(total)) {

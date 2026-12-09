@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use everygraph_core::{Budget, Memory, NodeArray, reserve};
+use everygraph_core::{Budget, FileBytes, Memory, NodeArray, reserve};
 use everygraph_io::{Monitor, PAGES, ScratchFile, Seen, unsynced};
 use everygraph_memtest::cgroup;
 
@@ -88,7 +88,7 @@ fn untracked(bytes: u64) -> Vec<u8> {
 
 fn child() {
     let group = everygraph_io::own_group().expect("a cgroup v2 membership");
-    let reserve = reserve(1, 0, LEDGER);
+    let reserve = reserve(1, FileBytes::NONE, LEDGER);
     let root = Arc::new(Budget::new(LEDGER).with_pages(PAGES));
     let memory = Memory::from(Arc::clone(&root));
     let words = |bytes: u64| usize::try_from(bytes / 8).unwrap();
