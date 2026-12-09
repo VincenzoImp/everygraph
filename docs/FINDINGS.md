@@ -2381,7 +2381,12 @@ cites this section where a choice rests on one of them.
   1 MiB, with 6 to 10 MB more anonymous peak; the build of dblp-author-paper (2 GB, 16
   and 32 threads) took 9.7 to 16.5 s against 11.0 to 19.0 s, at 58 to 78 s of
   processor time in both, and counted 0.6 to 1.5 MB more beyond the ledger, the
-  header pages of more slabs.
+  header pages of more slabs. The same build at a budget of 400 MB, its anonymous peak
+  less its ledger's peak: with the shards, -79.0, -52.1, 1.4, 26.1, 33.9 and 35.1 MB
+  at 1, 2, 8, 16, 16 and 16 threads (4 threads was refused at its checkpoint, which
+  named 410 MB); with one lock, 0.1 at 8 threads and 23.5 and 23.7 MB at 16. The
+  reserve at 16 threads is 50.3 MB: the shards' freed slots took about 11 MB of its
+  room there.
 - **`Heap` is not inlined.** Inlined at every allocation site, it made the Python
   extension 2.0 MB larger than the system allocator; called, 0.2 MB (stripped, PR #582).
 - **The reserve.** The terms of `everygraph_core::reserve` and the validation matrix runs
