@@ -61,8 +61,9 @@ impl SumTable {
             self.slots[s as usize].0 = EMPTY;
         }
         self.used.clear();
-        // The keys come from lists in memory, 4 bytes a key: on a 32-bit target fewer
-        // than 2^30, so that their slots count in a `usize`.
+        // Each caller bounds the keys by an array in memory of 4 bytes a key (a list,
+        // or the map of the nodes to their communities): on a 32-bit target fewer than
+        // 2^30, so that their slots count in a `usize`.
         let slots = index(slots(widen(keys)));
         if slots > self.slots.len() {
             let more = widen(slots - self.slots.len()) * SLOT_BYTES;
@@ -183,5 +184,19 @@ impl Drop for Lent<'_> {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(table);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SLOT_BYTES, bytes_for};
+
+    /// A table's size counts in `u64` on every target: at most 2^32 slots, at least 8.
+    #[test]
+    fn a_table_size_is_the_same_on_every_target() {
+        let most = (1 << 32) * SLOT_BYTES;
+        assert_eq!(bytes_for(1 << 31), most);
+        assert_eq!(bytes_for(u64::from(u32::MAX)), most);
+        assert_eq!(bytes_for(0), 8 * SLOT_BYTES);
     }
 }

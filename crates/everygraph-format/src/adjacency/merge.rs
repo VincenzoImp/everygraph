@@ -15,7 +15,7 @@ use super::ef::EliasFano;
 use super::encode::{Encoded, block_starts};
 use super::index::AdjacencyIndex;
 use super::reader::Adjacency;
-use super::stream::index_bytes_bound;
+use super::stream::index_room;
 use super::{EncodeError, ListError, svb};
 
 /// Nodes per task.
@@ -83,14 +83,14 @@ pub fn merge(
         offsets[v + 1][1] += bytes;
     }
     let [entries, data_bytes] = offsets[n];
-    let index_bytes = index_bytes_bound(widen(n), entries, data_bytes)
-        .ok_or(EncodeError::OutOfMemory { bytes: u64::MAX })?;
+    let too_long = EncodeError::OutOfMemory { bytes: data_bytes };
+    let data_len = usize::try_from(data_bytes).map_err(|_| too_long.clone())?;
+    let index_bytes = index_room(widen(n), entries, data_bytes)?;
     held.try_grow(data_bytes.saturating_add(index_bytes))
         .map_err(refused)?;
     let mut data = Vec::new();
-    data.try_reserve_exact(to_usize(data_bytes))
-        .map_err(|_| EncodeError::OutOfMemory { bytes: data_bytes })?;
-    data.resize(to_usize(data_bytes), 0);
+    data.try_reserve_exact(data_len).map_err(|_| too_long)?;
+    data.resize(data_len, 0);
 
     let at = |v: usize| to_usize(offsets[v][1]);
     let mut pieces = Vec::with_capacity(n.div_ceil(GRAIN));
