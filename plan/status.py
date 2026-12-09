@@ -172,7 +172,7 @@ SIZES_PATHS = ("crates/everygraph-core/src/memory", "crates/everygraph-core/src/
 
 
 # Each job of the cadence and how often it is due (None: after a merge that reaches it).
-CADENCE = {"mutants diff": DAY, "oracle seeded": DAY, "tier release": 7 * DAY,
+CADENCE = {"mutants diff": 7 * DAY, "oracle seeded": DAY, "tier release": 7 * DAY,
            "matrix validation (whole)": 7 * DAY, "matrix": None, "sizes": None}
 
 
