@@ -546,6 +546,16 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_read_mode_and_wi
         let counted = p.counted(said(&[(KEPT, 0)]));
         same(&p, &counted);
         assert!(counted.fits());
+        // It counts what the earlier runs of its session left of the file, as its plan
+        // did.
+        let left = FileBytes::mapped(g.bytes);
+        let after = Request {
+            left,
+            ..request(PLENTY, stream)
+        };
+        let p = planner::plan(&op, &g, &machine(), &after).unwrap();
+        assert_eq!(p.files(), left);
+        same(&p, &p.counted(said(&[(KEPT, 0)])));
     }
 }
 
