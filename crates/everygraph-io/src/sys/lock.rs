@@ -94,11 +94,11 @@ pub(crate) fn is_user_mapped(error: &io::Error) -> bool {
 /// elsewhere, or when it is not found: `/proc/locks` writes the device of the file
 /// system's superblock, which on btrfs and overlayfs is not the file's `st_dev`.
 ///
-/// The kernel walks its list of locks again at each read of `/proc/locks`, from the
-/// line where the last read ended: a lock released meanwhile shifts the walk, and the
-/// line after it is skipped. So the file is read in pieces of a page or more, not in
-/// the small first pieces of `read_to_string`, and a holder not found is looked for
-/// again, a few times: the caller has just seen the lock held.
+/// The kernel walks its list of locks again at each read of `/proc/locks`, about a page
+/// a read, from the line where the last read ended: a lock released meanwhile shifts
+/// the walk, and the line after it is skipped. So a holder not found is looked for
+/// again, a few times, which is what makes it appear: the caller has just seen the lock
+/// held. Large pieces only spare the small first reads of `read_to_string`.
 pub(crate) fn lock_holder(file: &File) -> Option<u32> {
     #[cfg(target_os = "linux")]
     {

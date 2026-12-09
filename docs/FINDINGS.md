@@ -2363,7 +2363,7 @@ cites this section where a choice rests on one of them.
   4, 8 and 16 threads with glibc, and at most 0.8 MB with the slabs (PR #930).
 - **One lock for the slabs made threads wait; per-shard bounds trade memory for
   faults.** Each of T threads made 20,000 blocks of 16 to 64 KiB at random, filled
-  each and kept the last 16 (exploratory, a load of 12 to 20; a microbenchmark in
+  each and kept the last 16 (exploratory, a load of 12 to 60; a microbenchmark in
   PR #930's fix round). glibc: 0.019 s at 8 threads, 0.028 at 16, 0.051 to 0.068 at 32.
   One lock and one bound of 2 MiB for the process: 0.19 to 0.23, 0.42 to 0.63 and 1.4
   to 1.7 s, with 7 to 8 times glibc's minor faults (315,000 against 44,000 at 8

@@ -82,6 +82,12 @@ static FILES: Mutex<Vec<Weak<Pending>>> = Mutex::new(Vec::new());
 /// Signalled, under `FILES`'s lock, once a writer that wrote a file back has let it go.
 static LET_GO: Condvar = Condvar::new();
 
+/// The code of an input/output error, what a failed writeback reports.
+#[cfg(unix)]
+const EIO: i32 = libc::EIO;
+#[cfg(not(unix))]
+const EIO: i32 = 5;
+
 /// The one handle of a file being written, its bytes written since its last writeback,
 /// and the error of its first failed writeback.
 #[derive(Debug)]
@@ -118,8 +124,8 @@ impl Pending {
     /// Keeps the error of a failed writeback, the first one.
     fn keep(&self, done: io::Result<()>) {
         if let Err(error) = done {
-            // A writeback's errors come from the system; EIO (5) for any other.
-            let code = error.raw_os_error().filter(|&c| c != 0).unwrap_or(5);
+            // A writeback's errors come from the system; EIO for any other.
+            let code = error.raw_os_error().filter(|&c| c != 0).unwrap_or(EIO);
             let _ = self.failed.compare_exchange(0, code, AcqRel, Acquire);
         }
     }
