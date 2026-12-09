@@ -27,8 +27,8 @@ use everygraph_core::{
     AccessHint, MAX_SEGMENT_BYTES, Memory, MemoryError, MemoryKind, NodeArray, NodeId, Reservation,
 };
 use everygraph_format::adjacency::{
-    Adjacency, AdjacencyIndex, EncodeError, SLACK, encode, index_bytes_bound, merge, record_bytes,
-    union_degrees,
+    Adjacency, AdjacencyIndex, BLOCK_ENTRIES, BLOCK_NODES, Batch, EncodeError, SLACK, encode,
+    index_bytes_bound, merge, record_bytes, union_degrees,
 };
 use everygraph_kernels::edge_map::{Error, Raw, one_segment, one_segment_mut};
 use everygraph_kernels::operation::Representation;
@@ -228,15 +228,19 @@ pub fn in_lists_bound(g: &GraphFacts) -> InLists {
 }
 
 /// Its arrays first: the offsets (8 per node) and targets (4 per entry) of the transposed
-/// lists, and the out-lists of one index block, decoded at a time (a block holds at most
-/// 2^16 entries or one list, and no more than the graph). Then, the block's lists freed,
-/// their encoding: the records' lengths (8 per node), the data part and the index. Then
-/// the data part and the index, parsed beside its bytes ([`parsed`]).
+/// lists, and the out-lists of one index block, decoded at a time into a batch with the
+/// decoders' slack and the ends of each list (a block holds at most `BLOCK_ENTRIES`
+/// entries or one list, and at most `BLOCK_NODES` nodes, and no more than the graph).
+/// Then, the batch freed, their encoding: the records' lengths (8 per node), the data
+/// part and the index. Then the data part and the index, parsed beside its bytes
+/// ([`parsed`]).
 fn in_lists_work(g: &GraphFacts, _: usize, inn: InLists) -> Built {
     let n = u64::from(g.nodes);
     let index = index_bytes_bound(n, g.entries, inn.data_bytes).unwrap_or(u64::MAX);
     let arrays = 8 * (n + 1) + 4 * g.entries;
-    let block = 4 * u64::from(g.max_degree).max(1 << 16).min(g.entries);
+    let entries = u64::from(g.max_degree).max(BLOCK_ENTRIES).min(g.entries) + SLACK as u64;
+    let lists = n.min(BLOCK_NODES as u64);
+    let block = Batch::bytes_for(1, 0) as u64 * entries + Batch::bytes_for(0, 1) as u64 * lists;
     let encoding = (arrays + 8 * (n + 1) + inn.data_bytes).saturating_add(index);
     let held = inn.data_bytes.saturating_add(index.saturating_mul(3));
     Built {
@@ -392,17 +396,26 @@ fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error> {
         .map_err(|_| Error::Invalid("more entries than the address space"))?;
     let mut offsets = NodeArray::try_from_fn(memory, "in-lists offsets", nodes + 1, |_| 0_u64)?;
     let mut targets = NodeArray::try_from_fn(memory, "in-lists targets", entries, |_| 0_u32)?;
-    let longest = (0..index.blocks())
-        .map(|b| {
-            let r = index.block_nodes(b);
-            index.entry_offset(NodeId::new(r.end)).get()
-                - index.entry_offset(NodeId::new(r.start)).get()
-        })
-        .max()
-        .unwrap_or(0);
-    let longest = usize::try_from(longest).map_err(|_| Error::Invalid("a block above memory"))?;
-    let mut scratch = NodeArray::try_from_fn(memory, "in-lists scratch", longest, |_| 0_u32)?;
-    let at = |v: u32| index.entry_offset(NodeId::new(v)).get();
+    // A block's lists, decoded at a time into a batch reserved for the longest block in
+    // entries and in nodes: a decode into it does not allocate.
+    let (mut most, mut lists) = (0, 0);
+    for b in 0..index.blocks() {
+        let r = index.block_nodes(b);
+        let span = index.entry_offset(NodeId::new(r.end)).get()
+            - index.entry_offset(NodeId::new(r.start)).get();
+        most = most.max(span);
+        lists = lists.max(r.len());
+    }
+    let most = usize::try_from(most)
+        .map_err(|_| Error::Invalid("a block above memory"))?
+        .saturating_add(SLACK);
+    let _block = memory.reserve(
+        "in-lists block",
+        MemoryKind::Anonymous,
+        Batch::bytes_for(most, lists) as u64,
+    )?;
+    let mut batch = Batch::default();
+    batch.reserve(most, lists);
     // Each out-list is read twice: once to count the in-degrees, once to place every
     // entry. Nodes come in increasing order, so each in-list is sorted as it is filled.
     for fill in [false, true] {
@@ -410,24 +423,25 @@ fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error> {
         let targets = one_segment_mut(&mut targets)?;
         for b in 0..index.blocks() {
             let block = index.block_nodes(b);
-            let first = at(block.start);
-            let len = usize::try_from(at(block.end) - first).unwrap_or(usize::MAX);
-            let lists = &mut one_segment_mut(&mut scratch)?[..len];
-            out.decode_lists(block.clone(), lists)?;
-            for v in block {
-                let from = usize::try_from(at(v) - first).unwrap_or(usize::MAX);
-                let to = usize::try_from(at(v + 1) - first).unwrap_or(usize::MAX);
-                for &target in &lists[from..to] {
-                    let u = everygraph_core::usize_of(target);
-                    if u >= nodes {
-                        return Err(Error::Target { node: v, target });
-                    }
-                    if fill {
-                        let slot = &mut offsets[u];
-                        targets[usize::try_from(*slot).unwrap_or(usize::MAX)] = v;
-                        *slot += 1;
-                    } else {
-                        offsets[u + 1] += 1;
+            let mut at = block.start;
+            while at < block.end {
+                at = out.decode_nodes(at..block.end, usize::MAX, &mut batch)?;
+                for (v, list) in batch.iter() {
+                    for &target in list {
+                        let u = everygraph_core::usize_of(target);
+                        if u >= nodes {
+                            return Err(Error::Target {
+                                node: v.get(),
+                                target,
+                            });
+                        }
+                        if fill {
+                            let slot = &mut offsets[u];
+                            targets[usize::try_from(*slot).unwrap_or(usize::MAX)] = v.get();
+                            *slot += 1;
+                        } else {
+                            offsets[u + 1] += 1;
+                        }
                     }
                 }
             }
@@ -442,7 +456,7 @@ fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error> {
             }
         }
     }
-    drop(scratch);
+    drop((batch, _block));
     let offsets_slice = one_segment(&offsets)?;
     let targets_slice = one_segment(&targets)?;
     // The exact data part, as the plan counts it from the statistics: one pass over the
@@ -636,7 +650,7 @@ mod tests {
     /// truth is the budget's peak.
     #[test]
     fn the_in_lists_build_reserves_its_counted_peak() {
-        let (out, inn) = encoded(&hub(1 << 15, 4));
+        let (out, inn) = encoded(&hub(1 << 18, 4));
         let out_index = AdjacencyIndex::parse(&out.index).expect("an index");
         let in_index = AdjacencyIndex::parse(&inn.index).expect("an index");
         let a = Adjacency::new(&out_index, &out.data).expect("the out-lists");
