@@ -3,14 +3,16 @@
 //! The finished dictionary: its sections, look-ups in both directions, opening it again
 //! from its sections, and renumbering.
 
-use std::sync::OnceLock;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use everygraph_core::le::{array, u32_at, u64_at};
 use everygraph_core::{ByteSource, MemoryAccountant, NodeId, ReadError, widen};
 
 use super::build::{
     HASH_FUNCTION, READ_PIECE, Sampled, Working, bitmap_least, for_each_record_chunk, hashed_least,
-    hashed_resident,
+    hashed_resident, lock,
 };
 use super::dense::{DenseBits, RankBitmap, SetBytes};
 use super::hash::{KeyHash, index};
@@ -319,7 +321,7 @@ impl<'a, W: std::io::Write + Send> SectionWriters<'a, W> {
         mphf: Option<Mphf>,
         dense: Option<RankBitmap>,
         accountant: &'a dyn MemoryAccountant,
-        resident: Vec<Reservation<'a>>,
+        resident: Reservation<'a>,
     ) -> Result<Dictionary<'a, Sc::Source>, DictionaryError> {
         // One more write buffer at a time below (each section is sealed before the
         // next is made).
@@ -398,7 +400,7 @@ pub struct Dictionary<'a, S> {
     dense: Option<RankBitmap>,
     sections: [Option<S>; 14],
     accountant: &'a dyn MemoryAccountant,
-    resident: Vec<Reservation<'a>>,
+    resident: Reservation<'a>,
     prefix: OnceLock<PrefixIndex<'a>>,
 }
 
@@ -482,7 +484,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         dense: Option<RankBitmap>,
         sections: [Option<S>; 14],
         accountant: &'a dyn MemoryAccountant,
-        resident: Vec<Reservation<'a>>,
+        resident: Reservation<'a>,
     ) -> Result<Self, DictionaryError> {
         let d = Self {
             header,
@@ -617,7 +619,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 (Mphf::default(), Some(RankBitmap::new(words)?), resident)
             }
         };
-        Self::assemble(header, mphf, dense, sections, accountant, vec![resident])
+        Self::assemble(header, mphf, dense, sections, accountant, resident)
     }
 
     fn sec(&self, sec: Sec) -> Option<&S> {
@@ -775,7 +777,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
 
     /// Bytes reserved for what it holds in memory.
     pub(crate) fn reserved_bytes(&self) -> u64 {
-        self.resident.iter().map(Reservation::bytes).sum()
+        self.resident.bytes()
     }
 
     /// Bytes held in memory: the hash function, or the rank bitmap.
@@ -1077,21 +1079,39 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
             "id dictionary check",
             widen(longest) * threads.min(widen(ranges)),
         )?;
-        let chunks = everygraph_core::par::map_ranges(index(self.header.n), GRAIN, |ids| {
+        // The first id of the first range that failed, and its error: a range past it
+        // stops at once.
+        let failed = AtomicUsize::new(usize::MAX);
+        let error = Mutex::new(None);
+        everygraph_core::par::for_each_range(index(self.header.n), GRAIN, |ids| {
+            let start = ids.start;
             let mut key = Vec::with_capacity(longest);
-            for id in ids {
-                // `n` is below 2^32 (checked when the header was decoded).
-                let id = NodeId::new(u32::try_from(id).unwrap_or(u32::MAX));
-                self.normalized_key(id, &mut key)?;
-                if self.lookup_normalized(&key, true)? != Some(id) {
-                    return Err(DictionaryError::Corrupt(
-                        "the key of an id does not look up to that id",
-                    ));
+            let checked = ids
+                .take_while(|_| failed.load(Relaxed) > start)
+                .try_for_each(|id| {
+                    // `n` is below 2^32 (checked when the header was decoded).
+                    let id = NodeId::new(u32::try_from(id).unwrap_or(u32::MAX));
+                    self.normalized_key(id, &mut key)?;
+                    if self.lookup_normalized(&key, true)? == Some(id) {
+                        Ok(())
+                    } else {
+                        Err(DictionaryError::Corrupt(
+                            "the key of an id does not look up to that id",
+                        ))
+                    }
+                });
+            if let Err(e) = checked {
+                let mut error = lock(&error);
+                if start < failed.load(Relaxed) {
+                    failed.store(start, Relaxed);
+                    *error = Some(e);
                 }
             }
-            Ok(())
         });
-        chunks.into_iter().collect()
+        error
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map_or(Ok(()), Err)
     }
 
     /// The position of `id` in graph order: equal to the id until the dictionary is
@@ -1380,7 +1400,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
             self.dense.clone(),
             sections,
             accountant,
-            vec![resident],
+            resident,
         )
     }
 }

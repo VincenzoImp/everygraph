@@ -488,7 +488,7 @@ fn detect_from(source: &dyn KeySource) -> Result<(KeyKind, bool), DictionaryErro
     Ok((kind, dense && kind == KeyKind::Integers))
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
