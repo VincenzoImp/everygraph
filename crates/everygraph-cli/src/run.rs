@@ -853,7 +853,7 @@ fn kernel_failure(
                 message::unsupported(Surface::Command, op.name(), &graph, why, Vec::new());
             Failure::of(message, failure::USAGE).on_existing_file()
         }
-        RunError::Threads(e) => failure::internal(&format!("Cannot start the threads: {e}.")),
+        RunError::Threads(e) => failure::threads(&e),
         RunError::Refused(r) => refused(&r, op, graph),
         RunError::Kernel(Error::Memory(MemoryError::Budget(refused))) => match plan {
             Some(plan) => failure::overrun(op.name(), limits, &refused, plan, graph),

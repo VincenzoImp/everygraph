@@ -94,8 +94,10 @@ fn run(path: &Path, options: &Args) -> u8 {
     let outcome = if path.is_dir() {
         Err(Stop::Io("it is a directory".to_owned()))
     } else {
-        par::with_threads(NonZeroUsize::MIN, || check(path, options, &memory))
-            .unwrap_or_else(|e| Err(Stop::Io(e.to_string())))
+        match par::with_threads(NonZeroUsize::MIN, || check(path, options, &memory)) {
+            Ok(outcome) => outcome,
+            Err(e) => return failure::threads(&e).report(options.json),
+        }
     };
     let report = match outcome {
         Ok(report) => report,
