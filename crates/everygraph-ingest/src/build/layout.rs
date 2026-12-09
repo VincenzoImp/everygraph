@@ -15,6 +15,7 @@ use everygraph_format::identity;
 
 use super::columns::Item;
 use super::fill::{SPILL_BUFFER, SPILL_BUFFERS, record};
+use super::finish::ROUND_ENTRY;
 use super::transpose::block_bytes;
 use super::{BuildError, Regime, SLACK_SHIFT, Tuning};
 
@@ -48,10 +49,10 @@ const TABLE_LIMIT: u64 = 1 << 28;
 const MIN_BUCKET_ITEMS: u64 = 1 << 12;
 
 /// Bytes a bucket needs while it is finished: [`Costs::finish`] per item, the control
-/// bytes of the records (`⌈d/4⌉` per list), and per node two counts, a degree and a
-/// record length.
+/// bytes of the records (`⌈d/4⌉` per list), per node two counts, a degree and a record
+/// length, and its entry in the lists of its round.
 pub(super) fn finish_bytes(items: u64, nodes: u64, costs: Costs) -> u64 {
-    items * costs.finish + items.div_ceil(4) + nodes * (4 + 4 + 4 + 8 + 1) + 64
+    items * costs.finish + items.div_ceil(4) + nodes * (4 + 4 + 4 + 8 + 1) + 64 + ROUND_ENTRY
 }
 
 /// The memory of the cut: what is free when it is made, and what it keeps.

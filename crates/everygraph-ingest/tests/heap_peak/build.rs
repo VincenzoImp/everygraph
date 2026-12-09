@@ -147,12 +147,17 @@ struct Build {
     /// Bytes of a block of the text, of its longest line and three rows a piece
     /// (`open_with_chunk`); 0 for the product's sizes.
     chunk: usize,
+    /// A limit to the ledger: a small one cuts the items into many small buckets.
+    ledger: Option<u64>,
+    /// Times each row is written.
+    repeats: u64,
 }
 
 const NODES: u64 = 50_000;
 const ROWS: u64 = 400_000;
 
-/// The edge list of `build`: `ROWS` rows over `NODES` nodes, with repeated rows.
+/// The edge list of `build`: `ROWS` rows over `NODES` nodes, with repeated rows, each
+/// written `build.repeats` times.
 fn edge_list(build: &Build) -> String {
     use std::fmt::Write;
     let mut text = String::new();
@@ -179,6 +184,16 @@ fn edge_list(build: &Build) -> String {
             let _ = write!(text, " {}", 1_600_000_000 + b % 100_000);
         }
         text.push('\n');
+    }
+    if build.repeats > 1 {
+        text = text
+            .lines()
+            .flat_map(|line| (0..build.repeats).map(move |_| line))
+            .fold(String::new(), |mut all, line| {
+                all.push_str(line);
+                all.push('\n');
+                all
+            });
     }
     text
 }
@@ -231,7 +246,7 @@ fn untracked_heap(build: &Build, text: &str) -> (Vec<(&'static str, u64)>, Vec<S
             .map(|s| s.needs.iter().map(|n| n.least).sum::<u64>())
             .max()
             .unwrap();
-        let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+        let ledger = std::sync::Arc::new(ledger::Ledger::new(build.ledger, Pages::HEAP, None));
         let memory = Memory::from(ledger.clone());
         let sink = MemorySource::new(Vec::with_capacity(32 << 20));
         counting::start();
@@ -297,6 +312,8 @@ fn every_reservation_of_a_build_covers_its_heap() {
         transpose_block: 1 << 18,
         cache_rows: true,
         chunk: 0,
+        ledger: None,
+        repeats: 1,
     };
     let builds = [
         plain,
@@ -357,6 +374,13 @@ fn every_reservation_of_a_build_covers_its_heap() {
             threads: 3,
             ..plain
         },
+        // Rounds of a few hundred buckets, each finished with its entry in the round's
+        // lists.
+        Build {
+            ledger: Some(30_000_000),
+            repeats: 8,
+            ..plain
+        },
     ];
     let mut failures = Vec::new();
     for build in builds {
@@ -407,6 +431,8 @@ fn the_transposition_in_a_small_ledger_holds_no_heap_beyond_it() {
         transpose_block: 1 << 16,
         cache_rows: true,
         chunk: 0,
+        ledger: None,
+        repeats: 1,
     };
     let text = edge_list(&case);
     let threads = NonZeroUsize::new(case.threads).unwrap();
@@ -574,6 +600,8 @@ fn a_build_at_the_least_of_its_cut_holds_no_heap_beyond_its_ledger() {
             transpose_block: 1 << 18,
             cache_rows: true,
             chunk: 0,
+            ledger: None,
+            repeats: 1,
         };
         let text = edge_list(&build_case);
         let pool = NonZeroUsize::new(threads).unwrap();

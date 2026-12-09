@@ -345,7 +345,8 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
     };
     for round in 0..layout.resident_rounds {
         super::go_on(cx.progress)?;
-        for bucket in finish_round(&mut resident, 0, &layout, round, how, memory)? {
+        let (buckets, _lists) = finish_round(&mut resident, 0, &layout, round, how, memory)?;
+        for bucket in buckets {
             output.take(bucket, scratch)?;
         }
         cx.progress.advance(BuildPhase::Building, 1);
@@ -363,7 +364,8 @@ pub(super) fn write_lists<T: Item, K: ByteSink, Sc: Scratch>(
         super::go_on(cx.progress)?;
         let mut items = fill::load_round::<T, _>(spill, &layout, round, memory, tuning)?;
         let held_from = layout.offsets[layout.rounds[round]];
-        for bucket in finish_round(&mut items, held_from, &layout, round, how, memory)? {
+        let (buckets, _lists) = finish_round(&mut items, held_from, &layout, round, how, memory)?;
+        for bucket in buckets {
             output.take(bucket, scratch)?;
         }
         cx.progress.advance(BuildPhase::Building, 1);
