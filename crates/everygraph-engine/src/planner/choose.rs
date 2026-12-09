@@ -495,15 +495,17 @@ impl<'a> Choice<'a> {
             };
             // The stream that reads through the page cache: what the page cache could
             // use beside it, and what the budget lacks of it where no plan fits on the
-            // fewest threads, decide.
+            // fewest threads, decide. A direct stream needs less only where it counts
+            // less of the index: not where the session's earlier runs left it charged.
             let through_cache = self.stream_reading(tier, cost, ReadMode::Buffered);
             let peak = self.peak(&through_cache.stages, through_cache.files);
+            let direct = holds(self.call, self.graph, self.request, ReadMode::Direct);
             let (mode, why) = read_mode(
                 stored,
                 self.graph.data_bytes,
                 self.request.force.read_mode,
                 page_cache(self.machine.memory, self.request.elsewhere, peak),
-                if self.short {
+                if self.short && direct.cached < through_cache.files.cached {
                     peak.saturating_sub(self.whole)
                 } else {
                     0
