@@ -17,3 +17,4 @@ labels: type:infra, area:foundations, P1, risk:low, size:M
 - [ ] Kernels' `tests/all/stream.rs` shares registry.rs's call helpers (`on`, `run`) through `tests/support` instead of copying them (the review of PR #890)
 - [ ] `everygraph-bench` `harness::a_timed_out_run_counts_the_reads_of_its_orphaned_children` passes every time (it counted 67,104,768 of 67,108,864 bytes once on 2026-12-09, in PR #897's changed gate; fixed once before by PR #299)
 - [ ] `everygraph-io` `mmap_read_ahead::advice_reaches_the_page_cache_for_the_range_it_names` passes under a loaded host ("pread: an empty range", 4096 against 0, once in PR #905's changed gate on 2026-12-09; it passed alone)
+- [ ] `everygraph-io`'s shared test helper `tests/support/scratch.rs::scratch` gives a path per process, not per test binary, and each test removes its directory: two gates in different worktrees share the target directory and collided on one file (PR #909's lane)
