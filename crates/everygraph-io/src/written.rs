@@ -424,7 +424,18 @@ pub(crate) fn give_back(bytes: u64) {
         }
         // One file held at a time, while it is written back (`Written::into_file`).
         if let Some(file) = file.upgrade() {
-            given += file.write_back();
+            let held = Holding(Some(file));
+            given += held.0.as_ref().map_or(0, |file| file.write_back());
+        }
+    }
+}
+
+/// A file held for its writeback, let go when dropped, also by a panic.
+struct Holding(Option<Arc<Pending>>);
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        if let Some(file) = self.0.take() {
             let_go(file);
         }
     }
