@@ -21,7 +21,7 @@ page says how.
 | Daily, queue | The oracle's seeded half; the nightly sizes after a memory, planner or ingest merge | Host |
 | Each push to `dev` | Lint, tests, the three platforms; Miri and TSan when an `unsafe` module changes | GitHub |
 | Nightly | Fuzz 1 h a target; the determinism grid; the no-OOM sizes; the performance gate | GitHub |
-| Weekly | `mutants diff last`, when no lane compiles; matrix `validation` on `host`; the tests at tier `release`; the matrix's runner subset; every CI job, Miri and TSan included; the fuzz canary and the Miri corpus | Host, then GitHub |
+| Weekly | Matrix `validation` on `host`; the tests at tier `release`; the matrix's runner subset; every CI job, Miri and TSan included; the fuzz canary and the Miri corpus | Host, then GitHub |
 | Milestone close | The steps of `CLAUDE.md` § 10 | Host |
 | Release | Everything on the tag; the double build; the wheels | GitHub |
 
@@ -85,10 +85,10 @@ The queue keeps what only this host can do, so that a defect is seen within a da
 week of its merge, not at the milestone close. The coordinator queues at each tick what
 `plan/status.py` shows as due:
 
-- `mutants diff last`, weekly when product code merged since the last one, started when
-  no lane compiles: the mutants of what merged since then. Between runs, each tier 2
-  review seeds the bugs that matter in its pull request; a daily run cost 6 to 7 hours
-  of a loaded host for about 10% missed mutants (2026-12-09). With no earlier run on `dev`, queue `mutants diff COMMIT` once.
+- Mutants run only at a milestone close (`CLAUDE.md` § 10, step 8), on the baseline and
+  the closing commit. During the milestone each tier 2 review seeds the bugs that matter in
+  its pull request: a daily run of the diff's mutants cost 6 to 7 hours of a loaded host
+  for about 10% missed (2026-12-09). With no earlier run on `dev`, queue `mutants diff COMMIT` once.
 - `gate merge --only oracle-seeded`, the oracle's seeded half (about 200 s), daily when
   product code or `oracle/` changed since the last one.
 - `sizes`, the no-OOM nightly sizes, after a merge that changes memory accounting, the
