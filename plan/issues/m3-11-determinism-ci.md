@@ -14,9 +14,9 @@ labels: type:infra, area:engine, P0, risk:medium, size:M, lab-evidence
 
 **Acceptance criteria**
 - [ ] The grid enumerates registry operations; strong components, triangles and LCC are in it when their entries exist.
-- [ ] Sources in the grid: compressed mapped, streamed buffered, streamed direct, with a resident share, raw, view (mask and materialized); two budgets that force different regimes.
-- [ ] A streamed hub case: a list larger than a window, at two budgets.
-- [ ] Full-output hashes equal across x86-64, arm64 Linux, macOS arm64, Windows and wasm32 (Node) for every deterministic operation on tier-1 graphs, in a scheduled workflow within the free quota.
+- [ ] Sources in the grid: compressed mapped, streamed buffered, streamed direct, with a resident share, raw, view (mask and materialized); two budgets that force different regimes. — through `run::execute` at two budgets once the resident share exists ({{#f2-14-planner-adaptation}}); the grid calls kernels below the planner today (PR #924's lane)
+- [ ] A streamed hub case: a list larger than a window, at two budgets. — with the box above, through the planner (PR #924's lane)
+- [ ] Full-output hashes equal across x86-64, arm64 Linux, macOS arm64, Windows and wasm32 (Node) for every deterministic operation on tier-1 graphs, in a scheduled workflow within the free quota. — PR #924 hashes every deterministic operation's whole output, undirected and directed, on every 24th corpus graph in `ci.yml`'s platforms job; left: the tier-1 datasets and wasm32 in Node
 - [ ] The FTZ/DAZ probe (R12) at Python entry; a test loads a library linked with `-ffast-math`.
 - [ ] Graphalytics reference outputs (BFS, WCC, PageRank f64, CDLP, LCC, SSSP) checked nightly in RAM and under a budget below the graph's size.
 - [ ] The nightly `oracle/run-nightly.sh` workflow opens an issue on failure.
