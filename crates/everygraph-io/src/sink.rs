@@ -139,9 +139,7 @@ impl AppendSink {
     #[cfg(feature = "tables")]
     pub(crate) fn sync(&mut self) -> io::Result<u64> {
         self.out.flush()?;
-        let written = &self.out.get_ref().0;
-        written.file().sync_all()?;
-        written.forget();
+        self.out.get_ref().0.sync()?;
         Ok(self.position)
     }
 
@@ -519,9 +517,7 @@ impl ByteSink for FileSink {
     }
 
     fn sync(&mut self) -> Result<(), WriteError> {
-        self.file.0.file().sync_all().map_err(write_error)?;
-        self.file.0.forget();
-        Ok(())
+        self.file.0.sync().map_err(write_error)
     }
 }
 

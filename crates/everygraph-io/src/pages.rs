@@ -216,8 +216,7 @@ impl Kept for Shelf {
     fn give_back(&self, bytes: u64) {
         let given = self.unmap(bytes);
         if given < bytes {
-            // A writeback that fails here fails the next write of its file.
-            let _ = written::give_back(bytes - given);
+            written::give_back(bytes - given);
         }
     }
 
