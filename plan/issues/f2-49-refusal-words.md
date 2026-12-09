@@ -25,5 +25,6 @@ labels: type:feature, area:cli, P0, risk:low, size:M, correctness
 - [ ] `info` says when the dictionary does not fit its budget, instead of showing no identifiers (found by PR #772)
 
 The previews R1–R7 of `design/preview/refusals.md` were approved by the owner on 2026-12-09 (`design/DECISIONS.md`): the boxes that wait on a preview now build its ★ form; R6 needs the dictionary's header read without its resident part in `everygraph-ingest`.
+- [ ] R5 built: the free disk of scratch and output on two drives, told apart by the file system's identity (`f_fsid` from `statvfs`) in `everygraph_core::Storage` and `everygraph_io::storage`, a plan-document key, the `machine` line and § 3.4's row (core, io, engine, host; PR #900's lane)
 
 **Depends on** nothing.
