@@ -177,8 +177,8 @@ terms and a margin, watched while a run goes, and verified on named systems.**
   and 19 to 224 MB of file pages in the group at its end. K-core on 1 thread read again
   91 to 204 times the pages of its lists (com-orkut, rmat-20-a450, europe-osm,
   ldbc-graph500-22), 22 to 37 pages for each major fault: the system reads 128 KiB
-  around a miss. K-core is 26,785 s of the 29,443 s that the cells of the close's
-  matrix ran (`bench/results/matrix/20261208T150338Z-validation-close-linux-x86_64`).
+  around a miss. K-core is 91 % of the time that the cells of the close's matrix ran
+  (`bench/results/matrix/20261208T150338Z-validation-close-linux-x86_64`).
   The tables are in `docs/FINDINGS.md`, "Memory and native I/O".
 - **The monitor's readings come early.** On the tracer's Leiden case under 16 GiB the
   file refaults passed the file's size at 65.6 s and the kill came at 559.8 s

@@ -2393,7 +2393,7 @@ cites this section where a choice rests on one of them.
   | com-friendster, forced on the map | 2,333,330,682 | 1 | 2,519,753 | 3 | 5,134,156 | 3,206 |
   | twitter-2010 | 1,575,805,611 | 1 | 693,430 | 2 | 693,678 | 22 |
   | twitter-2010 | 1,840,658,182 | 16 | 693,430 | 2 | 698,706 | 399 |
-  | sk-2005 | 1,915,212,284 | 1 | 614,017 | 2 | 614,291 | 307 |
+  | sk-2005, forced on the map | 1,915,212,284 | 1 | 614,017 | 2 | 614,291 | 307 |
   | europe-osm, forced on the map | 1,717,954,194 | 1 | 48,632 | 3 | 97,356 | 9 |
 
   The pages read again are those of the passes after the first, within 2 %. The kernel
