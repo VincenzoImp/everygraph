@@ -663,7 +663,7 @@ mod tests {
     /// threads holds more than on one, and no more than its counted work on four.
     #[test]
     fn the_projection_build_counts_the_lists_of_each_thread() {
-        let lists = circle(64 * MERGE_GRAIN as u32, 8);
+        let lists = circle(u32::try_from(64 * MERGE_GRAIN).expect("nodes"), 8);
         let (peak, g, size, both) = merged(&lists, 4);
         let n = u64::from(g.nodes);
         assert!(peak <= merging(n, &both, union_buffers(&g, 4, size)));
