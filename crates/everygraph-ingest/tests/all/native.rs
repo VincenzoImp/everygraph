@@ -84,6 +84,33 @@ fn the_plain_copy_of_a_compressed_input_holds_its_rows() {
     assert_eq!(rows, 4_000);
 }
 
+/// A job maps only a file whose records it looks up in any order, a kept section of its
+/// identifier dictionary ([`Store::open_lookups`]): a file it reads in order or by spans
+/// holds no map, and so no page table (ADR 0035, decision 4). The source of truth is
+/// the map: only a mapped source hands out its bytes (`ByteSource::as_slice`).
+#[test]
+fn a_job_maps_only_the_files_it_looks_records_up_in() {
+    use std::io::Write as _;
+
+    use everygraph_core::ByteSource as _;
+
+    let dir = dir("read-back");
+    let scratch = JobScratch::create(dir.path(), "read-back").expect("a scratch directory");
+    let mut file = scratch.create("spill").expect("a spill file");
+    file.write_all(b"spilled").expect("written");
+    let spilled = scratch.seal(file).expect("sealed");
+    assert_eq!(spilled.as_slice(), None);
+    let mut read = [0; 7];
+    spilled.read_at(0, &mut read).expect("read back");
+    assert_eq!(&read, b"spilled");
+
+    let kept = dir.path().join("kept");
+    std::fs::write(&kept, b"kept").expect("a kept file");
+    assert_eq!(Disk.open(&kept).expect("opened").as_slice(), None);
+    let section = Disk.open_lookups(&kept).expect("opened");
+    assert_eq!(section.as_slice(), Some(&b"kept"[..]));
+}
+
 /// A killed run can leave a scratch file under the first name the next run makes
 /// (`a_killed_ingest_leaves_no_damaged_graph` once failed so).
 #[test]

@@ -40,7 +40,9 @@ pub trait Scratch: Sync {
     /// The storage could not be created.
     fn create(&self, purpose: &'static str) -> io::Result<Self::Writer>;
 
-    /// Ends `writer` and returns its bytes as a source.
+    /// Ends `writer` and returns its bytes as a source. A build reads it in order or by
+    /// spans, but for the sections of the finished dictionary, whose records the build
+    /// looks up in any order unless a job keeps a copy of them (`native::Job::keys`).
     ///
     /// # Errors
     ///

@@ -4,10 +4,11 @@
 
 use std::fs::File;
 use std::io::{self, Write as _};
+use std::ops::Range;
 use std::path::Path;
 
-use everygraph_core::{ByteSink, ByteSource};
-use everygraph_io::{FileSink, MmapSource};
+use everygraph_core::{AccessHint, ByteSink, ByteSource, ReadError};
+use everygraph_io::{FileSink, FileSource, MmapSource};
 
 /// The file operations of a job's directory: [`Disk`], or in a test a store that fails
 /// or that models what a crash keeps.
@@ -46,12 +47,22 @@ pub trait Store: Sync {
     /// The file cannot be made.
     fn create(&self, path: &Path) -> io::Result<Self::File>;
 
-    /// Opens `path` to read.
+    /// Opens `path` to read it in order.
     ///
     /// # Errors
     ///
     /// The file cannot be opened.
     fn open(&self, path: &Path) -> io::Result<Self::Source>;
+
+    /// Opens `path` to look its records up in any order: a kept section of the
+    /// identifier dictionary.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    fn open_lookups(&self, path: &Path) -> io::Result<Self::Source> {
+        self.open(path)
+    }
 
     /// Renames `from` over `to` and syncs the directory of `to`
     /// ([`everygraph_io::persist`]).
@@ -89,7 +100,7 @@ pub struct Disk;
 
 impl Store for Disk {
     type File = FileSink;
-    type Source = MmapSource;
+    type Source = ReadBack;
     type Lock = File;
 
     /// Private to the user on Unix (0700).
@@ -155,8 +166,12 @@ impl Store for Disk {
         FileSink::create(path)
     }
 
-    fn open(&self, path: &Path) -> io::Result<MmapSource> {
-        MmapSource::open(path)
+    fn open(&self, path: &Path) -> io::Result<ReadBack> {
+        FileSource::open(path).map(ReadBack::Stream)
+    }
+
+    fn open_lookups(&self, path: &Path) -> io::Result<ReadBack> {
+        MmapSource::open(path).map(ReadBack::Mapped)
     }
 
     fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -193,5 +208,49 @@ fn still_named(file: &File, path: &Path) -> io::Result<bool> {
     {
         let _ = (file, path);
         Ok(true)
+    }
+}
+
+/// A kept file of a job read back by [`Disk`]. A file read in order is read by positional
+/// reads, which hold no page table. A kept section of the identifier dictionary, whose
+/// records a build looks up in any order, is mapped, so that a lookup is not a system
+/// call; the page tables of a map stay until it is dropped, 1/511 of the bytes read
+/// through it (`everygraph_core::reserve`).
+#[derive(Debug)]
+pub enum ReadBack {
+    /// Positional reads through the page cache.
+    Stream(FileSource),
+    /// The whole file, mapped.
+    Mapped(MmapSource),
+}
+
+impl ReadBack {
+    fn source(&self) -> &dyn ByteSource {
+        match self {
+            Self::Stream(file) => file,
+            Self::Mapped(map) => map,
+        }
+    }
+}
+
+impl ByteSource for ReadBack {
+    fn len(&self) -> u64 {
+        self.source().len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.source().read_at(offset, buf)
+    }
+
+    fn as_slice(&self) -> Option<&[u8]> {
+        self.source().as_slice()
+    }
+
+    fn slice(&self, range: Range<u64>) -> Option<&[u8]> {
+        self.source().slice(range)
+    }
+
+    fn advise(&self, range: Range<u64>, hint: AccessHint) {
+        self.source().advise(range, hint);
     }
 }

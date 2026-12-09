@@ -359,6 +359,35 @@ fn stopped_in_building(root: &Path) {
     ));
 }
 
+/// A build looks its identifiers up in the kept dictionary ([`Job::keys`]), so every
+/// section of it is mapped: read by positional reads, each lookup is a system call. The
+/// source of truth is the map: only a mapped source hands out its bytes
+/// (`ByteSource::as_slice`).
+#[test]
+fn the_kept_dictionary_a_build_looks_up_is_mapped() {
+    use everygraph_core::ByteSource as _;
+
+    let held = dir("kept-dictionary");
+    stopped_in_building(held.path());
+    let root = held.path();
+    let spec = spec(
+        &small(),
+        GraphOptions::default(),
+        &root.join("g.eg"),
+        64 << 20,
+        1,
+    );
+    let job = Job::open(root, &spec, &StopAt::new(None)).unwrap();
+    assert!(job.found().kept.contains(&BuildPhase::Identifiers));
+    let memory = Memory::unlimited();
+    let keys = job.keys(&memory).unwrap();
+    let mut sections = keys.dictionary().sections().peekable();
+    assert!(sections.peek().is_some());
+    for (name, section) in sections {
+        assert!(section.as_slice().is_some(), "{name} is not mapped");
+    }
+}
+
 /// R-4: what changes the job's fingerprint, and what does not.
 #[test]
 fn the_fingerprint_names_the_work_and_nothing_else() {
@@ -791,7 +820,7 @@ impl everygraph_core::ByteSink for Filling {
 
 impl Store for FullDisk {
     type File = Filling;
-    type Source = everygraph_io::MmapSource;
+    type Source = everygraph_ingest::native::ReadBack;
     type Lock = std::fs::File;
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
@@ -813,6 +842,10 @@ impl Store for FullDisk {
 
     fn open(&self, path: &Path) -> io::Result<Self::Source> {
         Quick.open(path)
+    }
+
+    fn open_lookups(&self, path: &Path) -> io::Result<Self::Source> {
+        Quick.open_lookups(path)
     }
 
     fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -945,7 +978,7 @@ struct Foreign;
 
 impl Store for Foreign {
     type File = Unsynced;
-    type Source = everygraph_io::MmapSource;
+    type Source = everygraph_ingest::native::ReadBack;
     type Lock = std::fs::File;
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
@@ -966,6 +999,10 @@ impl Store for Foreign {
 
     fn open(&self, path: &Path) -> io::Result<Self::Source> {
         Quick.open(path)
+    }
+
+    fn open_lookups(&self, path: &Path) -> io::Result<Self::Source> {
+        Quick.open_lookups(path)
     }
 
     fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {

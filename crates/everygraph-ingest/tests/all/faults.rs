@@ -29,11 +29,11 @@ use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{BuildError, BuildOptions, GraphOptions, Silent};
 use everygraph_ingest::ids::Scratch;
 use everygraph_ingest::native::{
-    self, Call, Disk, Job, JobScratch, Output, Spec, Store, WriteError,
+    self, Call, Disk, Job, JobScratch, Output, ReadBack, Spec, Store, WriteError,
 };
 use everygraph_ingest::text::{TextError, TextOptions, TextReader};
 use everygraph_io::faults::{FaultPlan, Faults, Faulty, FaultyWriter, Op};
-use everygraph_io::{FileSource, MmapSource, ScratchFile};
+use everygraph_io::{FileSource, ScratchFile};
 use everygraph_oracle::rng::SplitMix64;
 use everygraph_oracle::scratch::Dir;
 
@@ -49,7 +49,7 @@ struct FaultyScratch<'a> {
 }
 
 impl Scratch for FaultyScratch<'_> {
-    type Source = Faulty<MmapSource>;
+    type Source = Faulty<FileSource>;
     type Writer = FaultyWriter<ScratchFile>;
 
     fn create(&self, purpose: &'static str) -> io::Result<Self::Writer> {
@@ -84,7 +84,7 @@ impl FaultyStore {
 
 impl Store for FaultyStore {
     type File = Faulty<Unsynced>;
-    type Source = Faulty<MmapSource>;
+    type Source = Faulty<ReadBack>;
     type Lock = File;
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
@@ -105,6 +105,10 @@ impl Store for FaultyStore {
 
     fn open(&self, path: &Path) -> io::Result<Self::Source> {
         Ok(Faulty::sharing(Disk.open(path)?, self.faults(path)))
+    }
+
+    fn open_lookups(&self, path: &Path) -> io::Result<Self::Source> {
+        Ok(Faulty::sharing(Disk.open_lookups(path)?, self.faults(path)))
     }
 
     fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {

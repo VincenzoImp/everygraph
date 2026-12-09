@@ -9,8 +9,8 @@
 mod job;
 
 pub use job::{
-    Call, Disk, Job, JobError, Leftover, PhaseWrite, Restart, ResumePoint, Spec, StaleScratch,
-    Store, others, written,
+    Call, Disk, Job, JobError, Leftover, PhaseWrite, ReadBack, Restart, ResumePoint, Spec,
+    StaleScratch, Store, others, written,
 };
 
 use std::collections::BTreeMap;
@@ -22,7 +22,7 @@ use std::time::UNIX_EPOCH;
 
 use everygraph_core::{ByteSource, Memory, MemorySource};
 use everygraph_format::container::{Container, Input, Provenance};
-use everygraph_io::{FileSource, MmapSource, ScratchFile, now_ns};
+use everygraph_io::{FileSource, ScratchFile, now_ns};
 
 use crate::build::{
     self, BuildError, BuildOptions, BuildPhase, Checked, Keys, PROVENANCE, Progress, Report,
@@ -85,7 +85,7 @@ impl Drop for JobScratch {
 }
 
 impl Scratch for JobScratch {
-    type Source = MmapSource;
+    type Source = FileSource;
     type Writer = ScratchFile;
 
     /// A run stopped between making a file and unlinking it leaves the file behind under
@@ -113,9 +113,12 @@ impl Scratch for JobScratch {
         }
     }
 
-    /// Maps the file: it is never written again (the map's invariant, `MmapSource`).
-    fn seal(&self, file: ScratchFile) -> io::Result<MmapSource> {
-        file.seal()
+    /// Positional reads, which hold no page table: a map of the file would hold 1/511 of
+    /// the bytes read through it until it is dropped (`everygraph_core::reserve`). A
+    /// build through a [`Job`] looks no record up in a scratch file: it looks its
+    /// identifiers up in the kept dictionary ([`Job::keys`]), which is mapped.
+    fn seal(&self, file: ScratchFile) -> io::Result<FileSource> {
+        FileSource::from_file(file.into_file()?)
     }
 }
 

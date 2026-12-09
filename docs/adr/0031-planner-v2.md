@@ -279,9 +279,10 @@ documents, nothing run):
   until the call uses it. A write is cut into pieces of 256 KiB, so the count passes the
   room by at most one piece per thread that writes, whether the threads write one file
   or several: each counts its piece before it reads the room. The reserve's term for a
-  thread holds it. A spill file sealed for reading keeps its count with its map, so the
-  seal does not wait for the drive; a file that leaves `everygraph-io`, or is dropped
-  under its name, is written back first. A pipe, a FIFO, a socket or a character device
+  thread holds it. A file that leaves `everygraph-io` (a spill file of a build, which
+  reads it by positional reads), or is dropped under its name, is written back first. A
+  file sealed into a map (`ScratchFile::seal`) keeps its count with its map, so that
+  seal does not wait for the drive; no build seals a file so today. A pipe, a FIFO, a socket or a character device
   has no page to write back, and its writes are not counted; a block device's are. With
   no limit, nothing is written back and nothing waits. The room is one for the process,
   as the count is. A root tells the pages its limit when it is made
