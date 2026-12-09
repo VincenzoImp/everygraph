@@ -21,12 +21,19 @@ pub(crate) fn low_bits(len: u64, universe: u64) -> u32 {
 }
 
 /// Words of the low and of the high part of a sequence, or `None` if they would not
-/// fit in memory on this target.
+/// fit in memory on this target: a position in a part is a `usize`, so the bits of its
+/// whole words must count in one.
 pub(crate) fn stored_words(len: u64, universe: u64) -> Option<(usize, usize)> {
     let l = low_bits(len, universe);
-    let low = (len.checked_mul(u64::from(l))?).div_ceil(64);
-    let high = len.checked_add(universe >> l)?.div_ceil(64);
-    Some((usize::try_from(low).ok()?, usize::try_from(high).ok()?))
+    let words = |bits: u64| {
+        let words = bits.div_ceil(64);
+        usize::try_from(words.checked_mul(64)?).ok()?;
+        usize::try_from(words).ok()
+    };
+    Some((
+        words(len.checked_mul(u64::from(l))?)?,
+        words(len.checked_add(universe >> l)?)?,
+    ))
 }
 
 /// An Elias–Fano sequence in memory.
@@ -382,11 +389,10 @@ fn select_in_word(w: u64, r: usize) -> usize {
     8 * k + usize_of(byte.trailing_zeros())
 }
 
-/// True if every bit of `words` from bit `used` on is zero. `words` holds more than
-/// `used` bits: the stored words, which hold `used`, and one more.
+/// True if the stored words of `words` hold no one from bit `used` on. Those bits are in
+/// word `used / 64`: the last stored word, or the zero word after the stored words.
 fn tail_is_zero(words: &[u64], used: u64) -> bool {
-    let word = index(used / 64);
-    words[word] >> (used % 64) == 0 && words[word + 1..].iter().all(|&w| w == 0)
+    words[index(used / 64)] >> (used % 64) == 0
 }
 
 fn low_mask(l: u32) -> u64 {
@@ -487,6 +493,33 @@ mod tests {
                 assert_eq!(select_in_word(w, r), pos, "w {w:#x} r {r}");
             }
         }
+    }
+
+    /// A part whose bits a `usize` cannot count is refused before anything is allocated,
+    /// read or written: a high part of 2^32 + 64 bits, a low part of 2^32, and a high
+    /// part of 2^32 − 1 bits, whose last word ends at bit 2^32. Each has fewer than 2^32
+    /// words, and fits a 64-bit target.
+    #[test]
+    fn a_part_with_more_bits_than_a_usize_counts_is_refused() {
+        let shapes = [
+            (1_u64 << 31, (1_u64 << 31) + 64),
+            (1 << 27, 1 << 59),
+            (u64::from(u32::MAX), 0),
+        ];
+        for (len, universe) in shapes {
+            let fits = cfg!(target_pointer_width = "64");
+            assert_eq!(stored_words(len, universe).is_some(), fits, "{len}");
+            assert_eq!(EliasFano::stored_bytes(len, universe).is_some(), fits);
+            #[cfg(target_pointer_width = "32")]
+            {
+                assert_eq!(EliasFano::read(&[], len, universe).err(), Some("too large"));
+                let none = std::iter::empty();
+                assert!(EliasFano::unsampled(index(len), universe, none).is_none());
+            }
+        }
+        let most = u64::from(u32::MAX) - 63;
+        assert!(stored_words(most, 0).is_some());
+        assert!(stored_words(1 << 26, 1 << 57).is_some());
     }
 
     #[test]
