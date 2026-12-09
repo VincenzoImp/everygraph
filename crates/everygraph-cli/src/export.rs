@@ -290,6 +290,7 @@ mod tests {
     use std::path::Path;
 
     use everygraph_core::{Memory, untracked, widen};
+    use everygraph_format::adjacency::Batch;
     use everygraph_io::table::Format;
     use serde_json::Value;
 
@@ -324,8 +325,8 @@ mod tests {
     /// The export of `graph` to a file `name` on one thread runs at the budget its
     /// refusals name, each the least that their step needs, and not one byte below,
     /// where its batch is refused; and writes the same bytes there as on 16 threads in a
-    /// budget of 1 GB. Returns that budget.
-    fn the_same_at_its_smallest_budget(dir: &Path, graph: &Path, name: &str) -> u64 {
+    /// budget of 1 GB. Returns that budget, and what the batch asked one byte below it.
+    fn the_same_at_its_smallest_budget(dir: &Path, graph: &Path, name: &str) -> (u64, u64) {
         let whole = dir.join(format!("whole-{name}"));
         assert_eq!(export(graph, &whole, 1 << 30, 16), Ok(0), "{name}");
         let out = dir.join(name);
@@ -346,12 +347,22 @@ mod tests {
         assert_eq!(step, "export batch", "{name}");
         let below = export(graph, &out, budget - 1, 1).unwrap_err();
         assert_eq!(below["step"], "export batch", "{name}: {below}");
+        let asked = below["needs_bytes"].as_u64().unwrap();
         assert_eq!(export(graph, &out, budget, 1), Ok(0), "{name}");
         assert!(
             std::fs::read(&out).unwrap() == std::fs::read(&whole).unwrap(),
             "{name}: another file"
         );
-        budget
+        (budget, asked)
+    }
+
+    /// Bytes a batch of one row holds on `graph`, whose largest list has `largest`
+    /// entries: what a CSV or JSON export reserves at its smallest budget.
+    fn one_row(graph: &Path, largest: usize) -> u64 {
+        let memory = Memory::unlimited();
+        let file = crate::graph::open(graph, &memory, (u64::MAX, None)).unwrap();
+        let nodes = Nodes::new(file.dictionary(&memory).unwrap());
+        super::rows_bytes(&nodes, 1).unwrap() + super::lists_bytes(1, largest)
     }
 
     /// An export holds what it reserves, and its file does not depend on the budget or
@@ -362,16 +373,36 @@ mod tests {
     /// holds for it take at most 64 MiB in each format, and twice its rows more; a CSV
     /// or JSON export, whose file the batch does not shape, takes a smaller batch where
     /// the budget asks it to and runs where a Parquet export, whose batch follows from
-    /// the graph alone, is refused. A star of 300,000 leaves has a list longer than a
-    /// batch, written to Arrow and Parquet in more than one batch.
+    /// the graph alone, is refused; at its smallest budget its batch is one row. A star
+    /// of 300,000 leaves has a list longer than a batch, written in every format in
+    /// more than one batch.
+    /// What a batch reserves for the lists it decodes is what its buffer holds.
+    #[test]
+    fn a_batch_s_lists_are_reserved_as_held() {
+        for (lists, largest) in [(1, 0), (1, 300_000), (1 << 16, 2), (1 << 10, 1 << 20)] {
+            let mut batch = Batch::default();
+            batch.reserve(Batch::entries_for(lists.max(largest)), lists);
+            assert_eq!(
+                super::lists_bytes(lists, largest),
+                widen(batch.heap_bytes()),
+                "{lists} lists, {largest}"
+            );
+        }
+    }
+
     #[test]
     fn an_export_holds_its_rows_in_its_budget() {
         let dir = Scratch::new("export");
         for directed in [true, false] {
             let name = if directed { "directed" } else { "undirected" };
             let graph = cycle(&dir, name, (2_000, directed), long);
-            let smallest = ["csv", "json"]
-                .map(|f| the_same_at_its_smallest_budget(&dir, &graph, &format!("{name}.{f}")));
+            let largest = if directed { 1 } else { 2 };
+            let smallest = ["csv", "json"].map(|f| {
+                let (budget, asked) =
+                    the_same_at_its_smallest_budget(&dir, &graph, &format!("{name}.{f}"));
+                assert_eq!(asked, one_row(&graph, largest), "{name}.{f}");
+                budget
+            });
             let parquet = dir.join(format!("{name}.parquet"));
             let refused = export(&graph, &parquet, smallest[0].max(smallest[1]), 1).unwrap_err();
             assert_eq!(refused["step"], "export batch", "{name}: {refused}");
@@ -409,8 +440,12 @@ mod tests {
             panic!("not an ingest");
         };
         assert_eq!(crate::ingest::main(&ingest), 0);
-        for name in ["star.arrow", "star.parquet"] {
-            the_same_at_its_smallest_budget(&dir, &dir.join("star.eg"), name);
+        let star = dir.join("star.eg");
+        for name in ["star.arrow", "star.parquet", "star.csv", "star.json"] {
+            let (_, asked) = the_same_at_its_smallest_budget(&dir, &star, name);
+            if !name.ends_with("arrow") && !name.ends_with("parquet") {
+                assert_eq!(asked, one_row(&star, leaves), "{name}");
+            }
         }
     }
 }
