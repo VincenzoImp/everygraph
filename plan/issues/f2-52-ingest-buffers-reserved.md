@@ -24,5 +24,10 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M, correctness
 - [ ] ADR 0008 states the prefix index as built
 - [ ] A fault-injection test fails each dictionary read in turn: an input read gives the input error, a scratch read gives `BuildError::Scratch`, and the store is left clean (from {{#f2-23-dictionary-read-errors}})
 - [ ] The cut's `Holders::items` counts the further parts that core's `scatter` now reserves (PR #871): 40 B per segment end of the resident columns, twice while a list grows; today the sixteenth the cut keeps free holds them (the report of PR #871); and the bucket offsets that `scatter` returns to `build/fill.rs` (8 B per resident bucket, about 0.5 MiB at 2^32 nodes), reserved or shown fixed below ADR 0035's 1 MiB (the review of PR #871)
+- [ ] The plain copy of a compressed input is written inside the ledger and the plan: `decompress_into`'s 32 MiB window, a zstd group of up to 16 MiB compressed and 16 times that decoded (twice), the 1 MiB writer (read from the code in PR #877's lane, not measured)
+- [ ] Phase B of the dictionary build holds its vectors that grow with keys / 2^15 inside a reservation (4,990 B at 262,144 keys, 16,354 B at 1.1 M, 47,580 to 61,424 B at 4.2 M, above the counting test's 32 KiB bound there; `Mphf::parts` grows by doubling) (PR #877's lane)
+- [ ] `renumber`'s staging reservation is exact: a seeded staging without its longest key passes the heap test today, hidden by the staging's 2 MiB slack (PR #877's lane)
+- [ ] With the cli/host callers, `TextError::Budget` reaches the user as a memory refusal, not as invalid input (`py/src/error.rs::text`, `cli/src/failure.rs::text`) (PR #877's lane)
+- [ ] ADR 0008's 83 M-key figure is measured again after these changes (`heap_peak`'s ignored `above_2_26`, a queue job) (PR #877's lane)
 
 **Depends on** nothing.

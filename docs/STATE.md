@@ -22,18 +22,17 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- F2 lanes, started 2026-12-09 with `tools/start.sh` (correctness first):
-  - tools: f2-48 (#832), branch `f2-48-reports-say-what-ran`;
-  - engine step 1: f2-49 (#833), PR #870, back with its author for 2 must-fixes; its six
-    previews (`design/preview/refusals.md` on the branch) wait for the owner; f2-36 and
-    the io/cli slice of f2-13 wait for it;
-  - ingest step 1: f2-52 (#836), branch `f2-52-ingest-buffers-reserved` (ingest and py;
-    the cli/host callers follow once the engine lane frees them);
-  - f2-13 (#446): core's heap PR #871 and the format slice PR #872, both in tier-2
-    review; the result column and the Parquet row group wait for the engine lane's cli,
-    the format heap test for f2-62 (memtest, after f2-48), the window and the view for
-    f2-57.
-- Long-run queue: `sizes`, then `matrix validation --shapes host --limit 32G --jobs 8`.
+- F2 lanes (correctness first):
+  - tools: f2-48 (#832): PR #876 merged; its build box waits for the queue's build
+    cells, then #832 closes and f2-57 (engine step 2) is free;
+  - engine step 1: f2-49 (#833): PR #870 merged; the approved previews R1–R5 are next
+    (R6 needs ingest's dictionary header, R7 is built); f2-36 is free once it starts;
+  - ingest: f2-52 (#836), PR #877 in tier-2 review;
+  - f2-13 (#446): core's heap PR #871 and the format slice PR #872 in their second full
+    review; the result column and the Parquet row group follow on io and cli; the format
+    heap test waits for f2-62 (#875); the window and the view for f2-57.
+- Long-run queue: `matrix validation --shapes host --limit 32G --jobs 8`, then the build
+  cells and `sizes` after PR #876.
 - Open defects found after a merge: the tier `release` timeouts (f2-59).
 
 ## Waiting on the owner's hands
