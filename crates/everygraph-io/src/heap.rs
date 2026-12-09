@@ -301,16 +301,9 @@ unsafe impl GlobalAlloc for Heap {
 }
 
 #[cfg(all(test, unix))]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use std::sync::{Mutex, MutexGuard, PoisonError};
-
-    /// Held by each test that takes slots, so that the slabs' counts move only with its
-    /// own.
-    pub(crate) fn alone() -> MutexGuard<'static, ()> {
-        static ALONE: Mutex<()> = Mutex::new(());
-        ALONE.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+    use crate::pages::tests::alone;
 
     /// A block keeps its bytes through every resize, also where its kind changes (the
     /// system allocator below a page, a slot up to [`LARGE_BLOCK`], a map from there),

@@ -609,15 +609,14 @@ pub(crate) mod sys {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
-    /// Held by each test here that maps blocks, so that the counts move only with its
-    /// own.
-    static ALONE: Mutex<()> = Mutex::new(());
-
-    fn alone() -> MutexGuard<'static, ()> {
+    /// Held by each test of the crate that maps blocks or takes slots, here and in
+    /// `heap`, so that the counts of the maps and of the slabs move only with its own.
+    pub(crate) fn alone() -> MutexGuard<'static, ()> {
+        static ALONE: Mutex<()> = Mutex::new(());
         ALONE.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

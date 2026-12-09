@@ -497,7 +497,7 @@ mod tests {
     /// addresses of the blocks.
     #[test]
     fn freed_slots_are_reused_and_given_back_beyond_the_kept_bytes() {
-        let _alone = crate::heap::tests::alone();
+        let _alone = crate::pages::tests::alone();
         lock().give_back(0);
         assert_eq!(state(), (0, 0));
         let page = page();
