@@ -166,19 +166,18 @@ pub(crate) fn subcommands(listing: &[Listed], verb: Verb) -> Vec<Command> {
                         .action(ArgAction::SetTrue),
                 );
             }
+            cmd = cmd.arg(
+                Arg::new("top")
+                    .long("top")
+                    .value_name("N")
+                    .value_parser(args::rows),
+            );
             if verb == Verb::Run {
-                cmd = cmd
-                    .arg(
-                        Arg::new("top")
-                            .long("top")
-                            .value_name("N")
-                            .value_parser(args::rows),
-                    )
-                    .arg(
-                        Arg::new("dry-run")
-                            .long("dry-run")
-                            .action(ArgAction::SetTrue),
-                    );
+                cmd = cmd.arg(
+                    Arg::new("dry-run")
+                        .long("dry-run")
+                        .action(ArgAction::SetTrue),
+                );
             }
             match verb {
                 Verb::Run => <args::Common as clap::Args>::augment_args(cmd),
@@ -327,6 +326,14 @@ pub(crate) fn help(listing: &[Listed], verb: Verb) -> String {
                 "write the whole result to FILE: .parquet, .arrow, .csv or .json",
             ),
             ("--overwrite", "replace FILE if it is in the way"),
+        ]);
+    } else {
+        common.extend([
+            ("--top N", "the plan of run with --top N"),
+            (
+                "--out FILE",
+                "the plan of run with --out FILE; nothing is written",
+            ),
         ]);
     }
     common.extend([

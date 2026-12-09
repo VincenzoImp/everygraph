@@ -2355,7 +2355,7 @@ everygraph ingest FILE   [--source NAME] [--target NAME] [--weight NAME]
                          [--ids auto|string] [--out FILE]
 everygraph info GRAPH
 everygraph run NAME GRAPH    [options of NAME] [VIEW] [--top N] [--out FILE]
-everygraph explain NAME GRAPH [options of NAME] [VIEW]
+everygraph explain NAME GRAPH [options of NAME] [VIEW] [--top N] [--out FILE]
 everygraph query NAME GRAPH NODE [NODE]
                              [options of NAME] [VIEW] [--top N] [--out FILE]
 everygraph map GRAPH     [VIEW] [--out FILE --reveal full|summary]
@@ -2373,7 +2373,7 @@ VIEW := [--window START END] [--edges EXPRESSION] [--nodes EXPRESSION]
 | `ingest FILE` | Reads a file of edges and builds `NAME.eg` beside it, `NAME` being the input's name with every recognized extension removed (`transfers.csv.gz` → `transfers.eg`). Always writes a file. An existing one is opened, continued or refused as § 2.7 says. | `eg.read(file, …)` | #98; #32–#36, #40 |
 | `info GRAPH` | What the file holds and what was computed so far. | `g.info()` | #98; #39 |
 | `run NAME GRAPH` | A whole-graph algorithm. `NAME`: `pagerank`, `components`, `kcore`, `triangles`, `degrees`, `bfs` (takes one `NODE`), `communities`. Its options are the method's parameters (§ 3.2) with dashes. | `g.NAME(…)` | #98; #47–#51, #57 |
-| `explain NAME GRAPH` | The plan of `run NAME GRAPH` with the same options, as `run … --dry-run` prints it; runs and writes nothing. | `g.explain("NAME", …)` | #425 |
+| `explain NAME GRAPH` | The plan of `run NAME GRAPH` with the same options, as `run … --dry-run` prints it; runs and writes nothing. `--top N` and `--out FILE` change the plan as they change the run's: the rows it prints or writes. | `g.explain("NAME", …)` | #425 |
 | `query NAME GRAPH NODE …` | A question about particular nodes. `NAME`: `neighbors`, `khop`, `path` (takes two nodes). | `g.NAME(…)` | #98; #90, #91 |
 | `map GRAPH` | Builds whatever is missing and writes the working map `GRAPH.egmap`, full, beside the graph. With `--out FILE`, writes a map for sharing there instead, with `viewer.html` beside it; `--reveal` is then required. A map of a view needs `--out`, since only the whole graph's map is kept beside it (§ 2.8). | `g.map()`, `m.export(…)` | #247; #63, #67, #69, #75 |
 | `open GRAPH` | Serves the map to a browser on this computer only (`127.0.0.1`) until `Ctrl-C`. | displaying `m` | #74 |
@@ -2393,9 +2393,9 @@ Options that mean the same on every command that takes them (§ 2.4 has their me
 | `--temp-dir DIR` | `temp_dir=` | `ingest`, `run`, `map`, `export` |
 | `--dry-run` | `dry_run=True`, `g.explain()` | `ingest`, `run`, `map`, `export` |
 | `--json` | `.to_dict()`, Arrow | every command |
-| `--out FILE` | `t.write()`, `g.save()`, `m.export()`, `out=` | `ingest`, `run`, `query`, `map`, `export` |
+| `--out FILE` | `t.write()`, `g.save()`, `m.export()`, `out=` | `ingest`, `run`, `query`, `map`, `export`; `explain` plans it and writes nothing |
 | `--overwrite` | `overwrite=True` | every command that takes `--out`, and `ingest` |
-| `--top N` | `.top(n)` | `run`, `query` |
+| `--top N` | `.top(n)` | `run`, `explain`, `query` |
 | `--deterministic` / `--fast` | `deterministic=` | `run communities`, `map` |
 | `--seed N` | `seed=` | `run communities`, `map` |
 | `--weight NAME` / `--no-weight` | `weight=` | `run`; on `ingest`, `--weight NAME` names the weight column |

@@ -842,6 +842,33 @@ fn the_budget_comes_from_memory_then_the_environment() {
     }
 }
 
+/// `explain` plans the command it explains: with `--top` and `--out` its stages are those
+/// of `run … --dry-run` with the same options, which they change, and nothing is written.
+#[test]
+fn explain_plans_the_rows_that_run_prints_and_writes() {
+    let dir = graph("commands", "explain-top-out");
+    let stages = |args: &[&str]| {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        document(&out)["stages"].clone()
+    };
+    let explain = ["explain", "pagerank", "g.eg", "--json"];
+    let bare = stages(&explain);
+    for more in [&["--top", "3"][..], &["--out", "r.parquet"]] {
+        let explained = stages(&[&explain[..], more].concat());
+        let dry = stages(
+            &[
+                &["run", "pagerank", "g.eg", "--json", "--dry-run"][..],
+                more,
+            ]
+            .concat(),
+        );
+        assert_eq!(explained, dry, "{more:?}");
+        assert_ne!(explained, bare, "{more:?}");
+    }
+    assert!(!dir.join("r.parquet").exists());
+}
+
 /// `info`, `verify` and `export` check their reserve first (P-21: the process, their
 /// threads, and the page tables and the page cache's index of the mapped file), as `run`
 /// checks the process's part:

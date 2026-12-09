@@ -167,9 +167,9 @@ fn call_of(args: &Args, machine: &Machine, at: &Watched) -> Result<u8, Failure> 
     let started = (Instant::now(), everygraph_io::now_ns());
     let ran_on = RanOn::now(&args.graph, None, machine.pages.page);
     let common = &args.common;
-    if let (Some(out), false) = (&common.out, args.dry_run) {
+    if let Some(out) = &common.out {
         table::format_of(out)?;
-        if out.exists() && !common.overwrite {
+        if !args.dry_run && out.exists() && !common.overwrite {
             return Err(failure::output_exists(out, is_graph(out)));
         }
     }
