@@ -14,7 +14,7 @@ use everygraph_engine::planner::{self, Request};
 use everygraph_engine::run::{self, Call, Session, Table};
 use everygraph_format::container::{Container, Kind, RESULTS, Writer};
 use everygraph_host::{GraphFile, MapError, keep, map};
-use everygraph_io::{FileSink, MmapSource};
+use everygraph_io::{FileSink, MmapSource, memory_backed};
 
 /// A ring of `n` nodes, as the bytes of a committed graph file.
 fn ring(n: u32) -> Vec<u8> {
@@ -152,13 +152,23 @@ fn a_graph_file_knows_its_path_its_data_part_its_resident_pages_and_reads_later_
     );
     // The pages of the file that the process holds through its map, which opening the
     // graph read, are counted where the system counts them, and no more than the file.
-    if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux") && !memory_backed(path.parent().unwrap()) {
         let resident = file.resident().unwrap();
         let most = std::fs::metadata(&path)
             .unwrap()
             .len()
             .next_multiple_of(1 << 16);
         assert!(resident > 0 && resident <= most, "{resident} of {most}");
+    }
+    // The pages of a file held in memory are resident too, but the system cannot drop
+    // them: they are not counted.
+    let shm = Path::new("/dev/shm");
+    if memory_backed(shm) {
+        let held = shm.join(format!("everygraph-host-graph-{}.eg", std::process::id()));
+        std::fs::copy(&path, &held).unwrap();
+        let resident = open(&held).resident();
+        std::fs::remove_file(&held).unwrap();
+        assert_eq!(resident, None);
     }
     commit_section(&path, "test/later", &[1; 16]);
     let reread = Container::open(file.reread().unwrap()).unwrap();

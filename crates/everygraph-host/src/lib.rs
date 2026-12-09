@@ -39,7 +39,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_core::{
-    Budget, ByteSource, Memory, MemoryProbe, ReadError, ReadModes, Reservation, par,
+    Budget, ByteSource, Memory, MemoryProbe, NoDirect, ReadError, ReadModes, Reservation, par,
 };
 use everygraph_format::adjacency::AdjacencyEvents;
 use everygraph_format::container::{Container, ContainerError, Provenance, Section, Writer};
@@ -254,17 +254,22 @@ impl<S: ByteSource + Sync> GraphFile<S> {
     }
 
     /// The bytes of the file's pages that the process holds resident through its maps:
-    /// pages the system can drop and read again. `None` for a graph in memory, and where
-    /// the system does not count them.
+    /// pages the system can drop and read again. `None` for a graph in memory, for a
+    /// file held in memory (tmpfs, ramfs), whose pages the system cannot drop, and where
+    /// the system does not count them or does not say what holds the file.
     pub fn resident(&self) -> Option<u64> {
-        let (file, _) = self.disk.as_ref()?;
+        let (file, range) = self.disk.as_ref()?;
+        if range.direct() == Err(NoDirect::MemoryBacked) {
+            return None;
+        }
         mapped_resident(file)
     }
 }
 
 /// [`GraphFile::resident`] of `file`, from `/proc/self/smaps`: the maps of its device and
-/// inode, whose resident pages less those copied on write.
-#[cfg(any(target_os = "linux", target_os = "android"))]
+/// inode, whose resident pages less those copied on write. On Linux only, where a file
+/// held in memory is told from one on a disk.
+#[cfg(target_os = "linux")]
 fn mapped_resident(file: &File) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     let metadata = file.metadata().ok()?;
@@ -278,14 +283,14 @@ fn mapped_resident(file: &File) -> Option<u64> {
     resident_in(&smaps, &device, &metadata.ino().to_string())
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(target_os = "linux"))]
 fn mapped_resident(_: &File) -> Option<u64> {
     None
 }
 
 /// The resident bytes, less those copied on write, of the maps of `device` and `inode`
 /// in the text of `smaps`; `None` when no map is of them.
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "linux")]
 fn resident_in(smaps: &str, device: &str, inode: &str) -> Option<u64> {
     let (mut found, mut ours) = (false, false);
     let (mut resident, mut copied) = (0_u64, 0_u64);
@@ -534,7 +539,7 @@ mod tests {
     /// The resident pages of a file are those of the maps of its device and inode, less
     /// the pages copied on write; another file's maps, of the same inode on another
     /// device, and the other fields do not count. A file with no map has none counted.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_resident_pages_of_a_file_are_those_of_its_maps() {
         let smaps = "\

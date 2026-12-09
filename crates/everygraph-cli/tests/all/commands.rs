@@ -749,8 +749,9 @@ fn a_process_above_its_budget_says_what_the_rest_is() {
             .map(|(_, note)| note.to_owned());
         (note, text)
     };
-    // The peak is of resident pages on Linux; Windows counts the commit charge.
-    if cfg!(target_os = "linux") {
+    // The peak is of resident pages on Linux; Windows counts the commit charge. The
+    // pages of a file held in memory are not pages that the system can drop.
+    if cfg!(target_os = "linux") && !everygraph_io::memory_backed(&dir) {
         let (note, text) = note(&[&components[..], &["24MB"]].concat());
         let note = note.unwrap_or_else(|| panic!("no note: {text}"));
         assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
