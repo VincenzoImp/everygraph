@@ -36,5 +36,6 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M, correctness
 - [ ] A valid zstd Parquet page holds no more than `codec_bytes` reserves (`parquet/mod.rs`, `Codec::Zstd => (1 << 20) + page`): a 30-byte frame of a raw block and two compressed blocks of 43,689 and 43,690 sequences, as a page of 262,141 B, reserves 1,310,717 B and its decoder holds 1,712,722 B, per page and thread (the review of PR #884). A correctness finding
 - [ ] The dictionary build's plan for phase B has a test that needs its terms (removing `+ unit_bases` and `+ UNIT_ENTRY` from `Passes::held` passes every plan test today), and `verify`'s per-range results (40 B a range of 2^14 ids, 10.5 MB near 2^32 nodes) are reduced in place or reserved; `Dictionary::resident` is one reservation (the review of PR #886)
 - [ ] A dictionary build holds no timing-dependent heap beyond its ledger that grows with its keys (9.8 KB at 2^20 keys, 18.6 KB at 2^21, 36.5 KB at 2^22, on dev too; memtest's per-thread purpose tag can be stale on a rayon worker) (the review of PR #886)
+- [ ] `everygraph verify --deep` runs its dictionary check on the threads its plan counts (today it plans one thread and runs on rayon's global pool, so `Dictionary::verify` reserves a buffer per core) (PRs #882 and #889)
 
 **Depends on** nothing.

@@ -30,5 +30,6 @@ labels: type:feature, area:engine, P0, risk:high, size:L, correctness
 - [ ] `export`'s `pairs` reserves the source and target vectors and the identifiers of each batch (PR #881's report)
 - [ ] The Parquet writer's row-group metadata and page index, held until `close` and growing with the row groups, are inside the budget or shown below ADR 0035's fixed size (read from the code, PR #881's report: one row group per batch)
 - [ ] The table writer's bounds are measured, not guessed: `metadata_bytes` (about 4× the growth per row group), Arrow's `record_blocks` (24 B a batch, unreserved), CSV and JSON's per-row line (grows with the longest value), `ROW_GROUP_BYTES` from a matrix run or the budget, and tests/written.rs's "within the room" check able to fail (the second review of PR #881)
+- [ ] A Parquet table writer reserves no more than about what parquet holds: a column of distinct values gets a dictionary bound sized for 2^16 values, and after each batch the row group's pages are counted twice (`memory_size` + `in_progress_size`); com-youtube exports to Parquet from 77MB where dev, which counts nothing, runs at 60MB (PR #881, per-column figures need parquet's lower-level writers)
 
 **Depends on** {{#f2-57-reserve-counts-what-the-plan-holds}}
