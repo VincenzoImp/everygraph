@@ -1,9 +1,8 @@
 # Preview — the map from the command line and Python: names, layers, summaries, sharing
 
-**For the owner's eye** (#458, `plan/issues/f4-00-epic.md`). Seven places where building
+**Approved by the owner on 2026-12-09: the ★ forms** (#458, `plan/issues/f4-00-epic.md`; `design/DECISIONS.md`). Seven places where building
 the map of F4 needs words or options that no approved page gives. Each choice draws two
-or three forms; the recommended one is first, marked ★, with its reason. Nothing here is
-built until the owner approves it. The viewer's states that `style/viewer.html` does not
+or three forms; the recommended one is first, marked ★, with its reason. The viewer's states that `style/viewer.html` does not
 show are drawn in [`style/map-states.html`](style/map-states.html).
 
 **The figures are invented** to show the shape, on the machine and the graph of
