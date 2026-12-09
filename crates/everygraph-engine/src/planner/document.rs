@@ -759,6 +759,7 @@ impl Plan {
             ReadWhy::Cached(bytes) => ("cached", Some(bytes)),
             ReadWhy::Fits(free) => ("fits", Some(free)),
             ReadWhy::TooSmall(free) => ("too_small", Some(free)),
+            ReadWhy::Budget(lacks) => ("budget", Some(lacks)),
             ReadWhy::Unknown => ("unknown", None),
             ReadWhy::NoDirect(NoDirect::Platform) => ("platform", None),
             ReadWhy::NoDirect(NoDirect::MemoryBacked) => ("memory_backed", None),

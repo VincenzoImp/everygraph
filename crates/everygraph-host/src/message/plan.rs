@@ -6,7 +6,7 @@ use everygraph_core::NoDirect;
 use serde_json::Value;
 
 use super::engine::figure;
-use crate::text::size;
+use crate::text::{size, size_up};
 
 /// Why a plan reads its edges in its read mode (`regime.read_mode_because`).
 pub(crate) fn read_because(b: &Value) -> Option<String> {
@@ -19,6 +19,10 @@ pub(crate) fn read_because(b: &Value) -> Option<String> {
         "cached" => format!("the page cache holds {} of the edges", bytes()),
         "fits" => format!("the page cache can keep the edges: {} free", bytes()),
         "too_small" => format!("the page cache cannot keep the edges: {} free", bytes()),
+        "budget" => format!(
+            "the budget lacks {} to read through the page cache",
+            size_up(figure(&b["bytes"]))
+        ),
         "platform" => no(NoDirect::Platform),
         "memory_backed" => no(NoDirect::MemoryBacked),
         "refused" => no(NoDirect::Refused),

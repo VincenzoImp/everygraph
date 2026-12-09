@@ -4,9 +4,8 @@
 //! run (M of ADR 0031, step 2) and the read mode.
 
 use everygraph_core::{FileBytes, NoDirect, ReadMode, SystemMemory};
-use everygraph_kernels::operation::Regime;
 
-use super::GraphFacts;
+use super::{GraphFacts, Stored};
 
 /// Where an in-memory plan finds its graph's data part in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,34 +37,49 @@ pub(super) enum ReadWhy {
     /// It cannot: it could use this many bytes beside the run, what it holds of the
     /// edges included.
     TooSmall(u64),
+    /// The memory free does not ask for a direct read, and the budget does: it lacks
+    /// this many bytes of a stream that reads through the page cache.
+    Budget(u64),
     /// The memory free is not known.
     Unknown,
     /// Direct reads were chosen, and cannot be.
     NoDirect(NoDirect),
 }
 
-/// The read mode of a plan in `regime` on `graph`, when the page cache could use `free`
-/// bytes beside the run ([`page_cache`]), and why (module documentation). Data the page
-/// cache holds, or can keep beside what it holds, is never read direct; a few pages it
-/// holds (the read-ahead of opening the file's index) do not decide.
+/// How a plan that does not stream a graph file reads its edges: in place, through the
+/// file's map, or from memory when the graph was never written.
+pub(super) fn in_place(graph: &GraphFacts) -> (ReadMode, ReadWhy) {
+    match graph.stored {
+        Some(_) => (ReadMode::Mapped, ReadWhy::Map),
+        None => (ReadMode::Mapped, ReadWhy::Memory),
+    }
+}
+
+/// The read mode of a stream of the data part of a graph file, `data` bytes, which
+/// offers `stored`, and why (module documentation). `free` is what the page cache could
+/// use beside the stream that reads through it ([`page_cache`]), and `lacks` what the
+/// budget lacks of that stream where no plan fits on the fewest threads, else 0. Data the
+/// page cache holds, or can keep beside what it holds, is read direct only when `lacks`
+/// is more than 0: the reserve of a direct stream counts no index of the data part
+/// ([`files`]), so the smallest budget of a stream does not follow the memory free (ADR
+/// 0035, decision 7). A few pages the page cache holds (the read-ahead of opening the
+/// file's index) do not decide.
 pub(super) fn read_mode(
-    regime: Regime,
-    graph: &GraphFacts,
-    free: Option<u64>,
+    stored: Stored,
+    data: u64,
     forced: Option<ReadMode>,
+    free: Option<u64>,
+    lacks: u64,
 ) -> (ReadMode, ReadWhy) {
-    let stored = match graph.stored {
-        Some(s) if regime == Regime::Streamed => s,
-        Some(_) => return (ReadMode::Mapped, ReadWhy::Map),
-        None => return (ReadMode::Mapped, ReadWhy::Memory),
-    };
-    let data = graph.data_bytes;
     let cached = stored.cached.unwrap_or(0).min(data);
     let chosen = match (forced, free) {
         (Some(mode), _) => (mode, ReadWhy::Forced),
+        (None, Some(free)) if cached < data && free < data => {
+            (ReadMode::Direct, ReadWhy::TooSmall(free))
+        }
+        _ if lacks > 0 => (ReadMode::Direct, ReadWhy::Budget(lacks)),
         _ if cached >= data => (ReadMode::Buffered, ReadWhy::Cached(cached)),
         (None, None) => (ReadMode::Buffered, ReadWhy::Unknown),
-        (None, Some(free)) if free < data => (ReadMode::Direct, ReadWhy::TooSmall(free)),
         (None, Some(free)) if cached > 0 && free - cached < data => {
             (ReadMode::Buffered, ReadWhy::Cached(cached))
         }
@@ -77,19 +91,21 @@ pub(super) fn read_mode(
     }
 }
 
-/// The bytes of `graph`'s file that a plan holds through the system, as the reserve counts
-/// them (P-21). A plan reads the file through its map; a stream (`streamed`) reads the
-/// data part by positional reads and maps the rest alone, unless it is forced to read
-/// the map or the graph was never written. A stream's data part counts as read through
-/// the page cache in either read mode: the mode follows the memory free now, and the
-/// smallest budget of a plan does not.
-pub(super) fn files(graph: &GraphFacts, streamed: bool, forced: Option<ReadMode>) -> FileBytes {
-    let apart = streamed && graph.stored.is_some() && forced != Some(ReadMode::Mapped);
-    FileBytes {
-        mapped: graph
-            .bytes
-            .saturating_sub(if apart { graph.data_bytes } else { 0 }),
-        cached: graph.bytes,
+/// The bytes of `graph`'s file that a plan holds through the system when it reads the
+/// data part in `mode`, as the reserve counts them (P-21). A plan reads the file through
+/// its map: every plan but a stream of a graph file, and a stream forced to the map. A
+/// stream does not read the data part through the map, so it holds page tables for the
+/// rest of the file alone. Its positional reads go through the page cache, which then
+/// keeps an index of the whole file, or direct, and then of the rest alone.
+pub(super) fn files(graph: &GraphFacts, mode: ReadMode) -> FileBytes {
+    let rest = graph.bytes.saturating_sub(graph.data_bytes);
+    match mode {
+        ReadMode::Mapped => FileBytes::mapped(graph.bytes),
+        ReadMode::Buffered => FileBytes {
+            mapped: rest,
+            cached: graph.bytes,
+        },
+        ReadMode::Direct => FileBytes::mapped(rest),
     }
 }
 

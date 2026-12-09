@@ -472,7 +472,7 @@ Plan for ranking() on com-orkut.eg
   3  write the result     disk                   —
 
   stages
-    opening                                                     122 MB
+    opening                                                     121 MB
     ranking, at its peak                                             #
       graph indexes                                            18.4 MB
       strengths                  3,072,441 × 8 bytes           24.6 MB
@@ -521,6 +521,54 @@ Plan for pagerank() on com-orkut.eg
   reads    direct · the page cache cannot keep the edges: 114 MB free
   threads  16 · reads: pagerank read in order"
         )
+    );
+}
+
+/// § 10.18 (E25): on a machine whose page cache can keep the edges, a stream whose budget
+/// does not hold the stream that reads through the page cache reads direct, and the
+/// `reads` line says what the budget lacks of that stream, rounded up as a budget is. At
+/// that stream's smallest budget the read is buffered, with its own reason.
+#[test]
+fn a_direct_read_that_the_budget_asks_for_says_what_the_budget_lacks() {
+    let one = NonZeroUsize::MIN;
+    let at = |memory, force| {
+        let request = Request {
+            memory: Some((memory, Origin::Argument)),
+            threads: Some((one, Origin::Argument)),
+            force,
+            ..Request::default()
+        };
+        planner::plan(&call("pagerank"), &orkut(), &machine(None), &request).unwrap()
+    };
+    let through_cache = Force {
+        regime: Some(planner::Regime::Streamed),
+        read_mode: Some(everygraph_core::ReadMode::Buffered),
+        ..Force::default()
+    };
+    let refused = at(1, through_cache);
+    let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+    let buffered = shortfall.smallest_budget_bytes.unwrap();
+    let lines = |memory| {
+        let text = text(&at(memory, Force::default()), Surface::Command);
+        let from = text.find("  plan ").unwrap();
+        let plan = text[from..].lines().next().unwrap().to_owned();
+        let from = text.find("  reads ").unwrap();
+        (plan, text[from..].to_owned())
+    };
+    let (plan, reads) = lines(buffered - 422_100);
+    assert!(
+        plan.starts_with("  plan     edges on disk, read in passes — "),
+        "{plan}"
+    );
+    assert_eq!(
+        reads,
+        "  reads    direct · the budget lacks 423 kB to read through the page cache
+  threads  1 · reads: pagerank read in order"
+    );
+    assert_eq!(
+        lines(buffered).1,
+        "  reads    buffered · the page cache can keep the edges: 39.9 GB free
+  threads  1 · reads: pagerank read in order"
     );
 }
 
@@ -652,11 +700,16 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
         .map(|(command, note)| (shape(&command), note))
         .collect();
     let way = |note: &str| ("--memory #MB".to_owned(), note.to_owned());
+    let lighter = (
+        "--precision low".to_owned(),
+        "32-bit state: about half the memory, slightly less exact".to_owned(),
+    );
     assert_eq!(
         ways,
         [
             way("the smallest budget that works (1 thread)"),
-            way("the budget for all 16 threads")
+            way("the budget for all 16 threads"),
+            lighter
         ]
     );
 }

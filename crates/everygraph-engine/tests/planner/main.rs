@@ -1014,8 +1014,8 @@ fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
             }
         }
         // The smallest budget is the one of a single thread, on the map or, where a
-        // scan's stream needs less (it does not map the data part), on that stream: it
-        // runs; a byte less is refused before any reservation, naming it.
+        // scan's stream needs less (it does not read the data part through the map), on
+        // that stream: it runs; a byte less is refused before any reservation, naming it.
         let one = Force {
             threads: Some(threads(1)),
             ..Force::default()

@@ -34,7 +34,10 @@
   edges of its bound (Context, "Linux"; Decision, "Written pages"). The same day, by
   the first slice of `f2-57-reserve-counts-what-the-plan-holds`: a stream counts no
   page tables for the data part, and the refused plan is the one that needs less
-  (Decision, "The reserve"; step 2).
+  (Decision, "The reserve"; step 2). The same day, by its slice of the index's term: a
+  direct stream counts no index of the data part, and where no plan fits on the fewest
+  threads a stream reads direct when its budget does not hold the stream that reads
+  through the page cache (the same places).
 
 ## Context
 
@@ -244,9 +247,9 @@ documents, nothing run):
   size: the page tables the bytes it maps, the index the bytes it reads through the
   page cache, and a part read direct neither; a build uses the same function
   (ADR 0035). A plan on the graph file's map counts the file in both terms; a stream
-  maps the file less the data part, and counts page tables for the rest alone. Today a
-  stream's index term still counts the data part when it is read direct, and a build
-  counts none of its files (`f2-57-reserve-counts-what-the-plan-holds`). The page
+  does not read the data part through the map, and counts page tables for the rest
+  alone, and the index of the rest alone when it reads the data part direct. Today a
+  build counts none of its files (`f2-57-reserve-counts-what-the-plan-holds`). The page
   tables' term counts every level of
   them, `(m + l) / 511`: with the last level alone it was a page short for each GiB
   mapped (8,404,992 bytes held for a map of 4 GiB, 8,388,608 counted; same PR).
@@ -374,14 +377,17 @@ documents, nothing run):
      was written stays on disk, since nothing says that the machine can hold it. Mapped
      file pages are not holders: the system can drop them, and the thrash refusal (#296)
      catches a page cache that shrinks under the run.
-   - *Streamed* otherwise. A stream does not map the data part, so its reserve counts
-     no page tables for it ("The reserve"). Where those are more than its readers, a
-     scan's stream fits in a budget that no plan on the map fits in; when no plan fits,
-     the refused plan is the one that needs less, so that its refusal names the
-     smallest budget. The read mode: **direct only when M < S and the page cache
-     does not already hold the data part** (Linux asks with `cachestat`, or `mincore`
-     where the kernel lacks it); buffered otherwise; buffered on macOS, Windows and file
-     systems that refuse direct I/O. The number of passes does not decide the mode.
+   - *Streamed* otherwise. A stream does not read the data part through the map, so
+     its reserve counts no page tables for it ("The reserve"). Where those are more
+     than its readers, a scan's stream fits in a budget that no plan on the map fits
+     in; when no plan fits, the refused plan is the one that needs less, so that its
+     refusal names the smallest budget. The read mode: **direct when M < S and the page
+     cache does not already hold the data part** (Linux asks with `cachestat`, or
+     `mincore` where the kernel lacks it), **or when the budget does not hold the
+     stream that reads through the page cache**, whose reserve counts the index of the
+     data part (ADR 0035, decision 7); buffered otherwise; buffered on macOS, Windows
+     and file systems that refuse direct I/O. The number of passes does not decide the
+     mode.
    - *Frontier kernels* (BFS, SSSP, k-core) read the lists of active nodes. Each level
      reads them by their offsets or scans the data part, whichever reads fewer bytes, as
      the frontier's size and the graph statistics give them. A pass bound stays as a

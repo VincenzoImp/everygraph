@@ -591,6 +591,11 @@ fn compute<S: ByteSource + Sync>(
     if plan.regime() == planner::Regime::Streamed {
         // The stream advises its own reads, by phase. Opening it for direct reads opens
         // the file again: part of the fixed cost, before the first phase.
+        // Invariant: the caller gives `lists.stream` for a graph whose facts say it is
+        // stored (`planner::GraphFacts::stored`), so a plan whose read mode is not mapped
+        // reads the data part through that stream alone, never through `lists.data`. Its
+        // reserve counts no page tables for that part, and no index of it when the read
+        // is direct (`planner::Plan::files`).
         let (data, mode) = match lists.stream {
             Some(part) if plan.read_mode() != ReadMode::Mapped => part.stream(plan.read_mode()),
             _ => (lists.data, ReadMode::Mapped),

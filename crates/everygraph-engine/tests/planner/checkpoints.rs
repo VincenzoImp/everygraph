@@ -447,14 +447,15 @@ fn a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted() {
 }
 
 /// The plan of a run that counted is the plan of the run as it runs: on its threads, in
-/// its regime, on its tier and with the read window of its stream, also where the same
-/// call planned afresh with those counts would choose another regime, more threads or a
-/// wider window. Here the page cache can keep the edges beside what the run counted, and
-/// not beside its upper bound: the run streams, and its plan at the checkpoint counts
-/// the stream. A count below a holder's least counts as its least, so the plan of what
-/// a run counted is never below what the run holds until its checkpoint.
+/// its regime, on its tier, in the read mode and with the read window of its stream, also
+/// where the same call planned afresh with those counts would choose another regime, more
+/// threads, a read through the page cache or a wider window. Here the page cache can keep
+/// the edges beside what the run counted, and not beside its upper bound: the run
+/// streams, and its plan at the checkpoint counts the stream. A count below a holder's
+/// least counts as its least, so the plan of what a run counted is never below what the
+/// run holds until its checkpoint.
 #[test]
-fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
+fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_read_mode_and_window() {
     use counting::{KEPT, said};
 
     let op = counting::COUNTING.call([]).unwrap();
@@ -468,6 +469,10 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
                 counted.window()
             ),
             (p.threads(), p.regime(), p.tier(), p.window())
+        );
+        assert_eq!(
+            (counted.read_mode(), counted.files()),
+            (p.read_mode(), p.files())
         );
         assert_eq!(counted.counting_bytes(), counted.peak_bytes());
     };
@@ -532,6 +537,12 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
         );
         let wider = planner::plan(&op, &g, &machine(), &request(PLENTY, stream)).unwrap();
         assert!(p.window() < wider.window());
+        // Its budget does not hold the stream that reads through the page cache, and
+        // the plan of what it counted would: the run reads direct, and goes on so.
+        assert_eq!(
+            (p.read_mode(), wider.read_mode()),
+            (ReadMode::Direct, ReadMode::Buffered)
+        );
         let counted = p.counted(said(&[(KEPT, 0)]));
         same(&p, &counted);
         assert!(counted.fits());
