@@ -255,10 +255,12 @@ pub enum DictionaryError {
         /// Bytes of the buffer.
         bytes: u64,
     },
-    /// A section, a run or the input could not be read.
+    /// A section of the dictionary could not be read.
     Read(ReadError),
-    /// The scratch storage failed.
+    /// The scratch storage could not be made or written.
     Scratch(std::io::Error),
+    /// A run or another file of a build could not be read back from the scratch.
+    ScratchRead(ReadError),
     /// While integer keys were collected in a bitmap, one was outside `0..2^32`:
     /// start again with [`BuildOptions::dense`] off ([`build_dictionary`] does).
     NotDense,
@@ -304,6 +306,10 @@ impl fmt::Display for DictionaryError {
             ),
             Self::Read(e) => write!(f, "identifier dictionary: {e}"),
             Self::Scratch(e) => write!(f, "identifier dictionary: temporary storage failed: {e}"),
+            Self::ScratchRead(e) => write!(
+                f,
+                "identifier dictionary: temporary storage could not be read: {e}"
+            ),
             Self::NotDense => write!(f, "an integer key is outside 0..2^32"),
             Self::TooManyNodes { count } => write!(
                 f,
@@ -338,7 +344,7 @@ impl Error for DictionaryError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Budget(e) => Some(e),
-            Self::Read(e) => Some(e),
+            Self::Read(e) | Self::ScratchRead(e) => Some(e),
             Self::Scratch(e) => Some(e),
             Self::Input(e) => Some(e.as_ref()),
             _ => None,
@@ -352,6 +358,8 @@ impl From<InsufficientBudget> for DictionaryError {
     }
 }
 
+/// A read of a section of the dictionary. A read of the scratch says so where it is made
+/// ([`DictionaryError::ScratchRead`]).
 impl From<ReadError> for DictionaryError {
     fn from(e: ReadError) -> Self {
         Self::Read(e)

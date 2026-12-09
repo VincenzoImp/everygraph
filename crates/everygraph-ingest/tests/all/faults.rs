@@ -4,8 +4,9 @@
 //! build and the CSR build all write to the job's scratch; the job writes its manifest
 //! and its kept files, and the partial graph, through its store. Every
 //! write, sync and read of all of them is made to fail in turn — a write with `ENOSPC`,
-//! a sync or a read with `EIO`, a read short. For each: the build ends in a typed error,
-//! never in success; the job's scratch directory and the `.partial` file are gone
+//! a sync or a read with `EIO`, a read short — and so is every read of the input. For
+//! each: the build ends in a typed error that names the file that failed, never in
+//! success; the job's scratch directory and the `.partial` file are gone
 //! (`docs/ux-contract.md` C-8, C-9); and the graph file already at the output reads as
 //! before, intact.
 //!
@@ -30,7 +31,7 @@ use everygraph_ingest::ids::Scratch;
 use everygraph_ingest::native::{
     self, Call, Disk, Job, JobScratch, Output, Spec, Store, WriteError,
 };
-use everygraph_ingest::text::{TextOptions, TextReader};
+use everygraph_ingest::text::{TextError, TextOptions, TextReader};
 use everygraph_io::faults::{FaultPlan, Faults, Faulty, FaultyWriter, Op};
 use everygraph_io::{FileSource, MmapSource, ScratchFile};
 use everygraph_oracle::rng::SplitMix64;
@@ -122,24 +123,44 @@ fn edges() -> String {
     text
 }
 
-/// Builds `text` to `output` with a scratch failing as `plan` says, in `root`, and, if
-/// `store`, the job's files and the partial graph counted in the same plan. Returns the
-/// outcome and the count.
+/// The files of a build that a plan counts and fails.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Failing {
+    /// The job's scratch.
+    Scratch,
+    /// The job's scratch, its own files and the partial graph.
+    ScratchAndStore,
+    /// The input.
+    Input,
+}
+
+/// Builds `text` to `output` in `root`, with the files `failing` names failing as `plan`
+/// says. Returns the outcome and the count.
 fn build(
     text: &str,
     root: &Path,
     output: &Path,
     plan: FaultPlan,
-    store: bool,
+    failing: Failing,
 ) -> (Result<(), WriteError>, Arc<Faults>) {
-    let reader = TextReader::open(
+    let faults = Faults::new(plan);
+    let on = |files: &[Failing]| {
+        if files.contains(&failing) {
+            Arc::clone(&faults)
+        } else {
+            Faults::new(FaultPlan::NONE)
+        }
+    };
+    let input = Faulty::sharing(
         everygraph_core::MemorySource::new(text.as_bytes()),
-        &TextOptions::default(),
-    )
-    .expect("an edge list");
+        on(&[Failing::Input]),
+    );
+    let reader = match TextReader::open(input, &TextOptions::default()) {
+        Ok(reader) => reader,
+        Err(e) => return (Err(WriteError::Build(e.into())), faults),
+    };
     let mut options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::new(2).unwrap());
     options.in_adjacency = true;
-    let faults = Faults::new(plan);
     let spec = Spec {
         operation: "ingest",
         input: Input {
@@ -152,18 +173,14 @@ fn build(
         budget_bytes: u64::MAX,
         threads: 2,
     };
-    let store = FaultyStore(if store {
-        Arc::clone(&faults)
-    } else {
-        Faults::new(FaultPlan::NONE)
-    });
+    let store = FaultyStore(on(&[Failing::ScratchAndStore]));
     let job = match Job::open_in(store, root, &spec, &Silent) {
         Ok(job) => job,
         Err(e) => return (Err(e.into()), faults),
     };
     let scratch = FaultyScratch {
         inner: job.scratch(),
-        faults: Arc::clone(&faults),
+        faults: on(&[Failing::Scratch, Failing::ScratchAndStore]),
     };
     let outcome = native::write(
         &reader,
@@ -198,7 +215,13 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
     let output = root.join("g.eg");
     let text = edges();
     // The previous graph at the output, and the count of a clean run.
-    let (clean, faults) = build(&text, root, &output, FaultPlan::NONE, true);
+    let (clean, faults) = build(
+        &text,
+        root,
+        &output,
+        FaultPlan::NONE,
+        Failing::ScratchAndStore,
+    );
     clean.unwrap();
     let ops = faults.ops();
     assert!(ops > 10, "the build used the scratch {ops} times");
@@ -216,7 +239,7 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
                 short_read,
                 ..FaultPlan::at(k)
             };
-            let (outcome, faults) = build(&text, root, &output, plan, true);
+            let (outcome, faults) = build(&text, root, &output, plan, Failing::ScratchAndStore);
             runs += 1;
             let op = faults.failed().expect("operation k was reached");
             if op == Op::Read && !short_read {
@@ -224,7 +247,18 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
             }
             match outcome {
                 Err(error) => {
-                    assert!(!matches!(error, WriteError::Withdrawn), "k = {k}");
+                    // Never the input's error, nor the dictionary's own: the scratch
+                    // holds the dictionary of a build.
+                    let misnamed = matches!(
+                        error,
+                        WriteError::Withdrawn
+                            | WriteError::Build(
+                                BuildError::Text(_)
+                                    | BuildError::InputChanged
+                                    | BuildError::Dictionary(_)
+                            )
+                    );
+                    assert!(!misnamed, "k = {k}: {error:?}");
                     paths.insert(format!("{op:?}: {}", path_of(&error)));
                 }
                 // A read the container does without: the other of its two headers.
@@ -259,48 +293,59 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
     }
 }
 
-/// A read of the scratch that fails, with an error or short, never ends the build in a
-/// failed read of the input; a read of a spill file or of the dictionary's sections ends
-/// it in a scratch read error that keeps the system's kind of error. (The dictionary's own reads end in its error, which does not
-/// name the input.)
+/// A read that fails, with an error or short, ends the build in the error of the file
+/// that was read, and leaves no trace. A read of the scratch (a spill file, a run or a
+/// section of the dictionary) is a scratch read error that keeps the system's kind of
+/// error. A read of the input is the input's error: it could not be read or, read short,
+/// it changed.
 #[test]
-fn a_failed_scratch_read_is_a_scratch_error() {
-    let held = Dir::new(env!("CARGO_TARGET_TMPDIR"), "ingest-scratch-reads");
+fn a_failed_read_ends_in_the_error_of_the_file_that_was_read() {
+    let held = Dir::new(env!("CARGO_TARGET_TMPDIR"), "ingest-reads");
     let root = held.path();
     let output = root.join("g.eg");
     let text = edges();
-    let (clean, faults) = build(&text, root, &output, FaultPlan::NONE, false);
+    let (clean, _) = build(&text, root, &output, FaultPlan::NONE, Failing::Scratch);
     clean.unwrap();
-    let mut scratch = 0;
-    for k in 0..faults.ops() {
-        for short_read in [false, true] {
-            let plan = FaultPlan {
+    for failing in [Failing::Scratch, Failing::Input] {
+        let mut reads = 0;
+        for k in 0.. {
+            let plan = |short_read| FaultPlan {
                 short_read,
                 ..FaultPlan::at(k)
             };
-            let (outcome, faults) = build(&text, root, &output, plan, false);
-            if faults.failed() != Some(Op::Read) {
+            let (outcome, faults) = build(&text, root, &output, plan(false), failing);
+            let Some(op) = faults.failed() else {
                 break;
+            };
+            if op != Op::Read {
+                continue;
             }
-            match outcome {
-                Err(WriteError::Build(BuildError::ScratchRead(e))) => {
-                    // EIO for a failed read, an early end for a short one.
-                    let kind = if short_read {
-                        io::ErrorKind::UnexpectedEof
-                    } else {
-                        io::ErrorKind::Other
-                    };
-                    assert_eq!(e.kind(), kind, "read {k}: {e}");
-                    scratch += 1;
+            reads += 1;
+            let (short, _) = build(&text, root, &output, plan(true), failing);
+            for (short_read, outcome) in [(false, outcome), (true, short)] {
+                match (failing, outcome) {
+                    (Failing::Scratch, Err(WriteError::Build(BuildError::ScratchRead(e)))) => {
+                        // EIO for a failed read, an early end for a short one.
+                        let kind = if short_read {
+                            io::ErrorKind::UnexpectedEof
+                        } else {
+                            io::ErrorKind::Other
+                        };
+                        assert_eq!(e.kind(), kind, "read {k}: {e}");
+                    }
+                    (
+                        Failing::Input,
+                        Err(WriteError::Build(
+                            BuildError::Text(TextError::Read(_)) | BuildError::InputChanged,
+                        )),
+                    ) => {}
+                    (_, outcome) => panic!("read {k}, short {short_read}: {outcome:?}"),
                 }
-                Err(WriteError::Build(BuildError::Text(_))) | Ok(()) => {
-                    panic!("read {k}, short {short_read}: {outcome:?}")
-                }
-                Err(_) => {}
+                assert_eq!(names(root), ["g.eg"], "read {k}: scratch left");
             }
         }
+        assert!(reads > 0, "no read failed");
     }
-    assert!(scratch > 0, "no failed read ended in a scratch error");
 }
 
 /// A build refused at its cut (`docs/ux-contract.md` P-22) ends in a refusal for memory
@@ -331,7 +376,7 @@ fn a_build_refused_at_its_cut_leaves_no_trace() {
     let root = held.path();
     let output = root.join("g.eg");
     let text = edges();
-    let (clean, _) = build(&text, root, &output, FaultPlan::NONE, false);
+    let (clean, _) = build(&text, root, &output, FaultPlan::NONE, Failing::Scratch);
     clean.unwrap();
     let previous = std::fs::read(&output).unwrap();
     let reader = TextReader::open(

@@ -26,8 +26,8 @@ pub const TARGET: Target = Target {
     // Heap: at most the reader's tuned buffers whatever the input (`TUNING` in
     // `text/tuning.rs`: a 32 MiB window, 4 MiB chunks), plus up to 16 × the compressed size
     // and 64 KiB per frame of 9 bytes or more that it decodes in a parallel group
-    // (`expansion_cap` in `text/decompress.rs`). A damaged zstd frame of 34 bytes holds
-    // 2.3 MB (corpus entry 89775e72…, three such frames).
+    // (`expansion_cap` in `text/decompress.rs`). A frame whose blocks declare more than
+    // a block holds gets no decoder (corpus entry 89775e72…, three such frames).
     work: Linear {
         per_byte: 1 << 16,
         fixed: 1 << 16,

@@ -190,7 +190,10 @@ impl Error for BuildError {
 
 impl From<TextError> for BuildError {
     fn from(e: TextError) -> Self {
-        Self::Text(e)
+        match e {
+            TextError::Budget(b) => Self::Budget(b),
+            other => Self::Text(other),
+        }
     }
 }
 
@@ -198,6 +201,9 @@ impl From<DictionaryError> for BuildError {
     fn from(e: DictionaryError) -> Self {
         match e {
             DictionaryError::Budget(b) => Self::Budget(b),
+            // A build keeps its dictionary's sections in the scratch.
+            DictionaryError::Read(e) | DictionaryError::ScratchRead(e) => Self::scratch_read(e),
+            DictionaryError::Scratch(e) => Self::Scratch(e),
             DictionaryError::Input(inner) if inner.is::<rows::Changed>() => Self::InputChanged,
             DictionaryError::Input(inner) if inner.is::<rows::Stop>() => Self::Stopped,
             DictionaryError::Input(inner) => match inner.downcast::<TextError>() {
@@ -265,8 +271,9 @@ impl From<ColumnError> for BuildError {
 }
 
 impl BuildError {
-    /// A read of the scratch that failed: spill files and the dictionary's sections. The
-    /// kind of a system error is kept, so that callers can tell, say, a missing file.
+    /// A read of the scratch that failed: spill files, and the dictionary's runs and
+    /// sections. The kind of a system error is kept, so that callers can tell, say, a
+    /// missing file.
     pub(crate) fn scratch_read(e: everygraph_core::ReadError) -> Self {
         let kind = match &e {
             everygraph_core::ReadError::Backend(cause) => cause

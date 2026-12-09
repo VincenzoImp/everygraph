@@ -1066,8 +1066,12 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         S: Sync,
     {
         const GRAIN: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1 << 14).expect("> 0");
+        let longest = self.header.kind.width().unwrap_or(MAX_KEY_BYTES);
         let chunks = everygraph_core::par::map_ranges(index(self.header.n), GRAIN, |ids| {
-            let mut key = Vec::new();
+            // A buffer for each thread that checks, with room for the longest key: grown
+            // as keys come, it would double past what is reserved for it.
+            let _held = Reservation::new(self.accountant, "id dictionary check", widen(longest))?;
+            let mut key = Vec::with_capacity(longest);
             for id in ids {
                 // `n` is below 2^32 (checked when the header was decoded).
                 let id = NodeId::new(u32::try_from(id).unwrap_or(u32::MAX));
@@ -1172,12 +1176,13 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 seen[p / 64] |= 1 << (p % 64);
             }
         }
-        // Staging: a write buffer, a mapped chunk, and a 64 KiB buffer per scatter range
-        // (reserved by each scatter); the read buffer reserves itself.
+        // Staging: a write buffer, a mapped chunk, and the longest key or record. The
+        // read buffer reserves itself, and each scatter its write buffers.
+        let longest = self.header.kind.width().unwrap_or(MAX_KEY_BYTES) + 4;
         let _staging = Reservation::new(
             accountant,
             "id dictionary renumbering",
-            widen(2 * WRITE_BUFFER) + (2 << 20),
+            widen(2 * WRITE_BUFFER + longest) + (2 << 20),
         )?;
         let task_bytes = (accountant.available() / 8).clamp(1 << 20, 1 << 30);
         let mut sections: [Option<Sc::Source>; 14] = Default::default();
@@ -1191,26 +1196,8 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                            source: Option<&S>|
          -> Result<Sc::Source, DictionaryError> {
             let mut scatter = Scatter::new(scratch, accountant, n, Some(4), 8, task_bytes / 3)?;
-            let _ranges = Reservation::new(
-                accountant,
-                "id dictionary renumbering",
-                widen(scatter.range_count()) * (2 << 16),
-            )?;
-            let mut ranges: Vec<Vec<u8>> = vec![Vec::new(); scatter.range_count()];
             let mut emit = |old: u64, raw: &[u8]| -> Result<(), DictionaryError> {
-                let new = permutation[index(old)];
-                let r = scatter.range_of(new);
-                Scatter::<'_, Sc>::encode(
-                    Some(4),
-                    new,
-                    &value_of(old, raw).to_le_bytes(),
-                    &mut ranges[r],
-                );
-                if ranges[r].len() >= 1 << 16 {
-                    scatter.append(r, &ranges[r])?;
-                    ranges[r].clear();
-                }
-                Ok(())
+                Ok(scatter.put(permutation[index(old)], &value_of(old, raw).to_le_bytes())?)
             };
             match source {
                 Some(src) => {
@@ -1226,9 +1213,6 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                         emit(old, &[])?;
                     }
                 }
-            }
-            for (r, bytes) in ranges.iter().enumerate() {
-                scatter.append(r, bytes)?;
             }
             let mut out = Spill::new(scratch, "id dictionary section")?;
             scatter.finish(scratch, accountant, &mut out, None)?;
@@ -1305,26 +1289,11 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                             widen(record),
                             task_bytes / 3,
                         )?;
-                        let _ranges = Reservation::new(
-                            accountant,
-                            "id dictionary renumbering",
-                            widen(scatter.range_count()) * (2 << 16) + widen(MAX_KEY_BYTES),
-                        )?;
-                        let mut ranges: Vec<Vec<u8>> = vec![Vec::new(); scatter.range_count()];
-                        let mut key = Vec::new();
+                        let mut key = Vec::with_capacity(longest);
                         for old in 0..n {
-                            let id = NodeId::new(u32::try_from(old).expect("below 2^32"));
-                            self.read_key_split(id.get(), &mut key)?;
-                            let new = permutation[index(old)];
-                            let r = scatter.range_of(new);
-                            Scatter::<'_, Sc>::encode(width, new, &key, &mut ranges[r]);
-                            if ranges[r].len() >= 1 << 16 {
-                                scatter.append(r, &ranges[r])?;
-                                ranges[r].clear();
-                            }
-                        }
-                        for (r, bytes) in ranges.iter().enumerate() {
-                            scatter.append(r, bytes)?;
+                            let id = u32::try_from(old).expect("below 2^32");
+                            self.read_key_split(id, &mut key)?;
+                            scatter.put(permutation[index(old)], &key)?;
                         }
                         let mut keys = Spill::new(scratch, "id dictionary section")?;
                         let mut offsets = Spill::new(scratch, "id dictionary section")?;
@@ -1369,7 +1338,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                             }
                             None => {
                                 let offsets = self.need(Sec::RecordOffsets)?;
-                                let mut rec = Vec::new();
+                                let mut rec = Vec::with_capacity(longest);
                                 for slot in 0..n {
                                     let (a, b) = read_offsets(offsets, slot, records.len(), 4)?;
                                     rec.resize(index(b - a), 0);

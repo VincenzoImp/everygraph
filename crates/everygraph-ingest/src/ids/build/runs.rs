@@ -54,7 +54,9 @@ impl<S: ByteSource> Runs<S> {
         while index_at != NO_RUN {
             let entry = |i: usize| -> Result<u64, DictionaryError> {
                 let mut bytes = [0_u8; 8];
-                self.source.read_at(index_at + widen(i) * 8, &mut bytes)?;
+                self.source
+                    .read_at(index_at + widen(i) * 8, &mut bytes)
+                    .map_err(DictionaryError::ScratchRead)?;
                 Ok(u64::from_le_bytes(bytes))
             };
             let (first, last, before) = (entry(a)?, entry(b)?, entry(FINE + 1)?);
@@ -130,7 +132,9 @@ pub(super) fn for_each_record(
     let head = 24 + if fixed.is_none() { 4 } else { 0 };
     loop {
         let take = index((end - next).min(widen(window.len() - have)));
-        source.read_at(next, &mut window[have..have + take])?;
+        source
+            .read_at(next, &mut window[have..have + take])
+            .map_err(DictionaryError::ScratchRead)?;
         next += widen(take);
         have += take;
         let mut at = 0;

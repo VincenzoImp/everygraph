@@ -272,8 +272,9 @@ impl KeySource for Long {
 }
 
 /// Builds the dictionary of `source` under a counting ledger of `budget` bytes (the kind
-/// detected), then searches it by prefix and looks every key of the input up: returns
-/// the heap held beyond the ledger, by phase.
+/// detected), searches it by prefix, looks every key of the input up and checks it as
+/// `verify --deep` does; then renumbers it, each id to the one after it, and checks the
+/// result: returns the heap held beyond the ledger, by phase.
 fn untracked_in_dictionary(
     source: &dyn KeySource,
     layout: Layout,
@@ -301,8 +302,16 @@ fn untracked_in_dictionary(
             })
             .unwrap();
     }
-    let phases = counting::untracked_by_phase();
-    drop(dict);
+    dict.verify().unwrap();
+    let mut phases = counting::untracked_by_phase();
+    // The permutation is the caller's: it is made before the heap is measured again.
+    let n = dict.len();
+    let permutation: Vec<u32> = (0..n).map(|id| (id + 1) % n).collect();
+    counting::start();
+    let renumbered = dict.renumber(&permutation, &scratch, &ledger).unwrap();
+    renumbered.verify().unwrap();
+    phases.extend(counting::untracked_by_phase());
+    drop((renumbered, dict));
     assert_eq!(ledger.budget().used(), 0);
     phases
 }
@@ -312,7 +321,8 @@ fn untracked_in_dictionary(
 /// (more than 2^20 of them, spilled), on keys up to one byte above the longest allowed
 /// and on fixed-width keys; on integers the bitmap holds, as bitmaps (from 0, kept),
 /// as tables (1,000 apart) and as one table and one group a key (2^25 apart), both
-/// hashed from it; and so does the prefix index and the look-ups that follow.
+/// hashed from it; and so do the prefix index, the look-ups, the check of every key and
+/// the renumbering that follow.
 #[test]
 fn every_reservation_of_a_dictionary_covers_its_heap() {
     let _alone = alone();
@@ -396,6 +406,55 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// The distinct-key pass holds nothing in memory for a run it spilled: a run's index is
+/// in the scratch with its records. One worker reads the same keys in a budget that
+/// spills a few runs and in one that spills many, and holds the same heap beyond the
+/// ledger in both.
+#[test]
+fn the_distinct_key_pass_holds_the_same_heap_however_many_runs_it_spills() {
+    let _alone = alone();
+    use everygraph_ingest::hooks::spilled_runs;
+    use everygraph_ingest::ids::{Collector, KeyKind};
+
+    if cfg!(miri) {
+        return;
+    }
+    let source = Synthetic {
+        column: IdColumnType::Utf8,
+        n: 1 << 18,
+        stream: 3 << 17,
+        make: short,
+    };
+    let pass = |budget: u64| {
+        let scratch = Files::new(
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .join(format!("heap-{}-runs", std::process::id())),
+        );
+        let ledger = ledger::Ledger::new(Some(budget), everygraph_core::Pages::HEAP, None);
+        let (column, options) = (source.column, BuildOptions::default());
+        counting::start();
+        let collector =
+            Collector::new(column, KeyKind::Bytes, &options, &ledger, &scratch).unwrap();
+        for chunk in 0..source.chunks() {
+            let mut worker = collector.worker().unwrap();
+            let mut add = |position, key: Key<'_>| worker.add(position, key).map(|_| ());
+            source.read_chunk(chunk, &mut add).unwrap();
+        }
+        let distinct = collector.finish().unwrap();
+        (
+            spilled_runs(&distinct).unwrap(),
+            counting::untracked_by_phase(),
+        )
+    };
+    // A first pass makes what the thread allocates once.
+    let ((few, held_few), (many, held_many)) = counting::scope(NonZeroUsize::MIN, || {
+        pass(2 << 20);
+        (pass(2 << 20), pass(500 << 10))
+    });
+    assert!(few < 32 && many > 6 * few, "{few} and {many} runs");
+    assert_eq!(held_many, held_few, "{few} and {many} runs");
+}
+
 /// Opens the sections of `built` again with a fresh ledger, then builds the prefix
 /// index alone: returns (the heap it allocated at its peak, what it reserved at its
 /// peak). The keys are read from the scratch files, not from the heap.
@@ -418,8 +477,8 @@ fn prefix_index_peaks(built: &Dictionary<'_, Sealed>, prefix: &[u8], budget: u64
 }
 
 /// The prefix index reserves every byte it allocates before it allocates it, and not
-/// much more: the key arena's old and new blocks while it grows, then what it keeps at
-/// exact sizes.
+/// much more: its keys and their spans while it sorts them, then what it keeps, each at
+/// its exact size.
 #[test]
 fn the_prefix_index_reserves_what_it_holds() {
     let _alone = alone();
@@ -463,7 +522,7 @@ fn the_prefix_index_reserves_what_it_holds() {
                     reserved as f64 / heap as f64
                 );
             }
-            // Unreserved: the key being read and the result list, a few hundred bytes here.
+            // Unreserved: the result list, a few hundred bytes here.
             assert!(
                 heap <= reserved + (4 << 10),
                 "{name}: heap {heap} above its reservation {reserved}"
@@ -593,6 +652,49 @@ fn zstd_frames_that_declare_a_large_window_do_not_get_it() {
     });
 }
 
+/// `ruzstd` 0.9.1 takes the size that the literals of a block declare, up to 1 MiB,
+/// whatever a block may hold (128 KiB): a decoder holds megabytes for a frame of 32 bytes
+/// that gives no row (the fuzz corpus entry `89775e72…`). The reader walks the blocks of
+/// a frame before it makes a decoder for it, and refuses this one as damaged: it holds
+/// no more for it than for bytes it cannot read.
+#[test]
+fn zstd_literals_that_no_block_holds_get_no_decoder() {
+    let _alone = alone();
+    use std::io::Read;
+
+    use everygraph_core::MemorySource;
+    use everygraph_ingest::text::{TextError, TextOptions, TextReader};
+    use ruzstd::decoding::StreamingDecoder;
+
+    if cfg!(miri) {
+        return;
+    }
+    scope(|| {
+        // A header with a dictionary id of 0, four empty raw blocks, then a compressed
+        // block whose literals, one byte repeated, declare 805,926 bytes.
+        let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x5b];
+        frame.extend_from_slice(&[0; 19]);
+        frame.extend_from_slice(&[0x2d, 0, 0, 0x6d, 0xc2, 0xc4, 0, 0]);
+        // What ruzstd does, pinned: if this changes, the walk's check is to be thought
+        // again.
+        let (decoded, decoder) = peak_of(|| {
+            let mut text = Vec::new();
+            let mut decoder = StreamingDecoder::new(frame.as_slice()).unwrap();
+            decoder.read_to_end(&mut text).map(|_| text.len())
+        });
+        assert_eq!(decoded.unwrap(), 805_926);
+        assert!(decoder > 1 << 20, "a decoder took only {decoder} bytes");
+        let (opened, reader) = peak_of(|| {
+            TextReader::open(MemorySource::new(frame.as_slice()), &TextOptions::default()).map(drop)
+        });
+        assert!(
+            matches!(opened, Err(TextError::Damaged { .. })),
+            "{opened:?}"
+        );
+        assert!(reader < 4 << 10, "the reader took {reader} bytes");
+    });
+}
+
 /// A read of the whole text parses each piece in batches of at most a piece's rows, and
 /// reserves no row for a blank line: a zstd frame of a few hundred bytes decodes to
 /// megabytes of line ends (the fuzz find `crash-0e6c4bb9…`, now in the `text` corpus),
@@ -642,17 +744,19 @@ fn a_read_reserves_rows_for_the_lines_that_hold_them_a_batch_at_a_time() {
 /// copied; and for gzip and zstd of the same, what the source is read through: the
 /// header of a gzip member with its longest fields, and the window of each zstd frame
 /// the sample reaches (a frame of 1 KiB, then one of 8 MiB). A ledger one byte below
-/// what the open took refuses it, and the open gives back all it took, but the names of
-/// a header of 500,000 columns, which the reader keeps.
+/// what the open took refuses it. The open gives back all it took but what the names of
+/// a header hold (500,000 columns in one case): that stays reserved until the reader is
+/// dropped.
 #[test]
 fn the_layout_sample_of_a_text_stays_within_its_ledger() {
     let _alone = alone();
     use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_ingest::build::BuildError;
     use everygraph_ingest::text::{TextError, TextOptions, TextReader};
     use flate2::{Compression, GzBuilder};
     use std::io::Write;
 
-    /// The small vectors of the layout found: the names of a header's columns.
+    /// The small vectors of the layout found: the positions of its columns.
     const UNRESERVED: u64 = 8 << 10;
 
     if cfg!(miri) {
@@ -711,16 +815,23 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
                     &memory,
                 );
                 let phases = counting::untracked_by_phase();
+                // What the names of a header hold, which the reader keeps reserved.
+                let names = opened
+                    .as_ref()
+                    .ok()
+                    .and_then(|r| r.layout().header.as_ref());
+                let kept = names.map_or(0, |names| {
+                    names.capacity() * size_of::<String>()
+                        + names.iter().map(String::capacity).sum::<usize>()
+                });
+                assert_eq!(ledger.budget().used(), widen(kept), "{name}");
+                let opened = opened.map(drop);
                 assert_eq!(ledger.budget().used(), 0, "{name}");
-                (opened, ledger.budget().peak(), phases)
+                (opened, ledger.budget().peak(), phases, kept)
             };
-            let (opened, peak, phases) = open(None);
-            // The names of a header, which the reader keeps once its reservation is given
-            // back.
-            let kept = opened.unwrap().layout().header.as_ref().map_or(0, |names| {
-                names.capacity() * size_of::<String>()
-                    + names.iter().map(String::capacity).sum::<usize>()
-            });
+            let (opened, peak, phases, kept) = open(None);
+            opened.unwrap();
+            assert_eq!(kept > 0, name == "a header of many columns", "{name}");
             #[expect(clippy::print_stderr, reason = "the bytes are the test's report")]
             {
                 eprintln!(
@@ -729,20 +840,20 @@ fn the_layout_sample_of_a_text_stays_within_its_ledger() {
             }
             for (phase, beyond) in phases {
                 assert!(
-                    beyond <= UNRESERVED + widen(kept),
+                    beyond <= UNRESERVED,
                     "{name}: {beyond} B beyond the ledger in {phase:?}"
                 );
             }
-            assert!(
-                widen(kept) <= peak,
-                "{name}: the names kept were not reserved"
-            );
             if exact > 0 {
                 assert_eq!(peak, exact, "{name}");
             }
             assert!(open(Some(peak)).0.is_ok(), "{name}");
+            let refused = open(Some(peak - 1)).0.expect_err("a ledger one byte short");
+            assert!(matches!(refused, TextError::Budget(_)), "{name}: {refused}");
+            // To a build that opens its input so, a refusal for memory too: not an input
+            // that cannot be read.
             assert!(
-                matches!(open(Some(peak - 1)).0, Err(TextError::Budget(_))),
+                matches!(BuildError::from(refused), BuildError::Budget(_)),
                 "{name}"
             );
         }
