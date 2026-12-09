@@ -5,6 +5,8 @@
 
 use everygraph_core::{FileBytes, NoDirect, ReadMode, SystemMemory};
 
+#[cfg(doc)]
+use super::Request;
 use super::{GraphFacts, Stored};
 
 /// Where an in-memory plan finds its graph's data part in memory.
@@ -96,7 +98,9 @@ pub(super) fn read_mode(
 /// its map: every plan but a stream of a graph file, and a stream forced to the map. A
 /// stream does not read the data part through the map, so it holds page tables for the
 /// rest of the file alone. Its positional reads go through the page cache, which then
-/// keeps an index of the whole file, or direct, and then of the rest alone.
+/// keeps an index of the whole file, or direct, and then of the rest alone. A stream counts
+/// at least what the earlier runs of its session left held ([`Request::left`]), which is
+/// never more than the file on the map.
 pub(super) fn files(graph: &GraphFacts, mode: ReadMode) -> FileBytes {
     let rest = graph.bytes.saturating_sub(graph.data_bytes);
     match mode {

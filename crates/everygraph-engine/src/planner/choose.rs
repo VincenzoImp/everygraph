@@ -510,7 +510,7 @@ impl<'a> Choice<'a> {
 
     /// The plan on a stream that reads the data part in `mode`.
     fn stream_reading(&self, tier: Tier, cost: &cost::Cost, mode: ReadMode) -> Stream {
-        let files = files(self.graph, mode);
+        let files = files(self.graph, mode).at_least(self.request.left);
         let budget = everygraph_core::ledger_within(self.whole, self.threads.get(), files);
         let reads = self.counted().map(|c| c.window);
         let (cost, window) = cost::streamed(cost.clone(), self.graph, budget, reads);

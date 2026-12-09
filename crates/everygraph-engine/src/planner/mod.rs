@@ -387,7 +387,8 @@ impl Plan {
 
     /// The bytes of the graph file that the run holds through the system, as the terms
     /// of its reserve count them: what it reads through the map, and what it reads
-    /// through the page cache. They follow the regime and the read mode.
+    /// through the page cache. They follow the regime and the read mode, and are at least
+    /// what the earlier runs of its session left held ([`Request::left`]).
     #[must_use]
     pub fn files(&self) -> FileBytes {
         self.files

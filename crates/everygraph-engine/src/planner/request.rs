@@ -5,8 +5,8 @@
 use std::num::NonZeroUsize;
 
 use everygraph_core::{
-    AccessHint, Budget, NoDirect, PROCESS_RESERVE, ReadMode, ReadModes, Rounding, Storage,
-    SystemMemory,
+    AccessHint, Budget, FileBytes, NoDirect, PROCESS_RESERVE, ReadMode, ReadModes, Rounding,
+    Storage, SystemMemory,
 };
 use everygraph_format::adjacency::{AdjacencyIndex, DegreeProfile, InLists};
 use everygraph_kernels::operation::{ListCounts, Regime, Representation};
@@ -205,6 +205,9 @@ pub struct Request {
     pub threads: Option<(NonZeroUsize, Origin)>,
     /// The representations the session holds.
     pub held: Vec<Held>,
+    /// What the earlier runs of the session left held of the graph file through the
+    /// system (`run::Session`): every plan counts at least this in its reserve.
+    pub left: FileBytes,
     /// Bytes the process's ledger holds for other graphs and calls: the page cache
     /// cannot use them (ADR 0031, step 2).
     pub elsewhere: u64,
