@@ -33,9 +33,9 @@ const READ_BLOCK: usize = 1 << 20;
 /// next one is read.
 const GZIP_DECODER: u64 = (96 << 10) + (64 << 10) * 3 + (32 << 10);
 
-/// What `ruzstd` 0.9.1 holds to decode a zstd frame whose window keeps `history` bytes,
-/// at most its 128 MiB (it refuses a larger window before it holds any of it), also for
-/// a damaged frame that [`walk_frame`] lets through:
+/// What `ruzstd` 0.9.1 holds to decode a zstd frame of at most `compressed` bytes whose
+/// window keeps `history` bytes, at most its 128 MiB (it refuses a larger window before
+/// it holds any of it), also for a damaged frame that [`walk_frame`] lets through:
 /// - its ring of history: the window, then a block's output, which passes 128 KiB by at
 ///   most one sequence before ruzstd refuses the block: that one's literals (128 KiB at
 ///   most, [`walk_frame`] checks) and a match of up to 131,074 bytes. The ring grows to
@@ -48,14 +48,16 @@ const GZIP_DECODER: u64 = (96 << 10) + (64 << 10) * 3 + (32 << 10);
 /// - and, as these grow one at a time, the larger of: the old ring beside the new one,
 ///   of the power of two below and 256 KiB more; and the literals of a damaged block,
 ///   which ruzstd decodes until the bits of their Huffman streams run out (a literal a
-///   bit at most, under 1 MiB) into a list that doubles, before it refuses their count
-///   and the frame. The old list of sequences, under 512 KiB, is less.
-pub(crate) fn zstd_decoder(history: u64) -> u64 {
+///   bit at most: under 1 MiB, and under 8 a compressed byte) into a list that doubles,
+///   before it refuses their count and the frame. The old list of sequences, under
+///   512 KiB, is less.
+pub(crate) fn zstd_decoder(history: u64, compressed: u64) -> u64 {
     const TABLES: u64 = 32 << 10;
     let doubled = (history.min(DEFAULT_MAX_WINDOW_SIZE) + MAX_BLOCK + 3).next_power_of_two();
     let (ring, old_ring) = (doubled + 2 * MAX_BLOCK + 1, doubled / 2 + 2 * MAX_BLOCK + 1);
     let lists = 2 * MAX_BLOCK + 2 * MAX_BLOCK + 2 * (MAX_BLOCK / 3 * 12);
-    let damaged_literals = 3 * (8 * MAX_BLOCK) - 2 * MAX_BLOCK;
+    let damaged_literals =
+        (3 * (8 * MAX_BLOCK).min(compressed.saturating_mul(8))).saturating_sub(2 * MAX_BLOCK);
     ring + lists + TABLES + old_ring.max(damaged_literals)
 }
 
@@ -123,6 +125,8 @@ pub(super) fn reading_bytes(
 /// `upto`.
 /// The walk of a frame stops once its blocks reach `upto` and fill its window: the
 /// decoder holds no more for the blocks after them, and no later frame is decoded.
+/// A frame whose window passes ruzstd's `DEFAULT_MAX_WINDOW_SIZE` is refused before
+/// its decoder holds anything, and no frame after it is decoded.
 fn zstd_decoder_upto(source: &impl ByteSource, upto: u64) -> Result<u64, FrameError> {
     let (mut at, mut out, mut most) = (0, 0_u64, 0);
     while at < source.len() && out < upto {
@@ -133,7 +137,11 @@ fn zstd_decoder_upto(source: &impl ByteSource, upto: u64) -> Result<u64, FrameEr
         match walk_frame(source, at, u64::MAX, enough)? {
             (Frame::Skippable(end), _) => at = end,
             (frame, decoded) => {
-                most = most.max(zstd_decoder(window(source, at)?.min(decoded.most)));
+                let window = window(source, at)?;
+                if window > DEFAULT_MAX_WINDOW_SIZE {
+                    break;
+                }
+                most = most.max(zstd_decoder(window.min(decoded.most), u64::MAX));
                 out = out.saturating_add(decoded.least);
                 match frame {
                     Frame::Data(end) => at = end,
@@ -792,6 +800,23 @@ mod tests {
         );
         let whole = walk_frame(&source, 0, u64::MAX, |_| false).unwrap().1;
         let window = window(&source, 0).unwrap();
-        assert_eq!(most, zstd_decoder(window.min(whole.most)));
+        assert_eq!(most, zstd_decoder(window.min(whole.most), u64::MAX));
+    }
+
+    /// A description of the table of literal lengths at its limits, 36 counts at an
+    /// accuracy of 9 (RFC 8878 § 3.1.1.3.2.2), is read to its end, and refused with one
+    /// count or one bit of accuracy less allowed.
+    #[test]
+    fn a_table_description_at_its_limits_is_read_to_its_end() {
+        // Counts of 14 for 35 symbols and 22 for the last, written as libzstd's
+        // `FSE_writeNCount` writes them.
+        let mut bytes = vec![0xf4, 0xe0, 0xc1];
+        bytes.extend([0xc3; 18]);
+        bytes.extend([
+            0xe3, 0xf1, 0x78, 0x3c, 0x1e, 0x8f, 0xc7, 0xe3, 0x79, 0x9e, 0xe7, 0x79, 0x1f,
+        ]);
+        assert_eq!(fse_description(&bytes, 36, 9).unwrap(), widen(bytes.len()));
+        assert!(fse_description(&bytes, 35, 9).is_err());
+        assert!(fse_description(&bytes, 36, 8).is_err());
     }
 }

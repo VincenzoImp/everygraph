@@ -133,8 +133,9 @@ pub fn key_hash(key: &[u8], seed: u64) -> (u64, u64) {
     (h.hi, h.lo)
 }
 
-/// What both readers reserve for a zstd decoder whose window keeps `history` bytes.
+/// What both readers reserve for a zstd decoder of a frame of at most `compressed` bytes
+/// whose window keeps `history` bytes.
 #[must_use]
-pub fn zstd_decoder(history: u64) -> u64 {
-    crate::text::zstd_decoder(history)
+pub fn zstd_decoder(history: u64, compressed: u64) -> u64 {
+    crate::text::zstd_decoder(history, compressed)
 }

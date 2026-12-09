@@ -848,10 +848,10 @@ fn window_bytes(descriptor: u8) -> u64 {
     base + base / 8 * u64::from(descriptor & 7)
 }
 
-/// What a zstd decoder holds for a page of at most `page` bytes: one of the window
-/// [`within`] leaves.
-pub(super) fn zstd_decoder(page: usize) -> u64 {
-    crate::text::zstd_decoder(window_bytes(window(page)))
+/// What a zstd decoder holds for a page of at most `page` bytes and `compressed`
+/// compressed bytes: one of the window [`within`] leaves.
+pub(super) fn zstd_decoder(page: usize, compressed: usize) -> u64 {
+    crate::text::zstd_decoder(window_bytes(window(page)), widen(compressed))
 }
 
 /// Reads all of `reader` into `out`, which it must fill exactly.
@@ -967,7 +967,10 @@ mod tests {
     /// ruzstd refuses a window above 128 MiB, so a larger page reserves no more window.
     #[test]
     fn a_zstd_window_stops_at_128_mib() {
-        assert_eq!(zstd_decoder(512 << 20), zstd_decoder(128 << 20));
-        assert!(zstd_decoder(64 << 20) < zstd_decoder(128 << 20));
+        assert_eq!(
+            zstd_decoder(512 << 20, 1 << 20),
+            zstd_decoder(128 << 20, 1 << 20)
+        );
+        assert!(zstd_decoder(64 << 20, 1 << 20) < zstd_decoder(128 << 20, 1 << 20));
     }
 }

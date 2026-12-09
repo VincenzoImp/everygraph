@@ -815,9 +815,15 @@ fn a_zstd_source_that_is_not_frames_or_declares_a_huge_window_is_refused() {
     one_segment.extend_from_slice(&[0xff; 8]);
     one_segment.extend_from_slice(&[1, 0, 0]);
     let wide = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xff, 1, 0, 0];
+    // A window of 256 MiB, above what ruzstd decodes, and 100 raw blocks of 128 KiB.
+    let mut above_ruzstd = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x90];
+    for last in (0..100).map(|i| u8::from(i == 99)) {
+        above_ruzstd.extend_from_slice(&[last, 0, 0x10]);
+        above_ruzstd.extend_from_slice(&[b'\n'; 128 << 10]);
+    }
     let mut not_a_frame = vec![0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0];
     not_a_frame.extend_from_slice(b"1 2\n\x00\x80 3\n");
-    for frame in [one_segment, wide, not_a_frame] {
+    for frame in [one_segment, wide, above_ruzstd, not_a_frame] {
         let options = TextOptions::default();
         let opened = TextReader::open(MemorySource::new(frame.clone()), &options);
         assert!(
@@ -831,9 +837,41 @@ fn a_zstd_source_that_is_not_frames_or_declares_a_huge_window_is_refused() {
             matches!(opened, Err(TextError::Damaged { .. })),
             "{opened:?}"
         );
-        assert!(budget.peak() < 8 << 20, "{} bytes reserved", budget.peak());
+        assert!(budget.peak() < 4 << 20, "{} bytes reserved", budget.peak());
         assert_eq!(budget.used(), 0);
     }
+}
+
+/// The frames the zstd CLI writes at its levels and strategies (`tests/zstd/`), whose
+/// blocks hold sequence tables of each mode, predefined, RLE and FSE-coded, and of other
+/// modes for literal lengths than for offsets, are walked to their ends and read as
+/// ruzstd decodes them alone.
+#[test]
+fn zstd_frames_of_every_level_and_strategy_are_read() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zstd");
+    let mut files = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "zst") {
+            continue;
+        }
+        let frames = std::fs::read(&path).unwrap();
+        let mut plain = Vec::new();
+        let mut rest = frames.as_slice();
+        while !rest.is_empty() {
+            let mut decoder = ruzstd::decoding::StreamingDecoder::new(&mut rest).unwrap();
+            std::io::Read::read_to_end(&mut decoder, &mut plain).unwrap();
+        }
+        let options = TextOptions::default();
+        let read = read_with(&frames, &options, TEXT_TUNING);
+        assert_eq!(read, read_with(&plain, &options, TEXT_TUNING), "{path:?}");
+        assert!(
+            read.is_ok_and(|(_, rows, _)| rows.len() > 10_000),
+            "{path:?}"
+        );
+        files += 1;
+    }
+    assert_eq!(files, 10);
 }
 
 #[test]

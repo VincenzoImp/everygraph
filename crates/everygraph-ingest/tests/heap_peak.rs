@@ -703,7 +703,7 @@ fn matches(n: u32) -> Vec<u8> {
 /// The content of a compressed zstd block of 128 KiB whose literals declare 131,057
 /// bytes in four Huffman streams (RFC 8878 § 3.1.1.3.1) of all ones, in codes of one
 /// bit (weights `[0x80, 0x10]`): `ruzstd` 0.9.1 decodes 1,048,460 literals before it
-/// refuses their count (the review of PR #896).
+/// refuses their count.
 fn huffman_overrun() -> Vec<u8> {
     let (regenerated, compressed) = (131_057_u64, 131_066_u64);
     let header = 2 | 3 << 2 | regenerated << 4 | compressed << 22;
@@ -720,8 +720,7 @@ fn huffman_overrun() -> Vec<u8> {
 
 /// The content of a compressed zstd block of 128 KiB of no literals and one sequence,
 /// whose table of literal lengths (RFC 8878 § 4.1.1) runs zeros to the block's end:
-/// `ruzstd` 0.9.1 lists a count for each before it refuses the table (the review of PR
-/// #896).
+/// `ruzstd` 0.9.1 lists a count for each before it refuses the table.
 fn zero_runs() -> Vec<u8> {
     let mut block = vec![0x00, 0x01, 0x80, 0x10, 0xFE];
     block.resize(128 << 10, 0xFF);
@@ -2043,7 +2042,7 @@ fn a_zstd_decoder_holds_no_more_than_its_bound() {
                 let mut decoder = StreamingDecoder::new(frame.as_slice()).unwrap();
                 std::io::copy(&mut decoder, &mut std::io::sink())
             });
-            let bound = zstd_decoder(history);
+            let bound = zstd_decoder(history, widen(frame.len()));
             #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
             {
                 eprintln!("{name}: {decoded:?}, peak {peak} B, bound {bound} B");
