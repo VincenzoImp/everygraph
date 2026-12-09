@@ -15,3 +15,4 @@ wave, and moves each line it takes into an issue.
 - A thrashing mapped run changes to the direct stream at a pass boundary, in place of the refusal of m3-30: only if the matrix records runs that the refusal stops and that the change would have finished (ADR 0035, "What would change our mind"); area engine (from m3-30).
 - The mutants of the macOS and Windows code of `everygraph-io` (94 of its survivors on Linux are code of other platforms), run on the hosted runners of those systems (the io mutant audit, PR #850).
 - Reserve before taking a lock, or release the GIL, where a caller holds its own lock across a root's `try_reserve`: ingest `dense.rs`, `collect.rs`, `rows.rs`, Python's `graph.rs` and `table.rs`, the CLI's stdout lock; only a delay of other threads, no deadlock (the audit of PR #882).
+- One `lock<T>(&Mutex<T>)` helper for everygraph-ingest instead of three copies (`ids/build/mod.rs`, `ids/dense.rs`, `build/rows.rs`) (the review of PR #897).
