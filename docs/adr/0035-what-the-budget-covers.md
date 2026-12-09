@@ -3,7 +3,7 @@
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D30, and the wording of promise 2 in DESIGN § 2 (where the guarantee is verified). Amends ADR 0031 (what the reserve's terms count, the guarantee per platform) and ADR 0011 (a thrashing run)
 - **Date:** 2026-12-08
-- **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget")
+- **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget"). The same day, by its slice of the index's term: a stream reads direct when its budget does not hold the stream that reads through the page cache, and what differs where direct reads are not possible (decision 7; Evidence, "A direct stream at its smallest budget")
 
 ## Context
 
@@ -198,6 +198,17 @@ terms and a margin, watched while a run goes, and verified on named systems.**
   of the time that the cells of the close's matrix ran (about 17,400 s), and streamed
   k-core another 29 % (`bench/results/matrix/20261208T150338Z-validation-close-linux-x86_64`).
   The tables are in `docs/FINDINGS.md`, "Memory and native I/O".
+- **A direct stream at its smallest budget** (exploratory; one run each, the host
+  loaded). PageRank, 2 iterations, on com-orkut (a file of 500,310,016 bytes) on 1
+  thread, alone in a control group whose limit is the budget, a private copy out of
+  the page cache: at 125,908,355 bytes it ran streamed and direct, with 32,344 bytes of
+  reclaimable slab against an index term of 44,639 (the file less its data part); at
+  125,908,354 it was refused and named 125,908,355
+  (`20261209T155533Z-stream-direct-smallest-linux-x86_64`). The sweep names the same
+  smallest budget planned under that limit and under one of 8 GiB. A file of 2 GiB
+  read cold left
+  2,664 bytes of slab after a direct read and 4,924,848 after a buffered read, against
+  4,936,745 in the term (the cold test of `everygraph-memtest`, `tests/cgroup.rs`).
 - **The monitor's readings come early.** On the tracer's Leiden case under 16 GiB the
   file refaults passed the file's size at 65.6 s and the kill came at 559.8 s
   (`f2-21-cgroup-monitor`, the replay of 2026-12-06; one run).
