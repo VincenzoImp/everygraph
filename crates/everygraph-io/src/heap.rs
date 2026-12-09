@@ -438,7 +438,7 @@ mod tests {
     /// lock another thread held at a fork stays held in the child, which waits for it
     /// forever, until an alarm ends it. The source of truth is how each child ends.
     #[test]
-    #[cfg_attr(miri, ignore = "Miri has no fork")]
+    #[cfg(not(miri))]
     fn a_child_of_a_fork_takes_every_lock_of_the_allocator() {
         use std::sync::atomic::AtomicBool;
 

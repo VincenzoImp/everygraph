@@ -238,6 +238,7 @@ impl Kept for Shelf {
 }
 
 /// The kept blocks locked: what a fork holds.
+#[cfg(all(unix, not(miri)))]
 pub(crate) fn lock_shelf() -> MutexGuard<'static, Vec<Block>> {
     SHELF.lock()
 }

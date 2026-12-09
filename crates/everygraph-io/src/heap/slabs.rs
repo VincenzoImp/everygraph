@@ -307,6 +307,7 @@ fn lock(shard: usize) -> MutexGuard<'static, State> {
 }
 
 /// Every shard locked, in order: what a fork holds.
+#[cfg(all(unix, not(miri)))]
 pub(super) fn lock_all() -> [MutexGuard<'static, State>; SHARDS] {
     std::array::from_fn(lock)
 }
