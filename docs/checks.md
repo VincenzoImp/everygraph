@@ -83,8 +83,11 @@ a job, and the line each job writes to `results.txt`. A job that finds nothing t
 run counts as not run.
 
 The queue keeps what only this host can do, so that a defect is seen within a day or a
-week of its merge, not at the milestone close. The coordinator queues at each tick what
-`plan/status.py` shows as due:
+week of its merge, not at the milestone close. The whole matrix, `tier release` and the
+close's jobs are queued at the end of a session; during one, only `sizes`, the oracle's
+seeded half and `matrix … --ops` for a merge, so that the agents keep the host's memory
+and cores. The coordinator queues what `plan/status.py` shows as due (it shows a job of
+the end of a session as "due at the session's end"):
 
 - Mutants run only at a milestone close (`CLAUDE.md` § 10, step 8), on the baseline and
   the closing commit. During the milestone each tier 2 review seeds the bugs that matter in

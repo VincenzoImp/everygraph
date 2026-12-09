@@ -159,10 +159,14 @@ fixed soon. So no check repeats one that already ran on the same code, nothing w
 a check that decides nothing, and development and fixes go on side by side. A red
 advisory check with a known cause tracked in an issue does not block a merge. After each
 merge, check the run on `dev`; if it is red, `main..dev` is the suspect list and the fix
-goes to the author of that lane at once, while other lanes keep merging. The speed is
-regulated, not fixed: each tick reads the open defects that `plan/status.py` counts (the
-reporter issues, the cadence jobs whose last result failed, until an `ok` run, and the
-open boxes of the issues labelled `correctness`). While they stay few and recent, go on;
+goes to the author of that lane at once, while other lanes keep merging. A red test,
+check or reporter issue has an owner at the tick it is seen: the lane that holds its crate
+gets it as the first item of its block, or a fix lane starts before any feature lane.
+`plan/status.py` prints `red now` with each item's owner, and `UNOWNED` otherwise. Only
+polish is deferred. The speed is regulated, not fixed: each tick reads the open defects
+that `plan/status.py` counts (the red checks: the reporter issues and the cadence jobs
+whose last result failed, until an `ok` run; and the bug boxes: the open boxes of the
+issues labelled `correctness`). While they stay few and recent, go on;
 when they grow, when one stays open more than a day (the screen says "fixes first"), or
 when the same kind comes back, new work waits and the fixes come first, and the check
 that would have caught it earlier moves forward in the pipeline.
@@ -195,8 +199,10 @@ the change to the open pull requests that implement it.
   and runs `changed` once. If more than one in three lanes that share a crate merge `dev`
   again twice, that crate goes back to one lane at a time. A lane that changes a crate's
   public items, moves or renames runs alone among its dependents.
-  At most about 6 agents compile at once (`CARGO_BUILD_JOBS=6`, `sccache` shared; keep
-  the CI caches working). Start long commands in the background; do not start agents
+- **The host.** At most 6 agents that compile, reviewers counted; 4 while a queue job holds
+  24G or more (`CARGO_BUILD_JOBS=6`, `sccache` shared; keep the CI caches working). The
+  limits of what runs at once (the queue's job, a 16G merge gate, the agents) add up
+  within `EVERYGRAPH_MEMORY`. Start long commands in the background; do not start agents
   only to fill a wait.
 - **The brief** is the role file (by path), the issue file and its number, the worktree,
   the model, the effort, the memory limit, and the gate runs it makes with their time.
@@ -250,7 +256,9 @@ cheaper:
    § 1 says it lives.
 2. Commit and push it. Unfinished work lives on its branch as a draft PR that says what
    is missing.
-3. Clean scratch space and merged worktrees; confirm no process of ours still runs.
+3. Clean scratch space and merged worktrees; confirm no process of ours still runs but
+   the long-run queue, with what `plan/status.py` shows "due at the session's end" queued
+   (`docs/checks.md`, "The long-run queue").
 4. Tell the owner, in Italian: what was finished (with evidence), what changed in the
    plan, what needs their hands.
 
@@ -258,12 +266,11 @@ cheaper:
 
 A milestone ends with its close issue, done as the steps below. Steps 3 to 6 are lanes
 (`docs/WORKER.md` § 7), each started with `tools/start.sh`. Steps 7 and 8 run in the one
-long-run queue, one job at a time, beside the lanes: the mutants of the baseline commit
-as soon as it exists (step 2); on the closing commit, the matrix first, then the crates'
-mutants. A second slot outside the queue only when the close plan writes it down with its
-memory limit, and the limits of all that runs at once (the queue's job, the second slot,
-a merge gate at 16G) add up within the host's memory (`EVERYGRAPH_MEMORY`). Prefer the
-queue. The times are those of the F1 close (2026-12-08: 30 pull requests in one day), as
+long-run queue, one job at a time, beside the lanes, queued at the end of a session
+(`docs/checks.md`, "The long-run queue"): the mutants of the baseline commit once it
+exists (step 2); on the closing commit, the matrix first, then the crates' mutants. A
+second slot outside the queue only when the close plan writes it down with its memory
+limit, within § 6's sum. Prefer the queue. The times are those of the F1 close (2026-12-08: 30 pull requests in one day), as
 a guide, not a target.
 
 1. **Retrospective** (Fable, high effort; 1 to 2 hours; no files). It judges the
@@ -275,7 +282,7 @@ a guide, not a target.
    lane that must not change the product keeps it equal. Before the lanes, fix every test
    or check that failed in the milestone without a defect: in F1, tests sensitive to the
    host's load caused 3 of the 8 red merge gates until lane D1 fixed them. Queue the full
-   mutant runs of core, io, format, ingest and engine on the baseline commit now (step 8).
+   mutant runs of core, io, format, ingest and engine on the baseline commit (step 8).
 3. **Lanes a, one per group of crates** (Opus medium or high, the coordinator's read;
    20 to 70 minutes from open to merge): moves, names, visibility and shared helpers, from
    the retrospective's plan and a reread of each module (can it be smaller, with fewer

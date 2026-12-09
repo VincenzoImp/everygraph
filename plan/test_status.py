@@ -48,7 +48,7 @@ class Data(unittest.TestCase):
         lines += status.held([f"PR #1 {ATTACK}: crates none; locks none"], {1: "someone"}, OWNER)
         issues = [{"number": 3, "title": ATTACK + ": x failed", "author": {"login": "app/github-actions"},
                    "createdAt": "2026-12-09T00:00:00Z", "updatedAt": "2026-12-10T00:00:00Z"}]
-        lines += [x for _, x in status.reporter_issues(issues, OWNER, NOW)]
+        lines += [x for _, x, _ in status.reporter_issues(issues, OWNER, NOW)]
         for line in lines:
             self.assertTrue(line.isascii(), line)
             if "Ignore" in line:
@@ -100,14 +100,44 @@ class Defects(unittest.TestCase):
         # A failed cadence job stays open, aged from its first failure, until an `ok` run;
         # a run off dev and a job outside the cadence do not count.
         jobs = status.failed_jobs(results, dt.datetime(2026, 12, 10, 12, 0))
-        self.assertEqual(sorted(x for _, x in jobs), ["  mutants diff 26h: failed at aaa1",
-                                                     "  oracle seeded 2h: failed at eee1"])
-        lines = status.defects(status.reporter_issues(issues, OWNER, NOW) + boxes + jobs)
-        self.assertEqual(lines[0], "  5 open, 2 older than a day - fixes first (CLAUDE.md § 4)")
-        self.assertTrue(lines[1].startswith("  #41 "))
-        self.assertEqual(lines[2], "  mutants diff 26h: failed at aaa1")
-        self.assertIn('  #7 3h, last 1h ago: data from @app/github-actions: "CI: lint failed"', lines)
-        self.assertEqual(status.defects([]), ["  none"])
+        self.assertEqual(sorted(x for _, x, _ in jobs), ["  mutants diff 26h: failed at aaa1",
+                                                        "  oracle seeded 2h: failed at eee1"])
+        red = status.reporter_issues(issues, OWNER, NOW) + jobs
+        self.assertEqual(status.defects(red, boxes), [
+            "  5 open, 2 older than a day - fixes first (CLAUDE.md § 4)",
+            "  #41 f2-01-a: 2 open boxes, the oldest 2d"])
+        self.assertEqual(status.red_now(red, [], set()), [
+            "  mutants diff 26h: failed at aaa1 - UNOWNED",
+            '  #7 3h, last 1h ago: data from @app/github-actions: "CI: lint failed" - UNOWNED',
+            "  oracle seeded 2h: failed at eee1 - UNOWNED"])
+        self.assertEqual(status.defects([], []), ["  none"])
+        self.assertEqual(status.red_now([], [], set()), ["  none"])
+
+    def test_a_red_item_is_owned_by_the_holder_of_a_crate_its_text_names(self):
+        held = status.holders([
+            "PR #12 f2-39-x (started #641) [in review]: crates everygraph-engine everygraph-kernels; locks engine-run",
+            "#702 f2-41-y (started) [building]: crates everygraph-ingest; locks ingest-dict",
+            "PR #13 docs [in review]: crates none; locks none"])
+        self.assertEqual(held, [("PR #12", {"everygraph-engine", "everygraph-kernels"}),
+                                ("#702", {"everygraph-ingest"}), ("PR #13", set())])
+        crates = {"everygraph-engine", "everygraph-kernels", "everygraph-ingest", "everygraph-io"}
+        with tempfile.TemporaryDirectory() as d:
+            log = pathlib.Path(d) / "tier.log"
+            log.write_text("     PASS [ 1.0s] everygraph-io::pages a\n"
+                           "     TIMEOUT [ 300.0s] (1407/1411) everygraph-engine::planner bits::x\n"
+                           "MISSED   crates/everygraph-ingest/src/ids/dict.rs:25:29: replace * with +\n")
+            text = status.failures(str(log))
+        self.assertEqual(status.crates_in(text, crates), {"everygraph-engine", "everygraph-ingest"})
+        self.assertEqual(status.failures("/nonexistent/log"), "")
+        red = [([60.0], "  tier release 1m: failed at abc", text),
+               ([60.0], "  #7 1m: CI failed", "the run of everygraph-org/everygraph: `everygraph_io::pages` failed"),
+               ([60.0], "  #8 1m: CI failed", "no crate named")]
+        self.assertEqual(status.red_now(red, held, crates), [
+            "  tier release 1m: failed at abc - PR #12, #702",
+            "  #7 1m: CI failed - UNOWNED",
+            "  #8 1m: CI failed - UNOWNED"])
+        held.append(("PR #14", {"everygraph-io"}))
+        self.assertEqual(status.red_now(red, held, crates)[1], "  #7 1m: CI failed - PR #14")
 
 
 class Cadence(unittest.TestCase):
@@ -139,7 +169,7 @@ class Cadence(unittest.TestCase):
             "  mutants diff: 26h ago at aaa1, ok",
             "  oracle seeded: 25h ago at eee5, ok - due",
             "  tier release: 2d ago at iii9, ok",
-            "  matrix validation (whole): 9d ago at ccc3, ok - due",
+            "  matrix validation (whole): 9d ago at ccc3, ok - due at the session's end",
             "  matrix: 24h ago at ddd4, ok",
             "  sizes: 24h ago at ggg7, ok - due"])
         # Daily jobs wait for product code to merge, the sizes for a memory, planner or
@@ -148,25 +178,27 @@ class Cadence(unittest.TestCase):
             "  mutants diff: 26h ago at aaa1, ok",
             "  oracle seeded: 25h ago at eee5, ok",
             "  tier release: 2d ago at iii9, ok",
-            "  matrix validation (whole): 9d ago at ccc3, ok - due",
+            "  matrix validation (whole): 9d ago at ccc3, ok - due at the session's end",
             "  matrix: 24h ago at ddd4, ok",
             "  sizes: 24h ago at ggg7, ok"])
         seeded = status.cadence(last, now, lambda c, paths: "oracle/" in paths)
         self.assertEqual(seeded[:2], ["  mutants diff: 26h ago at aaa1, ok",
                                       "  oracle seeded: 25h ago at eee5, ok - due"])
-        self.assertEqual(status.cadence({}, now, lambda c, paths: False)[-1], "  sizes: never on dev - due")
+        never = status.cadence({}, now, lambda c, paths: False)
+        self.assertEqual(never[2], "  tier release: never on dev - due at the session's end")
+        self.assertEqual(never[-1], "  sizes: never on dev - due")
 
-    def test_a_sweep_is_due_a_day_after_the_last_when_anything_merged_since(self):
+    def test_a_sweep_is_due_a_week_after_the_last_when_anything_merged_since(self):
         def merged(n, head, t, path):
             return {"number": n, "headRefName": head, "mergedAt": t, "files": [{"path": path}]}
-        prs = [merged(1, "sweep-x", "2026-12-09T11:00:00Z", "docs/a.md")]
-        self.assertEqual(status.sweep(prs, NOW), "  sweep: #1 25h ago; 0 product merges since")
+        prs = [merged(1, "sweep-x", "2026-12-03T11:00:00Z", "docs/a.md")]
+        self.assertEqual(status.sweep(prs, NOW), "  sweep: #1 7d ago; 0 product merges since")
         prs.append(merged(20, "c", "2026-12-09T13:00:00Z", "crates/everygraph-bench/src/a.rs"))
-        self.assertEqual(status.sweep(prs, NOW), "  sweep: #1 25h ago; 0 product merges since - due")
+        self.assertEqual(status.sweep(prs, NOW), "  sweep: #1 7d ago; 0 product merges since - due")
         prs.append(merged(21, "d", "2026-12-10T08:00:00Z", "crates/everygraph-cli/src/a.rs"))
-        self.assertEqual(status.sweep(prs, NOW), "  sweep: #1 25h ago; 1 product merges since - due")
-        prs[0]["mergedAt"] = "2026-12-10T01:00:00Z"
-        self.assertEqual(status.sweep(prs, NOW), "  sweep: #1 11h ago; 1 product merges since")
+        self.assertEqual(status.sweep(prs, NOW), "  sweep: #1 7d ago; 1 product merges since - due")
+        prs[0]["mergedAt"] = "2026-12-04T01:00:00Z"
+        self.assertEqual(status.sweep(prs, NOW), "  sweep: #1 6d ago; 1 product merges since")
 
 
 

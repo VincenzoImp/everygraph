@@ -63,8 +63,8 @@ principles at its top, "Clean code and honest numbers", and the rules of the are
 touches. Tools (the harness, `lab/`, scripts, the oracle's plumbing) may be rough; they
 are tidied when they get in the way.
 
-**Periodic sweep.** The coordinator starts a `sweeper` once a day, when anything merged
-since the last sweep (`plan/status.py` marks it due). It looks for what no check sees:
+**Periodic sweep.** The coordinator starts a `sweeper` once a week, when anything merged
+since the last sweep (`plan/status.py` marks it due), and at a milestone close. It looks for what no check sees:
 drift and contradictions between files, a rule said in two places, old material, dead
 files and code, stale issues and boxes, narrating comments in product code, and checks or
 workflows that are slow, flaky or no longer cover the code. It measures the process since
