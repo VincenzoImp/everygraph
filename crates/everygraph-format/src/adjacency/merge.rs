@@ -220,6 +220,10 @@ fn unions(
         if need > held.bytes() {
             held.try_resize(need).map_err(refused)?;
         }
+        if union.capacity() < most {
+            // The old buffer goes before the larger one comes: the reservation holds one.
+            union = Vec::new();
+        }
         union.clear();
         union.reserve_exact(most);
         let (mut p, mut q) = (0, 0);
