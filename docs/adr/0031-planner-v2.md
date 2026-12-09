@@ -273,13 +273,15 @@ documents, nothing run):
   or several: each counts its piece before it reads the room. The reserve's term for a
   thread holds it. A spill file sealed for reading keeps its count with its map, so the
   seal does not wait for the drive; a file that leaves `everygraph-io`, or is dropped
-  under its name, is written back first. A pipe, a FIFO, a socket or a device has no
-  page to write back, and its writes are not counted. With no limit, nothing is written
-  back and nothing waits. The room is one for the process, as the count is: the root
-  that last reserved or released sets it. The command line and the Python module have
-  one root a process, so the room is that root's; a root that is dropped leaves its
-  room to the next, which then writes back before its own first reservation sets the
-  room again (speed only: the bound holds).
+  under its name, is written back first. A pipe, a FIFO, a socket or a character device
+  has no page to write back, and its writes are not counted; a block device's are. With
+  no limit, nothing is written back and nothing waits. The room is one for the process,
+  as the count is: the root that last reserved or released told it. A root tells its
+  room at its first reservation; until then the room is the one told last, by a root
+  that may be gone, and when that room was larger or unbounded the new root's writes
+  are not held to its own room. The command line and the Python module make their one
+  root with `process_ledger`, which reserves the process's part of the reserve at once,
+  before any write; telling the room when a root is made is a change to `Budget`.
 - **The guarantee, per platform.** ADR 0035 says on which systems each line is
   verified and what holds on the others; the table is in `docs/ux-contract.md` P-21.
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the

@@ -28,9 +28,12 @@ use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use everygraph_core::{Budget, ByteSink, ByteSource as _, Memory, MemoryKind, NodeArray, widen};
-use everygraph_io::{FileSink, LARGE_BLOCK, PAGES, ScratchFile, WRITE_PIECE, unsynced};
+use everygraph_io::{
+    AppendSink, FileSink, LARGE_BLOCK, MmapSource, PAGES, ScratchFile, WRITE_PIECE, unsynced,
+};
 
 const THREADS: usize = 4;
 const MIB: u64 = 1 << 20;
@@ -223,6 +226,47 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     assert_eq!(unclean(&named), 0, "and holds no dirty page");
     drop(sealed);
     assert_eq!(std::fs::read(&named).expect("the file").len(), 1 << 20);
+
+    // A sink's claim goes when the sink ends, in its thread, also while another thread
+    // writes its file back: the path is free at once for the next sink or map. Three
+    // threads write spill files past the room meanwhile, and write the largest back.
+    let stop = AtomicBool::new(false);
+    let refused = std::thread::scope(|s| {
+        for t in 0..3 {
+            let (dir, stop) = (&dir, &stop);
+            s.spawn(move || {
+                for i in 0.. {
+                    if stop.load(Relaxed) {
+                        break;
+                    }
+                    let mut spill = unlinked(dir, &format!("busy-{t}-{i}"));
+                    let _ = spill.write_all(&vec![b'b'; 3 << 20]);
+                }
+            });
+        }
+        let path = dir.join("reopened");
+        let piece = vec![b'r'; 2 << 20];
+        let mut refused = Vec::new();
+        for round in 0..400 {
+            let again = match round % 3 {
+                0 => FileSink::create(&path)
+                    .and_then(|mut sink| sink.write_at(0, &piece).map_err(std::io::Error::other))
+                    .and_then(|()| FileSink::open(&path).map(drop)),
+                1 => AppendSink::create(&path)
+                    .and_then(|mut sink| sink.write_all(&piece))
+                    .and_then(|()| AppendSink::create(&path).map(drop)),
+                _ => AppendSink::create(&path)
+                    .and_then(|mut sink| sink.write_all(&piece))
+                    .and_then(|()| MmapSource::open(&path).map(drop)),
+            };
+            if let Err(e) = again {
+                refused.push(format!("round {round}: {e}"));
+            }
+        }
+        stop.store(true, Relaxed);
+        refused
+    });
+    assert!(refused.is_empty(), "{} refused: {refused:?}", refused.len());
 
     // One large write in place, then a reservation that leaves less room: what is not
     // on the drive is written back before the reservation returns.
