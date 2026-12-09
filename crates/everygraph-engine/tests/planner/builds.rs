@@ -1025,17 +1025,38 @@ fn decided_at_its_cut(case: &Case, (between, above): (u64, u64)) -> Result<(), T
     Ok(())
 }
 
-proptest! {
-    #![proptest_config(everygraph_oracle::strategies::config(tier().pick(8, 24, 240)))]
+/// [`decided_at_its_cut`] on random inputs ([`inputs`]), in four runs at once: a case
+/// builds its graph about ten times, and a case of a million rows takes seconds for each.
+#[test]
+fn a_build_is_decided_at_its_cut_with_the_exact_smallest_budget() {
+    use proptest::test_runner::{Config, TestRunner};
 
-    /// [`decided_at_its_cut`] on random inputs ([`inputs`]).
-    #[test]
-    fn a_build_is_decided_at_its_cut_with_the_exact_smallest_budget(
-        case in inputs(),
-        (between, above) in (0_u64..1_000, 0_u64..(4 << 20)),
-    ) {
-        decided_at_its_cut(&case, (between, above))?;
-    }
+    const AT_ONCE: u32 = 4;
+    let config = Config {
+        source_file: Some(file!()),
+        ..everygraph_oracle::strategies::config(tier().pick(8, 24, 240) / AT_ONCE)
+    };
+    let budgets = (0_u64..1_000, 0_u64..(4 << 20));
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..AT_ONCE)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut runner = TestRunner::new(config.clone());
+                    let run = runner.run(&(inputs(), budgets.clone()), |(case, budgets)| {
+                        decided_at_its_cut(&case, budgets)
+                    });
+                    if let Err(failed) = run {
+                        panic!("{failed}\n{runner}");
+                    }
+                })
+            })
+            .collect();
+        for run in runs {
+            if let Err(panic) = run.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    });
 }
 
 /// [`decided_at_its_cut`] on the inputs that failed it once: text identifiers on 5 threads
