@@ -615,8 +615,8 @@ fn the_plan_document_says_where_each_choice_came_from() {
         assert!(plan.projection().is_some());
         assert_eq!(json(&plan.to_json())["regime"]["working_bytes"], file(s));
     }
-    // A holder of no bound with no checkpoint to count it at: the plan runs, and its
-    // peak is what it counts.
+    // A holder that takes what the budget leaves, with no checkpoint: the plan runs, and
+    // its peak is what it counts, below what the run can reach.
     let plan = planner::plan(
         &strong(),
         &held.graph(),
@@ -624,7 +624,8 @@ fn the_plan_document_says_where_each_choice_came_from() {
         &request(PLENTY, Force::default()),
     );
     let plan = plan.unwrap();
-    assert!(plan.unbounded().is_some() && plan.call().entry().checkpoint.is_none());
+    assert!(plan.high_bytes() > Some(plan.peak_bytes()));
+    assert!(plan.call().entry().checkpoint.is_none());
     assert_eq!(plan.band(), planner::Band::Run);
     let peak = &json(&plan.to_json())["estimate"]["peak_memory_bytes"];
     assert_eq!(peak["value"], plan.peak_bytes());

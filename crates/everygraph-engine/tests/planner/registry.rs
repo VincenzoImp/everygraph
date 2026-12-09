@@ -47,8 +47,8 @@ mod toy {
         })
     });
 
-    /// The toy, stable, with state of no bound: refused.
-    pub(super) static UNBOUNDED: Entry = Entry::new(
+    /// The toy, with state of no bound.
+    const NO_BOUND: Entry = Entry::new(
         "unbounded",
         Category::Structure,
         "the toy, with state of no bound",
@@ -62,8 +62,13 @@ mod toy {
             ..work_of(1)
         },
         &Toy,
-    )
-    .sheet(Capabilities::STABLE);
+    );
+
+    /// The toy, stable, with state of no bound: refused.
+    pub(super) static UNBOUNDED: Entry = NO_BOUND.sheet(Capabilities::STABLE);
+
+    /// The toy, experimental, with state of no bound.
+    pub(super) static LOOSE: Entry = NO_BOUND;
 
     /// The toy with an elastic holder: 4 bytes a node at least, 40 in memory at most,
     /// 400 on scratch at most.
@@ -286,25 +291,18 @@ fn holders_plan_as_their_range_says() {
         tight.peak_bytes()
     );
     // Without a bound, a holder has no most, and the run may take the whole budget.
-    let d = directed(40, 160, 3).graph();
-    let p = planner::plan(
-        &strong(),
-        &d,
-        &machine(),
-        &request(1 << 30, Force::default()),
-    )
-    .unwrap();
+    let p = plan(&toy::LOOSE, 1 << 30);
     assert!(!p.bounded() && p.fits());
     assert_eq!(p.high_bytes(), None);
     let doc = json(&p.to_json());
-    let pairs: Vec<&Value> = doc["holders"]
+    let anything: Vec<&Value> = doc["holders"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|h| h["name"] == "pairs found")
+        .filter(|h| h["name"] == "anything")
         .collect();
-    assert_eq!(pairs.len(), 1, "{doc}");
-    assert_eq!(pairs[0]["most_bytes"], Value::Null);
+    assert_eq!(anything.len(), 1, "{doc}");
+    assert_eq!(anything[0]["most_bytes"], Value::Null);
     assert_eq!(doc["estimate"]["peak_memory_bytes"]["high"], 1_u64 << 30);
 }
 
@@ -355,7 +353,7 @@ fn the_peak_is_the_largest_stage() {
     };
     let p = at(&g, &strong(), 1 << 30);
     assert_eq!(p.stages()[0].name, "opening");
-    assert!(!p.bounded() && p.fits());
+    assert!(p.bounded() && p.fits());
     let kept = GraphFacts {
         kept: true,
         ..d.graph()
