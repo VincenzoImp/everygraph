@@ -543,10 +543,11 @@ fn a_writer_killed_at_any_moment_leaves_a_valid_file_with_every_acknowledged_com
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// A sink releases its claim before its file closes: the inode of a file without a name
-/// is free once the file closes, and the system gives it to the next file, which a sink
-/// of this process must then be able to hold. Threads end sinks of unlinked files while
-/// others create files in the same directory.
+/// A sink releases its claim before its file closes, and a map before it is unmapped:
+/// the inode of a file without a name is free once the last of them goes, and the system
+/// gives it to the next file, which a sink of this process must then be able to hold.
+/// Threads end sinks and whole-file maps of unlinked files while others create files in
+/// the same directory.
 #[cfg(unix)]
 #[test]
 fn a_freed_inode_is_never_held_by_the_claim_of_a_sink_that_ended() {
@@ -557,16 +558,25 @@ fn a_freed_inode_is_never_held_by_the_claim_of_a_sink_that_ended() {
             s.spawn(move || {
                 for i in 0..20_000 {
                     let path = dir.join(format!("{t}-{i}"));
-                    if t % 2 == 0 {
-                        let mut sink = everygraph_io::AppendSink::create(&path).unwrap();
-                        sink.write_all(b"x").unwrap();
-                        fs::remove_file(&path).unwrap();
-                        drop(sink);
-                    } else {
-                        let sink = FileSink::create(&path)
-                            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                        fs::remove_file(&path).unwrap();
-                        drop(sink);
+                    match t % 3 {
+                        0 => {
+                            let mut sink = everygraph_io::AppendSink::create(&path).unwrap();
+                            sink.write_all(b"x").unwrap();
+                            fs::remove_file(&path).unwrap();
+                            drop(sink);
+                        }
+                        1 => {
+                            let sink = FileSink::create(&path)
+                                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                            fs::remove_file(&path).unwrap();
+                            drop(sink);
+                        }
+                        _ => {
+                            fs::write(&path, b"x").unwrap();
+                            let map = MmapSource::open(&path).unwrap();
+                            fs::remove_file(&path).unwrap();
+                            drop(map);
+                        }
                     }
                 }
             });
