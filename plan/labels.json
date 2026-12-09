@@ -33,6 +33,6 @@
  {"name": "size:L", "color": "ededed", "description": "Two lanes or more: pull requests on the crates of several lanes"},
  {"name": "size:XL", "color": "ededed", "description": "More than its milestone's lanes can carry: split before starting"},
  {"name": "lab-evidence", "color": "5ebeff", "description": "Design backed by a `lab/` measurement"},
- {"name": "correctness", "color": "b60205", "description": "Holds a correctness finding: plan/next.py lists it first, and a release waits for it"},
+ {"name": "correctness", "color": "b60205", "description": "Holds a bug box (a wrong result, a broken guarantee, a red check): plan/next.py lists it first, and a release waits for it"},
  {"name": "later", "color": "cfd3d7", "description": "Frozen until its milestone's close writes the next wave"}
 ]

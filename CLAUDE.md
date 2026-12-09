@@ -69,10 +69,16 @@ the work in `plan/issues/*.md` (published with `plan/publish.py`).
 
 ## 2. Unit of work
 
-- Nothing outside the plan gets built. A finding becomes a box on an open issue of its
-  area, a line in the area's hardening issue of the milestone, or a line in
-  `plan/LATER.md`; a correctness finding is always a box or an issue a release waits for.
-- An issue that holds a correctness finding carries the label `correctness`:
+- Nothing outside the plan gets built, and a finding is classed when it is filed. A bug (a
+  wrong result, a broken guarantee, a red test or check) is a box of the issue it
+  concerns, or of its lane's findings issue: the lane that holds its crate fixes it in
+  the same pull request, or the next lane on that crate before any feature box. A finding
+  that the milestone's exit needs is a box of the findings issue of the lane that holds
+  its crate (`<milestone>-7x-<lane>-findings`, one per lane of `docs/ROADMAP.md`). Polish
+  (test power, comments, a speed idea) is a line of `plan/LATER.md`. An issue under review
+  gets no new box but a must-fix of its own pull request, so that it closes when its own
+  boxes are met.
+- An issue that holds a bug box carries the label `correctness`, and no other issue does:
   `plan/next.py` lists it first in its milestone, before P0 → P2.
 - An issue file's name is a stable identifier: not removed or renamed while anything
   cites it. Its front matter carries one `type:`, `area:`, priority, and (except an epic)
