@@ -662,7 +662,9 @@ struct Decoded {
 }
 
 /// [`frame_end`], and what the blocks walked decode to: a raw or RLE block its size, a
-/// compressed block at least its literals and at most [`MAX_BLOCK`]. Gives up with
+/// compressed block at least its literals and at most twice [`MAX_BLOCK`] (`ruzstd`
+/// 0.9.1 checks a block's size after each sequence, not after the literals that follow
+/// the last one). Gives up with
 /// [`Frame::Larger`] too once what the blocks walked decode to is `enough`.
 fn walk_frame(
     source: &impl ByteSource,
@@ -713,7 +715,7 @@ fn walk_frame(
             size
         };
         decoded.least += literals;
-        decoded.most += if kind == 2 { MAX_BLOCK } else { size };
+        decoded.most += if kind == 2 { 2 * MAX_BLOCK } else { size };
         pos += 3 + match kind {
             1 => 1,
             3 => {
