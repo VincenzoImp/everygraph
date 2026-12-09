@@ -22,7 +22,7 @@ use std::alloc::Layout;
 use std::fs::File;
 use std::ops::Range;
 use std::os::fd::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use everygraph_core::{AccessHint, ByteSource, ReadModes};
 use everygraph_io::{FileRange, FileSource, MmapSource, memory_backed};
@@ -39,14 +39,36 @@ fn major_faults() -> u64 {
     fields.nth(9).unwrap().parse().unwrap()
 }
 
-/// Drops the file's pages from the page cache. No map of it may be live.
+/// Drops the file's pages from the page cache and checks that none is left. No map of it
+/// may be live. A drop skips a page still under read (an earlier `WillNeed` returns
+/// before its read ends) or held by another CPU's batch; reading the file waits for every
+/// read in flight, so a later drop takes those pages.
 fn evict(path: &Path) {
     let file = File::open(path).unwrap();
     file.sync_all().unwrap();
-    // SAFETY: `posix_fadvise` takes the descriptor of `file`, open for the whole call,
-    // and integers; it touches no memory of ours.
-    let status = unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
-    assert_eq!(status, 0);
+    let len = file.metadata().unwrap().len();
+    for _ in 0..8 {
+        // SAFETY: `posix_fadvise` takes the descriptor of `file`, open for the whole
+        // call, and integers; it touches no memory of ours.
+        let status =
+            unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        assert_eq!(status, 0);
+        let left = FileRange::new(&file, 0..len)
+            .unwrap()
+            .cached_bytes()
+            .unwrap();
+        if left == 0 {
+            return;
+        }
+        std::io::copy(&mut File::open(path).unwrap(), &mut std::io::sink()).unwrap();
+    }
+    panic!("{} stays in the page cache", path.display());
+}
+
+/// A directory of this process alone: worktrees share the target directory, and another
+/// run of the same test would touch the page cache of its file.
+fn private(name: &str) -> PathBuf {
+    scratch::scratch(&format!("{name}-{}", std::process::id()))
 }
 
 fn byte(at: usize) -> u8 {
@@ -56,7 +78,7 @@ fn byte(at: usize) -> u8 {
 #[test]
 #[expect(clippy::print_stderr, reason = "a skipped test says why")]
 fn a_copy_out_of_a_cold_map_reads_ahead() {
-    let dir = scratch::scratch("read-ahead");
+    let dir = private("read-ahead");
     if memory_backed(&dir) {
         eprintln!("skipped: {} keeps its files in memory", dir.display());
         return;
@@ -110,18 +132,21 @@ fn a_copy_out_of_a_cold_map_reads_ahead() {
         copied <= 2 * forward + reads,
         "{copied} major faults to copy {FILE} bytes, against {forward} to walk them"
     );
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Advice reaches the page cache for the range it names, and only that range, on a file
-/// read through the cache or mapped: `WillNeed` reads the range in, and an empty range
-/// nothing; under `Random` a read or a touch of a map reads in its page alone; under
+/// Advice reaches the page cache for the range it names, on a file read through the cache
+/// or mapped, each step from a file with no page cached. `WillNeed` reads the range in,
+/// forward from its start (`posix_fadvise(2)`, `madvise(2)`), and an empty range nothing.
+/// Under `Random` a read or a touch of a map reads in its page without read-ahead. Under
 /// `Sequential` a touch of a map reads on from its page, none before it. A direct source
 /// takes no advice. The source of truth is the kernel's page cache (`cachestat` or
-/// `mincore`, through `FileRange::cached_bytes`).
+/// `mincore`, through `FileRange::cached_bytes`). The bounds leave the kernel room to
+/// round a read to its folios, never to read ahead.
 #[test]
 #[expect(clippy::print_stderr, reason = "a skipped test says why")]
 fn advice_reaches_the_page_cache_for_the_range_it_names() {
-    let dir = scratch::scratch("advice");
+    let dir = private("advice");
     if memory_backed(&dir) {
         eprintln!("skipped: {} keeps its files in memory", dir.display());
         return;
@@ -157,7 +182,9 @@ fn advice_reaches_the_page_cache_for_the_range_it_names() {
         assert_eq!(cached(0..FILE), 0, "{name}: an empty range");
         advised(&*source, named.clone(), AccessHint::WillNeed);
         assert_eq!(cached(named.clone()), 4 * PAGE as u64, "{name}: the range");
-        assert_eq!(cached(0..FILE), 4 * PAGE as u64, "{name}: only the range");
+        assert_eq!(cached(0..at), 0, "{name}: nothing before the range");
+        // `at` starts a 2 MiB folio, the largest the page cache holds.
+        assert!(cached(0..FILE) <= 2 * READ as u64, "{name}: near the range");
         drop(source);
 
         evict(&path);
@@ -168,7 +195,14 @@ fn advice_reaches_the_page_cache_for_the_range_it_names() {
             Some(bytes) => assert_eq!(std::hint::black_box(bytes[0]), byte(0)),
             None => source.read_at(0, &mut [0; PAGE]).unwrap(),
         }
-        assert_eq!(cached(0..FILE), PAGE as u64, "{name}: one page at random");
+        // Without the advice, the kernel reads at least 4 pages for this first read
+        // under its default 128 KiB window (`get_init_ra_size` in mm/readahead.c), and
+        // around the page for a fault.
+        let random = cached(0..FILE);
+        assert!(
+            (PAGE as u64..4 * PAGE as u64).contains(&random),
+            "{name}: one page at random, {random} bytes cached"
+        );
         drop(source);
     }
     // Sequential on a map: the read-ahead starts at the page touched; without the advice,
