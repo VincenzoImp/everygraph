@@ -5,7 +5,7 @@ labels: type:feature, area:foundations, P0, risk:medium, size:M
 ---
 **Goal.** The job "no-OOM, nightly sizes" is green on `main`: each failure is fixed, or is a known exception that names its open issue.
 
-**Moved to F2 on 2026-12-08** (`plan/f1-close-plan.md` § D): the command line's `untracked_peak_bytes` to {{#f2-21-cgroup-monitor}}; this issue holds no open box.
+**Moved to F2 on 2026-12-08** (`87465c446a1a:plan/f1-close-plan.md` § D): the command line's `untracked_peak_bytes` to {{#f2-21-cgroup-monitor}}; this issue holds no open box.
 
 **Context.** PR #606 removed the kills and gave the cgroup matrix its tracked exceptions. Two other tests of the job still fail (dispatch run 47552707595 on the branch of PR #639, which held `main` up to about 18:00 UTC of 2026-12-05; the same in run 47551025027 and in a local run of PR #652):
 - `a_long_search_finds_no_graph_where_untracked_heap_grows`: the dictionary 34.7 B per node ({{#f2-12-dictionary-untracked-heap}}), hops/mapped 1.4 B per node, leiden/streamed 2.4 B per node, bfs/streamed 1.06, wcc/streamed 1.03, against the suite's limit of 1.0 B per node.

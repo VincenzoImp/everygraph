@@ -13,7 +13,7 @@ container spec (PR #170)** needs no change: § 3 A explains why.
 
 ## 1. Scope and reading log
 
-PDFs are in `/home/tux/graphlab/papers/approx-rust/`, and the text versions in `txt/`
+PDFs are in `$EVERYGRAPH_LIBRARY/approx-rust/`, and the text versions in `txt/`
 (`*.txt` keeps the layout, `*.raw.txt` is in reading order). Read levels:
 - **full**: method and evaluation read end to end;
 - **method + eval (sections)**: the algorithm and the evaluation sections, the proofs skipped;

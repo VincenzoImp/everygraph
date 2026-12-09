@@ -1,6 +1,6 @@
 # State of the art: graphs that change (dynamic storage, snapshots, incremental kernels, stable maps)
 
-Literature review, 2026-11-25/26 (Opus; papers read from `/home/tux/graphlab/papers/dynamic/`). Nothing was built,
+Literature review, 2026-11-25/26 (Opus; papers read from `$EVERYGRAPH_LIBRARY/dynamic/`). Nothing was built,
 measured or loaded; every number below is a paper's, on that paper's machine, and is not
 comparable to ours as-is. Our side read: DESIGN § 2–5, `design/DECISIONS.md`, FINDINGS
 (temporal, properties, B1), `docs/spec/eg-adjacency.md`, `docs/spec/graph-semantics.md`,
@@ -117,7 +117,7 @@ Read levels: **full** = method and evaluation read; **partial** = named sections
 full by a helper agent briefed with our questions, its summary checked against the text
 for the numbers quoted here.
 
-PDF paths are relative to `/home/tux/graphlab/papers/dynamic/`; text in `txt/`.
+PDF paths are relative to `$EVERYGRAPH_LIBRARY/dynamic/`; text in `txt/`.
 
 | Work | Venue, year | Verified link | Read | PDF |
 |---|---|---|---|---|

@@ -6,8 +6,8 @@
 set -u
 bench=$1; out=$2; rounds=${3:-3}
 here=$(cd "$(dirname "$0")" && pwd)
-data=/home/tux/graphlab/data/csr/friendster
-store=/home/tux/projects/everygraph/bench/work/stores/friendster
+data=$EVERYGRAPH_DATA/csr/friendster
+store=bench/work/stores/friendster
 common="run --graph $data --store $store --kernel pr32 --iters 10 --threads 16 --reps 1"
 mkdir -p "$out"
 declare -A limit=([ram]=20G [buf2g]=2G [dir2g]=2G [dir4g]=4G [dir8g]=8G [warm20g]=20G)

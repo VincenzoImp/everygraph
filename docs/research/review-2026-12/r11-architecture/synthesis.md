@@ -33,7 +33,7 @@ Labels, as CLAUDE.md § 3 asks:
   - `everygraph-io/src/file.rs` (header and open modes);
   - `everygraph-cli/src/run.rs` (lines 355–400);
   - `everygraph-py/src/kernels.rs` (lines 1–80).
-- the audit of 2026-11-27 (`/home/tux/graphlab/review-2026-12/engine.txt`,
+- the audit of 2026-11-27 (`$EVERYGRAPH_LIBRARY/review-2026-12/engine.txt`,
   `q8-history.txt`), checked against the code where this note relies on it.
 
 **Result files:**

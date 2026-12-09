@@ -17,7 +17,7 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- F1 is in its close (#429). Every lane of `plan/f1-close-plan.md` § E is merged, and
+- F1 is in its close (#429). Every lane of `87465c446a1a:plan/f1-close-plan.md` § E is merged, and
   after it:
   - the friendster OOM fix (#846, the reserve counts the page cache's index);
   - ADR 0035 with the memory work of F2 reshaped (#849);

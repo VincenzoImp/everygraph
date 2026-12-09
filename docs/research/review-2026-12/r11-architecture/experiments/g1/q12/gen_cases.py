@@ -2,7 +2,7 @@
 Usage: gen_cases.py GRAPH CSR STORE TIGHT_PR TIGHT_CC CACHE_LIMIT > cases.txt"""
 import sys
 g, csr, store, tight_pr, tight_cc, cache = sys.argv[1:]
-B = '/home/tux/graphlab/scratch/g1/bin/edge_map_bench'
+B = '$EVERYGRAPH_SCRATCH/g1/bin/edge_map_bench'
 data = f'{store}/adjacency.data'
 kern = {'pr': '--kernel pr32 --iters 2 --reps 1', 'cc': '--kernel cc --reps 2'}
 tight = {'pr': tight_pr, 'cc': tight_cc}

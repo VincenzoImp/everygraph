@@ -1,7 +1,7 @@
 # State of the art: human factors — accessibility, API usability, privacy of shared maps, graphs for LLM agents
 
 Second research wave, 2026-11-25. Written by a research subagent and recorded by the
-coordinator. PDFs in `/home/tux/graphlab/papers/human-factors/` (text in `txt/`). Nothing was
+coordinator. PDFs in `$EVERYGRAPH_LIBRARY/human-factors/` (text in `txt/`). Nothing was
 built or run.
 
 **Gaps in the reading.** The web-search budget ran out late in the work. Several key papers sit

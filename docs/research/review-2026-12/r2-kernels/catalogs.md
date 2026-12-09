@@ -2,8 +2,8 @@
 
 Read on 2026-11-30 by a reader agent of this area (Opus, medium) from each library's
 current documentation and from shallow clones under
-`/home/tux/graphlab/scratch/competitors/`. It replaces the from-memory columns of
-`/home/tux/graphlab/review-2026-12/algorithms.txt` § 3. Spot-checked by the area
+`$EVERYGRAPH_SCRATCH/competitors/`. It replaces the from-memory columns of
+`$EVERYGRAPH_LIBRARY/review-2026-12/algorithms.txt` § 3. Spot-checked by the area
 author: GBBS `benchmarks/` listing (no k-truss; `SSBetweenessCentrality` is single
 source), LAGraph `src/algorithm/` listing, NetworKit `include/networkit/` modules, Icebug
 `Graph = ReferenceGraph`. The other cells rest on the reader's report.

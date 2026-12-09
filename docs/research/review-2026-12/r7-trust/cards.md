@@ -14,7 +14,7 @@ venue: ICPE '17 (8th ACM/SPEC International Conference on Performance Engineerin
 doi: 10.1145/3030207.3030229
 record: crossref:10.1145/3030207.3030229 (s2:71662b0b173e160f4f994461552b65a3eace2f83)
 fulltext: local copy from the earlier review (sota-measurement.md row 4); ACM PDF: https://dl.acm.org/doi/pdf/10.1145/3030207.3030229 (not fetched by script)
-local: /home/tux/graphlab/papers/measurement/2017-abedi-rmit.pdf sha256:3c0bae161d5d48d0705cc4ffad04cb41d33d245646324d14bda2d85c10a94182
+local: $EVERYGRAPH_LIBRARY/measurement/2017-abedi-rmit.pdf sha256:3c0bae161d5d48d0705cc4ffad04cb41d33d245646324d14bda2d85c10a94182
 read: full
 read_parts: [§1-5 (short paper), Table 2-3, Fig. 1, 3-7]
 retrieved: 2026-11-30
@@ -82,7 +82,7 @@ venue: ACM Transactions on Mathematical Software 46(3), article 22, 1–49
 doi: 10.1145/3389360
 record: openalex:W3041643290
 fulltext: people.eecs.berkeley.edu/~demmel/ma221_Fall23/J115_… (author copy, per earlier review)
-local: /home/tux/graphlab/papers/numerics/2020-ahrens-efficient-reproducible-sum-toms.pdf sha256:e4d3de5d7fa6b26cfb2c750123965162683d9a81825ea2e4963fa03c910ff174
+local: $EVERYGRAPH_LIBRARY/numerics/2020-ahrens-efficient-reproducible-sum-toms.pdf sha256:e4d3de5d7fa6b26cfb2c750123965162683d9a81825ea2e4963fa03c910ff174
 read: full
 read_parts: [§1–2, §3 (definitions; proofs skimmed), §4.1–4.3, §5.5–5.8 with the op counts, §6.1.1 (statement; proofs §6.1.2 skimmed), §6.2 Table 2, §7, App. A.1–A.2]
 retrieved: 2026-11-30
@@ -158,7 +158,7 @@ venue: IEEE 28th International Parallel and Distributed Processing Symposium (IP
 doi: 10.1109/IPDPS.2014.127
 record: openalex:W2132161525
 fulltext: htor.inf.ethz.ch/sec/bitrep-ipdps.pdf (author copy, per earlier review)
-local: /home/tux/graphlab/papers/numerics/2014-arteaga-bit-reproducible-portable.pdf sha256:ec2482faffe9513ae214b046caa9831484238fc4ea7c3f6f05fb00d7558a2410
+local: $EVERYGRAPH_LIBRARY/numerics/2014-arteaga-bit-reproducible-portable.pdf sha256:ec2482faffe9513ae214b046caa9831484238fc4ea7c3f6f05fb00d7558a2410
 read: full
 read_parts: [§I–VI, Fig. 1–2, Fig. 7–8]
 retrieved: 2026-11-30
@@ -230,7 +230,7 @@ doi: 10.1145/3597503.3639076
 arxiv: 2306.00355
 record: arxiv:2306.00355 (v3); s2 match by title
 fulltext: https://arxiv.org/pdf/2306.00355
-local: /home/tux/graphlab/papers/r7-trust/2024-ba-cert.pdf sha256:74371600f77190fe00077f95b450ce81e729bd6d2f56b8c2eecb085bce204f4d
+local: $EVERYGRAPH_LIBRARY/r7-trust/2024-ba-cert.pdf sha256:74371600f77190fe00077f95b450ce81e729bd6d2f56b8c2eecb085bce204f4d
 read: full
 read_parts: [abstract, §1–2 (motivational study, Table 1), §3 (rules, Table 2), §4 Q1–Q4 (Tables 3–5), §5–6]
 retrieved: 2026-11-30
@@ -305,7 +305,7 @@ venue: SIGMOD 2024 (PACMMOD 2(3), art. 188, pp. 1-26)
 doi: 10.1145/3654991
 record: crossref:10.1145/3654991
 fulltext: https://bajinsheng.github.io/assets/pdf/dqp_sigmod24.pdf (author's page, linked from manuelrigger.at/publications; CC BY-NC 4.0)
-local: /home/tux/graphlab/papers/r7-trust/2024-ba-dqp.pdf sha256:019cc44834c54a603ff9abfdd26722f30f6846d7e9e89e20a2692e1b63864313
+local: $EVERYGRAPH_LIBRARY/r7-trust/2024-ba-dqp.pdf sha256:019cc44834c54a603ff9abfdd26722f30f6846d7e9e89e20a2692e1b63864313
 read: partial
 read_parts: [abstract, §1, §2-3 (study of TQS bug reports, Table 1)]
 retrieved: 2026-11-30
@@ -369,7 +369,7 @@ venue: ISSTA 2026 (PACMSE 3(ISSTA), art. ISSTA013, pp. 293-315)
 doi: 10.1145/3832104
 record: crossref:10.1145/3832104 (arxiv:2508.16307v2)
 fulltext: https://arxiv.org/pdf/2508.16307
-local: /home/tux/graphlab/papers/r7-trust/2025-ba-metamorphic-coverage.pdf sha256:75bd5c1399aff5c9a409696d570a22361383d7954c394a36ef2ba5a0e8d675ff
+local: $EVERYGRAPH_LIBRARY/r7-trust/2025-ba-metamorphic-coverage.pdf sha256:75bd5c1399aff5c9a409696d570a22361383d7954c394a36ef2ba5a0e8d675ff
 read: partial
 read_parts: [abstract, §1, §4 definition (from §1 example), evaluation Q1 (Fig. 2, Table 3), Q2 head, Q4 (guidance, Fig. 3), threats]
 retrieved: 2026-11-30
@@ -442,7 +442,7 @@ venue: SOSP 2021
 doi: 10.1145/3477132.3483570
 record: crossref:10.1145/3477132.3483570
 fulltext: https://gts3.org/assets/papers/2021/bae:rudra.pdf
-local: /home/tux/graphlab/papers/r7-trust/2021-bae-rudra.pdf sha256:7266dceb00b48870e5ab8585e3d89939e7fa549c52496f17c3cf1435f6319ebe
+local: $EVERYGRAPH_LIBRARY/r7-trust/2021-bae-rudra.pdf sha256:7266dceb00b48870e5ab8585e3d89939e7fa549c52496f17c3cf1435f6319ebe
 read: partial
 read_parts: [abstract, §1, §3 (three bug patterns: panic safety, higher-order invariant, Send/Sync variance), §6.2 (comparison with fuzzing and Miri)]
 retrieved: 2026-11-30
@@ -504,7 +504,7 @@ venue: Proceedings of the ACM on Programming Languages 1 (OOPSLA), article 52, p
 doi: 10.1145/3133876
 record: crossref:10.1145/3133876 (arxiv:1602.00602, v6)
 fulltext: https://arxiv.org/abs/1602.00602 (local copy is the arXiv draft dated October 2017)
-local: /home/tux/graphlab/papers/measurement/2017-barrett-vm-warmup.pdf sha256:e26ae78a4f31f4f499020a08b2edeab615b5447b6eacadab4893c3aca72f5336
+local: $EVERYGRAPH_LIBRARY/measurement/2017-barrett-vm-warmup.pdf sha256:e26ae78a4f31f4f499020a08b2edeab615b5447b6eacadab4893c3aca72f5336
 read: partial
 read_parts: [abstract, §1, §3 (benchmarks, VMs, hardware, Krun), §4 (outliers, changepoints, classification), §5 results text (Tables 1-2 described; table cells garbled in extract), §7 threats (APERF/MPERF), §9.1.2; appendix skimmed]
 retrieved: 2026-11-30
@@ -577,7 +577,7 @@ venue: arXiv technical report (v4, 16 May 2017)
 arxiv: 1508.03619
 record: arxiv:1508.03619 (v4)
 fulltext: https://arxiv.org/pdf/1508.03619v4
-local: /home/tux/graphlab/papers/measurement/2015-beamer-gap.pdf sha256:7a84108f196fcfc570432ea1fb4e35ae3f713bf06026c5a839f5a48d60228c16 (txt: /home/tux/graphlab/papers/measurement/txt/2015-beamer-gap.txt)
+local: $EVERYGRAPH_LIBRARY/measurement/2015-beamer-gap.pdf sha256:7a84108f196fcfc570432ea1fb4e35ae3f713bf06026c5a839f5a48d60228c16 (txt: $EVERYGRAPH_LIBRARY/measurement/txt/2015-beamer-gap.txt)
 code: https://github.com/sbeamer/gapbs (not read for this card)
 read: full
 read_parts: [§1, §2.1 kernels and correctness, §2.2 graphs, §2.3 measurement rules, Table 1, §3 reference code and verifiers, App. A]
@@ -654,7 +654,7 @@ venue: International Journal on Software Tools for Technology Transfer 21(1), 1�
 doi: 10.1007/s10009-017-0469-y
 record: crossref:10.1007/s10009-017-0469-y
 fulltext: https://www.sosy-lab.org/research/pub/2019-STTT.Reliable_Benchmarking_Requirements_and_Solutions.pdf (authors' copy; the Springer PDF answered with an anti-bot page)
-local: /home/tux/graphlab/papers/r7-trust/2019-beyer-reliable.pdf sha256:80ead7af01e53fac377e6d7035f7a9c452be6877151796bc1deec3857a68df0d
+local: $EVERYGRAPH_LIBRARY/r7-trust/2019-beyer-reliable.pdf sha256:80ead7af01e53fac377e6d7035f7a9c452be6877151796bc1deec3857a68df0d
 code: https://github.com/sosy-lab/benchexec (not read)
 read: partial
 read_parts: [abstract, §1, §2 (six requirements: measure and limit resources, terminate, assign cores, NUMA, swapping, isolation), §4.3–4.5 (hyper-threading, shared caches and bandwidth, Turbo Boost); not read: §3, §4.6–4.8, §5–6 (cgroups, namespaces, BenchExec), §7–8]
@@ -706,7 +706,7 @@ venue: PPoPP '12, 181–192
 doi: 10.1145/2145816.2145840
 record: openalex:W1979201594
 fulltext: local copy (kernels review)
-local: /home/tux/graphlab/papers/kernels/2012-blelloch-internally-deterministic.pdf sha256:64e6a0dafec7593150d6c1c688a4e066640b51d180738a60cf0be65422d3f126
+local: $EVERYGRAPH_LIBRARY/kernels/2012-blelloch-internally-deterministic.pdf sha256:64e6a0dafec7593150d6c1c688a4e066640b51d180738a60cf0be65422d3f126
 read: full
 read_parts: [§1–7, Fig. 3–6, Tables 1–3]
 retrieved: 2026-11-30
@@ -787,7 +787,7 @@ venue: 1st USENIX Workshop on Hot Topics in Parallelism (HotPar '09), 6 pages
 doi: none
 record: s2:756940aa22386c473e2eda967b6579c988f2e0da
 fulltext: https://www.usenix.org/legacy/event/hotpar09/tech/full_papers/bocchino/bocchino.pdf
-local: /home/tux/graphlab/papers/r7-trust/2009-bocchino-deterministic-default.pdf sha256:25e87bfc2f9ff8c9bbe4fd92faeb4e20851103b364b5961c80bc219e044ccb51
+local: $EVERYGRAPH_LIBRARY/r7-trust/2009-bocchino-deterministic-default.pdf sha256:25e87bfc2f9ff8c9bbe4fd92faeb4e20851103b364b5961c80bc219e044ccb51
 read: full
 read_parts: [§1–7]
 retrieved: 2026-11-30
@@ -850,7 +850,7 @@ venue: ASPLOS 2016
 doi: 10.1145/2872362.2872406
 record: crossref:10.1145/2872362.2872406
 fulltext: author copy taken by the earlier review (papers/testing)
-local: /home/tux/graphlab/papers/testing/2016-bornholt-ferrite.pdf sha256:cef3876c6169527e29dc8032df8236b27d04ce49ff2e8ef653918cab242db148
+local: $EVERYGRAPH_LIBRARY/testing/2016-bornholt-ferrite.pdf sha256:cef3876c6169527e29dc8032df8236b27d04ce49ff2e8ef653918cab242db148
 read: partial
 read_parts: [abstract, §1–2, §3 litmus tests (PA, implied-directory-fsync, ARVR, ACVR), §3.5 results (Fig. 3)]
 retrieved: 2026-11-30
@@ -914,7 +914,7 @@ venue: ";login: The USENIX Magazine 42(1), Spring 2017, pp. 32–39 (magazine, e
 doi: none
 record: s2:76032a3c02e77bf979312b5c25d65ba9fc36c8e7 (DBLP journals/usenix-login/BratusHHLMPS17)
 fulltext: https://www.usenix.org/system/files/login/articles/login_spring17_08_bratus.pdf
-local: /home/tux/graphlab/papers/r7-trust/2017-bratus-vulnerable-parser.pdf sha256:5b260989468af438782058e72400177a6d4993192cb0bfc5facf72650fed0936
+local: $EVERYGRAPH_LIBRARY/r7-trust/2017-bratus-vulnerable-parser.pdf sha256:5b260989468af438782058e72400177a6d4993192cb0bfc5facf72650fed0936
 read: full
 read_parts: [whole article: anti-patterns, Recognizer pattern (Fig. 1), Most Restrictive Input Definition, parser combinators (Hammer, DNP3 example), Unparser pattern (Fig. 2)]
 retrieved: 2026-11-30
@@ -984,7 +984,7 @@ venue: ACM Computing Surveys 58(1), article 27 (HAL cover sheet: 2026, 58(1))
 doi: 10.1145/3747840
 record: openalex:W4392090332 (OA status hybrid; HAL hal-04474530)
 fulltext: owner download of the HAL copy hal-04474530v4 (CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r7-trust/2025-brisebarre-correctrounding.pdf sha256:b311af59f4a1a0f88b7e00605687f71b92754fbe56ff2314f65ee814adc7897e
+local: $EVERYGRAPH_LIBRARY/r7-trust/2025-brisebarre-correctrounding.pdf sha256:b311af59f4a1a0f88b7e00605687f71b92754fbe56ff2314f65ee814adc7897e
 read: full
 read_parts: [§1–§3, §4.1 and §4.5 in full; §4.2–§4.4 and §5.1 (the table maker's dilemma theory, worst-case searches) read for their conclusions, proofs skimmed; §5.2, §6, §7, conclusion in full; Table 5 checked with pdftotext -layout]
 retrieved: 2026-11-30
@@ -1062,7 +1062,7 @@ venue: ICPE '20 (ACM/SPEC International Conference on Performance Engineering), 
 doi: 10.1145/3358960.3379132
 record: crossref:10.1145/3358960.3379132 (arxiv:2001.05811)
 fulltext: https://arxiv.org/abs/2001.05811 (v2)
-local: /home/tux/graphlab/papers/measurement/2020-bulej-duet.pdf sha256:0d444a081b0ca28410d285cceff5e9763c3fafaa261e10f82c822fc65ea39abe
+local: $EVERYGRAPH_LIBRARY/measurement/2020-bulej-duet.pdf sha256:0d444a081b0ca28410d285cceff5e9763c3fafaa261e10f82c822fc65ea39abe
 read: full
 read_parts: [§1-6, Table 1, Fig. 1-6, appendix tables (relative 99% CI widths per benchmark and platform)]
 retrieved: 2026-11-30
@@ -1130,7 +1130,7 @@ venue: arXiv preprint (cs.PF), 15 Aug 2016; no later version or journal referenc
 arxiv: 1608.04295
 record: arxiv:1608.04295
 fulltext: https://arxiv.org/abs/1608.04295 (v1)
-local: /home/tux/graphlab/papers/measurement/2016-chen-robust-benchmarking.pdf sha256:bff7960511b9bb113618cddfd61917a671aaa05ce16ee08413a06729dd393965
+local: $EVERYGRAPH_LIBRARY/measurement/2016-chen-robust-benchmarking.pdf sha256:bff7960511b9bb113618cddfd61917a671aaa05ce16ee08413a06729dd393965
 read: partial
 read_parts: [abstract, §I-III (delay model, eq. 5-9, justification of the minimum, Fig. 2-4), §IV (Alg. 1, oracle function, Fig. 5), §V conclusion and benchmark list]
 retrieved: 2026-11-30
@@ -1185,7 +1185,7 @@ venue: ACM Computing Surveys 51(1), art. 4
 doi: 10.1145/3143561
 record: crossref:10.1145/3143561
 fulltext: local copy already in the testing corpus (source recorded in docs/research/sota-testing.md)
-local: /home/tux/graphlab/papers/testing/2018-chen-metamorphic-review.pdf sha256:530361c287c8eae9ae0ded762b9a6bcfb151fe9a576d6e25e7a8c57256a04786
+local: $EVERYGRAPH_LIBRARY/testing/2018-chen-metamorphic-review.pdf sha256:530361c287c8eae9ae0ded762b9a6bcfb151fe9a576d6e25e7a8c57256a04786
 read: partial
 read_parts: [abstract, §1-3, §4.1 (state of the art, Challenges 1-2), §4.2 (Challenge 3), §5.1; §5.2-8 skimmed]
 retrieved: 2026-11-30
@@ -1255,7 +1255,7 @@ venue: ICFP 2000, 268-279
 doi: 10.1145/351240.351266
 record: crossref:10.1145/351240.351266 (s2:75d28729e96691eb85ae2b34e791473a24062ce5, marked CLOSED)
 fulltext: http://web.archive.org/web/20070626203230/http://www.md.chalmers.se/~koen/Papers/quick.ps (authors' page, linked from https://www.cse.chalmers.se/~rjmh/QuickCheck/; converted with ps2pdf)
-local: /home/tux/graphlab/papers/r7-trust/2000-claessen-quickcheck.pdf sha256:1644eee33af0e6b245d5f4715ba65fa0a9961c1b0d36932dd52db660aa7df81f
+local: $EVERYGRAPH_LIBRARY/r7-trust/2000-claessen-quickcheck.pdf sha256:1644eee33af0e6b245d5f4715ba65fa0a9961c1b0d36932dd52db660aa7df81f
 read: full
 read_parts: [§1-7 (author preprint; layout differs from the ACM version, content assumed equal)]
 retrieved: 2026-11-30
@@ -1331,7 +1331,7 @@ venue: Parallel Computing 49, 83–97
 doi: 10.1016/j.parco.2015.09.001
 record: openalex:W1953299766 (green OA at HAL hal-00949355v4 and lirmm-01206348)
 fulltext: owner download, 2026-11-30 (HAL lirmm-01206348v1, authors' version)
-local: /home/tux/graphlab/papers/r7-trust/2015-collange-exblas.pdf sha256:827da6f1c9351d12fe1f8be531adc1c8e7f731a7cb3236d5c89bca141635d795
+local: $EVERYGRAPH_LIBRARY/r7-trust/2015-collange-exblas.pdf sha256:827da6f1c9351d12fe1f8be531adc1c8e7f731a7cb3236d5c89bca141635d795
 code: https://github.com/riakymch/exblas @ 856130ebcfe906f519a623d57d1359e744e29042 (licence field "Other"; header "Copyright (c) 2016 Inria and University Pierre and Marie Curie, All rights reserved")
 read: full
 read_parts: [paper §1–6, Algs. 1–4, Tables 1–2, Figs. 1–6 (references skimmed); code: src/cpu/blas1/superaccumulator.hpp, src/cpu/blas1/ExSUM.FPE.hpp, README.md]
@@ -1405,7 +1405,7 @@ venue: arXiv preprint (manuscript submitted to ACM TOSEM)
 arxiv: 2610.09023
 record: arxiv:2610.09023
 fulltext: https://arxiv.org/pdf/2610.09023 (v1, 6 Oct 2026)
-local: /home/tux/graphlab/papers/r7-trust/2026-costa-changepoint.pdf sha256:bcd7d2530cd9f9adb78e501185f9dff0df1e75b17c10e4ffb0ad79e58261c605
+local: $EVERYGRAPH_LIBRARY/r7-trust/2026-costa-changepoint.pdf sha256:bcd7d2530cd9f9adb78e501185f9dff0df1e75b17c10e4ffb0ad79e58261c605
 code: https://doi.org/10.5281/zenodo.18889836 (data and scripts; not read)
 read: partial
 read_parts: [abstract, §1–5 (motivation, related work, study design, datasets, curation), §8 (CPD methods, metrics, RQ3 findings 1–6), §9 (discussion and implications), §10 (threats), §11; §6–7 (characterization, annotation process) skimmed; Tables 4–5 read through the text only]
@@ -1477,7 +1477,7 @@ venue: ASPLOS '13, pp. 219-228
 doi: 10.1145/2451116.2451141
 record: crossref:10.1145/2451116.2451141 (s2:1144370d5899f9826c37db7dc1a63711262f6be1)
 fulltext: https://people.cs.umass.edu/~emery/pubs/stabilizer-asplos13.pdf (per sota-measurement.md row 8)
-local: /home/tux/graphlab/papers/measurement/2013-curtsinger-stabilizer.pdf sha256:819c930cc8f51a65a24cdc46452a29ec2c872391724974d21589a8729dac9c49
+local: $EVERYGRAPH_LIBRARY/measurement/2013-curtsinger-stabilizer.pdf sha256:819c930cc8f51a65a24cdc46452a29ec2c872391724974d21589a8729dac9c49
 read: partial
 read_parts: [abstract, §1, §2 (why re-randomization gives normal times), §3 design (code/stack/heap, 500 ms re-randomization), §5 evaluation (Fig. 5 Q-Q, Fig. 6 overhead), §6 (Fig. 7, ANOVA), §7 Table 2]
 retrieved: 2026-11-30
@@ -1539,7 +1539,7 @@ venue: ICPE '20, pp. 67-75
 doi: 10.1145/3358960.3375791
 record: crossref:10.1145/3358960.3375791 (arxiv:2003.00584, s2:79503c47b956bd7faf774febade46be648e62a1a)
 fulltext: https://arxiv.org/abs/2003.00584 (v1; arXiv title "Change Point Detection in Software Performance Testing")
-local: /home/tux/graphlab/papers/r7-trust/2020-daly-changepoint.pdf sha256:bd996e0049a8c731ef4612028790912fccd17a5fa9d1457a2744637e05819e73
+local: $EVERYGRAPH_LIBRARY/r7-trust/2020-daly-changepoint.pdf sha256:bd996e0049a8c731ef4612028790912fccd17a5fa9d1457a2744637e05819e73
 code: https://github.com/mongodb/signal-processing-algorithms (named in the paper; not read)
 read: full
 read_parts: [§1-8; Fig. 1-9 described in text]
@@ -1607,7 +1607,7 @@ venue: HotCarbon 2026; ACM SIGENERGY Energy Informatics Review 6(2), July 2026 (
 doi: none found (Crossref title query returned no match on 2026-11-30)
 record: s2:13f556733c4c9e32afcc6299e890d0b0b2c7620a (title and first author only)
 fulltext: https://hotcarbon.org/assets/2026/paper-46.pdf
-local: /home/tux/graphlab/papers/r7-trust/2026-dauner-rapl-sampling.pdf sha256:c3afd5f25f17b7d9e92b681c390a197b26f39a5d2753aebad267735a87e3fb9a
+local: $EVERYGRAPH_LIBRARY/r7-trust/2026-dauner-rapl-sampling.pdf sha256:c3afd5f25f17b7d9e92b681c390a197b26f39a5d2753aebad267735a87e3fb9a
 read: partial
 read_parts: [abstract, §1–§6 text, Figs. 1–2 (set-ups), captions of Figs. 3–4; the plotted values of Figs. 3–4 were not read]
 retrieved: 2026-11-30
@@ -1679,7 +1679,7 @@ venue: IEEE Transactions on Computers 64(7), 2060–2070
 doi: 10.1109/TC.2014.2345391
 record: openalex:W2069000895
 fulltext: local copy (earlier review; author PDF)
-local: /home/tux/graphlab/papers/numerics/2015-demmel-parallel-reproducible-sum.pdf sha256:dd272dd5d62d0acabdc3c1ea7b2c1ce6ce87c17aeee962c67de9bfd4f9ec2e91
+local: $EVERYGRAPH_LIBRARY/numerics/2015-demmel-parallel-reproducible-sum.pdf sha256:dd272dd5d62d0acabdc3c1ea7b2c1ce6ce87c17aeee962c67de9bfd4f9ec2e91
 read: full
 read_parts: [§1–6, Alg. 1–7, Table 1, Fig. 4–5]
 retrieved: 2026-11-30
@@ -1754,7 +1754,7 @@ venue: ICSE 2012 (34th International Conference on Software Engineering), 760–
 doi: 10.1109/ICSE.2012.6227142
 record: crossref:10.1109/ICSE.2012.6227142
 fulltext: https://www.cs.utah.edu/~regehr/papers/overflow12.pdf (author copy)
-local: /home/tux/graphlab/papers/r7-trust/2012-dietz-integer-overflow.pdf sha256:1938bb339678875ad55dd17a3c8a8d20e8db094c9d91f7d18d821fb8460d91cc
+local: $EVERYGRAPH_LIBRARY/r7-trust/2012-dietz-integer-overflow.pdf sha256:1938bb339678875ad55dd17a3c8a8d20e8db094c9d91f7d18d821fb8460d91cc
 read: full
 read_parts: [abstract, §I–III (IOC, Table I, Table II taxonomy, overhead §III-D), §IV-A–E (Table III, time bombs, Table IV, wild bugs), §VI conclusion]
 retrieved: 2026-11-30
@@ -1824,7 +1824,7 @@ doi: 10.1109/MSR52588.2021.00026
 arxiv: 2103.11518
 record: arxiv:2103.11518
 fulltext: https://arxiv.org/pdf/2103.11518
-local: /home/tux/graphlab/papers/r7-trust/2021-ding-ossfuzz-bugs.pdf sha256:47af1e9401ec6263121adc678bf52f3e016de3076526e4b1906846cb8833d0b6
+local: $EVERYGRAPH_LIBRARY/r7-trust/2021-ding-ossfuzz-bugs.pdf sha256:47af1e9401ec6263121adc678bf52f3e016de3076526e4b1906846cb8833d0b6
 read: partial
 read_parts: [abstract, §I–III (data), RQ on fault types (Fig. 3), flakiness, time-to-detect (Fig. 5), time-to-fix]
 retrieved: 2026-11-30
@@ -1883,7 +1883,7 @@ doi: 10.1007/s101070100263
 arxiv: cs/0102001
 record: crossref:10.1007/s101070100263
 fulltext: https://arxiv.org/pdf/cs/0102001 (v2, 2004)
-local: /home/tux/graphlab/papers/r7-trust/2002-dolan-performance-profiles.pdf sha256:e142fd143bb235aa067eb2a56f4ade86209f38ccbda221cb9efc23c03a540b1c
+local: $EVERYGRAPH_LIBRARY/r7-trust/2002-dolan-performance-profiles.pdf sha256:e142fd143bb235aa067eb2a56f4ade86209f38ccbda221cb9efc23c03a540b1c
 read: full
 read_parts: [§1–5 (all, short paper)]
 retrieved: 2026-11-30
@@ -1941,7 +1941,7 @@ venue: USENIX ATC '23
 doi: none (USENIX open access)
 record: s2:dee0652584849bfa914cd1c009bea949ccec4d5b (DBLP conf/usenix/DuplyakinRISJTM23)
 fulltext: https://www.usenix.org/system/files/atc23-duplyakin.pdf
-local: /home/tux/graphlab/papers/measurement/2023-duplyakin-ordering-trap.pdf sha256:d6526d8e7c74f1d295b5f5afc805f9153aeb57a1f64ecd8bc22e88e209a7356c
+local: $EVERYGRAPH_LIBRARY/measurement/2023-duplyakin-ordering-trap.pdf sha256:d6526d8e7c74f1d295b5f5afc805f9153aeb57a1f64ecd8bc22e88e209a7356c
 read: partial
 read_parts: [abstract, §1, §2 survey (Table 1), §3 method (Alg. 1-2), §4 dataset, §5 analysis (Table 2, Fig. 4-6); §6 OrderSage and §7 case studies skimmed]
 retrieved: 2026-11-30
@@ -2007,7 +2007,7 @@ venue: ACM TOSEM 33(2), pp. 1-29
 doi: 10.1145/3628157
 record: crossref:10.1145/3628157 (arxiv:2109.11277)
 fulltext: https://arxiv.org/abs/2109.11277 (local copy from the earlier review)
-local: /home/tux/graphlab/papers/testing/2023-dutra-formatfuzzer.pdf sha256:ba0ec4ed20dc71896d23739f330c536ade8fe13b1c485ba26b19ce6e79164134
+local: $EVERYGRAPH_LIBRARY/testing/2023-dutra-formatfuzzer.pdf sha256:ba0ec4ed20dc71896d23739f330c536ade8fe13b1c485ba26b19ce6e79164134
 read: partial
 read_parts: [abstract, §1, §5 (decision seeds), §6 (smart mutations), §7 RQ1-RQ8 takeaways and setup, Table 2-3 captions]
 retrieved: 2026-11-30
@@ -2077,7 +2077,7 @@ venue: 13th USENIX Workshop on Offensive Technologies (WOOT 19)
 doi: none (USENIX open access; https://www.usenix.org/conference/woot19/presentation/fifield)
 record: s2:c1087b6f404403390ca59bded1e52f7cb8de1422 (DBLP conf/woot/Fifield19)
 fulltext: https://www.usenix.org/system/files/woot19-paper_fifield.pdf (copy taken by the earlier review)
-local: /home/tux/graphlab/papers/testing/2019-fifield-zipbomb.pdf sha256:b8976f7ad5253d67670ce4546cf5df01e13b71abf4cb5bf269f036a0d1432b7c
+local: $EVERYGRAPH_LIBRARY/testing/2019-fifield-zipbomb.pdf sha256:b8976f7ad5253d67670ce4546cf5df01e13b71abf4cb5bf269f036a0d1432b7c
 read: full
 read_parts: [abstract, §1–5 (construction, optimization), §7–9 skimmed (Zip64, bzip2, extra-field quoting), §10 discussion, Tables 1–2]
 retrieved: 2026-11-30
@@ -2153,7 +2153,7 @@ venue: FAST 2017 (15th USENIX Conference on File and Storage Technologies); exte
 doi: none for FAST (USENIX open access; https://www.usenix.org/conference/fast17/technical-sessions/presentation/ganesan)
 record: s2:4bbd9d77460a14a628119d05332360c5d78df8d3
 fulltext: USENIX open PDF (copy taken by the earlier review)
-local: /home/tux/graphlab/papers/testing/2017-ganesan-cords.pdf sha256:228845e4e684d8cdd65e4277ef5363286b6a0c9d9e20b2ae2bbe765dcecf063a
+local: $EVERYGRAPH_LIBRARY/testing/2017-ganesan-cords.pdf sha256:228845e4e684d8cdd65e4277ef5363286b6a0c9d9e20b2ae2bbe765dcecf063a
 read: partial
 read_parts: [abstract, §1, §2.1 (fault model, Table 1), §3 (errfs), §4.2 observations #1–#5, §4.3 file-system implications]
 retrieved: 2026-11-30
@@ -2215,7 +2215,7 @@ venue: OOPSLA '07, pp. 57-76
 doi: 10.1145/1297027.1297033
 record: crossref:10.1145/1297027.1297033 (s2:3fcb3cc3aa4d419bf71078f8ed8e927705a0ab94)
 fulltext: https://biblio.ugent.be/publication/417084/file/448219.pdf (open copy per S2; the local file came from buytaert.net per sota-measurement.md row 9)
-local: /home/tux/graphlab/papers/measurement/2007-georges-statistically-rigorous.pdf sha256:3b8c18d3fc1e30502772a7303300d3961f13a3fadd25aa5fa3986456ec528726
+local: $EVERYGRAPH_LIBRARY/measurement/2007-georges-statistically-rigorous.pdf sha256:3b8c18d3fc1e30502772a7303300d3961f13a3fadd25aa5fa3986456ec528726
 read: partial
 read_parts: [abstract, §1-2 (survey of prevalent methods), §3 statistics (CIs, comparing alternatives, ANOVA), §4 (start-up and steady-state methods), §6.2 classification (Table 4, Fig. 4 text); figures garbled in the extract]
 retrieved: 2026-11-30
@@ -2277,7 +2277,7 @@ venue: technical report, August 2026 version (living document)
 doi: none
 record: none fetched (Semantic Scholar rate-limited, OpenAlex daily budget spent); author page members.loria.fr/PZimmermann/papers/accuracy.pdf
 fulltext: https://members.loria.fr/PZimmermann/papers/accuracy.pdf
-local: /home/tux/graphlab/papers/numerics/2026-gladman-libm-accuracy.pdf sha256:9559545b1a6f445234fb969e7909e50be07f42b00e878d15e4fc2b5264a6a402
+local: $EVERYGRAPH_LIBRARY/numerics/2026-gladman-libm-accuracy.pdf sha256:9559545b1a6f445234fb969e7909e50be07f42b00e878d15e4fc2b5264a6a402
 read: partial
 read_parts: [abstract-quote and intro, §1 (method, run-time dispatch), §2 summary paragraphs, §3 binary64 summary and notes, §4 GNU libc note on Intel vs AMD; per-function tables not re-read (earlier review quotes Table 3)]
 retrieved: 2026-11-30
@@ -2349,7 +2349,7 @@ venue: ICSE 2024, 1-13
 doi: 10.1145/3597503.3639581
 record: crossref:10.1145/3597503.3639581
 fulltext: https://harrisongoldste.in/papers/icse24-pbt-in-practice.pdf (author's page; local copy from the earlier review)
-local: /home/tux/graphlab/papers/testing/2024-goldstein-pbt-practice.pdf sha256:53a63988b0f41deda475aa2ef47c645a93cccd06cad4a1dbbddf1bd80e2ecd3e
+local: $EVERYGRAPH_LIBRARY/testing/2024-goldstein-pbt-practice.pdf sha256:53a63988b0f41deda475aa2ef47c645a93cccd06cad4a1dbbddf1bd80e2ecd3e
 read: partial
 read_parts: [abstract, §1, §4.3-4.7 (properties, generators, failure, success, trade-offs), §5 research opportunities RO1-RO7, §6 related work skimmed]
 retrieved: 2026-11-30
@@ -2421,7 +2421,7 @@ venue: Euro-Par 2022: Parallel Processing, LNCS 13440, 301–316
 doi: 10.1007/978-3-031-12597-3_19
 record: crossref:10.1007/978-3-031-12597-3_19 ; arxiv:2112.12704
 fulltext: https://arxiv.org/abs/2112.12704 (v1, 23 Dec 2021; text read is the arXiv version)
-local: /home/tux/graphlab/papers/kernels/2021-gottesburen-det-mtkahypar.pdf sha256:7598e4f87694d9c1b60b5569bbba5848da6b48f7836d1bd0ca0994680d6cf707
+local: $EVERYGRAPH_LIBRARY/kernels/2021-gottesburen-det-mtkahypar.pdf sha256:7598e4f87694d9c1b60b5569bbba5848da6b48f7836d1bd0ca0994680d6cf707
 code: https://github.com/kahypar/mt-kahypar (not read)
 read: full
 read_parts: [§1–5, Alg. 1–4, Fig. 1–7; refinement merge details §3.4 skimmed]
@@ -2511,7 +2511,7 @@ venue: ISSTA 2012, 78-88
 doi: 10.1145/2338965.2336763
 record: crossref:10.1145/2338965.2336763
 fulltext: https://www.cs.utah.edu/~regehr/papers/swarm12.pdf (authors' page; local copy from the earlier review)
-local: /home/tux/graphlab/papers/testing/2012-groce-swarm.pdf sha256:d94f33335e555012a2e0669e9800a7e6e0ce5da45593e5747b4b212499470805
+local: $EVERYGRAPH_LIBRARY/testing/2012-groce-swarm.pdf sha256:d94f33335e555012a2e0669e9800a7e6e0ce5da45593e5747b4b212499470805
 read: full
 read_parts: [§1-3 (3.1 YAFFS2 Tables 1-3, 3.2 Csmith Table 4, 3.3 Sglib Table 7, 3.4 threats), §4 skimmed]
 retrieved: 2026-11-30
@@ -2585,7 +2585,7 @@ venue: FAST 2008 (6th USENIX Conference on File and Storage Technologies)
 doi: none (USENIX open access; https://www.usenix.org/conference/fast-08/eio-error-handling-occasionally-correct)
 record: s2:232ac001bcd047ae90735980c2f913bd0aef9bd9 (DBLP conf/fast/GunawiRAAL08)
 fulltext: USENIX open PDF (copy taken by the earlier review)
-local: /home/tux/graphlab/papers/testing/2008-gunawi-eio.pdf sha256:a387702f604b316b632a05aadd80bb74991d14e9147f55f06d9b61613965b3bc
+local: $EVERYGRAPH_LIBRARY/testing/2008-gunawi-eio.pdf sha256:a387702f604b316b632a05aadd80bb74991d14e9147f55f06d9b61613965b3bc
 read: partial
 read_parts: [abstract, §1, §2 (EDP analysis), §4.1–4.3 (Tables 2 and 4, Fig. 6, examples: journal_recover, nfsd sync)]
 retrieved: 2026-11-30
@@ -2647,7 +2647,7 @@ venue: Parallel Computing 40(5-6), 140–143
 doi: 10.1016/j.parco.2014.04.007
 record: openalex:W2083835126
 fulltext: adcroft.github.io (author copy, per earlier review)
-local: /home/tux/graphlab/papers/numerics/2014-hallberg-order-invariant-integer-sum.pdf sha256:fec3cc02fcd6b9eece1ac23690b54fe8ca40e78afc72b34bc16365698125ee9a
+local: $EVERYGRAPH_LIBRARY/numerics/2014-hallberg-order-invariant-integer-sum.pdf sha256:fec3cc02fcd6b9eece1ac23690b54fe8ca40e78afc72b34bc16365698125ee9a
 read: full
 read_parts: [§1–3, Tables 1–3]
 retrieved: 2026-11-30
@@ -2722,7 +2722,7 @@ venue: Proceedings of the Cray User Group (CUG '25), ACM, pp. 135–146
 doi: 10.1145/3757348.3757363
 record: crossref:10.1145/3757348.3757363 (via doi.org content negotiation)
 fulltext: https://cug.org/proceedings/cug2025_proceedings/includes/files/pap151s2-file1.pdf
-local: /home/tux/graphlab/papers/r7-trust/2025-hernandez-frontier-energy.pdf sha256:3aa8083f78ee5464e6d544dc0035fc24cc74d960ce8052d8a3f39c6d702b9e07
+local: $EVERYGRAPH_LIBRARY/r7-trust/2025-hernandez-frontier-energy.pdf sha256:3aa8083f78ee5464e6d544dc0035fc24cc74d960ce8052d8a3f39c6d702b9e07
 read: partial
 read_parts: [abstract, §1, §2.4 RAPL, §3.1 target system, §3.3 RAPL evaluation, §3.4 HPL text (figure traces described in text only)]
 retrieved: 2026-11-30
@@ -2772,7 +2772,7 @@ venue: SC '15 (International Conference for High Performance Computing, Networki
 doi: 10.1145/2807591.2807644
 record: crossref:10.1145/2807591.2807644
 fulltext: local copy fetched for the earlier review (sota-measurement.md row 1; author version dated 2017-01-25 with an erratum note); source URL not recorded there
-local: /home/tux/graphlab/papers/measurement/2015-hoefler-scientific-benchmarking.pdf sha256:1b5e6210d83c87f7eae495dd518e78b2be4a17bb2a71f820a59ce6c962a3051e
+local: $EVERYGRAPH_LIBRARY/measurement/2015-hoefler-scientific-benchmarking.pdf sha256:1b5e6210d83c87f7eae495dd518e78b2be4a17bb2a71f820a59ce6c962a3051e
 read: partial
 read_parts: [abstract, survey summary (Table 1 text), rules 1-12 and the prose around them (statistics of normal and non-normal data, comparison, experimental design, number of measurements); plots and § on parallel time measurement skimmed]
 retrieved: 2026-11-30
@@ -2843,7 +2843,7 @@ venue: ISSTA 2023, 163-174
 doi: 10.1145/3597926.3598046
 record: crossref:10.1145/3597926.3598046 (also s2:6c755fc901d0b41a5d73c265f64a5aacf62e83b8; arxiv:2206.08530)
 fulltext: https://arxiv.org/pdf/2206.08530v1 (preprint "GDsmith: Detecting Bugs in Graph Database Engines", June 2022, 12 pp.; NOT the ISSTA version)
-local: /home/tux/graphlab/papers/r7-trust/2022-hua-gdsmith-arxiv.pdf sha256:5744aff153dbd66043d89de5f29f206424faa4636a174811f1b40e27be84ff58
+local: $EVERYGRAPH_LIBRARY/r7-trust/2022-hua-gdsmith-arxiv.pdf sha256:5744aff153dbd66043d89de5f29f206424faa4636a174811f1b40e27be84ff58
 read: partial
 read_parts: [preprint: abstract, §1, §3 (Alg. 1, §3.1-3.5), §4 (RQ1-RQ4, Table 3)]
 retrieved: 2026-11-30
@@ -2915,7 +2915,7 @@ venue: PVLDB 9(13)
 doi: 10.14778/3007263.3007270
 record: crossref:10.14778/3007263.3007270
 fulltext: https://www.vldb.org/pvldb/vol9/p1317-iosup.pdf
-local: /home/tux/graphlab/papers/r7-trust/2016-iosup-graphalytics.pdf sha256:0ec3a034fd92d1259f70a710c5cb4b1eb1008547ee36ddc8156a2d2576634345
+local: $EVERYGRAPH_LIBRARY/r7-trust/2016-iosup-graphalytics.pdf sha256:0ec3a034fd92d1259f70a710c5cb4b1eb1008547ee36ddc8156a2d2576634345
 read: partial
 read_parts: [abstract, §1–2 (requirements, workload, metrics, SLA, validation, renewal), §3 architecture, §4 experiment list (Table 6), §4.6–4.7 (stress test, variability; Tables 10–11)]
 retrieved: 2026-11-30
@@ -2975,7 +2975,7 @@ venue: ICSE 2024
 doi: 10.1145/3597503.3623307
 record: crossref:10.1145/3597503.3623307 (DOI printed on the paper)
 fulltext: https://yuanchengjiang.github.io/docs/GraphGenie-ICSE24.pdf (authors' copy)
-local: /home/tux/graphlab/papers/r7-trust/2024-jiang-graphgenie.pdf sha256:a0eb8a4ac73c7ce2c6973a2b6739dda0778ecb440118037cd9ad4a87e358dbf3
+local: $EVERYGRAPH_LIBRARY/r7-trust/2024-jiang-graphgenie.pdf sha256:a0eb8a4ac73c7ce2c6973a2b6739dda0778ecb440118037cd9ad4a87e358dbf3
 read: partial
 read_parts: [abstract, §1, §3 overview of the transformations, §4 research questions and comparison with Grand and GDBMeter]
 retrieved: 2026-11-30
@@ -3027,7 +3027,7 @@ venue: POPL 2026 (PACMPL 10, POPL, art. 48)
 doi: 10.1145/3776690
 record: crossref:10.1145/3776690 (DOI printed on the paper)
 fulltext: https://research.ralfj.de/papers/2026-popl-miri.pdf
-local: /home/tux/graphlab/papers/r7-trust/2026-jung-miri.pdf sha256:2245db3aeef6da10d89061a47c5df945378376f154784871237d6c2f1918529c
+local: $EVERYGRAPH_LIBRARY/r7-trust/2026-jung-miri.pdf sha256:2245db3aeef6da10d89061a47c5df945378376f154784871237d6c2f1918529c
 read: partial
 read_parts: [abstract, §1, §2 (what Miri checks; limits as a testing tool), §5 (intrinsics, FFI), §6 evaluation (Fig. 7 results over the registry, overhead), §7 bugs found (Fig. 10)]
 retrieved: 2026-11-30
@@ -3083,7 +3083,7 @@ venue: FSE 2014, 654-665
 doi: 10.1145/2635868.2635929
 record: crossref:10.1145/2635868.2635929
 fulltext: local copy in the testing corpus (source recorded in docs/research/sota-testing.md)
-local: /home/tux/graphlab/papers/testing/2014-just-mutants-real-faults.pdf sha256:264e75e8cc2c62a583b041a4075151549de5b6e95c11cb358147f02d92c6e387
+local: $EVERYGRAPH_LIBRARY/testing/2014-just-mutants-real-faults.pdf sha256:264e75e8cc2c62a583b041a4075151549de5b6e95c11cb358147f02d92c6e387
 read: full
 read_parts: [§1, §2.1-2.6, §3.1-3.3 (Fig. 5, Table 4, Figs 6-9), threats, Table 6]
 retrieved: 2026-11-30
@@ -3166,7 +3166,7 @@ venue: Technical Report 4-12, School of Computing, University of Kent (June 2012
 arxiv: 2007.10899
 record: arxiv:2007.10899
 fulltext: https://arxiv.org/abs/2007.10899 (v1); also https://www.cs.kent.ac.uk/pubs/2012/3233/content.pdf (not fetched)
-local: /home/tux/graphlab/papers/r7-trust/2012-kalibera-effectsize.pdf sha256:5f3e5519a1bccb21f6da49a88902443ff4d7326eda056537e283146c96eca329
+local: $EVERYGRAPH_LIBRARY/r7-trust/2012-kalibera-effectsize.pdf sha256:5f3e5519a1bccb21f6da49a88902443ff4d7326eda056537e283146c96eca329
 read: full
 read_parts: [all of §1–9 read (round 2, 2026-11-30: §2.1–2.2, §3–6, §8.2, §8.4–8.6, §9 added); §7.1 and §7.4–7.6 proofs and derivations skimmed, not checked line by line]
 retrieved: 2026-11-30
@@ -3246,7 +3246,7 @@ venue: ISMM '13 (International Symposium on Memory Management), pp. 63-74
 doi: 10.1145/2464157.2464160
 record: crossref:10.1145/2464157.2464160 (s2:c4c780508a99d4b8307d49774201d16c875bd62a)
 fulltext: https://kar.kent.ac.uk/33611/ (Kent Academic Repository author copy)
-local: /home/tux/graphlab/papers/measurement/2013-kalibera-rigorous-benchmarking.pdf sha256:b50fb85079cbaea9524eb202393a60807dd3fc270d91eb80de5dba0faf02dbab
+local: $EVERYGRAPH_LIBRARY/measurement/2013-kalibera-rigorous-benchmarking.pdf sha256:b50fb85079cbaea9524eb202393a60807dd3fc270d91eb80de5dba0faf02dbab
 read: full
 read_parts: [§1-11 text; Tables 3, 6, 7 described in text; Fig. 1-2; equations of § 9-10 partly garbled in the text extract]
 retrieved: 2026-11-30
@@ -3427,7 +3427,7 @@ venue: CCS 2018, 2123-2138
 doi: 10.1145/3243734.3243804
 record: crossref:10.1145/3243734.3243804 (arxiv:1808.09700)
 fulltext: https://arxiv.org/abs/1808.09700 (v2; local copy from the earlier review)
-local: /home/tux/graphlab/papers/testing/2018-klees-evaluating-fuzz.pdf sha256:c81da4dfe2bf814e3121097f87ad478f5fde2d38bf44d4966fe882f53cef0acb
+local: $EVERYGRAPH_LIBRARY/testing/2018-klees-evaluating-fuzz.pdf sha256:c81da4dfe2bf814e3121097f87ad478f5fde2d38bf44d4966fe882f53cef0acb
 read: partial
 read_parts: [abstract, §1, §3 (survey, Table 1 legend), §4 (statistics, Figs 2-3), §7 (ground truth, cxxfilt), §9 conclusions; §5-6, §8 skimmed]
 retrieved: 2026-11-30
@@ -3499,7 +3499,7 @@ venue: 2025 Proceedings of the Conference on Applied and Computational Discrete 
 doi: 10.1137/1.9781611979084.17 (Crossref also returns 10.1137/1.9781611978759.17 with the same metadata)
 record: crossref:10.1137/1.9781611979084.17 ; arxiv:2504.12013
 fulltext: https://arxiv.org/abs/2504.12013 (v2, 12 May 2025)
-local: /home/tux/graphlab/papers/kernels/2025-gottesburen-detjet.pdf sha256:dfc1e18f636396b04297a8787d036aefc55fc9d9e0eac3ae1066e557e942c538
+local: $EVERYGRAPH_LIBRARY/kernels/2025-gottesburen-detjet.pdf sha256:dfc1e18f636396b04297a8787d036aefc55fc9d9e0eac3ae1066e557e942c538
 code: https://github.com/kahypar/mt-kahypar/tree/rk-nm/new-deterministic (not read)
 read: partial
 read_parts: [abstract, §1, §6 (deterministic coarsening: prefix doubling, swap prevention), §7.1 setup, §7.2 (deterministic coarsening, re-read 2026-11-30 round 2), §7.3–7.5 text, Table 1, Appendix B; §2–5 (Jet, flows) skimmed. r3-communities read the whole paper (its card krause-2025-detjet, read: full)]
@@ -3586,7 +3586,7 @@ venue: Empirical Software Engineering 24(4), pp. 2469-2508
 doi: 10.1007/s10664-019-09681-1
 record: crossref:10.1007/s10664-019-09681-1 (s2:5ad6b2439fc13afcc78e9e2bde8d4f557c6c722c)
 fulltext: author post-print (the PDF says "post-peer-review, pre-copyedit version"); open preprint also at doi.org/10.7287/peerj.preprints.3507v1 (per S2)
-local: /home/tux/graphlab/papers/measurement/2019-laaber-microbenchmarking-cloud.pdf sha256:57b57c4eb128cb9db9ce30483d2ecc48b77338fa269770c884e9028c8e9d0724
+local: $EVERYGRAPH_LIBRARY/measurement/2019-laaber-microbenchmarking-cloud.pdf sha256:57b57c4eb128cb9db9ce30483d2ecc48b77338fa269770c884e9028c8e9d0724
 read: full
 read_parts: [abstract, §1, §2, §3, §4 (prose; Table 5 per-benchmark values not checked one by one), §5.1–5.4, §6.1–6.3, §7, §8; online appendix not read]
 retrieved: 2026-11-30
@@ -3668,7 +3668,7 @@ doi: 10.1109/SP46215.2023.10179304
 arxiv: 2204.04008
 record: arxiv:2204.04008 (v2)
 fulltext: https://arxiv.org/pdf/2204.04008
-local: /home/tux/graphlab/papers/r7-trust/2023-ladisa-sok-supply-chain.pdf sha256:d7860eb239914621d49c69f6cac2c76fbdc97777ec65fcc8fd64434678a45033
+local: $EVERYGRAPH_LIBRARY/r7-trust/2023-ladisa-sok-supply-chain.pdf sha256:d7860eb239914621d49c69f6cac2c76fbdc97777ec65fcc8fd64434678a45033
 read: partial
 read_parts: [abstract, §I–III (method), §IV taxonomy overview, §V safeguards and the expert/developer surveys (Table I discussion), §VI ecosystems]
 retrieved: 2026-11-30
@@ -3731,7 +3731,7 @@ doi: 10.1109/MS.2021.3073045
 arxiv: 2104.06020
 record: arxiv:2104.06020
 fulltext: https://arxiv.org/pdf/2104.06020
-local: /home/tux/graphlab/papers/r7-trust/2022-lamb-reproducible-builds.pdf sha256:eb185aea7b52f91376ae67c05be36e2f3910398bba95cfdb16857e383c175dc0
+local: $EVERYGRAPH_LIBRARY/r7-trust/2022-lamb-reproducible-builds.pdf sha256:eb185aea7b52f91376ae67c05be36e2f3910398bba95cfdb16857e383c175dc0
 read: full
 read_parts: [all (short magazine article)]
 retrieved: 2026-11-30
@@ -3781,7 +3781,7 @@ venue: EuroSys 2023
 doi: 10.1145/3552326.3567498
 record: crossref:10.1145/3552326.3567498
 fulltext: author copy taken by the earlier review (papers/testing)
-local: /home/tux/graphlab/papers/testing/2023-leblanc-chipmunk.pdf sha256:0dada65d2afc07cf4472751921fd36e6a280105e8e0d027ea0c198b8a4b1160b
+local: $EVERYGRAPH_LIBRARY/testing/2023-leblanc-chipmunk.pdf sha256:0dada65d2afc07cf4472751921fd36e6a280105e8e0d027ea0c198b8a4b1160b
 read: partial
 read_parts: [abstract, §1–2, §3 design (in-flight writes, crash-state construction), §5 observations (Table 2), §5.1.2 subset sizes]
 retrieved: 2026-11-30
@@ -3840,7 +3840,7 @@ venue: Mathematics and Computers in Simulation 135, 3–17
 doi: 10.1016/j.matcom.2016.05.005
 record: openalex:W2416145065 (OA status hybrid, licence CC BY per OpenAlex and Semantic Scholar); HAL hal-01399537
 fulltext: owner download, 2026-11-30 (publisher version, CC BY)
-local: /home/tux/graphlab/papers/r7-trust/2017-lecuyer-parallelrng.pdf sha256:b3511855ca454ce342c0bae289136c651a7fa4d718af92bc13e14d2fc072596e
+local: $EVERYGRAPH_LIBRARY/r7-trust/2017-lecuyer-parallelrng.pdf sha256:b3511855ca454ce342c0bae289136c651a7fa4d718af92bc13e14d2fc072596e
 code: none
 read: full
 read_parts: [§1–6 (references skimmed)]
@@ -3915,7 +3915,7 @@ venue: PVLDB 14(9), pp. 1606–1612 (CC BY-NC-ND 4.0)
 doi: 10.14778/3461535.3461549
 record: crossref:10.14778/3461535.3461549 (doi.org content negotiation)
 fulltext: https://www.vldb.org/pvldb/vol14/p1606-leis.pdf
-local: /home/tux/graphlab/papers/r7-trust/2021-leis-costoptimal.pdf sha256:9af76def744a2480ef13336d68cde8d575f90da17076c736a8e284c9ae6212f3
+local: $EVERYGRAPH_LIBRARY/r7-trust/2021-leis-costoptimal.pdf sha256:9af76def744a2480ef13336d68cde8d575f90da17076c736a8e284c9ae6212f3
 read: full
 read_parts: [§1–§5, Table 1, Figs. 2–5]
 retrieved: 2026-11-30
@@ -3980,7 +3980,7 @@ venue: ISSTA 2018
 doi: 10.1145/3213846.3213874
 record: crossref:10.1145/3213846.3213874
 fulltext: author copy taken by the earlier review (papers/testing)
-local: /home/tux/graphlab/papers/testing/2018-lemieux-perffuzz.pdf sha256:d90f72e56ab3c3d45ac8b2e993264f14eb6f945130459f4c2acc70121df99066
+local: $EVERYGRAPH_LIBRARY/testing/2018-lemieux-perffuzz.pdf sha256:d90f72e56ab3c3d45ac8b2e993264f14eb6f945130459f4c2acc70121df99066
 read: partial
 read_parts: [abstract, §1–3 (wf example, Algorithm, newMax), §4–5.1 (setup, Defs. 7–8, Fig. 3–4), §6 threats skimmed]
 retrieved: 2026-11-30
@@ -4037,7 +4037,7 @@ venue: IEEE S&P 2021
 doi: 10.1109/SP40001.2021.00063
 record: crossref:10.1109/SP40001.2021.00063
 fulltext: https://platypusattack.com/platypus.pdf
-local: /home/tux/graphlab/papers/r7-trust/2021-lipp-platypus.pdf sha256:c2e066a02f51447938542e6d2170f1b296b01aed5d08908dcbc4ffcac65dfb78
+local: $EVERYGRAPH_LIBRARY/r7-trust/2021-lipp-platypus.pdf sha256:c2e066a02f51447938542e6d2170f1b296b01aed5d08908dcbc4ffcac65dfb78
 read: partial
 read_parts: [abstract, §I, §II-A (RAPL, Table I update intervals), §III threat model, §VI countermeasures]
 retrieved: 2026-11-30
@@ -4088,7 +4088,7 @@ venue: ISSTA 2017, 46-56
 doi: 10.1145/3092703.3092711
 record: crossref:10.1145/3092703.3092711
 fulltext: local copy in the testing corpus (source recorded in docs/research/sota-testing.md)
-local: /home/tux/graphlab/papers/testing/2017-loscher-targeted-pbt.pdf sha256:40ac259004fd8395f942ded40f83cc766cfe7c98732b1ae1b5bfc28ab24d726f
+local: $EVERYGRAPH_LIBRARY/testing/2017-loscher-targeted-pbt.pdf sha256:40ac259004fd8395f942ded40f83cc766cfe7c98732b1ae1b5bfc28ab24d726f
 read: full
 read_parts: [§1-6 (case studies 6.1-6.3, Table 1, Figs 4, 6), §7 related work skimmed]
 retrieved: 2026-11-30
@@ -4162,7 +4162,7 @@ venue: ECOOP 2020 (LIPIcs 166, tool insights paper)
 doi: 10.4230/LIPIcs.ECOOP.2020.13
 record: crossref:10.4230/LIPIcs.ECOOP.2020.13
 fulltext: https://drops.dagstuhl.de/storage/00lipics/lipics-vol166-ecoop2020/LIPIcs.ECOOP.2020.13/LIPIcs.ECOOP.2020.13.pdf
-local: /home/tux/graphlab/papers/r7-trust/2020-maciver-hypothesis-reducer.pdf sha256:3147fe9b6161c05c8fc52bad87a1790798b24393e24db02f80ce2f921a4aabe4
+local: $EVERYGRAPH_LIBRARY/r7-trust/2020-maciver-hypothesis-reducer.pdf sha256:3147fe9b6161c05c8fc52bad87a1790798b24393e24db02f80ce2f921a4aabe4
 read: partial
 read_parts: [abstract, §1, §2 (choice sequences), §4 research questions, §4.1 Csmith results (Fig. 8–9), §7]
 retrieved: 2026-11-30
@@ -4227,7 +4227,7 @@ venue: SIGMOD 2025 (PACMMOD 3(3), art. 163)
 doi: 10.1145/3725300
 record: crossref:10.1145/3725300 (title and venue as recorded in docs/research/sota-testing.md; DOI page returns 403 to scripts)
 fulltext: owner download, 2026-11-30 (CC BY 4.0, per the paper's first page)
-local: /home/tux/graphlab/papers/r7-trust/2025-mang-graph-cutting.pdf sha256:bd7e8b843445ec51a283bcbf74baca26112ebfac63254f3b23e9f29877a3cc47; poster: /home/tux/graphlab/papers/testing/2025-mang-gslicer-poster.pdf
+local: $EVERYGRAPH_LIBRARY/r7-trust/2025-mang-graph-cutting.pdf sha256:bd7e8b843445ec51a283bcbf74baca26112ebfac63254f3b23e9f29877a3cc47; poster: $EVERYGRAPH_LIBRARY/testing/2025-mang-gslicer-poster.pdf
 code: https://github.com/joyemang33/GSlicer @ 6ce2e61d25a5b4bada249c69dcb60e4bb2656248 (MIT)
 read: full
 read_parts: [paper §1–7, Tables 1–5, Algorithm 1, Figs. 1–9, Listings 1–10 (references skimmed); code: graphs/networkx/oracles.py (all), graphs/networkx/entrance.py, found-bugs/overall.csv (all rows)]
@@ -4344,7 +4344,7 @@ venue: OSDI '18 (13th USENIX Symposium on Operating Systems Design and Implement
 doi: none (USENIX open access)
 record: s2:8656f70fa157ff0801b0160783ec932c62a78d06 (DBLP conf/osdi/MaricqDJMSRK18)
 fulltext: https://www.usenix.org/conference/osdi18/presentation/maricq
-local: /home/tux/graphlab/papers/measurement/2018-maricq-taming-variability.pdf sha256:0167078e2f7c5bf3023d519a4abeeabf40d4b39110e68cd98068e305415edc48
+local: $EVERYGRAPH_LIBRARY/measurement/2018-maricq-taming-variability.pdf sha256:0167078e2f7c5bf3023d519a4abeeabf40d4b39110e68cd98068e305415edc48
 read: partial
 read_parts: [abstract, §2 (statistics), §4 (variability, normality Fig. 3, stationarity), §5 (CONFIRM, Fig. 5-6, Table 4), §7.1-7.6 lessons; §3 dataset and §6 (outlier servers, MMD test) skimmed]
 retrieved: 2026-11-30
@@ -4414,7 +4414,7 @@ venue: Computer Science Review 5(2)
 doi: 10.1016/j.cosrev.2010.09.009
 record: crossref:10.1016/j.cosrev.2010.09.009
 fulltext: https://people.mpi-inf.mpg.de/~mehlhorn/ftp/CertifyingAlgorithms.pdf (authors' preprint, Aug. 2010)
-local: /home/tux/graphlab/papers/r7-trust/2011-mcconnell-certifying.pdf sha256:847e8cb6ff8d0cb9b80503a67da15de93a04e1e65a6af235432e806e60b412c3
+local: $EVERYGRAPH_LIBRARY/r7-trust/2011-mcconnell-certifying.pdf sha256:847e8cb6ff8d0cb9b80503a67da15de93a04e1e65a6af235432e806e60b412c3
 read: partial
 read_parts: [abstract, contents, §1, §2.1–2.5 (bipartite, components, shortest-path trees incl. Fig. 4, matching), §3 (program failures), §5.3–5.8 (weakly certifying, efficiency, objection), §6 (checkers), §7 (advantages), §9.7–9.8 (numerical algorithms, guide to literature), §10.1 (Monte Carlo), §15; not read: §2.6, §4, §5.1–5.2, §8, §9.1–9.6, §10.2–14 (other problems: planarity, LP duality, convex hulls, matrices, cycle bases, verification)]
 retrieved: 2026-11-30
@@ -4501,7 +4501,7 @@ venue: Digital Technical Journal 10(1), 100-107
 doi: none
 record: s2:fc881e8d0432ea8e4dd5fda4979243cac5e4b9e3 (DBLP journals/dtj/McKeeman98; not in Crossref)
 fulltext: http://web.archive.org/web/20230306000947/https://www.hpl.hp.com/hpjournal/dtj/vol10num1/vol10num1art9.pdf (archived publisher page, HP Labs DTJ archive; the live URL no longer answers)
-local: /home/tux/graphlab/papers/r7-trust/1998-mckeeman-differential.pdf sha256:6654673b0a9930c9dfbe24a9ed25bc2ed237fb982c4b957c5f5c64915ad13694
+local: $EVERYGRAPH_LIBRARY/r7-trust/1998-mckeeman-differential.pdf sha256:6654673b0a9930c9dfbe24a9ed25bc2ed237fb982c4b957c5f5c64915ad13694
 read: full
 read_parts: [all 8 pages, Table 1]
 retrieved: 2026-11-30
@@ -4569,7 +4569,7 @@ year: 2015
 venue: HotOS XV (USENIX)
 record: s2:d133ef683d10af9102dad8a2a974b388fa42526a (DBLP conf/hotos/McSherryIM15)
 fulltext: https://www.usenix.org/system/files/conference/hotos15/hotos15-paper-mcsherry.pdf
-local: /home/tux/graphlab/papers/measurement/2015-mcsherry-cost.pdf sha256:8a818ed9f06ee1a735974d7772d57737e7839657d1b38c0030151f11fb3b8eda
+local: $EVERYGRAPH_LIBRARY/measurement/2015-mcsherry-cost.pdf sha256:8a818ed9f06ee1a735974d7772d57737e7839657d1b38c0030151f11fb3b8eda
 code: https://github.com/frankmcsherry/COST (MIT; not re-read here; built under bench/ by PR #250)
 read: full
 read_parts: [§1–5 (short paper), Fig. 2–6]
@@ -4620,7 +4620,7 @@ venue: arXiv preprint (manuscript submitted to ACM)
 arxiv: 2404.00766
 record: arxiv:2404.00766
 fulltext: https://arxiv.org/pdf/2404.00766
-local: /home/tux/graphlab/papers/measurement/2024-mehrotra-sok-graph-benchmarks.pdf sha256:f0934b56aa26181ce85b64884fc6b5796113831e0c2459552209f3123df72ad2
+local: $EVERYGRAPH_LIBRARY/measurement/2024-mehrotra-sok-graph-benchmarks.pdf sha256:f0934b56aa26181ce85b64884fc6b5796113831e0c2459552209f3123df72ad2
 read: partial
 read_parts: [abstract, §1, §2 literature study (PageRank usage, dataset use), §3.1 vertex ordering, §3.2 zero-degree vertices (Table 5, Fig. 9–10), §4 best practices (all)]
 retrieved: 2026-11-30
@@ -4680,7 +4680,7 @@ doi: 10.1145/3725345
 arxiv: 2506.21811
 record: arxiv:2506.21811 (v2); crossref:10.1145/3725345
 fulltext: https://arxiv.org/pdf/2506.21811
-local: /home/tux/graphlab/papers/measurement/2025-meng-revisiting-graph-analytics-benchmark.pdf sha256:73c7dba831837b31d7f88441aef1a5e7b26f48b38e98b8d1ecb5f4895367fb60
+local: $EVERYGRAPH_LIBRARY/measurement/2025-meng-revisiting-graph-analytics-benchmark.pdf sha256:73c7dba831837b31d7f88441aef1a5e7b26f48b38e98b8d1ecb5f4895367fb60
 read: partial
 read_parts: [abstract, §1 (critique of LDBC Graphalytics), §2 algorithm selection (Table 1), §3 generator goals; the 2026-11 review read the main text in full (sota-measurement.md row 19) — usability scores not re-read]
 retrieved: 2026-11-30
@@ -4727,7 +4727,7 @@ doi: none for OSDI (USENIX open access); arXiv 1810.02904
 arxiv: 1810.02904
 record: s2:2fce5f616140790a8b3de438c3c159a618a53681
 fulltext: https://www.usenix.org/conference/osdi18/presentation/mohan (copy taken by the earlier review)
-local: /home/tux/graphlab/papers/testing/2018-mohan-crashmonkey.pdf sha256:9c40ba65270483ab7802ffc32acb1860b1f9f19d541309ea721415def2d46128
+local: $EVERYGRAPH_LIBRARY/testing/2018-mohan-crashmonkey.pdf sha256:9c40ba65270483ab7802ffc32acb1860b1f9f19d541309ea721415def2d46128
 read: partial
 read_parts: [abstract, §1, §3 bug study, §4 B3 bounds and limits, §5 ACE phases, §6.1–6.3 results and performance]
 retrieved: 2026-11-30
@@ -4779,7 +4779,7 @@ venue: IEEE 34th International Conference on Data Engineering (ICDE 2018), 1049�
 doi: 10.1109/ICDE.2018.00098
 record: openalex:W2789037937 (arXiv 1802.09883, extended version)
 fulltext: https://arxiv.org/abs/1802.09883
-local: /home/tux/graphlab/papers/numerics/2018-muller-repro-aggregation-rdbms.pdf sha256:49cfc5939a00f6244fb0cc528c19a06aa20021d7ced1ef33631ef125ac6d935a
+local: $EVERYGRAPH_LIBRARY/numerics/2018-muller-repro-aggregation-rdbms.pdf sha256:49cfc5939a00f6244fb0cc528c19a06aa20021d7ced1ef33631ef125ac6d935a
 read: full
 read_parts: [§I–VII, Fig. 4, Fig. 10, Tables II–IV; appendix skimmed]
 retrieved: 2026-11-30
@@ -4848,7 +4848,7 @@ venue: ASPLOS XIV, pp. 265-276
 doi: 10.1145/1508244.1508275
 record: crossref:10.1145/1508244.1508275 (s2:3886c40229b3de318de668e0c0f4202079eb6f55)
 fulltext: local copy from the earlier review (sota-measurement.md row 7; source URL not recorded); ACM PDF https://dl.acm.org/doi/pdf/10.1145/1508244.1508275 not fetched
-local: /home/tux/graphlab/papers/measurement/2009-mytkowicz-wrong-data.pdf sha256:a630a6a2dd7569d81afb0c3e471eaebc8e36f7b316fcfa471d86e68939bb0a3c
+local: $EVERYGRAPH_LIBRARY/measurement/2009-mytkowicz-wrong-data.pdf sha256:a630a6a2dd7569d81afb0c3e471eaebc8e36f7b316fcfa471d86e68939bb0a3c
 read: partial
 read_parts: [abstract, §1 (Fig. 1 micro-kernel), §3 setup, §4.1 link order (Fig. 2), §6 survey (summary), §7.1 setup randomization (Fig. 6-7), §7.2 causal analysis; §4.2 environment size and §5 skimmed; plots garbled in the text extract]
 retrieved: 2026-11-30
@@ -4914,7 +4914,7 @@ venue: arXiv preprint (cs.NA)
 arxiv: 1505.05571
 record: arxiv:1505.05571
 fulltext: https://arxiv.org/abs/1505.05571 (v1, 21 May 2015)
-local: /home/tux/graphlab/papers/numerics/2015-neal-superaccumulators.pdf sha256:f054865c6dd939e8df090346754fff46091606c560578b2949bbb02208a0995f
+local: $EVERYGRAPH_LIBRARY/numerics/2015-neal-superaccumulators.pdf sha256:f054865c6dd939e8df090346754fff46091606c560578b2949bbb02208a0995f
 read: full
 read_parts: [abstract, §1–8 all text, Fig. 3–4 (code), Fig. 5–11 (plots; only numbers stated in the text are quoted), conclusion on parallel use]
 retrieved: 2026-11-30
@@ -4997,7 +4997,7 @@ venue: ASPLOS '14, 499–512
 doi: 10.1145/2541940.2541964
 record: openalex:W2171322121
 fulltext: local copy (kernels review)
-local: /home/tux/graphlab/papers/kernels/2014-nguyen-deterministic-galois.pdf sha256:29e27d31fc59b359dfea8becd52881783bd0e5afa01dcdda7f182a8b8efe3d3a
+local: $EVERYGRAPH_LIBRARY/kernels/2014-nguyen-deterministic-galois.pdf sha256:29e27d31fc59b359dfea8becd52881783bd0e5afa01dcdda7f182a8b8efe3d3a
 read: full
 read_parts: [§1–7, Fig. 1–3 (pseudocode), Fig. 4–5, Fig. 7–12 (numbers stated in text and Fig. 9–10 tables)]
 retrieved: 2026-11-30
@@ -5086,7 +5086,7 @@ doi: 10.1007/978-3-030-52683-2_2
 arxiv: 2005.09535
 record: arxiv:2005.09535
 fulltext: https://arxiv.org/pdf/2005.09535
-local: /home/tux/graphlab/papers/r7-trust/2020-ohm-backstabber.pdf sha256:a4e53919a17daaf96f456b13f66993f9913e9c7d45247fd5b0dafae4bf09b2fe
+local: $EVERYGRAPH_LIBRARY/r7-trust/2020-ohm-backstabber.pdf sha256:a4e53919a17daaf96f456b13f66993f9913e9c7d45247fd5b0dafae4bf09b2fe
 read: partial
 read_parts: [abstract, §1, §3 (attack tree), §4 dataset, §5 findings (Fig. 5–7)]
 retrieved: 2026-11-30
@@ -5129,7 +5129,7 @@ venue: IEEE Transactions on Software Engineering 47(8), pp. 1528-1543 (issue 202
 doi: 10.1109/TSE.2019.2927908
 record: crossref:10.1109/TSE.2019.2927908 (s2:fe6a43a5eaf71bcf33d213a21bca4d0766e5056a)
 fulltext: https://www.es.mdu.se/pdf_publications/5558.pdf (author preprint, 16 pages)
-local: /home/tux/graphlab/papers/r7-trust/2019-papadopoulos-principles.pdf sha256:418104c4e6ddae029d71c2a07ba2e8315d55e72d9faf957b39dafe7d4d8fbbbf
+local: $EVERYGRAPH_LIBRARY/r7-trust/2019-papadopoulos-principles.pdf sha256:418104c4e6ddae029d71c2a07ba2e8315d55e72d9faf957b39dafe7d4d8fbbbf
 read: partial
 read_parts: [abstract, §1, §2.3 principles P1-P8 with violation examples, §2.4, §4.1 and §4.3 (literature review results, Fig. 5 text); §3 SPEC Cloud IaaS use case skimmed]
 retrieved: 2026-11-30
@@ -5188,7 +5188,7 @@ doi: 10.1145/3318464.3380609
 arxiv: 1911.11727
 record: crossref:10.1145/3318464.3380609 (doi.org content negotiation)
 fulltext: https://arxiv.org/pdf/1911.11727 (v1)
-local: /home/tux/graphlab/papers/r7-trust/2020-perron-starling.pdf sha256:a0dd40436c85e4888fe326b318aa9edc5eb6ecd1aa4aeed4f472e4126b239b7b
+local: $EVERYGRAPH_LIBRARY/r7-trust/2020-perron-starling.pdf sha256:a0dd40436c85e4888fe326b318aa9edc5eb6ecd1aa4aeed4f472e4126b239b7b
 read: partial
 read_parts: [abstract, §3 storage pricing, §6.1 set-up, §6.2 cost of operation, cost-per-query paragraph]
 retrieved: 2026-11-30
@@ -5235,7 +5235,7 @@ venue: IEEE TSE 48(10), 3900-3912 (online 2021; arXiv 2102.11378)
 doi: 10.1109/TSE.2021.3107634
 record: crossref:10.1109/TSE.2021.3107634 (Crossref year 2022; the brief and sota-testing.md call it 2021)
 fulltext: https://arxiv.org/abs/2102.11378 (v2, Feb 2021; local copy from the earlier review)
-local: /home/tux/graphlab/papers/testing/2021-petrovic-mutation-google.pdf sha256:a9bdf44159a7b8a6f4b77d7e347650e52d9915bf68f765ff5333f7feee56a081
+local: $EVERYGRAPH_LIBRARY/testing/2021-petrovic-mutation-google.pdf sha256:a9bdf44159a7b8a6f4b77d7e347650e52d9915bf68f765ff5333f7feee56a081
 read: partial
 read_parts: [abstract, §1, §2 (system), §3 (arid nodes, Table 2), §4 (selection), §5 RQ1-RQ4]
 retrieved: 2026-11-30
@@ -5306,7 +5306,7 @@ doi: 10.1145/3133956.3134073
 arxiv: 1708.08437
 record: crossref:10.1145/3133956.3134073
 fulltext: https://arxiv.org/abs/1708.08437 (copy taken by the earlier review)
-local: /home/tux/graphlab/papers/testing/2017-petsios-slowfuzz.pdf sha256:43a9e97732155ccf8ba97bf3b7d99f443504daec61de713da229120711e1e622
+local: $EVERYGRAPH_LIBRARY/testing/2017-petsios-slowfuzz.pdf sha256:43a9e97732155ccf8ba97bf3b7d99f443504daec61de713da229120711e1e622
 read: full
 read_parts: [abstract, §1–2 (problem, threat model, motivating example), §3 (fitness, mutation priority), §4 (implementation on libFuzzer: SanitizerCoverage 8-bit edge counters), §5.1–5.6 (Table 1, bzip2, regexes, hash tables, Fig. 10), §6–8; related work skimmed]
 retrieved: 2026-11-30
@@ -5363,7 +5363,7 @@ venue: OSDI 2014 (11th USENIX Symposium on Operating Systems Design and Implemen
 doi: none (USENIX open access; https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai)
 record: s2:69879ca2ae33e5e10855f48ab0fa6c4e17ca3770 (DBLP conf/osdi/PillaiCAAAA14)
 fulltext: USENIX open PDF (copy taken by the earlier review)
-local: /home/tux/graphlab/papers/testing/2014-pillai-alice.pdf sha256:44dd92938871b09d3233a09ca1234313e920c451863eb85e5cc719b61ccfc18b
+local: $EVERYGRAPH_LIBRARY/testing/2014-pillai-alice.pdf sha256:44dd92938871b09d3233a09ca1234313e920c451863eb85e5cc719b61ccfc18b
 read: partial
 read_parts: [abstract, §1, §2.2 (Table 1 persistence properties), §3.2 (APM micro-ops, Table 2), §4.2–4.4 (protocols, Table 3, common patterns)]
 retrieved: 2026-11-30
@@ -5441,7 +5441,7 @@ venue: DBTest '18 (Workshop on Testing Database Systems, with SIGMOD/PODS), pp. 
 doi: 10.1145/3209950.3209955
 record: crossref:10.1145/3209950.3209955 (s2:754f189ccdcf2b2bed853daebbd58d214c605e1f)
 fulltext: https://ir.cwi.nl/pub/27862/27862.pdf (open copy per S2)
-local: /home/tux/graphlab/papers/measurement/2018-raasveldt-fair-benchmarking.pdf sha256:61bcd5efe39428c445e61da5cd413c37b55072c230ff34a071a4a01b3c6eae49
+local: $EVERYGRAPH_LIBRARY/measurement/2018-raasveldt-fair-benchmarking.pdf sha256:61bcd5efe39428c445e61da5cd413c37b55072c230ff34a071a4a01b3c6eae49
 read: full
 read_parts: [§1-4, pitfalls §3.1-3.8, Fig. 1-3 described in text, Appendix A checklist]
 retrieved: 2026-11-30
@@ -5507,7 +5507,7 @@ venue: IEEE TPDS (2025); preprint arXiv 2401.15985 v2
 arxiv: 2401.15985
 record: arxiv:2401.15985 (v2, 19 Jul 2024); journal version not checked
 fulltext: https://arxiv.org/pdf/2401.15985
-local: /home/tux/graphlab/papers/r7-trust/2024-raffin-energy-software.pdf sha256:edb91ab13323be7533e5dd9ecb2771698e6b130d156667f4be2081fd0b138c25
+local: $EVERYGRAPH_LIBRARY/r7-trust/2024-raffin-energy-software.pdf sha256:edb91ab13323be7533e5dd9ecb2771698e6b130d156667f4be2081fd0b138c25
 read: full
 read_parts: [§I–VII all read (round 2, 2026-11-30: §III-A domain figure, §IV minimal tool and overflow correction, §VI-A–C protocol and results added)]
 retrieved: 2026-11-30
@@ -5570,7 +5570,7 @@ venue: USENIX ATC 2020; extended in ACM TOS 17(2), 2021, doi 10.1145/3450338
 doi: none for ATC (USENIX open access; https://www.usenix.org/conference/atc20/presentation/rebello)
 record: s2:2423d3b6040c5425c19e92ee58ac1b676c0f6ba9
 fulltext: USENIX open PDF (copy taken by the earlier review)
-local: /home/tux/graphlab/papers/testing/2020-rebello-fsync-failures.pdf sha256:81793e13087ca8b5922baa9356cee7c43f51c0c690fe178dc9fedb6f6a1d9c7a
+local: $EVERYGRAPH_LIBRARY/testing/2020-rebello-fsync-failures.pdf sha256:81793e13087ca8b5922baa9356cee7c43f51c0c690fe178dc9fedb6f6a1d9c7a
 read: partial
 read_parts: [abstract, §1–2, §3.3 file-system findings (Table 1), §4.3 application findings (Table 2; LMDB, LevelDB, PostgreSQL), §5 findings #1–#9]
 retrieved: 2026-11-30
@@ -5646,7 +5646,7 @@ doi: 10.1145/3368089.3409710
 arxiv: 2007.08292
 record: arxiv:2007.08292
 fulltext: https://arxiv.org/pdf/2007.08292
-local: /home/tux/graphlab/papers/r7-trust/2020-rigger-norec.pdf sha256:d8ab4346ac1dad11371f98232ecf8d3639991e6d3a28d932043a1a7a345a4f2a
+local: $EVERYGRAPH_LIBRARY/r7-trust/2020-rigger-norec.pdf sha256:d8ab4346ac1dad11371f98232ecf8d3639991e6d3a28d932043a1a7a345a4f2a
 read: partial
 read_parts: [abstract, §1, §3 (approach), §4.4 (comparison to PQS)]
 retrieved: 2026-11-30
@@ -5698,7 +5698,7 @@ venue: OSDI 2020
 arxiv: 2001.04174
 record: s2:26ca95a72994fdba1c1855eb6b699f98c992b5f4 (DBLP conf/osdi/RiggerS20; arXiv 2001.04174)
 fulltext: https://www.usenix.org/system/files/osdi20-rigger.pdf
-local: /home/tux/graphlab/papers/r7-trust/2020-rigger-pqs.pdf sha256:c9fb56b3d545c929c129802fd0e7e0070a31f7d908e0ba5371693d133601b8be
+local: $EVERYGRAPH_LIBRARY/r7-trust/2020-rigger-pqs.pdf sha256:c9fb56b3d545c929c129802fd0e7e0070a31f7d908e0ba5371693d133601b8be
 read: abstract
 read_parts: [abstract, §1 first page]
 retrieved: 2026-11-30
@@ -5733,7 +5733,7 @@ venue: OOPSLA 2020 (PACMPL 4, OOPSLA)
 doi: 10.1145/3428279
 record: crossref:10.1145/3428279
 fulltext: https://www.manuelrigger.at/preprints/TLP.pdf (authors' preprint)
-local: /home/tux/graphlab/papers/r7-trust/2020-rigger-tlp.pdf sha256:f2451448da602b43a06e9d14ba7be5e30c01710ddba592fcd6c4349e5f2987c3
+local: $EVERYGRAPH_LIBRARY/r7-trust/2020-rigger-tlp.pdf sha256:f2451448da602b43a06e9d14ba7be5e30c01710ddba592fcd6c4349e5f2987c3
 read: partial
 read_parts: [abstract, §1, §3 (Table 1, the oracles), §5 (Tables 2–4)]
 retrieved: 2026-11-30
@@ -5792,7 +5792,7 @@ venue: Onward! 2022, 128-136
 doi: 10.1145/3563835.3567662
 record: crossref:10.1145/3563835.3567662 (arxiv:2210.11228v1)
 fulltext: https://arxiv.org/pdf/2210.11228
-local: /home/tux/graphlab/papers/r7-trust/2022-rigger-intramorphic.pdf sha256:daf0dc52e38005f2c07b73d95f0fb7e732599aa94d1f77382484fde47a2a4e04
+local: $EVERYGRAPH_LIBRARY/r7-trust/2022-rigger-intramorphic.pdf sha256:daf0dc52e38005f2c07b73d95f0fb7e732599aa94d1f77382484fde47a2a4e04
 read: partial
 read_parts: [abstract, §1-3 (methodology, comparison with regression/differential/metamorphic testing), §4 examples skimmed]
 retrieved: 2026-11-30
@@ -5850,7 +5850,7 @@ venue: SC '11 (International Conference for High Performance Computing, Networki
 doi: 10.1145/2063384.2063405
 record: openalex:W2075075402
 fulltext: local copy (earlier review; D. E. Shaw Research page)
-local: /home/tux/graphlab/papers/numerics/2011-salmon-philox.pdf sha256:841f68114b052f436a818680c90d685ce796e492a448a1064e939adefbe596c6
+local: $EVERYGRAPH_LIBRARY/numerics/2011-salmon-philox.pdf sha256:841f68114b052f436a818680c90d685ce796e492a448a1064e939adefbe596c6
 read: full
 read_parts: [§1–2 (definitions, period, Crush-resistance), §3 skimmed, §4 (Threefry, Philox, multiplier search), §5 Table 2, §6]
 retrieved: 2026-11-30
@@ -5925,7 +5925,7 @@ venue: IEEE Systems Journal 7(3), 489–500
 doi: 10.1109/JSYST.2012.2222000
 record: crossref:10.1109/JSYST.2012.2222000
 fulltext: journal version not open; read the Dartmouth technical report TR2011-709 (Nov 2011, same title, adds Anna Shubina) at https://www.cs.dartmouth.edu/~sergey/langsec/papers/langsec-tr.pdf
-local: /home/tux/graphlab/papers/r7-trust/2011-sassaman-langsec-tr.pdf sha256:84a18480481e6e5219283f4677ecaeb01b75b94255ca54c4da3360aa2a78ac1c
+local: $EVERYGRAPH_LIBRARY/r7-trust/2011-sassaman-langsec-tr.pdf sha256:84a18480481e6e5219283f4677ecaeb01b75b94255ca54c4da3360aa2a78ac1c
 read: partial
 read_parts: [TR only: abstract, §1–2, §3.1 (Chomsky hierarchy, length fields), §6 (parse tree differential), §10 (principles 1–2, Postel)]
 retrieved: 2026-11-30
@@ -5976,7 +5976,7 @@ venue: 2024 IEEE Symposium on Security and Privacy (SP), 1974–1993
 doi: 10.1109/sp54263.2024.00137
 record: crossref:10.1109/sp54263.2024.00137 ; arxiv:2405.10220
 fulltext: https://arxiv.org/pdf/2405.10220 (author version)
-local: /home/tux/graphlab/papers/r7-trust/2024-schloegel-sok-fuzzing.pdf sha256:9d51d87a7c85b626d5bb020461bc344ae33c9f4d1cc55d3807c1b3582d3da020
+local: $EVERYGRAPH_LIBRARY/r7-trust/2024-schloegel-sok-fuzzing.pdf sha256:9d51d87a7c85b626d5bb020461bc344ae33c9f4d1cc55d3807c1b3582d3da020
 read: partial
 read_parts: [abstract, §1, §2 (Klees et al., FuzzBench and Böhme et al. guidelines), §3.1–3.2.6 (literature analysis: reproducibility, targets, baselines, setup, metrics, statistical evaluation, Fig. 4); not read: §3.2.7 onward, §4 case studies, §5–6 revised guidelines]
 retrieved: 2026-11-30
@@ -6034,7 +6034,7 @@ doi: 10.1109/Cluster48925.2021.00087
 arxiv: 2108.00808
 record: arxiv:2108.00808
 fulltext: https://arxiv.org/pdf/2108.00808
-local: /home/tux/graphlab/papers/measurement/2021-schone-zen2-energy.pdf sha256:84beaf434a131b95f3e55d2317eeb5f4bb3029f7442a1e2e600a44d6aee8261b
+local: $EVERYGRAPH_LIBRARY/measurement/2021-schone-zen2-energy.pdf sha256:84beaf434a131b95f3e55d2317eeb5f4bb3029f7442a1e2e600a44d6aee8261b
 read: partial
 read_parts: [abstract, §I–II, §VII RAPL (re-read for this card, incl. Fig. 9); the rest was read in full by the 2026-11 review (sota-measurement.md row 16)]
 retrieved: 2026-11-30
@@ -6081,7 +6081,7 @@ venue: IEEE TSE 42(9), 805-824
 doi: 10.1109/TSE.2016.2532875
 record: crossref:10.1109/TSE.2016.2532875 (s2:59aae60c09f779c8581a5f23711e6b0310198424, openAccess GREEN, CC BY-NC-ND)
 fulltext: https://idus.us.es/bitstreams/d8fffc33-4eb5-4bb4-a3d6-c4ddab3f7cb6/download (authors' version, idUS, Univ. Sevilla handle 11441/38271)
-local: /home/tux/graphlab/papers/r7-trust/2016-segura-metamorphic-survey.pdf sha256:2e7996d42db8bf5bfc163ab6ad36cc897bf3fe0376d486aadcb10e47f88b1a0b
+local: $EVERYGRAPH_LIBRARY/r7-trust/2016-segura-metamorphic-survey.pdf sha256:2e7996d42db8bf5bfc163ab6ad36cc897bf3fe0376d486aadcb10e47f88b1a0b
 read: partial
 read_parts: [abstract, §1-2, §4.1-4.3, §6.1-6.6, §7 (Challenges 1-6); §5 application domains skimmed]
 retrieved: 2026-11-30
@@ -6098,7 +6098,7 @@ MT was applied, and how papers evaluate it. No new experiment.
 are §4.1 (properties of good MRs), §4.3 (source test cases), §6 (evaluation practice) and §7
 (open challenges). The idUS deposit also holds a 159-page technical report (v1.3) with the
 per-paper tables; I stored it but did not read it
-(`/home/tux/graphlab/papers/r7-trust/2016-segura-metamorphic-report-v1.3.pdf`).
+(`$EVERYGRAPH_LIBRARY/r7-trust/2016-segura-metamorphic-report-v1.3.pdf`).
 
 **Results, with their conditions.** All are secondary evidence, summarised from cited studies:
 - Good MRs make the follow-up execution *differ* from the source one (Chen et al. [27];
@@ -6160,7 +6160,7 @@ venue: SC24-W: Workshops of the International Conference for High Performance Co
 doi: 10.1109/SCW63240.2024.00028
 record: crossref:10.1109/scw63240.2024.00028 ; arxiv:2408.05148
 fulltext: https://arxiv.org/abs/2408.05148 (v3, 30 Oct 2024)
-local: /home/tux/graphlab/papers/r7-trust/2024-shanmugavelu-fp-nonassociativity.pdf sha256:9b2e598ad2ccf3545fa2705b8e54d01db323c8f1fd278bcde38c030040dc11b9
+local: $EVERYGRAPH_LIBRARY/r7-trust/2024-shanmugavelu-fp-nonassociativity.pdf sha256:9b2e598ad2ccf3545fa2705b8e54d01db323c8f1fd278bcde38c030040dc11b9
 code: GitHub repository cited as [24] in the paper (not read)
 read: full
 read_parts: [§I–IV, Tables 1–4, Fig. 1–5, GNN case; §V LPU part skimmed]
@@ -6228,7 +6228,7 @@ venue: SPAA '14, 96–107
 doi: 10.1145/2612669.2612687
 record: openalex:W2047662881
 fulltext: local copy (kernels review)
-local: /home/tux/graphlab/papers/kernels/2014-shun-phase-concurrent-hash.pdf sha256:0465bcb58dd4ea6a23f0356c628ff58de849b545905e990077e53f3eca0a2b6c
+local: $EVERYGRAPH_LIBRARY/kernels/2014-shun-phase-concurrent-hash.pdf sha256:0465bcb58dd4ea6a23f0356c628ff58de849b545905e990077e53f3eca0a2b6c
 read: full
 read_parts: [§1–7, Fig. 1–5, Tables 1–8; correctness proofs of §4 skimmed]
 retrieved: 2026-11-30
@@ -6346,7 +6346,7 @@ venue: OOPSLA 2014 (SPLASH '14), Proceedings, 453–472
 doi: 10.1145/2660193.2660195
 record: openalex:W2011998344
 fulltext: https://gee.cs.oswego.edu/dl/papers/oopsla14.pdf (Doug Lea's page)
-local: /home/tux/graphlab/papers/r7-trust/2014-steele-splitmix.pdf sha256:b649fa7c2462ef14ac4647d1b50481400ea622fe58e23fae7a0651d36338bdc1
+local: $EVERYGRAPH_LIBRARY/r7-trust/2014-steele-splitmix.pdf sha256:b649fa7c2462ef14ac4647d1b50481400ea622fe58e23fae7a0651d36338bdc1
 read: full
 read_parts: [§1–8, Fig. 11–18 (code), Tables 1–3, Fig. 19–20]
 retrieved: 2026-11-30
@@ -6426,7 +6426,7 @@ venue: bioRxiv preprint 2025 (published as "Bit-reproducible parallel phylogenet
 doi: 10.1101/2025.06.02.656320
 record: crossref:10.1093/bioinformatics/btag044; biorxiv api 10.1101/2025.06.02.656320 v1
 fulltext: https://www.biorxiv.org/content/10.1101/2025.06.02.656320v1.full.pdf (preprint; the journal PDF answered with an HTML page)
-local: /home/tux/graphlab/papers/r7-trust/2025-stelz-bitrepro-phylo.pdf sha256:ab497757ce23212e25386ac49842bd5d945129b47cb5cddd1bb569d8ad74b1f7
+local: $EVERYGRAPH_LIBRARY/r7-trust/2025-stelz-bitrepro-phylo.pdf sha256:ab497757ce23212e25386ac49842bd5d945129b47cb5cddd1bb569d8ad74b1f7
 code: https://doi.org/10.5281/zenodo.15004918 (ReproRed, LGPL); https://doi.org/10.5281/zenodo.15017407 (RAxML-NG variant, GPL) — not read
 read: partial
 read_parts: [abstract, §1, §2 (ReproRed: fixed reduction tree decoupled from communication, Fig. 2–3), §4 results summary (divergence study, Fig. 4–5; slowdown)]
@@ -6486,7 +6486,7 @@ venue: PVLDB 12(12), pp. 2170–2182
 doi: 10.14778/3352063.3352133
 record: crossref:10.14778/3352063.3352133 (doi.org content negotiation)
 fulltext: https://www.vldb.org/pvldb/vol12/p2170-tan.pdf
-local: /home/tux/graphlab/papers/r7-trust/2019-tan-clouddbms.pdf sha256:428ea4202c6ce6a71575985f6a997267b2c1e309e7fcd2d13576ff5c812f9c4a
+local: $EVERYGRAPH_LIBRARY/r7-trust/2019-tan-clouddbms.pdf sha256:428ea4202c6ce6a71575985f6a997267b2c1e309e7fcd2d13576ff5c812f9c4a
 read: partial
 read_parts: [abstract, §1 findings, §3.5–3.6 instances and cost calculation, §4.2 initialization, §4.4 cost (Figs. 4–5)]
 retrieved: 2026-11-30
@@ -6541,7 +6541,7 @@ venue: Empirical Software Engineering 28(1), article 13 (online Nov 2022). Not I
 doi: 10.1007/s10664-022-10247-x
 record: crossref:10.1007/s10664-022-10247-x (arxiv:2209.15369 v2)
 fulltext: https://arxiv.org/abs/2209.15369 (v2, accepted version)
-local: /home/tux/graphlab/papers/r7-trust/2022-traini-steadystate.pdf sha256:04a8f4845aa893e7456c456fc9c16539e82da9b967275a0592d0148bd8952daa
+local: $EVERYGRAPH_LIBRARY/r7-trust/2022-traini-steadystate.pdf sha256:04a8f4845aa893e7456c456fc9c16539e82da9b967275a0592d0148bd8952daa
 read: partial
 read_parts: [abstract, §1, §3 (RQ1-RQ4 design), §5.1 RQ1 results, §5.2-5.3 summaries and the numbers quoted below; §4 data collection and §5.4-5.5 skimmed]
 retrieved: 2026-11-30
@@ -6592,7 +6592,7 @@ venue: HPCA 2025
 arxiv: 2410.12032
 record: arxiv:2410.12032 (v2)
 fulltext: https://arxiv.org/pdf/2410.12032
-local: /home/tux/graphlab/papers/r7-trust/2025-tschand-mlperf-power.pdf sha256:865ab1673906550ab1500f93132c4761666581c94bc96e84ab75664f27598ec2
+local: $EVERYGRAPH_LIBRARY/r7-trust/2025-tschand-mlperf-power.pdf sha256:865ab1673906550ab1500f93132c4761666581c94bc96e84ab75664f27598ec2
 read: partial
 read_parts: [abstract, §III measurement methodology (power analyzers, software telemetry, sampling and duration rules, reporting format), §V accuracy-target results (Fig. 9)]
 retrieved: 2026-11-30
@@ -6641,7 +6641,7 @@ venue: USENIX NSDI 2020, pp. 513–527
 arxiv: 1912.09256
 record: s2:bb6df03d12603f5a679b37085da7d4b8fa1ec50c (DBLP conf/nsdi/UtaCDJRMRI20)
 fulltext: https://www.usenix.org/system/files/nsdi20-paper-uta.pdf
-local: /home/tux/graphlab/papers/r7-trust/2020-uta-cloud-reproducible.pdf sha256:bcf35c16ee89e6374bc556cd89627793d39f1c779a25146e179f2da719d5dcd3
+local: $EVERYGRAPH_LIBRARY/r7-trust/2020-uta-cloud-reproducible.pdf sha256:bcf35c16ee89e6374bc556cd89627793d39f1c779a25146e179f2da719d5dcd3
 read: partial
 read_parts: [abstract, §1, §2 survey and Fig. 1–3, §3 findings F3.1–F3.3 and EC2 token bucket, §4 findings F4.1–F4.4 and CONFIRM (Fig. 13), §5 F5.1–F5.5, §7]
 retrieved: 2026-11-30
@@ -6702,7 +6702,7 @@ venue: arXiv preprint (cs.CR), v1 8 Jan 2018. Venue version (not read) - "SoK: B
 arxiv: 1801.02381
 record: arxiv:1801.02381; venue: crossref:10.1109/EuroSP.2019.00031 (s2:7f1902f4599287119f2fb49f1c507f4a48777dd8)
 fulltext: https://arxiv.org/abs/1801.02381 (v1, the only arXiv version)
-local: /home/tux/graphlab/papers/measurement/2018-vanderkouwe-benchmarking-crimes.pdf sha256:915270be60890682599c67c62abd8e9960a394bfdc950b5425aad0ad58af8e63
+local: $EVERYGRAPH_LIBRARY/measurement/2018-vanderkouwe-benchmarking-crimes.pdf sha256:915270be60890682599c67c62abd8e9960a394bfdc950b5425aad0ad58af8e63
 read: full
 read_parts: [§I–VIII main text read (round 2, 2026-11-30: §V impact, §VI recommendations, §VII limitations added); Appendix A per-paper notes skimmed]
 retrieved: 2026-11-30
@@ -6777,7 +6777,7 @@ venue: EarthArXiv preprint v1 (2026-06-30), not peer-reviewed
 doi: 10.31223/X5FF5T
 record: crossref:10.31223/x5ff5t
 fulltext: https://eartharxiv.org/repository/object/13757/download/24129/
-local: /home/tux/graphlab/papers/r7-trust/2026-vokhmintsev-bitwise-incomplete.pdf sha256:14cd3c2b97690c1652368526514c9b61a7f12e7de99f54a4551b0295e7625c84
+local: $EVERYGRAPH_LIBRARY/r7-trust/2026-vokhmintsev-bitwise-incomplete.pdf sha256:14cd3c2b97690c1652368526514c9b61a7f12e7de99f54a4551b0295e7625c84
 read: abstract
 read_parts: [cover sheet, abstract]
 retrieved: 2026-11-30
@@ -6816,7 +6816,7 @@ venue: ESEC/FSE 2018
 doi: 10.1145/3236024.3236039
 record: crossref:10.1145/3236024.3236039
 fulltext: author copy taken by the earlier review (papers/testing)
-local: /home/tux/graphlab/papers/testing/2018-wei-singularity.pdf sha256:a548a6de0fc48ead09940b0c3958d1891c17d2975be33e1a8f67ce3284258331
+local: $EVERYGRAPH_LIBRARY/testing/2018-wei-singularity.pdf sha256:a548a6de0fc48ead09940b0c3958d1891c17d2975be33e1a8f67ce3284258331
 read: full
 read_parts: [all sections: §1–3 (problem, RCG), §4 (pattern optimization), §5 (GP algorithm, fitness, Algorithm 1), §6 implementation (resource measured by instruction counts), §7.1–7.5, §8; related work skimmed]
 retrieved: 2026-11-30
@@ -6890,7 +6890,7 @@ venue: ICSE 2020 (42nd International Conference on Software Engineering)
 doi: 10.1145/3377811.3380396
 record: crossref:10.1145/3377811.3380396
 fulltext: author copy taken by the earlier review (papers/testing)
-local: /home/tux/graphlab/papers/testing/2020-wen-memlock.pdf sha256:7e4ecc133142631f41d2fff328244d290c1c8fd961792bb4a679d588dbb5ed3e
+local: $EVERYGRAPH_LIBRARY/testing/2020-wen-memlock.pdf sha256:7e4ecc133142631f41d2fff328244d290c1c8fd961792bb4a679d588dbb5ed3e
 read: partial
 read_parts: [abstract, §1–2 (motivating CVEs, Fig. 1–2), §3 (algorithm, seed update), §4.1–4.3 (setup, Table 1, Table 2 summary)]
 retrieved: 2026-11-30
@@ -6961,7 +6961,7 @@ venue: 2025 USENIX Annual Technical Conference (USENIX ATC '25), 1425–1440 (pa
 doi: none (USENIX open proceedings)
 record: s2:63a8bad61a68430527444f9b38aa60376bd44b88 (DBLP conf/usenix/XieGWX25; arXiv 2411.00442)
 fulltext: https://www.usenix.org/conference/atc25/presentation/xie
-local: /home/tux/graphlab/papers/numerics/2025-xie-fprev.pdf sha256:f037983610150703496b9dce33454f2939b7a3a504e7561027601ac87c305399
+local: $EVERYGRAPH_LIBRARY/numerics/2025-xie-fprev.pdf sha256:f037983610150703496b9dce33454f2939b7a3a504e7561027601ac87c305399
 code: https://github.com/peichenxie/FPRev (not read)
 read: full
 read_parts: [§1–8, Alg. 1–4, Fig. 1–7, Table 1]
@@ -7032,7 +7032,7 @@ doi: 10.1145/3466642
 arxiv: 2003.03296
 record: arxiv:2003.03296 (v6); crossref:10.1145/3466642
 fulltext: https://arxiv.org/pdf/2003.03296
-local: /home/tux/graphlab/papers/r7-trust/2021-xu-rust-cves.pdf sha256:ae1f0fc7a0fef0fcfb6b0b48c5c06059e9ade149d2d7a6dd713035ac688ff16b
+local: $EVERYGRAPH_LIBRARY/r7-trust/2021-xu-rust-cves.pdf sha256:ae1f0fc7a0fef0fcfb6b0b48c5c06059e9ade149d2d7a6dd713035ac688ff16b
 read: partial
 read_parts: [abstract, §1, §3 (dataset), §4 Table 1 (culprits × consequences), §5 categories]
 retrieved: 2026-11-30
@@ -7087,7 +7087,7 @@ venue: arXiv preprint (Feb. 2025; no venue found)
 arxiv: 2502.15160
 record: arxiv:2502.15160
 fulltext: https://arxiv.org/pdf/2502.15160
-local: /home/tux/graphlab/papers/testing/2025-yan-graphfuzz.pdf sha256:0440cc0bc2428f71ee4ad9718ff85502ffe0d9b1c0c08a202f1acdc9bce8b6ac
+local: $EVERYGRAPH_LIBRARY/testing/2025-yan-graphfuzz.pdf sha256:0440cc0bc2428f71ee4ad9718ff85502ffe0d9b1c0c08a202f1acdc9bce8b6ac
 read: full
 read_parts: [§1–9; Tables 1, 3, 4; Findings 1–5; Appendix A table of bugs not read]
 retrieved: 2026-11-30
@@ -7149,7 +7149,7 @@ venue: ISSTA 2026 (PACMSE 3(ISSTA), art. ISSTA002)
 doi: 10.1145/3832093
 record: crossref:10.1145/3832093 (arxiv:2607.22880v1)
 fulltext: https://arxiv.org/pdf/2607.22880
-local: /home/tux/graphlab/papers/r7-trust/2026-zhao-mutation-replication.pdf sha256:9ee979180b0f82d76328c34066360eaa69ad1877bfb08cef7a699285988857e7
+local: $EVERYGRAPH_LIBRARY/r7-trust/2026-zhao-mutation-replication.pdf sha256:9ee979180b0f82d76328c34066360eaa69ad1877bfb08cef7a699285988857e7
 read: partial
 read_parts: [abstract, §1, §3.1-3.3 (RQs, subjects, models), RQ1-RQ3 summaries, §7 discussion head, §8 threats, §9]
 retrieved: 2026-11-30
@@ -7225,7 +7225,7 @@ venue: FAST 2013 (11th USENIX Conference on File and Storage Technologies)
 doi: none (USENIX open access; https://www.usenix.org/conference/fast13/technical-sessions/presentation/zheng)
 record: s2:7c2b7448c867d3db2edebb2280eb3977bb2d67f8 (DBLP conf/fast/ZhengTQL13)
 fulltext: USENIX open PDF (copy taken by the earlier review)
-local: /home/tux/graphlab/papers/testing/2013-zheng-ssd-power-fault.pdf sha256:42174236846ef0231755a92d7141c79395a6b9543598c827882e72f8220fa52f
+local: $EVERYGRAPH_LIBRARY/testing/2013-zheng-ssd-power-fault.pdf sha256:42174236846ef0231755a92d7141c79395a6b9543598c827882e72f8220fa52f
 read: partial
 read_parts: [abstract, §1–3 (failure types Table 1, record format Table 2, serializability checking), §4 setup, §5–5.2 (Tables 4–5, Fig. 7–8)]
 retrieved: 2026-11-30
@@ -7294,7 +7294,7 @@ doi: 10.1145/3624738
 arxiv: 2308.15046
 record: crossref:10.1145/3624738
 fulltext: https://arxiv.org/pdf/2308.15046 (v1, 29 Aug 2023)
-local: /home/tux/graphlab/papers/r7-trust/2023-zheng-rust-ecosystem-security.pdf sha256:f1b3371c5264f67a50d2e2f8e698f33c547b70f58582c1b610690f7f6b9f7ac5
+local: $EVERYGRAPH_LIBRARY/r7-trust/2023-zheng-rust-ecosystem-security.pdf sha256:f1b3371c5264f67a50d2e2f8e698f33c547b70f58582c1b610690f7f6b9f7ac5
 read: partial
 read_parts: [abstract, §3.1–3.3 (data collection from OSV, categorization; Table 1), §4.1 (Table 3), §4.2 locality (Table 7), §5 discussion "Practices towards safer Rust code"]
 retrieved: 2026-11-30
@@ -7383,7 +7383,7 @@ venue: SIGMOD 2021, 2653-2666
 doi: 10.1145/3448016.3457559
 record: crossref:10.1145/3448016.3457559
 fulltext: local copy in the testing corpus (source recorded in docs/research/sota-testing.md)
-local: /home/tux/graphlab/papers/testing/2021-zhou-foundationdb.pdf sha256:ce786e9965dbc04f3e5ae1d57d6a895ee2dafb1b89f8f9c82355502895562b26
+local: $EVERYGRAPH_LIBRARY/testing/2021-zhou-foundationdb.pdf sha256:ce786e9965dbc04f3e5ae1d57d6a895ee2dafb1b89f8f9c82355502895562b26
 read: partial
 read_parts: [§1 contributions, §4 (simulation testing, Fig. 6), §6.2 (lessons on simulation)]
 retrieved: 2026-11-30
@@ -7456,7 +7456,7 @@ venue: PVLDB 17(4), 836-848
 doi: 10.14778/3636218.3636236
 record: crossref:10.14778/3636218.3636236
 fulltext: https://doi.org/10.14778/3636218.3636236 (VLDB open, CC BY-NC-ND 4.0)
-local: /home/tux/graphlab/papers/testing/2023-zhuang-gamera.pdf sha256:53452292c37a18d4bbf620f6f5f3b9c2c6bd163295a4ca308c54dc9d30bdf3d7
+local: $EVERYGRAPH_LIBRARY/testing/2023-zhuang-gamera.pdf sha256:53452292c37a18d4bbf620f6f5f3b9c2c6bd163295a4ca308c54dc9d30bdf3d7
 read: full
 read_parts: [§1-9, Tables 1-6, Listings 1-5]
 retrieved: 2026-11-30
@@ -7535,7 +7535,7 @@ venue: arXiv preprint (v1, 6 Feb 2026)
 arxiv: 2602.06466
 record: arxiv:2602.06466
 fulltext: https://arxiv.org/pdf/2602.06466
-local: /home/tux/graphlab/papers/r7-trust/2026-zoghbi-cargo-scan.pdf sha256:c9f58a9968b1176d9a46badf69e95a7a65c68d49ab1fd4b3c06813ec0a8e62d8
+local: $EVERYGRAPH_LIBRARY/r7-trust/2026-zoghbi-cargo-scan.pdf sha256:c9f58a9968b1176d9a46badf69e95a7a65c68d49ab1fd4b3c06813ec0a8e62d8
 read: partial
 read_parts: [abstract, §1, §2 (manual auditing does not scale; cargo-vet critique), §3 overview of the effect model (incl. build scripts and procedural macros as effects)]
 retrieved: 2026-11-30

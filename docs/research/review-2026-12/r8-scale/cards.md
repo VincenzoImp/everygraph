@@ -15,7 +15,7 @@ doi: 10.1145/3373376.3378468
 arxiv: 1910.05398
 record: arXiv:1910.05398
 fulltext: https://arxiv.org/abs/1910.05398
-local: /home/tux/graphlab/papers/r8-scale/2020-achermann-mitosis.pdf sha256:e82e5c5931f79b1a63824d693b389bdcefff0bde6cc397fb30598a064fde834f
+local: $EVERYGRAPH_LIBRARY/r8-scale/2020-achermann-mitosis.pdf sha256:e82e5c5931f79b1a63824d693b389bdcefff0bde6cc397fb30598a064fde834f
 code: https://zenodo.org/records/3558908 (Linux patch artifact)
 read: partial
 read_parts: [abstract, §1–2 (page-table placement analysis, Table 1 workloads incl. Graph500 and PageRank), §6 results summary (1.34×, 3.24×), 2 MB page remarks]
@@ -58,7 +58,7 @@ doi: 10.1109/IPDPS.2009.5161063
 arxiv: cs/0701037
 record: arXiv:cs/0701037
 fulltext: https://arxiv.org/abs/cs/0701037
-local: /home/tux/graphlab/papers/r8-scale/2009-ansel-dmtcp.pdf sha256:f8f1e62f3b738ca265d23d0ffbeb29d603e584372cc62aa5b4630cc6bebe0c67
+local: $EVERYGRAPH_LIBRARY/r8-scale/2009-ansel-dmtcp.pdf sha256:f8f1e62f3b738ca265d23d0ffbeb29d603e584372cc62aa5b4630cc6bebe0c67
 read: abstract
 read_parts: [abstract, §1]
 retrieved: 2026-11-30
@@ -90,7 +90,7 @@ doi: 10.1145/2380718.2380723
 arxiv: 1111.4570
 record: crossref:10.1145/2380718.2380723
 fulltext: https://arxiv.org/abs/1111.4570
-local: /home/tux/graphlab/papers/r8-scale/2012-backstrom-fourdegrees.pdf sha256:d6580859cf0a6130b247337e52e6c66f596149674d5cbfbb6758aab258b7187d
+local: $EVERYGRAPH_LIBRARY/r8-scale/2012-backstrom-fourdegrees.pdf sha256:d6580859cf0a6130b247337e52e6c66f596149674d5cbfbb6758aab258b7187d
 read: partial
 read_parts: [abstract, §1, §4 (HyperANF, machine, compression, running), §5 results summary]
 retrieved: 2026-11-30
@@ -134,7 +134,7 @@ venue: IISWC 2015, pp. 56–65
 doi: 10.1109/IISWC.2015.12
 record: crossref:10.1109/iiswc.2015.12
 fulltext: https://people.eecs.berkeley.edu/~krste/papers/beamer-iiswc2015.pdf (author copy)
-local: /home/tux/graphlab/papers/r8-scale/2015-beamer-locality.pdf sha256:73bae3a345ae81f1ecb230fc336174b3943f04b0fe5e44f1ff4ba1865bf8c6c3
+local: $EVERYGRAPH_LIBRARY/r8-scale/2015-beamer-locality.pdf sha256:73bae3a345ae81f1ecb230fc336174b3943f04b0fe5e44f1ff4ba1865bf8c6c3
 read: full
 read_parts: [abstract, §I–VIII, Figs. 1–15; full read 2026-11-30 (continuation round)]
 retrieved: 2026-11-30
@@ -193,7 +193,7 @@ venue: SANER 2020, pp. 184–194
 doi: 10.1109/SANER48275.2020.9054827
 record: crossref:10.1109/saner48275.2020.9054827
 fulltext: https://upsilon.cc/~zack/research/publications/saner-2020-swh-graph.pdf (author copy)
-local: /home/tux/graphlab/papers/r8-scale/2020-boldi-swhgraph.pdf sha256:9142fd2f43ea09481f47de9a4eab690dec513b8f3d085d7c22789f72d530e83d
+local: $EVERYGRAPH_LIBRARY/r8-scale/2020-boldi-swhgraph.pdf sha256:9142fd2f43ea09481f47de9a4eab690dec513b8f3d085d7c22789f72d530e83d
 code: https://gitlab.softwareheritage.org/swh/devel/swh-graph (not cloned; docs behind an anti-bot wall)
 read: full
 read_parts: [§I–VII, Table I (corpus as a graph), compression pipeline (MPH, BFS order, permute, transpose), timing and lookup results]
@@ -254,7 +254,7 @@ venue: SIAM SDM 2004, pp. 442–446
 doi: 10.1137/1.9781611972740.43
 record: crossref:10.1137/1.9781611972740.43
 fulltext: https://www.cs.cmu.edu/~christos/PUBLICATIONS/siam04.pdf (author copy)
-local: /home/tux/graphlab/papers/r8-scale/2004-chakrabarti-rmat.pdf sha256:498fd9adecb394655716bf122181fdafaccc60006966de07c686c2840722da39
+local: $EVERYGRAPH_LIBRARY/r8-scale/2004-chakrabarti-rmat.pdf sha256:498fd9adecb394655716bf122181fdafaccc60006966de07c686c2840722da39
 read: partial
 read_parts: [§1–3 (model and parameters), §4 results skimmed]
 retrieved: 2026-11-30
@@ -300,7 +300,7 @@ venue: CIKM 2002, pp. 549–557
 doi: 10.1145/584792.584882
 record: crossref:10.1145/584792.584882
 fulltext: https://research.engineering.nyu.edu/~suel/papers/pagerank.pdf (author copy)
-local: /home/tux/graphlab/papers/r8-scale/2002-chen-iopagerank.pdf sha256:ec6ce2a3506fffb45fb8c165ee8c7829d17549c3f2492b8ed17596faf1418920
+local: $EVERYGRAPH_LIBRARY/r8-scale/2002-chen-iopagerank.pdf sha256:ec6ce2a3506fffb45fb8c165ee8c7829d17549c3f2492b8ed17596faf1418920
 code: none
 read: full
 read_parts: [§1–7, Figs. 1–6, Tables 6.1–6.2, cost formulas of §5.1–5.4]
@@ -396,7 +396,7 @@ doi: 10.1109/ICDE.2016.7498258
 arxiv: 1510.06916
 record: arXiv:1510.06916
 fulltext: https://arxiv.org/abs/1510.06916
-local: /home/tux/graphlab/papers/r8-scale/2016-chi-nxgraph.pdf sha256:a44e202c1e7c24c64d2b884bf1ae5a74b491634491449c3ce8bd15604d3e532a
+local: $EVERYGRAPH_LIBRARY/r8-scale/2016-chi-nxgraph.pdf sha256:a44e202c1e7c24c64d2b884bf1ae5a74b491634491449c3ce8bd15604d3e532a
 code: none checked
 read: full
 read_parts: [abstract, §I–VI, Tables I–VI, Figs. 1–12, Alg. 1–7; full read 2026-11-30 (continuation round)]
@@ -492,7 +492,7 @@ venue: Future Generation Computer Systems 22(3):303–312, 2006
 doi: 10.1016/j.future.2004.11.016
 record: crossref:10.1016/j.future.2004.11.016
 fulltext: owner download (2026-11-30)
-local: /home/tux/graphlab/papers/r8-scale/2006-daly-checkpoint.pdf sha256:cf899464c64bd8c0d556b0e1c654860ada91650d10d154931f16fbbc82369320
+local: $EVERYGRAPH_LIBRARY/r8-scale/2006-daly-checkpoint.pdf sha256:cf899464c64bd8c0d556b0e1c654860ada91650d10d154931f16fbbc82369320
 read: full
 read_parts: [§1–§6, Eqs. 1–38, Tables 1–2, Figs. 1–5]
 retrieved: 2026-11-30
@@ -565,8 +565,8 @@ doi: 10.1145/3210377.3210414
 arxiv: 1805.05208
 record: arXiv:1805.05208
 fulltext: https://arxiv.org/abs/1805.05208v4
-local: /home/tux/graphlab/papers/kernels/2018-dhulipala-gbbs.pdf sha256:5c3d105f85bf8ce9d1b574455aa7034b7636aa8cfe542610a3fc35e7fe7cb8ea
-code: https://github.com/ParAlg/gbbs (clone at /home/tux/graphlab/scratch/competitors/gbbs)
+local: $EVERYGRAPH_LIBRARY/kernels/2018-dhulipala-gbbs.pdf sha256:5c3d105f85bf8ce9d1b574455aa7034b7636aa8cfe542610a3fc35e7fe7cb8ea
+code: https://github.com/ParAlg/gbbs (clone at $EVERYGRAPH_SCRATCH/competitors/gbbs)
 read: partial
 read_parts: [abstract, §1 (Table 1, Hyperlink2012 results), §5 experimental setup, compression paragraph of §1, graph table; kernels themselves are r2-kernels' scope]
 retrieved: 2026-11-30
@@ -627,7 +627,7 @@ doi: 10.14778/3397230.3397251
 arxiv: 1910.12310
 record: arXiv:1910.12310
 fulltext: https://arxiv.org/abs/1910.12310
-local: /home/tux/graphlab/papers/r8-scale/2020-dhulipala-sage.pdf sha256:8b25a76c16bcb8551bd2ce6b7c360900094787a55e3064af6de9df9c7a3a394b
+local: $EVERYGRAPH_LIBRARY/r8-scale/2020-dhulipala-sage.pdf sha256:8b25a76c16bcb8551bd2ce6b7c360900094787a55e3064af6de9df9c7a3a394b
 code: https://github.com/ParAlg/gbbs/tree/master/sage
 read: partial
 read_parts: [abstract, §1, §3 PSAM model summary, §5.1–5.2 (graph layout in NVRAM, per-socket copies), §5 results text (1.17×, 1.87×, comparisons with Galois)]
@@ -690,7 +690,7 @@ doi: 10.1145/3617341
 arxiv: 2308.03578
 record: arXiv:2308.03578
 fulltext: https://arxiv.org/abs/2308.03578
-local: /home/tux/graphlab/papers/r8-scale/2024-dhulipala-terahac.pdf sha256:8e664e92f1167085640a8fbd9371365ed26199af8d086740add6b42a9600d326
+local: $EVERYGRAPH_LIBRARY/r8-scale/2024-dhulipala-terahac.pdf sha256:8e664e92f1167085640a8fbd9371365ed26199af8d086740add6b42a9600d326
 read: partial
 read_parts: [abstract, §1 (contributions, related single-machine ParHAC scale), §1.1 results summary, dataset list (ClueWeb, Hyperlink from WDC)]
 retrieved: 2026-11-30
@@ -738,9 +738,9 @@ authors: Nima Elyasi, Changho Choi, Anand Sivasubramaniam
 year: 2019
 venue: USENIX FAST 2019, pp. 309–316
 doi: none (USENIX open access)
-record: OpenAlex record "Large-scale graph processing on emerging storage devices" in /home/tux/graphlab/review-2026-12/citegraph/r8-scale-seeds.tsv (row 71); publisher page https://www.usenix.org/conference/fast19/presentation/elyasi
+record: OpenAlex record "Large-scale graph processing on emerging storage devices" in $EVERYGRAPH_LIBRARY/review-2026-12/citegraph/r8-scale-seeds.tsv (row 71); publisher page https://www.usenix.org/conference/fast19/presentation/elyasi
 fulltext: https://www.usenix.org/system/files/fast19-elyasi.pdf
-local: /home/tux/graphlab/papers/r8-scale/2019-elyasi-largescale.pdf sha256:71790865c3d12024ac44d1ed5731bec2a27af9a6bd857d361a88706b7bb5d9e8
+local: $EVERYGRAPH_LIBRARY/r8-scale/2019-elyasi-largescale.pdf sha256:71790865c3d12024ac44d1ed5731bec2a27af9a6bd857d361a88706b7bb5d9e8
 code: none found
 read: full
 read_parts: [§1–5, Table 1 (text), Figs. 1–9]
@@ -816,7 +816,7 @@ doi: 10.1109/IPDPS.2018.00043
 arxiv: 1710.07565
 record: arXiv:1710.07565
 fulltext: https://arxiv.org/abs/1710.07565v3
-local: /home/tux/graphlab/papers/r8-scale/2018-kagen-funke.pdf sha256:ca789dfb75ce15f858bef1b472dd28712f0fcb08e8c78e8a8ef59036b5f901a3
+local: $EVERYGRAPH_LIBRARY/r8-scale/2018-kagen-funke.pdf sha256:ca789dfb75ce15f858bef1b472dd28712f0fcb08e8c78e8a8ef59036b5f901a3
 code: https://github.com/KarlsruheGraphGeneration/KaGen (not cloned)
 read: partial
 read_parts: [abstract, §1, §2 preliminaries, §3 (communication-free paradigm, pseudorandomization via hashed seeds per recursion subtree and per chunk), §4 ER and R-MAT discussion]
@@ -936,7 +936,7 @@ venue: PVLDB 13(8):1304–1318, 2020
 doi: 10.14778/3389133.3389145
 record: crossref:10.14778/3389133.3389145
 fulltext: https://www.vldb.org/pvldb/vol13/p1304-gill.pdf
-local: /home/tux/graphlab/papers/kernels/2020-gill-optane-galois.pdf sha256:d79b72798bdb3ded5230729ff24f5e4ebc7320d22cbc1a543299e831c28c3e5f
+local: $EVERYGRAPH_LIBRARY/kernels/2020-gill-optane-galois.pdf sha256:d79b72798bdb3ded5230729ff24f5e4ebc7320d22cbc1a543299e831c28c3e5f
 code: https://github.com/IntelligentSoftwareSystems/Galois (not cloned here)
 read: full
 read_parts: [§1–8, Tables 1–4, Figs. 3–11; the guidelines list of §8]
@@ -1112,7 +1112,7 @@ venue: ISCA 2018, pp. 411–424
 doi: 10.1109/ISCA.2018.00042
 record: crossref:10.1109/ISCA.2018.00042
 fulltext: https://ics.uci.edu/~swjun/papers/isca2018-camera.pdf (author copy)
-local: /home/tux/graphlab/papers/r8-scale/2018-jun-grafboost.pdf sha256:d0c192f9f7c0522fe6b52f852febd35c8bcba4cf46654459f6e04d301343ea67
+local: $EVERYGRAPH_LIBRARY/r8-scale/2018-jun-grafboost.pdf sha256:d0c192f9f7c0522fe6b52f852febd35c8bcba4cf46654459f6e04d301343ea67
 code: none found
 read: full
 read_parts: [§I–III, §IV (sort-reduce for vertex programs, Alg. 2–3), §V-A–C (Table I, Figs. 12–14, Table II), §VI conclusion; hardware details §IV-E skimmed]
@@ -1188,7 +1188,7 @@ venue: USENIX ATC 2015, pp. 263–276
 doi: none
 record: publisher page https://www.usenix.org/system/files/conference/atc15/atc15-paper-kaestle.pdf (title page read; the DBLP API did not answer on 2026-11-30)
 fulltext: https://www.usenix.org/system/files/conference/atc15/atc15-paper-kaestle.pdf
-local: /home/tux/graphlab/papers/r8-scale/2015-kaestle-shoal.pdf sha256:698e6be668235cac43f8b95eec116d1116c8c44bc01b1f3e998ec34fda068dc1
+local: $EVERYGRAPH_LIBRARY/r8-scale/2015-kaestle-shoal.pdf sha256:698e6be668235cac43f8b95eec116d1116c8c44bc01b1f3e998ec34fda068dc1
 read: full
 read_parts: [abstract, §1–7, Tables 1–3, Figs. 1–10; full read 2026-11-30 (continuation round)]
 retrieved: 2026-11-30
@@ -1245,7 +1245,7 @@ venue: SC 2016, pp. 830–841
 doi: 10.1109/SC.2016.70
 record: crossref:10.1109/sc.2016.70
 fulltext: http://www2.seas.gwu.edu/~howie/publications/GStore-SC16.pdf (author copy; the https form has a broken certificate)
-local: /home/tux/graphlab/papers/r8-scale/2016-kumar-gstore.pdf sha256:721ce9a31ff685c939866df713e49ad69095f9a548a187581892bcc75b39601d
+local: $EVERYGRAPH_LIBRARY/r8-scale/2016-kumar-gstore.pdf sha256:721ce9a31ff685c939866df713e49ad69095f9a548a187581892bcc75b39601d
 code: https://github.com/the-data-lab/gstore (not cloned)
 read: full
 read_parts: [abstract, §I–IX, Tables I–III, Figs. 1–15, Alg. 1–2; full read 2026-11-30 (continuation round)]
@@ -1344,7 +1344,7 @@ venue: OSDI 2016, pp. 705–721
 doi: none
 record: publisher page https://www.usenix.org/system/files/conference/osdi16/osdi16-kwon.pdf (title page read; the DBLP API did not answer on 2026-11-30)
 fulltext: https://www.usenix.org/system/files/conference/osdi16/osdi16-kwon.pdf
-local: /home/tux/graphlab/papers/r8-scale/2016-kwon-ingens.pdf sha256:e93f57e502892545416911de5d996922d1edb2dd29bf459a4662ee324c829c44
+local: $EVERYGRAPH_LIBRARY/r8-scale/2016-kwon-ingens.pdf sha256:e93f57e502892545416911de5d996922d1edb2dd29bf459a4662ee324c829c44
 read: abstract
 read_parts: [abstract, §1]
 retrieved: 2026-11-30
@@ -1375,7 +1375,7 @@ venue: SIGMOD 2014, pp. 743–754
 doi: 10.1145/2588555.2610507
 record: crossref:10.1145/2588555.2610507
 fulltext: https://db.in.tum.de/~leis/papers/morsels.pdf (author copy)
-local: /home/tux/graphlab/papers/r8-scale/2014-leis-morsel.pdf sha256:4da8cc834cfa37165feaf8e1b68971790fd5389ecd8bb80f140062e96c8bbf52
+local: $EVERYGRAPH_LIBRARY/r8-scale/2014-leis-morsel.pdf sha256:4da8cc834cfa37165feaf8e1b68971790fd5389ecd8bb80f140062e96c8bbf52
 read: partial
 read_parts: [abstract, §1–3 (morsels, dispatcher, NUMA-local storage areas), §5 results summary]
 retrieved: 2026-11-30
@@ -1417,7 +1417,7 @@ venue: Journal of Machine Learning Research 11:985–1042, 2010
 doi: none
 record: publisher page https://jmlr.org/papers/volume11/leskovec10a/leskovec10a.pdf (title page read; the DBLP API did not answer on 2026-11-30)
 fulltext: https://jmlr.org/papers/volume11/leskovec10a/leskovec10a.pdf
-local: /home/tux/graphlab/papers/r8-scale/2010-leskovec-kronecker.pdf sha256:9c2e4dfec4f5cb4196ac3ba775d0d1911f1c8b933e7611f0be624962b74b4f2b
+local: $EVERYGRAPH_LIBRARY/r8-scale/2010-leskovec-kronecker.pdf sha256:9c2e4dfec4f5cb4196ac3ba775d0d1911f1c8b933e7611f0be624962b74b4f2b
 read: abstract
 read_parts: [abstract, §1, §2 patterns list]
 retrieved: 2026-11-30
@@ -1453,7 +1453,7 @@ venue: SIGMOD 2010, pp. 135–146
 doi: 10.1145/1807167.1807184
 record: crossref:10.1145/1807167.1807184
 fulltext: owner download 2026-11-30 (ACM DL)
-local: /home/tux/graphlab/papers/r8-scale/2010-malewicz-pregel.pdf sha256:fecb9886958d217ef5130026014aa7a58050415dead62572e0aab7940a779f0e
+local: $EVERYGRAPH_LIBRARY/r8-scale/2010-malewicz-pregel.pdf sha256:fecb9886958d217ef5130026014aa7a58050415dead62572e0aab7940a779f0e
 read: full
 read_parts: [§1–§8, Figs. 1–9]
 retrieved: 2026-11-30
@@ -1519,7 +1519,7 @@ venue: USENIX ATC 2017, pp. 631–643
 doi: none
 record: publisher page https://www.usenix.org/system/files/conference/atc17/atc17-malicevic.pdf (title page read; the DBLP API did not answer on 2026-11-30)
 fulltext: https://www.usenix.org/system/files/conference/atc17/atc17-malicevic.pdf
-local: /home/tux/graphlab/papers/r8-scale/2017-malicevic-multicore.pdf sha256:1ea0c9b337ab634f20b5ed7c0c8396cd42b8937cef84a269864d31e15f182f35
+local: $EVERYGRAPH_LIBRARY/r8-scale/2017-malicevic-multicore.pdf sha256:1ea0c9b337ab634f20b5ed7c0c8396cd42b8937cef84a269864d31e15f182f35
 code: https://github.com/epfl-labos/EverythingGraph (not cloned)
 read: full
 read_parts: [§1–9, Figs. 1–10, Tables 1–4; NUMA section §6 read closely]
@@ -1583,7 +1583,7 @@ venue: IISWC 2022, pp. 199–214
 doi: 10.1109/IISWC55918.2022.00026
 record: crossref:10.1109/IISWC55918.2022.00026
 fulltext: https://webs.um.es/jlaragon/papers/manocha_IISWC22.pdf (co-author copy)
-local: /home/tux/graphlab/papers/r8-scale/2022-manocha-pagesize.pdf sha256:2bff1bf79ae5560ea516da839776be055a52a1c0915b399699800126572539a5
+local: $EVERYGRAPH_LIBRARY/r8-scale/2022-manocha-pagesize.pdf sha256:2bff1bf79ae5560ea516da839776be055a52a1c0915b399699800126572539a5
 read: full
 read_parts: [abstract, §1–7, Tables 1–2, Figs. 1–11; full read 2026-11-30 (continuation round)]
 retrieved: 2026-11-30
@@ -1665,7 +1665,7 @@ venue: MICRO 2023
 doi: 10.1145/3613424.3614296
 record: crossref:10.1145/3613424.3614296
 fulltext: https://par.nsf.gov/servlets/purl/10578891 (NSF public-access copy)
-local: /home/tux/graphlab/papers/r8-scale/2023-manocha-hugepagesel.pdf sha256:4a3e88000801b831b164e0f9b4d92c9e7a51ca7006d8ef9e3be3f6c353b30ed3
+local: $EVERYGRAPH_LIBRARY/r8-scale/2023-manocha-hugepagesel.pdf sha256:4a3e88000801b831b164e0f9b4d92c9e7a51ca7006d8ef9e3be3f6c353b30ed3
 read: abstract
 read_parts: [abstract]
 retrieved: 2026-11-30
@@ -1701,7 +1701,7 @@ doi: 10.1145/3582016.3582063
 arxiv: 2206.02878
 record: arXiv:2206.02878
 fulltext: https://arxiv.org/abs/2206.02878
-local: /home/tux/graphlab/papers/r8-scale/2023-maruf-tpp.pdf sha256:514ecc2039e842f0d4638846e46b4ce10b9bc2e108d3004a7da4d38689a5899d
+local: $EVERYGRAPH_LIBRARY/r8-scale/2023-maruf-tpp.pdf sha256:514ecc2039e842f0d4638846e46b4ce10b9bc2e108d3004a7da4d38689a5899d
 read: abstract
 read_parts: [abstract, §1, results summary]
 retrieved: 2026-11-30
@@ -1735,7 +1735,7 @@ doi: none
 arxiv: 1905.04264
 record: arXiv:1905.04264
 fulltext: https://arxiv.org/abs/1905.04264
-local: /home/tux/graphlab/papers/r8-scale/2019-matam-partitionedvc.pdf sha256:e1b50224235f964f5723fbca3e25bba6d96dfeedd3efccca4967c83b478512cf
+local: $EVERYGRAPH_LIBRARY/r8-scale/2019-matam-partitionedvc.pdf sha256:e1b50224235f964f5723fbca3e25bba6d96dfeedd3efccca4967c83b478512cf
 code: none checked
 read: abstract
 read_parts: [abstract, §I first page]
@@ -1781,7 +1781,7 @@ venue: HotOS XV, 2015
 doi: none
 record: publisher page https://www.usenix.org/system/files/conference/hotos15/hotos15-paper-mcsherry.pdf (title page read; the DBLP API did not answer on 2026-11-30)
 fulltext: https://www.usenix.org/system/files/conference/hotos15/hotos15-paper-mcsherry.pdf
-local: /home/tux/graphlab/papers/r8-scale/2015-mcsherry-cost.pdf sha256:8a818ed9f06ee1a735974d7772d57737e7839657d1b38c0030151f11fb3b8eda
+local: $EVERYGRAPH_LIBRARY/r8-scale/2015-mcsherry-cost.pdf sha256:8a818ed9f06ee1a735974d7772d57737e7839657d1b38c0030151f11fb3b8eda
 code: https://github.com/frankmcsherry/COST
 read: full
 read_parts: [§1–6, Tables 1–5]
@@ -1826,7 +1826,7 @@ venue: Journal of Web Science 1(1):33–47, 2015 (extends WWW 2014 companion, DO
 doi: 10.1561/106.00000003
 record: crossref:10.1561/106.00000003
 fulltext: https://vigna.di.unimi.it/ftp/papers/GraphStructure.pdf (author copy)
-local: /home/tux/graphlab/papers/r8-scale/2015-meusel-webstructure.pdf sha256:4bfc0939a192036a88d1d016460fce54d1aba1773a5f2df62b964d278fbddb04
+local: $EVERYGRAPH_LIBRARY/r8-scale/2015-meusel-webstructure.pdf sha256:4bfc0939a192036a88d1d016460fce54d1aba1773a5f2df62b964d278fbddb04
 code: https://webdatacommons.org/hyperlinkgraph/ (data)
 read: partial
 read_parts: [abstract, §1–4.4 (data set, extraction, Table with node and arc counts, compression, power-law fitting attempt), §4.4.4 distances skimmed]
@@ -1883,7 +1883,7 @@ venue: Proc. ACM Program. Lang. 2 (ICFP), article 79, 2018
 doi: 10.1145/3236774
 record: crossref:10.1145/3236774
 fulltext: https://www.microsoft.com/en-us/research/wp-content/uploads/2018/03/build-systems-final.pdf
-local: /home/tux/graphlab/papers/r8-scale/2018-mokhov-buildsystems.pdf sha256:d6c175a48cc908ca3f185e1fb4620e3278c5655218ac687d83dfa7f405624ede
+local: $EVERYGRAPH_LIBRARY/r8-scale/2018-mokhov-buildsystems.pdf sha256:d6c175a48cc908ca3f185e1fb4620e3278c5655218ac687d83dfa7f405624ede
 read: partial
 read_parts: [§1–2 (Make, Excel, Shake, Bazel; minimality; early cutoff; cloud builds), §4 traces (verifying, constructive, deep constructive) skimmed, §6 engineering aspects skimmed]
 retrieved: 2026-11-30
@@ -1933,7 +1933,7 @@ venue: EuroSys 2018, article 17
 doi: 10.1145/3190508.3190514
 record: crossref:10.1145/3190508.3190514
 fulltext: https://timharris.uk/papers/2018-eurosys.pdf (co-author copy)
-local: /home/tux/graphlab/papers/r8-scale/2018-psaroudakis-smartarrays.pdf sha256:4da5ed607117ebbb13c5e32657658285652e7529e349355c665791ee47b3a93c
+local: $EVERYGRAPH_LIBRARY/r8-scale/2018-psaroudakis-smartarrays.pdf sha256:4da5ed607117ebbb13c5e32657658285652e7529e349355c665791ee47b3a93c
 read: full
 read_parts: [abstract, §1–8, Tables 1–2, Figs. 1–13, Functions 1–3; full read 2026-11-30 (continuation round)]
 retrieved: 2026-11-30
@@ -2006,7 +2006,7 @@ venue: PVLDB 11(4):420–431, 2017
 doi: 10.14778/3164135.3164139 (Crossref lists it as 10.1145/3186728.3164139)
 record: crossref:10.1145/3186728.3164139
 fulltext: https://www.vldb.org/pvldb/vol11/p420-sahu.pdf
-local: /home/tux/graphlab/papers/r8-scale/2017-sahu-ubiquity.pdf sha256:7c083a16a9ca486e9bd0850654d2f8fdfba207bfa418a0352c1d15651e5b98cf
+local: $EVERYGRAPH_LIBRARY/r8-scale/2017-sahu-ubiquity.pdf sha256:7c083a16a9ca486e9bd0850654d2f8fdfba207bfa418a0352c1d15651e5b98cf
 read: partial
 read_parts: [abstract, §1, §4 graph sizes (Tables 5–6, text on > 1 B edges and the e-mail review), §5 architecture choices (Table 14 text), §6 challenges summary]
 retrieved: 2026-11-30
@@ -2051,7 +2051,7 @@ venue: CIKM 2013, pp. 1919–1928
 doi: 10.1145/2505515.2505753
 record: crossref:10.1145/2505515.2505753
 fulltext: https://deem.berlin/pdf/db0247-schelterPS.pdf (author group copy)
-local: /home/tux/graphlab/papers/r8-scale/2013-schelter-optimistic.pdf sha256:95bdf6c12f9309d7258c983d8a26e2e52725942457755edf198ba8832824763f
+local: $EVERYGRAPH_LIBRARY/r8-scale/2013-schelter-optimistic.pdf sha256:95bdf6c12f9309d7258c983d8a26e2e52725942457755edf198ba8832824763f
 read: full
 read_parts: [abstract, §1–8, Algs. 1–2, Figs. 1–14; full read 2026-11-30 (continuation round)]
 retrieved: 2026-11-30
@@ -2120,7 +2120,7 @@ venue: PVLDB 8(4):437–448, 2014
 doi: 10.14778/2735496.2735506
 record: crossref:10.14778/2735496.2735506
 fulltext: https://www.vldb.org/pvldb/vol8/p437-shen.pdf
-local: /home/tux/graphlab/papers/r8-scale/2014-shen-recovery.pdf sha256:df6eae4139d46564eb1da0ac27e24a981f6276cc34f25a11451c5855f15b6826
+local: $EVERYGRAPH_LIBRARY/r8-scale/2014-shen-recovery.pdf sha256:df6eae4139d46564eb1da0ac27e24a981f6276cc34f25a11451c5855f15b6826
 read: abstract
 read_parts: [abstract, §1]
 retrieved: 2026-11-30
@@ -2198,7 +2198,7 @@ venue: Foundations and Trends in Theoretical Computer Science 2(4), 2006 issue, 
 doi: 10.1561/0400000014
 record: crossref:10.1561/9781601981073 (book form)
 fulltext: https://www.ittc.ku.edu/~jsv/Papers/Vit.IO_survey.pdf (author copy)
-local: /home/tux/graphlab/papers/r8-scale/2008-vitter-emalgorithms.pdf sha256:8666d51c698ada953fb6f94b0b280f91bec46b5021a3f3f26a2f4d25d823d508
+local: $EVERYGRAPH_LIBRARY/r8-scale/2008-vitter-emalgorithms.pdf sha256:8666d51c698ada953fb6f94b0b280f91bec46b5021a3f3f26a2f4d25d823d508
 code: none
 read: partial
 read_parts: [Ch. 1 overview, Ch. 3 definition of Sort(N) and disk striping (skimmed), Ch. 9 Batched problems on graphs with Tables 9.1–9.2]
@@ -2290,7 +2290,7 @@ venue: Communications of the ACM 17(9):530–531
 doi: 10.1145/361147.361115
 record: crossref:10.1145/361147.361115
 fulltext: owner download 2026-11-30 (ACM DL)
-local: /home/tux/graphlab/papers/r8-scale/1974-young-checkpoint.pdf sha256:341e601e1b92413c0dab06a6cd34263f5d24fbc5498085caee9ada886b36581b
+local: $EVERYGRAPH_LIBRARY/r8-scale/1974-young-checkpoint.pdf sha256:341e601e1b92413c0dab06a6cd34263f5d24fbc5498085caee9ada886b36581b
 read: full
 read_parts: [whole note (2 pages), Fig. 1, the derivation and the worked example]
 retrieved: 2026-11-30
@@ -2345,7 +2345,7 @@ doi: 10.1145/3437801.3441622
 arxiv: 2101.06911
 record: arXiv:2101.06911
 fulltext: https://arxiv.org/abs/2101.06911
-local: /home/tux/graphlab/papers/r8-scale/2021-yu-dfograph.pdf sha256:312ae50383b22ab333ba2dbe2462e5526bc01c7005f9e9d7431122558d740156
+local: $EVERYGRAPH_LIBRARY/r8-scale/2021-yu-dfograph.pdf sha256:312ae50383b22ab333ba2dbe2462e5526bc01c7005f9e9d7431122558d740156
 code: none checked
 read: full
 read_parts: [abstract, §1–7, Tables 1–7 (captions and text; cell values not extracted), Figs. 1–6; full read 2026-11-30 (continuation round)]
@@ -2429,7 +2429,7 @@ venue: PPoPP 2015, pp. 183–193
 doi: 10.1145/2688500.2688507
 record: crossref:10.1145/2688500.2688507
 fulltext: https://ipads.sjtu.edu.cn/_media/publications/polymer-ppopp15.pdf (author copy, fetched by the coordinator into papers/found)
-local: /home/tux/graphlab/papers/r8-scale/2015-zhang-polymer.pdf sha256:278ff9d952286361f0b7c5a85b6bf4720821aa6d605b3656a7713137e885fc96
+local: $EVERYGRAPH_LIBRARY/r8-scale/2015-zhang-polymer.pdf sha256:278ff9d952286361f0b7c5a85b6bf4720821aa6d605b3656a7713137e885fc96
 code: https://github.com/realstolz/polymer (not cloned)
 read: full
 read_parts: [§1–8, Tables 1–6 (captions and text), Figs. 1–10]

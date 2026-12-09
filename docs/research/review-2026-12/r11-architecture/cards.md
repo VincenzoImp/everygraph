@@ -14,7 +14,7 @@ venue: SIGMOD 2000, pp. 261–272
 doi: 10.1145/342009.335420
 record: Crossref 10.1145/342009.335420
 fulltext: owner download (2026-11-30); https://dsf.berkeley.edu/papers/sigmod00-eddy.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2000-avnur-eddies.pdf sha256:c0277ee9428fd0f3bb3a49b08e20450c99c21043fb78c1a2e15d8403ad998a19
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2000-avnur-eddies.pdf sha256:c0277ee9428fd0f3bb3a49b08e20450c99c21043fb78c1a2e15d8403ad998a19
 read: full
 read_parts: [§1–§6, Figs. 1–13, Table 1]
 cites: []
@@ -88,7 +88,7 @@ venue: SIGMOD 2005, pp. 119–130
 doi: 10.1145/1066157.1066172
 record: Crossref 10.1145/1066157.1066172
 fulltext: owner download (2026-11-30)
-local: /home/tux/graphlab/papers/r11-architecture/2005-babcock-robust.pdf sha256:297863ee356289b1aac17103cfe7b7c937a38a94db87eca5842444e6f7878468
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2005-babcock-robust.pdf sha256:297863ee356289b1aac17103cfe7b7c937a38a94db87eca5842444e6f7878468
 read: full
 read_parts: [§1–§7, Figs. 1–12]
 retrieved: 2026-11-30
@@ -156,7 +156,7 @@ venue: IA^3 2015 (5th Workshop on Irregular Applications: Architectures and Algo
 doi: 10.1145/2833179.2833187
 record: Crossref 10.1145/2833179.2833187
 fulltext: http://www.scottbeamer.net/pubs/beamer-iaaa2015.pdf (author's copy, accepted version)
-local: /home/tux/graphlab/papers/found/10_1145_2833179_2833187.pdf sha256:abc1bda7b95907f620f9edd3d7219a2564b04861f63774e14ee6e8fffdcf6a9c
+local: $EVERYGRAPH_LIBRARY/found/10_1145_2833179_2833187.pdf sha256:abc1bda7b95907f620f9edd3d7219a2564b04861f63774e14ee6e8fffdcf6a9c
 read: full
 read_parts: [§1–§5, Table 2, Fig. 1, FAQ]
 retrieved: 2026-11-30
@@ -214,7 +214,7 @@ venue: UC Berkeley, Technical Report UCB/EECS-2016-153 (GAIL first published at 
 doi: 10.1145/2833179.2833187 (the GAIL workshop paper; not open, Unpaywall is_oa false)
 record: Crossref 10.1145/2833179.2833187
 fulltext: https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-153.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2016-beamer-thesis.pdf sha256:e33cdf14ed979286269a33f63ada9dd572a0e5b80432774017723c6ece98b3fd
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2016-beamer-thesis.pdf sha256:e33cdf14ed979286269a33f63ada9dd572a0e5b80432774017723c6ece98b3fd
 read: partial
 read_parts: [Ch. 1 overview, Ch. 6 §6.1–6.2 (GAIL definition), list of figures of Ch. 5–6]
 retrieved: 2026-11-30
@@ -279,7 +279,7 @@ venue: SIGMOD 2022
 doi: 10.1145/3514221.3526054
 record: Semantic Scholar 7c902c4fd3d09a988d3a85917dd1c03a7e45338f
 fulltext: https://people.eecs.berkeley.edu/~matei/papers/2022/sigmod_photon.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2022-behm-photon.pdf sha256:0d1c5a77986ede93eee5cfbac03bff0ef5984e4b28ad77988cae4595ffff8468
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2022-behm-photon.pdf sha256:0d1c5a77986ede93eee5cfbac03bff0ef5984e4b28ad77988cae4595ffff8468
 read: partial
 read_parts: [§2.2, §4.6, §5.3, §5.5]
 cites: []
@@ -314,7 +314,7 @@ venue: IBM Systems Journal 5(2):78–101
 doi: 10.1147/sj.52.0078
 record: Crossref 10.1147/sj.52.0078
 fulltext: owner download (2026-11-30)
-local: /home/tux/graphlab/papers/r11-architecture/1966-belady-replacement.pdf sha256:10d63d2e833fd454ae8518c7b0c6cf60cb418b22e274521558f772b7f520ca1e
+local: $EVERYGRAPH_LIBRARY/r11-architecture/1966-belady-replacement.pdf sha256:10d63d2e833fd454ae8518c7b0c6cf60cb418b22e274521558f772b7f520ca1e
 read: full
 read_parts: [all 24 pages of the scan as text: probabilistic model (pp. 81–83), Class 1–3 algorithms (pp. 83–86), MIN and its special version (pp. 86–89), simulation (pp. 89–100), summary, appendix; the text layer of some figure pages is garbled, so figure values are not quoted]
 retrieved: 2026-11-30
@@ -386,7 +386,7 @@ venue: ICDE 2015, pp. 315–326 (extended: VLDB Journal 2018, 10.1007/s00778-018
 doi: 10.1109/ICDE.2015.7113294
 record: Crossref 10.1109/icde.2015.7113294
 fulltext: https://infoscience.epfl.ch/bitstreams/224605bc-f886-4f08-8f84-e7139f039d5d/download (EPFL repository)
-local: /home/tux/graphlab/papers/r11-architecture/2015-borovica-smoothscan.pdf sha256:4d449d5aae1fa9398e05a1ef5d4b951d8405f178cdc63095b65fe72945e58494
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2015-borovica-smoothscan.pdf sha256:4d449d5aae1fa9398e05a1ef5d4b951d8405f178cdc63095b65fe72945e58494
 read: partial
 read_parts: [abstract, §I–§III (Switch Scan, Smooth Scan modes and morphing policies), §VIII conclusion; the evaluation was scanned for its claims, its figures not read]
 retrieved: 2026-11-30
@@ -443,7 +443,7 @@ venue: VLDB 1985, pp. 127–141 (journal version Algorithmica 1(1–4), 1986)
 doi: none for VLDB; journal 10.1007/BF01840450
 record: Crossref 10.1007/bf01840450 (journal version)
 fulltext: https://www.vldb.org/conf/1985/P127.PDF
-local: /home/tux/graphlab/papers/r11-architecture/1985-chou-dbmin.pdf sha256:d61053c8cc979b7aa95b30817b6cab1deb96479395d4def0774c0a9b254eed04
+local: $EVERYGRAPH_LIBRARY/r11-architecture/1985-chou-dbmin.pdf sha256:d61053c8cc979b7aa95b30817b6cab1deb96479395d4def0774c0a9b254eed04
 read: full
 read_parts: [§1–§5 in the OCR text; the figures of §4 (throughput curves) are not legible in the scan and were not used]
 retrieved: 2026-11-30
@@ -510,7 +510,7 @@ venue: VLDB 2002, pp. 962–973
 doi: 10.1016/B978-155860869-6/50095-0
 record: Semantic Scholar 357f10dce47c812d5c16a0e517b1ee85c5a05c80
 fulltext: https://www.vldb.org/conf/2002/S29P03.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2002-dageville-oracle9i-sql-memory.pdf sha256:74b7af8be50413518856210cb7b65fa44910301183da8c0f3c50ca6e4b1a572f
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2002-dageville-oracle9i-sql-memory.pdf sha256:74b7af8be50413518856210cb7b65fa44910301183da8c0f3c50ca6e4b1a572f
 read: full
 read_parts: [§1–§7, Figs. 1, 2, 5–13, Eqs. 1–2]
 cites: [pang-1993-sort]
@@ -720,7 +720,7 @@ venue: VLDB 1994, pp. 379–390
 doi: none
 record: Semantic Scholar 2b9ade12f758aae5bc76270c392659624ab42005
 fulltext: https://www.vldb.org/conf/1994/P379.PDF
-local: /home/tux/graphlab/papers/r11-architecture/1994-davison-memory-contention-hashjoin.pdf sha256:d3fdda4aa50257cba4ceeb8dbca24efd8d68988187f91505385f0ddb358f4be1
+local: $EVERYGRAPH_LIBRARY/r11-architecture/1994-davison-memory-contention-hashjoin.pdf sha256:d3fdda4aa50257cba4ceeb8dbca24efd8d68988187f91505385f0ddb358f4be1
 read: partial
 read_parts: [abstract, §1, §3, §5 summaries, §5.3, start of §6]
 cites: [pang-1993-pphj, pang-1993-sort]
@@ -757,7 +757,7 @@ venue: SIGMOD 1995, pp. 281–292
 doi: 10.1145/223784.223845
 record: Crossref 10.1145/223784.223845
 fulltext: owner download (2026-11-30)
-local: /home/tux/graphlab/papers/r11-architecture/1995-davison-brokering.pdf sha256:96f01e8f3a766155ba2be15c0b340632490e8e9451ae2c3975b8496f16ef7c85
+local: $EVERYGRAPH_LIBRARY/r11-architecture/1995-davison-brokering.pdf sha256:96f01e8f3a766155ba2be15c0b340632490e8e9451ae2c3975b8496f16ef7c85
 read: full
 read_parts: [§1–§7, Figs. 2–9, Tables 1–3; the cost function T(M) is in the thesis [Dav95], not in the paper]
 retrieved: 2026-11-30
@@ -840,7 +840,7 @@ doi: 10.1145/3458817.3476181
 arxiv: 2101.08734
 record: Crossref 10.1145/3458817.3476181
 fulltext: https://arxiv.org/abs/2101.08734
-local: /home/tux/graphlab/papers/r11-architecture/2021-dryden-nopfs.pdf sha256:04a7ee957c3a9609e7f719b84588418e01fb5301d22fb118351f375f310fda12
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2021-dryden-nopfs.pdf sha256:04a7ee957c3a9609e7f719b84588418e01fb5301d22fb118351f375f310fda12
 read: abstract
 read_parts: [abstract, §3 skimmed]
 retrieved: 2026-11-30
@@ -1041,7 +1041,7 @@ venue: SIGMOD 2014, pp. 1039–1050; extended in ACM TODS 41(2), article 11, 201
 doi: 10.1145/2588555.2588566
 record: Crossref 10.1145/2588555.2588566; Crossref 10.1145/2901738 (TODS)
 fulltext: owner download of both versions (2026-11-30)
-local: /home/tux/graphlab/papers/r11-architecture/2014-dutt-bouquets-sigmod.pdf sha256:bdd70b0489c215c21e43c0430a680e118f101dd4fe6769d16a00f54a4c630a52; /home/tux/graphlab/papers/r11-architecture/2016-dutt-bouquets-tods.pdf sha256:7b86afdd610abcb717b0290b28c3b98497e54f29daf868969c7d8113a3636f73
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2014-dutt-bouquets-sigmod.pdf sha256:bdd70b0489c215c21e43c0430a680e118f101dd4fe6769d16a00f54a4c630a52; $EVERYGRAPH_LIBRARY/r11-architecture/2016-dutt-bouquets-tods.pdf sha256:7b86afdd610abcb717b0290b28c3b98497e54f29daf868969c7d8113a3636f73
 read: full
 read_parts: [SIGMOD: §1–§8, Theorems 1–3, Tables 1–3, Figs. 2–19; TODS: §4 randomized variants (Lemmas 4.1–4.2, Theorem 4.3, Table II) read in full, the rest compared with the SIGMOD text and not re-read line by line]
 cites: []
@@ -1190,7 +1190,7 @@ title: GDAL's algorithm registry (`GDALAlgorithm`, `GDALAlgorithmRegistry`) behi
 authors: Even Rouault and GDAL contributors
 year: 2026
 venue: software (GDAL master; the `gdal` command since 3.11, RFC 104)
-code: https://github.com/OSGeo/gdal @ 92efe385040845f5cea42b4222a165ee959732a1 (MIT); files fetched to /home/tux/graphlab/scratch/competitors/gdal-r11/
+code: https://github.com/OSGeo/gdal @ 92efe385040845f5cea42b4222a165ee959732a1 (MIT); files fetched to $EVERYGRAPH_SCRATCH/competitors/gdal-r11/
 record: none (software)
 read: code
 read_parts: [gcore/gdalalgorithm_cpp.h (GDALAlgorithmRegistry, lines 2335–2395; GetUsageForCLI, GetUsageAsJSON, ParseCommandLineArguments, lines 2453–2700), apps/gdalalg_raster_info.cpp (whole), apps/gdalalg_raster.cpp (registration), swig/include/Algorithm.i (lines 360–405)]
@@ -1311,7 +1311,7 @@ venue: PVLDB 13(12), pp. 3425–3428 (tutorial)
 doi: 10.14778/3415478.3415561
 record: Semantic Scholar 61f92a36a8ad8f176a380d6540f77cb5598134d4
 fulltext: https://www.vldb.org/pvldb/vol13/p3425-haritsa.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2020-haritsa-robust-qp-tutorial.pdf sha256:e9e2f72d9ebcebb595e2fb04f1937543a65869c91e7c1ccc35de683f390fee5f
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2020-haritsa-robust-qp-tutorial.pdf sha256:e9e2f72d9ebcebb595e2fb04f1937543a65869c91e7c1ccc35de683f390fee5f
 read: full
 read_parts: [whole tutorial abstract]
 cites: [dutt-2014-bouquets]
@@ -1340,7 +1340,7 @@ venue: VLDB 2002, pp. 167–178
 doi: 10.1016/B978-155860869-6/50023-8
 record: Semantic Scholar 630b85d3695f10d2d74b7653c8b2cc4f3ba5d7cc
 fulltext: https://www.vldb.org/conf/2002/S06P01.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2002-hulgeri-pqo-piecewise.pdf sha256:9bbe850589f1a11809aa842cf12edfff1d38e831833478d76d7c6dbfa2d5e295
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2002-hulgeri-pqo-piecewise.pdf sha256:9bbe850589f1a11809aa842cf12edfff1d38e831833478d76d7c6dbfa2d5e295
 read: partial
 read_parts: [abstract, §1, §2–3 (Theorems 3.1–3.5), §4–5]
 cites: [ioannidis-1992-pqo]
@@ -1368,7 +1368,7 @@ venue: VLDB 2003, pp. 766–777
 doi: 10.1016/B978-012722442-8/50073-2
 record: Semantic Scholar f7991290e9555c18f5093de1d0c6c49bd1ad0bf0
 fulltext: https://www.vldb.org/conf/2003/papers/S23P02.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2003-hulgeri-anipqo.pdf sha256:94fb16a4d5fd7480493c41e9178a2e5b112ffd00c1b1e0a329004074564ac337
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2003-hulgeri-anipqo.pdf sha256:94fb16a4d5fd7480493c41e9178a2e5b112ffd00c1b1e0a329004074564ac337
 read: partial
 read_parts: [abstract, §1, §3, summary of experiments]
 cites: [hulgeri-2002-pqo]
@@ -1392,7 +1392,7 @@ venue: VLDB 1992, pp. 103–114 (journal version VLDB J. 6(2), 1997, doi 10.1007
 doi: none for the conference version
 record: Semantic Scholar 0685db30b47d0b389fdebcc9fbc0097894abb52a
 fulltext: https://www.vldb.org/conf/1992/P103.PDF
-local: /home/tux/graphlab/papers/r11-architecture/1992-ioannidis-parametric-qo.pdf sha256:c8713911209ed030b2d4355e5a967c24dff777753175fea14132d8056b1003da
+local: $EVERYGRAPH_LIBRARY/r11-architecture/1992-ioannidis-parametric-qo.pdf sha256:c8713911209ed030b2d4355e5a967c24dff777753175fea14132d8056b1003da
 read: partial
 read_parts: [abstract, §1, §3 with Fig. 1, §4.1–4.2, §7]
 cites: []
@@ -1419,7 +1419,7 @@ venue: VLDB 1994, pp. 439–450
 doi: none
 record: Semantic Scholar 5fa357b43c8351a5d8e7124429e538ad7d687abc
 fulltext: https://www.vldb.org/conf/1994/P439.PDF
-local: /home/tux/graphlab/papers/r11-architecture/1994-johnson-2q.pdf sha256:98fa2c32a6ea1b1eb63522bf69a7ec2c63b6c863f1279e262ea2a765e4b329a7
+local: $EVERYGRAPH_LIBRARY/r11-architecture/1994-johnson-2q.pdf sha256:98fa2c32a6ea1b1eb63522bf69a7ec2c63b6c863f1279e262ea2a765e4b329a7
 read: partial
 read_parts: ["Mixed Zipf/Scans" experiment, text of Figs. 3–4]
 retrieved: 2026-11-30
@@ -1446,7 +1446,7 @@ venue: USENIX FAST 2023
 doi: none
 record: none
 fulltext: https://www.usenix.org/system/files/fast23-khan.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2023-khan-shade.pdf sha256:13bb9d6cb9c444810ef318f1db069d4e0ea9922f72982e498fca8f3d01bca63b
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2023-khan-shade.pdf sha256:13bb9d6cb9c444810ef318f1db069d4e0ea9922f72982e498fca8f3d01bca63b
 read: abstract
 read_parts: [abstract]
 retrieved: 2026-11-30
@@ -1466,7 +1466,7 @@ venue: ICDE 2018, pp. 197–208
 doi: 10.1109/ICDE.2018.00027
 record: Semantic Scholar a1695c5519ce8080d0300d17a45c53d17d3db616
 fulltext: https://db.in.tum.de/~leis/papers/adaptiveexecution.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2018-kohn-adaptive-execution.pdf sha256:22c52605219990006a75f88477ccf41103a078776bbfe385e2635d81212dd658
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2018-kohn-adaptive-execution.pdf sha256:22c52605219990006a75f88477ccf41103a078776bbfe385e2635d81212dd658
 read: full
 read_parts: [§I–§VII, Figs. 1–15, Tables I–II; §IV (the bytecode VM and its register allocation) read for completeness, not used]
 cites: [leis-2015-optimizers]
@@ -1548,7 +1548,7 @@ venue: PhD thesis, Radboud University (Radboud Dissertation Series); Chapter 5 i
 doi: 10.54195/9789465152929
 record: Crossref 10.54195/9789465152929
 fulltext: https://books.radbouduniversitypress.nl/index.php/rup/catalog/download/428/887/535 (open access)
-local: /home/tux/graphlab/papers/r11-architecture/2026-kuiper-thesis.pdf sha256:a776a55429bf044e222e2081034992ea2f6c83fd4d1c66505ab85d6fd679e5fb
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2026-kuiper-thesis.pdf sha256:a776a55429bf044e222e2081034992ea2f6c83fd4d1c66505ab85d6fd679e5fb
 code: https://github.com/duckdb/duckdb (MIT), `src/storage/temporary_memory_manager.cpp` (card duckdb-2026-tempmem)
 read: partial
 read_parts: [Ch. 5 in full (§5.1–§5.11 with Fig. 5.3, Fig. 5.5, Table 5.1, Fig. 5.6); table of contents; Ch. 4 not read here (r1-ooc's card kuiper-2024-aggregation covers its paper)]
@@ -1657,7 +1657,7 @@ venue: USENIX FAST 2020, pp. 283–296
 doi: none
 record: none (API lookups failed)
 fulltext: https://www.usenix.org/system/files/fast20-kumar.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2020-kumar-quiver.pdf sha256:a8d937f8acacaec013b9829c515bc8e3872207230add73fdaf6097e675726c6f
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2020-kumar-quiver.pdf sha256:a8d937f8acacaec013b9829c515bc8e3872207230add73fdaf6097e675726c6f
 read: partial
 read_parts: [abstract, §2]
 retrieved: 2026-11-30
@@ -1748,7 +1748,7 @@ venue: ICDE 2007, pp. 1136–1145
 doi: 10.1109/ICDE.2007.368972
 record: Crossref 10.1109/icde.2007.368972
 fulltext: owner download from IEEE Xplore under the university licence (2026-11-30); the text is OCR with errors in places
-local: /home/tux/graphlab/papers/r11-architecture/2007-lang-grouping.pdf sha256:2986a4fd73096f570a4e53942505d983587e8b7e4cf739cbc05ab3477e20c5f6 (licensed copy: keep local, do not redistribute)
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2007-lang-grouping.pdf sha256:2986a4fd73096f570a4e53942505d983587e8b7e4cf739cbc05ab3477e20c5f6 (licensed copy: keep local, do not redistribute)
 read: full
 read_parts: [§1–§7, Figs. 1–11, pseudocode of the scan, regroup and throttle procedures]
 retrieved: 2026-11-30
@@ -1825,7 +1825,7 @@ venue: PVLDB 9(3), pp. 204–215
 doi: 10.14778/2850583.2850594
 record: Semantic Scholar 888764f05a60d770cfc0b49944308fd92ed45ee5
 fulltext: https://www.vldb.org/pvldb/vol9/p204-leis.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2015-leis-query-optimizers.pdf sha256:c7f5f654f506ca0f84249205f3c1702d2f5839a34c2aae95595c91331c5af32b
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2015-leis-query-optimizers.pdf sha256:c7f5f654f506ca0f84249205f3c1702d2f5839a34c2aae95595c91331c5af32b
 read: partial
 read_parts: [§4.1–4.2, §5 with Fig. 8]
 cites: []
@@ -1853,7 +1853,7 @@ venue: Linux kernel source, torvalds/linux master
 doi: none
 record: https://github.com/torvalds/linux (master as of 2026-11-30)
 fulltext: https://raw.githubusercontent.com/torvalds/linux/master/mm/workingset.c; Documentation/mm/multigen_lru.rst; Documentation/admin-guide/mm/multigen_lru.rst
-local: /home/tux/graphlab/papers/r11-architecture/txt/linux-mm-workingset.c sha256:134b3417e05c26944e242268ddf4cb654bc7d78a4925b4d0fa37c6c41495425a; /home/tux/graphlab/papers/r11-architecture/txt/linux-mm-multigen_lru.rst sha256:1ae7095fdc6914cfbc5b504df8c0daaef2c9b0ead11b36cd3eb5cdb299bf57a0; /home/tux/graphlab/papers/r11-architecture/txt/linux-admin-multigen_lru.rst sha256:f5a6d283b1711a692fa79c0e0f988cfe78b978ff0daeb1ebfce4588fa47eb93d
+local: $EVERYGRAPH_LIBRARY/r11-architecture/txt/linux-mm-workingset.c sha256:134b3417e05c26944e242268ddf4cb654bc7d78a4925b4d0fa37c6c41495425a; $EVERYGRAPH_LIBRARY/r11-architecture/txt/linux-mm-multigen_lru.rst sha256:1ae7095fdc6914cfbc5b504df8c0daaef2c9b0ead11b36cd3eb5cdb299bf57a0; $EVERYGRAPH_LIBRARY/r11-architecture/txt/linux-admin-multigen_lru.rst sha256:f5a6d283b1711a692fa79c0e0f988cfe78b978ff0daeb1ebfce4588fa47eb93d
 read: full
 read_parts: [workingset.c header comment, both MGLRU documents]
 retrieved: 2026-11-30
@@ -1896,7 +1896,7 @@ venue: SIGMOD 2004, pp. 659–670
 doi: 10.1145/1007568.1007642
 record: Crossref 10.1145/1007568.1007642
 fulltext: owner download (2026-11-30)
-local: /home/tux/graphlab/papers/r11-architecture/2004-markl-pop.pdf sha256:cfb85aab11a80e5aafb18ee64261432833468b13f90d686e96ad84e58a3f2116
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2004-markl-pop.pdf sha256:cfb85aab11a80e5aafb18ee64261432833468b13f90d686e96ad84e58a3f2116
 read: full
 read_parts: [§1–§8, Figs. 1–16, Table 1]
 cites: [avnur-2000-eddies, hulgeri-2002-pqo]
@@ -1983,7 +1983,7 @@ venue: USENIX FAST 2003, pp. 115–130
 doi: none (related: IEEE Computer 2004, 10.1109/MC.2004.1297303)
 record: Crossref 10.1109/mc.2004.1297303 (Computer version)
 fulltext: https://www.usenix.org/legacy/events/fast03/tech/full_papers/megiddo/megiddo.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2003-megiddo-arc.pdf sha256:e3c6ca6287121136051f159a34a18aa4cb01f4209326f789e1eae143b8862c33
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2003-megiddo-arc.pdf sha256:e3c6ca6287121136051f159a34a18aa4cb01f4209326f789e1eae143b8862c33
 read: partial
 read_parts: [abstract, §III-D scan resistance, Table VIII]
 retrieved: 2026-11-30
@@ -2008,7 +2008,7 @@ venue: PVLDB 14(5):771–784
 doi: 10.14778/3446095.3446100
 record: Crossref 10.14778/3446095.3446100
 fulltext: https://www.vldb.org/pvldb/vol14/p771-mohan.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2021-mohan-coordl.pdf sha256:b19e3e98409b832acabd60e1000f24964ef53472fdb7988d086adfef052dc026
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2021-mohan-coordl.pdf sha256:b19e3e98409b832acabd60e1000f24964ef53472fdb7988d086adfef052dc026
 read: partial
 read_parts: [§4.3.2, §4.4 and Fig. 10, §5.1 Eq. 1, §6.1 MinIO and Fig. 12, §7.1–7.2 cache-miss numbers]
 retrieved: 2026-11-30
@@ -2069,7 +2069,7 @@ venue: CIKM 1998, pp. 116–123
 doi: 10.1145/288627.288647
 record: Crossref 10.1145/288627.288647
 fulltext: owner download (2026-11-30); a page scan with no text layer
-local: /home/tux/graphlab/papers/r11-architecture/1998-nag-memalloc.pdf sha256:df9d3f06f6ec7d48fa895f7770397151f1cf9d90599285985115b6844bc4b8ee
+local: $EVERYGRAPH_LIBRARY/r11-architecture/1998-nag-memalloc.pdf sha256:df9d3f06f6ec7d48fa895f7770397151f1cf9d90599285985115b6844bc4b8ee
 read: full
 read_parts: [all 8 pages, §1–§7, Figs. 1–12, read as page images (tesseract is not installed, so no OCR text was made); numbers below are read off bar charts and are approximate]
 cites: []
@@ -2294,7 +2294,7 @@ venue: SIGMOD 1993, pp. 297–306
 doi: 10.1145/170035.170081
 record: Crossref 10.1145/170035.170081
 fulltext: owner download (2026-11-30)
-local: /home/tux/graphlab/papers/r11-architecture/1993-oneil-lruk.pdf sha256:009e3b51298ed6188f2fec5e07015a46896a528e0ab96881ebf21e5fc1bb9922
+local: $EVERYGRAPH_LIBRARY/r11-architecture/1993-oneil-lruk.pdf sha256:009e3b51298ed6188f2fec5e07015a46896a528e0ab96881ebf21e5fc1bb9922
 read: full
 read_parts: [§1–§5, Fig. 2.1 pseudocode, Tables 4.1–4.3, references]
 retrieved: 2026-11-30
@@ -2383,7 +2383,7 @@ venue: VLDB 1993, pp. 618–629
 doi: none
 record: Semantic Scholar 2e8b99e1c07b4ef63606cc983b736f24f0de72e0
 fulltext: https://www.vldb.org/conf/1993/P618.PDF (copy fetched by the earlier review)
-local: /home/tux/graphlab/papers/io-memory/1993-pang-memory-adaptive-sort.pdf sha256:e69831ecf8e8d8ea09a670d2acc306ad0dc6a7cc5f1beaf9c92befe0480c7268
+local: $EVERYGRAPH_LIBRARY/io-memory/1993-pang-memory-adaptive-sort.pdf sha256:e69831ecf8e8d8ea09a670d2acc306ad0dc6a7cc5f1beaf9c92befe0480c7268
 read: partial
 read_parts: [§1–§3, start of §5.2–5.3, Tables 6–7, §7]
 cites: [pang-1993-pphj]
@@ -2566,7 +2566,7 @@ venue: VLDB 2004 (demonstration), pp. 1337–1340
 doi: none from an API (the main paper is SIGMOD 2004, doi 10.1145/1007568.1007642)
 record: Crossref 10.1145/1007568.1007642 (main paper)
 fulltext: https://www.vldb.org/conf/2004/DEMP22.PDF
-local: /home/tux/graphlab/papers/r11-architecture/2004-raman-pop-demo.pdf sha256:22b4ac1d94ae0dd6765c52294acd1aa464db1e23328e3ae63aae22b42bde99e1
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2004-raman-pop-demo.pdf sha256:22b4ac1d94ae0dd6765c52294acd1aa464db1e23328e3ae63aae22b42bde99e1
 read: full
 read_parts: [the 4-page demonstration; the SIGMOD paper is read in full in markl-2004-pop]
 cites: [markl-2004-pop]
@@ -2594,7 +2594,7 @@ venue: VLDB 1982, pp. 257–262
 doi: none
 record: none from APIs (Crossref returns only the TODS 1986 follow-up, 10.1145/7239.7336)
 fulltext: https://www.vldb.org/conf/1982/P257.PDF
-local: /home/tux/graphlab/papers/r11-architecture/1982-sacco-hotset.pdf sha256:6c9b6f82b0b70f47f879710fe5c37e67c31e764e0506ed2fc0d2fd3182f73bc8
+local: $EVERYGRAPH_LIBRARY/r11-architecture/1982-sacco-hotset.pdf sha256:6c9b6f82b0b70f47f879710fe5c37e67c31e764e0506ed2fc0d2fd3182f73bc8
 read: partial
 read_parts: [§1, §2, §3 mechanism, Figs. 1–4 as described in the text]
 retrieved: 2026-11-30
@@ -2640,7 +2640,7 @@ venue: spark.apache.org documentation
 doi: none
 record: https://spark.apache.org/docs/latest/sql-performance-tuning.html
 fulltext: https://spark.apache.org/docs/latest/sql-performance-tuning.html
-local: /home/tux/graphlab/papers/r11-architecture/2026-spark-sql-performance-tuning-4.3.0.html sha256:56c3360ba2a692d52f99acd1fb1045501f25e77fc4c9e3e242555f5089e23c8e
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2026-spark-sql-performance-tuning-4.3.0.html sha256:56c3360ba2a692d52f99acd1fb1045501f25e77fc4c9e3e242555f5089e23c8e
 read: full
 read_parts: [the AQE section]
 cites: []
@@ -2665,7 +2665,7 @@ venue: PVLDB 5(12):1759–1770
 doi: 10.14778/2367502.2367515
 record: Crossref 10.14778/2367502.2367515
 fulltext: https://vldb.org/pvldb/vol5/p1759_michalswitakowski_vldb2012.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2012-switakowski-pbm.pdf sha256:aeb9a0308948e26a032681e2833cbddb85aab2489a01ca5f2360d5120294f4d5
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2012-switakowski-pbm.pdf sha256:aeb9a0308948e26a032681e2833cbddb85aab2489a01ca5f2360d5120294f4d5
 read: partial
 read_parts: [§1, §3 PBM, §4.1 microbenchmarks (buffer size, I/O bandwidth)]
 retrieved: 2026-11-30
@@ -2779,7 +2779,7 @@ multi-tenant servers.
   that it aborts the largest query (stale docs). Do not quote any performance number.
 
 **Citation leads.** Pedreira et al., "Velox: Meta's unified execution engine", PVLDB 15
-(2022), local copy `/home/tux/graphlab/papers/io-memory/2022-pedreira-velox.pdf`;
+(2022), local copy `$EVERYGRAPH_LIBRARY/io-memory/2022-pedreira-velox.pdf`;
 Prestissimo and Gluten use this arbitrator.
 
 **Decision proposed.** reject a port (multi-query, heavy). experiment with two ideas:
@@ -2795,7 +2795,7 @@ venue: PVLDB 11(11), pp. 1360–1372
 doi: 10.14778/3236187.3236191
 record: Crossref 10.14778/3236187.3236191
 fulltext: https://kops.uni-konstanz.de/server/api/core/bitstreams/7b3bdccd-e3f8-4584-861e-ee0f43e09dd0/content (KOPS repository copy)
-local: /home/tux/graphlab/papers/r11-architecture/2018-wolf-robustness-metrics.pdf sha256:4d32f41b622c051f1cb9b2bfbd155087f4cddbea68dee4755a9a5642766a0997
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2018-wolf-robustness-metrics.pdf sha256:4d32f41b622c051f1cb9b2bfbd155087f4cddbea68dee4755a9a5642766a0997
 read: full
 read_parts: [§1–§7, Defs. 1–14, Theorems 1–2, Figs. 1–12, Tables 1–2]
 retrieved: 2026-11-30
@@ -2874,7 +2874,7 @@ venue: PVLDB 17(12), pp. 3947–3959
 doi: 10.14778/3685800.3685818
 record: Crossref 10.14778/3685800.3685818
 fulltext: https://www.vldb.org/pvldb/vol17/p3947-bu.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2024-xue-lakehouse-aqe.pdf sha256:4a6bde795d79c0c47f7c2b273658f23c5b5224f5e1302d072dd3fbbf1cdc7f38
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2024-xue-lakehouse-aqe.pdf sha256:4a6bde795d79c0c47f7c2b273658f23c5b5224f5e1302d072dd3fbbf1cdc7f38
 read: full
 read_parts: [§1–§8 (§8 to the end of its dynamic re-optimization paragraph), Listings 1–4, Figs. 1–9, Table 1; §9 conclusion not read]
 cites: [behm-2022-photon]
@@ -2945,7 +2945,7 @@ venue: ACM SIGMOD Record 44(3), pp. 25–36
 doi: 10.1145/2854006.2854012
 record: Crossref 10.1145/2854006.2854012
 fulltext: https://sigmodrecord.org/publications/sigmodRecord/1509/pdfs/06_surveys_Yin.pdf (final)
-local: /home/tux/graphlab/papers/found/10_1145_2854006_2854012.pdf sha256:5d843ead5734eb2f0bf9413ee3f898dc7c782cc383bf38af8e32f3fea6b3fd2d
+local: $EVERYGRAPH_LIBRARY/found/10_1145_2854006_2854012.pdf sha256:5d843ead5734eb2f0bf9413ee3f898dc7c782cc383bf38af8e32f3fea6b3fd2d
 read: partial
 read_parts: [§1, §2 (classification framework and criteria); §3–§6 skimmed for categories and for memory as an error source]
 retrieved: 2026-11-30
@@ -2994,7 +2994,7 @@ venue: VLDB 1997, pp. 376–385
 doi: none
 record: Semantic Scholar 09649ced3a284432cea922b4636102ad901509b8
 fulltext: copy fetched by the earlier review
-local: /home/tux/graphlab/papers/io-memory/1997-zhang-dynamic-memory-mergesort.pdf sha256:5f0cd9d88ee84b6e980d650753ac6a136d2a31d72baa2031a36e9d2a765256d9
+local: $EVERYGRAPH_LIBRARY/io-memory/1997-zhang-dynamic-memory-mergesort.pdf sha256:5f0cd9d88ee84b6e980d650753ac6a136d2a31d72baa2031a36e9d2a765256d9
 read: partial
 read_parts: [§1, §2.2–2.3, §3.3, start of §3.4, §4]
 cites: [pang-1993-sort, pang-1993-pphj, davison-1994-mcrhj]
@@ -3034,7 +3034,7 @@ venue: VLDB 2007, pp. 723–734
 doi: none found via Crossref
 record: no API record
 fulltext: https://www.vldb.org/conf/2007/papers/research/p723-zukowski.pdf
-local: /home/tux/graphlab/papers/r11-architecture/2007-zukowski-cscans.pdf sha256:c44df8da56d38ca3aa6167ca492b2354e4a86f4fd0e94077d1e4eb9905052b2f
+local: $EVERYGRAPH_LIBRARY/r11-architecture/2007-zukowski-cscans.pdf sha256:c44df8da56d38ca3aa6167ca492b2354e4a86f4fd0e94077d1e4eb9905052b2f
 read: partial
 read_parts: [§1, §3 normal, attach and elevator policies, §4 Fig. 3 relevance functions, §5 buffer-capacity experiment (Fig. 6 text)]
 retrieved: 2026-11-30

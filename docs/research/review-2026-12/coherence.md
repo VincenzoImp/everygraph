@@ -6,9 +6,9 @@ reader who wrote none of the areas. Nothing here is a decision (the review proto
 decision document").
 
 **What "checked" means here.** For each takeaway I read the card or the synthesis row,
-then opened the cited place myself: the PDF under `/home/tux/graphlab/papers/` (text
+then opened the cited place myself: the PDF under `$EVERYGRAPH_LIBRARY/` (text
 layer, by `pdftotext` and search), the code of the other project under
-`/home/tux/graphlab/scratch/competitors/`, our code and specifications on `origin/main`,
+`$EVERYGRAPH_SCRATCH/competitors/`, our code and specifications on `origin/main`,
 or the raw summary of an experiment. No experiment was run again (an experiment agent
 held the machine). The verdicts are:
 - **confirmed**: the cited place says what the takeaway says;

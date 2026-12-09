@@ -1,8 +1,7 @@
 # lab — research code that a benchmark still runs
 
 Research code written to answer specific questions. It is not the product: it contains
-absolute paths (`/home/tux/graphlab`), lab-only build flags (`target-cpu=native`), lightly
-tested options and `unsafe` shared-memory code that has not been through Miri or
+lab-only build flags (`target-cpu=native`), lightly tested options and `unsafe` shared-memory code that has not been through Miri or
 ThreadSanitizer.
 
 **What stays** is the rule of `CONTRIBUTING.md`, "Nothing unused". The directories

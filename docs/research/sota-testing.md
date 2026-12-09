@@ -6,7 +6,7 @@ the adjacency and tile decoders; decompression bombs; crash consistency of appen
 files; fault injection (ENOSPC, EIO, memory limits) for the no-OOM promise; mutation testing;
 what the oracle (`crates/everygraph-oracle`, m0-05, m2-16) lacks. Nothing was built, measured
 or loaded; every number below is from a paper, its artifact, or our repository, and comes with
-its setup. Papers are in `/home/tux/graphlab/papers/testing/` (text in `txt/`).
+its setup. Papers are in `$EVERYGRAPH_LIBRARY/testing/` (text in `txt/`).
 
 > **Work in development that this touches — read first.**
 > - **PR #170, `.eg` container spec v1.0 (branch `m2-01-container-spec`).** No v1.0 file

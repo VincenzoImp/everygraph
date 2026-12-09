@@ -14,7 +14,7 @@ DDR5, 2 × 32 MB L3). "Inference" marks my reasoning, not a paper's result.
 Read level: **full** = method and evaluation read; **full (delegated)** = read in full by a
 reader agent briefed with our design, its key numbers spot-checked by me against the text
 (grep of the `.txt`); **abstract/results**; **not accessible**. PDFs in
-`/home/tux/graphlab/papers/kernels/` (text in `txt/`).
+`$EVERYGRAPH_LIBRARY/kernels/` (text in `txt/`).
 
 | # | Work | Venue, year | Link (verified, downloaded) | Read level | PDF |
 |---|---|---|---|---|---|

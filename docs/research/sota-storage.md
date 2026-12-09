@@ -14,7 +14,7 @@ extrapolations are labelled.
 
 ## 1. Scope and reading log
 
-PDFs are in `/home/tux/graphlab/papers/storage/`, text in `…/storage/txt/`.
+PDFs are in `$EVERYGRAPH_LIBRARY/storage/`, text in `…/storage/txt/`.
 
 | Work | Venue / year | Link | Read level | PDF |
 |---|---|---|---|---|

@@ -4,7 +4,7 @@ import json, pathlib, statistics, sys
 
 raw = pathlib.Path(sys.argv[1])
 data = {}
-for line in open('/home/tux/graphlab/scratch/g1/encode.log'):
+for line in open('$EVERYGRAPH_SCRATCH/g1/encode.log'):
     name, _, js = line.partition(' ')
     data[name] = json.loads(js)['data_bytes']
 by, hashes, results = {}, {}, {}

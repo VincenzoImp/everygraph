@@ -14,7 +14,7 @@ venue: ALENEX 2015 (arXiv 2014)
 doi: 10.1137/1.9781611973754.4
 arxiv: 1404.4887
 fulltext: https://arxiv.org/abs/1404.4887
-local: /home/tux/graphlab/papers/communities/2014-akhremtsev-semiexternal.pdf sha256:78f447d02bbde344e944730331fc8884c05ef6e13fedfbc56eb8d281cdf58bf9
+local: $EVERYGRAPH_LIBRARY/communities/2014-akhremtsev-semiexternal.pdf sha256:78f447d02bbde344e944730331fc8884c05ef6e13fedfbc56eb8d281cdf58bf9
 code: none read
 read: full
 read_parts: [whole body: §1–§7, Appendices A–C, Tables 1–3, Figs. 1–5]
@@ -83,7 +83,7 @@ year: 2012
 venue: Euro-Par 2012 workshops / IPDPS 2012 workshops (venue not resolved through an API)
 record: none (author copy on netlib; DOI not resolved)
 fulltext: https://netlib.org/utk/people/JackDongarra/PAPERS/europar-2012-block-asunc-relax-gpu.pdf
-local: /home/tux/graphlab/papers/r3-communities/2012-anzt-blockasync.pdf sha256:a9fe1ab6f2380cd9381a3e93d7412e2bbc8ff9d3d446a633fa30f989408aeaee
+local: $EVERYGRAPH_LIBRARY/r3-communities/2012-anzt-blockasync.pdf sha256:a9fe1ab6f2380cd9381a3e93d7412e2bbc8ff9d3d446a633fa30f989408aeaee
 code: none
 read: abstract
 read_parts: [abstract, §I, method paragraph on async-(k) (local Jacobi iterations inside a thread block, asynchronous updates across blocks)]
@@ -111,7 +111,7 @@ year: 2023
 venue: arXiv
 arxiv: 2310.10898
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2023-aref-modularity-heuristics-analysis.pdf sha256:86013b5c427bcb2cb4c18d93bb74c147b027833fe45ba71b863aa5ecd326caf7
+local: $EVERYGRAPH_LIBRARY/communities/2023-aref-modularity-heuristics-analysis.pdf sha256:86013b5c427bcb2cb4c18d93bb74c147b027833fe45ba71b863aa5ecd326caf7
 code: none read here
 read: secondary
 read_parts: [results read by the first review]
@@ -138,7 +138,7 @@ year: 2020
 venue: IISWC 2020
 doi: 10.1109/IISWC50251.2020.00031
 fulltext: https://eecs.wsu.edu/~ananth/papers/Barik_IISWC20.pdf (author copy)
-local: /home/tux/graphlab/papers/r3-communities/2020-barik-reordering.pdf sha256:506e42f98203c156b62d99b9797e4b7bcab6d8ae1e21a0abba80dbea6620538a
+local: $EVERYGRAPH_LIBRARY/r3-communities/2020-barik-reordering.pdf sha256:506e42f98203c156b62d99b9797e4b7bcab6d8ae1e21a0abba80dbea6620538a
 code: none read
 read: partial
 read_parts: [abstract, §I, §III orderings list, §VI-B community detection (Fig. 9 text, key observations)]
@@ -192,7 +192,7 @@ venue: SEA 2025
 doi: 10.4230/LIPIcs.SEA.2025.11
 arxiv: 2502.06879
 fulltext: https://arxiv.org/abs/2502.06879
-local: /home/tux/graphlab/papers/communities/2025-chhabra-clustre.pdf sha256:44b62373ab1e23676e8dcb0ac5304ab9ec33c2e966362935619a2533142ce73b
+local: $EVERYGRAPH_LIBRARY/communities/2025-chhabra-clustre.pdf sha256:44b62373ab1e23676e8dcb0ac5304ab9ec33c2e966362935619a2533142ce73b
 code: https://github.com/KaHIP/CluStRE v1.0.1 (MIT; README read by the earlier review)
 read: full
 read_parts: [whole arXiv v1: §1–§5, Algorithms 1–3, Tables 1–2, Figs. 1–5]
@@ -239,7 +239,7 @@ venue: SIAM SEA/ACDA proceedings 2025 (DOI below); arXiv 2410.07732
 doi: 10.1137/1.9781611979084.6
 arxiv: 2410.07732
 fulltext: https://arxiv.org/pdf/2410.07732
-local: /home/tux/graphlab/papers/r3-communities/2025-trillion-edge-devices.pdf sha256:9bd7328893aecafc8ee7c974753283dd12c5a0968351ae4bba75e9c422ecbabb
+local: $EVERYGRAPH_LIBRARY/r3-communities/2025-trillion-edge-devices.pdf sha256:9bd7328893aecafc8ee7c974753283dd12c5a0968351ae4bba75e9c422ecbabb
 code: github.com/KaHIP/CompressedStreamingGraphPartitioning (not read)
 read: full
 read_parts: [whole arXiv v1: §1–§5.3, Algorithm 1, Tables 1–2, Figs. 1–5]
@@ -276,7 +276,7 @@ venue: software (crates.io clust-libreville-rs 0.1.1; PyPI sc-cluster-libreville
 doi: 10.5281/zenodo.23516379
 record: Zenodo DOI (README badge); not resolved through OpenAlex
 fulltext: https://github.com/btraven00/clust-libreville-rs
-local: /home/tux/graphlab/scratch/competitors/clust-libreville-rs (shallow clone)
+local: $EVERYGRAPH_SCRATCH/competitors/clust-libreville-rs (shallow clone)
 code: https://github.com/btraven00/clust-libreville-rs @ f78346f9961398538e82b01178ed01a0f6b212fd (2026-11-28) (MIT)
 read: code
 read_parts: [README.md, docs/design.md l. 1–120, src/moving.rs l. 1–40 and 225–330, src/assess.rs l. 1–40, src/champ.rs l. 1–15]
@@ -351,7 +351,7 @@ venue: IEEE BASNA 2010 (arXiv 2011)
 arxiv: 1103.4550
 record: arXiv 1103.4550
 fulltext: https://arxiv.org/pdf/1103.4550
-local: /home/tux/graphlab/papers/r3-communities/2011-cordasco-semisync.pdf sha256:6524511e02bc8baf465e36fe572ec82d60964608e5b3ee85dc01a36202ac690b
+local: $EVERYGRAPH_LIBRARY/r3-communities/2011-cordasco-semisync.pdf sha256:6524511e02bc8baf465e36fe572ec82d60964608e5b3ee85dc01a36202ac690b
 code: none
 read: full
 read_parts: [whole paper: §I–§VII, Algorithms 1–3, Theorem 1, Table I, Figs. 1–6]
@@ -405,7 +405,7 @@ year: 2025
 venue: IPDPS Workshops 2025
 doi: 10.1109/IPDPSW66978.2025.00125
 fulltext: https://vtechworks.lib.vt.edu/bitstreams/7d21b638-86e4-4bb3-a7cc-45cc3a15ad31/download
-local: /home/tux/graphlab/papers/r3-communities/2025-landscape-clustering.pdf sha256:ac5b27039f7667893066d9fbddab3e5ae4dd7c11bd6661e41010c0dda9abb336
+local: $EVERYGRAPH_LIBRARY/r3-communities/2025-landscape-clustering.pdf sha256:ac5b27039f7667893066d9fbddab3e5ae4dd7c11bd6661e41010c0dda9abb336
 code: Vite, Grappolo, RelaxMap, GossipMap, IntegratedSBP (not read)
 read: full
 read_parts: [whole paper: §I–§VI, Tables I–V, Figs. 1–7, Characterizations 1–11]
@@ -441,7 +441,7 @@ year: 2026
 venue: Applied Network Science (2026)
 doi: not recorded (article in press; open access)
 fulltext: https://davidbader.net/publication/2026-drubypcwb/2026-drubypcwb.pdf (author copy, "Article in Press")
-local: /home/tux/graphlab/papers/r3-communities/2026-dindoost-wcc-extreme.pdf sha256:d55ab9af78df2baf89abd61d75d6e8603d1ddc8751c3271fd3e40ef72f46f982
+local: $EVERYGRAPH_LIBRARY/r3-communities/2026-dindoost-wcc-extreme.pdf sha256:d55ab9af78df2baf89abd61d75d6e8603d1ddc8751c3271fd3e40ef72f46f982
 code: https://github.com/Bears-R-Us/arkouda-njit (Arachne; not read)
 read: full
 read_parts: [whole article in press: §1–§7, Algorithms 1–5, Tables 1–9, Fig. 1]
@@ -487,7 +487,7 @@ venue: PNAS 104(1):36–41
 doi: 10.1073/pnas.0605965104
 arxiv: physics/0607100
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2007-fortunato-resolution-limit.pdf sha256:671548dadcf465431b0f5ac5b6a100840ac3acd01c3ec24308d3982abe7bc5c9
+local: $EVERYGRAPH_LIBRARY/communities/2007-fortunato-resolution-limit.pdf sha256:671548dadcf465431b0f5ac5b6a100840ac3acd01c3ec24308d3982abe7bc5c9
 code: none read here
 read: secondary
 read_parts: [discussion and conclusion read by the first review]
@@ -514,7 +514,7 @@ year: 2019
 venue: Scientific Reports 9:8574
 doi: 10.1038/s41598-019-44892-y
 fulltext: https://www.nature.com/articles/s41598-019-44892-y.pdf
-local: /home/tux/graphlab/papers/r3-communities/2019-gates-clusim.pdf sha256:25a3a943c2ae79e58c0a8d39ab8aa8e2618f3e352cfe662c24d6f9d9ed970a6b
+local: $EVERYGRAPH_LIBRARY/r3-communities/2019-gates-clusim.pdf sha256:25a3a943c2ae79e58c0a8d39ab8aa8e2618f3e352cfe662c24d6f9d9ed970a6b
 code: CluSim (Python; not read)
 read: full
 read_parts: [whole main text: bias examples (Figs. 1–2), element-centric framework (Eq. 1–8, Fig. 3), applications (Figs. 4–5), Summary; Supplementary Information not read]
@@ -550,7 +550,7 @@ year: 2026
 venue: arXiv
 arxiv: 2608.01503
 fulltext: https://arxiv.org/abs/2608.01503
-local: /home/tux/graphlab/papers/communities/2026-plouvain-pleiden-gpu.pdf sha256:5dfeaccc6cb78f50e6db2e83f54f4fbe24e764c583da57d239cab72a219b4bed
+local: $EVERYGRAPH_LIBRARY/communities/2026-plouvain-pleiden-gpu.pdf sha256:5dfeaccc6cb78f50e6db2e83f54f4fbe24e764c583da57d239cab72a219b4bed
 code: not read
 read: full
 read_parts: [whole body: §I–§VIII, Algorithms 1–6, Lemmas 1–2, Theorem 1, Tables I–II, Figs. 1–3]
@@ -635,7 +635,7 @@ venue: Physical Review E 81, 046106
 doi: 10.1103/PhysRevE.81.046106
 arxiv: 0910.0165
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2010-good-modularity-degeneracy.pdf sha256:ef2dcc72f62a9a839c5a3289aa9712978f5ba48a14d485cb13658d69556ed8ab
+local: $EVERYGRAPH_LIBRARY/communities/2010-good-modularity-degeneracy.pdf sha256:ef2dcc72f62a9a839c5a3289aa9712978f5ba48a14d485cb13658d69556ed8ab
 code: none read here
 read: abstract
 read_parts: [abstract (first review); not re-read]
@@ -663,8 +663,8 @@ venue: Euro-Par 2022 (arXiv 2021)
 doi: 10.1007/978-3-031-12597-3_19
 arxiv: 2112.12704
 fulltext: https://arxiv.org/abs/2112.12704
-local: /home/tux/graphlab/papers/communities/2022-gottesbueren-detmtkahypar.pdf sha256:7598e4f87694d9c1b60b5569bbba5848da6b48f7836d1bd0ca0994680d6cf707
-code: https://github.com/kahypar/mt-kahypar @ master 2026-11-26 (MIT); files read by the earlier review: mt-kahypar/partition/preprocessing/community_detection/local_moving_modularity.cpp l. 113–170, presets/deterministic_preset.ini (copies in /home/tux/graphlab/sota-2026-11-26/papers/communities/code/)
+local: $EVERYGRAPH_LIBRARY/communities/2022-gottesbueren-detmtkahypar.pdf sha256:7598e4f87694d9c1b60b5569bbba5848da6b48f7836d1bd0ca0994680d6cf707
+code: https://github.com/kahypar/mt-kahypar @ master 2026-11-26 (MIT); files read by the earlier review: mt-kahypar/partition/preprocessing/community_detection/local_moving_modularity.cpp l. 113–170, presets/deterministic_preset.ini (copies in $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/communities/code/)
 read: full
 read_parts: [whole body: §1–§5, Algorithms 1–6, Figs. 1–7]
 retrieved: 2026-11-30
@@ -737,7 +737,7 @@ doi: 10.1103/PhysRevE.70.025101
 arxiv: cond-mat/0403660
 record: openalex W2111642621 (arXiv cond-mat/0403660)
 fulltext: https://arxiv.org/pdf/cond-mat/0403660
-local: /home/tux/graphlab/papers/r3-communities/2004-guimera-fluctuations.pdf sha256:e449e76db345cbcfcba2610ea1c44140aaf3d9adb067c4a0e4938d22bc7acc95
+local: $EVERYGRAPH_LIBRARY/r3-communities/2004-guimera-fluctuations.pdf sha256:e449e76db345cbcfcba2610ea1c44140aaf3d9adb067c4a0e4938d22bc7acc95
 code: none
 read: full
 read_parts: [whole letter: Eq. 1–21, Figs. 1–2, note [20]]
@@ -799,7 +799,7 @@ venue: Euro-Par 2018
 doi: 10.1007/978-3-319-96983-1_50
 arxiv: 1710.09605
 fulltext: https://arxiv.org/abs/1710.09605
-local: /home/tux/graphlab/papers/communities/2018-hamann-distributed-dslm.pdf sha256:1e3a3c8dc9c9aeee7ed249b88d711095f87891250c06df3bc68cdef5e08bf18f
+local: $EVERYGRAPH_LIBRARY/communities/2018-hamann-distributed-dslm.pdf sha256:1e3a3c8dc9c9aeee7ed249b88d711095f87891250c06df3bc68cdef5e08bf18f
 code: https://github.com/kit-algo/distributed_clustering_thrill (not read)
 read: full
 read_parts: [whole body: §1–§5, Fig. 1–3, Tables 1–3]
@@ -873,7 +873,7 @@ doi: 10.1038/s41598-018-21352-7
 arxiv: 1710.02249
 record: openalex W2963041679 (arXiv 1710.02249)
 fulltext: https://arxiv.org/pdf/1710.02249
-local: /home/tux/graphlab/papers/r3-communities/2018-jeub-consensus.pdf sha256:87ce6a43b8166c883e3c37e06b6d105be56298855dcd159102f6085c4b58cc0f
+local: $EVERYGRAPH_LIBRARY/r3-communities/2018-jeub-consensus.pdf sha256:87ce6a43b8166c883e3c37e06b6d105be56298855dcd159102f6085c4b58cc0f
 code: none read
 read: partial
 read_parts: [abstract, introduction (contributions, relation to LF consensus and ModBP), Fig. 1 setup, ensemble-size discussion]
@@ -919,7 +919,7 @@ year: 2025
 venue: arXiv (ALENEX-style engineering paper)
 arxiv: 2504.12013
 fulltext: https://arxiv.org/abs/2504.12013
-local: /home/tux/graphlab/sota-2026-11-26/papers/communities/2025-krause-det-mtkahypar.pdf sha256:dfc1e18f636396b04297a8787d036aefc55fc9d9e0eac3ae1066e557e942c538
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/communities/2025-krause-det-mtkahypar.pdf sha256:dfc1e18f636396b04297a8787d036aefc55fc9d9e0eac3ae1066e557e942c538
 code: https://github.com/kahypar/mt-kahypar (presets since v1.5.2; not read here)
 read: full
 read_parts: [whole body: §1–§8, Algorithms 1–4, Table 1, Figs. 1–12, Appendices A–C]
@@ -993,7 +993,7 @@ venue: Physical Review E 78:046110
 doi: 10.1103/PhysRevE.78.046110
 arxiv: 0805.4770
 fulltext: https://arxiv.org/pdf/0805.4770
-local: /home/tux/graphlab/papers/r3-communities/2008-lfr.pdf sha256:88445a51177b85d037e65e45a5e911fb7d4a6765c2cd670e69cb702e448a0633
+local: $EVERYGRAPH_LIBRARY/r3-communities/2008-lfr.pdf sha256:88445a51177b85d037e65e45a5e911fb7d4a6765c2cd670e69cb702e448a0633
 code: none read here
 read: full
 read_parts: [whole paper: §I–§IV, construction steps 1–5, Figs. 1–8]
@@ -1031,7 +1031,7 @@ doi: 10.1038/srep00336
 arxiv: 1203.6093
 record: openalex W2070746915 (arXiv 1203.6093)
 fulltext: https://arxiv.org/pdf/1203.6093
-local: /home/tux/graphlab/papers/r3-communities/2012-lancichinetti-consensus.pdf sha256:a1b8aca40e4c74b7c83b9190eea846a52270f79234e89d786091cbd5eb5c44cb
+local: $EVERYGRAPH_LIBRARY/r3-communities/2012-lancichinetti-consensus.pdf sha256:a1b8aca40e4c74b7c83b9190eea846a52270f79234e89d786091cbd5eb5c44cb
 code: none
 read: full
 read_parts: [whole paper: §I–§III, Methods, Appendices A–C, Figs. 1–12]
@@ -1073,7 +1073,7 @@ venue: Parallel Computing 47
 doi: 10.1016/j.parco.2015.03.003
 arxiv: 1410.1237
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2015-lu-grappolo.pdf sha256:e6bf688c04e6e56561d1b43e520ec17e70a6adf3a0b3c46243e329369b423adb
+local: $EVERYGRAPH_LIBRARY/communities/2015-lu-grappolo.pdf sha256:e6bf688c04e6e56561d1b43e520ec17e70a6adf3a0b3c46243e329369b423adb
 code: none read here
 read: secondary
 read_parts: [results read by the first review; § 5.4 re-read by the second review (sota-2026-11-26/communities.md § 1)]
@@ -1099,7 +1099,7 @@ year: 2019
 venue: arXiv
 arxiv: 1907.03335
 fulltext: https://arxiv.org/abs/1907.03335
-local: /home/tux/graphlab/papers/communities/2019-mhembere-graphyti.pdf sha256:d2bd568e5b45318ecce2b904a105d89f918a71210ec3efa4b7f5e8672f42409d
+local: $EVERYGRAPH_LIBRARY/communities/2019-mhembere-graphyti.pdf sha256:d2bd568e5b45318ecce2b904a105d89f918a71210ec3efa4b7f5e8672f42409d
 code: https://github.com/flashxio/graphyti (not read)
 read: full
 read_parts: [whole paper: §1–§6, Figs. 1–8]
@@ -1156,7 +1156,7 @@ venue: Physical Review E 94:052315
 doi: 10.1103/PhysRevE.94.052315
 arxiv: 1606.02319
 fulltext: https://arxiv.org/pdf/1606.02319
-local: /home/tux/graphlab/papers/r3-communities/2016-newman-equivalence.pdf sha256:6ba8cc38560046f3c003287de41ccf80d527d66f11335efef1ae1f7538b36065
+local: $EVERYGRAPH_LIBRARY/r3-communities/2016-newman-equivalence.pdf sha256:6ba8cc38560046f3c003287de41ccf80d527d66f11335efef1ae1f7538b36065
 code: none read here
 read: full
 read_parts: [whole paper: §I–§IV, Eq. 1–18, Fig. 1, Table I]
@@ -1191,7 +1191,7 @@ authors: Fabian Nguyen (advisors M. Hamann, L. Gottesbüren)
 year: 2021
 venue: Bachelor thesis, Karlsruhe Institute of Technology
 fulltext: (KIT thesis PDF, copy of the earlier review)
-local: /home/tux/graphlab/papers/communities/2021-nguyen-parallel-leiden.pdf sha256:72a46aa3970f87548432e75687b0512115716f13fa073f9b28b8103dbe2456bd
+local: $EVERYGRAPH_LIBRARY/communities/2021-nguyen-parallel-leiden.pdf sha256:72a46aa3970f87548432e75687b0512115716f13fa073f9b28b8103dbe2456bd
 code: github (Ngu), merged into NetworKit as ParallelLeiden (not read)
 read: full
 read_parts: [whole thesis: chapters 1–6, Algorithms 3.1–4.2, Figs. 5.1–5.12, Table 5.1]
@@ -1262,7 +1262,7 @@ doi: 10.1103/PhysRevE.79.026102
 arxiv: 0807.4052
 record: openalex W2047583926 (arXiv 0807.4052)
 fulltext: https://arxiv.org/pdf/0807.4052
-local: /home/tux/graphlab/papers/r3-communities/2009-noack-layout.pdf sha256:158bffb909d0f5cbe9cf67f63775286b6e8ce4c7c1d898eae141b946a149d615
+local: $EVERYGRAPH_LIBRARY/r3-communities/2009-noack-layout.pdf sha256:158bffb909d0f5cbe9cf67f63775286b6e8ce4c7c1d898eae141b946a149d615
 code: none
 read: partial
 read_parts: [abstract, §II energy models and modularity, §III–IV main result statements, discussion of interpretability]
@@ -1308,7 +1308,7 @@ doi: 10.1371/journal.pcsy.0000009
 arxiv: 2303.02813 (v2 "Well-Connected Communities in Real-World and Synthetic Networks")
 record: openalex W4404059958 (Semantic Scholar 911bda526973cf9f5e5b910ec1b1b9da08e30442)
 fulltext: https://arxiv.org/pdf/2303.02813 (latest arXiv version, not the journal text)
-local: /home/tux/graphlab/papers/r3-communities/2024-park-wellconnected.pdf sha256:0d82d417eb469e4ce027f4784c94bc0b06ae2b14fcbc29c95a7f246a5d0c9ca9
+local: $EVERYGRAPH_LIBRARY/r3-communities/2024-park-wellconnected.pdf sha256:0d82d417eb469e4ce027f4784c94bc0b06ae2b14fcbc29c95a7f246a5d0c9ca9
 code: CM pipeline (github.com/illinois-or-research-analytics/cm_pipeline; not read)
 read: full
 read_parts: [whole arXiv v2: Results, Discussion, Materials and Methods, Figs. 1–9, Table 1]
@@ -1370,7 +1370,7 @@ doi: 10.1126/sciadv.1602548
 arxiv: 1608.05878
 record: openalex W2513567506
 fulltext: https://arxiv.org/pdf/1608.05878
-local: /home/tux/graphlab/papers/r3-communities/2017-peel-metadata.pdf sha256:5279dfe594b63f2c04bd63a7db108254ac1013809c362f50015b2c506a80d17d
+local: $EVERYGRAPH_LIBRARY/r3-communities/2017-peel-metadata.pdf sha256:5279dfe594b63f2c04bd63a7db108254ac1013809c362f50015b2c506a80d17d
 code: BESTest and neoSBM re-implemented in clust-libreville-rs `src/assess.rs` (MIT; not Peel's code)
 read: partial
 read_parts: [abstract, introduction, Theorems 1 and 3 statements (no uniqueness; No Free Lunch), BESTest and neoSBM outlines]
@@ -1419,7 +1419,7 @@ venue: Physical Review X 4, 011047
 doi: 10.1103/PhysRevX.4.011047
 arxiv: 1310.4377
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2014-peixoto-nested-sbm.pdf sha256:633c0433fbb90a8734c9ca6878052fad05f860ba20219bf231cb112530d875fa
+local: $EVERYGRAPH_LIBRARY/communities/2014-peixoto-nested-sbm.pdf sha256:633c0433fbb90a8734c9ca6878052fad05f860ba20219bf231cb112530d875fa
 code: none read here
 read: secondary
 read_parts: [results read by the first review; not re-read]
@@ -1448,7 +1448,7 @@ doi: 10.1103/PhysRevE.95.012317
 arxiv: 1610.02703
 record: openalex W2531871281
 fulltext: https://arxiv.org/pdf/1610.02703
-local: /home/tux/graphlab/papers/r3-communities/2017-peixoto-microcanonical.pdf sha256:3302990bcb6f7b78081647e96fb5ca1b799ccfac9f15a0b62e80932d81f961f9
+local: $EVERYGRAPH_LIBRARY/r3-communities/2017-peixoto-microcanonical.pdf sha256:3302990bcb6f7b78081647e96fb5ca1b799ccfac9f15a0b62e80932d81f961f9
 code: graph-tool (LGPL-3.0; not read); closed-form use in clust-libreville-rs `src/assess.rs`
 read: partial
 read_parts: [abstract, §I, §II (Eq. 13 description length, Eq. 17, 19, 21 priors), §II.D nested SBM hierarchies (start)]
@@ -1496,7 +1496,7 @@ year: 2023
 venue: Cambridge Elements (arXiv 2021)
 arxiv: 2112.00183
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2021-peixoto-descriptive-inferential.pdf sha256:83d9dc845a476c01915bc28471216c6f4d840d2af60b02c22b7b24fefe093380
+local: $EVERYGRAPH_LIBRARY/communities/2021-peixoto-descriptive-inferential.pdf sha256:83d9dc845a476c01915bc28471216c6f4d840d2af60b02c22b7b24fefe093380
 code: none read here
 read: partial
 read_parts: [first review: results on modularity and speed; re-read here: the performance paragraph (l. 2170–2182 of the text) and Fig. 17 caption]
@@ -1522,7 +1522,7 @@ year: 2022
 venue: Scientific Reports 12:8248
 doi: 10.1038/s41598-022-11987-y
 fulltext: https://www.nature.com/articles/s41598-022-11987-y.pdf
-local: /home/tux/graphlab/papers/r3-communities/2022-isolate-sets.pdf sha256:8e1ca98bc9c38d1d4415a499fce321be7bd976b5c44eb998fb4dbe9fb6976d3e
+local: $EVERYGRAPH_LIBRARY/r3-communities/2022-isolate-sets.pdf sha256:8e1ca98bc9c38d1d4415a499fce321be7bd976b5c44eb998fb4dbe9fb6976d3e
 code: none read here
 read: full
 read_parts: [whole paper: Results (Tables 1–3, Figs. 1–6), Discussion, Methods (Definitions 1–3, Lemmas 1–2, Theorem 1, Algorithm 1)]
@@ -1559,7 +1559,7 @@ venue: Physical Review E 101:052306
 doi: 10.1103/PhysRevE.101.052306
 arxiv: 1908.09867
 fulltext: https://arxiv.org/pdf/1908.09867
-local: /home/tux/graphlab/papers/r3-communities/2020-riolo-consistency.pdf sha256:d0f7f6c57e5e0c2a5be48f39c095dd4041edd3261732b1397368023180eb32aa
+local: $EVERYGRAPH_LIBRARY/r3-communities/2020-riolo-consistency.pdf sha256:d0f7f6c57e5e0c2a5be48f39c095dd4041edd3261732b1397368023180eb32aa
 code: none read here
 read: full
 read_parts: [whole paper: §I–§IV, Eq. 1–8, Figs. 1–8]
@@ -1596,7 +1596,7 @@ venue: PLoS ONE 6(4): e18209
 doi: 10.1371/journal.pone.0018209
 arxiv: 1010.0431
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2011-rosvall-hierarchical-infomap.pdf sha256:3cfb8b06dfa8cf03769fe49a4532ce381838b77d7250777498fc2cfafab7789c
+local: $EVERYGRAPH_LIBRARY/communities/2011-rosvall-hierarchical-infomap.pdf sha256:3cfb8b06dfa8cf03769fe49a4532ce381838b77d7250777498fc2cfafab7789c
 code: none read here
 read: secondary
 read_parts: [read in full by the first review; not re-read]
@@ -1625,8 +1625,8 @@ doi: 10.1145/3673038.3673146
 arxiv: 2312.13936
 record: openalex W4401409316 (openalex (via citegraph seeds); arXiv 2312.13936)
 fulltext: https://arxiv.org/abs/2312.13936
-local: /home/tux/graphlab/papers/communities/2024-sahu-gve-leiden.pdf sha256:3985e6cf2d229e732e0a929405057922f4f917cc49a49aa82da02d806a1d424f
-code: https://github.com/puzzlef/leiden-communities-openmp @ f741a40 (MIT); file read: inc/leiden.hxx (copy at /home/tux/graphlab/sota-2026-11-26/papers/communities/code/gve-leiden.hxx), l. 219, 255–259, 412–448, 533–598
+local: $EVERYGRAPH_LIBRARY/communities/2024-sahu-gve-leiden.pdf sha256:3985e6cf2d229e732e0a929405057922f4f917cc49a49aa82da02d806a1d424f
+code: https://github.com/puzzlef/leiden-communities-openmp @ f741a40 (MIT); file read: inc/leiden.hxx (copy at $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/communities/code/gve-leiden.hxx), l. 219, 255–259, 412–448, 533–598
 read: full
 read_parts: [whole paper (arXiv v8): §1–§6, Algorithms 1–4, Table 2, Figs. 1–10; code read earlier]
 retrieved: 2026-11-30
@@ -1692,7 +1692,7 @@ doi: 10.1109/ipdpsw71298.2026.00082
 arxiv: 2411.02268
 record: openalex W4404354208 (openalex (same author query))
 fulltext: https://arxiv.org/abs/2411.02268
-local: /home/tux/graphlab/papers/communities/2024-sahu-sketches.pdf sha256:165d8304eb1bc54c8dc9d4fe1b4019e645d22a01f7e9ab44bbc08457b9dc7942
+local: $EVERYGRAPH_LIBRARY/communities/2024-sahu-sketches.pdf sha256:165d8304eb1bc54c8dc9d4fe1b4019e645d22a01f7e9ab44bbc08457b9dc7942
 code: https://github.com/puzzlef/leiden-lowmem-communities-openmp (not read)
 read: abstract
 read_parts: [abstract, §1, §2 (grep), search summary of the Leiden result]
@@ -1723,7 +1723,7 @@ doi: 10.1145/3806645.3807602
 arxiv: 2411.19901 (v1, 2024, "Memory Efficient GPU-based Label Propagation Algorithm (LPA) for Community Detection on Large Graphs")
 record: crossref:10.1145/3806645.3807602; openalex W7168051348
 fulltext: owner download 2026-11-30 (ACM DL, CC BY 4.0); arXiv v1 read earlier
-local: /home/tux/graphlab/papers/r3-communities/2026-sahu-lowmem-lpa-hpdc.pdf sha256:9d954401bc0af4c6039f7d4854be07e547c0c0df1303144b4e156565d8420d55; arXiv v1 /home/tux/graphlab/papers/r3-communities/2026-sahu-lowmem-lpa.pdf sha256:792cf1d8420e2fd60476dc7e7b84d6a007fa9d1dc7bf296505af8ce6a8cb45a8
+local: $EVERYGRAPH_LIBRARY/r3-communities/2026-sahu-lowmem-lpa-hpdc.pdf sha256:9d954401bc0af4c6039f7d4854be07e547c0c0df1303144b4e156565d8420d55; arXiv v1 $EVERYGRAPH_LIBRARY/r3-communities/2026-sahu-lowmem-lpa.pdf sha256:792cf1d8420e2fd60476dc7e7b84d6a007fa9d1dc7bf296505af8ce6a8cb45a8
 code: https://github.com/puzzlef/rak-lowmem-communities-cuda (not read)
 read: full
 read_parts: [HPDC version: §1–§6, Algorithm 1, Table 1, Figs. 1–6; kernel launch tuning (§4.6) read but not checked]
@@ -1799,7 +1799,7 @@ venue: HPDC 2026, pp. 498–508
 doi: 10.1145/3806645.3807601
 record: crossref:10.1145/3806645.3807601; openalex W7168028199 (CC BY)
 fulltext: owner download 2026-11-30 (ACM, CC BY 4.0); preprint arXiv 2410.15451
-local: /home/tux/graphlab/papers/r3-communities/2026-sahu-tracking-hpdc.pdf sha256:75eec58b50a59fa1d3aa371ec155801a55f99cad3dfdd9ac2a9c43a9bc185426
+local: $EVERYGRAPH_LIBRARY/r3-communities/2026-sahu-tracking-hpdc.pdf sha256:75eec58b50a59fa1d3aa371ec155801a55f99cad3dfdd9ac2a9c43a9bc185426
 code: https://github.com/puzzlef/leiden-communities-openmp-heuristic-dynamic (not read)
 read: full
 read_parts: [§1–§6, Algorithms 1–5, Figs. 1–11, Table 1]
@@ -1889,7 +1889,7 @@ venue: arXiv (IPDPS 2025)
 arxiv: 2410.19119
 record: arXiv 2410.19119
 fulltext: https://arxiv.org/abs/2410.19119
-local: /home/tux/graphlab/papers/communities/2024-salwasser-terapart.pdf sha256:8c3f40cf33e1d2fc68e10206e59a476f1094c107526235c12caeb1e6325d69c2
+local: $EVERYGRAPH_LIBRARY/communities/2024-salwasser-terapart.pdf sha256:8c3f40cf33e1d2fc68e10206e59a476f1094c107526235c12caeb1e6325d69c2
 code: https://github.com/KaHIP/KaMinPar (MIT; not read)
 read: full
 read_parts: [whole body: §I–§VIII, Algorithms 1–2, Tables I–IV, Figs. 1–8]
@@ -1955,7 +1955,7 @@ doi: 10.1007/s41109-017-0023-6
 arxiv: 1611.07769
 record: openalex W2550720082 (arXiv 1611.07769)
 fulltext: https://arxiv.org/pdf/1611.07769
-local: /home/tux/graphlab/papers/r3-communities/2017-schaub-facets.pdf sha256:744c5fe944875d784b0db3f10ce7cb7448360bf928c07606fb9a4163f7e374e9
+local: $EVERYGRAPH_LIBRARY/r3-communities/2017-schaub-facets.pdf sha256:744c5fe944875d784b0db3f10ce7cb7448360bf928c07606fb9a4163f7e374e9
 code: none
 read: full
 read_parts: [§I–VII, Fig. 1]
@@ -2005,7 +2005,7 @@ venue: PVLDB 14(11)
 doi: 10.14778/3476249.3476282
 arxiv: 2108.01731
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2021-shi-parcorrclust.pdf sha256:73317d9f08bf290db72a63545c37f10112fcdf8ba11f8602e46ae439a37e0635
+local: $EVERYGRAPH_LIBRARY/communities/2021-shi-parcorrclust.pdf sha256:73317d9f08bf290db72a63545c37f10112fcdf8ba11f8602e46ae439a37e0635
 code: none read here
 read: secondary
 read_parts: [§3.2 and §4 read by the first review]
@@ -2033,7 +2033,7 @@ venue: IEEE TPDS 27(1)
 doi: 10.1109/TPDS.2015.2390633
 arxiv: 1304.4453
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2016-staudt-plm.pdf sha256:d6ba79210dcdb622bfdceb2bc12dbf667003c005079fedcbd48b1b59300a1831
+local: $EVERYGRAPH_LIBRARY/communities/2016-staudt-plm.pdf sha256:d6ba79210dcdb622bfdceb2bc12dbf667003c005079fedcbd48b1b59300a1831
 code: none read here
 read: full
 read_parts: [whole body: §I–§VII, Algorithms 1–5, Figs. 1–11, Tables I–II]
@@ -2075,7 +2075,7 @@ doi: 10.1371/journal.pcsy.0000069
 arxiv: 2409.02077
 record: openalex W4414721365 (arXiv 2409.02077 (v2, 2025-02-23))
 fulltext: https://arxiv.org/pdf/2409.02077
-local: /home/tux/graphlab/papers/r3-communities/2025-tabatabaee-fastensemble.pdf sha256:62e8b5a58c991965164ba97a1028a01c588a65af63eca519d053b4de76d687c3
+local: $EVERYGRAPH_LIBRARY/r3-communities/2025-tabatabaee-fastensemble.pdf sha256:62e8b5a58c991965164ba97a1028a01c588a65af63eca519d053b4de76d687c3
 code: not read
 read: partial
 read_parts: [abstract, author summary, Algorithm section, Experiment 1 (threshold), runtime passages on the large networks]
@@ -2122,7 +2122,7 @@ venue: Physical Review E 84, 016114
 doi: 10.1103/PhysRevE.84.016114
 arxiv: 1104.3083
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2011-traag-cpm.pdf sha256:dab3559c4c56d9a65909768e994d3965591d836faee947661473067d704b0970
+local: $EVERYGRAPH_LIBRARY/communities/2011-traag-cpm.pdf sha256:dab3559c4c56d9a65909768e994d3965591d836faee947661473067d704b0970
 code: none read here
 read: secondary
 read_parts: [definition and conclusion read by the first review]
@@ -2151,7 +2151,7 @@ doi: 10.1038/srep02930
 arxiv: 1306.3398
 record: openalex W2146046001 (arXiv 1306.3398)
 fulltext: https://arxiv.org/pdf/1306.3398
-local: /home/tux/graphlab/papers/r3-communities/2013-traag-significant-scales.pdf sha256:60480ae6a099e65e80212f083cf3316355a8b6e90f7fcf8904a5298016a22697
+local: $EVERYGRAPH_LIBRARY/r3-communities/2013-traag-significant-scales.pdf sha256:60480ae6a099e65e80212f083cf3316355a8b6e90f7fcf8904a5298016a22697
 code: leidenalg `SignificanceVertexPartition` (GPL-3.0; not read)
 read: full
 read_parts: [whole paper: §I–§IV, Theorems 1–6, Figs. 1–5]
@@ -2213,7 +2213,7 @@ venue: Physical Review E 92:032801
 doi: 10.1103/PhysRevE.92.032801
 arxiv: 1503.01322
 fulltext: https://arxiv.org/pdf/1503.01322
-local: /home/tux/graphlab/papers/r3-communities/2015-ozaki-faster-unfolding.pdf sha256:fcf1a1e77359c15dee154aa86e456db8a2b6701b443f261e555d77dba85f1931
+local: $EVERYGRAPH_LIBRARY/r3-communities/2015-ozaki-faster-unfolding.pdf sha256:fcf1a1e77359c15dee154aa86e456db8a2b6701b443f261e555d77dba85f1931
 code: louvain-igraph (not read)
 read: full
 read_parts: [whole paper: §I–§V, Algorithms 1–2, Figs. 1–5, Table I, Appendix A]
@@ -2250,7 +2250,7 @@ venue: Scientific Reports 9:5233
 doi: 10.1038/s41598-019-41695-z
 arxiv: 1810.08473
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2019-traag-leiden.pdf sha256:49d6a4d5092f68ef7a43fabb1975364a114ec76d21d2ef9ce738007f003ee58a
+local: $EVERYGRAPH_LIBRARY/communities/2019-traag-leiden.pdf sha256:49d6a4d5092f68ef7a43fabb1975364a114ec76d21d2ef9ce738007f003ee58a
 code: none read here
 read: secondary
 read_parts: [read in full by a helper of the first review (sota-communities.md § 1, 'full (A)'); not re-read here]
@@ -2277,7 +2277,7 @@ year: 2023
 venue: Scientific Reports 13:2701
 doi: 10.1038/s41598-023-29610-z
 fulltext: https://www.nature.com/articles/s41598-023-29610-z.pdf
-local: /home/tux/graphlab/papers/r3-communities/2023-traag-flpa.pdf sha256:da7f79cbe958d456d14c2817ddd420fbdcb02f54fe672d0be7c133ba646865ad
+local: $EVERYGRAPH_LIBRARY/r3-communities/2023-traag-flpa.pdf sha256:da7f79cbe958d456d14c2817ddd420fbdcb02f54fe672d0be7c133ba646865ad
 code: igraph (C), branch flpa (not read)
 read: full
 read_parts: [whole paper: algorithms 1–3, proof of maximality, theoretical graphs (Table 1), synthetic and empirical results (Figs. 1–5, Table 2), Methods]
@@ -2314,7 +2314,7 @@ venue: ICDM 2012 (KAIS 2015)
 doi: 10.1109/ICDM.2012.138
 arxiv: 1205.6233
 fulltext: (the copy at local)
-local: /home/tux/graphlab/papers/communities/2012-yang-ground-truth.pdf sha256:a70efaa4593280622705cdb3d011a3ff9cd2adbf943d462ff50558c0820d4e92
+local: $EVERYGRAPH_LIBRARY/communities/2012-yang-ground-truth.pdf sha256:a70efaa4593280622705cdb3d011a3ff9cd2adbf943d462ff50558c0820d4e92
 code: none read here
 read: secondary
 read_parts: [results read by the first review]
@@ -2343,7 +2343,7 @@ doi: 10.1073/pnas.1409770111
 arxiv: 1403.5787
 record: openalex W2156028561 (arXiv 1403.5787 (abstract page, v3 2014-12-27))
 fulltext: https://arxiv.org/pdf/1403.5787
-local: /home/tux/graphlab/papers/r3-communities/2014-zhang-significant.pdf sha256:4ae492b79d47fb7898d2b942c793b2c9ac3fe5b9116b7f273a70db22c3255abf
+local: $EVERYGRAPH_LIBRARY/r3-communities/2014-zhang-significant.pdf sha256:4ae492b79d47fb7898d2b942c793b2c9ac3fe5b9116b7f273a70db22c3255abf
 code: none read
 read: partial
 read_parts: [abstract, §I (Fig. 1), §II method (retrieval partition), §III.A phase diagram, Table I, §III.C hierarchical clustering, §III.D comparison]

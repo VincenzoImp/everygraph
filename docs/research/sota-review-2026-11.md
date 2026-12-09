@@ -4,7 +4,7 @@ A condensed English version of the review's synthesis: conclusions and sources o
 full synthesis (in Italian) and the eight area reports (`ooc.md`, `kernels.md`,
 `compression.md`, `communities.md`, `ingest-query.md`, `maps.md`, `gpu-resources.md`,
 `benchmarks.md`) live outside the repository, on the owner's machine, in
-`/home/tux/graphlab/sota-2026-11-26/`. The synthesis checked them against `main` at
+`$EVERYGRAPH_LIBRARY/sota-2026-11-26/`. The synthesis checked them against `main` at
 fa0226b and the open pull requests #249, #251 and #254. Nothing was built or run, except
 the checks marked as measured.
 

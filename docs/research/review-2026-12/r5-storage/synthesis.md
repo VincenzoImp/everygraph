@@ -2,7 +2,7 @@
 
 Area: storage, compression, orderings, ingest, interop formats. This synthesis builds on
 `docs/research/sota-storage.md`, `docs/research/sota-ingest-query.md` and
-`/home/tux/graphlab/sota-2026-11-26/compression.md` (called "the earlier reports"), and
+`$EVERYGRAPH_LIBRARY/sota-2026-11-26/compression.md` (called "the earlier reports"), and
 does not repeat them. Every source has a card in `cards.md`. Every query is in
 `search-log.md`; sources that stayed closed are in `missing.md`.
 
@@ -247,7 +247,7 @@ the id mapping: it is the cheapest ingest path there is.
 | Arrow `uint32` (our raw tier), plain | 32 | 32 | 32 |
 
 GraphAr adds 0.9–1.3 bits for its sorted `src` column and 0.3–0.9 for offsets. Scripts:
-`/home/tux/graphlab/scratch/r5-storage-work/parquet_count.py`, `zcount.sh`.
+`$EVERYGRAPH_SCRATCH/r5-storage-work/parquet_count.py`, `zcount.sh`.
 
 **Proposals.**
 - m6-03: export the raw tier as `LargeList<UInt32>` and as two arrays; import accepts the
@@ -349,7 +349,7 @@ the session.
 | triangle forward lists | two decode passes | 17.6–25.4 bits per undirected edge compressed | counting without them is 2.1× slower on orkut, not viable on twitter-sym | FINDINGS § M1-13 |
 
 **Partial residency of hub lists (count, from the offsets only;
-`/home/tux/graphlab/scratch/r5-storage-work/residency.py`).** Raw bytes (4 per entry +
+`$EVERYGRAPH_SCRATCH/r5-storage-work/residency.py`).** Raw bytes (4 per entry +
 8 per list) to hold every list of degree ≥ T beside the compressed store, and the share of
 entries it covers:
 

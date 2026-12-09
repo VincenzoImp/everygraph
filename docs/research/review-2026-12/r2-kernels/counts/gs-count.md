@@ -18,7 +18,7 @@ sequential pass, one core, under a 4 GB limit:
 gcc -O2 -o gs_count gs_count.c
 for g in orkut lj twitter-sym friendster web-google roadnet-ca; do
   systemd-run --user --scope --quiet -p MemoryMax=4G -p MemorySwapMax=0 \
-    nice -n 10 ./gs_count /home/tux/graphlab/data/csr/$g
+    nice -n 10 ./gs_count $EVERYGRAPH_DATA/csr/$g
 done
 ```
 
@@ -49,32 +49,32 @@ int main(int argc,char**argv){
 **Output.**
 
 ```text
-graph=/home/tux/graphlab/data/csr/orkut n=3072441 entries=234370166
+graph=$EVERYGRAPH_DATA/csr/orkut n=3072441 entries=234370166
 block=2^12  earlier-in-block entries=8630114  share=0.0368
 block=2^16  earlier-in-block entries=16759096  share=0.0715
 block=2^20  earlier-in-block entries=70238740  share=0.2997
 block=whole graph (sequential GS), 2^0  earlier-in-block entries=117185083  share=0.5000
-graph=/home/tux/graphlab/data/csr/lj n=3997962 entries=69362378
+graph=$EVERYGRAPH_DATA/csr/lj n=3997962 entries=69362378
 block=2^12  earlier-in-block entries=5245463  share=0.0756
 block=2^16  earlier-in-block entries=8226573  share=0.1186
 block=2^20  earlier-in-block entries=22723129  share=0.3276
 block=whole graph (sequential GS), 2^0  earlier-in-block entries=34681189  share=0.5000
-graph=/home/tux/graphlab/data/csr/twitter-sym n=41652230 entries=2405026092
+graph=$EVERYGRAPH_DATA/csr/twitter-sym n=41652230 entries=2405026092
 block=2^12  earlier-in-block entries=132563362  share=0.0551
 block=2^16  earlier-in-block entries=247011422  share=0.1027
 block=2^20  earlier-in-block entries=385484403  share=0.1603
 block=whole graph (sequential GS), 2^0  earlier-in-block entries=1202513046  share=0.5000
-graph=/home/tux/graphlab/data/csr/friendster n=65608366 entries=3612134270
+graph=$EVERYGRAPH_DATA/csr/friendster n=65608366 entries=3612134270
 block=2^12  earlier-in-block entries=2116092  share=0.0006
 block=2^16  earlier-in-block entries=12643558  share=0.0035
 block=2^20  earlier-in-block entries=124629450  share=0.0345
 block=whole graph (sequential GS), 2^0  earlier-in-block entries=1806067135  share=0.5000
-graph=/home/tux/graphlab/data/csr/web-google n=875713 entries=8644102
+graph=$EVERYGRAPH_DATA/csr/web-google n=875713 entries=8644102
 block=2^12  earlier-in-block entries=19918  share=0.0023
 block=2^16  earlier-in-block entries=312443  share=0.0361
 block=2^20  earlier-in-block entries=4322051  share=0.5000
 block=whole graph (sequential GS), 2^0  earlier-in-block entries=4322051  share=0.5000
-graph=/home/tux/graphlab/data/csr/roadnet-ca n=1965206 entries=5533214
+graph=$EVERYGRAPH_DATA/csr/roadnet-ca n=1965206 entries=5533214
 block=2^12  earlier-in-block entries=2359724  share=0.4265
 block=2^16  earlier-in-block entries=2655742  share=0.4800
 block=2^20  earlier-in-block entries=2759896  share=0.4988

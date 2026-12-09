@@ -1,10 +1,10 @@
 """Cases of G1 question 3 (E3's grid on the new graphs) and the planner's estimates.
 Usage: gen_cases.py cases|predict > out"""
 import sys
-B = '/home/tux/graphlab/scratch/g1/bin/edge_map_bench'
-P = '/home/tux/graphlab/scratch/g1/bin/planner_predict'
-S = '/home/tux/graphlab/scratch/g1/stores'
-D = '/home/tux/graphlab/data'
+B = '$EVERYGRAPH_SCRATCH/g1/bin/edge_map_bench'
+P = '$EVERYGRAPH_SCRATCH/g1/bin/planner_predict'
+S = '$EVERYGRAPH_SCRATCH/g1/stores'
+D = '$EVERYGRAPH_DATA'
 # graph: (csr, raw-copy limit, mmap limit, big)
 G = {
     'web-google': (f'{D}/csr/web-google', '8G', '8G', False),

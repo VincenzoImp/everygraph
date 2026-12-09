@@ -26,7 +26,7 @@ slow-timeout = { period = "60s", terminate-after = 8 }
 final-status-level = "slow"
 
 # Coverage runs (`cargo llvm-cov nextest --profile coverage`): instrumented code runs
-# slower, and the slowest test takes 80 s without it (plan/f1-close-plan.md, B1): a test is
+# slower, and the slowest test takes 80 s without it (87465c446a1a:plan/f1-close-plan.md, B1): a test is
 # reported after 5 minutes and killed after 25.
 [profile.coverage]
 slow-timeout = { period = "300s", terminate-after = 5 }

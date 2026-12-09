@@ -6,7 +6,7 @@ labels: type:feature, area:cli, P0, risk:low, size:M, correctness
 **Goal.** Every refusal, way forward and plan line of the command line and Python prints the figures and the words that `docs/ux-contract.md` and the approved previews give. The first two boxes come first: a figure a refusal prints that the contract does not is a correctness finding of the F1 close.
 
 **Context**
-- Gathered on 2026-12-08 from the F1 issues that the close moved to F2 (`plan/f1-close-plan.md` § D): the text boxes of {{#f1-36-planner-v2-leftovers}} and {{#f1-37-explain-preview-gaps}}, the free space of two drives of {{#f1-25-cli-python-shared-pieces}}, and the message figures of {{#f2-44-progress-and-stop-checks}} (PR #828 and its review), which keeps progress and stops.
+- Gathered on 2026-12-08 from the F1 issues that the close moved to F2 (`87465c446a1a:plan/f1-close-plan.md` § D): the text boxes of {{#f1-36-planner-v2-leftovers}} and {{#f1-37-explain-preview-gaps}}, the free space of two drives of {{#f1-25-cli-python-shared-pieces}}, and the message figures of {{#f2-44-progress-and-stop-checks}} (PR #828 and its review), which keeps progress and stops.
 - One renderer and one message catalogue serve both surfaces (`everygraph-host`, PR #730); the engine's documents are `crates/everygraph-engine/src/planner/document.rs`.
 - A visible change follows an approved preview under `design/preview/`, recorded in `design/DECISIONS.md` (CLAUDE.md § 8): a box that says "preview" waits for the owner's eyes, and the other boxes go on.
 

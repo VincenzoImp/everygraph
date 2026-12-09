@@ -9,7 +9,7 @@ number of PNG entries of PCPM and GPOP: in partition-centric mode, one value is 
 and read per pair, against one per adjacency entry in propagation blocking. `png/entries`
 is GPOP's r_p; `entries/png` is PCPM's compression ratio r.
 
-**Input.** The registry CSRs under `/home/tux/graphlab/data/csr/` (symmetric, sorted,
+**Input.** The registry CSRs under `$EVERYGRAPH_DATA/csr/` (symmetric, sorted,
 input order). Graph sizes are in `lab/m3-12-reference-runs/README.md`.
 
 **Command.** One sequential pass, one core, under a 4 GB limit:
@@ -18,7 +18,7 @@ input order). Graph sizes are in `lab/m3-12-reference-runs/README.md`.
 gcc -O2 -o png_count png_count.c
 for g in orkut lj twitter-sym friendster; do
   systemd-run --user --scope --quiet -p MemoryMax=4G -p MemorySwapMax=0 \
-    nice -n 10 ./png_count /home/tux/graphlab/data/csr/$g
+    nice -n 10 ./png_count $EVERYGRAPH_DATA/csr/$g
 done
 ```
 
@@ -49,25 +49,25 @@ int main(int argc,char**argv){
 **Output.**
 
 ```text
-graph=/home/tux/graphlab/data/csr/orkut n=3072441 entries=234370166
+graph=$EVERYGRAPH_DATA/csr/orkut n=3072441 entries=234370166
 width=2^12 nodes  partitions=751  png=128190598  entries/png=1.828  png/entries=0.547
 width=2^14 nodes  partitions=188  png=93828029  entries/png=2.498  png/entries=0.400
 width=2^16 nodes  partitions=47  png=54892373  entries/png=4.270  png/entries=0.234
 width=2^18 nodes  partitions=12  png=24387685  entries/png=9.610  png/entries=0.104
 width=2^20 nodes  partitions=3  png=8277267  entries/png=28.315  png/entries=0.035
-graph=/home/tux/graphlab/data/csr/lj n=3997962 entries=69362378
+graph=$EVERYGRAPH_DATA/csr/lj n=3997962 entries=69362378
 width=2^12 nodes  partitions=977  png=36212993  entries/png=1.915  png/entries=0.522
 width=2^14 nodes  partitions=245  png=30969619  entries/png=2.240  png/entries=0.446
 width=2^16 nodes  partitions=62  png=24388417  entries/png=2.844  png/entries=0.352
 width=2^18 nodes  partitions=16  png=16110101  entries/png=4.306  png/entries=0.232
 width=2^20 nodes  partitions=4  png=8654183  entries/png=8.015  png/entries=0.125
-graph=/home/tux/graphlab/data/csr/twitter-sym n=41652230 entries=2405026092
+graph=$EVERYGRAPH_DATA/csr/twitter-sym n=41652230 entries=2405026092
 width=2^12 nodes  partitions=10170  png=959853702  entries/png=2.506  png/entries=0.399
 width=2^14 nodes  partitions=2543  png=821508244  entries/png=2.928  png/entries=0.342
 width=2^16 nodes  partitions=636  png=680120676  entries/png=3.536  png/entries=0.283
 width=2^18 nodes  partitions=159  png=520956270  entries/png=4.617  png/entries=0.217
 width=2^20 nodes  partitions=40  png=362146175  entries/png=6.641  png/entries=0.151
-graph=/home/tux/graphlab/data/csr/friendster n=65608366 entries=3612134270
+graph=$EVERYGRAPH_DATA/csr/friendster n=65608366 entries=3612134270
 width=2^12 nodes  partitions=16018  png=3480639608  entries/png=1.038  png/entries=0.964
 width=2^14 nodes  partitions=4005  png=3235703640  entries/png=1.116  png/entries=0.896
 width=2^16 nodes  partitions=1002  png=2674014446  entries/png=1.351  png/entries=0.740

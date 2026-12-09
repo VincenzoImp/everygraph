@@ -177,7 +177,7 @@ recompute each of those against its claim, with the script of section 7.
 - `bench/results/` holds: block-cache, codec, components-kcore, edge-map, headline,
   hierarchy-shaping, id-dictionary, io, ooc-leiden, references, scc, segvec,
   semi-external, text-reader, tracer, transpose. [V `ls`]
-- The handoff's baseline table (`/home/tux/graphlab/review-2026-12/handoff-2026-11-30.md`)
+- The handoff's baseline table (`$EVERYGRAPH_LIBRARY/review-2026-12/handoff-2026-11-30.md`)
   matches the semi-external file to the last digit: kernel medians 34.669, 46.823,
   50.041, 50.999 s; wall 43.270, 48.575, 51.361, 52.310 s; RSS 11.619, 1.582, 1.581,
   1.582 GiB; read 10.600, 68.680, 111.691, 123.418 GB. The maxima are within 1% of the

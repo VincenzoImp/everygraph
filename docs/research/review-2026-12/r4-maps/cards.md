@@ -14,7 +14,7 @@ venue: BigVis workshop at EDBT/ICDT 2021 (CEUR Vol-2841)
 doi: none
 record: CEUR-WS Vol-2841 landing page (no DOI); OpenAlex lookup pending (rate-limited 2026-11-30)
 fulltext: https://ceur-ws.org/Vol-2841/BigVis_5.pdf
-local: /home/tux/graphlab/papers/maps/2021-abello-graph-cities.pdf sha256:bde07b6534d9e1c29cc5e50261b1b4ba5d5b9aa4779113533a57bd0bcb87cb0b
+local: $EVERYGRAPH_LIBRARY/maps/2021-abello-graph-cities.pdf sha256:bde07b6534d9e1c29cc5e50261b1b4ba5d5b9aa4779113533a57bd0bcb87cb0b
 code: https://github.com/endlesstory0428/Graph-Cities @ 483c6cbf426511abc86aa950c30b3e8693b6cf6d (no top-level licence file; wave-decomposition/LICENSE.md is MIT; the decomposition ships as prebuilt static binaries, no source in the repository)
 read: full
 read_parts: [paper §1–11 and Table 1; repository README.md, wave-decomposition/README.md, wave-decomposition/LICENSE.md, Graph_City_Web/app_addon.js lines 150–160, 313–340, 520–535, 1580–1830 (data serving)]
@@ -89,7 +89,7 @@ venue: IEEE Computer Graphics and Applications 42(3):53–64
 doi: 10.1109/MCG.2022.3172650
 record: crossref doi:10.1109/MCG.2022.3172650; PubMed 35511855
 fulltext: supplied by the owner (review-2026-12/found.tsv, status found)
-local: /home/tux/graphlab/papers/found/10_1109_MCG_2022_3172650.pdf sha256:20ac1ce6967db66b026f656b1163bc697a7da156b44165927212b26fb761f309
+local: $EVERYGRAPH_LIBRARY/found/10_1109_MCG_2022_3172650.pdf sha256:20ac1ce6967db66b026f656b1163bc697a7da156b44165927212b26fb761f309
 code: see abello-2021-graphcities
 read: full
 read_parts: [all sections, Table 1, Figs. 1–4]
@@ -151,7 +151,7 @@ venue: GD 2025, LIPIcs 357, 51:1–51:5
 doi: 10.4230/LIPIcs.GD.2025.51
 record: datacite doi:10.4230/LIPIcs.GD.2025.51
 fulltext: https://drops.dagstuhl.de/storage/00lipics/lipics-vol357-gd2025/LIPIcs.GD.2025.51/LIPIcs.GD.2025.51.pdf
-local: /home/tux/graphlab/papers/r4-maps/2025-graphtiles.pdf sha256:2d39eba7ad450464ac53bff7161824698879abafc6fd043326c4af31dabd22d8
+local: $EVERYGRAPH_LIBRARY/r4-maps/2025-graphtiles.pdf sha256:2d39eba7ad450464ac53bff7161824698879abafc6fd043326c4af31dabd22d8
 code: none
 read: full
 read_parts: [all 5 pages]
@@ -188,7 +188,7 @@ venue: Informatics 5(3):31 (MDPI)
 doi: 10.3390/informatics5030031
 record: crossref doi:10.3390/informatics5030031
 fulltext: https://www.mdpi.com/2227-9709/5/3/31/pdf
-local: /home/tux/graphlab/papers/r4-maps/2018-angelini-pvareview.pdf sha256:1abc244320ba116f33d70753c72f925307879659824f3ac530939ff3bc5b8328
+local: $EVERYGRAPH_LIBRARY/r4-maps/2018-angelini-pvareview.pdf sha256:1abc244320ba116f33d70753c72f925307879659824f3ac530939ff3bc5b8328
 code: none
 read: partial
 read_parts: [abstract, §1, §3 (review procedure), §4 (characterization: reasons, benefits, challenges) skimmed, §5–5.1 (45 requirements, process-driven grouping)]
@@ -238,7 +238,7 @@ venue: IEEE TVCG 19(11)
 doi: 10.1109/TVCG.2013.91
 record: crossref doi:10.1109/TVCG.2013.91 (19(11):1820–1832)
 fulltext: https://hal.science/hal-00959383 (stored by the earlier review)
-local: /home/tux/graphlab/papers/maps/2013-auber-gospermap.pdf sha256:d317ec7570c8a41851fc14bada1a51c49b78f08c0bce0feb7c8c000a8dd4c3e0
+local: $EVERYGRAPH_LIBRARY/maps/2013-auber-gospermap.pdf sha256:d317ec7570c8a41851fc14bada1a51c49b78f08c0bce0feb7c8c000a8dd4c3e0
 code: Tulip plug-in (not read)
 read: full
 read_parts: [§1–6, Tables 1–2, Figs. 1–10]
@@ -296,7 +296,7 @@ venue: IEEE TVCG 12(5):773–780 (VIS 2006)
 doi: 10.1109/TVCG.2006.136
 record: crossref doi:10.1109/TVCG.2006.136
 fulltext: owner download (IEEE Xplore, 2026-11-30)
-local: /home/tux/graphlab/papers/r4-maps/2006-been-dynamiclabeling.pdf sha256:3b50660d2f07cb1829657f5de82c79ca3962135d9960230a205bc9a304e259ad
+local: $EVERYGRAPH_LIBRARY/r4-maps/2006-been-dynamiclabeling.pdf sha256:3b50660d2f07cb1829657f5de82c79ca3962135d9960230a205bc9a304e259ad
 code: none (G-Vis demo, 2002, not checked)
 read: full
 read_parts: [§1–§6, Lemma 1 and proof, Appendix A (Theorem 2, Lemma 3), Figs. 1–5]
@@ -384,7 +384,7 @@ venue: Computational Geometry: Theory and Applications 43(3):312–328 (online 2
 doi: 10.1016/j.comgeo.2009.03.006
 record: crossref doi:10.1016/j.comgeo.2009.03.006 (as recorded in missing.md M12)
 fulltext: owner download (ScienceDirect), 2026-11-30
-local: /home/tux/graphlab/papers/r4-maps/2010-been-activeranges.pdf sha256:04f3bb7574e29cf084e0f433859a16462cf6df6d09a5d79045118c7ac89f3f3a
+local: $EVERYGRAPH_LIBRARY/r4-maps/2010-been-activeranges.pdf sha256:04f3bb7574e29cf084e0f433859a16462cf6df6d09a5d79045118c7ac89f3f3a
 code: none
 read: full
 read_parts: [§1 (model, objective, related work), §2 statements and proof outlines (Theorems 1–3), §3 (Theorem 4; §3.2–3.4 statements; §3.5 Algorithm 1, Lemmas 3–5, Theorems 9–12, Corollary 1; §3.6 Algorithm 2, Lemmas 6–7, Theorems 13–14), §4 open problems; appendix skimmed]
@@ -475,7 +475,7 @@ venue: SPAA 2012
 doi: 10.1145/2312005.2312058
 record: crossref doi:10.1145/2312005.2312058; unpaywall (OA copy arXiv 1202.3205)
 fulltext: https://arxiv.org/abs/1202.3205
-local: /home/tux/graphlab/papers/r4-maps/2012-blelloch-greedymis.pdf sha256:43c6a1749861b0768515b62a54b63b527766152f25087d2f581c2c29e1680fcd
+local: $EVERYGRAPH_LIBRARY/r4-maps/2012-blelloch-greedymis.pdf sha256:43c6a1749861b0768515b62a54b63b527766152f25087d2f581c2c29e1680fcd
 code: none read (PBBS has implementations)
 read: full
 read_parts: [§1–7 (all), Figs. 1–4; round 2 read §1–2 only, round 3 (2026-11-30) read the rest]
@@ -614,7 +614,7 @@ venue: IEEE VIS 2026 (accepted); arXiv preprint
 arxiv: 2608.01907
 record: arXiv API 2608.01907v1
 fulltext: https://arxiv.org/abs/2608.01907 ; supplement https://www.yunhaiwang.net/vis2026/SNAP-tFDP/files/supp-snap-tfdp.pdf
-local: /home/tux/graphlab/papers/maps/2026-snap-tfdp.pdf sha256:d72b25741e8a2e8010f8d165ce43c9a062d9042426680710692e6faa33c4f20b ; /home/tux/graphlab/papers/r4-maps/2026-chen-snaptfdp-supp.pdf sha256:91383d967c605a50c2fbae429f0b0e59fc08798fedd8dc666145878822ef3c01
+local: $EVERYGRAPH_LIBRARY/maps/2026-snap-tfdp.pdf sha256:d72b25741e8a2e8010f8d165ce43c9a062d9042426680710692e6faa33c4f20b ; $EVERYGRAPH_LIBRARY/r4-maps/2026-chen-snaptfdp-supp.pdf sha256:91383d967c605a50c2fbae429f0b0e59fc08798fedd8dc666145878822ef3c01
 code: https://github.com/Ideas-Laboratory/SNAP-tFDP @ a3d1d841b7a63cce8f043bb947140b847447fe8f (MIT)
 read: full
 read_parts: [paper read in full on 2026-11-25 (sota-maps.md); re-read §3.3, §4, Table 3, Friendster case study; code include/graph.h, src/graph/graph.cpp, src/layout/snap_tfdp_parallel.cpp, scripts/case-study/run.sh]
@@ -948,7 +948,7 @@ venue: Computer Graphics Forum
 doi: 10.1111/cgf.15073
 record: unpaywall doi:10.1111/cgf.15073 (OA copies: Wiley pdfdirect, OSF ms27r)
 fulltext: https://osf.io/ms27r/download
-local: /home/tux/graphlab/papers/r4-maps/2024-dibartolomeo-layouteval.pdf sha256:710469a9e0a6d5d1cdbe957399f456c755d9ab12bda5ae1c2faba67dda4db318
+local: $EVERYGRAPH_LIBRARY/r4-maps/2024-dibartolomeo-layouteval.pdf sha256:710469a9e0a6d5d1cdbe957399f456c755d9ab12bda5ae1c2faba67dda4db318
 code: website https://visdunneright.github.io/gd-comp-eval/ (not read)
 read: partial
 read_parts: [abstract; the recommendations on evaluation type (around "Quantitative Aggregated or Quantitative Individual … supplement with a case study"), graph features and "large" graphs, dataset reporting, metric choice]
@@ -1005,7 +1005,7 @@ venue: arXiv preprint
 arxiv: 1607.05162
 record: arXiv API 1607.05162v1
 fulltext: https://arxiv.org/abs/1607.05162
-local: /home/tux/graphlab/papers/r4-maps/2016-fekete-progressive.pdf sha256:2dc5c250a269abce59cc17209d770a837eb9d7ec03a2a5c9db2a613eeb9d01ae
+local: $EVERYGRAPH_LIBRARY/r4-maps/2016-fekete-progressive.pdf sha256:2dc5c250a269abce59cc17209d770a837eb9d7ec03a2a5c9db2a613eeb9d01ae
 code: ProgressiVis (https://github.com/progressivis/progressivis; not cloned)
 read: partial
 read_parts: [abstract, §1–3 (latency limits, the progressive contract, convergence), §4 start]
@@ -1065,7 +1065,7 @@ venue: VINCI 2020 (ACM)
 doi: 10.1145/3430036.3430054
 record: openalex doi:10.1145/3430036.3430054 (locations: ACM, Zenodo 10.5281/zenodo.24062276); semantic scholar (CC BY)
 fulltext: https://zenodo.org/records/24062276/files/fiedler2020-effectiveness.pdf (authors' revised version 2026-11-08, CC BY)
-local: /home/tux/graphlab/papers/r4-maps/round3/2020-fiedler-treemapstudies.pdf sha256:81d530cd69188a9e25282c149b7e5f4d0dfe3260af1df40e202995a097795d69
+local: $EVERYGRAPH_LIBRARY/r4-maps/round3/2020-fiedler-treemapstudies.pdf sha256:81d530cd69188a9e25282c149b7e5f4d0dfe3260af1df40e202995a097795d69
 code: data set github.com/varg-dev/treemap-studies (not cloned)
 read: full
 read_parts: [§1–6, Figs. 1–2; Tables 1–3 read as far as the text extraction allows (symbols only, cells not legible)]
@@ -1139,7 +1139,7 @@ venue: IEEE PacificVis 2010 (preprint arXiv 0907.2585, "GMap: Drawing Graphs as 
 doi: 10.1109/PACIFICVIS.2010.5429590
 record: crossref doi:10.1109/PACIFICVIS.2010.5429590 (pp. 201–208); arXiv 0907.2585v1
 fulltext: https://arxiv.org/abs/0907.2585 (the copy read is the arXiv preprint)
-local: /home/tux/graphlab/papers/maps/2010-gansner-gmap.pdf sha256:eebe63c64f73356034ce0b50ddc88d780af3b54d6cd54a5753e4bf67c472dde7
+local: $EVERYGRAPH_LIBRARY/maps/2010-gansner-gmap.pdf sha256:eebe63c64f73356034ce0b50ddc88d780af3b54d6cd54a5753e4bf67c472dde7
 code: Graphviz gvmap (not read)
 read: full
 read_parts: [§1–6 of the arXiv preprint, Figs. 1–6; the label-only figure pages skimmed]
@@ -1192,7 +1192,7 @@ venue: Information Visualization 10(4)
 doi: 10.1177/1473871611416549
 record: crossref doi:10.1177/1473871611416549 (10(4):289–309)
 fulltext: https://graphics.cs.wisc.edu/Papers/2011/GAWJHR11/paper.pdf (authors' preprint, "subtle differences" from the final version)
-local: /home/tux/graphlab/papers/found/10_1177_1473871611416549.pdf sha256:9e154c9e9385671d8f3517e5d141b6083b34d1869aa6a9a4e76006f241e9f753
+local: $EVERYGRAPH_LIBRARY/found/10_1177_1473871611416549.pdf sha256:9e154c9e9385671d8f3517e5d141b6083b34d1869aa6a9a4e76006f241e9f753
 code: none
 read: full
 read_parts: [§1–4, Figs. 1–10; appendix list of systems not read]
@@ -1246,7 +1246,7 @@ venue: IEEE TVCG 24(1) (VIS 2017)
 doi: 10.1109/TVCG.2017.2743959
 record: crossref doi:10.1109/TVCG.2017.2743959 (24(1):719–728)
 fulltext: author copy, stored by the earlier review
-local: /home/tux/graphlab/papers/maps/2018-goertler-bubble-treemaps.pdf sha256:a9a9a39d835b3f87ccd55baa4d6e5c7b73248db8203b293c76344ca36291c2d4
+local: $EVERYGRAPH_LIBRARY/maps/2018-goertler-bubble-treemaps.pdf sha256:a9a9a39d835b3f87ccd55baa4d6e5c7b73248db8203b293c76344ca36291c2d4
 code: https://github.com/grtlr/bubble-treemaps (not read)
 read: full
 read_parts: [§1–10, Algs. 1–2, Table 1, Figs. 1–12]
@@ -1410,7 +1410,7 @@ venue: CHI 2008
 doi: 10.1145/1357054.1357203
 record: crossref doi:10.1145/1357054.1357203
 fulltext: https://idl.cs.washington.edu/files/2008-GeneralizedSelection-CHI.pdf
-local: /home/tux/graphlab/papers/r4-maps/2008-heer-generalizedselection.pdf sha256:43e091add56bb9b1f1de432f0e404ea14f57eef60e9aa197ec58bd384e396e2a
+local: $EVERYGRAPH_LIBRARY/r4-maps/2008-heer-generalizedselection.pdf sha256:43e091add56bb9b1f1de432f0e404ea14f57eef60e9aa197ec58bd384e396e2a
 code: none
 read: full
 read_parts: [all sections, Figs. 1–12, Table 1. Round 2 read abstract, introduction, model, study set-up; round 3 (2026-11-30) read the rest]
@@ -1490,7 +1490,7 @@ venue: CHI 2010
 doi: 10.1145/1753326.1753357
 record: crossref doi:10.1145/1753326.1753357 (pp. 203–212)
 fulltext: https://idl.cs.washington.edu/files/2010-MTurk-CHI.pdf
-local: /home/tux/graphlab/papers/r4-maps/round2/2010-heer-crowdperception.pdf sha256:afb3134793b87e1a6bb869eee2f64498f32717a384d732d293a7e9b5a1ac52a5
+local: $EVERYGRAPH_LIBRARY/r4-maps/round2/2010-heer-crowdperception.pdf sha256:afb3134793b87e1a6bb869eee2f64498f32717a384d732d293a7e9b5a1ac52a5
 code: none
 read: partial
 read_parts: [abstract, Exp. 1A (Cleveland–McGill replication incl. circular area), Exp. 1B (rectangular area, aspect ratio), discussion of area results; chart-size and gridline experiments not read]
@@ -1529,7 +1529,7 @@ venue: Communications of the ACM 55(4):45–54
 doi: 10.1145/2133806.2133821
 record: crossref doi:10.1145/2133806.2133821
 fulltext: https://idl.cs.washington.edu/files/2012-InteractiveDynamics-CACM.pdf
-local: /home/tux/graphlab/papers/r4-maps/2012-heer-interactivedynamics.pdf sha256:f428d2037f1ad8b801e1fa34cfe0e5b46eb6f3fcad486005d8e9413ce49ce19f
+local: $EVERYGRAPH_LIBRARY/r4-maps/2012-heer-interactivedynamics.pdf sha256:f428d2037f1ad8b801e1fa34cfe0e5b46eb6f3fcad486005d8e9413ce49ce19f
 code: none
 read: partial
 read_parts: [opening pages: the taxonomy of three groups and twelve tasks; the rest skimmed]
@@ -1574,7 +1574,7 @@ venue: IEEE TVCG 30(1) (VIS 2023)
 doi: 10.1109/TVCG.2023.3327189
 record: crossref doi:10.1109/TVCG.2023.3327189
 fulltext: https://idl.cs.washington.edu/files/2024-Mosaic-TVCG.pdf
-local: /home/tux/graphlab/papers/r4-maps/2024-heer-mosaic.pdf sha256:be63498697b525735e497f679bf235cc2cd93365a986617220262d0ad0abaaf1
+local: $EVERYGRAPH_LIBRARY/r4-maps/2024-heer-mosaic.pdf sha256:be63498697b525735e497f679bf235cc2cd93365a986617220262d0ad0abaaf1
 code: https://github.com/uwdata/mosaic (BSD-3-Clause; not cloned)
 read: full
 read_parts: [§1–9 (all), Figs. 1–17; appendices not read. Round 2 read §1–4, §6.2, §8, §9; round 3 (2026-11-30) read the rest]
@@ -1656,7 +1656,7 @@ venue: IEEE TVCG (VIS 2025); arXiv 2507.19690
 doi: 10.1109/tvcg.2025.3634649
 record: openalex (citegraph r4-maps-seeds-layout.tsv row 123; also row 206 of the first graph); arXiv 2507.19690v1
 fulltext: https://arxiv.org/pdf/2507.19690
-local: /home/tux/graphlab/papers/r4-maps/round3/2025-mosaicselections.pdf sha256:ccc562c6ba6cbffe820d9db4077274a07d4dd335ccd06ead1fc0f978a8811149
+local: $EVERYGRAPH_LIBRARY/r4-maps/round3/2025-mosaicselections.pdf sha256:ccc562c6ba6cbffe820d9db4077274a07d4dd335ccd06ead1fc0f978a8811149
 code: https://github.com/uwdata/mosaic ; benchmarks github.com/uwdata/mosaic-selection-benchmarks (not cloned)
 read: full
 read_parts: [§1–9, Appendix A (sorting and prefetching), Tables 1–4, Figs. 1–14; Appendix B (view sizes) skimmed]
@@ -1749,10 +1749,10 @@ venue: IEEE TVCG 13(6) (InfoVis 2007); INRIA research report 6183
 doi: 10.1109/TVCG.2007.70582
 record: unpaywall doi:10.1109/TVCG.2007.70582 (OA copies: arXiv 0705.0599, HAL)
 fulltext: https://arxiv.org/abs/0705.0599 (research report version)
-local: /home/tux/graphlab/papers/r4-maps/2007-henry-nodetrix.pdf sha256:7bac99194e5ca1b9bde012355310989206a8f0910cd1827145e01388ad7003d0
+local: $EVERYGRAPH_LIBRARY/r4-maps/2007-henry-nodetrix.pdf sha256:7bac99194e5ca1b9bde012355310989206a8f0910cd1827145e01388ad7003d0
 code: none
 read: full
-read_parts: [§1–7, Figs. 1–7 (TVCG version supplied by the owner, /home/tux/graphlab/papers/found/10_1109_TVCG_2007_70582.pdf sha256:4a838bb78eb94e924207a624e599c3206a401bcdcb14de1dd8c44e421bfcfb89); round 1 read the arXiv report partly]
+read_parts: [§1–7, Figs. 1–7 (TVCG version supplied by the owner, $EVERYGRAPH_LIBRARY/found/10_1109_TVCG_2007_70582.pdf sha256:4a838bb78eb94e924207a624e599c3206a401bcdcb14de1dd8c44e421bfcfb89); round 1 read the arXiv report partly]
 retrieved: 2026-11-30 (full text read in round 2)
 area: r4-maps
 cites: []
@@ -1804,7 +1804,7 @@ venue: Information Visualization 16(3):190–204 (online 2016)
 doi: 10.1177/1473871616661195
 record: crossref doi:10.1177/1473871616661195
 fulltext: owner download (SAGE), 2026-11-30
-local: /home/tux/graphlab/papers/r4-maps/2017-jonker-graphmapping.pdf sha256:b15fa8bcd669502cbdd54d610941f96d1795d5d6828389f39708d0516f5f83db; workshop version: /home/tux/graphlab/papers/maps/2015-langevin-multiscale-community-tiles.pdf
+local: $EVERYGRAPH_LIBRARY/r4-maps/2017-jonker-graphmapping.pdf sha256:b15fa8bcd669502cbdd54d610941f96d1795d5d6828389f39708d0516f5f83db; workshop version: $EVERYGRAPH_LIBRARY/maps/2015-langevin-multiscale-community-tiles.pdf
 code: https://github.com/unchartedsoftware/aperture-tiles @ ec24b6ef6828f84e5698df555001d8fac2f9dd60 (MIT, Oculus Info 2014); last commit 2018-05-24
 read: full
 read_parts: [journal §1–end, Tables 1–2, Figs. 1–10 (references skimmed); code: docs/src/docs/development/advanced/graph-tiling/readme.md (913 lines), tile-generation/.../graph/util/HierarchicFDLayout.scala lines 1–235, 320–400, graph/cluster/* file list]
@@ -1901,7 +1901,7 @@ venue: IEEE TVCG 16(6) (InfoVis 2010)
 doi: 10.1109/TVCG.2010.186
 record: crossref doi:10.1109/TVCG.2010.186 (16(6):990–998)
 fulltext: https://idl.cs.washington.edu/files/2010-Treemaps-InfoVis.pdf
-local: /home/tux/graphlab/papers/r4-maps/round2/2010-kong-treemapperception.pdf sha256:7155997556e32d6eb265365059ea8f5a12833125c452475aecd85b3a011660a5
+local: $EVERYGRAPH_LIBRARY/r4-maps/round2/2010-kong-treemapperception.pdf sha256:7155997556e32d6eb265365059ea8f5a12833125c452475aecd85b3a011660a5
 code: none
 read: full
 read_parts: [§1–8, Appendix, Figs. 1–11]
@@ -1956,7 +1956,7 @@ venue: IEEE VIS 2015 workshop "Graphs at Scale" (short paper; no DOI found)
 doi: none (crossref and openalex searched 2026-11-30; the journal version is jonker-2017-graphmapping, DOI 10.1177/1473871616661195, missing)
 record: crossref bibliographic search 2026-11-30 (no match); earlier review sota-maps.md
 fulltext: uncharted.software/assets/multi-scale-community-visualization.pdf (stored by the earlier review)
-local: /home/tux/graphlab/papers/maps/2015-langevin-multiscale-community-tiles.pdf sha256:c55f135245d3783a692c4ab4ca17b960f938a1bd7e83e3e4396c86785331cb2a
+local: $EVERYGRAPH_LIBRARY/maps/2015-langevin-multiscale-community-tiles.pdf sha256:c55f135245d3783a692c4ab4ca17b960f938a1bd7e83e3e4396c86785331cb2a
 code: see jonker-2017-graphmapping (aperture-tiles)
 read: full
 read_parts: [all 4 pages, Figs. 1–7]
@@ -2010,7 +2010,7 @@ venue: Computational Visual Media (2026), arXiv 2602.00668
 doi: 10.26599/cvm.2025.9450499
 record: crossref doi:10.26599/cvm.2025.9450499; arXiv 2602.00668v1
 fulltext: https://arxiv.org/abs/2602.00668
-local: /home/tux/graphlab/papers/maps/2026-ncp-neighborhood-preserving-circle-packing.pdf sha256:0fc4c4ebc72e2f86c6c832d724dab079ca20784f588171f52f532c242dc0d1cf
+local: $EVERYGRAPH_LIBRARY/maps/2026-ncp-neighborhood-preserving-circle-packing.pdf sha256:0fc4c4ebc72e2f86c6c832d724dab079ca20784f588171f52f532c242dc0d1cf
 code: https://github.com/NCP-2024/NCP (not read)
 read: full
 read_parts: [§1–7, Tables 1–2, Figs. 1–15; supplement not read]
@@ -2070,7 +2070,7 @@ venue: IEEE TVCG (VIS 2022)
 doi: 10.1109/TVCG.2022.3209477
 record: unpaywall doi:10.1109/TVCG.2022.3209477; arXiv 2208.04358
 fulltext: https://arxiv.org/abs/2208.04358
-local: /home/tux/graphlab/papers/r4-maps/2022-linhares-largenetvis.pdf sha256:f1f5ed0308f8051700c74171bb7245f5ee550349fe8e8bcfa868963c6c7dfa25
+local: $EVERYGRAPH_LIBRARY/r4-maps/2022-linhares-largenetvis.pdf sha256:f1f5ed0308f8051700c74171bb7245f5ee550349fe8e8bcfa868963c6c7dfa25
 code: none read
 read: partial
 read_parts: [abstract, Fig. 1 caption, §1, §2 (taxonomies)]
@@ -2118,7 +2118,7 @@ venue: Computer Graphics Forum 32(3) (EuroVis 2013)
 doi: 10.1111/cgf.12129
 record: crossref doi:10.1111/cgf.12129
 fulltext: https://idl.cs.washington.edu/files/2013-imMens-EuroVis.pdf
-local: /home/tux/graphlab/papers/r4-maps/2013-liu-immens.pdf sha256:293316f6729fa581184500d9efa0eab8588f2c04077f4c0a3aff400cbe1e3a0c
+local: $EVERYGRAPH_LIBRARY/r4-maps/2013-liu-immens.pdf sha256:293316f6729fa581184500d9efa0eab8588f2c04077f4c0a3aff400cbe1e3a0c
 code: none read
 read: partial
 read_parts: [abstract, §1, §2 (related work), the contribution list]
@@ -2172,7 +2172,7 @@ venue: CHI 2017
 doi: 10.1145/3025453.3025456
 record: crossref doi:10.1145/3025453.3025456
 fulltext: https://idl.cs.washington.edu/files/2017-TrustButVerify-CHI.pdf
-local: /home/tux/graphlab/papers/r4-maps/2017-moritz-trustverify.pdf sha256:25cc96b177a146d06bfc7cbc411cbade8c08147ddaed9968f146e43d74f4bb24
+local: $EVERYGRAPH_LIBRARY/r4-maps/2017-moritz-trustverify.pdf sha256:25cc96b177a146d06bfc7cbc411cbade8c08147ddaed9968f146e43d74f4bb24
 code: none
 read: partial
 read_parts: [abstract, introduction, study set-up (five data scientists); design sections skimmed]
@@ -2222,7 +2222,7 @@ venue: CHI 2019
 doi: 10.1145/3290605.3300924
 record: crossref doi:10.1145/3290605.3300924
 fulltext: https://idl.cs.washington.edu/files/2019-Falcon-CHI.pdf
-local: /home/tux/graphlab/papers/r4-maps/2019-moritz-falcon.pdf sha256:dd813a43f37e4390ae7396e73447d505bac8422a1bf0de72993a95a30eddbc3f
+local: $EVERYGRAPH_LIBRARY/r4-maps/2019-moritz-falcon.pdf sha256:dd813a43f37e4390ae7396e73447d505bac8422a1bf0de72993a95a30eddbc3f
 code: https://github.com/vega/falcon (not cloned)
 read: partial
 read_parts: [abstract, §1 (introduction and contributions)]
@@ -2271,7 +2271,7 @@ venue: software; paper arXiv 2605.17498 read in full by the earlier review
 doi: none
 record: GitHub microsoft/msagljs
 fulltext: https://github.com/microsoft/msagljs
-local: /home/tux/graphlab/papers/maps/2026-msagljs-tiles.pdf sha256:43ba0b7cb215def74f26034c0ce197cc1c7f141d6ce7287bfc228252c8961e15
+local: $EVERYGRAPH_LIBRARY/maps/2026-msagljs-tiles.pdf sha256:43ba0b7cb215def74f26034c0ce197cc1c7f141d6ce7287bfc228252c8961e15
 code: https://github.com/microsoft/msagljs @ 51ec8f7115af5eb8c24fa9d63d1b45047a031135 (MIT)
 read: code
 read_parts: [modules/core/src/layout/core/tileMap.ts lines 40–115 (fields, constructor), 181–300 (buildUpToLevel), 301–470 (selection helpers, skimmed), 625–645 (subdivision test)]
@@ -2331,7 +2331,7 @@ venue: IEEE PacificVis 2008
 doi: 10.1109/PACIFICVIS.2008.4475481
 record: openalex search 2026-11-30 (doi 10.1109/pacificvis.2008.4475481)
 fulltext: author copy, stored by the earlier review
-local: /home/tux/graphlab/papers/maps/2008-muelder-treemap-layout.pdf sha256:0f9c39b14da4955340f74f91dea84994782ef2dcdaf69899c728fe2b01ef2a69
+local: $EVERYGRAPH_LIBRARY/maps/2008-muelder-treemap-layout.pdf sha256:0f9c39b14da4955340f74f91dea84994782ef2dcdaf69899c728fe2b01ef2a69
 code: none
 read: full
 read_parts: [§1–7, Figs. 1–10]
@@ -2386,7 +2386,7 @@ venue: Computer Graphics Forum 31(3) (EuroVis 2012)
 doi: 10.1111/j.1467-8659.2012.03078.x
 record: openalex search 2026-11-30 (doi 10.1111/j.1467-8659.2012.03078.x)
 fulltext: KOPS (Konstanz) author copy, stored by the earlier review
-local: /home/tux/graphlab/papers/maps/2012-nocaj-voronoi-treemaps.pdf sha256:df96edda3d4c83e08842a3b497400a0f688cc0552b5d44fc1150f758704cc928
+local: $EVERYGRAPH_LIBRARY/maps/2012-nocaj-voronoi-treemaps.pdf sha256:df96edda3d4c83e08842a3b497400a0f688cc0552b5d44fc1150f758704cc928
 code: none
 read: full
 read_parts: [§1–6, Algorithms 1–4, Figs. 1–7]
@@ -2454,7 +2454,7 @@ venue: IEEE TVCG (2025), arXiv 2508.03445
 doi: 10.1109/TVCG.2025.3633905
 record: openalex search 2026-11-30 (doi 10.1109/tvcg.2025.3633905); arXiv 2508.03445v2
 fulltext: https://arxiv.org/pdf/2508.03445
-local: /home/tux/graphlab/papers/maps/2025-neighborhood-preserving-voronoi-treemaps.pdf sha256:1a5153842533ee45e5780df1b79216cec9fdefeb3c5e847f37bc4f1654bea1e9
+local: $EVERYGRAPH_LIBRARY/maps/2025-neighborhood-preserving-voronoi-treemaps.pdf sha256:1a5153842533ee45e5780df1b79216cec9fdefeb3c5e847f37bc4f1654bea1e9
 code: https://github.com/cgmi/Neighborhood-Preserving-Voronoi-Treemaps (not read)
 read: full
 read_parts: [§1–8, Algs. 1–2, Tables 1–2, Figs. 1–7]
@@ -2516,7 +2516,7 @@ venue: arXiv preprint 1909.09351 (extends VINCI 2017, doi 10.1145/3105971.310597
 doi: 10.48550/arXiv.1909.09351
 record: openalex search 2026-11-30; arXiv 1909.09351v1
 fulltext: https://arxiv.org/pdf/1909.09351
-local: /home/tux/graphlab/papers/r4-maps/round2/2019-mapsvstreemaps.pdf sha256:4da969a85f580f06debc6945a78048b4d7546c1fde545aaa4c462d190f8e636b
+local: $EVERYGRAPH_LIBRARY/r4-maps/round2/2019-mapsvstreemaps.pdf sha256:4da969a85f580f06debc6945a78048b4d7546c1fde545aaa4c462d190f8e636b
 code: none
 read: full
 read_parts: [§1–5, Tables 1–11; Appendix tables skimmed]
@@ -2707,7 +2707,7 @@ venue: arXiv preprint (Apple)
 arxiv: 2505.06386
 record: arXiv API 2505.06386v2
 fulltext: https://arxiv.org/abs/2505.06386
-local: /home/tux/graphlab/papers/maps/2025-ren-embedding-atlas.pdf sha256:3c1a9c85a5cac36683683404bbf0678bc0e6ee73806034a769cb1d6aede79dba
+local: $EVERYGRAPH_LIBRARY/maps/2025-ren-embedding-atlas.pdf sha256:3c1a9c85a5cac36683683404bbf0678bc0e6ee73806034a769cb1d6aede79dba
 code: https://github.com/apple/embedding-atlas (MIT; not cloned)
 read: partial
 read_parts: [abstract, §1–2, feature list F1–F4, implementation section (Mosaic, DuckDB, WebGPU), performance section and Fig. 5]
@@ -2765,7 +2765,7 @@ venue: CMV 2007 (IEEE), 61–71
 doi: 10.1109/CMV.2007.20
 record: unpaywall doi:10.1109/CMV.2007.20 (OA copy at kar.kent.ac.uk)
 fulltext: https://kar.kent.ac.uk/14569/1/Coordinated_%26_Multiple.pdf (the owner's download of 2026-11-30 is the same file)
-local: /home/tux/graphlab/papers/r4-maps/2007-roberts-cmv.pdf sha256:d29d3991cb15d80ffe2f5e1aed04e5de82b6aab9d199d89c77fddcadb32b7b06
+local: $EVERYGRAPH_LIBRARY/r4-maps/2007-roberts-cmv.pdf sha256:d29d3991cb15d80ffe2f5e1aed04e5de82b6aab9d199d89c77fddcadb32b7b06
 code: none
 read: full
 read_parts: [§1–8 (references skimmed); §3, §4, §5.1–5.2 read in round 1, §1–2 and §6–8 in the late-papers round]
@@ -2832,7 +2832,7 @@ venue: PLoS ONE 5(1):e8694
 doi: 10.1371/journal.pone.0008694
 record: crossref doi:10.1371/journal.pone.0008694
 fulltext: https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0008694
-local: /home/tux/graphlab/papers/r4-maps/2010-rosvall-alluvial.pdf sha256:667c7c31282b571ec80f5b54acdf5eed13fa0acf32172c7832c1d6e09db76782
+local: $EVERYGRAPH_LIBRARY/r4-maps/2010-rosvall-alluvial.pdf sha256:667c7c31282b571ec80f5b54acdf5eed13fa0acf32172c7832c1d6e09db76782
 code: none read (MapEquation alluvial generator, web)
 read: partial
 read_parts: [abstract, introduction (bootstrap of link weights, significance clustering, alluvial diagrams)]
@@ -2886,7 +2886,7 @@ venue: IEEE TVCG 23(1) (InfoVis 2016)
 doi: 10.1109/TVCG.2016.2599030
 record: crossref doi:10.1109/TVCG.2016.2599030
 fulltext: https://idl.cs.washington.edu/files/2017-VegaLite-InfoVis.pdf
-local: /home/tux/graphlab/papers/r4-maps/2017-satyanarayan-vegalite.pdf sha256:52145eafb8847da349d13721f11f6b61237099cb92fd23dc18605a6a3335f04f
+local: $EVERYGRAPH_LIBRARY/r4-maps/2017-satyanarayan-vegalite.pdf sha256:52145eafb8847da349d13721f11f6b61237099cb92fd23dc18605a6a3335f04f
 code: https://github.com/vega/vega-lite (BSD-3-Clause; not cloned)
 read: full
 read_parts: [§1–7 (all), Figs. 1–11. Round 2 read §1, §3, §4.1–4.3; round 3 (2026-11-30) read §2, §4.4, §5–7]
@@ -2961,7 +2961,7 @@ venue: ACM Internet Measurement Conference (IMC) 2025, pp. 1018–1024
 doi: 10.1145/3730567.3764504
 record: crossref doi:10.1145/3730567.3764504
 fulltext: owner download (CC BY 4.0, 2026-11-30)
-local: /home/tux/graphlab/papers/r4-maps/2025-sengupta-webgpu.pdf sha256:b1fb5d14117d47d95a8b175cedc592325c041dbc51f02ed311c749b4b09b657b
+local: $EVERYGRAPH_LIBRARY/r4-maps/2025-sengupta-webgpu.pdf sha256:b1fb5d14117d47d95a8b175cedc592325c041dbc51f02ed311c749b4b09b657b
 code: none found
 read: full
 read_parts: [§1–§7, Table 1, Figs. 1–4]
@@ -3073,7 +3073,7 @@ venue: IEEE TVCG 20(12):1653–1662 (VAST 2014)
 doi: 10.1109/TVCG.2014.2346574
 record: crossref doi:10.1109/TVCG.2014.2346574
 fulltext: owner download (IEEE Xplore, 2026-11-30)
-local: /home/tux/graphlab/papers/r4-maps/2014-stolper-pva.pdf sha256:1cbded39cb55a0eefd317e5d80eff130ea17bd4fb4349c4e880fbc46c080067e
+local: $EVERYGRAPH_LIBRARY/r4-maps/2014-stolper-pva.pdf sha256:1cbded39cb55a0eefd317e5d80eff130ea17bd4fb4349c4e880fbc46c080067e
 code: none
 read: full
 read_parts: [§1–§7, Table 1, Figs. 1–8]
@@ -3141,7 +3141,7 @@ venue: IEEE TVCG 27(2):401–411 (VIS 2020)
 doi: 10.1109/TVCG.2020.3030372
 record: crossref doi:10.1109/TVCG.2020.3030372; arXiv 2007.15904
 fulltext: https://arxiv.org/abs/2007.15904
-local: /home/tux/graphlab/papers/r4-maps/2021-tao-kyrixs.pdf sha256:037021264ad83c3b2ea17fa93870cbd7d049a271d4141bd28c0f100b1734ad2d
+local: $EVERYGRAPH_LIBRARY/r4-maps/2021-tao-kyrixs.pdf sha256:037021264ad83c3b2ea17fa93870cbd7d049a271d4141bd28c0f100b1734ad2d
 code: https://github.com/tracyhenry/Kyrix (not cloned)
 read: full
 read_parts: [§1–10 (all), Figs. 1–10, Tables 1–3; round 2 read §1–2, §6 and the tables, round 3 (2026-11-30) read the rest and re-read §6.3]
@@ -3307,7 +3307,7 @@ venue: IEEE Symposium on Information Visualization (InfoVis) 1996, pp. 54–60
 doi: 10.1109/INFVIS.1996.559216
 record: crossref doi:10.1109/INFVIS.1996.559216
 fulltext: owner download (IEEE Xplore, 2026-11-30)
-local: /home/tux/graphlab/papers/r4-maps/1996-wills-selection.pdf sha256:978c0907fc6dc3f6a7b8cad398d58e0e7f4006111d3e3f271e96c407ee841a7e
+local: $EVERYGRAPH_LIBRARY/r4-maps/1996-wills-selection.pdf sha256:978c0907fc6dc3f6a7b8cad398d58e0e7f4006111d3e3f271e96c407ee841a7e
 code: none
 read: full
 read_parts: [§1–§6, Tables 1–3, Figs. 1–8]
@@ -3373,7 +3373,7 @@ venue: IEEE VIS 2019 (short paper)
 doi: 10.1109/VISUAL.2019.8933545
 record: openalex search 2026-11-30 (doi 10.1109/visual.2019.8933545); arXiv 1908.01277v3
 fulltext: https://arxiv.org/pdf/1908.01277
-local: /home/tux/graphlab/papers/r4-maps/round2/2019-woodburn-hierarchyeval.pdf sha256:92e130659f5be49b3d644cb9dc46f077af0a95de8463346b02ddb44c7f7e7324
+local: $EVERYGRAPH_LIBRARY/r4-maps/round2/2019-woodburn-hierarchyeval.pdf sha256:92e130659f5be49b3d644cb9dc46f077af0a95de8463346b02ddb44c7f7e7324
 code: https://github.com/ProcessFit/DataVis (not read)
 read: full
 read_parts: [§1–5, Figs. 1–3]
@@ -3427,7 +3427,7 @@ venue: IEEE TVCG 23(8)
 doi: 10.1109/TVCG.2016.2607714
 record: crossref doi:10.1109/TVCG.2016.2607714 (23(8):1977–1987)
 fulltext: the copy found is Zgraggen's PhD thesis (Brown, 2018), chapter 5, "substantially similar to" the TVCG paper (thesis § 5 header)
-local: /home/tux/graphlab/papers/found/10_1109_TVCG_2016_2607714.pdf sha256:993eb772d3e1aeeca7092008e05d5ab7582a2c198d80e1caef550a35c4d211e2
+local: $EVERYGRAPH_LIBRARY/found/10_1109_TVCG_2016_2607714.pdf sha256:993eb772d3e1aeeca7092008e05d5ab7582a2c198d80e1caef550a35c4d211e2
 code: none
 read: full
 read_parts: [thesis chapter 5, §5.1–5.8, Figs. 5.1–5.10 (the paper's content); other chapters not read]
@@ -3481,7 +3481,7 @@ venue: IS&T Electronic Imaging 2018, Visualization and Data Analysis (VDA), 378-
 doi: 10.2352/ISSN.2470-1173.2018.01.VDA-378
 record: crossref doi:10.2352/ISSN.2470-1173.2018.01.VDA-378
 fulltext: owner download (IS&T, open access, 2026-11-30)
-local: /home/tux/graphlab/papers/r4-maps/2018-zhang-bgs.pdf sha256:f5f8620daed4e9958c89e8eec2183605d4953a0d2b1680b92204a9e9ca0ffd8e
+local: $EVERYGRAPH_LIBRARY/r4-maps/2018-zhang-bgs.pdf sha256:f5f8620daed4e9958c89e8eec2183605d4953a0d2b1680b92204a9e9ca0ffd8e
 code: none found
 read: full
 read_parts: [all 9 pages: architecture, hierarchy, view and visualization modes, case studies, Table 2, discussion]
@@ -3539,7 +3539,7 @@ venue: IEEE TVCG 18(12) (InfoVis 2012)
 doi: 10.1109/TVCG.2012.238
 record: crossref doi:10.1109/TVCG.2012.238 (18(12):2486–2495)
 fulltext: author PDF (graphics.uni-konstanz.de), stored by the earlier review
-local: /home/tux/graphlab/papers/maps/2012-zinsmaier-lod-rendering.pdf sha256:da3742d47ec2662761472b7b17b48c1b602c198f588b0bf4dec51749b15fd73c
+local: $EVERYGRAPH_LIBRARY/maps/2012-zinsmaier-lod-rendering.pdf sha256:da3742d47ec2662761472b7b17b48c1b602c198f588b0bf4dec51749b15fd73c
 code: none
 read: partial
 read_parts: [abstract, §1, §2 (related work on node and edge aggregation), method overview (density-based node aggregation, edge cumulation)]
