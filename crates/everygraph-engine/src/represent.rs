@@ -238,9 +238,9 @@ pub fn in_lists_bound(g: &GraphFacts) -> InLists {
 
 /// Its arrays first: the offsets (8 per node) and targets (4 per entry) of the transposed
 /// lists, and the out-lists of one index block, decoded at a time (a block holds at most
-/// 2^16 entries or one list, and no more than the graph). Then, the block's lists freed, their encoding: the records'
-/// lengths (8 per node), the data part and the index. Then the data part and the index,
-/// parsed beside its bytes ([`parsed`]).
+/// 2^16 entries or one list, and no more than the graph). Then, the block's lists freed,
+/// their encoding: the records' lengths (8 per node), the data part and the index. Then
+/// the data part and the index, parsed beside its bytes ([`parsed`]).
 fn in_lists_work(g: &GraphFacts, _: usize, inn: InLists) -> Built {
     let n = u64::from(g.nodes);
     let index = index_bytes_bound(n, g.entries, inn.data_bytes).unwrap_or(u64::MAX);
@@ -518,13 +518,15 @@ mod tests {
     use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded as Lists, encode};
     use everygraph_oracle::rng::SplitMix64;
 
-    use super::{GraphFacts, InLists, in_lists_work, merging, project, transpose, union_buffers};
+    use super::{
+        GraphFacts, InLists, MERGE_GRAIN, in_lists_work, merging, project, transpose, union_buffers,
+    };
     use crate::hints::Hints;
 
     /// A directed graph of `n` nodes with `d` random out-entries per node, and node 0
     /// with an entry for every other node and from every other node: the longest out-list
-    /// and in-list are one node's. Its out-lists and in-lists, encoded.
-    fn graph(n: u32, d: u32) -> (Lists, Lists) {
+    /// and in-list are one node's.
+    fn hub(n: u32, d: u32) -> Vec<Vec<u32>> {
         let mut rng = SplitMix64::new(7);
         let mut lists: Vec<Vec<u32>> = (0..n)
             .map(|v| {
@@ -535,6 +537,19 @@ mod tests {
             })
             .collect();
         lists[0] = (1..n).collect();
+        lists
+    }
+
+    /// A directed graph of `n` nodes, each with an entry for the `d` nodes after it, in a
+    /// circle: every node has the longest out-list and the longest in-list.
+    fn circle(n: u32, d: u32) -> Vec<Vec<u32>> {
+        (0..n)
+            .map(|v| (1..=d).map(|k| (v + k) % n).collect())
+            .collect()
+    }
+
+    /// The out-lists `lists` and their in-lists, encoded.
+    fn encoded(lists: &[Vec<u32>]) -> (Lists, Lists) {
         let csr = |lists: &[Vec<u32>]| {
             let mut offsets = vec![0_u64];
             let mut targets = Vec::new();
@@ -547,13 +562,13 @@ mod tests {
             }
             encode(&offsets, &targets).expect("lists")
         };
-        let mut inn: Vec<Vec<u32>> = (0..n).map(|_| Vec::new()).collect();
-        for (v, l) in (0..n).zip(&lists) {
+        let mut inn: Vec<Vec<u32>> = lists.iter().map(|_| Vec::new()).collect();
+        for (v, l) in (0..).zip(lists) {
             for &u in l {
                 inn[u as usize].push(v);
             }
         }
-        (csr(&lists), csr(&inn))
+        (csr(lists), csr(&inn))
     }
 
     /// The facts of the graph whose out-lists are `out`, with in-lists the size of `inn`.
@@ -591,16 +606,38 @@ mod tests {
         (g, size)
     }
 
-    /// The peak of the budget that `build` reserves in, on one thread.
-    fn peak<T>(build: impl FnOnce(&Memory) -> T + Send) -> (u64, T)
+    /// The peak of the budget that `build` reserves in, on `threads` threads.
+    fn peak<T>(threads: usize, build: impl FnOnce(&Memory) -> T + Send) -> (u64, T)
     where
         T: Send,
     {
         let budget = Arc::new(Budget::unlimited());
         let memory = Memory::from(Arc::clone(&budget));
-        let one = std::num::NonZeroUsize::MIN;
-        let built = par::with_threads(one, || build(&memory)).expect("a thread");
+        let threads = std::num::NonZeroUsize::new(threads).expect("threads");
+        let built = par::with_threads(threads, || build(&memory)).expect("threads");
         (budget.peak(), built)
+    }
+
+    /// The peak of the merge of the projection of `lists` on `threads` threads; and the
+    /// facts of the graph, with the counts of the projection it made.
+    fn merged(lists: &[Vec<u32>], threads: usize) -> (u64, GraphFacts, InLists, GraphFacts) {
+        let (out, inn) = encoded(lists);
+        let out_index = AdjacencyIndex::parse(&out.index).expect("an index");
+        let in_index = AdjacencyIndex::parse(&inn.index).expect("an index");
+        let a = Adjacency::new(&out_index, &out.data).expect("the out-lists");
+        let b = Adjacency::new(&in_index, &inn.data).expect("the in-lists");
+        let (g, size) = facts(&a, &b);
+        let (peak, built) = peak(threads, |memory| {
+            let both = project(&a, &b, memory).expect("the projection");
+            let index = both.adjacency().expect("its lists").index().clone();
+            (index.entries(), index.data_bytes())
+        });
+        let both = GraphFacts {
+            entries: built.0,
+            data_bytes: built.1,
+            ..g.clone()
+        };
+        (peak, g, size, both)
     }
 
     /// The counted work of the in-lists' build is what its reservations reach, to the
@@ -608,13 +645,13 @@ mod tests {
     /// truth is the budget's peak.
     #[test]
     fn the_in_lists_build_reserves_its_counted_peak() {
-        let (out, inn) = graph(1 << 15, 4);
+        let (out, inn) = encoded(&hub(1 << 15, 4));
         let out_index = AdjacencyIndex::parse(&out.index).expect("an index");
         let in_index = AdjacencyIndex::parse(&inn.index).expect("an index");
         let a = Adjacency::new(&out_index, &out.data).expect("the out-lists");
         let b = Adjacency::new(&in_index, &inn.data).expect("the in-lists");
         let (g, size) = facts(&a, &b);
-        let (peak, built) = peak(|memory| transpose(&a, memory).map(|e| e.held()));
+        let (peak, built) = peak(1, |memory| transpose(&a, memory).map(|e| e.held()));
         let work = in_lists_work(&g, 1, size);
         assert_eq!(peak, work.peak, "{work:?}");
         assert!(built.expect("built") <= work.held, "{work:?}");
@@ -625,23 +662,20 @@ mod tests {
     /// the longest in-list: the source of truth is the budget's peak.
     #[test]
     fn the_projection_build_reserves_its_counted_peak() {
-        let (out, inn) = graph(1 << 15, 4);
-        let out_index = AdjacencyIndex::parse(&out.index).expect("an index");
-        let in_index = AdjacencyIndex::parse(&inn.index).expect("an index");
-        let a = Adjacency::new(&out_index, &out.data).expect("the out-lists");
-        let b = Adjacency::new(&in_index, &inn.data).expect("the in-lists");
-        let (g, size) = facts(&a, &b);
-        let (peak, built) = peak(|memory| {
-            let both = project(&a, &b, memory).expect("the projection");
-            let index = both.adjacency().expect("its lists").index().clone();
-            (index.entries(), index.data_bytes())
-        });
-        let both = GraphFacts {
-            entries: built.0,
-            data_bytes: built.1,
-            ..g.clone()
-        };
+        let (peak, g, size, both) = merged(&hub(1 << 15, 4), 1);
         let n = u64::from(g.nodes);
         assert_eq!(peak, merging(n, &both, union_buffers(&g, 1, size)));
+    }
+
+    /// The merge's tasks on several threads each hold their lists at once: on a graph
+    /// where every node has the longest lists and there are 64 tasks, the merge on four
+    /// threads holds more than on one, and no more than its counted work on four.
+    #[test]
+    fn the_projection_build_counts_the_lists_of_each_thread() {
+        let lists = circle(64 * MERGE_GRAIN as u32, 8);
+        let (peak, g, size, both) = merged(&lists, 4);
+        let n = u64::from(g.nodes);
+        assert!(peak <= merging(n, &both, union_buffers(&g, 4, size)));
+        assert!(peak > merging(n, &both, union_buffers(&g, 1, size)));
     }
 }
