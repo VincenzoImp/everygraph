@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use everygraph_core::{ByteSource, Memory, MemoryKind, NodeArray, NodeId, Reservation};
 use everygraph_engine::run::{Column, Table, Validity};
 use everygraph_ingest::ids::{Dictionary, DictionaryError, IdColumnType, KeyKind};
-use everygraph_io::table::{Format, TableWriter, Type, Values};
+use everygraph_io::table::{Format, TableError, TableWriter, Type, Values};
 use everygraph_kernels::result::Ranked;
 use everygraph_kernels::result::is_valid;
 use serde_json::Value;
@@ -561,13 +561,14 @@ fn shorten(text: &str, room: usize, style: Style) -> String {
 
 /// Writes a table of columns `schema` to `path`, in the format of its extension, as
 /// `PATH.partial` renamed into place once durable (ux-contract C-1): `fill` writes its
-/// batches. Returns the bytes written.
+/// batches, each held in `memory`. Returns the bytes written.
 ///
 /// # Errors
 ///
 /// `UsageError` for an extension that names no format; `IoError`; what `fill` returns.
 pub(crate) fn write(
     path: &Path,
+    memory: &Memory,
     schema: &[(&str, Type)],
     fill: impl FnOnce(&mut TableWriter) -> Result<(), Failure>,
 ) -> Result<u64, Failure> {
@@ -576,7 +577,7 @@ pub(crate) fn write(
     let io = |e: &io::Error| failure::io("write", path, e);
     let file = File::create(&partial).map_err(|e| io(&e))?;
     let mut guard = Partial(Some(partial.clone()));
-    let mut writer = TableWriter::create(file, format, schema).map_err(|e| io(&e))?;
+    let mut writer = TableWriter::create(file, format, schema, memory).map_err(|e| io(&e))?;
     fill(&mut writer)?;
     let file = writer.finish().map_err(|e| io(&e))?;
     let bytes = file.metadata().map_or(0, |m| m.len());
@@ -624,7 +625,7 @@ pub(crate) fn write_result<S: ByteSource>(
         ranked: false,
         limits,
     };
-    write(path, &schema, |writer| {
+    write(path, memory, &schema, |writer| {
         shown.batches(
             nodes,
             memory,
@@ -662,9 +663,12 @@ pub(crate) fn write_result<S: ByteSource>(
                         _ => unreachable!("every type the schema above takes"),
                     });
                 }
-                writer
-                    .write(&values)
-                    .map_err(|e| failure::io("write", path, &e))
+                writer.write(&values).map_err(|e| match e {
+                    TableError::Memory(refused) => {
+                        failure::memory("Printing the rows", limits, &refused).on_existing_file()
+                    }
+                    TableError::Io(e) => failure::io("write", path, &e),
+                })
             },
             corrupt,
         )

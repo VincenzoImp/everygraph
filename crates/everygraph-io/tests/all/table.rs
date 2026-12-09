@@ -2,7 +2,8 @@
 
 //! Result tables in every format: every column type, nulls, values that are not
 //! finite, text to escape, and rows spread over batches. Parquet and Arrow files are
-//! read back with arrow-rs; a failed write reaches the caller as the file's own error.
+//! read back with arrow-rs; a failed write reaches the caller as the file's own error;
+//! a batch the budget has no room for is refused before any of it is written.
 
 #![forbid(unsafe_code)]
 
@@ -18,7 +19,8 @@ use arrow_array::{
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 use crate::scratch::scratch;
-use everygraph_io::table::{Format, TableWriter, Type, Values};
+use everygraph_core::{Budget, Memory};
+use everygraph_io::table::{Format, TableError, TableWriter, Type, Values};
 
 const COLUMNS: [(&str, Type); 6] = [
     ("name", Type::Text(true)),
@@ -37,7 +39,13 @@ fn written(format: Format) -> String {
 /// The table, written in two batches; the file's path.
 fn write(format: Format) -> PathBuf {
     let path = scratch(&format!("{format:?}")).join("t");
-    let mut table = TableWriter::create(File::create(&path).unwrap(), format, &COLUMNS).unwrap();
+    let mut table = TableWriter::create(
+        File::create(&path).unwrap(),
+        format,
+        &COLUMNS,
+        &Memory::unlimited(),
+    )
+    .unwrap();
     table
         .write(&[
             Values::Text(&[Some("a,b".to_owned()), None]),
@@ -58,8 +66,9 @@ fn write(format: Format) -> PathBuf {
             Values::F32(&[-0.5]),
         ])
         .unwrap();
+    let invalid = |e| matches!(e, TableError::Io(e) if e.kind() == io::ErrorKind::InvalidInput);
     let error = table.write(&[Values::U64(&[Some(1)])]).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "too few columns");
+    assert!(invalid(error), "too few columns");
     let ragged = [
         Values::Text(&[None]),
         Values::I64(&[None]),
@@ -68,10 +77,8 @@ fn write(format: Format) -> PathBuf {
         Values::F64(&[1.0]),
         Values::F32(&[1.0]),
     ];
-    let error = table.write(&ragged).unwrap_err();
-    assert_eq!(
-        error.kind(),
-        io::ErrorKind::InvalidInput,
+    assert!(
+        invalid(table.write(&ragged).unwrap_err()),
         "columns of different lengths"
     );
     table.finish().unwrap();
@@ -158,16 +165,21 @@ fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
         File::create(&path).unwrap();
         let read_only = File::open(&path).unwrap();
         let system = (&read_only).write_all(b"x").unwrap_err();
-        let error = TableWriter::create(read_only, format, &COLUMNS)
+        let error = TableWriter::create(read_only, format, &COLUMNS, &Memory::unlimited())
             .and_then(|mut table| {
-                table.write(&[
-                    Values::Text(&[None]),
-                    Values::I64(&[None]),
-                    Values::U64(&[Some(1)]),
-                    Values::U32(&[1], None),
-                    Values::F64(&[1.0]),
-                    Values::F32(&[1.0]),
-                ])?;
+                table
+                    .write(&[
+                        Values::Text(&[None]),
+                        Values::I64(&[None]),
+                        Values::U64(&[Some(1)]),
+                        Values::U32(&[1], None),
+                        Values::F64(&[1.0]),
+                        Values::F32(&[1.0]),
+                    ])
+                    .map_err(|e| match e {
+                        TableError::Io(e) => e,
+                        TableError::Memory(e) => panic!("{format:?}: {e}"),
+                    })?;
                 table.finish()
             })
             .unwrap_err();
@@ -176,5 +188,58 @@ fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
             os.is_some() && error.raw_os_error() == os,
             "{format:?}: {error:?}"
         );
+    }
+}
+
+/// A batch whose Arrow columns and their encoding do not fit in the budget is refused
+/// with the budget's error, and nothing of it is reserved or written: the table stays
+/// whole with the batches before it. Text formats copy no column, and take any batch.
+#[test]
+fn a_batch_the_budget_cannot_hold_is_refused_before_it_is_written() {
+    let values: Vec<f64> = (0..1 << 16).map(f64::from).collect();
+    for format in [Format::Parquet, Format::Arrow, Format::Csv] {
+        let budget = Arc::new(Budget::new(1 << 20));
+        let memory = Memory::from(Arc::clone(&budget));
+        let path = scratch(&format!("refused-{format:?}")).join("t");
+        let mut table = TableWriter::create(
+            File::create(&path).unwrap(),
+            format,
+            &[("x", Type::F64)],
+            &memory,
+        )
+        .unwrap();
+        table.write(&[Values::F64(&values[..4])]).unwrap();
+        let refused = table.write(&[Values::F64(&values)]);
+        assert_eq!(budget.used(), 0, "{format:?}");
+        match (format, refused) {
+            (Format::Csv, Ok(())) => {}
+            (_, Err(TableError::Memory(refused))) => {
+                assert_eq!(refused.purpose, "a batch of the table", "{format:?}");
+                assert!(refused.needed > 1 << 20, "{format:?}: {refused}");
+            }
+            (_, other) => panic!("{format:?}: {other:?}"),
+        }
+        table.finish().unwrap();
+        let rows = match format {
+            Format::Parquet => ParquetRecordBatchReaderBuilder::try_new(File::open(&path).unwrap())
+                .unwrap()
+                .build()
+                .unwrap()
+                .map(|b| b.unwrap().num_rows())
+                .sum(),
+            Format::Arrow => {
+                arrow_ipc::reader::FileReader::try_new(File::open(&path).unwrap(), None)
+                    .unwrap()
+                    .map(|b| b.unwrap().num_rows())
+                    .sum()
+            }
+            _ => fs::read_to_string(&path).unwrap().lines().count() - 1,
+        };
+        let expected = if format == Format::Csv {
+            4 + (1 << 16)
+        } else {
+            4
+        };
+        assert_eq!(rows, expected, "{format:?}");
     }
 }

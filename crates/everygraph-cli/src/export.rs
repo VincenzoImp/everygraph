@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use everygraph_core::{Memory, MemoryKind, Reservation};
 use everygraph_format::adjacency::{Adjacency, Batch};
-use everygraph_io::table::TableWriter;
+use everygraph_io::table::{TableError, TableWriter};
 use serde_json::json;
 
 use crate::args::Common;
@@ -112,7 +112,7 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
         ("source", nodes.file_type(false)),
         ("target", nodes.file_type(false)),
     ];
-    let written = table::write(out, &schema, |writer| {
+    let written = table::write(out, &memory, &schema, |writer| {
         rows = pairs(
             &adjacency,
             graph.directed(),
@@ -178,7 +178,10 @@ fn pairs<S: everygraph_core::ByteSource>(
         let t = nodes.ids(targets.iter().copied()).map_err(corrupt)?;
         writer
             .write(&[s.values(), t.values()])
-            .map_err(|e| failure::io("write", out, &e))?;
+            .map_err(|e| match e {
+                TableError::Memory(refused) => failure::memory("The export", limits, &refused),
+                TableError::Io(e) => failure::io("write", out, &e),
+            })?;
         rows += sources.len() as u64;
         sources.clear();
         targets.clear();

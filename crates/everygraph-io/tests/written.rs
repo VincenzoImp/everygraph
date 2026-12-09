@@ -2,10 +2,10 @@
 
 //! Bytes written and not yet on the drive stay within the room that a root budget of
 //! `PAGES` leaves beside its ledger, beside one `WRITE_PIECE` per thread that writes: on
-//! spill files written by several threads at once, on large writes in place, when a
-//! reservation takes the room, and on every way a file ends (into its handle, a seal, a
-//! sync, a drop). A sealed spill file keeps its count with its map instead of waiting
-//! for the drive, and with no limit nothing is written back. A file that leaves the count
+//! spill files written by several threads at once, on large writes in place, on tables
+//! in every format, when a reservation takes the room, and on every way a file ends (into
+//! its handle, a seal, a sync, a drop). A sealed spill file keeps its count with its map
+//! instead of waiting for the drive, and with no limit nothing is written back. A file that leaves the count
 //! under its name holds no dirty page, as the kernel's `cachestat` says. Sealed files keep
 //! their handles for at most a quarter of the process's limit of open files. One test in
 //! its own binary, so that no other test writes meanwhile.
@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use everygraph_core::{Budget, ByteSink, ByteSource as _, Memory, MemoryKind, NodeArray, widen};
+use everygraph_io::table::{Format, TableWriter, Type, Values};
 use everygraph_io::{FileSink, LARGE_BLOCK, PAGES, ScratchFile, WRITE_PIECE, unsynced};
 
 const THREADS: usize = 4;
@@ -228,6 +229,28 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     drop(sink);
     assert_eq!(unsynced(), 0, "a dropped file is written back");
     assert_eq!(unclean(&dir.join("graph")), 0, "and holds no dirty page");
+
+    // A table counts its bytes as it writes them, in every format, and is written back
+    // when it ends: the count rises past the sink's buffer and falls to nothing.
+    let values: Vec<Option<u64>> = (0..1 << 16).map(|i| Some(i << 20)).collect();
+    for format in [Format::Parquet, Format::Arrow, Format::Csv] {
+        let path = dir.join(format!("table-{format:?}"));
+        let file = File::create(&path).expect("a file");
+        let mut table = TableWriter::create(file, format, &[("v", Type::U64(false))], &memory)
+            .expect("a table");
+        for _ in 0..8 {
+            table.write(&[Values::U64(&values)]).expect("a batch");
+            within(room);
+        }
+        assert!(unsynced() > 0, "{format:?}: the table's bytes are counted");
+        table.finish().expect("the table");
+        assert_eq!(
+            unsynced(),
+            0,
+            "{format:?}: a finished table is written back"
+        );
+        assert_eq!(unclean(&path), 0, "{format:?}: and holds no dirty page");
+    }
 
     // Sealed files keep their handles for at most a quarter of the limit of open files,
     // here 16 of 64: past that, a seal writes its file back. An empty file keeps none.

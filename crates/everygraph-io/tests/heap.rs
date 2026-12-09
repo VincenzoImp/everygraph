@@ -13,7 +13,8 @@
 
 use std::sync::{Arc, Barrier};
 
-use everygraph_core::{Budget, MemoryAccountant, MemoryKind, untracked};
+use everygraph_core::{Budget, Memory, MemoryAccountant, MemoryKind, untracked};
+use everygraph_io::table::{Format, TableWriter, Type, Values};
 use everygraph_io::{Heap, LARGE_BLOCK, PAGES};
 use everygraph_oracle::rng::SplitMix64;
 
@@ -182,6 +183,15 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
     call.release("part", MemoryKind::Anonymous, 8 << 20);
     drop(call);
 
+    // A table's batch reserves its copy as Arrow columns and their encoding before it
+    // makes them: in every format, a write holds no heap beyond the ledger. The columns
+    // hold nulls, distinct and repeated values; a Parquet column of 2^14 distinct values
+    // stays in its dictionary, the costliest encoding, and one of 2^17 goes past it.
+    let memory = Memory::from(Arc::clone(&root));
+    for rows in [1 << 14, 1 << 17] {
+        table_batches_are_reserved(&memory, rows);
+    }
+
     // Freed large blocks go back to the system, also once a large block was freed:
     // glibc alone raises its mmap threshold to that block's size, and its heap then
     // keeps the later blocks (`docs/FINDINGS.md`, "Memory and native I/O").
@@ -196,6 +206,57 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
         let kept = rss_anon().saturating_sub(before);
         drop(later);
         assert!(kept < 8 << 20, "{kept} bytes kept of 32 MiB freed");
+    }
+}
+
+/// Writes two batches of `rows` rows of every type of column in each format, and checks
+/// that no write holds heap beyond the ledger, within [`slack`].
+fn table_batches_are_reserved(memory: &Memory, rows: i64) {
+    let text: Vec<Option<String>> = (0..rows)
+        .map(|i| (i % 7 != 0).then(|| format!("{i:08}")))
+        .collect();
+    let signed: Vec<Option<i64>> = (0..rows).map(|i| (i % 3 != 0).then_some(-i)).collect();
+    let unsigned: Vec<Option<u64>> = (0..rows).map(|i| Some(i.unsigned_abs() / 64)).collect();
+    let ids: Vec<u32> = (0..rows).map(|i| u32::try_from(i).unwrap()).collect();
+    let valid: Vec<bool> = (0..rows).map(|i| i % 5 != 0).collect();
+    let reals: Vec<f64> = (0..rows).map(|i| i as f64 * 0.37).collect();
+    let small: Vec<f32> = (0..rows).map(|i| (i % 100) as f32).collect();
+    let batch = [
+        Values::Text(&text),
+        Values::I64(&signed),
+        Values::U64(&unsigned),
+        Values::U32(&ids, Some(&valid)),
+        Values::U32(&ids, None),
+        Values::F64(&reals),
+        Values::F32(&small),
+    ];
+    let columns = [
+        ("t", Type::Text(true)),
+        ("i", Type::I64(true)),
+        ("u", Type::U64(true)),
+        ("k", Type::U32(true)),
+        ("n", Type::U32(false)),
+        ("x", Type::F64),
+        ("y", Type::F32),
+    ];
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    for format in [Format::Parquet, Format::Arrow, Format::Csv] {
+        let path = dir.join(format!("heap-table-{}-{format:?}", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        let mut table = TableWriter::create(file, format, &columns, memory).unwrap();
+        let before = now();
+        let measure = untracked::Measure::start();
+        for _ in 0..2 {
+            table.write(&batch).unwrap();
+        }
+        let peak = measure.peak().unwrap();
+        drop(measure);
+        assert!(
+            peak <= before + slack(1),
+            "{format:?}, {rows} rows: {peak} beyond the ledger, {before} before"
+        );
+        table.finish().unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 }
 
