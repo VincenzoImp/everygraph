@@ -41,6 +41,11 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   low-risk work and its reviews; one merge call per tick with every ready PR.
 - Open defects found after a merge: the tier `release` timeouts (f2-59).
 
+## Announced, to be done in a later session
+
+- New repositories of `everygraph-org` (ADR 0036): `everygraph-bench` and the private
+  `everygraph-research` at the F2 close, `everygraph-site` at F5.
+
 ## Waiting on the owner's hands
 
 - Accounts with 2FA on PyPI, crates.io and npm, and trusted publishers, at the first

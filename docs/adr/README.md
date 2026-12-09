@@ -109,6 +109,7 @@ A measurable condition.
 | [0033](0033-result-model.md) | The result model | accepted, partly validated | #273 |
 | [0034](0034-per-node-array.md) | One per-node array type, with placement | accepted, partly validated | #114, #22 |
 | [0035](0035-what-the-budget-covers.md) | What the budget covers: exact inside, bounded outside, watched, and where it is verified (amends 0031 and 0011) | accepted, partly validated | `f2-57-reserve-counts-what-the-plan-holds`, #832, #566, #719, #296 |
+| [0036](0036-repositories.md) | The organisation's repositories: the product here, the rest beside it | accepted | `f2-99-close` |
 
 `docs/tools/check_adrs.py` checks that this index, the ADR files and the decision table of
 `docs/DESIGN.md` agree, that each ADR has the required sections and a known status, that
