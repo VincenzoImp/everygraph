@@ -37,5 +37,6 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M, correctness
 - [ ] The dictionary build's plan for phase B has a test that needs its terms (removing `+ unit_bases` and `+ UNIT_ENTRY` from `Passes::held` passes every plan test today), and `verify`'s per-range results (40 B a range of 2^14 ids, 10.5 MB near 2^32 nodes) are reduced in place or reserved; `Dictionary::resident` is one reservation (the review of PR #886)
 - [ ] A dictionary build holds no timing-dependent heap beyond its ledger that grows with its keys (9.8 KB at 2^20 keys, 18.6 KB at 2^21, 36.5 KB at 2^22, on dev too; memtest's per-thread purpose tag can be stale on a rayon worker) (the review of PR #886)
 - [ ] `everygraph verify --deep` runs its dictionary check on the threads its plan counts (today it plans one thread and runs on rayon's global pool, so `Dictionary::verify` reserves a buffer per core) (PRs #882 and #889)
+- [ ] The dictionary records the byte length of its longest key in its header (16 zero bytes there today), so a plan reads it instead of scanning every key (`Nodes::longest` of the CLI since PR #881 scans them: 88 ms on ptwiki, seconds on a large text graph)
 
 **Depends on** nothing.
