@@ -16,10 +16,10 @@
 //!
 //! - a reservation that would take the ledger and them above the limit has them written
 //!   back first;
-//! - between reservations, the root tells them the room its limit leaves beside the
-//!   ledger. Once a write takes them above half of that room, the writer starts the
-//!   writeback of its file; above the room, the writer waits until the files with the
-//!   most bytes are written back, down to half of the room.
+//! - between reservations, a write reads the room: the limit less what the ledger and
+//!   the kept blocks hold. Once a write takes them above half of the room, the writer
+//!   starts the writeback of its file; above the room, the writer waits until the files
+//!   with the most bytes are written back, down to half of the room.
 //!
 //! Writeback is `sync_file_range`, as `RocksDB`'s `strict_bytes_per_sync` and
 //! `PostgreSQL`'s `backend_flush_after` bound the dirty pages of their writes: data only,
@@ -39,14 +39,18 @@
 //! a quarter of the process's limit of open files: past that, a seal writes its file
 //! back and closes the handle.
 //!
-//! With no limit (an unlimited root, or no root of `PAGES`), the room is unbounded,
-//! nothing is written back and nothing waits. A root tells its room when it is made
-//! (ADR 0031, "Written pages"). Only Linux charges the page cache to a limit that the
-//! process runs under, so elsewhere nothing is counted; nor is a write to a pipe, a
+//! The root tells its limit when it is made and when it is raised (`raise_to`), and
+//! each change of what its ledger holds, in it or in a budget inside it, as a change;
+//! when it is dropped, it frees what it still holds. The pages keep the limit and the
+//! sum of the changes, and read the room from them when a write asks. The bound holds
+//! for one root of [`PAGES`](crate::PAGES) at a time: the limit is that of the root made
+//! last, and stays after it is dropped. Before the first root, and under a
+//! root without a limit, the room is unbounded: nothing is written back and nothing
+//! waits (ADR 0031, "Written pages"). Only Linux charges the page cache to a limit that
+//! the process runs under, so elsewhere nothing is counted; nor is a write to a pipe, a
 //! FIFO, a socket or a character device, which holds no page of the page cache. A
-//! direct write of
-//! a [`BlockWriter`](crate::BlockWriter) is not counted: the file system is trusted to
-//! bypass the page cache (ADR 0031, "Linux").
+//! direct write of a [`BlockWriter`](crate::BlockWriter) is not counted: the file
+//! system is trusted to bypass the page cache (ADR 0031, "Linux").
 
 use std::fs::File;
 use std::io;
@@ -66,9 +70,12 @@ pub const WRITE_PIECE: usize = 256 << 10;
 /// counts.
 static UNSYNCED: AtomicU64 = AtomicU64::new(0);
 
-/// The room that the root's limit leaves beside its ledger and the kept blocks;
-/// `u64::MAX` when nothing limits it.
-static ROOM: AtomicU64 = AtomicU64::new(u64::MAX);
+/// The limit of the root of [`PAGES`](crate::PAGES); `u64::MAX` when nothing limits it.
+static LIMIT: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// What the root holds, as it tells it in changes, and the kept blocks: one count, so
+/// that a block that moves between the two is never missed between two reads.
+static HELD: AtomicU64 = AtomicU64::new(0);
 
 /// The sealed files that keep their handle open for their count.
 static SEALED: AtomicUsize = AtomicUsize::new(0);
@@ -114,7 +121,7 @@ impl Pending {
     /// Writes the file back and waits for it when the room is bounded; otherwise takes
     /// its bytes off the count.
     fn settle(&self) -> io::Result<()> {
-        if ROOM.load(Acquire) == u64::MAX {
+        if LIMIT.load(Acquire) == u64::MAX {
             self.forget();
             return Ok(());
         }
@@ -196,7 +203,7 @@ impl Written {
         // it.
         let total = UNSYNCED.fetch_add(bytes, AcqRel) + bytes;
         pending.bytes.fetch_add(bytes, AcqRel);
-        let room = ROOM.load(Acquire);
+        let room = room();
         if total > room / 2 {
             sys::write_back(pending.file(), false)?;
         }
@@ -262,7 +269,7 @@ impl Written {
     ///
     /// The writeback failed.
     pub(crate) fn seal(mut self) -> io::Result<Option<Self>> {
-        if ROOM.load(Acquire) != u64::MAX && self.pending().bytes.load(Acquire) > 0 {
+        if LIMIT.load(Acquire) != u64::MAX && self.pending().bytes.load(Acquire) > 0 {
             if SEALED.fetch_add(1, AcqRel) < sys::open_file_limit() / 4 {
                 self.sealed = true;
                 return Ok(Some(self));
@@ -339,10 +346,36 @@ pub fn unsynced() -> u64 {
     UNSYNCED.load(Acquire)
 }
 
-/// The room that the root's limit leaves beside the ledger and the kept blocks;
-/// `u64::MAX` when nothing limits it.
-pub(crate) fn set_room(bytes: u64) {
-    ROOM.store(bytes, Release);
+/// A root is made with a limit of `limit` bytes (`everygraph_core::Kept::rooted`).
+pub(crate) fn rooted(limit: u64) {
+    LIMIT.store(limit, Release);
+}
+
+/// The root's limit rose to `limit`.
+pub(crate) fn raised(limit: u64) {
+    LIMIT.fetch_max(limit, AcqRel);
+}
+
+/// The root, or the kept blocks, hold `bytes` more.
+pub(crate) fn held(bytes: u64) {
+    HELD.fetch_add(bytes, AcqRel);
+}
+
+/// The root, or the kept blocks, hold `bytes` fewer.
+pub(crate) fn freed(bytes: u64) {
+    HELD.fetch_sub(bytes, AcqRel);
+}
+
+/// The room left to the written bytes: the limit less what the root and the kept blocks
+/// hold, `u64::MAX` with no limit. With one root of [`PAGES`](crate::PAGES) at a time,
+/// the limit is read first: while the root lives it only rises, so the limit read is at
+/// most the limit when what is held is read, and the room is at most the room at that
+/// moment.
+fn room() -> u64 {
+    match LIMIT.load(Acquire) {
+        u64::MAX => u64::MAX,
+        limit => limit.saturating_sub(HELD.load(Acquire)),
+    }
 }
 
 /// Writes back the files with the most bytes first, and waits for them, until `bytes`
@@ -413,5 +446,21 @@ mod tests {
             let file = taker.join().expect("no panic").expect("the file");
             assert_eq!(file.as_raw_fd(), fd, "the file's own handle");
         });
+    }
+
+    /// A kept block counts as held while it is kept, and leaves the count when it is
+    /// reused or given back.
+    #[test]
+    fn a_kept_block_leaves_what_is_held_when_it_is_reused() {
+        let beside = || HELD.load(Acquire).wrapping_sub(crate::pages::kept_blocks());
+        let before = beside();
+        for _ in 0..2 {
+            let mut block: Vec<u8, _> = Vec::new_in(crate::PAGES.allocator());
+            block
+                .try_reserve_exact(crate::LARGE_BLOCK)
+                .expect("a block");
+        }
+        crate::pages::give_back_blocks();
+        assert_eq!(beside(), before);
     }
 }
