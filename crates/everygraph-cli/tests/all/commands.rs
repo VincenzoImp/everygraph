@@ -844,12 +844,14 @@ fn the_budget_comes_from_memory_then_the_environment() {
 
 /// `explain` plans the command it explains: with `--top` and `--out` its stages are those
 /// of `run … --dry-run` with the same options, which they change, and nothing is written.
+/// With `--json` the plan document is all they print (S-2).
 #[test]
 fn explain_plans_the_rows_that_run_prints_and_writes() {
     let dir = graph("commands", "explain-top-out");
     let stages = |args: &[&str]| {
         let out = run(&dir, args);
         assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        assert_eq!(stderr(&out), "", "{args:?}");
         document(&out)["stages"].clone()
     };
     let explain = ["explain", "pagerank", "g.eg", "--json"];

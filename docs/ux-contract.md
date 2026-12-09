@@ -82,8 +82,9 @@ These rules apply to everything in §§ 3–6.
   `export`); the plan with `--dry-run`; the error document of § 6.1 when the command
   fails or is refused, a usage error included; the stop document of § 5.4 when it is
   stopped (exit status 130 or 143). Standard error keeps the plan, progress and
-  warnings (with `--dry-run --json`, the text of the plan); it does not repeat the
-  final message.
+  warnings; it does not repeat the final message. A plan asked for on its own
+  (`--dry-run --json`, `explain --json`) is the document alone: standard error is
+  empty.
 - **S-3** A library call prints only through the progress channel, and only when
   `progress=True` (the default). `progress=False` prints nothing; `progress=f` sends
   the events of § 4.6 to `f` and prints nothing. Results never print themselves. The

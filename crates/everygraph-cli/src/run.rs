@@ -790,41 +790,33 @@ fn lookup<S: ByteSource>(nodes: &Nodes<'_, S>, text: &str, graph: &Path) -> Resu
 
 /// Prints the plan and what would happen, writes nothing, and returns the exit status
 /// (`docs/ux-contract.md` § 2.1: all of it on standard output; with `--json` the plan
-/// document there and the text on standard error). A plan that does not fit is
-/// followed by its refusal. A node is shown as typed: a number where the graph's
-/// identifiers are `integers`.
+/// document alone, S-2). A plan that does not fit is followed by its refusal. A node is
+/// shown as typed: a number where the graph's identifiers are `integers`.
 fn dry_run(plan: &Plan, args: &Args, integers: bool) -> u8 {
-    let hint = match args.verb {
-        Verb::Run => "the same command without --dry-run",
-        Verb::Explain => "the same command with run in place of explain",
-    };
-    let style = if args.common.json {
-        crate::render::stderr()
-    } else {
-        crate::render::stdout()
-    };
     let mut document = everygraph_host::document::plan(plan);
     let typed = (args.asked.nodes.iter()).map(|(name, text)| (*name, typed_node(text, integers)));
     everygraph_host::document::typed(&mut document, typed);
-    // The figures of the stages are aligned with the symbols the stream shows.
-    let shown = explain(&document, Surface::Command, style.unicode, None);
-    let fits = plan.refusal().is_none();
-    let text = format!("{shown}\n{}", crate::plan::dry_run_end(fits, hint));
-    let text = style.symbols(&text);
+    let refusal = plan.refusal().map(|r| refused(r, plan.call(), &args.graph));
     if args.common.json {
-        let _ = io::stderr().write_all(text.as_bytes());
         let _ = writeln!(io::stdout(), "{document}");
     } else {
-        let _ = io::stdout().write_all(text.as_bytes());
-    }
-    match plan.refusal() {
-        Some(r) => {
-            let failure = refused(r, plan.call(), &args.graph);
+        let hint = match args.verb {
+            Verb::Run => "the same command without --dry-run",
+            Verb::Explain => "the same command with run in place of explain",
+        };
+        let style = crate::render::stdout();
+        // The figures of the stages are aligned with the symbols the stream shows.
+        let shown = explain(&document, Surface::Command, style.unicode, None);
+        let text = format!(
+            "{shown}\n{}",
+            crate::plan::dry_run_end(refusal.is_none(), hint)
+        );
+        let _ = io::stdout().write_all(style.symbols(&text).as_bytes());
+        if let Some(failure) = &refusal {
             failure.print_text();
-            failure.status()
         }
-        None => 0,
     }
+    refusal.map_or(0, |failure| failure.status())
 }
 
 /// The failure of the refusal of `op` on `graph`, with its error document.
