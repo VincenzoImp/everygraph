@@ -2650,7 +2650,8 @@ for a result that is served, `"graph"` for one computed on an earlier graph, `"i
 for one whose inputs changed, `"version"` for one of another version of its algorithm
 or stored in the form before the stored form (`docs/spec/eg-container.md` § 6).
 `self_loops` and `duplicates` are the values of the `ingest` options, `null`
-when the build's record does not say. Times are ISO 8601, UTC.
+when the build's record does not say; `weight` and `time` the edge columns declared
+at ingest, `null` when none was. Times are ISO 8601, UTC.
 
 ```json
 {
@@ -2672,7 +2673,8 @@ when the build's record does not say. Times are ISO 8601, UTC.
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "nodes", "edges", "directed", "self_loops", "duplicates", "ids"
+        "nodes", "edges", "directed", "self_loops", "duplicates", "ids",
+        "weight", "time"
       ],
       "properties": {
         "nodes": {"$ref": "#/$defs/count"},
@@ -2680,7 +2682,9 @@ when the build's record does not say. Times are ISO 8601, UTC.
         "directed": {"type": "boolean"},
         "self_loops": {"enum": ["drop", "keep", null]},
         "duplicates": {"enum": ["events", "collapse", "sum", null]},
-        "ids": {"type": "string"}
+        "ids": {"type": "string"},
+        "weight": {"type": ["string", "null"]},
+        "time": {"type": ["string", "null"]}
       }
     },
     "build": {
@@ -2774,7 +2778,8 @@ left out, not in the real output):
   "generation": 2,
   "graph": {
     "nodes": 3997962, "edges": 34681189, "directed": false,
-    "self_loops": "drop", "duplicates": "events", "ids": "integers"
+    "self_loops": "drop", "duplicates": "events", "ids": "integers",
+    "weight": null, "time": null
   },
   "build": {
     "engine": "everygraph 0.1.0",

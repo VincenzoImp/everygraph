@@ -327,9 +327,11 @@ fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
     assert_eq!(info["graph"]["nodes"], 8);
     assert_eq!(info["graph"]["edges"], 6);
     assert_eq!(info["graph"]["directed"], false);
+    assert_eq!(info["graph"]["weight"], Value::Null);
     assert_eq!(info["build"]["dropped"]["self_loops"], 1);
     assert!(info["reclaimable_bytes"].as_u64().unwrap() > 0);
     let text = stdout(&run(&dir, &["info", "g.eg"]));
+    assert!(!text.contains("columns"), "{text}");
     assert!(text.contains("  computed so far\n    pagerank"), "{text}");
     assert!(text.contains(" iterations"), "{text}");
     assert!(text.contains("next: everygraph compact g.eg"), "{text}");
@@ -541,6 +543,18 @@ fn export_writes_each_pair_once_and_says_what_it_leaves_out() {
     std::fs::write(dir.join("w.csv"), "src,dst,w,ts\na,b,1.5,10\nb,c,2,11\n").unwrap();
     let out = run(&dir, &["ingest", "w.csv", "--weight", "w", "--time", "ts"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // `info` names them with their roles, as `design/preview/cli.md` § 4 draws them.
+    let text = stdout(&run(&dir, &["info", "w.eg"]));
+    assert!(
+        text.contains("\n  columns   w (weight), ts (time)\n"),
+        "{text}"
+    );
+    let info = document(&run(&dir, &["info", "w.eg", "--json"]));
+    schema::check("info", &info).unwrap_or_else(|e| panic!("{e}: {info}"));
+    assert_eq!(
+        (&info["graph"]["weight"], &info["graph"]["time"]),
+        (&"w".into(), &"ts".into())
+    );
     let out = run(&dir, &["export", "w.eg", "--out", "w-out.csv"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(
