@@ -365,17 +365,6 @@ mod tests {
         super::rows_bytes(&nodes, 1).unwrap() + super::lists_bytes(1, largest)
     }
 
-    /// An export holds what it reserves, and its file does not depend on the budget or
-    /// the threads. A budget one byte below the one its refusal names is refused, so the
-    /// reservation holds its rows, the buffer of the largest list and the writer's
-    /// bound, no more. Pairs of identifiers of 4,000 bytes, on a directed graph, whose
-    /// two columns differ, and an undirected one: a batch's rows and what the writer
-    /// holds for it take at most 64 MiB in each format, and twice its rows more; a CSV
-    /// or JSON export, whose file the batch does not shape, takes a smaller batch where
-    /// the budget asks it to and runs where a Parquet export, whose batch follows from
-    /// the graph alone, is refused; at its smallest budget its batch is one row. A star
-    /// of 300,000 leaves has a list longer than a batch, written in every format in
-    /// more than one batch.
     /// What a batch reserves for the lists it decodes is what its buffer holds.
     #[test]
     fn a_batch_s_lists_are_reserved_as_held() {
@@ -390,6 +379,17 @@ mod tests {
         }
     }
 
+    /// An export holds what it reserves, and its file does not depend on the budget or
+    /// the threads. A budget one byte below the one its refusal names is refused, so the
+    /// reservation holds its rows, the buffer of the largest list and the writer's
+    /// bound, no more. Pairs of identifiers of 4,000 bytes, on a directed graph, whose
+    /// two columns differ, and an undirected one: a batch's rows and what the writer
+    /// holds for it take at most 64 MiB in each format, and twice its rows more; a CSV
+    /// or JSON export, whose file the batch does not shape, takes a smaller batch where
+    /// the budget asks it to and runs where a Parquet export, whose batch follows from
+    /// the graph alone, is refused; at its smallest budget its batch is one row. A star
+    /// of 300,000 leaves has a list longer than a batch, written in every format in
+    /// more than one batch.
     #[test]
     fn an_export_holds_its_rows_in_its_budget() {
         let dir = Scratch::new("export");
