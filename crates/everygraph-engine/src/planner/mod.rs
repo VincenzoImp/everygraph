@@ -257,7 +257,9 @@ pub fn plan(
     }
     // Where no plan fits on the fewest threads, a stream that the budget does not hold
     // through the page cache reads direct: its reserve counts no index of the data part,
-    // so the smallest budget does not follow the memory free (ADR 0035, decision 7).
+    // so the smallest budget does not follow the memory free (ADR 0035, decision 7). It
+    // stays on the fewest threads, also where it fits on more: a larger budget, whose
+    // plan is the stream through the page cache on the fewest, would lose them.
     let short = plan.peak_bytes() > budget;
     if short {
         plan = at(plan.threads, true);
