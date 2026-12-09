@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use everygraph_core::{InsufficientBudget, Memory, MemoryKind, Reservation, widen};
-use everygraph_format::adjacency::{Adjacency, Batch};
+use everygraph_format::adjacency::{Adjacency, Batch, SLACK};
 use everygraph_ingest::ids::DictionaryError;
 use everygraph_io::table::{Format, TableError, TableWriter};
 use serde_json::json;
@@ -51,9 +51,11 @@ Short forms: -o for --out, -m for --memory, -t for --threads.
 
 /// Pairs per batch written, and lists per batch decoded, at most.
 const BATCH_ENTRIES: usize = 1 << 16;
-/// Bytes a batch's rows and what the writer holds for them take, at most, when the
-/// identifiers are long: 64 MiB, a fraction of any machine's memory, and batches of
-/// thousands of rows.
+/// The most bytes a batch's rows, as nodes and as identifiers, and what the writer
+/// holds for one batch of them take, unless a batch of one row takes more: 64 MiB, a
+/// fraction of any machine's memory, and thousands of rows of identifiers of a few
+/// kilobytes. The buffer of the lists a batch decodes is not counted: it holds the
+/// graph's largest list whole.
 const BATCH_BYTES: u64 = 64 << 20;
 
 /// What the command was asked.
@@ -164,12 +166,12 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
 /// smaller node.
 ///
 /// A batch decodes the lists of [`batch_pairs`] nodes, and the rows go to `writer` that
-/// many at a time: the batch follows from the graph alone, so the file is the same at
-/// any budget and thread count. Before any row is written, `memory` reserves, within
-/// `limits`, the rows, as pairs of nodes and as their identifiers, the batch's buffer,
-/// which holds the graph's largest list whole, and what the writer holds for every
-/// batch; a budget that cannot hold them is refused before a row is written, with the
-/// least budget that holds them. The writer then reserves its part itself.
+/// many at a time: the file is the same at any budget and thread count. Before any row
+/// is written, `memory` reserves, within `limits`, the rows, as pairs of nodes and as
+/// their identifiers, the batch's buffer, which holds the graph's largest list whole,
+/// and what the writer holds for every batch; a budget that cannot hold them is refused
+/// before a row is written, with the least budget that holds them. The writer then
+/// reserves its part itself.
 fn pairs<S: everygraph_core::ByteSource>(
     adjacency: &Adjacency<'_>,
     directed: bool,
@@ -183,13 +185,13 @@ fn pairs<S: everygraph_core::ByteSource>(
     let corrupt = |e| failure::corrupt(graph, &e);
     let refused = |e| failure::memory("The export", limits, &e);
     let entries = usize::try_from(index.entries()).unwrap_or(usize::MAX);
-    let most = batch_pairs(nodes, format).map_err(corrupt)?;
-    // A batch never holds more rows than the graph has entries.
-    let capacity = most.min(entries);
     let largest = index.degrees(0..n).max().map_or(0, |d| d as usize);
-    let decoded = Batch::entries_for(most.max(largest));
-    let held_bytes =
-        rows_bytes(nodes, capacity).map_err(corrupt)? + widen(Batch::bytes_for(decoded, most));
+    // A batch never holds more rows than the graph has entries.
+    let holds =
+        |rows: usize| Ok(rows_bytes(nodes, rows.min(entries))? + lists_bytes(rows, largest));
+    let most = batch_pairs(nodes, format, &holds, memory.available()).map_err(corrupt)?;
+    let capacity = most.min(entries);
+    let held_bytes = holds(most).map_err(corrupt)?;
     let longest = nodes.longest().map_err(corrupt)?;
     // Every entry counted as a row: an undirected graph writes about half of them, how
     // many its loops alone say, which only a decode finds.
@@ -201,7 +203,7 @@ fn pairs<S: everygraph_core::ByteSource>(
     // The writer's part, checked with the rest, is reserved by the writer.
     held.shrink(written);
     let mut batch = Batch::default();
-    batch.reserve(decoded, most);
+    batch.reserve(Batch::entries_for(most.max(largest)), most);
     let (mut sources, mut targets) = (Vec::with_capacity(capacity), Vec::with_capacity(capacity));
     let mut rows = 0;
     let mut flush = |sources: &mut Vec<Option<u32>>, targets: &mut Vec<Option<u32>>| {
@@ -248,22 +250,35 @@ fn file_buffer() -> u64 {
     Format::Csv.bound(&[], 0, 0, 0)
 }
 
+/// Bytes of the buffer of a batch that decodes `lists` lists, the largest of `largest`
+/// entries, as [`Batch::bytes_for`] counts them, in `u64`: a list of 2^30 entries passes
+/// a 32-bit `usize`.
+fn lists_bytes(lists: usize, largest: usize) -> u64 {
+    let entries = widen(lists.max(largest)) + widen(SLACK);
+    widen(Batch::bytes_for(0, lists)) + entries * widen(size_of::<u32>())
+}
+
 /// The pairs of a batch, written to a table in `format`: [`BATCH_ENTRIES`], halved while
 /// their rows and what the writer holds for one batch of them take more than
-/// [`BATCH_BYTES`]; at least one. It depends on the identifiers' type and the longest
-/// of them alone.
+/// [`BATCH_BYTES`]; at least one. For Arrow and Parquet, whose files the batch shapes,
+/// it depends on the identifiers' type and the longest of them alone. A CSV or JSON
+/// file is the same at any batch, so there it is also halved while what a batch of it
+/// holds (`holds`) passes `room`, the budget left.
 fn batch_pairs<S: everygraph_core::ByteSource>(
     nodes: &Nodes<'_, S>,
     format: Format,
+    holds: &dyn Fn(usize) -> Result<u64, DictionaryError>,
+    room: u64,
 ) -> Result<usize, DictionaryError> {
     let longest = nodes.longest()?;
     let columns = [nodes.file_type(false); 2];
-    let bytes = |rows: usize| -> Result<u64, DictionaryError> {
+    let capped = |rows: usize| -> Result<bool, DictionaryError> {
         let writer = format.bound(&columns, widen(rows), rows, longest);
-        Ok(rows_bytes(nodes, rows)? + writer - file_buffer())
+        Ok(rows_bytes(nodes, rows)? + writer - file_buffer() > BATCH_BYTES)
     };
+    let shaped = matches!(format, Format::Arrow | Format::Parquet);
     let mut rows = BATCH_ENTRIES;
-    while rows > 1 && bytes(rows)? > BATCH_BYTES {
+    while rows > 1 && (capped(rows)? || !shaped && holds(rows)? > room) {
         rows /= 2;
     }
     Ok(rows)
@@ -274,7 +289,7 @@ mod tests {
     use std::ffi::OsString;
     use std::path::Path;
 
-    use everygraph_core::{Memory, untracked};
+    use everygraph_core::{Memory, untracked, widen};
     use everygraph_io::table::Format;
     use serde_json::Value;
 
@@ -309,8 +324,8 @@ mod tests {
     /// The export of `graph` to a file `name` on one thread runs at the budget its
     /// refusals name, each the least that their step needs, and not one byte below,
     /// where its batch is refused; and writes the same bytes there as on 16 threads in a
-    /// budget of 1 GB.
-    fn the_same_at_its_smallest_budget(dir: &Path, graph: &Path, name: &str) {
+    /// budget of 1 GB. Returns that budget.
+    fn the_same_at_its_smallest_budget(dir: &Path, graph: &Path, name: &str) -> u64 {
         let whole = dir.join(format!("whole-{name}"));
         assert_eq!(export(graph, &whole, 1 << 30, 16), Ok(0), "{name}");
         let out = dir.join(name);
@@ -336,32 +351,50 @@ mod tests {
             std::fs::read(&out).unwrap() == std::fs::read(&whole).unwrap(),
             "{name}: another file"
         );
+        budget
     }
 
     /// An export holds what it reserves, and its file does not depend on the budget or
-    /// the threads: its batch follows from the graph. A budget one byte below the one
-    /// its refusal names is refused, so the reservation holds its rows, the buffer of the
-    /// largest list and the writer's bound, no more. Pairs of identifiers of 4,000 bytes,
-    /// on a directed graph, whose two columns differ, and an undirected one, take a
-    /// batch of at most 64 MiB; a star of 300,000 leaves has a list longer than a batch,
-    /// written to Arrow and Parquet in more than one batch.
+    /// the threads. A budget one byte below the one its refusal names is refused, so the
+    /// reservation holds its rows, the buffer of the largest list and the writer's
+    /// bound, no more. Pairs of identifiers of 4,000 bytes, on a directed graph, whose
+    /// two columns differ, and an undirected one: a batch's rows and what the writer
+    /// holds for it take at most 64 MiB in each format, and twice its rows more; a CSV
+    /// or JSON export, whose file the batch does not shape, takes a smaller batch where
+    /// the budget asks it to and runs where a Parquet export, whose batch follows from
+    /// the graph alone, is refused. A star of 300,000 leaves has a list longer than a
+    /// batch, written to Arrow and Parquet in more than one batch.
     #[test]
     fn an_export_holds_its_rows_in_its_budget() {
         let dir = Scratch::new("export");
         for directed in [true, false] {
             let name = if directed { "directed" } else { "undirected" };
             let graph = cycle(&dir, name, (2_000, directed), long);
-            the_same_at_its_smallest_budget(&dir, &graph, &format!("{name}.csv"));
+            let smallest = ["csv", "json"]
+                .map(|f| the_same_at_its_smallest_budget(&dir, &graph, &format!("{name}.{f}")));
+            let parquet = dir.join(format!("{name}.parquet"));
+            let refused = export(&graph, &parquet, smallest[0].max(smallest[1]), 1).unwrap_err();
+            assert_eq!(refused["step"], "export batch", "{name}: {refused}");
             let memory = Memory::unlimited();
             let file = crate::graph::open(&graph, &memory, (u64::MAX, None)).unwrap();
             let nodes = Nodes::new(file.dictionary(&memory).unwrap());
-            for format in [Format::Csv, Format::Arrow, Format::Parquet] {
-                let most = super::batch_pairs(&nodes, format).unwrap();
-                let rows = super::rows_bytes(&nodes, most).unwrap();
+            let columns = [nodes.file_type(false); 2];
+            let longest = nodes.longest().unwrap();
+            for format in [Format::Csv, Format::Json, Format::Arrow, Format::Parquet] {
+                let bytes = |rows: usize| {
+                    let writer = format.bound(&columns, widen(rows), rows, longest);
+                    super::rows_bytes(&nodes, rows).unwrap() + writer
+                        - Format::Csv.bound(&[], 0, 0, 0)
+                };
+                let most = super::batch_pairs(&nodes, format, &|_| Ok(0), u64::MAX).unwrap();
                 assert!(
-                    most >= 1 << 10 && rows <= super::BATCH_BYTES,
+                    most >= 1 << 10 && bytes(most) <= super::BATCH_BYTES,
                     "{format:?}: {most}"
                 );
+                assert!(bytes(2 * most) > super::BATCH_BYTES, "{format:?}: {most}");
+                let tight = super::batch_pairs(&nodes, format, &|rows| Ok(widen(rows)), 1);
+                let shaped = matches!(format, Format::Arrow | Format::Parquet);
+                assert_eq!(tight.unwrap(), if shaped { most } else { 1 }, "{format:?}");
             }
         }
         let leaves = 300_000;
