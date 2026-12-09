@@ -14,7 +14,7 @@ venue: PVLDB 16(9), 2132–2144
 doi: 10.14778/3598581.3598587
 record: crossref:10.14778/3598581.3598587
 fulltext: https://www.vldb.org/pvldb/vol16/p2132-afroozeh.pdf (local copy below)
-local: /home/tux/graphlab/papers/ingest-query/2023-afroozeh-fastlanes.pdf sha256:d0d54a946303eca46f10b8e596af04669c2f358567d2bb2cf5f86366dd936910
+local: $EVERYGRAPH_LIBRARY/ingest-query/2023-afroozeh-fastlanes.pdf sha256:d0d54a946303eca46f10b8e596af04669c2f358567d2bb2cf5f86366dd936910
 code: https://github.com/cwida/FastLanes @ 916286313e0c0a43ee6f990a098b1727b36e1a76 (MIT; not cloned); Rust port https://github.com/spiraldb/fastlanes @ 19f8696350d87043ce1ce9d22504e25080b2976f (Apache-2.0; crate `fastlanes` 0.8.3, used by Vortex)
 read: full
 read_parts: [§1–5, Listings 1–2, Figs. 1–16, Tables 1–3]
@@ -103,7 +103,7 @@ venue: PVLDB 18(11), 4629–4643
 doi: 10.14778/3749646.3749718
 record: crossref:10.14778/3749646.3749718
 fulltext: https://www.vldb.org/pvldb/vol18/p4629-afroozeh.pdf
-local: /home/tux/graphlab/papers/r5-storage/2025-afroozeh-fastlanesfile.pdf sha256:06747c0181f459b6c0234dbaf61237aadf4d05410d2a104409158c6f74a28dc2
+local: $EVERYGRAPH_LIBRARY/r5-storage/2025-afroozeh-fastlanesfile.pdf sha256:06747c0181f459b6c0234dbaf61237aadf4d05410d2a104409158c6f74a28dc2
 code: https://github.com/cwida/FastLanes @ 916286313e0c0a43ee6f990a098b1727b36e1a76 (MIT; not cloned)
 read: partial
 read_parts: [abstract, §1, §2 (operators, expression pool, sampling; read quickly), §3 file format in full (Figs. 3–7), §4 evaluation in full (Tables 3–7), §5 related work skimmed]
@@ -189,7 +189,7 @@ doi: 10.1007/s10766-024-00768-x
 arxiv: 2212.11935
 record: crossref:10.1007/s10766-024-00768-x (also s2:d6efc905ae22595515ddb070b96424ba21c33e49)
 fulltext: https://arxiv.org/abs/2212.11935v1
-local: /home/tux/graphlab/papers/r9-dynamic/2022-islam-graphtango.pdf sha256:7c3e12371788bcfd584bdeb47d90976f5d4ed8a9b61ee594c9b725e5b39d66ae (file name says "islam"; the first author is Ahmed)
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2022-islam-graphtango.pdf sha256:7c3e12371788bcfd584bdeb47d90976f5d4ed8a9b61ee594c9b725e5b39d66ae (file name says "islam"; the first author is Ahmed)
 code: none read (paper says "will be made available on GitHub", p. 2)
 read: full
 read_parts: [arXiv v1 pp. 1-10: §§I-VII, Figs. 1-8, Tables I-IV]
@@ -265,7 +265,7 @@ venue: Algorithms 2(3), pp. 1031–1044
 doi: 10.3390/a2031031
 record: crossref:10.3390/a2031031
 fulltext: https://www.mdpi.com/1999-4893/2/3/1031/pdf (open access, CC BY 3.0)
-local: /home/tux/graphlab/papers/r5-storage/2009-apostolico-bfs.pdf sha256:6e4641ca7a1ba5246fcc65050b5f8bbfcd513b96340c2e940279f263dc9c0c3f
+local: $EVERYGRAPH_LIBRARY/r5-storage/2009-apostolico-bfs.pdf sha256:6e4641ca7a1ba5246fcc65050b5f8bbfcd513b96340c2e940279f263dc9c0c3f
 code: none read (C implementation mentioned in §5)
 read: full
 read_parts: [§1–6, Tables 1–10, Fig. 1–5]
@@ -327,8 +327,8 @@ venue: IEEE IPDPS 2016, pp. 22–31
 doi: 10.1109/IPDPS.2016.110
 record: crossref:10.1109/ipdps.2016.110
 fulltext: author copy (IEEE personal-use notice on p. 1), local file below
-local: /home/tux/graphlab/papers/storage/2016-arai-rabbitorder.pdf sha256:87e20c22e6c816f79a1763428c9f246ac9ac9ae6ff44d49fbb9941f2ecc04313
-code: https://github.com/araij/rabbit_order @ f93776e9c1e1d4a8962ee56bc7ff0091e6fe12dd (NTT "Software License Agreement for Evaluation", proprietary: read only, no reuse); clone /home/tux/graphlab/scratch/competitors/rabbit_order
+local: $EVERYGRAPH_LIBRARY/storage/2016-arai-rabbitorder.pdf sha256:87e20c22e6c816f79a1763428c9f246ac9ac9ae6ff44d49fbb9941f2ecc04313
+code: https://github.com/araij/rabbit_order @ f93776e9c1e1d4a8962ee56bc7ff0091e6fe12dd (NTT "Software License Agreement for Evaluation", proprietary: read only, no reuse); clone $EVERYGRAPH_SCRATCH/competitors/rabbit_order
 read: full
 read_parts: [§I–VI, Algorithms 1–4, Tables I–IV, Figs. 6–12, README.md, license.txt, rabbit_order.hpp (OpenMP and CAS sites)]
 retrieved: 2026-11-30
@@ -494,7 +494,7 @@ doi: 10.1145/3505286
 arxiv: 2009.13569
 record: crossref:10.1145/3505286
 fulltext: https://arxiv.org/abs/2009.13569 (v2, 3 Feb 2021; the text read)
-local: /home/tux/graphlab/papers/ingest-query/2022-axtmann-ips4o.pdf sha256:f230f950f857c7d5a64fb17061db7407a7ebb202322f928da3972f0f7c5e6dd5
+local: $EVERYGRAPH_LIBRARY/ingest-query/2022-axtmann-ips4o.pdf sha256:f230f950f857c7d5a64fb17061db7407a7ebb202322f928da3972f0f7c5e6dd5
 code: https://github.com/ips4o/ips4o and https://github.com/ips4o/ips2ra (BSD-2-Clause, licence from the GitHub API; not cloned). Rust crates read: rdst https://github.com/Nessex/rdst @ 2625fac53f749705845415ff30495eefcbda502b (MIT OR Apache-2.0), voracious_sort https://github.com/lakwet/voracious_sort @ ee64a6e9fdeb1837be40f4d3201431ae5d0b2030 (MIT), rayon-1.12.0 from the local cargo registry (MIT OR Apache-2.0)
 read: full
 read_parts: [§1–8, Algorithms 1–4, Tables 1–5 (Tables 1 and 4 checked on the rendered PDF pages 32 and 41), Figs. 11–17 (text only), App. A.2 with Table 6, App. B (first page), App. C Tables 7–15 (rows for uint32/uint64/Pair on A1x16), proofs of §5 skimmed]
@@ -615,7 +615,7 @@ venue: FAST '08 (USENIX), pp. 223-238 — the copy read; extended version in ACM
 doi: 10.1145/1416944.1416947 (the TOS version; the FAST '08 paper has no DOI)
 record: crossref:10.1145/1416944.1416947
 fulltext: https://www.usenix.org/legacy/event/fast08/tech/full_papers/bairavasundaram/bairavasundaram.pdf
-local: /home/tux/graphlab/papers/r5-storage/2008-bairavasundaram-corruption.pdf sha256:9d20b444842fdee705aadf43c6e92cdb066792a6561ba3aa3aef5a5c1c52fd8b
+local: $EVERYGRAPH_LIBRARY/r5-storage/2008-bairavasundaram-corruption.pdf sha256:9d20b444842fdee705aadf43c6e92cdb066792a6561ba3aa3aef5a5c1c52fd8b
 read: partial
 read_parts: [abstract, §1-3 (pp. 223-227), §4.1, §4.2 observations 1-5, observations 6-17 statements, §4.3.3 spatial locality, §5-8 (pp. 235-237); skipped most figure discussion of §4.2-4.4; TOS extension not read]
 retrieved: 2026-11-30
@@ -727,7 +727,7 @@ venue: IISWC 2018 (pp. 203–214)
 doi: 10.1109/IISWC.2018.8573478
 record: openalex:W2904687209; crossref:10.1109/IISWC.2018.8573478
 fulltext: owner download (IEEE Xplore, Sapienza licence), 2026-11-30; replaces the CMU course-page copy, which is no longer at its recorded path
-local: /home/tux/graphlab/papers/r5-storage/2018-balaji-reordering.pdf sha256:58425b7e443804f3df392d0bd08bf5b7b1c0c3eed9b1218a802a48ad26943b9c (slides: /home/tux/graphlab/papers/storage/2018-balaji-reordering-slides.pdf)
+local: $EVERYGRAPH_LIBRARY/r5-storage/2018-balaji-reordering.pdf sha256:58425b7e443804f3df392d0bd08bf5b7b1c0c3eed9b1218a802a48ad26943b9c (slides: $EVERYGRAPH_LIBRARY/storage/2018-balaji-reordering-slides.pdf)
 code: https://github.com/CMUAbstract/Graph-Reordering-IISWC18 (not cloned)
 read: full
 read_parts: [§I–VII, Algorithm 2, Tables I–V, Figs. 4–8 captions and text (bar heights not readable as text)]
@@ -811,7 +811,7 @@ venue: software and specification, github.com/oconnor663/bao
 doi: none
 record: none (software; no scholarly record)
 fulltext: https://github.com/oconnor663/bao/blob/master/docs/spec.md
-local: /home/tux/graphlab/papers/r5-storage/2025-oconnor-bao-spec.md sha256:a805b8585bc331a98ca721a04ceb709db912807d2efaddfa2709f3f30da85288 (copy of docs/spec.md); clone /home/tux/graphlab/scratch/competitors/bao
+local: $EVERYGRAPH_LIBRARY/r5-storage/2025-oconnor-bao-spec.md sha256:a805b8585bc331a98ca721a04ceb709db912807d2efaddfa2709f3f30da85288 (copy of docs/spec.md); clone $EVERYGRAPH_SCRATCH/competitors/bao
 code: https://github.com/oconnor663/bao @ 3466bb34287f10f746d29d899d92429b81cf4302 (CC0-1.0 OR Apache-2.0), crate bao 0.13.1
 read: code
 read_parts: [docs/spec.md 1-310 (all), README.md 1-157 (all), Cargo.toml, src/decode.rs grep for CHUNK_SIZE/PARENT_SIZE]
@@ -933,8 +933,8 @@ doi: 10.1137/1.9781611978957.1
 arxiv: 2504.17918
 record: crossref:10.1137/1.9781611978957.1 (arXiv API and Semantic Scholar returned 429 on 2026-11-30)
 fulltext: https://arxiv.org/abs/2504.17918 (v6, 22 Oct 2025; extended version with §6–7, longer than the 14-page ALENEX paper)
-local: /home/tux/graphlab/papers/ingest-query/2025-beling-phast.pdf sha256:a983677c992afe14ce2dcc3f1ee8d19408cd1c31cbbb333b99fd0e0be6f11dd5
-code: https://github.com/beling/bsuccinct-rs @ eea2cc91088011f7bc33a0dc7662d8a66917d09d (2026-11-26), crate `ph` 0.11.0 (MIT OR Apache-2.0); shallow clone /home/tux/graphlab/scratch/competitors/bsuccinct-rs
+local: $EVERYGRAPH_LIBRARY/ingest-query/2025-beling-phast.pdf sha256:a983677c992afe14ce2dcc3f1ee8d19408cd1c31cbbb333b99fd0e0be6f11dd5
+code: https://github.com/beling/bsuccinct-rs @ eea2cc91088011f7bc33a0dc7662d8a66917d09d (2026-11-26), crate `ph` 0.11.0 (MIT OR Apache-2.0); shallow clone $EVERYGRAPH_SCRATCH/competitors/bsuccinct-rs
 read: full
 read_parts: [abstract, §1–8, Tables 3.1, 5.1–5.5, Figs. 3.1–3.3, 4.1, 5.1–5.7 (plots as text), reference list; code ph/Cargo.toml, ph/src/phast/builder.rs:19–60, 246–300, function2.rs:130–170, 424–447]
 retrieved: 2026-11-30
@@ -1040,7 +1040,7 @@ doi: 10.1145/3799682.3840116
 arxiv: 2610.37176
 record: crossref:10.1145/3799682.3840116; arxiv:2610.37176 (v2, journal_ref CIKM '26)
 fulltext: https://arxiv.org/abs/2610.37176 (v2, 2 Nov 2026; CC BY 4.0)
-local: /home/tux/graphlab/sota-2026-11-26/papers/compression/2026-annindex-compression.pdf sha256:7647d6e04d8592b6b1c36d04ed15c40c6fddbe31d48b498587d64fa36874f79b
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/compression/2026-annindex-compression.pdf sha256:7647d6e04d8592b6b1c36d04ed15c40c6fddbe31d48b498587d64fa36874f79b
 code: promised in kANNolo (Rust); not released at the time of reading
 read: full
 read_parts: [§1–5, Tables 1–2, Fig. 1–5 captions and text]
@@ -1109,7 +1109,7 @@ venue: arXiv preprint (v2, 27 Apr 2019; 54 pages)
 arxiv: 1806.01799
 record: openalex:W2805674303; arxiv:1806.01799 (no published version found)
 fulltext: https://arxiv.org/abs/1806.01799
-local: /home/tux/graphlab/papers/storage/2018-besta-compressionsurvey.pdf sha256:44a79b057a34a15e87aecab9b824a5d4baa2cfcfd8ac99921d6d0072d9c489d0
+local: $EVERYGRAPH_LIBRARY/storage/2018-besta-compressionsurvey.pdf sha256:44a79b057a34a15e87aecab9b824a5d4baa2cfcfd8ac99921d6d0072d9c489d0
 read: full
 read_parts: [§1–11, Fig. 1–6, Tables 1–4; reference list skimmed for leads only]
 retrieved: 2026-11-30
@@ -1211,7 +1211,7 @@ doi: 10.1145/3243176.3243198
 arxiv: 2010.15879
 record: crossref:10.1145/3243176.3243198; arxiv:2010.15879 (journal_ref PACT'18)
 fulltext: https://arxiv.org/abs/2010.15879 (v1, full version)
-local: /home/tux/graphlab/papers/storage/2018-besta-loggraph.pdf sha256:bc008791ac991c3073b4062fae48f05b82b46af995d9dcdc40497477a5529408
+local: $EVERYGRAPH_LIBRARY/storage/2018-besta-loggraph.pdf sha256:bc008791ac991c3073b4062fae48f05b82b46af995d9dcdc40497477a5529408
 code: http://spcl.inf.ethz.ch/Research/Performance/LogGraph (not fetched)
 read: partial
 read_parts: [abstract, §1, §2 (Table 1), §3.1–3.8 incl. Listings 1–2, §4.1–4.5, §5.1–5.3.1, §5.6, §6, §7.1–7.6 text and key-insight paragraphs, §8.1–8.3 opening; figures 6–15 not read value by value; Appendix §10 not read]
@@ -1284,7 +1284,7 @@ venue: WWW 2004, pp. 595–602
 doi: 10.1145/988672.988752
 record: openalex:W1994727615; crossref:10.1145/988672.988752
 fulltext: https://vigna.di.unimi.it/ftp/papers/WebGraphI.pdf
-local: /home/tux/graphlab/papers/storage/2004-boldi-webgraph.pdf sha256:919c0ac0313924f112668bc971e303924ce1b5a970120dfc55b67d5a2fced5b4
+local: $EVERYGRAPH_LIBRARY/storage/2004-boldi-webgraph.pdf sha256:919c0ac0313924f112668bc971e303924ce1b5a970120dfc55b67d5a2fced5b4
 code: https://github.com/vigna/webgraph-rs @ e143cbc8f08e7f2e2fa3d604544e159c2bb674f9 (Apache-2.0 OR MIT) — current Rust heir, read for flags only
 read: full
 read_parts: [§1–8, Tables 1–8, Fig. 1–2]
@@ -1374,7 +1374,7 @@ doi: 10.1145/1963405.1963488
 arxiv: 1011.5425
 record: crossref:10.1145/1963405.1963488
 fulltext: https://arxiv.org/abs/1011.5425 (v2, 14 Oct 2011)
-local: /home/tux/graphlab/papers/storage/2011-boldi-llp.pdf sha256:d22dc46362d7c94320abddeab399515d3c9e152b5ae735132364565c697f55dd
+local: $EVERYGRAPH_LIBRARY/storage/2011-boldi-llp.pdf sha256:d22dc46362d7c94320abddeab399515d3c9e152b5ae735132364565c697f55dd
 code: LAW WebGraph (Java, GPL, per §3); Rust port in webgraph-rs (see webgraph-rs-2026), used by m1-09 through webgraph-cli 0.5.0
 read: full
 read_parts: [§1–9, Algorithm 1, Tables 1–8, Fig. 2 caption, footnotes 7, 20–23]
@@ -1463,7 +1463,7 @@ venue: SPIRE 2009 (LNCS 5721)
 doi: 10.1007/978-3-642-03784-9_3
 record: openalex:W1582690601; crossref:10.1007/978-3-642-03784-9_3
 fulltext: https://users.dcc.uchile.cl/~gnavarro/ps/spire09.1.pdf
-local: /home/tux/graphlab/papers/storage/2009-brisaboa-k2trees.pdf sha256:85509b573d96875bd7dc0a4a4f36b81df49e98840e8268a91cac9d6ecc5cd2db (text: /home/tux/graphlab/papers/storage/txt/2009-brisaboa-k2trees.txt)
+local: $EVERYGRAPH_LIBRARY/storage/2009-brisaboa-k2trees.pdf sha256:85509b573d96875bd7dc0a4a4f36b81df49e98840e8268a91cac9d6ecc5cd2db (text: $EVERYGRAPH_LIBRARY/storage/txt/2009-brisaboa-k2trees.txt)
 read: full
 read_parts: [§1–7, Fig. 1–3 incl. Tables 3(a), 3(b), 3(f)]
 retrieved: 2026-12-01
@@ -1538,7 +1538,7 @@ venue: arXiv preprint; journal extension of Carmona, Manzini, "Depth First Repre
 arxiv: 2607.28136
 record: openalex:W7171956788; arxiv:2607.28136
 fulltext: https://arxiv.org/abs/2607.28136
-local: /home/tux/graphlab/papers/storage/2026-carmona-k2treedfs.pdf sha256:c50efabde3b77b3ace8f5c9c5237f0d2f160d7098bd445f8714d4ac05e6685b0 (text: /home/tux/graphlab/papers/storage/txt/2026-carmona-k2treedfs.txt)
+local: $EVERYGRAPH_LIBRARY/storage/2026-carmona-k2treedfs.pdf sha256:c50efabde3b77b3ace8f5c9c5237f0d2f160d7098bd445f8714d4ac05e6685b0 (text: $EVERYGRAPH_LIBRARY/storage/txt/2026-carmona-k2treedfs.txt)
 code: https://github.com/acubeLab/k2tree (EDF-1, CEDF), https://github.com/Yhatoh/k2tree (BP, CBP), https://github.com/Yhatoh/dfs-kdtree, https://github.com/Yhatoh/rpq-matrix (not cloned; licences not checked)
 read: full
 read_parts: [§1–7, Lemmas 1–7 (statements), Tables 1–8 in full, Tables 9–18 (text and headers), Figs. 1, 6, 7]
@@ -1615,7 +1615,7 @@ doi: 10.1002/spe.2325
 arxiv: 1402.6407
 record: openalex:W2145195191; crossref:10.1002/spe.2325
 fulltext: https://arxiv.org/abs/1402.6407 (v10, 15 Mar 2016)
-local: /home/tux/graphlab/papers/r5-storage/2016-chambi-roaring.pdf sha256:9a30e699d91678a458fb399e9e91dde5b2b30cb2d5e86cf6d86ed89a95d83ee5
+local: $EVERYGRAPH_LIBRARY/r5-storage/2016-chambi-roaring.pdf sha256:9a30e699d91678a458fb399e9e91dde5b2b30cb2d5e86cf6d86ed89a95d83ee5
 code: https://github.com/RoaringBitmap/RoaringBitmap (Java, Apache-2.0; not cloned)
 read: full
 read_parts: [§1–6, Alg. 1–4, Fig. 1–2, Tables I–II]
@@ -1677,7 +1677,7 @@ venue: IEEE TPDS 37(12):2793–2809
 doi: 10.1109/TPDS.2026.3743036
 record: crossref:10.1109/TPDS.2026.3743036
 fulltext: owner download (IEEE Xplore, Sapienza licence), 2026-11-30
-local: /home/tux/graphlab/papers/r5-storage/2026-chavan-parrcp.pdf sha256:404eebd136b80523365ae5c6c983045ae090309293ce1ecd51c77a551c7b999b
+local: $EVERYGRAPH_LIBRARY/r5-storage/2026-chavan-parrcp.pdf sha256:404eebd136b80523365ae5c6c983045ae090309293ce1ecd51c77a551c7b999b
 code: https://github.com/aksharc2/parallelRandomCPGC (not cloned)
 read: full
 read_parts: [§I–VII, Algs. 1–2, Table I, Figs. 3–13 text]
@@ -1735,8 +1735,8 @@ venue: IEEE TPDS 33(5):1231–1245; PPoPP 2021 poster pp. 472–473
 doi: 10.1109/TPDS.2021.3105323 ; 10.1145/3437801.3441606 (PPoPP 2021 poster)
 record: openalex:W3194406605; crossref:10.1109/TPDS.2021.3105323; crossref:10.1145/3437801.3441606 (poster)
 fulltext: owner download of the TPDS paper (IEEE Xplore, Sapienza licence), 2026-11-30; poster not read
-local: /home/tux/graphlab/papers/r5-storage/2022-chen-corder.pdf sha256:536374368907b0c041023973034db1477fef3d318342186a8b842e528722c7f5
-code: https://github.com/yuang-chen/Corder-TPDS-21 @ c8f712d86d89fcb368efae0431c152d791e60ea4 (no licence file: all rights reserved, read only); clone /home/tux/graphlab/scratch/competitors/Corder-TPDS-21
+local: $EVERYGRAPH_LIBRARY/r5-storage/2022-chen-corder.pdf sha256:536374368907b0c041023973034db1477fef3d318342186a8b842e528722c7f5
+code: https://github.com/yuang-chen/Corder-TPDS-21 @ c8f712d86d89fcb368efae0431c152d791e60ea4 (no licence file: all rights reserved, read only); clone $EVERYGRAPH_SCRATCH/competitors/Corder-TPDS-21
 read: full
 read_parts: [TPDS §1–5, Eqs. 1–4, Tables 1–8, Figs. 6–11 text; code: README.md, main.cpp, global.hpp, order.hpp 47–60, 220–330 (Corder, fastCorder)]
 retrieved: 2026-12-01
@@ -1806,8 +1806,8 @@ venue: SIGMOD 2023 (Proc. ACM Manag. Data 1(1), Article 4)
 doi: 10.1145/3588684
 record: openalex:W4380433106; crossref:10.1145/3588684
 fulltext: https://people.iiis.tsinghua.edu.cn/~huanchen/publications/compressGraph-sigmod23.pdf (co-author Huanchen Zhang's page; publisher version)
-local: /home/tux/graphlab/papers/r5-storage/2023-chen-compressgraph.pdf sha256:9093095aa77d2a1593deb029f23f31c1566508dcedfd8615e880924753d077e6 (text: /home/tux/graphlab/papers/r5-storage/txt/2023-chen-compressgraph.txt)
-code: https://github.com/ZhengChenCS/CompressGraph @ 70a8b761842f2d6999fc7cce98aeb6d75e24ff0e (MIT); clone at /home/tux/graphlab/scratch/competitors/compressgraph
+local: $EVERYGRAPH_LIBRARY/r5-storage/2023-chen-compressgraph.pdf sha256:9093095aa77d2a1593deb029f23f31c1566508dcedfd8615e880924753d077e6 (text: $EVERYGRAPH_LIBRARY/r5-storage/txt/2023-chen-compressgraph.txt)
+code: https://github.com/ZhengChenCS/CompressGraph @ 70a8b761842f2d6999fc7cce98aeb6d75e24ff0e (MIT); clone at $EVERYGRAPH_SCRATCH/competitors/compressgraph
 read: full
 read_parts: [§1–8 text, Table 1, Listing 1, Alg. 1, Figs. 13–15 text (Figs. 11–12 bars not read value by value), README.md, docs/batch-compression.md, src/compress.cpp (head), src/apps_ligra/{pagerank,bfs,sssp,triangle}.cpp]
 retrieved: 2026-12-01
@@ -1908,8 +1908,8 @@ venue: IPDPS 2026 (pp. 1037–1049)
 doi: 10.1109/IPDPS65963.2026.00088
 record: openalex:W7166723191; crossref:10.1109/IPDPS65963.2026.00088
 fulltext: owner download (IEEE Xplore, Sapienza licence), 2026-11-30
-local: /home/tux/graphlab/papers/r5-storage/2026-chen-rebo.pdf sha256:b33bfe221939d0a6d664c6ba48382fb83f07f7c90191c37e4fe251f60d6879ef
-code: https://github.com/yuang-chen/Rebo-IPDPS26 @ 2103a47194a44ce145ecc3f81e3a627d79641616 (2024-12-23; no licence file: read only); clone /home/tux/graphlab/scratch/competitors/Rebo-IPDPS26
+local: $EVERYGRAPH_LIBRARY/r5-storage/2026-chen-rebo.pdf sha256:b33bfe221939d0a6d664c6ba48382fb83f07f7c90191c37e4fe251f60d6879ef
+code: https://github.com/yuang-chen/Rebo-IPDPS26 @ 2103a47194a44ce145ecc3f81e3a627d79641616 (2024-12-23; no licence file: read only); clone $EVERYGRAPH_SCRATCH/competitors/Rebo-IPDPS26
 read: full
 read_parts: [§I–VII, Algs. 1–4, Tables I–IV, Figs. 1–8 text, artifact appendix; code: README.md, rebo/reorder.hpp 1–208, rebo/divide.hpp 1–60, app/mix.cpp]
 retrieved: 2026-12-01
@@ -1980,7 +1980,7 @@ doi: 10.1145/2939672.2939862
 arxiv: 1602.08820
 record: crossref:10.1145/2939672.2939862; arxiv:1602.08820
 fulltext: https://arxiv.org/abs/1602.08820 (v1, 29 Feb 2016; the copy read is the arXiv preprint, not the ACM version)
-local: /home/tux/graphlab/papers/storage/2016-dhulipala-bp.pdf sha256:efc916be9497b285cd448c2171859c31d2ee1e9e892517b0a3cfcb6efb1c4460 (txt: /home/tux/graphlab/papers/storage/txt/2016-dhulipala-bp.txt)
+local: $EVERYGRAPH_LIBRARY/storage/2016-dhulipala-bp.pdf sha256:efc916be9497b285cd448c2171859c31d2ee1e9e892517b0a3cfcb6efb1c4460 (txt: $EVERYGRAPH_LIBRARY/storage/txt/2016-dhulipala-bp.txt)
 code: none released ("corporate restrictions", §5.1). Open reimplementations: pisa-engine/ecir19-bisection (C++), jmmackenzie/enhanced-graph-bisection (Rust, rgbisect, MIT); see mackenzie-2019-bpreproducibility, mackenzie-2022-bptradeoffs
 read: full
 read_parts: [§1–6, Algorithms 1–2, Theorems 1–2, Tables 1–3, Figs. 3–8]
@@ -2077,7 +2077,7 @@ doi: 10.1145/3210377.3210414
 arxiv: 1805.05208
 record: crossref:10.1145/3210377.3210414; arxiv:1805.05208
 fulltext: https://arxiv.org/abs/1805.05208 (v4)
-local: /home/tux/graphlab/papers/storage/2018-dhulipala-gbbs.pdf sha256:5c3d105f85bf8ce9d1b574455aa7034b7636aa8cfe542610a3fc35e7fe7cb8ea
+local: $EVERYGRAPH_LIBRARY/storage/2018-dhulipala-gbbs.pdf sha256:5c3d105f85bf8ce9d1b574455aa7034b7636aa8cfe542610a3fc35e7fe7cb8ea
 code: https://github.com/ParAlgo/gbbs @ dbd1dcad582c0a316c5ba0d5524319d596dd82da (2026-10-11, MIT)
 read: partial
 read_parts: [abstract, §1 (compression paragraph), §6 intro, §6.4 primitives on compressed graphs, §7.1 setup and Table 2, compressed-format sentences in §5 (MSF, matching); code gbbs/macros.h:83, gbbs/encodings/byte_pd_amortized.h:180-215]
@@ -2145,7 +2145,7 @@ doi: 10.1145/3314221.3314598
 arxiv: 1904.08380
 record: crossref:10.1145/3314221.3314598
 fulltext: https://arxiv.org/abs/1904.08380 (full version v1)
-local: /home/tux/graphlab/papers/storage/2019-dhulipala-aspen.pdf sha256:bc0454b9ca55954b587c8dfbf3d9374edea2c11e34f9c1e95ccd49b863774d2b
+local: $EVERYGRAPH_LIBRARY/storage/2019-dhulipala-aspen.pdf sha256:bc0454b9ca55954b587c8dfbf3d9374edea2c11e34f9c1e95ccd49b863774d2b
 code: https://github.com/ldhulipala/aspen (not read)
 read: full
 read_parts: [§1–9, Tables 1–15, Figs. 1–5, App. 10.4–10.5; App. 10.1–10.3 proofs skimmed]
@@ -2224,7 +2224,7 @@ doi: 10.1145/3519939.3523733
 arxiv: 2204.06077
 record: crossref:10.1145/3519939.3523733
 fulltext: https://arxiv.org/abs/2204.06077 (v1)
-local: /home/tux/graphlab/papers/storage/2022-dhulipala-cpam.pdf sha256:6f469e90b12c8986b86c4fe70b2ec54688bb925c4cf832784e700a613fff6820
+local: $EVERYGRAPH_LIBRARY/storage/2022-dhulipala-cpam.pdf sha256:6f469e90b12c8986b86c4fe70b2ec54688bb925c4cf832784e700a613fff6820
 code: https://github.com/ParAlg/CPAM (not read)
 read: full
 read_parts: [§1–11, Tables 1–5, Figs. 1–15; §6 proofs skimmed; Fig. 11 bar labels read from pdftotext -raw of p. 16]
@@ -2298,7 +2298,7 @@ doi: 10.1145/3558481.3591071
 arxiv: 2304.10078
 record: crossref:10.1145/3558481.3591071
 fulltext: https://arxiv.org/abs/2304.10078 (v1, 20 Apr 2023; the text read)
-local: /home/tux/graphlab/papers/ingest-query/2023-dong-semisort.pdf sha256:8ac17c5f22d76ff0a233d9fa942a2ab326fd176aa2e86210b87dca8b7d723e2f
+local: $EVERYGRAPH_LIBRARY/ingest-query/2023-dong-semisort.pdf sha256:8ac17c5f22d76ff0a233d9fa942a2ab326fd176aa2e86210b87dca8b7d723e2f
 code: https://github.com/ucrparlay/Parallel-Semisort (MIT, licence from the GitHub API; C++/ParlayLib; not cloned)
 read: full
 read_parts: [§1–6, Algorithm 1, Tables 1–5, Figs. 1–4, appendix figure captions (Figs. 7–27)]
@@ -2380,7 +2380,7 @@ doi: 10.1145/3627535.3638483
 arxiv: 2401.00710
 record: crossref:10.1145/3627535.3638483
 fulltext: https://arxiv.org/abs/2401.00710 (v1, 1 Jan 2024, with appendices A–C; the text read)
-local: /home/tux/graphlab/papers/ingest-query/2024-dong-integersort.pdf sha256:f41fb5d25b5bf1288557eb218efe54972b4c428b368ea0ba06839f027bc1078d
+local: $EVERYGRAPH_LIBRARY/ingest-query/2024-dong-integersort.pdf sha256:f41fb5d25b5bf1288557eb218efe54972b4c428b368ea0ba06839f027bc1078d
 code: https://github.com/ucrparlay/DovetailSort (MIT, licence from the GitHub API; C++/ParlayLib; not cloned)
 read: full
 read_parts: [§1–7, Algorithms 1–3, Tables 1–4, Figs. 1–4, App. A (determinacy), App. B (counting sort), App. C (scalability text; Figs. 5–36 by caption only)]
@@ -2469,7 +2469,7 @@ venue: arXiv preprint (cs.DC), v2 21 Jun 2023; no journal reference in the arXiv
 arxiv: 2306.10410
 record: arxiv:2306.10410v2
 fulltext: https://arxiv.org/abs/2306.10410v2
-local: /home/tux/graphlab/papers/storage/2023-drescher-boba.pdf sha256:dbc7e5f4b93a7343a23a954ca291ef70bf9ae712ca4a81464127fc1d344a7d89
+local: $EVERYGRAPH_LIBRARY/storage/2023-drescher-boba.pdf sha256:dbc7e5f4b93a7343a23a954ca291ef70bf9ae712ca4a81464127fc1d344a7d89
 code: not read (the paper says "Our code is" available; link cut in the text copy)
 read: full
 read_parts: [§1–7, Algorithms 2–3, Proposition 10, Corollary 9, Table 1, Figs. 1–7 captions and text, "Summary of results"]
@@ -2557,7 +2557,7 @@ venue: arXiv preprint (cs.SI), v3 of 23 Nov 2026
 arxiv: 2605.21510
 record: arxiv:2605.21510 (no journal_ref, no DOI)
 fulltext: https://arxiv.org/abs/2605.21510 (v3)
-local: /home/tux/graphlab/sota-2026-11-26/papers/compression/2026-dubuisson-v2.pdf sha256:0f841f6f9211b8a9c97177cc0841731ea19b4112f7c3e0fdfefbec66bcb65804 (the file is named v2 but its stamp reads arXiv:2605.21510v3, 23 Nov 2026); v1 at /home/tux/graphlab/papers/storage/2026-dubuisson-copypredict.pdf not compared
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/compression/2026-dubuisson-v2.pdf sha256:0f841f6f9211b8a9c97177cc0841731ea19b4112f7c3e0fdfefbec66bcb65804 (the file is named v2 but its stamp reads arXiv:2605.21510v3, 23 Nov 2026); v1 at $EVERYGRAPH_LIBRARY/storage/2026-dubuisson-copypredict.pdf not compared
 code: https://github.com/jimbotonic/Adjacently.jl @ ef2432e2f99eb18913c1aa04f0fc5dd9d00593e4 (Julia; cited in ref [9]; not cloned, licence not checked)
 read: partial
 read_parts: [abstract, §1, §2, §3 (CG streams, Table 2, worked example; CS summary), §4 candidate generators (Table 3, first part), §5.1 accounting and baselines, §5.2–5.5 (Tables 7–11 text), §6 conclusion paragraphs; appendices not read]
@@ -2624,7 +2624,7 @@ venue: PVLDB 19(11), pp. 3579–3591
 doi: 10.14778/3836663.3836710
 record: crossref:10.14778/3836663.3836710
 fulltext: https://www.vldb.org/pvldb/vol19/p3579-ellmann.pdf
-local: /home/tux/graphlab/papers/ingest-query/2026-ellmann-csveee.pdf sha256:8e409efbc11fdd7e1509fdf2a3d26efa5d15a43afba9cada5bb4a05935b32161
+local: $EVERYGRAPH_LIBRARY/ingest-query/2026-ellmann-csveee.pdf sha256:8e409efbc11fdd7e1509fdf2a3d26efa5d15a43afba9cada5bb4a05935b32161
 code: https://github.com/ackxolotl/csveee @ 02f19322dabf70b412b53721e1f834a50d66b85a (2026-11-18, MIT OR Apache-2.0; crates.io csveee 0.2.1); artifact https://github.com/ackxolotl/csveee-evaluation @ 09dcd0aa5631d9ec631acf5b336a7c97ff62c413 (2026-07-23, no licence file; vendored csveee 0.1.0)
 read: full
 read_parts: [§1–7, Tables 1–3, Figs. 1–12, refs; crate src/scheduler/merge.rs:24-123, src/error.rs:1-80, Cargo.toml, CHANGELOG.md, README.md; artifact vendor/csveee/src/parser/mod.rs:345-397, src/lib.rs:1-4,42-49, Cargo.toml, rust-toolchain.toml, benchmarks/processing/src/main.rs:60-150]
@@ -2753,7 +2753,7 @@ doi: 10.1109/IISWC47752.2019.9041948
 arxiv: 2001.08448
 record: crossref:10.1109/iiswc47752.2019.9041948; arxiv:2001.08448
 fulltext: https://arxiv.org/abs/2001.08448 (v2)
-local: /home/tux/graphlab/papers/storage/2020-faldu-dbg.pdf sha256:477bec16895d8297fff7d36e6ed1b957e24025580105fe360a2ac673fc66f709
+local: $EVERYGRAPH_LIBRARY/storage/2020-faldu-dbg.pdf sha256:477bec16895d8297fff7d36e6ed1b957e24025580105fe360a2ac673fc66f709
 code: https://github.com/faldupriyank/dbg @ 3737683c0a0bcff6469a4691c16f51425a6bbfd3 (Apache-2.0, LICENSE on raw.githubusercontent; repo also carries Ligra, GAP and Balaji et al. code under their own licences); read ligra/dbg.h only (fetched, not cloned)
 read: full
 read_parts: [§I–VII, Listing 1, Tables I–XII, Figs. 3–11; code ligra/dbg.h:313–375 (generateDBGMapping)]
@@ -2839,8 +2839,8 @@ venue: CIDR 2023
 doi: none (CIDR proceedings have no DOI)
 record: none — Semantic Scholar returned 429 on three tries; Crossref has no CIDR record. Bibliographic data from the paper's title page (CC BY 4.0)
 fulltext: https://www.cidrdb.org/cidr2023/papers/p48-jin.pdf (CIDR open proceedings)
-local: /home/tux/graphlab/papers/ingest-query/2023-jin-kuzu.pdf sha256:01dc584f203c4a183431beab17d956ee5fcefabd2b834f0b90e505a4d0c1a1b6
-code: https://github.com/LadybugDB/ladybug @ ea5848c65e85c5fc5c746154dafdfec2945fc266 (MIT; Kùzu fork, clone at /home/tux/graphlab/scratch/competitors/ladybug)
+local: $EVERYGRAPH_LIBRARY/ingest-query/2023-jin-kuzu.pdf sha256:01dc584f203c4a183431beab17d956ee5fcefabd2b834f0b90e505a4d0c1a1b6
+code: https://github.com/LadybugDB/ladybug @ ea5848c65e85c5fc5c746154dafdfec2945fc266 (MIT; Kùzu fork, clone at $EVERYGRAPH_SCRATCH/competitors/ladybug)
 read: full (paper); code partial
 read_parts: [§1–6, Tables 1–3, Figs. 1–6; code: CMakeLists.txt:181-185, cmake/templates/system_config.h.in:46-58, src/include/common/constants.h:80-81, src/include/storage/table/csr_node_group.h:85-135, src/include/storage/compression/compression.h:115-121]
 retrieved: 2026-11-30
@@ -2912,7 +2912,7 @@ venue: Proc. ACM Manag. Data 4(1) (SIGMOD 2026), article 32, 27 pages
 doi: 10.1145/3786646
 record: crossref:10.1145/3786646
 fulltext: owner download (ACM, CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r5-storage/2026-feng-ruleupdate.pdf sha256:361768de7dc9610a406d373465e638c6babc101d5f3a1ce6a7dcd40170e9b899
+local: $EVERYGRAPH_LIBRARY/r5-storage/2026-feng-ruleupdate.pdf sha256:361768de7dc9610a406d373465e638c6babc101d5f3a1ce6a7dcd40170e9b899
 code: none found in the paper
 read: full
 read_parts: [§1–7, Axioms 1–3, Theorems 1–2, Alg. 1, Tables 1–6, Figs. 3, 8–13 text]
@@ -2973,7 +2973,7 @@ venue: Companion Proceedings of the ACM Web Conference 2024 (WWW '24 Companion),
 doi: 10.1145/3589335.3651581
 record: crossref:10.1145/3589335.3651581
 fulltext: local copy (open author version)
-local: /home/tux/graphlab/papers/storage/2024-fontana-webgraphrs.pdf sha256:4750350a9acecbed868d5be8e1e1b4389d0dbcfa7d897aed5ee8c048b693986f
+local: $EVERYGRAPH_LIBRARY/storage/2024-fontana-webgraphrs.pdf sha256:4750350a9acecbed868d5be8e1e1b4389d0dbcfa7d897aed5ee8c048b693986f
 code: https://github.com/vigna/webgraph-rs (code read in webgraph-rs-2026 @ e143cbc8, Apache-2.0 OR MIT)
 read: full
 read_parts: [§1–7, Tables 1–2]
@@ -3036,7 +3036,7 @@ venue: PVLDB 15(6):1173-1186
 doi: 10.14778/3514061.3514065
 record: crossref:10.14778/3514061.3514065
 fulltext: https://www.vldb.org/pvldb/vol15/p1173-fuchs.pdf
-local: /home/tux/graphlab/papers/dynamic/2022-fuchs-sortledton.pdf sha256:b4cf3b014be787cbee34ce34de99c20fcf902ca2e95869df51d2e375766f755d
+local: $EVERYGRAPH_LIBRARY/dynamic/2022-fuchs-sortledton.pdf sha256:b4cf3b014be787cbee34ce34de99c20fcf902ca2e95869df51d2e375766f755d
 code: https://github.com/PerFuchs/gfe_driver (not cloned)
 read: full
 read_parts: [pp. 1173-1184: §§1-9, Tables 1-2, Figs. 4, 6-14 (text and captions)]
@@ -3112,7 +3112,7 @@ venue: 2021 IEEE International Parallel and Distributed Processing Symposium Wor
 doi: 10.1109/IPDPSW52791.2021.00050
 record: crossref:10.1109/IPDPSW52791.2021.00050
 fulltext: copy already in the archive (IEEE Xplore print, 4 pages); open copy listed in docs/research/sota-ingest-query.md (graphanalysis.org/GrAPL2021)
-local: /home/tux/graphlab/papers/ingest-query/2021-gabert-pigo.pdf sha256:700975ff09ff08b1ed17066088e14dba2867febdab9d00a21510dbeaaba59b27
+local: $EVERYGRAPH_LIBRARY/ingest-query/2021-gabert-pigo.pdf sha256:700975ff09ff08b1ed17066088e14dba2867febdab9d00a21510dbeaaba59b27
 code: https://github.com/GT-TDAlab/PIGO @ 1662bcf0ce5c9460700fa3b370cce046022fd972 (BSD-3-Clause; commit dated 2026-09-23, unreleased after v0.6 of 2022-03-24, so not the code of the paper)
 read: full
 read_parts: [§I–IV, Algorithm 1, Figs. 1–9 (Figs. 1, 7, 8, 9 read from page renders at 150–600 dpi), include/pigo/impl/csr.impl.hpp:45–250 and 531–620, coo.impl.hpp:403–500, pigo.impl.hpp:40–75, CHANGELOG.md]
@@ -3226,7 +3226,7 @@ venue: PVLDB 18(11):4255–4268
 doi: 10.14778/3749646.3749691
 record: openalex:W4413978139; crossref:10.14778/3749646.3749691
 fulltext: https://www.vldb.org/pvldb/vol18/p4255-gan.pdf (CC BY-NC-ND 4.0)
-local: /home/tux/graphlab/papers/r5-storage/2025-gan-graphcsr.pdf sha256:eed07221c0bbc6d252b6058372ccc8c10806b2cefa616c50e6be3b9c229c96bc
+local: $EVERYGRAPH_LIBRARY/r5-storage/2025-gan-graphcsr.pdf sha256:eed07221c0bbc6d252b6058372ccc8c10806b2cefa616c50e6be3b9c229c96bc
 code: https://anonymous.4open.science/r/GraphCSR-450E (not fetched)
 read: partial
 read_parts: [abstract, §1, §3.1–3.3 with Algorithms 2–3, Table 1, §5.1 text, §5.5–5.6, §6]
@@ -3285,7 +3285,7 @@ venue: SIGMOD 2019, pp. 883–899
 doi: 10.1145/3299869.3319898
 record: crossref:10.1145/3299869.3319898
 fulltext: https://www.microsoft.com/en-us/research/uploads/prod/2019/04/chunker-sigmod19.pdf
-local: /home/tux/graphlab/papers/ingest-query/2019-ge-speculativecsv.pdf sha256:5a0f37d3b54c439029c411bc61183dfdada62191095d94fa355d5434188fc5ef
+local: $EVERYGRAPH_LIBRARY/ingest-query/2019-ge-speculativecsv.pdf sha256:5a0f37d3b54c439029c411bc61183dfdada62191095d94fa355d5434188fc5ef
 code: none public (Spark 2.2.2 modification, Mison CSV parser in C++ via JNI)
 read: full
 read_parts: [§1–8, Figs. 1–15, Algorithm 1; appendices A–B referenced but not read in detail]
@@ -3365,7 +3365,7 @@ venue: Proceedings of the VLDB Endowment 18(11), 4017-4031
 doi: 10.14778/3749646.3749672
 record: crossref:10.14778/3749646.3749672
 fulltext: https://www.vldb.org/pvldb/ (PVLDB open access; local copy read)
-local: /home/tux/graphlab/papers/ingest-query/2025-gienieczko-anyblox.pdf sha256:f478a12bc150622f4211a1f1cf17dd4baf7fa7b3c326401bbcad50c601f16622
+local: $EVERYGRAPH_LIBRARY/ingest-query/2025-gienieczko-anyblox.pdf sha256:f478a12bc150622f4211a1f1cf17dd4baf7fa7b3c326401bbcad50c601f16622
 code: https://github.com/AnyBlox/vldb-2025 (artifact; not cloned)
 read: full
 read_parts: [§1-6 (pp. 4017-4027), Tables 1-2, Figs 1-9 captions and text, multithread table in §5.3; reference list skimmed]
@@ -3467,7 +3467,7 @@ year: 2026
 venue: software (GitHub)
 record: none (no paper found: arXiv API "all:GraphBrew" 0 hits; Crossref title query no match, 2026-11-30)
 fulltext: https://github.com/UVA-LavaLab/GraphBrew
-local: /home/tux/graphlab/sota-2026-11-26/papers/compression/code/GraphBrew
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/compression/code/GraphBrew
 code: https://github.com/UVA-LavaLab/GraphBrew @ f979a2089e430a7e81bed2df998b443fcfb92c6a (commit date 2026-09-01; BSD-3-Clause text with "Copyright (c) 2015, The Regents of the University of California", inherited from GAPBS)
 read: code
 read_parts: [README.md, LICENSE, wiki/Reordering-Algorithms.md, wiki/Benchmark-Suite.md (Amortization), wiki/FAQ.md, file list of bench/include/graphbrew/reorder/ (19 files, 27,877 lines), reorder_gorder.h header comment]
@@ -3546,7 +3546,7 @@ doi: 10.4230/LIPIcs.SEA.2025.21
 arxiv: 2502.15539
 record: datacite:10.4230/lipics.sea.2025.21; s2:075da9a0f00a0b1ac9928afe440f397551eec680 (DBLP conf/wea/Koerkamp25). Crossref has no record (404); arXiv API returned 429.
 fulltext: https://arxiv.org/abs/2502.15539 (v2, 27 May 2025, the SEA camera-ready with appendices)
-local: /home/tux/graphlab/papers/ingest-query/2025-grootkoerkamp-ptrhash.pdf sha256:aa9a1cad7b06187d09dce7d58fc87be8c8ab72ead3420085ea42debccfdd9001
+local: $EVERYGRAPH_LIBRARY/ingest-query/2025-grootkoerkamp-ptrhash.pdf sha256:aa9a1cad7b06187d09dce7d58fc87be8c8ab72ead3420085ea42debccfdd9001
 code: crates.io ptr_hash 2.1.5 (MIT), local registry ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ptr_hash-2.1.5 (upstream https://github.com/RagnarGrootKoerkamp/PtrHash)
 read: full
 read_parts: [abstract, §1–5, Tables 1–2, Figs. 1–7 (captions; plots as text), app. A (A.1–A.3), app. B (B.1), reference list; code src/build.rs:100–330, src/lib.rs:225–300, 379–389, 550–600, 640–680, Cargo.toml]
@@ -3677,7 +3677,7 @@ venue: SPAA 2015 (27th ACM Symposium on Parallelism in Algorithms and Architectu
 doi: 10.1145/2755573.2755597
 record: crossref:10.1145/2755573.2755597
 fulltext: https://www.cs.cmu.edu/~jshun/semisort.pdf (author copy)
-local: /home/tux/graphlab/papers/ingest-query/2015-gu-semisort.pdf sha256:abb2b1a43162b72ff545364474c7f3561503e16b272a202246c8dabdba5ea10e
+local: $EVERYGRAPH_LIBRARY/ingest-query/2015-gu-semisort.pdf sha256:abb2b1a43162b72ff545364474c7f3561503e16b272a202246c8dabdba5ea10e
 read: partial
 read_parts: [abstract, §1, Algorithm 1 outline, §5 setup lines]
 retrieved: 2026-11-30
@@ -3762,7 +3762,7 @@ year: 2026
 venue: software (GitHub, PyPI `icebug`)
 record: none (software)
 fulltext: https://github.com/Ladybug-Memory/icebug
-local: /home/tux/graphlab/scratch/competitors/icebug (clone made by r6-systems)
+local: $EVERYGRAPH_SCRATCH/competitors/icebug (clone made by r6-systems)
 code: https://github.com/Ladybug-Memory/icebug @ 3299989df9ec954285dffcfc90483fc2ce58bd0d, 2026-11-19 (MIT, License.txt)
 read: code
 read_parts: [README.md, docs/ICEBUG_DESIGN.md, include/networkit/graph/GraphR.hpp:30-120 and 295-330, networkit/cpp/graph/GraphR.cpp:1-75 and 140-175, networkit/graph.pyx:144-200 and 316-430]
@@ -3848,7 +3848,7 @@ year: 2026
 venue: software and format description (GitHub)
 record: none (software)
 fulltext: https://github.com/Ladybug-Memory/icebug-format
-local: /home/tux/graphlab/scratch/competitors/icebug-format; README copy in /home/tux/graphlab/sota-2026-11-26/papers/ingest-query/icebug/format-README.md
+local: $EVERYGRAPH_SCRATCH/competitors/icebug-format; README copy in $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ingest-query/icebug/format-README.md
 code: https://github.com/Ladybug-Memory/icebug-format @ be7ca65f5e12e84a0036fc5451f65fcb5599ed4d, 2026-08-22 (MIT)
 read: code
 read_parts: [README.md (format v1), icebug_format/_convert_datafusion.py:1-250 and 290-450, icebug_format/_convert_pyarrow.py:130-160 and 300-310, icebug_format/convert_parquet.py:210-220, icebug_format/cli.py:40-50, tests/test_memory.py]
@@ -3889,7 +3889,7 @@ count (below) shows what that costs.
 
 **Size of the icebug-disk `target` column, counted here** (sizes only, so machine load does
 not matter; script `parquet_count.py` and `zcount.sh` in
-`/home/tux/graphlab/scratch/r5-storage-work/`, input id order, the lab CSRs; each 1 MiB page
+`$EVERYGRAPH_SCRATCH/r5-storage-work/`, input id order, the lab CSRs; each 1 MiB page
 of PLAIN `u64` compressed alone with the zstd CLI): see the synthesis § "Interop sizes",
 which lists roadnet-ca, web-google and lj against codec 0.
 
@@ -3927,7 +3927,7 @@ doi: 10.1109/IPDPSW.2019.00042
 arxiv: 1905.07224
 record: openalex:W2945334833; crossref:10.1109/IPDPSW.2019.00042
 fulltext: https://arxiv.org/abs/1905.07224
-local: /home/tux/graphlab/papers/r5-storage/2019-kerbiriou-pugz.pdf sha256:693e96691913b87ce280106adecf41619111c045373eb2c7cfb65e5eba12bccd
+local: $EVERYGRAPH_LIBRARY/r5-storage/2019-kerbiriou-pugz.pdf sha256:693e96691913b87ce280106adecf41619111c045373eb2c7cfb65e5eba12bccd
 code: https://github.com/Piezoid/pugz (not cloned)
 read: partial
 read_parts: [abstract, §I, §VI-C (two-pass algorithm), §VII (setup, Tables I–II, Fig. 5)]
@@ -3976,7 +3976,7 @@ doi: 10.1145/3588195.3592992
 arxiv: 2308.08955
 record: openalex:W4385623118; crossref:10.1145/3588195.3592992
 fulltext: https://arxiv.org/abs/2308.08955
-local: /home/tux/graphlab/papers/ingest-query/2023-knespel-rapidgzip.pdf sha256:e2ba8d3f91b5b684e947562f656d38c79e3be810c9b9bc3ff42a8b1589061d45
+local: $EVERYGRAPH_LIBRARY/ingest-query/2023-knespel-rapidgzip.pdf sha256:e2ba8d3f91b5b684e947562f656d38c79e3be810c9b9bc3ff42a8b1589061d45
 code: https://github.com/mxmlnkn/rapidgzip @ 0c895cbe67a44436d785307a6125ef0eb6d2e3e4 (2026-11-08; MIT OR Apache-2.0, files LICENSE-MIT, LICENSE-APACHE)
 read: full
 read_parts: [§1–6, Tables 1–5, Figs. 1–12, README.md § "Scaling Benchmarks" (EPYC 7702, Ryzen 3900X tables)]
@@ -4053,7 +4053,7 @@ venue: IISWC 2021 (IEEE International Symposium on Workload Characterization), p
 doi: 10.1109/IISWC53511.2021.00020
 record: crossref:10.1109/iiswc53511.2021.00020
 fulltext: author copy (local PDF, "© 2021 IEEE. Personal use" preprint notice). The arXiv id 2111.12281 in the task brief resolves to another paper (Satav et al., arXiv API 2026-11-30); not used
-local: /home/tux/graphlab/papers/storage/2021-esfahani-localityanalysis.pdf sha256:7c76eab048eb518b17690cb642b2adf233d606df87ac8f23155bd189c38fb874
+local: $EVERYGRAPH_LIBRARY/storage/2021-esfahani-localityanalysis.pdf sha256:7c76eab048eb518b17690cb642b2adf233d606df87ac8f23155bd189c38fb874
 code: none read (Gorder commit 7ccdfe9 and Rabbit Order commit f67a79e used, §IV)
 read: full
 read_parts: [§I–X, Algorithm 1, Tables I–VII, Figs. 1–6]
@@ -4145,7 +4145,7 @@ doi: 10.1109/BigData66926.2025.11401782 (BigData 2025 short version, not read)
 arxiv: 2404.19735
 record: openalex:W4396821498; arxiv:2404.19735; crossref:10.1109/BigData66926.2025.11401782 (published short version)
 fulltext: https://arxiv.org/abs/2404.19735
-local: /home/tux/graphlab/papers/storage/2024-esfahani-paragrapher.pdf sha256:e54361a2780e12d12d398cb423d88a2ebe21d87605835325d2252ada21d70db2 (identical copy: papers/ingest-query/2024-koohiesfahani-paragrapher.pdf)
+local: $EVERYGRAPH_LIBRARY/storage/2024-esfahani-paragrapher.pdf sha256:e54361a2780e12d12d398cb423d88a2ebe21d87605835325d2252ada21d70db2 (identical copy: papers/ingest-query/2024-koohiesfahani-paragrapher.pdf)
 code: https://github.com/DIPSA-QUB/ParaGrapher (not cloned; licence not checked)
 read: full
 read_parts: [§1–8, Tables 1–3, Figs. 1, 4–10 (bar values only where printed in the text), Appendix A]
@@ -4220,7 +4220,7 @@ venue: arXiv preprint
 arxiv: 2507.00716
 record: openalex:W4416887889; arxiv:2507.00716 (no published version found)
 fulltext: https://arxiv.org/abs/2507.00716
-local: /home/tux/graphlab/papers/ingest-query/2025-koohiesfahani-paragrapher-accel.pdf sha256:04f7f4d3ccb49154329f4b13d98d73825ab4b46f26f6f287330d7e8ed2822592
+local: $EVERYGRAPH_LIBRARY/ingest-query/2025-koohiesfahani-paragrapher-accel.pdf sha256:04f7f4d3ccb49154329f4b13d98d73825ab4b46f26f6f287330d7e8ed2822592
 code: https://github.com/MohsenKoohi/WG2CompBin, https://github.com/MohsenKoohi/ParaGrapher (not cloned)
 read: full
 read_parts: [§I–VI, Table I, Figs. 1–4 (captions and text; bar values not extractable)]
@@ -4278,7 +4278,7 @@ venue: arXiv preprint
 arxiv: 2501.06872
 record: openalex:W6948437865; arxiv:2501.06872 (no published version found)
 fulltext: https://arxiv.org/abs/2501.06872
-local: /home/tux/graphlab/papers/storage/2025-esfahani-transposition.pdf sha256:1d020623f1ee1d910cf987cce8fed82481195ab45a1669a579732a02959f9fc3
+local: $EVERYGRAPH_LIBRARY/storage/2025-esfahani-transposition.pdf sha256:1d020623f1ee1d910cf987cce8fed82481195ab45a1669a579732a02959f9fc3
 code: https://github.com/DIPSA-QUB/LaganLighter (C, OpenMP; not cloned; licence not checked)
 read: full
 read_parts: [§I–VII, Algorithms 1–2, Eqs. 1–3, Tables I–IV, Figs. 2–14 (values only where in text)]
@@ -4367,7 +4367,7 @@ venue: Proceedings of the ACM on Management of Data 1(2), article 118 (SIGMOD 20
 doi: 10.1145/3589263
 record: crossref:10.1145/3589263
 fulltext: author's version (TUM), local copy below
-local: /home/tux/graphlab/papers/ingest-query/2023-kuschewski-btrblocks.pdf sha256:e3e8ae1911a776d83786bb511db1845fa7cbde4db604d01705d93e16cc9e65ac
+local: $EVERYGRAPH_LIBRARY/ingest-query/2023-kuschewski-btrblocks.pdf sha256:e3e8ae1911a776d83786bb511db1845fa7cbde4db604d01705d93e16cc9e65ac
 code: https://github.com/maxi-k/btrblocks @ c950c3c01c1fbf91007936b05781d431a29a60d3 (MIT; not cloned, licence file read)
 read: full
 read_parts: [§1–8 (body text), Table 1, Listings 1–3, Figs. 1–8, Tables 2–5; related work §7 skimmed]
@@ -4471,7 +4471,7 @@ year: 2026
 venue: software (GitHub)
 record: none (software)
 fulltext: https://github.com/LadybugDB/ladybug
-local: /home/tux/graphlab/scratch/competitors/ladybug (clone made by r6-systems)
+local: $EVERYGRAPH_SCRATCH/competitors/ladybug (clone made by r6-systems)
 code: https://github.com/LadybugDB/ladybug @ ea5848c65e85c5fc5c746154dafdfec2945fc266, 2026-11-29 (MIT)
 read: code
 read_parts: [docs/icebug-disk.md, src/storage/table/ice_disk_rel_table.cpp:1-230]
@@ -4531,7 +4531,7 @@ doi: 10.1007/s00778-019-00578-5
 arxiv: 1902.08318
 record: crossref:10.1007/s00778-019-00578-5
 fulltext: https://arxiv.org/abs/1902.08318 (v7, 23 Jul 2024)
-local: /home/tux/graphlab/papers/ingest-query/2019-langdale-simdjson.pdf sha256:504e85a963f5d8f23fddb0d8e04192cdedaf6540488866104e48e9f5ad0f7363
+local: $EVERYGRAPH_LIBRARY/ingest-query/2019-langdale-simdjson.pdf sha256:504e85a963f5d8f23fddb0d8e04192cdedaf6540488866104e48e9f5ad0f7363
 code: https://github.com/simdjson/simdjson (C++, Apache-2.0, not cloned); Rust port https://github.com/simd-lite/simd-json @ 00a71f6a931f7f365c23d7fc8d1f84ad693304d3 (2026-10-27, Apache-2.0 OR MIT; crates.io simd-json 0.19.0)
 read: full
 read_parts: [§1–5, Appendix B, Tables 1–13, Figs. 1–9; simd-json Cargo.toml features, README Safety/portable, src/lib.rs simd128 dispatch]
@@ -4613,7 +4613,7 @@ venue: ReScience C 7(1), #3
 doi: 10.5281/zenodo.4836230
 record: datacite:10.5281/zenodo.4836230 (Zenodo; not in Crossref)
 fulltext: https://doi.org/10.5281/zenodo.4836230
-local: /home/tux/graphlab/papers/storage/2021-lecuyer-gorderreplication.pdf sha256:8d25df75988bd50132ac65396cdefeffce7662d8a861248f6f321d283333e18c
+local: $EVERYGRAPH_LIBRARY/storage/2021-lecuyer-gorderreplication.pdf sha256:8d25df75988bd50132ac65396cdefeffce7662d8a861248f6f321d283333e18c
 code: https://github.com/lecfab/rescience-gorder (SWH swh:1:dir:e318a0ad72f81e2cb2af1ca614d1c171dd3f0909; not cloned, licence not checked)
 read: full
 read_parts: [§1–5, Tables 1–3, Figs. 1, 3–6, S1]
@@ -4689,7 +4689,7 @@ doi: 10.1145/3797036
 arxiv: 2506.06536
 record: crossref:10.1145/3797036
 fulltext: https://arxiv.org/abs/2506.06536 (v3, 5 Feb 2026)
-local: /home/tux/graphlab/papers/ingest-query/2025-lehmann-mphf-survey.pdf sha256:2f83203a7258ccb031217715bf66eb0565b7bb8578210676157a435c49f92a91
+local: $EVERYGRAPH_LIBRARY/ingest-query/2025-lehmann-mphf-survey.pdf sha256:2f83203a7258ccb031217715bf66eb0565b7bb8578210676157a435c49f92a91
 code: https://github.com/ByteHamster/MPHF-Experiments @ 8fd76faa296b3543651bc66a6acdc5289b86a182 (GPL, per the survey §9; licence file not checked)
 read: full
 read_parts: [§1–10, Tables 1–7, Figs. 1–12, app. A–F, reference list; txt copy, figures only as text]
@@ -4839,7 +4839,7 @@ doi: 10.1002/spe.2203
 arxiv: 1209.2137
 record: crossref:10.1002/spe.2203
 fulltext: https://arxiv.org/abs/1209.2137 (v7, 30 Jan 2021)
-local: /home/tux/graphlab/papers/storage/2015-lemire-simdbp128.pdf sha256:9e099ed1147092054629fb84a2b516bf3a9b38e5784d6047bec2ce8cf9f07f68
+local: $EVERYGRAPH_LIBRARY/storage/2015-lemire-simdbp128.pdf sha256:9e099ed1147092054629fb84a2b516bf3a9b38e5784d6047bec2ce8cf9f07f68
 code: https://github.com/lemire/FastPFor (not cloned; Apache-2.0 per the repository, not checked)
 read: partial
 read_parts: [abstract, §1, §3 (differential coding), §4 bit unpacking (text, Fig. 10 caption), §5 SIMD-BP128 and SIMD-FastPFOR format text, §6.1–6.5 text, §7 discussion, §8 conclusion, Appendix (2-optimality); Tables IV–V values only where quoted in the text]
@@ -4916,7 +4916,7 @@ doi: 10.1002/spe.2402
 arxiv: 1603.06549
 record: openalex:W2949366051; crossref:10.1002/spe.2402
 fulltext: https://arxiv.org/abs/1603.06549 (v4, 2 Mar 2018)
-local: /home/tux/graphlab/papers/storage/2016-lemire-roaring.pdf sha256:6e4a1e84d755ac48ddee938cd743b392fe5cbf63df92b1f41fc252c00a862d07
+local: $EVERYGRAPH_LIBRARY/storage/2016-lemire-roaring.pdf sha256:6e4a1e84d755ac48ddee938cd743b392fe5cbf63df92b1f41fc252c00a862d07
 code: https://github.com/RoaringBitmap/RoaringBitmap v0.5 (Java, Apache-2.0; not cloned)
 read: full
 read_parts: [§1–7, Alg. 1–3, Tables I–VI, App. A]
@@ -4973,7 +4973,7 @@ doi: 10.1002/spe.2326
 arxiv: 1401.6399
 record: openalex:W2951870329; crossref:10.1002/spe.2326
 fulltext: https://arxiv.org/abs/1401.6399 (v13, 20 Apr 2020)
-local: /home/tux/graphlab/papers/storage/2016-lemire-simdintersect.pdf sha256:8423c15c9f1377052cc27fc421dee459e716dba9bf7758f87ddd7d05f99adf66
+local: $EVERYGRAPH_LIBRARY/storage/2016-lemire-simdintersect.pdf sha256:8423c15c9f1377052cc27fc421dee459e716dba9bf7758f87ddd7d05f99adf66
 code: https://github.com/lemire/SIMDCompressionAndIntersection (Apache-2.0, per §7.1; not cloned)
 read: full
 read_parts: [§1–8, Tables I–VIII, Fig. 1–10, Alg. 1–4, App. A–B]
@@ -5055,7 +5055,7 @@ doi: 10.1002/spe.2560
 arxiv: 1709.07821
 record: openalex:W2759878005; crossref:10.1002/spe.2560
 fulltext: https://arxiv.org/abs/1709.07821 (v6, 7 Feb 2022)
-local: /home/tux/graphlab/papers/storage/2018-lemire-roaringsoftware.pdf sha256:ee5dcfcbbe5b7f6e20db5a9b122d81a13efb2b257ddd002007891510087e8e95
+local: $EVERYGRAPH_LIBRARY/storage/2018-lemire-roaringsoftware.pdf sha256:ee5dcfcbbe5b7f6e20db5a9b122d81a13efb2b257ddd002007891510087e8e95
 code: https://github.com/RoaringBitmap/CRoaring v0.2.33 (C, Apache-2.0; not cloned)
 read: full
 read_parts: [§1–6, Tables 1–13, Fig. 1–9, Alg. 1–3, App. A–C]
@@ -5140,8 +5140,8 @@ doi: 10.1016/j.ipl.2017.09.011
 arxiv: 1709.08990
 record: crossref:10.1016/j.ipl.2017.09.011; arxiv:1709.08990 (journal_ref IPL 130); openalex:W2758508602
 fulltext: https://arxiv.org/abs/1709.08990 (v2, 27 Sep 2017)
-local: /home/tux/graphlab/papers/storage/2018-lemire-streamvbyte.pdf sha256:b5347f7d0954fdf34c4e053374bc92b144c99c456892c1babf7f426010af0274
-code: https://github.com/lemire/streamvbyte @ 089549994faf3657c13e62f6a1a7b2f544308922 (2026-11-14, Apache-2.0; local copy /home/tux/graphlab/sota-2026-11-26/papers/compression/code/streamvbyte)
+local: $EVERYGRAPH_LIBRARY/storage/2018-lemire-streamvbyte.pdf sha256:b5347f7d0954fdf34c4e053374bc92b144c99c456892c1babf7f426010af0274
+code: https://github.com/lemire/streamvbyte @ 089549994faf3657c13e62f6a1a7b2f544308922 (2026-11-14, Apache-2.0; local copy $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/compression/code/streamvbyte)
 read: full
 read_parts: [§1–5, Fig. 1–6, Table 1; code include/streamvbyte.h:27-102, src/ file list (0124, delta, arm, x64)]
 retrieved: 2026-11-30
@@ -5223,7 +5223,7 @@ venue: SSDBM 2025 (article 2, 12 pages)
 doi: 10.1145/3733723.3733730
 record: openalex:W4411469363; crossref:10.1145/3733723.3733730
 fulltext: owner download (ACM, CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r5-storage/2025-li-amortized.pdf sha256:255e25309ad087c8da4982f882b4d9b9d21791a9efed22fb39e31f5bd3224581
+local: $EVERYGRAPH_LIBRARY/r5-storage/2025-li-amortized.pdf sha256:255e25309ad087c8da4982f882b4d9b9d21791a9efed22fb39e31f5bd3224581
 code: none found
 read: full
 read_parts: [§1–6, Tables 1–5, Figs. 2–11 (bar and line charts: values read only where the text states them)]
@@ -5296,7 +5296,7 @@ doi: 10.14778/3712221.3712223
 arxiv: 2312.09577
 record: openalex:W4409218696; crossref:10.14778/3712221.3712223
 fulltext: https://arxiv.org/abs/2312.09577
-local: /home/tux/graphlab/papers/ingest-query/2025-li-graphar.pdf sha256:3246d5b15873760280835ede546a6983a9b3537234fd38ffd1998cef60365fa8
+local: $EVERYGRAPH_LIBRARY/ingest-query/2025-li-graphar.pdf sha256:3246d5b15873760280835ede546a6983a9b3537234fd38ffd1998cef60365fa8
 code: https://github.com/apache/incubator-graphar @ 66d644764cd315ca81d80e3a2680340b2b2c59d9, 2026-11-26 (Apache-2.0)
 read: partial
 read_parts: [abstract, § 1, § 3 (layout), § 4 (PAC, delta encoding, BMI decoding), § 6 storage efficiency and neighbour retrieval text, Tables 2–3; earlier full read by reader C of sota-ingest-query.md; docs/specification/format.md lines 80-145 and 230-260; rust/Cargo.toml]
@@ -5337,7 +5337,7 @@ pages that hold neighbours (§ 4.2).
   position it as the store for them.
 
 **Our own size count of the same encoding** (sizes only, input id order, lab CSRs; script
-`/home/tux/graphlab/scratch/r5-storage-work/parquet_count.py`; DELTA_BINARY_PACKED with
+`$EVERYGRAPH_SCRATCH/r5-storage-work/parquet_count.py`; DELTA_BINARY_PACKED with
 blocks of 128 and miniblocks of 32 on the target column, page headers ignored): lj 21.62
 bits per entry, web-google 20.49, roadnet-ca 16.06, plus 0.9–1.3 bits for the sorted
 `src` column and 0.3–0.9 for the offsets. Codec 0 (index included): lj 17.99, web-google
@@ -5424,7 +5424,7 @@ venue: IEEE TKDE 26(12):3077–3089
 doi: 10.1109/TKDE.2014.2320716
 record: crossref:10.1109/tkde.2014.2320716
 fulltext: author copy (journal layout), local file below
-local: /home/tux/graphlab/papers/storage/2014-lim-slashburn.pdf sha256:51d1194b5391f832e54a3c3122b071af1c3998a8fb5b1882484a6677debbb2be
+local: $EVERYGRAPH_LIBRARY/storage/2014-lim-slashburn.pdf sha256:51d1194b5391f832e54a3c3122b071af1c3998a8fb5b1882484a6677debbb2be
 code: none read
 read: full
 read_parts: [§1–5, Algorithms 1–3, Lemmas 1–2, Tables 3–7 captions and text, Figs. 4–13 captions; per-graph numbers in Figs. 9 and 11 are plots, not read as values]
@@ -5500,8 +5500,8 @@ year: 2019
 venue: ECIR 2019 (Advances in Information Retrieval, LNCS 11437), pp. 339–352
 doi: 10.1007/978-3-030-15712-8_22
 record: crossref:10.1007/978-3-030-15712-8_22
-fulltext: author copy (local PDF; origin as recorded in /home/tux/graphlab/papers/storage/)
-local: /home/tux/graphlab/papers/storage/2019-mackenzie-bpreproducibility.pdf sha256:51de944b33acf800bfe6bcf00d6ed77de3e2072cb5e3e2028ce45576e49133bd (txt: .../storage/txt/2019-mackenzie-bpreproducibility.txt)
+fulltext: author copy (local PDF; origin as recorded in $EVERYGRAPH_LIBRARY/storage/)
+local: $EVERYGRAPH_LIBRARY/storage/2019-mackenzie-bpreproducibility.pdf sha256:51de944b33acf800bfe6bcf00d6ed77de3e2072cb5e3e2028ce45576e49133bd (txt: .../storage/txt/2019-mackenzie-bpreproducibility.txt)
 code: https://github.com/pisa-engine/ecir19-bisection @ e56decba24ababcc9ade8d50a7b66b51e8393a0f (licence file not found on raw.githubusercontent main/master; not cloned); BP also in https://github.com/pisa-engine/pisa @ 775ad8a889b8205df4b82f69283ec2a4f06610dd (licence not checked)
 read: full
 read_parts: [§1–5, Algorithm 1, Tables 1–3, Figs. 1–2]
@@ -5586,8 +5586,8 @@ year: 2021
 venue: SIGIR 2021 (Proc. 44th ACM SIGIR), pp. 1910–1914 (short paper)
 doi: 10.1145/3404835.3462991
 record: crossref:10.1145/3404835.3462991
-fulltext: author copy (local PDF; origin as recorded in /home/tux/graphlab/papers/storage/)
-local: /home/tux/graphlab/papers/storage/2021-mackenzie-fasterbp.pdf sha256:ebcd9ea41cbdc12947c3ae28518de7c8f2eba2f81ad3c647c6aabc1adc8d919e (txt: .../storage/txt/2021-mackenzie-fasterbp.txt)
+fulltext: author copy (local PDF; origin as recorded in $EVERYGRAPH_LIBRARY/storage/)
+local: $EVERYGRAPH_LIBRARY/storage/2021-mackenzie-fasterbp.pdf sha256:ebcd9ea41cbdc12947c3ae28518de7c8f2eba2f81ad3c647c6aabc1adc8d919e (txt: .../storage/txt/2021-mackenzie-fasterbp.txt)
 code: https://github.com/mpetri/faster-graph-bisection @ 4ba3bb2c3f8479b61535b34601e861feebcbfe72 (MIT, LICENSE on raw.githubusercontent; crate name `rgb`; not cloned)
 read: full
 read_parts: [§1–4, Figs. 1–5, Tables 1–4]
@@ -5649,8 +5649,8 @@ year: 2022
 venue: IEEE Transactions on Knowledge and Data Engineering (early access 2022, pp. 1–15 in the Crossref record)
 doi: 10.1109/TKDE.2022.3208902
 record: crossref:10.1109/tkde.2022.3208902
-fulltext: author copy (local PDF; origin as recorded in /home/tux/graphlab/papers/storage/)
-local: /home/tux/graphlab/papers/storage/2022-mackenzie-bptradeoffs.pdf sha256:7d1b3b4940cff5f7fcfa27546db0aa972d1ec9fd74012a52b0a0e7b538cdc7fa (txt: .../storage/txt/2022-mackenzie-bptradeoffs.txt)
+fulltext: author copy (local PDF; origin as recorded in $EVERYGRAPH_LIBRARY/storage/)
+local: $EVERYGRAPH_LIBRARY/storage/2022-mackenzie-bptradeoffs.pdf sha256:7d1b3b4940cff5f7fcfa27546db0aa972d1ec9fd74012a52b0a0e7b538cdc7fa (txt: .../storage/txt/2022-mackenzie-bptradeoffs.txt)
 code: https://github.com/jmmackenzie/enhanced-graph-bisection @ a1fa7b928ed2b5ffb1075f76187426b4369f6d22 (MIT, LICENSE and Cargo.toml `rgbisect`, read on raw.githubusercontent; not cloned; read earlier for lab/m1-09 `src/bp.rs`)
 read: full
 read_parts: [§1–6, Figs. 1–12, Tables 1–7]
@@ -5753,7 +5753,7 @@ venue: arXiv preprint (cs.DB), v1 2024-03-31
 arxiv: 2404.00766
 record: openalex:W4393905636; arxiv:2404.00766; s2:d178c42b4b4f1aec8a2e3a229ddcc64581fce1ba (no published version found)
 fulltext: https://arxiv.org/pdf/2404.00766
-local: /home/tux/graphlab/papers/r5-storage/2024-mehrotra-graphbenchsok.pdf sha256:f0934b56aa26181ce85b64884fc6b5796113831e0c2459552209f3123df72ad2
+local: $EVERYGRAPH_LIBRARY/r5-storage/2024-mehrotra-graphbenchsok.pdf sha256:f0934b56aa26181ce85b64884fc6b5796113831e0c2459552209f3123df72ad2
 read: partial
 read_parts: [abstract, §3.1 (vertex orderings, Figs. 6–7 captions), §3.1.2 with Table 4, §3.2.1 start, recommendations (§ "Vertex Orderings")]
 retrieved: 2026-11-30
@@ -5807,7 +5807,7 @@ venue: PVLDB 6(14), pp. 1702–1713
 doi: 10.14778/2556549.2556555
 record: crossref:10.14778/2556549.2556555
 fulltext: https://www.vldb.org/pvldb/vol6/p1702-muehlbauer.pdf
-local: /home/tux/graphlab/papers/ingest-query/2013-muehlbauer-instantloading.pdf sha256:a6afe57301174545961f8af38110c682aaa59a8c19e362d0a24792beec160a8c
+local: $EVERYGRAPH_LIBRARY/ingest-query/2013-muehlbauer-instantloading.pdf sha256:a6afe57301174545961f8af38110c682aaa59a8c19e362d0a24792beec160a8c
 code: none public (HyPer)
 read: full
 read_parts: [§1–7, Table 1–2, Figs. 1–14]
@@ -5888,7 +5888,7 @@ venue: software
 doi: none
 record: none (software; no scholarly record; repository metadata)
 fulltext: https://github.com/facebookincubator/nimble
-local: /home/tux/graphlab/scratch/competitors/nimble
+local: $EVERYGRAPH_SCRATCH/competitors/nimble
 code: https://github.com/facebookincubator/nimble @ acead744054eb006da753390ba80d3b6a29212ce, 2026-08-07 (Apache-2.0)
 read: code
 read_parts: [README.md, dwio/nimble/docs/Encodings.md (first 60 lines), dwio/nimble/tablet/Constants.h:20-40, tablet/Postscript.h:25-75, tablet/TabletWriter.cpp:255-280 and 715-735, tablet/TabletReader.cpp:736-761, tablet/Footer.fbs:26-80, encodings/ directory listing]
@@ -5950,7 +5950,7 @@ venue: specification, BLAKE3-team/BLAKE3-specs
 doi: none
 record: none (no Crossref/arXiv record; Semantic Scholar search returned 429, pending). Bibliographic data from the PDF title page.
 fulltext: https://github.com/BLAKE3-team/BLAKE3-specs/blob/master/blake3.pdf @ ac784c9f22a48327782f042ec2f4d8126b3b1744
-local: /home/tux/graphlab/papers/r5-storage/2021-oconnor-blake3.pdf sha256:ce179e62f29a6e43ec1ac2fe62b5e063a18632cf936c430d1373bfa0b81fb349
+local: $EVERYGRAPH_LIBRARY/r5-storage/2021-oconnor-blake3.pdf sha256:ce179e62f29a6e43ec1ac2fe62b5e063a18632cf936c430d1373bfa0b81fb349
 code: https://github.com/BLAKE3-team/BLAKE3 @ 282d06646f0f47d90091e3413d0be2ba5bee3b1e (CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception), crate version 1.8.8
 read: partial
 read_parts: [§§1, 2.1-2.6, 3 (text, Figs. 3-4), 5.1-5.4, 6.4, 6.5, 7.1, 7.5, 7.6; code: Cargo.toml features, build.rs 281-380, src/hazmat.rs 1-80, 180-220, 286-380]
@@ -6043,7 +6043,7 @@ venue: SIGIR 2014, pp. 273–282
 doi: 10.1145/2600428.2609615
 record: crossref:10.1145/2600428.2609615
 fulltext: author copy (local)
-local: /home/tux/graphlab/papers/storage/2014-ottaviano-pef.pdf sha256:b4a0f68c65a36e678397029f08a2b4e6ece3f3a85b25ecc038173b4b817d1c8f
+local: $EVERYGRAPH_LIBRARY/storage/2014-ottaviano-pef.pdf sha256:b4a0f68c65a36e678397029f08a2b4e6ece3f3a85b25ecc038173b4b817d1c8f
 code: http://github.com/ot/partitioned_elias_fano/tree/sigir14 (not cloned)
 read: partial
 read_parts: [abstract, §1, §2 background, §3 Elias–Fano and the motivation for partitioning, §4 two-level structure, dense chunks, cost model F, approximation algorithm (statements, not proofs), §5 setup, Tables 2–6, Fig. 1 text]
@@ -6106,7 +6106,7 @@ venue: arXiv preprint (cs.DB), v1 21 April 2025; no peer-reviewed version found
 arxiv: 2504.15247
 record: datacite:10.48550/arXiv.2504.15247 (DataCite API, 2026-11-30; title, 7 authors and year match the card)
 fulltext: https://arxiv.org/abs/2504.15247
-local: /home/tux/graphlab/papers/ingest-query/2025-pace-lance.pdf sha256:cb7b4f27c12d288c870f38757cb6b0776b4bf809ce05257ab92e45b8f6f22e4c
+local: $EVERYGRAPH_LIBRARY/ingest-query/2025-pace-lance.pdf sha256:cb7b4f27c12d288c870f38757cb6b0776b4bf809ce05257ab92e45b8f6f22e4c
 code: https://github.com/lancedb/lance (not cloned; paper studies the lance Rust crate, file format 2.0 and 2.1)
 read: full
 read_parts: [§1-8 (pp. 1-12), Figs 1-18, data-type table of §6.1, scenario table of §6.2, references]
@@ -6227,7 +6227,7 @@ venue: SIGMOD 2021, 1372–1385
 doi: 10.1145/3448016.3457313
 record: crossref:10.1145/3448016.3457313
 fulltext: local copy (author-distributed PDF already in the library)
-local: /home/tux/graphlab/papers/storage/2021-pandey-terrace.pdf sha256:c2a16d3f263a098627fa6e36fac99fc6e55cbad4e5b17322ebb76722efb372b0
+local: $EVERYGRAPH_LIBRARY/storage/2021-pandey-terrace.pdf sha256:c2a16d3f263a098627fa6e36fac99fc6e55cbad4e5b17322ebb76722efb372b0
 code: none read
 read: full
 read_parts: [§1–8, Tables 1–11, Figs. 2–12; references skimmed]
@@ -6322,7 +6322,7 @@ column, so in a CSR column the first neighbour of each list is a negative or lar
 that sets the width of its miniblock. PLAIN stores fixed-width little-endian values.
 
 **Results, with their conditions.** Our size count of the target column, lab CSRs, input
-order (`/home/tux/graphlab/scratch/r5-storage-work/`; sizes, load-independent):
+order (`$EVERYGRAPH_SCRATCH/r5-storage-work/`; sizes, load-independent):
 
 | bits per entry | lj | web-google | roadnet-ca |
 |---|---|---|---|
@@ -6373,7 +6373,7 @@ venue: Proceedings of the 2015 ACM SIGMOD International Conference on Management
 doi: 10.1145/2723372.2735369
 record: crossref:10.1145/2723372.2735369
 fulltext: http://cs.stanford.edu/people/jure/pubs/ringo-sigmod15.pdf (author copy)
-local: /home/tux/graphlab/papers/ingest-query/2015-perez-ringo.pdf sha256:4a3e5d98b11fffbada8a6f119d234d762b19ac72f0b2ded7bc7fb58337b4a8b6
+local: $EVERYGRAPH_LIBRARY/ingest-query/2015-perez-ringo.pdf sha256:4a3e5d98b11fffbada8a6f119d234d762b19ac72f0b2ded7bc7fb58337b4a8b6
 code: https://github.com/snap-stanford/snap @ 6924a035aabd1ce0a547b94e995e142f29eb5040 (BSD-3-Clause; commit of 2023-02-27, not the 2015 code)
 read: full
 read_parts: [§1–5, Tables 1–6, snap-core/conv.h:192–523 (ToGraphMP), snap-core/table.cpp:5297–5410 (key-value quicksort), glib-core/ds.h:987–1000 (CopyUniqueFrom)]
@@ -6457,7 +6457,7 @@ doi: 10.1145/3415148
 arxiv: 1908.10598
 record: crossref:10.1145/3415148; arxiv:1908.10598
 fulltext: https://arxiv.org/abs/1908.10598 (v2, 3 Aug 2020)
-local: /home/tux/graphlab/papers/storage/2020-pibiri-invertedsurvey.pdf sha256:b9460bd6b7d4b09cb19b98c708e6b4a87d8e25f6cd8e90b875d3b2419404477e
+local: $EVERYGRAPH_LIBRARY/storage/2020-pibiri-invertedsurvey.pdf sha256:b9460bd6b7d4b09cb19b98c708e6b4a87d8e25f6cd8e90b875d3b2419404477e
 code: https://github.com/jermp/2i_bench (not cloned)
 read: partial
 read_parts: [§1, Table 1, §2 byte-aligned codes (VByte, varint-GB, G8IU, Masked VByte, Stream VByte, SC-dense), §3 Elias–Fano and partitioning (incl. Opt-VByte paragraph), entropy-coding intro, §5 related, §6 experiments (Tables 9–13 text, Table 11 values), §7 conclusions; §2.1–2.5 universal codes and §4 list-level methods skimmed only]
@@ -6528,7 +6528,7 @@ doi: 10.1109/TKDE.2023.3303341
 arxiv: 2106.02350
 record: crossref:10.1109/TKDE.2023.3303341
 fulltext: https://arxiv.org/abs/2106.02350 (v2, 6 Aug 2023)
-local: /home/tux/graphlab/papers/ingest-query/2023-pibiri-pthash-parallel-em.pdf sha256:c6c65ba940c86fbd58a45ff1392df935310355e98dfa25bf6c6cd3983b5be060
+local: $EVERYGRAPH_LIBRARY/ingest-query/2023-pibiri-pthash-parallel-em.pdf sha256:c6c65ba940c86fbd58a45ff1392df935310355e98dfa25bf6c6cd3983b5be060
 code: https://github.com/jermp/pthash @ aea56137938e03b0b35ebd046f917b0d73169ce1 (MIT; code not read)
 read: full
 read_parts: [§1–6, Algs. 1–3, Tables 1–5, Figs. 1–4, appendix (proof of Theorem 1), references]
@@ -6682,7 +6682,7 @@ venue: 1st International Symposium on Web AlGorithms (iSWAG 2015)
 arxiv: 1503.07387
 record: openalex:W1546170802; arxiv:1503.07387 (journal_ref: iSWAG 2015; no DOI)
 fulltext: https://arxiv.org/abs/1503.07387 (v4, 14 Jan 2017)
-local: /home/tux/graphlab/papers/storage/2015-plaisance-maskedvbyte.pdf sha256:9a56944376b69402cc49cc9b938dc3ce22c143ad7dc4392387df617fa40c1cba
+local: $EVERYGRAPH_LIBRARY/storage/2015-plaisance-maskedvbyte.pdf sha256:9a56944376b69402cc49cc9b938dc3ce22c143ad7dc4392387df617fa40c1cba
 code: http://maskedvbyte.org (C, open-source licence per §V; not cloned)
 read: full
 read_parts: [§I–VI, Tables 1–2, Fig. 1–2, Alg. 1; cross-check in Lemire–Kurz–Rupp Stream VByte (papers/storage/2018-lemire-streamvbyte.pdf) §results, Fig. 5]
@@ -6758,7 +6758,7 @@ venue: specification, github.com/protomaps/PMTiles spec/v3/spec.md
 doi: none
 record: none (specification; no scholarly record)
 fulltext: https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md
-local: /home/tux/graphlab/papers/r5-storage/2026-protomaps-pmtiles-v3-spec.md sha256:2caa91c973f7959b175ee00d09a41998693ef59388ad9c26543a537c0269a49e (copy); clone /home/tux/graphlab/scratch/competitors/PMTiles
+local: $EVERYGRAPH_LIBRARY/r5-storage/2026-protomaps-pmtiles-v3-spec.md sha256:2caa91c973f7959b175ee00d09a41998693ef59388ad9c26543a537c0269a49e (copy); clone $EVERYGRAPH_SCRATCH/competitors/PMTiles
 code: https://github.com/protomaps/PMTiles @ aec8fa1341222fdddb3318e9ffa8e18e19b312f7 (reference implementations BSD-3-Clause; spec public domain / CC0)
 read: full
 read_parts: [spec/v3/spec.md 1-475 (all), spec/v3/CHANGELOG.md, js/src/index.ts 325-475, 586-603]
@@ -6844,7 +6844,7 @@ year: 2026
 venue: software (crates.io rapidgzip-core 0.3.1, 2026-08-10)
 record: none (software)
 fulltext: https://github.com/COMBINE-lab/rapidgzip-rust
-local: /home/tux/graphlab/scratch/competitors/rapidgzip-rust
+local: $EVERYGRAPH_SCRATCH/competitors/rapidgzip-rust
 code: https://github.com/COMBINE-lab/rapidgzip-rust @ 97d5d16c059281de6f2364d3f73d56888904f30b (2026-08-10; BSD-3-Clause AND MIT)
 read: code
 read_parts: [README.md (§ Performance status), BENCHMARKING.md (§ public FASTQ snapshot 2026-07-31, § v0.2.0 release qualification 2026-08-04, adaptive-admission diagnostic), PERFORMANCE_AUDIT.md (§ Current conclusion, § Closing the remaining ISA-L gap), SAFETY.md (opening), crates/rapidgzip-core/Cargo.toml, test file list, unsafe count]
@@ -6975,7 +6975,7 @@ doi: 10.1007/978-3-031-90200-0_22
 arxiv: 2311.14650
 record: crossref:10.1007/978-3-031-90200-0_22; arxiv:2311.14650 (arXiv API, 2026-11-30: v5, journal_ref Euro-Par 2024 Workshops, LNCS 15385, pp. 268-280)
 fulltext: https://arxiv.org/abs/2311.14650 (v5)
-local: /home/tux/graphlab/papers/ingest-query/2023-sahu-gvel.pdf sha256:8de02c5b12983f7839b1ddb1de606dc2751b181c5e5f734f4ef7fcba8b19d50c
+local: $EVERYGRAPH_LIBRARY/ingest-query/2023-sahu-gvel.pdf sha256:8de02c5b12983f7839b1ddb1de606dc2751b181c5e5f734f4ef7fcba8b19d50c
 code: https://github.com/puzzlef/graph-csr-openmp @ 49f361bd306a496b9ed14787401aa259854cfc15 (MIT)
 read: full
 read_parts: [§1–6, Algorithms 1–2, Table 1, Figs. 1–9 (Figs. 5–8 read from a page render), main.cxx, inc/io.hxx:227–400, inc/_mman.hxx:25–35]
@@ -7080,7 +7080,7 @@ venue: 2015 Data Compression Conference (DCC), pp. 403–412
 doi: 10.1109/DCC.2015.8
 record: crossref:10.1109/DCC.2015.8
 fulltext: author copy (CMU), local file
-local: /home/tux/graphlab/papers/storage/2015-shun-ligraplus.pdf sha256:380088279207bfbb7d60a25ee2c332938a84799f148f0a6127e44f53c9c526c4
+local: $EVERYGRAPH_LIBRARY/storage/2015-shun-ligraplus.pdf sha256:380088279207bfbb7d60a25ee2c332938a84799f148f0a6127e44f53c9c526c4
 code: https://github.com/jshun/ligra @ 8763202ef09ebf8c5f7d7787cf72f3ca55efbe4c (2024-02-18, MIT)
 read: full
 read_parts: [§1–5, Fig. 1–7, Tables 1–2; ligra/byte-pd.h:36, 100-140]
@@ -7157,7 +7157,7 @@ doi: 10.14778/3377369.3377372
 arxiv: 1905.13415
 record: crossref:10.14778/3377369.3377372
 fulltext: https://arxiv.org/abs/1905.13415 (v2, 15 Apr 2020)
-local: /home/tux/graphlab/papers/ingest-query/2020-stehle-parparaw.pdf sha256:aa2577df4cc38e754bb5ecc79a0dc6b3bd6df604d90b3e45bc0c194fc2e4dcb4
+local: $EVERYGRAPH_LIBRARY/ingest-query/2020-stehle-parparaw.pdf sha256:aa2577df4cc38e754bb5ecc79a0dc6b3bd6df604d90b3e45bc0c194fc2e4dcb4
 code: none linked in the paper; GitHub search not run (API rate limit, 2026-11-30)
 read: full
 read_parts: [§1–6, Tables 1–2, Figs. 1–13 (Figs. 10, 12, 13 read as plots only), refs]
@@ -7241,7 +7241,7 @@ doi: 10.1145/3709720
 arxiv: 2502.10959
 record: crossref:10.1145/3709720
 fulltext: https://arxiv.org/abs/2502.10959v1 (full version with appendix)
-local: /home/tux/graphlab/papers/dynamic/2025-su-revisiting-dgs.pdf sha256:7eb807b94f4d683732cd46d8cebbd71fda1818f4f3576185f2393a5c7a4feeb4
+local: $EVERYGRAPH_LIBRARY/dynamic/2025-su-revisiting-dgs.pdf sha256:7eb807b94f4d683732cd46d8cebbd71fda1818f4f3576185f2393a5c7a4feeb4
 code: https://github.com/SJTU-Liquid/DynamicGraphStorage (not cloned)
 read: full
 read_parts: [§§1-8, Tables 1-9, Tables 14-15 (appendix), Figs. 1-8, 19-21; Figs. 9-18 read for captions and text only]
@@ -7325,7 +7325,7 @@ venue: GRADES 2016 (SIGMOD workshop), pp. 1–6
 doi: 10.1145/2960414.2960418
 record: crossref:10.1145/2960414.2960418
 fulltext: owner download (ACM), 2026-11-30
-local: /home/tux/graphlab/papers/r5-storage/2016-then-loading.pdf sha256:a170eaedd17a65163eedce3f1222fc00c9d52814e8fa3bd4c4ebdca4985f6c82
+local: $EVERYGRAPH_LIBRARY/r5-storage/2016-then-loading.pdf sha256:a170eaedd17a65163eedce3f1222fc00c9d52814e8fa3bd4c4ebdca4985f6c82
 code: none
 read: full
 read_parts: [all 6 pages: §1–7, Figs. 1–4, Tables 1–2]
@@ -7385,7 +7385,7 @@ year: 2026
 venue: code (no paper)
 record: none (software; no scholarly record found)
 fulltext: https://github.com/powturbo/TurboPFor-Integer-Compression
-local: /home/tux/graphlab/scratch/competitors/turbopfor
+local: $EVERYGRAPH_SCRATCH/competitors/turbopfor
 code: https://github.com/powturbo/TurboPFor-Integer-Compression @ 1f646d98d65ee91befd3066f351f2cf386593442 (2026-10-08, GPL-2.0; commercial licence on request)
 read: code
 read_parts: [README.md:1-160 and 464-466 (licence), include/ic.h:234, 1028-1268 (TurboByte, TurboBitByte v8n* API), lib/v8.c:1-120 (shuffle tables), rust/Cargo.toml, GitHub issue #96 (TurboBitByte vs Stream VByte benchmark, 2023-03-23)]
@@ -7456,7 +7456,7 @@ doi: 10.1109/ACCESS.2020.3040673
 arxiv: 2009.01353
 record: crossref:10.1109/ACCESS.2020.3040673; arxiv:2009.01353
 fulltext: https://arxiv.org/abs/2009.01353 (v1)
-local: /home/tux/graphlab/papers/storage/2021-versari-zuckerli.pdf sha256:a1feedf0135f0eb7b17ff46906b9fb0d694d2bf20fea83afd8c13a077b70c81f
+local: $EVERYGRAPH_LIBRARY/storage/2021-versari-zuckerli.pdf sha256:a1feedf0135f0eb7b17ff46906b9fb0d694d2bf20fea83afd8c13a077b70c81f
 code: https://github.com/google/zuckerli @ 874ac40705d1e67d2ee177865af4a41b5bc2b250 (2022-09-28, Apache-2.0)
 read: full
 read_parts: [§1–5, Alg. 1, Tables 2–10, Fig. 1–2, Appendix A; code src/ file list, huffman.cc:46-126, compressed_graph.cc:68-101]
@@ -7533,7 +7533,7 @@ venue: arXiv preprint (cs.DS), v4 17 Nov 2026
 arxiv: 2610.17833
 record: arxiv:2610.17833 (arXiv API, 2026-11-30: title and sole author confirmed; latest version v4, first published 2026-10-13)
 fulltext: https://arxiv.org/abs/2610.17833 (v4)
-local: /home/tux/graphlab/papers/ingest-query/2026-vigna-phastr.pdf sha256:035bc106fdbfd160e2f5f6906bf16ac53e612cd38d6b8281c4a3bd3b9ddd0fef
+local: $EVERYGRAPH_LIBRARY/ingest-query/2026-vigna-phastr.pdf sha256:035bc106fdbfd160e2f5f6906bf16ac53e612cd38d6b8281c4a3bd3b9ddd0fef
 code: crates.io sux 0.15.4 (Apache-2.0 OR MIT), local registry ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sux-0.15.4/src/func/phastr/; benchmarks https://github.com/vigna/phastr-bench (not cloned)
 read: full
 read_parts: [abstract, §1–8, Tables 1–7, Figs. 1–5 (plots as text), proofs of Props. 1–3 skimmed, reference list; code sux src/func/phastr/builder.rs:160–184, 265–310, 585–690, 762–767, stream.rs:25–37, mod.rs:355–390, 564–610, Cargo.toml features]
@@ -7653,7 +7653,7 @@ venue: software
 doi: none
 record: none (software; no scholarly record; repository metadata)
 fulltext: https://github.com/vortex-data/vortex (docs/specs/file-format.md, docs/specs/versioning.md)
-local: /home/tux/graphlab/scratch/competitors/vortex
+local: $EVERYGRAPH_SCRATCH/competitors/vortex
 code: https://github.com/vortex-data/vortex @ 9752f88499d23f9928b02aaa5bd4c4cc2f200ba6, 2026-11-30 (Apache-2.0)
 read: code
 read_parts: [docs/specs/file-format.md, docs/specs/versioning.md, docs/concepts/layouts.md, vortex-file/flatbuffers/vortex-file/footer.fbs, vortex-file/src/segments/writer.rs:85-110, vortex-file/src/writer.rs:950-965, vortex-compressor/src/compressor/sample.rs:25-140, encodings/elias-fano/src/lib.rs:1-40, wasm-test/Cargo.toml, Cargo.toml deps]
@@ -7824,8 +7824,8 @@ venue: SIGMOD 2016 (Proc. 2016 International Conference on Management of Data), 
 doi: 10.1145/2882903.2915220
 record: crossref:10.1145/2882903.2915220
 fulltext: author copy (local PDF; the repository also ships it as paper.pdf)
-local: /home/tux/graphlab/papers/storage/2016-wei-gorder.pdf sha256:6cf8931cb081ac7824a7c8e3dbe591712496393e6102c57ac076b2c157b85bb4
-code: https://github.com/datourat/Gorder @ 7ccdfe9315641525dd3e4c445b208ad010260dd6 (MIT); clone /home/tux/graphlab/scratch/competitors/Gorder
+local: $EVERYGRAPH_LIBRARY/storage/2016-wei-gorder.pdf sha256:6cf8931cb081ac7824a7c8e3dbe591712496393e6102c57ac076b2c157b85bb4
+code: https://github.com/datourat/Gorder @ 7ccdfe9315641525dd3e4c445b208ad010260dd6 (MIT); clone $EVERYGRAPH_SCRATCH/competitors/Gorder
 read: full
 read_parts: [§1–5, Algorithms 1–5, Theorems 2.1–3.5, Tables 1–10, Figs. 1, 5–9, Appendix Exp-A–D, Figs. 11–15; code main.cpp:53, Graph.cpp:144–200 (Transform), 415–623 (GorderGreedy), 652– (RCMOrder), UnitHeap.cpp:69–80]
 retrieved: 2026-11-30
@@ -7928,7 +7928,7 @@ venue: PVLDB 17(9), 2307–2320
 doi: 10.14778/3665844.3665859
 record: crossref:10.14778/3665844.3665859
 fulltext: https://www.vldb.org/pvldb/vol17/p2307-wheatman.pdf (publisher open copy; CC BY-NC-ND 4.0)
-local: /home/tux/graphlab/papers/storage/2024-wheatman-byo.pdf sha256:3aa84f738d7734f140a918c15230e88112eba33af543f1c4bf982114066f7015
+local: $EVERYGRAPH_LIBRARY/storage/2024-wheatman-byo.pdf sha256:3aa84f738d7734f140a918c15230e88112eba33af543f1c4bf982114066f7015
 code: https://github.com/wheatman/BYO (named in the paper; not cloned, not read)
 read: full
 read_parts: [§1–7, Tables 1–6, Figs. 2–3, 6, reference list]
@@ -8031,7 +8031,7 @@ doi: 10.1145/3627535.3638492
 arxiv: 2305.05055
 record: crossref:10.1145/3627535.3638492
 fulltext: https://arxiv.org/abs/2305.05055 (v3, 18 Feb 2024)
-local: /home/tux/graphlab/papers/r5-storage/2024-wheatman-cpma.pdf sha256:273f37b7ead06ea081bd22a3a6d80dcd40716eacf9adbdd8f4563499a44c5990
+local: $EVERYGRAPH_LIBRARY/r5-storage/2024-wheatman-cpma.pdf sha256:273f37b7ead06ea081bd22a3a6d80dcd40716eacf9adbdd8f4563499a44c5990
 code: not read
 read: partial
 read_parts: [abstract, §1, §5 opening, §6 (Tables 4–7, Figs. 9–10), §7; §3–4 skimmed]
@@ -8091,8 +8091,8 @@ venue: PVLDB 17(9), 2212–2226
 doi: 10.14778/3665844.3665852
 record: openalex:W4401352035; crossref:10.14778/3665844.3665852
 fulltext: https://www.vldb.org/pvldb/vol17/p2212-xu.pdf
-local: /home/tux/graphlab/papers/storage/2024-xu-laconic.pdf sha256:791b0abfc31de7ac39757a8e154d8ea760c552dff33f96d557d692e7a1775af4 (text: /home/tux/graphlab/papers/storage/txt/2024-xu-laconic.txt)
-code: https://github.com/xuqianmamba/Laconic @ b38f8bfbfeb54ca2e787fe9a4971a2aa00efa1a7 (MIT); clone at /home/tux/graphlab/scratch/competitors/laconic
+local: $EVERYGRAPH_LIBRARY/storage/2024-xu-laconic.pdf sha256:791b0abfc31de7ac39757a8e154d8ea760c552dff33f96d557d692e7a1775af4 (text: $EVERYGRAPH_LIBRARY/storage/txt/2024-xu-laconic.txt)
+code: https://github.com/xuqianmamba/Laconic @ b38f8bfbfeb54ca2e787fe9a4971a2aa00efa1a7 (MIT); clone at $EVERYGRAPH_SCRATCH/competitors/laconic
 read: full
 read_parts: [§1–7, Tables 1–4, Figs. 1–8 (Fig. 8 read from the page image, p. 2223), README.md, Laconic_parallel/core/compress.h, Laconic_parallel/core/filter.h, Encoding&Apps/bfs_reorder.py, Encoding&Apps/gen_csr.py, benchmarks/ listing]
 retrieved: 2026-12-01
@@ -8195,7 +8195,7 @@ venue: ICDE 2025, pp. 3411–3424
 doi: 10.1109/ICDE65448.2025.00255
 record: crossref:10.1109/ICDE65448.2025.00255
 fulltext: owner download (IEEE Xplore, Sapienza licence), 2026-11-30
-local: /home/tux/graphlab/papers/r5-storage/2025-yang-compactrep.pdf sha256:d528b1a9c69af17300564786a787a55e51ab4f328764537ec68848c306b793b8
+local: $EVERYGRAPH_LIBRARY/r5-storage/2025-yang-compactrep.pdf sha256:d528b1a9c69af17300564786a787a55e51ab4f328764537ec68848c306b793b8
 code: https://github.com/Byy-0024/CompGraphRep (not cloned)
 read: full
 read_parts: [§I–VII, Lemmas 1–6, Theorems 1–4, Algs. 1–2, Tables I–V, Fig. 4 text]
@@ -8263,7 +8263,7 @@ doi: 10.1145/3698818
 arxiv: 2411.06392
 record: crossref:10.1145/3698818
 fulltext: https://arxiv.org/abs/2411.06392v2
-local: /home/tux/graphlab/papers/dynamic/2024-yu-lsmgraph.pdf sha256:31244be9caf373de6ecea2623d4813a47c6566f6584ef437ce266cc09828f9be
+local: $EVERYGRAPH_LIBRARY/dynamic/2024-yu-lsmgraph.pdf sha256:31244be9caf373de6ecea2623d4813a47c6566f6584ef437ce266cc09828f9be
 code: none named in the paper
 read: full
 read_parts: [pp. 243:1-243:24: §§1-7, Tables 1-3, Figs. 5-18 (Fig. 14 read off the page image, p. 21)]
@@ -8364,7 +8364,7 @@ doi: 10.14778/3626292.3626298
 arxiv: 2304.05028 (v3, extended version, the copy read)
 record: crossref:10.14778/3626292.3626298
 fulltext: https://arxiv.org/abs/2304.05028
-local: /home/tux/graphlab/papers/ingest-query/2024-zeng-columnar-eval.pdf sha256:31b5cd00e5f31b37ef85419b942088ece96c32444ec0671d645bb88c43868006
+local: $EVERYGRAPH_LIBRARY/ingest-query/2024-zeng-columnar-eval.pdf sha256:31b5cd00e5f31b37ef85419b942088ece96c32444ec0671d645bb88c43868006
 code: none read (benchmark generator described in § 4; not cloned)
 read: full
 read_parts: [§1-7 of the arXiv extended version, Tables 1-4, 6-7, Figs 1, 5-19; page numbers below are those of the arXiv v3 PDF]
@@ -8455,7 +8455,7 @@ venue: Proceedings of the ACM on Management of Data 3(4) (SIGMOD), Article 245
 doi: 10.1145/3749163
 record: crossref:10.1145/3749163
 fulltext: https://doi.org/10.1145/3749163 (open access, CC BY 4.0)
-local: /home/tux/graphlab/papers/ingest-query/2025-zeng-f3.pdf sha256:fdc1d725ca74eb369eae4d9c78a227d6ec4ba2259d7e9f6ce7d9f2f110ef7fc0
+local: $EVERYGRAPH_LIBRARY/ingest-query/2025-zeng-f3.pdf sha256:fdc1d725ca74eb369eae4d9c78a227d6ec4ba2259d7e9f6ce7d9f2f110ef7fc0
 code: https://github.com/future-file-format (not cloned; nothing to reuse)
 read: full
 read_parts: [§1-9 (pp. 245:1-245:24), Listing 1, Figs 1-17, Tables 1-3, references]
@@ -8585,7 +8585,7 @@ doi: 10.1109/BigData.2017.8257937
 arxiv: 1608.01362
 record: crossref:10.1109/bigdata.2017.8257937; arxiv:1608.01362v4
 fulltext: https://arxiv.org/abs/1608.01362v2 (the local copy is v2, 5 Aug 2016; the published version is v4)
-local: /home/tux/graphlab/papers/storage/2017-zhang-cagra.pdf sha256:d845137a5491684c2cf1b48f660fb20098697e347b4a68a9050e865947c5719f
+local: $EVERYGRAPH_LIBRARY/storage/2017-zhang-cagra.pdf sha256:d845137a5491684c2cf1b48f660fb20098697e347b4a68a9050e865947c5719f
 code: not read
 read: full
 read_parts: [§1–8 of arXiv v2, Algorithm 1, Propositions 1–2, Tables 1–9, Figs. 1–11 captions]
@@ -8665,8 +8665,8 @@ venue: ICDE 2025 (pp. 3453–3466); PPoPP 2025 poster (pp. 542–544)
 doi: 10.1109/ICDE65448.2025.00258 ; 10.1145/3710848.3710895
 record: openalex:W4413360254; crossref:10.1109/ICDE65448.2025.00258; crossref:10.1145/3710848.3710895 (poster)
 fulltext: owner download (IEEE Xplore, Sapienza licence) and ACM PDF of the poster, 2026-11-30
-local: /home/tux/graphlab/papers/r5-storage/2025-zhang-frontorder.pdf sha256:3eace8fd83f99433bc9ff4eb301f4e5009ee9cc9e31bfdd5d6fae730cc2f39fa ; poster /home/tux/graphlab/papers/r5-storage/2025-zhang-frontorder-poster.pdf sha256:122cf716267e0053f356faae89c3e9c28190c6b769651554dfdade5e4316645b
-code: https://github.com/RecoderChris/FrontOrder @ bd20f256d9e03d5e0c89fbcf7b79b7e3dfed75da (Apache-2.0); local clone /home/tux/graphlab/sota-2026-11-26/papers/compression/code/FrontOrder
+local: $EVERYGRAPH_LIBRARY/r5-storage/2025-zhang-frontorder.pdf sha256:3eace8fd83f99433bc9ff4eb301f4e5009ee9cc9e31bfdd5d6fae730cc2f39fa ; poster $EVERYGRAPH_LIBRARY/r5-storage/2025-zhang-frontorder-poster.pdf sha256:122cf716267e0053f356faae89c3e9c28190c6b769651554dfdade5e4316645b
+code: https://github.com/RecoderChris/FrontOrder @ bd20f256d9e03d5e0c89fbcf7b79b7e3dfed75da (Apache-2.0); local clone $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/compression/code/FrontOrder
 read: full
 read_parts: [ICDE paper §I–VIII, Algs. 1–3, Tables I–VII, Figs. 8–15 text; poster pp. 542–544 in full; code: README.md, main.cpp, order.hpp (FrontOrder() 110–300), tools/embedding.py, system/GPOP/bfs/bfs.cpp 80–165, system/GPOP/include/pcp.h 81–90]
 retrieved: 2026-12-01
@@ -8757,7 +8757,7 @@ venue: FCPC '25 (1st FastCode Programming Challenge, PPoPP 2025 workshop), pp. 1
 doi: 10.1145/3711708.3723445
 record: crossref:10.1145/3711708.3723445
 fulltext: owner download (ACM, CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r5-storage/2025-zhang-hisorder.pdf sha256:4a34ef54303a44d9197eca850c299a9dbff13d79dfcd9bd656239b8c0e755cb5
+local: $EVERYGRAPH_LIBRARY/r5-storage/2025-zhang-hisorder.pdf sha256:4a34ef54303a44d9197eca850c299a9dbff13d79dfcd9bd656239b8c0e755cb5
 code: none found
 read: full
 read_parts: [all 5 pages: §1–5, Alg. 1, Tables 1–3, Fig. 3]
@@ -8809,8 +8809,8 @@ doi: 10.1109/ICDE60146.2024.00193
 arxiv: 2407.14544
 record: crossref:10.1109/icde60146.2024.00193; arxiv:2407.14544v1; crossref:10.1109/tkde.2025.3623928 (extension)
 fulltext: https://arxiv.org/abs/2407.14544v1
-local: /home/tux/graphlab/sota-2026-11-26/papers/compression/2024-gograph.pdf sha256:a50c08227eb02986cbcc6c94892a70def659f3cb2a57c5ffdec6e2f60a605212
-code: https://github.com/iDC-NEU/GoGraph @ d1a6f7320f21aff29cbaaf496472f662496a89bb (no licence file: all rights reserved, read only); clone /home/tux/graphlab/scratch/competitors/GoGraph
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/compression/2024-gograph.pdf sha256:a50c08227eb02986cbcc6c94892a70def659f3cb2a57c5ffdec6e2f60a605212
+code: https://github.com/iDC-NEU/GoGraph @ d1a6f7320f21aff29cbaaf496472f662496a89bb (no licence file: all rights reserved, read only); clone $EVERYGRAPH_SCRATCH/competitors/GoGraph
 read: full
 read_parts: [§I–VII of arXiv v1, Eqs. 1–3, metric M(·), Algorithm (divide and conquer), Table II, Figs. 1–13 captions and text; README.md and code/ file list]
 retrieved: 2026-11-30

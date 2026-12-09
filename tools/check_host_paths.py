@@ -3,8 +3,8 @@
 """Fail when a tracked file names a host path (a path under the home directories).
 
 The repository names no host path: tools and specs read EVERYGRAPH_DATA and
-EVERYGRAPH_SCRATCH, and documents name those variables. Records are exempt: lab/,
-docs/research/ and bench/results/. tools/host_paths.allow lists the files known to name
+EVERYGRAPH_SCRATCH, and documents name those variables. Result files are exempt: bench/results/
+and any results/ directory, whose rows record the paths of their runs. tools/host_paths.allow lists the files known to name
 one until they are fixed; a listed file that no longer names one is an error too, so the
 list only shrinks. Standard library only.
 
@@ -18,15 +18,18 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ALLOW = ROOT / "tools" / "host_paths.allow"
 PATTERN = "/" + "home" + "/"  # split, so that this file does not name one
-RECORDS = ("lab/", "docs/research/", "bench/results/")
+# A host path starts a word: the same letters inside a URL are not one.
+REGEX = "(^|[^A-Za-z0-9._-])" + PATTERN
+
 
 
 def main():
-    found = subprocess.run(["git", "grep", "-l", "-F", PATTERN], cwd=ROOT,
+    found = subprocess.run(["git", "grep", "-l", "-E", REGEX], cwd=ROOT,
                            capture_output=True, text=True)
     if found.returncode not in (0, 1):
         sys.exit(f"check_host_paths: git grep failed: {found.stderr.strip()}")
-    files = {f for f in found.stdout.splitlines() if not f.startswith(RECORDS)}
+    files = {f for f in found.stdout.splitlines()
+             if not f.startswith("bench/results/") and "/results/" not in f}
     allowed = {line.strip() for line in ALLOW.read_text().splitlines()
                if line.strip() and not line.startswith("#")}
     errors = [f"{f} names a host path ({PATTERN}...): use a variable"

@@ -1,6 +1,6 @@
 # r2-kernels: ranked algorithm portfolio
 
-Built on the audit (`/home/tux/graphlab/review-2026-12/algorithms.txt` § 1–2, § 5), the
+Built on the audit (`$EVERYGRAPH_LIBRARY/review-2026-12/algorithms.txt` § 1–2, § 5), the
 verified catalog matrix (`catalogs.md`), the primitive proposal (`primitives.md`) and the
 cards. A proposal for the plan rewrite, not a decision.
 

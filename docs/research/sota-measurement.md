@@ -3,7 +3,7 @@
 Literature review, written 2026-11-25/26 by an Opus research agent. Nothing was built, run or loaded. The only
 measurements of the machine taken were cheap counter reads: `/proc/diskstats`, `/sys`,
 hwmon and the fstrim timer. Two committed official result files were re-analysed offline
-(§ 3.1). Papers are in `/home/tux/graphlab/papers/measurement/` (PDFs) and its `txt/`
+(§ 3.1). Papers are in `$EVERYGRAPH_LIBRARY/measurement/` (PDFs) and its `txt/`
 (pdftotext output).
 
 **Read this first: two findings touch work in flight.**

@@ -35,7 +35,7 @@ for js in sorted(raw.glob('r*-p*-*.json')):
     loads.append(float(b))
 
 data = {}
-for line in open('/home/tux/graphlab/scratch/g1/encode.log'):
+for line in open('$EVERYGRAPH_SCRATCH/g1/encode.log'):
     name, _, js = line.partition(' ')
     data[name] = json.loads(js)['data_bytes']
 

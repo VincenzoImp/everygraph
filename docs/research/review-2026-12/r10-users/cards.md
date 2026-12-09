@@ -14,10 +14,10 @@ venue: KDD 2018 (invited talk; 1-page abstract, p. 2867)
 doi: 10.1145/3219819.3226070
 record: crossref:10.1145/3219819.3226070 ; openalex:W2884738118
 fulltext: https://hdl.handle.net/1813/60392 (Cornell eCommons: the talk slides)
-local: /home/tux/graphlab/papers/r10-users/2018-abowd-census.pdf sha256:65068efcdf0fbd836241ab1ea68facdf6062e62ad073d8c642bf1cd0d46133e1
+local: $EVERYGRAPH_LIBRARY/r10-users/2018-abowd-census.pdf sha256:65068efcdf0fbd836241ab1ea68facdf6062e62ad073d8c642bf1cd0d46133e1
 read: full
 read_parts: [all 43 slides; the 1-page ACM abstract (owner download, late papers f)]
-local_abstract: /home/tux/graphlab/papers/r10-users/2018-abowd-census-abstract.pdf sha256:801726fd3719f3cafde7bfb30277ab7e605e3468582977352e506d2459348cd7
+local_abstract: $EVERYGRAPH_LIBRARY/r10-users/2018-abowd-census-abstract.pdf sha256:801726fd3719f3cafde7bfb30277ab7e605e3468582977352e506d2459348cd7
 retrieved: 2026-11-30
 area: r10-users
 cites: [dinur-2003-revealing]
@@ -81,7 +81,7 @@ doi: 10.1145/3613904.3642703
 arxiv: 2401.08572
 record: openalex:W4396833703
 fulltext: https://arxiv.org/pdf/2401.08572 (v3)
-local: /home/tux/graphlab/papers/r10-users/2024-agnew-illusion.pdf sha256:5e67718301ded132df085fd0a14e5addf80fe64d9d9577c02a31259471606fb0
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-agnew-illusion.pdf sha256:5e67718301ded132df085fd0a14e5addf80fe64d9d9577c02a31259471606fb0
 read: full
 read_parts: [abstract, §1, §3 (scoping review of 13 proposals and motivations), §4.1 practical obstacles, §4.2 intrinsic challenges, §5]
 retrieved: 2026-11-30
@@ -137,7 +137,7 @@ venue: IEEE TVCG 29(1):907–917, 2023 (VIS 2022)
 doi: 10.1109/TVCG.2022.3209487
 record: openalex:W4291337679; pages from the HAL cover sheet
 fulltext: owner download of the HAL author copy hal-03738500v1 (CC BY-NC 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r10-users/2022-alkadi-barriers.pdf sha256:35164c58db29312bcedc08626a7133c32082048fe767b1f492824f0106b61daf
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-alkadi-barriers.pdf sha256:35164c58db29312bcedc08626a7133c32082048fe767b1f492824f0106b61daf
 read: full
 read_parts: [§1–§11, Figs. 1–2, the 8-step model, barriers B1–B8, implications]
 retrieved: 2026-11-30
@@ -215,7 +215,7 @@ venue: IEEE TVCG 31(1), 1028–1038 (IEEE VIS 2024)
 doi: 10.1109/TVCG.2024.3456167
 record: crossref:10.1109/TVCG.2024.3456167
 fulltext: https://arxiv.org/pdf/2408.11673 (author version)
-local: /home/tux/graphlab/papers/r10-users/2024-alnaami-saliency.pdf sha256:ad463e4157067378472c2c67d4d8e73b32e27cb2ae65080e6c323ec27db08b07
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-alnaami-saliency.pdf sha256:ad463e4157067378472c2c67d4d8e73b32e27cb2ae65080e6c323ec27db08b07
 read: full
 read_parts: [§1–6, Figs. 1–12; the supplemental material (OSF kc3dg) not read]
 retrieved: 2026-11-30
@@ -280,7 +280,7 @@ venue: IEEE TVCG 25(1):22–31 (VAST 2018)
 doi: 10.1109/TVCG.2018.2865040
 record: openalex:W2904955348
 fulltext: https://escholarship.org/uc/item/04g0z5gn (UC eScholarship, author version)
-local: /home/tux/graphlab/papers/r10-users/2019-alspaugh-futzing.pdf sha256:e1aa04362cd675d7104dcddac415a68f4820fa1413ac9d84b2c152fb84dc5b2d
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-alspaugh-futzing.pdf sha256:e1aa04362cd675d7104dcddac415a68f4820fa1413ac9d84b2c152fb84dc5b2d
 read: full
 read_parts: [§1–8.3, Table 1, Fig. 1]
 retrieved: 2026-11-30
@@ -356,7 +356,7 @@ venue: Information Visualization 22(4), 323–339
 doi: 10.1177/14738716231181545
 record: crossref:10.1177/14738716231181545
 fulltext: https://ndownloader.figshare.com/files/70130808 (Newcastle University repository copy, CC BY)
-local: /home/tux/graphlab/papers/r10-users/2023-alzahrani-biotools.pdf sha256:98e8116e8da26fe6a51fa6ede883f927e83a5d4c9e14b2e53cabf8b88de5152b
+local: $EVERYGRAPH_LIBRARY/r10-users/2023-alzahrani-biotools.pdf sha256:98e8116e8da26fe6a51fa6ede883f927e83a5d4c9e14b2e53cabf8b88de5152b
 read: full
 read_parts: [abstract, background, Tables 1–12, method, findings, conclusion]
 retrieved: 2026-11-30
@@ -461,7 +461,7 @@ venue: CHI '22, 23 pages
 doi: 10.1145/3491102.3502133
 record: crossref:10.1145/3491102.3502133
 fulltext: https://visvar.github.io/assets/pdf/angerbauer2022accessibility.pdf (University of Stuttgart group page); data: doi:10.18419/darus-2608
-local: /home/tux/graphlab/papers/r10-users/2022-angerbauer-cvd.pdf sha256:63c339e6bd43127c6f95c651857bfaf63ecfcbfa132b35a43c67769e5409561e
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-angerbauer-cvd.pdf sha256:63c339e6bd43127c6f95c651857bfaf63ecfcbfa132b35a43c67769e5409561e
 read: full
 read_parts: [Abstract, §1-6, Figs. 1-6, 16-19 (captions); Tables 1-2 are garbled in the text extraction and were read only through §3.2 and the figure labels]
 retrieved: 2026-11-30
@@ -546,7 +546,7 @@ venue: WWW 2007
 doi: 10.1145/1242572.1242598
 record: openalex:W2163263459
 fulltext: https://www.cs.cornell.edu/home/kleinber/www07-anon.pdf (author page)
-local: /home/tux/graphlab/papers/r10-users/2007-backstrom-wherefore.pdf sha256:df7b36d99ce0ebb2bb91817eebdbb1cf5767b755ad19ceefbe6bb3d2a1932d36
+local: $EVERYGRAPH_LIBRARY/r10-users/2007-backstrom-wherefore.pdf sha256:df7b36d99ce0ebb2bb91817eebdbb1cf5767b755ad19ceefbe6bb3d2a1932d36
 read: full
 read_parts: [§1–5, Thm 2.1, Thm 3.1, Fig. 1–3]
 retrieved: 2026-11-30
@@ -618,7 +618,7 @@ venue: IEEE VAST 2017 (TVCG 24(1), 278–287)
 doi: 10.1109/TVCG.2017.2743990
 record: crossref:10.1109/tvcg.2017.2743990
 fulltext: https://www.cs.au.dk/~elm/pdf/visgap.pdf (author copy, marked "Submitted to IEEE VAST 2017"; may differ from the published version)
-local: /home/tux/graphlab/papers/r10-users/2018-batch-visgap.pdf sha256:b26d135f18ed489fd0af508341d3cb325130ba363b68b244232d5b53866bb590
+local: $EVERYGRAPH_LIBRARY/r10-users/2018-batch-visgap.pdf sha256:b26d135f18ed489fd0af508341d3cb325130ba363b68b244232d5b53866bb590
 read: full
 read_parts: [abstract, §1–7, Table 1, Fig. 1–4, appendix (interview questions)]
 retrieved: 2026-11-30
@@ -694,7 +694,7 @@ venue: ITiCSE Working Group Reports 2019, 177–210
 doi: 10.1145/3344429.3372508
 record: crossref:10.1145/3344429.3372508
 fulltext: not obtained (see missing.md); guidelines read in WG21 P2429R0, https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2429r0.pdf
-local: /home/tux/graphlab/papers/r10-users/2022-wg21-p2429-errors.pdf sha256:74692b61d1db8c27b7bbbf32052eed98bb790c92afb4e0538d7ad93f2caafbbd
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-wg21-p2429-errors.pdf sha256:74692b61d1db8c27b7bbbf32052eed98bb790c92afb4e0538d7ad93f2caafbbd
 read: secondary
 read_parts: [the guideline list as quoted in P2429R0 "Guidelines"; P2429R0 sections Readability, Cognitive load, Structured output]
 retrieved: 2026-11-30
@@ -746,7 +746,7 @@ venue: arXiv preprint; the PDF states it is the author's version of an IEEE TVCG
 arxiv: 2607.12845
 record: arxiv:2607.12845
 fulltext: https://arxiv.org/pdf/2607.12845 (v1, 2026-07-14)
-local: /home/tux/graphlab/papers/r10-users/2026-graphpolaris.pdf sha256:c8432ec5fcd544c5f81067c7b708ea585231741761cdca4ad104bd3d73a4522b
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-graphpolaris.pdf sha256:c8432ec5fcd544c5f81067c7b708ea585231741761cdca4ad104bd3d73a4522b
 read: partial
 read_parts: [abstract, §1, §2–3 (formative survey and design priorities R1–R4), Fig. 2–3; system, MILC deployment and §8 limitations not read]
 retrieved: 2026-11-30
@@ -804,7 +804,7 @@ venue: Computer Graphics Forum 39(3):675–692 (EuroVis 2020 STAR)
 doi: 10.1111/cgf.14032
 record: crossref:10.1111/cgf.14032 ; openalex:W3043605787
 fulltext: https://diglib.eg.org/items/04881d4a-4435-420e-a050-52d8a78560bc (Eurographics Digital Library, open file v39i3pp675-692.pdf)
-local: /home/tux/graphlab/papers/r10-users/2020-bhattacharjee-ppvis.pdf sha256:f1cccf7916a0620aebe6b13108282a50491d1e9fb509c7be95eae138a8202ebd
+local: $EVERYGRAPH_LIBRARY/r10-users/2020-bhattacharjee-ppvis.pdf sha256:f1cccf7916a0620aebe6b13108282a50491d1e9fb509c7be95eae138a8202ebd
 read: partial
 read_parts: [§1, §3 (method), §4 (problem characterization), §5 (anonymization methods, tasks), §6 (6.1–6.3), §7.1–7.2 start; §2 background skimmed; reference list not read]
 retrieved: 2026-11-30
@@ -868,7 +868,7 @@ doi: 10.1109/VAST47406.2019.8986909
 arxiv: 1812.06337
 record: crossref:10.1109/vast47406.2019.8986909
 fulltext: https://arxiv.org/pdf/1812.06337 (v3)
-local: /home/tux/graphlab/papers/r10-users/2019-bigelow-origraph.pdf sha256:16406e05ab962c9fcf5f6e3da66232deafccc7201310244647a29c1d37f5dcd6
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-bigelow-origraph.pdf sha256:16406e05ab962c9fcf5f6e3da66232deafccc7201310244647a29c1d37f5dcd6
 code: https://origraph.github.io/ (not read)
 read: full
 read_parts: [§1–5 (operations taxonomy), §6 views (skimmed), §8–9 use cases (skimmed), §10.3 evaluation, §10.4 limits, §11]
@@ -933,7 +933,7 @@ venue: Proceedings of the 27th International Conference on Auditory Display (ICA
 doi: 10.21785/icad2022.027
 record: crossref:10.21785/icad2022.027
 fulltext: https://repository.gatech.edu/handle/1853/67387 (bitstream https://repository.gatech.edu/server/api/core/bitstreams/c2948a63-cb08-47a0-a279-2b753beeb70a/content), CC BY-NC 4.0
-local: /home/tux/graphlab/papers/r10-users/2022-biggs-audiom.pdf sha256:b3296d5e79d8565be9fbab40458f514aa5c89073a6dde64e8d484b18bfefbc1b
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-biggs-audiom.pdf sha256:b3296d5e79d8565be9fbab40458f514aa5c89073a6dde64e8d484b18bfefbc1b
 read: full
 read_parts: [abstract, §1-7, §8 funding, §10 conflict of interest, Table 1, Table 2, references]
 retrieved: 2026-11-30
@@ -1078,7 +1078,7 @@ doi: 10.1109/TVCG.2022.3209495
 arxiv: 2208.03900
 record: crossref:10.1109/tvcg.2022.3209495
 fulltext: https://arxiv.org/abs/2208.03900v1
-local: /home/tux/graphlab/papers/r10-users/2022-block-provenance.pdf sha256:dbf53f66b40f18cbc801d4690c26cc498a5961dbb923ff51cc23eaba8def8a7c
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-block-provenance.pdf sha256:dbf53f66b40f18cbc801d4690c26cc498a5961dbb923ff51cc23eaba8def8a7c
 read: full
 read_parts: [§1–6, §5.1 limitations, Figs. 1–7, reference list]
 retrieved: 2026-11-30
@@ -1181,7 +1181,7 @@ venue: Graph Drawing GD'95 (LNCS 1027), 40–51
 doi: 10.1007/BFb0021789
 record: crossref:10.1007/BFb0021789
 fulltext: owner download, 2026-11-30
-local: /home/tux/graphlab/papers/r10-users/1996-blythe-layout.pdf sha256:346ecd8d139b8f7316199b9506c6a5d465f037b16da438898a76618d69a3fe04
+local: $EVERYGRAPH_LIBRARY/r10-users/1996-blythe-layout.pdf sha256:346ecd8d139b8f7316199b9506c6a5d465f037b16da438898a76618d69a3fe04
 read: full
 read_parts: [§1–4, Tables 1–5, Figs. 1–4]
 retrieved: 2026-11-30
@@ -1242,7 +1242,7 @@ venue: Proceedings on Privacy Enhancing Technologies 2025(3):29–43
 doi: 10.56553/popets-2025-0087
 record: crossref:10.56553/popets-2025-0087
 fulltext: https://petsymposium.org/popets/2025/popets-2025-0087.pdf (open access, CC BY 4.0)
-local: /home/tux/graphlab/papers/r10-users/2025-boninsegna-topdown.pdf sha256:5814b16fdf4474d2353dbc936f51c13ae2d32905778f2f604905681478f0e471
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-boninsegna-topdown.pdf sha256:5814b16fdf4474d2353dbc936f51c13ae2d32905778f2f604905681478f0e471
 code: https://github.com/aidaLabDEI/TDA_hierarchical (not read)
 read: partial
 read_parts: [§1–3 (problem, related work, DP background), §4 tree construction and privacy proof sketch, §5 experiments (setup, Fig. 3–4 text, footnote 10), §6 conclusion; Theorem 11 proof skimmed]
@@ -1306,7 +1306,7 @@ venue: 2009 International Conference on Computational Science and Engineering (S
 doi: 10.1109/CSE.2009.120
 record: crossref:10.1109/cse.2009.120
 fulltext: https://www.cs.umd.edu/users/ben/papers/Bonsignore2009First.pdf (author copy)
-local: /home/tux/graphlab/papers/r10-users/2009-bonsignore-nodexl.pdf sha256:1b7e221cf7e4af9e9d13f237e602ee58a1684445ff533a117cfa029b073a9311
+local: $EVERYGRAPH_LIBRARY/r10-users/2009-bonsignore-nodexl.pdf sha256:1b7e221cf7e4af9e9d13f237e602ee58a1684445ff533a117cfa029b073a9311
 read: full
 read_parts: [abstract, §I–VI, Fig. 1–5]
 retrieved: 2026-11-30
@@ -1394,7 +1394,7 @@ venue: Scientometrics 114(2), 409–426
 doi: 10.1007/s11192-017-2596-3
 record: crossref:10.1007/s11192-017-2596-3
 fulltext: https://cns.iu.edu/docs/publications/2018-borner-scientometrics.pdf (group site; also PMC5959036)
-local: /home/tux/graphlab/papers/r10-users/2018-borner-metaphors.pdf sha256:cbd77d304977efc0abfadf6d3f5e0e6405ce1039fea69c8f4a91602124e6704e
+local: $EVERYGRAPH_LIBRARY/r10-users/2018-borner-metaphors.pdf sha256:cbd77d304977efc0abfadf6d3f5e0e6405ce1039fea69c8f4a91602124e6704e
 read: full
 read_parts: [all sections, Figs. 1–13]
 retrieved: 2026-11-30
@@ -1456,7 +1456,7 @@ venue: Digital Journalism 5(6):699–730 (online 2016)
 doi: 10.1080/21670811.2016.1186497
 record: openalex:W2464634328
 fulltext: https://arxiv.org/pdf/1801.01322 (author pre-print, same text as the HAL deposit hal-01672285)
-local: /home/tux/graphlab/papers/r10-users/2017-bounegru-narrating.pdf sha256:1fc9eb5873ea741150ed33d971606bd5375fcaf1c94cdb79182925df7dc3d91a
+local: $EVERYGRAPH_LIBRARY/r10-users/2017-bounegru-narrating.pdf sha256:1fc9eb5873ea741150ed33d971606bd5375fcaf1c94cdb79182925df7dc3d91a
 read: full
 read_parts: [all sections; figures are placeholders in the pre-print ("[Figure n near here]")]
 retrieved: 2026-11-30
@@ -1529,7 +1529,7 @@ venue: IEEE TVCG 19(12):2376–2385 (InfoVis 2013)
 doi: 10.1109/TVCG.2013.124
 record: openalex:W2073800769
 fulltext: https://www.cs.ubc.ca/labs/imager/tr/2013/MultiLevelTaskTypology/brehmer_infovis13-corrections.pdf (author copy with typo corrections; the plain pre-print PDF did not parse with pdftotext)
-local: /home/tux/graphlab/papers/r10-users/2013-brehmer-typology.pdf sha256:97ad84ab5a5b8b2e30db6f4e521d34c9c936e2f6711170e62d45f5f811a033f9
+local: $EVERYGRAPH_LIBRARY/r10-users/2013-brehmer-typology.pdf sha256:97ad84ab5a5b8b2e30db6f4e521d34c9c936e2f6711170e62d45f5f811a033f9
 read: full
 read_parts: [§1–7, Fig. 1–3; Table 1 read only in part (term mapping to prior work)]
 retrieved: 2026-11-30
@@ -1607,7 +1607,7 @@ venue: EDBT 2024 tutorial (OpenProceedings), p. 850
 doi: 10.48786/edbt.2024.86
 record: datacite:10.48786/edbt.2024.86
 fulltext: https://doi.org/10.48786/edbt.2024.86 (open, CC BY-NC-ND 4.0)
-local: /home/tux/graphlab/papers/human-factors/2024-brito-dp-guide-graph-analytics.pdf sha256:55534d6b127a8f8b0bd33553196b64b12cac0b008fae97f70daf633eee702549
+local: $EVERYGRAPH_LIBRARY/human-factors/2024-brito-dp-guide-graph-analytics.pdf sha256:55534d6b127a8f8b0bd33553196b64b12cac0b008fae97f70daf633eee702549
 read: full
 read_parts: [whole tutorial outline (4 pages)]
 retrieved: 2026-11-30
@@ -1638,7 +1638,7 @@ venue: SIGMOD 2006 (demonstration), pp. 745–747
 doi: 10.1145/1142473.1142574
 record: crossref:10.1145/1142473.1142574
 fulltext: https://www.sci.utah.edu/~csilva/papers/sigmod2006.pdf (author copy)
-local: /home/tux/graphlab/papers/r10-users/2006-callahan-vistrails.pdf sha256:542e2453795ed33ce11818a26f2c35b86a72e8535bf20387c8eddd261f9c6e3b
+local: $EVERYGRAPH_LIBRARY/r10-users/2006-callahan-vistrails.pdf sha256:542e2453795ed33ce11818a26f2c35b86a72e8535bf20387c8eddd261f9c6e3b
 read: full
 read_parts: [§1–6, Fig. 1–3 captions]
 retrieved: 2026-11-30
@@ -1722,7 +1722,7 @@ rules for placing the mental operator M, and the validation numbers could not be
 Bibliographic data only from Crossref. Secondary sources show that more than one operator
 table is in use: Loza Bonora et al. (arXiv 2502.15095, §3.3) take values from Olson &
 Olson 1990, not from this paper (local copy
-`/home/tux/graphlab/papers/r10-users/2025-klm-secondary-2502.15095.pdf`), so "the KLM
+`$EVERYGRAPH_LIBRARY/r10-users/2025-klm-secondary-2502.15095.pdf`), so "the KLM
 operator times" is not one fixed set.
 
 **How it works / Results.** Not read; no number is quoted here.
@@ -1762,7 +1762,7 @@ venue: CHI 2011
 doi: 10.1145/1978942.1978967
 record: crossref:10.1145/1978942.1978967
 fulltext: https://poloclub.github.io/polochau/papers/11-chi-apolo.pdf (author copy)
-local: /home/tux/graphlab/papers/r10-users/2011-chau-apolo.pdf sha256:dfe8b755936b41f98e64237ac5faebd0291b235b2d2ec60d3587a1cc71ebb99b
+local: $EVERYGRAPH_LIBRARY/r10-users/2011-chau-apolo.pdf sha256:dfe8b755936b41f98e64237ac5faebd0291b235b2d2ec60d3587a1cc71ebb99b
 read: full
 read_parts: [abstract, introduction, related work, "Apolo in action", features, evaluation (participants, design, results, Fig. 10–12), discussion and limitations]
 retrieved: 2026-11-30
@@ -1828,7 +1828,7 @@ venue: IEEE TVCG 28(1):1084-1094 (IEEE VIS 2021)
 doi: 10.1109/TVCG.2021.3114829
 record: crossref:10.1109/TVCG.2021.3114829 (also openalex:W3202733979, s2:ebabd6875b59c4da1ac11c3e9688b196a8941b1f, pmid:34587061)
 fulltext: owner download (IEEE Xplore, 2026-11-30)
-local: /home/tux/graphlab/papers/r10-users/2022-chundury-sensory.pdf sha256:e0778df7ae3a2c954de8c94ccbfe6686bdf244c58e12a0acd163e9605da37f33
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-chundury-sensory.pdf sha256:e0778df7ae3a2c954de8c94ccbfe6686bdf244c58e12a0acd163e9605da37f33
 read: full
 read_parts: [§1–§6, Table 1, Insights 1–26, design implications D1–D11, §5.2 example]
 retrieved: 2026-11-30
@@ -1890,8 +1890,8 @@ venue: IEEE VIS 2020 (short paper)
 doi: 10.1109/VIS47514.2020.00030   # the brief's 10.1109/VIS47514.2020.00024 is a different paper (COVID decision making)
 record: crossref:10.1109/vis47514.2020.00030
 fulltext: https://osf.io/wnctb/download (OSF preprint, doi:10.31219/osf.io/wnctb)
-local: /home/tux/graphlab/papers/r10-users/2020-cutler-trrack.pdf sha256:275870c3550225f2f98f0e68e59b03e07a04b2187642e7be036162e61ae31dbb
-code: https://github.com/Trrack/trrack @ 916fc6185bd45c5cd4a64626a414902e255f8178 (BSD-3-Clause; @trrack/core 1.4.0, v2 rewrite) and https://github.com/visdesignlab/trrack @ d5c35146667bfc40bd67293a643ef91dc09c2262 (BSD-3-Clause; v1, the version of the paper); clones in /home/tux/graphlab/scratch/competitors/trrack and trrack-v1
+local: $EVERYGRAPH_LIBRARY/r10-users/2020-cutler-trrack.pdf sha256:275870c3550225f2f98f0e68e59b03e07a04b2187642e7be036162e61ae31dbb
+code: https://github.com/Trrack/trrack @ 916fc6185bd45c5cd4a64626a414902e255f8178 (BSD-3-Clause; @trrack/core 1.4.0, v2 rewrite) and https://github.com/visdesignlab/trrack @ d5c35146667bfc40bd67293a643ef91dc09c2262 (BSD-3-Clause; v1, the version of the paper); clones in $EVERYGRAPH_SCRATCH/competitors/trrack and trrack-v1
 read: full
 read_parts: [§1–10, Figs. 1–2; code: packages/core/src/provenance/trrack.ts (v2), packages/trrack-core/src/Provenance/ProvenanceCreator.ts and FirebaseFunctions.ts (v1)]
 retrieved: 2026-11-30
@@ -1990,7 +1990,7 @@ venue: NeurIPS 2024 Datasets and Benchmarks
 arxiv: 2406.13352
 record: arxiv:2406.13352
 fulltext: https://arxiv.org/pdf/2406.13352
-local: /home/tux/graphlab/papers/r10-users/2024-debenedetti-agentdojo.pdf sha256:349884fffbf43282591c5accffd57bb651632f38e412fe303114941bdd111b05
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-debenedetti-agentdojo.pdf sha256:349884fffbf43282591c5accffd57bb651632f38e412fe303114941bdd111b05
 code: https://github.com/ethz-spylab/agentdojo (not read)
 read: full
 read_parts: [§1–5, Tables 1–5, Fig. 1–9, App. C full results, App. D (cost, DoS attacks, injection position); prompts in App. B skimmed]
@@ -2080,7 +2080,7 @@ venue: arXiv preprint (v2, 24 Jun 2025; Google, Google DeepMind, ETH Zurich)
 arxiv: 2503.18813
 record: openalex:W6891874193 (arXiv API rate-limited; OpenAlex gives year 2026, arXiv v1 is 2025-03)
 fulltext: https://arxiv.org/pdf/2503.18813 (v2)
-local: /home/tux/graphlab/papers/r10-users/2025-debenedetti-camel.pdf sha256:c3719f6ce73eecf45e3764debef8a3d8ff8c9233b37d128c558b694ec3790cc7
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-debenedetti-camel.pdf sha256:c3719f6ce73eecf45e3764debef8a3d8ff8c9233b37d128c558b694ec3790cc7
 code: https://github.com/google-research/camel-prompt-injection (not read)
 read: partial
 read_parts: [abstract, §1–4, §5 intro and §5.1, §6 (utility, Table 1, Fig. 8; security, Fig. 9–11; data flow as control flow §6.4; overheads §6.5, Fig. 13), §9 discussion, §10 future work; §5.2–5.3 details, §7–8 side channels skimmed; 100 pages of appendices not read]
@@ -2161,7 +2161,7 @@ venue: Vendor technical report (grey literature), document id CommonAccessibilit
 doi: none
 record: none (grey literature; no scholarly record exists). Cited as [Deq21a] by elavsky-2022-chartability.
 fulltext: https://accessibility.deque.com/hubfs/Accessibility-Coverage-Report.pdf ; https://accessibility.deque.com/hubfs/Semi-Automated-Accessibility-Testing-Coverage-Report.pdf
-local: /home/tux/graphlab/papers/r10-users/2021-deque-coverage.pdf sha256:4309aa30d6df72d3130be2ee6d02e7c2f07bf54ab178098282de9dcf77b6a8a5 ; /home/tux/graphlab/papers/r10-users/2021-deque-coverage-semi.pdf sha256:49082f2fec9a99d71557715a2aa67ad5ac479842b8656c714a7b7968e067b586
+local: $EVERYGRAPH_LIBRARY/r10-users/2021-deque-coverage.pdf sha256:4309aa30d6df72d3130be2ee6d02e7c2f07bf54ab178098282de9dcf77b6a8a5 ; $EVERYGRAPH_LIBRARY/r10-users/2021-deque-coverage-semi.pdf sha256:49082f2fec9a99d71557715a2aa67ad5ac479842b8656c714a7b7968e067b586
 read: full
 read_parts: [Automated report pp. 1-10 incl. Tables 1-3; semi-automated report pp. 1-8 incl. IGT table and "What's left to test"]
 retrieved: 2026-11-30
@@ -2254,7 +2254,7 @@ venue: PODS 2003
 doi: 10.1145/773153.773173
 record: openalex:W2110868467
 fulltext: https://crypto.stanford.edu/seclab/sem-03-04/psd.pdf (Stanford seminar copy of the paper)
-local: /home/tux/graphlab/papers/r10-users/2003-dinur-revealing.pdf sha256:df2751623b6812fc82bbd9acafadb9c442fded3404c2ee379a22d69c2e71e231
+local: $EVERYGRAPH_LIBRARY/r10-users/2003-dinur-revealing.pdf sha256:df2751623b6812fc82bbd9acafadb9c442fded3404c2ee379a22d69c2e71e231
 read: full
 read_parts: [§1–4, Def. 1–3, Thm 2–3, Thm 5 statement and proof idea, appendix on auditors]
 retrieved: 2026-11-30
@@ -2315,7 +2315,7 @@ doi: 10.1145/3613904.3642782
 arxiv: 2403.13139
 record: openalex:W4393064140
 fulltext: https://arxiv.org/pdf/2403.13139 (v1)
-local: /home/tux/graphlab/papers/r10-users/2024-duan-uifeedback.pdf sha256:74418e8876d9fffb3b74f38f4a13641b1c389d6085b1cb6e945eabc7600f699f
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-duan-uifeedback.pdf sha256:74418e8876d9fffb3b74f38f4a13641b1c389d6085b1cb6e945eabc7600f699f
 read: full
 read_parts: [§1–3 (tool, prompt), §3.5 model comparison, §4 study method, §5.1–5.2 (Table 2, Fig. 6–7), §5.4 weaknesses, §6 discussion]
 retrieved: 2026-11-30
@@ -2389,7 +2389,7 @@ doi: 10.1007/978-3-319-54446-5_17
 arxiv: 2208.14685
 record: crossref:10.1007/978-3-319-54446-5_17
 fulltext: https://arxiv.org/pdf/2208.14685 (author manuscript marked "To appear"; also https://inria.hal.science/hal-01515347v1/document)
-local: /home/tux/graphlab/papers/r10-users/2018-ducasse-interactivemaps.pdf sha256:a25f4c2f6ccdb4b9a6cc20708559335d312c5fdd7a42a0f8774ba9e02a5d7f41
+local: $EVERYGRAPH_LIBRARY/r10-users/2018-ducasse-interactivemaps.pdf sha256:a25f4c2f6ccdb4b9a6cc20708559335d312c5fdd7a42a0f8774ba9e02a5d7f41
 read: full
 read_parts: [§I.1-I.3, §II.1.1-II.1.4, §II.2.1-II.2.4, §III.1.1-III.1.3, §III.2.1-III.2.2, §III.3.1-III.3.2, §III.4.1-III.4.4, §IV, references (scanned)]
 retrieved: 2026-11-30
@@ -2578,7 +2578,7 @@ venue: CHI 2012
 doi: 10.1145/2207676.2208293
 record: crossref:10.1145/2207676.2208293
 fulltext: https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/graphtrail_chi2012.pdf (Microsoft Research copy)
-local: /home/tux/graphlab/papers/r10-users/2012-dunne-graphtrail.pdf sha256:25e2bb5322cc3385296eede760d536617ba4c6c98b58028153eb835b08606aff
+local: $EVERYGRAPH_LIBRARY/r10-users/2012-dunne-graphtrail.pdf sha256:25e2bb5322cc3385296eede760d536617ba4c6c98b58028153eb835b08606aff
 read: full
 read_parts: [abstract, introduction, related work, system (aggregates, pivoting, history), field study, lab study, discussion and limitations]
 retrieved: 2026-11-30
@@ -2653,7 +2653,7 @@ venue: arXiv preprint (v2, 19 Feb 2025; "under review")
 arxiv: 2404.16130
 record: arxiv:2404.16130
 fulltext: https://arxiv.org/abs/2404.16130 (v2)
-local: /home/tux/graphlab/papers/human-factors/2024-edge-graphrag.pdf sha256:730f1a9f38d16689900969a3eeeb1b31e45eda1dcc1f37a043afa90aff76c867
+local: $EVERYGRAPH_LIBRARY/human-factors/2024-edge-graphrag.pdf sha256:730f1a9f38d16689900969a3eeeb1b31e45eda1dcc1f37a043afa90aff76c867
 code: https://github.com/microsoft/graphrag (not read for this card)
 read: full
 read_parts: [§1–7, Fig. 1–3, Tables 1–4, App. A–D, App. E prompts (skimmed), App. F (skimmed), App. G Table 6; references skimmed]
@@ -2750,7 +2750,7 @@ venue: EuroVis 2022 (Computer Graphics Forum 41(3), pp. 57-70)
 doi: 10.1111/cgf.14522
 record: crossref:10.1111/cgf.14522
 fulltext: https://www.domoritz.de/papers/2022-Chartability.pdf
-local: /home/tux/graphlab/papers/r10-users/2022-elavsky-chartability.pdf sha256:22d124a29459d6d637d675ad663c02c5e1a7e775e456d39fe31c3f7bc193f612
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-elavsky-chartability.pdf sha256:22d124a29459d6d637d675ad663c02c5e1a7e775e456d39fe31c3f7bc193f612
 read: full
 read_parts: [Abstract, §1-9, Table 1, Figs. 1-8 (captions), references checked for Deq21a, PFPS12, SHZA16, MLB21]
 retrieved: 2026-11-30
@@ -2858,7 +2858,7 @@ doi: 10.1109/TVCG.2023.3327393
 arxiv: 2308.08475
 record: crossref:10.1109/tvcg.2023.3327393
 fulltext: https://arxiv.org/pdf/2308.08475 (the arXiv version; the published TVCG text was not compared)
-local: /home/tux/graphlab/papers/human-factors/2023-elavsky-data-navigator.pdf sha256:ccd9cf2daf293d052c3ef5fc534b1b4fac24d0704c065bf09a3dc9b0ec064cfe
+local: $EVERYGRAPH_LIBRARY/human-factors/2023-elavsky-data-navigator.pdf sha256:ccd9cf2daf293d052c3ef5fc534b1b4fac24d0704c065bf09a3dc9b0ec064cfe
 read: full
 read_parts: [Abstract, §1-5, Fig. 1-12 captions]
 retrieved: 2026-11-30
@@ -2950,7 +2950,7 @@ venue: BELIV 2022 (IEEE VIS workshop)
 arxiv: 2209.14276
 record: arxiv:2209.14276
 fulltext: https://arxiv.org/pdf/2209.14276
-local: /home/tux/graphlab/papers/r10-users/2022-elhamdadi-trust.pdf sha256:12dc19c45c3740f899169c4259f073befa7e85a71cf96c679277545c97c385f0
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-elhamdadi-trust.pdf sha256:12dc19c45c3740f899169c4259f073befa7e85a71cf96c679277545c97c385f0
 read: full
 read_parts: [§1–7, Table 1, Figs. 1–4]
 retrieved: 2026-11-30
@@ -3007,7 +3007,7 @@ venue: Cartography and Geographic Information Science 31(4), 237–252
 doi: 10.1559/1523040042742402
 record: crossref:10.1559/1523040042742402
 fulltext: https://user.geo.uzh.ch/sfabri/pubs/Fabrikant_etal_cagis04.pdf (author's site)
-local: /home/tux/graphlab/papers/r10-users/2004-fabrikant-network.pdf sha256:dd94411c3135738f6a3d0456dcbef23d0f1249bb09ff356610e2bee9127d77f3
+local: $EVERYGRAPH_LIBRARY/r10-users/2004-fabrikant-network.pdf sha256:dd94411c3135738f6a3d0456dcbef23d0f1249bb09ff356610e2bee9127d77f3
 read: full
 read_parts: [abstract, intro, Exp. 1 method and results, Tables 1–4, Exp. 2 replication/width/value results, hue results skimmed (Fig. 14), Discussion, Conclusions]
 retrieved: 2026-11-30
@@ -3080,7 +3080,7 @@ venue: IEEE Computer Graphics and Applications 26(4), 34–44
 doi: 10.1109/MCG.2006.90
 record: openalex:W2107344515
 fulltext: https://user.geo.uzh.ch/sfabri/pubs/fabrikant_etal_cga06.pdf (author's site; ZORA copy returns HTTP 401)
-local: /home/tux/graphlab/papers/r10-users/2006-fabrikant-regions.pdf sha256:bf275b665521ddd69ef26fb5cbee8f86ce6be7601c69f3c74322de1a53e6cedf
+local: $EVERYGRAPH_LIBRARY/r10-users/2006-fabrikant-regions.pdf sha256:bf275b665521ddd69ef26fb5cbee8f86ce6be7601c69f3c74322de1a53e6cedf
 read: full
 read_parts: [all pages: sidebar, Exp. 1, Exp. 2, Figs. 2–5, design implications, conclusion]
 retrieved: 2026-11-30
@@ -3170,7 +3170,7 @@ venue: ACM Transactions on Accessible Computing 16(1) (online 2022), 61 pages in
 doi: 10.1145/3557899
 record: crossref:10.1145/3557899
 fulltext: https://par.nsf.gov/servlets/purl/10379157 (NSF Public Access Repository, accepted manuscript)
-local: /home/tux/graphlab/papers/r10-users/2023-fan-covid.pdf sha256:179aafe40f7519094c0b4f1811fe80af712cb20aa5d261d116c50b843b72353a
+local: $EVERYGRAPH_LIBRARY/r10-users/2023-fan-covid.pdf sha256:179aafe40f7519094c0b4f1811fe80af712cb20aa5d261d116c50b843b72353a
 read: partial
 read_parts: [Abstract, §3 (audit, all subsections incl. Tables 1-2), §4 (survey), §5.1, §5.12-5.13, §6.1-6.2 start; §5.2-5.11 contextual-inquiry findings skimmed by heading; appendices not read]
 retrieved: 2026-11-30
@@ -3251,7 +3251,7 @@ venue: ICLR 2024 (read as arXiv v1, 6 Oct 2023)
 arxiv: 2310.04560
 record: arxiv:2310.04560
 fulltext: https://arxiv.org/abs/2310.04560 (v1)
-local: /home/tux/graphlab/papers/human-factors/2024-fatemi-talk-like-a-graph.pdf sha256:05f40545ecb407caf4c1f12470677d6f0e4fd344aa8a4380b6e3c404b16cf983
+local: $EVERYGRAPH_LIBRARY/human-factors/2024-fatemi-talk-like-a-graph.pdf sha256:05f40545ecb407caf4c1f12470677d6f0e4fd344aa8a4380b6e3c404b16cf983
 read: full
 read_parts: [§1–6, Tables 1–5, Fig. 1–4, App. A.1–A.5 (Table 6 read; Tables 7–11 skimmed); references skimmed]
 retrieved: 2026-11-30
@@ -3439,7 +3439,7 @@ venue: Communications of the ACM 62(3):46–53 (reprint of ACM Queue 16(5), 2018
 doi: 10.1145/3287287
 record: crossref:10.1145/3287287 ; openalex:W4237413241
 fulltext: https://hdl.handle.net/1813/89104 (Cornell eCommons; the ACM Queue version)
-local: /home/tux/graphlab/papers/r10-users/2019-garfinkel-reconstruction.pdf sha256:6e19a42220e5cf789c7ecd0e88471934048923e553192ce5450bf69cfa2d7a1a
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-garfinkel-reconstruction.pdf sha256:6e19a42220e5cf789c7ecd0e88471934048923e553192ce5450bf69cfa2d7a1a
 read: full
 read_parts: [whole Queue article, Tables 1–5 described in text, sidebar on SAT/CDCL]
 retrieved: 2026-11-30
@@ -3504,7 +3504,7 @@ doi: 10.1007/s10515-023-00409-6
 arxiv: 2311.11081
 record: openalex:W4390807379
 fulltext: https://arxiv.org/pdf/2311.11081 (v1)
-local: /home/tux/graphlab/papers/r10-users/2024-gerosa-substitute.pdf sha256:ba73c1cef98e974a61e267fde844120be51b0b278f57d0fbe4dbfa3b2a367d4f
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-gerosa-substitute.pdf sha256:ba73c1cef98e974a61e267fde844120be51b0b278f57d0fbe4dbfa3b2a367d4f
 read: partial
 read_parts: [abstract, §1, §2 (interviews, focus groups, surveys, observation), §3 open problems (skimmed)]
 retrieved: 2026-11-30
@@ -3539,7 +3539,7 @@ venue: EuroVis 2016 (Computer Graphics Forum 35(3):491–500)
 doi: 10.1111/cgf.12925
 record: crossref:10.1111/cgf.12925
 fulltext: https://www.biorxiv.org/content/biorxiv/early/2016/04/20/049585.full.pdf (bioRxiv preprint 049585, version of 2016-04-20, CC-BY-NC-ND)
-local: /home/tux/graphlab/papers/r10-users/2016-gratzl-storytelling.pdf sha256:a4ac7c6252f7e6265f2d7accb8ca2071a41f92550c882428e60b3cb507d2159d
+local: $EVERYGRAPH_LIBRARY/r10-users/2016-gratzl-storytelling.pdf sha256:a4ac7c6252f7e6265f2d7accb8ca2071a41f92550c882428e60b3cb507d2159d
 read: full
 read_parts: [preprint §1–9, Fig. 1–7 captions, references]
 retrieved: 2026-11-30
@@ -3649,7 +3649,7 @@ venue: CHI 2008 (Proceedings of the SIGCHI Conference on Human Factors in Comput
 doi: 10.1145/1357054.1357074
 record: crossref:10.1145/1357054.1357074
 fulltext: https://www.billbuxton.com/usabilityHarmful.pdf (second author's site; published layout)
-local: /home/tux/graphlab/papers/r10-users/2008-greenberg-harmful.pdf sha256:3c01b22d7337877b3a0fbfb52cfa11906af69b22a4942c4a00b3bad6c0cb279d
+local: $EVERYGRAPH_LIBRARY/r10-users/2008-greenberg-harmful.pdf sha256:3c01b22d7337877b3a0fbfb52cfa11906af69b22a4942c4a00b3bad6c0cb279d
 read: full
 read_parts: [abstract, all sections pp. 111–119, Figs. 1–2, footnotes]
 retrieved: 2026-11-30
@@ -3724,7 +3724,7 @@ doi: 10.1145/3605764.3623985
 arxiv: 2302.12173
 record: crossref:10.1145/3605764.3623985
 fulltext: https://arxiv.org/pdf/2302.12173 (v2)
-local: /home/tux/graphlab/papers/human-factors/2023-greshake-indirect-prompt-injection.pdf sha256:428e23e8c7e4f89310e113e38d082b3f65548a8b887188ebc536099061800e81
+local: $EVERYGRAPH_LIBRARY/human-factors/2023-greshake-indirect-prompt-injection.pdf sha256:428e23e8c7e4f89310e113e38d082b3f65548a8b887188ebc536099061800e81
 read: partial
 read_parts: [abstract, §1, §2, §3 (injection methods, threat taxonomy, Fig. 2–3), §4 setup and key messages, §5 discussion and "mitigations" paragraphs; attack demonstrations §4.x and appendix prompts skimmed]
 retrieved: 2026-11-30
@@ -3790,7 +3790,7 @@ venue: arXiv preprint (cs.HC); published version not found
 arxiv: 2506.16345
 record: arxiv:2506.16345
 fulltext: https://arxiv.org/pdf/2506.16345 (v1)
-local: /home/tux/graphlab/papers/r10-users/2025-guerino-gpt4o-heuristic.pdf sha256:61cb4486945ba6c0b4daefba6861fe40ebca8e35a989952b8f7722e1d0435482
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-guerino-gpt4o-heuristic.pdf sha256:61cb4486945ba6c0b4daefba6861fe40ebca8e35a989952b8f7722e1d0435482
 read: full
 read_parts: [abstract, §1–3 (method), §4 results, §5 takeaways]
 retrieved: 2026-11-30
@@ -3852,7 +3852,7 @@ venue: arXiv preprint (v3, 28 Apr 2025)
 arxiv: 2410.05779
 record: arxiv:2410.05779
 fulltext: https://arxiv.org/abs/2410.05779 (v3)
-local: /home/tux/graphlab/papers/human-factors/2024-guo-lightrag.pdf sha256:bd72eebf611df1366b251c16ce4eac7aac699e519783c586feb2c5c43899347a
+local: $EVERYGRAPH_LIBRARY/human-factors/2024-guo-lightrag.pdf sha256:bd72eebf611df1366b251c16ce4eac7aac699e519783c586feb2c5c43899347a
 read: partial
 read_parts: [abstract, §3 method, §4.1–4.2 (Table 1), §4.5 cost (Fig. 2 / cost table), App. Table 4]
 retrieved: 2026-11-30
@@ -3899,7 +3899,7 @@ venue: CHI 2023
 doi: 10.1145/3544548.3580688
 record: crossref:10.1145/3544548.3580688 (openalex:W4366549000)
 fulltext: https://helda.helsinki.fi/server/api/core/bitstreams/a4875562-819f-4fdd-a898-8a091acf9209/content (open repository copy, CC BY)
-local: /home/tux/graphlab/papers/r10-users/2023-hamalainen-synthetic.pdf sha256:cc4769cf775a613bc50ba44a0a3b9461bce0ae6d6717a8045ae1d4b9a1bcb161
+local: $EVERYGRAPH_LIBRARY/r10-users/2023-hamalainen-synthetic.pdf sha256:cc4769cf775a613bc50ba44a0a3b9461bce0ae6d6717a8045ae1d4b9a1bcb161
 read: full
 read_parts: [abstract, §1–3, Experiment 1 (method, results, Table 3), Experiment 2 (Table 4), Experiment 3, §7 discussion]
 retrieved: 2026-11-30
@@ -3959,7 +3959,7 @@ venue: UIST 2007
 doi: 10.1145/1294211.1294231
 record: crossref:10.1145/1294211.1294231
 fulltext: https://www.chrisharrison.net/projects/progressbars/ProgBarHarrison.pdf (author copy)
-local: /home/tux/graphlab/papers/r10-users/2007-harrison-progressbar.pdf sha256:2967eba85a8306b73b403a2ddd96ade16518285ddb6fcd7f3e57a8985bcb30e6
+local: $EVERYGRAPH_LIBRARY/r10-users/2007-harrison-progressbar.pdf sha256:2967eba85a8306b73b403a2ddd96ade16518285ddb6fcd7f3e57a8985bcb30e6
 read: full
 read_parts: [whole paper (4 pages), Table 2, Fig. 3]
 retrieved: 2026-11-30
@@ -4002,7 +4002,7 @@ venue: PVLDB 1(1), VLDB 2008
 doi: 10.14778/1453856.1453873
 record: openalex:W2124849257
 fulltext: https://scholarworks.umass.edu/bitstreams/e4846f9d-1df0-470a-b02a-66fc77cefa18/download (UMass ScholarWorks)
-local: /home/tux/graphlab/papers/r10-users/2008-hay-resisting.pdf sha256:565852b8687a1daff75c5b10f2a4e395e16323b169c5c2eb964b22d8ff52edba
+local: $EVERYGRAPH_LIBRARY/r10-users/2008-hay-resisting.pdf sha256:565852b8687a1daff75c5b10f2a4e395e16323b169c5c2eb964b22d8ff52edba
 read: full
 read_parts: [§1–8, Table 1, Fig. 1–4, Fig. 8 caption, Prop. 1–2, Def. 1–3, Thm 3]
 retrieved: 2026-11-30
@@ -4079,7 +4079,7 @@ venue: PVLDB 3(1–2):1021–1032
 doi: 10.14778/1920841.1920970
 record: crossref:10.14778/1920841.1920970
 fulltext: https://arxiv.org/abs/0904.0942
-local: /home/tux/graphlab/papers/human-factors/2010-hay-dp-histograms-consistency.pdf sha256:2bcf96c7336408f56a803bad8cd3ea3b648154367f3c0ad55c22ed7ef6a1f604
+local: $EVERYGRAPH_LIBRARY/human-factors/2010-hay-dp-histograms-consistency.pdf sha256:2bcf96c7336408f56a803bad8cd3ea3b648154367f3c0ad55c22ed7ef6a1f604
 read: partial
 read_parts: [§1, §3 (unattributed histograms, Thm 2), §4 (hierarchical query H, Prop. 4, Thm 3–4), §5 opening; the extracted text has overlapping layers, so some formulas were unreadable]
 retrieved: 2026-11-30
@@ -4130,7 +4130,7 @@ venue: Information Visualization 7(1):49–62 (extended from VAST 2007)
 doi: 10.1057/palgrave.ivs.9500167
 record: crossref:10.1057/palgrave.ivs.9500167
 fulltext: https://idl.cs.washington.edu/files/2008-DesignCollabVis-IVS.pdf (author group copy)
-local: /home/tux/graphlab/papers/r10-users/2008-heer-collaborative.pdf sha256:0cfdcd76d7f47d177b4b70d9c3a37908c4ac1d0e2b7290d5a85cd3c44b5eb0f1
+local: $EVERYGRAPH_LIBRARY/r10-users/2008-heer-collaborative.pdf sha256:0cfdcd76d7f47d177b4b70d9c3a37908c4ac1d0e2b7290d5a85cd3c44b5eb0f1
 read: full
 read_parts: [all sections (unnumbered), Table 1, Fig. 1–5 captions, references]
 retrieved: 2026-11-30
@@ -4217,7 +4217,7 @@ venue: IEEE InfoVis 2008 (IEEE TVCG 14(6))
 doi: 10.1109/TVCG.2008.137
 record: crossref:10.1109/tvcg.2008.137
 fulltext: https://idl.cs.washington.edu/files/2008-GraphicalHistories-InfoVis.pdf
-local: /home/tux/graphlab/papers/r10-users/2008-heer-histories.pdf sha256:7583db13375e77246e8ca4384b1a721644c00b0fa2964f95f33881b34ebe4fc7
+local: $EVERYGRAPH_LIBRARY/r10-users/2008-heer-histories.pdf sha256:7583db13375e77246e8ca4384b1a721644c00b0fa2964f95f33881b34ebe4fc7
 read: full
 read_parts: [§1–5, Table 1, Figs. 1–10]
 retrieved: 2026-11-30
@@ -4315,7 +4315,7 @@ venue: International Journal of Human-Computer Interaction 13(4), 421–443 (rep
 doi: 10.1207/S15327590IJHC1304_05
 record: crossref:10.1207/s15327590ijhc1304_05
 fulltext: http://mortenhertzum.dk/publ/IJHCI2001.pdf (first author's preprint)
-local: /home/tux/graphlab/papers/r10-users/2001-hertzum-evaluatoreffect.pdf sha256:0faa264da3e4431dfe459ad183f2562213768e99f5f198bd27ecc861b2a9982a
+local: $EVERYGRAPH_LIBRARY/r10-users/2001-hertzum-evaluatoreffect.pdf sha256:0faa264da3e4431dfe459ad183f2562213768e99f5f198bd27ecc861b2a9982a
 read: full
 read_parts: [abstract, §1–6, Eqs. 1–3, Table 1 (preprint p. 16), Table 2 (p. 8), Fig. 1 (p. 11), references]
 retrieved: 2026-11-30
@@ -4409,7 +4409,7 @@ venue: Computer Graphics Forum 39(3), 647–674 (EuroVis 2020 STAR)
 doi: 10.1111/cgf.14031
 record: openalex:W3042697744
 fulltext: https://diglib.eg.org/bitstreams/d20b2905-26dd-45b6-bf26-9fbcb4a1ac3c/download (Eurographics Digital Library)
-local: /home/tux/graphlab/papers/r10-users/2020-hograefer-maplike.pdf sha256:8e35dc853d64c1f3218dc8ae0313e4c972cbedc97061b590d50eb32aef041e77
+local: $EVERYGRAPH_LIBRARY/r10-users/2020-hograefer-maplike.pdf sha256:8e35dc853d64c1f3218dc8ae0313e4c972cbedc97061b590d50eb32aef041e77
 read: partial
 read_parts: [abstract, §1, §3.1 intro and §3.1.1, §4.1 (tasks, assessing distances, tracing paths), §5.2 excerpt, §5.3 (evaluating map-like visualization), §6]
 retrieved: 2026-11-30
@@ -4472,7 +4472,7 @@ venue: UIST 2026
 arxiv: 2601.15777
 record: datacite:10.48550/arXiv.2601.15777
 fulltext: https://arxiv.org/pdf/2601.15777 (v2, 2026-08-11)
-local: /home/tux/graphlab/papers/r10-users/2026-uxcascade.pdf sha256:d349e086913004639ddd2ae79797eee7d4d84a79358a2a88f3619d86ec6312d9
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-uxcascade.pdf sha256:d349e086913004639ddd2ae79797eee7d4d84a79358a2a88f3619d86ec6312d9
 read: partial
 read_parts: [abstract, §1, §6 user study (set-up, results, agent coverage of seeded issues, Table 1, Fig. 5–6), §7 discussion, §8 limitations]
 retrieved: 2026-11-30
@@ -4529,7 +4529,7 @@ venue: arXiv preprint (v3, 7 Oct 2025); self-described survey / vision paper, no
 arxiv: 2503.23278
 record: arxiv:2503.23278
 fulltext: https://arxiv.org/pdf/2503.23278 (v3)
-local: /home/tux/graphlab/papers/r10-users/2025-hou-mcp.pdf sha256:3946b0277ee5ab77c8abef247a18a6bda59af1c62cc7f271eca050501813de56
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-hou-mcp.pdf sha256:3946b0277ee5ab77c8abef247a18a6bda59af1c62cc7f271eca050501813de56
 read: partial
 read_parts: [abstract, §1, §5 intro and Table 3, §5.1.1–5.1.3, §5.2.2 indirect prompt injection (Fig. 11), §5.3.1, §6.1, §6.2 start; §2–4 (architecture, lifecycle, landscape Table 1) and the remaining threat subsections skimmed]
 retrieved: 2026-11-30
@@ -4594,7 +4594,7 @@ venue: arXiv preprint (cs.AI)
 arxiv: 2602.15785
 record: datacite:10.48550/arXiv.2602.15785
 fulltext: https://arxiv.org/pdf/2602.15785 (v1)
-local: /home/tux/graphlab/papers/r10-users/2026-humanstudy-llmsim.pdf sha256:4e70dc188e6a667f72f1ad0103c16d57724ded3bdd27a2451de663c944c3bbcc
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-humanstudy-llmsim.pdf sha256:4e70dc188e6a667f72f1ad0103c16d57724ded3bdd27a2451de663c944c3bbcc
 read: partial
 read_parts: [abstract, §1, §2, §3 (heuristic validation and its threats), §4.1, §5 statistical calibration (overview); appendices not read]
 retrieved: 2026-11-30
@@ -4649,7 +4649,7 @@ venue: Center of Excellence on SDC (ESS / Eurostat STACE project), June 2026; fi
 doi: none for this edition (first edition book: 10.1002/9781118348239)
 record: crossref:10.1002/9781118348239 (first edition, Wiley 2012; the second edition has no API record)
 fulltext: https://sdctools.github.io/HandbookSDC/Handbook-on-Statistical-Disclosure-Control.pdf
-local: /home/tux/graphlab/papers/r10-users/2026-hundepool-sdchandbook.pdf sha256:1dafc992520d029ca87452964c57bc05acf3e1e6354629a78d18c25199211d8f
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-hundepool-sdchandbook.pdf sha256:1dafc992520d029ca87452964c57bc05acf3e1e6354629a78d18c25199211d8f
 read: partial
 read_parts: [Ch. 5 §5.1–5.4 in full (frequency tables: risks, differencing, methods, cell key method), Tables 5.1–5.17; Ch. 4 §4.2.1 (sensitivity rules, intro and p% rule), §4.2.2 (secondary suppression, feasibility intervals), Tables 4.3–4.4]
 retrieved: 2026-11-30
@@ -4739,7 +4739,7 @@ venue: IEEE Transactions on Visualization and Computer Graphics 19(12) (IEEE VIS
 doi: 10.1109/TVCG.2013.126
 record: crossref:10.1109/tvcg.2013.126
 fulltext: https://tobias.isenberg.cc/personal/papers/Isenberg_2013_SRP.pdf (author copy, "Accepted for publication by IEEE", 10 pages; the HAL copy hal-00846775 sits behind an anti-bot page)
-local: /home/tux/graphlab/papers/r10-users/2013-isenberg-practice.pdf sha256:424d8ae91ceb7383197771befed25dccbda1c5c7b926c31222ee4029abfe4f3b
+local: $EVERYGRAPH_LIBRARY/r10-users/2013-isenberg-practice.pdf sha256:424d8ae91ceb7383197771befed25dccbda1c5c7b926c31222ee4029abfe4f3b
 read: full
 read_parts: [§1–6, Figs. 1–4; reference list scanned]
 retrieved: 2026-11-30
@@ -4836,7 +4836,7 @@ venue: Information Visualization 23(1), 84–101 (online 2023)
 doi: 10.1177/14738716231212568
 record: crossref:10.1177/14738716231212568
 fulltext: https://opus.lib.uts.edu.au/bitstream/10453/172456/2/Strategies%20for%20Evaluating%20Visual%20analytics%20systems.pdf (UTS repository)
-local: /home/tux/graphlab/papers/r10-users/2024-strategies-vareview.pdf sha256:e6c06c75169c2d026c74fbc43f4885ece79453065a9e90afbf98c609fa731f85
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-strategies-vareview.pdf sha256:e6c06c75169c2d026c74fbc43f4885ece79453065a9e90afbf98c609fa731f85
 read: partial
 read_parts: [abstract, introduction, background, study methodology (Fig. 3 counts), Table 1, "Nielsen's heuristics" subsection; remaining method subsections and discussion skimmed by keyword only]
 retrieved: 2026-11-30
@@ -4887,7 +4887,7 @@ venue: IEEE Communications Surveys & Tutorials 19(2) (online 2016)
 doi: 10.1109/COMST.2016.2633620
 record: openalex:W2558896083
 fulltext: https://nesa.zju.edu.cn/download/Graph%20Data%20Anonymization,%20De-anonymization%20Attacks,%20and%20De-anonymizability%20Quantification%20A%20Survey.pdf (first author's lab; accepted manuscript)
-local: /home/tux/graphlab/papers/r10-users/2017-ji-survey.pdf sha256:7a945987d79b8d9b1930c32245cc7302bcafbc5d33c6caddb438f4c46f6713b9
+local: $EVERYGRAPH_LIBRARY/r10-users/2017-ji-survey.pdf sha256:7a945987d79b8d9b1930c32245cc7302bcafbc5d33c6caddb438f4c46f6713b9
 read: partial
 read_parts: [§III.C–D (anonymization schemes, utility metrics, Table II header), §IV.B (Nilizadeh paragraph), §IV.D with Table IV, §IV.E, §V, §VI.B]
 retrieved: 2026-11-30
@@ -4945,7 +4945,7 @@ venue: IEEE TVCG 20(11), 1530–1541
 doi: 10.1109/TVCG.2014.2315995
 record: crossref:10.1109/TVCG.2014.2315995
 fulltext: https://openaccess.city.ac.uk/id/eprint/15379/1/paper_TVCG2014_groupinfo.pdf (accepted version, City Research Online)
-local: /home/tux/graphlab/papers/r10-users/2014-jianu-groups.pdf sha256:77b22cdb91f1c6513d4cfb020dcee9a064e1559eebdf3d9181a9cdc4bd881140
+local: $EVERYGRAPH_LIBRARY/r10-users/2014-jianu-groups.pdf sha256:77b22cdb91f1c6513d4cfb020dcee9a064e1559eebdf3d9181a9cdc4bd881140
 read: full
 read_parts: [§1–6, Table 1, Figs. 1–6]
 retrieved: 2026-11-30
@@ -5016,7 +5016,7 @@ doi: 10.18653/v1/2024.findings-acl.11
 arxiv: 2404.07103
 record: crossref:10.18653/v1/2024.findings-acl.11
 fulltext: https://arxiv.org/pdf/2404.07103 (v3)
-local: /home/tux/graphlab/papers/r10-users/2024-jin-graphcot.pdf sha256:8b61c9a5792f456bf8533e47bc1d3bc14cf6ca8ded49ac4905d9d58a4f20ce95
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-jin-graphcot.pdf sha256:8b61c9a5792f456bf8533e47bc1d3bc14cf6ca8ded49ac4905d9d58a4f20ce95
 code: https://github.com/PeterGriffinJin/Graph-CoT (not read)
 read: full
 read_parts: [§1–7, Limitations, Tables 1–4 (Tables 2–4 checked on the page images, pp. 6–7), Fig. 2–5; App. B question templates and App. E prompts skimmed]
@@ -5113,7 +5113,7 @@ doi: 10.1109/tkde.2024.3469578
 arxiv: 2312.02783
 record: crossref:10.1109/tkde.2024.3469578
 fulltext: https://arxiv.org/pdf/2312.02783 (v4, 20 Nov 2024)
-local: /home/tux/graphlab/papers/r10-users/2024-jin-llmgraphsurvey.pdf sha256:71045b4c3156ebd94d62d8869fc7befa631116d4f4ea0426d771e79918428cad
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-jin-llmgraphsurvey.pdf sha256:71045b4c3156ebd94d62d8869fc7befa631116d4f4ea0426d771e79918428cad
 read: partial
 read_parts: [abstract, taxonomy figure (Fig. 2 text), §4 pure graphs (4.1 direct answering, 4.2 heuristic reasoning, 4.3 algorithmic reasoning, 4.4 discussion), §5.1.1 graph as sequence, §5.1.4 discussion ("graph as code sequence"), §8 future directions; §5.2–7 (encoders, aligners, molecules, applications) not read]
 retrieved: 2026-11-30
@@ -5172,7 +5172,7 @@ venue: IEEE TVCG 18(12):2917–2926 (VAST 2012)
 doi: 10.1109/TVCG.2012.219
 record: openalex:W2044102377
 fulltext: http://vis.stanford.edu/files/2012-EnterpriseAnalysisInterviews-VAST.pdf (author group copy)
-local: /home/tux/graphlab/papers/r10-users/2012-kandel-enterprise.pdf sha256:49652c9ea53b64f429b0285a853fd4a60aba0ca3b08019987a0c0782b06683fe
+local: $EVERYGRAPH_LIBRARY/r10-users/2012-kandel-enterprise.pdf sha256:49652c9ea53b64f429b0285a853fd4a60aba0ca3b08019987a0c0782b06683fe
 read: full
 read_parts: [§1–8, Fig. 1]
 retrieved: 2026-11-30
@@ -5247,7 +5247,7 @@ doi: 10.1109/TVCG.2019.2934264
 arxiv: 1907.13314
 record: crossref:10.1109/tvcg.2019.2934264
 fulltext: https://arxiv.org/pdf/1907.13314 (v2, author's version)
-local: /home/tux/graphlab/papers/r10-users/2019-khayat-summative.pdf sha256:51fc48605c00ad1400625fc979093168d8b11cdc690db3ebb2b1e5e95645a7d3
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-khayat-summative.pdf sha256:51fc48605c00ad1400625fc979093168d8b11cdc690db3ebb2b1e5e95645a7d3
 read: full
 read_parts: [§1–7, Fig. 1 (taxonomy), Table 1 (p. 5), Table 2 (p. 6), Fig. 2 (p. 7), Table 3 (p. 9), recommendations §6; supplementary material not read]
 retrieved: 2026-11-30
@@ -5369,7 +5369,7 @@ doi: 10.14778/3236187.3236202
 arxiv: 1804.00370
 record: crossref:10.14778/3236187.3236202
 fulltext: https://arxiv.org/abs/1804.00370
-local: /home/tux/graphlab/papers/human-factors/2018-kuo-dp-hierarchical-count-of-counts.pdf sha256:a92c86d8814fd5cc9b9e76d6c2465fa585535dc17ea74cb130699539d0b23217
+local: $EVERYGRAPH_LIBRARY/human-factors/2018-kuo-dp-hierarchical-count-of-counts.pdf sha256:a92c86d8814fd5cc9b9e76d6c2465fa585535dc17ea74cb130699539d0b23217
 read: partial
 read_parts: [§1–3 (problem, related work, definitions), §5 top-down consistency (Algorithm 1, matching idea), §6.1 datasets, §6.2 text, §7]
 retrieved: 2026-11-30
@@ -5419,7 +5419,7 @@ venue: IEEE Transactions on Visualization and Computer Graphics 18(9)
 doi: 10.1109/TVCG.2011.279
 record: crossref:10.1109/tvcg.2011.279
 fulltext: https://petra.isenberg.cc/publications/papers/Lam_2012_ESI.pdf (author copy, headed "JOURNAL SUBMISSION", 20 pages; page numbers below are this copy's; the HAL copy hal-00932606 sits behind an anti-bot page)
-local: /home/tux/graphlab/papers/r10-users/2012-lam-scenarios.pdf sha256:965a50e2de6460b551b934bcf8788bd3592c5ee9f7ecda915d6f26cd616b7b29
+local: $EVERYGRAPH_LIBRARY/r10-users/2012-lam-scenarios.pdf sha256:965a50e2de6460b551b934bcf8788bd3592c5ee9f7ecda915d6f26cd616b7b29
 read: full
 read_parts: [§1–8, Tables 1–4, Figs. 1–2, Appendix A; reference list scanned]
 retrieved: 2026-11-30
@@ -5524,7 +5524,7 @@ venue: W3C Recommendations, 30 April 2013
 doi: none
 record: https://www.w3.org/TR/2013/REC-prov-o-20130430/ and https://www.w3.org/TR/2013/REC-prov-dm-20130430/
 fulltext: https://www.w3.org/TR/prov-o/ ; https://www.w3.org/TR/prov-dm/
-local: /home/tux/graphlab/papers/r10-users/2013-w3c-provo.html sha256:6b96671ab84faf12ce3f041aca12c3f93a6df2ed242348810743179a68e69555 ; /home/tux/graphlab/papers/r10-users/2013-w3c-provdm.html sha256:5c925c21bc96c285b25017c3b90d82cf74251d07713b71fcb81ca60f873c9e88
+local: $EVERYGRAPH_LIBRARY/r10-users/2013-w3c-provo.html sha256:6b96671ab84faf12ce3f041aca12c3f93a6df2ed242348810743179a68e69555 ; $EVERYGRAPH_LIBRARY/r10-users/2013-w3c-provdm.html sha256:5c925c21bc96c285b25017c3b90d82cf74251d07713b71fcb81ca60f873c9e88
 read: partial
 read_parts: [PROV-O §1, §2 (at a glance), §3.1 Starting Point terms with Example 1, start of §3.2; PROV-DM §1, §2 (core structures, Table 2, extended structures, Table 3); PROV-JSON status header only]
 retrieved: 2026-11-30
@@ -5609,7 +5609,7 @@ venue: CHI 2018 (Proceedings of the 2018 CHI Conference on Human Factors in Comp
 doi: 10.1145/3173574.3173610
 record: crossref:10.1145/3173574.3173610
 fulltext: author copy already in the earlier review's store (published layout, "Published at ACM CHI 2018")
-local: /home/tux/graphlab/papers/human-factors/2018-ledo-toolkit-evaluation.pdf sha256:3c5230a6d52a1eb312c6f0db2c0c99ab01bf606a9b322b506dbfecfe86d4ab63
+local: $EVERYGRAPH_LIBRARY/human-factors/2018-ledo-toolkit-evaluation.pdf sha256:3c5230a6d52a1eb312c6f0db2c0c99ab01bf606a9b322b506dbfecfe86d4ab63
 read: full
 read_parts: [abstract, Introduction, What is a toolkit, Methodology, Types 1–4 with challenges and opportunities, Discussion, Limitations, Conclusions; Tables 1–2 not readable in the text extraction]
 retrieved: 2026-11-30
@@ -5691,7 +5691,7 @@ venue: BELIV '06 (AVI workshop on BEyond time and errors), pp. 1–5
 doi: 10.1145/1168149.1168168
 record: openalex:W2107139603
 fulltext: https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/Lee_beliv06.pdf (author copy on Microsoft Research; the HAL copy hal-00851754 is behind an anti-bot wall)
-local: /home/tux/graphlab/papers/r10-users/2006-lee-taxonomy.pdf sha256:3ffcd9287b6b54c79d2d15aa68ef2f016ff971d521b22f80b460cd524614512d
+local: $EVERYGRAPH_LIBRARY/r10-users/2006-lee-taxonomy.pdf sha256:3ffcd9287b6b54c79d2d15aa68ef2f016ff971d521b22f80b460cd524614512d
 read: full
 read_parts: [§1–9, Table 1, Table 2]
 retrieved: 2026-11-30
@@ -5778,7 +5778,7 @@ venue: IEEE TVCG 30(1):584–594, 2024 (VIS 2023)
 doi: 10.1109/TVCG.2023.3326904
 record: arxiv:2304.01311
 fulltext: https://arxiv.org/pdf/2304.01311 (v4, author's version)
-local: /home/tux/graphlab/papers/human-factors/2023-li-kg-in-practice.pdf sha256:fb2c285301d0efa85d09d43d8046841f533c213a57c0b0f28bad61f5ec53eff0
+local: $EVERYGRAPH_LIBRARY/human-factors/2023-li-kg-in-practice.pdf sha256:fb2c285301d0efa85d09d43d8046841f533c213a57c0b0f28bad61f5ec53eff0
 read: full
 read_parts: [§1–6, Table 1, Table 2, Fig. 2–3; §7 limitations skimmed]
 retrieved: 2026-11-30
@@ -5862,7 +5862,7 @@ venue: CHI 2023 (Proceedings of the CHI Conference on Human Factors in Computing
 doi: 10.1145/3544548.3581452
 record: crossref:10.1145/3544548.3581452
 fulltext: https://arxiv.org/pdf/2303.06456 (v1)
-local: /home/tux/graphlab/papers/r10-users/2023-li-networknarratives.pdf sha256:c7f3f3dd4e4100e1b272ab5c3ab4c14160020031658024c742d2594cb0f19eaf
+local: $EVERYGRAPH_LIBRARY/r10-users/2023-li-networknarratives.pdf sha256:c7f3f3dd4e4100e1b272ab5c3ab4c14160020031658024c742d2594cb0f19eaf
 read: partial
 read_parts: [abstract, §1, §3 (method, interviews, goals G1–G6), §4 first half (tour list), §7 (expert and novice studies), §8 results start, limitations and discussion; interface §5–6 skimmed]
 retrieved: 2026-11-30
@@ -5935,7 +5935,7 @@ doi: 10.1109/VIS55277.2024.00020
 arxiv: 2406.13853
 record: crossref:10.1109/VIS55277.2024.00020
 fulltext: https://arxiv.org/pdf/2406.13853 (v3, 9 Dec 2024)
-local: /home/tux/graphlab/papers/r10-users/2024-chu-altgeoviz.pdf sha256:bf400ff299d0ad9f7b45edf41e4df4e4c7981d8be51dd401f6e61bb03cd17603
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-chu-altgeoviz.pdf sha256:bf400ff299d0ad9f7b45edf41e4df4e4c7981d8be51dd401f6e61bb03cd17603
 code: https://github.com/makeabilitylab/altgeoviz (not read; licence not checked)
 read: full
 read_parts: [Abstract, §1-5, Table 1 (alt-text template), Table 2 (keys and announcements), Fig. 1-3 captions and images, references. Tables 1-2 read from the rendered PDF pages 2-3, because they are images. Supplementary material (participant table, task performance, Likert details) not read]
@@ -6063,7 +6063,7 @@ doi: 10.1109/vis55277.2024.00031
 arxiv: 2406.06621
 record: crossref:10.1109/vis55277.2024.00031
 fulltext: https://arxiv.org/pdf/2406.06621 (v2, author's version)
-local: /home/tux/graphlab/papers/r10-users/2024-li-linkq.pdf sha256:e4082e88fe7dfd8e8986d0d2fc3fc4751449129223c71a3280fc90a3449d5e51
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-li-linkq.pdf sha256:e4082e88fe7dfd8e8986d0d2fc3fc4751449129223c71a3280fc90a3449d5e51
 code: https://github.com/mit-ll/linkq (not read)
 read: full
 read_parts: [§1–7, Fig. 1–3, Table 1; supplemental material not read]
@@ -6145,7 +6145,7 @@ venue: NeurIPS 2024 Datasets and Benchmarks
 arxiv: 2409.19667
 record: arxiv:2409.19667
 fulltext: https://arxiv.org/pdf/2409.19667
-local: /home/tux/graphlab/papers/r10-users/2024-li-prograph.pdf sha256:ceec0e5b56068a7c658e1dcb6e75c5b6f768d41b8d37fdcb73754850d5dec189
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-li-prograph.pdf sha256:ceec0e5b56068a7c658e1dcb6e75c5b6f768d41b8d37fdcb73754850d5dec189
 code: https://github.com/BUPT-GAMMA/ProGraph (not read)
 read: partial
 read_parts: [abstract, §1–7 in full, Tables 1–5, Fig. 1–6; appendices (limitations A, examples, annotation manual, extra results G–H) not read]
@@ -6225,7 +6225,7 @@ venue: ICML 2024 (PMLR 235)
 arxiv: 2405.04950
 record: arxiv:2405.04950
 fulltext: https://arxiv.org/pdf/2405.04950 (v1)
-local: /home/tux/graphlab/papers/r10-users/2024-li-visiongraph.pdf sha256:83c2b8e9e5c7423ae8b7930108e46e62d510ac2fd55636cd04bd823fa695253a
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-li-visiongraph.pdf sha256:83c2b8e9e5c7423ae8b7930108e46e62d510ac2fd55636cd04bd823fa695253a
 read: partial
 read_parts: [abstract, §1, §3 benchmark (Table 1), §4.1 perception results, Table 3, §4.2]
 retrieved: 2026-11-30
@@ -6279,7 +6279,7 @@ venue: SIGMOD 2008; chapter in Link Mining: Models, Algorithms, and Applications
 doi: 10.1145/1376616.1376629   # chapter: 10.1007/978-1-4419-6515-8_14
 record: openalex:W1998091733 ; crossref:10.1007/978-1-4419-6515-8_14
 fulltext: https://cs-people.bu.edu/evimaria/papers/chapter.pdf (Terzi's page; the chapter, not the SIGMOD paper)
-local: /home/tux/graphlab/papers/r10-users/2010-clarkson-identity.pdf sha256:bbdcf620471bff75b47f42588aff4443879b44a88a08c77402b9dd8a0785eb3e
+local: $EVERYGRAPH_LIBRARY/r10-users/2010-clarkson-identity.pdf sha256:bbdcf620471bff75b47f42588aff4443879b44a88a08c77402b9dd8a0785eb3e
 read: partial
 read_parts: [chapter §1–3 (definitions, Problems 1–3), DP algorithm, experiments section (datasets, L1 cost, CC, APL), Fig. 3–7 captions; SIGMOD original not read]
 retrieved: 2026-11-30
@@ -6335,7 +6335,7 @@ venue: IEEE TVCG 20(12) (InfoVis 2014), 2122–2131
 doi: 10.1109/TVCG.2014.2346452
 record: crossref:10.1109/tvcg.2014.2346452
 fulltext: https://idl.cs.washington.edu/files/2014-Latency-InfoVis.pdf (author copy)
-local: /home/tux/graphlab/papers/r10-users/2014-liu-latency.pdf sha256:5c57891f7dd75d3912fb420092d57fc1ef517222a4d696ecf51603798be612bd
+local: $EVERYGRAPH_LIBRARY/r10-users/2014-liu-latency.pdf sha256:5c57891f7dd75d3912fb420092d57fc1ef517222a4d696ecf51603798be612bd
 read: full
 read_parts: [abstract, §1–3 (time scales, imMens set-up, Table 2, study design), §4 log analysis (Fig. 2–3), §5 verbal analysis (skimmed), §6 discussion, conclusion]
 retrieved: 2026-11-30
@@ -6400,7 +6400,7 @@ doi: 10.1109/tvcg.2024.3456333
 arxiv: 2407.17291
 record: openalex:W4402474109
 fulltext: https://arxiv.org/pdf/2407.17291 (v1)
-local: /home/tux/graphlab/papers/r10-users/2025-lo-misleading.pdf sha256:967c66d5d0d6f0a697583e7a60fa8cd6c41503be064530507a519c82d4f5235f
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-lo-misleading.pdf sha256:967c66d5d0d6f0a697583e7a60fa8cd6c41503be064530507a519c82d4f5235f
 read: partial
 read_parts: [abstract, §1–3, §4 Experiment One (Table 1, prompts 1–3), Experiment Two and Three set-up and summary]
 retrieved: 2026-11-30
@@ -6452,7 +6452,7 @@ doi: 10.1145/3706599.3719729
 arxiv: 2502.12561
 record: openalex:W4409719977
 fulltext: https://arxiv.org/pdf/2502.12561 (v3); https://arxiv.org/pdf/2504.09407 (system paper)
-local: /home/tux/graphlab/papers/r10-users/2025-lu-uxagent.pdf sha256:1a548385827a347103e356f019c8b2f9ff992789795e927318fa889b8f5588ac ; /home/tux/graphlab/papers/r10-users/2025-lu-uxagent-system.pdf sha256:0f0d28be4412a4de9efc15ae3bb7c4bfd5a923d6e1ffb78de3c1bdd72c208746
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-lu-uxagent.pdf sha256:1a548385827a347103e356f019c8b2f9ff992789795e927318fa889b8f5588ac ; $EVERYGRAPH_LIBRARY/r10-users/2025-lu-uxagent-system.pdf sha256:0f0d28be4412a4de9efc15ae3bb7c4bfd5a923d6e1ffb78de3c1bdd72c208746
 code: https://uxagent.hailab.io (not read)
 read: full
 read_parts: [CHI EA paper §1–5 and Fig. 3; system paper abstract, §1, findings on realism]
@@ -6515,7 +6515,7 @@ venue: IEEE TVCG 28(1):1073-1083 (IEEE VIS 2021)
 doi: 10.1109/TVCG.2021.3114770
 record: crossref:10.1109/TVCG.2021.3114770 (also openalex:W3202687543, arxiv:2110.04406)
 fulltext: https://arxiv.org/pdf/2110.04406
-local: /home/tux/graphlab/papers/r10-users/2022-lundgard-fourlevel.pdf sha256:7766404835a44963462000fefeb6031dee60640f3ca1a5f533830531df99f416
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-lundgard-fourlevel.pdf sha256:7766404835a44963462000fefeb6031dee60640f3ca1a5f533830531df99f416
 read: full
 read_parts: [§1-6, Tables 1-4 (Table 4 heatmap cells read from the rendered page 8), Figs. 1-2, references]
 retrieved: 2026-11-30
@@ -6678,7 +6678,7 @@ venue: EuroVis Workshop on Trustworthy Visualization (TrustVis 2019), 25–28
 doi: 10.2312/trvis.20191187
 record: openalex:W2979759703
 fulltext: https://diglib.eg.org/bitstreams/c9ad0a21-801e-4e3e-9cdb-08a4e73fb5c3/download (Eurographics Digital Library)
-local: /home/tux/graphlab/papers/r10-users/2019-mayr-trust.pdf sha256:f59e1bac981bb4c8af824b7d593cbc7f48aca979c5247f7a4e8e076ae3969e80
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-mayr-trust.pdf sha256:f59e1bac981bb4c8af824b7d593cbc7f48aca979c5247f7a4e8e076ae3969e80
 read: full
 read_parts: [§1–5, Fig. 1]
 retrieved: 2026-11-30
@@ -6736,7 +6736,7 @@ venue: Social Networks 19(3), 223–242
 doi: 10.1016/S0378-8733(96)00299-7
 record: openalex:W2000493345
 fulltext: http://www.analytictech.com/borgatti/mcgrath.pdf
-local: /home/tux/graphlab/papers/r10-users/1997-mcgrath-spatial.pdf sha256:883fab5c2067e139e8c608be2f1c53f8a53ba20fb89669b83ccbd80931bd219a
+local: $EVERYGRAPH_LIBRARY/r10-users/1997-mcgrath-spatial.pdf sha256:883fab5c2067e139e8c608be2f1c53f8a53ba20fb89669b83ccbd80931bd219a
 read: full
 read_parts: [§1–4, Tables 1–10, Figs. 1–6, Appendix Tables A.1–A.2 (A.3–A.10 badly extracted by pdftotext)]
 retrieved: 2026-11-30
@@ -6817,7 +6817,7 @@ venue: CHI 2020, 1–16
 doi: 10.1145/3313831.3376420
 record: openalex:W2999308857
 fulltext: https://arxiv.org/pdf/2001.02316
-local: /home/tux/graphlab/papers/r10-users/2020-mcnutt-mirages.pdf sha256:1a284173aac360024d42cbb7199377cea6f59ca88f183ad1751059f062ce9402
+local: $EVERYGRAPH_LIBRARY/r10-users/2020-mcnutt-mirages.pdf sha256:1a284173aac360024d42cbb7199377cea6f59ca88f183ad1751059f062ce9402
 read: full
 read_parts: [definition, narrative, pipeline model (Figs. 3–8), Table 1, metamorphic testing §§ (Figs. 9–14), discussion, limitations, conclusion; appendix Table 2 skimmed]
 retrieved: 2026-11-30
@@ -6880,7 +6880,7 @@ year: 2026
 venue: specification (modelcontextprotocol.io); id kept as mcp-2025-spec as agreed in the cluster
 record: url:https://modelcontextprotocol.io/specification/2026-07-28
 fulltext: https://modelcontextprotocol.io/specification/2026-07-28.md and the pages listed in local
-local: /home/tux/graphlab/papers/r10-users/mcpspec/ specification_2026-07-28.md sha256:3367805038b443c1d2100d683eebe7d582c9cdf3354b4b53cb9e6f11b64dbbb6; specification_2026-07-28_server_tools.md sha256:e4fcffe263254cb7cc6b95854436091a541e77ea88cd53431ab26f9e2429f9b7; specification_2026-07-28_basic_security_best_practices.md sha256:65dfe1b8774e47cb461fa706998a08aa8ae17b1baed5035f9e3be0489bc9c6e7; specification_2026-07-28_basic_transports_streamable-http.md sha256:30ca2d07f890ed66bede3cf6703af5169fe3fa86fb8e06c602c001bd743ce798; specification_2026-07-28_changelog.md sha256:fd286a50738078eb7d8a815b13a547eaa430e4abb517d3989bb25983466da37a; 2025-11-25 HTML pages also saved
+local: $EVERYGRAPH_LIBRARY/r10-users/mcpspec/ specification_2026-07-28.md sha256:3367805038b443c1d2100d683eebe7d582c9cdf3354b4b53cb9e6f11b64dbbb6; specification_2026-07-28_server_tools.md sha256:e4fcffe263254cb7cc6b95854436091a541e77ea88cd53431ab26f9e2429f9b7; specification_2026-07-28_basic_security_best_practices.md sha256:65dfe1b8774e47cb461fa706998a08aa8ae17b1baed5035f9e3be0489bc9c6e7; specification_2026-07-28_basic_transports_streamable-http.md sha256:30ca2d07f890ed66bede3cf6703af5169fe3fa86fb8e06c602c001bd743ce798; specification_2026-07-28_changelog.md sha256:fd286a50738078eb7d8a815b13a547eaa430e4abb517d3989bb25983466da37a; 2025-11-25 HTML pages also saved
 read: partial
 read_parts: [index "Security and Trust & Safety"; Tools: user interaction model, Tool, Tool Result, Resource Links, Structured Content, Output Schema, Error Handling, Security Considerations; Security Best Practices: Local MCP Server Compromise (other sections are OAuth, listed only); Streamable HTTP security warning; changelog 2026-07-28]
 retrieved: 2026-11-30
@@ -6961,7 +6961,7 @@ doi: 10.1145/3725345
 arxiv: 2506.21811
 record: crossref:10.1145/3725345
 fulltext: https://arxiv.org/abs/2506.21811
-local: /home/tux/graphlab/papers/human-factors/2025-meng-revisiting-graph-analytics-benchmark.pdf sha256:73c7dba831837b31d7f88441aef1a5e7b26f48b38e98b8d1ecb5f4895367fb60
+local: $EVERYGRAPH_LIBRARY/human-factors/2025-meng-revisiting-graph-analytics-benchmark.pdf sha256:73c7dba831837b31d7f88441aef1a5e7b26f48b38e98b8d1ecb5f4895367fb60
 read: partial
 read_parts: [abstract, §1, §5 (LLM-based API usability framework, Fig. 4–5), §8.4 (Fig. 13, Table 12); §2–4, §6–7 skimmed by the earlier review]
 retrieved: 2026-11-30
@@ -6988,7 +6988,7 @@ Flash, Grape, Pregel+, Ligra, G-thinker). Over 80 students and developers scored
 generated code on a 1–5 scale, platform names masked. Rank agreement LLM vs humans:
 Spearman 0.75 (intermediate), 0.714 (senior). With n = 7 platforms, the exact two-sided
 permutation p-values are 0.066 and 0.088 (our computation,
-`/home/tux/graphlab/scratch/r10-users/tools/meng_spearman.py`, from Table 12's ranks):
+`$EVERYGRAPH_SCRATCH/r10-users/tools/meng_spearman.py`, from Table 12's ranks):
 not significant at 0.05. Visible disagreements: PowerGraph is 2nd by the LLM and 5th by
 humans at the intermediate level; 6th vs 5th at senior with large score gaps.
 
@@ -7030,7 +7030,7 @@ doi: 10.1109/TVCG.2026.3681983
 arxiv: 2506.14611
 record: crossref:10.1109/tvcg.2026.3681983
 fulltext: https://arxiv.org/pdf/2506.14611 (v2, 2026-04-09)
-local: /home/tux/graphlab/papers/r10-users/2026-mllm-networkprinciples.pdf sha256:ccd36187527f6d49260098ae78c5a40f65c7045ed7e5483a6152c3bc673f051a
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-mllm-networkprinciples.pdf sha256:ccd36187527f6d49260098ae78c5a40f65c7045ed7e5483a6152c3bc673f051a
 read: partial
 read_parts: [abstract, §1, §3 the replicated human study, §5 results (Fig. 3, Table 1 text), §6 discussion (skimmed)]
 retrieved: 2026-11-30
@@ -7083,7 +7083,7 @@ venue: COSIT 2003 (LNCS 2825), 316–331
 doi: 10.1007/978-3-540-39923-0_21
 record: openalex:W2138469265
 fulltext: https://user.geo.uzh.ch/sfabri/pubs/montello_etal_cosit03.pdf (author's site; the ZORA repository copy returns HTTP 401)
-local: /home/tux/graphlab/papers/r10-users/2003-montello-firstlaw.pdf sha256:58bb1728e66eab184cad41daac86f5ae0d94dc11b11e48b9e70a9e854987995a
+local: $EVERYGRAPH_LIBRARY/r10-users/2003-montello-firstlaw.pdf sha256:58bb1728e66eab184cad41daac86f5ae0d94dc11b11e48b9e70a9e854987995a
 read: full
 read_parts: [§1–4, Figs. 1–3]
 retrieved: 2026-11-30
@@ -7158,7 +7158,7 @@ venue: PVLDB 18(11):4199–4213
 doi: 10.14778/3749646.3749687
 record: crossref:10.14778/3749646.3749687
 fulltext: https://vldb.org/pvldb/vol18/p4199-mundra.pdf
-local: /home/tux/graphlab/papers/human-factors/2025-mundra-ledp-graph-algorithms.pdf sha256:e777ed10c22c9a6a3ec2c7d506a93bfd00189e15a68ca0ea9c0bfa21a40b7b0d
+local: $EVERYGRAPH_LIBRARY/human-factors/2025-mundra-ledp-graph-algorithms.pdf sha256:e777ed10c22c9a6a3ec2c7d506a93bfd00189e15a68ca0ea9c0bfa21a40b7b0d
 read: abstract
 read_parts: [abstract, Fig. 1, start of §1]
 retrieved: 2026-11-30
@@ -7190,7 +7190,7 @@ venue: Proceedings on Privacy Enhancing Technologies 2022(2)
 arxiv: 2201.05964
 record: s2:ed5b2c4aab09d6536b6d8d1d97d9f9d708efe4c2 ; arxiv:2201.05964
 fulltext: https://arxiv.org/abs/2201.05964
-local: /home/tux/graphlab/papers/r10-users/2022-nanayakkara-tradeoffs.pdf sha256:93aec7f59e60803d8452a6512114497600af081abc5e5a9c7f2f6bfe5d8eba5f
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-nanayakkara-tradeoffs.pdf sha256:93aec7f59e60803d8452a6512114497600af081abc5e5a9c7f2f6bfe5d8eba5f
 read: partial
 read_parts: [§1–2 (scenario, DP background), §3 related work and Table 1 header, §4 design goals and interface, §4.3 preliminary study, §5 evaluative study (protocol, tasks, results text for Fig. 6), §6 discussion opening]
 retrieved: 2026-11-30
@@ -7242,7 +7242,7 @@ doi: 10.1109/SP.2009.22
 arxiv: 0903.3276
 record: crossref:10.1109/sp.2009.22
 fulltext: https://arxiv.org/abs/0903.3276
-local: /home/tux/graphlab/papers/human-factors/2009-narayanan-deanonymizing-social-networks.pdf sha256:ba4c7790586c2b1a9f5f8f331ecae246b22d5195516385e70f954aaebfa2a8fe
+local: $EVERYGRAPH_LIBRARY/human-factors/2009-narayanan-deanonymizing-social-networks.pdf sha256:ba4c7790586c2b1a9f5f8f331ecae246b22d5195516385e70f954aaebfa2a8fe
 read: partial
 read_parts: [abstract, §1–2, §5.1 seed identification, §6 (6.1, 6.2.1, 6.2.2) results, §7; re-read for this card, earlier review read §6]
 retrieved: 2026-11-30
@@ -7299,7 +7299,7 @@ doi: 10.1109/TVCG.2025.3571708
 arxiv: 2505.11784
 record: crossref:10.1109/tvcg.2025.3571708
 fulltext: https://arxiv.org/abs/2505.11784v1
-local: /home/tux/graphlab/papers/r10-users/2025-narechania-provenancelens.pdf sha256:ab38a82422b802eca80da5035d21ea68f91e4e6e314c63d4f01f9e26786efa62
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-narechania-provenancelens.pdf sha256:ab38a82422b802eca80da5035d21ea68f91e4e6e314c63d4f01f9e26786efa62
 read: full
 read_parts: [§I–VIII, Table I, Figs. 1–6]
 retrieved: 2026-11-30
@@ -7391,7 +7391,7 @@ venue: arXiv preprint (v1, 10 Oct 2025), "under review"
 arxiv: 2510.09023
 record: openalex:W4415281215 (arXiv API rate-limited)
 fulltext: https://arxiv.org/pdf/2510.09023 (v1)
-local: /home/tux/graphlab/papers/r10-users/2025-nasr-attackermovessecond.pdf sha256:5067f88c7c14a007c205a452e8cdc5bcbf2e87f0958efcc620aa23c81465a9c3
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-nasr-attackermovessecond.pdf sha256:5067f88c7c14a007c205a452e8cdc5bcbf2e87f0958efcc620aa23c81465a9c3
 read: partial
 read_parts: [abstract, Fig. 1, §1–7 in full; appendices (attack details, human study F, Table 7) not read]
 retrieved: 2026-11-30
@@ -7464,7 +7464,7 @@ doi: 10.1145/2994620.2994624
 arxiv: 1607.02060
 record: crossref:10.1145/2994620.2994624
 fulltext: https://arxiv.org/abs/1607.02060
-local: /home/tux/graphlab/papers/human-factors/2016-nguyen-dp-communities.pdf sha256:143543c338f456c2a7ddaebb9104580d1d39ce60405db1bbc68f5d3dc546a8c2
+local: $EVERYGRAPH_LIBRARY/human-factors/2016-nguyen-dp-communities.pdf sha256:143543c338f456c2a7ddaebb9104580d1d39ce60405db1bbc68f5d3dc546a8c2
 read: partial
 read_parts: [§1–3 (incl. edge vs node DP), §4.A LouvainDP, §5 ModDivisive outline and sensitivity proof, §6 (Table II, §6.B–D text, Figs. 5–7 captions)]
 retrieved: 2026-11-30
@@ -7536,7 +7536,7 @@ popular "5 users find 85%" figure is not taken from here.
 sessions. Hertzum & Jacobsen show that the count also grows with the number of evaluators
 (Fig. 1, p. 11), so N estimated with one evaluator is too low. For illustration only, the
 formula gives 1 − (1 − p)^5 = 0.84 at p = 0.31 and 0.41 at p = 0.10
-(`/home/tux/graphlab/scratch/r10-users/stats/binom_ci_evalmethods.py`); p is not known
+(`$EVERYGRAPH_SCRATCH/r10-users/stats/binom_ci_evalmethods.py`); p is not known
 for Everygraph's viewer.
 
 **Takeaways for Everygraph.** The "about five sessions" habit rests on this model and on a
@@ -7561,7 +7561,7 @@ venue: ACM CCS 2014, pp. 537–548
 doi: 10.1145/2660267.2660324
 record: crossref:10.1145/2660267.2660324
 fulltext: https://homes.luddy.indiana.edu/kapadia/papers/community-based-deanon.pdf (author page)
-local: /home/tux/graphlab/papers/r10-users/2014-nilizadeh-community.pdf sha256:d3835d8e532ce96ce34360e1c3949a615f92e3b5a6fc88554eed0d64327f2f33
+local: $EVERYGRAPH_LIBRARY/r10-users/2014-nilizadeh-community.pdf sha256:d3835d8e532ce96ce34360e1c3949a615f92e3b5a6fc88554eed0d64327f2f33
 read: partial
 read_parts: [abstract, §1–4 (4.1 community mapping), §5 anonymity measure, §6 datasets and setup, §7 results text for Fig. 3–4, scalability paragraph; related work skimmed]
 retrieved: 2026-11-30
@@ -7625,7 +7625,7 @@ venue: EuroVis 2019 STAR (Computer Graphics Forum 38(3))
 doi: 10.1111/cgf.13728
 record: crossref:10.1111/cgf.13728
 fulltext: https://osf.io/upbm2 (author preprint, submitted version)
-local: /home/tux/graphlab/papers/r10-users/2019-nobre-multivariate.pdf sha256:bfdd6d3a495ccbcf2a96228e30c23db677ca900483a44ba12338384b419bbeb1
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-nobre-multivariate.pdf sha256:bfdd6d3a495ccbcf2a96228e30c23db677ca900483a44ba12338384b419bbeb1
 read: partial
 read_parts: [abstract, §1, §3, §4 (tasks, Table 1 caption), §5.4 data operations, §6 methodology, §8 evaluation, §9 guidelines, §10; §5.1–5.3 and §7 skimmed; Table 2 not read cell by cell]
 retrieved: 2026-11-30
@@ -7702,7 +7702,7 @@ venue: IEEE VIS 2023 short paper (arXiv version read)
 arxiv: 2308.04727
 record: arxiv:2308.04727
 fulltext: https://arxiv.org/pdf/2308.04727
-local: /home/tux/graphlab/papers/r10-users/2023-pandey-trust.pdf sha256:766288213eb91e978fd4e66e910f067e7531810065ca43a89ed264cc3a6d9f68
+local: $EVERYGRAPH_LIBRARY/r10-users/2023-pandey-trust.pdf sha256:766288213eb91e978fd4e66e910f067e7531810065ca43a89ed264cc3a6d9f68
 read: full
 read_parts: [§1–4, Table 1, Figs. 1–3; discussion partially (pdftotext order)]
 retrieved: 2026-11-30
@@ -7758,7 +7758,7 @@ venue: Advances in Bioinformatics 2017, 1278932
 doi: 10.1155/2017/1278932
 record: crossref:10.1155/2017/1278932
 fulltext: https://pmc.ncbi.nlm.nih.gov/articles/PMC5540468/ (HTML; the publisher PDF link returned HTML)
-local: /home/tux/graphlab/papers/r10-users/2017-pavlopoulos-tools.html sha256:4c64fb72c8ba63f7e9819c80e0d8a7cbbf36ea04d71e661a9bccc7e1a0ae1c0c
+local: $EVERYGRAPH_LIBRARY/r10-users/2017-pavlopoulos-tools.html sha256:4c64fb72c8ba63f7e9819c80e0d8a7cbbf36ea04d71e661a9bccc7e1a0ae1c0c
 read: full
 read_parts: [whole article, Table 1]
 retrieved: 2026-11-30
@@ -7800,7 +7800,7 @@ venue: IEEE InfoVis 2006 (TVCG 12(5), 693–700)
 doi: 10.1109/TVCG.2006.122
 record: crossref:10.1109/tvcg.2006.122
 fulltext: https://www.cs.umd.edu/~ben/papers/Perer2006Balancing.pdf (author copy)
-local: /home/tux/graphlab/papers/r10-users/2006-perer-socialaction.pdf sha256:7e937860fba4c96e0466b96ad83ba07ceba2f472f316a42d1a48c022fdf4c636
+local: $EVERYGRAPH_LIBRARY/r10-users/2006-perer-socialaction.pdf sha256:7e937860fba4c96e0466b96ad83ba07ceba2f472f316a42d1a48c022fdf4c636
 read: full
 read_parts: [abstract, §1–10, Fig. 1–6]
 retrieved: 2026-11-30
@@ -7880,7 +7880,7 @@ venue: CHI 2008, 265–274
 doi: 10.1145/1357054.1357101
 record: crossref:10.1145/1357054.1357101
 fulltext: https://www.cs.umd.edu/~ben/papers/Perer2008Integrating.pdf (author copy; also HCIL TR 2008-03)
-local: /home/tux/graphlab/papers/r10-users/2008-perer-statistics.pdf sha256:946aace5ec0a2e8e8adb39cd4d42e4768ad45154d0d40c47082b0d948a694958
+local: $EVERYGRAPH_LIBRARY/r10-users/2008-perer-statistics.pdf sha256:946aace5ec0a2e8e8adb39cd4d42e4768ad45154d0d40c47082b0d948a694958
 read: full
 read_parts: [abstract, introduction, related work, SNA & SocialAction, evaluation methodology, case studies 1–4, conclusion, discussion, Fig. 1–5]
 retrieved: 2026-11-30
@@ -7971,7 +7971,7 @@ venue: BigComp 2015 (IEEE), 271–278
 doi: 10.1109/35021BIGCOMP.2015.7072812
 record: crossref:10.1109/35021bigcomp.2015.7072812
 fulltext: https://poloclub.github.io/polochau/papers/15-bigcomp-sensemaking.pdf (author copy)
-local: /home/tux/graphlab/papers/r10-users/2015-pienta-sensemaking.pdf sha256:38c1ad5c7fe4c3707dacf06f2450b67f47681f8c0330cfc259bba6845ee75350
+local: $EVERYGRAPH_LIBRARY/r10-users/2015-pienta-sensemaking.pdf sha256:38c1ad5c7fe4c3707dacf06f2450b67f47681f8c0330cfc259bba6845ee75350
 read: full
 read_parts: [abstract, §I–IV, Fig. 1]
 retrieved: 2026-11-30
@@ -8027,7 +8027,7 @@ venue: IEEE VAST 2017 (TVCG 24(1), 215–225)
 doi: 10.1109/TVCG.2017.2744898
 record: crossref:10.1109/tvcg.2017.2744898
 fulltext: https://poloclub.github.io/polochau/papers/17-vast-vigor.pdf (author copy)
-local: /home/tux/graphlab/papers/r10-users/2018-pienta-vigor.pdf sha256:b6ceb1d4be30f63a6cccea08f1290aa56fcfcd85079dcc697c47fe575bed3eb7
+local: $EVERYGRAPH_LIBRARY/r10-users/2018-pienta-vigor.pdf sha256:b6ceb1d4be30f63a6cccea08f1290aa56fcfcd85079dcc697c47fe575bed3eb7
 read: full
 read_parts: [abstract, §1–8, Fig. 1–14]
 retrieved: 2026-11-30
@@ -8103,7 +8103,7 @@ venue: MSR 2019 (IEEE/ACM 16th International Conference on Mining Software Repos
 doi: 10.1109/MSR.2019.00077
 record: crossref:10.1109/msr.2019.00077
 fulltext: https://leomurta.github.io/papers/pimentel2019a.pdf
-local: /home/tux/graphlab/papers/r10-users/2019-pimentel-jupyter.pdf sha256:6df8ff3e890a49d220de5a78d8705bc13212e4fa481ea94181a736618c676f67
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-pimentel-jupyter.pdf sha256:6df8ff3e890a49d220de5a78d8705bc13212e4fa481ea94181a736618c676f67
 read: full
 read_parts: [§I–VIII, Table I, Figs. 1–13]
 retrieved: 2026-11-30
@@ -8205,7 +8205,7 @@ venue: Proceedings of the International Conference on Intelligence Analysis, MIT
 doi: none
 record: none found — Crossref bibliographic search returned no match; Semantic Scholar and OpenAlex rate-limited on 2026-11-30 (see searches-tasks.md)
 fulltext: http://web.archive.org/web/20110811113026/https://analysis.mitre.org/proceedings/Final_Papers_Files/206_Camera_Ready_Paper.pdf (Wayback copy of the conference's own open proceedings page)
-local: /home/tux/graphlab/papers/r10-users/2005-pirolli-sensemaking.pdf sha256:8be15bbfcb88ecb582d3f57a30bd6031488ca530f8d6d8e5caeaf5bbe588c9ed
+local: $EVERYGRAPH_LIBRARY/r10-users/2005-pirolli-sensemaking.pdf sha256:8be15bbfcb88ecb582d3f57a30bd6031488ca530f8d6d8e5caeaf5bbe588c9ed
 read: full
 read_parts: [§1–3 (all six pages), Fig. 1–6 captions]
 retrieved: 2026-11-30
@@ -8269,7 +8269,7 @@ venue: AVI 2004 (Proceedings of the working conference on Advanced Visual Interf
 doi: 10.1145/989863.989880
 record: crossref:10.1145/989863.989880
 fulltext: http://web.archive.org/web/20250507052831/http://www.cs.umd.edu/hcil/trs/2004-19/2004-19.pdf (the author's UMD HCIL tech report 2004-19, preprint headed "To appear in IEEE Proc. of AVI 2004"; the live URL now returns 404, so the Wayback copy was read)
-local: /home/tux/graphlab/papers/r10-users/2004-plaisant-challenge.pdf sha256:d85517b9cdb2ed2867f65a9e17fec0bd80a74147ce5f0e025aa4c205a6e3c90f
+local: $EVERYGRAPH_LIBRARY/r10-users/2004-plaisant-challenge.pdf sha256:d85517b9cdb2ed2867f65a9e17fec0bd80a74147ce5f0e025aa4c205a6e3c90f
 read: full
 read_parts: [§1–6, Figs. 1–8; reference list scanned]
 retrieved: 2026-11-30
@@ -8362,7 +8362,7 @@ venue: W4A '23 (20th International Web for All Conference), 4 pages
 doi: 10.1145/3587281.3587282
 record: crossref:10.1145/3587281.3587282 ; arxiv:2304.07591
 fulltext: https://arxiv.org/pdf/2304.07591 (author's minor revision of the W4A paper)
-local: /home/tux/graphlab/papers/r10-users/2023-pool-metatesting.pdf sha256:c6c0c6cec856f0cca1c31c204ae00b3ab60baef82c399f458f3423c1a8c272af
+local: $EVERYGRAPH_LIBRARY/r10-users/2023-pool-metatesting.pdf sha256:c6c0c6cec856f0cca1c31c204ae00b3ab60baef82c399f458f3423c1a8c272af
 read: full
 read_parts: [§1-6, Tables 1-5, appendices A-C]
 retrieved: 2026-11-30
@@ -8428,7 +8428,7 @@ venue: Multivariate Network Visualization (Dagstuhl seminar 13201), LNCS 8380, S
 doi: 10.1007/978-3-319-06793-3_5
 record: openalex:W2126572159
 fulltext: https://eprints.whiterose.ac.uk/80919/1/chapter3-tasks-v7.0.pdf (accepted version, White Rose repository)
-local: /home/tux/graphlab/papers/r10-users/2014-pretorius-tasks.pdf sha256:ab90c7871183eca94bd6e2e3a78ebb95242427704f255475eb870f7f0be9deef
+local: $EVERYGRAPH_LIBRARY/r10-users/2014-pretorius-tasks.pdf sha256:ab90c7871183eca94bd6e2e3a78ebb95242427704f255475eb870f7f0be9deef
 read: full
 read_parts: [§1–5, all task tables]
 retrieved: 2026-11-30
@@ -8497,7 +8497,7 @@ venue: Graph Drawing GD'97 (LNCS 1353), 248–261
 doi: 10.1007/3-540-63938-1_67
 record: openalex:W1521554751
 fulltext: owner download, 2026-11-30
-local: /home/tux/graphlab/papers/r10-users/1997-purchase-aesthetic.pdf sha256:c15fa9b38c03637511be33da644faf86abd49b71e731551be507708e0c7d80c7
+local: $EVERYGRAPH_LIBRARY/r10-users/1997-purchase-aesthetic.pdf sha256:c15fa9b38c03637511be33da644faf86abd49b71e731551be507708e0c7d80c7
 read: full
 read_parts: [§1–4, Figs. 1–3, result statistics (references skimmed)]
 retrieved: 2026-11-30
@@ -8551,7 +8551,7 @@ venue: IEEE TVCG 22(1):31–40 (VAST 2015)
 doi: 10.1109/TVCG.2015.2467551
 record: crossref:10.1109/tvcg.2015.2467551
 fulltext: https://www.osti.gov/servlets/purl/1286885 (OSTI copy of the accepted manuscript)
-local: /home/tux/graphlab/papers/r10-users/2016-ragan-provenance.pdf sha256:ff1cf64926a8b61d9a76e2081bb187a6a6256786b1458d262a49fb0fdd95faad
+local: $EVERYGRAPH_LIBRARY/r10-users/2016-ragan-provenance.pdf sha256:ff1cf64926a8b61d9a76e2081bb187a6a6256786b1458d262a49fb0fdd95faad
 read: full
 read_parts: [§1–6, references; Tables 1–2 are images and their cells are not in the text extraction]
 retrieved: 2026-11-30
@@ -8656,7 +8656,7 @@ doi: 10.1109/TVCG.2025.3600957
 arxiv: 2410.05579 (v1, 8 October 2024; title "... Empirical Insights, Applications, and Challenges")
 record: crossref:10.1109/tvcg.2025.3600957
 fulltext: https://arxiv.org/abs/2410.05579v1
-local: /home/tux/graphlab/papers/r10-users/2025-rahman-annotations.pdf sha256:5f88a9976555170cc05c1b351eb9c396bcac9352de533e8a6da9a64b82bee582
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-rahman-annotations.pdf sha256:5f88a9976555170cc05c1b351eb9c396bcac9352de533e8a6da9a64b82bee582
 read: full
 read_parts: [§I–VII of arXiv v1, Tables I–IV, Figs. 1–9, reference list checked for the cited empirical studies]
 retrieved: 2026-11-30
@@ -8761,7 +8761,7 @@ venue: CHI 2018 (Proceedings of the 2018 CHI Conference on Human Factors in Comp
 doi: 10.1145/3173574.3173606
 record: crossref:10.1145/3173574.3173606
 fulltext: https://adamrule.com/files/papers/chi_2018.pdf (author copy, marked "Draft Version December 29, 2017")
-local: /home/tux/graphlab/papers/r10-users/2018-rule-notebooks.pdf sha256:f1b5551538545befc92b7061796506a7ff87f786d66091ac775559dd6dbbcac7
+local: $EVERYGRAPH_LIBRARY/r10-users/2018-rule-notebooks.pdf sha256:f1b5551538545befc92b7061796506a7ff87f786d66091ac775559dd6dbbcac7
 read: full
 read_parts: [Introduction, Related work, Study 1–3 (methods, results, discussion), Conclusion, Limitations, Tables 1–2, Figs. 1–2]
 retrieved: 2026-11-30
@@ -8863,7 +8863,7 @@ venue: The VLDB Journal 29(2–3):595–618, 2020 (online 2019); extends PVLDB 1
 doi: 10.1007/s00778-019-00548-x
 record: openalex:W2755658662
 fulltext: https://arxiv.org/pdf/1709.03188 (v3, 2019-09-04, the journal version)
-local: /home/tux/graphlab/papers/r10-users/2019-sahu-ubiquity-vldbj.pdf sha256:267a9e3ba9a3a74e375eef31be207044e07f468b728857223f660d76486d4132 (the 2017 conference text is /home/tux/graphlab/papers/human-factors/2017-sahu-ubiquity-large-graphs.pdf)
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-sahu-ubiquity-vldbj.pdf sha256:267a9e3ba9a3a74e375eef31be207044e07f468b728857223f660d76486d4132 (the 2017 conference text is $EVERYGRAPH_LIBRARY/human-factors/2017-sahu-ubiquity-large-graphs.pdf)
 read: full
 read_parts: [§1–3.5, §4, §5.1–5.2, §7, Tables 1–17; §5.3–5.6 application cases skimmed; appendices not read]
 retrieved: 2026-11-30
@@ -8940,7 +8940,7 @@ venue: arXiv preprint (cs.HC), 2014
 arxiv: 1403.7421
 record: arxiv:1403.7421
 fulltext: https://arxiv.org/pdf/1403.7421 (v1, the only version)
-local: /home/tux/graphlab/papers/r10-users/2014-saket-grouplevel.pdf sha256:40d3d86843002c92c3a05663b13fa4d8abfc681bcfc813ecf19841e218b88a6c
+local: $EVERYGRAPH_LIBRARY/r10-users/2014-saket-grouplevel.pdf sha256:40d3d86843002c92c3a05663b13fa4d8abfc681bcfc813ecf19841e218b88a6c
 read: full
 read_parts: [§1–4, Table 1, Table 2, Fig. 1–3]
 retrieved: 2026-11-30
@@ -9015,7 +9015,7 @@ venue: IEEE TVCG 20(12), 2231–2240 (InfoVis 2014)
 doi: 10.1109/TVCG.2014.2346422
 record: openalex:W2592653114
 fulltext: https://arxiv.org/pdf/1404.1911 (arXiv v1, pre-publication)
-local: /home/tux/graphlab/papers/r10-users/2014-saket-nodelinkgroup.pdf sha256:a7845c2e40261abfe035a9ee940ee492f56203ed8b574bb36f4f18b134e88d17
+local: $EVERYGRAPH_LIBRARY/r10-users/2014-saket-nodelinkgroup.pdf sha256:a7845c2e40261abfe035a9ee940ee492f56203ed8b574bb36f4f18b134e88d17
 read: full
 read_parts: [§1–6, Table 1, Figs. 5–7]
 retrieved: 2026-11-30
@@ -9077,7 +9077,7 @@ venue: Computer Graphics Forum 34(3), 441–450 (EuroVis 2015)
 doi: 10.1111/cgf.12656
 record: crossref:10.1111/cgf.12656
 fulltext: https://www2.cs.arizona.edu/~kobourov/recall.pdf (author's page)
-local: /home/tux/graphlab/papers/r10-users/2015-saket-recall.pdf sha256:7899315d3b8001b4e3d5593f9349bf1e4ac87775aab7adf19600f3082468ef73
+local: $EVERYGRAPH_LIBRARY/r10-users/2015-saket-recall.pdf sha256:7899315d3b8001b4e3d5593f9349bf1e4ac87775aab7adf19600f3082468ef73
 read: full
 read_parts: [§1–7, Tables 1–3, Figs. 2–4]
 retrieved: 2026-11-30
@@ -9147,7 +9147,7 @@ venue: CHI '21 (Proceedings of the 2021 CHI Conference on Human Factors in Compu
 doi: 10.1145/3411764.3445544
 record: crossref:10.1145/3411764.3445544
 fulltext: https://storage.googleapis.com/gweb-research2023-media/pubtools/6065.pdf (Google Research publication page)
-local: /home/tux/graphlab/papers/r10-users/2021-sampath-cli.pdf sha256:b23a360d4b9ba483c55d1b886c8ce3f587151d1bd5e5946981b692e54925c71d
+local: $EVERYGRAPH_LIBRARY/r10-users/2021-sampath-cli.pdf sha256:b23a360d4b9ba483c55d1b886c8ce3f587151d1bd5e5946981b692e54925c71d
 read: full
 read_parts: [Abstract, §1-8, Tables 1-5, Figs. 1-7 (captions), references]
 retrieved: 2026-11-30
@@ -9249,7 +9249,7 @@ venue: GigaScience 13 (2024), giad113
 doi: 10.1093/gigascience/giad113
 record: crossref:10.1093/gigascience/giad113
 fulltext: https://www.db-thueringen.de/servlets/MCRFileNodeServlet/dbt_derivate_00064153/giad113.pdf (CC BY 4.0)
-local: /home/tux/graphlab/papers/r10-users/2024-samuel-jupyter.pdf sha256:b069adc73e4ba5ae48bf08f5814fbab759afb4b013b623d87d287fd934d4b92d
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-samuel-jupyter.pdf sha256:b069adc73e4ba5ae48bf08f5814fbab759afb4b013b623d87d287fd934d4b92d
 read: full
 read_parts: [Background, Methods, Results, Discussion (limitations, implications), Conclusions, Tables 2–5, Figs. 2, 19–21, 27–28]
 retrieved: 2026-11-30
@@ -9336,7 +9336,7 @@ venue: IEEE Transactions on Visualization and Computer Graphics 11(4), 443–456
 doi: 10.1109/TVCG.2005.53
 record: crossref:10.1109/tvcg.2005.53
 fulltext: https://cs.brown.edu/courses/cs237/2024/files/insight_bio.pdf (copy hosted on a Brown University course page, not an author or repository copy; preprint layout, 13 pages)
-local: /home/tux/graphlab/papers/r10-users/2005-saraiya-insight.pdf sha256:9b139f20989c7a0dfc9598cea05a4774564492755d43031f698626e69f7c3281
+local: $EVERYGRAPH_LIBRARY/r10-users/2005-saraiya-insight.pdf sha256:9b139f20989c7a0dfc9598cea05a4774564492755d43031f698626e69f7c3281
 read: full
 read_parts: [abstract, §1–8, Tables 1–7, Figs. 6–9 (values decoded from the chart labels with pdftotext -layout)]
 retrieved: 2026-11-30
@@ -9425,7 +9425,7 @@ venue: ICLR 2024
 arxiv: 2401.18059
 record: arxiv:2401.18059
 fulltext: https://arxiv.org/abs/2401.18059
-local: /home/tux/graphlab/papers/human-factors/2024-sarthi-raptor.pdf sha256:01319e2e6e6ecfd504ee1bbda41d023f9e060bd3505ab3c161baa1d6d696cf75
+local: $EVERYGRAPH_LIBRARY/human-factors/2024-sarthi-raptor.pdf sha256:01319e2e6e6ecfd504ee1bbda41d023f9e060bd3505ab3c161baa1d6d696cf75
 read: partial
 read_parts: [abstract, §1, §3 (method, querying, Fig. 2–3), §4 results (Tables 1–8); appendices not read]
 retrieved: 2026-11-30
@@ -9474,7 +9474,7 @@ venue: Proceedings of the Human Factors and Ergonomics Society 49th Annual Meeti
 doi: 10.1177/154193120504902407
 record: crossref:10.1177/154193120504902407
 fulltext: https://measuringu.com/papers/sauro-lewisHFES.pdf (first author's site; published layout)
-local: /home/tux/graphlab/papers/r10-users/2005-sauro-completionrates.pdf sha256:beb7df24efb5ec081421a9840007b05174c7abf49e09541a15c4e644fd27fa38
+local: $EVERYGRAPH_LIBRARY/r10-users/2005-sauro-completionrates.pdf sha256:beb7df24efb5ec081421a9840007b05174c7abf49e09541a15c4e644fd27fa38
 read: full
 read_parts: [abstract, Introduction, Figs. 1–3 (formulas), Tables 1–3, Method, Results, Discussion, "When all users pass or fail", Conclusion, references]
 retrieved: 2026-11-30
@@ -9513,7 +9513,7 @@ intervals contain the large-sample rate (p. 2102).
   midpoint of the adjusted Wald interval as a point estimate (15/15 → 94.01%, p. 2103).
 
 **Recomputed for Everygraph's figures** (script
-`/home/tux/graphlab/scratch/r10-users/stats/binom_ci_evalmethods.py`, exact beta
+`$EVERYGRAPH_SCRATCH/r10-users/stats/binom_ci_evalmethods.py`, exact beta
 quantiles by bisection; no scipy on this host; agrees with Table 1 for Exact and Score):
 
 | x/n | Clopper–Pearson 95% (two-sided) | one-sided 95% exact lower bound | adjusted Wald 95% | Wilson 95% |
@@ -9591,7 +9591,7 @@ venue: CHI '26, 21 pages
 doi: 10.1145/3772318.3791165
 record: crossref:10.1145/3772318.3791165 ; arxiv:2603.02498
 fulltext: https://arxiv.org/pdf/2603.02498 (CC BY 4.0)
-local: /home/tux/graphlab/papers/r10-users/2026-oncursor-lowvision.pdf sha256:e7f8cec67d8f523b0412c5adf936ae18b441303562f2a77e5ada004697772478
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-oncursor-lowvision.pdf sha256:e7f8cec67d8f523b0412c5adf936ae18b441303562f2a77e5ada004697772478
 read: partial
 read_parts: [Abstract, §1, §2, §3.4 (formative findings), §5.1, §5.4-5.5 (results text), §6.1-6.3; §4 design and appendices skimmed; Table 4 not read]
 retrieved: 2026-11-30
@@ -9670,7 +9670,7 @@ venue: arXiv preprint (cs.HC)
 arxiv: 2601.17087
 record: datacite:10.48550/arXiv.2601.17087
 fulltext: https://arxiv.org/pdf/2601.17087 (v2)
-local: /home/tux/graphlab/papers/r10-users/2026-lostinsimulation.pdf sha256:0ebbda276abddbfc195e27e09dd9fb2397cd788984bc9c14ba91f08f10dd9761
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-lostinsimulation.pdf sha256:0ebbda276abddbfc195e27e09dd9fb2397cd788984bc9c14ba91f08f10dd9761
 read: partial
 read_parts: [abstract, §1, §3 study design, results summary]
 retrieved: 2026-11-30
@@ -9710,7 +9710,7 @@ venue: ASSETS '21 (23rd International ACM SIGACCESS Conference on Computers and 
 doi: 10.1145/3441852.3471202
 record: openalex:W3205973265 (bibliographic data confirmed via crossref:10.1145/3441852.3471202)
 fulltext: https://faculty.washington.edu/wobbrock/pubs/assets-21.01.pdf
-local: /home/tux/graphlab/papers/r10-users/2021-sharif-screenreader.pdf sha256:a552083be43a2e02d5b0e78e96f644e7bbce0a03098ec839ceb431c16db81247
+local: $EVERYGRAPH_LIBRARY/r10-users/2021-sharif-screenreader.pdf sha256:a552083be43a2e02d5b0e78e96f644e7bbce0a03098ec839ceb431c16db81247
 read: full
 read_parts: [Abstract, §1-9, Tables 1-7, Figs. 1-4 (captions; plots are images), Appendix A-B, references]
 retrieved: 2026-11-30
@@ -9868,7 +9868,7 @@ venue: CHI '22 (CHI Conference on Human Factors in Computing Systems), pp. 1-19
 doi: 10.1145/3491102.3517431
 record: openalex:W4225166214 (bibliographic data confirmed via crossref:10.1145/3491102.3517431)
 fulltext: https://faculty.washington.edu/wobbrock/pubs/chi-22.04.pdf
-local: /home/tux/graphlab/papers/r10-users/2022-sharif-voxlens.pdf sha256:5460b9a611d90d76dceecba44689a590a5d6c2d2f1af16a14f4455617bc0a81c
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-sharif-voxlens.pdf sha256:5460b9a611d90d76dceecba44689a590a5d6c2d2f1af16a14f4455617bc0a81c
 code: https://github.com/athersharif/voxlens and https://github.com/athersharif/sonifier (named in §1, §3.1.4; not read; licence not stated in the paper; the paper itself is CC BY 4.0)
 read: full
 read_parts: [Abstract, §1-8, Tables 1-8, Figs. 1-5 (captions; plots are images), Appendix A-C, references]
@@ -10030,7 +10030,7 @@ venue: arXiv technical report (Neo4j), v3 of 24 Nov 2026; first version 2025
 arxiv: 2508.20637
 record: openalex:W4414449162 (arXiv API rate-limited; OpenAlex title is v1 "GDS Agent for Graph Algorithmic Reasoning", v3 PDF retitled)
 fulltext: https://arxiv.org/pdf/2508.20637 (v3)
-local: /home/tux/graphlab/papers/r10-users/2025-gdsagent.pdf sha256:82bd85ca99088b33657a4299caf1fc728d41d88fcf891b51c4ab13cd21306743
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-gdsagent.pdf sha256:82bd85ca99088b33657a4299caf1fc728d41d88fcf891b51c4ab13cd21306743
 code: https://github.com/neo4j-contrib/gds-agent (not read; licence not checked); benchmarks https://github.com/brs96/gds-agent-benchmarks (not read)
 read: full
 read_parts: [§1–6, Tables 1–2, Fig. 1–9, App. A (69-tool list), App. B (tool spec), App. C–D text and captions (Fig. 10–13); long transcripts in App. E (Fig. 16–17) skimmed; references skimmed]
@@ -10177,7 +10177,7 @@ venue: BELIV 2006 (AVI workshop Beyond time and errors), Venice
 doi: 10.1145/1168149.1168158
 record: crossref:10.1145/1168149.1168158
 fulltext: https://www.cs.umd.edu/users/ben/papers/Shneiderman2006Strategies.pdf (author copy, 7 pages)
-local: /home/tux/graphlab/papers/r10-users/2006-shneiderman-mils.pdf sha256:861f73302a46e2c7b6f7b4543d5ec9b7b20ae8b4c7df03cda487415a47b12001
+local: $EVERYGRAPH_LIBRARY/r10-users/2006-shneiderman-mils.pdf sha256:861f73302a46e2c7b6f7b4543d5ec9b7b20ae8b4c7df03cda487415a47b12001
 read: full
 read_parts: [Abstract, §1–7; reference list scanned]
 retrieved: 2026-11-30
@@ -10271,7 +10271,7 @@ venue: CHI 2008, pp. 1237–1246
 doi: 10.1145/1357054.1357247
 record: crossref:10.1145/1357054.1357247
 fulltext: https://www.cs.tufts.edu/comp/250VA/papers/shrinivasan2010supporting.pdf (institutional course copy)
-local: /home/tux/graphlab/papers/r10-users/2008-shrinivasan-aruvi.pdf sha256:09d589f2647551d705e85ad5323d26117a0948233e67b3bb6aa49b931bf801d9
+local: $EVERYGRAPH_LIBRARY/r10-users/2008-shrinivasan-aruvi.pdf sha256:09d589f2647551d705e85ad5323d26117a0948233e67b3bb6aa49b931bf801d9
 read: full
 read_parts: [all sections (unnumbered: Introduction, Analytical reasoning, Related work, Approach, Prototype, Use case, User study, Discussion, Conclusion, Future work), Fig. 1–9 captions, references]
 retrieved: 2026-11-30
@@ -10361,7 +10361,7 @@ doi: 10.3233/DS-210053
 arxiv: 2108.06503
 record: crossref:10.3233/ds-210053
 fulltext: https://arxiv.org/abs/2108.06503 (arXiv copy)
-local: /home/tux/graphlab/papers/r10-users/2022-soilandreyes-rocrate.pdf sha256:05460cb6db71e5e4fdecbff58065d508c33b69e0f292c878ab45f40a197ff1d6
+local: $EVERYGRAPH_LIBRARY/r10-users/2022-soilandreyes-rocrate.pdf sha256:05460cb6db71e5e4fdecbff58065d508c33b69e0f292c878ab45f40a197ff1d6
 read: full
 read_parts: [§1–7 in full, Listing 1, Table 1, Figs. 1–4, Appendix A (formalization) read, Appendix B and contributor list skimmed]
 retrieved: 2026-11-30
@@ -10467,7 +10467,7 @@ venue: Computer Graphics Forum 37(3), 169–181 (EuroVis 2018)
 doi: 10.1111/cgf.13410
 record: openalex:W2857341988
 fulltext: https://repository.arizona.edu/bitstreams/b80aaf3e-ad44-401a-a67d-85740c9a8166/download (accepted manuscript, University of Arizona repository)
-local: /home/tux/graphlab/papers/r10-users/2018-soni-perception.pdf sha256:e39bfefdfdc131e7021436344fc09a5bbe56b086d4be78f362f94567c8b8773b
+local: $EVERYGRAPH_LIBRARY/r10-users/2018-soni-perception.pdf sha256:e39bfefdfdc131e7021436344fc09a5bbe56b086d4be78f362f94567c8b8773b
 read: full
 read_parts: [§1–6, Tables 1–4, Figs. 1–5, Algorithms 1–2]
 retrieved: 2026-11-30
@@ -10532,7 +10532,7 @@ venue: ASSETS 2023 (The 25th International ACM SIGACCESS Conference on Computers
 doi: 10.1145/3597638.3608405
 record: openalex:W4387793649 (bibliographic data confirmed via crossref:10.1145/3597638.3608405; licence CC BY 4.0 per Crossref)
 fulltext: https://arjun010.github.io/assets/papers/azimuth-assets23.pdf
-local: /home/tux/graphlab/papers/r10-users/2023-srinivasan-azimuth.pdf sha256:d25042a8c8b2c262e26f8406e51631065c04264f523fee478a611b299eee0ef3
+local: $EVERYGRAPH_LIBRARY/r10-users/2023-srinivasan-azimuth.pdf sha256:d25042a8c8b2c262e26f8406e51631065c04264f523fee478a611b299eee0ef3
 read: full
 read_parts: [§1-7, InfoBoxes 1-4, Listing 1, Figs. 1-5 (captions), references; supplementary material (Likert questions) not read]
 retrieved: 2026-11-30
@@ -10726,7 +10726,7 @@ doi: 10.1145/3613904.3642777
 arxiv: 2310.02424
 record: openalex:W4396833734
 fulltext: https://arxiv.org/pdf/2310.02424 (v3)
-local: /home/tux/graphlab/papers/r10-users/2024-taeb-axnav.pdf sha256:1c1c009a041d25f225fb4e672ef440076ce0c058251318fcb9a32a514c8d2b2c
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-taeb-axnav.pdf sha256:1c1c009a041d25f225fb4e672ef440076ce0c058251318fcb9a32a514c8d2b2c
 read: partial
 read_parts: [abstract, §1, §3 formative study (skimmed), §4 system (skimmed), §5 technical evaluation (Tables 1–2), §6.4 user-study findings; §7 not read]
 retrieved: 2026-11-30
@@ -10788,7 +10788,7 @@ venue: arXiv preprint (2608.01684 v2); venue not stated
 arxiv: 2608.01684
 record: openalex:W7172429284 (arXiv API rate-limited)
 fulltext: https://arxiv.org/pdf/2608.01684
-local: /home/tux/graphlab/papers/r10-users/2026-gabench.pdf sha256:0946b40df418395e71445b58fb814eccd40ddf3fc6006d1e4d0a8b6532a04076
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-gabench.pdf sha256:0946b40df418395e71445b58fb814eccd40ddf3fc6006d1e4d0a8b6532a04076
 code: https://github.com/tanjjjjrr/GABench (not read)
 read: full
 read_parts: [§1–5, Tables 1–8, Fig. 1–3, App. C.2 (judge protocol), App. D token tables (skimmed); dataset appendix and prompt listings skimmed; references skimmed]
@@ -10883,7 +10883,7 @@ venue: ICLR 2025
 arxiv: 2407.00379
 record: arxiv:2407.00379
 fulltext: https://arxiv.org/pdf/2407.00379 (ICLR 2025 camera-ready version on arXiv)
-local: /home/tux/graphlab/papers/r10-users/2025-tang-grapharena.pdf sha256:b29eedd9129ee12ffc2a77a8d056fd1bf17af830d03a5d0b15d838610ec72f0b
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-tang-grapharena.pdf sha256:b29eedd9129ee12ffc2a77a8d056fd1bf17af830d03a5d0b15d838610ec72f0b
 read: partial
 read_parts: [§1–5 in full, Tables 1–3, Fig. 1–7; appendices A–C (dataset details, task descriptions, extra figures, Tables 4–6) not read]
 retrieved: 2026-11-30
@@ -10962,7 +10962,7 @@ venue: CHI 2023 (Proceedings of the 2023 CHI Conference on Human Factors in Comp
 doi: 10.1145/3544548.3581186
 record: openalex:W4366549553 (bibliographic data confirmed via crossref:10.1145/3544548.3581186)
 fulltext: https://cutrell.org/papers/Thompson-CHI2023-ChartReader.pdf
-local: /home/tux/graphlab/papers/r10-users/2023-thompson-chartreader.pdf sha256:a127130b6b372080ffa5bb79b9e930ca6628e0c0db898f88022984cd24c7bfba
+local: $EVERYGRAPH_LIBRARY/r10-users/2023-thompson-chartreader.pdf sha256:a127130b6b372080ffa5bb79b9e930ca6628e0c0db898f88022984cd24c7bfba
 read: full
 read_parts: [§1-7, Tables 1-3, Figs. 1-6 (captions), references; supplementary material not read]
 retrieved: 2026-11-30
@@ -11150,7 +11150,7 @@ venue: IEEE InfoVis 2009 (TVCG 15(6), 953–960)
 doi: 10.1109/TVCG.2009.108
 record: crossref:10.1109/tvcg.2009.108
 fulltext: https://perer.org/papers/adamPerer-DOIGraphs-InfoVis2009.pdf (author copy)
-local: /home/tux/graphlab/papers/r10-users/2009-vanham-doi.pdf sha256:d1a13b17b2c827892716d9ac3d5042cc205ac2af4e9dca89e265a5786cf6b3ad
+local: $EVERYGRAPH_LIBRARY/r10-users/2009-vanham-doi.pdf sha256:d1a13b17b2c827892716d9ac3d5042cc205ac2af4e9dca89e265a5786cf6b3ad
 read: full
 read_parts: [abstract, §1–6, Fig. 1–5]
 retrieved: 2026-11-30
@@ -11234,7 +11234,7 @@ venue: Big Data & Society 8(1)
 doi: 10.1177/20539517211018488
 record: openalex:W3164053139
 fulltext: https://access.archive-ouverte.unige.ch/access/metadata/f98dc537-c127-4d7c-a6c6-61ee6abb260b/download (UNIGE repository, published version, CC BY-NC 4.0; SAGE and HAL copies sit behind bot walls)
-local: /home/tux/graphlab/papers/r10-users/2021-venturini-networks.pdf sha256:42a89bd5e51bcf528cb9e174b7f7a3c043d5cfa86a7aa58a2ffdf81ef8b6ef7e
+local: $EVERYGRAPH_LIBRARY/r10-users/2021-venturini-networks.pdf sha256:42a89bd5e51bcf528cb9e174b7f7a3c043d5cfa86a7aa58a2ffdf81ef8b6ef7e
 code: https://github.com/tommv/ForceDirectedLayouts (not read)
 read: full
 read_parts: [all sections, Figs. 3–12, notes]
@@ -11302,7 +11302,7 @@ venue: IEEE TVCG 13(6):1121–1128 (InfoVis 2007)
 doi: 10.1109/TVCG.2007.70577
 record: crossref:10.1109/tvcg.2007.70577
 fulltext: https://research.tue.nl/p/file/document/3080757/Metis225961.pdf (TU/e repository, publisher's PDF)
-local: /home/tux/graphlab/papers/r10-users/2007-viegas-manyeyes.pdf sha256:72652e1a4944c7933b032aa02b1e8a0c57a899db681e1f289a89efe352852c61
+local: $EVERYGRAPH_LIBRARY/r10-users/2007-viegas-manyeyes.pdf sha256:72652e1a4944c7933b032aa02b1e8a0c57a899db681e1f289a89efe352852c61
 read: full
 read_parts: [§1–7, Table 1, Table 2, Figs. 1–4]
 retrieved: 2026-11-30
@@ -11459,7 +11459,7 @@ venue: W3C Recommendation (first published 5 October 2023; edition read dated 12
 doi: none
 record: w3c:TR/WCAG22 (standard; no scholarly record)
 fulltext: https://www.w3.org/TR/WCAG22/
-local: /home/tux/graphlab/papers/r10-users/w3c/wcag22.html sha256:6e3c5fe397257cae509a2fb4752b73062cf8cbeb92c2cec618989b17e4cf7057 (text: w3c/wcag22.txt)
+local: $EVERYGRAPH_LIBRARY/r10-users/w3c/wcag22.html sha256:6e3c5fe397257cae509a2fb4752b73062cf8cbeb92c2cec618989b17e4cf7057 (text: w3c/wcag22.txt)
 read: full
 read_parts: [SC 1.4.1, 1.4.3, 1.4.4, 1.4.5, 1.4.10, 1.4.11, 2.1.2, 2.1.4, 2.3.3, 2.4.7, 2.4.11, 2.5.1, 2.5.7, 2.5.8, 4.1.1 (removed), 4.1.3; § 5 Conformance (start); glossary: image of text, text, status message]
 retrieved: 2026-11-30
@@ -11567,7 +11567,7 @@ venue: W3C WAI, ARIA Authoring Practices Guide (APG), living document, non-norma
 doi: none
 record: w3c:WAI/ARIA/apg (no scholarly record; page has no edition date)
 fulltext: https://www.w3.org/WAI/ARIA/apg/patterns/treeview/ ; https://www.w3.org/WAI/ARIA/apg/patterns/grid/
-local: /home/tux/graphlab/papers/r10-users/w3c/apg-treeview.html sha256:b92a1b1f17d437a869fa6ce0e53f26f1823a2e6149cc56440afca3a635714cac ; /home/tux/graphlab/papers/r10-users/w3c/apg-grid.html sha256:8c1e09e9ddb065dca17c16107825cb1a6707768a5bac40d798b1d6e29b21bb30
+local: $EVERYGRAPH_LIBRARY/r10-users/w3c/apg-treeview.html sha256:b92a1b1f17d437a869fa6ce0e53f26f1823a2e6149cc56440afca3a635714cac ; $EVERYGRAPH_LIBRARY/r10-users/w3c/apg-grid.html sha256:8c1e09e9ddb065dca17c16107825cb1a6707768a5bac40d798b1d6e29b21bb30
 read: full
 read_parts: [Tree View: About, Terms, Keyboard Interaction, Roles/States/Properties, notes. Grid: About, data grid keys, layout grid keys, focus inside cells, Roles/States/Properties]
 retrieved: 2026-11-30
@@ -11649,7 +11649,7 @@ venue: IEEE Transactions on Visualization and Computer Graphics 25(1) (IEEE VIS 
 doi: 10.1109/TVCG.2018.2865146
 record: crossref:10.1109/tvcg.2018.2865146
 fulltext: https://www.osti.gov/servlets/purl/1485468 (OSTI accepted manuscript, SAND2018-11898J; scanned, text from OCR, Figs. 5–7 tables partly garbled)
-local: /home/tux/graphlab/papers/r10-users/2019-wall-value.pdf sha256:7fe04c7a4d9dfeb799776aba012aa62bf061e6f79b1467922f0c85e83b2bda88
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-wall-value.pdf sha256:7fe04c7a4d9dfeb799776aba012aa62bf061e6f79b1467922f0c85e83b2bda88
 read: full
 read_parts: [abstract, §1–10, Figs. 1–3, Fig. 5 (averages), Fig. 7 (heuristic list, as far as OCR allows)]
 retrieved: 2026-11-30
@@ -11732,7 +11732,7 @@ venue: IEEE TVCG 25(1):193–203 (VIS 2018)
 doi: 10.1109/TVCG.2018.2865021
 record: crossref:10.1109/tvcg.2018.2865021
 fulltext: https://chrisbryan.github.io/assets/pdf/graphprotector_tvcg2019.pdf (co-author's page)
-local: /home/tux/graphlab/papers/r10-users/2019-wang-graphprotector.pdf sha256:678c8bf230409a989496026fbc9c8bdf0219dda709b4bfafc87db2a36a3a5d3e
+local: $EVERYGRAPH_LIBRARY/r10-users/2019-wang-graphprotector.pdf sha256:678c8bf230409a989496026fbc9c8bdf0219dda709b4bfafc87db2a36a3a5d3e
 read: partial
 read_parts: [§1–4 (related work, task requirements TR1–TR4, privacy model, workflow), §5 views (degree, hub fingerprint, subgraph protectors), §6 case studies (text), §7 expert interviews, §8 discussion; appendix not read]
 retrieved: 2026-11-30
@@ -11781,7 +11781,7 @@ venue: NeurIPS 2023
 arxiv: 2305.10037
 record: arxiv:2305.10037
 fulltext: https://arxiv.org/pdf/2305.10037
-local: /home/tux/graphlab/papers/r10-users/2023-wang-nlgraph.pdf sha256:b2ea3c68bea575ee28630810acac7566f8d590e2363840a87a72a315ff3d45dd
+local: $EVERYGRAPH_LIBRARY/r10-users/2023-wang-nlgraph.pdf sha256:b2ea3c68bea575ee28630810acac7566f8d590e2363840a87a72a315ff3d45dd
 read: full
 read_parts: [§1–7, Tables 1–5, Fig. 1–5, Limitations, App. D–E captions and text (Tables 6–10, Fig. 6), App. E.2 GPT-4 qualitative tables skimmed]
 retrieved: 2026-11-30
@@ -11857,7 +11857,7 @@ venue: CHI '24, 15 pages
 doi: 10.1145/3613904.3642188
 record: crossref:10.1145/3613904.3642188
 fulltext: https://pages.cs.wisc.edu/~yeaseulkim/assets/papers/2024_low-vision.pdf (author page; CC BY 4.0)
-local: /home/tux/graphlab/papers/r10-users/2024-wang-lowvision.pdf sha256:d9f836093dcb2ed324d92b589f9d9fd8d8b081ee84e9b4152de9f4413309bd58
+local: $EVERYGRAPH_LIBRARY/r10-users/2024-wang-lowvision.pdf sha256:d9f836093dcb2ed324d92b589f9d9fd8d8b081ee84e9b4152de9f4413309bd58
 read: full
 read_parts: [Abstract, §1-6, Table 1, Figs. 1-12 (captions)]
 retrieved: 2026-11-30
@@ -11956,7 +11956,7 @@ doi: 10.1038/s42256-025-00986-z
 arxiv: 2402.01908
 record: openalex:W4407662298
 fulltext: https://arxiv.org/pdf/2402.01908 (v3, 2025-02-03)
-local: /home/tux/graphlab/papers/r10-users/2025-wang-misportray.pdf sha256:7fa673a8adbc49ddd822a3508fde25424ff04417e38b9f266cf7fc7fa5635d5d
+local: $EVERYGRAPH_LIBRARY/r10-users/2025-wang-misportray.pdf sha256:7fa673a8adbc49ddd822a3508fde25424ff04417e38b9f266cf7fc7fa5635d5d
 read: full
 read_parts: [abstract, introduction, misportrayal results and Fig. 3, flattening results and Fig. 4–5, essentialization, methods summary]
 retrieved: 2026-11-30
@@ -12018,7 +12018,7 @@ venue: Distill 1(10)
 doi: 10.23915/distill.00002
 record: openalex:W2542768043
 fulltext: https://distill.pub/2016/misread-tsne/ (CC BY 2.0)
-local: /home/tux/graphlab/papers/r10-users/2016-wattenberg-tsne.html sha256:fc0fc797b11ef2bd4cf74aeeb296a07f74bb91b557b4b8ec0af5df75ce441c7d (HTML, text extracted to txt/2016-wattenberg-tsne.txt; interactive figures not run)
+local: $EVERYGRAPH_LIBRARY/r10-users/2016-wattenberg-tsne.html sha256:fc0fc797b11ef2bd4cf74aeeb296a07f74bb91b557b4b8ec0af5df75ce441c7d (HTML, text extracted to txt/2016-wattenberg-tsne.txt; interactive figures not run)
 read: full
 read_parts: [all text sections 1–6, conclusion; figures seen only as described in the text]
 retrieved: 2026-11-30
@@ -12078,7 +12078,7 @@ venue: CHI '21, Article 606, 16 pages
 doi: 10.1145/3411764.3445743
 record: crossref:10.1145/3411764.3445743
 fulltext: https://stateofthestates.ku.edu/sites/stateofthestates/files/2023-03/CHI-Paper.pdf (copy hosted by the State of the States project site, ku.edu)
-local: /home/tux/graphlab/papers/r10-users/2021-wu-idd.pdf sha256:cdc98fadb1aadcbefe753f29ea5a12efaa76e1b3d7efb0fc64b5f92189a8a3e6
+local: $EVERYGRAPH_LIBRARY/r10-users/2021-wu-idd.pdf sha256:cdc98fadb1aadcbefe753f29ea5a12efaa76e1b3d7efb0fc64b5f92189a8a3e6
 read: full
 read_parts: [Abstract, §1-6.1, Table 1, Figs. 1-5 (captions)]
 retrieved: 2026-11-30
@@ -12168,7 +12168,7 @@ venue: EuroVis 2020 STAR (Computer Graphics Forum 39(3):757–783)
 doi: 10.1111/cgf.14035
 record: crossref:10.1111/cgf.14035
 fulltext: https://osf.io/jux76/download (OSF author copy)
-local: /home/tux/graphlab/papers/r10-users/2020-xu-provenancesurvey.pdf sha256:3749e848d96104b6bc23c72835aaa98f7495680dd047a74aad021b3a1d563a98
+local: $EVERYGRAPH_LIBRARY/r10-users/2020-xu-provenancesurvey.pdf sha256:3749e848d96104b6bc23c72835aaa98f7495680dd047a74aad021b3a1d563a98
 read: full
 read_parts: [§1–11, Fig. 1–2, Table 1 (paper list; tag cells not recoverable from text), references skimmed for leads; Fig. 3–4 per-category counts garbled in the text extraction]
 retrieved: 2026-11-30
@@ -12271,7 +12271,7 @@ venue: arXiv preprint (v2, 29 Sep 2026), cs.SE
 arxiv: 2609.35381
 record: openalex:W7214802591 (arXiv API rate-limited)
 fulltext: https://arxiv.org/pdf/2609.35381 (v2)
-local: /home/tux/graphlab/papers/r10-users/2026-mcperrormessages.pdf sha256:dd898ac1a490d45c67c025fb31d1d351f671cd1357182e9b71b5bff4169ddc45
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-mcperrormessages.pdf sha256:dd898ac1a490d45c67c025fb31d1d351f671cd1357182e9b71b5bff4169ddc45
 code: https://github.com/WenJing95/tool-error-text (not read)
 read: full
 read_parts: [§1–8, Tables 1–6, filter prompt §4.3; references skimmed]
@@ -12352,7 +12352,7 @@ doi: 10.1145/3313831.3376367
 arxiv: 2003.14274
 record: crossref:10.1145/3313831.3376367
 fulltext: https://arxiv.org/pdf/2003.14274 (v1, 31 Mar 2020)
-local: /home/tux/graphlab/papers/r10-users/2020-yang-tactilenetwork.pdf sha256:c3b6543b4a9fe5ba12c5a7e7f66e6f44f350769cdc2d6a81c62df028451faeb1
+local: $EVERYGRAPH_LIBRARY/r10-users/2020-yang-tactilenetwork.pdf sha256:c3b6543b4a9fe5ba12c5a7e7f66e6f44f350769cdc2d6a81c62df028451faeb1
 read: full
 read_parts: [Abstract, Introduction, Related work, User study (medium, data, representations, tasks T1-T6, participants, procedure), Results (data analysis, T1-T6, overall preference), Discussion and conclusion, Tables 1-17, Fig. 1-4 captions, references]
 retrieved: 2026-11-30
@@ -12483,7 +12483,7 @@ venue: IEEE VIS 2020 (TVCG 27(2))
 doi: 10.1109/TVCG.2020.3030459
 record: crossref:10.1109/tvcg.2020.3030459
 fulltext: https://arxiv.org/abs/2008.07944 (v1, preprint)
-local: /home/tux/graphlab/papers/r10-users/2021-yoghourdjian-scalability.pdf sha256:561ce333a4bad395c7ab0c3966fd7719bc28d9b02083be4b747790deb092351a
+local: $EVERYGRAPH_LIBRARY/r10-users/2021-yoghourdjian-scalability.pdf sha256:561ce333a4bad395c7ab0c3966fd7719bc28d9b02083be4b747790deb092351a
 read: full
 read_parts: [abstract, §1–8, Fig. 1–7, Table 1; §6 feature regression read quickly]
 retrieved: 2026-11-30
@@ -12550,7 +12550,7 @@ doi: 10.1145/3613904.3642222
 arxiv: 2311.04502
 record: crossref:10.1145/3613904.3642222
 fulltext: https://arxiv.org/pdf/2311.04502 (v4, 6 May 2024)
-local: /home/tux/graphlab/papers/human-factors/2024-zhao-tada.pdf sha256:60fea78bfd489f8cb9017438ff6e20d50bcdd3f836261e28ea95eb5b54c04880
+local: $EVERYGRAPH_LIBRARY/human-factors/2024-zhao-tada.pdf sha256:60fea78bfd489f8cb9017438ff6e20d50bcdd3f836261e28ea95eb5b54c04880
 read: full
 read_parts: [Abstract, §1-8, Table 1, Fig. 1-5, Appendix E (task blocks), Appendix D Table 3 (participants), reference list skimmed]
 retrieved: 2026-11-30
@@ -12652,7 +12652,7 @@ doi: 10.14778/3773731.3773738
 arxiv: 2503.04338
 record: crossref:10.14778/3773731.3773738
 fulltext: https://arxiv.org/abs/2503.04338 (v2, 27 Apr 2026)
-local: /home/tux/graphlab/papers/human-factors/2025-zhou-graphrag-unified.pdf sha256:b5efb4f2bfa88c4eb48434aed7933798af19b72f94ee3513042ab1742f13a341
+local: $EVERYGRAPH_LIBRARY/human-factors/2025-zhou-graphrag-unified.pdf sha256:b5efb4f2bfa88c4eb48434aed7933798af19b72f94ee3513042ab1742f13a341
 code: https://github.com/JayLZhou/GraphRAG (not read)
 read: full
 read_parts: [§1–10, Tables 1–10, Fig. 2–13; references skimmed; the technical report [74] it defers to was not read]
@@ -12744,7 +12744,7 @@ venue: COLM 2026
 arxiv: 2603.11245
 record: datacite:10.48550/arXiv.2603.11245
 fulltext: https://arxiv.org/pdf/2603.11245 (v2, 2026-07-31)
-local: /home/tux/graphlab/papers/r10-users/2026-sim2real-usersim.pdf sha256:5aa252346e70d75c6d7811f967cdb60d15540f25aba4bee81895194196162a09
+local: $EVERYGRAPH_LIBRARY/r10-users/2026-sim2real-usersim.pdf sha256:5aa252346e70d75c6d7811f967cdb60d15540f25aba4bee81895194196162a09
 read: partial
 read_parts: [abstract, §1 (results summary and contributions), §5 agent success vs human baseline (Fig. and text around 63.6%), conclusion; per-model tables skimmed]
 retrieved: 2026-11-30
@@ -12803,7 +12803,7 @@ venue: EuroVis 2022 (Computer Graphics Forum 41(3):15-27)
 doi: 10.1111/cgf.14519
 record: openalex:W4280523692
 fulltext: https://arxiv.org/pdf/2205.04917
-local: /home/tux/graphlab/papers/human-factors/2022-zong-rich-screen-reader.pdf sha256:a3757ef6edd7f52b22b829455202b3d4f45d4774e048b504ab5d17f9aab47b5c
+local: $EVERYGRAPH_LIBRARY/human-factors/2022-zong-rich-screen-reader.pdf sha256:a3757ef6edd7f52b22b829455202b3d4f45d4774e048b504ab5d17f9aab47b5c
 read: full
 read_parts: [Abstract, §1-6, Table 1, Fig. 1-2 captions, reference list]
 retrieved: 2026-11-30

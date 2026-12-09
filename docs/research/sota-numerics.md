@@ -29,7 +29,7 @@ Read levels: **full** = method and evaluation read; **partial** = the sections n
 **abstract/results**; **not accessible** (reason given). HAL (`hal.science`) returned an
 anti-bot page to every request, which cost three papers.
 
-| # | Work | Venue, year | Verified link | Read level | PDF (`/home/tux/graphlab/papers/numerics/`) |
+| # | Work | Venue, year | Verified link | Read level | PDF (`$EVERYGRAPH_LIBRARY/numerics/`) |
 |---|---|---|---|---|---|
 | 1 | Demmel, Nguyen: Parallel reproducible summation | IEEE TC 64(7), 2015 | doi.org/10.1109/TC.2014.2345391 | full (§ 3–5) | 2015-demmel-parallel-reproducible-sum.pdf |
 | 2 | Demmel, Nguyen: Fast reproducible floating-point summation | ARITH 2013 | doi.org/10.1109/ARITH.2013.9 | slides only (paper's Berkeley URL dead) | 2013-demmel-fast-reproducible-sum-slides.pdf |
@@ -129,7 +129,7 @@ glibc 2.27 and 2.36 return different `sin` for the same input (CORE-MATH slide 3
 
 `rustc 1.100.0` (LLVM 23.1.5), `-O`, a five-function file (axpy loop `a*x[i]+y[i]`, dot
 product loop, explicit `mul_add`, `iter().sum()`, `sin`), assembly inspected
-(`/home/tux/graphlab/scratch`, deleted):
+(`$EVERYGRAPH_SCRATCH`, deleted):
 
 | Target | Result |
 |---|---|

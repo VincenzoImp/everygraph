@@ -4,7 +4,7 @@
 # budget order ascending then descending. Each call starts with the file evicted from
 # the page cache, under MemoryMax = budget + 1 GiB.
 set -u
-E=/home/tux/graphlab/scratch/exp-fsb
+E=$EVERYGRAPH_SCRATCH/exp-fsb
 OUT=$E/e3/raw
 FILE=$E/e3/data/friendster.eg
 load() { cut -d' ' -f1-3 /proc/loadavg; }

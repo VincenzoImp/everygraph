@@ -5,7 +5,7 @@ labels: type:feature, area:cli, P1, risk:low, size:M
 ---
 **Goal.** The command line and Python use one copy of what both need, and the provenance a file records is true.
 
-**Moved to F2 on 2026-12-08** (`plan/f1-close-plan.md` § D): the free space of two drives to {{#f2-49-refusal-words}}, NaN in `top` and `degrees([])` to {{#f2-07-expose-kernels}}, `Values::array` to {{#f2-13-small-untracked-slopes}}; this issue holds no open box.
+**Moved to F2 on 2026-12-08** (`87465c446a1a:plan/f1-close-plan.md` § D): the free space of two drives to {{#f2-49-refusal-words}}, NaN in `top` and `degrees([])` to {{#f2-07-expose-kernels}}, `Values::array` to {{#f2-13-small-untracked-slopes}}; this issue holds no open box.
 
 **Context.** F0's close ({{#f0-11-close}}) found one copy each, in the CLI and in Python, of `now_ns`, the job id, the "made" document and the call text; the two interfaces share no formatters; Python's `top` re-implements the kernels' top-k on a heap the ledger does not count. And a bug: the CLI sets `Provenance.finished` before the write runs (`crates/everygraph-cli/src/ingest.rs` sets `finished: now_ns()` before `native::write`).
 

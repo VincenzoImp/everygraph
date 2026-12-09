@@ -5,7 +5,7 @@ one machine, determinism, memory-bounded execution, and building a bounded-fan-o
 for the zoomable map. Our side: D11, D14, D15, D16; issues #57 (m4-01), #16/#60 (m1-02, m4-04),
 #18 (m1-04), #19/#63 (m1-05, m4-07), m4-02, m4-05, m4-09, #146 (m1-14). It builds on
 `docs/research/memory-bounded-algorithms.md` and does not repeat it. Library:
-`/home/tux/graphlab/papers/communities/` (PDFs), text in `…/txt/`. Every number below is
+`$EVERYGRAPH_LIBRARY/communities/` (PDFs), text in `…/txt/`. Every number below is
 the paper's, on the paper's machine; none is comparable to ours as-is.
 
 ## 1. Scope and reading log

@@ -13,7 +13,7 @@ year: 2023
 venue: SPAA 2023 (brief announcement)
 doi: 10.1145/3558481.3591313
 record: crossref:10.1145/3558481.3591313
-local: /home/tux/graphlab/papers/kernels/2023-rusty-pbbs.pdf sha256:5f38088560a77fd13776fa2011784a919d45280a49460b340b6e6c2b4516c3b1
+local: $EVERYGRAPH_LIBRARY/kernels/2023-rusty-pbbs.pdf sha256:5f38088560a77fd13776fa2011784a919d45280a49460b340b6e6c2b4516c3b1
 read: full
 read_parts: [§1–4, Tables 1–2] (delegated)
 retrieved: 2026-11-30
@@ -48,7 +48,7 @@ venue: SPAA 2024
 doi: 10.1145/3626183.3659966
 record: crossref:10.1145/3626183.3659966
 fulltext: eecg.utoronto.ca/~mcj/papers/2024.rpb.spaa.pdf (author copy)
-local: /home/tux/graphlab/papers/approx-rust/2024-abdi-fearless-rust.pdf sha256:260d73c785239943cc10a8739e4c94f9ca2aaf7c8aff9b939470d791641295a5
+local: $EVERYGRAPH_LIBRARY/approx-rust/2024-abdi-fearless-rust.pdf sha256:260d73c785239943cc10a8739e4c94f9ca2aaf7c8aff9b939470d791641295a5
 code: https://github.com/mcj-group/rpb @ 188c4f340449ebac2cf7c9f2a3ea7936657952f1 (MIT)
 read: full
 read_parts: [§1–8, Tables 1–3, Figs. 3–5, Listings 1–9; rpb/multiqueue/src/benchmarks/sssp/dijkstra.rs:57–117, enhanced_rayon/src/slice/mod.rs:48–68; appendices skimmed] (delegated)
@@ -84,7 +84,7 @@ venue: SIGMOD 2016 (TODS 2017 extension)
 doi: 10.1145/2882903.2915213
 arxiv: 1503.02368
 record: crossref:10.1145/2882903.2915213
-local: /home/tux/graphlab/papers/r2-kernels/2015-aberger-emptyheaded.pdf sha256:7364953a89f0376ed2730c32687100adcabc78e9cedca2b89c92056569d22724
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2015-aberger-emptyheaded.pdf sha256:7364953a89f0376ed2730c32687100adcabc78e9cedca2b89c92056569d22724
 code: https://github.com/HazyResearch/EmptyHeaded (not cloned)
 read: full
 read_parts: [§1–6, App. A.1, Tables 1–10, Figs. 4–7; TODS not read] (delegated to a helper)
@@ -120,7 +120,7 @@ venue: SIGMOD 2013
 doi: 10.1145/2463676.2465315
 arxiv: 1304.4661
 record: crossref:10.1145/2463676.2465315
-local: /home/tux/graphlab/papers/r2-kernels/2013-akiba-pll.pdf sha256:11aa6c43bec94cbcd41395fd3c69adc8caef8187d06b66e859f523f0d828bfe7
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2013-akiba-pll.pdf sha256:11aa6c43bec94cbcd41395fd3c69adc8caef8187d06b66e859f523f0d828bfe7
 read: full
 read_parts: [§1–8, Algs. 1–3, Theorems 4.1–4.4, Tables 1, 3, 4, Fig. 2] (delegated)
 retrieved: 2026-11-30
@@ -154,7 +154,7 @@ year: 2002
 venue: WWW 2002 poster
 record: none found by API (poster)
 fulltext: http://archives.iw3c2.org/www2002/CDROM/poster/173.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2002-arasu-pagerankstructure.pdf sha256:ef22fda6a8632106e82a2ecb1b239041c23fd5bfb7f8e53b520cc1cc3def60a4
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2002-arasu-pagerankstructure.pdf sha256:ef22fda6a8632106e82a2ecb1b239041c23fd5bfb7f8e53b520cc1cc3def60a4
 read: abstract
 read_parts: [poster, Fig. 2] (delegated)
 retrieved: 2026-11-30
@@ -188,7 +188,7 @@ year: 2020
 venue: IISWC 2020
 doi: 10.1109/IISWC50251.2020.00029
 record: openalex:W3107316479
-local: /home/tux/graphlab/papers/kernels/2020-azad-gap-frameworks.pdf sha256:1e6b7e132f7e38fae816111f110dbbfbb22fcc0d00487414e2751f7d82bb3249
+local: $EVERYGRAPH_LIBRARY/kernels/2020-azad-gap-frameworks.pdf sha256:1e6b7e132f7e38fae816111f110dbbfbb22fcc0d00487414e2751f7d82bb3249
 read: full
 read_parts: [§I–VI, Tables I–V] (delegated)
 retrieved: 2026-11-30
@@ -222,7 +222,7 @@ year: 2020
 venue: arXiv 2011.08451
 arxiv: 2011.08451
 record: arxiv:2011.08451
-local: /home/tux/graphlab/papers/r2-kernels/2020-balaji-cobra.pdf sha256:30ac25adea7be73e505183527fca84b1d28e2b58d4c8f538e72c088018c9c137
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2020-balaji-cobra.pdf sha256:30ac25adea7be73e505183527fca84b1d28e2b58d4c8f538e72c088018c9c137
 read: abstract
 read_parts: [abstract] (delegated)
 retrieved: 2026-11-30
@@ -256,7 +256,7 @@ year: 2021
 venue: HPCA 2021
 doi: not verified (an earlier guess resolved to another work)
 record: none yet
-local: /home/tux/graphlab/papers/r2-kernels/2021-balaji-popt.pdf sha256:fed37436c9f692a52f1b11d550e55d492edd5fff8c3d07f0f885e57c292785e1
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2021-balaji-popt.pdf sha256:fed37436c9f692a52f1b11d550e55d492edd5fff8c3d07f0f885e57c292785e1
 read: partial
 read_parts: [abstract, method] (delegated)
 retrieved: 2026-11-30
@@ -290,7 +290,7 @@ year: 2012
 venue: SC 2012
 doi: 10.1109/SC.2012.50
 record: openalex:W4253426709
-local: /home/tux/graphlab/papers/kernels/2012-beamer-dobfs.pdf sha256:46012bc4cd856757ab7598fbb38fa00a9c981b7b6662f0031eb968ed9dba4d50
+local: $EVERYGRAPH_LIBRARY/kernels/2012-beamer-dobfs.pdf sha256:46012bc4cd856757ab7598fbb38fa00a9c981b7b6662f0031eb968ed9dba4d50
 code: see beamer-2015-gap (gapbs bfs.cc)
 read: full
 read_parts: [§I–VII, Tables I–IV, Figs. 1–16] (delegated)
@@ -326,7 +326,7 @@ venue: arXiv
 arxiv: 1508.03619
 record: openalex:W1807272711
 fulltext: https://arxiv.org/abs/1508.03619v4
-local: /home/tux/graphlab/papers/kernels/2015-beamer-gap.pdf sha256:7a84108f196fcfc570432ea1fb4e35ae3f713bf06026c5a839f5a48d60228c16
+local: $EVERYGRAPH_LIBRARY/kernels/2015-beamer-gap.pdf sha256:7a84108f196fcfc570432ea1fb4e35ae3f713bf06026c5a839f5a48d60228c16
 code: https://github.com/sbeamer/gapbs @ 941462c7c42e786e4e006a9211b0576ef78d23f7 (BSD-style, UC Regents)
 read: full
 read_parts: [§1–3, App. A, Table 1; src/bfs.cc:46–260 (BUStep and TDStep re-checked by the area author), sssp.cc:65–140, cc.cc:25–140, benchmark.h:31–122, graph.h:98–145, sliding_queue.h] (delegated)
@@ -362,7 +362,7 @@ venue: IISWC 2015, pp. 56–65
 doi: 10.1109/IISWC.2015.12
 record: crossref:10.1109/iiswc.2015.12
 fulltext: http://scottbeamer.net/pubs/beamer-iiswc2015.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2015-beamer-locality.pdf sha256:73bae3a345ae81f1ecb230fc336174b3943f04b0fe5e44f1ff4ba1865bf8c6c3
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2015-beamer-locality.pdf sha256:73bae3a345ae81f1ecb230fc336174b3943f04b0fe5e44f1ff4ba1865bf8c6c3
 code: none read (GAPBS, Ligra, Galois of 2015)
 read: full
 read_parts: [§I–X, Table I, Figs. 1–15]
@@ -424,7 +424,7 @@ year: 2017
 venue: IPDPS 2017
 doi: 10.1109/IPDPS.2017.112
 fulltext: http://scottbeamer.net/pubs/beamer-ipdps2017.pdf
-local: /home/tux/graphlab/papers/kernels/2017-beamer-propagation-blocking.pdf sha256:01b540bcc89ca0b886415d9b30cfd0dab65357925044db54f52df93937f2e579
+local: $EVERYGRAPH_LIBRARY/kernels/2017-beamer-propagation-blocking.pdf sha256:01b540bcc89ca0b886415d9b30cfd0dab65357925044db54f52df93937f2e579
 code: none public with the paper (GAP has no PB kernel)
 read: full
 read_parts: [§I–IX, Alg. 1–3, Tables I–III, Figs. 1–11; read in full by the area author on 2026-11-30 (continuation round)]
@@ -508,7 +508,7 @@ venue: PVLDB 14(11)
 doi: 10.14778/3476249.3476252
 arxiv: 2103.03653
 record: crossref:10.14778/3476249.3476252
-local: /home/tux/graphlab/papers/r2-kernels/2021-besta-gms.pdf sha256:1d80d321d136967ad4dfc6710e62de07653f79a1f45499da92e22087cbe1f172
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2021-besta-gms.pdf sha256:1d80d321d136967ad4dfc6710e62de07653f79a1f45499da92e22087cbe1f172
 read: partial
 read_parts: [§1, §4.1, §5, §6, §8] (delegated to a helper)
 retrieved: 2026-11-30
@@ -542,7 +542,7 @@ year: 2012
 venue: PPoPP 2012
 doi: 10.1145/2145816.2145840
 record: crossref:10.1145/2145816.2145840
-local: /home/tux/graphlab/papers/kernels/2012-blelloch-internally-deterministic.pdf sha256:64e6a0dafec7593150d6c1c688a4e066640b51d180738a60cf0be65422d3f126
+local: $EVERYGRAPH_LIBRARY/kernels/2012-blelloch-internally-deterministic.pdf sha256:64e6a0dafec7593150d6c1c688a4e066640b51d180738a60cf0be65422d3f126
 read: full
 read_parts: [§1–7, Figs. 3–7, Tables 2–3] (delegated)
 retrieved: 2026-11-30
@@ -576,7 +576,7 @@ year: 2020
 venue: SPAA 2020 (brief announcement)
 doi: 10.1145/3350755.3400254
 record: openalex:W3041215255
-local: /home/tux/graphlab/papers/kernels/2020-blelloch-parlaylib.pdf sha256:9787fcd74561c0618115df0c7fe42f4b773bc4fb36f1bc18377c4bac65f10915
+local: $EVERYGRAPH_LIBRARY/kernels/2020-blelloch-parlaylib.pdf sha256:9787fcd74561c0618115df0c7fe42f4b773bc4fb36f1bc18377c4bac65f10915
 code: https://github.com/cmuparlay/parlaylib @ 5101769 (MIT), cloned to scratch/competitors/parlaylib
 read: full
 read_parts: [paper; sequence_ops.h:197, random.h:56, collect_reduce.h:53] (delegated to a helper)
@@ -612,7 +612,7 @@ venue: ICDM Workshops 2013 (not Internet Mathematics)
 doi: 10.1109/ICDMW.2013.10
 arxiv: 1308.2144
 record: crossref:10.1109/icdmw.2013.10
-local: /home/tux/graphlab/papers/approx-rust/2013-boldi-hyperball.pdf sha256:4f28187dc175af6ed1f3dc09592c2bb436989c22f82aca9b39919918264e624c
+local: $EVERYGRAPH_LIBRARY/approx-rust/2013-boldi-hyperball.pdf sha256:4f28187dc175af6ed1f3dc09592c2bb436989c22f82aca9b39919918264e624c
 code: webgraph-rs algo/src/distances/hyperball.rs @ e143cbc8f08e7f2e2fa3d604544e159c2bb674f9 (MIT OR Apache-2.0)
 read: full
 read_parts: [§I–IX, Algs. 1–2, Tables I–III, Fig. 1; hyperball.rs:1–130, 200–460] (delegated)
@@ -648,7 +648,7 @@ venue: ESA 2016; ACM JEA 24
 doi: 10.1145/3284359
 arxiv: 1604.08553
 record: crossref:10.1145/3284359
-local: /home/tux/graphlab/papers/approx-rust/2016-borassi-kadabra.pdf sha256:6e42bfafd925bb6186254a3a4d621671775c7dac9fe767425c3f7d057a63fa86
+local: $EVERYGRAPH_LIBRARY/approx-rust/2016-borassi-kadabra.pdf sha256:6e42bfafd925bb6186254a3a4d621671775c7dac9fe767425c3f7d057a63fa86
 code: https://github.com/natema/kadabra @ cd10b4b5a87c1d1382010d4d122e31494e85d12b (Apache-2.0); NetworKit port in icebug @ 3299989
 read: full
 read_parts: [§1–6, Algs. 1–3, App. B–D, Figs. 1–4; Sp_sampler.cpp (backtrack_path re-checked by the area author), Rand_gen.cpp; icebug KadabraBetweenness.cpp:1–647] (delegated to a helper)
@@ -684,7 +684,7 @@ venue: Journal of Mathematical Sociology 25(2)
 doi: 10.1080/0022250X.2001.9990249
 record: crossref:10.1080/0022250X.2001.9990249
 fulltext: https://kops.uni-konstanz.de/bitstream/handle/123456789/5739/algorithm.pdf (repository preprint)
-local: /home/tux/graphlab/papers/r2-kernels/2001-brandes-betweenness.pdf sha256:3d55ded75164d66bf735ae37bdd60be09b8b53591deba5f89671f28dcc529bfa
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2001-brandes-betweenness.pdf sha256:3d55ded75164d66bf735ae37bdd60be09b8b53591deba5f89671f28dcc529bfa
 read: full
 read_parts: [§1–5, Alg. 1, Theorems 6–8] (delegated to a helper)
 retrieved: 2026-11-30
@@ -719,7 +719,7 @@ venue: ICS 2021
 doi: 10.1145/3447818.3460359
 arxiv: 2011.03135
 record: crossref:10.1145/3447818.3460359
-local: /home/tux/graphlab/papers/r2-kernels/2020-chen-sandslash.pdf sha256:dad45353596894887a6518a090038f61f25ca95794d6b2f2a4e394338e72c9d4
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2020-chen-sandslash.pdf sha256:dad45353596894887a6518a090038f61f25ca95794d6b2f2a4e394338e72c9d4
 read: partial
 read_parts: [§1–6, Tables 3–7, 9] (delegated to a helper)
 retrieved: 2026-11-30
@@ -753,8 +753,8 @@ year: 2025
 venue: FCPC'25 (1st FastCode Programming Challenge, PPoPP), pp. 8–13
 doi: 10.1145/3711708.3723443
 record: crossref:10.1145/3711708.3723443
-fulltext: ACM (CC-BY 4.0), supplied in /home/tux/graphlab/papers/found/ (found.tsv)
-local: /home/tux/graphlab/papers/r2-kernels/2025-chen-fcpc-bfs.pdf sha256:667c366d2eed1fefd3590616d9b38a8a52560b036a0d4dbb135b47e9427fe459
+fulltext: ACM (CC-BY 4.0), supplied in $EVERYGRAPH_LIBRARY/found/ (found.tsv)
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2025-chen-fcpc-bfs.pdf sha256:667c366d2eed1fefd3590616d9b38a8a52560b036a0d4dbb135b47e9427fe459
 code: Taskflow repository, benchmarks folder (not read)
 read: full
 read_parts: [§1–5, Alg. 1–3, Table 1]
@@ -835,7 +835,7 @@ venue: PODS 2014; IEEE TKDE 27(9)
 doi: 10.1145/2594538.2594546
 arxiv: 1306.3284
 record: crossref:10.1145/2594538.2594546
-local: /home/tux/graphlab/papers/approx-rust/2014-cohen-ads-hip.pdf sha256:2f6592b9b2c3440f3a30543b7f077aa1f2fefe2163f4c2db506c2b62a18d3bba
+local: $EVERYGRAPH_LIBRARY/approx-rust/2014-cohen-ads-hip.pdf sha256:2f6592b9b2c3440f3a30543b7f077aa1f2fefe2163f4c2db506c2b62a18d3bba
 read: partial
 read_parts: [§1–3, §5.6, Fig. 3, App. B.1–B.5; estimator proofs skimmed] (delegated)
 retrieved: 2026-11-30
@@ -870,7 +870,7 @@ venue: KDD 2021
 doi: 10.1145/3447548.3467354
 record: crossref:10.1145/3447548.3467354
 fulltext: http://bigdata.cs.brown.edu/bavarian.pdf
-local: /home/tux/graphlab/papers/approx-rust/2021-cousins-bavarian.pdf sha256:c5ab026b01f3a0b39401bcc869a226b392138146a39aebd42b94e3f6e7395888
+local: $EVERYGRAPH_LIBRARY/approx-rust/2021-cousins-bavarian.pdf sha256:c5ab026b01f3a0b39401bcc869a226b392138146a39aebd42b94e3f6e7395888
 read: full
 read_parts: [§1–5, Table 1, Figs. 1–2; proofs not checked] (delegated to a helper)
 retrieved: 2026-11-30
@@ -905,7 +905,7 @@ venue: FCPC@PPoPP 2025
 doi: 10.1145/3711708.3723446
 record: crossref:10.1145/3711708.3723446
 fulltext: QUB research portal copy (CC BY 4.0)
-local: /home/tux/graphlab/papers/kernels/2025-dantonio-adamw.pdf sha256:3f097c190d50c1987322ee85bfed8deb293bc6d2352dc42b13b6e9fe619d90f8
+local: $EVERYGRAPH_LIBRARY/kernels/2025-dantonio-adamw.pdf sha256:3f097c190d50c1987322ee85bfed8deb293bc6d2352dc42b13b6e9fe619d90f8
 read: full
 read_parts: [§1–6, Tables 1–2, Figs. 1–3] (delegated)
 retrieved: 2026-11-30
@@ -940,7 +940,7 @@ venue: SC 2025, 2109–2125
 doi: 10.1145/3712285.3759872
 record: crossref:10.1145/3712285.3759872
 fulltext: https://research.chalmers.se/publication/549745/file/549745_Fulltext.pdf (CC BY 4.0; ACM returns 403 to scripts)
-local: /home/tux/graphlab/papers/r2-kernels/2025-dantonio-wasp.pdf sha256:54659c9db12c8f9751ec83ebefdee8f65e3e473df1ffbb6b906cbc394ed09068
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2025-dantonio-wasp.pdf sha256:54659c9db12c8f9751ec83ebefdee8f65e3e473df1ffbb6b906cbc394ed09068
 code: https://github.com/DIPSA-QUB/wasp @ 7dc65fbbb2cee97ad0fb0d00bedb954b105824e9 (BSD-3-Clause, a GAP fork)
 read: full
 read_parts: [abstract, §1–7, Figs. 4–8, Tables 2–4, App. A; src/sssp.cc, src/bfs.cc, include/bucketing/*.h, containers/chunk.h, leaves.h] (delegated to the gaps reader)
@@ -977,7 +977,7 @@ doi: 10.1109/IISWC71020.2026.00034
 arxiv: 2607.26821
 record: crossref:10.1109/IISWC71020.2026.00034
 fulltext: https://arxiv.org/pdf/2607.26821v2
-local: /home/tux/graphlab/papers/kernels/2026-mind-the-gap-sssp.pdf sha256:9a22cbdcc8700ca653cda23094ab81598d1fd827e5da39157cdb1bd1f452dde3
+local: $EVERYGRAPH_LIBRARY/kernels/2026-mind-the-gap-sssp.pdf sha256:9a22cbdcc8700ca653cda23094ab81598d1fd827e5da39157cdb1bd1f452dde3
 read: full
 read_parts: [§I–VII, Tables I–III, Figs. 1–6] (delegated)
 retrieved: 2026-11-30
@@ -1012,7 +1012,7 @@ venue: IEEE BigData 2014, 9–16
 doi: 10.1109/BigData.2014.7004366
 record: crossref:10.1109/BigData.2014.7004366
 fulltext: owner download (IEEE Xplore), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2014-dasari-park.pdf sha256:200bb3499edcd62fef384291257fda336c79c31910df30f63f6d47a50187e058
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2014-dasari-park.pdf sha256:200bb3499edcd62fef384291257fda336c79c31910df30f63f6d47a50187e058
 read: full
 read_parts: [§I–VI, Figs. 1–7, Table I]
 retrieved: 2026-11-30
@@ -1075,7 +1075,7 @@ venue: ACM TOMS 45(4)
 doi: 10.1145/3322125
 record: crossref:10.1145/3322125
 fulltext: repository preprint Doc/papers/toms_graphblas.pdf @ 6354c96
-local: /home/tux/graphlab/papers/r2-kernels/2019-davis-graphblas1000.pdf sha256:60ef01f44185867a156a677ce66892c9e5db330d476cce3068d9a0fd85ebe2cc
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2019-davis-graphblas1000.pdf sha256:60ef01f44185867a156a677ce66892c9e5db330d476cce3068d9a0fd85ebe2cc
 read: partial
 read_parts: [abstract, §1, §6] (delegated)
 retrieved: 2026-11-30
@@ -1110,7 +1110,7 @@ venue: ACM TOMS 49(3)
 doi: 10.1145/3577195
 record: crossref:10.1145/3577195
 fulltext: author preprint in the official repository: https://raw.githubusercontent.com/DrTimothyAldenDavis/GraphBLAS/6354c96afd60aea20aa2d803f5ba0673079180fb/Doc/papers/toms_parallel_grb2.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2023-davis-graphblas1037.pdf sha256:3b03d613241fb8e5f42fe9d7c4d4db0fe7ed77ccb73050d6a443e425403240b3
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2023-davis-graphblas1037.pdf sha256:3b03d613241fb8e5f42fe9d7c4d4db0fe7ed77ccb73050d6a443e425403240b3
 code: https://github.com/DrTimothyAldenDavis/GraphBLAS @ 6354c96 (Apache-2.0); LAGraph @ 7543de1 (BSD-2)
 read: partial
 read_parts: [abstract, §1, §4.1, §4.2, §4.4, §9, §10 with Tables 5–6, §12; User Guide GrB_jit.tex first 80 lines; LAGraph LG_BreadthFirstSearch_SSGrB_template.c] (delegated)
@@ -1145,7 +1145,7 @@ year: 2015
 venue: IEEE Transactions on Computers 64(7)
 doi: 10.1109/TC.2014.2345391
 record: crossref:10.1109/TC.2014.2345391
-local: /home/tux/graphlab/papers/kernels/2015-demmel-parallel-reproducible-sum.pdf sha256:dd272dd5d62d0acabdc3c1ea7b2c1ce6ce87c17aeee962c67de9bfd4f9ec2e91
+local: $EVERYGRAPH_LIBRARY/kernels/2015-demmel-parallel-reproducible-sum.pdf sha256:dd272dd5d62d0acabdc3c1ea7b2c1ce6ce87c17aeee962c67de9bfd4f9ec2e91
 read: partial
 read_parts: [abstract, §1, §5 results, conclusion] (delegated)
 retrieved: 2026-11-30
@@ -1179,7 +1179,7 @@ year: 2017
 venue: SPAA 2017
 doi: 10.1145/3087556.3087580
 record: openalex:W2739409954
-local: /home/tux/graphlab/papers/kernels/2017-dhulipala-julienne.pdf sha256:f2eeba7dda4fc8e44dd549c8b08de3d607784f956bfc4432d134557fdbfcd64e
+local: $EVERYGRAPH_LIBRARY/kernels/2017-dhulipala-julienne.pdf sha256:f2eeba7dda4fc8e44dd549c8b08de3d607784f956bfc4432d134557fdbfcd64e
 code: ligra @ 8763202, ligra/bucket.h and apps/bucketing/ (MIT)
 read: full
 read_parts: [all] (delegated to a helper)
@@ -1216,7 +1216,7 @@ doi: 10.1145/3210377.3210414; 10.1145/3434393
 arxiv: 1805.05208
 record: openalex:W2802440256 (SPAA); openalex:W3161374268 (TOPC)
 fulltext: https://arxiv.org/abs/1805.05208v4
-local: /home/tux/graphlab/papers/kernels/2018-dhulipala-gbbs.pdf sha256:5c3d105f85bf8ce9d1b574455aa7034b7636aa8cfe542610a3fc35e7fe7cb8ea
+local: $EVERYGRAPH_LIBRARY/kernels/2018-dhulipala-gbbs.pdf sha256:5c3d105f85bf8ce9d1b574455aa7034b7636aa8cfe542610a3fc35e7fe7cb8ea
 code: https://github.com/ParAlg/gbbs @ dbd1dcad582c0a316c5ba0d5524319d596dd82da (MIT)
 read: full
 read_parts: [§1–8, App. A, Alg. 1–18, Tables 1–12; benchmarks/BFS/NonDeterministicBFS/BFS.h:30–68, gbbs/edge_map_data.h:45–81,137–173, flags.h:8–19, macros.h:44–74, bucket.h:25–110, benchmark.h:100–135] (delegated to the frameworks reader)
@@ -1253,7 +1253,7 @@ doi: PVLDB 14(4) DOI not verified (an earlier guess resolved to another work); a
 arxiv: 2008.03909
 record: s2:7230bfd908ad47e0c4cfb4fe8b90637ac03cc153 (OpenAlex budget exhausted)
 fulltext: https://arxiv.org/abs/2008.03909v4
-local: /home/tux/graphlab/papers/kernels/2020-dhulipala-connectit.pdf sha256:ea77fc46ff46c7a31b6c7dd55b6f7e5da7a9599a41fb1f4fac0f61cc2c33737f
+local: $EVERYGRAPH_LIBRARY/kernels/2020-dhulipala-connectit.pdf sha256:ea77fc46ff46c7a31b6c7dd55b6f7e5da7a9599a41fb1f4fac0f61cc2c33737f
 code: https://github.com/ParAlg/gbbs benchmarks/Connectivity/ConnectIt @ dbd1dcad582c0a316c5ba0d5524319d596dd82da (MIT)
 read: full
 read_parts: [§1–6, Tables 1–5, 7, 8, Figs. 1–5, App. C.5, C.5.1, C.6, Alg. 14; App. B, C.1–C.4, D skimmed] (delegated to the connectivity reader)
@@ -1290,7 +1290,7 @@ doi: 10.1145/3409964.3461782
 arxiv: 2105.06145
 record: crossref:10.1145/3409964.3461782
 fulltext: https://arxiv.org/pdf/2105.06145v3
-local: /home/tux/graphlab/papers/kernels/2021-dong-rho-stepping.pdf sha256:87e18463f90480230d54cf02e35285c4d11cb27dc11647e1612063279a8473d4
+local: $EVERYGRAPH_LIBRARY/kernels/2021-dong-rho-stepping.pdf sha256:87e18463f90480230d54cf02e35285c4d11cb27dc11647e1612063279a8473d4
 code: https://github.com/ucrparlay/Parallel-SSSP @ a160e5eaf5bed40e2c2626d6d46e526129b2f274 (MIT)
 read: full
 read_parts: [§1–7, App. B–H, Tables 2–4, Figs. 1–3, 7–15; §5 proofs skimmed; sssp.h:1–336, sssp.cc:119–142, graph.h:24–30] (delegated to the SSSP reader)
@@ -1326,7 +1326,7 @@ venue: PPoPP 2023
 doi: 10.1145/3572848.3577483
 arxiv: 2301.01356
 record: arxiv:2301.01356
-local: /home/tux/graphlab/papers/kernels/2023-dong-biconnectivity.pdf sha256:2e5bb5d984e6effc69c10fdbabea3d80fbc6266edda3c0524d9fa138aca0fb83
+local: $EVERYGRAPH_LIBRARY/kernels/2023-dong-biconnectivity.pdf sha256:2e5bb5d984e6effc69c10fdbabea3d80fbc6266edda3c0524d9fa138aca0fb83
 code: https://github.com/ucrparlay/FAST-BCC @ 921a6530ebd67dca04ac5d84958488608beb4674 (MIT); also PASGAL src/BCC
 read: full
 read_parts: [abstract, §1, §3.3–3.4, §4 with Alg. 1, §5, §6 with Table 2, App. C–D] (delegated)
@@ -1363,7 +1363,7 @@ doi: 10.1145/3558481.3591071
 arxiv: 2304.10078
 record: openalex:W4366766697
 fulltext: https://arxiv.org/pdf/2304.10078v1
-local: /home/tux/graphlab/papers/r2-kernels/2023-dong-semisort.pdf sha256:8ac17c5f22d76ff0a233d9fa942a2ab326fd176aa2e86210b87dca8b7d723e2f
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2023-dong-semisort.pdf sha256:8ac17c5f22d76ff0a233d9fa942a2ab326fd176aa2e86210b87dca8b7d723e2f
 read: partial
 read_parts: [§1–3, §3.5, §5 setup, collect-reduce and applications, Tables 4–5; proofs skimmed] (delegated)
 retrieved: 2026-11-30
@@ -1399,7 +1399,7 @@ doi: 10.1145/3626183.3660258
 arxiv: 2404.17101
 record: openalex:W4396812314
 fulltext: https://arxiv.org/abs/2404.17101v1
-local: /home/tux/graphlab/sota-2026-11-26/papers/kernels/2404.17101.pdf sha256:73361eaa0c98ef75e41a1121ead60b659160355e90d5f37c3c1ea223027b7f80
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/kernels/2404.17101.pdf sha256:73361eaa0c98ef75e41a1121ead60b659160355e90d5f37c3c1ea223027b7f80
 code: https://github.com/ucrparlay/PASGAL, snapshot without .git at sota-2026-11-26/papers/kernels/code/ucrparlay_PASGAL (MIT); commit to pin
 read: full
 read_parts: [§1–4, App. Tables 2–5, Figs. 1–2; src/BFS/bfs.h:1–223, src/hashbag.h:1–152, src/graph.h:24–75] (delegated)
@@ -1435,7 +1435,7 @@ venue: SPAA 2023
 doi: 10.1145/3558481.3591082
 arxiv: 2304.09331
 record: s2:6747408cbd247daf30fcf3df86e17cf16f3e8cb3
-local: /home/tux/graphlab/papers/kernels/2023-fedorov-det-union-find.pdf sha256:d9edf9fc22c8d104957479887d61c681576a89a213443cc69d2eb6456cb45c68
+local: $EVERYGRAPH_LIBRARY/kernels/2023-fedorov-det-union-find.pdf sha256:d9edf9fc22c8d104957479887d61c681576a89a213443cc69d2eb6456cb45c68
 read: partial
 read_parts: [§1–2, §4, Listing 2, Thm 4.3, §6, App. B, Figs. 4–7; proofs skimmed] (delegated)
 retrieved: 2026-11-30
@@ -1470,7 +1470,7 @@ venue: FCPC 2025 (FastCode Programming Challenge), 33–37
 doi: 10.1145/3711708.3723444
 record: crossref:10.1145/3711708.3723444
 fulltext: owner download (ACM DL, CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2025-fuad-bfsblitz.pdf sha256:8e3852eab5faa48a68934649b3aae93b5cfbe480977dbb17c85439145a14dee5
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2025-fuad-bfsblitz.pdf sha256:8e3852eab5faa48a68934649b3aae93b5cfbe480977dbb17c85439145a14dee5
 read: full
 read_parts: [§1–5, Algs. 1–5, Tables 1–2]
 retrieved: 2026-11-30
@@ -1513,7 +1513,7 @@ venue: PVLDB 13(8)
 doi: PVLDB 13(8) DOI not verified (an earlier guess resolved to another work)
 arxiv: 1904.07162
 record: arxiv:1904.07162
-local: /home/tux/graphlab/papers/kernels/2020-gill-optane-galois.pdf sha256:d79b72798bdb3ded5230729ff24f5e4ebc7320d22cbc1a543299e831c28c3e5f
+local: $EVERYGRAPH_LIBRARY/kernels/2020-gill-optane-galois.pdf sha256:d79b72798bdb3ded5230729ff24f5e4ebc7320d22cbc1a543299e831c28c3e5f
 read: partial
 read_parts: [§1, §3 setup, Table 3, §4, §5 with Figs. 7–8 text, §6.1, §6.2] (delegated)
 retrieved: 2026-11-30
@@ -1547,7 +1547,7 @@ year: 2004
 venue: Yahoo! Research technical report YRL-2004-038
 record: none found by API (technical report)
 fulltext: https://www.cs.purdue.edu/homes/dgleich/publications/gleich2004-parallel.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2004-gleich-parallel.pdf sha256:68dab5dea10f48ce9e6c2329b592aedd5e57fbbecd89ab6d91173d01d919cfe0
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2004-gleich-parallel.pdf sha256:68dab5dea10f48ce9e6c2329b592aedd5e57fbbecd89ab6d91173d01d919cfe0
 read: partial
 read_parts: [§2–3, Table 3] (delegated)
 retrieved: 2026-11-30
@@ -1582,7 +1582,7 @@ venue: SIAM J. Scientific Computing 32(1)
 doi: 10.1137/080727397
 record: crossref:10.1137/080727397
 fulltext: https://www.cs.ubc.ca/~greif/Publications/gggl2010.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2010-gleich-innerouter.pdf sha256:9559edc84c2ef30978a9c5428659bcc21aff27b14612dcb1ca2e87313f03837f
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2010-gleich-innerouter.pdf sha256:9559edc84c2ef30978a9c5428659bcc21aff27b14612dcb1ca2e87313f03837f
 read: partial
 read_parts: [§3, §5, §6, Tables 6.1–6.4] (delegated; Tables 6.2 and 6.3 re-checked by the area author)
 retrieved: 2026-11-30
@@ -1618,7 +1618,7 @@ doi: 10.1137/140976649
 arxiv: 1407.5107
 record: crossref:10.1137/140976649
 fulltext: https://arxiv.org/abs/1407.5107
-local: /home/tux/graphlab/papers/r2-kernels/2015-gleich-beyondweb.pdf sha256:a93501d8c138f2ee93a79a28340b29e855d841ed5a031a3d73c5804608d53257
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2015-gleich-beyondweb.pdf sha256:a93501d8c138f2ee93a79a28340b29e855d841ed5a031a3d73c5804608d53257
 read: partial
 read_parts: [§2 theorems, §6] (delegated)
 retrieved: 2026-11-30
@@ -1653,7 +1653,7 @@ venue: BIT Numerical Mathematics 46(4)
 doi: 10.1007/s10543-006-0091-y
 record: crossref:10.1007/s10543-006-0091-y
 fulltext: https://www.cs.ubc.ca/~greif/Publications/gg_BIT.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2006-golub-arnoldi.pdf sha256:34354c7442d482bb7f43a8b0d4ad34e1ea06aa1be5f6ff42e89434d837713fa6
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2006-golub-arnoldi.pdf sha256:34354c7442d482bb7f43a8b0d4ad34e1ea06aa1be5f6ff42e89434d837713fa6
 read: partial
 read_parts: [§4, Tables 4.1–4.3] (delegated)
 retrieved: 2026-11-30
@@ -1687,7 +1687,7 @@ year: 2011
 venue: SIAM J. Scientific Computing 33(6)
 doi: 10.1137/110823523
 record: crossref:10.1137/110823523
-local: /home/tux/graphlab/papers/r2-kernels/2011-greif-sor.pdf sha256:c76416ad3e2c157f7822f783c5c5b261a6ff71857f4812039742ddc5fb588c90
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2011-greif-sor.pdf sha256:c76416ad3e2c157f7822f783c5c5b261a6ff71857f4812039742ddc5fb588c90
 read: abstract
 read_parts: [abstract, line 14 checked by the area author]
 retrieved: 2026-11-30
@@ -1722,7 +1722,7 @@ venue: SPAA 2026 (brief announcement), 474–477
 doi: 10.1145/3816782.3819208
 record: crossref:10.1145/3816782.3819208
 fulltext: owner download (ACM DL, CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2026-grimes-qpid.pdf sha256:936eb9b49fcd4911bf192c8528cf3a18067beb7d5e9788af8b80fb8b87420344
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2026-grimes-qpid.pdf sha256:936eb9b49fcd4911bf192c8528cf3a18067beb7d5e9788af8b80fb8b87420344
 read: full
 read_parts: [§1–5, Figs. 1–2]
 retrieved: 2026-11-30
@@ -1766,7 +1766,7 @@ venue: PPoPP 2018
 doi: 10.1145/3178487.3178506
 record: crossref:10.1145/3178487.3178506
 fulltext: https://people.ucsc.edu/~hlitz/papers/grazelle.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2018-grossman-grazelle.pdf sha256:cf7c9b3f232cac3cf8d87ec3b9d7dccc4e444ccb0abb56ce4213f95fdc98483e
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2018-grossman-grazelle.pdf sha256:cf7c9b3f232cac3cf8d87ec3b9d7dccc4e444ccb0abb56ce4213f95fdc98483e
 code: https://github.com/stanford-mast/Grazelle-PPoPP18 @ 5c95c1d498a3935a6e40202c34d5f32653132c1c (BSD-3-style, Stanford)
 read: full
 read_parts: [§1–7, Figs. 5–11; code source/phase_edge_pull_pr.asm 1–307, execution_pr.c, main.c 75–91, phases.c 41–67, graphdata.c 990–1060] (delegated to the locality reader)
@@ -1802,7 +1802,7 @@ venue: IEEE HPEC 2024
 doi: 10.1109/HPEC62836.2024.10938422
 record: crossref:10.1109/HPEC62836.2024.10938422
 fulltext: https://arifuzzaman.faculty.unlv.edu/paper/HPEC24_sssp.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2024-hassan-pd3.pdf sha256:e7b9ce2163f5a9837fb9b6d23fa1e3fcbe7859cea05030624e4f5e5b96ab905d
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2024-hassan-pd3.pdf sha256:e7b9ce2163f5a9837fb9b6d23fa1e3fcbe7859cea05030624e4f5e5b96ab905d
 read: full
 read_parts: [§I–V, Algs. 1–2, Tables I–II, Figs. 4–10] (delegated)
 retrieved: 2026-11-30
@@ -1835,7 +1835,7 @@ authors: Daniel Silvestre, João Hespanha, Carlos Silvestre
 year: 2017 (inferred)
 venue: not resolved
 record: not resolved by API
-local: /home/tux/graphlab/papers/r2-kernels/2017-hespanha-asyncgs.pdf sha256:00889c01b115b8f68517cfe29a4c437100572a42304144d546bd07150e8ffdd9
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2017-hespanha-asyncgs.pdf sha256:00889c01b115b8f68517cfe29a4c437100572a42304144d546bd07150e8ffdd9
 read: abstract
 read_parts: [skim] (delegated)
 retrieved: 2026-11-30
@@ -1870,7 +1870,7 @@ venue: SIGMOD 2013
 doi: 10.1145/2463676.2463704
 record: crossref:10.1145/2463676.2463704
 fulltext: http://islab.kaist.ac.kr/chungcw/InterConfPapers/sigmod13-triangle.pdf (author lab copy)
-local: /home/tux/graphlab/papers/r2-kernels/2013-hu-mgt.pdf sha256:7ced2ad5062dcecbbbeaa297de534fc7731e7ba880c5330f1b80b8803139dbcb
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2013-hu-mgt.pdf sha256:7ced2ad5062dcecbbbeaa297de534fc7731e7ba880c5330f1b80b8803139dbcb
 read: full
 read_parts: [§1–7, Algs. 1–3, Theorems 1–2, Tables 1–2, Figs. 8–9 (plots only)] (delegated)
 retrieved: 2026-11-30
@@ -1904,8 +1904,8 @@ year: 2025
 venue: FCPC'25 (1st FastCode Programming Challenge, PPoPP), pp. 53–56
 doi: 10.1145/3711708.3723450
 record: crossref:10.1145/3711708.3723450
-fulltext: ACM, supplied in /home/tux/graphlab/papers/found/ (found.tsv)
-local: /home/tux/graphlab/papers/r2-kernels/2025-hu-fcpc-sssp.pdf sha256:e61583cc178bfeb58c51aba7d6157d4c6ba0ba3dd06a08cff986e3bf51427707
+fulltext: ACM, supplied in $EVERYGRAPH_LIBRARY/found/ (found.tsv)
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2025-hu-fcpc-sssp.pdf sha256:e61583cc178bfeb58c51aba7d6157d4c6ba0ba3dd06a08cff986e3bf51427707
 code: none
 read: full
 read_parts: [§1–5, Tables 1–2, Figs. 1–3]
@@ -1949,7 +1949,7 @@ venue: AAAI 2017, 125–131
 doi: 10.1609/aaai.v31i1.10498
 record: crossref:10.1609/aaai.v31i1.10498
 fulltext: owner download (AAAI OJS), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2017-inariba-rrb.pdf sha256:80e7b02df865aaec52f91c8f28e857e42f9db93100b76934382f3c1b5a27ce47
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2017-inariba-rrb.pdf sha256:80e7b02df865aaec52f91c8f28e857e42f9db93100b76934382f3c1b5a27ce47
 read: full
 read_parts: [all sections, Algs. 1–2, Theorems 1–11 (proof of 11 omitted by the authors), Tables 1–3, Figs. 1–2]
 retrieved: 2026-11-30
@@ -2041,7 +2041,7 @@ venue: IPDPS 2024, 1034–1045
 doi: 10.1109/IPDPS57955.2024.00096
 record: crossref:10.1109/IPDPS57955.2024.00096
 fulltext: owner download (IEEE Xplore), 2026-11-30; slides from Zenodo 10.5281/zenodo.11398317 (CC-BY)
-local: /home/tux/graphlab/papers/r2-kernels/2024-jamet-sdc.pdf sha256:45b14c14aae29d4e94c7e77871448e86a4b4f8cfd59f7eacf2cb8912beca97da; slides /home/tux/graphlab/papers/r2-kernels/2024-jamet-sdc-slides.pdf sha256:57b31dcd795723d0bee6694741dc3867159c39308e4f5af0273e9c83eec5090b
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2024-jamet-sdc.pdf sha256:45b14c14aae29d4e94c7e77871448e86a4b4f8cfd59f7eacf2cb8912beca97da; slides $EVERYGRAPH_LIBRARY/r2-kernels/2024-jamet-sdc-slides.pdf sha256:57b31dcd795723d0bee6694741dc3867159c39308e4f5af0273e9c83eec5090b
 read: full
 read_parts: [§I–V, Algorithm 1, Tables I–IV, Figs. 1–14; §VI related work skimmed]
 retrieved: 2026-11-30
@@ -2093,7 +2093,7 @@ venue: EuroSys 2020
 doi: 10.1145/3342195.3387548
 arxiv: 2004.02369
 record: crossref:10.1145/3342195.3387548
-local: /home/tux/graphlab/papers/r2-kernels/2020-jamshidi-peregrine.pdf sha256:fa45bdbc4a2ca802c2bb48736248b32dfb15abe08cd149548921f2186418e62b
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2020-jamshidi-peregrine.pdf sha256:fa45bdbc4a2ca802c2bb48736248b32dfb15abe08cd149548921f2186418e62b
 code: https://github.com/pdclab/peregrine @ 0f68f0574280af165951ccda091a33dc6fad1333 (GPL-3.0)
 read: full
 read_parts: [§1–7, Tables 1–6, Figs. 1, 4–13; core/DataGraph.cc:20–104, core/Peregrine.hh:60–200] (delegated to a helper)
@@ -2129,7 +2129,7 @@ venue: ACM TACO 23(2), art. 48 (June 2026), 25 pages
 doi: 10.1145/3803020
 record: crossref:10.1145/3803020
 fulltext: owner download (ACM DL, CC BY-NC-ND 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2026-jia-fastcc.pdf sha256:e21bf04d3b359af7cfe4885ae46dab38e9c947d6f5ea939dc42d4402cf2b54a2
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2026-jia-fastcc.pdf sha256:e21bf04d3b359af7cfe4885ae46dab38e9c947d6f5ea939dc42d4402cf2b54a2
 code: https://doi.org/10.5281/zenodo.16890804 (not read)
 read: full
 read_parts: [§1–7, Algs. 1–4, Tables 1–8, Figs. 1–8; references skimmed]
@@ -2243,8 +2243,8 @@ venue: arXiv preprint 2611.33738 v1 (25 Nov 2026; header says PPoPP'27, not veri
 arxiv: 2611.33738
 record: s2:aff835e639715e91114a557d1976d9c3f2f9e1a4
 fulltext: https://arxiv.org/pdf/2611.33738
-local: /home/tux/graphlab/papers/r2-kernels/2026-jiang-toggletree.pdf sha256:0481e56850895959243cbae8afb4d45a16c40002543fe41d9848bbbb558a2435
-code: https://github.com/ucrparlay/toggle-tree @ bcac09721b9891ae6c19bc6e2c8b5654bfe83bde (MIT; cloned to /home/tux/graphlab/scratch/competitors/toggle-tree, read 2026-11-30)
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2026-jiang-toggletree.pdf sha256:0481e56850895959243cbae8afb4d45a16c40002543fe41d9848bbbb558a2435
+code: https://github.com/ucrparlay/toggle-tree @ bcac09721b9891ae6c19bc6e2c8b5654bfe83bde (MIT; cloned to $EVERYGRAPH_SCRATCH/competitors/toggle-tree, read 2026-11-30)
 read: full
 read_parts: [§1–5, Alg. 2, 7, 8, Tables 2–4, Figs. 3–5; proofs, colouring and wBFS skimmed] (delegated; Table 4 orkut and Friendster k-core rows re-checked by the area author); code read by the area author: include/toggle/data_structures/index_set.h:1–203, include/toggle/algorithms/graph/k_core.h:1–169, breadth_first_search.h:1–240, benchmarks/graph/breadth_first_search/tree/test.cpp
 retrieved: 2026-11-30
@@ -2315,7 +2315,7 @@ venue: IPDPSW (ParSocial) 2017, 1482–1491
 doi: 10.1109/IPDPSW.2017.151
 record: crossref:10.1109/IPDPSW.2017.151
 fulltext: owner download (IEEE Xplore), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2017-kabir-pkc.pdf sha256:12790e575ce1dc2690f14bb35ded1d249c9890673f9228a68fffa07f27f1c53c
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2017-kabir-pkc.pdf sha256:12790e575ce1dc2690f14bb35ded1d249c9890673f9228a68fffa07f27f1c53c
 code: https://github.com/humayunk1/PKC (not read)
 read: full
 read_parts: [§I–V, Algs. 1–2, Tables I–II, Figs. 1–9]
@@ -2386,7 +2386,7 @@ year: 2003
 venue: Stanford technical report
 record: none found by API (technical report)
 fulltext: Stanford report via the Wayback Machine
-local: /home/tux/graphlab/papers/r2-kernels/2003-kamvar-blockrank.pdf sha256:c8c31ebda0a5bcde36ddfc2b7b831be05579dff1aa79f8329e9d1525903ffa19
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2003-kamvar-blockrank.pdf sha256:c8c31ebda0a5bcde36ddfc2b7b831be05579dff1aa79f8329e9d1525903ffa19
 read: partial
 read_parts: [§4–6, Tables 5–7] (delegated)
 retrieved: 2026-11-30
@@ -2421,7 +2421,7 @@ venue: WWW 2003
 doi: 10.1145/775152.775190
 record: crossref:10.1145/775152.775190
 fulltext: https://web.archive.org/web/2020id_/https://nlp.stanford.edu/pubs/extrapolation.pdf (author page archived; the host refuses connections from this machine)
-local: /home/tux/graphlab/papers/r2-kernels/2003-kamvar-extrapolation.pdf sha256:3ebb99abb0ef0d7100e42eecd133acf4edeed3df9d0f3980d4189d31df518c5a
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2003-kamvar-extrapolation.pdf sha256:3ebb99abb0ef0d7100e42eecd133acf4edeed3df9d0f3980d4189d31df518c5a
 code: none
 read: partial
 read_parts: [§3, §5, §6, figure captions] (delegated)
@@ -2457,7 +2457,7 @@ venue: Linear Algebra and its Applications 386
 doi: 10.1016/j.laa.2003.12.008
 record: crossref:10.1016/j.laa.2003.12.008
 fulltext: Stanford preprint via the Wayback Machine
-local: /home/tux/graphlab/papers/r2-kernels/2003-kamvar-adaptive.pdf sha256:b7a33aa7567a35ad801d9b621e91c8b77c04bbad573d5837639eb601fa2b80d1
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2003-kamvar-adaptive.pdf sha256:b7a33aa7567a35ad801d9b621e91c8b77c04bbad573d5837639eb601fa2b80d1
 read: partial
 read_parts: [§4–6, Fig. 4] (delegated)
 retrieved: 2026-11-30
@@ -2492,7 +2492,7 @@ venue: SPAA 2025, 34–45
 doi: 10.1145/3694906.3743350
 record: crossref:10.1145/3694906.3743350
 fulltext: owner download (ACM DL, CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2025-karczmarz-detscc.pdf sha256:7499443dbfd9f67fba7ec704d21c84069d508cbe432d282ce81df60e49e0311a
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2025-karczmarz-detscc.pdf sha256:7499443dbfd9f67fba7ec704d21c84069d508cbe432d282ce81df60e49e0311a
 read: full
 read_parts: [§1–3 in full; §4–5 (algorithm, nearby-list structure, charging argument) read for structure, proofs not checked]
 retrieved: 2026-11-30
@@ -2536,7 +2536,7 @@ venue: PVLDB 9(1)
 doi: 10.14778/2850469.2850471
 record: crossref:10.14778/2850469.2850471
 fulltext: https://www.vldb.org/pvldb/vol9/p13-khaouid.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2015-khaouid-kcore-pc.pdf sha256:e147e57c593dc8407395004ef307a7b16418097a349947f9c9eaf5eccf83d199
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2015-khaouid-kcore-pc.pdf sha256:e147e57c593dc8407395004ef307a7b16418097a349947f9c9eaf5eccf83d199
 read: full
 read_parts: [§1–7, Alg. 1–7, Tables 1–3, Figs. 2–3] (delegated)
 retrieved: 2026-11-30
@@ -2570,7 +2570,7 @@ year: 2006
 venue: arXiv cs/0606047
 arxiv: cs/0606047
 record: arxiv:cs/0606047
-local: /home/tux/graphlab/papers/r2-kernels/2006-kollias-asyncpagerank.pdf sha256:326bd54810091dbf9556633bf40c5e0df5ac03e8504bb929c84a6b9af04a4ba0
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2006-kollias-asyncpagerank.pdf sha256:326bd54810091dbf9556633bf40c5e0df5ac03e8504bb929c84a6b9af04a4ba0
 read: abstract
 read_parts: [skim] (delegated)
 retrieved: 2026-11-30
@@ -2605,7 +2605,7 @@ venue: ICPP 2021
 doi: 10.1145/3472456.3472462
 record: crossref:10.1145/3472456.3472462
 fulltext: https://blogs.qub.ac.uk/DIPSA/wp-content/uploads/sites/14/2023/02/htl_8.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2021-koohi-ihtl.pdf sha256:4944e41d0f25296d8d2c2cbf380fc8a8a2a1d4a596af33cf7326e5bc339096e3
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2021-koohi-ihtl.pdf sha256:4944e41d0f25296d8d2c2cbf380fc8a8a2a1d4a596af33cf7326e5bc339096e3
 code: not public (LaganLighter at 137ac08825e5 has no iHTL)
 read: full
 read_parts: [§1–5, Alg. 3, Tables 2, 4, 5, Figs. 7–8] (delegated)
@@ -2640,8 +2640,8 @@ year: 2021
 venue: IISWC 2021, pp. 101–112
 doi: 10.1109/IISWC53511.2021.00020
 record: crossref:10.1109/iiswc53511.2021.00020
-fulltext: author copy supplied in /home/tux/graphlab/papers/found/ (found.tsv)
-local: /home/tux/graphlab/papers/r2-kernels/2021-koohi-locality.pdf sha256:7c76eab048eb518b17690cb642b2adf233d606df87ac8f23155bd189c38fb874
+fulltext: author copy supplied in $EVERYGRAPH_LIBRARY/found/ (found.tsv)
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2021-koohi-locality.pdf sha256:7c76eab048eb518b17690cb642b2adf233d606df87ac8f23155bd189c38fb874
 code: none read
 read: full
 read_parts: [§I–X, Tables I–VII, Figs. 1–6]
@@ -2703,7 +2703,7 @@ year: 2022
 venue: PPoPP 2022
 doi: 10.1145/3503221.3508402
 record: crossref:10.1145/3503221.3508402
-local: /home/tux/graphlab/papers/kernels/2022-koohi-lotus.pdf sha256:429946f7a8dbcd530b9787677ebf04d1303294a61ba4665ba31492482a09c024
+local: $EVERYGRAPH_LIBRARY/kernels/2022-koohi-lotus.pdf sha256:429946f7a8dbcd530b9787677ebf04d1303294a61ba4665ba31492482a09c024
 code: not released (LaganLighter @ d2730ca44e8e472e93e1d62e0ee723f0bb2542ab, GPL-3.0, docs/8.0-lotus.md: "Source code: To be added")
 read: full
 read_parts: [§1–7, Algs. 1–3, Tables 1–9, Figs. 4–9] (delegated)
@@ -2739,7 +2739,7 @@ venue: USENIX ATC 2018 (arXiv 1709.07122 is the longer version)
 doi: none (USENIX open access)
 arxiv: 1709.07122
 fulltext: https://www.usenix.org/conference/atc18/presentation/lakhotia
-local: /home/tux/graphlab/papers/kernels/2018-lakhotia-pcpm-atc.pdf sha256:c6dd1af538c300bb5bad0c9baeb12b50beaa3bc3801b4b7000a4afa6a2786614; /home/tux/graphlab/papers/kernels/2017-lakhotia-pcpm.pdf sha256:6b322b3559890c5b629da422c925bb9d9daae73fee609a198b9fcc4f021f8005
+local: $EVERYGRAPH_LIBRARY/kernels/2018-lakhotia-pcpm-atc.pdf sha256:c6dd1af538c300bb5bad0c9baeb12b50beaa3bc3801b4b7000a4afa6a2786614; $EVERYGRAPH_LIBRARY/kernels/2017-lakhotia-pcpm.pdf sha256:6b322b3559890c5b629da422c925bb9d9daae73fee609a198b9fcc4f021f8005
 code: https://github.com/kartiklakhotia/pcpm @ bef886ca10eb2a9f6d7efef761a4820b8749f412 (NO LICENCE FILE: read only, copy nothing)
 read: full
 read_parts: [ATC §1–7, Alg. 1–5, Tables 1–8, Figs. 1–11 (read in full by the area author on 2026-11-30, continuation round); code src/pcpm/pr.cpp allocation sites lines 69–255]
@@ -2819,7 +2819,7 @@ venue: ACM Transactions on Parallel Computing 7(1), 2020 (read as arXiv v3; a sh
 doi: 10.1145/3380942
 arxiv: 1806.08092v3 (2019-11-19)
 fulltext: https://arxiv.org/abs/1806.08092v3
-local: /home/tux/graphlab/papers/kernels/2018-lakhotia-gpop.pdf sha256:394b92e82d271097270efc642211c36d2c2a842eaada08aaf05ae844b550ddbe
+local: $EVERYGRAPH_LIBRARY/kernels/2018-lakhotia-gpop.pdf sha256:394b92e82d271097270efc642211c36d2c2a842eaada08aaf05ae844b550ddbe
 code: https://github.com/souravpati/gpop @ 3feaee73f7c8c53fba01b5781d34e9790275605a (MIT)
 read: full
 read_parts: [arXiv v3 §1–8, Alg. 1–7, Tables 1–4, Figs. 1–7; code include/pcp.h, include/partition.h, include/gas.h (scatterPC, gatherPC, gatherDense, gather, densityCheck), include/graph.h (read_csr, types), pr/pr.cpp, pr/makefile]
@@ -2997,7 +2997,7 @@ venue: PPoPP 2024
 doi: 10.1145/3627535.3638508
 arxiv: 2401.08015
 record: s2:78d0e031294c5905e925b1831fa86f3eb1f773a4
-local: /home/tux/graphlab/papers/kernels/2024-liu-kcore-batched.pdf sha256:1cdc9ab9f798fd1f973112dc825671097439dfed7c2211cf2c0506f28cf34449
+local: $EVERYGRAPH_LIBRARY/kernels/2024-liu-kcore-batched.pdf sha256:1cdc9ab9f798fd1f973112dc825671097439dfed7c2211cf2c0506f28cf34449
 read: partial
 read_parts: [abstract, introduction, setup, result summaries] (delegated)
 retrieved: 2026-11-30
@@ -3032,7 +3032,7 @@ venue: SIGMOD 2025 (PACMMOD 3(3))
 doi: 10.1145/3725332
 arxiv: 2502.08042
 record: s2:1def502d3472de2eae4e26f2865f787790c2a74b
-local: /home/tux/graphlab/sota-2026-11-26/papers/kernels/2502.08042.pdf sha256:e2c10af29475e737f667d60c0e64cec2d6288389e4cccdf91c174afd847dd536
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/kernels/2502.08042.pdf sha256:e2c10af29475e737f667d60c0e64cec2d6288389e4cccdf91c174afd847dd536
 code: https://github.com/ucrparlay/Parallel-KCore @ b4966c8ffc48f6e0de8c6a50ffb626af37a91bb8 (NO licence: read only)
 read: full
 read_parts: [§1–8, Alg. 1–5, Tables 2–3, Figs. 5–15; KCore/kcore.h:24–135, sampler.h, hashbag.h:25–50] (delegated)
@@ -3068,7 +3068,7 @@ venue: SSRN preprint (not peer reviewed)
 doi: 10.2139/ssrn.6277055
 record: crossref:10.2139/ssrn.6277055
 fulltext: owner download (SSRN), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2026-luo-fastscc.pdf sha256:9e6cbc1bca8b2d7d1fadf96e3dd79bb9624e82a2316e719f31cc0ef853d8d44e
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2026-luo-fastscc.pdf sha256:9e6cbc1bca8b2d7d1fadf96e3dd79bb9624e82a2316e719f31cc0ef853d8d44e
 code: https://github.com/FengHuizhao/Fast-SCC (MIT; README read, code not read)
 read: full
 read_parts: [§1–5, Algs. 1–4, Tables 1–3, Figs. 1–10]
@@ -3125,7 +3125,7 @@ venue: WWW 2005, 575–582
 doi: 10.1145/1060745.1060829
 record: crossref:10.1145/1060745.1060829
 fulltext: owner download (ACM DL), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2005-mcsherry-uniform.pdf sha256:5ba840fe3ee974492d58821a602200fd3a7222016b49936e5ac6de642e567be5
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2005-mcsherry-uniform.pdf sha256:5ba840fe3ee974492d58821a602200fd3a7222016b49936e5ac6de642e567be5
 read: full
 read_parts: [§1–4, Appendix A (Theorems 1–2 and proofs), Figs. 1–8]
 retrieved: 2026-11-30
@@ -3180,7 +3180,7 @@ venue: ESA 1998, LNCS 1461; Journal of Algorithms 49(1):114–152, 2003
 doi: 10.1007/3-540-68530-8_33 (journal 10.1016/S0196-6774(03)00076-2)
 record: crossref:10.1007/3-540-68530-8_33
 fulltext: https://ae.iti.kit.edu/documents/people/sanders/papers/wmain.pdf (author copy, ESA); journal: owner download, 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/1998-meyer-deltastepping-esa.pdf sha256:f83f7052b2d714236e3c52817a4ad233364dd00f01954704ee7074bb970a1f99; /home/tux/graphlab/papers/r2-kernels/2000-meyer-sssp-arbitrary.pdf sha256:4aaa0d7fbdab300872f1cb5ed6a9a8103572e25eef43adc2d8941b4864402ef7; /home/tux/graphlab/papers/r2-kernels/2003-meyer-deltastepping-jalg.pdf sha256:ee1312e0478be6b215f8dac99c82e9aa2299c4c002a810439a884c42ec5bafb8
+local: $EVERYGRAPH_LIBRARY/r2-kernels/1998-meyer-deltastepping-esa.pdf sha256:f83f7052b2d714236e3c52817a4ad233364dd00f01954704ee7074bb970a1f99; $EVERYGRAPH_LIBRARY/r2-kernels/2000-meyer-sssp-arbitrary.pdf sha256:4aaa0d7fbdab300872f1cb5ed6a9a8103572e25eef43adc2d8941b4864402ef7; $EVERYGRAPH_LIBRARY/r2-kernels/2003-meyer-deltastepping-jalg.pdf sha256:ee1312e0478be6b215f8dac99c82e9aa2299c4c002a810439a884c42ec5bafb8
 read: full
 read_parts: [ESA'98 §1–7, Fig. 1; Euro-Par'00 §4 (delegated, earlier round); journal §1–2, §6–7, §9–10 read in full, §3–5 and §8 (proofs, PRAM load balancing, distributed memory) read for statements only]
 retrieved: 2026-11-30
@@ -3256,7 +3256,7 @@ doi: 10.1109/TPDS.2012.124
 arxiv: 1103.5320
 record: crossref:10.1109/tpds.2012.124
 fulltext: https://arxiv.org/pdf/1103.5320 (6-page version; the TPDS version is paywalled)
-local: /home/tux/graphlab/papers/r2-kernels/2013-montresor-distkcore.pdf sha256:e2c4adf2039e10a0c465f9d0d34ef4df08a3f34e84d94b8690936ca22f6c784c
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2013-montresor-distkcore.pdf sha256:e2c4adf2039e10a0c465f9d0d34ef4df08a3f34e84d94b8690936ca22f6c784c
 read: full
 read_parts: [arXiv version: §1–5, Theorems 1–5, Corollaries 1–2, Tables 1–2, Figs. 3–4] (delegated)
 retrieved: 2026-11-30
@@ -3290,7 +3290,7 @@ year: 2018
 venue: MICRO 2018
 doi: 10.1109/MICRO.2018.00010
 record: crossref:10.1109/MICRO.2018.00010
-local: /home/tux/graphlab/papers/r2-kernels/2018-mukkara-hats.pdf sha256:53ad9ef85f8cf218faa356169fecf4cc051478da16648c3e35eadf6325b47d7d
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2018-mukkara-hats.pdf sha256:53ad9ef85f8cf218faa356169fecf4cc051478da16648c3e35eadf6325b47d7d
 read: partial
 read_parts: [introduction, Fig. 2] (delegated)
 retrieved: 2026-11-30
@@ -3324,7 +3324,7 @@ year: 2013
 venue: SOSP 2013
 doi: 10.1145/2517349.2522739
 record: crossref:10.1145/2517349.2522739
-local: /home/tux/graphlab/papers/kernels/2013-nguyen-galois-sosp.pdf sha256:5a7410e7056807b9b589ea07addb4c2691c2b61998067698b05291e51583708f
+local: $EVERYGRAPH_LIBRARY/kernels/2013-nguyen-galois-sosp.pdf sha256:5a7410e7056807b9b589ea07addb4c2691c2b61998067698b05291e51583708f
 read: partial
 read_parts: [§2, §4.1–4.2, §5.1–5.4, Figs. 4–6, 9–10; §3, §4.3, §5.5 skimmed] (delegated)
 retrieved: 2026-11-30
@@ -3358,7 +3358,7 @@ year: 2014
 venue: ASPLOS 2014
 doi: 10.1145/2541940.2541964
 record: crossref:10.1145/2541940.2541964
-local: /home/tux/graphlab/papers/kernels/2014-nguyen-deterministic-galois.pdf sha256:29e27d31fc59b359dfea8becd52881783bd0e5afa01dcdda7f182a8b8efe3d3a
+local: $EVERYGRAPH_LIBRARY/kernels/2014-nguyen-deterministic-galois.pdf sha256:29e27d31fc59b359dfea8becd52881783bd0e5afa01dcdda7f182a8b8efe3d3a
 read: partial
 read_parts: [§1–2, §4–5, Figs. 4–8; §3 skimmed] (delegated)
 retrieved: 2026-11-30
@@ -3393,7 +3393,7 @@ venue: ACM TKDD 2024
 doi: 10.1145/3628601
 arxiv: 2106.03462
 record: crossref:10.1145/3628601
-local: /home/tux/graphlab/papers/approx-rust/2021-pellegrina-silvan.pdf sha256:bb2468c8950e79a2716b2937395960df58dcf767b05b9cb9c9ac9e19d2df0b97
+local: $EVERYGRAPH_LIBRARY/approx-rust/2021-pellegrina-silvan.pdf sha256:bb2468c8950e79a2716b2937395960df58dcf767b05b9cb9c9ac9e19d2df0b97
 code: https://github.com/VandinLab/SILVAN @ 25d37a836a0c16d4be93f2735ba4a046f6b0cb8a (Apache-2.0)
 read: full
 read_parts: [§1–2, §4.2–4.4, §5.1–5.2, Table 1, Figs. 1–3, 5; Probabilistic.cpp, Sp_sampler.cpp, Rand_gen.cpp; proofs skimmed] (delegated to a helper)
@@ -3429,7 +3429,7 @@ venue: PPoPP 2022
 doi: 10.1145/3503221.3508432
 arxiv: 2109.00657
 record: crossref:10.1145/3503221.3508432
-local: /home/tux/graphlab/papers/r2-kernels/2022-postnikova-multiqueues-schedulers.pdf sha256:137b1c54d0ae7ca841dbb4b8f8e2b7420351ef74a2b46e415828cdd7d6a3fa3f
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2022-postnikova-multiqueues-schedulers.pdf sha256:137b1c54d0ae7ca841dbb4b8f8e2b7420351ef74a2b46e415828cdd7d6a3fa3f
 read: partial
 read_parts: [§1–2, §5–6, App. B Tables 2–4; proofs skimmed] (delegated)
 retrieved: 2026-11-30
@@ -3497,7 +3497,7 @@ venue: SPAA 2015 (brief announcement); arXiv full
 doi: 10.1145/2755573.2755616
 arxiv: 1411.1209
 record: crossref:10.1145/2755573.2755616
-local: /home/tux/graphlab/papers/r2-kernels/2015-rihani-multiqueues.pdf sha256:955a7bbebe03b2b7d2f5756b3c457a0e579f0353b095b973ac2be07e7921dfa1
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2015-rihani-multiqueues.pdf sha256:955a7bbebe03b2b7d2f5756b3c457a0e579f0353b095b973ac2be07e7921dfa1
 read: full
 read_parts: [§1–7, App. A–B, Table 1, Figs. 1–9] (delegated)
 retrieved: 2026-11-30
@@ -3531,7 +3531,7 @@ year: 2024
 venue: arXiv 2401.03256 v3; arXiv 2401.15870 v2
 arxiv: 2401.03256; 2401.15870
 record: arxiv:2401.03256; arxiv:2401.15870
-local: /home/tux/graphlab/papers/r2-kernels/2024-sahu-dynfrontier.pdf sha256:68b9c6c98aea5a4a92c22d1066227bba1d3117ee616ce4d508d2657e17d5cb22; /home/tux/graphlab/papers/r2-kernels/2024-sahu-dfstar.pdf sha256:764ac5c7f34f89ae4e11af03fea1ea91556f01a48fb9d5fc623be19a61c810a3
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2024-sahu-dynfrontier.pdf sha256:68b9c6c98aea5a4a92c22d1066227bba1d3117ee616ce4d508d2657e17d5cb22; $EVERYGRAPH_LIBRARY/r2-kernels/2024-sahu-dfstar.pdf sha256:764ac5c7f34f89ae4e11af03fea1ea91556f01a48fb9d5fc623be19a61c810a3
 read: partial
 read_parts: [abstracts, method, tolerance sections] (delegated)
 retrieved: 2026-11-30
@@ -3565,7 +3565,7 @@ year: 2013
 venue: PPoPP 2013
 doi: 10.1145/2442516.2442530
 record: openalex:W2000041758
-local: /home/tux/graphlab/papers/kernels/2013-shun-ligra.pdf sha256:68a7f17865e8c06c06cd1ce20662a25fa664d8cba082f8bd8604386ff1a4ecc7
+local: $EVERYGRAPH_LIBRARY/kernels/2013-shun-ligra.pdf sha256:68a7f17865e8c06c06cd1ce20662a25fa664d8cba082f8bd8604386ff1a4ecc7
 code: https://github.com/jshun/ligra @ 8763202ef09ebf8c5f7d7787cf72f3ca55efbe4c (MIT)
 read: full
 read_parts: [§1–7, Tables 1–2; ligra/ligra.h:236–272, vertexSubset.h, vertex.h:13–29, apps/BFS.C:26–56] (delegated to a helper of the frameworks reader; the ligra.h threshold re-checked by the area author)
@@ -3600,7 +3600,7 @@ year: 2013
 venue: SPAA 2013 (a PPoPP'13 poster also exists)
 doi: SPAA DOI not verified; poster 10.1145/2517327.2442554; book chapter 10.1145/3018787.3018794
 record: crossref:10.1145/2517327.2442554 (poster)
-local: /home/tux/graphlab/papers/kernels/2013-shun-priority-update.pdf sha256:12b6f71c9e219cb9c979441fe2c67d582ac311cba63b9c33a7e5cbfd07c087a8
+local: $EVERYGRAPH_LIBRARY/kernels/2013-shun-priority-update.pdf sha256:12b6f71c9e219cb9c979441fe2c67d582ac311cba63b9c33a7e5cbfd07c087a8
 read: full
 read_parts: [§1, 3.1, 4, 5, Figs. 1–3, 7–9, Table 2a–d; §3.2 skimmed] (delegated)
 retrieved: 2026-11-30
@@ -3634,7 +3634,7 @@ year: 2014
 venue: SPAA 2014
 doi: 10.1145/2612669.2612687
 record: crossref:10.1145/2612669.2612687
-local: /home/tux/graphlab/papers/kernels/2014-shun-phase-concurrent-hash.pdf sha256:0465bcb58dd4ea6a23f0356c628ff58de849b545905e990077e53f3eca0a2b6c
+local: $EVERYGRAPH_LIBRARY/kernels/2014-shun-phase-concurrent-hash.pdf sha256:0465bcb58dd4ea6a23f0356c628ff58de849b545905e990077e53f3eca0a2b6c
 read: partial
 read_parts: [abstract, introduction, related work] (delegated)
 retrieved: 2026-11-30
@@ -3668,7 +3668,7 @@ year: 2015
 venue: DCC 2015
 doi: 10.1109/DCC.2015.8
 record: openalex:W1543897857
-local: /home/tux/graphlab/papers/kernels/2015-shun-ligraplus.pdf sha256:380088279207bfbb7d60a25ee2c332938a84799f148f0a6127e44f53c9c526c4
+local: $EVERYGRAPH_LIBRARY/kernels/2015-shun-ligraplus.pdf sha256:380088279207bfbb7d60a25ee2c332938a84799f148f0a6127e44f53c9c526c4
 code: ligra @ 8763202 (byte.h, byteRLE.h, nibble.h, byte-pd.h) (MIT)
 read: full
 read_parts: [all; Figs. 5–7 bar values illegible] (delegated to a helper)
@@ -3703,7 +3703,7 @@ year: 2015
 venue: ICDE 2015
 doi: 10.1109/ICDE.2015.7113280
 record: crossref:10.1109/ICDE.2015.7113280
-local: /home/tux/graphlab/papers/kernels/2015-shun-triangles.pdf sha256:835b55f1edcc249c108a67f2069607c4b8c1ae043db3854f2c9a5f83debf2a7b
+local: $EVERYGRAPH_LIBRARY/kernels/2015-shun-triangles.pdf sha256:835b55f1edcc249c108a67f2069607c4b8c1ae043db3854f2c9a5f83debf2a7b
 read: full
 read_parts: [§I–IX, Tables I–VI, Figs. 3–5] (delegated to the triangles reader)
 retrieved: 2026-11-30
@@ -3738,7 +3738,7 @@ venue: ICS 2017; ICPP 2017
 doi: 10.1145/3079079.3079097; 10.1109/ICPP.2017.27
 record: crossref:10.1145/3079079.3079097
 fulltext: https://pureadmin.qub.ac.uk/ws/files/132632845/postprint_ics.pdf; https://pureadmin.qub.ac.uk/ws/files/132633020/postprint_icpp.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2017-sun-graphgrind.pdf sha256:3c9b554551f5dc41981a0aca29570598470d115fb16c3ed62a3bdfecb94512e5; /home/tux/graphlab/papers/r2-kernels/2017-sun-locality.pdf sha256:51a379bcaf0e723e84de6c227a934eac4fb8c412fffd552d36115f1540e8b5ca
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2017-sun-graphgrind.pdf sha256:3c9b554551f5dc41981a0aca29570598470d115fb16c3ed62a3bdfecb94512e5; $EVERYGRAPH_LIBRARY/r2-kernels/2017-sun-locality.pdf sha256:51a379bcaf0e723e84de6c227a934eac4fb8c412fffd552d36115f1540e8b5ca
 code: https://github.com/hvdieren/graphgrind @ ba8489575b28c903a6c6d22f91dcad9dd5de819c (MIT); https://github.com/Jaiwen/GraphGrind @ 50997613d820576b5c6f7c27cec14fbbecd773b6 (MIT)
 read: full
 read_parts: [ICS §I–V, Tables III–IV; ICPP §I–IV, Tables I–II, Figs. 8–9; code app/PageRank.C 28–151, ligra-numa.h 802–866 and 940–1000, graph-numa.h 220–223, 482–489, 640–680] (delegated)
@@ -3773,7 +3773,7 @@ year: 2018
 venue: IPDPS 2018
 doi: 10.1109/IPDPS.2018.00012
 record: crossref:10.1109/ipdps.2018.00012
-local: /home/tux/graphlab/papers/kernels/2018-sutton-afforest.pdf sha256:f14984c3833b7c8b9071688ac92645c9bf0aa8f633397e2d36ca3893d7a3d58e
+local: $EVERYGRAPH_LIBRARY/kernels/2018-sutton-afforest.pdf sha256:f14984c3833b7c8b9071688ac92645c9bf0aa8f633397e2d36ca3893d7a3d58e
 code: https://github.com/michaelsutton/afforest (licence NOASSERTION); GAP cc.cc is the maintained version
 read: full
 read_parts: [§I–VII, Figs. 1–8, Tables I–III, Lemmas 1–5, Theorems 1–3] (delegated)
@@ -3809,7 +3809,7 @@ venue: GrAPL @ IPDPSW 2021
 doi: 10.1109/IPDPSW52791.2021.00046
 arxiv: 2104.01661
 record: crossref:10.1109/IPDPSW52791.2021.00046
-local: /home/tux/graphlab/papers/kernels/2021-szarnyas-lagraph.pdf sha256:d61efa1f96b928fae8c419debdbaf3725118ed58e8968c4c1276fe79f14e5c87
+local: $EVERYGRAPH_LIBRARY/kernels/2021-szarnyas-lagraph.pdf sha256:d61efa1f96b928fae8c419debdbaf3725118ed58e8968c4c1276fe79f14e5c87
 code: https://github.com/GraphBLAS/LAGraph @ 7543de1f310371c540c23ff5da82705aa4e94ea0 (BSD-2-Clause)
 read: full
 read_parts: [§I–VII, Algs. 1–7, Tables I–IV; LG_BreadthFirstSearch_SSGrB_template.c:36–248, LAGr_PageRank.c:40–161, LAGr_SingleSourceShortestPath.c:1–60, include/LAGraph.h:645–751] (delegated)
@@ -3844,7 +3844,7 @@ year: 2014
 venue: PVLDB 8(4)
 doi: 10.14778/2735496.2735507
 record: openalex:W2394534308
-local: /home/tux/graphlab/papers/kernels/2014-then-msbfs.pdf sha256:fb7544b54bbfb375e94f36f897566547f468db8fb264b184afd75025a4de1901
+local: $EVERYGRAPH_LIBRARY/kernels/2014-then-msbfs.pdf sha256:fb7544b54bbfb375e94f36f897566547f468db8fb264b184afd75025a4de1901
 code: https://github.com/mtodat/ms-bfs (not cloned)
 read: full
 read_parts: [§1–7, Listings 1–4, Tables 1–4, Figs. 1–7] (delegated)
@@ -3880,7 +3880,7 @@ venue: Euro-Par 2019
 doi: 10.1007/978-3-030-29400-7_31
 arxiv: 1903.09422
 record: crossref:10.1007/978-3-030-29400-7_31
-local: /home/tux/graphlab/papers/r2-kernels/2019-vandergrinten-parallel-adaptive.pdf sha256:a60d491d480177b80d859d0597201a06cf0e730cfdd90ec02f33859cb968ca31
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2019-vandergrinten-parallel-adaptive.pdf sha256:a60d491d480177b80d859d0597201a06cf0e730cfdd90ec02f33859cb968ca31
 code: NetworKit KadabraBetweenness (icebug @ 3299989)
 read: full
 read_parts: [§1–6, App. A–F, Tables 1–3, Figs. 2–5] (delegated to a helper)
@@ -3916,7 +3916,7 @@ venue: ICS 2020, 13 pages
 doi: 10.1145/3392717.3392753
 record: crossref:10.1145/3392717.3392753
 fulltext: owner download (ACM DL), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2020-vandierendonck-graptor.pdf sha256:e164426680b9104bd4a960c9eb2a8631c63473ecee26a0628ce616318c1e1ede
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2020-vandierendonck-graptor.pdf sha256:e164426680b9104bd4a960c9eb2a8631c63473ecee26a0628ce616318c1e1ede
 code: https://github.com/hvdieren/graptor (not read)
 read: full
 read_parts: [§1–7, Figs. 1–12, Tables 1–5]
@@ -3983,7 +3983,7 @@ venue: ICS 2022, 17 pages
 doi: 10.1145/3524059.3532360
 record: crossref:10.1145/3524059.3532360
 fulltext: owner download (ACM DL), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2022-vandierendonck-sdfp.pdf sha256:68ce650e1f7360dcad96faee76d11e50d578133c84e6573d01c1a1497f99e9cb
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2022-vandierendonck-sdfp.pdf sha256:68ce650e1f7360dcad96faee76d11e50d578133c84e6573d01c1a1497f99e9cb
 code: https://github.com/hvdieren/graptor (not read)
 read: full
 read_parts: [§1–8, Algs. 1–5, Lemmas 1–5, Tables 1–4, Figs. 1–5; appendix code not read]
@@ -4054,7 +4054,7 @@ venue: FCPC 2025 (FastCode Programming Challenge), 48–54
 doi: 10.1145/3711708.3723447
 record: crossref:10.1145/3711708.3723447
 fulltext: owner download (ACM DL, CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r2-kernels/2025-vedadi-gargary-hybstepping.pdf sha256:56ed47d36ee95a40dc6e98f3483ec148d47336da620c20eb3c537b76c64c5f3f
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2025-vedadi-gargary-hybstepping.pdf sha256:56ed47d36ee95a40dc6e98f3483ec148d47336da620c20eb3c537b76c64c5f3f
 read: full
 read_parts: [§1–6, Tables 1–4, Figs. 1–3]
 retrieved: 2026-11-30
@@ -4102,7 +4102,7 @@ venue: SIGMOD 2023 (PACMMOD 1(2))
 doi: 10.1145/3589259
 arxiv: 2303.04934
 record: s2:fb740ebcdbda7094e7eed37f33ee3aa4b6a18ecb
-local: /home/tux/graphlab/sota-2026-11-26/papers/kernels/2303.04934.pdf sha256:bb54a8830309fd01e26cfdaf266eea63217887b0f70a3da675c95d0cc1c70d35
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/kernels/2303.04934.pdf sha256:bb54a8830309fd01e26cfdaf266eea63217887b0f70a3da675c95d0cc1c70d35
 code: https://github.com/ucrparlay/Parallel-Strong-Connectivity @ 21550b06154bdc75d82767e749848691485b14db (MIT); PASGAL src/SCC/scc.h:21–180 read
 read: full
 read_parts: [§1–7, Alg. 1–5, Tables 1–3, Figs. 1, 7–11; App. A proof not read] (delegated)
@@ -4139,7 +4139,7 @@ doi: 10.1145/3746238.3746248 (abstract)
 arxiv: 2410.17226
 record: openalex:W4406142257
 fulltext: https://arxiv.org/pdf/2410.17226v2
-local: /home/tux/graphlab/papers/r2-kernels/2024-wang-clusterbfs.pdf sha256:07648e1acece2d3caee3ee9d913f91cf9ac0e51feebfe24fb923ef3003feef39
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2024-wang-clusterbfs.pdf sha256:07648e1acece2d3caee3ee9d913f91cf9ac0e51feebfe24fb923ef3003feef39
 code: https://doi.org/10.5281/zenodo.13905461 (not fetched; licence unknown)
 read: full
 read_parts: [§1–5, Alg. 1–4, Thm 3.1, Figs. 1, 3, Table 2 (partly garbled), App. A] (delegated)
@@ -4176,7 +4176,7 @@ doi: 10.1109/ICDE.2016.7498235
 arxiv: 1511.00367
 record: s2:a5507f52e6ee74bf221eb3231120fb5a45d89444
 fulltext: https://arxiv.org/pdf/1511.00367v1
-local: /home/tux/graphlab/papers/r2-kernels/2016-wen-semicore.pdf sha256:2dd9a36a0527b4ac09984ebd085005819d6b5fa6bcfa464d5352c8e7dcffcd39
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2016-wen-semicore.pdf sha256:2dd9a36a0527b4ac09984ebd085005819d6b5fa6bcfa464d5352c8e7dcffcd39
 read: full
 read_parts: [§I–IV, §VI-A, §VI-C, Alg. 3–5, Theorems 4.1–4.2, Table I, Figs. 3, 9; maintenance §V, §VI-B skimmed] (delegated)
 retrieved: 2026-11-30
@@ -4211,7 +4211,7 @@ venue: FCPC@PPoPP 2025 (CC BY 4.0)
 doi: 10.1145/3711708.3723448
 record: openalex:W4410037283
 fulltext: local copy of the ACM PDF (CC BY)
-local: /home/tux/graphlab/sota-2026-11-26/papers/kernels/fcpc25-deman.pdf sha256:e70799c9cd165c6384b256e439256fc924f88565279f4779ae6b1a3dd75b0cee
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/kernels/fcpc25-deman.pdf sha256:e70799c9cd165c6384b256e439256fc924f88565279f4779ae6b1a3dd75b0cee
 read: full
 read_parts: [§1–3, Tables 1–2, Figs. 1–2] (delegated)
 retrieved: 2026-11-30
@@ -4246,7 +4246,7 @@ venue: Euro-Par 2015
 doi: 10.1007/978-3-662-48096-0_34
 record: crossref:10.1007/978-3-662-48096-0_34
 fulltext: author PDF via the Wayback Machine
-local: /home/tux/graphlab/papers/r2-kernels/2015-whang-datadriven.pdf sha256:07b172bfd2abed971f5bf4d592f236d7fb0d423e46c6235d5dc1b65891c09f5c
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2015-whang-datadriven.pdf sha256:07b172bfd2abed971f5bf4d592f236d7fb0d423e46c6235d5dc1b65891c09f5c
 read: partial
 read_parts: [method, Tables 4–5] (delegated)
 retrieved: 2026-11-30
@@ -4280,7 +4280,7 @@ year: 2024
 venue: PVLDB 17(9)
 doi: 10.14778/3665844.3665859
 record: openalex:W4401352238
-local: /home/tux/graphlab/sota-2026-11-26/papers/kernels/byo-vldb24.pdf sha256:3aa84f738d7734f140a918c15230e88112eba33af543f1c4bf982114066f7015
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/kernels/byo-vldb24.pdf sha256:3aa84f738d7734f140a918c15230e88112eba33af543f1c4bf982114066f7015
 code: https://github.com/wheatman/BYO (not cloned)
 read: full
 read_parts: [§1–7, Tables 1–6, Figs. 2–6; Table 5 partly garbled, prose used] (delegated)
@@ -4316,7 +4316,7 @@ venue: ESA 2021 (LIPIcs 204:81); ACM TOPC 12(4)
 doi: 10.4230/LIPIcs.ESA.2021.81; 10.1145/3771738
 arxiv: 2107.01350
 record: arxiv:2107.01350
-local: /home/tux/graphlab/papers/r2-kernels/2021-williams-engineering-multiqueues.pdf sha256:b6c2f2ce40cbc999c39b237d33488f9e6f0fb73a4b2115ea5e345fa4d98710f3; /home/tux/graphlab/papers/r2-kernels/2025-williams-multiqueue-topc.pdf sha256:511f116827439c550ae098f693f836d63b4dda12c3928278e4a53b52b7aa4690
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2021-williams-engineering-multiqueues.pdf sha256:b6c2f2ce40cbc999c39b237d33488f9e6f0fb73a4b2115ea5e345fa4d98710f3; $EVERYGRAPH_LIBRARY/r2-kernels/2025-williams-multiqueue-topc.pdf sha256:511f116827439c550ae098f693f836d63b4dda12c3928278e4a53b52b7aa4690
 read: partial
 read_parts: [ESA §1, §4–6, Table 1, Figs. 5–11; TOPC abstract, §8.5.2, Table 2, Figs. 15–16] (delegated)
 retrieved: 2026-11-30
@@ -4351,7 +4351,7 @@ venue: PACMMOD 2(4), art. 196 (SIGMOD 2025)
 doi: 10.1145/3677132
 record: crossref:10.1145/3677132
 fulltext: https://edisonchan-szu.github.io/publication/PageRank_Approx.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2024-wu-pagerankapprox.pdf sha256:ef969de862585701ab915606259f8d75a678b3b72e681678be40c8f050a00945
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2024-wu-pagerankapprox.pdf sha256:ef969de862585701ab915606259f8d75a678b3b72e681678be40c8f050a00945
 code: https://github.com/szu-pagerank/PageRank @ 2cbeb94f8c57a73880b79e7acb3063ec5c57d4ac (Apache-2.0)
 read: partial
 read_parts: [abstract, Table 1, §6 summary] (delegated)
@@ -4387,7 +4387,7 @@ venue: ICPP 2018
 doi: 10.1145/3225058.3225122
 arxiv: 1804.03327
 record: crossref:10.1145/3225058.3225122
-local: /home/tux/graphlab/papers/kernels/2018-yang-graphblas-pushpull.pdf sha256:eefb307f4e5df257b1c14b183ab7293b28c6e29b24a521ac049c3fe31c6bfd93
+local: $EVERYGRAPH_LIBRARY/kernels/2018-yang-graphblas-pushpull.pdf sha256:eefb307f4e5df257b1c14b183ab7293b28c6e29b24a521ac049c3fe31c6bfd93
 read: full
 read_parts: [§1–8, Tables 1–3, Figs. 2–7, Algs. 1–3] (delegated)
 retrieved: 2026-11-30
@@ -4421,7 +4421,7 @@ year: 2025
 venue: USENIX FAST 2025
 record: none (USENIX FAST has no DOI; the TOS 2026 extension, not read, is listed in missing.md)
 fulltext: https://www.usenix.org/conference/fast25/presentation/yang
-local: /home/tux/graphlab/papers/approx-rust/2025-yang-oasis.pdf sha256:f7d13ded15664a335440609406962aaced0fcfd8cd650dcd8165501f3e8382ae
+local: $EVERYGRAPH_LIBRARY/approx-rust/2025-yang-oasis.pdf sha256:f7d13ded15664a335440609406962aaced0fcfd8cd650dcd8165501f3e8382ae
 code: https://github.com/tsunyuyang/Oasis @ 253df1f3401fcacf137120d1e2725f752087b8bf (no licence file)
 read: full
 read_parts: [§1–6, Algs. 1–3, Tables 1–3, Figs. 6–12 text] (delegated)
@@ -4456,7 +4456,7 @@ year: 2018
 venue: OOPSLA 2018 (PACMPL 2, article 121)
 arxiv: 1805.00923
 fulltext: https://arxiv.org/abs/1805.00923
-local: /home/tux/graphlab/papers/kernels/2018-zhang-graphit.pdf sha256:dd87f6042ce228ef4a12d15ac53426a3d78e739ca439ec06cbc59f75f298df94
+local: $EVERYGRAPH_LIBRARY/kernels/2018-zhang-graphit.pdf sha256:dd87f6042ce228ef4a12d15ac53426a3d78e739ca439ec06cbc59f75f298df94
 code: https://github.com/GraphIt-DSL/graphit @ 2e0149719b10484ae4caf99257fa9448bc1aa9a9 (MIT; last commit 2021-02-22)
 read: partial
 read_parts: [§3 (cache and NUMA optimizations), §7 setup, Tables 6–7 and the PR text; code apps/pagerank.gt, test/input_with_schedules/pagerank_benchmark_cache.gt, src/runtime_lib/infra_gapbs/segmentgraph.h, graph.h buildPullSegmentedGraphs (lines 460–520); the earlier full read is delegated (sota-kernels row 11), Cagra card in the earlier review]
@@ -4535,7 +4535,7 @@ venue: CGO 2020
 doi: 10.1145/3368826.3377909
 arxiv: 1911.07260
 record: crossref:10.1145/3368826.3377909
-local: /home/tux/graphlab/papers/kernels/2020-zhang-graphit-ordered.pdf sha256:d68dcc4334ec2d0bfc6aa4059e7ad734fb047a2414cfb160ad1f1b803231b727
+local: $EVERYGRAPH_LIBRARY/kernels/2020-zhang-graphit-ordered.pdf sha256:d68dcc4334ec2d0bfc6aa4059e7ad734fb047a2414cfb160ad1f1b803231b727
 code: https://github.com/GraphIt-DSL/graphit @ 2e0149719b10484ae4caf99257fa9448bc1aa9a9 (MIT)
 read: full
 read_parts: [§1–8, Tables 1–7, Figs. 2–11] (delegated)
@@ -4571,7 +4571,7 @@ venue: SPAA 2024
 doi: 10.1145/3626183.3659962
 record: crossref:10.1145/3626183.3659962
 fulltext: https://www.eecg.utoronto.ca/~mcj/papers/2024.mbq.spaa.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2024-zhang-mbq.pdf sha256:b96d9dc34b9186256139b729d6cd4bb2fa105a82c4f8be816383e3e59c50a86e
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2024-zhang-mbq.pdf sha256:b96d9dc34b9186256139b729d6cd4bb2fa105a82c4f8be816383e3e59c50a86e
 read: full
 read_parts: [§1–4.3, Tables 1–5, Figs. 1–6] (delegated)
 retrieved: 2026-11-30
@@ -4606,7 +4606,7 @@ venue: PVLDB 17(4), 891–903
 doi: 10.14778/3636218.3636240
 record: crossref:10.14778/3636218.3636240
 fulltext: https://www.vldb.org/pvldb/vol17/p891-zhi.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2024-zhi-corograph.pdf sha256:ab4d3e31b595effbbe57d5de6927d7d6b28e240fcdbe07359fc9988322813453
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2024-zhi-corograph.pdf sha256:ab4d3e31b595effbbe57d5de6927d7d6b28e240fcdbe07359fc9988322813453
 code: https://github.com/DBGroup-SUSTech/corograph @ 220e0d30b6de9c367478da20ed4e8fdc07d26258 (Apache-2.0; Galois-based)
 read: full
 read_parts: [§1–7, Tables 1–5, Figs. 10–11; code app/pr/crg-pr.cpp 1–208, libcoro Executor_EdgeMap.h 1–110, Partition_Graph.h 180–205] (delegated; Table 5 re-checked by the area author)
@@ -4643,7 +4643,7 @@ doi: 10.1109/TKDE.2025.3623928 (read, owner download)
 arxiv: 2407.14544
 record: arxiv:2407.14544
 fulltext: https://arxiv.org/pdf/2407.14544
-local: /home/tux/graphlab/papers/r2-kernels/2024-zhou-gograph.pdf sha256:a50c08227eb02986cbcc6c94892a70def659f3cb2a57c5ffdec6e2f60a605212 (arXiv); /home/tux/graphlab/papers/r2-kernels/2026-zhou-gograph-tkde.pdf sha256:60a08ccca769b7854344a1cefad961cca554c2e650f98d73a108af0c262c3f55 (TKDE)
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2024-zhou-gograph.pdf sha256:a50c08227eb02986cbcc6c94892a70def659f3cb2a57c5ffdec6e2f60a605212 (arXiv); $EVERYGRAPH_LIBRARY/r2-kernels/2026-zhou-gograph-tkde.pdf sha256:60a08ccca769b7854344a1cefad961cca554c2e650f98d73a108af0c262c3f55 (TKDE)
 code: https://github.com/iDC-NEU/GoGraph @ d1a6f7320f21aff29cbaaf496472f662496a89bb (no licence file: ideas only)
 read: full
 read_parts: [arXiv §I–II, §IV outline, §V, Tables I–II; code test/pagerank-async.cpp (delegated); TKDE §I–VIII, Theorems 1–3, Figs. 1–11 in full, 2026-11-30 (area author); the TKDE supplementary material not read]
@@ -4697,7 +4697,7 @@ year: 2016
 venue: OSDI 2016
 record: none (USENIX, no DOI)
 fulltext: https://www.usenix.org/system/files/conference/osdi16/osdi16-zhu.pdf
-local: /home/tux/graphlab/papers/r2-kernels/2016-zhu-gemini.pdf sha256:8ddf0f464795c41440d144dcc219d417212cb39cd31f8220bf0f1abbee0ac167
+local: $EVERYGRAPH_LIBRARY/r2-kernels/2016-zhu-gemini.pdf sha256:8ddf0f464795c41440d144dcc219d417212cb39cd31f8220bf0f1abbee0ac167
 code: https://github.com/thu-pacman/GeminiGraph @ 170e7d36794fdcaca077f23bd0cd76e8ccab9e74 (Apache-2.0)
 read: partial
 read_parts: [§2, §4, §5.1, §7.1, Tables 1–3; code toolkits/pagerank.cpp, core/graph.hpp 97–214, 406–480, 1413–1450, 1693–1800] (delegated)

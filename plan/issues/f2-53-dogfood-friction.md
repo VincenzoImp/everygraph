@@ -5,7 +5,7 @@ labels: type:feature, area:cli, P1, risk:low, size:M
 ---
 **Goal.** A user who follows the stories of `docs/api-sketch.md` on the command line or in Python does not trip on the frictions the dogfood of the F1 close met. Each is fixed, or decided with its reason in `design/DECISIONS.md`.
 
-**Context.** The dogfood pass of the F1 close (lane G, `plan/f1-close-plan.md`; PR #811 fixed its defects) listed these frictions; they sat in one box of {{#f2-44-progress-and-stop-checks}} until 2026-12-08. Elsewhere now: no progress on long runs is {{#f2-44-progress-and-stop-checks}}'s goal; a loose budget named while opening is {{#f2-49-refusal-words}}'s; SNAP's `# Directed graph` comment is {{#f2-37-signed-ids-leftovers}}'s; the scratch and output estimates of an ingest are {{#f2-06-ingest-product}}'s; operations that read a weight column are {{#f2-07-expose-kernels}}'s.
+**Context.** The dogfood pass of the F1 close (lane G, `87465c446a1a:plan/f1-close-plan.md`; PR #811 fixed its defects) listed these frictions; they sat in one box of {{#f2-44-progress-and-stop-checks}} until 2026-12-08. Elsewhere now: no progress on long runs is {{#f2-44-progress-and-stop-checks}}'s goal; a loose budget named while opening is {{#f2-49-refusal-words}}'s; SNAP's `# Directed graph` comment is {{#f2-37-signed-ids-leftovers}}'s; the scratch and output estimates of an ingest are {{#f2-06-ingest-product}}'s; operations that read a weight column are {{#f2-07-expose-kernels}}'s.
 - A visible change follows an approved preview under `design/preview/` (CLAUDE.md § 8).
 
 **Acceptance criteria**

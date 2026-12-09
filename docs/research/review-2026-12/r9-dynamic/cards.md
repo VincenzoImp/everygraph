@@ -15,7 +15,7 @@ doi: 10.1145/3323165.3323196
 arxiv: 1903.08794
 record: s2 citegraph row (DOI 10.1145/3323165.3323196); arxiv:1903.08794
 fulltext: https://arxiv.org/abs/1903.08794
-local: /home/tux/graphlab/papers/dynamic/2019-acar-batch-dynamic-connectivity.pdf sha256:594cf4d6042f5b782cc05cf490b56996b89482fda444ecaefd1cfcec768d3d5c
+local: $EVERYGRAPH_LIBRARY/dynamic/2019-acar-batch-dynamic-connectivity.pdf sha256:594cf4d6042f5b782cc05cf490b56996b89482fda444ecaefd1cfcec768d3d5c
 code: none
 read: partial
 read_parts: [abstract, §1, model and result statements]
@@ -62,7 +62,7 @@ venue: ASPLOS 2023
 doi: 10.1145/3575693.3575713
 record: crossref:10.1145/3575693.3575713
 fulltext: https://www.cs.ucr.edu/~nael/pubs/asplos23.pdf
-local: /home/tux/graphlab/papers/dynamic/2023-afarin-commongraph.pdf sha256:f5de2133e7a4a47015301f740bd6fea6e48f1a3c39fea5cdb99529299e9c2969
+local: $EVERYGRAPH_LIBRARY/dynamic/2023-afarin-commongraph.pdf sha256:f5de2133e7a4a47015301f740bd6fea6e48f1a3c39fea5cdb99529299e9c2969
 code: none checked
 read: full
 read_parts: [all sections §1–§7, Tables 2–5, Figures 8–11 as text]
@@ -138,7 +138,7 @@ venue: arXiv preprint 2502.10579 (a related IPDPS 2026 paper is "UVVs", missing)
 arxiv: 2502.10579
 record: arxiv:2502.10579
 fulltext: https://arxiv.org/abs/2502.10579
-local: /home/tux/graphlab/papers/dynamic/2025-stable-vertex-values.pdf sha256:af90ba72a6369067da92afc624cc7e81b806aaee161cca194e2e65f7b1546478
+local: $EVERYGRAPH_LIBRARY/dynamic/2025-stable-vertex-values.pdf sha256:af90ba72a6369067da92afc624cc7e81b806aaee161cca194e2e65f7b1546478
 code: none checked
 read: partial
 read_parts: [abstract, §1 (intersection-union analysis), scope (path-based monotone algorithms)]
@@ -187,7 +187,7 @@ venue: arXiv 2212.11935; journal version International Journal of Parallel Progr
 arxiv: 2212.11935
 record: arxiv:2212.11935v1 (authors from the paper)
 fulltext: https://arxiv.org/pdf/2212.11935
-local: /home/tux/graphlab/papers/r9-dynamic/2022-islam-graphtango.pdf sha256:7c3e12371788bcfd584bdeb47d90976f5d4ed8a9b61ee594c9b725e5b39d66ae
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2022-islam-graphtango.pdf sha256:7c3e12371788bcfd584bdeb47d90976f5d4ed8a9b61ee594c9b725e5b39d66ae
 code: none checked
 read: partial
 read_parts: [abstract, §1, design (three degree classes), §5 setup (Ryzen 3900X, 12 cores, SAGA-Bench)]
@@ -230,7 +230,7 @@ year: 2014
 venue: GViP workshop 2014 (CEUR-WS Vol-1244)
 record: CEUR-WS Vol-1244 (no DOI found in Crossref search)
 fulltext: http://ceur-ws.org/Vol-1244/GViP-paper5.pdf
-local: /home/tux/graphlab/papers/dynamic/2014-archambault-application-dynamic-gd.pdf sha256:e47dabbd7ca8fa729bdcbfdcada3a5b1c4306971a7bbfb47155e961ac085c54e
+local: $EVERYGRAPH_LIBRARY/dynamic/2014-archambault-application-dynamic-gd.pdf sha256:e47dabbd7ca8fa729bdcbfdcada3a5b1c4306971a7bbfb47155e961ac085c54e
 code: none
 read: full
 read_parts: [whole paper (short)]
@@ -275,7 +275,7 @@ venue: PVLDB 4(3) 2010
 doi: 10.14778/1929861.1929864
 record: crossref:10.14778/1929861.1929864
 fulltext: https://www.vldb.org/pvldb/vol4/p173-bahmani.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2010-bahmani-incremental-pagerank.pdf sha256:c9bfdc50743f7930f647b114f6f1d96d7d0fff33c000760b70445e9598913317
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2010-bahmani-incremental-pagerank.pdf sha256:c9bfdc50743f7930f647b114f6f1d96d7d0fff33c000760b70445e9598913317
 code: none
 read: partial
 read_parts: [abstract, §1, §2 model (random arrival order, Monte Carlo with stored walks), main theorem statements]
@@ -323,7 +323,7 @@ year: 2014
 venue: EuroVis 2014 STAR (journal version: Computer Graphics Forum 36(1), 2017)
 record: EuroVis 2014 STAR (Eurographics digital library; no DOI found in Crossref search)
 fulltext: author PDF, local copy
-local: /home/tux/graphlab/papers/dynamic/2014-beck-star-dynamic-graphs.pdf sha256:fb4d7ceeac361c21a76fc3e65e68ae02288ed3b4a1c11806a598ec7a228aa779
+local: $EVERYGRAPH_LIBRARY/dynamic/2014-beck-star-dynamic-graphs.pdf sha256:fb4d7ceeac361c21a76fc3e65e68ae02288ed3b4a1c11806a598ec7a228aa779
 code: none
 read: partial
 read_parts: [§1 taxonomy (animation vs timeline), layout and evaluation sections]
@@ -363,7 +363,7 @@ venue: PODS 2016
 doi: 10.1145/2902251.2902276
 record: crossref:10.1145/2902251.2902276; unpaywall → OSTI 1365241
 fulltext: https://www.osti.gov/servlets/purl/1365241
-local: /home/tux/graphlab/papers/r9-dynamic/2016-bender-antipersistence.pdf sha256:f580177957d433e3f3fafe992f2f273bd3beba7807cb181a6fd38917cb09fb71
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2016-bender-antipersistence.pdf sha256:f580177957d433e3f3fafe992f2f273bd3beba7807cb181a6fd38917cb09fb71
 code: none checked
 read: partial
 read_parts: [abstract, §1]
@@ -409,7 +409,7 @@ arxiv: 1912.12740
 doi: 10.1109/TPDS.2021.3131677
 record: crossref:10.1109/tpds.2021.3131677; arxiv:1912.12740v4
 fulltext: https://arxiv.org/pdf/1912.12740
-local: /home/tux/graphlab/papers/r9-dynamic/2023-besta-streaming-survey.pdf sha256:1ecd906a5a9bc32842780a19eef3624be6c94cfd65a3ff29edb3901ba5aa6b5c
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2023-besta-streaming-survey.pdf sha256:1ecd906a5a9bc32842780a19eef3624be6c94cfd65a3ff29edb3901ba5aa6b5c
 code: none
 read: partial
 read_parts: [abstract, §1, §2 terminology (batch, snapshot), historical-graph exclusion paragraph, §3 models of dynamic computation (batch-dynamic, sliding window)]
@@ -457,7 +457,7 @@ venue: arXiv preprint (revised 2026)
 arxiv: 2502.18497
 record: arxiv:2502.18497
 fulltext: https://arxiv.org/abs/2502.18497
-local: /home/tux/graphlab/papers/dynamic/2025-ld-leiden.pdf sha256:345b546786bcc9f3573b998c8bd53c7d0795c1759abd5b723e712e8cf24308ca
+local: $EVERYGRAPH_LIBRARY/dynamic/2025-ld-leiden.pdf sha256:345b546786bcc9f3573b998c8bd53c7d0795c1759abd5b723e712e8cf24308ca
 code: none checked
 read: partial
 read_parts: [abstract, §I contributions, §III method (frozen snapshot stages, mini-batch acceptance, linear aggregate repair), Table IV, stability paragraph (lines 470–490 of our text copy)]
@@ -511,7 +511,7 @@ doi: 10.14778/3587136.3587137 (journal: 10.1007/s00778-025-00922-y)
 arxiv: 2203.16684
 record: crossref:10.14778/3587136.3587137; arxiv:2203.16684 (v1 read)
 fulltext: https://arxiv.org/pdf/2203.16684
-local: /home/tux/graphlab/papers/r9-dynamic/2023-budiu-dbsp.pdf sha256:ceb677b7e611ea774106554aaa66a1d69dd39e061897f5a6e1cefe4bda2de7ce
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2023-budiu-dbsp.pdf sha256:ceb677b7e611ea774106554aaa66a1d69dd39e061897f5a6e1cefe4bda2de7ce
 code: https://github.com/feldera/feldera [licence not asserted by GitHub, checked through the GitHub API] (successor of the DBSP prototype; not cloned)
 read: full
 read_parts: [all sections §1–§10 of the PVLDB paper; technical-report appendices not read]
@@ -601,7 +601,7 @@ doi: 10.1080/17445760.2012.668546
 arxiv: 1012.0009
 record: crossref:10.1080/17445760.2012.668546; arxiv:1012.0009
 fulltext: https://arxiv.org/pdf/1012.0009
-local: /home/tux/graphlab/papers/r9-dynamic/2012-casteigts-tvg.pdf sha256:ab4f2e91c20bf08fc21727eb5a8efb29fec1af56b033c8a8231e1ed882c739f5
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2012-casteigts-tvg.pdf sha256:ab4f2e91c20bf08fc21727eb5a8efb29fec1af56b033c8a8231e1ed882c739f5
 code: none
 read: partial
 read_parts: [abstract, §1, §2 the TVG model (presence and latency functions, node presence), §3 journeys (definitions), §3.4 evolving graphs as snapshot sequences]
@@ -649,7 +649,7 @@ venue: PVLDB 17(11) 2024, pp. 3003–3016
 doi: 10.14778/3681954.3681979
 record: crossref:10.14778/3681954.3681979
 fulltext: https://www.vldb.org/pvldb/vol17/p3003-zhang.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2024-zhang-window-monotonic.pdf sha256:bc70dc6378b34e351d5828b012969f0d46697bf79b8e239fadde0c579ed80519
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2024-zhang-window-monotonic.pdf sha256:bc70dc6378b34e351d5828b012969f0d46697bf79b8e239fadde0c579ed80519
 code: none checked
 read: partial
 read_parts: [abstract, §1 (Alipay slices, merge cost, three insights), merge-continue-compute model overview]
@@ -704,7 +704,7 @@ venue: PVLDB 14(6) 2021, pp. 1053–1066
 doi: 10.14778/3447689.3447708
 record: crossref:10.14778/3447689.3447708
 fulltext: https://www.vldb.org/pvldb/vol14/p1053-leo.pdf
-local: /home/tux/graphlab/papers/dynamic/2021-deleo-teseo.pdf sha256:2e73c812413df8a83b368d236f31a41eac667fb8a180a2cbc2595fcb20a661da
+local: $EVERYGRAPH_LIBRARY/dynamic/2021-deleo-teseo.pdf sha256:2e73c812413df8a83b368d236f31a41eac667fb8a180a2cbc2595fcb20a661da
 code: https://github.com/cwida/teseo [GPL-3.0, checked through the GitHub API]; GFE driver https://github.com/cwida/gfe_driver (not cloned)
 read: partial
 read_parts: [abstract, §1, design overview (sparse arrays in a fat tree, no vertex table)]
@@ -750,7 +750,7 @@ year: 2026
 venue: specification (delta-io/delta, PROTOCOL.md)
 record: github:delta-io/delta@6a62fd86d58eea07a57720a80320b29f1130924e (PROTOCOL.md, 2026-09-30)
 fulltext: https://raw.githubusercontent.com/delta-io/delta/master/PROTOCOL.md
-local: /home/tux/graphlab/papers/r9-dynamic/web/delta-protocol.md sha256:d9b84610c444852888eaa342c079b9efc1f69df2d533a103f2802aca1712cc7c
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/web/delta-protocol.md sha256:d9b84610c444852888eaa342c079b9efc1f69df2d533a103f2802aca1712cc7c
 code: https://github.com/delta-io/delta @ 6a62fd86 (Apache-2.0)
 read: partial
 read_parts: [outline; Overview; Delta Table Specification intro; Log Compaction Files; Last Checkpoint; Version Checksum intro; Add File and Remove File (dataChange, tombstones); Action Reconciliation; Deletion Vectors (intro, reader rules); Row Tracking (Row IDs, Row Commit Versions)]
@@ -821,7 +821,7 @@ venue: SC 2025, pp. 1553–1571
 doi: 10.1145/3712285.3759897
 record: crossref:10.1145/3712285.3759897
 fulltext: owner download 2026-11-30 (ACM DL)
-local: /home/tux/graphlab/papers/r9-dynamic/2025-deng-bubble.pdf sha256:617a21f9e0a11f6718c55d984bd3a58c9c323046d6a1bc2723771abb8b1a6375
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2025-deng-bubble.pdf sha256:617a21f9e0a11f6718c55d984bd3a58c9c323046d6a1bc2723771abb8b1a6375
 code: https://github.com/ldeng-ustc/bubble (not read; licence not checked)
 read: full
 read_parts: [§1–§6, Figs. 1–14, Tables 1–2; artifact appendix skimmed]
@@ -895,7 +895,7 @@ doi: 10.1145/3314221.3314598
 arxiv: 1904.08380
 record: crossref:10.1145/3314221.3314598
 fulltext: https://arxiv.org/abs/1904.08380 (full version)
-local: /home/tux/graphlab/papers/dynamic/2019-dhulipala-aspen.pdf sha256:bc0454b9ca55954b587c8dfbf3d9374edea2c11e34f9c1e95ccd49b863774d2b
+local: $EVERYGRAPH_LIBRARY/dynamic/2019-dhulipala-aspen.pdf sha256:bc0454b9ca55954b587c8dfbf3d9374edea2c11e34f9c1e95ccd49b863774d2b
 code: https://github.com/ldhulipala/aspen [no licence file, checked through the GitHub API] (not cloned in this pass)
 read: partial
 read_parts: [abstract, §1, §3 C-trees definition and properties, §7 setup, Tables 1, 2, 12 text, §7.5 Stinger memory, summary bullets]
@@ -961,7 +961,7 @@ doi: 10.1145/3519939.3523733
 arxiv: 2204.06077
 record: crossref:10.1145/3519939.3523733; arxiv:2204.06077
 fulltext: https://arxiv.org/abs/2204.06077
-local: /home/tux/graphlab/papers/dynamic/2022-dhulipala-pac-trees.pdf sha256:6f469e90b12c8986b86c4fe70b2ec54688bb925c4cf832784e700a613fff6820
+local: $EVERYGRAPH_LIBRARY/dynamic/2022-dhulipala-pac-trees.pdf sha256:6f469e90b12c8986b86c4fe70b2ec54688bb925c4cf832784e700a613fff6820
 code: https://github.com/ParAlg/CPAM [MIT, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §4 blocked-leaf definition and space bound, §7 batch bound, §10.5 graphs, Table 4, Fig. 11 text]
@@ -1015,7 +1015,7 @@ venue: IEEE Access 13:140364–140381, 2025
 doi: 10.1109/ACCESS.2025.3596871
 record: crossref:10.1109/access.2025.3596871
 fulltext: owner download 2026-11-30 (open access, CC BY 4.0)
-local: /home/tux/graphlab/papers/r9-dynamic/2025-dossantos-landscape.pdf sha256:f52680ef7ec713bfdce18a13d7cbcba49a6f9751626a786894fbba587d0e2045
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2025-dossantos-landscape.pdf sha256:f52680ef7ec713bfdce18a13d7cbcba49a6f9751626a786894fbba587d0e2045
 read: full
 read_parts: [§I–§VII, Tables 2, 4, 5 and 6 (4 and 5 read as images), Fig. 1; reference list scanned for coverage]
 retrieved: 2026-11-30
@@ -1086,7 +1086,7 @@ venue: SIGMOD 2017, pp. 155–169; extended as ACM TODS 47(2), Article 6, 44 pp.
 doi: 10.1145/3035918.3035944
 record: crossref:10.1145/3500930 (TODS); SIGMOD doi printed on the paper's first page; author list from the paper; found.tsv (coordinator, 2026-11-30)
 fulltext: https://homepages.inf.ed.ac.uk/wenfei/papers/sigmod17-Inc.pdf (accepted version)
-local: /home/tux/graphlab/papers/found/10_1145_3035918_3035944.pdf sha256:ee0b18c5fc30afe08c65553e31b62d9b1f457544a452cfcc7b64b6d936d3f657; TODS version /home/tux/graphlab/papers/r9-dynamic/2022-fan-doable-tods.pdf sha256:631fdd8ed9726f7c906ba809f25da45850de83f80a26165b80549c9b8fcd803a (owner download 2026-11-30)
+local: $EVERYGRAPH_LIBRARY/found/10_1145_3035918_3035944.pdf sha256:ee0b18c5fc30afe08c65553e31b62d9b1f457544a452cfcc7b64b6d936d3f657; TODS version $EVERYGRAPH_LIBRARY/r9-dynamic/2022-fan-doable-tods.pdf sha256:631fdd8ed9726f7c906ba809f25da45850de83f80a26165b80549c9b8fcd803a (owner download 2026-11-30)
 code: none (Java prototypes, not released)
 read: full
 read_parts: [SIGMOD: all sections §1–§7, Figures 1–8 as text; TODS: §1 (what the extension adds), §3 (Theorem 3.1 and the boundedness model), §5.3 (IncSCC, correctness and complexity, node updates), §6 (all experiments), §7, Table 2; the TODS proofs of §3 and §4–§5.2, §5.4 not re-read]
@@ -1193,7 +1193,7 @@ doi: 10.1145/3448016.3457263
 arxiv: 2004.00803
 record: crossref:10.1145/3448016.3457263; unpaywall → arXiv 2004.00803v2
 fulltext: https://arxiv.org/pdf/2004.00803
-local: /home/tux/graphlab/papers/r9-dynamic/2021-feng-risgraph.pdf sha256:31e9bf7feb357e6cf261fd0ec03c379387739c4f8f4c2b693ef6696b7ad57a2e
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2021-feng-risgraph.pdf sha256:31e9bf7feb357e6cf261fd0ec03c379387739c4f8f4c2b693ef6696b7ad57a2e
 code: https://github.com/thu-pacman/RisGraph [Apache-2.0, checked through the GitHub API] (not cloned)
 read: full
 read_parts: [all sections §1–§9; Tables 3–9 and Fig. 10–14 as text; § 1–§ 6.1 read in pass 1, the rest in the continuation round]
@@ -1287,7 +1287,7 @@ venue: PVLDB 15(6) 2022, pp. 1173–1186
 doi: 10.14778/3514061.3514065
 record: crossref:10.14778/3514061.3514065
 fulltext: https://www.vldb.org/pvldb/vol15/p1173-fuchs.pdf
-local: /home/tux/graphlab/papers/dynamic/2022-fuchs-sortledton.pdf sha256:b4cf3b014be787cbee34ce34de99c20fcf902ca2e95869df51d2e375766f755d
+local: $EVERYGRAPH_LIBRARY/dynamic/2022-fuchs-sortledton.pdf sha256:b4cf3b014be787cbee34ce34de99c20fcf902ca2e95869df51d2e375766f755d
 code: https://github.com/PerFuchs/gfe_driver [GPL-3.0, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1, §3 access-pattern study (block size ≥ 256), memory table, §5 MVCC and garbage collection]
@@ -1335,7 +1335,7 @@ venue: PVLDB 14(9) 2021; extended as "Ingress: an automated incremental graph pr
 doi: 10.14778/3461535.3461550 (journal: 10.1007/s00778-024-00838-z)
 record: crossref:10.1007/s00778-024-00838-z; PVLDB doi from the paper's own reference line
 fulltext: http://www.vldb.org/pvldb/vol14/p1613-gong.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2021-gong-ingress.pdf sha256:d0b65b15e634c8d419fcfbc893e7124eba7ddce1ce3b78b0ef96495c37a6f4d7
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2021-gong-ingress.pdf sha256:d0b65b15e634c8d419fcfbc893e7124eba7ddce1ce3b78b0ef96495c37a6f4d7
 code: none found in this pass (a guessed repository URL did not exist)
 read: full
 read_parts: [all sections §1–§8, Algorithms 1–2, Theorems 1–3, Figures 5–10 and Table 3 as text]
@@ -1422,7 +1422,7 @@ venue: IVAPP 2014
 doi: 10.5220/0004686200500058
 record: crossref:10.5220/0004686200500058
 fulltext: author PDF (hpi.de), local copy
-local: /home/tux/graphlab/papers/dynamic/2014-hahn-stable-voronoi-treemaps.pdf sha256:3c9880b62247710e1e029dc2ee4137619749621fb8cea96fa66b4a0b5a4fb053
+local: $EVERYGRAPH_LIBRARY/dynamic/2014-hahn-stable-voronoi-treemaps.pdf sha256:3c9880b62247710e1e029dc2ee4137619749621fb8cea96fa66b4a0b5a4fb053
 code: none
 read: partial
 read_parts: [§1, §3 path-based unique identifier and hashed initial sites (lines 185–245 of our text copy)]
@@ -1465,7 +1465,7 @@ venue: GRADES-NDA 2021 (SIGMOD workshop), 12 pages
 doi: 10.1145/3461837.3464514
 record: doi and authors printed on the paper's first page; found.tsv (coordinator, 2026-11-30)
 fulltext: https://people.ece.ubc.ca/matei/papers/grades2021.pdf (accepted version)
-local: /home/tux/graphlab/papers/found/10_1145_3461837_3464514.pdf sha256:3a060f7080b7201fbd13d3f2c4ffbaf1ac98323fabd847a3120f6d290f6a75bd
+local: $EVERYGRAPH_LIBRARY/found/10_1145_3461837_3464514.pdf sha256:3a060f7080b7201fbd13d3f2c4ffbaf1ac98323fabd847a3120f6d290f6a75bd
 code: none (prototype of the two data structures mentioned, not released)
 read: full
 read_parts: [all sections §1–§8, Figures 1–2, Tables 1–2]
@@ -1534,7 +1534,7 @@ venue: EuroSys 2014
 doi: 10.1145/2592798.2592799
 record: crossref:10.1145/2592798.2592799
 fulltext: http://pacman.cs.tsinghua.edu.cn/papers_cwg/eurosys2014.pdf
-local: /home/tux/graphlab/papers/dynamic/2014-han-chronos.pdf sha256:61318ce954c937eaea9406ca77f5fe679a68f59153ad46629cf90651e48dbbca
+local: $EVERYGRAPH_LIBRARY/dynamic/2014-han-chronos.pdf sha256:61318ce954c937eaea9406ca77f5fe679a68f59153ad46629cf90651e48dbbca
 code: none
 read: full
 read_parts: [all sections §1–§8, Tables 1–6, Figures 5–8 as text]
@@ -1624,7 +1624,7 @@ arxiv: 2102.11169
 doi: 10.1145/3555806
 record: crossref:10.1145/3555806; arxiv:2102.11169v6
 fulltext: https://arxiv.org/pdf/2102.11169
-local: /home/tux/graphlab/papers/r9-dynamic/2022-hanauer-dynamic-survey.pdf sha256:08b5cb464238dba853e677dd775b9fa0fb7c6282ad6fc30c23b9c5e45fb64c5e
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2022-hanauer-dynamic-survey.pdf sha256:08b5cb464238dba853e677dd775b9fa0fb7c6282ad6fc30c23b9c5e45fb64c5e
 code: none
 read: partial
 read_parts: [abstract, §1, list of §3 problem sections (3.1–3.13), §3.5 k-core, §3.11 graph clustering, §3.12 centralities (opening)]
@@ -1680,7 +1680,7 @@ venue: arXiv preprint 2507.00839 (venue not confirmed in this pass)
 arxiv: 2507.00839
 record: arxiv:2507.00839
 fulltext: https://arxiv.org/abs/2507.00839
-local: /home/tux/graphlab/papers/dynamic/2025-rapidstore.pdf sha256:b8fec00762ab68d23e3f14d1c84c12b38f8defc8e01422dfbc0ae7c589a7963b
+local: $EVERYGRAPH_LIBRARY/dynamic/2025-rapidstore.pdf sha256:b8fec00762ab68d23e3f14d1c84c12b38f8defc8e01422dfbc0ae7c589a7963b
 code: none checked
 read: partial
 read_parts: [abstract, §1 problem statement (per-edge versioning cost), design overview]
@@ -1724,7 +1724,7 @@ doi: 10.1016/j.physrep.2012.03.001
 arxiv: 1108.1780
 record: crossref:10.1016/j.physrep.2012.03.001; arxiv:1108.1780
 fulltext: https://arxiv.org/pdf/1108.1780
-local: /home/tux/graphlab/papers/r9-dynamic/2012-holme-temporal-networks.pdf sha256:19e62d667ef3dd20c5380a467fc3990d648d94ae5387d94b66e2c2c1977107f2
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2012-holme-temporal-networks.pdf sha256:19e62d667ef3dd20c5380a467fc3990d648d94ae5387d94b66e2c2c1977107f2
 code: none
 read: partial
 read_parts: [§I introduction, §II representations (contact sequences, interval graphs, aggregated graph), §III.A time-respecting paths and reachability, §III.B waiting-time limits, list of randomized reference models (§IV.C headings)]
@@ -1786,7 +1786,7 @@ doi: 10.14778/3648160.3648187
 arxiv: 2304.12212
 record: s2 citegraph row (DOI 10.14778/3648160.3648187); arxiv:2304.12212v2
 fulltext: https://arxiv.org/pdf/2304.12212
-local: /home/tux/graphlab/papers/r9-dynamic/2023-hou-aeong.pdf sha256:aa035114f32ad6b98f290a99dd75b03a79a4b25e03742fb14dc7fa50d1a3ec6d
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2023-hou-aeong.pdf sha256:aa035114f32ad6b98f290a99dd75b03a79a4b25e03742fb14dc7fa50d1a3ec6d
 code: none checked
 read: partial
 read_parts: [abstract, §1 contributions, §2 related work on snapshot+delta, §3 overview of the hybrid storage]
@@ -1832,7 +1832,7 @@ venue: Journal of Graph Algorithms and Applications 18(1) (PacificVis 2012 confe
 doi: 10.7155/jgaa.00315
 record: crossref:10.7155/jgaa.00315
 fulltext: http://yifanhu.net/PUB/HuKobourovVeeramoni2014.18.1.pdf
-local: /home/tux/graphlab/papers/dynamic/2014-hu-dynamic-maps-jgaa.pdf sha256:5cd70e61c1fc496f3ca782036aeec2ef639bcb6b813f2d9264d8ccf7b42bdf82
+local: $EVERYGRAPH_LIBRARY/dynamic/2014-hu-dynamic-maps-jgaa.pdf sha256:5cd70e61c1fc496f3ca782036aeec2ef639bcb6b813f2d9264d8ccf7b42bdf82
 code: none (Graphviz-based)
 read: partial
 read_parts: [§1, §3 clustering heuristic and Rand distance, §4 colour matching (Hungarian) and its evaluation, §5 Procrustes and the s = 0.5 blend, displacement numbers]
@@ -1886,7 +1886,7 @@ venue: PVLDB 18(5) 2025, pp. 1509–1521
 doi: 10.14778/3718057.3718076
 record: crossref:10.14778/3718057.3718076
 fulltext: https://www.vldb.org/pvldb/vol18/p1509-miao.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2025-miao-bach.pdf sha256:eed1f7eb64c3296129427d113626909ed60d3c2201b0e4551cb14eef39f41a98
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2025-miao-bach.pdf sha256:eed1f7eb64c3296129427d113626909ed60d3c2201b0e4551cb14eef39f41a98
 code: https://github.com/2600254/BACH [no licence file, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1, §2 LSM background (tiering vs leveling), §3 overview, §8 setup, §8.2–8.3 result text]
@@ -1942,7 +1942,7 @@ year: 2026
 venue: specification (apache/iceberg, format/spec.md)
 record: github:apache/iceberg@0ff724da9d835b11de2a472e80ddc45245c4010d (format/spec.md, 2026-11-21)
 fulltext: https://raw.githubusercontent.com/apache/iceberg/main/format/spec.md
-local: /home/tux/graphlab/papers/r9-dynamic/web/iceberg-spec.md sha256:3dfacf3a154d4ee7d8b5cee91a4505216cf23aa6163b40b1db842dbc457b07d7
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/web/iceberg-spec.md sha256:3dfacf3a154d4ee7d8b5cee91a4505216cf23aa6163b40b1db842dbc457b07d7
 code: https://github.com/apache/iceberg @ 0ff724da (Apache-2.0)
 read: partial
 read_parts: [Overview: optimistic concurrency, sequence numbers, row-level deletes; Row lineage (assignment, example, upgraded tables); Inheritance (sequence numbers, first row id); Snapshots (fields, operation types); Snapshot row ids; Scan planning (delete scope rules); Snapshot references; Retention policy; Deleting files; Table metadata (table-uuid)]
@@ -2029,7 +2029,7 @@ year: 2021
 venue: NSDI 2021
 record: usenix:nsdi21/presentation/iyer (no DOI)
 fulltext: https://www.usenix.org/system/files/nsdi21-iyer.pdf
-local: /home/tux/graphlab/papers/dynamic/2021-iyer-tegra.pdf sha256:da2220ecc7130a59e2cd8bf21467a8b16d7da568d7f67b7909f39c6db11aea4a
+local: $EVERYGRAPH_LIBRARY/dynamic/2021-iyer-tegra.pdf sha256:da2220ecc7130a59e2cd8bf21467a8b16d7da568d7f67b7909f39c6db11aea4a
 code: none checked
 read: partial
 read_parts: [abstract, §1, §2 limitations of earlier systems, §3 Timelapse abstraction, state-store overview]
@@ -2078,7 +2078,7 @@ venue: PVLDB 17(13) 2024, pp. 4799–4812
 doi: 10.14778/3704965.3704984
 record: crossref:10.14778/3704965.3704984
 fulltext: https://www.vldb.org/pvldb/vol17/p4799-khan.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2024-khan-ooo-updates.pdf sha256:52ffe36cf72255e121b5ed16fa5748afb9d30e569c2adee8b0a0e19174a6678b
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2024-khan-ooo-updates.pdf sha256:52ffe36cf72255e121b5ed16fa5748afb9d30e569c2adee8b0a0e19174a6678b
 code: none checked
 read: full
 read_parts: [all sections §1–§9, Tables 2–3, Figures 2–13 as text; technical report not read]
@@ -2165,7 +2165,7 @@ arxiv: 1207.5777
 doi: 10.1109/ICDE.2013.6544892
 record: crossref:10.1109/icde.2013.6544892; arxiv:1207.5777
 fulltext: https://arxiv.org/pdf/1207.5777
-local: /home/tux/graphlab/papers/r9-dynamic/2013-khurana-deltagraph.pdf sha256:78cd28056acbb62860c33a7df17b5c16bc71ec5abdff96dec2680fa8f06d5620
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2013-khurana-deltagraph.pdf sha256:78cd28056acbb62860c33a7df17b5c16bc71ec5abdff96dec2680fa8f06d5620
 code: none checked
 read: partial
 read_parts: [abstract, §1 (DeltaGraph and GraphPool overview), §3 data model (eventlists)]
@@ -2218,7 +2218,7 @@ venue: EDBT 2016 (arXiv 1509.08960)
 arxiv: 1509.08960
 record: arxiv:1509.08960
 fulltext: https://arxiv.org/pdf/1509.08960
-local: /home/tux/graphlab/papers/r9-dynamic/2016-khurana-hgs.pdf sha256:49f53e25b55cea4d36e0a4a80cdb172e2ddbf64f8de51a067e8f6c2368f74bea
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2016-khurana-hgs.pdf sha256:49f53e25b55cea4d36e0a4a80cdb172e2ddbf64f8de51a067e8f6c2368f74bea
 code: none checked
 read: partial
 read_parts: [abstract, §1, TGI overview (partitioned deltas, version chains)]
@@ -2261,7 +2261,7 @@ venue: FAST 2019; extended in ACM Transactions on Storage 15(4), 2019
 doi: 10.1145/3364180 (TOS version)
 record: crossref:10.1145/3364180
 fulltext: https://www.usenix.org/system/files/fast19-kumar.pdf
-local: /home/tux/graphlab/papers/dynamic/2019-kumar-graphone.pdf sha256:42785384c510181d9a9bbf75bc72cffcc114fc161195fb554be6584b6600c350
+local: $EVERYGRAPH_LIBRARY/dynamic/2019-kumar-graphone.pdf sha256:42785384c510181d9a9bbf75bc72cffcc114fc161195fb554be6584b6600c350
 code: https://github.com/the-data-lab/GraphOne [GPL-3.0, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1, §3 hybrid store, §4, §5.1 phases incl. 5.1.3 durability and 5.1.4 compaction, deletion paragraphs]
@@ -2320,7 +2320,7 @@ doi: 10.1007/s13278-018-0537-7
 arxiv: 1710.04073
 record: crossref:10.1007/s13278-018-0537-7; arxiv:1710.04073
 fulltext: https://arxiv.org/pdf/1710.04073
-local: /home/tux/graphlab/papers/r9-dynamic/2018-latapy-stream-graphs.pdf sha256:250ae1950cf76a734f0b38ef9afd6bc79dcd10498c1378b261b0204ac7b0631c
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2018-latapy-stream-graphs.pdf sha256:250ae1950cf76a734f0b38ef9afd6bc79dcd10498c1378b261b0204ac7b0631c
 code: none (the authors' group maintains the "Straph" library; not checked)
 read: partial
 read_parts: [abstract, §1, §2 notations, §3 stream graphs and link streams, contents of §4–§19 (headings), §19 Δ-analysis and instantaneous links (intro)]
@@ -2372,7 +2372,7 @@ venue: arXiv preprint 2607.00406 (cited as PVLDB 2026 in Semantic Scholar)
 arxiv: 2607.00406
 record: arxiv:2607.00406
 fulltext: https://arxiv.org/pdf/2607.00406
-local: /home/tux/graphlab/papers/r9-dynamic/2026-tva.pdf sha256:ba4a48296954dd4bd342a5892565b844c3c3feca94f2c5663d682c2b37b9e1c2
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2026-tva.pdf sha256:ba4a48296954dd4bd342a5892565b844c3c3feca94f2c5663d682c2b37b9e1c2
 code: none checked
 read: partial
 read_parts: [abstract, §1 challenges and contributions, §2 query model (snapshot queries by validity interval), storage overview, §6 setup line and summary numbers]
@@ -2419,7 +2419,7 @@ venue: arXiv preprint
 arxiv: 2601.08554
 record: arxiv:2601.08554
 fulltext: https://arxiv.org/abs/2601.08554
-local: /home/tux/graphlab/papers/dynamic/2026-lin-maintaining-leiden.pdf sha256:d01978b44bc018c874dba7e2db93701e88c09076b69b81cd62a61abc67873e95
+local: $EVERYGRAPH_LIBRARY/dynamic/2026-lin-maintaining-leiden.pdf sha256:d01978b44bc018c874dba7e2db93701e88c09076b69b81cd62a61abc67873e95
 code: none checked
 read: partial
 read_parts: [abstract, §I, method overview (incremental movement, incremental refinement, incremental aggregation with per-level connected components), experiment setup line, production case studies (Fig. 23–24 text)]
@@ -2469,7 +2469,7 @@ arxiv: 2106.03824
 doi: 10.1145/3490148.3538569
 record: crossref:10.1145/3490148.3538569; arxiv:2106.03824
 fulltext: https://arxiv.org/abs/2106.03824
-local: /home/tux/graphlab/papers/dynamic/2022-liu-batch-dynamic-kcore.pdf sha256:71cc7e87b6f0e3230aa8e672f472b116be07c2cdf5efec8dc3c669aee6e42b2c
+local: $EVERYGRAPH_LIBRARY/dynamic/2022-liu-batch-dynamic-kcore.pdf sha256:71cc7e87b6f0e3230aa8e672f472b116be07c2cdf5efec8dc3c669aee6e42b2c
 code: in GBBS (not cloned)
 read: partial
 read_parts: [abstract, §1 contributions and results summary, §4 level data structure (overview), deterministic-version paragraphs]
@@ -2516,7 +2516,7 @@ venue: SC 2023, pp. 1–13 (the PDF's own title reads "An SSD-Based Analytics Sy
 doi: 10.1145/3581784.3607070
 record: crossref:10.1145/3581784.3607070
 fulltext: owner download 2026-11-30 (ACM DL)
-local: /home/tux/graphlab/papers/r9-dynamic/2023-liu-mbfgraph.pdf sha256:38459365f5420c0551469f1e093d2cc4f18b8d1cd61ad1aded25f2f597014969
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2023-liu-mbfgraph.pdf sha256:38459365f5420c0551469f1e093d2cc4f18b8d1cd61ad1aded25f2f597014969
 code: not checked
 read: partial
 read_parts: [§1–§4, §5 overview (MBF-query, MBF-construct, MBF-sort), §6.1 setup, §6.3 static and evolving results, FPR analysis]
@@ -2571,7 +2571,7 @@ venue: ICDE 2015, pp. 363–374
 doi: 10.1109/ICDE.2015.7113298
 record: crossref:10.1109/icde.2015.7113298; s2:c96bc5bc307d802f8dc6d1abb2ded9f2fc60109c
 fulltext: owner download 2026-11-30 (Harvard DASH open-access copy, http://nrs.harvard.edu/urn-3:HUL.InstRepos:22713050)
-local: /home/tux/graphlab/papers/r9-dynamic/2015-macko-llama.pdf sha256:5495d17ca4e715d05967f71408b72346341db75e088807494614db076ed22898; code at /home/tux/graphlab/scratch/competitors/llama
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2015-macko-llama.pdf sha256:5495d17ca4e715d05967f71408b72346341db75e088807494614db076ed22898; code at $EVERYGRAPH_SCRATCH/competitors/llama
 code: https://github.com/goatdb/llama @ cbc97393442d810d68cf9f92f238d9424586b45d (BSD-style, Harvard College and Oracle Labs, 2014)
 read: full
 read_parts: [paper §I–§VII, Tables I–III, Figs. 1–8; code read earlier: README.txt, ll_mlcsr_helpers.h, ll_mlcsr_sp.h, ll_mlcsr_graph.h]
@@ -2662,7 +2662,7 @@ venue: EuroSys 2019
 doi: 10.1145/3302424.3303974
 record: crossref:10.1145/3302424.3303974
 fulltext: https://www.cs.sfu.ca/~keval/contents/papers/graphbolt-eurosys19.pdf (author page)
-local: /home/tux/graphlab/papers/r9-dynamic/2019-mariappan-graphbolt.pdf sha256:6914edd93f2d5ef9610e021aa5301f6abb364bb4f71de42e2afc65f45aa8f955
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2019-mariappan-graphbolt.pdf sha256:6914edd93f2d5ef9610e021aa5301f6abb364bb4f71de42e2afc65f45aa8f955
 code: https://github.com/pdclab/graphbolt [MIT, checked through the GitHub API] (not cloned)
 read: full
 read_parts: [§1–§4 incl. Theorem 4.1 statement, Algorithms 1–2, §5.1 setup, §5.2 Table 5 text]
@@ -2737,7 +2737,7 @@ venue: EuroSys 2021
 doi: 10.1145/3447786.3456230
 record: crossref:10.1145/3447786.3456230
 fulltext: https://www.cs.sfu.ca/~keval/contents/papers/dzig-eurosys21.pdf (author page)
-local: /home/tux/graphlab/papers/r9-dynamic/2021-mariappan-dzig.pdf sha256:aa83a37e276a3b3bb564dd6cf3280794175821dd44d5f0c8d6232e22fbe5804c
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2021-mariappan-dzig.pdf sha256:aa83a37e276a3b3bb564dd6cf3280794175821dd44d5f0c8d6232e22fbe5804c
 code: none checked
 read: partial
 read_parts: [abstract, §1 contributions, §2 problem, §4 DelZero definition and correctness paragraph, §5 dependency tracking]
@@ -2786,7 +2786,7 @@ venue: IEEE PacificVis 2011 (journal version in IEEE TVCG 2012)
 doi: 10.1109/PACIFICVIS.2011.5742385
 record: crossref:10.1109/pacificvis.2011.5742385 (TVCG 2012 version: 10.1109/tvcg.2011.288)
 fulltext: http://www2.cs.arizona.edu/~kobourov/pacvis11.pdf
-local: /home/tux/graphlab/papers/dynamic/2011-mashima-dynamic-data-maps.pdf sha256:860327d019669c1ddf384f044fee8ec66887dba45a3d41962f82180ccc10c1ba
+local: $EVERYGRAPH_LIBRARY/dynamic/2011-mashima-dynamic-data-maps.pdf sha256:860327d019669c1ddf384f044fee8ec66887dba45a3d41962f82180ccc10c1ba
 code: none
 read: partial
 read_parts: [§1, §3 pipeline (canonical map, base map, daily frames; Fig. 1), §4 heat map and staged transitions]
@@ -2832,7 +2832,7 @@ year: 2013
 venue: CIDR 2013
 record: cidrdb:cidr2013/Papers/CIDR13_Paper111 (no DOI; S2 citegraph row "Differential Dataflow", 2013)
 fulltext: https://www.cidrdb.org/cidr2013/Papers/CIDR13_Paper111.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2013-mcsherry-differential.pdf sha256:611ac8e9cf0eb8a1c83a28e7e9c0d4b26de2a50f10446da205cb8b49ada92055
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2013-mcsherry-differential.pdf sha256:611ac8e9cf0eb8a1c83a28e7e9c0d4b26de2a50f10446da205cb8b49ada92055
 code: https://github.com/TimelyDataflow/differential-dataflow (Rust, MIT; not cloned)
 read: partial
 read_parts: [abstract, §1, §2 differential computation (versions as a partial order, difference traces), Fig. 1 discussion (connected components on Twitter)]
@@ -2887,7 +2887,7 @@ venue: STOC 2001
 doi: 10.1145/380752.380844
 record: crossref:10.1145/380752.380844 (via Crossref search, pass 2)
 fulltext: https://www.wisdom.weizmann.ac.il/~naor/PAPERS/history.pdf (author page, full version of 9 August 2001)
-local: /home/tux/graphlab/papers/r9-dynamic/2001-naor-antipersistence.pdf sha256:3eb7bd3447f6a54c8a47c90fe473d38faa87adf606640698db925aee901d863c
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2001-naor-antipersistence.pdf sha256:3eb7bd3447f6a54c8a47c90fe473d38faa87adf606640698db925aee901d863c
 code: none
 read: partial
 read_parts: [abstract, §1, §2 definitions (weak and strong history independence), canonical representations discussion]
@@ -2939,7 +2939,7 @@ venue: SIGMOD 2021
 doi: 10.1145/3448016.3457313
 record: crossref:10.1145/3448016.3457313
 fulltext: https://users.cs.utah.edu/~pandey/courses/cs6968/spring23/papers/terrace.pdf (course mirror of the authors' paper)
-local: /home/tux/graphlab/papers/dynamic/2021-pandey-terrace.pdf sha256:c2a16d3f263a098627fa6e36fac99fc6e55cbad4e5b17322ebb76722efb372b0
+local: $EVERYGRAPH_LIBRARY/dynamic/2021-pandey-terrace.pdf sha256:c2a16d3f263a098627fa6e36fac99fc6e55cbad4e5b17322ebb76722efb372b0
 code: https://github.com/PASSIONLab/terrace [BSD-3-Clause, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1, §2 design (inline, shared PMA, per-vertex B-trees by degree), §3 PMA and B-tree background]
@@ -2983,7 +2983,7 @@ venue: EuroSys 2024
 doi: 10.1145/3627703.3650076
 record: crossref:10.1145/3627703.3650076
 fulltext: https://theqihao.github.io/files/LSGraph.pdf (author page)
-local: /home/tux/graphlab/papers/dynamic/2024-qi-lsgraph.pdf sha256:61c114984a6826420f7ba1c6ed94e0c089efb28445b44f54d5de9dcbf8777fb9
+local: $EVERYGRAPH_LIBRARY/dynamic/2024-qi-lsgraph.pdf sha256:61c114984a6826420f7ba1c6ed94e0c089efb28445b44f54d5de9dcbf8777fb9
 code: none checked
 read: partial
 read_parts: [abstract, §1 contributions, §3 representation (gapped arrays, redundant indexed array RIA), §6 summary of results]
@@ -3028,7 +3028,7 @@ venue: arXiv preprint 2111.13499
 arxiv: 2111.13499
 record: arxiv:2111.13499
 fulltext: https://arxiv.org/pdf/2111.13499
-local: /home/tux/graphlab/papers/r9-dynamic/2021-bitemporal-property-graphs.pdf sha256:9845df72bc464680fdf6175bbd3538bfc58e7116008265c92360cfba69bc1070
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2021-bitemporal-property-graphs.pdf sha256:9845df72bc464680fdf6175bbd3538bfc58e7116008265c92360cfba69bc1070
 code: none checked (Gradoop TPGM is the earlier open implementation)
 read: partial
 read_parts: [abstract, §1, §2 TPGM+ model and integrity constraints]
@@ -3081,7 +3081,7 @@ doi: 10.1145/3448016.3452837
 arxiv: 2004.05297
 record: crossref:10.1145/3448016.3452837; arxiv:2004.05297
 fulltext: https://arxiv.org/abs/2004.05297
-local: /home/tux/graphlab/papers/dynamic/2021-sahu-graphsurge.pdf sha256:e3e1d96620cfe7d6d45d3cfd37ed5e83319c19dd0745fb84eb947d39a054198b
+local: $EVERYGRAPH_LIBRARY/dynamic/2021-sahu-graphsurge.pdf sha256:e3e1d96620cfe7d6d45d3cfd37ed5e83319c19dd0745fb84eb947d39a054198b
 code: https://github.com/dsg-uwaterloo/graphsurge [Apache-2.0, checked through the GitHub API] (not cloned)
 read: full
 read_parts: [all sections §1–§8, Tables 1–4, Figures 7–10 as text]
@@ -3162,7 +3162,7 @@ venue: arXiv preprint
 arxiv: 2405.11658
 record: arxiv:2405.11658
 fulltext: https://arxiv.org/abs/2405.11658
-local: /home/tux/graphlab/papers/dynamic/2024-sahu-df-leiden.pdf sha256:6fd1795776f3bad61d6d20354eeddfa9e1592c6a89fabfcf6ca1b029da961c60
+local: $EVERYGRAPH_LIBRARY/dynamic/2024-sahu-df-leiden.pdf sha256:6fd1795776f3bad61d6d20354eeddfa9e1592c6a89fabfcf6ca1b029da961c60
 code: https://github.com/puzzlef (author's repositories; not cloned)
 read: partial
 read_parts: [abstract, §4 method (changedCommunities, affected-vertex marking), §5.1 setup, §5.2 results text and Fig. 9 caption]
@@ -3213,7 +3213,7 @@ venue: arXiv preprint 2401.03256 ("Real-Time PageRank on Dynamic Graphs", HPDC 2
 arxiv: 2401.03256
 record: arxiv:2401.03256
 fulltext: https://arxiv.org/abs/2401.03256
-local: /home/tux/graphlab/papers/dynamic/2024-sahu-df-pagerank.pdf sha256:68b9c6c98aea5a4a92c22d1066227bba1d3117ee616ce4d508d2657e17d5cb22
+local: $EVERYGRAPH_LIBRARY/dynamic/2024-sahu-df-pagerank.pdf sha256:68b9c6c98aea5a4a92c22d1066227bba1d3117ee616ce4d508d2657e17d5cb22
 code: https://github.com/puzzlef (not cloned)
 read: partial
 read_parts: [abstract, §4.1 Dynamic Frontier approach and example (Fig. 1), §5 frontier tolerance study (Fig. 3), synchronous vs asynchronous (Fig. 2)]
@@ -3266,7 +3266,7 @@ venue: arXiv preprint
 arxiv: 2410.15451
 record: arxiv:2410.15451
 fulltext: https://arxiv.org/abs/2410.15451
-local: /home/tux/graphlab/papers/dynamic/2024-sahu-heuristic-dynamic-leiden.pdf sha256:7c70340a5ac491e1b4b65ee59d3ff5561d6960de26a08e67a1e539815adf93c0
+local: $EVERYGRAPH_LIBRARY/dynamic/2024-sahu-heuristic-dynamic-leiden.pdf sha256:7c70340a5ac491e1b4b65ee59d3ff5561d6960de26a08e67a1e539815adf93c0
 code: none checked
 read: partial
 read_parts: [abstract, §4 refinement threshold and id tracking, §5 results text incl. membership-match paragraph]
@@ -3322,7 +3322,7 @@ venue: HPDC 2023, pp. 239–251
 doi: 10.1145/3588195.3593004
 record: crossref:10.1145/3588195.3593004
 fulltext: owner download 2026-11-30 (ACM DL)
-local: /home/tux/graphlab/papers/r9-dynamic/2023-sallinen-realtime-pagerank.pdf sha256:1f08ef509fc38199341dae372201a491211bac0fcdc05ff4a1cb4c57cc984ad9
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2023-sallinen-realtime-pagerank.pdf sha256:1f08ef509fc38199341dae372201a491211bac0fcdc05ff4a1cb4c57cc984ad9
 code: https://github.com/ScottSallinen/lollipop (Go; not read; licence not checked)
 read: full
 read_parts: [§1–§8, Algs. 1–3, Tables 1–5, Figs. 1–6]
@@ -3398,7 +3398,7 @@ venue: PVLDB 6(6) 2013
 doi: 10.14778/2536336.2536344
 record: crossref:10.14778/2536336.2536344
 fulltext: https://www.vldb.org/pvldb/vol6/p433-sariyuce.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2013-sariyuce-streaming-kcore.pdf sha256:cdb8e7886d0ff3f664c7e99131fb7466f774a34ea78441ec51efdc891888354f
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2013-sariyuce-streaming-kcore.pdf sha256:cdb8e7886d0ff3f664c7e99131fb7466f774a34ea78441ec51efdc891888354f
 code: none
 read: partial
 read_parts: [abstract, §1, §3 theorems (K changes by at most 1 per inserted or removed edge), §4 subcore and purecore algorithms (Algorithms 3–4)]
@@ -3448,7 +3448,7 @@ doi: 10.14778/3476249.3476274
 arxiv: 2202.04522
 record: crossref:10.14778/3476249.3476274 (via Crossref search, pass 2); unpaywall → arXiv 2202.04522
 fulltext: https://arxiv.org/pdf/2202.04522
-local: /home/tux/graphlab/papers/r9-dynamic/2021-sarkar-lsm-compaction.pdf sha256:c50a19f5f4b45bc1fb6a4118d5c31c4e13f67a9d343c412b6cf1a0cd844bd4e6
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2021-sarkar-lsm-compaction.pdf sha256:c50a19f5f4b45bc1fb6a4118d5c31c4e13f67a9d343c412b6cf1a0cd844bd4e6
 code: none checked
 read: partial
 read_parts: [abstract, §1 incl. key takeaways A–C, §2 background (leveling, tiering, hybrid; full vs partial compaction, Fig. 2)]
@@ -3497,7 +3497,7 @@ venue: Proc. ACM Manag. Data 2(1) (SIGMOD 2024), Article 27
 doi: 10.1145/3639282
 record: crossref:10.1145/3639282
 fulltext: owner download 2026-11-30 (ACM DL)
-local: /home/tux/graphlab/papers/r9-dynamic/2024-shi-spruce.pdf sha256:ec2ca0c10adf6f142f884cd6bcfb5547072fedfe47b891ae2a84a0223050ba6c
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2024-shi-spruce.pdf sha256:ec2ca0c10adf6f142f884cd6bcfb5547072fedfe47b891ae2a84a0223050ba6c
 code: not checked
 read: partial
 read_parts: [§1–§3, §4 overview, §6 (setup, Table 2, insertion and deletion throughput, memory, Table 3 analytics, scalability); §4–§5 algorithm details skimmed]
@@ -3554,7 +3554,7 @@ venue: IEEE TVCG 24(1) (InfoVis 2017)
 doi: 10.1109/TVCG.2017.2745140
 record: crossref:10.1109/tvcg.2017.2745140
 fulltext: https://pure.tue.nl/ws/files/90606317/StableTreemapCorrected.pdf
-local: /home/tux/graphlab/papers/dynamic/2018-sondag-stable-treemaps-local-moves.pdf sha256:86d01eb870e15625fd77b1aa3a662dcaa56d46c4f06c99786446ed2ce5c07bda
+local: $EVERYGRAPH_LIBRARY/dynamic/2018-sondag-stable-treemaps-local-moves.pdf sha256:86d01eb870e15625fd77b1aa3a662dcaa56d46c4f06c99786446ed2ce5c07bda
 code: none checked
 read: partial
 read_parts: [abstract, §1, §3 layouts and local moves, §4 algorithm incl. the aspect-ratio threshold c = 4, stability measure (relative positions)]
@@ -3600,7 +3600,7 @@ doi: 10.21105/joss.05940
 arxiv: 2306.16309
 record: crossref:10.21105/joss.05940; arxiv:2306.16309
 fulltext: https://arxiv.org/abs/2306.16309
-local: /home/tux/graphlab/papers/dynamic/2023-steer-raphtory.pdf sha256:60cc49bb17aaf9268be5eaf91da7b19ecfec51c209d61a8222b3a45b393e2238
+local: $EVERYGRAPH_LIBRARY/dynamic/2023-steer-raphtory.pdf sha256:60cc49bb17aaf9268be5eaf91da7b19ecfec51c209d61a8222b3a45b393e2238
 code: https://github.com/Pometry/Raphtory @ 8f19cb62447916c2dde628b7befc6ecab918ec93 (GPL-3.0)
 read: full (short paper) + code
 read_parts: [whole paper; raphtory-api/src/core/storage/timeindex.rs (EventTime); raphtory/src/db/api/view/internal/time_semantics/ (module list, persistent_semantics.rs functions and doc comments)]
@@ -3668,7 +3668,7 @@ doi: 10.1145/3709720
 arxiv: 2502.10959
 record: crossref:10.1145/3709720; arxiv:2502.10959
 fulltext: https://arxiv.org/abs/2502.10959
-local: /home/tux/graphlab/papers/dynamic/2025-su-revisiting-dgs.pdf sha256:7eb807b94f4d683732cd46d8cebbd71fda1818f4f3576185f2393a5c7a4feeb4
+local: $EVERYGRAPH_LIBRARY/dynamic/2025-su-revisiting-dgs.pdf sha256:7eb807b94f4d683732cd46d8cebbd71fda1818f4f3576185f2393a5c7a4feeb4
 code: https://github.com/SJTU-Liquid/DynamicGraphStorage [MIT, checked through the GitHub API] (not cloned in this pass)
 read: partial
 read_parts: [abstract, §1, §5.1, §5.2, §6.1 Tables 5–6 and summary, §6.3, §6.4 Table 9]
@@ -3736,7 +3736,7 @@ doi: 10.1145/3514221.3526146
 arxiv: 2203.14927
 record: s2 citegraph row (DOI 10.1145/3514221.3526146; arXiv 2203.14927)
 fulltext: https://arxiv.org/pdf/2203.14927
-local: /home/tux/graphlab/papers/r9-dynamic/2022-tench-graphzeppelin.pdf sha256:3c03269aef5f492c18374653dbad15f13a5c905f4d6084d68a6e242401aef871
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2022-tench-graphzeppelin.pdf sha256:3c03269aef5f492c18374653dbad15f13a5c905f4d6084d68a6e242401aef871
 code: https://github.com/GraphStreamingProject/GraphZeppelin [no licence file, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1 motivation (Fig. 1, 16 GB), contributions, §2 CubeSketch overview, failure-probability paragraphs]
@@ -3787,7 +3787,7 @@ venue: PVLDB 10(8) 2017, pp. 877–888
 doi: 10.14778/3090163.3090166
 record: crossref:10.14778/3090163.3090166
 fulltext: https://vldb.org/pvldb/vol10/p877-then.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2017-then-multisnapshot.pdf sha256:dd97a55e662494fbdad91fe9aeaa5368fd22bed5c8dcf5caa210bb03b7924e31
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2017-then-multisnapshot.pdf sha256:dd97a55e662494fbdad91fe9aeaa5368fd22bed5c8dcf5caa210bb03b7924e31
 code: rule system "available for download" (§1; not checked)
 read: partial
 read_parts: [abstract, §1 incl. contributions, §3 SAMS overview, §4 transformation rules (overview), §5 bitset data structures, §6 setup line and headline result]
@@ -3842,7 +3842,7 @@ venue: arXiv preprint 2401.02563
 arxiv: 2401.02563
 record: arxiv:2401.02563
 fulltext: https://arxiv.org/pdf/2401.02563
-local: /home/tux/graphlab/papers/r9-dynamic/2024-kairos.pdf sha256:1395e931f9b50dcec91f94fbd0ba0a428dde3571ac0e96143366c7c349ef9854
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2024-kairos.pdf sha256:1395e931f9b50dcec91f94fbd0ba0a428dde3571ac0e96143366c7c349ef9854
 code: none checked
 read: partial
 read_parts: [abstract, §1, §2 temporal model (Allen's interval relations, temporal paths), §3 architecture, §3.1 TGER index, §3.2 selective indexing (overview)]
@@ -3896,7 +3896,7 @@ year: 2021
 venue: USENIX ATC 2021
 record: usenix:atc21/presentation/vaziri (no DOI; USENIX open proceedings)
 fulltext: https://www.usenix.org/system/files/atc21-vaziri.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2021-vaziri-memory-footprint.pdf sha256:89da817e37a3acf9c1c918c8260f6fecef43a86fed3e05430e34b77b6b942da1
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2021-vaziri-memory-footprint.pdf sha256:89da817e37a3acf9c1c918c8260f6fecef43a86fed3e05430e34b77b6b942da1
 code: built in GraphBolt (§1); not cloned
 read: partial
 read_parts: [abstract, §1 incl. Fig. 1 discussion, §2 selective and minimal stateful models (overview), result summary in §1]
@@ -3954,7 +3954,7 @@ arxiv: 1906.06014
 doi: 10.1111/cgf.13989
 record: crossref:10.1111/cgf.13989; arxiv:1906.06014
 fulltext: https://arxiv.org/abs/1906.06014
-local: /home/tux/graphlab/papers/dynamic/2020-vernier-time-dependent-treemaps.pdf sha256:a51ae9882dbea34bc6baa38d1df13ccef39d3b8968c5d448ff571e3903b33b76
+local: $EVERYGRAPH_LIBRARY/dynamic/2020-vernier-time-dependent-treemaps.pdf sha256:a51ae9882dbea34bc6baa38d1df13ccef39d3b8968c5d448ff571e3903b33b76
 code: none checked
 read: partial
 read_parts: [abstract, §1 contributions (14 algorithms), §3 metrics, state-aware vs stateless discussion]
@@ -3999,7 +3999,7 @@ venue: ASPLOS 2017
 doi: 10.1145/3037697.3037748 (proceedings); Crossref lists the SIGPLAN Notices copy as 10.1145/3093336.3037748
 record: crossref:10.1145/3093336.3037748
 fulltext: https://www.cs.sfu.ca/~keval/contents/papers/kickstarter-asplos17.pdf (author page)
-local: /home/tux/graphlab/papers/r9-dynamic/2017-vora-kickstarter.pdf sha256:d34a5de58d1f161c64641ccbba5d62c6a091f1d456065e74f0441831bcd2e5df
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2017-vora-kickstarter.pdf sha256:d34a5de58d1f161c64641ccbba5d62c6a091f1d456065e74f0441831bcd2e5df
 code: none found in this pass
 read: full
 read_parts: [all sections §1–§6, Tables 1–7, Figures 8–12 as text]
@@ -4082,7 +4082,7 @@ venue: Proc. ACM Manag. Data 4(3) (SIGMOD 2026), Article 148
 doi: 10.1145/3802025
 record: crossref:10.1145/3802025
 fulltext: owner download 2026-11-30 (ACM DL; the paper is CC BY-NC-ND 4.0)
-local: /home/tux/graphlab/papers/r9-dynamic/2026-wang-bwgraph.pdf sha256:357eac1637315f72361d71cb609190f0933d1ee535cd3023ab3e3208bb196ea1
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2026-wang-bwgraph.pdf sha256:357eac1637315f72361d71cb609190f0933d1ee535cd3023ab3e3208bb196ea1
 code: https://github.com/yaoyaowong/Bw-Graph (not read; licence not checked)
 read: partial
 read_parts: [§1–§3, §4.2 (weight-constrained partitioning, Alg. 1), §7 (all experiments, Tables 2–3, Figs. 9–17), §8; §4.3–§6 (index, SMOs, MVCC) skimmed]
@@ -4151,7 +4151,7 @@ arxiv: 2305.05055
 doi: 10.1145/3627535.3638492
 record: crossref:10.1145/3627535.3638492; arxiv:2305.05055
 fulltext: https://arxiv.org/pdf/2305.05055
-local: /home/tux/graphlab/papers/r9-dynamic/2023-wheatman-cpma.pdf sha256:273f37b7ead06ea081bd22a3a6d80dcd40716eacf9adbdd8f4563499a44c5990
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2023-wheatman-cpma.pdf sha256:273f37b7ead06ea081bd22a3a6d80dcd40716eacf9adbdd8f4563499a44c5990
 code: F-Graph (not cloned)
 read: partial
 read_parts: [abstract, §1 incl. F-Graph summary, PMA background]
@@ -4197,7 +4197,7 @@ venue: PVLDB 17(9) 2024, pp. 2307–2320
 doi: 10.14778/3665844.3665859
 record: crossref:10.14778/3665844.3665859
 fulltext: https://www.vldb.org/pvldb/vol17/p2307-wheatman.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2024-wheatman-byo.pdf sha256:3aa84f738d7734f140a918c15230e88112eba33af543f1c4bf982114066f7015
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2024-wheatman-byo.pdf sha256:3aa84f738d7734f140a918c15230e88112eba33af543f1c4bf982114066f7015
 code: BYO on top of GBBS (not cloned)
 read: full
 read_parts: [all sections §1–§7, Tables 1–6, figure captions]
@@ -4281,7 +4281,7 @@ venue: PVLDB 7(9) 2014
 doi: 10.14778/2732939.2732945
 record: crossref:10.14778/2732939.2732945
 fulltext: https://www.vldb.org/pvldb/vol7/p721-wu.pdf
-local: /home/tux/graphlab/papers/r9-dynamic/2014-wu-temporal-paths.pdf sha256:5d66b18410fa21f797a7635f0fcec80f18cd0275b734ffa4ff4fe5bac8ccb54c
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2014-wu-temporal-paths.pdf sha256:5d66b18410fa21f797a7635f0fcec80f18cd0275b734ffa4ff4fe5bac8ccb54c
 code: none found
 read: partial
 read_parts: [abstract, §1, §2 temporal graph model, §3 definitions and Lemmas 1–4, §4.1 edge stream, §4.2 Algorithm 1 and its bounds]
@@ -4341,7 +4341,7 @@ venue: Proc. ACM Manag. Data (per Semantic Scholar); arXiv 2601.01444
 arxiv: 2601.01444
 record: arxiv:2601.01444
 fulltext: https://arxiv.org/abs/2601.01444
-local: /home/tux/graphlab/papers/dynamic/2026-radixgraph.pdf sha256:f147ade8e9520b5edab23cc8a2b52c17026518ec0393b53658fe7b0aeb109092
+local: $EVERYGRAPH_LIBRARY/dynamic/2026-radixgraph.pdf sha256:f147ade8e9520b5edab23cc8a2b52c17026518ec0393b53658fe7b0aeb109092
 code: https://github.com/ForwardStar/RadixGraph [Apache-2.0, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1 design summary (SORT vertex index, snapshot-log edge storage), §3 snapshot-log compaction bound]
@@ -4387,7 +4387,7 @@ venue: Visual Informatics 2(4), 2018 (arXiv 1809.00270)
 arxiv: 1809.00270
 record: arxiv:1809.00270
 fulltext: https://arxiv.org/abs/1809.00270
-local: /home/tux/graphlab/papers/dynamic/2018-yoghourdjian-limits-complexity.pdf sha256:eab6010caaf6f4fa994a3eaf55db39be66e2e5d004bb4cc6f448a67c03ba0964
+local: $EVERYGRAPH_LIBRARY/dynamic/2018-yoghourdjian-limits-complexity.pdf sha256:eab6010caaf6f4fa994a3eaf55db39be66e2e5d004bb4cc6f448a67c03ba0964
 code: none
 read: partial
 read_parts: [abstract, §3 method (152 studies), §4 graph sizes in evaluations]
@@ -4428,7 +4428,7 @@ doi: 10.1109/ICDE55515.2023.00212
 arxiv: 2304.07458
 record: s2 citegraph row (DOI 10.1109/ICDE55515.2023.00212); arxiv:2304.07458
 fulltext: https://arxiv.org/pdf/2304.07458
-local: /home/tux/graphlab/papers/r9-dynamic/2023-layph.pdf sha256:23e71cd1c475c4fdcbc52171d1575839258a2edc5a7f5b46b5ac91eb58ff9bd3
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2023-layph.pdf sha256:23e71cd1c475c4fdcbc52171d1575839258a2edc5a7f5b46b5ac91eb58ff9bd3
 code: none checked
 read: partial
 read_parts: [§1 introduction incl. the two-layer idea and headline result]
@@ -4473,7 +4473,7 @@ doi: 10.1145/3698818
 arxiv: 2411.06392
 record: crossref:10.1145/3698818; s2 search/match (2026-11-30)
 fulltext: https://arxiv.org/abs/2411.06392
-local: /home/tux/graphlab/papers/dynamic/2024-yu-lsmgraph.pdf sha256:31244be9caf373de6ecea2623d4813a47c6566f6584ef437ce266cc09828f9be
+local: $EVERYGRAPH_LIBRARY/dynamic/2024-yu-lsmgraph.pdf sha256:31244be9caf373de6ecea2623d4813a47c6566f6584ef437ce266cc09828f9be
 code: not checked in this pass
 read: full
 read_parts: [all sections §1–§7 and acknowledgments; figures as text; references skimmed for leads]
@@ -4588,7 +4588,7 @@ venue: IEEE Transactions on Network Science and Engineering 8(2), 2021
 doi: 10.1109/TNSE.2021.3067665
 record: crossref:10.1109/tnse.2021.3067665
 fulltext: https://par.nsf.gov/servlets/purl/10223359
-local: /home/tux/graphlab/papers/dynamic/2021-zarayeneh-delta-screening.pdf sha256:99f71a123047eeb99b374e97bab88d67892344616b0753e68b32cd706e465e72
+local: $EVERYGRAPH_LIBRARY/dynamic/2021-zarayeneh-delta-screening.pdf sha256:99f71a123047eeb99b374e97bab88d67892344616b0753e68b32cd706e465e72
 code: none checked
 read: partial
 read_parts: [abstract, method (screening of affected vertices for Louvain and SLM), results Table rows with Q values, order-of-processing paragraph]
@@ -4634,7 +4634,7 @@ venue: PVLDB 17(10) 2024 (extended version on arXiv)
 arxiv: 2406.06754
 record: arxiv:2406.06754 (PVLDB DOI not confirmed)
 fulltext: https://arxiv.org/pdf/2406.06754
-local: /home/tux/graphlab/papers/r9-dynamic/2024-sliding-window-connectivity.pdf sha256:198866d9a34f67b65ad535374aa1c1d72a342aa8f625f27906cea01feda105be
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2024-sliding-window-connectivity.pdf sha256:198866d9a34f67b65ad535374aa1c1d72a342aa8f625f27906cea01feda105be
 code: artifact named in the paper (not checked)
 read: partial
 read_parts: [abstract, §1, §2 BIC model (chunks, forward and backward buffers, Fig. 2), §3 challenges C1–C2]
@@ -4689,7 +4689,7 @@ venue: IEEE TKDE 38(5):2488–2507, May 2026
 doi: 10.1109/TKDE.2026.3667713
 record: crossref:10.1109/tkde.2026.3667713
 fulltext: owner download 2026-11-30 (IEEE Xplore, institutional access)
-local: /home/tux/graphlab/papers/r9-dynamic/2026-zhang-dynsurvey-tkde.pdf sha256:3f49f8ea05e1efcf1ca29f3b5fea71341bce95cda54b892ca14504e6639b2908
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2026-zhang-dynsurvey-tkde.pdf sha256:3f49f8ea05e1efcf1ca29f3b5fea71341bce95cda54b892ca14504e6639b2908
 code: https://github.com/yzhang610/DynGraphSurvey (reading list; not read)
 read: full
 read_parts: [§I–§VII, Tables I–III, Figs. 1–7; § IV-B (graph databases) read for the names it lists only]
@@ -4753,7 +4753,7 @@ doi: 10.14778/3384345.3384351
 arxiv: 1910.05773
 record: crossref:10.14778/3384345.3384351
 fulltext: https://arxiv.org/abs/1910.05773
-local: /home/tux/graphlab/papers/dynamic/2020-zhu-livegraph.pdf sha256:c345f84bba3c82d059510065438726171b87534731ffbf70dfdd091dbcf63b67
+local: $EVERYGRAPH_LIBRARY/dynamic/2020-zhu-livegraph.pdf sha256:c345f84bba3c82d059510065438726171b87534731ffbf70dfdd091dbcf63b67
 code: https://github.com/thu-pacman/LiveGraph [Apache-2.0, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1, Transactional Edge Log design overview]
@@ -4800,7 +4800,7 @@ arxiv: 1709.08350
 doi: 10.1109/tkde.2019.2951419
 record: crossref:10.1109/tkde.2019.2951419; arxiv:1709.08350
 fulltext: https://arxiv.org/pdf/1709.08350
-local: /home/tux/graphlab/papers/r9-dynamic/2019-zhuang-dynamo.pdf sha256:660102f60cfb176ba35d33cd44be9a5d0c4e44006555899babdc87b2cd598634
+local: $EVERYGRAPH_LIBRARY/r9-dynamic/2019-zhuang-dynamo.pdf sha256:660102f60cfb176ba35d33cd44be9a5d0c4e44006555899babdc87b2cd598634
 code: https://github.com/nogrady/dynamo [MIT, checked through the GitHub API] (not cloned)
 read: partial
 read_parts: [abstract, §1, method overview (incremental modularity gain per change type)]

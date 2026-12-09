@@ -16,7 +16,7 @@ csveee's 186 / 40 GB/s: all as quoted). Nothing was built or measured; every fig
 paper's, on the paper's machine, and **not comparable with ours as is**. Where a line says
 "estimate" it is an extrapolation by us, not a measurement.
 
-PDFs: `/home/tux/graphlab/papers/ingest-query/` (text in `txt/`).
+PDFs: `$EVERYGRAPH_LIBRARY/ingest-query/` (text in `txt/`).
 
 ---
 

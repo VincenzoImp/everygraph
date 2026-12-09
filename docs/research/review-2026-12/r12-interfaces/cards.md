@@ -14,7 +14,7 @@ venue: Algorithms for Big Data, LNCS 13201 (Springer), 3-20
 doi: 10.1007/978-3-031-21534-6_1
 arxiv: 2209.13355
 fulltext: https://arxiv.org/pdf/2209.13355
-local: /home/tux/graphlab/papers/r12-interfaces/2022-angriman-networkit.pdf sha256:beeb86d33a9e289cb3ef3154c25837d45b2d1a6b8665730b60dd50d057bc0d28
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2022-angriman-networkit.pdf sha256:beeb86d33a9e289cb3ef3154c25837d45b2d1a6b8665730b60dd50d057bc0d28
 read: partial
 read_parts: [§1, §2.1-2.2, §6, §7]
 retrieved: 2026-11-30
@@ -62,7 +62,7 @@ year: 2023
 venue: arXiv preprint (cs.SI)
 arxiv: 2311.10260
 fulltext: https://arxiv.org/pdf/2311.10260
-local: /home/tux/graphlab/papers/r12-interfaces/2023-antonov-igraph.pdf sha256:34eb776d04284a47db2362be45b189cc828eeb7b44b87f2fda0230751b4c9db8
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2023-antonov-igraph.pdf sha256:34eb776d04284a47db2362be45b189cc828eeb7b44b87f2fda0230751b4c9db8
 code: https://github.com/igraph/python-igraph @ b2abfefeaa9a5eb1aeb9205ba76834f6ddd9151d (GPL-2.0); src/_igraph/igraphmodule.c:145-163, 1200-1202
 read: full
 read_parts: [all text, Fig. 1-3; code: interrupt and progress hooks, grep of Py_BEGIN_ALLOW_THREADS]
@@ -123,7 +123,7 @@ venue: specification (Arrow documentation) and software
 fulltext: https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html
 code: arro3 @ d10965717f358fe7b034be54447c8cb604d4092d (Apache-2.0 OR MIT; pyo3-arrow/README.md, pyo3-arrow/src/ffi/to_python/utils.rs:67-95, pyo3-arrow/src/array_reader.rs:154-166); narwhals @ 9b7dad9284d5ac855e9e56d0a1f5d9d16b67fd0e (MIT; src/narwhals/functions.py:442-470); Everygraph crates/everygraph-py/python/everygraph/_table.py:92-106
 read: full
-read_parts: [the specification's full reStructuredText source (apache/arrow main, docs/source/format/CDataInterface/PyCapsuleInterface.rst, local /home/tux/graphlab/scratch/r12/dl2/), read 2026-11-30; the code lines listed]
+read_parts: [the specification's full reStructuredText source (apache/arrow main, docs/source/format/CDataInterface/PyCapsuleInterface.rst, local $EVERYGRAPH_SCRATCH/r12/dl2/), read 2026-11-30; the code lines listed]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (specification and software)
@@ -186,7 +186,7 @@ year: 2016
 venue: FSE 2016
 doi: 10.1145/2950290.2950325
 fulltext: https://www.cs.cmu.edu/~ckaestne/pdf/fse16.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2016-bogart-breakapi.pdf sha256:71fca3f6cb419798c3aacc451f9c2f3316a355e8aa0c450f10dbd0dad65c0cad
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2016-bogart-breakapi.pdf sha256:71fca3f6cb419798c3aacc451f9c2f3316a355e8aa0c450f10dbd0dad65c0cad
 read: full
 read_parts: [all sections: abstract, §1, §2 state of the art, §3 methods and validity check, §4 case overview, §5 planning changes, §6 coping with upstream change, §7 choices and politics, §8; §2, §4-6 completed 2026-11-30 in the continuation round]
 retrieved: 2026-11-30
@@ -249,7 +249,7 @@ differently, according to stated values (28 interviews)". Do not rank ecosystems
 
 **Follow-up read.** Bogart et al., "When and how to make breaking changes: policies and
 practices in 18 open source software ecosystems" (TOSEM 2021; local
-/home/tux/graphlab/papers/r12-interfaces/2021-bogart-breakingchanges.pdf; read: abstract
+$EVERYGRAPH_LIBRARY/r12-interfaces/2021-bogart-breakingchanges.pdf; read: abstract
 and §1): all 18 ecosystems share stability and compatibility as values but differ in
 others, and support them in diverse ways.
 
@@ -267,7 +267,7 @@ year: 2020
 venue: Journal of Machine Learning Research (2020; arXiv 2009.07660)
 arxiv: 2009.07660
 fulltext: https://arxiv.org/pdf/2009.07660
-local: /home/tux/graphlab/papers/r12-interfaces/2020-bonald-sknetwork.pdf sha256:c58c76a4638e57e414644d3159758bf242295e0f450e42c742f29e6873fb89a0
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2020-bonald-sknetwork.pdf sha256:c58c76a4638e57e414644d3159758bf242295e0f450e42c742f29e6873fb89a0
 code: https://github.com/sknetwork-team/scikit-network @ f8f9dfcde8339e6f4562c6553509bf6e01076865 (BSD); sknetwork/base.py:10-65, sknetwork/ranking/pagerank.py:19-74
 read: full
 read_parts: [§1-5, Tables 1-3]
@@ -321,7 +321,7 @@ year: 2013
 venue: ECML PKDD Workshop on Languages for Data Mining and Machine Learning
 arxiv: 1309.0238
 fulltext: https://arxiv.org/pdf/1309.0238
-local: /home/tux/graphlab/papers/r12-interfaces/2013-buitinck-sklearn-api.pdf sha256:f22a7040cb0846330393f429dd8fffb1c94f2aaa8e6e1a05b06644f24c636940
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2013-buitinck-sklearn-api.pdf sha256:f22a7040cb0846330393f429dd8fffb1c94f2aaa8e6e1a05b06644f24c636940
 read: full
 read_parts: [§1-7]
 retrieved: 2026-11-30
@@ -380,7 +380,7 @@ year: 2020
 venue: CHI 2020, 1-12
 doi: 10.1145/3313831.3376729
 fulltext: https://austinhenley.com/pubs/Chattopadhyay2020CHI_NotebookPainpoints.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2020-chattopadhyay-notebooks.pdf sha256:c269fe918c555ab50cc305cb2c990829e67dc1dcb02b58d561e76ff93f74efde
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2020-chattopadhyay-notebooks.pdf sha256:c269fe918c555ab50cc305cb2c990829e67dc1dcb02b58d561e76ff93f74efde
 read: partial
 read_parts: [abstract, introduction, method (field study, interviews, survey), pain points Setup and Reliability, Table 2, survey importance ranking (Fig.), design opportunity "Long-running computations"]
 retrieved: 2026-11-30
@@ -439,7 +439,7 @@ year: 2026
 venue: online guidelines and documentation
 fulltext: https://clig.dev/ ; https://git-scm.com/docs/git-status
 read: partial
-read_parts: [clig.dev Markdown source (cli-guidelines/cli-guidelines main, content/_index.md, local /home/tux/graphlab/scratch/r12/dl2/clig.md) re-read 2026-11-30 for Output, Errors, Future-proofing, Signals; Arguments and flags, Interactivity, Subcommands, Robustness through the earlier WebFetch summary; Philosophy, Help, Documentation, Configuration, Environment variables, Naming, Distribution, Analytics not read; git-status --porcelain, v1/v2 and -z (WebFetch quotes)]
+read_parts: [clig.dev Markdown source (cli-guidelines/cli-guidelines main, content/_index.md, local $EVERYGRAPH_SCRATCH/r12/dl2/clig.md) re-read 2026-11-30 for Output, Errors, Future-proofing, Signals; Arguments and flags, Interactivity, Subcommands, Robustness through the earlier WebFetch summary; Philosophy, Help, Documentation, Configuration, Environment variables, Naming, Distribution, Analytics not read; git-status --porcelain, v1/v2 and -z (WebFetch quotes)]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (guidelines)
@@ -505,7 +505,7 @@ year: 2016
 venue: GRADES 2016 (SIGMOD workshop), article 2
 doi: 10.1145/2960414.2960416
 fulltext: https://people.eecs.berkeley.edu/~matei/papers/2016/grades_graphframes.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2016-dave-graphframes.pdf sha256:7ca77fd2e961d6b37558eea079044ea5f770dd8971d54cabd0eb5346e0ab079d
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2016-dave-graphframes.pdf sha256:7ca77fd2e961d6b37558eea079044ea5f770dd8971d54cabd0eb5346e0ab079d
 read: partial
 read_parts: [abstract, §1, §2.1-2.3 (API, tabular views, pattern view, view creation), Listing 1]
 retrieved: 2026-11-30
@@ -698,7 +698,7 @@ year: 2007
 venue: ICSE 2007, 302-312
 doi: 10.1109/ICSE.2007.85
 fulltext: https://www.cs.cmu.edu/~NatProg/papers/Ellis2007FactoryUsability.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2007-ellis-factory.pdf sha256:7b302fc88377185d1af9f9338f2840a450eb931802cd7a026ad5ff91194b6de9
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2007-ellis-factory.pdf sha256:7b302fc88377185d1af9f9338f2840a450eb931802cd7a026ad5ff91194b6de9
 read: full
 read_parts: [all sections §1-8; §2-3 and §5.6-8 completed 2026-11-30 in the continuation round]
 retrieved: 2026-11-30
@@ -764,7 +764,7 @@ year: 2026
 venue: software documentation (GDAL 3.11 and later; RFC 104)
 fulltext: https://gdal.org/en/latest/development/rfc/rfc104_gdal_cli.html ; https://gdal.org/en/latest/programs/index.html ; https://gdal.org/en/latest/programs/gdal_syntax.html
 read: full
-read_parts: [RFC 104 full reStructuredText source (OSGeo/gdal master, doc/source/development/rfc/rfc104_gdal_cli.rst, local /home/tux/graphlab/scratch/r12/dl2/), read 2026-11-30: summary, motivation, CLI specification, implementation details (GDALAlgorithm, GDALAlgorithmArg, registry, C API, SWIG), scope, compatibility, testing; the per-command examples skimmed; programs index and syntax page through WebFetch summaries]
+read_parts: [RFC 104 full reStructuredText source (OSGeo/gdal master, doc/source/development/rfc/rfc104_gdal_cli.rst, local $EVERYGRAPH_SCRATCH/r12/dl2/), read 2026-11-30: summary, motivation, CLI specification, implementation details (GDALAlgorithm, GDALAlgorithmArg, registry, C API, SWIG), scope, compatibility, testing; the per-command examples skimmed; programs index and syntax page through WebFetch summaries]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (software documentation)
@@ -900,7 +900,7 @@ year: 2017
 venue: PLDI 2017
 doi: 10.1145/3062341.3062363
 fulltext: https://people.mpi-sws.org/~rossberg/papers/Haas,%20Rossberg,%20Schuff,%20Titzer,%20Gohman,%20Wagner,%20Zakai,%20Bastien,%20Holman%20-%20Bringing%20the%20Web%20up%20to%20Speed%20with%20WebAssembly.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2017-haas-wasm.pdf sha256:622cc5863c002b338c6616e6b013cbe7fd6cf07063fb73073e5499ce084e8ce9
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2017-haas-wasm.pdf sha256:622cc5863c002b338c6616e6b013cbe7fd6cf07063fb73073e5499ce084e8ce9
 read: full
 read_parts: [§1-2, §5 binary format, §6 embedding, §7 implementation, §8 measurements with Fig. 5-6, §9 related work, §10 future directions; §3-4 formal execution and validation rules skimmed; completed 2026-11-30 in the continuation round]
 retrieved: 2026-11-30
@@ -968,7 +968,7 @@ venue: Nature 585
 doi: 10.1038/s41586-020-2649-2
 arxiv: 2006.10256
 fulltext: https://arxiv.org/pdf/2006.10256
-local: /home/tux/graphlab/papers/r12-interfaces/2020-harris-numpy.pdf sha256:c6705a2bad0a8b56e992009d1588dd6c7c2c4d657e253a11811dcee0315be791
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2020-harris-numpy.pdf sha256:c6705a2bad0a8b56e992009d1588dd6c7c2c4d657e253a11811dcee0315be791
 read: partial
 read_parts: [main text on interoperability and Fig. 3; Methods: community, NEPs, wheels build system, array function protocol, random number API]
 retrieved: 2026-11-30
@@ -1024,7 +1024,7 @@ year: 2007
 venue: UIST 2007, 115-118
 doi: 10.1145/1294211.1294231
 fulltext: https://www.chrisharrison.net/projects/progressbars/ProgBarHarrison.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2007-harrison-progressbar.pdf sha256:2967eba85a8306b73b403a2ddd96ade16518285ddb6fcd7f3e57a8985bcb30e6
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2007-harrison-progressbar.pdf sha256:2967eba85a8306b73b403a2ddd96ade16518285ddb6fcd7f3e57a8985bcb30e6
 read: full
 read_parts: [all sections, Tables 1-2, Fig. 3-4]
 retrieved: 2026-11-30
@@ -1073,7 +1073,7 @@ year: 2019
 venue: VL/HCC 2019
 doi: 10.1109/VLHCC.2019.8818681
 fulltext: http://www.cs.cmu.edu/~NatProg/papers/Horvath-VL-HCC-2019.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2019-horvath-longtail.pdf sha256:375dc3c8496f3c78ccb34748b7876577dd92f79b13007cf2f8b59f08f400dd6a
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2019-horvath-longtail.pdf sha256:375dc3c8496f3c78ccb34748b7876577dd92f79b13007cf2f8b59f08f400dd6a
 read: full
 read_parts: [all sections, Fig. 1]
 retrieved: 2026-11-30
@@ -1122,7 +1122,7 @@ authors: Abhinav Jangda, Bobby Powers, Emery D. Berger, Arjun Guha
 year: 2019
 venue: USENIX ATC 2019
 fulltext: https://www.usenix.org/system/files/atc19-jangda.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2019-jangda-notsofast.pdf sha256:f3fd02bdff58579e7f01b59d67b2926939d9c1116d9edd56576db6719427ef8a
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2019-jangda-notsofast.pdf sha256:f3fd02bdff58579e7f01b59d67b2926939d9c1116d9edd56576db6719427ef8a
 read: partial
 read_parts: [abstract, §1 contributions, §4 setup and headline results, Table 2 caption]
 retrieved: 2026-11-30
@@ -1174,7 +1174,7 @@ venue: UIST 2020, 140-151
 doi: 10.1145/3379337.3415842
 arxiv: 2009.10643
 fulltext: https://arxiv.org/pdf/2009.10643
-local: /home/tux/graphlab/papers/r12-interfaces/2020-kery-mage.pdf sha256:2ca3e6ada3f1ecf5719dc26b1f6aabbc67967790805d9dcebd7972ffafcffc0a
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2020-kery-mage.pdf sha256:2ca3e6ada3f1ecf5719dc26b1f6aabbc67967790805d9dcebd7972ffafcffc0a
 read: full
 read_parts: [all sections: introduction, prior work and design constraints, system overview (summon, handoff, templates), six example tools, practitioner study with its limitations and results, future work, conclusion; completed 2026-11-30 in the continuation round]
 retrieved: 2026-11-30
@@ -1238,7 +1238,7 @@ year: 2022
 venue: PVLDB 15(12), 3574-3577 (demo)
 doi: 10.14778/3554821.3554847
 fulltext: https://www.vldb.org/pvldb/vol15/p3574-kohn.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2022-kohn-duckdbwasm.pdf sha256:d0f577d90c1489c826b430d7326c738c84275dddb504bfe96f17738aada11a66
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2022-kohn-duckdbwasm.pdf sha256:d0f577d90c1489c826b430d7326c738c84275dddb504bfe96f17738aada11a66
 code: https://github.com/duckdb/duckdb-wasm @ e9248155d9ea1bd25ac3043443ae091bf12a876a (MIT); packages/duckdb-wasm/src/platform.ts:38-46, 108-125
 read: full
 read_parts: [§1-5, Table 1; code: bundle selection]
@@ -1303,7 +1303,7 @@ venue: PVLDB 15(3), 727-738, 2021 (technical report arXiv 2105.00121)
 doi: 10.14778/3494124.3494151
 arxiv: 2105.00121
 fulltext: https://arxiv.org/pdf/2105.00121
-local: /home/tux/graphlab/papers/r12-interfaces/2021-lee-lux.pdf sha256:54b059ac843e2e3b62c47754c7f5ba949196d1d749fb2366733d236148f9e904
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2021-lee-lux.pdf sha256:54b059ac843e2e3b62c47754c7f5ba949196d1d749fb2366733d236148f9e904
 read: partial
 read_parts: [abstract, §1, §2 (related work, first part), §3 example workflow, §7 optimizations (wflow, prune), §9 latency results for printing]
 retrieved: 2026-11-30
@@ -1358,7 +1358,7 @@ year: 2024
 venue: Journal of Open Source Software 9(102), 6939; Proceedings of SciPy 2024, 247-255 (Crossref)
 doi: 10.21105/joss.06939
 fulltext: https://www.theoj.org/joss-papers/joss.06939/10.21105.joss.06939.pdf ; https://proceedings.scipy.org/articles/NRPV2311.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2024-manz-anywidget-joss.pdf sha256:c8ddcca5b044bc5e3a4c48cb23fc3059f305b5799749d4c355de35609f854982 ; /home/tux/graphlab/papers/r12-interfaces/2024-manz-anynotebook-scipy.pdf sha256:70e3073497e84ac8ed4c0b2359c63b0935d99152c5ebbb548273ff03ff7cb961
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2024-manz-anywidget-joss.pdf sha256:c8ddcca5b044bc5e3a4c48cb23fc3059f305b5799749d4c355de35609f854982 ; $EVERYGRAPH_LIBRARY/r12-interfaces/2024-manz-anynotebook-scipy.pdf sha256:70e3073497e84ac8ed4c0b2359c63b0935d99152c5ebbb548273ff03ff7cb961
 code: https://github.com/manzt/anywidget @ 35160ac08e75918faee008a3b8996ab2a0a16a46 (MIT); packages/types/index.ts:25-41
 read: full
 read_parts: [JOSS paper in full; SciPy paper §1-5, Fig. 1-5; code: the model's custom-message API]
@@ -1417,7 +1417,7 @@ year: 2023
 venue: Proceedings of the 22nd Python in Science Conference (SciPy 2023)
 doi: 10.25080/gerudo-f2bc6f59-001
 fulltext: https://pdfs.semanticscholar.org/6229/daf67ded2d5796191b6a63d2cb31de905332.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2023-meurer-arrayapi.pdf sha256:0aaedf1e12442932870713ce0cc77277a577cc79225e3239b5403aa8b07e3f42
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2023-meurer-arrayapi.pdf sha256:0aaedf1e12442932870713ce0cc77277a577cc79225e3239b5403aa8b07e3f42
 read: full
 read_parts: [all sections: introduction, history, objectives, design principles, methodology, the standard, status, adoption, tooling (test suite, array-api-compat), discussion with Fig. 2, future work, conclusion; completed 2026-11-30 in the continuation round]
 retrieved: 2026-11-30
@@ -1498,7 +1498,7 @@ year: 2018
 venue: VL/HCC 2018, 249-258
 doi: 10.1109/VLHCC.2018.8506523
 fulltext: http://www.cs.cmu.edu/~NatProg/papers/p249-murphy.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2018-murphy-apidesigners.pdf sha256:e39d140f9d60308d742f0d7f070c6831ecda35ed6090ef10fc673550ad9e9013
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2018-murphy-apidesigners.pdf sha256:e39d140f9d60308d742f0d7f070c6831ecda35ed6090ef10fc673550ad9e9013
 read: partial
 read_parts: [abstract, §I, §III method, §IV participants, §V.B guidelines, feedback paragraphs]
 retrieved: 2026-11-30
@@ -1547,7 +1547,7 @@ year: 2016
 venue: Communications of the ACM 59(6)
 doi: 10.1145/2896587
 fulltext: http://www.cs.cmu.edu/~natprog/papers/p62-myers-CACM-API_Usability.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2016-myers-apiusability.pdf sha256:75dcf48b26b211903d5df4a3bc25e546aaa64d2b10563c02753da3cc733b8c8e
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2016-myers-apiusability.pdf sha256:75dcf48b26b211903d5df4a3bc25e546aaa64d2b10563c02753da3cc733b8c8e
 read: full
 read_parts: [all sections, Fig. 1-2, code sections 1-2]
 retrieved: 2026-11-30
@@ -1805,7 +1805,7 @@ venue: Empirical Software Engineering 27, 61
 doi: 10.1007/s10664-021-10052-y
 arxiv: 2110.07889
 fulltext: https://arxiv.org/pdf/2110.07889
-local: /home/tux/graphlab/papers/r12-interfaces/2022-ochoa-breaking.pdf sha256:d71054d4049eaa3504923c6d095179a278bd8e5f90ca47514d663d06e59e25d6
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2022-ochoa-breaking.pdf sha256:d71054d4049eaa3504923c6d095179a278bd8e5f90ca47514d663d06e59e25d6
 read: full
 read_parts: [abstract, §1-3, §5 (Q1-Q3 method, results, analysis, Tables 5.1-5.4), §5.4 threats, §6 related work, §7 discussion, §8 conclusion; §4.1-4.2 (corpus filters, Maracas internals) skimmed; completed 2026-11-30 in the continuation round]
 retrieved: 2026-11-30
@@ -1875,7 +1875,7 @@ venue: arXiv preprint (cs.AI), 29 Sep 2026; not peer reviewed
 doi: 10.48550/arXiv.2609.36730
 arxiv: 2609.36730
 fulltext: https://arxiv.org/pdf/2609.36730
-local: /home/tux/graphlab/papers/r12-interfaces/2026-agents-libraries.pdf sha256:cf3848a67a7e905e2548de505ea5f9f76a5f18df4d63844f7408990545c3af4d
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2026-agents-libraries.pdf sha256:cf3848a67a7e905e2548de505ea5f9f76a5f18df4d63844f7408990545c3af4d
 read: full
 read_parts: [§1-6 with Tables 1-3 and Fig. 1-6; Appendix H (how agents search libraries, Tables 10-11); Appendices A-G, I-J skimmed]
 retrieved: 2026-11-30
@@ -1943,7 +1943,7 @@ year: 2019
 venue: SOSP 2019
 doi: 10.1145/3341301.3359652
 fulltext: https://cs.stanford.edu/~matei/papers/2019/sosp_split_annotations.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2019-palkar-splitannotations.pdf sha256:96a0798d04cc2515288135d1d9cbea7daa30c263db067804a0b6fa0955bfa267
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2019-palkar-splitannotations.pdf sha256:96a0798d04cc2515288135d1d9cbea7daa30c263db067804a0b6fa0955bfa267
 read: partial
 read_parts: [abstract, §1, §2 overview, §4 (Future<T>, determining evaluation points in Python and C), §5 implementation size, §6 headline results]
 retrieved: 2026-11-30
@@ -1997,7 +1997,7 @@ venue: PVLDB 13(11), 2033-2046
 doi: 10.14778/3407790.3407807
 arxiv: 2001.00888
 fulltext: https://arxiv.org/pdf/2001.00888
-local: /home/tux/graphlab/papers/r12-interfaces/2020-petersohn-dataframes.pdf sha256:d73d3f96dad8724fdab0a4a6dc0774f31b9a830ed9eb96b2f931a01fcb351ff5
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2020-petersohn-dataframes.pdf sha256:d73d3f96dad8724fdab0a4a6dc0774f31b9a830ed9eb96b2f931a01fcb351ff5
 read: partial
 read_parts: [§1, §2 (example session, Fig. 1), §4 data model and algebra (Table 1), §5.1 usage study of pandas functions, §6.1 interactive feedback, think time, opportunistic evaluation]
 retrieved: 2026-11-30
@@ -2106,7 +2106,7 @@ year: 2013
 venue: ESEM 2013
 doi: 10.1109/ESEM.2013.14
 fulltext: https://bugcounting.net/pubs/esem13.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2013-piccioni-apiusability.pdf sha256:e5c3c6dbf9fd61b30d059ab6741f462594067adc5b637b9711a84a25d9799e24
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2013-piccioni-apiusability.pdf sha256:e5c3c6dbf9fd61b30d059ab6741f462594067adc5b637b9711a84a25d9799e24
 read: partial
 read_parts: [abstract, §I, §II research questions, §III method (cognitive-dimensions interview and usability tokens), §VI summary of findings (A-C)]
 retrieved: 2026-11-30
@@ -2236,7 +2236,7 @@ year: 2026
 venue: PyPI JSON API (https://pypi.org/pypi/<name>/json), queried 2026-11-30; release workflows in clones
 code: polars @ 96bfd1f73e2255f0dc40132d095c33536ebd9af2 (.github/workflows/release-python.yml:39-44, 163-200, 255-300, 467-483; py-polars/pyproject.toml:36-48; py-polars/src/polars/_cpu_check.py:244-284; py-polars/src/polars/_plr.py:14-49); rustworkx @ 0175620ebb9579eb1766c398754334f18f37bede (.github/workflows/wheels.yml:30-56, 165-207)
 read: code
-read_parts: [PyPI JSON for 22 packages (script /home/tux/graphlab/scratch/r12/wheels.py); the workflow and loader lines above]
+read_parts: [PyPI JSON for 22 packages (script $EVERYGRAPH_SCRATCH/r12/wheels.py); the workflow and loader lines above]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (data)
@@ -2318,7 +2318,7 @@ venue: Python Enhancement Proposals; software documentation and changelogs
 fulltext: https://peps.python.org/pep-0803/ ; https://peps.python.org/pep-0783/ ; https://peps.python.org/pep-0740/ ; https://pyo3.rs/main/free-threading.html
 code: https://github.com/PyO3/maturin @ 0796ba6b87ae6d0d769b35f735f1d4afaf7ab2f4 (Apache-2.0 OR MIT); Changelog.md:1-130, 363, 437, 440, 621; src/ci/mod.rs:40-110; src/util.rs:40-44; src/sbom.rs
 read: full
-read_parts: [PEP 803 and PEP 783: full reStructuredText sources read 2026-11-30 (python/peps main, local /home/tux/graphlab/scratch/r12/dl2/); PEP 740 through a WebFetch summary (status line quoted); PyO3 free-threading guide; maturin changelog and code lines listed; PyPI JSON of polars-runtime-32/64 2.2.0]
+read_parts: [PEP 803 and PEP 783: full reStructuredText sources read 2026-11-30 (python/peps main, local $EVERYGRAPH_SCRATCH/r12/dl2/); PEP 740 through a WebFetch summary (status line quoted); PyO3 free-threading guide; maturin changelog and code lines listed; PyPI JSON of polars-runtime-32/64 2.2.0]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (standards and software)
@@ -2462,7 +2462,7 @@ year: 2017
 venue: PVLDB 10(10)
 doi: 10.14778/3115404.3115408
 fulltext: https://www.vldb.org/pvldb/vol10/p1022-muehleisen.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2017-raasveldt-hostage.pdf sha256:ece46e5c95a9b24667043ede938803f473c912fa3b5c9f06477a2801b7197a19
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2017-raasveldt-hostage.pdf sha256:ece46e5c95a9b24667043ede938803f473c912fa3b5c9f06477a2801b7197a19
 read: partial
 read_parts: [abstract, §1, §2 intro, §3 row/column-wise and chunk size, §5 and 5.1, Fig. 1]
 retrieved: 2026-11-30
@@ -2572,7 +2572,7 @@ year: 2009
 venue: IEEE Software 26(6), 27-34
 doi: 10.1109/MS.2009.193
 fulltext: https://www.cs.mcgill.ca/~martin/papers/software2009a.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2009-robillard-hardtolearn.pdf sha256:f2206f981e11caa55442dbdce89b118138924a192d69290dc62e1ee34666b3a6
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2009-robillard-hardtolearn.pdf sha256:f2206f981e11caa55442dbdce89b118138924a192d69290dc62e1ee34666b3a6
 read: full
 read_parts: [all sections, Table 1, Fig. 1]
 retrieved: 2026-11-30
@@ -2697,7 +2697,7 @@ year: 2026
 venue: software (rustworkx 0.18.1; rustworkx-core 0.18)
 code: https://github.com/Qiskit/rustworkx @ 0175620ebb9579eb1766c398754334f18f37bede (Apache-2.0)
 read: code
-read_parts: [JOSS paper (Treinish et al. 2022, doi:10.21105/joss.03968; local /home/tux/graphlab/papers/r12-interfaces/2022-treinish-rustworkx.pdf sha256:fc1a51c7b4736c20c3f5cfca70321cc669445e2ccbd60aa1f2f0f3c115ee7fbd) in full; Cargo.toml:6-80; src/lib.rs:195-210; src/link_analysis.rs:96-110; src/iterators.rs (count of return-type macros); rustworkx/__init__.py:951-960; rustworkx-core/src/lib.rs:1-90; rustworkx-core/src/centrality.rs:70-85; grep for GIL release]
+read_parts: [JOSS paper (Treinish et al. 2022, doi:10.21105/joss.03968; local $EVERYGRAPH_LIBRARY/r12-interfaces/2022-treinish-rustworkx.pdf sha256:fc1a51c7b4736c20c3f5cfca70321cc669445e2ccbd60aa1f2f0f3c115ee7fbd) in full; Cargo.toml:6-80; src/lib.rs:195-210; src/link_analysis.rs:96-110; src/iterators.rs (count of return-type macros); rustworkx/__init__.py:951-960; rustworkx-core/src/lib.rs:1-90; rustworkx-core/src/centrality.rs:70-85; grep for GIL release]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (software)
@@ -2767,7 +2767,7 @@ venue: Network Science 4(4), 508-530 (arXiv 1403.3005, v4)
 doi: 10.1017/nws.2016.20
 arxiv: 1403.3005
 fulltext: https://arxiv.org/pdf/1403.3005
-local: /home/tux/graphlab/papers/r12-interfaces/2014-staudt-networkit.pdf sha256:b7fba3e11ff8b91f96980d71543ccce36aaa4bb2bc194b7259e122c9294ab36d
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2014-staudt-networkit.pdf sha256:b7fba3e11ff8b91f96980d71543ccce36aaa4bb2bc194b7259e122c9294ab36d
 code: https://github.com/networkit/networkit @ 0c622017978899c9e8dfc052ee16ae62d935990d (MIT)
 read: partial
 read_parts: [§1-2, §3.4, §6, §7, §8.2 (memory and I/O paragraphs), §9; code: networkit/base.pyx:21-65, include/networkit/base/Algorithm.hpp, include/networkit/centrality/Centrality.hpp:20, networkit/cpp/auxiliary/SignalHandling.cpp]
@@ -2832,7 +2832,7 @@ year: 2007
 venue: ICSE 2007, 529-539
 doi: 10.1109/ICSE.2007.92
 fulltext: http://www.cs.cmu.edu/~NatProg/papers/Stylos2007CreateSetCall.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2007-stylos-constructors.pdf sha256:16a5c02f69c44d271d8700f1f8655d79a462eb3fc9abcd9d816bc5a530b5620b
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2007-stylos-constructors.pdf sha256:16a5c02f69c44d271d8700f1f8655d79a462eb3fc9abcd9d816bc5a530b5620b
 read: partial
 read_parts: [abstract, §1, §3 method and participants]
 retrieved: 2026-11-30
@@ -2879,7 +2879,7 @@ year: 2007
 venue: VL/HCC 2007
 doi: 10.1109/VLHCC.2007.44
 fulltext: http://www.cs.cmu.edu/~NatProg/papers/Stylos2007APIDesignDecisions.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2007-stylos-designspace.pdf sha256:d4d7db572194455ef65019c4668be614e29e3769ddacb6259fca7f6b4848baf4
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2007-stylos-designspace.pdf sha256:d4d7db572194455ef65019c4668be614e29e3769ddacb6259fca7f6b4848baf4
 read: partial
 read_parts: [abstract, §1-2 terminology, §6 the space of design decisions (Fig. 1, 3)]
 retrieved: 2026-11-30
@@ -2920,7 +2920,7 @@ year: 2008
 venue: FSE 2008 (16th ACM SIGSOFT International Symposium on Foundations of Software Engineering)
 doi: 10.1145/1453101.1453117
 fulltext: https://www.cs.cmu.edu/~NatProg/papers/FSE2008-p105-stylos.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2008-stylos-methodplacement.pdf sha256:1398fcf2c641383be0c555383cf6ee08ee1efb978dcdcc39fea6c7834a13f03b
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2008-stylos-methodplacement.pdf sha256:1398fcf2c641383be0c555383cf6ee08ee1efb978dcdcc39fea6c7834a13f03b
 read: full
 read_parts: [§1-7, Fig. 2]
 retrieved: 2026-11-30
@@ -2981,7 +2981,7 @@ year: 2008
 venue: VL/HCC 2008
 doi: 10.1109/VLHCC.2008.4639083
 fulltext: http://www.cs.cmu.edu/~NatProg/papers/Stylos2008SAPCaseStudy.pdf
-local: /home/tux/graphlab/papers/r12-interfaces/2008-stylos-sap.pdf sha256:3e6579bf8f754e59ec997521dbf7d1657be792e841827ce8d7954b88a5f2a931
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2008-stylos-sap.pdf sha256:3e6579bf8f754e59ec997521dbf7d1657be792e841827ce8d7954b88a5f2a931
 read: full
 read_parts: [all sections]
 retrieved: 2026-11-30
@@ -3029,7 +3029,7 @@ year: 2026
 venue: feature table (WebAssembly/website features.json), rustc platform-support page, Inside Rust blog post of 2025-07-21; GitHub API
 fulltext: https://raw.githubusercontent.com/WebAssembly/website/main/features.json ; https://doc.rust-lang.org/nightly/rustc/platform-support/wasm32-unknown-unknown.html ; https://blog.rust-lang.org/inside-rust/2025/07/21/sunsetting-the-rustwasm-github-org/
 read: secondary
-read_parts: [features.json (downloaded 2026-11-30 to /home/tux/graphlab/scratch/r12/dl/, parsed for 9 features and all engines); the Rust target page and the blog post through WebFetch; gh api repos/rustwasm/wasm-pack and wasm-bindgen/wasm-bindgen (redirect, archived flag, last push)]
+read_parts: [features.json (downloaded 2026-11-30 to $EVERYGRAPH_SCRATCH/r12/dl/, parsed for 9 features and all engines); the Rust target page and the blog post through WebFetch; gh api repos/rustwasm/wasm-pack and wasm-bindgen/wasm-bindgen (redirect, archived flag, last push)]
 retrieved: 2026-11-30
 area: r12-interfaces
 record: none (platform data)
@@ -3094,7 +3094,7 @@ venue: IEEE TVCG (VIS 2024)
 doi: 10.1109/TVCG.2024.3456217
 arxiv: 2409.10450
 fulltext: https://arxiv.org/pdf/2409.10450
-local: /home/tux/graphlab/papers/r12-interfaces/2024-chartingeda.pdf sha256:3aaac3794f49d56504c3c3522503f1562aeb656a7ebc778288da9374703e006c
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2024-chartingeda.pdf sha256:3aaac3794f49d56504c3c3522503f1562aeb656a7ebc778288da9374703e006c
 read: partial
 read_parts: [abstract, §1, §3 method (Altair Express, within-subjects design, 25-minute tasks), the results passages on earlier relationship observations, the 80-20 pattern and pan-zoom, §7.1 limitations; found by keyword search in the text, not read in order]
 retrieved: 2026-11-30
@@ -3142,7 +3142,7 @@ year: 2024
 venue: SBES 2024 (Brazilian Symposium on Software Engineering)
 doi: 10.5753/sbes.2024.3658
 fulltext: https://sol.sbc.org.br/index.php/sbes/article/download/30429/30235
-local: /home/tux/graphlab/papers/r12-interfaces/2024-uax-typescript.pdf sha256:add22776e176ca17c8aa01190e690caad9ccb9e83ade1f9e921fc8aaf21b4f06
+local: $EVERYGRAPH_LIBRARY/r12-interfaces/2024-uax-typescript.pdf sha256:add22776e176ca17c8aa01190e690caad9ccb9e83ade1f9e921fc8aaf21b4f06
 read: full
 read_parts: [all sections, Tables 1-2, Fig. 1-4]
 retrieved: 2026-11-30

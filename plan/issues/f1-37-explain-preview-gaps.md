@@ -5,7 +5,7 @@ labels: type:decision, area:engine, P1, risk:low, size:S
 ---
 **Goal.** Every case the text of `explain` meets has an approved form.
 
-**Moved to F2 on 2026-12-08** (`plan/f1-close-plan.md` § D): every open box is {{#f2-49-refusal-words}}'s; this issue holds none.
+**Moved to F2 on 2026-12-08** (`87465c446a1a:plan/f1-close-plan.md` § D): every open box is {{#f2-49-refusal-words}}'s; this issue holds none.
 
 **Context.** {{#f1-34-explain}} (PRs #673, #674) built the approved preview and stopped where the preview has no form (the list in PR #673's body):
 - a budget from `EVERYGRAPH_MEMORY` or `eg.open(memory=)` has no label on the `fits` line;

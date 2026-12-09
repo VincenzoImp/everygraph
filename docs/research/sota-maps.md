@@ -9,7 +9,7 @@ Our own numbers are from `9f0476a5d069:lab/e-map/results/` and FINDINGS § E and
 
 ## 1. Scope and reading log
 
-PDFs are in `/home/tux/graphlab/papers/maps/`, text in `…/maps/txt/`. Read level:
+PDFs are in `$EVERYGRAPH_LIBRARY/maps/`, text in `…/maps/txt/`. Read level:
 **full** = method and evaluation read by me; **full (delegated)** = read in full by a
 sub-reader with a fixed question list (two readers; six layout papers by a further
 helper), key numbers spot-checked by me in the text (SNAP-tFDP Friendster row, DRGraph

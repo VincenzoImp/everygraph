@@ -2,11 +2,11 @@
 # G1 question 5 (r5 E1 on new graphs): three arms (raw CSR, EF index, flat index) in one
 # process, order rotated by round; 3 processes x 2 in-process rounds per graph.
 set -u
-B=/home/tux/graphlab/scratch/g1/bin/pq_bench_flat
-OUT=/home/tux/graphlab/scratch/g1/q5/raw
+B=$EVERYGRAPH_SCRATCH/g1/bin/pq_bench_flat
+OUT=$EVERYGRAPH_SCRATCH/g1/q5/raw
 mkdir -p $OUT
 load() { cut -d' ' -f1-3 /proc/loadavg; }
-for spec in europe-osm:/home/tux/graphlab/data/europe-osm/csr:8G sk-sym:/home/tux/graphlab/data/sk-2005/csr/sk-sym:32G; do
+for spec in europe-osm:$EVERYGRAPH_DATA/europe-osm/csr:8G sk-sym:$EVERYGRAPH_DATA/sk-2005/csr/sk-sym:32G; do
   IFS=: read -r g d lim <<< "$spec"
   for r in 0 1 2; do
     echo "$(date -u +%FT%TZ) $g round $r load_before $(load)" >> $OUT/rounds.log

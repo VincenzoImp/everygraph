@@ -1,9 +1,9 @@
 """Plan of r6 E-r6-1: Icebug 13.6 against ours, same kernels, threads, in-process kernel time.
 Lines: ROUND TAG LIMIT DATA COMMAND (run.sh of r3 E1)."""
-BIN = '/home/tux/graphlab/scratch/g1/bin'
-PY = '/home/tux/graphlab/scratch/g1/venv-icebug/bin/python -I /home/tux/graphlab/scratch/g1/p3/icebug_run.py'
-G = [('orkut', '/home/tux/graphlab/data/csr/orkut', '12G', (1, 16)),
-     ('sk-sym', '/home/tux/graphlab/data/sk-2005/csr/sk-sym', '28G', (16,))]
+BIN = '$EVERYGRAPH_SCRATCH/g1/bin'
+PY = '$EVERYGRAPH_SCRATCH/g1/venv-icebug/bin/python -I $EVERYGRAPH_SCRATCH/g1/p3/icebug_run.py'
+G = [('orkut', '$EVERYGRAPH_DATA/csr/orkut', '12G', (1, 16)),
+     ('sk-sym', '$EVERYGRAPH_DATA/sk-2005/csr/sk-sym', '28G', (16,))]
 lines = []
 for rnd in (1, 2, 3):
     cases = []

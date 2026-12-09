@@ -14,7 +14,7 @@ venue: PACMMOD 3(6), art. 290 (SIGMOD 2026)
 doi: 10.1145/3769755
 arxiv: 2511.07886
 fulltext: https://arxiv.org/abs/2511.07886
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/acgraph-2511.07886.pdf sha256:ca3f97983b29b92e3628741eaed91dd0329da84742910905f977b219117d62ea
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/acgraph-2511.07886.pdf sha256:ca3f97983b29b92e3628741eaed91dd0329da84742910905f977b219117d62ea
 code: https://github.com/CUHK-DBGroup/ACGraph (no licence file, per the earlier review)
 record: S2:e600c867fdc7896485e391b00e2da1c84a916727
 read: full
@@ -84,7 +84,7 @@ venue: ICDE 2016 (read as arXiv 1510.06916v1)
 doi: 10.1109/ICDE.2016.7498258
 arxiv: 1510.06916
 fulltext: https://arxiv.org/abs/1510.06916
-local: /home/tux/graphlab/papers/r8-scale/2016-chi-nxgraph.pdf sha256:a44e202c1e7c24c64d2b884bf1ae5a74b491634491449c3ce8bd15604d3e532a
+local: $EVERYGRAPH_LIBRARY/r8-scale/2016-chi-nxgraph.pdf sha256:a44e202c1e7c24c64d2b884bf1ae5a74b491634491449c3ce8bd15604d3e532a
 code: not checked
 record: S2:354e6fb778152ad9db706354a1d1d02284a62587
 read: full
@@ -158,7 +158,7 @@ year: 2022
 venue: CIDR 2022 (CC BY 4.0)
 doi: none (CIDR)
 fulltext: https://www.cidrdb.org/cidr2022/papers/p13-crotty.pdf
-local: /home/tux/graphlab/papers/io-memory/2022-crotty-mmap-dbms.pdf sha256:5987a4221959b0319a45a54bada972f260f23c7be846cf5537b1c261d8e7ce80
+local: $EVERYGRAPH_LIBRARY/io-memory/2022-crotty-mmap-dbms.pdf sha256:5987a4221959b0319a45a54bada972f260f23c7be846cf5537b1c261d8e7ce80
 code: https://github.com/viktorleis/mmapbench (named by the authors; not read)
 record: pending (Semantic Scholar and OpenAlex rate-limited on 2026-11-30; DBLP behind a bot check); bibliographic data from the paper's own first page
 read: full
@@ -227,7 +227,7 @@ year: 2022
 venue: SYSTOR 2022
 doi: 10.1145/3534056.3534945
 fulltext: https://doi.org/10.1145/3534056.3534945 (copy from the earlier review)
-local: /home/tux/graphlab/papers/io-memory/2022-didona-storage-apis.pdf sha256:e2ef172b4127e5ef24a5ce9c1e5aec021edaeb501bd4c26fb05c212ce1065ad0
+local: $EVERYGRAPH_LIBRARY/io-memory/2022-didona-storage-apis.pdf sha256:e2ef172b4127e5ef24a5ce9c1e5aec021edaeb501bd4c26fb05c212ce1065ad0
 code: none
 record: S2:db27308e5b19f75c32a22a07283aa136fcbf1179 (DBLP conf/systor/DidonaPIMT22)
 read: full
@@ -291,7 +291,7 @@ year: 2026
 venue: software
 doi: none
 fulltext: https://github.com/duckdb/duckdb ; https://duckdb.org/2024/07/09/memory-management ; https://duckdb.org/docs/2.0/guides/troubleshooting/oom_errors.html
-local: /home/tux/graphlab/scratch/competitors/duckdb
+local: $EVERYGRAPH_SCRATCH/competitors/duckdb
 code: https://github.com/duckdb/duckdb @ 16b8f5f14f8b29c274f8f79a7970d17c27d85c67 (MIT)
 record: software, no scholarly record; the papers are kuiper-2024-aggregation and kuiper-2025-hashjoin
 read: code
@@ -375,7 +375,7 @@ year: 2015
 venue: CIDR 2015
 doi: none (CIDR)
 fulltext: https://www.cidrdb.org/cidr2015/Papers/CIDR15_Paper20.pdf
-local: /home/tux/graphlab/papers/r1-ooc/2015-fan-caseagainst.pdf sha256:b93099f6d9014138dc80db0d84661f2f1a4797bdc6903762e98a64ccda8a5451
+local: $EVERYGRAPH_LIBRARY/r1-ooc/2015-fan-caseagainst.pdf sha256:b93099f6d9014138dc80db0d84661f2f1a4797bdc6903762e98a64ccda8a5451
 code: none
 record: pending (Semantic Scholar HTTP 429 on 2026-11-30); data from the paper
 read: full
@@ -434,7 +434,7 @@ year: 2025
 venue: PACMMOD 3(6), art. 330 (SIGMOD 2026)
 doi: 10.1145/3769795
 fulltext: https://dl.acm.org/doi/pdf/10.1145/3769795 (downloaded by the owner, 2026-11-30)
-local: /home/tux/graphlab/papers/r1-ooc/huan-2025-gem.pdf sha256:59539728b265803ebf80e28af4c0607f4f611399ceac653eeb62abc1a3aa4c0a
+local: $EVERYGRAPH_LIBRARY/r1-ooc/huan-2025-gem.pdf sha256:59539728b265803ebf80e28af4c0607f4f611399ceac653eeb62abc1a3aa4c0a
 code: none found (GitHub search "Gem monotonic graph out-of-core", 2026-11-30)
 record: S2:3ea5ace731716afa31702f40cdd87865c3caa7ca (DBLP journals/pacmmod/HuanYYMGXLCT25)
 read: full
@@ -503,7 +503,7 @@ year: 2026
 venue: PVLDB 19
 arxiv: 2512.04859
 fulltext: https://arxiv.org/abs/2512.04859
-local: /home/tux/graphlab/papers/io-memory/2026-jasny-iouring-dbms.pdf sha256:24cfdc25e8bb736cfd16287076468089b5d8be1cc311fffdd660b7cce531aa8f
+local: $EVERYGRAPH_LIBRARY/io-memory/2026-jasny-iouring-dbms.pdf sha256:24cfdc25e8bb736cfd16287076468089b5d8be1cc311fffdd660b7cce531aa8f
 code: not read
 record: S2:6ec3cae1802220a06b1cad7562e4f1e5cb3c740c (arXiv 2512.04859)
 read: secondary
@@ -545,7 +545,7 @@ year: 2022
 venue: SC 2022
 doi: 10.1109/SC41404.2022.00049
 fulltext: Juno Kim's dissertation (UCSD), Blaze chapter (earlier review)
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/kim-dissertation-blaze.pdf sha256:8ac3ecff30a4b4c05fe0126235a32487a41936969931ee1847383d166672f118
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/kim-dissertation-blaze.pdf sha256:8ac3ecff30a4b4c05fe0126235a32487a41936969931ee1847383d166672f118
 code: https://github.com/NVSL/blaze (no licence file, per the earlier review)
 record: S2:5260729df0136607caf81dff33bd94ee7654bebb
 read: secondary
@@ -589,7 +589,7 @@ year: 2018
 venue: SIGMOD 2018
 doi: 10.1145/3183713.3196915
 fulltext: https://dl.acm.org/doi/pdf/10.1145/3183713.3196915 (downloaded by the owner, 2026-11-30)
-local: /home/tux/graphlab/papers/r1-ooc/ko-2018-turbographpp.pdf sha256:f4b10293947bc3e27d6323ce375d60e2c6fc06b0e7b800fb23d791b1a0bf26a4
+local: $EVERYGRAPH_LIBRARY/r1-ooc/ko-2018-turbographpp.pdf sha256:f4b10293947bc3e27d6323ce375d60e2c6fc06b0e7b800fb23d791b1a0bf26a4
 code: not checked
 record: S2:56241bcabdcc8094ec7f6cc5a919fafd98e2c900 (DBLP conf/sigmod/KoH18)
 read: full
@@ -653,7 +653,7 @@ year: 2024
 venue: ICDE 2024
 doi: 10.1109/ICDE60146.2024.00288
 fulltext: https://hannes.muehleisen.org/publications/icde2024-out-of-core-kuiper-boncz-muehleisen.pdf
-local: /home/tux/graphlab/papers/io-memory/2024-kuiper-external-aggregation.pdf sha256:f161e39bea978d31ac44f990e3d59d59b748acd14ea9cc115cb59c574af51dc3
+local: $EVERYGRAPH_LIBRARY/io-memory/2024-kuiper-external-aggregation.pdf sha256:f161e39bea978d31ac44f990e3d59d59b748acd14ea9cc115cb59c574af51dc3
 code: https://github.com/duckdb/duckdb (MIT)
 record: S2:3cc2947f8d853efa7b47b8f3827d6b22988846f1
 read: full
@@ -737,7 +737,7 @@ year: 2025
 venue: PVLDB 18(8), 2748–2760
 doi: 10.14778/3742728.3742762
 fulltext: https://www.vldb.org/pvldb/vol18/p2748-kuiper.pdf
-local: /home/tux/graphlab/papers/io-memory/2025-kuiper-private-hash-join.pdf sha256:5df6abe28d57703a8792c4e91aaef321d46f8a2de4531c629d75a8273318eb5e
+local: $EVERYGRAPH_LIBRARY/io-memory/2025-kuiper-private-hash-join.pdf sha256:5df6abe28d57703a8792c4e91aaef321d46f8a2de4531c629d75a8273318eb5e
 code: https://github.com/duckdb/duckdb (MIT; v1.2.0 and later)
 record: S2:0c94162609b17f383b9155fb6936f93b47985c8d
 read: partial
@@ -789,7 +789,7 @@ year: 2016
 venue: SC 2016
 doi: 10.1109/SC.2016.70
 fulltext: authors' copy (George Washington University)
-local: /home/tux/graphlab/papers/r8-scale/2016-kumar-gstore.pdf sha256:721ce9a31ff685c939866df713e49ad69095f9a548a187581892bcc75b39601d
+local: $EVERYGRAPH_LIBRARY/r8-scale/2016-kumar-gstore.pdf sha256:721ce9a31ff685c939866df713e49ad69095f9a548a187581892bcc75b39601d
 code: not checked
 record: Crossref 10.1109/sc.2016.70; Semantic Scholar pending (HTTP 429 on 2026-11-30)
 read: full
@@ -862,7 +862,7 @@ year: 2019
 venue: USENIX ATC 2019
 doi: none (USENIX)
 fulltext: https://www.usenix.org/conference/atc19/presentation/lee-eunjae
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/recent/basc-atc19.pdf sha256:06d0879ff077229fb884f0dbb76c2551200824a44287b647d25586f59e26487f
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/recent/basc-atc19.pdf sha256:06d0879ff077229fb884f0dbb76c2551200824a44287b647d25586f59e26487f
 code: not checked
 record: pending (Semantic Scholar HTTP 429 on 2026-11-30)
 read: full
@@ -926,7 +926,7 @@ year: 2023
 venue: PACMMOD 1(1) (SIGMOD 2023)
 doi: 10.1145/3588687
 fulltext: https://www.cs.cit.tum.de/fileadmin/w00cfj/dis/_my_direct_uploads/vmcache.pdf
-local: /home/tux/graphlab/papers/io-memory/2023-leis-vmcache.pdf sha256:a539b4da3ba46f8b0af396c05cd334a5d726242516871603d55bc11ab34e59be
+local: $EVERYGRAPH_LIBRARY/io-memory/2023-leis-vmcache.pdf sha256:a539b4da3ba46f8b0af396c05cd334a5d726242516871603d55bc11ab34e59be
 code: https://github.com/viktorleis/vmcache (not read here)
 record: S2:4d441bee67d978ff20047770191507abc2a31b85
 read: secondary
@@ -969,7 +969,7 @@ year: 2026
 venue: The Journal of Supercomputing 82(9), art. 530
 doi: 10.1007/s11227-026-08638-8
 fulltext: https://link.springer.com/content/pdf/10.1007/s11227-026-08638-8.pdf (CC BY; downloaded by the owner, 2026-11-30)
-local: /home/tux/graphlab/papers/r1-ooc/liao-2026-kedagraph.pdf sha256:33efd1b1848031f7f6998b7a02da71f3b0e8f94a667df5e7b2153552293d5f69
+local: $EVERYGRAPH_LIBRARY/r1-ooc/liao-2026-kedagraph.pdf sha256:33efd1b1848031f7f6998b7a02da71f3b0e8f94a667df5e7b2153552293d5f69
 code: none found (GitHub search "Kedagraph", 2026-11-30)
 record: S2:8892ca23c03a4d97d25a23955d17e7feab89a20b (DBLP journals/tjs/LiaoCH26)
 read: full
@@ -1030,7 +1030,7 @@ year: 2017
 venue: FAST 2017
 doi: none (USENIX)
 fulltext: https://www.usenix.org/conference/fast17/technical-sessions/presentation/liu
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/graphene-fast17.pdf sha256:3d8b9d5b0140be94ab65e69f8e397481040a260333c2f3265e92563925a94e0b
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/graphene-fast17.pdf sha256:3d8b9d5b0140be94ab65e69f8e397481040a260333c2f3265e92563925a94e0b
 code: none read
 record: S2:1cefc16d33c2edae687ebe38aef12fd2770ee8c2
 read: full
@@ -1091,7 +1091,7 @@ year: 2025
 venue: Computing 107, art. 152 (Springer)
 doi: 10.1007/s00607-025-01510-2
 fulltext: https://link.springer.com/content/pdf/10.1007/s00607-025-01510-2.pdf (downloaded by the owner, 2026-11-30)
-local: /home/tux/graphlab/papers/r1-ooc/scaling-down-2025.pdf sha256:b0179e7448edd85505460f0e03d3845f981d47ddbbed7e3b4594e97f94047a09
+local: $EVERYGRAPH_LIBRARY/r1-ooc/scaling-down-2025.pdf sha256:b0179e7448edd85505460f0e03d3845f981d47ddbbed7e3b4594e97f94047a09
 code: https://github.com/mariemloukill/Graph-Benchmark (not checked); data 10.5281/zenodo.14921891
 record: pending (Semantic Scholar HTTP 429 on 2026-11-30); data from the paper
 read: full
@@ -1145,7 +1145,7 @@ year: 2017
 venue: EuroSys 2017
 doi: 10.1145/3064176.3064191
 fulltext: authors' copy (earlier review, helper)
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/mosaic-eurosys17.pdf sha256:b813c9c130e96be8e7840481645e71fe4dd805299a4b0219ad7ef4a7c49c8b4a
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/mosaic-eurosys17.pdf sha256:b813c9c130e96be8e7840481645e71fe4dd805299a4b0219ad7ef4a7c49c8b4a
 code: not read
 record: S2:4e28693070356f6ec08bd1246e61fd9e7aa5eac0
 read: secondary
@@ -1185,7 +1185,7 @@ year: 2015
 venue: HotOS 2015
 doi: none (USENIX)
 fulltext: https://www.usenix.org/conference/hotos15/workshop-program/presentation/mcsherry
-local: /home/tux/graphlab/papers/r8-scale/2015-mcsherry-cost.pdf sha256:8a818ed9f06ee1a735974d7772d57737e7839657d1b38c0030151f11fb3b8eda
+local: $EVERYGRAPH_LIBRARY/r8-scale/2015-mcsherry-cost.pdf sha256:8a818ed9f06ee1a735974d7772d57737e7839657d1b38c0030151f11fb3b8eda
 code: the paper's Rust and C# listings (Figs. 2–4)
 record: S2:d133ef683d10af9102dad8a2a974b388fa42526a
 read: full
@@ -1248,7 +1248,7 @@ year: 1993
 venue: VLDB 1993
 doi: none (VLDB)
 fulltext: https://www.vldb.org/conf/1993/P618.PDF
-local: /home/tux/graphlab/papers/io-memory/1993-pang-memory-adaptive-sort.pdf sha256:e69831ecf8e8d8ea09a670d2acc306ad0dc6a7cc5f1beaf9c92befe0480c7268
+local: $EVERYGRAPH_LIBRARY/io-memory/1993-pang-memory-adaptive-sort.pdf sha256:e69831ecf8e8d8ea09a670d2acc306ad0dc6a7cc5f1beaf9c92befe0480c7268
 code: none (simulation)
 record: pending (Semantic Scholar HTTP 429 on 2026-11-30); data from the paper
 read: full
@@ -1309,7 +1309,7 @@ year: 2020
 venue: USENIX ATC 2020
 doi: none (USENIX)
 fulltext: https://www.usenix.org/system/files/atc20-papagiannis.pdf
-local: /home/tux/graphlab/papers/r1-ooc/2020-papagiannis-fastmap.pdf sha256:e50850e50e059160ca544515cfc16079f9b0587c1e860f9a5694bb3195f960d9
+local: $EVERYGRAPH_LIBRARY/r1-ooc/2020-papagiannis-fastmap.pdf sha256:e50850e50e059160ca544515cfc16079f9b0587c1e860f9a5694bb3195f960d9
 code: not checked
 record: pending (Semantic Scholar HTTP 429 on 2026-11-30); data from the paper
 read: full
@@ -1373,7 +1373,7 @@ year: 2021
 venue: EuroSys 2021 (read as Chapter 5 of Papagiannis's PhD thesis, "Memory-Mapped I/O for Fast Storage", University of Crete, 2021)
 doi: 10.1145/3447786.3456242
 fulltext: https://tpapagian.github.io/files/apapag_phd_thesis.pdf (thesis); https://dl.acm.org/doi/pdf/10.1145/3447786.3456242 (paper, bot wall)
-local: /home/tux/graphlab/papers/r1-ooc/2021-papagiannis-thesis.pdf sha256:e3623a6f96723dcf16f7daabec94d97cfae06896990b1d3a8135943e87b1843e
+local: $EVERYGRAPH_LIBRARY/r1-ooc/2021-papagiannis-thesis.pdf sha256:e3623a6f96723dcf16f7daabec94d97cfae06896990b1d3a8135943e87b1843e
 code: not checked
 record: S2:73bdaf4ea143e28c173d499a6346f9c3c5294881
 read: full (thesis chapter); the EuroSys paper itself was not obtained
@@ -1437,7 +1437,7 @@ year: 2024
 venue: PACMMOD 2(3), art. 125 (SIGMOD 2024)
 doi: 10.1145/3654928
 fulltext: authors' copy (earlier review)
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/cave-sigmod24.pdf sha256:5493197cc7fd4d3c04564d5ba5454bafc4d695ab7196937dbda03762641f6319
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/cave-sigmod24.pdf sha256:5493197cc7fd4d3c04564d5ba5454bafc4d695ab7196937dbda03762641f6319
 code: https://github.com/BU-DiSC/CAVE (Apache-2.0 per the earlier review; `Serializer.cpp`, `BlockCache.hpp` read there)
 record: S2:b481c322e39717537b6ca15e9406a5319ebfe01a
 read: full
@@ -1503,7 +1503,7 @@ year: 2024
 venue: ICDE 2024 PhD Symposium
 doi: 10.1109/ICDE60146.2024.00454
 fulltext: https://cs-people.bu.edu/papon/pdfs/paper-icde24-phd-symposium.pdf
-local: /home/tux/graphlab/papers/r1-ooc/2024-papon-phdsym.pdf sha256:4374c0ba0f9ae58723bbd5bc9081cdd21aeec0a4a57742cda44805b41c476574
+local: $EVERYGRAPH_LIBRARY/r1-ooc/2024-papon-phdsym.pdf sha256:4374c0ba0f9ae58723bbd5bc9081cdd21aeec0a4a57742cda44805b41c476574
 code: none
 record: S2:09dbf231c05ea0d1b8e10d13fb8fa75d243393d1
 read: full
@@ -1559,7 +1559,7 @@ year: 2010
 venue: SC 2010
 doi: 10.1109/SC.2010.34
 fulltext: https://parasol.tamu.edu/publications/download.php?file_id=686 (host down on 2026-11-30; read from the Wayback Machine copy of that URL)
-local: /home/tux/graphlab/papers/r1-ooc/2010-pearce-asyncsemiext.pdf sha256:7bdf5ad581c719cb4f4329c3a30ff5f70c69219f84b056e2fde1f9b17794f5f7
+local: $EVERYGRAPH_LIBRARY/r1-ooc/2010-pearce-asyncsemiext.pdf sha256:7bdf5ad581c719cb4f4329c3a30ff5f70c69219f84b056e2fde1f9b17794f5f7
 code: HavoqGT (LLNL) is the later code base; not read
 record: S2:400c8f6d1bc0284b887f3f6412e07f9be70650f8; Crossref 10.1109/sc.2010.34
 read: full
@@ -1668,7 +1668,7 @@ venue: ACM Transactions on Database Systems 11(4):473–498
 doi: 10.1145/7239.7336
 record: crossref:10.1145/7239.7336
 fulltext: owner download (ACM), 2026-11-30
-local: /home/tux/graphlab/papers/r1-ooc/1986-sacco-buffer.pdf sha256:70d6ea56f8223ddafab208fd0d2e54a3972e1cd8e54a095ce5aac1fdc66a5c1c
+local: $EVERYGRAPH_LIBRARY/r1-ooc/1986-sacco-buffer.pdf sha256:70d6ea56f8223ddafab208fd0d2e54a3972e1cd8e54a095ce5aac1fdc66a5c1c
 code: none
 read: full
 read_parts: [§1–8, Tables I–III, Figs. 1–8 text]
@@ -1734,7 +1734,7 @@ year: 2019
 venue: IEEE Transactions on Big Data (doi 10.1109/TBDATA.2019.2908384); read as arXiv 1810.04334v2
 arxiv: 1810.04334
 fulltext: https://arxiv.org/abs/1810.04334
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/graphmp-1810.04334.pdf sha256:7a41885efcb817e19bc7b1326a9f6b9a8fa0e4205ea5290a4a35d84dd1e5013a
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/graphmp-1810.04334.pdf sha256:7a41885efcb817e19bc7b1326a9f6b9a8fa0e4205ea5290a4a35d84dd1e5013a
 code: none found
 record: S2:26170c4e06b66e6381f04150889b84c2fc3d7237
 read: full
@@ -1818,7 +1818,7 @@ year: 2019
 venue: USENIX ATC 2019
 doi: none (USENIX)
 fulltext: https://www.usenix.org/conference/atc19/presentation/vora
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/lumos-atc19.pdf sha256:a82d2b48aa391f695719d77245518f85de7d155fe6b15696ad20447a35dc3534
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/lumos-atc19.pdf sha256:a82d2b48aa391f695719d77245518f85de7d155fe6b15696ad20447a35dc3534
 code: https://github.com/pdclab/lumos (licence not checked)
 record: S2:ccd688b7d659c1773d29c6c4d3c651e62f4f6c37
 read: full
@@ -1874,7 +1874,7 @@ year: 2026
 venue: ACM Transactions on Storage
 doi: 10.1145/3829357
 fulltext: https://dl.acm.org/doi/pdf/10.1145/3829357 (CC BY; downloaded by the owner, 2026-11-30)
-local: /home/tux/graphlab/papers/r1-ooc/wang-2026-chunkgraph.pdf sha256:eade18d3f20b7d1acf92ff18c6e5541999f82164ea7b8fbe142b204b523e6677; ATC'24 version /home/tux/graphlab/sota-2026-11-26/papers/ooc/chunkgraph-atc24.pdf
+local: $EVERYGRAPH_LIBRARY/r1-ooc/wang-2026-chunkgraph.pdf sha256:eade18d3f20b7d1acf92ff18c6e5541999f82164ea7b8fbe142b204b523e6677; ATC'24 version $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/chunkgraph-atc24.pdf
 code: ATC'24 artifact on Zenodo (earlier review; licence not checked)
 record: S2:92c3f07e1ba3e4b986f19b772f06efa39511b5c0
 read: full
@@ -1937,7 +1937,7 @@ year: 2023
 venue: Journal of Parallel and Distributed Computing 172, 51–68
 doi: 10.1016/j.jpdc.2022.10.005
 fulltext: authors' version (earlier review, helper)
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/losc-jpdc22.pdf sha256:290cc00b018a81f28af6a1653fabfcd84723d26ab93842018406ae8cb7c82144
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/losc-jpdc22.pdf sha256:290cc00b018a81f28af6a1653fabfcd84723d26ab93842018406ae8cb7c82144
 code: none found
 record: S2:0d4b47651e28110facb1aa56147e5f58d787ca80
 read: partial
@@ -1990,7 +1990,7 @@ year: 2026
 venue: ACM Computing Surveys 58(15), art. 399
 doi: 10.1145/3838595
 fulltext: https://dl.acm.org/doi/pdf/10.1145/3838595 (CC BY; downloaded by the owner, 2026-11-30)
-local: /home/tux/graphlab/papers/r1-ooc/xu-2026-survey.pdf sha256:06fcca08f0ef17570ad6759efcf3a81fb70f3830da0011f7182833ea8d196097
+local: $EVERYGRAPH_LIBRARY/r1-ooc/xu-2026-survey.pdf sha256:06fcca08f0ef17570ad6759efcf3a81fb70f3830da0011f7182833ea8d196097
 code: none
 record: S2:d5d04b02dd23887f2719ee06a1dfb19b941e2bca (DBLP journals/csur/XuWCZ26)
 read: full
@@ -2055,7 +2055,7 @@ year: 2022
 venue: FAST 2022
 doi: none (USENIX)
 fulltext: https://www.usenix.org/conference/fast22/presentation/yang
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/recent/ioeorder-fast22.pdf sha256:5410d1fc90a5678bbf449dff60552af3229c431343095120cbed92600a2cd5cf
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/recent/ioeorder-fast22.pdf sha256:5410d1fc90a5678bbf449dff60552af3229c431343095120cbed92600a2cd5cf
 code: not checked
 record: S2:392e208a701521d19c5561e1fc62a86667e4adb7
 read: partial
@@ -2105,7 +2105,7 @@ year: 2024
 venue: ASPLOS 2024
 doi: 10.1145/3620665.3640409
 fulltext: https://dl.acm.org/doi/pdf/10.1145/3620665.3640409 (downloaded by the owner, 2026-11-30)
-local: /home/tux/graphlab/papers/r1-ooc/yang-2024-grafu.pdf sha256:98bff54f2858b5ac1a012f5665c0ab303dbe0b3c578e06836d890ed6d80e7d31
+local: $EVERYGRAPH_LIBRARY/r1-ooc/yang-2024-grafu.pdf sha256:98bff54f2858b5ac1a012f5665c0ab303dbe0b3c578e06836d890ed6d80e7d31
 code: none found (GitHub search "Grafu graph")
 record: S2:1aed767b103863a43ec33ae5cbfeddc99fe1f374
 read: full
@@ -2169,7 +2169,7 @@ year: 2024
 venue: FAST 2024
 doi: none (USENIX)
 fulltext: https://www.usenix.org/system/files/fast24-yang-tsun-yu.pdf
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/seraph-fast24.pdf sha256:88e086eb517592d9baa2d7390a2eb243b6289fbb52c713aa2d80d767b56b77fc
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/seraph-fast24.pdf sha256:88e086eb517592d9baa2d7390a2eb243b6289fbb52c713aa2d80d767b56b77fc
 code: not found
 record: S2:0c3a3e5fccac42ef39636d676238b3f46ec4baf8
 read: full
@@ -2236,7 +2236,7 @@ year: 2025
 venue: ACM Transactions on Storage 21(2), art. 11, 31 pages (February 2025)
 doi: 10.1145/3701037
 fulltext: owner download (ACM, CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r1-ooc/yang-2025-seraph.pdf sha256:55b229d1dbb796ab24420cc69491103bc11c1d1fdba4927cf688c1e65ed74dae
+local: $EVERYGRAPH_LIBRARY/r1-ooc/yang-2025-seraph.pdf sha256:55b229d1dbb796ab24420cc69491103bc11c1d1fdba4927cf688c1e65ed74dae
 code: none found
 record: crossref:10.1145/3701037; S2:a208313307821cfc5cc4d3b466d7533be30546c3
 read: full
@@ -2316,7 +2316,7 @@ venue: ACM Transactions on Storage 22(4), art. 39, 30 pages (journal version of 
 doi: 10.1145/3813113
 record: crossref:10.1145/3813113
 fulltext: owner download (ACM, CC BY 4.0), 2026-11-30
-local: /home/tux/graphlab/papers/r1-ooc/2026-yang-oasis.pdf sha256:d7ee9056dc36f02051f8a74e43342962e4145b12955b53f45fb43e519dc4ed52
+local: $EVERYGRAPH_LIBRARY/r1-ooc/2026-yang-oasis.pdf sha256:d7ee9056dc36f02051f8a74e43342962e4145b12955b53f45fb43e519dc4ed52
 code: none found
 read: full
 read_parts: [§1–6, Algs. 1–11, Tables 1–3, Figs. 8–20 text]
@@ -2389,7 +2389,7 @@ year: 2015
 venue: FAST 2015
 doi: none (USENIX)
 fulltext: https://www.usenix.org/conference/fast15/technical-sessions/presentation/zheng
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/flashgraph-fast15.pdf sha256:da1b7837bcd7460af27006b19dd9c17157cc30722ef1e3ffbca84dce417ffffa
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/flashgraph-fast15.pdf sha256:da1b7837bcd7460af27006b19dd9c17157cc30722ef1e3ffbca84dce417ffffa
 code: https://github.com/flashxio/FlashX (Apache-2.0; not read in this checkpoint)
 record: S2:23c2282d751ed5ef1bb55abf81a6451159a866f1 (arXiv 1408.0500)
 read: full
@@ -2471,7 +2471,7 @@ year: 2015
 venue: USENIX ATC 2015
 doi: none (USENIX)
 fulltext: https://www.usenix.org/conference/atc15/technical-session/presentation/zhu
-local: /home/tux/graphlab/sota-2026-11-26/papers/ooc/gridgraph-atc15.pdf sha256:45484cd1739df0b6582b2f8fe63e56262d644e88f93f5d2ac547df4bac39aec2
+local: $EVERYGRAPH_LIBRARY/sota-2026-11-26/papers/ooc/gridgraph-atc15.pdf sha256:45484cd1739df0b6582b2f8fe63e56262d644e88f93f5d2ac547df4bac39aec2
 code: https://github.com/thu-pacman/GridGraph (licence not checked in this checkpoint)
 record: S2:96f927ca20b614b3387b1187258e9a6877dbee53
 read: partial

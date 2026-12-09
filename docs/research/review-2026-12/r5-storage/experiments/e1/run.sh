@@ -2,9 +2,9 @@
 # r5 E1: three arms (raw CSR, EF index, flat index) in one process, order rotated by
 # round; then perf counters of the source-level list op, one arm per process.
 set -u
-B=/home/tux/graphlab/scratch/exp-fsb/bin
-D=/home/tux/graphlab/data/csr
-OUT=/home/tux/graphlab/scratch/exp-fsb/e1/raw
+B=$EVERYGRAPH_SCRATCH/exp-fsb/bin
+D=$EVERYGRAPH_DATA/csr
+OUT=$EVERYGRAPH_SCRATCH/exp-fsb/e1/raw
 load() { cut -d' ' -f1-3 /proc/loadavg; }
 for g in orkut twitter-sym; do
   lim=8G; [ $g = twitter-sym ] && lim=28G
@@ -21,7 +21,7 @@ for g in orkut twitter-sym; do
     echo "$(date -u +%FT%TZ) $g main round $r exit $? load_after $(load)" >> $OUT/rounds.log
   done
   for arm in raw ef flat; do
-    d=$(mktemp -d /home/tux/graphlab/scratch/exp-fsb/perfXXXX)
+    d=$(mktemp -d $EVERYGRAPH_SCRATCH/exp-fsb/perfXXXX)
     mkfifo $d/ctl $d/ack
     PQ_PERF_CTL=$d/ctl PQ_PERF_ACK=$d/ack systemd-run --user --scope -q -p MemoryMax=$lim -p MemorySwapMax=0 \
       --setenv=PQ_PERF_CTL=$d/ctl --setenv=PQ_PERF_ACK=$d/ack \

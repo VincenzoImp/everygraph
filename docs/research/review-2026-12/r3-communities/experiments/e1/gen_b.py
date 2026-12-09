@@ -1,7 +1,7 @@
 """Plan of r3 E1b: option A in local moving only (refinement keeps today's draws), with
 today's rule run again in the same rounds for pairing."""
-B = '/home/tux/graphlab/scratch/g1/bin/leiden_bench'
-D = '/home/tux/graphlab/data/csr'
+B = '$EVERYGRAPH_SCRATCH/g1/bin/leiden_bench'
+D = '$EVERYGRAPH_DATA/csr'
 ARMS = [('today', ''), ('a12lm', 'EG_E1_BLOCK=12 EG_E1_REFINE=0'), ('a14lm', 'EG_E1_BLOCK=14 EG_E1_REFINE=0'),
         ('a14lmswap', 'EG_E1_BLOCK=14 EG_E1_REFINE=0 EG_E1_SWAP=1')]
 G = [('web-google', '8G', 7, (1, 3)), ('roadnet-ca', '8G', 7, (1, 3)), ('lj', '8G', 7, (1, 3)),

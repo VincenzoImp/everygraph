@@ -2,8 +2,8 @@
 # r8 E1: (A) lab A/B of per-node state in one allocation vs 1 GiB segments; (B) product
 # runs with the segment lift (and main for comparison) on a 2^29-node path; D-01 check.
 set -u
-E=/home/tux/graphlab/scratch/exp-fsb/e2
-B=/home/tux/graphlab/scratch/exp-fsb/bin
+E=$EVERYGRAPH_SCRATCH/exp-fsb/e2
+B=$EVERYGRAPH_SCRATCH/exp-fsb/bin
 OUT=$E/raw
 load() { cut -d' ' -f1-3 /proc/loadavg; }
 scope() { lim=$1; shift; systemd-run --user --scope -q -p MemoryMax=$lim -p MemorySwapMax=0 $E/case.sh "$@"; }

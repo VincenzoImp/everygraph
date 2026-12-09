@@ -246,7 +246,7 @@ saraiya-2005-insight, shneiderman-2006-mils); demonstrations dominate toolkit pa
 (ledo-2018-toolkits: 66 of 68 use demonstration, 19 alone; usage studies 35).
 
 **Statistics** (sauro-2005-completionrates, script
-`/home/tux/graphlab/scratch/r10-users/stats/binom_ci_evalmethods.py`): the plan's
+`$EVERYGRAPH_SCRATCH/r10-users/stats/binom_ci_evalmethods.py`): the plan's
 Clopper–Pearson numbers are right as two-sided 95% intervals (4/5 → 0.284–0.995; 3/3 →
 0.292–1.000; 18/20 → 0.683–0.988) but are worded as "exact 95% lower bound", which reads as
 one-sided (0.343, 0.368, 0.717). Sauro and Lewis recommend the adjusted Wald interval for

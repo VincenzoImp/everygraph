@@ -2,7 +2,7 @@
 # Second part of r8 E1: the round-0 call lost to an argument bug, and PageRank with a
 # fixed iteration count (10, no tolerance) on the lifted build.
 set -u
-E=/home/tux/graphlab/scratch/exp-fsb/e2
+E=$EVERYGRAPH_SCRATCH/exp-fsb/e2
 OUT=$E/raw
 load() { cut -d' ' -f1-3 /proc/loadavg; }
 log() { echo "$(date -u +%FT%TZ) $* load $(load)" >> $OUT/rounds.log; }

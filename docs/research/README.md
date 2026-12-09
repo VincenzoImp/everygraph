@@ -34,13 +34,13 @@ issues and code cite:
 | [sota-dynamic.md](sota-dynamic.md) | graphs that change | dynamic storage (LSM-of-CSR, PaC-trees, Sortledton), snapshots, incremental kernels and Leiden, map stability after an append; what `.eg` must reserve now | full, partial and abstract, marked per work |
 | [sota-human-factors.md](sota-human-factors.md) | human factors | accessibility of graph views, API usability, privacy of shared maps, graphs for LLM agents | full text for a core set; several key papers abstract only (bot walls), stated in the report |
 | [sota-approx-rust.md](sota-approx-rust.md) | approximation and Rust practice | sketching and approximation under a memory budget (HyperBall, sampling for centralities), Rust parallel practice (Rayon, `unsafe`, fearless parallelism) | full, method-and-evaluation or abstract, marked per work |
-| [sota-review-2026-11.md](sota-review-2026-11.md) | eight areas | a condensed synthesis with its conclusions, sources and the proposals S1–S14 (its § 4): out-of-core systems, parallel kernels, compression and orderings, community detection, ingest and query, maps, GPU and resources, benchmarks and tests. Its area reports are not in the repository (`/home/tux/graphlab/sota-2026-11-26/` on the owner's machine) | as stated per area |
+| [sota-review-2026-11.md](sota-review-2026-11.md) | eight areas | a condensed synthesis with its conclusions, sources and the proposals S1–S14 (its § 4): out-of-core systems, parallel kernels, compression and orderings, community detection, ingest and query, maps, GPU and resources, benchmarks and tests. Its area reports are not in the repository (`$EVERYGRAPH_LIBRARY/sota-2026-11-26/` on the owner's machine) | as stated per area |
 
 **The library.** The PDFs the reports read stay outside git, in `$EVERYGRAPH_LIBRARY`
 (one folder per topic or review area). [library.tsv](library.tsv) indexes them: one line
 per PDF with its DOI (an arXiv identifier as `10.48550/arxiv.N`; empty when it has none),
 title, year, topic (the folder) and file name (the path under the library). A card's
-`local:` line names the file by its path on the machine that read it.
+`local:` line names the file under `$EVERYGRAPH_LIBRARY`.
 
 ## Findings cited by label
 

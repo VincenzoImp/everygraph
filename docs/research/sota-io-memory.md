@@ -9,7 +9,7 @@ for the whole process (`design/DECISIONS.md`, m2-19), the safe mmap constructor,
 
 It builds on `docs/research/memory-bounded-algorithms.md` and does not repeat it.
 
-The PDFs are in `/home/tux/graphlab/papers/io-memory/` and the text versions in `txt/`. I
+The PDFs are in `$EVERYGRAPH_LIBRARY/io-memory/` and the text versions in `txt/`. I
 read 4 works in full myself. Three helper agents read the others and reported numbers with
 their tables or figures; I checked a sample of those numbers against the text (TriCache
 19.3× and 45.0–47.2×, ELSAR "7% lower", IPS4o Table 1, MendSort 5,590 MB/s and 88%), and
@@ -23,7 +23,7 @@ has kernel 6.12, `read_ahead_kb` 128, THP `always`, and rustc 1.100.0.
 
 Read level: **full** = method and evaluation read (by me or by a helper, marked); **a/r** =
 abstract and results only; **n/a** = not accessible. All PDF paths are relative to
-`/home/tux/graphlab/papers/io-memory/`.
+`$EVERYGRAPH_LIBRARY/io-memory/`.
 
 | Work | Venue, year | Link | Read | PDF |
 |---|---|---|---|---|

@@ -16,8 +16,8 @@ journal paper (M4), Been et al. 2010 (M12) and the CMV survey. A second late-pap
 15–25-full-reads target only if code reads are not counted; the 50-read survey scale is
 not reached and saturation is not declared (§ 9). Each takeaway's read depth is in § 12.
 Earlier work this builds on and does not repeat:
-`docs/research/sota-maps.md` (2026-11-25), `/home/tux/graphlab/sota-2026-11-26/maps.md`,
-`/home/tux/graphlab/review-2026-12/visual.txt` (the coverage audit), and
+`docs/research/sota-maps.md` (2026-11-25), `$EVERYGRAPH_LIBRARY/sota-2026-11-26/maps.md`,
+`$EVERYGRAPH_LIBRARY/review-2026-12/visual.txt` (the coverage audit), and
 `docs/research/sota-human-factors.md`.
 
 Numbers below are labelled: **[paper]** an author's number at its table; **[code]** read in

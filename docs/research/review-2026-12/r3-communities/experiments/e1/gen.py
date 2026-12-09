@@ -1,6 +1,6 @@
 """The plan of r3 E1: per seed (a round), every arm of every graph, order rotated."""
-B = '/home/tux/graphlab/scratch/g1/bin/leiden_bench'
-D = '/home/tux/graphlab/data/csr'
+B = '$EVERYGRAPH_SCRATCH/g1/bin/leiden_bench'
+D = '$EVERYGRAPH_DATA/csr'
 ARMS = [('today', ''), ('swap', 'EG_E1_SWAP=1'), ('a10', 'EG_E1_BLOCK=10'), ('a12', 'EG_E1_BLOCK=12'),
         ('a14', 'EG_E1_BLOCK=14'), ('a14swap', 'EG_E1_BLOCK=14 EG_E1_SWAP=1'), ('fast', 'MODE=fast')]
 G = [('web-google', '8G', 7, (1, 3)), ('roadnet-ca', '8G', 7, (1, 3)), ('lj', '8G', 7, (1, 3)),

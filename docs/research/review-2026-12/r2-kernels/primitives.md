@@ -1,6 +1,6 @@
 # r2-kernels: the primitive set, and one contract with several strategies
 
-A proposal built on the engine audit (`/home/tux/graphlab/review-2026-12/engine.txt`,
+A proposal built on the engine audit (`$EVERYGRAPH_LIBRARY/review-2026-12/engine.txt`,
 Q2–Q4 and Q8) and on the code of GBBS, Ligra, GraphIt, LAGraph, NetworKit and Icebug
 (commits in `search-log.md`). It is input to the architecture review (r11), not a
 decision. "Inference" marks reasoning that no measurement backs.

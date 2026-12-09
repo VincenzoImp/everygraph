@@ -12,7 +12,7 @@ authors: Takuya Akiba, Yoichi Iwata, Yuichi Yoshida
 year: 2013
 venue: SIGMOD 2013
 arxiv: 1304.4661
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-1304.4661.pdf sha256:11aa6c43bec94cbcd41395fd3c69adc8caef8187d06b66e859f523f0d828bfe7
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-1304.4661.pdf sha256:11aa6c43bec94cbcd41395fd3c69adc8caef8187d06b66e859f523f0d828bfe7
 record: arXiv:1304.4661
 read: partial
 read_parts: [Tables 3-4]
@@ -350,7 +350,7 @@ doi: 10.14778/3749646.3749706
 arxiv: 2508.19379
 fulltext: https://arxiv.org/abs/2508.19379
 record: arXiv:2508.19379
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-2508.19379.pdf sha256:48f9a92e931006ca98f6008778b36f91c938da70a0a6b04342ed06ef97252d71
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-2508.19379.pdf sha256:48f9a92e931006ca98f6008778b36f91c938da70a0a6b04342ed06ef97252d71
 read: full
 read_parts: [§1-7, Listings 1-4, Tables 1-6, Figs. 9-14 (full read by me, 2026-11-30; the first pass was a subagent's)]
 retrieved: 2026-11-30
@@ -467,7 +467,7 @@ venue: arXiv preprint
 arxiv: 2601.06705
 doi: 10.48550/arxiv.2601.06705
 fulltext: https://arxiv.org/abs/2601.06705
-local: /home/tux/graphlab/papers/r6-systems/round3/graphalg-2601.06705.pdf sha256:bdc8f0eb196fdf87e59e8cd05f4978a26b6d13be82a66720ff09c0688b90dd83
+local: $EVERYGRAPH_LIBRARY/r6-systems/round3/graphalg-2601.06705.pdf sha256:bdc8f0eb196fdf87e59e8cd05f4978a26b6d13be82a66720ff09c0688b90dd83
 code: https://github.com/wildarch/graphalg (not cloned)
 record: OpenAlex W7123777695
 read: full
@@ -529,7 +529,7 @@ authors: Alin Deutsch, Nadime Francis, Alastair Green, Keith Hare, Bei Li, Leoni
 year: 2022
 venue: SIGMOD 2022
 arxiv: 2112.06217
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-2112.06217.pdf sha256:7858f7f6ed28f63f872f3b9b0aa59921553b2d99d9048269ac3b3cefab8055f2
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-2112.06217.pdf sha256:7858f7f6ed28f63f872f3b9b0aa59921553b2d99d9048269ac3b3cefab8055f2
 record: arXiv:2112.06217
 read: partial
 read_parts: [§ 5.1-5.2, Figs. 7-8]
@@ -559,7 +559,7 @@ authors: Dubuisson
 year: 2026
 venue: arXiv preprint
 arxiv: 2605.21510
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-2605.21510.pdf sha256:0f841f6f9211b8a9c97177cc0841731ea19b4112f7c3e0fdfefbec66bcb65804
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-2605.21510.pdf sha256:0f841f6f9211b8a9c97177cc0841731ea19b4112f7c3e0fdfefbec66bcb65804
 record: arXiv:2605.21510
 read: partial
 read_parts: [Table 11, § Query latency]
@@ -651,7 +651,7 @@ authors: FalkorDB Ltd.
 year: 2026
 venue: software
 code: https://github.com/FalkorDB/FalkorDB @ da6fc1691eb5a4ffd5085a6cc708286a6aa942ca (2026-11-30) (SSPL-1.0 or AGPL-3.0-only)
-local: /home/tux/graphlab/scratch/competitors/falkordb (shallow clone)
+local: $EVERYGRAPH_SCRATCH/competitors/falkordb (shallow clone)
 record: GitHub API (repos/FalkorDB/FalkorDB: pushed 2026-11-30, about 10.6k stars, language Rust)
 read: code
 read_parts: [README.md, LICENSE, graph/src/runtime/functions/algo_procedures.rs l. 1-60, 759-860, 1300-1385, 2180-2195]
@@ -699,7 +699,7 @@ authors: Muhammad Farhan, Qing Wang, Yu Lin, Brendan McKay
 year: 2019
 venue: EDBT 2019
 arxiv: 1812.02363
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-1812.02363.pdf sha256:dcbe9228b3794035be2307a6d933258d8833d86733743cf21bea19b801396bcb
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-1812.02363.pdf sha256:dcbe9228b3794035be2307a6d933258d8833d86733743cf21bea19b801396bcb
 record: arXiv:1812.02363
 read: full
 read_parts: [§1-8, Algorithms 1-2, Lemmas 3.7-5.1, Tables 1-3, Figs. 6-9 (full read by me, 2026-11-30)]
@@ -745,7 +745,7 @@ authors: Xiyang Feng, Guodong Jin, Ziyi Chen, Chang Liu, Semih Salihoğlu
 year: 2023
 venue: CIDR 2023
 fulltext: https://www.cidrdb.org/cidr2023/papers/p48-jin.pdf
-local: /home/tux/graphlab/papers/r6-systems/round3/kuzu-cidr23.pdf sha256:01dc584f203c4a183431beab17d956ee5fcefabd2b834f0b90e505a4d0c1a1b6
+local: $EVERYGRAPH_LIBRARY/r6-systems/round3/kuzu-cidr23.pdf sha256:01dc584f203c4a183431beab17d956ee5fcefabd2b834f0b90e505a4d0c1a1b6
 record: CIDR 2023 proceedings PDF (CC BY 4.0); not found in OpenAlex by title on 2026-11-30
 read: full
 read_parts: [§1-6, Tables 1-3, Figs. 1-6]
@@ -814,7 +814,7 @@ year: 2024
 venue: WWW 2024 Companion
 doi: 10.1145/3589335.3651581
 fulltext: https://hal.science/hal-04494627
-local: /home/tux/graphlab/papers/r6-systems/query-sota/hal-04494627.pdf sha256:6ae43093772d9c27b43c82c9b8abed24fe919e6c9739b499268ad4d1079a8bcd
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/hal-04494627.pdf sha256:6ae43093772d9c27b43c82c9b8abed24fe919e6c9739b499268ad4d1079a8bcd
 record: Crossref 10.1145/3589335.3651581 (not fetched); open copy hal-04494627
 read: full
 read_parts: [whole paper (4 pages), Table 2]
@@ -846,7 +846,7 @@ venue: PODS 2023
 doi: 10.1145/3584372.3588662
 arxiv: 2210.16580
 fulltext: https://arxiv.org/abs/2210.16580v2
-local: /home/tux/graphlab/papers/r6-systems/round3/gpc-2210.16580.pdf sha256:064a44a07f5874600c1ce6ab9c720b328879d05d2a0060957eaaf97ea34ee931
+local: $EVERYGRAPH_LIBRARY/r6-systems/round3/gpc-2210.16580.pdf sha256:064a44a07f5874600c1ce6ab9c720b328879d05d2a0060957eaaf97ea34ee931
 record: OpenAlex W4308014576
 read: partial
 read_parts: [§1-3 (syntax, typing, semantics of restrictors), Theorem 10 and its proof sketch, § "Looking ahead"]
@@ -1060,7 +1060,7 @@ authors: Paul Groß, Daniël ten Wolde, Peter Boncz
 year: 2025
 venue: CIDR 2025
 fulltext: https://vldb.org/cidrdb/papers/2025/p21-gro.pdf
-local: /home/tux/graphlab/papers/r6-systems/round3/factorization-cidr25.pdf sha256:ca3f23154365a844b486ad7da9d1ce5e62db828f10564effb75fb410d327792d
+local: $EVERYGRAPH_LIBRARY/r6-systems/round3/factorization-cidr25.pdf sha256:ca3f23154365a844b486ad7da9d1ce5e62db828f10564effb75fb410d327792d
 record: OpenAlex W7162909202 (CWI repository record, no DOI)
 read: full
 read_parts: [§1-5, Figs. 1-9, Table 1]
@@ -1122,7 +1122,7 @@ authors: Pranjal Gupta, Amine Mhedhbi, Semih Salihoğlu
 year: 2021
 venue: PVLDB 14(11)
 arxiv: 2103.02284
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-2103.02284.pdf sha256:75e5e9d316a4a7c5b1150a9291a57dd32382a78c2296bdb543664bae9c0be883
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-2103.02284.pdf sha256:75e5e9d316a4a7c5b1150a9291a57dd32382a78c2296bdb543664bae9c0be883
 record: arXiv:2103.02284
 read: partial
 read_parts: [§ 8.1-8.2, Tables 2-3]
@@ -1155,7 +1155,7 @@ year: 2016
 venue: CIKM 2016, pp. 1533–1542
 doi: 10.1145/2983323.2983731
 record: Crossref 10.1145/2983323.2983731
-local: /home/tux/graphlab/papers/r6-systems/2016-hayashi-dynamicdistance.pdf sha256:4c859b494ce23c0d21e46f6c9da38fc67a9393b2f4a3c3c86138e47caed38a48
+local: $EVERYGRAPH_LIBRARY/r6-systems/2016-hayashi-dynamicdistance.pdf sha256:4c859b494ce23c0d21e46f6c9da38fc67a9393b2f4a3c3c86138e47caed38a48
 read: full
 read_parts: [§1–§6, Algorithms 1–5, Tables 1–4, Figs. 1–4; table rows checked with pdftotext -layout]
 retrieved: 2026-11-30
@@ -1395,7 +1395,7 @@ venue: software; arXiv 2311.10260 (igraph paper, 2023)
 arxiv: 2311.10260
 code: https://github.com/igraph/igraph @ 2370eb8f310e55967cc14f658ab289edf0485c43 (2026-11-30, GPL-2.0)
 record: arXiv:2311.10260
-local: /home/tux/graphlab/papers/r6-systems/antonov-2023-igraph-arXiv2311.10260.pdf sha256:34eb776d04284a47db2362be45b189cc828eeb7b44b87f2fda0230751b4c9db8
+local: $EVERYGRAPH_LIBRARY/r6-systems/antonov-2023-igraph-arXiv2311.10260.pdf sha256:34eb776d04284a47db2362be45b189cc828eeb7b44b87f2fda0230751b4c9db8
 read: full
 read_parts: [paper (arXiv 2311.10260 v1, Antonov et al. 2023): whole text, Fig. 1-4, Materials and Methods, read by me; code by a subagent: include/igraph_datatype.h:80-116, igraph_types.h:45-54, function lists of include/igraph_*.h, src/random/random.c:84-95, doc/threading.xxml:25-40, OpenMP grep; python-igraph src/_igraph/random.c]
 retrieved: 2026-11-30
@@ -1493,7 +1493,7 @@ venue: SciPy 2026 (Proceedings of the 25th Python in Science Conference, pp. 509
 doi: 10.25080/fwvt2525
 arxiv: 2611.07971
 fulltext: https://arxiv.org/pdf/2611.07971
-local: /home/tux/graphlab/papers/r6-systems/arxiv-2611.07971.pdf sha256:774631231987f59ddf8217302abe09f0d3d200efa8f3faa85b27b8a05e94bee4
+local: $EVERYGRAPH_LIBRARY/r6-systems/arxiv-2611.07971.pdf sha256:774631231987f59ddf8217302abe09f0d3d200efa8f3faa85b27b8a05e94bee4
 code: https://github.com/humemai/arcadedb-embedded-python (not cloned; Apache-2.0 per the paper)
 read: full
 read_parts: [§1-7, Tables 1-6, Fig. 1-2, footnotes 1-5]
@@ -1706,7 +1706,7 @@ authors: Daniel Lemire, Nathan Kurz, Christoph Rupp
 year: 2018
 venue: Information Processing Letters
 arxiv: 1709.08990
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-1709.08990.pdf sha256:b5347f7d0954fdf34c4e053374bc92b144c99c456892c1babf7f426010af0274
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-1709.08990.pdf sha256:b5347f7d0954fdf34c4e053374bc92b144c99c456892c1babf7f426010af0274
 record: arXiv:1709.08990
 read: partial
 read_parts: [§ 5]
@@ -1737,7 +1737,7 @@ year: 2020
 venue: SIGMOD 2020, pp. 1367–1381
 doi: 10.1145/3318464.3389748
 record: Crossref 10.1145/3318464.3389748
-local: /home/tux/graphlab/papers/r6-systems/2020-li-coreperiphery.pdf sha256:851dc4b7746d9cbbb20fc07e44193b8ec8bab8a8b81bba9518e80477dfbe0e1a
+local: $EVERYGRAPH_LIBRARY/r6-systems/2020-li-coreperiphery.pdf sha256:851dc4b7746d9cbbb20fc07e44193b8ec8bab8a8b81bba9518e80477dfbe0e1a
 read: full
 read_parts: [§1–§8, Theorems 1–4, Lemmas 1–6, Tables 1–3, Figs. 7–14]
 retrieved: 2026-11-30
@@ -1806,7 +1806,7 @@ authors: Memgraph Ltd.
 year: 2026
 venue: software
 code: https://github.com/memgraph/memgraph @ 38146515b156555925023735903fc312138919b7 (2026-11-23), src/mage/ (BSL 1.1 for the files read; the old memgraph/mage repository is Apache-2.0 and archived)
-local: /home/tux/graphlab/scratch/competitors/memgraph-mage-files (two files fetched at that commit)
+local: $EVERYGRAPH_SCRATCH/competitors/memgraph-mage-files (two files fetched at that commit)
 record: GitHub API (memgraph/mage archived, last push 2026-01-23; README "Merging Mage and mgcxx into memgraph/memgraph repo (November 7th, 2025)")
 read: code
 read_parts: [memgraph/mage README head; src/mage tree listing; leiden_community_detection_module/algorithm/leiden.cpp (grep of random and refine sections, l. 39-65, 166-280); pagerank_module/algorithm/pagerank.cpp l. 50-210]
@@ -1886,7 +1886,7 @@ venue: Proc. ACM Manag. Data 3(3) (SIGMOD 2025), Article 208
 doi: 10.1145/3725345
 arxiv: 2506.21811
 fulltext: https://arxiv.org/pdf/2506.21811 (v2)
-local: /home/tux/graphlab/papers/r6-systems/meng-2025-revisiting-arXiv2506.21811.pdf sha256:73c7dba831837b31d7f88441aef1a5e7b26f48b38e98b8d1ecb5f4895367fb60
+local: $EVERYGRAPH_LIBRARY/r6-systems/meng-2025-revisiting-arXiv2506.21811.pdf sha256:73c7dba831837b31d7f88441aef1a5e7b26f48b38e98b8d1ecb5f4895367fb60
 record: Crossref 10.1145/3725345; arXiv:2506.21811
 read: partial
 read_parts: [§1, §3 (Tables 1-3), §4.3 (Table 4), §7.2-7.4, Table 8, §8.5, §9]
@@ -1969,7 +1969,7 @@ authors: Neo4j, Inc.
 year: 2026
 venue: software; Neo4j GDS configuration guide (vendor PDF)
 code: https://github.com/neo4j/graph-data-science @ 76a1681e4b48523e5bd2f656bc6226dc4727cf4b (2026-10-20, gdsVersion 2026.11.0, GPL-3.0 for the open part, LICENSE.txt checked by me)
-local: /home/tux/graphlab/papers/r6-systems/neo4j-config-guide/Neo4j-Graph-Data-Science-Configuration-Guide-EN-A4.pdf sha256:2b15a378aa52ec9480da49973b8ec1a51f526dcf0bf5606ccf197dc3e8689f13
+local: $EVERYGRAPH_LIBRARY/r6-systems/neo4j-config-guide/Neo4j-Graph-Data-Science-Configuration-Guide-EN-A4.pdf sha256:2b15a378aa52ec9480da49973b8ec1a51f526dcf0bf5606ccf197dc3e8689f13
 record: none (software)
 read: code
 read_parts: [subagent: compression-varlong DeltaVarLongCompressor.java:155-212, CompressedAdjacencyList.java:50-106, compression-packed AdjacencyPacking.java, core AdjacencyListBehavior.java:57-60, algo leiden RefinementPhase.java:130-150, LeidenParameters.java:40-50, doc pages on algorithm tiers, enterprise features, system requirements, determinism; config guide pp. 7-8. Myself: ConcurrencyConfig.java:33 and GraphProjectConfig.java:102, LICENSE.txt, module list, algo/ package list, pagerank/PageRankMemoryEstimateDefinition.java, pregel/ file list]
@@ -2058,7 +2058,7 @@ venue: software; Network Science 4(4) 2016; Massive Graph Analytics (CRC) 2022
 doi: 10.1017/nws.2016.20
 arxiv: 1403.3005; 2209.13355
 code: https://github.com/networkit/networkit @ 0c622017978899c9e8dfc052ee16ae62d935990d (2026-11-30, MIT)
-local: /home/tux/graphlab/papers/r6-systems/Staudt2016_NetworKit_arXiv1403.3005.pdf sha256:b7fba3e11ff8b91f96980d71543ccce36aaa4bb2bc194b7259e122c9294ab36d; /home/tux/graphlab/papers/r6-systems/Angriman2022_NetworKit_arXiv2209.13355.pdf sha256:beeb86d33a9e289cb3ef3154c25837d45b2d1a6b8665730b60dd50d057bc0d28
+local: $EVERYGRAPH_LIBRARY/r6-systems/Staudt2016_NetworKit_arXiv1403.3005.pdf sha256:b7fba3e11ff8b91f96980d71543ccce36aaa4bb2bc194b7259e122c9294ab36d; $EVERYGRAPH_LIBRARY/r6-systems/Angriman2022_NetworKit_arXiv2209.13355.pdf sha256:beeb86d33a9e289cb3ef3154c25837d45b2d1a6b8665730b60dd50d057bc0d28
 record: arXiv:1403.3005; arXiv:2209.13355
 read: code
 read_parts: [subagent: Graph.hpp, AdjListGraph.hpp:96-113 and 1558 and 1717, Globals.hpp, PLM.cpp, ParallelLeiden.cpp, PageRank.cpp, KadabraBetweenness.hpp:108-123, io/NetworkitBinaryGraph.hpp, NetworkitBinaryWriter.cpp:186-262, profiling/, git log; 2016 paper § 8 text, 2022 chapter text. Myself: community/PLP.cpp:55-104, auxiliary/Random.cpp:18-35; our reference results file]
@@ -2248,7 +2248,7 @@ authors: Giulio Ermanno Pibiri, Rossano Venturini
 year: 2021
 venue: ACM Computing Surveys 53(6)
 arxiv: 1908.10598
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-1908.10598.pdf sha256:b9460bd6b7d4b09cb19b98c708e6b4a87d8e25f6cd8e90b875d3b2419404477e
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-1908.10598.pdf sha256:b9460bd6b7d4b09cb19b98c708e6b4a87d8e25f6cd8e90b875d3b2419404477e
 record: arXiv:1908.10598
 read: partial
 read_parts: [setup, Tables 9 and 11]
@@ -2335,7 +2335,7 @@ authors: Julian Shun, Laxman Dhulipala, Guy E. Blelloch
 year: 2015
 venue: DCC 2015
 fulltext: https://people.csail.mit.edu/jshun/ligra+.pdf
-local: /home/tux/graphlab/papers/r6-systems/query-sota/ligraplus-dcc15.pdf sha256:380088279207bfbb7d60a25ee2c332938a84799f148f0a6127e44f53c9c526c4
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/ligraplus-dcc15.pdf sha256:380088279207bfbb7d60a25ee2c332938a84799f148f0a6127e44f53c9c526c4
 record: none fetched
 read: full
 read_parts: [§1-5, Figs. 1-5, Tables 1-2 (full read by me, 2026-11-30)]
@@ -2465,7 +2465,7 @@ year: 2021
 venue: IPDPS Workshops (GrAPL) 2021
 arxiv: 2104.01661
 code: https://github.com/GraphBLAS/LAGraph @ 7543de1f310371c540c23ff5da82705aa4e94ea0 (2026-07-21, v1.2, BSD-2-Clause); https://github.com/python-graphblas/python-graphblas @ c23dc85066f3715b1d77337b027b9c6923bbb6a7 (2026-11-29, Apache-2.0)
-local: /home/tux/graphlab/papers/r6-systems/Szarnyas2021_LAGraph_arXiv2104.01661.pdf sha256:d61efa1f96b928fae8c419debdbaf3725118ed58e8968c4c1276fe79f14e5c87; /home/tux/graphlab/papers/r6-systems/GraphBLAS_UserGuide.pdf sha256:2c946d75ca8b49b9756c28cd4cd6b8afa49d25a82436946e8ad7650ceabb09b0
+local: $EVERYGRAPH_LIBRARY/r6-systems/Szarnyas2021_LAGraph_arXiv2104.01661.pdf sha256:d61efa1f96b928fae8c419debdbaf3725118ed58e8968c4c1276fe79f14e5c87; $EVERYGRAPH_LIBRARY/r6-systems/GraphBLAS_UserGuide.pdf sha256:2c946d75ca8b49b9756c28cd4cd6b8afa49d25a82436946e8ad7650ceabb09b0
 record: arXiv:2104.01661
 read: partial
 read_parts: [subagent: LAGraph paper Tables III-IV (pp. 8-9); GraphBLAS user guide on sparsity formats, the ANY monoid, AxB methods, V3 history, 32/64-bit indices, serialization; LAGraph src/algorithm and experimental listings, LG_CC_FastSV6.c, LAGraph_cdlp.c:30-36, LAGr_PageRankGX.c:2-26; python-graphblas io/]
@@ -2522,7 +2522,7 @@ authors: Daniel ten Wolde, Tavneet Singh, Gábor Szárnyas, Peter Boncz
 year: 2023
 venue: CIDR 2023
 fulltext: https://www.cidrdb.org/cidr2023/papers/p66-wolde.pdf
-local: /home/tux/graphlab/papers/r6-systems/round3/duckpgq-cidr23.pdf sha256:301446161a23e479902ed9d7371202f28ec498feb8d8135fff5957bd6274e219
+local: $EVERYGRAPH_LIBRARY/r6-systems/round3/duckpgq-cidr23.pdf sha256:301446161a23e479902ed9d7371202f28ec498feb8d8135fff5957bd6274e219
 record: CIDR 2023 proceedings PDF (CC BY 4.0); not found in OpenAlex by title on 2026-11-30
 read: full
 read_parts: [§1-5, Listings 1-2, Table 1, Figs. 1-3]
@@ -2583,7 +2583,7 @@ authors: Joana M. F. da Trindade, Konstantinos Karanasos, Carlo Curino, Samuel M
 year: 2020
 venue: ICDE 2020
 arxiv: 1906.05162
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-1906.05162.pdf sha256:cd20e42e2e17a5f7efd945503d73157112cbdaf576238d419cb049c36e214f31
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-1906.05162.pdf sha256:cd20e42e2e17a5f7efd945503d73157112cbdaf576238d419cb049c36e214f31
 record: arXiv:1906.05162
 read: partial
 read_parts: [§ V-A, V-B]
@@ -2613,7 +2613,7 @@ authors: Luca Versari, Iulia-Maria Comşa, Alessio Conte, Roberto Grossi
 year: 2020
 venue: IEEE Access
 arxiv: 2009.01353
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-2009.01353.pdf sha256:a1feedf0135f0eb7b17ff46906b9fb0d694d2bf20fea83afd8c13a077b70c81f
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-2009.01353.pdf sha256:a1feedf0135f0eb7b17ff46906b9fb0d694d2bf20fea83afd8c13a077b70c81f
 record: arXiv:2009.01353
 read: partial
 read_parts: [§ 4.5, Tables 7 and 9]
@@ -2643,7 +2643,7 @@ authors: Ye Wang, Qing Wang, Henning Koehler, Yu Lin
 year: 2021
 venue: SIGMOD 2021
 arxiv: 2104.09733
-local: /home/tux/graphlab/papers/r6-systems/query-sota/arxiv-2104.09733.pdf sha256:859e06c5c5bea32eebd7e86e51ed758445ab6c57b5488e7c31d144ef60e8c069
+local: $EVERYGRAPH_LIBRARY/r6-systems/query-sota/arxiv-2104.09733.pdf sha256:859e06c5c5bea32eebd7e86e51ed758445ab6c57b5488e7c31d144ef60e8c069
 record: arXiv:2104.09733
 read: partial
 read_parts: [§1 (by me, 2026-11-30), scan of §2-5 for the labelling, meta-graph and determinism statements; subagent: § 6.1-6.2, Tables 2-3]
