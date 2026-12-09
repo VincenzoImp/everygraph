@@ -27,7 +27,7 @@ use everygraph_core::{AlignedBuf, ByteSource as _, FileBytes, ReadMode, ReadMode
 use everygraph_io::{FileRange, MmapSource};
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
-use everygraph_memtest::ops::{DIRECTED_INGESTS, Input, OPS, Op, THREADS, WIDE_INGEST, known};
+use everygraph_memtest::ops::{DIRECTED_INGESTS, Input, Op, WIDE_INGEST, known, ops};
 
 /// The allocator of the command line and of the Python module, which counts what the
 /// process holds beyond its ledger.
@@ -107,8 +107,8 @@ const SLAB_SLACK: u64 = 32 << 10;
 fn kernel_beyond_reserve(op: Op, input: &Input, budget: Option<u64>, r: &Record) -> Vec<String> {
     let writes = matches!(op, Op::Ingest { .. } | Op::Dictionary | Op::Compact);
     let threads = op.threads();
-    let whole = input.reserve(budget, r.ledger_peak, threads);
-    let cached = input.files().cached;
+    let whole = input.reserve(budget, r.ledger_peak, op);
+    let cached = input.files(op).cached;
     let index = reserve(0, FileBytes { mapped: 0, cached }, 0) - reserve(0, FileBytes::NONE, 0);
     let tables = whole - reserve(threads.get(), FileBytes::NONE, 0) - index;
     [
@@ -235,9 +235,7 @@ fn matrix(
     };
     let peak = unlimited.ledger_peak.max(1);
     for &f in fractions {
-        one(Some(
-            input.budget_for((peak as f64 * f) as u64, op.threads()),
-        ));
+        one(Some(input.budget_for((peak as f64 * f) as u64, op)));
     }
     for &b in extra {
         one(Some(b));
@@ -256,7 +254,7 @@ fn a_killed_child_has_a_record() {
         .join(format!("everygraph-memtest-killed-{}", std::process::id()));
     let input = Input::prepare(&FAMILIES[0].at(1 << 10), &dir);
     // Less than the test binary needs to start.
-    let (r, output) = cgroup::run(CHILD, OPS[0], &input.dir, None, 1 << 20);
+    let (r, output) = cgroup::run(CHILD, ops()[0], &input.dir, None, 1 << 20);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(r.outcome, "killed", "{output:?}");
     assert!(r.oom_kill > 0, "{r:?}");
@@ -272,7 +270,7 @@ fn the_process_stays_within_its_budget() {
         .join(format!("everygraph-memtest-cgroup-{}", std::process::id()));
     let recipe = FAMILIES[0].at(1 << 14);
     let input = Input::prepare(&recipe, &dir);
-    let failures: Vec<String> = OPS
+    let failures: Vec<String> = ops()
         .into_iter()
         .flat_map(|op| matrix(op, &recipe, &input, &[0.5, 1.0, 2.0], &[]).0)
         .collect();
@@ -301,7 +299,7 @@ fn a_dictionary_at_one_worker_of_a_large_input_stays_within_its_budget() {
     let (mut failures, outcomes) = matrix(Op::Dictionary, &recipe, &input, &[0.62, 0.7, 0.85], &[]);
     let ledgers: Vec<u64> = outcomes
         .iter()
-        .filter_map(|(budget, _)| Some(input.ledger_within((*budget)?, THREADS)))
+        .filter_map(|(budget, _)| Some(input.ledger_within((*budget)?, Op::Dictionary)))
         .collect();
     let mut outcomes = vec![outcomes];
     let far = b"5000000000\t0\n";
@@ -314,7 +312,7 @@ fn a_dictionary_at_one_worker_of_a_large_input_stays_within_its_budget() {
         let recipe = Recipe { name, ..recipe };
         let budgets: Vec<u64> = ledgers
             .iter()
-            .map(|&ledger| input.budget_for(ledger, THREADS))
+            .map(|&ledger| input.budget_for(ledger, Op::Dictionary))
             .collect();
         let (failed, outcome) = matrix(Op::Dictionary, &recipe, &input, &[], &budgets);
         failures.extend(failed);
@@ -518,7 +516,7 @@ fn the_process_stays_within_its_budget_nightly() {
         let more = recipe
             .text
             .then_some([WIDE_INGEST, DIRECTED_INGESTS[0], DIRECTED_INGESTS[1]]);
-        for op in OPS.into_iter().chain(more.into_iter().flatten()) {
+        for op in ops().into_iter().chain(more.into_iter().flatten()) {
             let (failed, _) = matrix(
                 op,
                 &recipe,
