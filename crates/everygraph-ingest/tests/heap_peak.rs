@@ -700,6 +700,52 @@ fn matches(n: u32) -> Vec<u8> {
     block
 }
 
+/// The content of a compressed zstd block of 128 KiB whose literals declare 131,057
+/// bytes in four Huffman streams (RFC 8878 § 3.1.1.3.1) of all ones, in codes of one
+/// bit (weights `[0x80, 0x10]`): `ruzstd` 0.9.1 decodes 1,048,460 literals before it
+/// refuses their count (the review of PR #896).
+fn huffman_overrun() -> Vec<u8> {
+    let (regenerated, compressed) = (131_057_u64, 131_066_u64);
+    let header = 2 | 3 << 2 | regenerated << 4 | compressed << 22;
+    let mut block = header.to_le_bytes()[..5].to_vec();
+    block.extend([0x80, 0x10]);
+    let streams = 131_066 - 2 - 6;
+    for _ in 0..3 {
+        block.extend(u16::try_from(streams / 4).unwrap().to_le_bytes());
+    }
+    block.resize(block.len() + streams, 0xFF);
+    block.push(0);
+    block
+}
+
+/// The content of a compressed zstd block of 128 KiB of no literals and one sequence,
+/// whose table of literal lengths (RFC 8878 § 4.1.1) runs zeros to the block's end:
+/// `ruzstd` 0.9.1 lists a count for each before it refuses the table (the review of PR
+/// #896).
+fn zero_runs() -> Vec<u8> {
+    let mut block = vec![0x00, 0x01, 0x80, 0x10, 0xFE];
+    block.resize(128 << 10, 0xFF);
+    block
+}
+
+/// The content of a compressed zstd block that decodes to 294,916 bytes, more than
+/// twice the 128 KiB it may (RFC 8878 § 3.1.1.2.4): 98,303 literals and two sequences
+/// of codes 34, 10 and 52 in RLE mode (literals, offset and match lengths), the first
+/// of 32,768 literals and a match of 65,539 bytes, the second of 65,535 and 131,074, at
+/// offset 1,021. `ruzstd` 0.9.1 refuses the block after it holds its output.
+fn overshoot() -> Vec<u8> {
+    let literals = 98_303_u32;
+    let mut block = (3 << 2 | literals << 4).to_le_bytes()[..3].to_vec();
+    block.resize(3 + 98_303, b'x');
+    block.extend([2, 0x54, 34, 10, 52]);
+    // Each sequence's extra bits, offset's first, are read from the end of the stream,
+    // the first sequence's first, down to a final 1.
+    let second = u128::from(32_767_u16) | 0xFFFF << 15;
+    let bits = second | 1 << 82;
+    block.extend(&bits.to_le_bytes()[..11]);
+    block
+}
+
 /// A zstd frame holding `text` with a window of 128 MiB (`0x88`), the most `ruzstd`
 /// accepts.
 fn frame_with_a_large_window(text: &[u8]) -> Vec<u8> {
@@ -831,6 +877,55 @@ fn zstd_blocks_that_declare_more_than_they_hold_get_no_decoder() {
                 held < 4 << 10,
                 "{copies} frames: the read took {held} bytes"
             );
+        }
+    });
+}
+
+/// The text reader holds no more than it reserves for a zstd frame whose Huffman
+/// literals run past their count, or whose table runs zeros to the end of its block,
+/// alone or after a frame of rows: [`TextReader::open_within`] refuses the frame as
+/// damaged with at most 8 KiB beyond its ledger.
+///
+/// [`TextReader::open_within`]: everygraph_ingest::text::TextReader::open_within
+#[test]
+fn damaged_zstd_tables_hold_no_more_than_the_text_reader_reserves() {
+    let _alone = alone();
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_ingest::text::{TextError, TextOptions, TextReader};
+
+    if cfg!(miri) {
+        return;
+    }
+    scope(|| {
+        let lead = raw_frame(0x88, b"1 2\n2 3\n");
+        for (name, block) in [
+            ("Huffman literals", huffman_overrun()),
+            ("runs of zeros", zero_runs()),
+        ] {
+            let frame = zstd_frame(&[0x00, 0x88], &[(2, block.len(), &block)]);
+            for (place, bytes) in [
+                ("alone", frame.clone()),
+                ("after rows", [lead.clone(), frame].concat()),
+            ] {
+                let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+                let memory = Memory::from(ledger.clone());
+                counting::start();
+                let opened = TextReader::open_within(
+                    MemorySource::new(bytes),
+                    &TextOptions::default(),
+                    &memory,
+                );
+                let phases = counting::untracked_by_phase();
+                assert!(
+                    matches!(opened, Err(TextError::Damaged { .. })),
+                    "{name}, {place}: {:?}",
+                    opened.map(drop)
+                );
+                assert!(
+                    phases.iter().all(|p| p.1 <= 8 << 10),
+                    "{name}, {place}: beyond the ledger {phases:?}"
+                );
+            }
         }
     });
 }
@@ -1776,8 +1871,12 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
 /// What `ruzstd` 0.9.1 holds for a zstd Parquet page stays within the reservation of
 /// its decompressor: for a valid page whose blocks declare 43,689 then 43,690
 /// sequences, where its list of sequences doubles (the old list beside the new one,
-/// 1.57 MB, from a frame of 48 bytes); and for damaged pages that decode to 64 MiB
-/// while their header declares 32 KiB, in a window of 128 MiB or in one segment.
+/// 1.57 MB, from a frame of 48 bytes); for damaged pages that decode to 64 MiB
+/// while their header declares 32 KiB, in a window of 128 MiB or in one segment; and
+/// for blocks whose Huffman literals run past their count or whose table runs zeros to
+/// its end, alone in a page or after the valid page's blocks; and for a dictionary page
+/// of 4.26 MiB before a data page of 5 bytes, whose decoder needs the window of the
+/// dictionary page.
 #[test]
 fn a_zstd_page_holds_no_more_than_its_decompressor_reserves() {
     let _alone = alone();
@@ -1793,14 +1892,19 @@ fn a_zstd_page_holds_no_more_than_its_decompressor_reserves() {
         // 15 bytes, then 87,379 matches of 3: 262,152 bytes, 32,769 values of 8 bytes, in
         // a window of 128 MiB.
         let (first, second) = (matches(43_689), matches(43_690));
-        let valid = zstd_frame(
-            &[0x00, 0x88],
-            &[
-                (0, 15, b"abcdefghijklmno"),
-                (2, first.len(), &first),
-                (2, second.len(), &second),
-            ],
-        );
+        let lead = [
+            (0, 15, &b"abcdefghijklmno"[..]),
+            (2, first.len(), &first[..]),
+            (2, second.len(), &second[..]),
+        ];
+        let valid = zstd_frame(&[0x00, 0x88], &lead);
+        let (overrun, zeros) = (huffman_overrun(), zero_runs());
+        let alone = |block: &[u8]| zstd_frame(&[0x00, 0x88], &[(2, block.len(), block)]);
+        let after = |block: &[u8]| {
+            let mut blocks = lead.to_vec();
+            blocks.push((2, block.len(), block));
+            zstd_frame(&[0x00, 0x88], &blocks)
+        };
         let page = |frame: Vec<u8>, values: i32| Crafted {
             codec: 6,
             declared_uncompressed: values * 8,
@@ -1815,15 +1919,45 @@ fn a_zstd_page_holds_no_more_than_its_decompressor_reserves() {
         let rle = vec![(1, 32 << 10, &b"x"[..]); 2048];
         let damaged = zstd_frame(&[0x00, 0x88], &rle);
         let segment = zstd_frame(&[0xa0, 0, 0, 0, 4], &rle);
+        // Raw blocks, then an RLE block of as many bytes as the frame adds to them: a
+        // page of 558,080 values of 8 bytes that states one size, as the file writes it,
+        // 8 KiB more than its decoder's ring holds before it doubles.
+        let values = vec![b'x'; 4_464_640 - 115];
+        let mut blocks: Vec<_> = values.chunks(128 << 10).map(|b| (0, b.len(), b)).collect();
+        blocks.push((1, 115, b"x"));
+        let dictionary = zstd_frame(&[0x00, 0x88], &blocks);
+        assert_eq!(dictionary.len(), 4_464_640);
+        // One index of 20 bits, 0, in a run (`RLE_DICTIONARY`).
+        let index = [20, 2, 0, 0, 0];
+        let indices = zstd_frame(&[0x00, 0x00], &[(0, 5, &index)]);
+        let dictionary = Crafted {
+            declared_uncompressed: 5,
+            declared_compressed: i32::try_from(indices.len()).unwrap(),
+            page: indices,
+            values: 1,
+            rows: 1,
+            dictionary: Some((dictionary, 558_080)),
+            codec: 6,
+            ..Crafted::of(&[])
+        };
         let options = ParquetOptions {
             source: Some(ColumnSelector::Index(0)),
             target: Some(ColumnSelector::Index(0)),
             ..ParquetOptions::default()
         };
         for (name, file, rows) in [
+            ("a dictionary page", dictionary, Some(1)),
             ("valid", page(valid, 32_769), Some(32_769)),
             ("damaged", page(damaged, 4096), None),
             ("one segment", page(segment, 4096), None),
+            ("Huffman literals", page(alone(&overrun), 4096), None),
+            (
+                "Huffman literals after",
+                page(after(&overrun), 32_769),
+                None,
+            ),
+            ("runs of zeros", page(alone(&zeros), 4096), None),
+            ("runs of zeros after", page(after(&zeros), 32_769), None),
         ] {
             let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
             let memory = Memory::from(ledger.clone());
@@ -1843,6 +1977,82 @@ fn a_zstd_page_holds_no_more_than_its_decompressor_reserves() {
                 phases.iter().all(|p| p.1 <= 8 << 10),
                 "{name}: beyond the ledger {phases:?}"
             );
+        }
+    });
+}
+
+/// What `ruzstd` 0.9.1 holds to decode a frame, alone, stays within what both readers
+/// reserve for it (`zstd_decoder`), on frames that drive its terms: in a window of
+/// 9 MiB, its ring at its largest for valid blocks, with its old ring beside it; in
+/// one of 4 MiB, its ring doubled by a block that passes 128 KiB; in one of 128 KiB,
+/// its lists of sequences doubled, then the literals of a damaged block; and the tables
+/// of a frame of `ruzstd`'s own encoder. The first three come within less than the
+/// terms they drive of the bound: without one of them, the bound is below them.
+#[test]
+fn a_zstd_decoder_holds_no_more_than_its_bound() {
+    let _alone = alone();
+    use everygraph_ingest::hooks::zstd_decoder;
+    use ruzstd::decoding::StreamingDecoder;
+
+    if cfg!(miri) {
+        return;
+    }
+    scope(|| {
+        let text: Vec<u8> = (0..1_000_000_u64)
+            .flat_map(|i| format!("{i} {}\n", i * 7_919 % 1_000_003).into_bytes())
+            .collect();
+        let ring = raw_frame(0x69, &text[..73 << 17]);
+        let (first, second) = (matches(43_689), matches(43_690));
+        let (overshoot, overrun) = (overshoot(), huffman_overrun());
+        let mut past = vec![(0, 128 << 10, &text[..128 << 10]); 32];
+        past.push((2, overshoot.len(), &overshoot[..]));
+        let lists = [
+            (0, 15, &b"abcdefghijklmno"[..]),
+            (2, first.len(), &first[..]),
+            (2, second.len(), &second[..]),
+            (2, overrun.len(), &overrun[..]),
+        ];
+        let encoded = ruzstd::encoding::compress_to_vec(
+            &text[..],
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        // The window of a frame that is not one segment (RFC 8878 § 3.1.1.1.2).
+        assert_eq!(encoded[4] & 0x20, 0);
+        let base = 1_u64 << (10 + (encoded[5] >> 3));
+        let window = base + base / 8 * u64::from(encoded[5] & 7);
+        // The least term each case drives that the bound less it is below the peak: the
+        // old ring less the damaged literals, 5.25 MiB; the ring's growth past the
+        // window, 4 MiB; the ring of a window of 128 KiB, 768 KiB.
+        for (name, frame, history, within) in [
+            ("the ring", ring, 9 << 20, Some(5 << 20)),
+            (
+                "a block past 128 KiB",
+                zstd_frame(&[0x00, 0x60], &past),
+                4 << 20,
+                Some(2 << 20),
+            ),
+            (
+                "the lists",
+                zstd_frame(&[0x00, 0x38], &lists),
+                128 << 10,
+                Some(768 << 10),
+            ),
+            ("the tables", encoded, window, None),
+        ] {
+            let (decoded, peak) = peak_of(|| {
+                let mut decoder = StreamingDecoder::new(frame.as_slice()).unwrap();
+                std::io::copy(&mut decoder, &mut std::io::sink())
+            });
+            let bound = zstd_decoder(history);
+            #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
+            {
+                eprintln!("{name}: {decoded:?}, peak {peak} B, bound {bound} B");
+            }
+            assert_eq!(decoded.is_ok(), name == "the ring" || name == "the tables");
+            assert!(peak <= bound, "{name}: {peak} B above {bound} B");
+            if let Some(within) = within {
+                assert!(bound - peak < within, "{name}: {peak} B, {bound} B");
+            }
         }
     });
 }

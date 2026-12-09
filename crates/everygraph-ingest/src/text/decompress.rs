@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use everygraph_core::{ByteSource, ReadError, par};
 use flate2::read::MultiGzDecoder;
-use ruzstd::decoding::StreamingDecoder;
+use ruzstd::decoding::{DEFAULT_MAX_WINDOW_SIZE, StreamingDecoder};
 
 use super::{Compression, ONE, TextError, read_into, widen};
 
@@ -20,7 +20,7 @@ const SKIPPABLE_MAGIC: u32 = 0x184D_2A50;
 
 /// The most bytes a zstd block may decode to (RFC 8878 § 3.1.1.2.4, `Block_Maximum_Size`
 /// for a window of 128 KiB or more).
-pub(crate) const MAX_BLOCK: u64 = 128 << 10;
+const MAX_BLOCK: u64 = 128 << 10;
 
 /// Bytes a [`SourceReader`] reads at a time.
 const READ_BLOCK: usize = 1 << 20;
@@ -33,28 +33,30 @@ const READ_BLOCK: usize = 1 << 20;
 /// next one is read.
 const GZIP_DECODER: u64 = (96 << 10) + (64 << 10) * 3 + (32 << 10);
 
-/// What a zstd decoder holds beside its window while it decodes a block (`ruzstd`
-/// 0.9.1): the block and its literals, 128 KiB each, its sequences, 12 bytes each in a
-/// list that doubles, and its tables.
-const ZSTD_BLOCK: u64 = 2 << 20;
-
-/// The largest window of a frame the decoder takes (`ruzstd` 0.9.1 refuses a larger one).
-const MAX_WINDOW: u64 = 128 << 20;
-
-/// What a zstd decoder holds for a frame of window `window` that decodes to at most
-/// `content` bytes (`ruzstd` 0.9.1): the window, or the content if less, and a block in
-/// a ring that grows to a power of two and two blocks more, its old ring beside the new
-/// one while it grows, and the buffers of a block. The ring grows as the frame is
-/// decoded, and a stream decodes a frame's blocks until the ring holds more than the
-/// window, whatever is read of it. A window above [`MAX_WINDOW`] is refused before the
-/// decoder holds any of it.
-const fn zstd_decoder(window: u64, content: u64) -> u64 {
-    let ring = if window > MAX_WINDOW {
-        0
-    } else {
-        (if window < content { window } else { content } + MAX_BLOCK).next_power_of_two()
-    };
-    ring / 2 * 3 + 4 * MAX_BLOCK + ZSTD_BLOCK
+/// What `ruzstd` 0.9.1 holds to decode a zstd frame whose window keeps `history` bytes,
+/// at most its 128 MiB (it refuses a larger window before it holds any of it), also for
+/// a damaged frame that [`walk_frame`] lets through:
+/// - its ring of history: the window, then a block's output, which passes 128 KiB by at
+///   most one sequence before ruzstd refuses the block: that one's literals (128 KiB at
+///   most, [`walk_frame`] checks) and a match of up to 131,074 bytes. The ring grows to
+///   the power of two that holds all but 256 KiB of these, then 256 KiB and a byte more;
+/// - a block and its literals, 128 KiB each, and its sequences, 12 bytes each and at
+///   most a third of 128 KiB a block ([`walk_frame`] checks), in lists that double;
+/// - its tables: four FSE tables of 512 entries of 8 bytes and 2 KiB of counts
+///   ([`walk_frame`] refuses a description of more counts), and a Huffman table of
+///   2^11 entries of 2 bytes, under 30 KB;
+/// - and, as these grow one at a time, the larger of: the old ring beside the new one,
+///   of the power of two below and 256 KiB more; and the literals of a damaged block,
+///   which ruzstd decodes until the bits of their Huffman streams run out (a literal a
+///   bit at most, under 1 MiB) into a list that doubles, before it refuses their count
+///   and the frame. The old list of sequences, under 512 KiB, is less.
+pub(crate) fn zstd_decoder(history: u64) -> u64 {
+    const TABLES: u64 = 32 << 10;
+    let doubled = (history.min(DEFAULT_MAX_WINDOW_SIZE) + MAX_BLOCK + 3).next_power_of_two();
+    let (ring, old_ring) = (doubled + 2 * MAX_BLOCK + 1, doubled / 2 + 2 * MAX_BLOCK + 1);
+    let lists = 2 * MAX_BLOCK + 2 * MAX_BLOCK + 2 * (MAX_BLOCK / 3 * 12);
+    let damaged_literals = 3 * (8 * MAX_BLOCK) - 2 * MAX_BLOCK;
+    ring + lists + TABLES + old_ring.max(damaged_literals)
 }
 
 /// The compression of `source`, from its first four bytes.
@@ -131,7 +133,7 @@ fn zstd_decoder_upto(source: &impl ByteSource, upto: u64) -> Result<u64, FrameEr
         match walk_frame(source, at, u64::MAX, enough)? {
             (Frame::Skippable(end), _) => at = end,
             (frame, decoded) => {
-                most = most.max(zstd_decoder(window(source, at)?, decoded.most));
+                most = most.max(zstd_decoder(window(source, at)?.min(decoded.most)));
                 out = out.saturating_add(decoded.least);
                 match frame {
                     Frame::Data(end) => at = end,
@@ -504,10 +506,17 @@ fn block_bytes<const N: usize>(
     Ok((bytes, n))
 }
 
-/// The bytes the literals of the compressed block `block` decode to, and the sequences
-/// it declares (RFC 8878 § 3.1.1.3.1.1 and § 3.1.1.3.2.1). A block whose headers pass
-/// its end is damaged.
-fn sections(source: &impl ByteSource, block: Range<u64>) -> Result<(u64, u64), FrameError> {
+/// A block that declares more than [`MAX_BLOCK`] bytes, in its size or in its literals
+/// and sequences.
+fn larger() -> FrameError {
+    FrameError::Damaged("a zstd block declares more than 128 KiB".to_owned())
+}
+
+/// The bytes the literals of the compressed block `block` decode to (RFC 8878
+/// § 3.1.1.3.1.1). A block whose literals and sequences (§ 3.1.1.3.2.1) pass
+/// [`MAX_BLOCK`] is [`larger`]; one whose headers pass its end, or one of whose table
+/// descriptions is damaged ([`fse_description`]), is damaged.
+fn sections(source: &impl ByteSource, block: Range<u64>) -> Result<u64, FrameError> {
     let short = || FrameError::Damaged("a zstd block ends inside its headers".to_owned());
     let (head, _) = block_bytes::<5>(source, block.start, block.end)?;
     let kind = head[0] & 3;
@@ -530,22 +539,113 @@ fn sections(source: &impl ByteSource, block: Range<u64>) -> Result<(u64, u64), F
         1 => 1,
         _ => header >> (4 + bits),
     };
-    let at = block.start + widen(len) + content;
-    let (count, n) = block_bytes::<3>(source, at, block.end)?;
-    let sequences = match count {
+    let start = block.start + widen(len);
+    let at = start + content;
+    let (count, n) = block_bytes::<4>(source, at, block.end)?;
+    let (sequences, width) = match count {
         _ if n == 0 => return Err(short()),
-        [b0 @ 0..128, ..] => u64::from(b0),
-        [b0 @ 128..255, b1, _] if n >= 2 => (u64::from(b0 - 128) << 8) + u64::from(b1),
-        [255, b1, b2] if n >= 3 => u64::from(u16::from_le_bytes([b1, b2])) + 0x7F00,
+        [b0 @ 0..128, ..] => (u64::from(b0), 1),
+        [b0 @ 128..255, b1, ..] if n >= 2 => ((u64::from(b0 - 128) << 8) + u64::from(b1), 2),
+        [255, b1, b2, _] if n >= 3 => (u64::from(u16::from_le_bytes([b1, b2])) + 0x7F00, 3),
         _ => return Err(short()),
     };
-    Ok((literals, sequences))
+    // Each sequence copies a match of 3 bytes or more (RFC 8878 § 3.1.1.3.2.1.1).
+    if literals + 3 * sequences > MAX_BLOCK {
+        return Err(larger());
+    }
+    if kind == 2 {
+        // The weights of a Huffman table, under 128 bytes of FSE (RFC 8878 § 4.2.1.2).
+        let ([weights], _) = block_bytes::<1>(source, start, at.min(block.end))?;
+        if weights < 128 {
+            let end = (start + 1 + u64::from(weights)).min(at).min(block.end);
+            let (bytes, n) = block_bytes::<127>(source, start + 1, end)?;
+            fse_description(&bytes[..n], 256, 6)?;
+        }
+    }
+    if sequences > 0 {
+        if n <= width {
+            return Err(short());
+        }
+        // The tables of literal lengths, offsets and match lengths, in this order:
+        // their symbols and largest accuracy, and their modes, of which 1 is a byte and
+        // 2 a description (RFC 8878 § 3.1.1.3.2.1).
+        let mut at = at + widen(width) + 1;
+        for (shift, symbols, max_log) in [(6, 36, 9), (4, 32, 8), (2, 53, 9)] {
+            match (count[width] >> shift) & 3 {
+                1 => at += 1,
+                2 => {
+                    let (bytes, n) = block_bytes::<128>(source, at, block.end)?;
+                    at += fse_description(&bytes[..n], symbols, max_log)?;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(literals)
+}
+
+/// The bytes the FSE table description at the start of `bytes` takes (RFC 8878
+/// § 4.1.1), read as `ruzstd` 0.9.1 reads it. One of more than `symbols` counts, of an
+/// accuracy above `max_log`, or that runs past `bytes` is damaged, as libzstd's
+/// `FSE_readNCount` finds it: refused here, before ruzstd's list of counts grows with
+/// each run of zeros it reads. A table of a block's sequences has at most 53 counts,
+/// in under 90 bytes, so 128 bytes hold any description it does not refuse; a Huffman
+/// table's is under 128 bytes.
+fn fse_description(bytes: &[u8], symbols: u64, max_log: u32) -> Result<u64, FrameError> {
+    let damaged = || FrameError::Damaged("a zstd table description is damaged".to_owned());
+    let mut bit = 0;
+    // The next `n` bits, the first one lowest.
+    let read = |bit: &mut usize, n: u32| -> Result<u32, FrameError> {
+        let mut value = 0;
+        for i in 0..n {
+            let byte = bytes.get(*bit / 8).ok_or_else(damaged)?;
+            value |= u32::from((byte >> (*bit % 8)) & 1) << i;
+            *bit += 1;
+        }
+        Ok(value)
+    };
+    let log = 5 + read(&mut bit, 4)?;
+    if log > max_log {
+        return Err(damaged());
+    }
+    let (total, mut sum, mut count) = (1_u32 << log, 0, 0);
+    while sum < total {
+        let most = total - sum + 1;
+        let width = u32::BITS - most.leading_zeros();
+        let raw = read(&mut bit, width)?;
+        let (low, mask) = ((1 << width) - 1 - most, (1 << (width - 1)) - 1);
+        let value = if raw & mask < low {
+            bit -= 1;
+            raw & mask
+        } else if raw > mask {
+            raw - low
+        } else {
+            raw
+        };
+        count += 1;
+        match value {
+            // A count of 0, then runs of up to three more.
+            1 => loop {
+                let run = read(&mut bit, 2)?;
+                count += u64::from(run);
+                if run < 3 || count > symbols {
+                    break;
+                }
+            },
+            0 => sum += 1,
+            _ => sum += value - 1,
+        }
+        if count > symbols {
+            return Err(damaged());
+        }
+    }
+    Ok(widen(bit.div_ceil(8)))
 }
 
 /// Walks the headers of the frame at `at` (RFC 8878 § 3.1) to find its end, reading a
 /// few bytes per block, and refuses a block that declares more than [`MAX_BLOCK`]
-/// bytes, in its size or in its literals and sequences; gives up with [`Frame::Larger`]
-/// past `budget` bytes.
+/// bytes, in its size or in its literals and sequences, or whose tables are damaged
+/// ([`sections`]); gives up with [`Frame::Larger`] past `budget` bytes.
 pub(crate) fn frame_end(
     source: &impl ByteSource,
     at: u64,
@@ -604,17 +704,11 @@ fn walk_frame(
         let block = u32::from_le_bytes([b0, b1, b2, 0]);
         let size = u64::from(block >> 3);
         let kind = (block >> 1) & 3;
-        let larger = || FrameError::Damaged("a zstd block declares more than 128 KiB".to_owned());
         if size > MAX_BLOCK {
             return Err(larger());
         }
         let literals = if kind == 2 {
-            let (literals, sequences) = sections(source, pos + 3..pos + 3 + size)?;
-            // Each sequence copies a match of 3 bytes or more (RFC 8878 § 3.1.1.3.2.1.1).
-            if literals + 3 * sequences > MAX_BLOCK {
-                return Err(larger());
-            }
-            literals
+            sections(source, pos + 3..pos + 3 + size)?
         } else {
             size
         };
@@ -696,6 +790,6 @@ mod tests {
         );
         let whole = walk_frame(&source, 0, u64::MAX, |_| false).unwrap().1;
         let window = window(&source, 0).unwrap();
-        assert_eq!(most, zstd_decoder(window, whole.most));
+        assert_eq!(most, zstd_decoder(window.min(whole.most)));
     }
 }

@@ -132,3 +132,9 @@ pub fn key_hash(key: &[u8], seed: u64) -> (u64, u64) {
     let h = crate::ids::hash::KeyHash::of(key, seed);
     (h.hi, h.lo)
 }
+
+/// What both readers reserve for a zstd decoder whose window keeps `history` bytes.
+#[must_use]
+pub fn zstd_decoder(history: u64) -> u64 {
+    crate::text::zstd_decoder(history)
+}

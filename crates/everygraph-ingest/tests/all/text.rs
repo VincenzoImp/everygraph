@@ -831,7 +831,7 @@ fn a_zstd_source_that_is_not_frames_or_declares_a_huge_window_is_refused() {
             matches!(opened, Err(TextError::Damaged { .. })),
             "{opened:?}"
         );
-        assert!(budget.peak() < 4 << 20, "{} bytes reserved", budget.peak());
+        assert!(budget.peak() < 8 << 20, "{} bytes reserved", budget.peak());
         assert_eq!(budget.used(), 0);
     }
 }
