@@ -309,16 +309,23 @@ reads so, and so does a graph that was never written. A streamed operation reads
 data part `direct` (around the page cache) in two cases. The page cache can neither keep
 it nor already holds it: M, beside the peak of the stream that reads through the page
 cache, is less than the edge bytes, and the page cache (`cachestat` or `mincore` on
-Linux) does not hold them all. Or the budget does not hold that stream: its reserve
-counts the page cache's index of the edges (the edge bytes / 435, P-21) and a direct
-stream's does not, so the smallest budget of a stream is the direct one's, the same
-whatever memory is free (ADR 0035, decision 7). A few
-cached pages, such as the read-ahead of opening the file's index, do not decide. It reads `buffered` otherwise, because the page cache then serves the repeated
-passes and the repeated calls; the number of passes does not decide. Direct reads are
+Linux) does not hold them all. Or no plan fits on the fewest threads the operation
+takes, and the budget does not hold that stream there: its reserve counts the page
+cache's index of the edges (the edge bytes / 435, P-21) and a direct stream's does not,
+so the smallest budget of a stream is the direct one's, the same whatever memory is free
+(ADR 0035, decision 7). Above it, the threads fall before a stream reads direct. A few
+cached pages, such as the read-ahead of opening the file's index, do not decide. It
+reads `buffered` otherwise, because the page cache then serves the repeated passes and
+the repeated calls; the number of passes does not decide. Direct reads are
 used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
 ramfs), a file system that refuses a direct open or a direct read of one block, and a
 system where the file cannot be opened again for direct reads read buffered, and the
-reason says so; the smallest budget of a stream is larger there by the index. Where the page cache's figure is unknown (other platforms, a file of
+reason says so; the smallest budget of a stream is larger there by the index. Some file
+systems take a direct open and serve it through the page cache: ext4 with `data=journal`,
+fs-verity, inline data, or fscrypt without inline encryption, and btrfs for compressed
+extents. A stream there is planned `direct` and its reserve counts no index of the edges,
+which the system holds: these file systems are not covered (P-21). Where the page
+cache's figure is unknown (other platforms, a file of
 another user), it counts as none. `regime.read_mode_reason` says why, in the words the `reads` line prints, and `regime.read_mode_because` by its code:
 
 | Reason | Code | When |
@@ -329,7 +336,7 @@ another user), it counts as none. `regime.read_mode_reason` says why, in the wor
 | `the page cache holds 2.1 GB of the edges` | `cached` | buffered: the page cache can keep the edges only with the bytes it holds of them |
 | `the free memory is not known` | `unknown` | buffered: the platform reports no memory figure |
 | `the page cache cannot keep the edges: 1.2 GB free` | `too_small` | direct: M, its cached bytes of the edges included once, is less than the edge bytes |
-| `the budget lacks 423 kB to read through the page cache` | `budget` | direct: the memory free does not ask for it, and the budget lacks these bytes, rounded up, of the stream that reads through the page cache |
+| `the budget lacks 423 kB to read through the page cache` | `budget` | direct: the memory free does not ask for it, no plan fits on the fewest threads, and the budget lacks these bytes, rounded up, of the stream that reads through the page cache on them |
 | `this platform reads through the page cache` | `platform` | buffered in place of direct: macOS, Windows |
 | `the graph file is on a file system held in memory` | `memory_backed` | buffered in place of direct: tmpfs, ramfs |
 | `the file system refuses direct reads` | `refused` | buffered in place of direct: the direct open, or the direct read of one block, failed |
@@ -589,7 +596,11 @@ Rules for the lines:
     page tables' term counts the rest of the file alone. Its index's term counts the
     whole file when those reads go through the page cache, and the rest of the file
     alone when they are direct (§ 3.2). Where direct reads are not possible, a stream
-    counts the index of the data part at every budget. Today a build counts none of
+    counts the index of the data part at every budget. A file system that serves a
+    direct open through the page cache (ext4 with `data=journal`, fs-verity, inline
+    data, or fscrypt without inline encryption; btrfs for compressed extents) is not
+    covered: a direct stream there holds the index that its reserve does not count
+    (`f2-57-reserve-counts-what-the-plan-holds`). Today a build counts none of
     its files (`f2-57-reserve-counts-what-the-plan-holds`).
   - *What gets no term.* Everything else the system holds for the process. The 16 MiB
     and the 2 MiB a thread are its margin, checked as a whole. A term needs the three

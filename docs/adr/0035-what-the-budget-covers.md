@@ -3,7 +3,7 @@
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D30, and the wording of promise 2 in DESIGN § 2 (where the guarantee is verified). Amends ADR 0031 (what the reserve's terms count, the guarantee per platform) and ADR 0011 (a thrashing run)
 - **Date:** 2026-12-08
-- **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget"). The same day, by its slice of the index's term: a stream reads direct when its budget does not hold the stream that reads through the page cache, and what differs where direct reads are not possible (decision 7; Evidence, "A direct stream at its smallest budget")
+- **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget"). The same day, by its slice of the index's term: where no plan fits on the fewest threads, a stream reads direct when its budget does not hold the stream that reads through the page cache, and what differs where direct reads are not possible or are served through the page cache (decision 7; Evidence, "A direct stream at its smallest budget")
 
 ## Context
 
@@ -118,13 +118,20 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    the run. The matrix, run on each system, is the calibration, by observation.
    The read mode of a stream follows the memory that is free, and the index's term
    follows the read mode (decision 3). So that the smallest budget does not follow the
-   free memory too, a stream reads direct when its budget does not hold the stream
-   that reads through the page cache. What differs is what the file allows, not what
-   is free: where direct reads are not possible (macOS, Windows, a file system held in
-   memory such as tmpfs, one that refuses them), a stream reads through the page cache
-   at every budget, and its smallest budget is larger by the index of the data part,
-   its bytes / 435. On macOS and Windows that term is a bound that the system does not
-   charge to the process (Context).
+   free memory too, a stream reads direct where no plan fits on the fewest threads the
+   call takes and its budget does not hold there the stream that reads through the
+   page cache. Above that budget the threads fall first, as for any plan that does not
+   fit: a direct read costs time where the page cache would serve the passes
+   (decision 4). What differs is what the file allows, not what is free: where direct
+   reads are not possible (macOS, Windows, a file system held in memory such as tmpfs,
+   one that refuses them), a stream reads through the page cache at every budget, and
+   its smallest budget is larger by the index of the data part, its bytes / 435. On
+   macOS and Windows that term is a bound that the system does not charge to the
+   process (Context). A file system that takes a direct open and serves it through the
+   page cache (ext4 with `data=journal`, fs-verity, inline data, or fscrypt without
+   inline encryption; btrfs for compressed extents) is not covered: a stream there is
+   planned direct, and the system holds the index that its reserve does not count
+   (P-21), until the probe of direct reads checks the page cache.
 8. **Verified on named systems.** Promise 2 is two statements (P-21):
    - *everywhere*, the engine's own memory stays within the budget less the reserve,
      and a refusal names the smallest budget;

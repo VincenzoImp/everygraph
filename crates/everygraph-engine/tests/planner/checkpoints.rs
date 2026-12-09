@@ -449,10 +449,11 @@ fn a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted() {
 /// The plan of a run that counted is the plan of the run as it runs: on its threads, in
 /// its regime, on its tier, in the read mode and with the read window of its stream, also
 /// where the same call planned afresh with those counts would choose another regime, more
-/// threads, a read through the page cache or a wider window. Here the page cache can keep the edges beside what the run counted, and
-/// not beside its upper bound: the run streams, and its plan at the checkpoint counts
-/// the stream. A count below a holder's least counts as its least, so the plan of what
-/// a run counted is never below what the run holds until its checkpoint.
+/// threads, a read through the page cache or a wider window. Here the page cache can keep
+/// the edges beside what the run counted, and not beside its upper bound: the run
+/// streams, and its plan at the checkpoint counts the stream. A count below a holder's
+/// least counts as its least, so the plan of what a run counted is never below what the
+/// run holds until its checkpoint.
 #[test]
 fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_read_mode_and_window() {
     use counting::{KEPT, said};

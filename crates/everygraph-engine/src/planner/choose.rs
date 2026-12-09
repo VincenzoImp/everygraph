@@ -9,7 +9,7 @@ use everygraph_kernels::edge_map::{Compressed, Settings};
 use everygraph_kernels::operation::{Access, Call, Needs, Regime, Representation, Shape, Times};
 
 use super::cost::{self, Supplies};
-use super::read_mode::{ReadWhy, Resident, files, page_cache, read_mode};
+use super::read_mode::{ReadWhy, Resident, files, in_place, page_cache, read_mode};
 use super::{
     Estimate, GraphFacts, Machine, OPENING, Origin, Phase, Plan, PlanHolder, RESULT, Request,
     RunCounts, Stage, Tier, advice, total,
@@ -103,7 +103,9 @@ struct Stream {
 /// ([`Choice::tier`]), the stages in the ledger ([`Choice::stages`]), the plan on a
 /// stream and its read mode ([`Choice::stream`]), the regime ([`Choice::regime`]), how the
 /// run reads ([`Choice::settings`], [`Choice::resident`], the advice) and its phases
-/// ([`Choice::phases`]).
+/// ([`Choice::phases`]). `short` says that no plan fits on the fewest threads the call
+/// takes: a stream then reads direct when the budget does not hold it through the page
+/// cache.
 pub(super) fn choose(
     call: &Call,
     graph: &GraphFacts,
@@ -111,8 +113,9 @@ pub(super) fn choose(
     request: &Request,
     budget: u64,
     threads: NonZeroUsize,
+    short: bool,
 ) -> Plan {
-    let c = Choice::new(call, graph, machine, request, budget, threads);
+    let c = Choice::new(call, graph, machine, request, budget, threads, short);
     let (compressed, raw) = (c.cost(Tier::Compressed), c.cost(Tier::Raw));
     let tier = c.tier(&raw, &compressed);
     let cost = if tier == Tier::Raw { raw } else { compressed };
@@ -120,15 +123,14 @@ pub(super) fn choose(
     let (stages, drops) = c.stages(tier, &cost, c.budget);
     let stream = c.stream(tier, &cost);
     let regime = c.regime(tier, &cost, &stages, stream.as_ref().map(|(s, _)| s));
-    let in_place = match graph.stored {
-        Some(_) => ReadWhy::Map,
-        None => ReadWhy::Memory,
-    };
     let (cost, window, stages, drops, files, read_mode, read_why) = match stream {
         Some((s, why)) if regime == Regime::Streamed => {
             (s.cost, s.window, s.stages, s.drops, s.files, s.mode, why)
         }
-        _ => (cost, 0, stages, drops, c.files, ReadMode::Mapped, in_place),
+        _ => {
+            let (mode, why) = in_place(graph);
+            (cost, 0, stages, drops, c.files, mode, why)
+        }
     };
     let settings = c.settings(regime, window, &cost);
     let resident = c.resident(regime, tier, &cost, &stages);
@@ -191,6 +193,8 @@ struct Choice<'a> {
     machine: &'a Machine,
     request: &'a Request,
     threads: NonZeroUsize,
+    /// Whether no plan fits on the fewest threads ([`choose`]).
+    short: bool,
     /// The budget asked for.
     whole: u64,
     /// What a plan that reads the edges through the file's map holds of the file.
@@ -211,6 +215,7 @@ impl<'a> Choice<'a> {
         request: &'a Request,
         budget: u64,
         threads: NonZeroUsize,
+        short: bool,
     ) -> Self {
         // The process holds memory no ledger counts: the reserve comes out of the budget
         // first, and every choice is made in what is left (P-21).
@@ -227,6 +232,7 @@ impl<'a> Choice<'a> {
             machine,
             request,
             threads,
+            short,
             whole,
             files,
             budget,
@@ -468,18 +474,19 @@ impl<'a> Choice<'a> {
     /// ([`read_mode`]), and why it reads so: its readers' windows are in the budget, which
     /// leaves it more than a plan on the map, whose page tables its reserve does not
     /// count, and more again when it reads direct. A graph that was never written is
-    /// read in place.
+    /// read in place ([`in_place`]).
     fn stream(&self, tier: Tier, cost: &cost::Cost) -> Option<(Stream, ReadWhy)> {
         let scans = self.supplies.inn.is_none()
             && self.supplies.projection.is_none()
             && self.call.entry().sheet.regimes.contains(&Regime::Streamed);
         (tier == Tier::Compressed && scans).then(|| {
             let Some(stored) = self.graph.stored else {
-                let in_place = self.stream_reading(tier, cost, ReadMode::Mapped);
-                return (in_place, ReadWhy::Memory);
+                let (mode, why) = in_place(self.graph);
+                return (self.stream_reading(tier, cost, mode), why);
             };
             // The stream that reads through the page cache: what the page cache could
-            // use beside it, and what the budget lacks of it, decide.
+            // use beside it, and what the budget lacks of it where no plan fits on the
+            // fewest threads, decide.
             let through_cache = self.stream_reading(tier, cost, ReadMode::Buffered);
             let peak = self.peak(&through_cache.stages, through_cache.files);
             let (mode, why) = read_mode(
@@ -487,7 +494,11 @@ impl<'a> Choice<'a> {
                 self.graph.data_bytes,
                 self.request.force.read_mode,
                 page_cache(self.machine.memory, self.request.elsewhere, peak),
-                peak.saturating_sub(self.whole),
+                if self.short {
+                    peak.saturating_sub(self.whole)
+                } else {
+                    0
+                },
             );
             if mode == through_cache.mode {
                 (through_cache, why)

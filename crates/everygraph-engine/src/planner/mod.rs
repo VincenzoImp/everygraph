@@ -55,12 +55,13 @@
 //!   the lookup `run::execute` serves it with.
 //! - **The read mode** (ux-contract § 3.2, `regime.read_mode`): a streamed plan reads the
 //!   graph file's data part around the page cache (`direct`) when M is less than its
-//!   bytes and the page cache does not hold them, or when the budget does not hold the
-//!   stream that reads through the cache, whose reserve counts the index of that part:
-//!   the smallest budget of a stream does not follow the memory free (ADR 0035, decision
-//!   7). It reads through the cache (`buffered`) otherwise, and where the platform or
-//!   the file system cannot read direct (`ReadModes::direct`). The other regimes, and a
-//!   graph in memory, read in place (`mapped`).
+//!   bytes and the page cache does not hold them, or when no plan fits on the fewest
+//!   threads and the budget does not hold the stream that reads through the cache, whose
+//!   reserve counts the index of that part: the smallest budget of a stream does not
+//!   follow the memory free (ADR 0035, decision 7). Above that budget, threads fall
+//!   before a stream reads direct. It reads through the cache (`buffered`) otherwise,
+//!   and where the platform or the file system cannot read direct (`ReadModes::direct`).
+//!   The other regimes, and a graph in memory, read in place (`mapped`).
 //! - **Access advice per phase** (ADR 0029): `MADV_RANDOM` only for a random-access
 //!   phase whose working set exceeds the budget; a scan resets `MADV_NORMAL`; a graph
 //!   that fits is advised `WillNeed`, so that the map is warm.
@@ -225,12 +226,12 @@ pub fn plan(
             bytes
         }
         // The default (P-11). Where the platform reports no memory figure, it is the
-        // smallest budget that fits the plan on the threads it chooses: the peak of the
-        // plan that no budget fits, which is the one that needs least. The budget then
-        // stands for the memory the page cache could use and leaves it none, so a stored
-        // data part stays on disk.
+        // smallest budget that fits the plan on the threads it chooses through the page
+        // cache: the peak of the plan that no budget fits, which is the one that needs
+        // least so. The budget then stands for the memory the page cache could use and
+        // leaves it none, so a stored data part stays on disk.
         None => memory.map_or_else(
-            || choose(call, graph, machine, request, 0, first).peak_bytes(),
+            || choose(call, graph, machine, request, 0, first, false).peak_bytes(),
             |m| m.default_budget(first.get()),
         ),
     };
@@ -238,21 +239,28 @@ pub fn plan(
     // default is the smaller of that and what the system has available now.
     let budget = request.room.map_or(budget, |room| budget.min(room));
     let budget_from = request.memory.map_or(Origin::Default, |(_, from)| from);
-    let at = |threads| Plan {
+    let at = |threads, short: bool| Plan {
         budget_from,
         threads_from,
-        ..choose(call, graph, machine, request, budget, threads)
+        ..choose(call, graph, machine, request, budget, threads, short)
     };
     // Threads fall only when the plan does not fit on more: the regime never changes
     // them, so they do not drop where the data part comes to fit the page cache.
-    let mut plan = at(first);
+    let mut plan = at(first, false);
     let full = plan.clone();
     if request.force.threads.is_none() {
         let mut t = first.get();
         while plan.peak_bytes() > budget && t > 1 {
             t -= 1;
-            plan = at(NonZeroUsize::new(t).unwrap_or(NonZeroUsize::MIN));
+            plan = at(NonZeroUsize::new(t).unwrap_or(NonZeroUsize::MIN), false);
         }
+    }
+    // Where no plan fits on the fewest threads, a stream that the budget does not hold
+    // through the page cache reads direct: its reserve counts no index of the data part,
+    // so the smallest budget does not follow the memory free (ADR 0035, decision 7).
+    let short = plan.peak_bytes() > budget;
+    if short {
+        plan = at(plan.threads, true);
     }
     if plan.counting_bytes() > budget {
         // The refused plan is the one on the threads the call would take, whatever
@@ -261,8 +269,12 @@ pub fn plan(
         // threads. At its checkpoint a run keeps its threads: the refused plan is the one
         // it runs, and the budget for all the threads the call takes is the other way
         // forward.
-        let on = |c: &Call| choose(c, graph, machine, request, budget, plan.threads);
-        let full = request.counted.as_ref().map_or(full, |c| at(c.all));
+        let on = |c: &Call| choose(c, graph, machine, request, budget, plan.threads, short);
+        let full = match &request.counted {
+            Some(c) => at(c.all, short),
+            None if plan.threads == first => plan.clone(),
+            None => full,
+        };
         let counted = request.counted.is_some();
         let refusal = match cannot_run(call, graph, if counted { &plan } else { &full }) {
             Some(cannot) => document::unsupported(call, cannot),

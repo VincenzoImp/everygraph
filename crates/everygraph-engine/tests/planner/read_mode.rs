@@ -290,6 +290,12 @@ fn the_smallest_budget_of_a_stream_is_the_same_whatever_memory_is_free() {
         assert_eq!((plan.peak_bytes(), plan.files()), (direct, rest), "{why}");
         let (mode, because) = read_mode_of(&plan);
         assert_eq!((mode, &because["code"]), (ReadMode::Direct, &json!(why)));
+        if why == "too_small" {
+            // M is asked beside the stream that reads through the page cache.
+            let through_cache = at(memory, &g, direct, stream(ReadMode::Buffered));
+            let m = g.data_bytes / 2 - through_cache.peak_bytes();
+            assert_eq!(because["bytes"], json!(m));
+        }
         let below = at(memory, &g, direct - 1, one);
         assert!(!below.fits(), "{below:?}");
         assert_eq!(below.read_mode(), ReadMode::Direct, "{why}");
@@ -343,6 +349,103 @@ fn the_smallest_budget_of_a_stream_is_the_same_whatever_memory_is_free() {
             (ReadMode::Buffered, json!({"code": "platform"}))
         );
     }
+}
+
+/// Above the smallest budget of one thread through the page cache, a stream does not read
+/// direct for its budget: threads fall first, as they do for a plan in memory, so a plan
+/// with the page cache beside it keeps the threads and the read mode it would have with a
+/// stream that reads through the page cache (ADR 0035, decision 7). On com-orkut's counts,
+/// with 8.6 GB free and the edges cached: a budget between the direct and the buffered
+/// stream's smallest on 4 threads, and every budget from 128 to 150 MB.
+#[test]
+fn threads_fall_before_a_stream_reads_direct_for_its_budget() {
+    let op = pagerank("full");
+    let (n, data) = (3_072_441, 480_892_478);
+    let g = GraphFacts {
+        bytes: data + 13 * n,
+        edges: 117_185_083,
+        data_bytes: data,
+        held: 6 * n,
+        opened: 23 * n,
+        stored: Some(planner::Stored {
+            cached: Some(data),
+            direct: Ok(()),
+        }),
+        ..counted_graph(3_072_441, 234_370_166, 33_313, false, false)
+    };
+    let m = Machine {
+        memory: Some(SystemMemory::new(1 << 36, 8_600_000_000, None, None)),
+        ..machine()
+    };
+    let plan = |budget, cap, force| {
+        let request = Request {
+            threads: Some((threads(cap), Origin::Argument)),
+            ..request(budget, force)
+        };
+        planner::plan(&op, &g, &m, &request).unwrap()
+    };
+    let buffered = |force: Force| Force {
+        read_mode: Some(ReadMode::Buffered),
+        ..force
+    };
+    // The plan a stream through the page cache gives: the same, but for why it reads so.
+    let through_cache = |budget, cap| {
+        let (p, q) = (
+            plan(budget, cap, Force::default()),
+            plan(budget, cap, buffered(Force::default())),
+        );
+        assert_ne!(read_mode_of(&p).1["code"], "budget", "{budget}: {p:?}");
+        let what = |p: &Plan| {
+            (
+                p.fits(),
+                p.threads(),
+                p.regime(),
+                p.read_mode(),
+                p.peak_bytes(),
+            )
+        };
+        assert_eq!(what(&p), what(&q), "{budget}");
+        p
+    };
+    let smallest = |cap, mode| {
+        let force = Force {
+            regime: Some(Regime::Streamed),
+            threads: Some(threads(cap)),
+            read_mode: Some(mode),
+            ..Force::default()
+        };
+        let refused = plan(1, cap, force);
+        let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+        shortfall.smallest_budget_bytes.unwrap()
+    };
+    let (direct, four) = (
+        smallest(4, ReadMode::Direct),
+        smallest(4, ReadMode::Buffered),
+    );
+    let one = smallest(1, ReadMode::Buffered);
+    assert!(one <= direct && direct < four, "{one} {direct} {four}");
+    let p = through_cache(direct, 4);
+    assert!(p.fits() && p.threads() < threads(4), "{p:?}");
+    // Below the smallest budget of one thread through the page cache, a plan that fits
+    // is on one thread and reads direct.
+    let mut above = 0;
+    for budget in (128..=150).map(|mb| mb * 1_000_000) {
+        if budget >= one {
+            above += 1;
+            through_cache(budget, 16);
+        } else {
+            let p = plan(budget, 16, Force::default());
+            if p.fits() {
+                let (mode, because) = read_mode_of(&p);
+                assert_eq!(p.threads(), threads(1), "{budget}");
+                assert_eq!(
+                    (mode, &because["code"]),
+                    (ReadMode::Direct, &json!("budget"))
+                );
+            }
+        }
+    }
+    assert!(above > 10, "{one}");
 }
 
 /// A streamed run opens the read mode its plan gives, through the graph's file range:

@@ -46,14 +46,24 @@ pub(super) enum ReadWhy {
     NoDirect(NoDirect),
 }
 
+/// How a plan that does not stream a graph file reads its edges: in place, through the
+/// file's map, or from memory when the graph was never written.
+pub(super) fn in_place(graph: &GraphFacts) -> (ReadMode, ReadWhy) {
+    match graph.stored {
+        Some(_) => (ReadMode::Mapped, ReadWhy::Map),
+        None => (ReadMode::Mapped, ReadWhy::Memory),
+    }
+}
+
 /// The read mode of a stream of the data part of a graph file, `data` bytes, which
 /// offers `stored`, and why (module documentation). `free` is what the page cache could
 /// use beside the stream that reads through it ([`page_cache`]), and `lacks` what the
-/// budget lacks of that stream. Data the page cache holds, or can keep beside what it
-/// holds, is read direct only when `lacks` is more than 0: the reserve of a direct stream
-/// counts no index of the data part ([`files`]), so the smallest budget of a stream does
-/// not follow the memory free (ADR 0035, decision 7). A few pages the page cache holds
-/// (the read-ahead of opening the file's index) do not decide.
+/// budget lacks of that stream where no plan fits on the fewest threads, else 0. Data the
+/// page cache holds, or can keep beside what it holds, is read direct only when `lacks`
+/// is more than 0: the reserve of a direct stream counts no index of the data part
+/// ([`files`]), so the smallest budget of a stream does not follow the memory free (ADR
+/// 0035, decision 7). A few pages the page cache holds (the read-ahead of opening the
+/// file's index) do not decide.
 pub(super) fn read_mode(
     stored: Stored,
     data: u64,

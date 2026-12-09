@@ -607,9 +607,10 @@ proptest! {
 
     /// The default budget (P-11) on synthetic counts and machine figures. With figures it
     /// is the rule of `SystemMemory::default_budget` on the threads the plan would take
-    /// with no limit. With none it is the smallest budget that fits on those threads: the
-    /// plan fits wherever the plan with no limit does and keeps its threads, a byte less
-    /// does not fit on them, a written graph with edges is never planned in memory, and
+    /// with no limit. With none it is the smallest budget that fits on those threads
+    /// through the page cache: the plan fits wherever the plan with no limit does and keeps
+    /// its threads, a byte less does not fit on them so, a written graph with edges is
+    /// never planned in memory, and
     /// a graph never written is. It is the peak of the plan with no limit, or less where
     /// a scan's stream, which does not read the data part through the map, needs less.
     #[test]
@@ -657,7 +658,11 @@ proptest! {
             if p.regime() != Regime::Streamed {
                 prop_assert_eq!(p.budget(), unlimited.peak_bytes(), "{:?}", p);
             }
-            let fixed = Force { threads: Some(first), ..Force::default() };
+            let fixed = Force {
+                threads: Some(first),
+                read_mode: Some(ReadMode::Buffered),
+                ..Force::default()
+            };
             let below = plan(&machine(), Some(p.budget() - 1), fixed);
             prop_assert!(!below.fits(), "{} fits a byte below its default: {:?}", op.name(), below);
             let data = json(&p.to_json())["regime"]["working_bytes"].as_u64().unwrap();
