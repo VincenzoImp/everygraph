@@ -32,8 +32,8 @@ class Way:
 
 class EverygraphError(Exception):
     """Every error raised by the engine. `str()` is the whole message; the same content
-    is in the attributes, and `to_dict()` is the error document of
-    `docs/ux-contract.md` § 6.1."""
+    is in the attributes, and `to_dict()` is the error document that
+    `everygraph … --json` prints."""
 
     def __init__(
         self,
@@ -133,8 +133,7 @@ _CLASSES = {cls.__name__: cls for cls in (EverygraphError, InsufficientBudget, I
 
 
 class TruncatedWarning(UserWarning):
-    """A result was cut short by its `limit` or its `timeout` (`docs/api-sketch.md`
-    § 2.5)."""
+    """A result was cut short by its `limit` or its `timeout`."""
 
 
 def text(message: str, why: str | None, ways: list[Way], written: bool) -> str:

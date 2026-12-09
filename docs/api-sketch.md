@@ -2402,7 +2402,7 @@ Options that mean the same on every command that takes them (§ 2.4 has their me
 | `--limit N`, `--timeout SECONDS` | `limit=`, `timeout=` | `query` |
 | `--window START END` | `g.window(start, end)` | `run`, `query`, `map`, `export` |
 | `--edges EXPRESSION`, `--nodes EXPRESSION` | `g.filter(edges=…, nodes=…)` | `run`, `query`, `map`, `export` |
-| `--progress plain` | `progress=` | every command that shows progress (`docs/ux-contract.md` S-10) |
+| `--progress plain` | `progress=True`: Python prints progress in this form, never redrawn, so it takes no `progress="plain"` | every command that shows progress (`docs/ux-contract.md` S-10) |
 | `-h`, `--help`; `--version` | — | everywhere |
 
 Short forms, the same on every command that takes the option, and no others

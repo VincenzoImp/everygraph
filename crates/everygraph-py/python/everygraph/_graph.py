@@ -324,9 +324,9 @@ def _keys(nodes: Node | Iterable[Node], operation: str) -> list[Any]:
 class Graph(Operations):
     """An immutable graph, in a `.eg` file or in memory. Whole-graph algorithms are
     methods that return a `Table` with one row per node in graph order; each is planned
-    before it starts, and takes `memory=`, `threads=`, `dry_run=` and `progress=`
-    (`docs/api-sketch.md` § 2.4). On the whole graph of a file the result is kept in the
-    file and returned from there the next time (§ 2.8)::
+    before it starts, and takes `memory=`, `threads=`, `dry_run=` and `progress=`. On
+    the whole graph of a file the result is kept in the file and returned from there the
+    next time::
 
         >>> g = eg.read("friends.csv")
         >>> g.pagerank().top(5)
@@ -394,8 +394,7 @@ class Graph(Operations):
         """For every node (or the nodes given, in that order), its number of distinct
         neighbors: `node`, `degree`; on a directed graph `node`, `in_degree`,
         `out_degree`, `degree` (neighbors in either direction). An identifier that is
-        not in the graph gives a row of nulls, counted in `meta["unknown"]`
-        (`docs/api-sketch.md` § 2.2)::
+        not in the graph gives a row of nulls, counted in `meta["unknown"]`::
 
             >>> g.degrees().top(3, by="degree")
         """

@@ -18,8 +18,8 @@ _WIDTH = 80
 
 
 class Table:
-    """A result: one row per node (or per value, or per neighbor), in a defined order
-    (`docs/api-sketch.md` § 2.12). It implements the Arrow PyCapsule interface, so
+    """A result: one row per node (or per value, or per neighbor), in a defined order.
+    It implements the Arrow PyCapsule interface, so
     Polars, pandas, pyarrow and DuckDB read it directly, the numeric columns without a
     copy::
 
@@ -53,7 +53,7 @@ class Table:
 
     @property
     def truncated(self) -> bool:
-        """Whether the result was cut short by a `limit` or a `timeout` (§ 2.5)."""
+        """Whether the result was cut short by a `limit` or a `timeout`."""
         return self._meta.get("truncated") is not None
 
     @property
