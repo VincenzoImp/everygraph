@@ -51,10 +51,23 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## Next
 
-1. The reviews and fix rounds of #938, #930, then #947 and #948 when they leave draft.
-2. The critical path always running: Exposure's planner side of f2-39 and f2-30.
-3. Command line (f2-49), then F4's Map and Viewer lanes, as slots free.
-4. At the session's end: queue the whole matrix and `tier release`.
+**The owner's decision of 2026-12-10: simplify the memory promise** (choice B of the
+evaluation in progress): the engine's own memory stays exact (the ledger), the ways that
+avoid kernel memory stay, and the per-kind terms of the system's memory (ADR 0035
+decisions 2, 3, 7), the session's `left` bookkeeping and the matrix's checks term by term
+give way to one simple bound; only what the user feels is checked (the process within
+its budget, no OOM), and the matrix runs warm with a cold sample. Promise 2 stays; the
+smallest budget named becomes safe, not exact.
+
+1. **No new lane starts** (the owner, 2026-12-10). The running ones finish: #930, #938
+   and #948 (fix rounds and checks), #947 (Ingest, f2-57's build slice left for last),
+   and Fable's evaluation of the two choices; they merge in batches.
+2. Then **one Fable lane** does the change end to end: the ADR 0035 amendment (and ADR
+   0031, P-21, DESIGN § 2 where they say it), the code, tests, matrix and CI it touches,
+   the open issues and boxes it makes moot or simpler; it may use Opus subagents.
+3. Then the code is made safe: the merge gate, `sizes`, the matrix's build and run cells
+   green on the new bound.
+4. Then a **fresh session** re-plans F2 and what follows from the new state.
 
 ## Announced, to be done in a later session
 
