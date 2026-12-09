@@ -26,8 +26,8 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use everygraph_core::Budget;
 use everygraph_core::widen;
+use everygraph_core::{Budget, ByteSource};
 use everygraph_ingest::ids::{
     BuildOptions, Dictionary, DictionaryError, IdColumnType, IdOrder, Key, KeySource, Layout,
     MAX_KEY_BYTES, build_dictionary,
@@ -413,7 +413,7 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
 #[test]
 fn opening_a_dictionary_holds_its_part_table_inside_its_ledger() {
     let _alone = alone();
-    use everygraph_core::{ByteSource, Memory, MemorySource, Pages};
+    use everygraph_core::{Memory, MemorySource, Pages};
 
     if cfg!(miri) {
         return;
@@ -611,7 +611,12 @@ fn prefix_index_peaks(built: &Dictionary<'_, Sealed>, prefix: &[u8], budget: u64
     let ledger = Budget::new(budget);
     let dict = Dictionary::open(&ledger, |name| sections.get(name).copied()).unwrap();
     let opened = ledger.used();
-    assert_eq!(ledger.peak(), opened, "opening reserves only what it keeps");
+    let table = sections.get("ids.parts").map_or(0, ByteSource::len);
+    assert_eq!(
+        ledger.peak(),
+        opened + table,
+        "opening reserves what it keeps and, while it reads it, its part table"
+    );
     let start = counting::start();
     let found = dict.prefix_search(prefix, 100).unwrap();
     let heap = counting::peak() - start;
