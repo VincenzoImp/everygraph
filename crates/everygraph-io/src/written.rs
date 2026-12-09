@@ -435,6 +435,7 @@ fn let_go(file: Arc<Pending>) {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[cfg(target_os = "linux")]
     use std::io::Write as _;
     use std::os::fd::{AsRawFd as _, OwnedFd};
 
