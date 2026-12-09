@@ -30,8 +30,12 @@ use crate::render::{Style, WIDTH, count};
 
 /// Rows per batch.
 const BATCH: usize = 1 << 14;
-/// Bytes reserved per row of a batch, beside the text of its identifiers: its values,
-/// and the cells of one row.
+/// Bytes reserved per row of a batch, beside the text of its identifiers. A batch holds
+/// for each row its number (4 bytes) and a holder of each of its identifiers (16 or 24
+/// bytes); written to a file (`write_result`), also a copy of each integer column (an
+/// `Option` of 16 bytes) and of each column's validity (1 byte); the other values are
+/// read from the result in place. The rest is room for the cells of the one row being
+/// printed, its values as text.
 const ROW_BYTES: u64 = 256;
 /// Rows shown on a terminal without `--top` (§ 5.3).
 pub(crate) const SHOWN: usize = 10;
@@ -569,10 +573,12 @@ impl<'w, W: Write> Pipe<'w, W> {
 }
 
 /// Bytes the rows hold while they are printed, `rows` of them shown, whose identifiers
-/// take `text` bytes of text a row: a batch, with [`ROW_BYTES`] and the identifiers'
-/// text a row, and one row's identifiers again as its cells; for the `aligned` form,
-/// at least the values of a column of every row shown ([`decimals`]), held before the
-/// batches.
+/// take `text` bytes of text a row: a batch of at most [`BATCH`] rows, [`ROW_BYTES`] and
+/// the identifiers' text a row, and the identifiers' text once more as the cells of the
+/// row being written. The `aligned` form first holds the values of one column of every
+/// row shown, 8 bytes a row ([`decimals`]), and frees them before the batches: the
+/// larger of the two. The copies of an identifier it shortens ([`shorten`]) are not
+/// counted here.
 fn printing_bytes(rows: usize, text: usize, aligned: bool) -> u64 {
     let text = text as u64;
     let batch = rows.min(BATCH) as u64 * (ROW_BYTES + text) + text;
@@ -678,7 +684,9 @@ fn decimals(valid: Option<&Validity>, column: &Column, rows: &Rows) -> usize {
 }
 
 /// `text` shortened in the middle to `room` columns: its first six and last four
-/// characters around `…` (W-4), or as many as fit.
+/// characters around `…` (W-4), or as many as fit. Its copies of an identifier, 4 bytes
+/// a character of at most 64 KiB of text, are a holder of a fixed size below 1 MiB, in
+/// the process's part of the reserve (ADR 0035, decision 1).
 fn shorten(text: &str, room: usize, style: Style) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= room {
@@ -886,16 +894,55 @@ pub(crate) mod tests {
         format!("n{i:0>5}{}", "\\".repeat(3_994))
     }
 
-    /// The graph of a cycle of `n` nodes named `id(0)`, `id(1)`, …, undirected, ingested
-    /// on one thread from `dir/name.txt` into `dir/name.eg`; returns its path.
-    pub(crate) fn cycle(dir: &Path, name: &str, n: usize, id: fn(usize) -> String) -> PathBuf {
+    /// A directory of a test's files, empty at the start and removed when the test ends,
+    /// also when it fails.
+    pub(crate) struct Scratch(PathBuf);
+
+    impl Scratch {
+        /// The directory named after `name` and the process.
+        pub(crate) fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("everygraph-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl std::ops::Deref for Scratch {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The graph of a cycle of `n` nodes named `id(0)`, `id(1)`, …, `directed` or not,
+    /// ingested on one thread from `dir/name.txt` into `dir/name.eg`; returns its path.
+    pub(crate) fn cycle(
+        dir: &Path,
+        name: &str,
+        (n, directed): (usize, bool),
+        id: fn(usize) -> String,
+    ) -> PathBuf {
         let text: String = (0..n)
             .map(|i| format!("{} {}\n", id(i), id((i + 1) % n)))
             .collect();
         let path = dir.join(format!("{name}.txt"));
         std::fs::write(&path, text).unwrap();
         let path = path.display().to_string();
-        let line: Vec<OsString> = ["ingest", &path, "--undirected", "--threads", "1"]
+        let direction = if directed {
+            "--directed"
+        } else {
+            "--undirected"
+        };
+        let line: Vec<OsString> = ["ingest", &path, direction, "--threads", "1"]
             .into_iter()
             .map(Into::into)
             .collect();
@@ -916,6 +963,10 @@ pub(crate) mod tests {
         let values = [1.0, 1.0004, 1.0, -0.0, 0.0];
         let v = NodeArray::try_from_fn(&memory, "t", 5, |i| values[i]).unwrap();
         assert_eq!(decimals(None, &Column::F64(v), &Rows::First(5)), 4);
+        // Unsorted, the two values that print alike at three decimals are apart.
+        let values = [1.0001, 2.0, 1.0002];
+        let v = NodeArray::try_from_fn(&memory, "t", 3, |i| values[i]).unwrap();
+        assert_eq!(decimals(None, &Column::F64(v), &Rows::First(3)), 4);
     }
 
     /// Each form of a result's rows, in a budget of what the plan counts for them
@@ -929,9 +980,7 @@ pub(crate) mod tests {
         use everygraph_kernels::operation::Value as Arg;
         use everygraph_kernels::result::Output;
 
-        let dir = std::env::temp_dir().join(format!("everygraph-table-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Scratch::new("table");
         let graphs = [
             ("long", 2_000_u32, long as fn(usize) -> String),
             ("integers", 1 << 20, |i: usize| i.to_string()),
@@ -945,7 +994,7 @@ pub(crate) mod tests {
         let corrupt = |e: DictionaryError| failure::internal(&e.to_string());
         let opened = Memory::unlimited();
         for (name, n, id) in graphs {
-            let path = cycle(&dir, name, n as usize, id);
+            let path = cycle(&dir, name, (n as usize, false), id);
             let graph = crate::graph::open(&path, &opened, (u64::MAX, None)).unwrap();
             let nodes = Nodes::new(graph.dictionary(&opened).unwrap());
             let calls = [
@@ -1028,7 +1077,6 @@ pub(crate) mod tests {
                 }
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

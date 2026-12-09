@@ -1832,6 +1832,40 @@ fn in_terminal(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Option<String
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// On a terminal the rows are aligned, their decimals chosen from the values of every
+/// row shown, 8 bytes a row (`table::printing_bytes`): with `--top` past 2^19 rows those
+/// take more than a batch of rows, and the plan counts them; piped, a batch.
+#[test]
+fn a_plan_on_a_terminal_counts_the_values_of_every_row_shown() {
+    let dir = dir("commands", "aligned");
+    let n = 1_u64 << 20;
+    let text: String = (0..n).map(|i| format!("{i} {}\n", (i + 1) % n)).collect();
+    std::fs::write(dir.join("g.txt"), text).unwrap();
+    let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let call = [
+        "run",
+        "degrees",
+        "g.eg",
+        "--top",
+        &n.to_string(),
+        "--dry-run",
+    ];
+    let rows = |plan: &str| {
+        let line = plan.lines().find(|l| l.trim_start().starts_with("rows "));
+        line.map(|l| l.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
+    };
+    // A batch of 2^14 rows of 256 bytes and the order of every row: 4 MiB and 8 MiB.
+    let piped = stdout(&run(&dir, &call));
+    assert_eq!(rows(&piped).as_deref(), Some("12.6 MB"), "{piped}");
+    let Some(shown) = in_terminal(&dir, &call, &[("TERM", "dumb")]) else {
+        eprintln!("no `script` here: the terminal plan was not checked");
+        return;
+    };
+    // The values of every row, 8 MiB, in place of the batch.
+    assert_eq!(rows(&shown).as_deref(), Some("16.8 MB"), "{shown}");
+}
+
 #[test]
 fn progress_is_plain_in_a_terminal_under_term_dumb_and_with_progress_plain() {
     let dir = dir("commands", "terminal");
@@ -2219,7 +2253,8 @@ fn a_run_stops_at_each_stage_with_its_block() {
     let out = run(&dir, &["run", "components", "p.eg", "--json", "--top", "1"]);
     assert_eq!(document(&out)["cached"], true);
 
-    // Printing the rows into a pipe nobody reads: they are cut short, with no block.
+    // Printing the rows into a pipe nobody reads: they are cut short, with no block. The
+    // pipe stays full, so the call is still printing when its watch sees the signal.
     let mut child = spawn(&dir, &["run", "components", "p.eg"]);
     let mut first = [0_u8; 1];
     child
@@ -2229,9 +2264,16 @@ fn a_run_stops_at_each_stage_with_its_block() {
         .read_exact(&mut first)
         .unwrap();
     interrupt(&child);
-    let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
-    assert!(!stderr(&out).contains("Stopped"), "{}", stderr(&out));
+    let status = child.wait().unwrap();
+    let mut said = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    assert_eq!(status.code(), Some(130), "{said}");
+    assert!(!said.contains("Stopped"), "{said}");
 }
 
 /// A run whose counted work reaches `B_PLAN` prints its plan block and then its phase
