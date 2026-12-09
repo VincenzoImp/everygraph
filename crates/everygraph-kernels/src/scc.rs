@@ -19,7 +19,11 @@
 //!
 //! **Pairs.** A search keeps the pairs (node, source) it found in a concurrent set. A
 //! step pushes from each node of the frontier only the sources that the node got in the
-//! step before.
+//! step before. The pairs take what the budget leaves, up to two slots a node and an
+//! entry: a round whose pairs do not fit is cut in two halves, each a round of its own,
+//! before it changes any state. A round of
+//! one source keeps no pairs: the nodes it reaches each way are a node set. So a run
+//! needs no room for pairs, and more room makes fewer, larger rounds.
 //!
 //! **Labels.** A part is a sum of hashes over the sets, so it does not depend on the
 //! order of inserts; parts that collide cost work only, never a wrong answer. A node
@@ -52,6 +56,18 @@ const SEED: u64 = 0;
 /// Fewest slots of a set of pairs.
 const MIN_SLOTS: usize = 1 << 10;
 
+/// Most slots of a set of pairs, on a graph of `nodes` nodes whose lists hold `entries`:
+/// two a node and an entry, a power of two. A round whose pairs need more is cut, so that
+/// the pairs a run holds have a bound that grows with the graph as its lists do.
+fn most_slots(nodes: u64, entries: u64) -> u64 {
+    nodes
+        .saturating_add(entries)
+        .saturating_mul(2)
+        .checked_next_power_of_two()
+        .unwrap_or(u64::MAX)
+        .max(MIN_SLOTS as u64)
+}
+
 /// The mark of a pair found before the last step.
 const OLD: u8 = 0;
 
@@ -82,7 +98,7 @@ const TOO_MANY: Error = Error::Memory(MemoryError::AllocationFailed {
     bytes: u64::MAX,
 });
 
-/// The purpose of the set of pairs, which has no bound.
+/// The purpose of the sets of pairs, and of what else a round of many sources holds.
 pub const PAIRS: &str = "strong components: pairs";
 
 /// A concurrent set of pairs (node, source), by linear probing on the node alone: the
@@ -96,21 +112,25 @@ struct Pairs {
     len: u64,
     /// The pairs there can be at most: nodes times sources.
     most: u64,
+    /// The most slots it may have ([`most_slots`]).
+    cap: u64,
     shift: u32,
 }
 
 impl Pairs {
-    /// An empty set of at least `slots` slots, a power of two.
-    fn new(memory: &Memory, slots: usize, most: u64) -> Result<Self, Error> {
+    /// An empty set of at least `slots` slots, a power of two, and at most `cap`.
+    fn new(memory: &Memory, slots: usize, most: u64, cap: u64) -> Result<Self, Error> {
         let slots = slots
             .max(MIN_SLOTS)
             .checked_next_power_of_two()
+            .filter(|&s| s as u64 <= cap)
             .ok_or(TOO_MANY)?;
         Ok(Self {
             slots: NodeArray::try_from_fn(memory, PAIRS, slots, |_| AtomicU64::new(0))?,
             marks: NodeArray::try_from_fn(memory, PAIRS, slots, |_| AtomicU8::new(OLD))?,
             len: 0,
             most,
+            cap,
             shift: 64 - slots.trailing_zeros(),
         })
     }
@@ -200,7 +220,7 @@ impl Pairs {
         if slots == self.slots.len() {
             return Ok(());
         }
-        let mut bigger = Self::new(memory, slots, self.most)?;
+        let mut bigger = Self::new(memory, slots, self.most, self.cap)?;
         par::for_each_range(self.slots.len(), GRAIN, |r| {
             for i in r {
                 if let Some((v, s)) = self.pair(i) {
@@ -328,6 +348,8 @@ pub fn scc<'g, S: Source>(
     let batch_of = out.per_node(one_segment(&batch_of)?)?;
     let mut batch = out.node_set(memory)?;
     let mut sources = out.node_list(memory)?;
+    let mut frontier = Frontier::new(out, memory)?;
+    let mut seen = [out.node_set(memory)?, out.node_set(memory)?];
     for b in 0..=64 {
         let (taken, left) = out.vertices((), |count: &mut (u64, u64), (), _, v, _| {
             if !state.done.contains(v) {
@@ -345,16 +367,75 @@ pub fn scc<'g, S: Source>(
             continue;
         }
         batch.drain_into(&mut sources)?;
-        let most = u64::from(n).saturating_mul(taken);
-        let ahead = reach(out, &state, sources.as_slice()?, most, memory)?;
-        let back = reach(inn, &state, sources.as_slice()?, most, memory)?;
+        let lists = Lists { out, inn };
+        lists.round(
+            &state,
+            sources.as_slice()?,
+            &mut frontier,
+            &mut seen,
+            memory,
+        )?;
+    }
+    state.parent.flatten();
+    Ok(state.parent.into_ids())
+}
+
+/// The out-lists and the in-lists of the graph.
+struct Lists<'p, 's, 'g, S: Source> {
+    out: &'p EdgeMap<'s, 'g, S>,
+    inn: &'p EdgeMap<'s, 'g, S>,
+}
+
+impl<'g, S: Source> Lists<'_, '_, 'g, S> {
+    /// A round from `sources`: the searches both ways, then the parts and the components
+    /// they find. When the pairs of many sources do not fit, in the budget or in
+    /// [`most_slots`], the round is cut in two
+    /// halves, each a round of its own; the state is not changed before the searches end,
+    /// so a cut round leaves it as it was. A source done by the first half searches only
+    /// the nodes not done, inside its part, so it changes no part's split of a component.
+    fn round(
+        &self,
+        state: &State<'g>,
+        sources: &[Node<'g>],
+        frontier: &mut Frontier<'g>,
+        seen: &mut [NodeSet<'g>; 2],
+        memory: &Memory,
+    ) -> Result<(), Error> {
+        if let &[s] = sources {
+            return self.one(state, s, frontier, seen);
+        }
+        match self.many(state, sources, frontier, memory) {
+            Err(Error::Memory(_)) => {
+                let (first, second) = sources.split_at(sources.len() / 2);
+                self.round(state, first, frontier, seen, memory)?;
+                self.round(state, second, frontier, seen, memory)
+            }
+            done => done,
+        }
+    }
+
+    /// A round of many sources, which keeps the pairs each search finds.
+    fn many(
+        &self,
+        state: &State<'g>,
+        sources: &[Node<'g>],
+        frontier: &mut Frontier<'g>,
+        memory: &Memory,
+    ) -> Result<(), Error> {
+        let n = u64::from(self.out.nodes());
+        let most = (
+            n.saturating_mul(sources.len() as u64),
+            most_slots(n, self.out.source().entries()),
+        );
+        let ahead = reach(self.out, state, sources, most, frontier, memory)?;
+        let back = reach(self.inn, state, sources, most, frontier, memory)?;
         for (pairs, forward) in [(&ahead, true), (&back, false)] {
             par::for_each_range(pairs.slots.len(), GRAIN, |r| {
                 for i in r {
                     let Some((v, s)) = pairs.pair(i) else {
                         continue;
                     };
-                    let (Some(v), Some(s)) = (out.node(v), out.node(s)) else {
+                    let (Some(v), Some(s)) = (self.out.node(v), self.out.node(s)) else {
                         continue;
                     };
                     state.found(v, s, forward);
@@ -364,28 +445,75 @@ pub fn scc<'g, S: Source>(
                 }
             });
         }
+        Ok(())
     }
-    state.parent.flatten();
-    Ok(state.parent.into_ids())
+
+    /// A round of the one source `s`, unless it is done: the nodes it reaches each way
+    /// are the node sets `seen`, which it leaves empty.
+    fn one(
+        &self,
+        state: &State<'g>,
+        s: Node<'g>,
+        frontier: &mut Frontier<'g>,
+        seen: &mut [NodeSet<'g>; 2],
+    ) -> Result<(), Error> {
+        if state.done.contains(s) {
+            return Ok(());
+        }
+        let home = state.part[s.index()].load(Relaxed);
+        let open =
+            |u: Node<'g>| !state.done.contains(u) && state.part[u.index()].load(Relaxed) == home;
+        let [ahead, back] = seen;
+        for (plan, set) in [(self.out, &*ahead), (self.inn, &*back)] {
+            set.insert(s);
+            frontier.start(&[s]);
+            frontier.rounds(|now, next| {
+                let most = now.small_len().unwrap_or(plan.nodes().into());
+                plan.frontier_set(now, most, |(): &mut (), row, _| {
+                    for &u in row.list {
+                        if open(u) && set.insert(u) {
+                            next.insert(u);
+                        }
+                    }
+                })?;
+                Ok(ControlFlow::Continue(()))
+            })?;
+        }
+        ahead.sum(|v| {
+            state.found(v, s, true);
+            if back.contains(v) {
+                state.join(v, s);
+            }
+            0
+        });
+        back.sum(|v| {
+            state.found(v, s, false);
+            0
+        });
+        ahead.clear();
+        back.clear();
+        Ok(())
+    }
 }
 
 /// The pairs (node, source) of the search from `sources` along the lists of `plan`,
-/// each inside the part of its source; at most `most` of them.
+/// each inside the part of its source: at most `most.0` of them, in at most `most.1`
+/// slots.
 fn reach<'g, S: Source>(
     plan: &EdgeMap<'_, 'g, S>,
     state: &State<'g>,
     sources: &[Node<'g>],
-    most: u64,
+    most: (u64, u64),
+    frontier: &mut Frontier<'g>,
     memory: &Memory,
 ) -> Result<Pairs, Error> {
-    let mut pairs = Pairs::new(memory, sources.len().saturating_mul(4), most)?;
+    let mut pairs = Pairs::new(memory, sources.len().saturating_mul(4), most.0, most.1)?;
     par::for_each_range(sources.len(), GRAIN, |r| {
         for &s in &sources[r] {
             pairs.insert(s.get(), s.get(), mark(0));
         }
     });
     pairs.len = sources.len() as u64;
-    let mut frontier = Frontier::new(plan, memory)?;
     frontier.start(sources);
     let mut step = 0;
     frontier.rounds(|now, next| {
@@ -425,7 +553,7 @@ fn reach<'g, S: Source>(
             let tasks = cut.len();
             // A bound per task, and the value of each task of a call.
             let _held = memory.reserve(
-                "strong components: bounds",
+                PAIRS,
                 MemoryKind::Anonymous,
                 (2 * tasks as u64).saturating_mul(size_of::<Result<u64, Error>>() as u64),
             )?;
@@ -471,7 +599,7 @@ mod tests {
     #[test]
     fn pairs_grow_and_keep_their_marks() {
         let memory = Memory::unlimited();
-        let mut pairs = Pairs::new(&memory, 1, 1 << 20).unwrap();
+        let mut pairs = Pairs::new(&memory, 1, 1 << 20, 1 << 20).unwrap();
         for v in 0..3000 {
             for s in [v, v + 1] {
                 assert!(pairs.insert(v, s, mark(v % 2)));

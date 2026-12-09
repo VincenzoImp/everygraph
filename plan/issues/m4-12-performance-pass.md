@@ -1,7 +1,7 @@
 ---
 title: F3 performance pass: where deterministic Leiden spends its time, and the known gaps
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:community, P1, risk:medium, size:L, later
+labels: type:feature, area:community, P1, risk:medium, size:L
 ---
 **Goal.** Find where the time of production Leiden goes, close the gaps that have a known cause, and record each remaining gap to the best known implementation with its cause and an issue.
 
@@ -23,6 +23,10 @@ labels: type:feature, area:community, P1, risk:medium, size:L, later
 4. **Weights rounded once** into a per-entry column at level 0 (budgeted) against rounding per visit; interleaved A/B.
 5. **Arms for the algorithmic cost**, each kept only if it gives a time gain and does not lower Q beyond the seed spread (7 seeds, hash checked at 1, 4, 16 threads): small levels and regions sequential below a constant entry count; the afterburner filter (Jet, pLouvain; for Leiden a hypothesis), also as a replacement of swap prevention where it keeps the road graphs' quality and recovers graph500-22's; `BLOCKS_PER_ROUND` at 8, 32 and 128 on orkut and roadNet-CA; no wake-up for cancelled moves, on roadNet-CA in RAM and out of core (sweeps, bytes); orkut and twitter-sym at three iterations with 14 seeds, swap prevention on and off, to place orkut's loss; prefix-doubling sub-rounds at level 0 (krause-2025-detjet § 6). Skip an arm that the schedule chosen in {{#f3-02-leiden-schedule}} already covers.
 6. **The per-run fixed cost** of the edge-map framework, together with the frontier primitive of F0 if it has landed.
+
+**Decisions.** Each arm that stays changes hashes once and is recorded in an amendment of ADR 0015 with its A/B; the heavy-vertex rule and θ go into the ADR that defines the modes ({{#f3-03-quality-mode}}). A constant an arm adds (an entry count below which a level runs sequentially, `BLOCKS_PER_ROUND`) is accepted only where the result is flat across the validation matrix, else it comes from counts. No time is a bar: every claim is an interleaved ratio.
+
+**Lane.** Community, block 5 (`docs/ROADMAP.md`, "F3's and F4's lanes"), with what {{#f3-03-quality-mode}} and {{#m4-13-relative-tolerance}} chose: `everygraph-community`; step 6 needs the `edge-map` lock (F2's Kernels lane): a box for that lane, filed in the pull request body, not built here. The phase profile and the official table are runs of the long-run queue and of the window.
 
 **Acceptance criteria**
 - [ ] The phase profile is in FINDINGS with its result file.

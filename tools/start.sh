@@ -1,26 +1,32 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Starts a worker on one issue, only when its pieces are free: one open code pull request
-# per crate, one owner at a time for each lock of tools/locks.txt.
+# Starts a worker on one issue, only when its pieces are free (CLAUDE.md § 6). A lock of
+# tools/locks.txt has one owner at a time. A crate is building from its start to an open
+# pull request that is not a draft, then in review. A building crate has one owner; a
+# crate in review takes one more lane, started with --paths, whose paths meet no file of
+# the diff of the pull request in review.
 #
-#   tools/start.sh N --crates A,B --locks X,Y [--worktree PATH]
-#   tools/start.sh --list               what is held, and by whom
+#   tools/start.sh N --crates A,B [--locks X,Y] [--paths GLOB,GLOB] [--worktree PATH]
+#   tools/start.sh --list               what is held, by whom, and its state
 #   tools/start.sh --release BRANCH     remove the record of BRANCH (tools/merge.sh does
 #                                       this after a merge)
 #
 # N is the GitHub number of an issue of plan/published.json. The worktree (default
 # wt-<branch> in $EVERYGRAPH_SCRATCH, by default the `scratch` beside $EVERYGRAPH_DATA)
 # gets a new branch named after the issue file, from origin/dev. The record is
-# <common git dir>/everygraph-starts/<branch>, never committed. Refused when a started
-# issue or an open pull request holds one of the crates or locks. An open pull request
+# <common git dir>/everygraph-starts/<branch>, never committed. An open pull request
 # holds the crates its diff touches (crates/<name>/), and the locks of its record, or
-# without a record those whose paths its diff touches.
+# without a record those whose paths its diff touches. A started issue with no pull
+# request, or with a draft one, is building. A GLOB of --paths is a path of the
+# repository; one that ends in / is a directory, and `*` matches across directories.
+# Refused when a lock is held; when a crate is held without --paths, or by a builder, or
+# by two holders already; or when a path meets a file of the holder's diff.
 # The last line is `start: BRANCH at PATH` or `start: refused ...`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { echo "usage: tools/start.sh N --crates A,B --locks X,Y [--worktree PATH] | --list | --release BRANCH" >&2; exit 2; }
+usage() { echo "usage: tools/start.sh N --crates A,B [--locks X,Y] [--paths GLOB,GLOB] [--worktree PATH] | --list | --release BRANCH" >&2; exit 2; }
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 records=$common/everygraph-starts
 mkdir -p "$records"
@@ -28,24 +34,31 @@ exec 9>>"$common/everygraph-starts.lock"
 flock -w 60 9 || { echo "start: busy"; exit 75; }
 
 declare -A lockpaths
-while read -r name paths; do
+while read -r name lpaths; do
   case $name in '' | '#'*) continue ;; esac
-  lockpaths[$name]=$paths
+  lockpaths[$name]=$lpaths
 done <tools/locks.txt
 
 field() { sed -n "s/^$2 //p" "$1"; }  # field RECORD KEY
 
+# Whether the file $1 is under the path $2 of tools/locks.txt or of --paths.
+under() {
+  local pat=$2
+  [[ $pat == */ ]] && pat+="*"
+  # shellcheck disable=SC2053  # $pat is a glob
+  [[ $1 == $pat ]]
+}
+
 # The locks whose paths the diff of pull request $1 touches; $2 holds its file names.
 pr_locks() {
-  local lock pat file patch="" out=()
+  local lock pat file patch="" out=() pats
   for lock in "${!lockpaths[@]}"; do
-    for pat in ${lockpaths[$lock]}; do
+    read -ra pats <<<"${lockpaths[$lock]}"
+    for pat in "${pats[@]}"; do
       local word=""
       if [[ $pat == *:* ]]; then word=${pat#*:}; pat=${pat%%:*}; fi
-      [[ $pat == */ ]] && pat+="*"
       for file in $2; do
-        # shellcheck disable=SC2053  # $pat is a glob
-        [[ $file == $pat ]] || continue
+        under "$file" "$pat" || continue
         if [ -n "$word" ]; then
           [ -n "$patch" ] || patch=$(gh pr diff "$1")
           awk -v f="$file" -v w="$word" '
@@ -60,38 +73,41 @@ pr_locks() {
   [ ${#out[@]} = 0 ] || printf '%s\n' "${out[@]}" | sort | tr '\n' ' '
 }
 
-# Every holder: one line each of `LABEL|CRATES|LOCKS`.
+# Every holder: one line each of `LABEL|CRATES|LOCKS|STATE|FILES`, STATE `building` or
+# `in review`, FILES the names of its pull request's diff.
 holders() {
   local -A seen
-  local n branch r names crates locks
-  while read -r n branch; do
+  local n branch draft r names files crates locks state
+  while read -r n branch draft; do
     [ -n "$n" ] || continue
     names=$(gh pr diff "$n" --name-only)
+    files=$(tr '\n' ' ' <<<"$names")
     crates=$(sed -n 's|^crates/\([^/]*\)/.*|\1|p' <<<"$names" | sort -u | tr '\n' ' ')
+    state="in review"; [ "$draft" != true ] || state=building
     r=$records/$branch
     if [ -f "$r" ]; then
       seen[$branch]=1
       crates=$(tr ' ' '\n' <<<"$crates $(field "$r" crates)" | sed '/^$/d' | sort -u | tr '\n' ' ')
       locks=$(field "$r" locks)
-      echo "PR #$n $branch (started #$(field "$r" issue))|$crates|$locks"
+      echo "PR #$n $branch (started #$(field "$r" issue))|$crates|$locks|$state|$files"
     else
-      echo "PR #$n $branch|$crates|$(pr_locks "$n" "$names")"
+      echo "PR #$n $branch|$crates|$(pr_locks "$n" "$names")|$state|$files"
     fi
-  done < <(gh pr list --state open -L 200 --json number,headRefName -q '.[] | "\(.number) \(.headRefName)"')
+  done < <(gh pr list --state open -L 200 --json number,headRefName,isDraft -q '.[] | "\(.number) \(.headRefName) \(.isDraft)"')
   for r in "$records"/*; do
     [ -f "$r" ] || continue
     branch=${r##*/}
     [ -z "${seen[$branch]:-}" ] || continue
-    echo "#$(field "$r" issue) $branch (started)|$(field "$r" crates)|$(field "$r" locks)"
+    echo "#$(field "$r" issue) $branch (started)|$(field "$r" crates)|$(field "$r" locks)|building|"
   done
 }
 
 case ${1:-} in
   --list)
     [ $# = 1 ] || usage
-    holders | while IFS='|' read -r who crates locks; do
+    holders | while IFS='|' read -r who crates locks state _; do
       read -ra c <<<"$crates"; read -ra l <<<"$locks"
-      echo "$who: crates ${c[*]:-none}; locks ${l[*]:-none}"
+      echo "$who [$state]: crates ${c[*]:-none}; locks ${l[*]:-none}"
     done
     exit 0 ;;
   --release)
@@ -102,12 +118,13 @@ esac
 
 [[ ${1:-} =~ ^[0-9]+$ ]] || usage
 issue=$1; shift
-crates="" locks="" wt=""
+crates="" locks="" paths="" wt=""
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case $1 in
     --crates) crates=${2//,/ } ;;
     --locks) locks=${2//,/ } ;;
+    --paths) paths=${2//,/ } ;;
     --worktree) wt=$2 ;;
     *) usage ;;
   esac
@@ -127,10 +144,25 @@ done
 [ ! -e "$records/$branch" ] || { echo "start: refused: $branch is already started"; exit 1; }
 
 conflicts=()
-while IFS='|' read -r who held_crates held_locks; do
-  for c in $crates; do [[ " $held_crates " != *" $c "* ]] || conflicts+=("crate $c by $who"); done
+declare -A sharing=()
+read -ra globs <<<"$paths"
+while IFS='|' read -r who held_crates held_locks state files; do
+  for c in $crates; do
+    [[ " $held_crates " == *" $c "* ]] || continue
+    if [ -z "$paths" ]; then conflicts+=("crate $c by $who"); continue; fi
+    if [ "$state" != "in review" ]; then conflicts+=("crate $c by $who, building"); continue; fi
+    sharing[$c]=$((${sharing[$c]:-0} + 1))
+    for file in $files; do
+      for g in "${globs[@]}"; do
+        if under "$file" "$g"; then conflicts+=("crate $c by $who: $g meets $file"); break; fi
+      done
+    done
+  done
   for l in $locks; do [[ " $held_locks " != *" $l "* ]] || conflicts+=("lock $l by $who"); done
 done < <(holders)
+for c in "${!sharing[@]}"; do
+  [ "${sharing[$c]}" -lt 2 ] || conflicts+=("crate $c by ${sharing[$c]} pull requests in review")
+done
 if [ ${#conflicts[@]} -gt 0 ]; then
   printf '%s\n' "${conflicts[@]/#/held: }" >&2
   echo "start: refused: ${#conflicts[@]} held (tools/start.sh --list)"; exit 1
@@ -141,5 +173,5 @@ if [ -z "$wt" ]; then
   wt=$scratch/wt-$branch
 fi
 git worktree add -q -b "$branch" "$wt" origin/dev
-printf 'issue %s\ncrates %s\nlocks %s\nworktree %s\n' "$issue" "$crates" "$locks" "$wt" >"$records/$branch"
+printf 'issue %s\ncrates %s\nlocks %s\npaths %s\nworktree %s\n' "$issue" "$crates" "$locks" "$paths" "$wt" >"$records/$branch"
 echo "start: $branch at $wt"

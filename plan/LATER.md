@@ -1,9 +1,8 @@
 # Later
 
-An idea that has no issue yet, and no open issue or hardening issue of its area takes it
-(CLAUDE.md § 2). One line each: the idea, its area, its source (a pull request, an issue,
-a review or a document). A correctness finding never goes here: it is a box or an issue
-that a release waits for. A milestone's close reads this file when it writes the next
+Polish (test power, comments, a speed idea) and ideas that no open issue takes (CLAUDE.md
+§ 2). One line each: the idea, its area, its source (a pull request, an issue, a review or
+a document). A bug never goes here, nor a finding that a milestone's exit needs. A milestone's close reads this file when it writes the next
 wave, and moves each line it takes into an issue.
 
 | Idea | Area | Source |
@@ -22,3 +21,4 @@ wave, and moves each line it takes into an issue.
 - Test power of PRs #922 and #923 (polish after the product works): a column whose footer is damaged past `expect`'s first 64 KiB chunk is refused by a test; `ColumnLayout::read_bytes`' doc states the real peaks (about 3.2·len in parse, 3.8·len in an unmapped identity open) with an unmapped one-row-batch case that fails at 3×; a `Layout` test fails without `scatter_rest` in the cut; a counted test fails without `fill.rs`' "scatter table" reservation
 - The determinism suite's polish (the review of PR #924): the large tests take another turn of `grid` so their streams meet 8 or 32 threads and the large chunking; `oracle.yml`'s cache saves on `dev` only; `threads-required` covers `directed_kernels_give_the_same_bits_everywhere`; the coverage test checks calls, not operations; a `same` failure names only the labels that differ
 - The slab heap's speed (PR #930): a paired A/B of build time against glibc on an idle host, `KEPT` at 1, 2 and 8 MiB, 16 and 32 threads
+- `plan/publish.py` validates each label description against GitHub's 100 characters before it sends (a 122-character one failed the publish of 2026-12-09)

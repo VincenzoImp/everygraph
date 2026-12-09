@@ -8,8 +8,8 @@
 # go at once, each on its half of the cores. The lanes: steps of two lanes run at once,
 # and the messages, the log, the failed and the skipped lists keep the order of the list,
 # also when two steps fail at once. `changed`: the tests of the changed packages and of
-# their dependents, and the oracle's seeded half only when a package it builds changed,
-# in a scratch repository.
+# their dependents, built first without the lock, and the oracle's seeded half only when a
+# package it builds changed, in a scratch repository.
 #
 #   tools/test_gate.sh
 set -euo pipefail
@@ -82,6 +82,9 @@ expect "fast takes no lock" "gate: green fast" \
 expect "a test step fails when the lock stays taken" "gate: red full failed=nextest" \
   "$(EVERYGRAPH_LOCK_WAIT_S=1 gate d full --only nextest || true)"
 expect "and does not run" 0 "$(grep -c "start d" "$tmp/steps" || true)"
+expect "the build of the tests runs without the lock, their run waits for it" \
+  "gate: red full failed=nextest 1" \
+  "$(EVERYGRAPH_LOCK_WAIT_S=1 gate d full --only nextest-build,nextest || true) $(grep -c "start d" "$tmp/steps")"
 exec 7>&-
 
 # The class `long`: a mutant run waits for another long run and gives up, ...
@@ -216,17 +219,18 @@ changed() {  # changed ID: tools/gate.sh changed in the scratch repository; prin
     tail -n 1 | sed 's/ log=.*//; s/ [0-9a-f]\{7,\}//'
 }
 echo new >>"$repo/plan/x.md"
-expect "no package changed: the step is skipped" "gate: green changed skipped=changed, " \
+expect "no package changed: the steps are skipped" "gate: green changed skipped=changed-build,changed, " \
   "$(changed k), $(cat "$tmp/nextest")"
 echo new >>"$repo/crates/a/lib.rs"
-expect "a changed package and its dependents, by Cargo.toml and by #[path], at tier pr" \
-  "gate: green changed, pr --locked --no-tests=fail -p a -p b -p d" "$(changed l), $(cat "$tmp/nextest")"
+expect "a changed package and its dependents, by Cargo.toml and by #[path], at tier pr, built, then run" \
+  "gate: green changed, pr --locked --no-run -p a -p b -p d|pr --locked --no-tests=fail -p a -p b -p d" \
+  "$(changed l), $(paste -sd'|' "$tmp/nextest")"
 git -C "$repo" checkout -q crates/a/lib.rs
 echo new >"$repo/crates/c/new.rs"
-expect "a new file counts" "pr --locked --no-tests=fail -p c" "$(changed m >/dev/null; cat "$tmp/nextest")"
+expect "a new file counts" "pr --locked --no-tests=fail -p c" "$(changed m >/dev/null; tail -n 1 "$tmp/nextest")"
 echo new >>"$repo/docs/x.md"
 expect "a file outside every package: the workspace" "pr --locked --no-tests=fail --workspace" \
-  "$(changed n >/dev/null; cat "$tmp/nextest")"
+  "$(changed n >/dev/null; tail -n 1 "$tmp/nextest")"
 expect "nothing the seeded half builds changed: no seeded bugs" "" "$(cat "$tmp/seeded")"
 echo new >"$repo/crates/e/new.rs"
 expect "a package the seeded half builds changed: the seeded half too" "gate: green changed seeded" \

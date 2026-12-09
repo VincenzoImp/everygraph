@@ -614,11 +614,13 @@ def test_the_plan_bounds_what_a_call_reserves(tmp_path, name, multi):
     kcore = g.explain("kcore").to_dict()
     assert [p["name"] for p in kcore["phases"]] == ["kcore"]
     assert "kept from an earlier call" in repr(g.explain("kcore"))
-    # Strong components have no bound yet: a refusal names no smallest budget.
+    # Strong components are bounded: a refusal names the smallest budget, and it runs.
     with pytest.raises(eg.InsufficientBudget) as e:
         g.components(strong=True, memory=64, progress=False)
-    assert e.value.smallest_budget_bytes is None
+    smallest = e.value.smallest_budget_bytes
+    assert smallest is not None
     assert e.value.ways_forward[0].python.startswith("g.components(strong=True, memory=")
+    g.components(strong=True, memory=smallest, progress=False)
 
 
 def test_an_exception_of_the_progress_function_ends_the_events_with_a_stop(small, validate):

@@ -1,7 +1,7 @@
 ---
 title: Leiden beyond RAM, deterministic, with the in-RAM bits
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:community, P0, risk:high, size:L, lab-evidence, later
+labels: type:feature, area:community, P0, risk:high, size:L, lab-evidence
 ---
 **Goal.** Deterministic Leiden runs on a graph whose Leiden state and levels do not fit the budget, keeps the O(n) state in RAM (semi-external), reads the graph through the product source, and gives the same bits as in RAM at every budget the planner accepts. Bytes read fall smoothly as the budget grows.
 
@@ -26,6 +26,10 @@ labels: type:feature, area:community, P0, risk:high, size:L, lab-evidence, later
 - **Escape hatch, a decision step.** Run r3 E2 and E3 (`r3-communities/synthesis.md` § 5): Friendster, the chosen schedule, cold, under 8 GiB, then with a resident share at 8, 12 and 16 GiB. If bytes per sweep do not follow the model (about one store per sweep, falling with the resident share), build option E: a seeded relabelled working copy written once per run, visited in storage order, with the result mapped back to graph ids. Record the decision in ADR 0029's amendment.
 - Kept self-loops of the input go on the quotient diagonal (`docs/spec/graph-semantics.md` § 5.5, S6), with a test against the oracle.
 
+**Decisions.** ADR 0015 records the new hashes of option B in refinement. ADR 0029 is amended with the escape-hatch decision (E2 and E3) and with the reads Leiden makes under a budget. ADR 0014 is amended only if identity across budgets cannot hold, with the measurement (the ladder is fixed in advance). The bucket aggregation's run size and the blocks' sizes come from the budget and from counts, never from a constant of this host.
+
+**Lane.** Community, block 4 (`docs/ROADMAP.md`, "F3's and F4's lanes"): `everygraph-community`. After {{#f3-01-leiden-registry}} and {{#m4-19-leiden-thread-budget}} (block 2) and F2's {{#f2-01-read-mode-residency}} (the Reads lane). Its Friendster runs go to the long-run queue under their limits; its review is Fable's (memory accounting, `risk:high`).
+
 **Acceptance criteria**
 - [ ] Refinement is option B of ADR 0015's second amendment, in RAM and out of core; the new hashes are recorded, and Q against the per-node rule's seed spread is measured again on the F3-05 graphs, for greedy, randomized and directed refinement (F3-05 measured greedy undirected refinement only; twitter-sym needs fresh seeds, since F3-05's added seeds after a miss).
 - [ ] Friendster, deterministic, one iteration, 16 threads, cold, at three budgets below its in-RAM need (for example 16, 8 and 4 GiB), each under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`: completes; the hash equals the in-RAM hash; bytes read per sweep and in total are recorded against the model; time is recorded as a ratio to the same algorithm in RAM in the same session.
@@ -35,7 +39,8 @@ labels: type:feature, area:community, P0, risk:high, size:L, lab-evidence, later
 - [ ] With the map hierarchy output on ({{#m4-07-map-hierarchy}}): completes under a budget below the in-RAM need, bytes read recorded.
 - [ ] In the no-OOM suite on the product source ({{#m3-10-no-oom-ci}}) and the determinism grid ({{#m3-11-determinism-ci}}).
 - [ ] Fault injection: a violated invariant ends the run with a status; ENOSPC is a refusal; no scratch is left (`m2-29-fault-injection-io` harness).
+- [ ] The plan's peak is not below the measured peak (the ledger's and the cgroup's) at each of the budgets above, and the scratch the plan names is not below the scratch the run writes
 - [ ] Recorded comparison: Q against GVE-Leiden and NetworKit PLM in RAM on this host (references of {{#m4-05-quality-gates}}); time against the lab's async out-of-core rows above.
-- [ ] The escape hatch, option E (a Leiden-only relabelled working copy), is decided with its evidence: built only if the out-of-core runs miss their target (from m1-14)
+- [ ] The escape hatch, option E (a Leiden-only relabelled working copy), is decided with its evidence: built only if bytes per sweep do not follow the model of the escape-hatch step (from m1-14)
 
 **Depends on** {{#f3-01-leiden-registry}}, {{#f3-02-leiden-schedule}}, {{#f1-07-planner-v2}}, {{#f2-01-read-mode-residency}}, {{#m4-19-leiden-thread-budget}}, {{#m4-02-weights-resolution}}, {{#f3-05-refinement-out-of-core}}

@@ -47,8 +47,8 @@ mod toy {
         })
     });
 
-    /// The toy, stable, with state of no bound: refused.
-    pub(super) static UNBOUNDED: Entry = Entry::new(
+    /// The toy, with state of no bound.
+    const NO_BOUND: Entry = Entry::new(
         "unbounded",
         Category::Structure,
         "the toy, with state of no bound",
@@ -62,8 +62,13 @@ mod toy {
             ..work_of(1)
         },
         &Toy,
-    )
-    .sheet(Capabilities::STABLE);
+    );
+
+    /// The toy, stable, with state of no bound: refused.
+    pub(super) static UNBOUNDED: Entry = NO_BOUND.sheet(Capabilities::STABLE);
+
+    /// The toy, experimental, with state of no bound.
+    pub(super) static LOOSE: Entry = NO_BOUND;
 
     /// The toy with an elastic holder: 4 bytes a node at least, 40 in memory at most,
     /// 400 on scratch at most.
@@ -286,25 +291,18 @@ fn holders_plan_as_their_range_says() {
         tight.peak_bytes()
     );
     // Without a bound, a holder has no most, and the run may take the whole budget.
-    let d = directed(40, 160, 3).graph();
-    let p = planner::plan(
-        &strong(),
-        &d,
-        &machine(),
-        &request(1 << 30, Force::default()),
-    )
-    .unwrap();
+    let p = plan(&toy::LOOSE, 1 << 30);
     assert!(!p.bounded() && p.fits());
     assert_eq!(p.high_bytes(), None);
     let doc = json(&p.to_json());
-    let pairs: Vec<&Value> = doc["holders"]
+    let anything: Vec<&Value> = doc["holders"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|h| h["name"] == "pairs found")
+        .filter(|h| h["name"] == "anything")
         .collect();
-    assert_eq!(pairs.len(), 1, "{doc}");
-    assert_eq!(pairs[0]["most_bytes"], Value::Null);
+    assert_eq!(anything.len(), 1, "{doc}");
+    assert_eq!(anything[0]["most_bytes"], Value::Null);
     assert_eq!(doc["estimate"]["peak_memory_bytes"]["high"], 1_u64 << 30);
 }
 
@@ -355,7 +353,7 @@ fn the_peak_is_the_largest_stage() {
     };
     let p = at(&g, &strong(), 1 << 30);
     assert_eq!(p.stages()[0].name, "opening");
-    assert!(!p.bounded() && p.fits());
+    assert!(p.bounded() && p.fits());
     let kept = GraphFacts {
         kept: true,
         ..d.graph()
@@ -464,26 +462,28 @@ fn the_peak_is_the_largest_stage() {
 
 /// What every entry declares: a unique name and flag, the name a phase name, parameters
 /// that bind at their defaults, at most one edge property, a bound kind for every
-/// holder, none without a bound in a stable entry, and a listing. The engine builds
-/// every representation it keeps, and no other.
+/// holder, none without a bound in a stable entry, and a listing. The engine declares
+/// every representation it derives, and no other.
 #[test]
 fn every_entry_declares_what_the_engine_reads() {
-    use everygraph_engine::represent::builder;
+    use everygraph_engine::represent::derived;
     use everygraph_kernels::operation::{Counts, Stability, Type};
-    // A new representation fails to compile here until it is placed.
+    // A new representation fails to compile here until it is placed: its place, and
+    // whether the engine derives it and keeps it.
     let place = |rep: Representation| match rep {
-        Representation::Raw => (0, true),
-        Representation::InLists => (1, true),
-        Representation::Projection => (2, true),
-        Representation::Degrees => (3, false),
-        Representation::Events => (4, false),
-        Representation::Property => (5, false),
+        Representation::Raw => (0, Some(true)),
+        Representation::InLists => (1, Some(true)),
+        Representation::Projection => (2, Some(true)),
+        Representation::Degrees => (3, Some(false)),
+        Representation::Events => (4, None),
+        Representation::Property => (5, None),
     };
     assert_eq!(Representation::ALL.len(), 6);
     for (i, rep) in Representation::ALL.into_iter().enumerate() {
         let (at, kept) = place(rep);
         assert_eq!(at, i);
-        assert_eq!(builder(rep).map(|b| b.rep), kept.then_some(rep));
+        let declared = derived(rep).map(|d| (d.rep, d.kept.is_some()));
+        assert_eq!(declared, kept.map(|k| (rep, k)));
     }
     let entries = everygraph_engine::operations();
     let mut names: Vec<_> = entries.iter().map(|e| (e.name, e.flag)).collect();
@@ -606,7 +606,7 @@ fn exact_holders_equal_what_runs_reserve() {
             let memory = Memory::from(Arc::clone(&budget));
             let (plan, got) = planned_in(s, &op, PLENTY, in_memory, &mut Session::new(), &memory);
             got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
-            if plan.projection().is_some() {
+            if plan.supply(Representation::Projection).is_some() {
                 continue;
             }
             let counts = Counts {
@@ -614,7 +614,7 @@ fn exact_holders_equal_what_runs_reserve() {
                 entries: g.entries,
                 max_degree: g.max_degree,
                 directed: g.directed,
-                in_lists: plan.in_lists().is_some(),
+                in_lists: plan.supply(Representation::InLists).is_some(),
                 repeats: g.repeats && plan.needs().reads(Representation::Events),
                 workers: 1,
             };

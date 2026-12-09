@@ -16,7 +16,8 @@
 //!
 //! The memory is a list of holders ([`PlanHolder`]) for the kernel's phase
 //! ([`Cost::holders`]), and one for each build before it ([`Build::holds`]): the planner
-//! makes each a stage.
+//! makes each a stage. The representations are counted from their declarations
+//! (`represent::DERIVED`), in their order, with no code for any one of them.
 
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -29,8 +30,9 @@ use everygraph_kernels::edge_map::{
 };
 use everygraph_kernels::operation::{Access, Call, Counts, Needs, Representation, Shape, Times};
 
+use super::choose::Supplies;
 use super::{GraphFacts, InLists, PlanHolder, Regime, Supply, Tier};
-use crate::represent::{self, Built};
+use crate::represent::{self, Built, Read};
 
 // ---- Memory -------------------------------------------------------------------------
 
@@ -55,12 +57,9 @@ pub(super) struct Cost {
     pub readers: u64,
     /// The bytes each reader holds, when `buffers` is the readers' alone; else 0.
     pub per_reader: u64,
-    /// The raw copy of the adjacency, decoded into the budget.
-    pub raw: PlanHolder,
-    /// In-lists built from the out-lists, held beside the kernel's state.
-    pub inn: PlanHolder,
-    /// The undirected projection merged in memory, held beside the kernel's state.
-    pub projection: PlanHolder,
+    /// The representations the kernel's phase holds, built first or kept by the session,
+    /// in the order of their declarations.
+    pub held: Vec<(Representation, PlanHolder)>,
     /// Bytes of the result kept in the graph file.
     pub output: u64,
     /// The most the page backend adds to the arrays above by rounding their blocks to
@@ -75,8 +74,7 @@ pub(super) struct Cost {
     pub unknown: Option<(&'static str, &'static [&'static str])>,
     /// The most the elastic holders write to scratch.
     pub scratch: u64,
-    /// The representations the run may build first: the raw copy of the raw tier (built
-    /// unless the session holds it), in-lists, the projection.
+    /// The representations the run builds first, unless it serves a kept result.
     pub builds: Vec<Build>,
 }
 
@@ -89,15 +87,6 @@ pub(super) struct Build {
     pub work: Built,
     /// What its stage holds in the ledger, besides what every stage holds.
     pub holds: Vec<PlanHolder>,
-}
-
-/// Where a plan takes the in-lists and the projection from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Supplies {
-    /// The in-lists of a directed graph, when the run reads them.
-    pub inn: Option<Supply>,
-    /// The undirected projection of a directed graph, when the run reads it.
-    pub projection: Option<Supply>,
 }
 
 /// What a cost is counted on: the graph, the threads of the run, the tier it reads, how
@@ -114,7 +103,9 @@ pub(super) struct On<'a> {
 
 impl Cost {
     /// The cost of `call`, which `needs` what it says, on what `on` says, with the
-    /// in-lists and the projection of `supplies`.
+    /// derived representations of `supplies`. A run on the raw copy reads it alone: it
+    /// reads no other representation (such a plan is refused); a run on the compressed
+    /// lists reads every other one supplied.
     pub(super) fn of(call: &Call, needs: &Needs, on: &On<'_>, supplies: Supplies) -> Self {
         let On {
             graph,
@@ -123,80 +114,64 @@ impl Cost {
             pages,
             ..
         } = *on;
-        let t = threads.get();
         let in_counts = graph
             .inn
             .unwrap_or_else(|| represent::in_lists_bound(graph));
-        let built = |rep: Representation| (represent::built(rep).work)(graph, t, in_counts);
-        let transpose = built(Representation::InLists);
-        let inn_held = match supplies.inn {
-            Some(Supply::Build | Supply::Held) => {
-                PlanHolder::built(Representation::InLists, transpose.held, &transpose)
-            }
-            _ => PlanHolder::none(Representation::InLists),
-        };
+        let mut held: Vec<(Representation, PlanHolder)> = Vec::new();
         let mut builds = Vec::new();
-        if supplies.inn == Some(Supply::Build) {
-            // The in-lists are built in three arrays: offsets, targets and a block's lists
-            // (`represent::transpose`).
-            let bytes = transpose.peak + pages.most(3);
-            builds.push(Build {
-                rep: Representation::InLists,
-                work: transpose,
-                holds: vec![PlanHolder::built(
-                    Representation::InLists,
-                    bytes,
-                    &transpose,
-                )],
-            });
-        }
-        let file_inn = graph.inn.filter(|_| supplies.inn == Some(Supply::File));
-        // A run on the raw copy reads the out-lists alone: it holds no in-lists and no
-        // projection (such a plan is refused).
-        let projection = supplies.projection.filter(|_| tier == Tier::Compressed);
-        let mut cost = if let Some(supply) = projection {
-            let both = represent::projection_graph(graph, in_counts);
-            let on = On {
-                graph: &both,
-                tier: Tier::Compressed,
-                ..*on
-            };
-            let kernel = Self::lists(call, needs, &on, None);
-            let merge = built(Representation::Projection);
-            if supply == Supply::Build {
-                builds.push(Build {
-                    rep: Representation::Projection,
-                    work: merge,
-                    holds: vec![
-                        inn_held,
-                        PlanHolder::built(Representation::Projection, merge.peak, &merge),
-                    ],
-                });
+        let mut data = graph.data_bytes;
+        let mut lists = None;
+        let mut beside = false;
+        let mut columns = Vec::new();
+        let read = supplies
+            .iter()
+            .filter(|(d, _)| (d.rep == Representation::Raw) == (tier == Tier::Raw));
+        for (d, supply) in read {
+            let work = (d.work)(graph, threads.get(), in_counts);
+            match d.read {
+                Read::Lists(facts) => lists = facts.map(|f| f(graph, in_counts)),
+                Read::Beside => beside = true,
+                Read::Column => columns.push((work, d.arrays)),
             }
-            Self {
-                inn: inn_held,
-                projection: PlanHolder::built(Representation::Projection, merge.held, &merge),
-                data: graph.data_bytes + file_inn.map_or(0, |i| i.data_bytes),
-                ..kernel
-            }
-        } else {
-            let read = tier == Tier::Compressed && supplies.inn.is_some();
-            let inn = read.then(|| file_inn.unwrap_or(in_counts));
-            let mut cost = Self::lists(call, needs, on, inn);
-            if read {
-                cost.inn = inn_held;
-                cost.data += file_inn.map_or(0, |i| i.data_bytes);
-                if needs.reads(Representation::Degrees) {
-                    cost.buffers += represent::projection_degrees_buffers(graph, t, in_counts);
-                    cost.per_reader = 0;
-                    // The degrees in the projection: one array.
-                    cost.pages += pages.most(1);
+            if supply == Supply::File {
+                data += (d.in_file)(graph).unwrap_or(0);
+            } else if d.kept.is_some() {
+                if supply == Supply::Build {
+                    // Its stage holds what it is built from, and its build.
+                    let mut holds: Vec<PlanHolder> = held
+                        .iter()
+                        .filter(|(rep, _)| d.from.contains(rep))
+                        .map(|&(_, h)| h)
+                        .collect();
+                    let peak = work.peak + pages.most(d.arrays);
+                    holds.push(PlanHolder::built(d.rep, peak, &work));
+                    builds.push(Build {
+                        rep: d.rep,
+                        work,
+                        holds,
+                    });
                 }
+                held.push((d.rep, PlanHolder::built(d.rep, work.held, &work)));
             }
-            cost
+        }
+        // A kernel that reads a representation in place of the lists reads it as a graph
+        // of its own; else it reads the in-lists beside the lists when they are supplied.
+        let mut cost = match &lists {
+            Some(both) => Self::lists(call, needs, &On { graph: both, ..*on }, None),
+            None => Self::lists(call, needs, on, beside.then_some(in_counts)),
         };
-        cost.builds.extend(builds);
-        cost
+        // A column built in the kernel's phase holds its buffers beside the readers'.
+        for (work, arrays) in columns {
+            cost.buffers += work.peak;
+            cost.per_reader = 0;
+            cost.pages += pages.most(arrays);
+        }
+        Self {
+            held,
+            builds,
+            data,
+            ..cost
+        }
     }
 
     /// The cost of `call` on the out-lists of the graph of `on`, and on the in-lists
@@ -241,25 +216,8 @@ impl Cost {
             }
             Tier::Raw => 0,
         };
-        let mut builds = Vec::new();
-        if tier == Tier::Raw {
-            let none = InLists {
-                data_bytes: 0,
-                max_degree: 0,
-            };
-            let work = (represent::built(Representation::Raw).work)(graph, threads.get(), none);
-            builds.push(Build {
-                rep: Representation::Raw,
-                work,
-                holds: vec![PlanHolder::built(Representation::Raw, work.peak, &work)],
-            });
-        }
-        let raw = builds.first().map_or_else(
-            || PlanHolder::none(Representation::Raw),
-            |b| PlanHolder::built(Representation::Raw, b.work.held, &b.work),
-        );
         // The raw copy's offsets and parts (`Raw::decode`).
-        let raw_blocks = if raw.planned() > 0 {
+        let raw_blocks = if tier == Tier::Raw {
             1 + graph.entries.div_ceil(Raw::PART_ENTRIES)
         } else {
             0
@@ -325,9 +283,7 @@ impl Cost {
             // never streams (`choose`): the in-lists' readers are counted for no plan.
             readers: work.readers * workers * (1 + u64::from(inn.is_some())),
             per_reader: reader,
-            raw,
-            inn: PlanHolder::none(Representation::InLists),
-            projection: PlanHolder::none(Representation::Projection),
+            held: Vec::new(),
             // A kept column, and the validity of a nullable one, is read into an array.
             output: output.bytes(graph.nodes) + pages.most(2 * output.columns.len() as u64),
             pages: pages.most(work.blocks(&counts, pages.from) + raw_blocks),
@@ -344,7 +300,7 @@ impl Cost {
                 .filter(|h| count(h.name).is_none())
                 .map(|h| h.scratch(&counts))
                 .fold(0, u64::saturating_add),
-            builds,
+            builds: Vec::new(),
             step: work.step,
         }
     }
@@ -363,28 +319,27 @@ impl Cost {
             .sum()
     }
 
-    /// The state: the kernel's, the raw copy and the representations built, with the
-    /// pages their arrays are rounded to.
+    /// The state: the kernel's and the representations it holds, with the pages their
+    /// arrays are rounded to.
     pub(super) fn state(&self) -> u64 {
-        self.kernel_bytes()
-            + self.raw.planned()
-            + self.inn.planned()
-            + self.projection.planned()
-            + self.pages
+        self.kernel_bytes() + self.held_bytes() + self.pages
+    }
+
+    /// What the plan counts for the representations the kernel's phase holds.
+    pub(super) fn held_bytes(&self) -> u64 {
+        self.held.iter().map(|(_, h)| h.planned()).sum()
     }
 
     /// What the kernel's phase holds in the ledger: the kernel's holders, the readers'
     /// buffers, the representations it reads, and the pages their arrays are rounded to.
     pub(super) fn holders(&self) -> Vec<PlanHolder> {
         let mut phase = self.kernel.clone();
-        phase.extend([
+        phase.push(
             PlanHolder::upper("read buffers", self.buffers)
                 .times(self.buffers / self.per_reader.max(1), self.per_reader),
-            self.raw,
-            self.inn,
-            self.projection,
-            PlanHolder::upper("page rounding", self.pages),
-        ]);
+        );
+        phase.extend(self.held.iter().map(|&(_, h)| h));
+        phase.push(PlanHolder::upper("page rounding", self.pages));
         phase
     }
 }

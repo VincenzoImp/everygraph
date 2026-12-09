@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Publish the plan to GitHub: labels, milestones and issues. Idempotent: re-running updates title,
 body, labels and milestone of issues already published (matched through published.json, else by title).
+An issue is sent again only when its payload differs from the last one this clone sent: the hash of
+each is kept in everygraph-published.json in the common git directory, never committed. Remove that
+file to send every issue again, after an edit made on GitHub by hand.
 
 usage: publish.py OWNER/REPO [--dry-run]
 
@@ -36,7 +39,7 @@ What this script does not do:
 The file name is a stable identifier. The milestone and labels of the front matter are the truth,
 also for a file whose prefix names an earlier milestone (for example m3-09, now in M9).
 """
-import json, pathlib, subprocess, sys, re, time
+import hashlib, json, pathlib, subprocess, sys, re, time
 from urllib.parse import quote
 
 repo = sys.argv[1]; dry = "--dry-run" in sys.argv
@@ -143,13 +146,24 @@ for i in issues:
     numbers[i["slug"]] = gh(f"repos/{repo}/issues", "--input", "-", inp=json.dumps(payload))["number"]
     print(f"#{numbers[i['slug']]} {i['title']}")
     time.sleep(1.2)   # stay clear of secondary rate limits
+common = pathlib.Path(subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                     cwd=here, capture_output=True, text=True, check=True).stdout.strip())
+sent_file = common / "everygraph-published.json"
+sent = json.loads(sent_file.read_text()) if sent_file.exists() else {}
+patched = 0
 for i in issues:
     body = re.sub(r"\{\{#([^}]+)\}\}", lambda m: f"#{numbers[m.group(1)]}", i["body"])
     payload = {"title": i["title"], "body": body, "labels": i["labels"], "milestone": ms[i["milestone"]]}
+    key, digest = f"{repo}#{numbers[i['slug']]}", hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    if sent.get(key) == digest:
+        continue
     gh(f"repos/{repo}/issues/{numbers[i['slug']]}", "-X", "PATCH", "--input", "-", inp=json.dumps(payload))
+    sent[key] = digest
+    sent_file.write_text(json.dumps(sent, indent=1))
+    patched += 1
     time.sleep(0.5)
 (here / "published.json").write_text(json.dumps(numbers, indent=1))
-print("published:", len(numbers), "issues")
+print(f"published: {len(numbers)} issues, {patched} sent")
 # published.json is what the citations are checked against: a push of a version that breaks
 # them turns the docs checks red on dev and on every open pull request.
 sys.path.insert(0, str(here.parent / "docs" / "tools"))

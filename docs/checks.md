@@ -16,7 +16,7 @@ page says how.
 | When | What | Where |
 |---|---|---|
 | Every push | `gate.sh fast` | Worktree |
-| Before a pull request | `gate.sh changed`, with the oracle's seeded half when the change reaches it; the oracle's corpus half when a result can change | Worktree |
+| Beside the review | `gate.sh changed`, with the oracle's seeded half when the change reaches it; the oracle's corpus half when a result can change | Worktree |
 | Each tick, one batch | `gate.sh merge`, with each half of the oracle that the batch reaches | Host |
 | Daily, queue | The oracle's seeded half; the nightly sizes after a memory, planner or ingest merge | Host |
 | Each push to `dev` | Lint, tests, the three platforms; Miri and TSan when an `unsafe` module changes | GitHub |
@@ -29,7 +29,9 @@ page says how.
   nested crates, the host-path check. The `pre-push` hook of `tools/hooks` runs it; the
   `pre-commit` hook runs the plan and document checks of the tree on a commit that
   changes `plan/` or `docs/`.
-- **Before a pull request.** `tools/gate.sh changed`: at tier `pr`, the tests of the
+- **Beside the review.** A pull request leaves draft when its block's code is pushed with
+  `fast` green, and its review starts at once; the author runs `tools/gate.sh changed`
+  beside it, once (`docs/WORKER.md` § 7): at tier `pr`, the tests of the
   packages the branch changes and of those that depend on them, and the oracle's seeded
   half when the change reaches it (next row). The oracle's corpus half (`tools/gate.sh
   merge --only oracle-corpus`) when the change reaches it. For a test change,
@@ -83,8 +85,11 @@ a job, and the line each job writes to `results.txt`. A job that finds nothing t
 run counts as not run.
 
 The queue keeps what only this host can do, so that a defect is seen within a day or a
-week of its merge, not at the milestone close. The coordinator queues at each tick what
-`plan/status.py` shows as due:
+week of its merge, not at the milestone close. The whole matrix, `tier release` and the
+close's jobs are queued at the end of a session; during one, only `sizes`, the oracle's
+seeded half and `matrix … --ops` for a merge, so that the agents keep the host's memory
+and cores. The coordinator queues what `plan/status.py` shows as due (it shows a job of
+the end of a session as "due at the session's end"):
 
 - Mutants run only at a milestone close (`CLAUDE.md` § 10, step 8), on the baseline and
   the closing commit. During the milestone each tier 2 review seeds the bugs that matter in
