@@ -87,13 +87,23 @@ impl ColumnLayout {
                 values,
             });
         }
-        let column_len = plan.position() + plan.tail().len() as u64;
+        let column_len = plan.position() + plan.tail_len();
         Ok(Self {
             shape,
             column_len,
             dictionary,
             batches,
         })
+    }
+
+    /// The most heap that reading a layout section of `len` bytes, parsing it and
+    /// opening its column ([`ColumnReader::open`](super::ColumnReader::open)) hold: the
+    /// section, the parsed layout, and the footer's blocks and the footer that making the
+    /// layout and opening the column frame; each at most `len` bytes, since a batch takes
+    /// 40 bytes in the layout and 24 in a block.
+    #[must_use]
+    pub(crate) const fn read_bytes(len: u64) -> u64 {
+        len.saturating_mul(4)
     }
 
     /// Parses a layout section. The bytes must be exactly those a writer writes for the
@@ -176,45 +186,41 @@ impl ColumnLayout {
 
     /// The bytes of the layout section.
     pub(super) fn encode(&self) -> Vec<u8> {
+        let len = layout_len(&self.shape).map_or(0, |n| usize::try_from(n).unwrap_or(0));
+        let mut out = Vec::with_capacity(len);
+        self.encode_into(|piece| out.extend_from_slice(piece));
+        out
+    }
+
+    /// The bytes of the layout section, piece after piece: [`parse`](Self::parse)
+    /// compares them with the section without a second copy of it.
+    fn encode_into(&self, mut put: impl FnMut(&[u8])) {
         let s = &self.shape;
         let (code, p1, p2) = encode_type(s.ty);
         let (values, bytes) = s.dictionary.unwrap_or((0, 0));
-        let mut out =
-            Vec::with_capacity(layout_len(s).map_or(0, |n| usize::try_from(n).unwrap_or(0)));
-        out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&VERSION.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
+        put(MAGIC);
+        put(&VERSION.to_le_bytes());
+        put(&0u32.to_le_bytes());
         for x in [s.rows, s.batch_rows, s.batches(), self.column_len] {
-            out.extend_from_slice(&x.to_le_bytes());
+            put(&x.to_le_bytes());
         }
-        out.extend_from_slice(&[code, u8::from(s.nullable), 0, 0]);
-        out.extend_from_slice(&p1.to_le_bytes());
-        out.extend_from_slice(&p2.to_le_bytes());
-        out.extend_from_slice(
-            &u32::try_from(s.name.len())
-                .unwrap_or(u32::MAX)
-                .to_le_bytes(),
-        );
-        out.extend_from_slice(&values.to_le_bytes());
-        out.extend_from_slice(&bytes.to_le_bytes());
-        out.extend_from_slice(s.name.as_bytes());
-        out.resize(out.len().next_multiple_of(8), 0);
-        let mut range = |r: &Range<u64>| {
-            out.extend_from_slice(&r.start.to_le_bytes());
-            out.extend_from_slice(&(r.end - r.start).to_le_bytes());
-        };
+        put(&[code, u8::from(s.nullable), 0, 0]);
+        put(&p1.to_le_bytes());
+        put(&p2.to_le_bytes());
+        put(&u32::try_from(s.name.len()).unwrap_or(u32::MAX).to_le_bytes());
+        put(&values.to_le_bytes());
+        put(&bytes.to_le_bytes());
+        put(s.name.as_bytes());
+        put(&[0; 8][..s.name.len().next_multiple_of(8) - s.name.len()]);
+        let mut words = |xs: &[u64]| xs.iter().for_each(|x| put(&x.to_le_bytes()));
+        let len = |r: &Range<u64>| r.end - r.start;
         if let Some(d) = &self.dictionary {
-            range(&d.offsets);
-            range(&d.data);
+            words(&[d.offsets.start, len(&d.offsets), d.data.start, len(&d.data)]);
         }
         for b in &self.batches {
-            out.extend_from_slice(&b.null_count.to_le_bytes());
-            out.extend_from_slice(&b.validity.start.to_le_bytes());
-            out.extend_from_slice(&(b.validity.end - b.validity.start).to_le_bytes());
-            out.extend_from_slice(&b.values.start.to_le_bytes());
-            out.extend_from_slice(&(b.values.end - b.values.start).to_le_bytes());
+            let (v, x) = (&b.validity, &b.values);
+            words(&[b.null_count, v.start, len(v), x.start, len(x)]);
         }
-        out
     }
 
     pub(super) fn shape(&self) -> &Shape {
