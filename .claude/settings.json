@@ -10,7 +10,7 @@
       "Bash(gh run *)",
       "Bash(gh workflow *)",
       "Bash(gh project *)",
-      "Bash(gh api repos/VincenzoImp/everygraph/*)",
+      "Bash(gh api repos/everygraph-org/everygraph/*)",
       "Bash(uv *)",
       "Bash(python3 *)",
       "Bash(maturin *)",

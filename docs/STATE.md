@@ -34,9 +34,6 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 - Accounts with 2FA on PyPI, crates.io and npm, and trusted publishers, at the first
   release (the names are reserved as 0.0.0 placeholders).
 - A trademark professional (#122).
-- The allow rule `gh api repos/…/everygraph/*` of `.claude/settings.json` and its copy in
-  the user settings still name the old owner: the owner changes it to `everygraph-org`
-  (the coordinator does not edit its own permissions; the old path redirects meanwhile).
 - The registries' organizations: npm `@everygraph` created and the PyPI Organization
   `everygraph` requested (2026-12-09; PyPI approves by hand). At the first release:
   `everygraph` into each, the crates.io team, trusted publishers (f5-07).
