@@ -90,7 +90,7 @@ pub fn agent(options: &DownloadOptions) -> Result<Agent> {
         .user_agent(concat!(
             "everygraph-bench/",
             env!("CARGO_PKG_VERSION"),
-            " (+https://github.com/VincenzoImp/everygraph)"
+            " (+https://github.com/everygraph-org/everygraph)"
         ))
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))

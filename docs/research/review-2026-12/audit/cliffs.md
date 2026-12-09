@@ -312,7 +312,7 @@ except Exception as e:
 
 Output, n = 8,400,000: the plan says `fits peak 1.4 GB of 12.0 GB budget … weight edges`;
 the run raises `EverygraphError('pagerank() failed: not a graph: node state longer than
-one segment, which this version does not run; https://github.com/VincenzoImp/everygraph/issues/169
+one segment, which this version does not run; https://github.com/everygraph-org/everygraph/issues/169
 lifts this limit. Nothing was changed.')`. With `precision="low"` the same error;
 with `weight=False`, and `degrees()`, no error. n = 8,000,000: no error.
 

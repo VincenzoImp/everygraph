@@ -34,7 +34,7 @@ first, unstyled mockup, which had a switch for every alternative.
 
 | Drop a file | Plan | Progress |
 |---|---|---|
-| ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/01-first-open.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/02-preflight.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/03-progress.webp?raw=true) |
+| ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/01-first-open.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/02-preflight.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/03-progress.webp?raw=true) |
 
 > **V1 — the plan card.** ★ As shown: what was detected, what will happen, memory and
 > disk against what the machine has, then Start. Alternative: start immediately and
@@ -47,8 +47,8 @@ first, unstyled mockup, which had a switch for every alternative.
 
 | | Dark | Light |
 |---|---|---|
-| **A · Bubbles** | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/04-overview-bubbles-dark.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/06-overview-bubbles-light.webp?raw=true) |
-| **B · Cells** | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/05-overview-cells-dark.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/07-overview-cells-light.webp?raw=true) |
+| **A · Bubbles** | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/04-overview-bubbles-dark.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/06-overview-bubbles-light.webp?raw=true) |
+| **B · Cells** | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/05-overview-cells-dark.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/07-overview-cells-light.webp?raw=true) |
 
 > **V2 — map style.**
 > ★ **Bubbles by default, Cells as a second view.** Bubbles show size exactly, nesting
@@ -75,24 +75,24 @@ first, unstyled mockup, which had a switch for every alternative.
 
 | A region and its numbers | One address and its real links |
 |---|---|
-| ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/08-region-selection.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/09-node-connections.webp?raw=true) |
+| ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/08-region-selection.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/09-node-connections.webp?raw=true) |
 
 > **V5 — the panel.** ★ As shown: what kind of thing it is, exact counts, ranked strongest
 > connections with exact weights, then actions. Tell me what you would want first that is
 > not there (for an address: balance over time? labels? first and last activity?).
 
 > **V6 — labels on the map.** ★ Names with counts; unnamed regions show the count only.
-> Alternative: names only ([screenshot](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/21-labels-names-only.webp?raw=true)).
+> Alternative: names only ([screenshot](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/21-labels-names-only.webp?raw=true)).
 > Note: real graphs will have far fewer readable names than this mockup.
 
-> **V7 — density.** ★ [Comfortable](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/20b-density-comfortable.webp?raw=true) by default,
-> [compact](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/20-density-compact.webp?raw=true) as a preference.
+> **V7 — density.** ★ [Comfortable](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/20b-density-comfortable.webp?raw=true) by default,
+> [compact](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/20-density-compact.webp?raw=true) as a preference.
 
 ### Links — when to draw them
 
 | Only for the selection | Strongest always | Bundled along the hierarchy |
 |---|---|---|
-| ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/17-links-on-selection.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/18-links-strongest.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/19-links-bundled.webp?raw=true) |
+| ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/17-links-on-selection.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/18-links-strongest.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/19-links-bundled.webp?raw=true) |
 
 > **V8 — links.** ★ **Only for the selection** by default, with exact numbers beside
 > them; "strongest always" as an optional layer; drop "bundled" (it is the fog the lab
@@ -102,7 +102,7 @@ first, unstyled mockup, which had a switch for every alternative.
 
 | A subdivision made for readability | Many small communities shown as one |
 |---|---|
-| ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/22-subdivision.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/23-aggregate.webp?raw=true) |
+| ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/22-subdivision.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/23-aggregate.webp?raw=true) |
 
 > **V9 — honesty about artefacts.** ★ As shown: hatched and labelled differently, so the
 > map never presents its own bookkeeping as a finding. Alternative: hide the distinction
@@ -112,11 +112,11 @@ first, unstyled mockup, which had a switch for every alternative.
 
 | Search and fly to | Path through a hub | Same path, avoiding hubs |
 |---|---|---|
-| ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/10b-search-address.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/11-path-through-hub.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/12-path-avoiding-hubs.webp?raw=true) |
+| ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/10b-search-address.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/11-path-through-hub.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/12-path-avoiding-hubs.webp?raw=true) |
 
 | A time window | Colour by a label | Share |
 |---|---|---|
-| ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/13-time-window.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/14-colour-by-label.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/15-share-dialog.webp?raw=true) |
+| ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/13-time-window.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/14-colour-by-label.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/15-share-dialog.webp?raw=true) |
 
 > **V10 — "avoid hubs" in paths.** ★ Off by default with a visible toggle. Alternative:
 > on by default (paths through an exchange are rarely the interesting ones).
@@ -126,7 +126,7 @@ first, unstyled mockup, which had a switch for every alternative.
 
 ### What am I looking at
 
-![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/16-about-this-map.webp?raw=true)
+![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/16-about-this-map.webp?raw=true)
 
 > **V12 — the caption strip at the bottom of every view** ("182 of 280 sub-regions on
 > screen · no links drawn until you select something · distance is not a measurement").
@@ -146,30 +146,30 @@ window; path search with alternatives. Each is noted in issue #119.
 
 Round 1 offered three directions. **Decided: the system of B with the mark of A.**
 
-![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/b-01-identity-overview.webp?raw=true)
+![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/b-01-identity-overview.webp?raw=true)
 
 ### Round 2 — five systems descended from "B's system + A's mark"
 
-![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-01-systems-overview.webp?raw=true)
+![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-01-systems-overview.webp?raw=true)
 
 Each system is shown applied where it will live: a landing page, a terminal, a notebook
 error card and the viewer around a map. These are the images to judge by.
 
 | System | In context | Other theme | Everything |
 |---|---|---|---|
-| **1 · Datum** — B unchanged, the reference | [light](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-21-system-1-context.webp?raw=true) | [dark](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-31-system-1-dark.webp?raw=true) | [full](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-11-system-1.webp?raw=true) |
-| **2 · Vernier** — a calmer instrument: warm paper, ink-blue accent, soft corners | [light](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-22-system-2-context.webp?raw=true) | [dark](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-32-system-2-dark.webp?raw=true) | [full](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-12-system-2.webp?raw=true) |
-| **3 · Blueprint** — dark-first drafting sheet: ink blue, cyan lines, one yellow highlight | [dark](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-23-system-3-context.webp?raw=true) | [light](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-33-system-3-light.webp?raw=true) | [full](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-13-system-3.webp?raw=true) |
-| **4 · Survey** — hairlines, a serif for headlines, muted sea blue | [light](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-24-system-4-context.webp?raw=true) | [dark](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-34-system-4-dark.webp?raw=true) | [full](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-14-system-4.webp?raw=true) |
-| **5 · Plate** — black on white, colour only for data | [light](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-25-system-5-context.webp?raw=true) | [dark](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-35-system-5-dark.webp?raw=true) | [full](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-15-system-5.webp?raw=true) |
+| **1 · Datum** — B unchanged, the reference | [light](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-21-system-1-context.webp?raw=true) | [dark](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-31-system-1-dark.webp?raw=true) | [full](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-11-system-1.webp?raw=true) |
+| **2 · Vernier** — a calmer instrument: warm paper, ink-blue accent, soft corners | [light](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-22-system-2-context.webp?raw=true) | [dark](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-32-system-2-dark.webp?raw=true) | [full](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-12-system-2.webp?raw=true) |
+| **3 · Blueprint** — dark-first drafting sheet: ink blue, cyan lines, one yellow highlight | [dark](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-23-system-3-context.webp?raw=true) | [light](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-33-system-3-light.webp?raw=true) | [full](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-13-system-3.webp?raw=true) |
+| **4 · Survey** — hairlines, a serif for headlines, muted sea blue | [light](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-24-system-4-context.webp?raw=true) | [dark](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-34-system-4-dark.webp?raw=true) | [full](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-14-system-4.webp?raw=true) |
+| **5 · Plate** — black on white, colour only for data | [light](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-25-system-5-context.webp?raw=true) | [dark](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-35-system-5-dark.webp?raw=true) | [full](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-15-system-5.webp?raw=true) |
 
 **Vernier, applied**
 
-![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-22-system-2-context.webp?raw=true)
+![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-22-system-2-context.webp?raw=true)
 
 **Blueprint, applied**
 
-![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/c-23-system-3-context.webp?raw=true)
+![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/c-23-system-3-context.webp?raw=true)
 
 What was measured: in Datum the orange accent is too close to the error red and, for some
 colour-blind users, to the warning amber; the other systems fix this. Every data palette
@@ -200,8 +200,8 @@ weights read as nested contours.
 > figures**, whichever system wins? ★ Yes.
 
 The landing page in the three round-1 directions:
-[A](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/b-05-landing-A.webp?raw=true) · [B](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/b-06-landing-B.webp?raw=true) ·
-[C](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/b-07-landing-C.webp?raw=true) · [B, second headline](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/b-08-landing-headline2.webp?raw=true)
+[A](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/b-05-landing-A.webp?raw=true) · [B](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/b-06-landing-B.webp?raw=true) ·
+[C](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/b-07-landing-C.webp?raw=true) · [B, second headline](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/b-08-landing-headline2.webp?raw=true)
 
 > **I1 — headline.** ★ "Every graph, every size, every machine." Alternative: "Open the
 > whole graph. See all of it."
@@ -219,7 +219,7 @@ The landing page in the three round-1 directions:
 
 | Styled cards | Plain text |
 |---|---|
-| ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/b-09-notebook-html.webp?raw=true) | ![](https://github.com/VincenzoImp/everygraph/blob/design-previews-archive/design/preview/screens/b-10-notebook-text.webp?raw=true) |
+| ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/b-09-notebook-html.webp?raw=true) | ![](https://github.com/everygraph-org/everygraph/blob/design-previews-archive/design/preview/screens/b-10-notebook-text.webp?raw=true) |
 
 > **N1 — rich output.** ★ Styled cards in notebooks, the same content as plain text in a
 > terminal. Alternative: plain text everywhere. In 0.1 a map opens in the browser with

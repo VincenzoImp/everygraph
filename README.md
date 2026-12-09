@@ -8,7 +8,7 @@
 
 **Every graph, every size, every machine.**
 
-[![CI](https://github.com/VincenzoImp/everygraph/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/VincenzoImp/everygraph/actions/workflows/ci.yml?query=branch%3Adev)
+[![CI](https://github.com/everygraph-org/everygraph/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/everygraph-org/everygraph/actions/workflows/ci.yml?query=branch%3Adev)
 [![Licence: Apache-2.0 or MIT](https://img.shields.io/badge/licence-Apache--2.0%20or%20MIT-6b6258)](#licence)
 [![MSRV: Rust 1.100](https://img.shields.io/badge/MSRV-Rust%201.100-6b6258)](CONTRIBUTING.md#rust-version)
 [![Status: early development](https://img.shields.io/badge/status-early%20development-6b6258)](#what-works-today)
@@ -49,7 +49,7 @@ You need Rust 1.100 or newer. This builds the command line, ingests a small publ
 (SNAP's ego-Facebook) and runs PageRank:
 
 ```sh
-git clone https://github.com/VincenzoImp/everygraph
+git clone https://github.com/everygraph-org/everygraph
 cd everygraph
 cargo build --release -p everygraph-cli
 curl -LO https://snap.stanford.edu/data/facebook_combined.txt.gz

@@ -50,6 +50,6 @@ user: the website, the benchmark, and a gallery of graphs if the site needs one.
   `@everygraph` with write access to `everygraph`; on crates.io the team
   `github:everygraph-org:maintainers` as co-owner; on PyPI the project in the PyPI
   Organization `everygraph`; trusted publishers on all three; two-factor authentication on
-  every account (the owner's hands; the coordinator gives the exact steps)
+  every account (the owner's hands; the coordinator gives the exact steps). Done on 2026-12-09: the npm organization `@everygraph` created, the PyPI Organization `everygraph` requested
 
 **Depends on** nothing.

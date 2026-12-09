@@ -15,7 +15,7 @@ edition = "2024"
 # "Rust version".
 rust-version = "1.100"
 license = "Apache-2.0 OR MIT"
-repository = "https://github.com/VincenzoImp/everygraph"
+repository = "https://github.com/everygraph-org/everygraph"
 # Nothing is published until the release issue (#105) lifts this, crate by crate.
 publish = false
 

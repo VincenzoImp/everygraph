@@ -245,7 +245,7 @@ s merge docs docs-api-sketch python3 docs/tools/check_api_sketch.py
 s merge docs docs-graph-semantics python3 docs/tools/check_graph_semantics.py
 s merge docs docs-transcripts python3 docs/tools/check_transcripts.py docs/ux-contract.md
 s full docs docs-schemas uv run -q --no-project --with jsonschema==4.26.0 python3 docs/tools/check_schemas.py docs/ux-contract.md docs/api-sketch.md
-s full docs plan-publish python3 plan/publish.py VincenzoImp/everygraph --dry-run
+s full docs plan-publish python3 plan/publish.py everygraph-org/everygraph --dry-run
 s full docs design-build python3 design/system/tools/build.py --check
 s full docs design-measure node design/system/tools/measure.mjs
 s full docs design-colours python3 design/system/tools/lint_colours.py
