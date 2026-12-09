@@ -527,7 +527,8 @@ fn memory_note(graph: &Path, root: &Budget) {
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let held = (root.peak(), root.limit());
-    let note = everygraph_io::process_peak().and_then(|peak| message::memory_note(peak, held, &file));
+    let note =
+        everygraph_io::process_peak().and_then(|peak| message::memory_note(peak, held, &file));
     if let Some(note) = note {
         let style = crate::render::stderr();
         let text = crate::render::wrap("", 0, &note, crate::render::WIDTH);

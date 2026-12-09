@@ -681,7 +681,10 @@ fn every_failure_has_its_exit_status_and_one_document() {
 fn a_node_typed_before_the_graph_is_told_the_order() {
     let dir = graph("commands", "graph-first");
     for (args, way) in [
-        (&["run", "bfs", "a", "g.eg"][..], "everygraph run bfs g.eg a"),
+        (
+            &["run", "bfs", "a", "g.eg"][..],
+            "everygraph run bfs g.eg a",
+        ),
         (
             &["run", "bfs", "a", "--max-hops", "2", "g.eg"],
             "everygraph run bfs g.eg --max-hops 2 a",
@@ -1118,7 +1121,10 @@ fn info_export_and_verify_check_their_reserve_first() {
             let mut least = completes;
             while at(least - 1).status.code() == Some(0) {
                 least -= 1;
-                assert!(completes - least < 64, "{args:?}: completes far below {completes}");
+                assert!(
+                    completes - least < 64,
+                    "{args:?}: completes far below {completes}"
+                );
             }
             for pool in ["1", "64"] {
                 let at = |budget: u64| {
@@ -1126,11 +1132,7 @@ fn info_export_and_verify_check_their_reserve_first() {
                     let env = [("EVERYGRAPH_MEMORY", &*budget), ("RAYON_NUM_THREADS", pool)];
                     run_with(&dir, args, &env).status.code()
                 };
-                assert_eq!(
-                    (at(least - 1), at(least)),
-                    (Some(4), Some(0)),
-                    "{pool}"
-                );
+                assert_eq!((at(least - 1), at(least)), (Some(4), Some(0)), "{pool}");
             }
         }
         for budget in [completes + 1, completes + 4096, 2 * completes, 1 << 30] {
