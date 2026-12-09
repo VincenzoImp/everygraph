@@ -147,9 +147,10 @@ printf 'Part of #9007\n\n- [x] met, test `a::b`\n- [ ] not met\n  - [X] a sub-bo
 cat >"$tmp/pr/gh" <<'STUB'
 #!/bin/sh
 case "$1 $2" in
-  "repo view") echo test ;;
-  "pr view") jq -n --rawfile body "$PRS/body-$3" '{author: {login: "test"}, headRepositoryOwner:
-    {login: "test"}, isCrossRepository: false, state: "OPEN", baseRefName: "dev",
+  "repo view") echo org ;;
+  "api user") echo me ;;
+  "pr view") jq -n --rawfile body "$PRS/body-$3" '{author: {login: (env.AUTHOR // "me")}, headRepositoryOwner:
+    {login: "org"}, isCrossRepository: false, state: "OPEN", baseRefName: "dev",
     headRefName: "b", title: "t", body: $body}' ;;
 esac
 STUB
@@ -159,6 +160,11 @@ out=$(PATH=$tmp/pr:$PATH PRS=$tmp/pr tools/merge.sh --dry-run 41 42 9043 2>&1 ||
 expect "a pull request that closes an issue with an open box is refused" "merge: tested 42 9043 refused 41" \
   "$(last <<<"$out")"
 expect "and says which" 1 "$(grep -c 'refused #41: it closes an issue with open boxes: #9007 (i-open: 1 open)' <<<"$out")"
+# Only the account the coordinator works as is trusted, not the repository's owner (an
+# organization owns it since 2026-12-09).
+other=$(PATH=$tmp/pr:$PATH PRS=$tmp/pr AUTHOR=org tools/merge.sh --dry-run 42 2>&1 || true)
+expect "a pull request by another account, the owner's organization too, is refused" \
+  "merge: refused 42" "$(last <<<"$other")"
 # For a pull request that is part of an issue, the boxes its body ticks (#429, M6).
 expect "the boxes that a part of an issue ticks are listed for the record step" \
   "[merge] #9043 is Part of #9007; the boxes its body ticks:|- [x] met, test \`a::b\`|  - [X] a sub-box, \`c\`" \

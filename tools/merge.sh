@@ -13,8 +13,8 @@
 #                                            that count, one per line
 #
 # In order: tools/promote.sh; fetch, and record the tip of origin/dev; only open pull
-# requests of this repository by the repository's owner (the gate runs their code on this
-# host); in the worktree, reset to the tip, then `git merge --squash` and one commit per
+# requests of this repository's branches by the account the coordinator works as (`gh api
+# user`: the gate runs their code on this host); in the worktree, reset to the tip, then `git merge --squash` and one commit per
 # pull request (one that does not apply is left out); the gate on the result, unless
 # tools/green_tree.sh has that tree green with the flags it needs. Green and
 # origin/dev still at the tip: `gh pr merge --squash --match-head-commit` in the same
@@ -122,7 +122,7 @@ fi
 declare -A sha title body branch met
 labels=() refused=() conflicts=() reds=() accepted=() applied=()
 declare -A redlog
-owner=""
+owner="" me=""
 for it in "${items[@]}"; do
   if [ $heads = 1 ]; then
     sha[$it]=$(git rev-parse --verify "$it^{commit}")
@@ -130,12 +130,12 @@ for it in "${items[@]}"; do
     body[$it]=""
     labels+=("$it"); continue
   fi
-  [ -n "$owner" ] || owner=$(gh repo view --json owner -q .owner.login)
+  [ -n "$owner" ] || { owner=$(gh repo view --json owner -q .owner.login); me=$(gh api user -q .login); }
   json=$(gh pr view "$it" --json author,headRepositoryOwner,isCrossRepository,state,baseRefName,headRefName,title,body) ||
     { say "refused #$it: gh pr view failed"; refused+=("$it"); continue; }
-  why=$(jq -r --arg o "$owner" '
+  why=$(jq -r --arg o "$owner" --arg me "$me" '
     if .isCrossRepository then "from a fork"
-    elif .author.login != $o then "author \(.author.login) is not \($o)"
+    elif .author.login != $me then "author \(.author.login) is not \($me)"
     elif .headRepositoryOwner.login != $o then "head repository of \(.headRepositoryOwner.login)"
     elif .state != "OPEN" then "state \(.state)"
     elif .baseRefName != "dev" then "base \(.baseRefName)"

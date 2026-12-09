@@ -305,7 +305,8 @@ def main() -> int:
     now = dt.datetime.now(dt.timezone.utc)
     repo = sys.argv[1] if len(sys.argv) > 1 else run("gh", "repo", "view", "--json", "nameWithOwner",
                                              "-q", ".nameWithOwner").strip()
-    owner = run("gh", "api", f"repos/{repo}", "-q", ".owner.login").strip()
+    # The account the coordinator works as: the owner's, whatever owns the repository.
+    owner = run("gh", "api", "user", "-q", ".login").strip()
     R = ["-R", repo]
     try:
         run("git", "fetch", "-q", "origin", "dev", "main")
