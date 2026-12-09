@@ -226,7 +226,9 @@ impl Budget {
     /// reserved then.
     pub fn within(root: &Arc<Self>, limit: u64, claim: u64) -> Result<Self, InsufficientBudget> {
         if claim > 0 {
-            root.try_reserve(INSIDE, MemoryKind::Anonymous, claim)?;
+            // Counted as unclaimed before what is kept is given back: nothing holds the
+            // claim yet.
+            root.book(INSIDE, MemoryKind::Anonymous, claim)?;
             root.unclaimed.fetch_add(claim, Ordering::Relaxed);
             root.give_back_kept();
         }
@@ -267,10 +269,15 @@ impl Budget {
             .map_or_else(|| Arc::clone(self), |link| Arc::clone(&link.root))
     }
 
-    /// The same budget, with its buffers allocated from `pages` instead of the heap.
+    /// The same budget, with its buffers allocated from `pages` instead of the heap. A
+    /// root tells the pages its room at once, before anything is reserved: the room told
+    /// last may be another root's.
     #[must_use]
-    pub const fn with_pages(mut self, pages: Pages) -> Self {
+    pub fn with_pages(mut self, pages: Pages) -> Self {
         self.pages = pages;
+        if self.root.is_none() {
+            self.tell_room();
+        }
         self
     }
 

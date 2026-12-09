@@ -40,11 +40,11 @@
 //! back and closes the handle.
 //!
 //! With no limit (an unlimited root, or no root of `PAGES`), the room is unbounded,
-//! nothing is written back and nothing waits. A root tells its room at its first
-//! reservation; until then the room told last holds (ADR 0031, "Written pages"). Only
-//! Linux charges the page cache to a limit that the process runs under, so elsewhere
-//! nothing is counted; nor is a write to a pipe, a FIFO, a socket or a character
-//! device, which holds no page of the page cache. A direct write of
+//! nothing is written back and nothing waits. A root tells its room when it is made
+//! (ADR 0031, "Written pages"). Only Linux charges the page cache to a limit that the
+//! process runs under, so elsewhere nothing is counted; nor is a write to a pipe, a
+//! FIFO, a socket or a character device, which holds no page of the page cache. A
+//! direct write of
 //! a [`BlockWriter`](crate::BlockWriter) is not counted: the file system is trusted to
 //! bypass the page cache (ADR 0031, "Linux").
 

@@ -376,6 +376,42 @@ fn a_root_without_a_limit_leaves_its_pages_unbounded_room() {
     assert_eq!(OPEN.bytes(), 1 << 40, "nothing was given back");
 }
 
+static CLAIMED: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(0));
+
+/// A claim not used yet is room for what is kept from the moment it is made: making it
+/// gives nothing back while what is kept fits beside what is held.
+#[test]
+fn a_new_claim_has_nothing_given_back() {
+    let pages = Pages::new("claimed", &Global).keeping(&CLAIMED);
+    let root = Arc::new(Budget::new(1_000).with_pages(pages));
+    CLAIMED.0.store(600, Ordering::Relaxed);
+    let call = Budget::within(&root, 1_000, 500).unwrap();
+    assert_eq!(CLAIMED.bytes(), 600, "nothing holds the claim yet");
+    assert_eq!(CLAIMED.1.load(Ordering::Relaxed), 1_000);
+    drop(call);
+    assert_eq!(root.used(), 0);
+}
+
+static TOLD: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(0));
+
+/// A root tells its pages its room when it is made, so a bounded root made after an
+/// unbounded one holds what is kept to its own room before its first reservation.
+#[test]
+fn a_root_tells_its_room_when_it_is_made() {
+    let room = || TOLD.1.load(Ordering::Relaxed);
+    let pages = Pages::new("told", &Global).keeping(&TOLD);
+    drop(Budget::unlimited().with_pages(pages));
+    assert_eq!(room(), u64::MAX);
+    let root = Budget::new(1_000).with_pages(pages);
+    assert_eq!(room(), 1_000);
+    drop(root);
+    // A budget inside a root leaves the room to the root.
+    let root = Arc::new(Budget::new(2_000).with_pages(pages));
+    let call = Budget::within(&root, 10, 0).unwrap().with_pages(pages);
+    assert_eq!(room(), 2_000);
+    drop(call);
+}
+
 /// Kept bytes given back a little later than asked, on whatever thread reserves; and the
 /// last room the root told them.
 struct Yielding(AtomicU64, AtomicU64);

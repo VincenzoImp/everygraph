@@ -281,12 +281,9 @@ documents, nothing run):
   under its name, is written back first. A pipe, a FIFO, a socket or a character device
   has no page to write back, and its writes are not counted; a block device's are. With
   no limit, nothing is written back and nothing waits. The room is one for the process,
-  as the count is: the root that last reserved or released told it. A root tells its
-  room at its first reservation; until then the room is the one told last, by a root
-  that may be gone, and when that room was larger or unbounded the new root's writes
-  are not held to its own room. The command line and the Python module make their one
-  root with `process_ledger`, which reserves the process's part of the reserve at once,
-  before any write; telling the room when a root is made is a change to `Budget`.
+  as the count is: the root that last was made, reserved or released told it. A root
+  tells its room when it is made (`Budget::with_pages`), so its writes are held to its
+  own room from the first, whatever room a root that is gone told before.
 - **The guarantee, per platform.** ADR 0035 says on which systems each line is
   verified and what holds on the others; the table is in `docs/ux-contract.md` P-21.
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the
