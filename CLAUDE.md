@@ -248,7 +248,9 @@ cheaper:
 
 - **A preview before a visible change** (viewer, map, notebook output, command-line look):
   update the page under `design/preview/`, show it to the owner with what changes and
-  why, record the choice in `design/DECISIONS.md`; other work goes on. Non-visual choices
+  why, record the choice in `design/DECISIONS.md`; other work goes on. At the start of a
+  session the coordinator prepares in one preview pull request every preview that a ready
+  issue names. Non-visual choices
   are Claude's: record them and their reason there and mention them in the next report.
 - **Announce before the irreversible.** A visibility change of the repository,
   the first registry release and any public announcement go into the session report and
