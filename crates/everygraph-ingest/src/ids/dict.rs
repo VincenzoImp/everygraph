@@ -9,7 +9,7 @@ use everygraph_core::le::{array, u32_at, u64_at};
 use everygraph_core::{ByteSource, MemoryAccountant, NodeId, ReadError, widen};
 
 use super::build::{
-    READ_PIECE, Sampled, Working, bitmap_least, for_each_record_chunk, hashed_least,
+    HASH_FUNCTION, READ_PIECE, Sampled, Working, bitmap_least, for_each_record_chunk, hashed_least,
     hashed_resident,
 };
 use super::dense::{DenseBits, RankBitmap, SetBytes};
@@ -53,6 +53,7 @@ const HEADER_BYTES: usize = 64;
 /// ([`Dictionary::lengths`]): a write buffer, of which building the dictionary held at
 /// least one beside its resident part, so that the build has it free there.
 const LENGTHS_PIECE: usize = WRITE_BUFFER;
+const RENUMBERING: &str = "id dictionary renumbering";
 // The header codes of the order, the layout and the representation (module
 // documentation, "Sections"). Decoding searches the values for the code, so each code
 // is written once. The order of a built dictionary is never `Natural`.
@@ -568,17 +569,14 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 }
                 let bytes: u64 =
                     rows.iter().map(|r| Part::bytes_for(r.n)).sum::<u64>() + widen(rows.len()) * 4;
-                let resident = Reservation::new(accountant, "id dictionary hash function", bytes)?;
+                let resident = Reservation::new(accountant, HASH_FUNCTION, bytes)?;
                 let pilots = sections[Sec::Pilots as usize]
                     .as_ref()
                     .ok_or(DictionaryError::Corrupt("no ids.pilots section"))?;
                 let remaps = sections[Sec::Remap as usize]
                     .as_ref()
                     .ok_or(DictionaryError::Corrupt("no ids.remap section"))?;
-                let mut mphf = Mphf {
-                    part_bits: header.part_bits,
-                    ..Mphf::default()
-                };
+                let mut mphf = Mphf::with_parts(header.part_bits, rows.len());
                 for r in &rows {
                     let remap_len = u64::from(r.slots - r.n);
                     let remap = read_range(remaps, 4 * u64::from(r.remap_base), 4 * remap_len)?
@@ -1056,24 +1054,30 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
     /// Checks that ids and keys are a bijection: the key of every id is looked up and
     /// must give that id back, which also proves no two ids share a key
     /// (`everygraph verify --deep`). Reads every key once, in parallel, each range of ids
-    /// through a buffer of the longest key that it reserves while it checks.
+    /// through a buffer of the longest key, one for each thread, reserved before any key
+    /// is read.
     ///
     /// # Errors
     ///
-    /// [`DictionaryError::Corrupt`] for the first id, in id order, whose key does not;
-    /// read errors; [`DictionaryError::Budget`] when the budget does not hold the buffer
-    /// of a range of ids. The error is that of the first range that fails: a refusal for
-    /// memory can come in place of the error of an id of a later range.
+    /// [`DictionaryError::Budget`] when the budget does not hold the buffers;
+    /// [`DictionaryError::Corrupt`] for the first id, in id order, whose key does not
+    /// look up to it; read errors.
     pub fn verify(&self) -> Result<(), DictionaryError>
     where
         S: Sync,
     {
         const GRAIN: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1 << 14).expect("> 0");
         let longest = self.header.kind.width().unwrap_or(MAX_KEY_BYTES);
+        // The ranges that run at once: one a thread. A buffer grown as keys come would
+        // double past what is reserved for it.
+        let ranges = index(self.header.n).div_ceil(GRAIN.get());
+        let threads = everygraph_core::par::sum_over_threads(|| Some(1)).unwrap_or(1);
+        let _held = Reservation::new(
+            self.accountant,
+            "id dictionary check",
+            widen(longest) * threads.min(widen(ranges)),
+        )?;
         let chunks = everygraph_core::par::map_ranges(index(self.header.n), GRAIN, |ids| {
-            // A buffer for each thread that checks, with room for the longest key: grown
-            // as keys come, it would double past what is reserved for it.
-            let _held = Reservation::new(self.accountant, "id dictionary check", widen(longest))?;
             let mut key = Vec::with_capacity(longest);
             for id in ids {
                 // `n` is below 2^32 (checked when the header was decoded).
@@ -1168,8 +1172,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
             return Err(DictionaryError::InvalidPermutation);
         }
         {
-            let _seen_memory =
-                Reservation::new(accountant, "id dictionary renumbering", n.div_ceil(8))?;
+            let _seen_memory = Reservation::new(accountant, RENUMBERING, n.div_ceil(8))?;
             let mut seen = filled(accountant.pages(), index(n.div_ceil(64)), 0_u64)?;
             for &p in permutation {
                 let p = index(u64::from(p));
@@ -1179,14 +1182,12 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 seen[p / 64] |= 1 << (p % 64);
             }
         }
-        // Staging: a write buffer, a mapped chunk, and the longest key or record. The
-        // read buffer reserves itself, and each scatter its write buffers.
-        let longest = self.header.kind.width().unwrap_or(MAX_KEY_BYTES) + 4;
-        let _staging = Reservation::new(
-            accountant,
-            "id dictionary renumbering",
-            widen(2 * WRITE_BUFFER + longest) + (2 << 20),
-        )?;
+        // The write buffers of the two sections written at once at most. Each buffer of
+        // a chunk, a key or a record is reserved where it is made, the read buffer
+        // reserves itself, and each scatter its write buffers.
+        let _sections = Reservation::new(accountant, RENUMBERING, widen(2 * WRITE_BUFFER))?;
+        let longest = self.header.kind.width().unwrap_or(MAX_KEY_BYTES);
+        let held = |bytes: usize| Reservation::new(accountant, RENUMBERING, widen(bytes));
         let task_bytes = (accountant.available() / 8).clamp(1 << 20, 1 << 30);
         let mut sections: [Option<Sc::Source>; 14] = Default::default();
         let copy = |src: &S| -> Result<Sc::Source, DictionaryError> {
@@ -1227,6 +1228,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         let map_ids = |src: &S| -> Result<Sc::Source, DictionaryError> {
             let mut s = Spill::new(scratch, "id dictionary section")?;
             for_each_record_chunk(src, 4, READ_PIECE, accountant, |_, bytes| {
+                let _mapped = held(bytes.len())?;
                 let mut mapped = buf(accountant.pages(), bytes.len())?;
                 for c in bytes.chunks_exact(4) {
                     let old = self.checked_id(u32_at(c, 0))?;
@@ -1292,6 +1294,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                             widen(record),
                             task_bytes / 3,
                         )?;
+                        let _key = held(longest)?;
                         let mut key = Vec::with_capacity(longest);
                         for old in 0..n {
                             let id = u32::try_from(old).expect("below 2^32");
@@ -1327,6 +1330,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                                     READ_PIECE,
                                     accountant,
                                     |_, bytes| {
+                                        let _chunk = held(bytes.len())?;
                                         let mut chunk = buf(accountant.pages(), bytes.len())?;
                                         chunk.extend_from_slice(bytes);
                                         for rec in chunk.chunks_exact_mut(w + 4) {
@@ -1341,7 +1345,8 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                             }
                             None => {
                                 let offsets = self.need(Sec::RecordOffsets)?;
-                                let mut rec = Vec::with_capacity(longest);
+                                let _record = held(longest + 4)?;
+                                let mut rec = Vec::with_capacity(longest + 4);
                                 for slot in 0..n {
                                     let (a, b) = read_offsets(offsets, slot, records.len(), 4)?;
                                     rec.resize(index(b - a), 0);
@@ -1363,11 +1368,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                         put(&mut sections, Sec::Records, s.seal(scratch)?);
                     }
                 }
-                Reservation::new(
-                    accountant,
-                    "id dictionary hash function",
-                    self.resident_bytes(),
-                )?
+                Reservation::new(accountant, HASH_FUNCTION, self.resident_bytes())?
             }
         };
         let mut hs = Spill::new(scratch, "id dictionary section")?;

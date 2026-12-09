@@ -225,11 +225,19 @@ allocation, so the segment rule of ADR 0002 limits the index on 32-bit targets o
 
 **A check and a renumbering.** `Dictionary::verify` (`everygraph verify --deep`) reads
 each key into a buffer with room for the longest key of the kind (64 KiB for text and
-bytes), one buffer for each thread that checks, reserved while that thread checks.
-`Dictionary::renumber` counts the longest key or record in its staging reservation, and
-writes each record through the reserved write buffer of its range: it holds no second
-buffer per range. Both buffers are allocated once at their full size. A buffer that
-grows with its keys can hold twice what is reserved for it.
+bytes), one buffer for each thread of the call, all reserved before the first key is
+read. `Dictionary::renumber` reserves each of its buffers where it makes it: a chunk of
+ids or records, the longest key or record, and the write buffers of the two sections it
+writes at once at most. It writes each record through the reserved write buffer of its
+range: it holds no second buffer per range. The key buffers are allocated once at their
+full size. A buffer that grows with its keys can hold twice what is reserved for it.
+
+**The lists of the hash function.** A build reserves, before it solves the parts, the
+lists that grow with them, one part for about 2^15 keys: the parts and the start of each
+part's slots, at their final size, which stay with the dictionary; and the first id of
+each unit of parts, until the ids are given. The task of a unit reserves what its parts
+hold, and its reservation joins the hash function's. Each round of tasks of a phase
+reserves its lists of grants and results with its tasks.
 
 **The runs of the distinct-key pass.** A worker appends every run it spills to one
 scratch file, and the index of each run is in that file. The pass holds nothing in
