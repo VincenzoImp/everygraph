@@ -85,6 +85,10 @@ done
 . tools/host_lock.sh
 class=${EVERYGRAPH_HOST_CLASS:-gate}
 [ "$mode" = fast ] || [ "$mode" = list ] || host_pin "$class"
+if [ "$mode" = merge ] && [ "$class" = gate ]; then
+  echo $$ >"$host_first"
+  export EVERYGRAPH_GATE_FIRST=$$
+fi
 # The arguments of the step `changed`: `-p NAME` for each package, or `--workspace`.
 changed=()
 if [ "$mode" = changed ]; then
@@ -125,7 +129,10 @@ if [ "$mode" != list ]; then
   # Each step's output, message and status, as NAME.log, NAME.msg and NAME.status.
   dir=$(mktemp -d "$log.XXXXXX")
   # shellcheck disable=SC2317  # called by the trap
-  stop() { local p; for p in "${lane_pids[@]}"; do kill -- "-$p" 2>/dev/null || true; done; rm -rf "$dir"; }
+  stop() {
+    local p; for p in "${lane_pids[@]}"; do kill -- "-$p" 2>/dev/null || true; done; rm -rf "$dir"
+    [ "$(cat "$host_first" 2>/dev/null)" != $$ ] || rm -f "$host_first"
+  }
   trap stop EXIT
   trap 'exit 130' INT TERM
   # The jobserver: cargo and rustc take a token for each job past their first.
@@ -274,9 +281,6 @@ s merge readers python-package tools/check_python_package.sh
 s full canary canary python3 tools/check_portability_canary.py
 s full i686 i686-core if:i686_libc cargo test -p everygraph-core --target i686-unknown-linux-gnu --locked
 s full i686 i686-core-nodefault if:i686_libc cargo test -p everygraph-core --target i686-unknown-linux-gnu --no-default-features --locked
-# One test thread: under `cargo test` the tests of a binary share a process, and the
-# heap tests' counting allocator counts a thread that another test starts while it
-# measures (crates/everygraph-memtest/src/counting.rs).
 s full i686 i686-format if:i686_libc cargo test -p everygraph-format --target i686-unknown-linux-gnu --locked
 s full i686 i686-community if:i686_libc cargo test -p everygraph-community --target i686-unknown-linux-gnu --locked
 s full i686 i686-engine if:i686_libc cargo test -p everygraph-engine --target i686-unknown-linux-gnu --locked

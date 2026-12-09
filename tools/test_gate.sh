@@ -232,4 +232,15 @@ echo new >"$repo/crates/e/new.rs"
 expect "a package the seeded half builds changed: the seeded half too" "gate: green changed seeded" \
   "$(changed o) $(cat "$tmp/seeded")"
 
+# A merge gate goes first: a step of another gate waits while the merge gate lives.
+first_dir=$(mktemp -d "$tmp/first.XXXXXX")
+sleep 3 & merge_pid=$!
+echo "$merge_pid" >"$first_dir/everygraph-gate.first"
+waited=$( (EVERYGRAPH_LOCK_DIR=$first_dir EVERYGRAPH_GATE_FIRST="" EVERYGRAPH_LOCK_HELD="" bash -c '
+  . tools/host_lock.sh; t0=$SECONDS; take_host_lock gate "[t]" "a step" 2>/dev/null; echo $((SECONDS - t0))') )
+expect "a step waits for a live merge gate" "yes" "$([ "$waited" -ge 2 ] && echo yes || echo "no ($waited s)")"
+waited=$( (EVERYGRAPH_LOCK_DIR=$first_dir EVERYGRAPH_GATE_FIRST="$merge_pid" EVERYGRAPH_LOCK_HELD="" bash -c '
+  . tools/host_lock.sh; t0=$SECONDS; take_host_lock gate "[t]" "a step" 2>/dev/null; echo $((SECONDS - t0))') )
+expect "the merge gate's own steps do not wait" "0" "$waited"
+
 if [ $fails = 0 ]; then echo "test_gate: all passed"; else echo "test_gate: $fails failed"; exit 1; fi
