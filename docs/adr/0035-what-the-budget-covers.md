@@ -198,8 +198,8 @@ terms and a margin, watched while a run goes, and verified on named systems.**
   of the time that the cells of the close's matrix ran (about 17,400 s), and streamed
   k-core another 29 % (`bench/results/matrix/20261208T150338Z-validation-close-linux-x86_64`).
   The tables are in `docs/FINDINGS.md`, "Memory and native I/O".
-- **A direct stream at its smallest budget** (exploratory; one run each, the host
-  loaded). PageRank, 2 iterations, on com-orkut (a file of 500,310,016 bytes) on 1
+- **A direct stream at its smallest budget** (exploratory, PR 908; one run each, the
+  host loaded). PageRank, 2 iterations, on com-orkut (a file of 500,310,016 bytes) on 1
   thread, alone in a control group whose limit is the budget, a private copy out of
   the page cache: at 125,908,355 bytes it ran streamed and direct, with 32,344 bytes of
   reclaimable slab against an index term of 44,639 (the file less its data part); at
