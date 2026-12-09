@@ -577,7 +577,7 @@ pub(crate) mod sys {
 pub(crate) mod sys {
     use std::ptr::NonNull;
 
-    pub(super) const HUGE_PAGE: usize = 2 << 20;
+    pub(crate) const HUGE_PAGE: usize = 2 << 20;
 
     pub(crate) fn page() -> usize {
         unreachable!("only Unix maps blocks")

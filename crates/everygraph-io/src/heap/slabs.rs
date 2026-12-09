@@ -39,11 +39,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::LARGE_BLOCK;
-use crate::pages::sys::page;
+use crate::pages::sys::{HUGE_PAGE, page};
 
-/// Bytes of a slab. It starts at a multiple of its size, so the address of a block gives
-/// its slab.
-pub(crate) const SLAB: usize = 2 << 20;
+/// Bytes of a slab. A map of this size starts at a multiple of it
+/// ([`fresh`](crate::pages::sys::fresh)), so the address of a block gives its slab.
+pub(crate) const SLAB: usize = HUGE_PAGE;
 
 /// Slots of a slab, at most: the bits of its header.
 const SLOTS: usize = 512;
@@ -90,9 +90,12 @@ pub(crate) fn alloc(size: usize, zeroed: bool) -> Option<NonNull<u8>> {
 /// uses it any more.
 pub(crate) unsafe fn free(block: NonNull<u8>, size: usize) {
     let start = block.as_ptr().map_addr(|a| a & !(SLAB - 1));
-    let Some(slab) = NonNull::new(start.cast::<Slab>()).map(SlabRef) else {
+    let Some(header) = NonNull::new(start.cast::<Slab>()) else {
         return;
     };
+    // SAFETY: the block is a slot of a live slab, which starts at a multiple of `SLAB`
+    // with its header.
+    let slab = unsafe { SlabRef::new(header) };
     let slot = slot(size);
     let at = (block.addr().get() - start.addr() - page()) / slot;
     lock().give(slab, at, slot);
@@ -170,12 +173,18 @@ struct Link {
     after: Option<SlabRef>,
 }
 
-/// The header of a live slab: made by [`sys::map`], or by [`free`] from a block of the
-/// slab, and dropped from every list before the slab is unmapped.
+/// The header of a live slab, dropped from every list before the slab is unmapped.
 #[derive(Clone, Copy)]
 struct SlabRef(NonNull<Slab>);
 
 impl SlabRef {
+    /// # Safety
+    ///
+    /// `header` is the header of a live slab, written when [`sys::map`] mapped it.
+    unsafe fn new(header: NonNull<Slab>) -> Self {
+        Self(header)
+    }
+
     /// The slot `at` of a slab whose slots are `slot` bytes.
     fn slot(self, at: usize, slot: usize) -> Option<NonNull<u8>> {
         NonNull::new(
@@ -348,25 +357,30 @@ impl State {
             if used == 0 {
                 self.remove(slot / page(), slab);
                 // SAFETY: no slot of the slab is in use and no list holds it.
-                unsafe { sys::unmap(slab) };
-                HELD.fetch_sub(count(page()), Ordering::Relaxed);
-            } else {
-                let given = dirty.runs().all(|(first, slots)| {
-                    slab.slot(first, slot).is_some_and(|start| {
-                        // SAFETY: the slots are free, so nothing refers to their pages,
-                        // which lie inside the slab.
-                        unsafe { sys::give_back(start, slots * slot) }
-                    })
-                });
-                if !given {
-                    // The system refused: the slots stay dirty, for a later free.
-                    self.push(DIRTY, slab, false);
-                    break;
+                if unsafe { sys::unmap(slab) } {
+                    HELD.fetch_sub(count(page()), Ordering::Relaxed);
+                    self.dirty -= bytes;
+                    continue;
                 }
-                self.header(slab).dirty = Bits::NONE;
-                self.remove(slot / page(), slab);
-                self.push(slot / page(), slab, false);
+                // The system refused (the unmap would split a map at `vm.max_map_count`):
+                // the slab stays, and its pages are given back.
+                self.push(slot / page(), slab, true);
             }
+            let given = dirty.runs().all(|(first, slots)| {
+                slab.slot(first, slot).is_some_and(|start| {
+                    // SAFETY: the slots are free, so nothing refers to their pages,
+                    // which lie inside the slab.
+                    unsafe { sys::give_back(start, slots * slot) }
+                })
+            });
+            if !given {
+                // The system refused: the slots stay dirty, for a later free.
+                self.push(DIRTY, slab, false);
+                break;
+            }
+            self.header(slab).dirty = Bits::NONE;
+            self.remove(slot / page(), slab);
+            self.push(slot / page(), slab, false);
             self.dirty -= bytes;
         }
     }
@@ -394,7 +408,8 @@ mod sys {
         // SAFETY: the slab is `SLAB` bytes of fresh pages at a multiple of `SLAB`, which
         // hold a header and align it, and nothing else refers to them yet.
         unsafe { slab.write(header) };
-        Some(SlabRef(slab))
+        // SAFETY: the header was written above.
+        Some(unsafe { SlabRef::new(slab) })
     }
 
     #[cfg(not(miri))]
@@ -413,30 +428,31 @@ mod sys {
     #[cfg(miri)]
     fn pages() -> Option<NonNull<u8>> {
         // SAFETY: the layout has a size above zero.
-        NonNull::new(unsafe {
-            std::alloc::GlobalAlloc::alloc_zeroed(&std::alloc::System, layout())
-        })
+        NonNull::new(unsafe { std::alloc::GlobalAlloc::alloc_zeroed(&std::alloc::System, LAYOUT) })
     }
 
     #[cfg(miri)]
-    fn layout() -> std::alloc::Layout {
-        std::alloc::Layout::from_size_align(SLAB, SLAB).unwrap_or(std::alloc::Layout::new::<u8>())
-    }
+    const LAYOUT: std::alloc::Layout = match std::alloc::Layout::from_size_align(SLAB, SLAB) {
+        Ok(layout) => layout,
+        Err(_) => panic!("a slab's size is a power of two"),
+    };
 
-    /// Unmaps a slab.
+    /// Unmaps a slab; `false` when the system refused, and the slab is unchanged.
     ///
     /// # Safety
     ///
     /// [`map`] made the slab, and nothing refers to it any more.
-    pub(super) unsafe fn unmap(slab: SlabRef) {
+    pub(super) unsafe fn unmap(slab: SlabRef) -> bool {
         #[cfg(not(miri))]
-        // SAFETY: the caller's guarantee; `map` mapped `SLAB` bytes there. A refusal
-        // leaves the pages mapped, lost to the process.
-        let _ = unsafe { crate::pages::sys::unmap(slab.0.as_ptr().cast(), SLAB) };
+        // SAFETY: the caller's guarantee; `map` mapped `SLAB` bytes there.
+        unsafe {
+            crate::pages::sys::unmap(slab.0.as_ptr().cast(), SLAB)
+        }
         #[cfg(miri)]
         // SAFETY: the caller's guarantee; `map` allocated it with this layout.
         unsafe {
-            std::alloc::GlobalAlloc::dealloc(&std::alloc::System, slab.0.as_ptr().cast(), layout());
+            std::alloc::GlobalAlloc::dealloc(&std::alloc::System, slab.0.as_ptr().cast(), LAYOUT);
+            true
         }
     }
 
