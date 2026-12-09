@@ -3045,7 +3045,7 @@ in `docs/api-sketch.md` § 2.7):
 | `OutputExists` | `FILE exists and holds another graph.` or `FILE exists and was not written by Everygraph.` |
 | `CorruptFile` | `FILE is damaged.` |
 | `IoError` (command line only; in Python the operating system's own `OSError` subclass — `FileNotFoundError`, `PermissionError`, … — with its own text) | `Cannot read FILE: REASON.` or `Cannot write FILE: REASON.`, the reason as the operating system gives it |
-| `UsageError` (command line only; in Python the same case is a `TypeError` or `ValueError` with the same text) | the one thing that is wrong: `Unknown option --memroy.`, `The memory budget is more than this machine has.` (P-16), `EVERYGRAPH_MEMORY=X is not a size, such as 8GB.` |
+| `UsageError` (command line only; in Python the same case is a `TypeError` or `ValueError` with the same text) | the one thing that is wrong: `Unknown option --memroy.`, `The memory budget is more than this machine has.` (P-16), `EVERYGRAPH_MEMORY=X is not a size, such as 8GB.`, `run bfs takes the GRAPH first, then the NODE.` (when the graph named is not a file and the node is; its way forward is the command with the two swapped) |
 | `EverygraphError` (no more specific class) | one sentence of what, for example `Another run of this job is in progress.` |
 
 **Worked example: invalid input rows.** Each problem is located as `file:line`, the line

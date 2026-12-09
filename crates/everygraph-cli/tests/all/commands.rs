@@ -673,6 +673,49 @@ fn every_failure_has_its_exit_status_and_one_document() {
     }
 }
 
+/// A node typed before the graph is the usage error that says the order, with the
+/// command to type: the two words swapped, every other word where it was (F1 of
+/// `design/preview/friction.md`). A node that is not a file either is still a graph that
+/// cannot be read.
+#[test]
+fn a_node_typed_before_the_graph_is_told_the_order() {
+    let dir = graph("commands", "graph-first");
+    for (args, way) in [
+        (&["run", "bfs", "a", "g.eg"][..], "everygraph run bfs g.eg a"),
+        (
+            &["run", "bfs", "a", "--max-hops", "2", "g.eg"],
+            "everygraph run bfs g.eg --max-hops 2 a",
+        ),
+        (
+            &["explain", "bfs", "--threads", "1", "1", "g.eg"],
+            "everygraph explain bfs --threads 1 g.eg 1",
+        ),
+    ] {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "error: {} bfs takes the GRAPH first, then the NODE.\n\n  Ways forward:\n    \
+                 {way}\n\nNothing was changed.\n",
+                args[0]
+            ),
+            "{args:?}"
+        );
+        let doc = document(&run(&dir, &[args, &["--json"]].concat()));
+        schema::check("error", &doc).unwrap_or_else(|e| panic!("{args:?}: {e}: {doc}"));
+        assert_eq!(doc["error"], "UsageError", "{args:?}");
+        assert_eq!(
+            doc["ways_forward"][0]["command"],
+            format!("{way} --json"),
+            "{args:?}"
+        );
+    }
+    let out = run(&dir, &["run", "bfs", "a", "b"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).starts_with("error: Cannot read a"));
+}
+
 /// A file that is not a graph is named with the way that fits it, on every command that
 /// opens a graph: a file of edges is offered `ingest`, a `.eg` file `verify`. A container
 /// that holds no graph, and a graph whose index is damaged, are damaged files whose way

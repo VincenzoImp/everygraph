@@ -164,6 +164,7 @@ fn execute(args: &Args, machine: &Machine) -> Result<u8, Failure> {
 
 /// The call of `args` on `machine`, its stage told to `at`.
 fn call_of(args: &Args, machine: &Machine, at: &Watched) -> Result<u8, Failure> {
+    graph_first(args)?;
     let started = (Instant::now(), everygraph_io::now_ns());
     let ran_on = RanOn::now(&args.graph, None, machine.pages.page);
     let common = &args.common;
@@ -223,6 +224,41 @@ fn call_of(args: &Args, machine: &Machine, at: &Watched) -> Result<u8, Failure> 
         Ok(Some(refusal)) => refusal,
         _ => unopened,
     })
+}
+
+/// A node typed before the graph: when the graph named is not a file and the node is,
+/// a usage error says the order, with the command to type (`design/preview/friction.md`,
+/// F1).
+fn graph_first(args: &Args) -> Result<(), Failure> {
+    let Some((_, node)) = args.asked.nodes.first() else {
+        return Ok(());
+    };
+    if args.graph.is_file() || !Path::new(node).is_file() {
+        return Ok(());
+    }
+    let graph = args.graph.to_string_lossy();
+    let mut words = stop::arguments();
+    // The two words as typed: side by side, else the graph's first and the node after.
+    let at = words
+        .windows(2)
+        .position(|w| w[0] == graph && w[1] == *node)
+        .map(|i| (i, i + 1))
+        .or_else(|| {
+            let i = words.iter().position(|w| *w == graph)?;
+            let j = words[i + 1..].iter().position(|w| w == node)?;
+            Some((i, i + 1 + j))
+        });
+    if let Some((i, j)) = at {
+        words.swap(i, j);
+    }
+    let what = format!(
+        "{} {} takes the GRAPH first, then the NODE.",
+        args.verb.word(),
+        args.asked.name
+    );
+    Err(Failure::new("UsageError", what, failure::USAGE)
+        .ways(vec![(stop::command(&words), String::new())])
+        .on_existing_file())
 }
 
 /// A call that is planned: its graph, open in the process's ledger, and its plan.
