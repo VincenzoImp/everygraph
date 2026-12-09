@@ -20,20 +20,26 @@ pub(crate) fn low_bits(len: u64, universe: u64) -> u32 {
     }
 }
 
+/// Bits of the low and of the high part of a sequence, or `None` past `u64`.
+fn part_bits(len: u64, universe: u64) -> Option<(u64, u64)> {
+    let l = low_bits(len, universe);
+    Some((
+        len.checked_mul(u64::from(l))?,
+        len.checked_add(universe >> l)?,
+    ))
+}
+
 /// Words of the low and of the high part of a sequence, or `None` if they would not
 /// fit in memory on this target: a position in a part is a `usize`, so the bits of its
 /// whole words must count in one.
 pub(crate) fn stored_words(len: u64, universe: u64) -> Option<(usize, usize)> {
-    let l = low_bits(len, universe);
+    let (low, high) = part_bits(len, universe)?;
     let words = |bits: u64| {
         let words = bits.div_ceil(64);
         usize::try_from(words.checked_mul(64)?).ok()?;
         usize::try_from(words).ok()
     };
-    Some((
-        words(len.checked_mul(u64::from(l))?)?,
-        words(len.checked_add(universe >> l)?)?,
-    ))
+    Some((words(low)?, words(high)?))
 }
 
 /// An Elias–Fano sequence in memory.
@@ -130,10 +136,12 @@ impl EliasFano {
     }
 
     /// Bytes [`write`](Self::write) produces for `len` values up to `universe`, or
-    /// `None` if they would not fit in memory here.
+    /// `None` past `u64`. A size, the same on every target: whether this target can
+    /// hold the sequence is [`stored_words`]'s answer.
     pub(crate) fn stored_bytes(len: u64, universe: u64) -> Option<u64> {
-        let (low, high) = stored_words(len, universe)?;
-        widen(low.checked_add(high)?).checked_mul(8)
+        let (low, high) = part_bits(len, universe)?;
+        // Each part has at most 2^58 words.
+        Some((low.div_ceil(64) + high.div_ceil(64)) * 8)
     }
 
     /// Reads a sequence of `len` values up to `universe` from exactly the bytes that
@@ -158,7 +166,7 @@ impl EliasFano {
         };
         let (low_bytes, high_bytes) = bytes.split_at(low_words * 8);
         let (low, high) = (words(low_bytes), words(high_bytes));
-        let len_usize = usize::try_from(len).map_err(|_| "too large")?;
+        let len_usize = index(len);
         let low_used = len * u64::from(l);
         let high_used = len + (universe >> l);
         if !tail_is_zero(&low, low_used) || !tail_is_zero(&high, high_used) {
@@ -498,18 +506,19 @@ mod tests {
     /// A part whose bits a `usize` cannot count is refused before anything is allocated,
     /// read or written: a high part of 2^32 + 64 bits, a low part of 2^32, and a high
     /// part of 2^32 − 1 bits, whose last word ends at bit 2^32. Each has fewer than 2^32
-    /// words, and fits a 64-bit target.
+    /// words, and fits a 64-bit target; a part of 2^32 − 64 bits, low or high, fits
+    /// both. The size of each is the same on every target.
     #[test]
     fn a_part_with_more_bits_than_a_usize_counts_is_refused() {
         let shapes = [
-            (1_u64 << 31, (1_u64 << 31) + 64),
-            (1 << 27, 1 << 59),
-            (u64::from(u32::MAX), 0),
+            (1_u64 << 31, (1_u64 << 31) + 64, (1_u64 << 29) + 8),
+            (1 << 27, 1 << 59, (1 << 29) + (1 << 25)),
+            (u64::from(u32::MAX), 0, 1 << 29),
         ];
-        for (len, universe) in shapes {
+        for (len, universe, bytes) in shapes {
             let fits = cfg!(target_pointer_width = "64");
             assert_eq!(stored_words(len, universe).is_some(), fits, "{len}");
-            assert_eq!(EliasFano::stored_bytes(len, universe).is_some(), fits);
+            assert_eq!(EliasFano::stored_bytes(len, universe), Some(bytes));
             #[cfg(target_pointer_width = "32")]
             {
                 assert_eq!(EliasFano::read(&[], len, universe).err(), Some("too large"));
@@ -517,9 +526,11 @@ mod tests {
                 assert!(EliasFano::unsampled(index(len), universe, none).is_none());
             }
         }
-        let most = u64::from(u32::MAX) - 63;
-        assert!(stored_words(most, 0).is_some());
-        assert!(stored_words(1 << 26, 1 << 57).is_some());
+        let words = (1 << 26) - 1;
+        let high = u64::from(u32::MAX) - 63;
+        assert_eq!(stored_words(high, 0), Some((0, words)));
+        let low = (1 << 27) - 2;
+        assert_eq!(stored_words(low, low << 32), Some((words, 1 << 22)));
     }
 
     #[test]

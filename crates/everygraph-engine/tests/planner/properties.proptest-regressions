@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ed1011b31e56cdfe19c9681262c0bf23dcbb551903982e393e0cb4ea6dd8e9be # shrinks to g = GraphFacts { path: Some("graphs/counts.eg"), bytes: 7516192775, nodes: 1073741825, edges: 1073741825, entries: 1073741825, data_bytes: 3221225475, max_degree: 1, directed: false, repeats: false, kept: false, held: 1073741825, opened: 0, inn: None, in_size: None, hints: Hints { largest_component: None, levels: None }, stored: None }, pick = Index(1550960413), site = Site { cores: 1, cap: None, force: Force { regime: None, tier: None, advice: None, threads: None, read_mode: None }, held: [], elsewhere: 0, memory: None, stored: None, opened: 0, after: 0, kept: false, pages: false }
