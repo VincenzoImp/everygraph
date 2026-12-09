@@ -127,9 +127,10 @@ impl Cost {
         let mut lists = None;
         let mut beside = false;
         let mut columns = Vec::new();
-        // The raw copy's offsets and the parts of its targets (`Raw::decode`).
+        // The raw copy's offsets and the parts of its targets (`Raw::decode`). A part ends
+        // at a list, so two parts in a row hold more than `PART_ENTRIES` entries.
         let copy_pages = match tier {
-            Tier::Raw => pages.most(1 + graph.entries.div_ceil(Raw::PART_ENTRIES)),
+            Tier::Raw => pages.most(2 * graph.entries.div_ceil(Raw::PART_ENTRIES).max(1)),
             Tier::Compressed => 0,
         };
         let read = supplies
