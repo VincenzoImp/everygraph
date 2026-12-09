@@ -253,7 +253,10 @@ documents, nothing run):
   alone, and the index of the rest alone when it reads the data part direct. A plan
   counts at least what the earlier runs of its session left held in each term: the
   page tables of a map stay until the file is unmapped, and the index stays charged
-  (ADR 0035, decision 3). Today a
+  (ADR 0035, decision 3). On com-friendster the smallest budget of the stream is
+  2,313,211,225 bytes, 20.1 MB below the one on the map: it ran there streamed and
+  direct on a cold copy under `MemoryMax` = budget, and one byte less is refused
+  (exploratory, one run, `20261209T124652Z-stream-smallest-linux-x86_64`). Today a
   build counts none of its files (`f2-57-reserve-counts-what-the-plan-holds`). The page
   tables' term counts every level of
   them, `(m + l) / 511`: with the last level alone it was a page short for each GiB
