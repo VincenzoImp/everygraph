@@ -12,5 +12,6 @@ labels: type:feature, area:engine, P1, risk:medium, size:S, correctness
 **Acceptance criteria**
 - [ ] The engine's and community's tests pass on i686, and a plan's figures on i686 equal x86_64's where they fit, each failure fixed in the code (checked or saturating arithmetic where a figure can pass `usize`), not in the test
 - [ ] The gate runs the engine's and community's tests on i686 as it runs the format's and the core's (`tools/gate.sh`, `docs/checks.md`)
+- [ ] On a 32-bit target `merge` and `IndexBuilder::finish` refuse a part past 2^32 bits before they reserve or allocate its data part (today `merge` reserves first and would panic in its `to_usize(data_bytes)`, at about 4 GiB of input), and two comments are exact: the doc of `plans_count_an_index_too_long_for_a_32_bit_target` (about 272 B a node; the bit positions a 32-bit `usize` cannot count) and the reason in `encode_events` that its bytes fit a `usize` (the check of the fixes of PR #872)
 
 **Depends on** nothing.
