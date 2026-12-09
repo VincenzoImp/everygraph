@@ -199,6 +199,7 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
     }
     table_batches_are_reserved(&memory, 1 << 17, 2, false);
     table_batches_are_reserved(&memory, 997, 3000, true);
+    export_batches_are_reserved(&memory);
 
     // Freed large blocks go back to the system, also once a large block was freed:
     // glibc alone raises its mmap threshold to that block's size, and its heap then
@@ -287,6 +288,39 @@ fn table_batches_are_reserved(memory: &Memory, rows: u32, batches: u32, url: boo
         table.finish().unwrap();
         std::fs::remove_file(path).unwrap();
     }
+}
+
+/// An export's table: two columns of 32-bit values, 6 batches of 2^16 values not seen
+/// before, in Parquet: no write holds heap beyond the ledger, within [`slack`]. Its
+/// dictionaries grow at each batch, so a reservation that leaves out a batch's copy or
+/// its pages falls short.
+fn export_batches_are_reserved(memory: &Memory) {
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("heap-export-{}", std::process::id()));
+    let columns = [("source", Type::U32(false)), ("target", Type::U32(false))];
+    let file = std::fs::File::create(&path).unwrap();
+    let mut table = TableWriter::create(file, Format::Parquet, &columns, memory).unwrap();
+    let rows = 1_u32 << 16;
+    for b in 0..6 {
+        let sources: Vec<u32> = (0..rows).map(|i| b * rows + i).collect();
+        let targets: Vec<u32> = sources
+            .iter()
+            .map(|v| v.wrapping_mul(2_654_435_761))
+            .collect();
+        let before = now();
+        let measure = untracked::Measure::start();
+        table
+            .write(&[Values::U32(&sources, None), Values::U32(&targets, None)])
+            .unwrap();
+        let peak = measure.peak().unwrap();
+        drop(measure);
+        assert!(
+            peak <= before + slack(1),
+            "batch {b}: {peak} beyond the ledger, {before} before"
+        );
+    }
+    table.finish().unwrap();
+    std::fs::remove_file(path).unwrap();
 }
 
 /// `RssAnon` of this process, in bytes.

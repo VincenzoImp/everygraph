@@ -1179,8 +1179,11 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
         (indexes, budget.used())
     };
     // What the rows hold while they are printed (`table::printing_bytes`): a batch of
-    // 16,384 rows of 256 bytes, and the order of every row that `--top` ranks.
+    // 16,384 rows of 256 bytes, and the order of every row that `--top` ranks; written
+    // to a file, also what its writer holds: a CSV file's buffer, and for Parquet more
+    // (`Format::bound`).
     let batch = n.min(1 << 14) * 256;
+    let buffer = everygraph_io::table::Format::Csv.bound(&[], 0, 0, 0);
     let all = n.to_string();
     let mut after_the_run = 0;
     for call in [
@@ -1189,11 +1192,13 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
         &["components"],
     ] {
         // The rows ranked, the 10 rows of a document, and every row written to a file:
-        // a batch holds the rows the call shows, not every row of the result.
+        // a batch holds the rows the call shows, not every row of the result. A Parquet
+        // file runs at the smallest budget its plan names.
         for (rows, printed) in [
-            (&["--top", &all][..], batch + 8 * n),
-            (&[], 10 * 256),
-            (&["--out", "rows.csv", "--overwrite"], batch),
+            (&["--top", &all][..], Some(batch + 8 * n)),
+            (&[], Some(10 * 256)),
+            (&["--out", "rows.csv", "--overwrite"], Some(batch + buffer)),
+            (&["--out", "rows.parquet", "--overwrite"], None),
         ] {
             let what = format!("{call:?} {rows:?}");
             // A graph file that keeps no result yet.
@@ -1244,11 +1249,12 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
                     let rows = stage.iter().find(|(h, _)| h == "rows");
                     rows.map(|(_, bytes)| *bytes)
                 };
-                assert_eq!(
-                    (rows_of(graph), rows_of(result)),
-                    (None, Some(printed)),
-                    "{what}: {plan}"
-                );
+                assert_eq!(rows_of(graph), None, "{what}: {plan}");
+                let counted = rows_of(result).unwrap_or(0);
+                match printed {
+                    Some(printed) => assert_eq!(counted, printed, "{what}: {plan}"),
+                    None => assert!(counted > batch + buffer, "{what}: {plan}"),
+                }
                 // The smallest budget is the larger stage, each with the memory outside
                 // the ledger that the plan counts beside it.
                 let total = |stage: &[(String, u64)]| stage.iter().map(|(_, b)| b).sum::<u64>();

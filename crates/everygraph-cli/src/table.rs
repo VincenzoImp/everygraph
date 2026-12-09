@@ -20,8 +20,8 @@ use everygraph_core::{
 use everygraph_engine::run::{Column, Table, Validity};
 use everygraph_ingest::ids::{Dictionary, DictionaryError, IdColumnType, KeyKind};
 use everygraph_io::table::{Format, TableError, TableWriter, Type, Values};
-use everygraph_kernels::result::Ranked;
-use everygraph_kernels::result::is_valid;
+use everygraph_kernels::operation::{Call, Shape};
+use everygraph_kernels::result::{ColumnSpec, Ranked, ResultColumnType, is_valid};
 use serde_json::Value;
 
 use crate::failure::{self, Failure};
@@ -32,6 +32,8 @@ use crate::render::{Style, WIDTH, count};
 const BATCH: usize = 1 << 14;
 /// Bytes reserved per row of a batch: its identifiers and its text.
 const ROW_BYTES: u64 = 256;
+/// The same, as the bytes of a text identifier that a file's writer counts.
+const TEXT_BYTES: usize = 256;
 /// Rows shown on a terminal without `--top` (§ 5.3).
 pub(crate) const SHOWN: usize = 10;
 /// The sign bit, which the dictionary flips in a signed key (`KeyKind::Integers`).
@@ -502,6 +504,46 @@ fn batch_bytes(rows: usize) -> u64 {
     rows.min(BATCH) as u64 * ROW_BYTES
 }
 
+/// The file type of a result column `spec`; `None` for one a file cannot take yet.
+fn file_type<S: ByteSource>(spec: &ColumnSpec, nodes: &Nodes<'_, S>) -> Option<Type> {
+    match (spec.ty, spec.nullable) {
+        (ResultColumnType::Node, nullable) => Some(nodes.file_type(nullable)),
+        (ResultColumnType::U32, nullable) => Some(Type::U32(nullable)),
+        (ResultColumnType::U64, nullable) => Some(Type::U64(nullable)),
+        (ResultColumnType::I64, nullable) => Some(Type::I64(nullable)),
+        (ResultColumnType::F64, false) => Some(Type::F64),
+        (ResultColumnType::F32, false) => Some(Type::F32),
+        _ => None,
+    }
+}
+
+/// A bound of what the writer of `path` holds while it writes the result of `call` on
+/// a graph of `rows` nodes, `directed` or not (`write_result`): its columns as the call
+/// declares them, a batch of [`BATCH`] rows, and a text identifier of at most
+/// [`TEXT_BYTES`], as a batch of printed rows counts it. 0 for a name of no format,
+/// which is refused before the plan.
+pub(crate) fn writing_bytes<S: ByteSource>(
+    path: &Path,
+    nodes: &Nodes<'_, S>,
+    call: &Call,
+    (rows, directed): (usize, bool),
+) -> u64 {
+    let Some(format) = Format::of(path) else {
+        return 0;
+    };
+    [false, true]
+        .into_iter()
+        .map(|in_lists| {
+            let schema = call.result(Shape { directed, in_lists });
+            let columns: Vec<Type> = std::iter::once(nodes.file_type(false))
+                .chain(schema.columns.iter().filter_map(|c| file_type(c, nodes)))
+                .collect();
+            format.bound(&columns, rows as u64, BATCH, TEXT_BYTES)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// Bytes the rows of a result of `rows` rows hold while `shown` of them are printed or
 /// written: a batch of those, and with `ranked` the order of every row that
 /// `Table::top` sorts.
@@ -608,21 +650,13 @@ pub(crate) fn write_result<S: ByteSource>(
     corrupt: &dyn Fn(DictionaryError) -> Failure,
 ) -> Result<u64, Failure> {
     let mut schema = vec![("node", nodes.file_type(false))];
-    for (s, c, _) in table.columns() {
-        let ty = match c {
-            Column::Node(_) => nodes.file_type(s.nullable),
-            Column::U32(_) => Type::U32(s.nullable),
-            Column::U64(_) => Type::U64(s.nullable),
-            Column::I64(_) => Type::I64(s.nullable),
-            Column::F64(_) if !s.nullable => Type::F64,
-            Column::F32(_) if !s.nullable => Type::F32,
-            _ => {
-                return Err(failure::internal(
-                    "A bool column, or a nullable column of reals, cannot be written to a \
-                     file yet.",
-                ));
-            }
-        };
+    for (s, _, _) in table.columns() {
+        let ty = file_type(s, nodes).ok_or_else(|| {
+            failure::internal(
+                "A bool column, or a nullable column of reals, cannot be written to a file \
+                 yet.",
+            )
+        })?;
         schema.push((s.name, ty));
     }
     let shown = Shown {
