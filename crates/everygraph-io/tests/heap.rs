@@ -230,12 +230,13 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
 }
 
 /// What a build does on `threads` threads: each fills buffers of 16 to 64 KiB that the
-/// ledger holds, with a small block after each that lives on, and frees the buffers;
-/// then the next stage holds as many bytes in one block. The process's anonymous memory
-/// never passes what it was before by more than the ledger's peak and the fixed part of
-/// the reserve: what the ledger gave back, the system has back. The sources of truth
-/// are the kernel's count (`RssAnon`) and the ledger. glibc alone keeps every freed
-/// buffer below the small block after it.
+/// ledger holds, with a small block after each that lives on, and frees three in four
+/// of the buffers, so that the slabs that hold them stay in use; then the next stage
+/// holds as many bytes as were freed in one block. The process's anonymous memory never
+/// passes what it was before by more than the ledger's peak and the fixed part of the
+/// reserve: what the ledger gave back, the system has back. The sources of truth are the
+/// kernel's count (`RssAnon`) and the ledger. glibc alone keeps every freed buffer below
+/// the small block after it.
 #[cfg(target_os = "linux")]
 fn freed_buffers_go_back(threads: usize) {
     const BUFFERS: usize = 800;
@@ -262,8 +263,12 @@ fn freed_buffers_go_back(threads: usize) {
                         .collect();
                     held.wait();
                     freed.wait();
-                    drop(buffers);
-                    pins
+                    let kept: Vec<_> = buffers
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(k, buffer)| (k % 16 < 4).then_some(buffer))
+                        .collect();
+                    (pins, kept)
                 })
             })
             .collect();
@@ -273,7 +278,7 @@ fn freed_buffers_go_back(threads: usize) {
         let pins: Vec<_> = workers.into_iter().map(|w| w.join().unwrap()).collect();
         (filled, pins)
     });
-    let bytes = root.peak();
+    let bytes = root.peak() - root.used();
     let reserved = memory
         .reserve("next stage", MemoryKind::Anonymous, bytes)
         .unwrap();

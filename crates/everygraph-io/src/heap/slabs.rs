@@ -600,6 +600,48 @@ mod tests {
         assert!(state().1 <= KEPT);
         lock().give_back(0);
         assert_eq!(state(), (0, 0), "a slab with no slot in use is unmapped");
+
+        // One slab of a size filled, and a second begun. A slot freed in the first is
+        // the next one given out, before the clean slots of the second. With both
+        // filled, the slot freed again and its pages given back, it is the one free
+        // slot, and it reads as zero though `alloc_zeroed` zeroes only dirty slots.
+        let size = 16 * page;
+        let per_slab = (SLAB - page) / size;
+        let fill = |count| {
+            (0..count)
+                .map(|_| {
+                    let block = alloc(size, false).unwrap();
+                    // SAFETY: the block is `size` bytes, allocated above.
+                    unsafe { block.as_ptr().write_bytes(0xFF, size) };
+                    block
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut full = fill(per_slab + 1);
+        let first = full[0];
+        // SAFETY: allocated above with this size, and not used again.
+        unsafe { free(first, size) };
+        let again = alloc(size, false).unwrap();
+        assert_eq!(again, first, "the dirty slot of the first slab comes first");
+        full.extend(fill(per_slab - 1));
+        // SAFETY: as above.
+        unsafe { free(again, size) };
+        lock().give_back(0);
+        let zeroed = alloc(size, true).unwrap();
+        assert_eq!(zeroed, first);
+        // SAFETY: the block is `size` bytes, initialized as zero.
+        let bytes = unsafe { std::slice::from_raw_parts(zeroed.as_ptr(), size) };
+        let ends = [bytes[0], bytes[size - 1]] == [0; 2];
+        assert!(
+            ends && (cfg!(miri) || bytes.iter().all(|&b| b == 0)),
+            "pages given back read as zero"
+        );
+        for block in full {
+            // SAFETY: allocated above with this size, and not used again.
+            unsafe { free(block, size) };
+        }
+        lock().give_back(0);
+        assert_eq!(state(), (0, 0));
     }
 
     /// The runs of a set of slots are its slots, in order, each run as long as it can

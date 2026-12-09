@@ -306,9 +306,10 @@ mod tests {
     use crate::pages::tests::alone;
 
     /// A block keeps its bytes through every resize, also where its kind changes (the
-    /// system allocator below a page, a slot up to [`LARGE_BLOCK`], a map from there),
-    /// and a block asked zeroed is zero where a freed block left its bytes. The source
-    /// of truth is the bytes written.
+    /// system allocator below a page, a slot up to [`LARGE_BLOCK`], a map from there);
+    /// a block asked zeroed is zero where a freed block left its bytes; and a block is
+    /// aligned as asked, also above a page. The sources of truth are the bytes written
+    /// and the layout.
     #[test]
     fn a_block_keeps_its_bytes_across_the_kinds_and_a_zeroed_one_is_zero() {
         let _alone = alone();
@@ -361,6 +362,19 @@ mod tests {
             assert!(bytes.iter().all(|&b| b == 0), "{size} bytes");
             // SAFETY: allocated above with this layout, and not used again.
             unsafe { Heap.dealloc(zeroed, layout(size)) };
+        }
+
+        // A block aligned to more than a page, of a slot's size, is aligned.
+        for (size, align) in [(2 * page, 4 * page), (page, 2 * page), (5 * page, 8 * page)] {
+            let wide = Layout::from_size_align(size, align).unwrap();
+            // SAFETY: a layout of a size above zero.
+            let block = unsafe { Heap.alloc(wide) };
+            assert!(
+                !block.is_null() && block.addr() % align == 0,
+                "{size} bytes at {align}"
+            );
+            // SAFETY: allocated above with this layout, and not used again.
+            unsafe { Heap.dealloc(block, wide) };
         }
     }
 }
