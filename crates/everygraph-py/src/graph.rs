@@ -446,7 +446,6 @@ impl Shared {
         // own (P-20).
         let mut session = self.sessions.take(py);
         let mut clock = everygraph_io::CallClock::start();
-        let before = everygraph_io::process_peak();
         let parts = kernels::parts(self, op).map_err(|e| e.into_err(py))?;
         let plan = kernels::plan(self, op, &parts, &session, asked).map_err(|e| e.into_err(py))?;
         let info = PyDict::new(py);
@@ -536,21 +535,6 @@ impl Shared {
         )?;
         info.set_item("peak_memory_bytes", peak)?;
         info.set_item("cached", kept)?;
-        // What the process holds beyond its budget, as its system counts it, said and
-        // not printed (`design/preview/friction.md`, F2): only of a peak this call made,
-        // not of one the interpreter or an earlier call left.
-        let file = self.path().and_then(Path::file_name);
-        let note = file
-            .zip(everygraph_io::process_peak())
-            .filter(|(_, after)| before.is_some_and(|before| after.bytes > before.bytes))
-            .and_then(|(file, after)| {
-                let file_pages = || self.opened().resident();
-                let (held, name) = ((peak, root().limit()), file.to_string_lossy());
-                everygraph_host::message::memory_note(after, file_pages, held, &name)
-            });
-        if let Some(note) = note {
-            info.set_item("memory_note", note)?;
-        }
         Ok((Some(table), info))
     }
 }

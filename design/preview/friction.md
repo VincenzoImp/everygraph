@@ -6,6 +6,10 @@ pass of the F1 close met two places where a user trips and where no approved pag
 what the command should do. Each choice draws two or three forms; the recommended one is
 first, marked ★, with its reason.
 
+A later row of `design/DECISIONS.md` narrows F2: the line is said only when the pages of
+the graph file hold the rest, and Python has none. It wins where the two differ;
+`docs/ux-contract.md` § 6.3 is the current reference.
+
 **The figures are invented** to show the shape, on a machine of 16 cores and 61 GB. A
 block marked **Today** is what `dev` prints now, with the same invented figures. Every
 line fits 80 columns.

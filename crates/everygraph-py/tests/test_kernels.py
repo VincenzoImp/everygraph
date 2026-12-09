@@ -950,30 +950,24 @@ def test_a_process_budget_below_the_process_s_own_memory_is_refused(tmp_path):
     assert "EVERYGRAPH_MEMORY=" in text, text
 
 
-def test_a_process_above_its_budget_for_other_memory_has_no_note(tmp_path):
-    """`meta["memory_note"]` says that the rest of the process's peak beyond its budget
-    is pages of the graph file (`design/preview/friction.md` F2), so it is said only when
-    those pages cover it all, and of a peak the call made. A process within its budget
-    has no note; nor has a call whose interpreter alone holds more than a budget of
-    24 MB, nor one after a freed buffer of 200 MB made the peak. Nothing is printed."""
+def test_a_call_in_a_process_above_its_budget_gives_no_memory_note(tmp_path):
+    """The command line says under a result that the rest of the process's peak beyond its
+    budget is pages of the graph file (`docs/ux-contract.md` § 6.3). A call in Python
+    does not: the interpreter's memory is outside its ledger, so the words would be false
+    of it. Here the interpreter alone holds more than a budget of 24 MB."""
     import os
     import subprocess
 
     path = write_edges(tmp_path / "e.csv", [(i, (i * 7 + 1) % 1000) for i in range(1000)])
     g = eg.read(path, out=tmp_path / "e.eg", progress=False)
-    assert "memory_note" not in g.components(progress=False).meta
     script = (
         "import sys, everygraph as eg\n"
-        "g = eg.open(sys.argv[1])\n"
-        "print('memory_note' in g.components(threads=1).meta)\n"
-        "freed = b'x' * 200_000_000\n"
-        "del freed\n"
-        "print('memory_note' in g.pagerank(threads=1).meta)\n"
+        "print('memory_note' in eg.open(sys.argv[1]).components(threads=1).meta)\n"
     )
     env = {**os.environ, "EVERYGRAPH_MEMORY": "24MB"}
     done = subprocess.run([sys.executable, "-c", script, str(g.file)], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    assert done.stdout == "False\nFalse\n", done.stdout
+    assert done.stdout == "False\n", done.stdout
     assert "peaked" not in done.stderr, done.stderr
 
 

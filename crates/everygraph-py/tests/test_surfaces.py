@@ -110,7 +110,7 @@ def net_meta(meta: dict) -> dict:
     the facts of the kernel among them, and the run facts that describe the plan."""
     assert SHARED <= meta.keys(), meta.keys()
     facts = meta.keys() - SHARED - {"plan", "plan_text", "graph", "view", "engine", "seed",
-                                    "precision", "took_seconds", "peak_memory_bytes", "memory_note",
+                                    "precision", "took_seconds", "peak_memory_bytes",
                                     "truncated", "version"}
     meta = {k: meta[k] for k in SHARED | facts}
     meta["run"] = {k: v for k, v in meta["run"].items() if k not in MEASURED}

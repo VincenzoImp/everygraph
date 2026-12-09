@@ -3212,7 +3212,7 @@ Plain sentences with no symbol, each fixed:
 | Dry run | `Dry run: nothing was written.` |
 | A file was up to date | `transfers.eg is up to date with transfers.parquet: opened, not rebuilt.` |
 | A result came from the file | `full result: transfers.eg (cached) · export with --out pagerank.parquet` (dim, under a table on a terminal) |
-| The process peaked above its budget, as the system counts its resident pages, and the pages of the graph file that it holds are no less than the rest | `the process peaked at 9.4 GB resident: the run held 3.9 GB, within its 4.0 GB budget; the rest are pages of lj.eg that the system can drop` (dim, under the result on standard error, without `--json`; in Python `meta["memory_note"]`, not printed). Never where the words would be false: of a graph file held in memory (tmpfs), whose pages the system cannot drop; where the system does not count the pages of the file (outside Linux) |
+| The process peaked above its budget, as the system counts its resident pages, and the pages of the graph file that it holds are no less than the rest | `the process peaked at 9.4 GB resident: the run held 3.9 GB, within its 4.0 GB budget; the rest are pages of lj.eg that the system can drop` (dim, under the result on standard error, without `--json`). Never where the words would be false: of a graph file held in memory (tmpfs), whose pages the system cannot drop; where the system does not count the pages of the file (outside Linux); in Python, where the interpreter's memory is outside the ledger |
 | Serving the map | `Serving on http://127.0.0.1:7461 (this computer only) — opening your browser.` then `Ctrl-C to stop.` (dim) |
 
 ### 6.4 Exit status
