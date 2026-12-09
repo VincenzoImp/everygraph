@@ -26,7 +26,7 @@ use everygraph_core::{ByteSink, ByteSource, ReadError, SEGMENT_ALIGN, WriteError
 
 use crate::claim::{Claim, Use};
 use crate::written::{WRITE_PIECE, Written};
-use crate::{Bounce, FileSource, MmapSource, backend_error, check_bounds, sys};
+use crate::{Bounce, FileSource, backend_error, check_bounds, sys};
 
 /// The two header blocks of a container (`docs/spec/eg-container.md` § 2).
 const HEADER_BLOCKS: u64 = 8192;
@@ -37,7 +37,7 @@ pub(crate) const APPEND_BUFFER: usize = 1 << 20;
 /// A file written front to back through a 1 MiB buffer. It counts what was written, so
 /// that a format writer can record offsets as it goes.
 ///
-/// It refuses a file that a live [`MmapSource`] of this process maps (see there), and
+/// It refuses a file that a live [`MmapSource`](crate::MmapSource) of this process maps (see there), and
 /// the file cannot be mapped until the sink is finished or dropped.
 #[derive(Debug)]
 pub struct AppendSink {
@@ -68,17 +68,6 @@ impl ScratchFile {
     /// The writeback failed.
     pub fn into_file(self) -> io::Result<File> {
         self.0.into_file()
-    }
-
-    /// Maps the file to read it back: it is never written again (the map's invariant,
-    /// [`MmapSource`]). Nothing waits for the drive: what is not on it yet stays counted
-    /// with the map, and is written back when the room beside the ledger asks for it.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be mapped, or a writeback failed.
-    pub fn seal(self) -> io::Result<MmapSource> {
-        MmapSource::sealed(self.0)
     }
 }
 
@@ -181,7 +170,7 @@ impl Write for AppendSink {
 /// goes to the device without a copy.
 /// The rules are the same in both modes, so a caller can switch between them freely.
 ///
-/// Like [`AppendSink`], it refuses a file that a live [`MmapSource`] of this process
+/// Like [`AppendSink`], it refuses a file that a live [`MmapSource`](crate::MmapSource) of this process
 /// maps, and holds the file against mapping until it is finished.
 #[derive(Debug)]
 pub struct BlockWriter {
@@ -333,7 +322,7 @@ impl BlockWriter {
 /// lost. So an in-place compaction holds a `FileSink` on the original until [`persist`]
 /// has returned.
 ///
-/// **Memory maps.** The sink may be open on a file that a live [`MmapSource`] of this
+/// **Memory maps.** The sink may be open on a file that a live [`MmapSource`](crate::MmapSource) of this
 /// process maps, and the file may be mapped while it is: each write or length change
 /// that would reach a mapped range is refused ([`io::ErrorKind::ResourceBusy`]). A container's commit touches only its header
 /// blocks and the bytes from the committed end on, so it goes through beside a map of

@@ -28,16 +28,15 @@
 //! [`WRITE_PIECE`], so the count passes the room by at most one piece per thread that
 //! writes, which the reserve's term for a thread holds (`docs/ux-contract.md` P-21).
 //!
-//! A file keeps its count until its pages are clean or gone with the file. A spill file
-//! that is sealed keeps it with its map
-//! ([`ScratchFile::seal`](crate::ScratchFile::seal)): nothing waits at the seal, and
-//! its pages are written back when the room asks for it, or go with the map when the
-//! file has no name. A file that leaves this crate (`into_file`, a `finish`), or is
-//! dropped under its name, is written back first, because nothing counts its pages
-//! after.
-//! A sealed file keeps its one handle open while it counts. Those handles take at most
-//! a quarter of the process's limit of open files: past that, a seal writes its file
-//! back and closes the handle.
+//! A writeback that fails is kept for its file, whichever thread met it: the file's next
+//! write, settle and sync fail, and every one after. `sync_file_range` reports the error
+//! once for the file's handle, and the sinks have one handle, so a later `fsync` would
+//! not see it, and a sink could be renamed as durable without its lost pages
+//! (`PostgreSQL` treats a failed writeback as lost data for the same reason).
+//!
+//! A file keeps its count until its pages are clean or gone with the file. A file that
+//! leaves this crate (`into_file`, a `finish`), or is dropped under its name, is written
+//! back first, because nothing counts its pages after.
 //!
 //! The root tells its limit when it is made and when it is raised (`raise_to`), and
 //! each change of what its ledger holds, in it or in a budget inside it, as a change;
@@ -55,7 +54,7 @@
 use std::fs::File;
 use std::io;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
-use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicI32, AtomicU64};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
 use everygraph_core::widen;
@@ -76,9 +75,6 @@ static LIMIT: AtomicU64 = AtomicU64::new(u64::MAX);
 /// What the root holds, as it tells it in changes, and the kept blocks: one count, so
 /// that a block that moves between the two is never missed between two reads.
 static HELD: AtomicU64 = AtomicU64::new(0);
-
-/// The sealed files that keep their handle open for their count.
-static SEALED: AtomicUsize = AtomicUsize::new(0);
 
 /// The files that count, for the writer that waits for the largest.
 static FILES: Mutex<Vec<Weak<Pending>>> = Mutex::new(Vec::new());
@@ -161,8 +157,6 @@ impl Pending {
 pub(crate) struct Written {
     /// `None` only once [`into_file`](Self::into_file) took the file out.
     pending: Option<Arc<Pending>>,
-    /// Kept with a map, and counted in `SEALED`.
-    sealed: bool,
     /// A regular file or a block device, on Linux. A pipe, a FIFO, a socket or a
     /// character device has no pages to write back (`sync_file_range` fails with
     /// `ESPIPE`): its writes go through.
@@ -190,7 +184,6 @@ impl Written {
         }
         Self {
             pending: Some(pending),
-            sealed: false,
             counted,
             claim,
         }
@@ -291,27 +284,6 @@ impl Written {
             }
         }
     }
-
-    /// Ends the writes of a file that stays mapped. What it holds stays counted, with the
-    /// handle, and is written back when the room asks for it (`Some`). With nothing to
-    /// count (an unbounded room, or nothing written since the last writeback), or with a
-    /// quarter of the process's limit of open files held by sealed files already, the
-    /// file is settled now and its handle can close (`None`).
-    ///
-    /// # Errors
-    ///
-    /// The writeback failed.
-    pub(crate) fn seal(mut self) -> io::Result<Option<Self>> {
-        if LIMIT.load(Acquire) != u64::MAX && self.pending().bytes.load(Acquire) > 0 {
-            if SEALED.fetch_add(1, AcqRel) < sys::open_file_limit() / 4 {
-                self.sealed = true;
-                return Ok(Some(self));
-            }
-            SEALED.fetch_sub(1, AcqRel);
-        }
-        self.settle()?;
-        Ok(None)
-    }
 }
 
 impl Drop for Written {
@@ -320,9 +292,6 @@ impl Drop for Written {
         let Some(pending) = &self.pending else {
             return;
         };
-        if self.sealed {
-            SEALED.fetch_sub(1, AcqRel);
-        }
         if pending.bytes.load(Acquire) == 0 {
             return;
         }

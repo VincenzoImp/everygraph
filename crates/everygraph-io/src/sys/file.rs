@@ -249,21 +249,6 @@ pub(crate) fn write_back(file: &File, wait: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// The most files the process may hold open: the soft `RLIMIT_NOFILE` on Linux,
-/// unbounded elsewhere.
-pub(crate) fn open_file_limit() -> usize {
-    #[cfg(target_os = "linux")]
-    {
-        rustix::process::getrlimit(rustix::process::Resource::Nofile)
-            .current
-            .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        usize::MAX
-    }
-}
-
 /// Passes an access hint for `range` of `file` on to the kernel's page cache. Advice
 /// only: failures are ignored.
 pub(crate) fn fadvise(file: &File, range: Range<u64>, hint: AccessHint) {
