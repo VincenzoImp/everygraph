@@ -236,7 +236,7 @@ scratch file, and the index of each run is in that file. The pass holds nothing 
 memory for a run.
 
 Evidence (exploratory, the counting allocator of `crates/everygraph-ingest/tests/heap_peak.rs`,
-pull request of #836):
+pull request 877):
 
 - The heap peak of the index's build equals its reservation to the byte: 7,085,803 B on
   short text keys, 22,737,299 B on URL-like keys and 14,153,483 B on 20-byte binary

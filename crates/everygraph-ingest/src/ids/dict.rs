@@ -1055,12 +1055,15 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
 
     /// Checks that ids and keys are a bijection: the key of every id is looked up and
     /// must give that id back, which also proves no two ids share a key
-    /// (`everygraph verify --deep`). Reads every key once, in parallel.
+    /// (`everygraph verify --deep`). Reads every key once, in parallel, each range of ids
+    /// through a buffer of the longest key that it reserves while it checks.
     ///
     /// # Errors
     ///
     /// [`DictionaryError::Corrupt`] for the first id, in id order, whose key does not;
-    /// read errors.
+    /// read errors; [`DictionaryError::Budget`] when the budget does not hold the buffer
+    /// of a range of ids. The error is that of the first range that fails: a refusal for
+    /// memory can come in place of the error of an id of a later range.
     pub fn verify(&self) -> Result<(), DictionaryError>
     where
         S: Sync,

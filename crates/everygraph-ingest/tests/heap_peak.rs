@@ -327,7 +327,7 @@ fn untracked_in_dictionary(
 fn every_reservation_of_a_dictionary_covers_its_heap() {
     let _alone = alone();
     /// The small vectors of the control flow: the runs and workers listed, the invalid
-    /// keys kept as examples (at most 10.6 KiB in these builds, exploratory).
+    /// keys kept as examples.
     const UNRESERVED: u64 = 32 << 10;
     /// The set of integers holds no vector of the control flow, and frees each block
     /// before it gives its bytes back: less than a group of it (8 KiB).

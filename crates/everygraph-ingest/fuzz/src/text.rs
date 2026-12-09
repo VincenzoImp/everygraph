@@ -24,10 +24,14 @@ pub const TARGET: Target = Target {
     // Work: lines read, over both passes. A zstd block of 4 bytes (an RLE block) may
     // decode to 128 KiB, a line per byte (RFC 8878 § 3.1.1.2), and DEFLATE expands less.
     // Heap: at most the reader's tuned buffers whatever the input (`TUNING` in
-    // `text/tuning.rs`: a 32 MiB window, 4 MiB chunks), plus up to 16 × the compressed size
-    // and 64 KiB per frame of 9 bytes or more that it decodes in a parallel group
-    // (`expansion_cap` in `text/decompress.rs`). A frame whose blocks declare more than
-    // a block holds gets no decoder (corpus entry 89775e72…, three such frames).
+    // `text/tuning.rs`: a 32 MiB window, 4 MiB chunks), plus what a parallel group decodes
+    // to, up to 16 × the compressed size and 64 KiB per frame of 9 bytes or more
+    // (`expansion_cap` in `text/decompress.rs`). A frame whose blocks declare more
+    // literals than a block holds gets no decoder (corpus entry 89775e72…, three such
+    // frames). The bound has no term for what the decoder of a frame holds while it runs,
+    // one decoder per thread: up to 1.2 MB for the sequences that a block of a few bytes
+    // declares, whatever the frame decodes to. An input of many such frames stays under
+    // it only while the threads are few.
     work: Linear {
         per_byte: 1 << 16,
         fixed: 1 << 16,

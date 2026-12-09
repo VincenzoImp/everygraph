@@ -22,7 +22,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
-use everygraph_core::Memory;
+use everygraph_core::{Memory, MemorySource, ReadError};
 use everygraph_format::container::Input;
 use everygraph_format::container::Provenance;
 use everygraph_format::verify::{Depth, verify};
@@ -63,8 +63,24 @@ impl Scratch for FaultyScratch<'_> {
     }
 }
 
-/// The job's directory and the partial graph, counted in the same plan.
-struct FaultyStore(Arc<Faults>);
+/// The job's directory and the partial graph, counted in the same plan; or the partial
+/// graph alone.
+struct FaultyStore {
+    faults: Arc<Faults>,
+    partial_only: bool,
+}
+
+impl FaultyStore {
+    /// The count of the file at `path`.
+    fn faults(&self, path: &Path) -> Arc<Faults> {
+        let partial = path.extension().is_some_and(|e| e == "partial");
+        if partial || !self.partial_only {
+            Arc::clone(&self.faults)
+        } else {
+            Faults::new(FaultPlan::NONE)
+        }
+    }
+}
 
 impl Store for FaultyStore {
     type File = Faulty<Unsynced>;
@@ -84,11 +100,11 @@ impl Store for FaultyStore {
     }
 
     fn create(&self, path: &Path) -> io::Result<Self::File> {
-        Ok(Faulty::sharing(Quick.create(path)?, Arc::clone(&self.0)))
+        Ok(Faulty::sharing(Quick.create(path)?, self.faults(path)))
     }
 
     fn open(&self, path: &Path) -> io::Result<Self::Source> {
-        Ok(Faulty::sharing(Disk.open(path)?, Arc::clone(&self.0)))
+        Ok(Faulty::sharing(Disk.open(path)?, self.faults(path)))
     }
 
     fn persist(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -130,6 +146,8 @@ enum Failing {
     Scratch,
     /// The job's scratch, its own files and the partial graph.
     ScratchAndStore,
+    /// The partial graph.
+    Partial,
     /// The input.
     Input,
 }
@@ -151,10 +169,7 @@ fn build(
             Faults::new(FaultPlan::NONE)
         }
     };
-    let input = Faulty::sharing(
-        everygraph_core::MemorySource::new(text.as_bytes()),
-        on(&[Failing::Input]),
-    );
+    let input = Faulty::sharing(MemorySource::new(text.as_bytes()), on(&[Failing::Input]));
     let reader = match TextReader::open(input, &TextOptions::default()) {
         Ok(reader) => reader,
         Err(e) => return (Err(WriteError::Build(e.into())), faults),
@@ -173,7 +188,10 @@ fn build(
         budget_bytes: u64::MAX,
         threads: 2,
     };
-    let store = FaultyStore(on(&[Failing::ScratchAndStore]));
+    let store = FaultyStore {
+        faults: on(&[Failing::ScratchAndStore, Failing::Partial]),
+        partial_only: failing == Failing::Partial,
+    };
     let job = match Job::open_in(store, root, &spec, &Silent) {
         Ok(job) => job,
         Err(e) => return (Err(e.into()), faults),
@@ -352,18 +370,51 @@ fn a_failed_scratch_read_is_a_scratch_error() {
     assert!(reads > 0, "no read of the scratch failed");
 }
 
-/// A read of the input that fails ends the build in the input's error: the input could
-/// not be read or, when the read was short, it changed. It never ends in a scratch
-/// error.
+/// A read of the partial graph that fails, while the build reads back what it wrote,
+/// ends the build in an error of the graph file: the container's, the digest's, or the
+/// system's on the file. It is never a scratch error: the sections of the dictionary that
+/// the check opens are the file's.
 #[test]
-fn a_failed_input_read_is_the_error_of_the_input() {
+fn a_failed_read_of_the_partial_graph_is_an_error_of_the_graph_file() {
     let check = |k, short_read, outcome| match outcome {
-        Err(WriteError::Build(BuildError::Text(TextError::Read(_)) | BuildError::InputChanged)) => {
-        }
+        Err(WriteError::Build(BuildError::Container(_) | BuildError::Digest(_))) => {}
+        Err(WriteError::Io { path, .. }) if path.extension().is_some_and(|e| e == "partial") => {}
+        // A read the container does without: the other of its two headers.
+        Ok(()) => {}
         outcome => panic!("read {k}, short {short_read}: {outcome:?}"),
     };
+    let reads = fail_each_read("ingest-partial-reads", Failing::Partial, check);
+    assert!(reads > 0, "no read of the partial graph failed");
+}
+
+/// A read of the input that fails ends the build in the input's error, never in a
+/// scratch error. A read that fails with `EIO` is an input that could not be read. So is
+/// a short read while the input is opened; a short read of a block of the build is an
+/// input that changed.
+#[test]
+fn a_failed_input_read_is_the_error_of_the_input() {
+    // The reads of the open come first.
+    let opening = {
+        let input = Faulty::new(MemorySource::new(edges().into_bytes()), FaultPlan::NONE);
+        let reader = TextReader::open(input, &TextOptions::default()).expect("an edge list");
+        reader.source().ops()
+    };
+    let check = |k, short_read, outcome| {
+        let unread = |kind| match &outcome {
+            Err(WriteError::Build(BuildError::Text(TextError::Read(ReadError::Backend(e))))) => e
+                .downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == kind),
+            _ => false,
+        };
+        let as_its_fault = match (short_read, k < opening) {
+            (false, _) => unread(io::ErrorKind::Other),
+            (true, true) => unread(io::ErrorKind::UnexpectedEof),
+            (true, false) => matches!(outcome, Err(WriteError::Build(BuildError::InputChanged))),
+        };
+        assert!(as_its_fault, "read {k}, short {short_read}: {outcome:?}");
+    };
     let reads = fail_each_read("ingest-input-reads", Failing::Input, check);
-    assert!(reads > 0, "no read of the input failed");
+    assert!(reads > opening, "no read of a block failed");
 }
 
 /// A build refused at its cut (`docs/ux-contract.md` P-22) ends in a refusal for memory
@@ -397,11 +448,8 @@ fn a_build_refused_at_its_cut_leaves_no_trace() {
     let (clean, _) = build(&text, root, &output, FaultPlan::NONE, Failing::Scratch);
     clean.unwrap();
     let previous = std::fs::read(&output).unwrap();
-    let reader = TextReader::open(
-        everygraph_core::MemorySource::new(text.as_bytes()),
-        &TextOptions::default(),
-    )
-    .unwrap();
+    let reader =
+        TextReader::open(MemorySource::new(text.as_bytes()), &TextOptions::default()).unwrap();
     let options = BuildOptions::new(GraphOptions::default(), NonZeroUsize::new(2).unwrap());
     let spec = Spec {
         operation: "ingest",
