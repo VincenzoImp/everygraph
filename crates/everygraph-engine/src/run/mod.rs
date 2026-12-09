@@ -586,9 +586,7 @@ fn compute<S: ByteSource + Sync>(
     // What the plan builds before the kernel's phase, in the order of the declarations,
     // each from the out-lists and the lists it is built from, for the session to keep. A
     // representation the session does not keep is built in the kernel's phase.
-    let builds = DERIVED
-        .iter()
-        .filter(|d| plan.builds(d.rep) && d.read_on(plan.tier()));
+    let builds = DERIVED.iter().filter(|d| plan.builds(d.rep));
     for (d, kept) in builds.filter_map(|d| Some((d, d.kept?))) {
         next(true);
         session.kept.retain(|k| k.rep != d.rep);
