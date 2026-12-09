@@ -20,6 +20,8 @@ A later row of `DECISIONS.md` wins over this page where the two differ.
 | [6. Other choices](choices.md) | defaults, vocabulary, files, project |
 | [7. The text of `explain`](explain.md) | stages, holders, the regime, the refusal's two budgets — approved 2026-12-05; § 10 approved 2026-12-06; § 10.18, a direct read that the budget asks for: for the owner's eye |
 | [8. Refusals and ways forward](refusals.md) | seven cases the contract does not draw yet: a run past its plan, a read refused after its plan, the ways of `EVERYGRAPH_MEMORY`, two drives, `info`'s identifiers, a way after a long call — for the owner's eye |
+| [9. The map from the command line and Python](map.md) | region names, layers, the smallest group of a summary map, what an export prints, `open` without a map, the embed — for the owner's eye |
+| [10. Viewer states not drawn yet](style/map-states.html) | the focus context for a magnified screen, the map for the keyboard and a screen reader, the states with no map to draw — for the owner's eye |
 
 ---
 

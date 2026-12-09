@@ -138,13 +138,35 @@ issues are not yet refined to F2's level starts with a planning lane (Fable; doc
 and plan only, no crate), beside the other milestones' lanes: it refines the milestone's
 issues (decisions, acceptance criteria, crates, lanes, previews for the owner), writes
 its lanes' findings issues, removes the `later` label from the issues it makes ready,
-and writes their lanes here. Its implementation lanes start after it.
+and writes their lanes here. Its implementation lanes start after it. F4's are written
+in full below; F3's follow its planning.
 
 | Lane | Model | Crates and locks | Blocks, in order |
 |---|---|---|---|
-| F3 and F4 planning | Fable | none | The issues of F3 and F4, refined; then the lanes below, written in full |
-| Map (F4) | Opus high, tier 2 review | `everygraph-map`, `tools/egmap.py` | 1. `f4-03-egmap-code-to-spec`. 2. `m5-01-layout`, after `m4-07` |
-| Community (F3, which F4 needs) | Opus high | `everygraph-community` | `m4-07-map-hierarchy` with `m4-16-community-summary-stats`, its lab arm in the queue first |
+| F3 planning | Fable | none | The issues of F3, refined; then F3's lanes, written in full here |
+| Map (F4) | Opus high, tier 2 review; Fable reviews the freeze | `everygraph-map`, `tools/egmap.py`, `tools/check_egmap_readers.py`, `docs/spec/egmap.md`; `eg-format` by the path `docs/spec/eg-layout.md` in block 2; `oracle/` by path in block 5 | 1. `f4-03-egmap-code-to-spec`. 2. `m5-01-layout`, after `m4-07`, its lab arms in the queue first. 3. `m5-03-tile-builder` with `m5-04-search-index`, the lab variant (r4 X1) in the queue first. 4. `f4-01-egmap-freeze`, after `f2-26`, `f3-04`, `m5-17` and the Viewer's block 1. 5. `m5-15-summary-export` with the export of `m5-09-static-export` |
+| Viewer (F4) | Opus high; tier 2 review of the reader, the coordinator's read of the rest | `viewer/`, a TypeScript package and no crate; `design/system/` by path | 1. `m5-05-viewer-core`, after `f4-03` (its fixtures). 2. `m5-07-edge-strategy` with the structure layer of `m5-16-nonvisual-navigation` and the probes of `m5-11-perf-accessibility`. 3. `m5-06-viewer-ux`, after `m5-04`. 4. `m5-12-honest-map` with the rest of `m5-16`, after `f4-01`. 5. The page, the embed and the recipes of `m5-09` with the rest of `m5-11` |
+| Community (F3, which F4 needs) | Opus high, tier 2 review | `everygraph-community`, when F2's Kernels lane does not hold it; `eg-format` by the path `docs/spec/eg-communities.md` | 1. `m4-07-map-hierarchy` with `m4-16-community-summary-stats`, the lj layout comparison in the queue first. Then F3's blocks: `f4-01` waits for `f3-04-level-strength`, and `m5-17` for `m4-17-friendster-hierarchy` |
+| Entry points (F4) | Opus high | `everygraph-cli` with `cli-run` and `cli-output`, `everygraph-py`, `everygraph-host`, the registry line under `engine-run`; when F2's Exposure and Command line lanes do not hold them | `f4-04-map-entry-points`, after `m5-09` |
+
+- **What F4 shares with F2.** Nothing but the wait of `f4-01` for `f2-26-architecture-review`
+  and the Entry points lane's crates. The Map and Viewer lanes read the engine's crates
+  and change none: the layout and the tile builder are registry entries in
+  `everygraph-map`, wired to the engine only by `f4-04`. The Viewer lane compiles no
+  Rust, so it runs beside F2's four builders; the Map lane takes a builder slot when one
+  is free, before F2's later lanes, since the map is the longest chain.
+- **The viewer does not wait for the tiles.** It is built on the fixture maps that
+  `f4-03` writes; only its sessions and measurements on built maps (`m5-06`, `m5-11`)
+  wait for `m5-03`.
+- **Experiments** run in the long-run queue and change code only through the lane that
+  owns it: `m5-17-coordinate-precision` (after `m4-17`), the layout's arms and the tile
+  builder's lab variant.
+- **Previews.** What a user sees or types and no approved page draws is in
+  `design/preview/map.md` and `design/preview/style/map-states.html`; a box that waits
+  for one of their choices is not built before its row of `design/DECISIONS.md`.
+- **Findings** of each lane go to its findings issue (`f4-70-map-findings`,
+  `f4-71-viewer-findings`, `f4-72-entry-points-findings`) and into the lane's next block.
+  F4 ends with `f4-99-close`.
 
 ## Critical path to 0.1
 
@@ -164,7 +186,9 @@ Beside it, and needed before the release:
 - the pre-release: `f2-39-one-declaration-per-operation` ─► `f2-07-expose-kernels` ─►
   `f2-98-pre-release` ─► `m2-36-format-freeze` (`.eg`), with the ingest lane's
   `f2-41-dictionary-leftovers` ─► `m2-06-parquet-reader` ─► `f2-06-ingest-product`;
-- the map: `f4-03-egmap-code-to-spec` ─► `m5-01-layout` ─► `m5-03-tile-builder`;
+- the map: `f4-03-egmap-code-to-spec` ─► `m5-01-layout` ─► `m5-03-tile-builder` ─►
+  `m5-04-search-index`, and the viewer on `f4-03`'s fixtures: `m5-05-viewer-core` ─►
+  `m5-06-viewer-ux` ─► `m5-12-honest-map`;
 - communities: `f1-13-ledger-reclaim` ─► `f2-01-read-mode-residency` ─► `m4-04-ooc-leiden`,
   and `f2-07-expose-kernels` ─► `m6-10-communities-python` ─► `f3-99-close`;
 - the command line and the docs: `f4-04-map-entry-points` ─► `m8-12-cli-rest` ─►
@@ -197,8 +221,8 @@ GitHub runners; the owner's laptop and rented servers are optional (REPORT § 8.
 3. **Frontier kernels out of core.** Active-list reads chosen per level by bytes come
    from papers (FlashGraph, Graphene, GridGraph), not from a production engine. Without
    them, BFS, SSSP and k-core are refused on high-diameter graphs that do not fit.
-4. **The map is the longest chain.** It starts as soon as the map hierarchy and the read
-   modes exist.
+4. **The map is the longest chain.** Its format work and its viewer start now, beside
+   F2; the layout starts as soon as the map hierarchy has its hard child bound.
 5. **Generality.** Almost every ratio so far comes from four social graphs and one host.
    The validation matrix, with web, road, bipartite, citation and synthetic graphs and
    the GitHub runners, is the answer.
