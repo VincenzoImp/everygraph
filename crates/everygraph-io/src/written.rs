@@ -452,6 +452,7 @@ mod tests {
     /// reused or given back.
     #[test]
     fn a_kept_block_leaves_what_is_held_when_it_is_reused() {
+        let _alone = crate::pages::tests::alone();
         let beside = || HELD.load(Acquire).wrapping_sub(crate::pages::kept_blocks());
         let before = beside();
         for _ in 0..2 {
