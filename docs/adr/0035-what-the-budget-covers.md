@@ -256,9 +256,9 @@ Not measured:
   leaves (about 1 MB of a file of 4 GiB in one run, PR 846).
 - The page cache's index of the files a build reads and writes, and the page tables
   of the dictionary it maps: neither has a term yet. Under a hard limit the kernel
-  dropped most of the index: the build of com-friendster held 3.75 MB of reclaimable
-  slab at 86.8 MB once it had written the plain copy of its input (the same run of
-  the pull request; 3.74 MB at the kill in the long-run queue's
+  dropped most of the index: the build of com-friendster held at most 3.75 MB of
+  reclaimable slab at 86.8 MB while it wrote and read the plain copy of its input (the
+  same run of the pull request; 3.74 MB at the kill in the long-run queue's
   `20261209T160814-validation`).
 - A scan on the map where the device's read-ahead is above 128 KiB, or on more than 16
   threads; a kernel that reads lists at random other than k-core.
