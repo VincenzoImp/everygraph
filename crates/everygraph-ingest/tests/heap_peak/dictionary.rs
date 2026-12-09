@@ -176,8 +176,8 @@ fn the_heap_stays_within_the_budget_at_large_sizes() {
 }
 
 /// Keys of 1 to 65,537 bytes, slices of one random text made before the measurement,
-/// so that the source allocates nothing: the longest is one byte above
-/// [`MAX_KEY_BYTES`], an invalid row.
+/// so that the source allocates nothing: one of [`MAX_KEY_BYTES`], and the longest one
+/// byte above it, an invalid row.
 struct Long {
     text: Vec<u8>,
     n: u64,
@@ -207,9 +207,13 @@ impl KeySource for Long {
         let start = widen(chunk) * 64;
         let longest = widen(MAX_KEY_BYTES + 1);
         for j in start..(start + 64).min(self.n + self.n / 2) {
-            let i = splitmix(j) % self.n;
+            let i = if j == 0 { 0 } else { splitmix(j) % self.n };
             let at = usize::try_from(splitmix(2 * i) % longest).unwrap();
-            let len = usize::try_from(1 + splitmix(2 * i + 1) % longest).unwrap();
+            // Key 0, in the first row, is of the longest length allowed.
+            let len = match i {
+                0 => MAX_KEY_BYTES,
+                _ => usize::try_from(1 + splitmix(2 * i + 1) % longest).unwrap(),
+            };
             f(j, Key::Bytes(&self.text[at..at + len]))?;
         }
         Ok(())
@@ -353,8 +357,9 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
 
 /// Opening a dictionary holds its part table inside its ledger: a dictionary of 2^16
 /// parts, the most a header allows, is opened with at most 8 KiB beyond the ledger,
-/// while its table of 2 MiB is read. Its sections are those of a built dictionary of one
-/// part, followed by 65,535 empty parts.
+/// while its table of 2 MiB is read, and keeps reserved no more than an eighth above
+/// what it keeps. Its sections are those of a built dictionary of one part, followed by
+/// 65,535 empty parts.
 #[test]
 fn opening_a_dictionary_holds_its_part_table_inside_its_ledger() {
     let _alone = alone();
@@ -405,15 +410,22 @@ fn opening_a_dictionary_holds_its_part_table_inside_its_ledger() {
     scope(|| {
         let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
         let memory = Memory::from(ledger.clone());
-        counting::start();
+        let start = counting::start();
         let opened = Dictionary::open(memory.accountant(), |name| {
             sections.get(name).map(|b| MemorySource::new(b.as_slice()))
         });
         let phases = counting::untracked_by_phase();
-        assert_eq!(opened.unwrap().len(), n);
+        let opened = opened.unwrap();
+        assert_eq!(opened.len(), n);
         assert!(
             phases.iter().all(|p| p.1 <= 8 << 10),
             "beyond the ledger {phases:?}"
+        );
+        let (kept, reserved) = (counting::live() - start, ledger.budget().used());
+        let kept = u64::try_from(kept).unwrap();
+        assert!(
+            reserved <= kept + kept / 8,
+            "{reserved} B reserved to keep {kept}"
         );
     });
 }

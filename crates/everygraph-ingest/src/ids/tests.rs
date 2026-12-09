@@ -703,6 +703,7 @@ fn a_failed_read_is_of_the_scratch_or_of_a_section() {
             matches!(built, Err(DictionaryError::ScratchRead(_))),
             "read {reads} of the scratch: {built:?}"
         );
+        assert!(caused_by::<ReadError>(&built.unwrap_err()));
         reads += 1;
     }
     assert!(reads > 0, "no read of the scratch failed");
@@ -728,9 +729,16 @@ fn a_failed_read_is_of_the_scratch_or_of_a_section() {
             matches!(looked, Err(DictionaryError::Read(_))),
             "read {reads} of a section: {looked:?}"
         );
+        assert!(caused_by::<ReadError>(&looked.unwrap_err()));
         reads += 1;
     }
     assert!(reads > 0, "no read of a section failed");
+}
+
+/// Whether the cause of `error` ([`std::error::Error::source`]) is an `E`: what a caller
+/// that walks the chain names.
+fn caused_by<E: std::error::Error + 'static>(error: &DictionaryError) -> bool {
+    std::error::Error::source(error).is_some_and(<dyn std::error::Error>::is::<E>)
 }
 
 #[test]
@@ -745,6 +753,7 @@ fn a_budget_that_cannot_hold_the_work_is_refused() {
     let err =
         build_dictionary(&source, &BuildOptions::default(), &budget, &MemoryScratch).unwrap_err();
     assert!(matches!(err, DictionaryError::Budget(_)), "{err}");
+    assert!(caused_by::<InsufficientBudget>(&err));
     assert_eq!(budget.available(), budget.limit());
 }
 

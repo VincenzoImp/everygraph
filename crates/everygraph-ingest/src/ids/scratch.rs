@@ -575,8 +575,11 @@ fn place(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+
     use super::*;
-    use everygraph_core::Budget;
+    use everygraph_core::{Budget, InsufficientBudget};
 
     fn scatter_and_read(
         n: u32,
@@ -712,5 +715,67 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, DictionaryError::Budget(_)));
         assert_eq!(budget.peak(), 100 + lists);
+        let lists_of_one = Budget::new(widen(round_entry::<()>()) - 1);
+        let err = in_rounds(
+            &lists_of_one,
+            "t",
+            1,
+            |_| 0,
+            |_, g| Ok(((), g)),
+            |_, ()| Ok(()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, DictionaryError::Budget(_)), "{err}");
+    }
+
+    /// The tasks of each round of `in_rounds` over `tasks` tasks, each of `cost` bytes, in
+    /// `budget`, where task 1 is refused memory the first time it runs, and the bytes
+    /// held in `budget` while the first round runs.
+    fn rounds(budget: &Budget, tasks: usize, cost: u64, refuse_once: bool) -> (Vec<usize>, u64) {
+        let refused = AtomicBool::new(!refuse_once);
+        let first_round = AtomicU64::new(0);
+        let (mut sizes, ran) = (Vec::new(), AtomicUsize::new(0));
+        in_rounds(
+            budget,
+            "t",
+            tasks,
+            |_| cost,
+            |t, g| {
+                let _ = first_round.compare_exchange(0, budget.used(), Relaxed, Relaxed);
+                ran.fetch_add(1, Relaxed);
+                if t == 1 && !refused.swap(true, Relaxed) {
+                    return Err(InsufficientBudget::new("t", 1, 0).into());
+                }
+                Ok(((), g))
+            },
+            |_, ()| {
+                let ran = ran.swap(0, Relaxed);
+                if ran > 0 {
+                    sizes.push(ran);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        (sizes, first_round.into_inner())
+    }
+
+    /// A round whose lists do not fit for every task left halves them until they do,
+    /// takes the tasks whose grants fit, and keeps the lists of those it took; a round
+    /// in which a task is refused memory is followed by one of half as many tasks, and a
+    /// round that completes by one of twice as many.
+    #[test]
+    fn rounds_halve_on_refusals_and_double_on_success() {
+        let entry = widen(round_entry::<()>());
+        let per_grant = widen(size_of::<Mutex<Option<Reservation<'static>>>>());
+        let cost = entry / 2;
+        // Lists of four tasks and the grants of two; not the lists of eight.
+        let budget = Budget::new(4 * entry + 2 * cost);
+        let (sizes, held) = rounds(&budget, 8, cost, false);
+        assert_eq!(sizes, [2, 3, 3]);
+        assert_eq!(held, 4 * per_grant + 2 * (entry - per_grant) + 2 * cost);
+        // Task 1 refused in the first round, of six: then three, then the last two.
+        let (sizes, _) = rounds(&Budget::new(1 << 30), 6, 1, true);
+        assert_eq!(sizes, [6, 3, 2]);
     }
 }

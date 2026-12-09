@@ -454,6 +454,15 @@ mod tests {
         }
         assert!(inserted > 1000 && inserted < 100_000, "{inserted}");
         assert!(r.reserved() <= 200_000);
+        // A key the full table holds is found there, not refused.
+        let key = 1_u64.to_le_bytes();
+        assert_eq!(
+            t.insert(KeyHash::of(&key, 0), 0, &key, Some(&mut r))
+                .unwrap(),
+            Inserted::Done
+        );
+        assert_eq!(t.len(), inserted);
+        assert_eq!(t.entries()[1].pos, 0);
         r.reset();
         assert_eq!(r.reserved(), 1000);
         t.clear();
