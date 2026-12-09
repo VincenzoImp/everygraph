@@ -49,7 +49,7 @@ struct FaultyScratch<'a> {
 }
 
 impl Scratch for FaultyScratch<'_> {
-    type Source = Faulty<ReadBack>;
+    type Source = Faulty<FileSource>;
     type Writer = FaultyWriter<ScratchFile>;
 
     fn create(&self, purpose: &'static str) -> io::Result<Self::Writer> {
@@ -59,11 +59,6 @@ impl Scratch for FaultyScratch<'_> {
 
     fn seal(&self, writer: Self::Writer) -> io::Result<Self::Source> {
         let source = self.inner.seal(writer.into_inner())?;
-        Ok(Faulty::sharing(source, Arc::clone(&self.faults)))
-    }
-
-    fn seal_lookups(&self, writer: Self::Writer) -> io::Result<Self::Source> {
-        let source = self.inner.seal_lookups(writer.into_inner())?;
         Ok(Faulty::sharing(source, Arc::clone(&self.faults)))
     }
 }

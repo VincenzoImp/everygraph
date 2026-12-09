@@ -153,10 +153,9 @@ fn untracked_heap_does_not_grow_with_the_graph() {
 /// The dictionary looks at the first 4,096 identifiers to choose their kind. Below that
 /// many, a copy of them would grow with the graph before any reservation: the slope test
 /// fails on a graph with fewer identifiers at each of its sizes. The sizes stay below
-/// 2^11 identifiers, where the pass that collects the distinct text identifiers holds
-/// about 1 kB more at these budgets (2,524 bytes against 1,472): one step between two
-/// sizes is no slope, and [`untracked_heap_does_not_grow_with_the_graph`] checks the
-/// larger sizes for one.
+/// 2^11 identifiers, where the pass that collects the distinct text identifiers holds a
+/// step more at these budgets: one step between two sizes is no slope, and
+/// [`untracked_heap_does_not_grow_with_the_graph`] checks the larger sizes for one.
 #[test]
 fn the_dictionary_holds_no_untracked_heap_while_it_chooses_the_kind() {
     alone(|| {

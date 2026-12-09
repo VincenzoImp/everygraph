@@ -42,7 +42,7 @@ use hash::{Appender, graph_hash};
 use manifest::{report_json, report_of, usable};
 use serde_json::{Map, Value, json};
 pub use stale::{StaleScratch, others};
-pub use store::{Disk, Store};
+pub use store::{Disk, ReadBack, Store};
 use xxhash_rust::xxh3::Xxh3;
 
 use super::{JobScratch, WriteError, io_error};

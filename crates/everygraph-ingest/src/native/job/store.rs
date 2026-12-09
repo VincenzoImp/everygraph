@@ -4,12 +4,11 @@
 
 use std::fs::File;
 use std::io::{self, Write as _};
+use std::ops::Range;
 use std::path::Path;
 
-use everygraph_core::{ByteSink, ByteSource};
+use everygraph_core::{AccessHint, ByteSink, ByteSource, ReadError};
 use everygraph_io::{FileSink, FileSource, MmapSource};
-
-use crate::native::ReadBack;
 
 /// The file operations of a job's directory: [`Disk`], or in a test a store that fails
 /// or that models what a crash keeps.
@@ -48,7 +47,7 @@ pub trait Store: Sync {
     /// The file cannot be made.
     fn create(&self, path: &Path) -> io::Result<Self::File>;
 
-    /// Opens `path` to read it front to back.
+    /// Opens `path` to read it in order.
     ///
     /// # Errors
     ///
@@ -209,5 +208,49 @@ fn still_named(file: &File, path: &Path) -> io::Result<bool> {
     {
         let _ = (file, path);
         Ok(true)
+    }
+}
+
+/// A kept file of a job read back by [`Disk`]. A file read in order is read by positional
+/// reads, which hold no page table. A kept section of the identifier dictionary, whose
+/// records a build looks up in any order, is mapped, so that a lookup is not a system
+/// call; the page tables of a map stay until it is dropped, 1/511 of the bytes read
+/// through it (`everygraph_core::reserve`).
+#[derive(Debug)]
+pub enum ReadBack {
+    /// Positional reads through the page cache.
+    Stream(FileSource),
+    /// The whole file, mapped.
+    Mapped(MmapSource),
+}
+
+impl ReadBack {
+    fn source(&self) -> &dyn ByteSource {
+        match self {
+            Self::Stream(file) => file,
+            Self::Mapped(map) => map,
+        }
+    }
+}
+
+impl ByteSource for ReadBack {
+    fn len(&self) -> u64 {
+        self.source().len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.source().read_at(offset, buf)
+    }
+
+    fn as_slice(&self) -> Option<&[u8]> {
+        self.source().as_slice()
+    }
+
+    fn slice(&self, range: Range<u64>) -> Option<&[u8]> {
+        self.source().slice(range)
+    }
+
+    fn advise(&self, range: Range<u64>, hint: AccessHint) {
+        self.source().advise(range, hint);
     }
 }

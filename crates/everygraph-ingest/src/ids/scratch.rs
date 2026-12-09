@@ -40,22 +40,14 @@ pub trait Scratch: Sync {
     /// The storage could not be created.
     fn create(&self, purpose: &'static str) -> io::Result<Self::Writer>;
 
-    /// Ends `writer` and returns its bytes as a source that is read front to back.
+    /// Ends `writer` and returns its bytes as a source. A build reads it in order or by
+    /// spans, but for the sections of the finished dictionary, whose records the build
+    /// looks up in any order unless a job keeps a copy of them (`native::Job::keys`).
     ///
     /// # Errors
     ///
     /// The bytes could not be flushed or reopened.
     fn seal(&self, writer: Self::Writer) -> io::Result<Self::Source>;
-
-    /// Ends `writer` and returns its bytes as a source whose records are looked up in any
-    /// order: a section of the finished dictionary.
-    ///
-    /// # Errors
-    ///
-    /// As [`seal`](Self::seal).
-    fn seal_lookups(&self, writer: Self::Writer) -> io::Result<Self::Source> {
-        self.seal(writer)
-    }
 }
 
 /// A [`Scratch`] that keeps every writer in memory.
@@ -110,22 +102,11 @@ impl<W: Write> Spill<W> {
     }
 
     pub(crate) fn seal<Sc: Scratch<Writer = W>>(self, scratch: &Sc) -> io::Result<Sc::Source> {
-        scratch.seal(self.into_writer()?)
-    }
-
-    /// [`seal`](Self::seal), for a section of the finished dictionary
-    /// ([`Scratch::seal_lookups`]).
-    pub(crate) fn seal_lookups<Sc: Scratch<Writer = W>>(
-        self,
-        scratch: &Sc,
-    ) -> io::Result<Sc::Source> {
-        scratch.seal_lookups(self.into_writer()?)
-    }
-
-    fn into_writer(self) -> io::Result<W> {
-        self.inner
+        let inner = self
+            .inner
             .into_inner()
-            .map_err(io::IntoInnerError::into_error)
+            .map_err(io::IntoInnerError::into_error)?;
+        scratch.seal(inner)
     }
 }
 

@@ -333,7 +333,7 @@ impl<'a, W: std::io::Write + Send> SectionWriters<'a, W> {
         let mut sections: [Option<Sc::Source>; 14] = Default::default();
         let mut put = |sec: Sec, spill: Option<Spill<W>>| -> Result<(), DictionaryError> {
             if let Some(s) = spill {
-                sections[sec as usize] = Some(s.seal_lookups(scratch)?);
+                sections[sec as usize] = Some(s.seal(scratch)?);
             }
             Ok(())
         };
@@ -1213,7 +1213,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         let copy = |src: &S| -> Result<Sc::Source, DictionaryError> {
             let mut s = Spill::new(scratch, "id dictionary section")?;
             for_each_record_chunk(src, 1, READ_PIECE, accountant, |_, b| Ok(s.write(b)?))?;
-            Ok(s.seal_lookups(scratch)?)
+            Ok(s.seal(scratch)?)
         };
         // Old id -> u32 value, scattered to new ids: graph positions, ranks, slots.
         let scatter_u32 = |value_of: &dyn Fn(u64, &[u8]) -> u32,
@@ -1240,7 +1240,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
             }
             let mut out = Spill::new(scratch, "id dictionary section")?;
             scatter.finish(scratch, accountant, &mut out, None)?;
-            Ok(out.seal_lookups(scratch)?)
+            Ok(out.seal(scratch)?)
         };
         let identity = |old: u64, _: &[u8]| u32::try_from(old).expect("ids below 2^32");
         let stored = |_: u64, raw: &[u8]| u32_at(raw, 0);
@@ -1256,7 +1256,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                 }
                 Ok(s.write(&mapped)?)
             })?;
-            Ok(s.seal_lookups(scratch)?)
+            Ok(s.seal(scratch)?)
         };
         let put = |sections: &mut [Option<Sc::Source>; 14], sec: Sec, s: Sc::Source| {
             sections[sec as usize] = Some(s);
@@ -1272,7 +1272,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                     None => {
                         let mut s = Spill::new(scratch, "id dictionary section")?;
                         s.write_le(permutation, u32::to_le_bytes)?;
-                        s.seal_lookups(scratch)?
+                        s.seal(scratch)?
                     }
                 };
                 put(&mut sections, Sec::RankToId, rank_to_id);
@@ -1329,13 +1329,9 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                             &mut keys,
                             width.is_none().then_some(&mut offsets),
                         )?;
-                        put(&mut sections, Sec::Keys, keys.seal_lookups(scratch)?);
+                        put(&mut sections, Sec::Keys, keys.seal(scratch)?);
                         if width.is_none() {
-                            put(
-                                &mut sections,
-                                Sec::KeyOffsets,
-                                offsets.seal_lookups(scratch)?,
-                            );
+                            put(&mut sections, Sec::KeyOffsets, offsets.seal(scratch)?);
                         }
                     }
                     Layout::SlotOrdered => {
@@ -1389,7 +1385,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
                                 put(&mut sections, Sec::RecordOffsets, copy(offsets)?);
                             }
                         }
-                        put(&mut sections, Sec::Records, s.seal_lookups(scratch)?);
+                        put(&mut sections, Sec::Records, s.seal(scratch)?);
                     }
                 }
                 Reservation::new(accountant, HASH_FUNCTION, self.resident_bytes())?
@@ -1397,7 +1393,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
         };
         let mut hs = Spill::new(scratch, "id dictionary section")?;
         hs.write(&header.encode())?;
-        put(&mut sections, Sec::Header, hs.seal_lookups(scratch)?);
+        put(&mut sections, Sec::Header, hs.seal(scratch)?);
         Dictionary::assemble(
             header,
             self.mphf.clone(),
