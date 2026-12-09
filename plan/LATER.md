@@ -25,3 +25,4 @@ wave, and moves each line it takes into an issue.
 - `components::WccOptions::sample` is used by no product path and by no memory test since PR #938, only by kernel tests: delete it, or give it a caller
 - The read-mode determinism corpus has unit weights, so `weight=edges` hashes equal `pairs` on all 12 graphs; wide weights only in the large-graph suite (the review of PR #938)
 - `tools/gate.sh merge` runs the whole workspace's tests on a batch that changes only documents and the plan (PR #939, 2026-12-09: 1,421 tests for 42 plan and preview files); the plan and document checks alone would decide it
+- No test runs a stream on more than one thread at its named budget and checks the ledger: counting `readers` as 1 is caught only by goldens and default-budget tests (the review of PR #948)
