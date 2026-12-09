@@ -175,9 +175,9 @@ fn refuse_cachestat(errno: u16) {
         len: u16::try_from(program.len()).unwrap(),
         filter: program.as_mut_ptr(),
     };
-    let one: libc::c_ulong = 1;
+    let (one, zero): (libc::c_ulong, libc::c_ulong) = (1, 0);
     // SAFETY: `prctl(PR_SET_NO_NEW_PRIVS)` takes integers and touches no memory of ours.
-    let status = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, 0_u64, 0_u64, 0_u64) };
+    let status = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, zero, zero, zero) };
     assert_eq!(status, 0, "{}", io::Error::last_os_error());
     let mode = libc::c_ulong::from(libc::SECCOMP_MODE_FILTER);
     // SAFETY: `prctl(PR_SET_SECCOMP)` reads the live `filter` and the live array of
