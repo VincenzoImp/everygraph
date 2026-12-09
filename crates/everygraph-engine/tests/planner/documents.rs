@@ -489,3 +489,207 @@ fn the_plan_document_follows_the_representations_the_tier_and_the_holders() {
     assert!(matches!(way.change, planner::Change::Instead(set) if !set.is_empty()));
     assert!(doc.to_string().contains(r#""weight":"pairs""#), "{doc}");
 }
+
+/// A plan document says where each choice came from and what the call gave: the
+/// parameters set away from their defaults, the origin of the threads, and a forced
+/// regime as its reason; a regime chosen because the edges are more than the budget says
+/// so with no figure; a mapped run keeps no edges in the budget; a run on the projection
+/// reads the lists its file holds, and one whose holder has no bound and no checkpoint
+/// runs. A plan on a raw copy builds no in-lists nor projection, and each worker holds
+/// the readers its entry declares. A result is written beside a graph file only when its operation's
+/// results are kept, and a run on a raw copy it decodes first reads the edges once, in
+/// order, and its kernel reads none.
+#[test]
+fn the_plan_document_says_where_each_choice_came_from() {
+    let s = path(300);
+    let doc = |op: &Call, budget: u64, r: Request| {
+        let plan = planner::plan(
+            op,
+            &s.graph(),
+            &machine(),
+            &Request {
+                memory: Some((budget, Origin::Argument)),
+                ..r
+            },
+        )
+        .unwrap();
+        let doc = json(&plan.to_json());
+        check_schema("plan:1", &doc);
+        (plan, doc)
+    };
+    let asked = |force: Force| Request {
+        threads: Some((threads(2), Origin::Environment)),
+        force,
+        ..Request::default()
+    };
+    let mapped = Force {
+        regime: Some(Regime::Mapped),
+        ..Force::default()
+    };
+    let (searched, d) = doc(&search(5, None, "in"), PLENTY, asked(mapped));
+    assert_eq!(d["given"], serde_json::json!(["source", "direction"]));
+    assert_eq!(d["budget"]["threads_from"], "environment");
+    assert_eq!(
+        d["regime"]["because"],
+        serde_json::json!({"code": "forced"})
+    );
+    // A search's result is not kept: nothing is written.
+    assert!(!searched.stored());
+    assert_eq!(
+        d["output"],
+        serde_json::json!({"path": null, "kind": "none"})
+    );
+    assert!(
+        d["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["where"] != "disk")
+    );
+    let (ranked, d) = doc(&pagerank("full"), PLENTY, Request::default());
+    assert_eq!(d["given"], serde_json::json!([]));
+    assert_eq!(d["budget"]["threads_from"], "default");
+    assert!(ranked.stored());
+    assert_eq!(d["output"]["kind"], "result");
+    assert_eq!(
+        d["steps"].as_array().unwrap().last().unwrap()["where"],
+        "disk"
+    );
+    // A mapped run's edges are resident only in the budget, not in a page cache the plan
+    // counts on, even with no room beside its plan.
+    let figure = Machine {
+        memory: Some(SystemMemory::new(1 << 40, 1 << 40, None, None)),
+        ..machine()
+    };
+    let at = |budget| {
+        let plan = planner::plan(
+            &pagerank("full"),
+            &s.graph(),
+            &figure,
+            &request(budget, mapped),
+        );
+        plan.unwrap()
+    };
+    let tight = at(at(PLENTY).peak_bytes());
+    assert!(tight.fits() && tight.regime() == Regime::Mapped);
+    assert_eq!(json(&tight.to_json())["regime"]["resident"], "budget");
+    // Refused, the edges are more than the budget.
+    let (refused, d) = doc(&pagerank("full"), 100, Request::default());
+    assert!(!refused.fits() && refused.regime() != Regime::InMemory);
+    assert_eq!(d["regime"]["because"], serde_json::json!({"code": "ratio"}));
+
+    // The raw copy is decoded in one pass in order; the kernel then reads no edges.
+    let raw = Force {
+        tier: Some(Tier::Raw),
+        ..Force::default()
+    };
+    let (copied, d) = doc(&pagerank("full"), PLENTY, asked(raw));
+    assert!(copied.builds_raw());
+    let phases = d["phases"].as_array().unwrap();
+    assert_eq!(phases.len(), 2);
+    assert_eq!(phases[0]["advice"], "sequential");
+    let data = s.graph().data_bytes;
+    let exact =
+        |value| serde_json::json!({"value": value, "low": value, "high": value, "basis": "exact"});
+    assert_eq!(phases[0]["bytes_read"], exact(data));
+    assert_eq!(phases[1]["bytes_read"], exact(0));
+    // A run on the projection reads the out-lists of the file, and its in-lists where
+    // it holds them.
+    let held = directed(300, 900, 7);
+    let file =
+        |s: &Stored| s.out.index.data_bytes() + s.inn.as_ref().map_or(0, |i| i.index.data_bytes());
+    let mut bare = directed(300, 900, 7);
+    bare.inn = None;
+    for s in [&held, &bare] {
+        let plan = planner::plan(
+            &kcore(),
+            &s.graph(),
+            &machine(),
+            &request(PLENTY, Force::default()),
+        );
+        let plan = plan.unwrap();
+        assert!(plan.projection().is_some());
+        assert_eq!(json(&plan.to_json())["regime"]["working_bytes"], file(s));
+    }
+    // A holder of no bound with no checkpoint to count it at: the plan runs, and its
+    // peak is what it counts.
+    let plan = planner::plan(
+        &strong(),
+        &held.graph(),
+        &machine(),
+        &request(PLENTY, Force::default()),
+    );
+    let plan = plan.unwrap();
+    assert!(plan.unbounded().is_some() && plan.call().entry().checkpoint.is_none());
+    assert_eq!(plan.band(), planner::Band::Run);
+    let peak = &json(&plan.to_json())["estimate"]["peak_memory_bytes"];
+    assert_eq!(peak["value"], plan.peak_bytes());
+    // A raw copy reads neither the in-lists nor the projection: a plan on it, refused,
+    // names no step that builds them.
+    for s in [&held, &bare] {
+        for op in [kcore(), search(0, None, "both"), pagerank("full")] {
+            let raw = Force {
+                tier: Some(Tier::Raw),
+                ..Force::default()
+            };
+            let plan = planner::plan(&op, &s.graph(), &machine(), &request(PLENTY, raw));
+            let d = json(&plan.unwrap().to_json());
+            let steps = d["steps"].as_array().unwrap();
+            assert!(
+                steps
+                    .iter()
+                    .all(|s| s["how"]["code"] != "built" || s["memory_bytes"] != 0),
+                "{}: {steps:?}",
+                op.name()
+            );
+        }
+    }
+    // Each worker holds the readers its entry declares: two for communities, and two for
+    // a search both ways, which reads the projection bottom-up.
+    let readers = |op: &Call, g: &GraphFacts, force: Force| {
+        let plan = planner::plan(op, g, &machine(), &request(PLENTY, force)).unwrap();
+        let d = json(&plan.to_json());
+        let holders = d["holders"].as_array().unwrap();
+        let buffers = holders
+            .iter()
+            .rfind(|h| h["name"] == "read buffers")
+            .unwrap();
+        (
+            buffers["count"].as_u64().unwrap(),
+            plan.threads().get() as u64,
+        )
+    };
+    let streamed = Force {
+        regime: Some(Regime::Streamed),
+        threads: Some(threads(8)),
+        ..Force::default()
+    };
+    let (count, workers) = readers(
+        &call("communities", vec![]),
+        &path(200_001).graph(),
+        streamed,
+    );
+    assert_eq!(count, 2 * workers);
+    let four = Force {
+        threads: Some(threads(4)),
+        ..Force::default()
+    };
+    let wide = directed(30_000, 200_000, 3);
+    let (count, workers) = readers(&search(0, None, "both"), &wide.graph(), four);
+    assert_eq!(count, 2 * workers);
+    // In-lists a run builds are read with the advice of its phase.
+    let mut built = directed(300, 900, 7);
+    built.inn = None;
+    let plan = planner::plan(
+        &pagerank("full"),
+        &built.graph(),
+        &machine(),
+        &request(PLENTY, Force::default()),
+    )
+    .unwrap();
+    let d = json(&plan.to_json());
+    let phases = d["phases"].as_array().unwrap();
+    assert_eq!(phases[0]["name"], "transposing");
+    assert_eq!(phases[0]["advice"], phases[1]["advice"]);
+    assert_eq!(phases[0]["bytes_read"], exact(2 * built.graph().data_bytes));
+}

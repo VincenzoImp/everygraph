@@ -542,7 +542,8 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
 /// and the run does not read: the session drops that representation, so the ledger
 /// holds what it held before the session kept anything, and the refusal names the
 /// smallest budget of the run alone, at which the same session then runs the call; one
-/// byte less is refused there with the same budget. The run fits its plan beside the
+/// byte less is refused there with the same budget. A run at the default budget keeps it
+/// at its checkpoint. The run fits its plan beside the
 /// kept raw copy only because the statistics lie (a quarter of the entries): its kernel
 /// counts more than the entry's bound. The budget is swept from the least at which the
 /// plan keeps the copy beside the run to the first at which the run completes beside it:
@@ -637,6 +638,33 @@ fn a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it() {
     let smallest = name(&r);
     assert!(planned < smallest);
     drop(alone);
+    // At the default budget, the least the lying plan needs, the run is refused at its
+    // checkpoint the same: it keeps the budget it was admitted in.
+    let mut fresh = Session::new();
+    let default = Request {
+        memory: None,
+        ..request(PLENTY, Force::default())
+    };
+    let ask = fresh
+        .request(&s.lists(false), default)
+        .within(&root, truth.held);
+    let plan = planner::plan(&op, &lying, &machine(), &ask).unwrap();
+    assert_eq!(plan.budget(), planned);
+    let grant = plan.admit(&root, &mut fresh).expect("a plan that fits");
+    let lists = s.lists(false);
+    let out = execute(
+        grant.plan(),
+        &lists,
+        &grant.memory(),
+        &mut fresh,
+        &|_| {},
+        None,
+    );
+    let Err(RunError::Refused(r)) = out else {
+        panic!("the run at its default budget: {out:?}");
+    };
+    assert_eq!(name(&r), smallest);
+    drop((grant, fresh));
     assert_eq!(root.used(), baseline);
 
     let copy = raw_bytes(&keeping()).unwrap();

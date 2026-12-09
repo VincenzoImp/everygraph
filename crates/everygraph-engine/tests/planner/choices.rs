@@ -95,6 +95,42 @@ fn threads_are_the_physical_cores_and_fewer_for_a_small_graph() {
     assert_eq!(plan(asked).threads(), threads(4));
 }
 
+/// How the edge map reads follows the regime and the access: a stream runs every
+/// second scan backwards (the elevator order) in tasks of its window, a random reader
+/// outside memory advises the pages ahead, and the rest read as by default.
+#[test]
+fn the_edge_map_settings_follow_the_regime_and_the_access() {
+    let s = path(3_000);
+    let g = s.graph();
+    let settings = |op: &Call, regime| {
+        let force = Force {
+            regime: Some(regime),
+            ..Force::default()
+        };
+        let plan = planner::plan(op, &g, &machine(), &request(PLENTY, force)).unwrap();
+        assert!(plan.fits() && plan.regime() == regime);
+        (plan.settings(), plan.window())
+    };
+    let search = search(0, None, "out");
+    let ranking = pagerank("full");
+    let default = Settings::default();
+    let prefetch = Settings {
+        prefetch: true,
+        ..default
+    };
+    assert_eq!(settings(&search, Regime::InMemory), (default, 0));
+    assert_eq!(settings(&search, Regime::Mapped), (prefetch, 0));
+    assert_eq!(settings(&ranking, Regime::InMemory), (default, 0));
+    assert_eq!(settings(&ranking, Regime::Mapped), (default, 0));
+    let (streamed, window) = settings(&ranking, Regime::Streamed);
+    assert!(window > 0);
+    assert_eq!(
+        streamed,
+        everygraph_kernels::edge_map::Compressed::settings_for(g.entries, g.data_bytes, window)
+    );
+    assert!(streamed.alternate && !streamed.prefetch);
+}
+
 proptest! {
     #![proptest_config(everygraph_oracle::strategies::config(256))]
     /// The advice of a phase (ADR 0029), for every regime and on each side of its room:

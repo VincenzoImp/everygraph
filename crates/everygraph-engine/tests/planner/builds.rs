@@ -1410,8 +1410,9 @@ fn a_bitmap_larger_than_the_first_block_gives_is_decided_at_a_checkpoint() {
     );
 }
 
-/// A budget above the machine is a usage error (P-16); where the system reports no
-/// memory figure the default is the least the build needs.
+/// A budget above the machine is a usage error (P-16), the machine's whole memory is
+/// not; where the system reports no memory figure the default is the least the build
+/// needs.
 #[test]
 fn a_build_takes_the_budget_the_machine_allows() {
     let (_, input) = build_input(1_000, 100, 4_096, false);
@@ -1423,6 +1424,7 @@ fn a_build_takes_the_budget_the_machine_allows() {
     let refused = planner::build(&input, &m, &request(2 << 30, forced(&m))).unwrap_err();
     assert_eq!(refused.error, "UsageError");
     check_schema("error:1", &json(&refused.to_json()));
+    assert!(planner::build(&input, &m, &request(1 << 30, forced(&m))).is_ok());
     let default = planner::build(&input, &m, &Request::default()).unwrap();
     assert_eq!(default.budget(), m.memory.unwrap().default_budget(16));
 }

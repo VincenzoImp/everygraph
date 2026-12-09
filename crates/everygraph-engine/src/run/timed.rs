@@ -190,4 +190,56 @@ mod tests {
         timed.read_at(0, &mut []).unwrap();
         assert_eq!(timed.ns(), Some(10), "each read's interval closed");
     }
+
+    /// A reading of the clock that fits the 48 time bits keeps the read time; one past
+    /// them loses it.
+    #[test]
+    fn a_clock_past_the_time_bits_loses_the_read_time() {
+        let none = Hook(|| ());
+        for (now, kept) in [(super::TIME, true), (super::TIME + 1, false)] {
+            let clock = Manual(AtomicU64::new(now));
+            let timed = Timed::new(&none, &clock);
+            timed.read_at(0, &mut []).unwrap();
+            assert_eq!(timed.ns().is_some(), kept, "{now}");
+        }
+    }
+
+    /// Timing a data part changes nothing of it: its bytes in memory, its slices and the
+    /// advice it is given are its own.
+    #[test]
+    fn a_timed_data_part_is_the_data_part() {
+        use everygraph_core::{AccessHint, MemorySource};
+        use std::sync::Mutex;
+
+        /// Bytes in memory that keep the advice they are given.
+        struct Advised(
+            MemorySource<Vec<u8>>,
+            Mutex<Vec<(std::ops::Range<u64>, AccessHint)>>,
+        );
+        impl ByteSource for Advised {
+            fn len(&self) -> u64 {
+                self.0.len()
+            }
+            fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ReadError> {
+                self.0.read_at(offset, buf)
+            }
+            fn as_slice(&self) -> Option<&[u8]> {
+                self.0.as_slice()
+            }
+            fn slice(&self, range: std::ops::Range<u64>) -> Option<&[u8]> {
+                self.0.slice(range)
+            }
+            fn advise(&self, range: std::ops::Range<u64>, hint: AccessHint) {
+                self.1.lock().unwrap().push((range, hint));
+            }
+        }
+        let data = Advised(MemorySource::new(vec![7, 8, 9]), Mutex::default());
+        let clock = Manual::default();
+        let timed = Timed::new(&data, &clock);
+        assert_eq!(timed.as_slice(), Some(&[7_u8, 8, 9][..]));
+        assert_eq!(timed.slice(1..3), Some(&[8_u8, 9][..]));
+        assert_eq!(timed.slice(0..0), Some(&[][..]));
+        timed.advise(1..2, AccessHint::Sequential);
+        assert_eq!(*data.1.lock().unwrap(), [(1..2, AccessHint::Sequential)]);
+    }
 }
