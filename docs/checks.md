@@ -20,7 +20,7 @@ page says how.
 | Each tick, one batch | `gate.sh merge`, with each half of the oracle that the batch reaches | Host |
 | Daily, queue | `mutants diff last`; the oracle's seeded half; the nightly sizes after a memory, planner or ingest merge | Host |
 | Each push to `dev` | Lint, tests, the three platforms; Miri and TSan when an `unsafe` module changes | GitHub |
-| Nightly | Fuzz 1 h a target; the determinism grid; the no-OOM sizes; the performance gate | GitHub |
+| Nightly | Fuzz 1 h a target; the determinism grid; the oracle's nightly suite; the no-OOM sizes; the performance gate | GitHub |
 | Weekly | Matrix `validation` on `host`; the tests at tier `release`; the matrix's runner subset; every CI job, Miri and TSan included; the fuzz canary and the Miri corpus | Host, then GitHub |
 | Milestone close | The steps of `CLAUDE.md` § 10 | Host |
 | Release | Everything on the tag; the double build; the wheels | GitHub |
@@ -55,7 +55,8 @@ page says how.
   code its SAFETY comments rely on, what the Miri and TSan steps run, or what they run
   with (`UNSAFE_PATHS`, "CI" below). `docs.yml` on each push to `dev` and each pull request.
 - **Nightly.** `fuzz.yml`: an hour a target, the new inputs that add coverage kept;
-  `determinism.yml`: the full grid and Miri over many schedules; `ci.yml`: the no-OOM
+  `determinism.yml`: the full grid and Miri over many schedules; `oracle.yml`: the
+  oracle's nightly suite (`oracle/run-nightly.sh`); `ci.yml`: the no-OOM
   nightly sizes, the performance gate (`gate.yml`: paired rounds of `dev` against the
   last commit it passed, so that no batch goes ungated), and every job when `dev`'s commit has no passing push run (else lint only).
 - **Weekly.** On this host, in the queue: `matrix validation --shapes host --limit 32G
@@ -275,7 +276,8 @@ Each workflow says in its header comment when it runs and what its jobs do; each
 `name:` says its concern. `tools/gate.sh list` names the CI job of each local step.
 
 **A failed run on `dev` opens an issue.** Every workflow that runs on `dev` (`ci.yml`,
-which calls `gate.yml`, `docs.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`) ends
+which calls `gate.yml`, `docs.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`,
+`oracle.yml`) ends
 with a job `issue`, which runs only when another job of the run failed and the run was scheduled, started by hand on `dev`, or (`ci.yml`, `docs.yml`) a
 push (never on a pull request or a branch). `ci.yml` reports its lint and Linux jobs
 (`issue-linux`) and its sanitizer jobs (`issue-sanitizers`) as soon as each group ends,
