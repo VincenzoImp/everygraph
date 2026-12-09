@@ -2381,6 +2381,50 @@ cites this section where a choice rests on one of them.
   A file of 2 GiB read cold through a map in a scope of 4 GiB held 4,912,984 to
   4,928,968 bytes in 10 runs (8,320 nodes at 592 are 4,925,440): the test of the term in
   `everygraph-memtest`.
+- **File pages of a run on the map at its smallest budget.** Under `MemoryMax` = budget
+  the pages of the graph file get what the ledger and the kernel leave of the limit:
+  19 to 224 MB at the end of the runs below. A scan needs no more. PageRank, 2
+  iterations, each run a process alone in its group, on a private copy out of the page
+  cache (read-ahead 128 KiB; exploratory, a loaded host, PR #906). The pages read again
+  are the group's `workingset_refault_file`, checked against `pgsteal` or the bytes
+  read: the counter counts short when the kernel reclaims its shadow nodes (42 % short
+  on a com-orkut scan in the review of PR #906).
+
+  | Graph | Budget, bytes | Threads | Pages of the lists of a pass | Passes | Pages read again | Major faults |
+  |---|--:|--:|--:|--:|--:|--:|
+  | com-friendster, forced on the map | 2,333,330,682 | 1 | 2,519,753 | 3 | 5,134,156 | 3,206 |
+  | twitter-2010 | 1,575,805,611 | 1 | 693,430 | 2 | 693,678 | 22 |
+  | twitter-2010 | 1,840,658,182 | 16 | 693,430 | 2 | 698,706 | 399 |
+  | sk-2005, forced on the map | 1,915,212,284 | 1 | 614,017 | 2 | 614,291 | 307 |
+  | europe-osm, forced on the map | 1,717,954,194 | 1 | 48,632 | 3 | 97,356 | 9 |
+
+  The pages read again are those of the passes after the first, within 2 %. The kernel
+  reclaims the pages that the scan has passed (7,684,500 on com-friendster), and the
+  scan does not ask for them again in that pass: reclaim at the limit is not a second
+  read. K-core is different. On 1 thread at its smallest budget it read again 91 to 204
+  times the pages of its lists, 22 to 37 pages for each major fault: a miss in a map
+  reads 128 KiB around the page (ADR 0029), and the group cannot keep those pages until
+  the lists in them are peeled. With `MADV_RANDOM` on the data part for the whole phase
+  of a kernel whose access is `Mixed` it read again 4 to 10 times fewer pages, still 24,
+  34, 10 and 22 times its lists, and made 1.4 to 2.3 times the major faults:
+
+  | Graph | Budget, bytes | Pages of the lists | Pages read again | Major faults | Read again, `MADV_RANDOM` | Major faults, `MADV_RANDOM` |
+  |---|--:|--:|--:|--:|--:|--:|
+  | com-orkut | 148,555,006 | 117,406 | 22,984,864 | 747,508 | 2,813,439 | 1,073,040 |
+  | rmat-20-a450 | 42,679,022 | 18,803 | 3,836,205 | 121,298 | 631,503 | 199,342 |
+  | europe-osm | 805,846,059 | 48,632 | 4,576,150 | 205,276 | 478,464 | 476,730 |
+  | ldbc-graph500-22 | 108,795,652 | 67,552 | 6,152,398 | 167,955 | 1,468,298 | 336,871 |
+
+  The counts repeat within 5 % (4 more runs of rmat-20-a450 and 2 of europe-osm, each
+  way). The times do not decide: in interleaved pairs on a host with a load average of
+  5 to 54, the run with `MADV_RANDOM` took 0.43× the time on com-orkut (1 pair), 0.34×
+  to 1.39× on rmat-20-a450 (5 pairs), 0.86× on ldbc-graph500-22 (1 pair) and 1.01× to
+  1.16× on europe-osm (3 pairs). Whether the advice is a gain is undecided until paired
+  runs on an idle host (`f2-15-frontier-out-of-core`). Room short of the lists lowers
+  the second reads: at 388,555,006 bytes, 240 MB above its smallest budget, com-orkut
+  k-core kept 310 MB of file pages at its end and read again 4,345,066 pages, 37 times
+  its lists, in 41 s, against 198 times and 223 s at 148,555,006 (the review of PR #906,
+  one run each). Why the plan counts no room for them: ADR 0035, decision 9.
 - **Page tables have upper levels.** A map of 4 GiB read whole held 8,404,992 bytes of
   page tables in each of 4 runs: 2,048 tables of 512 entries and the 4 tables above
   them. The reserve's term counted the last level alone, 8,388,608 bytes: a page short
