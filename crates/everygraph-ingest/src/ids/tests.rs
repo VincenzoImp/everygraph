@@ -1544,10 +1544,45 @@ fn a_dictionary_whose_long_keys_come_first_builds_in_its_least() {
     }
 }
 
+/// The lists of the hash function, which grow with its parts (one for about 2^15
+/// keys), are inside its reservation at their capacity: the parts, the start of each
+/// part's slots, and each part's pilots and remap. Lists grown by doubling would have
+/// room for 4 parts where there are 1 or 2, and more than the reservation.
+#[test]
+fn the_hash_function_is_reserved_at_the_capacity_of_its_lists() {
+    let mut parts = Vec::new();
+    for n in [20_000, 50_000, 300_000] {
+        let budget = Budget::new(1 << 28);
+        let dict = build(
+            IdColumnType::Utf8,
+            &users(n, n + n / 2),
+            BuildOptions::default(),
+            &budget,
+            &MemoryScratch,
+        );
+        let m = &dict.mphf;
+        parts.push(m.parts.len());
+        assert_eq!(m.parts.capacity(), m.parts.len(), "{n} keys");
+        assert_eq!(m.slot_base.capacity(), m.slot_base.len(), "{n} keys");
+        let held = m
+            .parts
+            .iter()
+            .map(|p| p.pilots.capacity() + 4 * p.remap.capacity() + size_of::<mphf::Part>())
+            .sum::<usize>()
+            + 4 * m.slot_base.capacity();
+        assert_eq!(
+            dict.reserved_bytes(),
+            u64::try_from(held).unwrap(),
+            "{n} keys"
+        );
+    }
+    assert_eq!(parts, [1, 2, 8]);
+}
+
 /// Keys whose hashes with seed 0 all fall in the first unit of phase B, far beyond its
 /// share, are hashed again with the next seed and build in the least the model names:
 /// 150,000 keys in 8 units. With the first seed alone the unit's table did not fit
-/// ("id dictionary distinct keys").
+/// ("id dictionary hash function", the purpose of a unit's task).
 #[test]
 fn keys_whose_hashes_fall_in_one_unit_build_in_their_least() {
     let n = 150_000;

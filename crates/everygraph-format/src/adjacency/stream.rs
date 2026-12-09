@@ -11,7 +11,7 @@ use std::cell::Cell;
 
 use everygraph_core::{Held, Memory, MemoryError, MemoryKind, SegVec, index, usize_of, widen};
 
-use super::ef::EliasFano;
+use super::ef::{self, EliasFano};
 use super::encode::block_starts;
 use super::index::AdjacencyIndex;
 use super::stats::DegreeProfile;
@@ -176,8 +176,7 @@ impl IndexBuilder {
             return Err(EncodeError::Offsets("fewer lists than nodes"));
         }
         let (entries, data_bytes) = (self.entries, self.data_bytes());
-        let bytes = index_bytes_bound(u64::from(self.nodes), entries, data_bytes)
-            .ok_or(EncodeError::OutOfMemory { bytes: u64::MAX })?;
+        let bytes = index_room(u64::from(self.nodes), entries, data_bytes)?;
         let mut reservation = self
             .memory
             .reserve(PURPOSE, MemoryKind::Anonymous, bytes)
@@ -229,6 +228,19 @@ pub fn index_bytes_bound(nodes: u64, entries: u64, data_bytes: u64) -> Option<u6
         .checked_add(samples + 32)?
         .checked_add(blocks.checked_mul(4 + 4 + 1)?)?
         .checked_add(widen(super::index::HEADER_BYTES) + 16)
+}
+
+/// [`index_bytes_bound`], or [`EncodeError::OutOfMemory`] when this target cannot hold
+/// the index: on a 32-bit target, an Elias–Fano part whose bits a `usize` cannot count.
+/// Asked before anything of the index is reserved.
+pub(crate) fn index_room(nodes: u64, entries: u64, data_bytes: u64) -> Result<u64, EncodeError> {
+    let bytes = index_bytes_bound(nodes, entries, data_bytes)
+        .ok_or(EncodeError::OutOfMemory { bytes: u64::MAX })?;
+    let len = nodes + 1;
+    if ef::stored_words(len, data_bytes).is_none() || ef::stored_words(len, entries).is_none() {
+        return Err(EncodeError::OutOfMemory { bytes });
+    }
+    Ok(bytes)
 }
 
 /// Bytes of the `.events` section of an adjacency with `entries` entries and `events`
@@ -291,7 +303,9 @@ pub fn encode_events(
         ));
     }
     let mut out = Vec::new();
-    // The sequence is in memory: its bytes are fewer than the bits of its parts.
+    // `unsampled` built the sequence, so the bits of each part count in a `usize`: on a
+    // 32-bit target each part has fewer than 2^26 words, and the section at most
+    // 2^30 + 16 bytes.
     out.try_reserve_exact(index(bytes)).map_err(|_| oom)?;
     out.extend_from_slice(&EVENTS_MAGIC);
     out.extend_from_slice(&EVENTS_VERSION.to_le_bytes());
@@ -300,4 +314,33 @@ pub fn encode_events(
     out.extend_from_slice(&events.to_le_bytes());
     sequence.write(&mut out);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EncodeError, index_bytes_bound, index_room};
+
+    /// An index with a part whose bits a `usize` cannot count is refused, with its size,
+    /// before anything is reserved: a high part of 2^32 + 64 bits, of the byte offsets
+    /// and of the entry offsets, and a low part of 2^32 bits. Each fits a 64-bit target,
+    /// and a small index fits both. Nothing is allocated.
+    #[test]
+    fn an_index_this_target_cannot_count_is_refused() {
+        let past = cfg!(target_pointer_width = "32");
+        let shapes = [
+            ((1_u64 << 31) - 1, 0, (1_u64 << 31) + 64, past),
+            ((1 << 31) - 1, (1 << 31) + 64, 0, past),
+            ((1 << 27) - 1, 0, 1 << 59, past),
+            (1 << 20, 1 << 24, 1 << 26, false),
+        ];
+        for (nodes, entries, data_bytes, refused) in shapes {
+            let bytes = index_bytes_bound(nodes, entries, data_bytes).unwrap();
+            let expected = if refused {
+                Err(EncodeError::OutOfMemory { bytes })
+            } else {
+                Ok(bytes)
+            };
+            assert_eq!(index_room(nodes, entries, data_bytes), expected, "{nodes}");
+        }
+    }
 }

@@ -7,6 +7,7 @@
 use std::alloc::Allocator;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
+use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::le::u32_at;
 use everygraph_core::{ByteSource, MemoryAccountant, MemoryKind, MemorySource, Pages, par, widen};
@@ -199,6 +200,13 @@ impl<'a> Reservation<'a> {
         }
     }
 
+    /// Takes over the bytes of `other`, a reservation of the same purpose, without
+    /// asking the accountant.
+    pub(crate) fn absorb(&mut self, mut other: Self) {
+        debug_assert_eq!(self.purpose, other.purpose);
+        self.bytes += std::mem::take(&mut other.bytes);
+    }
+
     /// Gives back everything above `keep` bytes.
     pub(crate) fn shrink_to(&mut self, keep: u64) {
         if self.bytes > keep {
@@ -246,53 +254,75 @@ impl std::fmt::Debug for Reservation<'_> {
     }
 }
 
-/// Runs `run` on every task, in parallel rounds, and hands the results to `consume`
-/// in task order.
+/// Runs `run` on every task of `0..tasks`, in parallel rounds, and hands the results to
+/// `consume` in task order.
 ///
 /// Each task is given a reservation of its `cost` (an estimate) before its round
 /// starts; it may grow it while it runs and returns it with its result, so that the
-/// memory a result holds stays reserved until it is consumed. A round takes the next
-/// tasks for as long as their reservations are granted. A task refused memory while
-/// it runs, in a round with others, is run again in a smaller round (with the tasks
-/// after it); a task refused while it runs alone is an error. The results do not
-/// depend on how the tasks were grouped into rounds.
-pub(crate) fn in_rounds<'a, T, R, F, C>(
+/// memory a result holds stays reserved until it is consumed. A round first reserves
+/// its lists of grants and results for the most tasks it may take ([`round_entry`] a
+/// task; half as many while they do not fit), then takes the next tasks for as long as
+/// their reservations are granted, and keeps the lists of the tasks it took. Where the
+/// lists leave no room for the first grant, the round takes one task. A task refused
+/// memory while it runs, in a round with others, is run again in a smaller round (with
+/// the tasks after it); a task refused alone is an error. The results do not depend on
+/// how the tasks were grouped into rounds.
+pub(crate) fn in_rounds<'a, R, F, C>(
     accountant: &'a dyn MemoryAccountant,
     purpose: &'static str,
-    tasks: &[T],
-    cost: impl Fn(&T) -> u64,
+    tasks: usize,
+    cost: impl Fn(usize) -> u64,
     run: F,
     mut consume: C,
 ) -> Result<(), DictionaryError>
 where
-    T: Sync,
     R: Send,
-    F: Fn(&T, Reservation<'a>) -> Result<(R, Reservation<'a>), DictionaryError> + Send + Sync,
+    F: Fn(usize, Reservation<'a>) -> Result<(R, Reservation<'a>), DictionaryError> + Send + Sync,
     C: FnMut(usize, R) -> Result<(), DictionaryError>,
 {
+    let per_grant = size_of::<Mutex<Option<Reservation<'a>>>>();
+    let per_result = round_entry::<R>() - per_grant;
     let mut next = 0;
     // Most tasks a round may take; halved when a task is refused memory mid-way.
-    let mut cap = tasks.len();
-    while next < tasks.len() {
-        let mut grants = Vec::new();
-        for task in &tasks[next..tasks.len().min(next + cap)] {
-            match Reservation::new(accountant, purpose, cost(task)) {
-                Ok(r) => grants.push(std::sync::Mutex::new(Some(r))),
-                Err(e) if grants.is_empty() => return Err(e),
-                Err(_) => break,
+    let mut cap = tasks;
+    while next < tasks {
+        let mut most = cap.min(tasks - next);
+        let (mut lists, grants) = loop {
+            let size = widen(most * (per_grant + per_result));
+            let lists = match Reservation::new(accountant, purpose, size) {
+                Ok(lists) => lists,
+                Err(e) if most == 1 => return Err(e),
+                Err(_) => {
+                    most /= 2;
+                    continue;
+                }
+            };
+            let mut grants = Vec::with_capacity(most);
+            for task in next..next + most {
+                match Reservation::new(accountant, purpose, cost(task)) {
+                    Ok(r) => grants.push(Mutex::new(Some(r))),
+                    Err(e) if most == 1 => return Err(e),
+                    Err(_) => break,
+                }
             }
-        }
-        let window = &tasks[next..next + grants.len()];
+            if grants.is_empty() {
+                most = 1;
+                continue;
+            }
+            break (lists, grants);
+        };
+        let taken = grants.len();
+        lists.shrink_to(widen(most * per_grant + taken * per_result));
         let one = NonZeroUsize::MIN;
-        let results = par::map_ranges(window.len(), one, |r| {
+        let results = par::map_ranges(taken, one, |r| {
             let grant = grants[r.start]
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .take()
                 .expect("each grant is taken once");
-            run(&window[r.start], grant)
+            run(next + r.start, grant)
         });
-        let alone = window.len() == 1;
+        let alone = taken == 1;
         let mut done = 0;
         for result in results {
             match result {
@@ -307,14 +337,21 @@ where
             }
             done += 1;
         }
-        if done < window.len() {
-            cap = (window.len() / 2).max(1);
+        if done < taken {
+            cap = (taken / 2).max(1);
         } else {
-            cap = cap.saturating_mul(2).min(tasks.len());
+            cap = cap.saturating_mul(2).min(tasks);
         }
         next += done;
     }
     Ok(())
+}
+
+/// What [`in_rounds`] reserves for each task of a round with results of type `R`: its
+/// grant and its result in the round's lists.
+pub(crate) const fn round_entry<R>() -> usize {
+    size_of::<Mutex<Option<Reservation<'static>>>>()
+        + size_of::<Result<(R, Reservation<'static>), DictionaryError>>()
 }
 
 /// Writes records that arrive in any order into an array ordered by their target
@@ -435,13 +472,12 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
         if let Some(o) = offsets.as_deref_mut() {
             o.write(&0_u64.to_le_bytes())?;
         }
-        let tasks: Vec<usize> = (0..sources.len()).collect();
         in_rounds(
             accountant,
             "id dictionary scatter",
-            &tasks,
-            |&r| sources[r].len().saturating_mul(3).saturating_add(1 << 16),
-            |&r, grant| {
+            sources.len(),
+            |r| sources[r].len().saturating_mul(3).saturating_add(1 << 16),
+            |r, grant| {
                 let base = widen(r) * range_len;
                 let len = range_len.min(n - base);
                 let records = read_all(&sources[r], accountant.pages())?;
@@ -583,19 +619,19 @@ mod tests {
         (out.to_vec(), offsets.to_vec())
     }
 
-    /// A budget that holds one task at a time: a hundred rounds, each complete, so the
-    /// round size grows after each of them and must stay a valid bound.
+    /// A budget that holds one task at a time, with its entry in the lists of its round:
+    /// a hundred rounds, each complete, so the round size grows after each of them and
+    /// must stay a valid bound.
     #[test]
     fn rounds_limited_by_the_budget_run_every_task_in_order() {
-        let budget = Budget::new(10);
-        let tasks: Vec<usize> = (0..100).collect();
+        let budget = Budget::new(10 + widen(round_entry::<usize>()));
         let mut seen = Vec::new();
         in_rounds(
             &budget,
             "task",
-            &tasks,
+            100,
             |_| 10,
-            |&t, grant| Ok((t, grant)),
+            |t, grant| Ok((t, grant)),
             |i, t| {
                 seen.push((i, t));
                 Ok(())
@@ -603,7 +639,8 @@ mod tests {
         )
         .unwrap();
         assert!(seen.iter().copied().eq((0..100).map(|i| (i, i))));
-        assert_eq!(budget.available(), 10);
+        assert_eq!(budget.used(), 0);
+        assert_eq!(budget.peak(), budget.limit());
     }
 
     #[test]
@@ -618,17 +655,41 @@ mod tests {
         scatter_and_read(0, Some(4), 1, 1 << 20);
     }
 
+    /// Two tasks that fit one at a time, with the lists of one, and not two at once: both
+    /// run, one a round.
+    #[test]
+    fn rounds_take_one_task_where_the_lists_of_more_leave_no_room_for_it() {
+        let budget = Budget::new(100 + widen(round_entry::<()>()));
+        let mut ran = 0;
+        in_rounds(
+            &budget,
+            "t",
+            2,
+            |_| 100,
+            |_, g| Ok(((), g)),
+            |_, ()| {
+                ran += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(ran, 2);
+        assert_eq!(budget.used(), 0);
+    }
+
     #[test]
     fn rounds_refuse_a_task_larger_than_the_budget_and_release_on_success() {
-        let budget = Budget::new(100);
+        // The lists of a round of the five tasks, and the first four of them.
+        let lists = 5 * widen(round_entry::<u64>());
+        let budget = Budget::new(100 + lists);
         let tasks = [10_u64, 20, 30, 40, 50];
         let mut seen = Vec::new();
         in_rounds(
             &budget,
             "t",
-            &tasks,
-            |&c| c,
-            |&c, g| Ok((c * 2, g)),
+            tasks.len(),
+            |t| tasks[t],
+            |t, g| Ok((tasks[t] * 2, g)),
             |i, r| {
                 seen.push((i, r));
                 Ok(())
@@ -636,17 +697,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(seen, vec![(0, 20), (1, 40), (2, 60), (3, 80), (4, 100)]);
-        assert_eq!(budget.available(), 100);
+        assert_eq!(budget.used(), 0);
+        assert_eq!(budget.peak(), 100 + lists);
         let err = in_rounds(
             &budget,
             "t",
-            &[101_u64],
-            |&c| c,
+            1,
+            |_| 100 + lists,
             |_, g| Ok(((), g)),
             |_, ()| Ok(()),
         )
         .unwrap_err();
         assert!(matches!(err, DictionaryError::Budget(_)));
-        assert_eq!(budget.peak(), 100);
+        assert_eq!(budget.peak(), 100 + lists);
     }
 }

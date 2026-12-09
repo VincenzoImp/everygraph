@@ -126,10 +126,14 @@ fn results(g: &Lists, threads: usize) -> Results {
     let plain = |a: NodeArray<AtomicU32>| a.iter().map(|a| a.load(Relaxed)).collect();
     par::with_threads(NonZeroUsize::new(threads).unwrap(), || {
         EdgeMap::with(&csr, &memory, settings, |plan| {
-            let labels = wcc(&plan, &memory, WccOptions::default()).unwrap();
+            let sampled = WccOptions {
+                symmetric: true,
+                sample: true,
+            };
+            let labels = wcc(&plan, &memory, sampled).unwrap();
             let one_pass = WccOptions {
                 sample: false,
-                ..WccOptions::default()
+                ..sampled
             };
             let single = wcc(&plan, &memory, one_pass).unwrap();
             let numbered = number(&labels, &memory).unwrap();

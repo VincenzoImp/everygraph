@@ -193,6 +193,13 @@ impl Rows<'_> {
     }
 }
 
+/// The keys the table of a community may receive: its members' `degrees`, summed in
+/// `u64` so that the sum cannot wrap on a 32-bit target, and at most the `count`
+/// communities.
+fn table_keys(degrees: impl Iterator<Item = u32>, count: u32) -> usize {
+    ix(degrees.map(u64::from).sum::<u64>().min(u64::from(count)))
+}
+
 /// The sums of `A` from the community of `row.node` to every community, in the lent
 /// table; a break with the error if a list could not be read or the table did not fit.
 fn combine<'t, 'g, S: Source>(
@@ -205,12 +212,9 @@ fn combine<'t, 'g, S: Source>(
 ) -> ControlFlow<Error, &'t mut SumTable> {
     let map = d.map;
     let mine = members.of(map[row.node.index()]);
-    let keys: usize = mine
-        .iter()
-        .map(|&x| plan.degree(node(plan, x)) as usize)
-        .sum();
+    let keys = table_keys(mine.iter().map(|&x| plan.degree(node(plan, x))), d.count);
     let Worker { scratch, lists } = worker;
-    let table = scratch.begin(keys.min(d.count as usize))?;
+    let table = scratch.begin(keys)?;
     for &x in mine {
         if x == row.node.get() {
             w.each(row, |v, y| table.add(map[v.index()], y));
@@ -330,4 +334,17 @@ pub(crate) fn quotient<S: Source>(
             entries: Some(positive),
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::table_keys;
+
+    /// Degrees that add up to 2^33 bound the table by the communities: a `usize` sum
+    /// on a 32-bit target would wrap to 0 and size it for no key.
+    #[test]
+    fn a_table_is_bounded_by_the_communities_past_u32_degrees() {
+        assert_eq!(table_keys([u32::MAX, u32::MAX, 2].into_iter(), 7), 7);
+        assert_eq!(table_keys([3, 4].into_iter(), 100), 7);
+    }
 }

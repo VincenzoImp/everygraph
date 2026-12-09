@@ -63,8 +63,13 @@ const MAX_WORKERS: u64 = 1024;
 pub(super) const BITMAP_WORKER: u64 = 6 << 10;
 /// The workers of a bitmap whose keep the first one's base holds.
 pub(super) const BITMAP_WORKERS: u64 = WORKER_BASE / BITMAP_WORKER;
-/// What the distinct-key pass and its units reserve.
+/// What the distinct-key pass reserves.
 const DISTINCT_KEYS: &str = "id dictionary distinct keys";
+/// The purpose of what the hash function holds, and of the tasks that solve its parts:
+/// each task's table of its unit's keys, their hashes by part, the solver's working
+/// memory and the records for phase C. A task's reservation for what its parts hold
+/// joins the hash function's, which needs one purpose.
+pub(crate) const HASH_FUNCTION: &str = "id dictionary hash function";
 
 /// How many workers a collector makes when `available` bytes of the budget are left:
 /// one per 32 bases, 1 to 1,024. A function of the budget alone, not of the threads.

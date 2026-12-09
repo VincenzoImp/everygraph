@@ -762,6 +762,12 @@ impl<'s, 'g, S: Source> EdgeMap<'s, 'g, S> {
         result
     }
 
+    /// The first node and the first reduction block of each task of a scan, then the
+    /// node count and the block count.
+    pub(crate) fn tasks(&self) -> &[(u32, u32)] {
+        &self.tasks
+    }
+
     /// The first node of each reduction block, then the node count: `block_count() + 1`
     /// values, found once per plan and held in its ledger until the plan ends.
     ///

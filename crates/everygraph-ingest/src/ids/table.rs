@@ -197,7 +197,7 @@ impl KeyTable {
             }
         }
         let mask = self.slots.len() - 1;
-        let mut at = index(hash.lo) & mask;
+        let mut at = index(hash.lo & widen(mask));
         loop {
             let slot = self.slots[at];
             if slot == EMPTY {
@@ -228,7 +228,7 @@ impl KeyTable {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut at = index(hash.lo) & mask;
+        let mut at = index(hash.lo & widen(mask));
         loop {
             let slot = self.slots[at];
             if slot == EMPTY {
@@ -311,7 +311,7 @@ impl KeyTable {
             self.slots.resize(slots_len, EMPTY);
             let mask = slots_len - 1;
             for (i, e) in self.entries.iter().enumerate() {
-                let mut at = index(e.hash.lo) & mask;
+                let mut at = index(e.hash.lo & widen(mask));
                 while self.slots[at] != EMPTY {
                     at = (at + 1) & mask;
                 }
