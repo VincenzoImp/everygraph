@@ -484,33 +484,71 @@ fn read_bytes<const N: usize>(source: &impl ByteSource, at: u64) -> Result<[u8; 
     Ok(bytes)
 }
 
-/// The bytes the literals section at `at`, first in a compressed block, decodes to
-/// (RFC 8878 § 3.1.1.3.1.1). In a damaged block the header may run past the block: the
-/// size read is then wrong, and the decoder refuses the block anyway.
-fn literals_size(source: &impl ByteSource, at: u64) -> Result<u64, FrameError> {
-    let [first] = read_bytes::<1>(source, at)?;
-    // Header bytes that hold the size, and its width in bits after the first 4 bits.
-    let (len, bits) = match (first & 3, (first >> 2) & 3) {
-        (0 | 1, 0 | 2) => return Ok(u64::from(first >> 3)),
+/// The first `N` bytes at `at` of a block that ends at `end`, and how many of them are
+/// in the block; the bytes past its end are zeros.
+fn block_bytes<const N: usize>(
+    source: &impl ByteSource,
+    at: u64,
+    end: u64,
+) -> Result<([u8; N], usize), FrameError> {
+    let n = usize::try_from(end.saturating_sub(at)).map_or(N, |n| n.min(N));
+    let mut bytes = [0_u8; N];
+    if n > 0 {
+        if at + widen(n) > source.len() {
+            return Err(FrameError::Damaged(
+                "the data ends inside a frame".to_owned(),
+            ));
+        }
+        source.read_at(at, &mut bytes[..n])?;
+    }
+    Ok((bytes, n))
+}
+
+/// The bytes the literals of the compressed block `block` decode to, and the sequences
+/// it declares (RFC 8878 § 3.1.1.3.1.1 and § 3.1.1.3.2.1). A block whose headers pass
+/// its end is damaged.
+fn sections(source: &impl ByteSource, block: Range<u64>) -> Result<(u64, u64), FrameError> {
+    let short = || FrameError::Damaged("a zstd block ends inside its headers".to_owned());
+    let (head, n) = block_bytes::<5>(source, block.start, block.end)?;
+    let kind = head[0] & 3;
+    // Header bytes, and the width in bits of the size the literals decode to, which
+    // starts at bit 4 (bit 3 in a header of one byte); a compressed size as wide follows.
+    let (len, bits) = match (kind, (head[0] >> 2) & 3) {
+        (0 | 1, 0 | 2) => (1, 5),
         (0 | 1, 1) => (2, 12),
         (0 | 1, _) => (3, 20),
-        (_, 0 | 1) => (2, 10),
-        (_, 2) => (3, 14),
-        _ => (3, 18),
+        (_, 0 | 1) => (3, 10),
+        (_, 2) => (4, 14),
+        _ => (5, 18),
     };
-    let head = if len == 2 {
-        let [b0, b1] = read_bytes::<2>(source, at)?;
-        [b0, b1, 0]
-    } else {
-        read_bytes::<3>(source, at)?
+    if len > n {
+        return Err(short());
+    }
+    let mut header = [0_u8; 8];
+    header[..len].copy_from_slice(&head[..len]);
+    let header = u64::from_le_bytes(header);
+    let literals = (header >> if len == 1 { 3 } else { 4 }) & ((1 << bits) - 1);
+    let content = match kind {
+        0 => literals,
+        1 => 1,
+        _ => header >> (4 + bits),
     };
-    let value = u32::from_le_bytes([head[0], head[1], head[2], 0]) >> 4;
-    Ok(u64::from(value & ((1 << bits) - 1)))
+    let at = block.start + widen(len) + content;
+    let (count, n) = block_bytes::<3>(source, at, block.end)?;
+    let sequences = match count {
+        _ if n == 0 => return Err(short()),
+        [b0 @ 0..128, ..] => u64::from(b0),
+        [b0 @ 128..255, b1, _] if n >= 2 => (u64::from(b0 - 128) << 8) + u64::from(b1),
+        [255, b1, b2] if n >= 3 => u64::from(u16::from_le_bytes([b1, b2])) + 0x7F00,
+        _ => return Err(short()),
+    };
+    Ok((literals, sequences))
 }
 
 /// Walks the headers of the frame at `at` (RFC 8878 § 3.1) to find its end, reading a
 /// few bytes per block, and refuses a block that declares more than [`MAX_BLOCK`]
-/// bytes; gives up with [`Frame::Larger`] past `budget` bytes.
+/// bytes, in its size or in its literals and sequences; gives up with [`Frame::Larger`]
+/// past `budget` bytes.
 pub(crate) fn frame_end(
     source: &impl ByteSource,
     at: u64,
@@ -569,16 +607,20 @@ fn walk_frame(
         let block = u32::from_le_bytes([b0, b1, b2, 0]);
         let size = u64::from(block >> 3);
         let kind = (block >> 1) & 3;
+        let larger = || FrameError::Damaged("a zstd block declares more than 128 KiB".to_owned());
+        if size > MAX_BLOCK {
+            return Err(larger());
+        }
         let literals = if kind == 2 {
-            literals_size(source, pos + 3)?
+            let (literals, sequences) = sections(source, pos + 3..pos + 3 + size)?;
+            // Each sequence copies a match of 3 bytes or more (RFC 8878 § 3.1.1.3.2.1.1).
+            if literals + 3 * sequences > MAX_BLOCK {
+                return Err(larger());
+            }
+            literals
         } else {
             size
         };
-        if size > MAX_BLOCK || literals > MAX_BLOCK {
-            return Err(FrameError::Damaged(
-                "a zstd block declares more than 128 KiB".to_owned(),
-            ));
-        }
         decoded.least += literals;
         decoded.most += if kind == 2 { MAX_BLOCK } else { size };
         pos += 3 + match kind {

@@ -881,11 +881,12 @@ fn a_zstd_frame_that_expands_past_its_cap_is_streamed() {
 const MAX_BLOCK: u64 = 128 << 10;
 
 /// A zstd frame of one compressed block whose literals section (RFC 8878 § 3.1.1.3.1.1),
-/// of type `kind` in size format `format`, declares `n` bytes, and which has no
-/// sequences: raw and RLE literals are line ends, Huffman-coded ones are 4 arbitrary
-/// bytes. With `declared`, the frame declares its size and is decoded in a parallel
-/// group; without, it is streamed. Returns the frame and its block's size.
-fn literals_frame(kind: u8, format: u8, n: u64, declared: bool) -> (Vec<u8>, u64) {
+/// of type `kind` in size format `format`, declares `n` bytes, and whose sequences
+/// section (§ 3.1.1.3.2.1) declares `sequences`: raw and RLE literals are line ends,
+/// Huffman-coded ones and the sequences are 4 arbitrary bytes. With `declared`, the
+/// frame declares its size and is decoded in a parallel group; without, it is streamed.
+/// Returns the frame and its block's size.
+fn literals_frame(kind: u8, format: u8, n: u64, sequences: u64, declared: bool) -> (Vec<u8>, u64) {
     let (len, shift) = match (kind, format) {
         (0 | 1, 0) => (1, 3),
         (0 | 1, 1) => (2, 4),
@@ -907,7 +908,22 @@ fn literals_frame(kind: u8, format: u8, n: u64, declared: bool) -> (Vec<u8>, u64
     }
     let mut block = header.to_le_bytes()[..len].to_vec();
     block.extend_from_slice(&payload);
-    block.push(0); // No sequences.
+    let count = |s: u64| u16::try_from(s).unwrap().to_le_bytes();
+    match sequences {
+        0..128 => block.push(count(sequences)[0]),
+        128..0x7F00 => {
+            let [low, high] = count(sequences);
+            block.extend_from_slice(&[high + 128, low]);
+        }
+        _ => {
+            block.push(255);
+            block.extend_from_slice(&count(sequences - 0x7F00));
+        }
+    }
+    if sequences > 0 {
+        // Predefined codes, then a bit stream.
+        block.extend_from_slice(&[0, 0x11, 0x22, 0x33, 0x44]);
+    }
     let size = widen(block.len());
     let mut out = [0x28, 0xB5, 0x2F, 0xFD].to_vec();
     if declared {
@@ -961,7 +977,7 @@ fn a_zstd_block_that_declares_more_than_128_kib_is_damaged() {
         };
         let largest = (1 << bits) - 1;
         for n in sizes.into_iter().chain([largest]).filter(|&n| n <= largest) {
-            let (bytes, size) = literals_frame(kind, format, n, declared);
+            let (bytes, size) = literals_frame(kind, format, n, 0, declared);
             let result = read_with(&bytes, &options, TEXT_TUNING);
             let case = format!("kind {kind}, format {format}, {n} bytes, declared {declared}");
             if n > MAX_BLOCK || size > MAX_BLOCK {
@@ -972,6 +988,46 @@ fn a_zstd_block_that_declares_more_than_128_kib_is_damaged() {
                 assert!(result.is_err() && !refused(&result), "{case}: {result:?}");
             }
         }
+    }
+    // Each sequence decodes to 3 bytes or more: a block holds at most 43,690 beside no
+    // literals. `ruzstd` takes room for as many as a block declares, up to 98,047.
+    let sequences = [
+        (0, 127),
+        (0, 0x7EFF),
+        (0, 43_690),
+        (2, 43_690),
+        (3, 43_690),
+        (0, 43_691),
+        (0, 98_047),
+    ];
+    for (n, sequences) in sequences {
+        for declared in [false, true] {
+            let (bytes, _) = literals_frame(0, 0, n, sequences, declared);
+            let result = read_with(&bytes, &options, TEXT_TUNING);
+            let case = format!("{n} literals, {sequences} sequences, declared {declared}");
+            if n + 3 * sequences > MAX_BLOCK {
+                assert!(refused(&result), "{case}: {result:?}");
+            } else {
+                assert!(result.is_err() && !refused(&result), "{case}: {result:?}");
+            }
+        }
+    }
+    let found = b"\x28\xb5\x2f\xfd\x00\x38\x65\0\0\0\xff\xff\xff\0\x11\x22\x33\x44\x55\x66\x77";
+    let found = read_with(found, &options, TEXT_TUNING);
+    assert!(refused(&found), "{found:?}");
+    // A block that ends inside its literals or before its sequences section.
+    for block in [&[0x10][..], &[0x08, b'\n'][..]] {
+        let mut bytes = [0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x50].to_vec();
+        let header = u32::try_from(block.len()).unwrap() << 3 | 2 << 1 | 1;
+        bytes.extend_from_slice(&header.to_le_bytes()[..3]);
+        bytes.extend_from_slice(block);
+        let result = read_with(&bytes, &options, TEXT_TUNING);
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|e| e.contains("a zstd block ends inside its headers")),
+            "{block:?}: {result:?}"
+        );
     }
     // RLE blocks, whose size is the size they decode to.
     for n in [MAX_BLOCK, MAX_BLOCK + 1] {
