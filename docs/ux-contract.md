@@ -638,7 +638,10 @@ Rules for the lines:
 
   A system enters an enforced or a measured row only by a green run of the validation
   matrix on it, named in its row. A run's record names its system: the kernel, the file
-  systems of the data and of the scratch, the page size and the limit
+  systems of the data and of the scratch, the page size, the cgroup version, the limit,
+  and whether the process is alone in its group. A cell of the matrix records it, and
+  the matrix report names the row of this table that each machine's cells belong to
+  (`[[system]]` of `bench/matrix.toml`); the command line's `--json` does not yet
   (`f2-48-reports-say-what-ran`). What no row covers is the list of ADR 0035,
   decision 10.
 

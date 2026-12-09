@@ -36,8 +36,8 @@ use everygraph_bench::harness::spec::{
 use everygraph_bench::harness::template::Scope;
 use everygraph_bench::harness::units::human_size;
 use everygraph_bench::harness::{cache, lock, report, row, selftest, units};
-use everygraph_bench::matrix::cell;
 use everygraph_bench::matrix::report as matrix_report;
+use everygraph_bench::matrix::{cell, system};
 
 /// The allocator of the command line and of the Python module, so that what is measured
 /// here is what they run.
@@ -158,6 +158,26 @@ enum MatrixCmd {
         #[arg(long, value_name = "SLACK")]
         limited: Option<u64>,
     },
+    /// The reserve that a budget leaves beside its ledger, and its terms for the page
+    /// tables and the page cache's index (P-21): what a build's cell is checked against.
+    /// Print one JSON line.
+    Reserve {
+        /// The budget in bytes.
+        #[arg(long, value_name = "BYTES")]
+        budget: u64,
+        /// The threads.
+        #[arg(long, value_name = "N")]
+        threads: usize,
+        /// The bytes of files mapped (a build counts none of its files: ADR 0035).
+        #[arg(long, value_name = "BYTES", default_value_t = 0)]
+        mapped: u64,
+    },
+    /// Drop a file from the page cache (Linux) and say how much of it the system still
+    /// caches, as a cold cell starts; print one JSON line.
+    Evict {
+        /// The file.
+        file: PathBuf,
+    },
     /// Guarantees per cell, then the regret, step and gap tables, from the rows of
     /// tools/matrix.py. Exit status 1 when a guarantee is broken outside the known list.
     Report {
@@ -167,11 +187,11 @@ enum MatrixCmd {
         /// Result files of the references spec, for the gap table.
         #[arg(long, value_name = "FILE", num_args = 1..)]
         references: Vec<PathBuf>,
-        /// The matrix file whose `[[known]]` entries list the known broken cells
-        /// (bench/matrix.toml): a guarantee broken there names its issue and does not
-        /// fail the report.
+        /// The matrix file (bench/matrix.toml): its `[[known]]` entries list the known
+        /// broken cells, where a broken guarantee names its issue and does not fail the
+        /// report; its `[[system]]` entries are the rows of the table of P-21.
         #[arg(long, value_name = "FILE")]
-        known: Option<PathBuf>,
+        matrix: Option<PathBuf>,
     },
 }
 
@@ -1069,10 +1089,16 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
             threads,
             limited,
         } => out!("{}", cell::sweep(&graph, op, iterations, threads, limited)?),
+        MatrixCmd::Reserve {
+            budget,
+            threads,
+            mapped,
+        } => out!("{}", system::budget_terms(budget, threads, mapped)),
+        MatrixCmd::Evict { file } => out!("{}", cell::evicted(&file)),
         MatrixCmd::Report {
             files,
             references,
-            known,
+            matrix,
         } => {
             let mut rows = Vec::new();
             for f in &files {
@@ -1093,16 +1119,16 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
             for f in &references {
                 refs.extend(row::read_rows(f)?);
             }
-            let known = match known {
-                Some(f) => matrix_report::Known::parse(
+            let matrix = match matrix {
+                Some(f) => matrix_report::Matrix::parse(
                     &std::fs::read_to_string(&f)
                         .map_err(|e| format!("cannot read {}: {e}", f.display()))?,
                 )
                 .map_err(|e| format!("{}: {e}", f.display()))?,
-                None => Vec::new(),
+                None => matrix_report::Matrix::default(),
             };
-            out!("{}", matrix_report::text(&rows, &refs, &known));
-            if matrix_report::guarantees(&rows, &known)
+            out!("{}", matrix_report::text(&rows, &refs, &matrix));
+            if matrix_report::guarantees(&rows, &matrix.known)
                 .iter()
                 .any(|b| b.known.is_none())
             {

@@ -21,7 +21,9 @@
 #                <data>/<name>/<name>.eg, and with --ingest makes it from the registry's
 #                files with the options under [graphs.<name>]
 #   ops          pagerank (f64; 2 iterations in a thresholds subset, else 20), wcc, kcore,
-#                degrees
+#                degrees; build: the graph built from its registry file as a cell, at the
+#                smallest budget that a bisection of runs finds it accepts (bench/README.md,
+#                "The validation matrix")
 #   threads      "default" (the planner's choice) or a thread cap
 #   budgets      measured budgets from each sweep: the smallest that fits, one byte
 #                below it, the chosen plan's thresholds, the in-memory need and twice it,
@@ -84,7 +86,7 @@ graphs = [
   "rmat-20-a700", "path-1m", "kron-25", "forest-26", "ldbc-graph500-22",
   "ldbc-dota-league", "osm-italy-2026-01", "wdc-host-2012", "openalex-2026-10-08",
 ]
-ops = ["pagerank", "wcc", "kcore"]
+ops = ["build", "pagerank", "wcc", "kcore"]
 threads = ["default", "1"]
 default = 0.5
 shapes = ["host", "laptop", "slow-drive"]
@@ -141,7 +143,54 @@ name = "slow-drive"
 read_rate = 150_000_000
 
 # How the run makes a graph's .eg file from the registry's files, as datasets/README.md
-# ingested them. Graphs absent here are ingested with no option.
+# ingested them: `--ingest` and the `build` cells. Graphs absent here are ingested from
+# the registry's first file with no option.
+#   ingest    the options of `everygraph ingest`
+#   convert   the format of `datasets/to_edge_list.py`, whose output is ingested
+#   unbuilt   why the run cannot build the graph from its registry files
+
+[graphs.twitter-2010]
+unbuilt = "BVGraph files: no reader in the product (#42)"
+
+[graphs.sk-2005]
+unbuilt = "BVGraph files: no reader in the product (#42)"
+
+[graphs.europe-osm]
+convert = "mtx"
+
+[graphs.usa-road-d-usa]
+convert = "dimacs-gr"
+ingest = ["--directed", "--weight", "weight"]
+
+[graphs.dblp-author-paper]
+convert = "dblp"
+ingest = ["--ids", "string"]
+
+[graphs.sx-stackoverflow]
+unbuilt = "a file with no header line, whose time column ingest cannot name"
+
+[graphs.rmat-20-a450]
+ingest = ["--duplicates", "collapse"]
+
+[graphs.rmat-20-a700]
+ingest = ["--duplicates", "collapse"]
+
+[graphs.kron-25]
+ingest = ["--duplicates", "collapse"]
+
+[graphs.ldbc-graph500-22]
+unbuilt = "a tar.zst archive, which neither ingest nor to_edge_list.py reads"
+
+[graphs.ldbc-dota-league]
+unbuilt = "a tar.zst archive, which neither ingest nor to_edge_list.py reads"
+
+[graphs.osm-italy-2026-01]
+convert = "osm-pbf"
+ingest = ["--directed", "--weight", "metres"]
+
+[graphs.openalex-2026-10-08]
+convert = "openalex"
+ingest = ["--directed"]
 
 [graphs.web-google]
 ingest = ["--directed"]
@@ -165,7 +214,7 @@ ingest = ["--duplicates", "collapse"]
 ingest = ["--duplicates", "collapse"]
 
 # Known broken cells: a guarantee that breaks on these cells for a cause an issue
-# tracks. `everygraph-bench matrix report --known bench/matrix.toml` names the issue
+# tracks. `everygraph-bench matrix report --matrix bench/matrix.toml` names the issue
 # beside each such cell and fails only on a guarantee broken outside the list. An entry
 # leaves with the fix of its issue.
 #   guarantee      as the report names it
@@ -174,3 +223,92 @@ ingest = ["--duplicates", "collapse"]
 #   budgets_up_to  the largest budget it covers
 #   issue, cause   the issue that holds the cause, and the cause
 
+[[known]]
+guarantee = "the page cache's index within its term"
+os = "linux"
+graphs = [
+  "com-orkut", "com-friendster", "europe-osm", "usa-road-d-usa", "dblp-author-paper",
+  "rmat-20-a450", "rmat-20-a700", "path-1m", "kron-25", "forest-26", "osm-italy-2026-01",
+  "wdc-host-2012", "openalex-2026-10-08",
+]
+ops = ["build"]
+budgets_up_to = "1T"
+issue = "#851"
+cause = "A build's reserve counts none of the files it reads and writes (ADR 0035): the index of its input, its scratch and its output has no term"
+
+[[known]]
+guarantee = "the page tables within their term"
+os = "linux"
+graphs = [
+  "com-orkut", "com-friendster", "europe-osm", "usa-road-d-usa", "dblp-author-paper",
+  "rmat-20-a450", "rmat-20-a700", "path-1m", "kron-25", "forest-26", "osm-italy-2026-01",
+  "wdc-host-2012", "openalex-2026-10-08",
+]
+ops = ["build"]
+budgets_up_to = "1T"
+issue = "#851"
+cause = "A build's reserve counts none of its files: its mapped scratch has no page tables in it (106.4 MB on com-friendster, the review of PR #846); and the command line records no figure at its start, so the process's own tables count"
+
+[[known]]
+guarantee = "the kernel's memory within the reserve"
+os = "linux"
+graphs = [
+  "com-orkut", "com-friendster", "europe-osm", "usa-road-d-usa", "dblp-author-paper",
+  "rmat-20-a450", "rmat-20-a700", "path-1m", "kron-25", "forest-26", "osm-italy-2026-01",
+  "wdc-host-2012", "openalex-2026-10-08",
+]
+ops = ["build"]
+budgets_up_to = "1T"
+issue = "#851"
+cause = "A build's reserve counts none of its files: com-friendster held 200.7 MB of kernel memory against a reserve of about 33 MB (the review of PR #846)"
+
+# The rows of the table of docs/ux-contract.md P-21 (ADR 0035, decision 8), in its order.
+# `everygraph-bench matrix report --matrix bench/matrix.toml` names, for each machine's
+# cells, the first row whose fields all hold the system they ran on (the cell's `system`
+# record, else the run's `machine`). A field left out holds every system.
+#   row            the row's system, as P-21 names it
+#   os, arch       as tools/matrix.py records them
+#   kernel         the start of the kernel's release
+#   page_bytes     the page size
+#   cgroup         the control-group version
+#   file_systems   the file systems the data and the scratch may be on
+#   limited        the process ran alone in a control group or a job whose hard limit is
+#                  its budget
+
+[[system]]
+row = "Linux on x86-64, kernel 6.12, cgroup v2, pages of 4 KiB, ext4; the process alone in a control group whose hard limit is the budget"
+os = "linux"
+arch = ["x86_64"]
+kernel = "6.12."
+page_bytes = 4096
+cgroup = 2
+file_systems = ["ext4"]
+limited = true
+
+[[system]]
+row = "Linux on the GitHub runners ubuntu-24.04 (x86-64) and ubuntu-24.04-arm, kernel 7.0, cgroup v2, pages of 4 KiB; the same limit"
+os = "linux"
+arch = ["x86_64", "aarch64"]
+kernel = "7.0."
+page_bytes = 4096
+cgroup = 2
+limited = true
+
+[[system]]
+row = "Windows Server 2025 (windows-latest); a job object whose memory limit is the budget"
+os = "windows"
+limited = true
+
+[[system]]
+row = "macOS on arm64, Darwin 25.6, pages of 16 KiB (macos-latest)"
+os = "darwin"
+arch = ["arm64"]
+kernel = "25.6."
+
+[[system]]
+row = "Any other Linux system under a hard limit: another kernel, file system or page size, cgroup v1"
+os = "linux"
+limited = true
+
+[[system]]
+row = "A control group or a job shared with other processes; the engine inside Python or another program; a system that reports no memory figure"

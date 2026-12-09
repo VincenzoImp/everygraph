@@ -485,13 +485,14 @@ checks the guarantees and records comparisons; there are no bars.
 python3 -I tools/matrix.py run validation --jobs 8 --limit 32G  # the guarantees at the thresholds
 python3 -I tools/matrix.py run calibration --limit 16G       # one subset on this machine
 python3 -I tools/matrix.py run runner --ingest --only web-google
+python3 -I tools/matrix.py run validation --cell "host com-orkut pagerank t=1 plan 3000000000"  # one cell, as the report names it
 python3 -I tools/matrix.py laptop                            # build, fetch, ingest, run `runner`, report
-everygraph-bench matrix report ROWS.jsonl… [--references bench/results/references/*.jsonl] [--known bench/matrix.toml]
+everygraph-bench matrix report ROWS.jsonl… [--references bench/results/references/*.jsonl] [--matrix bench/matrix.toml]
 ```
 
 **Subsets** (`matrix.toml`). `calibration` is what a constant or a rule is fitted on;
 `validation` is where it is judged, and the F1 exit uses it: the guarantees at the
-planner's thresholds, one run per cell; `timing` is the regret and the steps, run in a
+planner's thresholds, one run per cell, and each graph's build; `timing` is the regret and the steps, run in a
 measurement window; `runner` is the tier-1 set
 for the free runners, the owner's laptop and CI; `scale` is the cells above 2^27 nodes
 (tier-3 generated graphs of 2^29 ids, which `--ingest` generates and ingests: about 10 to
@@ -542,6 +543,23 @@ each graph, operation, thread cap and machine shape of the subset:
    stored result. The cells at the smallest budget start cold (below).
 4. A default-budget cell: the planner's default budget, while another process holds the
    subset's `default` share of the limit.
+5. The operation `build` (in `validation`, first in each graph's lane) builds the graph
+   as a cell (ADR 0035): `everygraph ingest` of its registry file, or of what
+   `datasets/to_edge_list.py` writes of it (`convert` under `[graphs.NAME]`), with the
+   options of `[graphs.NAME]`, under `MemoryMax` = its budget, its input dropped from the
+   page cache first (`matrix evict`, recorded as a cold cell's `cache`) and its scratch
+   and output in a new directory. A build's refusal names the least it needs, not a
+   smallest budget (P-16), so a bisection of runs finds the smallest budget it accepts:
+   from the least its plan names at a budget of one byte (`--dry-run`), a refused run
+   moves the budget to the least it names or to twice the budget, a run that completes
+   moves it down, until the two are 1% apart; then each other thread count runs once at
+   that budget. Each run is a row. A graph that the run cannot build says why
+   (`unbuilt`: BVGraph files, a `tar.zst` archive, a file with no header line) in a
+   `skipped` row.
+
+**One cell** (`--cell "NAME"`): the cell named as the report names it (`[MACHINE] SHAPE
+GRAPH OP t=THREADS READ BUDGET [ROLE]`) runs alone, cold, on its graph's private copy, and
+the report follows: a finding is reproduced without the graph's whole subset.
 
 **Cells at once** (`--jobs N`, 1 by default). A run is a set of lanes, one per graph and
 machine shape: its private copy (below), its sweeps and its cells, one process at a time
@@ -597,7 +615,8 @@ not at the limit. The free runners are machine shapes of their own
 `--slack`, 0 by default) through `everygraph-bench measure`, as the harness runs a
 repetition: the row has the cgroup's `memory.peak`, its anonymous and file parts, the
 peaks of the kernel's memory, of the page tables and of the reclaimable slab (`kernel`,
-`pagetables` and `slab_reclaimable` of `memory.stat`, each sampled on its own), and its
+`pagetables` and `slab_reclaimable` of `memory.stat`, each sampled on its own after a read
+of `cpu.stat`, which makes the kernel add the counts it keeps per processor), and its
 OOM kills. Elsewhere the run measures the child itself: on macOS its peak resident
 memory (`wait4`) and the lifetime peak of its footprint (`proc_pid_rusage`, read once the
 child has ended and before it is reaped); on Windows its peak commit charge
@@ -609,7 +628,12 @@ an error, a broken guarantee. A default cell's holder and its cell share one job
 they share one scope on Linux. The cell adds the ledger's peak, the plan's estimate and, in
 `cell.process`, the peak it read of itself at its end (`everygraph_io::process_peak`:
 `VmHWM` on Linux, `task_info` on macOS, `PeakPagefileUsage` on Windows) and on Linux its
-page tables (`VmPTE`). The report checks against the budget the part of the peak that
+page tables (`VmPTE`); and on Linux the same three figures of its own control group at its
+start and at the end of its run, its maps still open (`cell.kernel`), the terms of its
+plan's reserve (`cell.reserve`: the reserve, its page tables' term and its index's term,
+taken from `everygraph_core::reserve`) and the system it ran on (`cell.system`: the
+kernel's release, the file systems of its data and scratch, the page size, the cgroup
+version, the hard limit on its group, and whether it is alone there). The report checks against the budget the part of the peak that
 the budget covers (ADR 0030, "What the budget bounds"): the anonymous peak on Linux, the
 peak footprint on macOS, the peak commit charge on Windows; else the parent's peak, and
 the cell's own where the parent measured none.
@@ -623,15 +647,16 @@ threshold's name and bytes, what the cell must do there, `refused` or `runs`, an
 plan the sweep found there), `role` (`chosen`, `forced:<regime>`,
 `default`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
 regime, threads and budget, the status and refusal, the hash, the times, the ledger's
-peak, the bytes read and their rate, and in a cold cell what was cached after each
-eviction) and `process` (the peak and its kind, the OOM kills, the exit).
+peak, the bytes read and their rate, in a cold cell what was cached after each
+eviction, and the kernel's figures, the reserve's terms and the system above; a build's
+row holds what `tools/matrix.py` read of the command line's document) and `process` (the peak and its kind, the OOM kills, the exit).
 
 **The report** (`everygraph-bench matrix report`, exit status 1 when a guarantee is
 broken outside the known list; `tools/matrix.py` passes that status on only with
 `--check`) reads rows of one machine or of several and prints:
 
 - every cell with its status, regime, threads, budget, estimate, ledger peak, process
-  peak, the kernel's peaks and bytes read;
+  peak, the kernel's peaks, its plan's reserve and terms, and bytes read;
 - the guarantees, each with the number of times it was checked, then the broken ones:
   an OOM; an exit that is neither a result nor a refusal, or a signal; a refusal whose
   smallest budget did not then run; a cell one byte below a threshold that was not
@@ -639,14 +664,26 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   one graph, operation and iteration count, across budgets, thread counts, regimes, read modes and
   machines; a sweep that is not monotone, or a view whose estimate needs more than its
   parent's; an anonymous (or, where only that is known, total) peak above the budget;
-  a cold cell with more than 1% of its file cached after an eviction. It counts the
+  a cold cell with more than 1% of its file cached after an eviction; on Linux, under a
+  budget, the kernel's memory of the cell's group beyond its part of the plan's reserve
+  (ADR 0035, decision 6): the page tables that the run added to its start beyond their
+  term and 64 KiB and 16 KiB a thread, its reclaimable slab beyond the index's term and
+  32 KiB, the kernel's memory whole beyond the reserve (a build's command line records
+  no start: its figures are whole). The slack is what the reserve's fixed part holds of
+  the tables of the code a run touches first, of each thread's stack and heap, and of
+  the inodes of the files it opens (exploratory, PageRank on soc-epinions1 on this
+  host). It counts the
   cells at a threshold that ran another plan than the threshold's, the cells not run
   (above the run's limit, or no private copy), and the cells stopped at their timeout,
   which check no OOM up to it and nothing else. A process may run `--timeout` seconds
   (1800), or `--timeout-per-gib` seconds (900) for each GiB of the graph's file when
-  that is longer: a cold cell at its smallest budget reads its file again and again. With `--known bench/matrix.toml`, a guarantee broken on a cell of
+  that is longer: a cold cell at its smallest budget reads its file again and again. With `--matrix bench/matrix.toml`, a guarantee broken on a cell of
   the `[[known]]` list (a cause an issue tracks) names that issue and does not fail the
   report; `tools/matrix.py` and `matrix.yml` pass it;
+- the row of the table of `docs/ux-contract.md` P-21 that each machine's cells belong to:
+  the first `[[system]]` entry of `bench/matrix.toml` whose fields hold the system the
+  cells recorded, and whether each ran alone in a group whose hard limit is its budget
+  (a default cell, or a run with `--slack`, did not);
 - from the timed rows only (a `grid` subset's, of a run with `--jobs 1`), the regret of each cell, paired by round as the regression gate pairs its cases: in
   each round the chosen plan's time over the time of a forced plan of the same round;
   the median of those ratios against the forced plan where it is largest, with its rank

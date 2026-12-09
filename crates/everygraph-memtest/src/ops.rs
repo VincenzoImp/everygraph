@@ -154,6 +154,23 @@ impl Input {
         everygraph_core::ledger_within(budget, threads.get(), self.graph.len())
     }
 
+    /// The reserve of a run on `threads` threads (`docs/ux-contract.md` P-21): what
+    /// `budget` leaves beside its ledger, or with no budget the reserve of a ledger of
+    /// `ledger` bytes; both with the graph file mapped.
+    #[must_use]
+    pub fn reserve(&self, budget: Option<u64>, ledger: u64, threads: NonZeroUsize) -> u64 {
+        budget.map_or_else(
+            || everygraph_core::reserve(threads.get(), self.mapped_bytes(), ledger),
+            |b| b - self.ledger_within(b, threads),
+        )
+    }
+
+    /// Bytes of the graph file, which a run maps.
+    #[must_use]
+    pub fn mapped_bytes(&self) -> u64 {
+        self.graph.len()
+    }
+
     /// Heap bytes the input holds: what a child process holds before the operation.
     #[must_use]
     pub fn heap_bytes(&self) -> u64 {

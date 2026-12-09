@@ -17,7 +17,7 @@ use std::time::Instant;
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
 use everygraph_bench::matrix::report::{
-    Known, guarantees, other_plans, regrets, steps, text, verdict,
+    Matrix, guarantees, other_plans, regrets, steps, text, verdict,
 };
 use everygraph_bench::matrix::throttle::{Throttle, Wait};
 use everygraph_core::{ByteSource, Clock, MemorySource, ReadError};
@@ -509,7 +509,7 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
     late(&mut rows);
     let (checked, _) = verdict(&rows, &[]);
     assert!(!checked.contains_key("runs at a threshold"), "{checked:?}");
-    assert!(text(&rows, &[], &[]).contains("1 cells timed out"));
+    assert!(text(&rows, &[], &Matrix::default()).contains("1 cells timed out"));
     assert_eq!(
         broken(&|r| {
             late(r);
@@ -618,7 +618,10 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
     rows[1]["cell"]["regime"] = json!("streamed");
     assert_eq!(guarantees(&rows, &[]), vec![]);
     assert_eq!(other_plans(&rows).len(), 1);
-    assert!(text(&rows, &[], &[]).contains("1 of 1 cells at a threshold ran another plan"));
+    assert!(
+        text(&rows, &[], &Matrix::default())
+            .contains("1 of 1 cells at a threshold ran another plan")
+    );
     let (checked, _) = verdict(&good_rows(), &[]);
     assert_eq!(checked["refused one byte below a threshold, naming it"], 1);
     assert_eq!(checked["runs at a threshold"], 1);
@@ -626,9 +629,160 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
     assert_eq!(checked["a view's estimate never above its parent's"], 1);
 }
 
+/// A Linux cell of `good_rows` that read its file cold under its budget, with the
+/// kernel's memory of its control group: the peaks its parent sampled, its own readings
+/// at its start and at the end of its run, and its plan's reserve.
+fn kernel_row() -> Value {
+    let mut r = good_rows()[3].clone();
+    r["machine"]["os"] = json!("linux");
+    r["cell"]["threads"] = json!(2);
+    r["cell"]["reserve"] =
+        json!({"bytes": 40 << 20, "page_tables_bytes": 1 << 20, "index_bytes": 2 << 20});
+    r["cell"]["kernel"] = json!({
+        "start": {"pagetables": 100 << 10, "slab_reclaimable": 10 << 10, "kernel": 200 << 10},
+        "end": {"pagetables": 900 << 10, "slab_reclaimable": 2 << 20, "kernel": 3 << 20},
+    });
+    r["process"]["kernel_peak_bytes"] = json!(3 << 20);
+    r["process"]["pagetables_peak_bytes"] = json!(1 << 20);
+    r["process"]["slab_reclaimable_peak_bytes"] = json!(1 << 20);
+    r
+}
+
+/// Each figure of the kernel is checked against its own term of the plan's reserve (ADR
+/// 0035, decision 6), the page tables and the slab as what the run added to its start,
+/// with the slack of the reserve's fixed part: 64 KiB and 16 KiB a thread of tables,
+/// 32 KiB of slab. A term taken out of the reserve fails its check while the whole
+/// reserve still has slack, as a seeded bug in `everygraph_core::reserve` would.
+#[test]
+fn the_kernels_memory_is_checked_against_each_term_of_the_reserve() {
+    let broken = |change: &dyn Fn(&mut Value)| {
+        let mut rows = good_rows();
+        rows[3] = kernel_row();
+        change(&mut rows[3]);
+        guarantees(&rows, &[])
+            .into_iter()
+            .map(|b| b.guarantee)
+            .collect::<Vec<_>>()
+    };
+    let (checked, _) = verdict(&[kernel_row()], &[]);
+    assert_eq!(checked["the page tables within their term"], 1);
+    assert_eq!(broken(&|_| {}), Vec::<&str>::new());
+    // The page tables added: 1 MiB sampled less 100 KiB at the start, within 1 MiB and
+    // 96 KiB; 1 MiB + 100 KiB at the end of the run is not.
+    let tables = (1 << 20) + (64 << 10) + 2 * (16 << 10);
+    assert_eq!(
+        broken(&|r| r["process"]["pagetables_peak_bytes"] = json!(tables + (100 << 10))),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        broken(&|r| r["cell"]["kernel"]["end"]["pagetables"] = json!(tables + (100 << 10) + 1)),
+        ["the page tables within their term"]
+    );
+    // Without a reading at its start (a build), the figure is whole.
+    assert_eq!(
+        broken(&|r| {
+            r["cell"]["kernel"] = Value::Null;
+            r["process"]["pagetables_peak_bytes"] = json!(tables + 1);
+        }),
+        ["the page tables within their term"]
+    );
+    assert_eq!(
+        broken(
+            &|r| r["cell"]["kernel"]["end"]["slab_reclaimable"] = json!((2 << 20) + (42 << 10) + 1)
+        ),
+        ["the page cache's index within its term"]
+    );
+    assert_eq!(
+        broken(&|r| r["process"]["kernel_peak_bytes"] = json!((40 << 20) + 1)),
+        ["the kernel's memory within the reserve"]
+    );
+    // The index's term taken out of the reserve: 2 MiB of index the run added fail while
+    // the kernel's memory, 3 MiB, is far within the reserve.
+    assert_eq!(
+        broken(&|r| {
+            r["cell"]["reserve"]["index_bytes"] = json!(0);
+            r["cell"]["reserve"]["bytes"] = json!(38 << 20);
+        }),
+        ["the page cache's index within its term"]
+    );
+    assert_eq!(
+        broken(&|r| r["cell"]["reserve"]["page_tables_bytes"] = json!(0)),
+        ["the page tables within their term"]
+    );
+    // A cell that the budget does not bound, or with no kernel figures (not Linux), is
+    // not checked.
+    for change in [
+        &(|r: &mut Value| r["matrix"]["budget_bound"] = json!(false)) as &dyn Fn(&mut Value),
+        &|r: &mut Value| r["process"]["kernel_peak_bytes"] = Value::Null,
+    ] {
+        let mut r = kernel_row();
+        r["cell"]["reserve"]["index_bytes"] = json!(0);
+        change(&mut r);
+        assert!(
+            !verdict(&[r], &[])
+                .0
+                .contains_key("the page tables within their term")
+        );
+    }
+    assert!(text(&[kernel_row()], &[], &Matrix::default()).contains("| 40 MiB (1 MiB, 2 MiB) |"));
+}
+
+/// A build's refusal exits with the command line's status for it and names the least it
+/// needs, not a smallest budget (P-16): neither is a broken guarantee.
+#[test]
+fn a_builds_refusal_names_no_smallest_budget() {
+    let mut r = good_rows()[0].clone();
+    r["matrix"]["op"] = json!("build");
+    r["matrix"]["expect"] = Value::Null;
+    r["cell"]["refusal"] =
+        json!({"error": "InsufficientBudget", "needs_bytes": 64, "smallest_budget_bytes": null});
+    r["process"]["exit_code"] = json!(4);
+    assert_eq!(guarantees(&[r.clone()], &[]), vec![]);
+    r["cell"]["status"] = json!("error");
+    assert_eq!(guarantees(&[r], &[])[0].guarantee, "runs or refuses");
+}
+
+/// The report names the row of P-21's table that each machine's cells belong to, by the
+/// `[[system]]` entries of `bench/matrix.toml`: this host's system alone under its
+/// budget is the first row; another file system the row of the other Linux systems; a
+/// process that is not alone in its group the last row.
+#[test]
+fn the_report_names_the_row_of_p21_that_each_system_belongs_to() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/matrix.toml");
+    let matrix =
+        Matrix::parse(&std::fs::read_to_string(path).expect("matrix.toml")).expect("parsed");
+    let row = |change: &dyn Fn(&mut Value)| {
+        let mut r = kernel_row();
+        r["machine"]["arch"] = json!("x86_64");
+        r["cell"]["system"] = json!({"kernel": "6.12.116+deb13-amd64", "page_bytes": 4096,
+            "data_fs": "ext4", "scratch_fs": null, "cgroup": 2, "limit_bytes": 200, "alone": true});
+        change(&mut r);
+        let report = text(&[r], &[], &matrix);
+        let line = report
+            .lines()
+            .skip_while(|l| !l.starts_with("## Systems"))
+            .find(|l| l.starts_with("| m1 |"))
+            .expect("a system row")
+            .to_owned();
+        line.split(" | ").nth(2).expect("the row").to_owned()
+    };
+    assert!(
+        row(&|_| {}).starts_with("Linux on x86-64, kernel 6.12"),
+        "{}",
+        row(&|_| {})
+    );
+    assert!(
+        row(&|r| r["cell"]["system"]["data_fs"] = json!("btrfs")).starts_with("Any other Linux")
+    );
+    assert!(
+        row(&|r| r["cell"]["system"]["limit_bytes"] = json!(8192)).starts_with("A control group")
+    );
+    assert!(row(&|r| r["cell"]["system"]["alone"] = json!(false)).starts_with("A control group"));
+}
+
 #[test]
 fn a_known_entry_covers_its_cells_only() {
-    let known = Known::parse(
+    let known = Matrix::parse(
         r##"
         [[known]]
         guarantee = "the process within its budget"
@@ -640,7 +794,8 @@ fn a_known_entry_covers_its_cells_only() {
         cause = "a test"
         "##,
     )
-    .expect("an entry");
+    .expect("an entry")
+    .known;
     let over = |change: &dyn Fn(&mut Value)| {
         let mut rows = good_rows();
         rows[3]["process"]["peak_bytes"] = json!(201);
@@ -666,7 +821,8 @@ fn a_known_entry_covers_its_cells_only() {
     rows[3]["machine"]["os"] = json!("darwin");
     rows[3]["process"]["oom_kills"] = json!(1);
     assert_eq!(guarantees(&rows, &known)[0].known, None);
-    assert!(Known::parse("[[known]]\nguarantee = \"x\"").is_err());
+    assert!(Matrix::parse("[[known]]\nguarantee = \"x\"").is_err());
+    assert!(Matrix::parse("[[system]]\nrow = \"x\"\nkernal = \"6.12.\"").is_err());
 }
 
 #[test]
@@ -698,7 +854,7 @@ fn regret_is_the_chosen_plan_over_the_best_and_a_step_the_largest_jump() {
         r["matrix"]["jobs"] = json!(8);
     }
     assert!(regrets(&beside).is_empty() && steps(&beside).is_empty());
-    assert!(text(&beside, &[], &[]).contains("5 cell rows ran beside other cells"));
+    assert!(text(&beside, &[], &Matrix::default()).contains("5 cell rows ran beside other cells"));
 }
 
 /// Cells that run at once end in any order: the report is the same for every order of
@@ -722,13 +878,13 @@ fn the_report_does_not_depend_on_the_order_of_the_rows() {
         rows.push(json!({"kind": "skipped", "role": "chosen", "machine": {"id": "m1"},
                          "matrix": {"graph": "g", "op": "pagerank", "budget": budget}, "why": "above"}));
     }
-    let report = text(&rows, &[], &[]);
+    let report = text(&rows, &[], &Matrix::default());
     assert!(report.contains("| 3 MiB (1 MiB, 2 MiB) |"), "{report}");
     let mut order = rows.clone();
     order.reverse();
-    assert_eq!(text(&order, &[], &[]), report);
+    assert_eq!(text(&order, &[], &Matrix::default()), report);
     order.rotate_left(3);
-    assert_eq!(text(&order, &[], &[]), report);
+    assert_eq!(text(&order, &[], &Matrix::default()), report);
     assert_eq!(guarantees(&order, &[]), guarantees(&rows, &[]));
 }
 
@@ -765,7 +921,7 @@ fn regret_pairs_each_round_of_the_chosen_plan_with_the_same_round_of_the_others(
     // Three rounds: the rank interval is [min, max], a 75% interval.
     assert!((r.interval.low - 0.55).abs() < 1e-12 && (r.interval.high - 1.1).abs() < 1e-12);
     assert!((r.interval.confidence - 0.75).abs() < 1e-12);
-    let report = text(&rows, &[], &[]);
+    let report = text(&rows, &[], &Matrix::default());
     assert!(report.contains("| forced:mapped | 3 | 1.100 | [0.550, 1.100] at 75.0% |"));
 }
 
@@ -887,7 +1043,7 @@ fn the_report_says_how_each_cold_cell_started_and_what_the_slow_drive_read() {
         ),
         killed,
     ];
-    let report = text(&rows, &[], &[]);
+    let report = text(&rows, &[], &Matrix::default());
     let has = |role: &str, end: &str| {
         report
             .lines()
@@ -971,19 +1127,41 @@ fn the_subsets_name_registered_graphs_and_calibration_is_disjoint_from_validatio
             }
         }
         for op in s["ops"].as_array().expect("ops") {
-            assert!(["pagerank", "wcc", "kcore", "degrees"].contains(&op.as_str().expect("op")));
+            assert!(
+                ["pagerank", "wcc", "kcore", "degrees", "build"]
+                    .contains(&op.as_str().expect("op"))
+            );
         }
         graphs.insert(name, names);
     }
     assert!(graphs["calibration"].is_disjoint(&graphs["validation"]));
-    for k in Known::parse(&text).expect("the known entries") {
+    let listed = Matrix::parse(&text).expect("the known entries and the systems");
+    for k in &listed.known {
         assert!(
             k.graphs
                 .iter()
-                .all(|g| graphs["runner"].contains(g.as_str())),
-            "{k:?}: a graph outside the runner subset"
+                .all(|g| graphs.values().any(|names| names.contains(g.as_str()))),
+            "{k:?}: a graph outside the subsets"
         );
         assert!(k.issue.starts_with('#'), "{k:?}: name the issue");
+    }
+    // The last row of P-21 holds every system: each cell belongs to a row.
+    assert!(listed.systems.last().is_some_and(|s| s
+        == &everygraph_bench::matrix::report::System {
+            row: s.row.clone(),
+            ..Default::default()
+        }));
+    for (g, recipe) in matrix["graphs"].as_table().expect("graphs") {
+        assert!(
+            registry.get(g).is_some(),
+            "[graphs.{g}] is not in the registry"
+        );
+        for key in recipe.as_table().expect("a recipe").keys() {
+            assert!(
+                ["ingest", "convert", "unbuilt"].contains(&key.as_str()),
+                "[graphs.{g}] {key}"
+            );
+        }
     }
     let families = |set: &BTreeSet<&str>| -> BTreeSet<String> {
         set.iter()
