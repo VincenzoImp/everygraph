@@ -722,8 +722,9 @@ fn a_node_typed_before_the_graph_is_told_the_order() {
 /// A run whose process peaked above its budget, as the system counts it, says under its
 /// result what its ledger held within the budget and that the rest are pages of the
 /// graph file (F2 of `design/preview/friction.md`): `components` on one thread reads a
-/// graph file of some 15 MB through its map within a budget of 24 MB. Within its budget,
-/// and with `--json`, the process says nothing more.
+/// graph file of some 15 MB through its map within a budget of 24 MB. The rest it names
+/// is no more than the file. Within its budget, and with `--json`, the process says
+/// nothing more.
 #[test]
 fn a_process_above_its_budget_says_what_the_rest_is() {
     let dir = dir("commands", "memory-note");
@@ -761,7 +762,12 @@ fn a_process_above_its_budget_says_what_the_rest_is() {
         };
         let (peak, rest) = note.split_once(" resident: the run held ").unwrap();
         let (held, rest) = rest.split_once(", within its ").unwrap();
-        assert!(megabytes(peak) > 24.0 && megabytes(held) <= 24.0, "{note}");
+        let (peak, held) = (megabytes(peak), megabytes(held));
+        assert!(peak > 24.0 && held <= 24.0, "{note}");
+        let file = std::fs::metadata(dir.join("g.eg")).unwrap().len();
+        let file = f64::from(u32::try_from(file / 1000).unwrap()) / 1000.0;
+        // Each figure is rounded to a tenth.
+        assert!(peak - held <= file + 0.1, "{note}: a file of {file} MB");
         assert_eq!(
             rest,
             "24.0 MB budget; the rest are pages of g.eg that the system can drop "

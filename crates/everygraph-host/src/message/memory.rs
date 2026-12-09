@@ -13,12 +13,13 @@ use crate::render::Surface;
 use crate::text::{counted, parse_size, rough_size, size, typed};
 
 /// The note of a process that peaked at `peak`, as its system counts it, above its
-/// `budget`, in which its call's ledger held `held` at most: the rest are pages of the
-/// graph file `file` that the system can drop (`design/preview/friction.md`, F2). Only
-/// when the pages of the file that the process holds resident, `file_pages`, cover all
-/// the peak beyond the budget, so that the note is never said of other memory. `None`
-/// when the peak is within the budget, is not of resident pages, or the file's pages
-/// cannot be counted ([`crate::GraphFile::resident`], read only past the budget).
+/// `budget`, in which the run held `held` at most, as its ledger counts it: the rest are
+/// pages of the graph file `file` that the system can drop
+/// (`design/preview/friction.md`, F2). Said only when it is true: the pages of the file
+/// that the process holds resident, `file_pages`, are no less than the rest, the peak
+/// beyond what the run held. `None` when the peak is within the budget, is not of
+/// resident pages, or the file's pages cannot be counted
+/// ([`crate::GraphFile::resident`], read only past the budget).
 #[must_use]
 pub fn memory_note(
     peak: ProcessPeak,
@@ -29,7 +30,7 @@ pub fn memory_note(
     if peak.kind != PeakKind::Resident || peak.bytes <= budget {
         return None;
     }
-    (peak.bytes.saturating_sub(file_pages()?) <= budget).then(|| {
+    (peak.bytes.saturating_sub(file_pages()?) <= held).then(|| {
         format!(
             "the process peaked at {} resident: the run held {}, within its {} budget; the \
              rest are pages of {file} that the system can drop",
