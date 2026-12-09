@@ -13,8 +13,8 @@
 
 use std::alloc::Global;
 use std::num::NonZeroUsize;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use everygraph_core::{
     Budget, FileBytes, Held, InsufficientBudget, Kept, Memory, MemoryKind, PROCESS_RESERVE, Pages,
@@ -410,6 +410,96 @@ fn a_root_tells_its_room_when_it_is_made() {
     let call = Budget::within(&root, 10, 0).unwrap().with_pages(pages);
     assert_eq!(room(), 2_000);
     drop(call);
+}
+
+/// The largest room told.
+struct Highest(AtomicU64);
+
+impl Kept for Highest {
+    fn bytes(&self) -> u64 {
+        0
+    }
+
+    fn give_back(&self, _: u64) {}
+
+    fn room(&self, bytes: u64) {
+        self.0.fetch_max(bytes, Ordering::Relaxed);
+    }
+}
+
+static HIGHEST: Highest = Highest(AtomicU64::new(0));
+
+/// Claims made and dropped on many threads beside threads that tell the room
+/// (`raise_to`): a claim not used holds nothing, so every room told is the limit less
+/// what the root holds, never more (the review of PR #898 saw 430 told for 400).
+#[test]
+fn a_room_told_beside_claims_is_never_more_than_the_limit_leaves() {
+    let pages = Pages::new("highest", &Global).keeping(&HIGHEST);
+    let root = Arc::new(Budget::new(1_000).with_pages(pages));
+    let held = Memory::from(Arc::clone(&root))
+        .reserve("held", ANON, 600)
+        .unwrap();
+    HIGHEST.0.store(0, Ordering::Relaxed);
+    let rounds = support::sized(20_000, 20);
+    par::with_threads(NonZeroUsize::new(24).unwrap(), || {
+        par::for_each_range(24, NonZeroUsize::MIN, |range| {
+            for _ in 0..rounds {
+                if range.start % 2 == 0 {
+                    drop(Budget::within(&root, 1_000, 30).unwrap());
+                } else {
+                    root.raise_to(1_000);
+                }
+            }
+        });
+    })
+    .unwrap();
+    assert_eq!(HIGHEST.0.load(Ordering::Relaxed), 400);
+    drop(held);
+}
+
+/// The room told last; the first tell after `then` is set reserves 400 in that root
+/// between reading the ledger and storing its room, as a thread preempted there would
+/// see another do.
+struct Late {
+    told: AtomicU64,
+    then: Mutex<Option<Arc<Budget>>>,
+}
+
+impl Kept for Late {
+    fn bytes(&self) -> u64 {
+        0
+    }
+
+    fn give_back(&self, _: u64) {}
+
+    fn room(&self, bytes: u64) {
+        let root = self.then.lock().unwrap().take();
+        if let Some(root) = root {
+            root.try_reserve("held", ANON, 400).unwrap();
+            assert_eq!(self.told.load(Ordering::Relaxed), 600);
+        }
+        self.told.store(bytes, Ordering::Relaxed);
+    }
+}
+
+static LATE: Late = Late {
+    told: AtomicU64::new(0),
+    then: Mutex::new(None),
+};
+
+/// A tell computed before a reservation and stored after the reservation's own tell
+/// does not leave the older, larger room: the room told last is what the limit leaves
+/// beside the ledger as it is then.
+#[test]
+fn a_late_tell_of_the_room_leaves_the_room_of_the_latest_ledger() {
+    let pages = Pages::new("late", &Global).keeping(&LATE);
+    let root = Arc::new(Budget::new(1_000).with_pages(pages));
+    *LATE.then.lock().unwrap() = Some(Arc::clone(&root));
+    // Reads the ledger with nothing held, a room of 1,000, and stores it last.
+    root.raise_to(1_000);
+    assert_eq!(LATE.told.load(Ordering::Relaxed), 600);
+    root.release("held", ANON, 400);
+    assert_eq!(LATE.told.load(Ordering::Relaxed), 1_000);
 }
 
 /// Kept bytes given back a little later than asked, on whatever thread reserves; and the

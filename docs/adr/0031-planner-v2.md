@@ -281,9 +281,14 @@ documents, nothing run):
   under its name, is written back first. A pipe, a FIFO, a socket or a character device
   has no page to write back, and its writes are not counted; a block device's are. With
   no limit, nothing is written back and nothing waits. The room is one for the process,
-  as the count is: the root that last was made, reserved or released told it. A root
-  tells its room when it is made (`Budget::with_pages`), so its writes are held to its
-  own room from the first, whatever room a root that is gone told before.
+  as the count is: the root that told it last. A root tells its room when it is made
+  (`Budget::with_pages`), so its writes are held to its own room from the first,
+  whatever room a root that is gone told before; it tells it again after each
+  reservation and release in it or in a budget inside it (a release into a claim too)
+  and when its limit is raised (`raise_to`). After the last root is dropped, the room it
+  told stays. What the root holds is one counter, and a thread whose tell is stored
+  after a later one tells again, so the room told last is never more than the limit
+  leaves beside the ledger as it is then.
 - **The guarantee, per platform.** ADR 0035 says on which systems each line is
   verified and what holds on the others; the table is in `docs/ux-contract.md` P-21.
   - *Linux:* enforced. The command line under a cgroup with `MemoryMax` equal to the

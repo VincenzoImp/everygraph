@@ -2,7 +2,7 @@
 
 //! [`Budget`], the accountant of the engine.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering, fence};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::{InsufficientBudget, MemoryAccountant, MemoryKind, PROCESS_ITSELF, Pages};
@@ -50,10 +50,10 @@ pub struct Budget {
     other: [Slot; 2],
     pages: Pages,
     root: Option<Link>,
-    /// In a root: the bytes that budgets inside it have claimed and not used yet. They
-    /// are reserved, but nothing holds them, so the room the limit leaves for what the
-    /// pages keep counts them ([`held`](Budget::held)).
-    unclaimed: AtomicU64,
+    /// In a root: what it and the budgets inside it have reserved. A claim not used yet is
+    /// reserved, but nothing holds it, so it is not held: it is room for what the pages
+    /// keep. One counter, so that the room is never read from half a change.
+    held: AtomicU64,
 }
 
 /// What a budget made [`within`](Budget::within) a root holds of it.
@@ -213,7 +213,7 @@ impl Budget {
             ],
             pages: Pages::HEAP,
             root: None,
-            unclaimed: AtomicU64::new(0),
+            held: AtomicU64::new(0),
         }
     }
 
@@ -226,11 +226,7 @@ impl Budget {
     /// reserved then.
     pub fn within(root: &Arc<Self>, limit: u64, claim: u64) -> Result<Self, InsufficientBudget> {
         if claim > 0 {
-            // Counted as unclaimed before what is kept is given back: nothing holds the
-            // claim yet.
             root.book(INSIDE, MemoryKind::Anonymous, claim)?;
-            root.unclaimed.fetch_add(claim, Ordering::Relaxed);
-            root.give_back_kept();
         }
         Ok(Self {
             pages: root.pages,
@@ -256,8 +252,7 @@ impl Budget {
             let left = std::mem::take(&mut claim.left);
             claim.claimed -= left;
             claim.settled = true;
-            link.root.unclaimed.fetch_sub(left, Ordering::Relaxed);
-            link.root.release(INSIDE, MemoryKind::Anonymous, left);
+            link.root.unbook(INSIDE, MemoryKind::Anonymous, left);
         }
     }
 
@@ -396,8 +391,8 @@ impl Link {
             }
             claim.left -= from_claim;
             claim.extra += beyond;
-            self.root.unclaimed.fetch_sub(from_claim, Ordering::Relaxed);
         }
+        self.root.held.fetch_add(bytes, Ordering::Relaxed);
         // What is reserved will be allocated: what the pages keep must leave room for it,
         // as for a reservation of the root itself. Outside the lock, because giving back
         // may wait for the drive, and the call's other reservations and releases must
@@ -410,21 +405,23 @@ impl Link {
     /// Gives back `bytes`: to the root what was reserved beyond the claim, then to the
     /// claim.
     fn give(&self, bytes: u64) {
-        let mut claim = self.lock();
-        let to_root = bytes.min(claim.extra);
-        claim.extra -= to_root;
-        let to_claim = bytes - to_root;
-        if claim.settled {
-            claim.claimed -= to_claim;
-            self.root.release(INSIDE, MemoryKind::Anonymous, to_claim);
-        } else {
-            claim.left += to_claim;
-            self.root.unclaimed.fetch_add(to_claim, Ordering::Relaxed);
-            self.root.tell_room();
+        {
+            let mut claim = self.lock();
+            let mut to_root = bytes.min(claim.extra);
+            claim.extra -= to_root;
+            let to_claim = bytes - to_root;
+            if claim.settled {
+                claim.claimed -= to_claim;
+                to_root += to_claim;
+            } else {
+                claim.left += to_claim;
+            }
+            if to_root > 0 {
+                self.root.unbook(INSIDE, MemoryKind::Anonymous, to_root);
+            }
         }
-        if to_root > 0 {
-            self.root.release(INSIDE, MemoryKind::Anonymous, to_root);
-        }
+        self.root.held.fetch_sub(bytes, Ordering::Relaxed);
+        self.root.tell_room();
     }
 
     /// What a budget inside the root can still take from it.
@@ -439,9 +436,8 @@ impl Drop for Link {
         // Every guard holds the budget, so none is left when it is dropped: what the root
         // holds for it is the claim, unused.
         let claim = self.lock();
-        self.root.unclaimed.fetch_sub(claim.left, Ordering::Relaxed);
         self.root
-            .release(INSIDE, MemoryKind::Anonymous, claim.claimed + claim.extra);
+            .unbook(INSIDE, MemoryKind::Anonymous, claim.claimed + claim.extra);
     }
 }
 
@@ -454,35 +450,23 @@ impl MemoryAccountant for Budget {
     ) -> Result<(), InsufficientBudget> {
         self.book(purpose, kind, bytes)?;
         if kind == MemoryKind::Anonymous && self.root.is_none() {
+            self.held.fetch_add(bytes, Ordering::Relaxed);
             self.give_back_kept();
         }
         Ok(())
     }
 
     fn release(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
-        if kind == MemoryKind::FileBacked {
-            let _ = update(&self.file_backed, |current| {
-                Some(current.saturating_sub(bytes))
-            });
-            if let Some(link) = &self.root {
-                link.root.release(INSIDE, kind, bytes);
-            }
-        } else {
-            let released = update(&self.used, |used| used.checked_sub(bytes));
-            assert!(
-                released.is_ok(),
-                "{bytes} bytes of {purpose} released, more than the budget has reserved"
-            );
-            if let Some(link) = &self.root {
-                link.give(bytes);
-            } else {
+        self.unbook(purpose, kind, bytes);
+        match (&self.root, kind) {
+            (Some(link), MemoryKind::FileBacked) => link.root.unbook(INSIDE, kind, bytes),
+            (Some(link), MemoryKind::Anonymous) => link.give(bytes),
+            (None, MemoryKind::FileBacked) => {}
+            (None, MemoryKind::Anonymous) => {
+                self.held.fetch_sub(bytes, Ordering::Relaxed);
                 self.tell_room();
             }
-            if tracked(purpose) {
-                super::untracked::given_back(bytes);
-            }
         }
-        self.slot(purpose, kind).sub(bytes);
     }
 
     fn available(&self) -> u64 {
@@ -500,8 +484,7 @@ impl MemoryAccountant for Budget {
             let over = claim.claimed.saturating_sub(bytes).min(claim.left);
             claim.left -= over;
             claim.claimed -= over;
-            link.root.unclaimed.fetch_sub(over, Ordering::Relaxed);
-            link.root.release(INSIDE, MemoryKind::Anonymous, over);
+            link.root.unbook(INSIDE, MemoryKind::Anonymous, over);
         }
     }
 }
@@ -543,6 +526,26 @@ impl Budget {
         Ok(())
     }
 
+    /// Takes `bytes` of `purpose` out of this budget's own ledger: the counterpart of
+    /// [`book`](Self::book), which a release completes with the root and the room.
+    fn unbook(&self, purpose: &'static str, kind: MemoryKind, bytes: u64) {
+        if kind == MemoryKind::FileBacked {
+            let _ = update(&self.file_backed, |current| {
+                Some(current.saturating_sub(bytes))
+            });
+        } else {
+            let released = update(&self.used, |used| used.checked_sub(bytes));
+            assert!(
+                released.is_ok(),
+                "{bytes} bytes of {purpose} released, more than the budget has reserved"
+            );
+            if tracked(purpose) {
+                super::untracked::given_back(bytes);
+            }
+        }
+        self.slot(purpose, kind).sub(bytes);
+    }
+
     /// Has the pages give back what they keep ([`Kept`](super::Kept)) beyond what the
     /// limit leaves beside the ledger: in a root, the ledger and what is kept together
     /// stay within the limit.
@@ -551,7 +554,8 @@ impl Budget {
     /// within it between reservations too.
     fn give_back_kept(&self) {
         let over = self
-            .held()
+            .held
+            .load(Ordering::Relaxed)
             .saturating_add(self.pages.kept())
             .saturating_sub(self.limit());
         if over > 0 {
@@ -560,22 +564,38 @@ impl Budget {
         self.tell_room();
     }
 
-    /// Tells the pages the room the limit leaves beside the ledger: `u64::MAX` with no
-    /// limit, whatever the ledger holds. A release only makes room, so it gives nothing
-    /// back: a release must not wait, since the memory it released may not be freed yet.
+    /// Tells the pages the room the limit leaves beside the ledger. A release only makes
+    /// room, so it gives nothing back: a release must not wait, since the memory it
+    /// released may not be freed yet.
+    ///
+    /// Each change of what is held or of the limit is followed by a tell, but a tell may
+    /// be stored after a later one. So a thread tells again until the room it reads after
+    /// its store is the room it told: the last store, whoever makes it, is the room of the
+    /// ledger as it is then. The fence before each read keeps this true between two
+    /// threads: either the other thread's store comes after this one's, or this thread
+    /// reads the other's change.
     fn tell_room(&self) {
-        let limit = self.limit();
-        self.pages.room(if limit == u64::MAX {
-            u64::MAX
-        } else {
-            limit.saturating_sub(self.held())
-        });
+        let mut told = None;
+        loop {
+            fence(Ordering::SeqCst);
+            let room = self.room();
+            if told == Some(room) {
+                return;
+            }
+            self.pages.room(room);
+            told = Some(room);
+        }
     }
 
-    /// What a root's ledger holds: its reservations, less the claims not used yet.
-    fn held(&self) -> u64 {
-        self.used()
-            .saturating_sub(self.unclaimed.load(Ordering::Relaxed))
+    /// The room the limit leaves beside the ledger: `u64::MAX` with no limit, whatever
+    /// the ledger holds.
+    fn room(&self) -> u64 {
+        let limit = self.limit();
+        if limit == u64::MAX {
+            u64::MAX
+        } else {
+            limit.saturating_sub(self.held.load(Ordering::Relaxed))
+        }
     }
 
     /// What can still be reserved when `used` bytes are: the limit's room, and in a
