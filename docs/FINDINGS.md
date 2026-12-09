@@ -2334,7 +2334,8 @@ cites this section where a choice rests on one of them.
 - **Freed blocks kept for reuse.** Unmapping every freed block made `wcc` called 9 times
   on orkut 1.10× slower than glibc's reuse, and Leiden on roadNet-CA 1.08× slower, with
   116,155 minor page faults against 18,225 (PR #527 and its review in PR #536).
-- **Kept blocks show in the anonymous peak, not in a plan's estimate.** PageRank on
+- **Kept blocks show in the anonymous peak, not in a plan's estimate** (exploratory, a
+  loaded host). PageRank on
   com-orkut, 2 iterations, forced streamed on 16 threads at 658,882,561 bytes, cold, alone
   in a control group whose limit is the budget: the anonymous peak was 60.0–68.1 MB above
   the ledger's peak and 5.4–13.4 MB above the plan's estimate of 295.9 MB; with no block

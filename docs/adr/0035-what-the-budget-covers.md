@@ -98,9 +98,11 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    file in both terms, and a direct stream after a stream through the page cache counts
    the whole file in the index. The session ends when the graph is closed, and the
    index outlives it: a graph opened again in the same process starts with nothing
-   left (P-21 says what that does not cover). A refused plan and a kept result read no edges and leave
-   nothing: a plan that serves a kept result counts the file less the data part, and in
-   the index the result's bytes, which a file read again serves through the page cache.
+   left (P-21 says what that does not cover). A refused plan reads no edges and leaves
+   nothing. A plan that serves a kept result reads no edges: it counts the file less the
+   data part, and in the index the result's bytes, which a file read again serves
+   through the page cache. That index stays charged, and the session does not count it
+   yet (`f2-57-reserve-counts-what-the-plan-holds`).
    A graph that was never written is memory of the process: it counts in the page
    tables alone. A build uses the same function with its own figures (the kept identifier
    dictionary it maps; its input, its scratch and its output through the page cache):
