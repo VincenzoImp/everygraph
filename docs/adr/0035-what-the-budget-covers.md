@@ -347,6 +347,6 @@ Not measured:
 ## Closed by
 
 `f2-57-reserve-counts-what-the-plan-holds` (`m` for a run and a build, and the
-measurement of decision 9); #832 (the per-term check, cold cells, build cells, the
-system in the record); #566 (the run facts and the stop rule, the footprint on macOS);
+measurement of decision 9); #879 (the build cells of every validation
+graph) and #878 (the system in the record); #566 (the run facts and the stop rule, the footprint on macOS);
 #719 (the stop checks); #296 (the thrash refusal).
