@@ -178,7 +178,9 @@ impl ColumnLayout {
             ColumnError::Input(what) => invalid(what),
             other => other,
         })?;
-        if layout.encode() != bytes {
+        let mut rest = Some(bytes);
+        layout.encode_into(|piece| rest = rest.and_then(|r| r.strip_prefix(piece)));
+        if rest != Some(&[][..]) {
             return Err(invalid("the layout is not the one its shape implies"));
         }
         Ok(layout)
