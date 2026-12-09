@@ -13,5 +13,9 @@ labels: type:infra, area:foundations, P1, risk:low, size:S
 **Acceptance criteria**
 - [ ] The register is written (read-only: no code, no format change) and committed beside the handoff; each "reserve now" item is a box on {{#m2-36-format-freeze}} or {{#f4-01-egmap-freeze}}, and {{#f2-26-architecture-review}} starts from it.
 - [x] `plan/status.py` prints the tick's state listed in the Context in one screen, with a test that text not written by the owner's account is shown as data. — PR #830: `plan/status.py` and `plan/test_status.py` (text of other accounts shown as data), the first step of each tick (CLAUDE.md § 1)
+- [ ] `plan/status.py` flags a scheduled workflow not started 2 hours after its cron, and the tick starts it with `gh workflow run` (the sweep of PR #869: since 2026-12-05 the nightly runs start 8 to 11 hours after their crons, so a nightly defect is seen half a day late)
+- [ ] When a cadence job of the long-run queue is due and not queued, `plan/status.py` prints its `tools/longrun.sh add` line (the sweep of PR #869: the queue sat idle from 06:17 to 09:49 on 2026-12-09 while two jobs were due)
+- [ ] A pull request that fixes a reporter issue says so on a `Fixes #N` line, and `tools/merge.sh` closes that issue with the merge (`docs/WORKER.md` § 6; the sweep of PR #869: #853 stayed open and counted as a defect after PR #855 fixed it)
+- [ ] `CLAUDE.md` § 10 copies no measured figure: step 7 points to `docs/checks.md` for the matrix job and its time (it still says "in parts by `--only`, about 17 hours"), and "What F1 taught" and step 2's F1 example go where each sentence repeats a rule written elsewhere (the sweep of PR #869)
 
 **Depends on** nothing.

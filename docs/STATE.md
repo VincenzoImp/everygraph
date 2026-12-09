@@ -24,16 +24,16 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 - F2 lanes, started 2026-12-09 with `tools/start.sh` (correctness first):
   - tools: f2-48 (#832), branch `f2-48-reports-say-what-ran`;
-  - engine step 1: f2-49 (#833), branch `f2-49-refusal-words` (its preview boxes go to
-    the owner); f2-36 waits for it;
+  - engine step 1: f2-49 (#833), PR #870, back with its author for 2 must-fixes; its six
+    previews (`design/preview/refusals.md` on the branch) wait for the owner; f2-36 and
+    the io/cli slice of f2-13 wait for it;
   - ingest step 1: f2-52 (#836), branch `f2-52-ingest-buffers-reserved` (ingest and py;
     the cli/host callers follow once the engine lane frees them);
-  - f2-13 (#446) in slices: core's heap (`f2-13-small-untracked-slopes`), format
-    (`…-format`), io's result column (`…-io`); the window and the view wait for f2-57;
-  - the sweep, branch `sweep-2026-12-09`.
-- Long-run queue: `sizes`, then `matrix validation --shapes host --limit 32G` in four
-  parts by `--only` (com-friendster; wdc-host-2012; twitter-2010, sk-2005, openalex,
-  kron-25; the rest).
+  - f2-13 (#446): core's heap PR #871 and the format slice PR #872, both in tier-2
+    review; the result column and the Parquet row group wait for the engine lane's cli,
+    the format heap test for f2-62 (memtest, after f2-48), the window and the view for
+    f2-57.
+- Long-run queue: `sizes`, then `matrix validation --shapes host --limit 32G --jobs 8`.
 - Open defects found after a merge: the tier `release` timeouts (f2-59).
 
 ## Waiting on the owner's hands

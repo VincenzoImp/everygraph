@@ -1,0 +1,18 @@
+---
+title: The counting allocator's scope counts only the threads it names, so heap tests hold with several test threads
+milestone: F2 · Engine on every machine
+labels: type:infra, area:foundations, P1, risk:low, size:S
+---
+**Goal.** A heap test with an exact bound passes or fails on its own code, whatever other test threads do.
+
+**Context**
+- `crates/everygraph-memtest/src/counting.rs`: `counts()` makes a member of every thread that first allocates while a scope is open. Under `cargo test` libtest starts another test's thread during the scope, and that thread allocates before its test body runs (its output-capture buffer, 28 B on i686), so format's `heap::an_index_built_holds_no_more_than_its_bound` fails 3 to 6 of 30 runs with 3 or 4 test threads, on i686 and on x86_64 (PR #872, the box of {{#f2-13-small-untracked-slopes}}). The same bytes can lower a count and hide a real excess of a few bytes.
+- The gate runs format's i686 tests with `--test-threads=1`; its i686-core step does not, and core's `tests/heap.rs` (PR #871) includes `counting.rs` with exact assertions.
+- PR #872's body holds a tried patch (0 failures in 180 runs): a scope whose members are named — the pool's threads set as members by the scope itself — and `counts()` counting a thread outside them as outside.
+
+**Acceptance criteria**
+- [ ] A scope counts only the threads it names; a thread that first allocates during a scope without being named is counted outside it, and a test shows it
+- [ ] Format's heap test passes 30 runs at 3, 4 and 7 test threads on i686 and x86_64; then the box of {{#f2-13-small-untracked-slopes}} is ticked and `--test-threads=1` leaves the gate's i686-format step
+- [ ] Core's heap test passes the same runs; the module comment of `counting.rs` lists its users (core's `tests/heap.rs` included)
+
+**Depends on** nothing.

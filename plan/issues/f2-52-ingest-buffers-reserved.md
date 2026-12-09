@@ -23,5 +23,6 @@ labels: type:feature, area:ingest, P0, risk:medium, size:M, correctness
 - [ ] The spilled-runs list is reserved; a test with many spills shows it
 - [ ] ADR 0008 states the prefix index as built
 - [ ] A fault-injection test fails each dictionary read in turn: an input read gives the input error, a scratch read gives `BuildError::Scratch`, and the store is left clean (from {{#f2-23-dictionary-read-errors}})
+- [ ] The cut's `Holders::items` counts the further parts that core's `scatter` now reserves (PR #871): 40 B per segment end of the resident columns, twice while a list grows; today the sixteenth the cut keeps free holds them (the report of PR #871)
 
 **Depends on** nothing.
