@@ -494,8 +494,10 @@ def test_a_read_refused_at_its_cut_ends_its_events_with_the_refusal(tmp_path, va
             assert read(error["smallest_budget_bytes"])[0] is None
 
 
-def test_ctrl_c_is_a_plain_keyboard_interrupt_and_leaves_no_file(tmp_path):
+def test_ctrl_c_is_a_plain_keyboard_interrupt_and_leaves_no_file(tmp_path, monkeypatch, capsys):
     import _thread
+
+    from everygraph import _progress
 
     path = write_edges(tmp_path / "big.csv", [(i, (i * 7919) % 200_000) for i in range(400_000)])
     events = []
@@ -514,8 +516,25 @@ def test_ctrl_c_is_a_plain_keyboard_interrupt_and_leaves_no_file(tmp_path):
     # What finished phases kept stays for the same call, which continues from it and
     # leaves nothing (docs/ux-contract.md § 5.1, C-3, C-9).
     events.clear()
-    g = eg.read(path, out=tmp_path / "big.eg", progress=events.append)
+
+    def fail(event):
+        events.append(event)
+        if event.get("name") == "building" and event.get("state") == "running":
+            raise RuntimeError("stop here")
+
+    with pytest.raises(RuntimeError, match="stop here"):
+        eg.read(path, out=tmp_path / "big.eg", progress=fail)
     assert [e["name"] for e in events if e.get("state") == "kept"] == ["reading", "identifiers"]
+    # Printed, the headline is followed by the line that says it continues, in place of
+    # the summary and the plan block of a long read (§ 5.4, "On continuing").
+    monkeypatch.setattr(_progress._native, "long", lambda _: True)
+    capsys.readouterr()
+    g = eg.read(path, out=tmp_path / "big.eg")
+    said = capsys.readouterr().err.splitlines()
+    assert said[0].startswith("big.csv · "), said
+    assert said[1].startswith("  Continuing the run stopped "), said
+    assert said[1].endswith(": the file has not changed since."), said
+    assert not [line for line in said if line.startswith(("  ids", "  machine"))], said
     assert g.num_edges == 400_000 - 2  # rows 0 and 100,000 are loops
     assert sorted(p.name for p in tmp_path.iterdir()) == ["big.csv", "big.eg"]
 

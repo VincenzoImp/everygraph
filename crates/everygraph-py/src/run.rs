@@ -36,9 +36,10 @@ const HARD_STOP: i32 = 130;
 /// One progress event of the engine.
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
-    /// The headline and summary of a read's input, as text (`docs/ux-contract.md` § 3.4):
-    /// printed with `progress=True`, never sent to a progress function.
-    Input(String),
+    /// The headline and summary of a read's input, as text (`docs/ux-contract.md` § 3.4),
+    /// and whether the read continues one that stopped, whose plan block is not printed
+    /// again (§ 5.4): printed with `progress=True`, never sent to a progress function.
+    Input(String, bool),
     /// The plan document of the run, admitted or refused (`docs/ux-contract.md` G-16).
     Plan(String),
     /// A phase starts; its count, when known.
@@ -182,7 +183,9 @@ pub(crate) fn run<T: Send>(
                 Ok(Message::Event(event, t)) => {
                     if stop.first.is_none() {
                         let (kind, phase, value) = match &event {
-                            Event::Input(text) => ("input", text.as_str(), None),
+                            Event::Input(text, continuing) => {
+                                ("input", text.as_str(), Some(u64::from(*continuing)))
+                            }
                             Event::Plan(document) => ("plan", document.as_str(), None),
                             Event::Begin(p, total) => ("begin", *p, *total),
                             Event::Advance(p, done) => ("advance", *p, Some(*done)),

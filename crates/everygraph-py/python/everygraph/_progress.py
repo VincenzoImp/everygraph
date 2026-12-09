@@ -68,6 +68,7 @@ class Progress:
         self.peak = 0
         self.lines: list[str] = []
         self.shown = False
+        self.continuing = False
         self.kept: list[str] = []
         self.scratch: dict[str, Any] | None = None
         self.partial: str | None = None
@@ -106,6 +107,8 @@ class Progress:
     def __call__(self, kind: str, phase: str, value: int | None, t: float, peak: int) -> None:
         self.t, self.peak = t, peak
         if kind == "input":
+            # A read that continues one that stopped does not print its plan block again.
+            self.continuing = bool(value)
             if self.printing:
                 print(phase, file=sys.stderr)
         elif kind == "plan":
@@ -113,9 +116,10 @@ class Progress:
             self.phases = [p["name"] for p in self.plan["phases"]] or self.phases
             self._send({**self._head("plan"), "plan": self.plan})
             if self.printing and _native.long(phase):
-                text = _native.plan_text(phase, True)
-                # A read printed its headline and summary, and the empty line after them.
-                print(text.lstrip("\n"), file=sys.stderr, flush=True)
+                if not self.continuing:
+                    text = _native.plan_text(phase, True)
+                    # A read printed its headline and summary, and the empty line after them.
+                    print(text.lstrip("\n"), file=sys.stderr, flush=True)
                 self.shown = True
         elif kind == "begin":
             if phase in self.started:

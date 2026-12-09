@@ -23,7 +23,9 @@ use everygraph_ingest::build::{
     BuildError, BuildOptions, BuildPhase, Duplicates, Report, Sample, SampleError, SelfLoops,
 };
 use everygraph_ingest::ids::KeyKind;
-use everygraph_ingest::native::{self, Call, Held, Leftover, Output, Spec, WriteError, Written};
+use everygraph_ingest::native::{
+    self, Call, Held, Leftover, Output, ResumePoint, Spec, WriteError, Written,
+};
 use everygraph_ingest::text::{
     ColumnSelector, Compression, IdType, TextError, TextOptions, TextReader,
 };
@@ -496,7 +498,8 @@ fn make(
     let sampled = take_sample(reader, &sampling).map_err(|e| error::text(input, limit, e))?;
     let compressed = sampled.is_none();
     let (sample, exact) = build::rows(reader, sampled);
-    if run.summary {
+    // Sent with the first plan, once the job says whether this read continues another.
+    let summary = run.summary.then(|| {
         let name = input
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -508,10 +511,8 @@ fn make(
             &opened.input.graph,
             opened.input.from,
         );
-        events.send(Event::Input(crate::text::python(&[render::Event::Input(
-            &summary,
-        )])));
-    }
+        crate::text::python(&[render::Event::Input(&summary)])
+    });
     let root = match (&run.temp_dir, &opened.target) {
         (temp_dir, Target::File(out)) => build::scratch_root(temp_dir.as_deref(), out),
         (Some(dir), Target::Memory) => dir.clone(),
@@ -531,6 +532,7 @@ fn make(
         root: &root,
         events,
         left,
+        summary: Mutex::new(summary),
     };
     // What is in the way of the file the build writes: the cache is opened, anything
     // else refused, unless `overwrite`.
@@ -570,7 +572,7 @@ fn make(
         Err(e) => {
             // The plan the run was admitted with comes first, also when its job cannot
             // be opened (G-16).
-            build.send(&admitted.plan, &target, &[]);
+            build.send(&admitted.plan, &target, None);
             return Err(match e {
                 native::JobError::Busy(_) => {
                     Failure::new("EverygraphError").text("kind", "busy").into()
@@ -584,7 +586,7 @@ fn make(
         }
     };
     let kept = &job.found().kept;
-    build.send(&admitted.plan, &target, kept);
+    build.send(&admitted.plan, &target, Some(job.found()));
     // A run that continues a stopped one is served the phases it kept (G-17).
     for phase in kept {
         events.send(Event::Kept(phase.name()));
@@ -643,6 +645,15 @@ struct Build<'a> {
     root: &'a Path,
     events: &'a Events,
     left: &'a Mutex<Option<Leftover>>,
+    /// The summary of the input, until it is sent.
+    summary: Mutex<Option<String>>,
+}
+
+/// A read that ends before it sent a plan still prints the summary of its input (P-3).
+impl Drop for Build<'_> {
+    fn drop(&mut self) {
+        self.summary(None);
+    }
 }
 
 /// When a build is admitted.
@@ -702,7 +713,7 @@ impl Build<'_> {
             Err(refused) => {
                 let when = match at {
                     Admission::First(target) => {
-                        self.send(&refused.plan, target, &[]);
+                        self.send(&refused.plan, target, None);
                         RefusedAt::Before
                     }
                     Admission::Copied(_) => RefusedAt::Checkpoint,
@@ -749,7 +760,7 @@ impl Build<'_> {
         let bytes = graph.file().container().source().len();
         let plan = self.plan(sample)?.served(peak, bytes);
         self.run.build.served(plan.run_bytes(), peak);
-        self.send(&plan, &Output::File(out), &[]);
+        self.send(&plan, &Output::File(out), None);
         for phase in PHASES {
             self.events.send(Event::Kept(phase.name()));
         }
@@ -762,8 +773,31 @@ impl Build<'_> {
         PythonCall::Read(&self.ask.call.python)
     }
 
-    /// Sends the plan document of `plan` into `target`, with the phases `kept`.
-    fn send(&self, plan: &planner::BuildPlan, target: &Output<'_>, kept: &[BuildPhase]) {
+    /// Sends the summary of the input, if it was not sent: as a read that continues the
+    /// one `found` stopped prints it (`build::resumed`).
+    fn summary(&self, found: Option<&ResumePoint>) {
+        let summary = self
+            .summary
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(text) = summary {
+            let (text, continuing) = match found {
+                Some(found) => (
+                    build::resumed(&text, found, everygraph_host::text::WIDTH),
+                    found.restarts.is_empty() && !found.kept.is_empty(),
+                ),
+                None => (text, false),
+            };
+            self.events.send(Event::Input(text, continuing));
+        }
+    }
+
+    /// Sends the plan document of `plan` into `target`, with the phases `found` keeps,
+    /// after the summary of the input.
+    fn send(&self, plan: &planner::BuildPlan, target: &Output<'_>, found: Option<&ResumePoint>) {
+        self.summary(found);
+        let kept = found.map_or(&[][..], |f| &f.kept);
         let site = self.site(target, kept);
         let document = everygraph_host::document::build(plan, &site);
         self.events.send(Event::Plan(document.to_string()));
