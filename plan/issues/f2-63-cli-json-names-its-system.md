@@ -13,5 +13,6 @@ labels: type:feature, area:cli, P1, risk:low, size:S
 - [ ] The system record moves to a crate the command line uses (`everygraph-io`), and the bench takes it from there: one record, no copy
 - [ ] The command line's `--json` run facts hold the system and the kernel's figures at the start of the run; a test reads them
 - [ ] A build cell of the matrix checks the kernel's figures as growth over the start, as other cells do
+- [ ] The matrix's `limited()` and P-21's row "alone in a control group whose hard limit is the budget" use the hard limit (`memory.max`, v1's `memory.limit_in_bytes`), not `system.limit_bytes`, which since PR #917 may be a `memory.high` (a direct cell under a parent slice with only `MemoryHigh` would count as limited); `bench/README.md` and `report.rs` say which (the check of PR #917's fixes)
 
 **Depends on** nothing.
