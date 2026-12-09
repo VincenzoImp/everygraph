@@ -28,9 +28,9 @@ pub const TARGET: Target = Target {
     name: "columns",
     run,
     // Work: batches checked and dictionary entries read (at most 301). Heap: a column of
-    // at most 255 rows of 33 bytes (mode 1), written with up to 255 batches, which the
-    // writer holds about 17 KB each for; or the column given and a check buffer of 8 Ki
-    // rows.
+    // at most 255 rows of 33 bytes (mode 1) in up to 255 batches, each about 6 KB of the
+    // file (its buffers start on pages of 4 KiB), held as the file and copies of its
+    // sections; or the column given and a check buffer of 8 Ki rows.
     work: Linear {
         per_byte: 64,
         fixed: 1024,
