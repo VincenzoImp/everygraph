@@ -3,6 +3,7 @@
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D30, and the wording of promise 2 in DESIGN § 2 (where the guarantee is verified). Amends ADR 0031 (what the reserve's terms count, the guarantee per platform) and ADR 0011 (a thrashing run)
 - **Date:** 2026-12-08
+- **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget")
 
 ## Context
 
@@ -131,9 +132,15 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    report from another system carries its evidence.
 9. **A thrashing run is refused, not switched.** When the monitor sees a mapped run
    read its data again and again, the run stops with a refusal that names what works
-   (`m3-30-thrashing-refusal`). A run does not change its regime while it goes. At plan
-   time, a mapped plan counts room for the file pages its scan needs, so that the
-   smallest budget of a mapped plan is not one that thrashes.
+   (`m3-30-thrashing-refusal`). A run does not change its regime while it goes. **The
+   plan counts no room for file pages.** They fail two conditions of decision 2: the
+   kernel can drop them, and what a read keeps of them at once is the system's
+   read-ahead, which the planner cannot compute. A scan on the map does not need the
+   count: at its smallest budget it read the pages of its lists once a pass, in what
+   the run left unused of the limit (Evidence). A kernel that reads lists at random on
+   the map, beside less room than its lists, reads its file many times over. The room
+   that ends that is the lists themselves, and with it the plan is in memory; below it,
+   what changes the reads is how the kernel reads (ADR 0029).
 10. **Not covered, and said so.** File systems that keep file data outside the page
     cache or account it in another way (ZFS; btrfs, NFS, FUSE and overlay file systems
     until a matrix run includes them); kernels built with debugging options that
@@ -160,6 +167,19 @@ terms and a margin, watched while a run goes, and verified on named systems.**
   above the budget in the runner subset of the matrix: this host at 1 to 16 threads,
   the Linux runners at 1 to 4 (rows under `bench/results/matrix/exploratory/`, named in
   P-21).
+- **A run on the map at its smallest budget** (exploratory, PR 904; one process alone
+  in a control group whose limit is the budget, the file out of the page cache, a
+  read-ahead of 128 KiB; the group's `workingset_refault_file` and `pgmajfault`).
+  PageRank, 2 iterations, read again only the pages of the passes after the first: on
+  com-friendster on 1 thread 5,134,156 pages for 2 passes of 2,519,753; on twitter-2010
+  693,678 on 1 thread and 698,706 on 16 for one of 693,430; on sk-2005 614,291 for one
+  of 614,017; on europe-osm 97,356 for 2 of 48,632; with 9 to 3,206 major faults a run,
+  and 19 to 224 MB of file pages in the group at its end. K-core on 1 thread read again
+  91 to 204 times the pages of its lists (com-orkut, rmat-20-a450, europe-osm,
+  ldbc-graph500-22), 22 to 37 pages for each major fault: the system reads 128 KiB
+  around a miss. K-core is 26,785 s of the 29,443 s that the cells of the close's
+  matrix ran (`bench/results/matrix/20261208T150338Z-validation-close-linux-x86_64`).
+  The tables are in `docs/FINDINGS.md`, "Memory and native I/O".
 - **The monitor's readings come early.** On the tracer's Leiden case under 16 GiB the
   file refaults passed the file's size at 65.6 s and the kill came at 559.8 s
   (`f2-21-cgroup-monitor`, the replay of 2026-12-06; one run).
@@ -176,6 +196,8 @@ Not measured:
 - What a streamed plan still maps (its indexes), and the index that a buffered window
   leaves (about 1 MB of a file of 4 GiB in one run, PR 846).
 - The kernel's memory of a build, term by term: the 200.7 MB is one run.
+- A scan on the map where the device's read-ahead is above 128 KiB, or on more than 16
+  threads; a kernel that reads lists at random other than k-core.
 - The stop rule. That a reading every 100 ms comes before the kernel is an estimate:
   the two terms grow by 0.43 % of the bytes read, 1.3 MB between two readings at
   3 GB/s (arithmetic), inside the process's part.
@@ -196,7 +218,7 @@ Not measured:
   preview (`CLAUDE.md` § 8).
 - Not built: a term for a kernel structure that fails a condition of decision 2; a
   constant per platform; a calibration; a monitor on macOS or Windows; a change of
-  regime while a run goes.
+  regime while a run goes; room for file pages in a plan's peak.
 - A finding about memory is judged by decision 1 before it becomes a box: a holder of a
   fixed size below 1 MiB is not a finding.
 
@@ -215,12 +237,15 @@ Not measured:
 - The matrix records runs that the thrash refusal stops and that a change to a direct
   stream would have finished: the change of regime at a pass boundary enters
   (`plan/LATER.md`).
+- A scan on the map reads the pages of its lists more than once a pass at a budget
+  that its plan names, on a system of P-21's table: the plan of a scan beside that
+  little room is the stream, whose reads the engine sizes.
 - The sum of fixed holders below 1 MiB passes the process's part in a cell of the
   no-OOM suite: the size in decision 1 falls.
 
 ## Closed by
 
-`f2-57-reserve-counts-what-the-plan-holds` (`m` for a run and a build, the room for
-file pages of a mapped plan); #832 (the per-term check, cold cells, build cells, the
+`f2-57-reserve-counts-what-the-plan-holds` (`m` for a run and a build, and the
+measurement of decision 9); #832 (the per-term check, cold cells, build cells, the
 system in the record); #566 (the run facts and the stop rule, the footprint on macOS);
 #719 (the stop checks); #296 (the thrash refusal).
