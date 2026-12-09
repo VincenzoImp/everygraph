@@ -418,7 +418,8 @@ fn a_new_version_of_one_operation_leaves_the_others_served() {
 }
 
 /// A stored toy with a nullable column of every kind a null can hide in: a flag, a real
-/// that is NaN where it holds a value, a count that is `u64::MAX`, and a node.
+/// that is NaN where it holds a value, a count that is `u64::MAX`, a node, and a node in
+/// no row.
 static MIXED: Entry = Entry::new(
     "mixed",
     Category::Structure,
@@ -428,6 +429,7 @@ static MIXED: Entry = Entry::new(
         ColumnSpec::new("real", ResultColumnType::F64, "a real").nullable(),
         ColumnSpec::new("count", ResultColumnType::U64, "a count").nullable(),
         ColumnSpec::new("node", ResultColumnType::Node, "a node").nullable(),
+        ColumnSpec::new("none", ResultColumnType::Node, "no node").nullable(),
     ])),
     |_, _| Work {
         step: "mix",
@@ -472,12 +474,17 @@ impl Kernel for Mixed {
                     u32::try_from((i + 1) % n).unwrap()
                 })?),
             ),
+            (
+                "none",
+                Column::Node(NodeArray::try_from_fn(memory, "toy", n, |_| 0)?),
+            ),
         ])
         .with_valid(vec![
             ("flag", valid(1)?),
             ("real", valid(2)?),
             ("count", valid(3)?),
             ("node", valid(0)?),
+            ("none", Validity::from_fn(memory, n, |_| false)?),
         ]))
     }
 }
@@ -501,7 +508,8 @@ fn rows_of(table: &Table) -> Vec<Vec<String>> {
 
 /// Nulls are bits of a validity, never values: a NaN, the largest `u64` and node 0 that
 /// hold a value read back as values, and a nullable `bool` keeps its nulls. A column of
-/// node ids written as `uint64` by another writer reads as node ids.
+/// node ids written as `uint64` by another writer reads as node ids, unless a node is past
+/// the graph's or a column lost its nulls.
 #[test]
 fn nulls_are_a_validity_in_memory_and_on_disk() {
     let (offsets, targets) = (
@@ -537,45 +545,119 @@ fn nulls_are_a_validity_in_memory_and_on_disk() {
     let back = stored(&file, &mixed, false, 6, &memory).unwrap().unwrap();
     assert_eq!(rows_of(&back), expected);
 
-    // The same result by another writer, its node ids as `uint64`.
-    let mut w = Writer::update(source).unwrap();
+    // The same result by another writer, its node ids as `uint64`, each node `shift`
+    // past its own, and each column `nullable` or not.
     let key = key(&mixed, graph, false).unwrap();
-    w.begin_result(&key, &Provenance::default()).unwrap();
-    for (spec, column, valid) in table.columns() {
-        let ty = match column {
-            Column::Bool(_) => StoredType::Bool,
-            Column::F64(_) => StoredType::Float64,
-            _ => StoredType::UInt64,
-        };
-        let stored = StoredSpec {
-            nullable: true,
-            ..StoredSpec::new(spec.name, ty, 6)
-        };
-        let bitmap = [(0..6).fold(0u8, |b, i| b | u8::from(is_valid(valid, i)) << i)];
-        let bits = [Bits {
-            bytes: &bitmap,
-            offset: 0,
-            len: 6,
-        }];
-        let mut c = w.result_column(&key, &stored).unwrap();
-        match column {
-            Column::Bool(x) => c.write_batch(&[x.as_slice().unwrap().into()], &bits),
-            Column::F64(x) => c.write_batch(&[x.as_slice().unwrap().into()], &bits),
-            Column::U64(x) => c.write_batch(&[x.as_slice().unwrap().into()], &bits),
-            Column::Node(x) => {
-                let wide: Vec<u64> = x.iter().map(|&v| u64::from(v)).collect();
-                c.write_batch(&[wide[..].into()], &bits)
+    let rewritten = |shift: u64, nullable: bool| {
+        let mut w = Writer::update(source.clone()).unwrap();
+        w.begin_result(&key, &Provenance::default()).unwrap();
+        for (spec, column, valid) in table.columns() {
+            let ty = match column {
+                Column::Bool(_) => StoredType::Bool,
+                Column::F64(_) => StoredType::Float64,
+                _ => StoredType::UInt64,
+            };
+            let stored = StoredSpec {
+                nullable,
+                ..StoredSpec::new(spec.name, ty, 6)
+            };
+            let bitmap = [(0..6).fold(0u8, |b, i| b | u8::from(is_valid(valid, i)) << i)];
+            let bits = [Bits {
+                bytes: &bitmap,
+                offset: 0,
+                len: 6,
+            }];
+            let bits = if nullable { &bits[..] } else { &[] };
+            let mut c = w.result_column(&key, &stored).unwrap();
+            match column {
+                Column::Bool(x) => c.write_batch(&[x.as_slice().unwrap().into()], bits),
+                Column::F64(x) => c.write_batch(&[x.as_slice().unwrap().into()], bits),
+                Column::U64(x) => c.write_batch(&[x.as_slice().unwrap().into()], bits),
+                Column::Node(x) => {
+                    let wide: Vec<u64> = x.iter().map(|&v| u64::from(v) + shift).collect();
+                    c.write_batch(&[wide[..].into()], bits)
+                }
+                other => panic!("{other:?}"),
             }
-            other => panic!("{other:?}"),
+            .unwrap();
+            c.finish().unwrap();
         }
-        .unwrap();
-        c.finish().unwrap();
+        w.commit().unwrap();
+        let file = Container::open(w.into_sink()).unwrap();
+        stored(&file, &mixed, false, 6, &memory).map(|t| rows_of(&t.unwrap()))
+    };
+    assert_eq!(rewritten(0, true).unwrap(), expected);
+    // A node past the graph's, or columns that lose their nulls, are not the result its
+    // key describes.
+    for (shift, nullable) in [(6, true), (0, false)] {
+        let unlike = rewritten(shift, nullable);
+        assert!(
+            matches!(
+                unlike,
+                Err(RunError::Stored(ContainerError::InvalidResult(_)))
+            ),
+            "{shift} {nullable}: {unlike:?}"
+        );
     }
+
+    // More rows than one read of a validity: a column all null keeps its nulls.
+    let n = 5_000;
+    let offsets: Vec<u64> = std::iter::repeat_n(0, n as usize + 1).collect();
+    let targets = Vec::<u32>::new();
+    let csr = Raw::new(&offsets, &targets).unwrap();
+    let table = computed(&mixed, &csr, n).unwrap();
+    let expected = rows_of(&table);
+    let nulls = |column: &[String]| column.iter().filter(|v| *v == "-").count();
+    assert_eq!((nulls(&expected[3]), nulls(&expected[4])), (1_250, 5_000));
+    let mut w = file::undirected(&offsets, &targets);
+    let graph = w.graph_identity().unwrap();
+    store(
+        &mut w,
+        &mixed,
+        (graph, false),
+        &Provenance::default(),
+        &table,
+        &memory,
+    )
+    .unwrap();
     w.commit().unwrap();
-    let source = w.into_sink();
-    let file = Container::open(&source).unwrap();
-    let back = stored(&file, &mixed, false, 6, &memory).unwrap().unwrap();
+    let file = Container::open(w.into_sink()).unwrap();
+    let back = stored(&file, &mixed, false, n, &memory).unwrap().unwrap();
     assert_eq!(rows_of(&back), expected);
+}
+
+/// What a run measured, as `meta.run` holds it: absent facts are left out, and the
+/// error of the estimate is its excess over the peak, relative and in bytes.
+#[test]
+fn the_facts_of_a_run_leave_out_what_was_not_measured() {
+    use everygraph_engine::run::run_json;
+    use everygraph_kernels::result::Adaptation;
+    assert_eq!(run_json(&RunFacts::default()), serde_json::json!({}));
+    let run = RunFacts {
+        regime: Some(Regime::Streamed),
+        threads: Some(3),
+        reserved: vec![("edges".into(), 40)],
+        estimate: Some(100),
+        peak: Some(130),
+        adaptations: vec![Adaptation {
+            pass: 1,
+            what: "window".into(),
+            why: "cache".into(),
+        }],
+        ..RunFacts::default()
+    };
+    assert_eq!(
+        run_json(&run),
+        serde_json::json!({
+            "regime": "streamed",
+            "threads": 3,
+            "reserved_bytes": {"edges": 40},
+            "estimate_bytes": 100,
+            "peak_memory_bytes": 130,
+            "estimate_error": {"relative": run.estimate_error(), "absolute": -30},
+            "adaptations": [{"pass": 1, "what": "window", "why": "cache"}],
+        })
+    );
 }
 
 /// A result is stored under the key it is found by, whatever lists its run read: a

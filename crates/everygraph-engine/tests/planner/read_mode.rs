@@ -82,6 +82,14 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
         read(Some(data), disk(Some(six)), streamed),
         (ReadMode::Buffered, json!({"code": "cached", "bytes": six}))
     );
+    // Room for the cached bytes and the whole data part beside them: it fits.
+    assert_eq!(
+        read(Some(data + six), disk(Some(six)), streamed),
+        (
+            ReadMode::Buffered,
+            json!({"code": "fits", "bytes": data + six})
+        )
+    );
     // A few cached pages do not decide.
     assert_eq!(
         read(Some(data - 1), disk(Some(1)), streamed).0,
@@ -280,6 +288,70 @@ fn a_stream_opens_the_read_mode_of_its_plan() {
         assert_eq!(read[0], read[1], "bytes read direct and buffered");
     }
     assert!(read[0] >= s.out.index.data_bytes());
+}
+
+/// A run records the regime and the threads of its plan, and the passes it made over
+/// the lists, within the passes its plan counts, both lists' when it reads the
+/// in-lists. A stream of a graph in memory reads it in place, as its plan says, though
+/// its file could be streamed: no bytes are read.
+#[test]
+fn a_run_records_the_regime_threads_and_passes_of_its_plan() {
+    let ranking = pagerank("full");
+    let passes = |plan: &Plan| {
+        let doc = json(&plan.to_json());
+        let steps = doc["steps"].as_array().unwrap().clone();
+        let how = steps.iter().find(|s| s["how"]["code"] == "passes").unwrap();
+        (
+            how["how"]["low"].as_u64().unwrap(),
+            how["how"]["high"].as_u64().unwrap(),
+        )
+    };
+    let run = |s: &Stored, graph: &GraphFacts, force: Force| {
+        let plan = planner::plan(&ranking, graph, &machine(), &request(PLENTY, force)).unwrap();
+        let memory = Memory::unlimited();
+        let table = execute(
+            &plan,
+            &s.lists(false),
+            &memory,
+            &mut Session::new(),
+            &|_| {},
+            None,
+        )
+        .unwrap();
+        assert_eq!(bits(&table), bits(&s.in_memory(&ranking).unwrap()));
+        (plan, table.run)
+    };
+    let s = directed(300, 900, 7);
+    for t in [1, 3] {
+        let force = Force {
+            regime: Some(Regime::InMemory),
+            threads: Some(threads(t)),
+            ..Force::default()
+        };
+        let (plan, facts) = run(&s, &s.graph(), force);
+        assert_eq!(plan.in_lists(), Some(planner::Supply::File));
+        assert_eq!(facts.regime, Some(Regime::InMemory));
+        assert_eq!(facts.threads, Some(t as u32));
+        let (low, high) = passes(&plan);
+        let made = facts.passes.unwrap();
+        assert!(low <= made && made <= high, "{low} <= {made} <= {high}");
+    }
+    let s = path(3_000);
+    let in_memory = GraphFacts {
+        stored: None,
+        ..s.graph()
+    };
+    let force = Force {
+        regime: Some(Regime::Streamed),
+        ..Force::default()
+    };
+    let (plan, facts) = run(&s, &in_memory, force);
+    assert_eq!(plan.read_mode(), ReadMode::Mapped);
+    assert_eq!(facts.regime, Some(Regime::Streamed));
+    assert_eq!(
+        (facts.read_mode, facts.bytes_read),
+        (Some(ReadMode::Mapped), None)
+    );
 }
 
 /// A graph file opened as Python and the bench open it, its data part evicted first:

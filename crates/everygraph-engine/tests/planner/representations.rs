@@ -81,14 +81,21 @@ fn in_lists_build_stays_within_its_plan(n: u32, smallest: Option<u64>) {
         ..g.clone()
     });
     assert!(g.in_size.unwrap().data_bytes + (1 << 20) < bound.data_bytes);
+    in_lists_built_within_their_plan(&s, &format!("band {n}"), smallest);
+}
+
+/// At the smallest budget of each call that builds the in-lists of `s`, the run fits its
+/// ledger, stage by stage; `smallest` is that of a ranking, when given.
+fn in_lists_built_within_their_plan(s: &Stored, what: &str, smallest: Option<u64>) {
+    let g = s.graph();
     for op in [pagerank("full"), kcore()] {
-        let (plan, out, accountant) = at_smallest(&s, &g, &op);
+        let (plan, out, accountant) = at_smallest(s, &g, &op);
         assert!(plan.in_lists().is_some(), "{plan:?}");
         if let (Some(budget), "pagerank") = (smallest, op.name()) {
             assert_eq!(plan.budget(), budget);
         }
-        out.unwrap_or_else(|e| panic!("{n} {}: {e}\n{plan:?}", op.name()));
-        let what = format!("band {n} {}", op.name());
+        out.unwrap_or_else(|e| panic!("{what} {}: {e}\n{plan:?}", op.name()));
+        let what = format!("{what} {}", op.name());
         let counted = plan.peak_bytes() - plan.reserve() - g.held;
         assert!(accountant.budget.peak() <= counted, "{what}");
         check_stages(&plan, &accountant, g.held, &what);
@@ -98,6 +105,25 @@ fn in_lists_build_stays_within_its_plan(n: u32, smallest: Option<u64>) {
 #[test]
 fn the_in_lists_build_reserves_what_its_plan_counts() {
     in_lists_build_stays_within_its_plan(100_000, None);
+}
+
+/// The out-lists of an index block are decoded at once to be turned around: a block of
+/// 64 nodes of 1,024 entries each, 2^16 entries, is held whole beside the in-lists.
+#[test]
+fn the_in_lists_build_reserves_a_block_of_the_most_entries() {
+    let (mut offsets, mut targets) = (vec![0_u64], Vec::new());
+    for v in 0..1_100_u32 {
+        if v < 64 {
+            targets.extend(64..1_088);
+        }
+        offsets.push(targets.len() as u64);
+    }
+    let s = Stored {
+        inn: None,
+        ..Stored::new(offsets, targets, true)
+    };
+    assert_eq!(s.out.index.entries(), 1 << 16);
+    in_lists_built_within_their_plan(&s, "a full block", None);
 }
 
 #[test]
@@ -377,7 +403,8 @@ fn a_directed_graph_plans_its_merge_and_its_strong_components() {
 /// A directed graph file without its in-adjacency: a call that needs the in-lists plans
 /// their builder, `explain` shows it, the run gives the bits of a file that holds them
 /// within the plan's peak, and a second call in the session reads what the first built.
-/// The projection is built the same way, from the in-lists built first, and kept too.
+/// The projection is built the same way, from the in-lists built first, and kept too;
+/// the kernel's stage counts both.
 #[test]
 fn representations_a_file_lacks_are_built_shown_and_kept() {
     let mut s = directed(300, 900, 6);
@@ -426,6 +453,23 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
         );
         let request = session.request(&s.lists(false), request(PLENTY, one));
         assert!(request.held.iter().any(|h| h.rep == rep && h.usable));
+    }
+    // A call that builds the in-lists, then the projection from them, holds both in its
+    // kernel's stage, at least at what its session keeps of each once it is done.
+    let mut fresh = Session::new();
+    let (plan, got, _) = planned(&s, &kcore(), PLENTY, one, &mut fresh);
+    assert_eq!(got.unwrap(), bits(&full.in_memory(&kcore()).unwrap()));
+    let kernel = plan.stages().last().unwrap();
+    assert_eq!(fresh.held().count(), 2);
+    for (rep, bytes) in fresh.held() {
+        let name = everygraph_engine::represent::builder(rep).unwrap().holds;
+        let counted: u64 = kernel
+            .holders
+            .iter()
+            .filter(|h| h.name == name)
+            .map(planner::PlanHolder::planned)
+            .sum();
+        assert!(counted >= bytes, "{name}: {counted} counted, {bytes} held");
     }
     // A search in both directions reads the projection the session kept.
     let both = search(7, None, "both");
