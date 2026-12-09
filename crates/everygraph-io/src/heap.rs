@@ -306,9 +306,8 @@ unsafe impl GlobalAlloc for Heap {
 /// there: the child's first block of that kind would wait forever, as in a Python
 /// process that forks while another thread allocates. As glibc does for its arenas, the
 /// thread that forks takes the lock of the slabs and that of the kept blocks of
-/// [`PAGES`](crate::PAGES) before the fork, in the order the allocator takes them (the
-/// kept blocks, whose list can grow by a slot, first), and both processes release them
-/// after it.
+/// [`PAGES`](crate::PAGES) before the fork, and both processes release them after it.
+/// Neither is taken while the other is held, so their order is free.
 #[cfg(all(unix, not(miri)))]
 pub(crate) mod fork {
     use std::cell::RefCell;
@@ -319,7 +318,7 @@ pub(crate) mod fork {
     use crate::pages;
 
     type Held = (
-        MutexGuard<'static, Vec<pages::Block>>,
+        MutexGuard<'static, pages::Blocks>,
         MutexGuard<'static, slabs::State>,
     );
 
@@ -354,7 +353,7 @@ pub(crate) mod fork {
 
     extern "C" fn hold() {
         let _ = HELD.try_with(|held| {
-            let locks = (pages::lock_shelf(), slabs::lock_all());
+            let locks = (pages::lock_shelf(), slabs::lock());
             *held.borrow_mut() = Some(locks);
         });
     }
@@ -482,7 +481,7 @@ mod tests {
                     0 => {
                         // SAFETY: an alarm of the child alone.
                         unsafe { libc::alarm(10) };
-                        drop((crate::pages::lock_shelf(), slabs::lock_all()));
+                        drop((crate::pages::lock_shelf(), slabs::lock()));
                         // SAFETY: the child ends without running the parent's exit code.
                         unsafe { libc::_exit(0) }
                     }

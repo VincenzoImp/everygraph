@@ -232,15 +232,10 @@ static STATE: Mutex<State> = Mutex::new(State {
     dirty: 0,
 });
 
-fn lock() -> MutexGuard<'static, State> {
+/// The slabs locked; what a fork holds too.
+pub(super) fn lock() -> MutexGuard<'static, State> {
     super::fork::register();
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The slabs locked: what a fork holds.
-#[cfg(all(unix, not(miri)))]
-pub(super) fn lock_all() -> MutexGuard<'static, State> {
-    lock()
 }
 
 fn count(bytes: usize) -> u64 {

@@ -109,19 +109,57 @@ struct Maps;
 
 /// The freed blocks kept for reuse, and their bytes.
 static SHELF: Shelf = Shelf {
-    blocks: Mutex::new(Vec::new()),
+    blocks: Mutex::new(Blocks {
+        len: 0,
+        at: [Block::NONE; KEPT_BLOCKS],
+    }),
     bytes: AtomicU64::new(0),
 };
 
 struct Shelf {
-    /// Each block's start and length, a whole number of pages as [`sys::map`] mapped.
-    blocks: Mutex<Vec<Block>>,
+    blocks: Mutex<Blocks>,
     bytes: AtomicU64,
 }
 
-pub(crate) struct Block {
+/// The kept blocks, in place: keeping one allocates nothing under the shelf's lock.
+pub(crate) struct Blocks {
+    len: usize,
+    at: [Block; KEPT_BLOCKS],
+}
+
+impl Blocks {
+    fn all(&self) -> &[Block] {
+        &self.at[..self.len]
+    }
+
+    fn push(&mut self, block: Block) -> bool {
+        let Some(free) = self.at.get_mut(self.len) else {
+            return false;
+        };
+        *free = block;
+        self.len += 1;
+        true
+    }
+
+    fn swap_remove(&mut self, at: usize) -> Block {
+        self.len -= 1;
+        self.at.swap(at, self.len);
+        self.at[self.len]
+    }
+}
+
+/// A block's start and length, a whole number of pages as [`sys::map`] mapped.
+#[derive(Clone, Copy)]
+struct Block {
     start: NonNull<u8>,
     len: usize,
+}
+
+impl Block {
+    const NONE: Self = Self {
+        start: NonNull::dangling(),
+        len: 0,
+    };
 }
 
 // SAFETY: a kept block is owned by the shelf alone: no reference to its pages exists
@@ -129,7 +167,7 @@ pub(crate) struct Block {
 unsafe impl Send for Block {}
 
 impl Shelf {
-    fn lock(&self) -> MutexGuard<'_, Vec<Block>> {
+    fn lock(&self) -> MutexGuard<'_, Blocks> {
         crate::heap::fork::register();
         self.blocks.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -148,6 +186,7 @@ impl Shelf {
                     || b.start.addr().get().is_multiple_of(sys::HUGE_PAGE))
         };
         let (at, _) = blocks
+            .all()
             .iter()
             .enumerate()
             .filter(|(_, b)| fits(b))
@@ -170,11 +209,9 @@ impl Shelf {
     /// Keeps the freed block at `start` of `len` bytes, a whole number of pages; `false`
     /// when [`KEPT_BLOCKS`] are kept already.
     fn keep(&self, start: NonNull<u8>, len: usize) -> bool {
-        let mut blocks = self.lock();
-        if blocks.len() >= KEPT_BLOCKS {
+        if !self.lock().push(Block { start, len }) {
             return false;
         }
-        blocks.push(Block { start, len });
         self.bytes
             .fetch_add(everygraph_core::widen(len), Ordering::Relaxed);
         written::held(everygraph_core::widen(len));
@@ -188,7 +225,8 @@ impl Shelf {
         while given < bytes {
             let block = {
                 let mut blocks = self.lock();
-                let Some((at, _)) = blocks.iter().enumerate().max_by_key(|(_, b)| b.len) else {
+                let Some((at, _)) = blocks.all().iter().enumerate().max_by_key(|(_, b)| b.len)
+                else {
                     break;
                 };
                 blocks.swap_remove(at)
@@ -239,7 +277,7 @@ impl Kept for Shelf {
 
 /// The kept blocks locked: what a fork holds.
 #[cfg(all(unix, not(miri)))]
-pub(crate) fn lock_shelf() -> MutexGuard<'static, Vec<Block>> {
+pub(crate) fn lock_shelf() -> MutexGuard<'static, Blocks> {
     SHELF.lock()
 }
 
