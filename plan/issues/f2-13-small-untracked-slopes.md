@@ -26,5 +26,8 @@ labels: type:feature, area:engine, P0, risk:high, size:L, correctness
 - [x] The nightly search passes on these four operations (PRs #676 and #707, nightly sizes run locally: every operation at most 0.152 B per node, hops/mapped, sssp, verify and Leiden included).
 - [ ] The `stats` fuzz target also goes through the hosts' open path, not only the engine's planning API (found in PR #761) (from {{#f1-36-planner-v2-leftovers}})
 - [ ] Core's other header arrays that grow with segments or threads are reserved or shown below ADR 0035's fixed size: `SegVec`'s segment table, the lists of `SegColumns::parts` and of ranged writes that cross a segment, `ScratchPool`'s slot headers, `SegmentReader`'s buffer; memtest's `counting.rs` lists core's `tests/heap.rs` among its users (the report of PR #871)
+- [ ] `run --out`'s plan counts the table writer's reservation in `printing_bytes`, so a tight budget is refused before the run, not after it (PR #881's report)
+- [ ] `export`'s `pairs` reserves the source and target vectors and the identifiers of each batch (PR #881's report)
+- [ ] The Parquet writer's row-group metadata and page index, held until `close` and growing with the row groups, are inside the budget or shown below ADR 0035's fixed size (read from the code, PR #881's report: one row group per batch)
 
 **Depends on** {{#f2-57-reserve-counts-what-the-plan-holds}}
