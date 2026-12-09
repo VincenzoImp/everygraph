@@ -293,59 +293,77 @@ fn every_failing_scratch_write_or_read_of_a_build_is_reported_and_leaves_no_trac
     }
 }
 
-/// A read that fails, with an error or short, ends the build in the error of the file
-/// that was read, and leaves no trace. A read of the scratch (a spill file, a run or a
-/// section of the dictionary) is a scratch read error that keeps the system's kind of
-/// error. A read of the input is the input's error: it could not be read or, read short,
-/// it changed.
-#[test]
-fn a_failed_read_ends_in_the_error_of_the_file_that_was_read() {
-    let held = Dir::new(env!("CARGO_TARGET_TMPDIR"), "ingest-reads");
+/// Fails each read of the files `failing` names in turn, with `EIO` and short, in a build
+/// in a directory named `name`. Gives `check` each outcome, with the number of the read
+/// and whether it was short, and requires that the build leaves no trace. Returns the
+/// reads failed.
+fn fail_each_read(
+    name: &str,
+    failing: Failing,
+    check: impl Fn(u64, bool, Result<(), WriteError>),
+) -> u64 {
+    let held = Dir::new(env!("CARGO_TARGET_TMPDIR"), name);
     let root = held.path();
     let output = root.join("g.eg");
     let text = edges();
-    let (clean, _) = build(&text, root, &output, FaultPlan::NONE, Failing::Scratch);
+    let (clean, _) = build(&text, root, &output, FaultPlan::NONE, failing);
     clean.unwrap();
-    for failing in [Failing::Scratch, Failing::Input] {
-        let mut reads = 0;
-        for k in 0.. {
-            let plan = |short_read| FaultPlan {
-                short_read,
-                ..FaultPlan::at(k)
-            };
-            let (outcome, faults) = build(&text, root, &output, plan(false), failing);
-            let Some(op) = faults.failed() else {
-                break;
-            };
-            if op != Op::Read {
-                continue;
-            }
-            reads += 1;
-            let (short, _) = build(&text, root, &output, plan(true), failing);
-            for (short_read, outcome) in [(false, outcome), (true, short)] {
-                match (failing, outcome) {
-                    (Failing::Scratch, Err(WriteError::Build(BuildError::ScratchRead(e)))) => {
-                        // EIO for a failed read, an early end for a short one.
-                        let kind = if short_read {
-                            io::ErrorKind::UnexpectedEof
-                        } else {
-                            io::ErrorKind::Other
-                        };
-                        assert_eq!(e.kind(), kind, "read {k}: {e}");
-                    }
-                    (
-                        Failing::Input,
-                        Err(WriteError::Build(
-                            BuildError::Text(TextError::Read(_)) | BuildError::InputChanged,
-                        )),
-                    ) => {}
-                    (_, outcome) => panic!("read {k}, short {short_read}: {outcome:?}"),
-                }
-                assert_eq!(names(root), ["g.eg"], "read {k}: scratch left");
-            }
+    let mut reads = 0;
+    for k in 0.. {
+        let plan = |short_read| FaultPlan {
+            short_read,
+            ..FaultPlan::at(k)
+        };
+        let (outcome, faults) = build(&text, root, &output, plan(false), failing);
+        match faults.failed() {
+            None => break,
+            Some(Op::Read) => {}
+            Some(_) => continue,
         }
-        assert!(reads > 0, "no read failed");
+        reads += 1;
+        let (short, _) = build(&text, root, &output, plan(true), failing);
+        for (short_read, outcome) in [(false, outcome), (true, short)] {
+            check(k, short_read, outcome);
+            assert_eq!(names(root), ["g.eg"], "read {k}: scratch left");
+        }
     }
+    reads
+}
+
+/// A read of the scratch that fails, with an error or short, ends the build in a scratch
+/// read error that keeps the system's kind of error: a read of a spill file, of a run or
+/// of a section of the dictionary alike. It never ends in a failed read of the input, nor
+/// in an error of the dictionary's own.
+#[test]
+fn a_failed_scratch_read_is_a_scratch_error() {
+    let check = |k, short_read, outcome| match outcome {
+        Err(WriteError::Build(BuildError::ScratchRead(e))) => {
+            // EIO for a failed read, an early end for a short one.
+            let kind = if short_read {
+                io::ErrorKind::UnexpectedEof
+            } else {
+                io::ErrorKind::Other
+            };
+            assert_eq!(e.kind(), kind, "read {k}: {e}");
+        }
+        outcome => panic!("read {k}, short {short_read}: {outcome:?}"),
+    };
+    let reads = fail_each_read("ingest-scratch-reads", Failing::Scratch, check);
+    assert!(reads > 0, "no read of the scratch failed");
+}
+
+/// A read of the input that fails ends the build in the input's error: the input could
+/// not be read or, when the read was short, it changed. It never ends in a scratch
+/// error.
+#[test]
+fn a_failed_input_read_is_the_error_of_the_input() {
+    let check = |k, short_read, outcome| match outcome {
+        Err(WriteError::Build(BuildError::Text(TextError::Read(_)) | BuildError::InputChanged)) => {
+        }
+        outcome => panic!("read {k}, short {short_read}: {outcome:?}"),
+    };
+    let reads = fail_each_read("ingest-input-reads", Failing::Input, check);
+    assert!(reads > 0, "no read of the input failed");
 }
 
 /// A build refused at its cut (`docs/ux-contract.md` P-22) ends in a refusal for memory
