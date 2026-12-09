@@ -42,6 +42,6 @@ labels: type:feature, area:map, P0, risk:medium, size:M
 
 **Pointers.** `docs/research/sota-human-factors.md` § 2 ("Privacy of released graph summaries"), § 3 (the "What a shared map reveals" row), § 4 challenge 1, § 5.
 
-**Depends on** {{#m5-02-tile-format}}, {{#m5-03-tile-builder}}, {{#f4-01-egmap-freeze}}
+**Depends on** {{#m5-02-tile-format}}, {{#m5-03-tile-builder}}
 
 **Design reference.** `design/DECISIONS.md` ("What a shared map reveals"); `design/preview/style/export.html` § 3 (the shared-map page: "Regions and counts only. Individual addresses are not in this file."); `design/preview/map.md` § M3 (for the owner's eye: k's default, its option and the caption's words).

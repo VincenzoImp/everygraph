@@ -143,7 +143,7 @@ written in full below.
 
 | Lane | Model | Crates and locks | Blocks, in order |
 |---|---|---|---|
-| Map (F4) | Opus high, tier 2 review; Fable reviews the freeze | `everygraph-map`, `tools/egmap.py`, `tools/check_egmap_readers.py`, `docs/spec/egmap.md`; `eg-format` by the path `docs/spec/eg-layout.md` in block 2; `oracle/` by path in block 5 | 1. `f4-03-egmap-code-to-spec`. 2. `m5-01-layout`, after `m4-07`, its lab arms in the queue first. 3. `m5-03-tile-builder` with `m5-04-search-index`, the lab variant (r4 X1) in the queue first. 4. `f4-01-egmap-freeze`, after `f2-26`, `f3-04`, `m5-17` and the Viewer's block 1. 5. `m5-15-summary-export` with the export of `m5-09-static-export` |
+| Map (F4) | Opus high, tier 2 review; Fable reviews the freeze | `everygraph-map`, `tools/egmap.py`, `tools/check_egmap_readers.py`, `docs/spec/egmap.md`; `eg-format` by the path `docs/spec/eg-layout.md` in block 2; `oracle/` by path in block 5 | 1. `f4-03-egmap-code-to-spec`. 2. `m5-01-layout`, after `m4-07`, its lab arms in the queue first. 3. `m5-03-tile-builder` with `m5-04-search-index`, the lab variant (r4 X1) in the queue first. 4. `m5-15-summary-export`, on the names the spec reserves (it comes before the freeze, as its decision of 2026-11-25 says). 5. `f4-01-egmap-freeze`, after `f2-26`, `f3-04`, `m5-17` and the Viewer's block 1, with the export of `m5-09-static-export` after it |
 | Viewer (F4) | Opus high; tier 2 review of the reader, the coordinator's read of the rest | `viewer/`, a TypeScript package and no crate; `design/system/` by path | 1. `m5-05-viewer-core`, after `f4-03` (its fixtures). 2. `m5-07-edge-strategy` with the structure layer of `m5-16-nonvisual-navigation` and the probes of `m5-11-perf-accessibility`. 3. `m5-06-viewer-ux`, after `m5-04`. 4. `m5-12-honest-map` with the rest of `m5-16`, after `f4-01`. 5. The page, the embed and the recipes of `m5-09` with the rest of `m5-11` |
 | Community (F3; F4 needs its first and third blocks) | Opus high, tier 2 review; Fable reviews block 4 | `everygraph-community`, when F2's Kernels lane does not hold it; `eg-format` by the path `docs/spec/eg-communities.md` in blocks 1 and 3 | 1. `m4-07-map-hierarchy` with `m4-16-community-summary-stats`, the lj layout comparison in the queue first. 2. The open boxes of `f3-01-leiden-registry` with `m4-19-leiden-thread-budget` and the pinned-result gate of `m4-05`. 3. `f3-04-level-strength` with `m4-18-weighted-hierarchy`, r3 E5 in the queue first. 4. `m4-04-ooc-leiden`, after F2's `f2-01`. 5. `m4-12-performance-pass` with what `f3-03` and `m4-13` chose |
 | Quality (F3) | Opus high | `oracle/` (Python), `bench/specs/` and a workflow of its own; no crate | `m4-05-quality-gates` (the registry entry it measures exists) |
@@ -184,7 +184,7 @@ Exposure lane:
 ```
 f2-30-representations-by-declaration
   ─► f2-39-one-declaration-per-operation ─► f2-26-architecture-review
-  ─► f4-01-egmap-freeze ─► m5-15-summary-export ─► m5-09-static-export
+  ─► f4-01-egmap-freeze ─► m5-09-static-export
   ─► f4-04-map-entry-points ─► f4-99-close ─► f5-04-v01-acceptance
   ─► f5-05-close ─► m8-08-release
 ```

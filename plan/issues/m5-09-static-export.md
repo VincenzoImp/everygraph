@@ -34,6 +34,6 @@ labels: type:feature, area:map, P0, risk:low, size:L
 - [ ] The documentation page gives the recipes, each verified end to end by its script or marked as not run by us
 - [ ] The embedded `viewer.html` equals a fresh build of the viewer (the viewer's check fails on a stale file)
 
-**Depends on** {{#m5-03-tile-builder}}, {{#m5-05-viewer-core}}, {{#m5-15-summary-export}}
+**Depends on** {{#m5-03-tile-builder}}, {{#m5-05-viewer-core}}, {{#m5-15-summary-export}}, {{#f4-01-egmap-freeze}}
 
 **Design reference (decided 2026-11-25, `design/DECISIONS.md`).** The page a recipient sees, the embed and the share image are in `design/preview/style/export.html`. At export the user chooses what the map reveals (`choices.md` C3): full (ids and the links shown) or summary only (regions and counts). For the owner's eye: `design/preview/map.md` § M4–M6.
