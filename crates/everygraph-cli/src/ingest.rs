@@ -790,7 +790,7 @@ mod tests {
     /// Where the system reports no memory figure and no budget is given, an ingest
     /// completes on an input whose per-node state is above what its sample shows: its
     /// first lines repeat one edge, the rest name a new node each. The least before the
-    /// cut, planned on that sample, is refused at the cut (review of #870, M1).
+    /// cut, planned on that sample, is refused at the cut.
     #[test]
     fn with_no_memory_figure_an_ingest_completes_past_its_sample() {
         use std::ffi::OsString;

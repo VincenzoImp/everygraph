@@ -255,7 +255,8 @@ transfers.eg · 9.3 GB · created 2026-11-24 from transfers.parquet
 
 E18 (`explain.md` § 10.11) breaks a long note at a clause and continues it under itself.
 It does not draw a way whose call passes the note's column, as a read with `out=` does.
-**Today** the note starts after the call and goes on under itself, one word a line:
+**Before** this choice, the note started after the call and went on under itself, one
+word a line:
 
 ```text
   Ways forward:
@@ -269,9 +270,8 @@ It does not draw a way whose call passes the note's column, as a read with `out=
 > **R7 — the note of a way after a long call.**
 > ★ **A.** When the first line would hold less than the note's first clause, the note
 > starts the next line at its column (38 in Python, 28 on the command line) and goes on
-> under itself; otherwise it stays beside the call, as today. *The note keeps the
-> column of every other note, and the rule of E18 is unchanged below it.* Built in
-> PR #870, waiting for this choice.
+> under itself; otherwise it stays beside the call. *The note keeps the column of every
+> other note, and the rule of E18 is unchanged below it.* This is what the code prints.
 
 ```text
   Ways forward:
@@ -281,6 +281,16 @@ It does not draw a way whose call passes the note's column, as a read with `out=
     eg.read("transfers-2024.csv", memory="2GB")  what is free now
 ```
 
+> Where the first clause fits beside a long call, the note stays there and the rest of
+> it goes on under itself, in a narrow strip:
+
+```text
+  Ways forward:
+    eg.read("pppppppppppppp.txt", out="w.eg", memory="100MB")  at least this;
+                                                               the whole run may
+                                                               need more
+```
+
 > **B.** The note starts beside the call and goes on from the middle of the line.
 
 ```text
@@ -288,6 +298,15 @@ It does not draw a way whose call passes the note's column, as a read with `out=
     eg.read("transfers.csv", out="t.eg", memory="2.5GB", threads=1)  the
                                         smallest budget that works for this
                                         graph (1 thread)
+```
+
+> **C.** As A, but the whole note moves to the next line whenever it does not fit
+> beside the call, not only its first clause: no narrow strip.
+
+```text
+  Ways forward:
+    eg.read("pppppppppppppp.txt", out="w.eg", memory="100MB")
+                                      at least this; the whole run may need more
 ```
 
 ---

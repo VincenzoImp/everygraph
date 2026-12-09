@@ -24,8 +24,7 @@ use crate::render::{Style, WIDTH};
 
 /// The budget of a build where the system reports no memory figure and none is given.
 /// The engine's default there is the least the build needs before its cut, which is not
-/// a budget it is known to work in: the cut can refuse it. The build keeps this budget
-/// until its cut can take the exact smallest budget it counts.
+/// a budget it is known to work in: the cut can refuse it.
 const NO_FIGURE_BUDGET: u64 = 8_000_000_000;
 
 /// The plan of one ingest.
