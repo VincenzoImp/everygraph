@@ -108,7 +108,7 @@ are `area:engine`. Those that change the engine crate pass here, one at a time:
 
 1. `f2-49-refusal-words` [host, cli, `cli-output`]. Correctness; ready now.
 2. `f2-57-reserve-counts-what-the-plan-holds`, after `f2-48`, in slices: the run's `m`
-   [core]; the build [ingest]; the index's term by read mode, after its preview.
+   [core]; the build [ingest]; the index's term by read mode.
    Correctness.
 3. `f2-13-small-untracked-slopes`: the read window and the view. Correctness.
 4. `f2-30-representations-by-declaration`. The critical path starts here.

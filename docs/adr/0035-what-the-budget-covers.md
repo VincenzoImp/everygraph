@@ -131,16 +131,18 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    file systems of the data and of the scratch, the page size, the limit), so that a
    report from another system carries its evidence.
 9. **A thrashing run is refused, not switched.** When the monitor sees a mapped run
-   read its data again and again, the run stops with a refusal that names what works
-   (`m3-30-thrashing-refusal`). A run does not change its regime while it goes. **The
-   plan counts no room for file pages.** They fail two conditions of decision 2: the
-   kernel can drop them, and what a read keeps of them at once is the system's
-   read-ahead, which the planner cannot compute. A scan on the map does not need the
-   count: at its smallest budget it read the pages of its lists once a pass, in what
-   the run left unused of the limit (Evidence). A kernel that reads lists at random on
-   the map, beside less room than its lists, reads its file many times over. The room
-   that ends that is the lists themselves, and with it the plan is in memory; below it,
-   what changes the reads is how the kernel reads (ADR 0029).
+   read its data again beyond what its plan reads by design, the run stops with a
+   refusal that names what works (`m3-30-thrashing-refusal`). A run does not change its
+   regime while it goes. **The plan counts no room for file pages:** they get what the
+   run leaves unused of the limit. A scan on the map needs no more: at its smallest
+   budget it read the pages of its lists once a pass (Evidence). A kernel that reads
+   lists at random on the map, beside less room than its lists, reads its file many
+   times over by design, and a k-core plan below its lists is not refused for those
+   reads. Room short of the lists lowers them (com-orkut k-core read its lists again
+   37 times at 388,555,006 bytes, 198 times at its smallest budget of 148,555,006), but
+   a counted room would raise every smallest budget of a mapped plan, and a larger
+   budget gives that room by itself. So the smallest budget stays the one that runs;
+   what lowers its reads is how the kernel reads (ADR 0029).
 10. **Not covered, and said so.** File systems that keep file data outside the page
     cache or account it in another way (ZFS; btrfs, NFS, FUSE and overlay file systems
     until a matrix run includes them); kernels built with debugging options that
@@ -167,18 +169,25 @@ terms and a margin, watched while a run goes, and verified on named systems.**
   above the budget in the runner subset of the matrix: this host at 1 to 16 threads,
   the Linux runners at 1 to 4 (rows under `bench/results/matrix/exploratory/`, named in
   P-21).
-- **A run on the map at its smallest budget** (exploratory, PR 906; one process alone
-  in a control group whose limit is the budget, the file out of the page cache, a
-  read-ahead of 128 KiB; the group's `workingset_refault_file` and `pgmajfault`).
-  PageRank, 2 iterations, read again only the pages of the passes after the first: on
-  com-friendster on 1 thread 5,134,156 pages for 2 passes of 2,519,753; on twitter-2010
-  693,678 on 1 thread and 698,706 on 16 for one of 693,430; on sk-2005 614,291 for one
-  of 614,017; on europe-osm 97,356 for 2 of 48,632; with 9 to 3,206 major faults a run,
-  and 19 to 224 MB of file pages in the group at its end. K-core on 1 thread read again
-  91 to 204 times the pages of its lists (com-orkut, rmat-20-a450, europe-osm,
-  ldbc-graph500-22), 22 to 37 pages for each major fault: the system reads 128 KiB
-  around a miss. K-core is 91 % of the time that the cells of the close's matrix ran
-  (`bench/results/matrix/20261208T150338Z-validation-close-linux-x86_64`).
+- **A run on the map at its smallest budget** (exploratory, PR 906 and its review; a
+  loaded host; one process alone in a control group whose limit is the budget, the file
+  out of the page cache, a read-ahead of 128 KiB). The count of pages read again is the
+  group's `workingset_refault_file`, checked against `pgsteal` or the bytes read: it
+  counts short when the kernel reclaims its shadow nodes (42 % short on a com-orkut
+  scan in the review). PageRank, 2 iterations, read again only the pages of the passes
+  after the first: on com-friendster on 1 thread 5,134,156 pages for 2 passes of
+  2,519,753; on twitter-2010 693,678 on 1 thread and 698,706 on 16 for one of 693,430;
+  on sk-2005 614,291 for one of 614,017; on europe-osm 97,356 for 2 of 48,632; with 9
+  to 3,206 major faults a run, and 19 to 224 MB of file pages in the group at its end.
+  K-core on 1 thread read again 91 to 204 times the pages of its lists (com-orkut,
+  rmat-20-a450, europe-osm, ldbc-graph500-22), 22 to 37 pages for each major fault: the
+  system reads 128 KiB around a miss. With no read-around (`MADV_RANDOM`) it still read
+  them again 24, 34, 10 and 22 times. At 388,555,006 bytes, 240 MB above its smallest
+  budget and short of its lists, com-orkut k-core kept 310 MB of file pages at its end
+  and read again 4,345,066 pages, 37 times its lists, in 41 s, against 198 times and
+  223 s at 148,555,006 (the review, one run each). K-core's cells on the map were 59 %
+  of the time that the cells of the close's matrix ran (about 17,400 s), and streamed
+  k-core another 29 % (`bench/results/matrix/20261208T150338Z-validation-close-linux-x86_64`).
   The tables are in `docs/FINDINGS.md`, "Memory and native I/O".
 - **The monitor's readings come early.** On the tracer's Leiden case under 16 GiB the
   file refaults passed the file's size at 65.6 s and the kill came at 559.8 s
