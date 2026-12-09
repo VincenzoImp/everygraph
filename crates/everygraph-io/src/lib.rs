@@ -98,6 +98,9 @@ mod mmap;
 mod monitor;
 mod pages;
 mod sys;
+// Used by the Unix tests only.
+#[cfg(all(test, unix))]
+mod test_dir;
 mod written;
 
 use std::io;

@@ -440,6 +440,8 @@ fn open_alone(options: &mut OpenOptions, path: &Path) -> io::Result<Locked> {
                 e
             }
         })?;
+        #[cfg(all(test, unix))]
+        tests::opened(path);
         let claim = Claim::take(&file, Use::WriteAlone)?;
         if !sys::try_lock(&file)? {
             let who = sys::lock_holder(&file).map_or_else(
@@ -573,7 +575,10 @@ pub fn persist(partial: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::
             Some(dir) if !dir.as_os_str().is_empty() => dir,
             _ => Path::new("."),
         };
-        File::open(dir)?.sync_all()?;
+        let dir = File::open(dir)?;
+        #[cfg(test)]
+        tests::renamed(&dir);
+        dir.sync_all()?;
     }
     Ok(())
 }
@@ -650,21 +655,82 @@ impl SpillLogs {
     }
 }
 
-// Windows children inherit no handle that std opens.
 #[cfg(all(test, unix))]
 mod tests {
+    use std::os::unix::fs::MetadataExt as _;
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::test_dir::TestDir;
+
+    /// The path over which the hook of `open_alone` renames another file, once.
+    static RENAME_OVER: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+    /// The directories that `persist` syncs, by device and inode, while a test watches.
+    static SYNCED: Mutex<Option<Vec<(u64, u64)>>> = Mutex::new(None);
+
+    /// Called by `open_alone` between the open and the lock.
+    pub(super) fn opened(path: &Path) {
+        let mut over = RENAME_OVER.lock().unwrap();
+        if over.as_deref() == Some(path) {
+            *over = None;
+            let new = path.with_extension("new");
+            std::fs::write(&new, b"new").unwrap();
+            std::fs::rename(new, path).unwrap();
+        }
+    }
+
+    /// Called by `persist` between the rename and the sync of the directory.
+    pub(super) fn renamed(dir: &File) {
+        if let Some(synced) = SYNCED.lock().unwrap().as_mut() {
+            let meta = dir.metadata().unwrap();
+            synced.push((meta.dev(), meta.ino()));
+        }
+    }
+
+    /// A file renamed over the path between the open and the lock of a `FileSink` (an
+    /// in-place compaction's `persist`) is not the file the sink updates: it opens the
+    /// path again and holds the file now there, by device and inode.
+    #[test]
+    fn a_sink_holds_the_file_renamed_over_its_path_between_the_open_and_the_lock() {
+        let dir = TestDir::new("renamed-over");
+        let path = dir.join("graph");
+        std::fs::write(&path, b"old").unwrap();
+        *RENAME_OVER.lock().unwrap() = Some(path.clone());
+        let sink = FileSink::open(&path).unwrap();
+        assert_eq!(*RENAME_OVER.lock().unwrap(), None, "the hook ran");
+        let (held, named) = (
+            sink.file.0.file().metadata().unwrap(),
+            path.metadata().unwrap(),
+        );
+        assert_eq!((held.dev(), held.ino()), (named.dev(), named.ino()));
+    }
+
+    /// Once the rename is done, a power cut loses it unless the directory that holds the
+    /// destination is on the drive: `persist` syncs that directory, not the working one.
+    #[test]
+    fn persist_syncs_the_directory_of_the_destination() {
+        let dir = TestDir::new("persist-sync");
+        std::fs::write(dir.join("partial"), b"x").unwrap();
+        *SYNCED.lock().unwrap() = Some(Vec::new());
+        persist(dir.join("partial"), dir.join("done")).unwrap();
+        let synced = SYNCED.lock().unwrap().take().unwrap();
+        let meta = dir.metadata().unwrap();
+        assert_eq!(synced, [(meta.dev(), meta.ino())]);
+        assert_eq!(std::fs::read(dir.join("done")).unwrap(), b"x");
+    }
 
     /// A copy of the open file, the one a child process holds between its `fork` and its
-    /// `exec`, does not keep the lock once the sink is dropped.
+    /// `exec`, does not keep the lock once the sink is dropped. (Windows children inherit
+    /// no handle that std opens.)
     #[test]
     fn a_dropped_sink_leaves_no_lock_on_a_copy_of_its_file() {
-        let path = std::env::temp_dir().join(format!("everygraph-lock-{}", std::process::id()));
+        let dir = TestDir::new("lock-copy");
+        let path = dir.join("graph");
         let sink = FileSink::create(&path).unwrap();
         let copy = sink.file.0.file().try_clone().unwrap();
         drop(sink);
         FileSink::open(&path).unwrap();
         drop(copy);
-        std::fs::remove_file(path).unwrap();
     }
 }

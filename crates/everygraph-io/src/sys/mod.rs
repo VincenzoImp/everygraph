@@ -20,7 +20,7 @@
 //! the macOS calls of [`mach_memory`] and the process's peaks of [`windows_peak_commit`]
 //! and [`mach_peak_resident`] pass a pointer to a local structure of the size they are
 //! told, and `GetThreadTimes` pointers to four local `FILETIME`s. `malloc_trim` takes an
-//! integer ([`trim_heap`]).
+//! integer ([`trim_heap`]). A test's `prctl` passes a pointer to a local seccomp filter.
 //!
 //! Miri test: none possible. Miri cannot run foreign calls or map files, nor model the
 //! real hazard of a map, a writer outside the process. The crate's tests reach every
@@ -28,6 +28,7 @@
 //! blocks on Linux); `tests/written.rs` (`sync_file_range`);
 //! `sys::tests::cached_bytes_follow_the_page_cache` (`cachestat` and `mincore` against a
 //! read and `POSIX_FADV_DONTNEED`);
+//! `a_cachestat_refused_by_seccomp_is_unknown_and_a_missing_one_asks_mincore` (`prctl`);
 //! `sinks_refuse_a_mapped_file_and_maps_refuse_a_file_being_written` and
 //! `a_file_sink_writes_beside_a_range_map_and_never_into_it` (the guard);
 //! `tests/all/container.rs` (the lock across processes,

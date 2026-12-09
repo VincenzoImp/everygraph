@@ -10,7 +10,6 @@
 
 use std::fs::{self, File};
 use std::io::{self, Write as _};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use arrow_array::{
@@ -19,7 +18,7 @@ use arrow_array::{
 };
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
-use crate::scratch::scratch;
+use crate::scratch::{Scratch, scratch};
 use everygraph_core::{Budget, Memory};
 use everygraph_io::table::{Format, TableError, TableWriter, Type, Values};
 
@@ -34,12 +33,13 @@ const COLUMNS: [(&str, Type); 6] = [
 
 /// The table, written in two batches, as the file's text.
 fn written(format: Format) -> String {
-    fs::read_to_string(write(format)).unwrap()
+    fs::read_to_string(write(format).join("t")).unwrap()
 }
 
-/// The table, written in two batches; the file's path.
-fn write(format: Format) -> PathBuf {
-    let path = scratch(&format!("{format:?}")).join("t");
+/// The table, written in two batches to the file `t` of the directory returned.
+fn write(format: Format) -> Scratch {
+    let dir = scratch(&format!("{format:?}"));
+    let path = dir.join("t");
     let mut table = TableWriter::create(
         File::create(&path).unwrap(),
         format,
@@ -83,7 +83,7 @@ fn write(format: Format) -> PathBuf {
         "columns of different lengths"
     );
     table.finish().unwrap();
-    path
+    dir
 }
 
 #[test]
@@ -123,7 +123,8 @@ fn parquet_and_arrow_files_hold_every_row_with_its_type_and_nulls() {
         Arc::new(Float32Array::from(vec![f32::INFINITY, 0.25, -0.5])),
     ];
     for format in [Format::Parquet, Format::Arrow] {
-        let file = File::open(write(format)).unwrap();
+        let dir = write(format);
+        let file = File::open(dir.join("t")).unwrap();
         let batches: Vec<RecordBatch> = match format {
             Format::Parquet => ParquetRecordBatchReaderBuilder::try_new(file)
                 .unwrap()
@@ -162,7 +163,8 @@ fn parquet_and_arrow_files_hold_every_row_with_its_type_and_nulls() {
 #[test]
 fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
     for format in [Format::Parquet, Format::Arrow, Format::Csv, Format::Json] {
-        let path = scratch(&format!("read-only-{format:?}")).join("t");
+        let dir = scratch(&format!("read-only-{format:?}"));
+        let path = dir.join("t");
         File::create(&path).unwrap();
         let read_only = File::open(&path).unwrap();
         let system = (&read_only).write_all(b"x").unwrap_err();
@@ -202,7 +204,8 @@ fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
 fn a_batch_the_budget_cannot_hold_is_refused_before_it_is_written() {
     let values: Vec<f64> = (0..1 << 16).map(f64::from).collect();
     for format in [Format::Parquet, Format::Arrow, Format::Csv] {
-        let path = scratch(&format!("refused-{format:?}")).join("t");
+        let dir = scratch(&format!("refused-{format:?}"));
+        let path = dir.join("t");
         let small = Memory::from(Arc::new(Budget::new(1 << 19)));
         let file = File::create(&path).unwrap();
         match TableWriter::create(file, format, &[("x", Type::F64)], &small) {
@@ -265,7 +268,8 @@ fn a_table_holds_no_more_than_its_bound() {
     let rows = 70 * batch + 17;
     let types: Vec<Type> = COLUMNS.iter().map(|&(_, ty)| ty).collect();
     for format in [Format::Parquet, Format::Arrow, Format::Csv, Format::Json] {
-        let path = scratch(&format!("bound-{format:?}")).join("t");
+        let dir = scratch(&format!("bound-{format:?}"));
+        let path = dir.join("t");
         let budget = Arc::new(Budget::new(u64::MAX));
         let memory = Memory::from(Arc::clone(&budget));
         let file = File::create(&path).unwrap();

@@ -49,7 +49,7 @@ pub(super) fn may_see_cache(file: &File) -> bool {
 /// are shared); on MIPS, whose numbers start at 4000, it is no call and fails. The libc
 /// crate does not name it for most targets.
 #[cfg(target_os = "linux")]
-const SYS_CACHESTAT: libc::c_long = 451;
+pub(super) const SYS_CACHESTAT: libc::c_long = 451;
 
 /// `struct cachestat_range` of `linux/mman.h`.
 #[cfg(target_os = "linux")]

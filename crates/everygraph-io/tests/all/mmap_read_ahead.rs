@@ -22,7 +22,7 @@ use std::alloc::Layout;
 use std::fs::File;
 use std::ops::Range;
 use std::os::fd::AsRawFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use everygraph_core::{AccessHint, ByteSource, ReadModes};
 use everygraph_io::{FileRange, FileSource, MmapSource, memory_backed};
@@ -65,12 +65,6 @@ fn evict(path: &Path) {
     panic!("{} stays in the page cache", path.display());
 }
 
-/// A directory of this process alone: worktrees share the target directory, and another
-/// run of the same test would touch the page cache of its file.
-fn private(name: &str) -> PathBuf {
-    scratch::scratch(&format!("{name}-{}", std::process::id()))
-}
-
 fn byte(at: usize) -> u8 {
     u8::try_from(at % 251).unwrap()
 }
@@ -78,7 +72,7 @@ fn byte(at: usize) -> u8 {
 #[test]
 #[expect(clippy::print_stderr, reason = "a skipped test says why")]
 fn a_copy_out_of_a_cold_map_reads_ahead() {
-    let dir = private("read-ahead");
+    let dir = scratch::scratch("read-ahead");
     if memory_backed(&dir) {
         eprintln!("skipped: {} keeps its files in memory", dir.display());
         return;
@@ -132,7 +126,6 @@ fn a_copy_out_of_a_cold_map_reads_ahead() {
         copied <= 2 * forward + reads,
         "{copied} major faults to copy {FILE} bytes, against {forward} to walk them"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Advice reaches the page cache for the range it names, on a file read through the cache
@@ -146,7 +139,7 @@ fn a_copy_out_of_a_cold_map_reads_ahead() {
 #[test]
 #[expect(clippy::print_stderr, reason = "a skipped test says why")]
 fn advice_reaches_the_page_cache_for_the_range_it_names() {
-    let dir = private("advice");
+    let dir = scratch::scratch("advice");
     if memory_backed(&dir) {
         eprintln!("skipped: {} keeps its files in memory", dir.display());
         return;
@@ -221,5 +214,4 @@ fn advice_reaches_the_page_cache_for_the_range_it_names() {
     advised(&direct, named, AccessHint::WillNeed);
     assert_eq!(cached(0..FILE), 0, "a direct source takes no advice");
     drop(direct);
-    std::fs::remove_dir_all(dir).unwrap();
 }
