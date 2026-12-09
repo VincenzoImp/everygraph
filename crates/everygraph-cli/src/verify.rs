@@ -14,7 +14,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_community::hierarchy;
-use everygraph_core::{InsufficientBudget, Memory, ReadError, par};
+use everygraph_core::{InsufficientBudget, Memory, ReadError};
 use everygraph_format::container::Container;
 use everygraph_format::verify::{Depth, Problem, Report, verify};
 use everygraph_host::message::Way;
@@ -89,13 +89,10 @@ fn run(path: &Path, options: &Args) -> u8 {
         Ok(budgeted) => budgeted,
         Err(failure) => return failure.by_variable().report(options.json),
     };
-    // On a pool of that one thread: the dictionary's check runs in parallel, a buffer
-    // reserved for each thread that checks, and rayon's global pool has a thread a core.
     let outcome = if path.is_dir() {
         Err(Stop::Io("it is a directory".to_owned()))
     } else {
-        par::with_threads(NonZeroUsize::MIN, || check(path, options, &memory))
-            .unwrap_or_else(|e| Err(Stop::Io(e.to_string())))
+        check(path, options, &memory)
     };
     let report = match outcome {
         Ok(report) => report,
