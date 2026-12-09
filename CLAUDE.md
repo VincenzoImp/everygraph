@@ -193,11 +193,13 @@ the change to the open pull requests that implement it.
 
 ## 6. Subagents
 
-- **Models.** **Fable** only where it is needed: the work is both critical and hard and
-  large (the `risk:high` design of the planner, memory accounting and the formats, a
-  milestone's planning lane and its retrospective), or Opus high has shown it cannot
-  do it: a second must-fix on the same finding that the author's fix missed (§ 4), a
-  criterion missed twice, or a design the agent shows does not work (reason in
+- **Models.** **Fable**, sparingly and each time chosen with care, for: planning (a
+  milestone's issues, lanes and order, its planning lane and its retrospective); the
+  reviews that decide much (the `risk:high` design of the planner, memory accounting and
+  the formats, a foundation); implementations that are large, hard and foundational (the
+  first base of a whole part of the project); and work where Opus high has shown it
+  cannot do it: a second must-fix on the same finding that the author's fix missed (§ 4),
+  a criterion missed twice, or a design the agent shows does not work (reason in
   `docs/STATE.md` first, then improve the issues). Small or routine work on a critical
   part (a fix round, a test, a document) is Opus's. **Opus high** builds the other features
   with risk (`risk:medium`, `risk:high`), runs first reviews and experiments that decide;
