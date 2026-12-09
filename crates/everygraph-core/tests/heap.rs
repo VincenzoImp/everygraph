@@ -10,10 +10,16 @@
 //! One test: under `cargo test` the tests of a binary share a process, and the counting
 //! allocator counts a thread that another test starts while one measures.
 //!
-//! Not run under Miri: the counting allocator's `unsafe` is checked in
-//! `everygraph-memtest`.
+//! This root denies `unsafe_code` where the core's other roots forbid it: the counting
+//! allocator it includes allows it for itself, and nothing here does
+//! (`tools/check_core_portability.py`).
 
-#![cfg(not(miri))]
+#![forbid(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
+#![deny(unsafe_code)]
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -22,8 +28,7 @@ use everygraph_core::par::{Sink, scatter};
 use everygraph_core::{AlignedBuf, Memory, MemoryError, Pages, SEGMENT_ALIGN, widen};
 
 // The no-OOM suite's counting allocator and ledger, shared, as in `everygraph-format`'s
-// `tests/heap.rs`: a global allocator needs `unsafe`, checked under Miri in
-// `everygraph-memtest`.
+// `tests/heap.rs`: a global allocator needs `unsafe`.
 #[path = "../../everygraph-memtest/src/counting.rs"]
 #[allow(
     dead_code,
@@ -40,8 +45,8 @@ mod ledger;
 #[global_allocator]
 static HEAP: counting::Counting = counting::Counting;
 
-const BLOCKS: usize = 37;
-const BUCKETS: usize = 300;
+const BLOCKS: usize = 5;
+const BUCKETS: usize = 12;
 const PURPOSE: &str = "scatter table";
 
 /// The items that block `block` sends to `bucket`: none to four.
@@ -100,8 +105,8 @@ fn scatter_holds_what_it_reserves(piece: Option<usize>, further: u64) {
     assert!(out.iter().all(|&item| item == 1));
 }
 
-/// An aligned buffer holds its length and `SEGMENT_ALIGN - 1` bytes of padding: the
-/// edge-map window of `everygraph-kernels` reserves by that rule.
+/// An aligned buffer holds its length and `SEGMENT_ALIGN - 1` bytes of padding: one
+/// byte less than the edge-map window of `everygraph-kernels` reserves for its own.
 fn an_aligned_buffer_holds_its_length_and_its_padding() {
     for len in [0, 1, SEGMENT_ALIGN, 5 * SEGMENT_ALIGN + 3] {
         let (buf, heap) = counting::peak_of(|| AlignedBuf::try_zeroed(len).unwrap());

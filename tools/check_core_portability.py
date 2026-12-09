@@ -17,9 +17,10 @@ checked here:
    because the crate root forbids them. So every crate root of everygraph-core
    (lib.rs, and any file under tests/, benches/, examples/ or src/bin/) must
    carry that line. lib.rs leaves out `unsafe_code` and denies it instead, on a
-   line of its own: UNSAFE_MODULE alone allows it, for one `set_len`. So no other file may allow
-   it, and no file may declare a foreign function, which is how the crate could
-   make a system call of its own.
+   line of its own: UNSAFE_MODULE alone allows it, for one `set_len`. HEAP_TEST does
+   the same: the counting allocator it includes by `#[path]` allows it for itself. So
+   no other file may allow it, and no file may declare a foreign function, which is
+   how the crate could make a system call of its own.
 4. The lists themselves. Clippy reports an entry of clippy.toml that names nothing
    (a misspelt path, an item `std` has renamed) as a warning that `-D warnings`
    does not turn into an error, and then ignores the entry. So any diagnostic that
@@ -80,6 +81,10 @@ REQUIRED_FORBID = {
 
 # The one module of everygraph-core that allows `unsafe` (CONTRIBUTING.md, "`unsafe`").
 UNSAFE_MODULE = CORE / "src" / "node_array" / "fill.rs"
+
+# The one test root that includes a module with `unsafe`: the counting allocator of
+# everygraph-memtest, a global allocator (crates/everygraph-memtest/src/counting.rs).
+HEAP_TEST = CORE / "tests" / "heap.rs"
 
 
 def check_dependencies():
@@ -177,7 +182,7 @@ def check_forbid():
         for match in FORBID.finditer(text):
             forbidden |= {lint.strip() for lint in match.group(1).split(",")}
         required = REQUIRED_FORBID
-        if path == CORE / "src" / "lib.rs":
+        if path in (CORE / "src" / "lib.rs", HEAP_TEST):
             required = REQUIRED_FORBID - {"unsafe_code"}
             if not DENY_UNSAFE.search(text):
                 problems.append(f"{path.relative_to(ROOT)}: crate root lacks `#![deny(unsafe_code)]`")
