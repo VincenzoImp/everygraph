@@ -453,18 +453,14 @@ fn output_exists(out: &Path, held: Held) -> Fail {
         .into()
 }
 
-/// The sample of the input of `reader`, held while it is taken in a ledger of its own
-/// inside the process's, of `limit` bytes, the read's: `Run::budget` holds what stays
-/// beside the build, and its peak is the figure of a read that its graph file serves
-/// (P-9). A ledger that does not hold the sample leaves it outside, one block of the
-/// input at the most: the read is then refused or admitted by its plan (G-16), which is
-/// made from the sample.
+/// The sample of the input of `reader`, held in `memory` while it is taken. A ledger
+/// that does not hold it leaves it outside, one block of the input at the most: the
+/// read is then refused or admitted by its plan (G-16), which is made from the sample.
 fn take_sample<S: ByteSource + Sync>(
     reader: &TextReader<S>,
-    limit: u64,
+    memory: &Memory,
 ) -> Result<Option<Sample>, TextError> {
-    let memory = Memory::from(graph::budget(limit));
-    match Sample::within(reader, &memory) {
+    match Sample::within(reader, memory) {
         Ok(sample) => Ok(sample),
         Err(SampleError::Text(e)) => Err(e),
         Err(_) => Sample::of(reader),
@@ -490,7 +486,11 @@ fn make(
     // The input is sampled once: for its summary, which a read always prints (P-3), and
     // for the plan of its build. A compressed input has no blocks to sample before its
     // plain copy is written: its plan takes the model's guess, as the command's does.
-    let sampled = take_sample(reader, run.budget.limit()).map_err(|e| error::text(input, e))?;
+    // A sample is held in a ledger of its own inside the process's, with the read's
+    // limit: `Run::budget` holds what stays beside the build, and its peak is the figure
+    // of a read that its graph file serves (P-9).
+    let sampling = Memory::from(graph::budget(run.budget.limit()));
+    let sampled = take_sample(reader, &sampling).map_err(|e| error::text(input, e))?;
     let compressed = sampled.is_none();
     let (sample, exact) = build::rows(reader, sampled);
     if run.summary {
@@ -613,7 +613,7 @@ fn make(
         // The copy is opened within the read's ledger, which the plan holds no more.
         let plain = TextReader::open_within(copy, &ask.text, &memory)
             .map_err(|e| build.end(&job, WriteError::Build(e.into())))?;
-        let sample = take_sample(&plain, run.budget.limit())
+        let sample = take_sample(&plain, &sampling)
             .map_err(|e| error::text(input, e))?
             .unwrap_or_else(|| Sample::new(&plain, 0, 0));
         let admitted = build.admit(&sample, None)?;
@@ -834,5 +834,35 @@ impl Build<'_> {
                 error::write(&self.ask.path, self.run.memory.0, e)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use everygraph_core::MemorySource;
+
+    use super::*;
+
+    /// The sample of a read is taken inside the ledger given, which holds at least the
+    /// buffers of a block meanwhile and nothing after. A ledger that holds nothing gives
+    /// the same sample.
+    #[test]
+    fn a_sample_is_held_in_its_ledger_while_it_is_taken() {
+        let text: String = (0..1_000).map(|i| format!("{i} {}\n", i + 1)).collect();
+        let source = MemorySource::new(text.as_bytes());
+        let reader = TextReader::open(source, &TextOptions::default()).expect("an edge list");
+        let taken = |limit: u64| {
+            let budget = Arc::new(Budget::new(limit));
+            let memory = Memory::from(Arc::clone(&budget));
+            let sample = take_sample(&reader, &memory)
+                .expect("read")
+                .expect("plain text");
+            assert_eq!(budget.used(), 0);
+            ((sample.rows, sample.nodes), budget.peak())
+        };
+        let (sample, held) = taken(u64::MAX);
+        assert_eq!(sample, (1_000, 1_001));
+        assert!(held >= reader.block_memory(), "{held} bytes held");
+        assert_eq!(taken(0), (sample, 0));
     }
 }
