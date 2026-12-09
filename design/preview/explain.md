@@ -1,7 +1,8 @@
 # Preview — the text of `explain`
 
-**§§ 1–9 were approved on 2026-12-05; [§ 10](#10-what-the-text-does-not-show-yet) is new and
-for the owner's eye (#700).** Slice 6 of #424 (`plan/issues/f1-07-planner-v2.md`,
+**§§ 1–9 were approved on 2026-12-05 and [§ 10](#10-what-the-text-does-not-show-yet) on
+2026-12-06 (#700); [§ 10.18](#1018-a-direct-read-that-the-budget-asks-for-851) is new and
+for the owner's eye (#851).** Slice 6 of #424 (`plan/issues/f1-07-planner-v2.md`,
 Design step 7). It shows `explain` with what the planner now knows: stages, holders with
 their least and most, derived representations, the regime and its reason, the read mode
 and its reason, the counted passes, and the two budgets of a refusal. §§ 1–9 are
@@ -1315,6 +1316,89 @@ A refusal at that stage names the rows in its sentence: `… 2.0 kB for the rows
 > **E24 — the stage after the run.** ★ The approved `stages` block with a stage `result`
 > and its holders. *No new layout: one more stage, in the words the block already uses.*
 
+### 10.18 A direct read that the budget asks for (#851)
+
+**For the owner's eye.** Not built. A stream that reads through the page cache makes the
+system keep an index of the pages it read, which the system cannot drop: the edge bytes
+/ 435, in the reserve (P-21). A stream that reads direct has no such index, so it needs
+less, and its budget is the smallest of the call. That smallest budget must be the same
+on every machine (ADR 0035, decision 7), so the read mode there cannot follow the memory
+that is free: **a stream reads direct when its budget does not hold the index of a
+buffered stream**, where direct reads are possible. Today a direct read has one cause,
+`the page cache cannot keep the edges`, and that is false on a machine with free memory.
+The `reads` line needs one more reason (`docs/ux-contract.md` § 3.2 lists them).
+
+**The figures.** PageRank on com-orkut on 1 thread, under the `MemoryMax` of 8 GB. The
+smallest budget of the stream today is 127,422,745 bytes (the command built from `dev` on
+2026-12-09), and the index of its edges is 480,892,478 / 435 = 1,105,500 bytes. So a
+direct stream will need about 126.3 MB, and a budget of 127 MB lacks 422,745 bytes of a
+buffered stream's. The new lines are computed from these, not printed by a build. On
+com-friendster the index is 23.7 MB (10,320,908,773 / 435), and on a graph of 1 TB
+2.3 GB.
+
+**Today** a budget of 127 MB is refused, with the reason of a buffered stream:
+
+```text
+$ everygraph explain pagerank com-orkut.eg --memory 127MB --threads 1
+Plan for pagerank() on com-orkut.eg
+  fits     no — needs 127 MB, the budget is 127 MB
+
+  …  the steps, stages and why
+
+  reads    buffered · the page cache can keep the edges: 8.5 GB free
+  threads  1 · reads: pagerank read in order
+```
+
+> **E25 — the reason of a direct read that the budget asks for.**
+> ★ **A.** What the budget lacks, in the words the line already has (`this platform
+> reads through the page cache`). *The figure is the one to act on: a budget larger by
+> it reads through the page cache. It is the arithmetic of the choice (P-6), and no new
+> word enters the page.*
+
+```text
+$ everygraph explain pagerank com-orkut.eg --memory 127MB --threads 1
+Plan for pagerank() on com-orkut.eg
+  fits     peak 127 MB of 127 MB budget (--memory)
+  plan     edges on disk, read in passes — the graph is 3.8× the memory budget
+
+  …  the steps, stages and why
+
+  reads    direct · the budget lacks 423 kB to read through the page cache
+  threads  1 · reads: pagerank read in order
+```
+
+> **B.** The index by its name, with its size. It says what the memory is for, in a word
+> the page does not use elsewhere, and its figure is the same at every budget: it does
+> not say how far the budget is.
+
+```text
+  reads    direct · the budget has no room for the page cache's index: 1.1 MB
+```
+
+> **C.** The budget to give, as a way forward gives it. A way forward rounds up to two
+> digits (`--memory 130MB`), and 128 MB already reads through the page cache: exact, the
+> figure is long (`127,422,745 bytes`).
+
+```text
+  reads    direct · a budget of 130MB reads through the page cache
+```
+
+- The reason prints only where the page cache could keep the edges, or holds them. Where
+  it cannot, the approved reason stays (`direct · the page cache cannot keep the edges:
+  132 MB free`): a larger budget would not change the read there. `forced` stays first.
+- From 127,422,745 bytes up the line is the approved one again: `buffered · the page
+  cache can keep the edges: 8.5 GB free`.
+- The figure is rounded up, as a budget is: 422,745 bytes print as `423 kB`.
+- Where direct reads are not possible (macOS, Windows, a file system held in memory or
+  one that refuses them), the read stays buffered with its approved reason (`this
+  platform reads through the page cache`), the plan counts the index, and the smallest
+  budget there is larger by the edge bytes / 435. ADR 0035 will say so.
+- What else changes, in words already approved: the row `outside the ledger` of a direct
+  stream is smaller by the index, and a refusal names the direct stream's budget (on
+  com-friendster 23.7 MB less than today).
+- The plan document's `regime.read_mode_because` gains the code `budget`, with `bytes`:
+  what the budget lacks.
+
 ### Seen while preparing § 10
 
 - `everygraph explain bfs ny.eg 1` prints `— source 0`. The headline gives the node's
@@ -1344,3 +1428,4 @@ A refusal at that stage names the rows in its sentence: `… 2.0 kB for the rows
 | E22 single-source distances | `g.distances(source)`, `run distances` |
 | E23 a search from many sources | `g.reach(sources)`: `reached_by`, `distance_sum` |
 | E24 the stage after the run | a `result` stage with the result and its rows |
+| E25 a direct read that the budget asks for (for the owner's eye) | `the budget lacks 423 kB to read through the page cache` |

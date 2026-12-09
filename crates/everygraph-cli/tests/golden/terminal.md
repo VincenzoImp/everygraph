@@ -69,7 +69,7 @@ Plan for components() on g.eg
     result, at its peak                                        18.9 MB
       graph indexes                                              219 B
       result                                                 ≤ 32.8 kB
-      rows                                                      2.2 kB
+      rows                                                      2.1 kB
       outside the ledger         reserve                       18.9 MB
 
   why      8 nodes × 17 bytes = 136 B of state

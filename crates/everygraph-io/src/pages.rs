@@ -161,6 +161,7 @@ impl Shelf {
         // After the unmap (`maps_in_use`).
         self.bytes
             .fetch_sub(everygraph_core::widen(block.len), Ordering::Release);
+        written::freed(everygraph_core::widen(block.len));
         allocated();
         Some(block.start)
     }
@@ -175,6 +176,7 @@ impl Shelf {
         blocks.push(Block { start, len });
         self.bytes
             .fetch_add(everygraph_core::widen(len), Ordering::Relaxed);
+        written::held(everygraph_core::widen(len));
         true
     }
 
@@ -196,6 +198,7 @@ impl Shelf {
             unsafe { sys::unmap_block(block.start, block.len) };
             // After the unmap (`maps_in_use`).
             self.bytes.fetch_sub(len, Ordering::Release);
+            written::freed(len);
             given += len;
         }
         given
@@ -217,12 +220,20 @@ impl Kept for Shelf {
         }
     }
 
-    fn room(&self, bytes: u64) {
-        written::set_room(if bytes == u64::MAX {
-            bytes
-        } else {
-            bytes.saturating_sub(self.bytes.load(Ordering::Relaxed))
-        });
+    fn rooted(&self, limit: u64) {
+        written::rooted(limit);
+    }
+
+    fn raised(&self, limit: u64) {
+        written::raised(limit);
+    }
+
+    fn held(&self, bytes: u64) {
+        written::held(bytes);
+    }
+
+    fn freed(&self, bytes: u64) {
+        written::freed(bytes);
     }
 }
 

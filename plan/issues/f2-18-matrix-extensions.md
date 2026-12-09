@@ -21,5 +21,6 @@ The two thread rules of the planner moved to {{#f2-42-planner-evidence}} (2026-1
 - [ ] `everygraph-bench measure` reads the anonymous peak of a short cell: it samples every 20 ms, so an 18 ms cell reported 28 KiB against a 48 MiB `memory.peak`; the matrix row "the process within its budget" then passes vacuously (it matters as soon as `--slack` is above 0) (PR #829 and its review; moved from {{#f2-48-reports-say-what-ran}})
 - Every registry operation is a matrix operation: moved to {{#f2-07-expose-kernels}} (2026-12-06)
 - The graph families REPORT § 8.1 names: osm-italy-2026-01, wdc-host-2012 and openalex-2026-10-08 registered by PR #765; uk-2005 in crawl order moved to {{#f2-45-bvgraph-import}} (2026-12-08)
+- [ ] A Linux cell row holds the bytes its group or process reads (io.stat `rbytes` where the io controller is delegated, else the process's `read_bytes`) beside `workingset_refault_file`, `pgsteal` and `pgmajfault`, and the report checks that a mapped scan reads no more than its passes (refaults alone undercount when shadow nodes are reclaimed: 42 % short on a com-orkut scan) (the guard of ADR 0035's amended decision 9, PR #906)
 
 **Depends on** {{#f1-09-validation-matrix}}, {{#f2-48-reports-say-what-ran}}

@@ -18,5 +18,6 @@ labels: type:feature, area:engine, P1, risk:medium, size:M, lab-evidence
 - [ ] Friendster PageRank mapped under a hard limit far below its working set stops within two passes with the refusal and "Nothing was changed."; the way it names then runs, with the hashes of the in-memory run.
 - [ ] A run that does not thrash is never stopped: the corpus and the no-OOM matrix ({{#m3-10-no-oom-ci}}) pass unchanged.
 - [ ] The stop is recorded in provenance; the refusal's words follow a preview (`CLAUDE.md` § 8).
+- [ ] The refusal's threshold tells a scan that re-reads (a defect) from k-core below its lists, which re-reads by design until f2-15's reads land (ADR 0035 decision 9 as amended by PR #906: no plan counts room for file pages)
 
 **Depends on** {{#f2-21-cgroup-monitor}}, {{#f1-02-result-model}}

@@ -121,7 +121,7 @@ The host lock (`tools/host_lock.sh`) has two classes, each a lock of its own on 
 half of the cores: `gate` (the test steps of `tools/gate.sh merge`, `full` and `changed`,
 from any worktree, `tools/merge.sh` included) and `long` (each job of the queue, each run
 of `tools/mutants.sh`). Runs of one class take turns; a gate and a long run go at once, so
-a long run never holds up a merge. `tools/gate.sh fast` takes no lock. A script that runs
+a long run never holds up a merge. Within `gate`, a merge gate goes first: while it runs, the steps of the other gates wait before they take the lock (`tools/host_lock.sh`). `tools/gate.sh fast` takes no lock. A script that runs
 inside a long run does not take the lock again: a nested `flock` deadlocks.
 
 ## The local gate
