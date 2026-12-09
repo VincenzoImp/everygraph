@@ -14,5 +14,7 @@ labels: type:infra, area:foundations, P1, risk:low, size:S
 - [ ] A scope counts only the threads it names; a thread that first allocates during a scope without being named is counted outside it, and a test shows it
 - [ ] Format's heap test passes 30 runs at 3, 4 and 7 test threads on i686 and x86_64; then the box of {{#f2-13-small-untracked-slopes}} is ticked and `--test-threads=1` leaves the gate's i686-format step
 - [ ] Core's heap test passes the same runs; the module comment of `counting.rs` lists its users (core's `tests/heap.rs` included)
+- [ ] With `parallel` on macOS the opener of a scope is not counted for the pool's first lock and wait (rayon's `LockLatch`: 64 B and 48 B on macOS, 0 B on Linux and Windows): core's heap test passes Miri on `aarch64-apple-darwin` with `-Zmiri-tree-borrows -Zmiri-preemption-rate=0.0003 -Zmiri-many-seeds=0..400`, where 2 of 200 seeds fail today (the second review of PR #871)
+- [ ] `counting.rs` and `ledger.rs`, now compiled under the core's lint lists (core's `tests/heap.rs` takes them by `#[path]`), say so in their module comments, and `tools/check_core_portability.py` matches a `#[path = r"…"]` too (the second review of PR #871)
 
 **Depends on** nothing.
