@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use everygraph_core::{ByteSource, FileBytes, Memory, MemoryError, ReadMode, ReadModes};
 use everygraph_engine::planner;
 use everygraph_engine::run::{self, Call, FileAdjacency, RunError, Session};
-use everygraph_format::container::{Container, Provenance, compact};
+use everygraph_format::container::{
+    Container, Entry as ContainerEntry, Kind, Provenance, Writer, compact,
+};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
     BuildError, BuildOptions, GraphOptions, OUT_DATA, OUT_INDEX, Progress, Sample, SampleError,
@@ -23,7 +25,7 @@ use everygraph_ingest::native::{Job, JobScratch, Output, Spec, WriteError, write
 use everygraph_ingest::text::{Delimiter, Header, TextError, TextOptions, TextReader};
 use everygraph_io::{FileRange, FileSink, MmapSource};
 use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Settings};
-use everygraph_kernels::operation::{ArgError, Entry, Representation, Type, Value};
+use everygraph_kernels::operation::{Entry, Representation, Value};
 use everygraph_kernels::sssp::{Sssp, sssp};
 
 use crate::graphs::Recipe;
@@ -57,6 +59,7 @@ const KEY_CHUNK: usize = 1 << 12;
 const EDGES: &str = "edges.txt";
 const GRAPH: &str = "graph.eg";
 const DIRECTED: &str = "directed.eg";
+const NO_IN_LISTS: &str = "no-in-lists.eg";
 
 /// A graph file, mapped as the command line maps it, and its data part for the
 /// positional reads of a streamed plan.
@@ -93,6 +96,8 @@ pub struct Input {
     graph: GraphFile,
     /// The same edges, directed, with the in-adjacency a build writes.
     directed: GraphFile,
+    /// The directed graph without its in-adjacency.
+    no_in_lists: GraphFile,
     costs: Vec<f64>,
     lines: Vec<usize>,
 }
@@ -130,6 +135,7 @@ impl Input {
             .expect("the build");
         }
         std::fs::remove_dir(&scratch).expect("an empty scratch directory");
+        without_in_lists(&dir.join(DIRECTED), &dir.join(NO_IN_LISTS));
         Self::reopen(dir)
     }
 
@@ -151,6 +157,7 @@ impl Input {
             text,
             graph,
             directed: GraphFile::open(&dir.join(DIRECTED)),
+            no_in_lists: GraphFile::open(&dir.join(NO_IN_LISTS)),
             costs: (0..entries).map(|e| 1.0 + (e % 7) as f64).collect(),
         }
     }
@@ -158,7 +165,18 @@ impl Input {
     /// The graph file `op` reads: the directed one for a call that runs on it alone.
     fn graph_of(&self, op: Op) -> &GraphFile {
         match op {
-            Op::Call(call, _) if call.directed() => &self.directed,
+            Op::Call(
+                Called {
+                    on: On::Directed, ..
+                },
+                _,
+            ) => &self.directed,
+            Op::Call(
+                Called {
+                    on: On::NoInLists, ..
+                },
+                _,
+            ) => &self.no_in_lists,
             _ => &self.graph,
         }
     }
@@ -202,6 +220,23 @@ impl Input {
     pub fn heap_bytes(&self) -> u64 {
         ((self.costs.len() + self.lines.len()) * 8) as u64
     }
+}
+
+/// Copies the graph file `from` to `to` without the sections of its in-adjacency, as a
+/// file built without them.
+fn without_in_lists(from: &Path, to: &Path) {
+    let map = MmapSource::open(from).expect("the directed graph file");
+    let from = Container::open(&map).expect("the directed graph file");
+    let mut writer = Writer::create(FileSink::create(to).expect("a file")).expect("a writer");
+    let mut order: Vec<&ContainerEntry> = from.entries().iter().collect();
+    order.sort_by_key(|e| (e.kind != Kind::PROVENANCE, e.offset));
+    for entry in order
+        .iter()
+        .filter(|e| !e.name.starts_with("adjacency.in."))
+    {
+        writer.copy_section(&from, &entry.name).expect("a section");
+    }
+    writer.commit().expect("the file");
 }
 
 /// Where each chunk of [`KEY_CHUNK`] lines starts, and the end.
@@ -425,19 +460,32 @@ impl Regime {
     }
 }
 
-/// A call of an operation of the registry: its entry at its defaults, with a parameter
-/// without one at node 0, and with the flag `flipped` set to the other value. It runs on
-/// the undirected graph, or on the directed one where its entry does not run on an
-/// undirected graph.
+/// The graph file a call runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    /// The graph, undirected.
+    Undirected,
+    /// The same edges, directed, with the in-adjacency a build writes.
+    Directed,
+    /// The directed graph without its in-adjacency: a call that reads the in-lists or the
+    /// projection builds them (`transpose`, `merge`).
+    NoInLists,
+}
+
+/// A call of an operation of the registry: the `variant`-th call of its entry's
+/// [`Entry::variants`] (each choice, each flag both ways, a node parameter at node 0), on
+/// the graph file `on`.
 #[derive(Clone, Copy)]
 pub struct Called {
     entry: &'static Entry,
-    flipped: Option<&'static str>,
+    variant: usize,
+    on: On,
 }
 
 impl PartialEq for Called {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self.entry, other.entry) && self.flipped == other.flipped
+        std::ptr::eq(self.entry, other.entry)
+            && (self.variant, self.on) == (other.variant, other.on)
     }
 }
 
@@ -450,78 +498,58 @@ impl Debug for Called {
 }
 
 impl Called {
-    /// Every call of `entry` the suite makes: at its defaults, and with each flag set the
-    /// other way.
-    ///
-    /// # Panics
-    ///
-    /// When `entry` has a parameter without a default that is not a node: the suite does
-    /// not know what to give it, and must be told here.
-    fn of(entry: &'static Entry) -> impl Iterator<Item = Self> {
-        let flags = entry.params.iter().filter(|p| matches!(p.ty, Type::Bool));
-        std::iter::once(None)
-            .chain(flags.map(|p| Some(p.name)))
-            .map(move |flipped| {
-                let called = Self { entry, flipped };
-                if let Err(e) = called.call() {
-                    panic!("the no-OOM suite cannot call {}: {e}", called.name());
-                }
-                called
-            })
-    }
-
     /// Its call.
-    fn call(self) -> Result<Call, ArgError> {
-        let mut given = Vec::new();
-        for p in self.entry.params {
-            match p.ty {
-                Type::Node if p.default.is_none() => given.push((p.name, Value::Node(0))),
-                Type::Bool if Some(p.name) == self.flipped => {
-                    let on = p
-                        .default
-                        .is_some_and(|d| Value::from(d) == Value::Bool(true));
-                    given.push((p.name, Value::Bool(!on)));
-                }
-                _ => {}
-            }
-        }
-        self.entry.call(given)
+    fn call(self) -> Call {
+        self.entry.variants(0).swap_remove(self.variant)
     }
 
-    /// Whether it runs on the directed graph: its entry does not run on an undirected
-    /// one.
-    fn directed(self) -> bool {
-        self.call().is_ok_and(|c| c.needs(false).is_err())
-    }
-
-    /// Whether it reads the in-lists of the directed graph it runs on, which a stream
-    /// does not read (`run::FileAdjacency::inn`).
-    fn reads_in(self) -> bool {
-        self.directed()
-            && self
-                .call()
-                .is_ok_and(|c| c.needs(true).is_ok_and(|n| n.reads_in()))
-    }
-
-    /// Its operation's name, with its entry's flag, and the flag it sets with the value
-    /// it gives it: `communities deterministic=false`.
+    /// Its operation's name, with its entry's flag, the values it gives that are not its
+    /// defaults, and its graph: `communities deterministic=false on directed`.
     fn name(self) -> String {
         let mut name = self.entry.name.to_owned();
         if let Some(flag) = self.entry.flag {
             name.push_str(&format!(" {flag}"));
         }
-        if let (Some(flag), Ok(call)) = (self.flipped, self.call()) {
-            let value = call
-                .args()
-                .iter()
-                .find(|(p, _)| p.name == flag)
-                .map(|(_, v)| v);
-            if let Some(Value::Bool(on)) = value {
-                name.push_str(&format!(" {flag}={on}"));
-            }
+        for (param, value) in changed(&self.call()) {
+            name.push_str(&format!(" {param}={value}"));
         }
-        name
+        let on = match self.on {
+            On::Undirected => "undirected",
+            On::Directed => "directed",
+            On::NoInLists => "directed without in-lists",
+        };
+        format!("{name} on {on}")
     }
+}
+
+/// The parameters of `call` whose values are not its entry's defaults, written out.
+fn changed(call: &Call) -> Vec<(&'static str, String)> {
+    let defaults = call.entry().variants(0);
+    let first = |p: &str| {
+        defaults
+            .iter()
+            .flat_map(|c| c.args().iter())
+            .find(|(q, _)| q.name == p)
+            .map(|(_, v)| v.clone())
+    };
+    call.args()
+        .iter()
+        .filter(|(p, v)| {
+            p.default
+                .map(Value::from)
+                .or_else(|| first(p.name))
+                .as_ref()
+                != Some(*v)
+        })
+        .map(|(p, v)| {
+            let text = match v {
+                Value::Bool(b) => b.to_string(),
+                Value::Choice(c) => (*c).to_owned(),
+                other => format!("{other:?}"),
+            };
+            (p.name, text)
+        })
+        .collect()
 }
 
 /// An operation under test.
@@ -584,31 +612,60 @@ pub fn known(op: Op) -> Option<&'static Known> {
         .or_else(|| KNOWN.iter().find(|k| ingest(k.op) && ingest(op)))
 }
 
-/// Every operation: the build, the dictionary, each call of every entry of the registry
-/// ([`Called`]) in each regime its entry supports, SSSP in both, `verify` and `compact`.
+/// Every operation: the build, the dictionary, the calls of the registry, SSSP in both
+/// regimes, `verify` and `compact`.
+///
+/// Of each entry, mapped: each call of [`Entry::variants`] on the undirected graph, or on
+/// the directed one where the entry runs only there. Its call at its defaults also:
+/// streamed there, unless it reads in-lists, which a stream does not read
+/// (`run::FileAdjacency::inn`); mapped on the directed graph when it reads the
+/// projection or each node's degree in it (`merge`, `union_degrees`); and mapped on the
+/// directed graph without in-lists when it needs them or the projection (`transpose`,
+/// and `merge` after it). The regime that holds the lists in memory, which the command
+/// line never chooses for a graph file, does not run.
 ///
 /// # Panics
 ///
-/// When an entry runs in neither regime here, or the suite cannot call it: the
-/// suite would not cover it.
+/// When the suite cannot call an entry: a parameter without a default that is not a
+/// node, which it does not know what to give.
 #[must_use]
 pub fn ops() -> Vec<Op> {
     let calls = everygraph_engine::operations()
         .into_iter()
         .flat_map(|entry| {
-            let regimes = [Regime::Mapped, Regime::Streamed]
-                .into_iter()
-                .filter(|r| entry.sheet.regimes.contains(&r.planned()));
-            let calls: Vec<Op> = regimes
-                .flat_map(|r| Called::of(entry).map(move |c| (c, r)))
-                .filter(|&(c, r)| r == Regime::Mapped || !c.reads_in())
-                .map(|(c, r)| Op::Call(c, r))
-                .collect();
+            let variants = entry.variants(0);
             assert!(
-                !calls.is_empty(),
-                "the no-OOM suite runs {} in no regime",
+                !variants.is_empty(),
+                "the no-OOM suite cannot call {}",
                 entry.name
             );
+            let first = if variants[0].needs(false).is_ok() {
+                On::Undirected
+            } else {
+                On::Directed
+            };
+            let default = variants
+                .iter()
+                .position(|c| changed(c).is_empty())
+                .expect("a call at the defaults");
+            let directed = variants[default].needs(true).ok();
+            let reads = |rep| directed.is_some_and(|n| n.reads(rep));
+            let called = |variant, on| Called { entry, variant, on };
+            let mut calls: Vec<Op> = (0..variants.len())
+                .map(|v| Op::Call(called(v, first), Regime::Mapped))
+                .collect();
+            let streams = first == On::Undirected || !directed.is_some_and(|n| n.reads_in());
+            if streams {
+                calls.push(Op::Call(called(default, first), Regime::Streamed));
+            }
+            if first == On::Undirected
+                && (reads(Representation::Projection) || reads(Representation::Degrees))
+            {
+                calls.push(Op::Call(called(default, On::Directed), Regime::Mapped));
+            }
+            if directed.is_some_and(|n| n.requires_in()) {
+                calls.push(Op::Call(called(default, On::NoInLists), Regime::Mapped));
+            }
             calls
         });
     let ingest = Op::Ingest {
@@ -621,22 +678,6 @@ pub fn ops() -> Vec<Op> {
         .chain([Regime::Mapped, Regime::Streamed].map(Op::Sssp))
         .chain([Op::Verify, Op::Compact])
         .collect()
-}
-
-/// The call of the registry `name`, with `flipped` set the other way, in `regime`.
-///
-/// # Panics
-///
-/// When the registry has no such call.
-#[must_use]
-pub fn call(name: &str, flipped: Option<&str>, regime: Regime) -> Op {
-    ops()
-        .into_iter()
-        .find(|&op| match op {
-            Op::Call(c, r) => c.entry.name == name && c.flipped == flipped && r == regime,
-            _ => false,
-        })
-        .unwrap_or_else(|| panic!("no call {name} {flipped:?} in {regime:?}"))
 }
 
 impl Op {
@@ -750,7 +791,7 @@ impl Op {
                     Err(e) => Err(Failure::of(matches!(e, DictionaryError::Budget(_)), e)),
                 }
             }
-            Self::Call(c, r) => run_call(c, r, input.graph_of(self), memory),
+            Self::Call(c, r) => run_call(c, r, input, memory),
             Self::Sssp(r) => {
                 let g = Graph::open(&input.graph.map, memory)
                     .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
@@ -838,7 +879,7 @@ fn plan(
     facts: &planner::GraphFacts,
     budget: u64,
 ) -> Result<planner::Plan, Failure> {
-    let call = called.call().map_err(other)?;
+    let call = called.call();
     let machine = planner::Machine {
         cores: THREADS,
         hardware_threads: THREADS,
@@ -859,26 +900,17 @@ fn plan(
     planner::plan(&call, facts, &machine, &request).map_err(other)
 }
 
-/// Runs `called` in `regime` on the graph `file` within `memory`, as `everygraph run`
-/// does: the graph opened in the budget, the call planned in the budget whose ledger
+/// Runs `called` in `regime` on its graph file of `input` within `memory`, as `everygraph
+/// run` does: the graph opened in the budget, the call planned in the budget whose ledger
 /// `memory` is (refused before any work below the plan's peak), then carried out.
-fn run_call(
-    called: Called,
-    regime: Regime,
-    file: &GraphFile,
-    memory: &Memory,
-) -> Result<(), Failure> {
+fn run_call(called: Called, regime: Regime, input: &Input, memory: &Memory) -> Result<(), Failure> {
+    let op = Op::Call(called, regime);
+    let file = input.graph_of(op);
     let g = Opened::open(file, memory)
         .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
     let graph = &g.graph;
-    // The budget is what is left, what the open file holds, and the reserve, which the
-    // ledger leaves out.
-    let ledger = memory.available().saturating_add(g.facts.held);
-    let budget = ledger.saturating_add(everygraph_core::reserve(
-        THREADS.get(),
-        FileBytes::mapped(file.map.len()),
-        ledger,
-    ));
+    // The ledger is what is left and what the open file holds.
+    let budget = input.budget_for(memory.available().saturating_add(g.facts.held), op);
     let plan = plan(called, regime, &g.facts, budget)?;
     if let Some(r) = plan.refusal() {
         let budget = r.error != "Unsupported";

@@ -27,7 +27,7 @@ use everygraph_core::par;
 
 use everygraph_memtest::counting::Counting;
 use everygraph_memtest::graphs::{FAMILIES, Recipe, SPARSE_PATH};
-use everygraph_memtest::ops::{Input, Known, Op, Regime, call, known, ops};
+use everygraph_memtest::ops::{Input, Known, Op, Regime, known, ops};
 use everygraph_memtest::probe::{
     Boundary, Declared, Outcome, Run, alone, measure, refuse_each, top_slope, warm_up,
 };
@@ -183,7 +183,7 @@ fn the_dictionary_holds_no_untracked_heap_while_it_chooses_the_kind() {
 fn the_slope_test_catches_the_lab_wcc_state() {
     alone(|| {
         let dir = Dir::new("canary");
-        let wcc = call("components", None, Regime::Mapped);
+        let wcc = Op::named("components on undirected/mapped").expect("components");
         let mut with = Vec::new();
         let mut without = Vec::new();
         for n in SIZES {
@@ -432,7 +432,8 @@ fn a_long_search_finds_no_graph_where_untracked_heap_grows() {
 fn leiden_fast_mode_holds_no_untracked_heap_that_grows() {
     alone(|| {
         let dir = Dir::new("leiden-fast");
-        let op = call("communities", Some("deterministic"), Regime::Mapped);
+        let op = Op::named("communities deterministic=false on undirected/mapped")
+            .expect("Leiden's fast mode");
         let points: Vec<_> = [1 << 16, 1 << 18]
             .into_iter()
             .map(|n| {
