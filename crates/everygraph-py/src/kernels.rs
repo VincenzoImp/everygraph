@@ -159,7 +159,7 @@ pub(crate) fn plan(
     parts
         .plan(op, session, request, (graph::root(), own), &machine)
         .map_err(|e| match e {
-            PlanError::Run(e) => failure(op, e, 0),
+            PlanError::Run(e) => failure(op, e, 0, None),
             PlanError::Refused(r) => Failure::new("UsageError").text(
                 "document",
                 message::refused_document(&r, message::PythonCall::Call(op)).to_string(),
@@ -192,7 +192,7 @@ pub(crate) fn execute(
     let untracked = untracked::Measure::start();
     let op = plan.call();
     let begin = |p: &planner::Phase| events.send(Event::Begin(p.name, None));
-    let fail = |e| failure(op, e, plan.budget());
+    let fail = |e| failure(op, e, plan.budget(), Some((plan, g.path())));
     let lists = parts.lists();
     let finish = |mut output: Table| {
         if !plan.kept() {
@@ -225,8 +225,17 @@ pub(crate) fn refused(
     asked: message::PythonCall<'_>,
     elsewhere: u64,
 ) -> Failure {
+    refusal(r, &message::refused_document(r, asked), elsewhere)
+}
+
+/// [`refused`], with the error document of `r` as given.
+pub(crate) fn refusal(
+    r: &planner::Refusal,
+    document: &serde_json::Value,
+    elsewhere: u64,
+) -> Failure {
     let f = Failure::new("Refusal")
-        .text("document", message::refused_document(r, asked).to_string())
+        .text("document", document.to_string())
         .count("held_elsewhere_bytes", elsewhere)
         .count("process_budget_bytes", graph::root().limit());
     match &r.shortfall {
@@ -238,11 +247,29 @@ pub(crate) fn refused(
 }
 
 /// The failure of `op` within a budget of `budget` bytes. A reservation that the ledger
-/// refused during the run is a refusal at a checkpoint (`docs/ux-contract.md` P-22).
-fn failure(op: &Call, e: RunError, budget: u64) -> Failure {
+/// refused during the run is a refusal at a checkpoint (`docs/ux-contract.md` P-22): in
+/// the run of a plan, on the graph file at its path if any, it is a run that needs more
+/// than its plan counted, which the plan's bound and the path tell the message.
+fn failure(
+    op: &Call,
+    e: RunError,
+    budget: u64,
+    run: Option<(&planner::Plan, Option<&Path>)>,
+) -> Failure {
     match e {
-        RunError::Kernel(e @ KernelError::Memory(MemoryError::Budget(_))) => {
-            error::kernel(op.name(), e, budget).text("when", "checkpoint")
+        RunError::Kernel(KernelError::Memory(MemoryError::Budget(refused))) => {
+            let f = error::budget(&refused, budget);
+            let Some((plan, path)) = run else {
+                return f.text("when", "checkpoint");
+            };
+            let mut f = f.text("kind", "overrun");
+            if plan.bounded() {
+                f = f.count("counted_bytes", plan.peak_bytes());
+            }
+            if let Some(path) = path {
+                f = f.text("path", path.display());
+            }
+            f
         }
         RunError::Kernel(e) => error::kernel(op.name(), e, budget),
         RunError::Unsupported(why) => Failure::new("Unsupported")

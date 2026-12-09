@@ -260,7 +260,10 @@ def test_wrong_arguments_are_type_and_value_errors(tmp_path, monkeypatch):
     monkeypatch.setenv("EVERYGRAPH_MEMORY", "1000TB")
     with pytest.raises(ValueError, match="more than this machine") as above:
         eg.read(path, progress=False)
-    assert "EVERYGRAPH_MEMORY=1000TB asks for" in str(above.value) and "leave out memory=" in str(above.value)
+    # Its ways change the variable, where the budget was set (R3 of `design/preview/refusals.md`).
+    text = str(above.value)
+    assert "EVERYGRAPH_MEMORY=1000TB asks for" in text and "leave out EVERYGRAPH_MEMORY" in text, text
+    assert "memory=" not in text.replace("EVERYGRAPH_MEMORY=", ""), text
     monkeypatch.delenv("EVERYGRAPH_MEMORY")
     with pytest.raises(ValueError, match="threads"):
         eg.read(path, threads=0, progress=False)
@@ -723,8 +726,13 @@ def test_every_read_sends_its_plan_first_and_one_final_event(tmp_path, validate)
     assert kinds[1] == ("phase", "reading", "running") and kinds[-1] == ("error", None, None)
     error = events[-1]["error"]
     assert error["when"] == "checkpoint" and error["needs_bytes"] > least == error["budget_bytes"]
-    # Its plan is of a sample, with its parts, not of a count: the words of a refusal before any work.
-    assert error["message"].startswith("read() needs ") and error["cause"]["parts"]["holders"]
+    # Its plan is of a sample of the copy, with its parts: what the copy showed against the
+    # model's guess, then the words of P-13 (R2 of `design/preview/refusals.md`).
+    copy = error["cause"]["copy"]
+    assert copy == {"input": str(keys), "bytes": len(gzip.decompress(keys.read_bytes())),
+                    "guessed_bytes": 4 * keys.stat().st_size}, copy
+    assert error["message"].startswith(f"read() cannot go on: the plain copy of {keys} holds "), error["message"]
+    assert ", so it needs " in error["message"] and error["cause"]["parts"]["holders"]
     assert error == refused.to_dict() and not (tmp_path / "k.eg").exists()
     assert not list(tmp_path.glob(".everygraph-*")), "the refused read keeps no scratch"
     assert eg.read(keys, out=tmp_path / "k.eg", memory=error["ways_forward"][0]["needs_bytes"], threads=1,

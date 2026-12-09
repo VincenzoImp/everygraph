@@ -205,6 +205,20 @@ def test_a_refusal_at_a_checkpoint_says_when(small, validate):
     validate(doc, "urn:everygraph:schema:error:1")
     assert (doc["when"], e.value.when, doc["changed"]) == ("checkpoint", "checkpoint", False)
     assert str(e.value).splitlines()[-1] == "Nothing was changed."
+    # In the run of a plan with a bound, it says what the run held against what its plan
+    # counted, and offers `verify --deep` on the graph file (R1 of `design/preview/refusals.md`).
+    overrun = {"step": "pairs found", "needs_bytes": 4096, "available_bytes": 1024, "budget_bytes": 1 << 20,
+               "kind": "overrun", "counted_bytes": 1 << 19, "path": "web.eg"}
+    with pytest.raises(eg.InsufficientBudget) as e:
+        _errors.raise_native(_native.NativeError("InsufficientBudget", overrun), "components", "g.components()")
+    doc = e.value.to_dict()
+    validate(doc, "urn:everygraph:schema:error:1")
+    assert (doc["when"], doc["step"], doc["needs_bytes"], doc["smallest_budget_bytes"]) == (
+        "checkpoint", "components", (1 << 20) - 1024 + 4096, None)
+    assert " ".join(str(e.value).split()).startswith(
+        "components() needs at least 1.1 MB, more than its plan counted (524 kB): the graph's statistics "
+        "do not match its data; the budget is 1.0 MB.")
+    assert [w["command"] for w in doc["ways_forward"]][1:] == ["everygraph verify web.eg --deep"]
     # As the engine writes it at a checkpoint: what the run counted, with no parts.
     refusal = g.explain("pagerank", memory=64).refusal
     cause = {key: value for key, value in refusal["cause"].items() if key != "parts"}

@@ -298,7 +298,7 @@ fn planned<T>(
     let plan = parts
         .plan(&op, &session, request, (root, own), machine)
         .map_err(|e| match e {
-            PlanError::Run(e) => kernel_failure(e, &op, &args.graph, limits),
+            PlanError::Run(e) => kernel_failure(e, &op, &args.graph, limits, None),
             PlanError::Refused(r) => refused(&r, &op, &args.graph),
         })?;
     then(Opened {
@@ -381,7 +381,7 @@ fn carry_out(
         &|_| {},
         Some(&clock),
     )
-    .map_err(|e| kernel_failure(e, op, &args.graph, (plan.budget(), limits.1)))?;
+    .map_err(|e| kernel_failure(e, op, &args.graph, (plan.budget(), limits.1), Some(plan)))?;
     let cached = plan.kept();
     let mut stored_in = None;
     if cached {
@@ -835,8 +835,16 @@ fn parts_failure(e: PartsError, path: &Path, limits: Limits) -> Failure {
     }
 }
 
-/// What a kernel's failure means for the person who ran it within `limits`.
-fn kernel_failure(e: RunError, op: &Call, graph: &Path, limits: Limits) -> Failure {
+/// What a kernel's failure means for the person who ran it within `limits`: in the run
+/// of `plan`, a reservation the ledger refused is a run that needs more than its plan
+/// counted (P-22).
+fn kernel_failure(
+    e: RunError,
+    op: &Call,
+    graph: &Path,
+    limits: Limits,
+    plan: Option<&Plan>,
+) -> Failure {
     match e {
         RunError::Unsupported(why) => {
             let graph = graph.display().to_string();
@@ -847,11 +855,11 @@ fn kernel_failure(e: RunError, op: &Call, graph: &Path, limits: Limits) -> Failu
         }
         RunError::Threads(e) => failure::internal(&format!("Cannot start the threads: {e}.")),
         RunError::Refused(r) => refused(&r, op, graph),
-        RunError::Kernel(Error::Memory(MemoryError::Budget(refused))) => {
-            failure::memory(op.name(), limits, &refused)
-                .key("when", "checkpoint")
-                .on_existing_file()
+        RunError::Kernel(Error::Memory(MemoryError::Budget(refused))) => match plan {
+            Some(plan) => failure::overrun(op.name(), limits, &refused, plan, graph),
+            None => failure::memory(op.name(), limits, &refused).key("when", "checkpoint"),
         }
+        .on_existing_file(),
         RunError::Kernel(Error::Argument(why)) => Failure::new(
             "UsageError",
             format!("{} cannot use its parameters ({why}).", op.name()),

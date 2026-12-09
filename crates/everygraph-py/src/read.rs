@@ -16,7 +16,7 @@ use everygraph_core::{Budget, ByteSource, FileBytes, Memory, MemoryKind};
 use everygraph_engine::planner::{self, Origin, RefusedAt, Request};
 use everygraph_format::container::Provenance;
 use everygraph_host::build::{self, MODEL_COMPRESSION_RATIO, PrepareError, Prepared};
-use everygraph_host::message::PythonCall;
+use everygraph_host::message::{self, PlainCopy, PythonCall};
 use everygraph_host::render;
 use everygraph_ingest::build::{
     BuildError, BuildOptions, BuildPhase, Duplicates, Report, Sample, SampleError, SelfLoops,
@@ -562,7 +562,7 @@ fn make(
         Target::File(out) => Output::File(out),
         Target::Memory => Output::Memory,
     };
-    let admitted = build.admit(&sample, Some(&target))?;
+    let admitted = build.admit(&sample, Admission::First(&target))?;
     let job = match native::Job::open(&root, &spec, events) {
         Ok(job) => job,
         Err(e) => {
@@ -617,7 +617,7 @@ fn make(
         let sample = take_sample(&plain, &sampling)
             .map_err(|e| error::text(input, e))?
             .unwrap_or_else(|| Sample::new(&plain, 0, 0));
-        let admitted = build.admit(&sample, None)?;
+        let admitted = build.admit(&sample, Admission::Copied(plain_bytes))?;
         build.write(&job, &plain, admitted, target)?
     } else {
         build.write(&job, reader, admitted, target)?
@@ -641,6 +641,14 @@ struct Build<'a> {
     root: &'a Path,
     events: &'a Events,
     left: &'a Mutex<Option<Leftover>>,
+}
+
+/// When a build is admitted.
+enum Admission<'a> {
+    /// Before any work, as the build into this target.
+    First(&'a Output<'a>),
+    /// Again, once the plain copy of a compressed input holds this many bytes.
+    Copied(u64),
 }
 
 /// A build admitted: its plan, the budget it took from the process's ledger, which it
@@ -673,10 +681,11 @@ impl Build<'_> {
     /// Plans the build of the plain text sampled as `sample` and takes its budget from
     /// the process's ledger. A plan that is refused is the error. When the read has
     /// sent no plan yet, the refusal comes before any work, and the plan is sent first,
-    /// as the plan of a build into `first` (`docs/ux-contract.md` G-16). A read that
+    /// as the plan of a build into its target (`docs/ux-contract.md` G-16). A read that
     /// has sent its plan has written the plain copy since: its refusal is at a
-    /// checkpoint (P-22). The caller sends a plan admitted ([`Self::send`]).
-    fn admit(&self, sample: &Sample, first: Option<&Output<'_>>) -> Result<Admitted<'_>, Fail> {
+    /// checkpoint (P-22), and says what the copy showed. The caller sends a plan
+    /// admitted ([`Self::send`]).
+    fn admit(&self, sample: &Sample, at: Admission<'_>) -> Result<Admitted<'_>, Fail> {
         let run = self.run;
         let plan = self.plan(sample)?;
         // The build takes its budget from the process's ledger in one reservation (ADR
@@ -689,18 +698,33 @@ impl Build<'_> {
         let (plan, budget) = match build::admit(&plan, graph::root()) {
             Ok(admitted) => admitted,
             Err(refused) => {
-                let when = match first {
-                    Some(target) => {
+                let when = match at {
+                    Admission::First(target) => {
                         self.send(&refused.plan, target, &[]);
                         RefusedAt::Before
                     }
-                    None => RefusedAt::Checkpoint,
+                    Admission::Copied(_) => RefusedAt::Checkpoint,
                 };
                 let refusal = planner::Refusal {
                     when,
                     ..refused.refusal
                 };
-                return Err(crate::kernels::refused(&refusal, self.asked(), elsewhere).into());
+                let guessed =
+                    (self.opened.input.identity.bytes).saturating_mul(MODEL_COMPRESSION_RATIO);
+                let document = match at {
+                    Admission::Copied(bytes) if bytes > guessed => {
+                        let input = self.ask.path.display().to_string();
+                        let copy = PlainCopy {
+                            input: &input,
+                            bytes,
+                            guessed,
+                        };
+                        message::refused_after_copy(&refusal, self.asked(), copy)
+                    }
+                    _ => message::refused_document(&refusal, self.asked()),
+                };
+                let f = crate::kernels::refusal(&refusal, &document, elsewhere);
+                return Err(f.into());
             }
         };
         let peak = run.build.hold(&budget, plan.run_bytes());

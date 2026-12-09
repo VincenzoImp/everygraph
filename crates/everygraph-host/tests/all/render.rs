@@ -10,7 +10,7 @@ use everygraph_core::{FileBytes, SystemMemory, reserve};
 use everygraph_host::message::{self, Call, LastLine, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, Input, MadeReport, Surface, render};
 use everygraph_host::text::{Style, parse_size, typed};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const STYLES: [Style; 4] = [
     // colour
@@ -690,8 +690,8 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
     }
 }
 
-/// P-16 for a budget from `EVERYGRAPH_MEMORY` names the variable as it was set; its
-/// ways are those of `--memory` and `memory=`, which win over it.
+/// P-16 for a budget from `EVERYGRAPH_MEMORY` names the variable as it was set, and its
+/// ways change the variable, on both surfaces (R3 of `design/preview/refusals.md`).
 #[test]
 fn a_budget_above_the_machine_names_the_variable() {
     let variable = message::budget_above_machine(
@@ -709,12 +709,107 @@ fn a_budget_above_the_machine_names_the_variable() {
   all.
 
   Ways forward:
-    --memory 16GB           what is free now
-    leave out --memory      the default: 8.0 GB now
+    EVERYGRAPH_MEMORY=16GB  what is free now
+    leave out EVERYGRAPH_MEMORY  the default: 8.0 GB now
 
 Nothing was changed.
 "
     );
+    let ways: Vec<[&str; 2]> = variable
+        .ways
+        .iter()
+        .map(|w| [w.command.as_str(), w.python.as_str()])
+        .collect();
+    assert_eq!(
+        ways,
+        [
+            ["EVERYGRAPH_MEMORY=16GB"; 2],
+            ["leave out EVERYGRAPH_MEMORY"; 2]
+        ]
+    );
+}
+
+/// A reservation past its plan, refused during the run, is the refusal at a checkpoint
+/// of P-22 in the words of R1 of `design/preview/refusals.md`: what the run held and
+/// asked for against what its plan counted, at least that much as a budget, and
+/// `verify --deep`. A plan without a bound counted nothing to compare: its refusal says
+/// the figure alone and does not blame the statistics.
+#[test]
+fn a_run_that_passes_its_plan_says_by_how_much() {
+    let refused = |subject| Shortfall {
+        subject,
+        step: "kcore",
+        needs: 19_200,
+        available: 1_300,
+        budget: 300_000_000,
+        machine: Some(61_000_000_000),
+        scratch_in_memory: false,
+        held_elsewhere: None,
+        when: None,
+        default: None,
+    };
+    let command = message::overrun(
+        Surface::Command,
+        &refused("kcore"),
+        Some(271_000_000),
+        Some("web.eg"),
+        &Call::default(),
+    );
+    assert_eq!(
+        plain(&command, Surface::Command, 80),
+        "✗ Not enough memory to go on.
+
+  kcore needs at least 300 MB, more than its plan counted (271 MB): the graph's
+  statistics do not match its data. The budget is 300 MB.
+
+  Ways forward:
+    --memory 310MB          at least this; the whole run may need more
+    everygraph verify web.eg --deep  checks the statistics against the data
+
+Nothing was changed.
+"
+    );
+    let document = command.document();
+    assert_eq!(
+        [
+            &document["when"],
+            &document["step"],
+            &document["needs_bytes"],
+            &document["smallest_budget_bytes"]
+        ],
+        [
+            &json!("checkpoint"),
+            &json!("kcore"),
+            &json!(300_017_900),
+            &Value::Null
+        ]
+    );
+    let python = message::overrun(
+        Surface::Python,
+        &refused("kcore()"),
+        Some(271_000_000),
+        None,
+        &Call("g.kcore()".to_owned()),
+    );
+    assert_eq!(
+        python.headline,
+        "kcore() needs at least 300 MB, more than its plan counted (271 MB): the graph's \
+         statistics do not match its data; the budget is 300 MB."
+    );
+    assert_eq!(python.ways.len(), 1);
+    assert_eq!(python.ways[0].python, "g.kcore(memory=\"310MB\")");
+    let unbounded = message::overrun(
+        Surface::Command,
+        &refused("kcore"),
+        None,
+        Some("web.eg"),
+        &Call::default(),
+    );
+    assert_eq!(
+        unbounded.why,
+        ["kcore needs at least 300 MB. The budget is 300 MB."]
+    );
+    assert_eq!(unbounded.ways.len(), 1);
 }
 
 /// No way forward offers a budget above the machine, which would be a usage error
@@ -1015,6 +1110,31 @@ fn the_words_of_a_refusal_come_from_its_cause() {
         again["why"],
         "ingest needs 2.5 GB on 1 thread: 2.3 GB for the identifier dictionary and 200 MB \
          for the rest. The budget is 2.0 GB."
+    );
+    // Once the copy shows more text than the plan guessed, the refusal says so first,
+    // then P-13's sentence of the plan made on the copy (R2 of
+    // `design/preview/refusals.md`), on both surfaces.
+    sampled["cause"]["copy"] =
+        json!({"input": "e.txt.gz", "bytes": 1_200_000_000_u64, "guessed_bytes": 400_000_000_u64});
+    let copied = message::refusal(&sampled, message::PythonCall::Read("eg.read(\"e.txt.gz\")"));
+    assert_eq!(copied["message"], "Not enough memory to go on.");
+    assert_eq!(
+        copied["why"],
+        "The plain copy of e.txt.gz holds 1.2 GB, more than the 400 MB its plan guessed. \
+         ingest needs 2.5 GB on 1 thread: 2.3 GB for the identifier dictionary and 200 MB \
+         for the rest. The budget is 2.0 GB."
+    );
+    let refused = message::Refused {
+        document: &copied,
+        held_elsewhere: None,
+        operation: "read",
+        graph: "e.txt.gz",
+    };
+    assert_eq!(
+        message::refused(Surface::Python, &refused).headline,
+        "read() cannot go on: the plain copy of e.txt.gz holds 1.2 GB, more than the 400 MB \
+         its plan guessed, so it needs 2.5 GB on 1 thread: 2.3 GB for the identifier \
+         dictionary and 200 MB for the rest; the budget is 2.0 GB."
     );
     let got: Vec<[&str; 3]> = doc["ways_forward"]
         .as_array()
