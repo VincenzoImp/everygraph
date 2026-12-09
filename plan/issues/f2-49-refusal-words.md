@@ -28,5 +28,6 @@ The previews R1–R7 of `design/preview/refusals.md` were approved by the owner 
 - [ ] R5 built: the free disk of scratch and output on two drives, told apart by the file system's identity (`f_fsid` from `statvfs`) in `everygraph_core::Storage` and `everygraph_io::storage`, a plan-document key, the `machine` line and § 3.4's row (core, io, engine, host; PR #900's lane)
 - [ ] A read refused at its checkpoint when the plain copy is not larger than the guess (a gzip input compressed less than 4×: 399 kB, 680 kB plain) says what the copy showed — a preview of that variant of R2 first (the review of PR #900)
 - [ ] An end-to-end test on each surface reaches R1's wiring (`run components g.eg --strong --memory 30MB --threads 1` on a 200,000-node directed graph refuses mid-run; it must fail when the plan is not handed to `kernel_failure`); after a checkpoint R1 compares with the plan in force; a build's refused reservation and Python's plain copy held in memory give P-22's document (`when: "checkpoint"`); the model's guess is computed once (the review of PR #900)
+- [ ] `design/preview/refusals.md` R1 and R3 are redrawn as the code prints them (R1's `verify` note beside its call, R3's command-line notes after M-2's rule), as `design/DECISIONS.md` (2026-12-09, PR 900) says
 
 **Depends on** nothing.
