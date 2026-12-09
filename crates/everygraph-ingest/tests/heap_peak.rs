@@ -621,18 +621,44 @@ fn a_dictionary_above_2_26_keys_builds_and_searches_by_prefix() {
     });
 }
 
-/// A zstd frame (RFC 8878 § 3.1.1) holding `text` in raw blocks of 128 KiB, with the
-/// window descriptor `window` (exponent `window >> 3` above 2^10, mantissa `window & 7`).
-fn raw_frame(window: u8, text: &[u8]) -> Vec<u8> {
-    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, window];
-    let blocks: Vec<&[u8]> = text.chunks(128 << 10).collect();
-    for (i, block) in blocks.iter().enumerate() {
+/// A zstd frame (RFC 8878 § 3.1.1) of the header `header` after its magic number and
+/// of `blocks`, each its type (0 raw, 1 RLE, 2 compressed), the size its header
+/// declares and its content.
+fn zstd_frame(header: &[u8], blocks: &[(u32, usize, &[u8])]) -> Vec<u8> {
+    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd];
+    frame.extend_from_slice(header);
+    for (i, &(kind, size, content)) in blocks.iter().enumerate() {
         let last = u32::from(i + 1 == blocks.len());
-        let header = last | (u32::try_from(block.len()).unwrap() << 3);
+        let header = last | kind << 1 | u32::try_from(size).unwrap() << 3;
         frame.extend_from_slice(&header.to_le_bytes()[..3]);
-        frame.extend_from_slice(block);
+        frame.extend_from_slice(content);
     }
     frame
+}
+
+/// A zstd frame holding `text` in raw blocks of 128 KiB, with the window descriptor
+/// `window` (exponent `window >> 3` above 2^10, mantissa `window & 7`).
+fn raw_frame(window: u8, text: &[u8]) -> Vec<u8> {
+    let blocks: Vec<_> = text.chunks(128 << 10).map(|b| (0, b.len(), b)).collect();
+    zstd_frame(&[0x00, window], &blocks)
+}
+
+/// The content of a compressed zstd block of `n` sequences and no literals (RFC 8878
+/// § 3.1.1.3): each code in RLE mode, of 0 literals, offset value 1 and a match of 3
+/// bytes, so that a sequence takes no bit; its offset is the second or the first
+/// repeated one in turn, 4 then 1.
+fn matches(n: u32) -> Vec<u8> {
+    let mut block = vec![0];
+    match n {
+        0..128 => block.push(u8::try_from(n).unwrap()),
+        128..0x7F00 => block.extend(u16::try_from(n + 0x8000).unwrap().to_be_bytes()),
+        _ => {
+            block.push(255);
+            block.extend(u16::try_from(n - 0x7F00).unwrap().to_le_bytes());
+        }
+    }
+    block.extend([0x54, 0, 0, 0, 1]);
+    block
 }
 
 /// A zstd frame holding `text` with a window of 128 MiB (`0x88`), the most `ruzstd`
@@ -1704,6 +1730,80 @@ fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
             );
             drop(reader);
             assert_eq!(ledger.budget().used(), 0, "{name}");
+        }
+    });
+}
+
+/// What `ruzstd` 0.9.1 holds for a zstd Parquet page stays within the reservation of
+/// its decompressor: for a valid page whose blocks declare 43,689 then 43,690
+/// sequences, where its list of sequences doubles (the old list beside the new one,
+/// 1.57 MB, from a frame of 48 bytes); and for damaged pages that decode to 64 MiB
+/// while their header declares 32 KiB, in a window of 128 MiB or in one segment.
+#[test]
+fn a_zstd_page_holds_no_more_than_its_decompressor_reserves() {
+    let _alone = alone();
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_ingest::parquet::{ParquetError, ParquetOptions, ParquetReader};
+    use everygraph_ingest::text::{Batch, ColumnSelector};
+    use support::parquet::Crafted;
+
+    if cfg!(miri) {
+        return;
+    }
+    scope(|| {
+        // 15 bytes, then 87,379 matches of 3: 262,152 bytes, 32,769 values of 8 bytes, in
+        // a window of 128 MiB.
+        let (first, second) = (matches(43_689), matches(43_690));
+        let valid = zstd_frame(
+            &[0x00, 0x88],
+            &[
+                (0, 15, b"abcdefghijklmno"),
+                (2, first.len(), &first),
+                (2, second.len(), &second),
+            ],
+        );
+        let page = |frame: Vec<u8>, values: i32| Crafted {
+            codec: 6,
+            declared_uncompressed: values * 8,
+            declared_compressed: i32::try_from(frame.len()).unwrap(),
+            page: frame,
+            values,
+            rows: i64::from(values),
+            ..Crafted::of(&[])
+        };
+        // 64 MiB of RLE blocks, in a window of 128 MiB, or in one segment that declares
+        // them.
+        let rle = vec![(1, 32 << 10, &b"x"[..]); 2048];
+        let damaged = zstd_frame(&[0x00, 0x88], &rle);
+        let segment = zstd_frame(&[0xa0, 0, 0, 0, 4], &rle);
+        let options = ParquetOptions {
+            source: Some(ColumnSelector::Index(0)),
+            target: Some(ColumnSelector::Index(0)),
+            ..ParquetOptions::default()
+        };
+        for (name, file, rows) in [
+            ("valid", page(valid, 32_769), Some(32_769)),
+            ("damaged", page(damaged, 4096), None),
+            ("one segment", page(segment, 4096), None),
+        ] {
+            let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+            let memory = Memory::from(ledger.clone());
+            let source = MemorySource::new(file.bytes());
+            counting::start();
+            let reader = ParquetReader::open(source, &options, &memory).unwrap();
+            let read = reader.read(&memory, Batch::len).map(|r| r.summary.rows);
+            let phases = counting::untracked_by_phase();
+            match rows {
+                Some(rows) => assert_eq!(read.unwrap(), rows, "{name}"),
+                None => assert!(
+                    matches!(read, Err(ParquetError::InvalidInput(_))),
+                    "{read:?}"
+                ),
+            }
+            assert!(
+                phases.iter().all(|p| p.1 <= 8 << 10),
+                "{name}: beyond the ledger {phases:?}"
+            );
         }
     });
 }

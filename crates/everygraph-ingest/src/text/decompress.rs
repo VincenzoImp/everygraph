@@ -20,7 +20,7 @@ const SKIPPABLE_MAGIC: u32 = 0x184D_2A50;
 
 /// The most bytes a zstd block may decode to (RFC 8878 § 3.1.1.2.4, `Block_Maximum_Size`
 /// for a window of 128 KiB or more).
-const MAX_BLOCK: u64 = 128 << 10;
+pub(crate) const MAX_BLOCK: u64 = 128 << 10;
 
 /// Bytes a [`SourceReader`] reads at a time.
 const READ_BLOCK: usize = 1 << 20;

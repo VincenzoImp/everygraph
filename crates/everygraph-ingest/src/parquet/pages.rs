@@ -25,7 +25,7 @@ use super::meta::{Chunk, Codec, Leaf, Physical};
 use super::thrift::{Input, Malformed};
 use super::{ParquetError, invalid, unsupported};
 use crate::ids::{self, Buf};
-use crate::text::{Frame, check_checksum, frame_end};
+use crate::text::{Frame, MAX_BLOCK, check_checksum, frame_end};
 
 /// The kinds of page (`PageType`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -798,7 +798,12 @@ fn decompress(codec: Codec, input: &[u8], out: &mut [u8]) -> Result<(), ParquetE
                     Frame::Larger => unreachable!("no frame is larger than u64::MAX"),
                 };
                 let frame = &input[index(at)..index(end)];
-                let mut decoder = StreamingDecoder::new(frame).map_err(|_| damaged("zstd"))?;
+                let room = out.len() - filled;
+                let mut decoder =
+                    StreamingDecoder::new(within(frame, room)).map_err(|_| damaged("zstd"))?;
+                if decoder.decoder.content_size() > widen(room) {
+                    return Err(wrong());
+                }
                 filled += fill(&mut decoder, &mut out[filled..], || damaged("zstd"))?;
                 check_checksum(&decoder.decoder).map_err(|_| damaged("zstd"))?;
                 at = end;
@@ -809,6 +814,57 @@ fn decompress(codec: Codec, input: &[u8], out: &mut [u8]) -> Result<(), ParquetE
         }
     }
     Ok(())
+}
+
+/// The zstd frame `frame` with a window of at most `room` bytes, rounded up to a window
+/// a frame header can state: a valid frame decodes to `room` bytes or fewer and no match
+/// reaches before its start, so a larger window changes nothing it decodes to, and only
+/// lets the decoder hold more of a damaged one (libzstd's one-shot decoder keeps no
+/// history beyond its output either). A frame of one segment states its content size as
+/// its window: the caller checks it.
+fn within(frame: &[u8], room: usize) -> impl Read + '_ {
+    let mut head = [0; 6];
+    head.copy_from_slice(&frame[..6]);
+    if head[4] & 0x20 == 0 {
+        head[5] = head[5].min(window(room));
+    }
+    std::io::Cursor::new(head).chain(&frame[6..])
+}
+
+/// The smallest window descriptor of `bytes` or more (RFC 8878 § 3.1.1.1.2): a power of
+/// two from 2^10 in its high five bits, and eighths of it in its low three. Descriptors
+/// order as the windows they state.
+fn window(bytes: usize) -> u8 {
+    let bytes = bytes.max(1 << 10);
+    let exponent = bytes.ilog2() - 10;
+    let eighths = (bytes - (1 << (exponent + 10))).div_ceil(1 << (exponent + 7));
+    // Eight eighths make the next exponent.
+    u8::try_from((exponent << 3) as usize + eighths).expect("pages are below 2 GiB")
+}
+
+/// The bytes the window descriptor `descriptor` states.
+fn window_bytes(descriptor: u8) -> u64 {
+    let base = 1_u64 << (10 + (descriptor >> 3));
+    base + base / 8 * u64::from(descriptor & 7)
+}
+
+/// What `ruzstd` 0.9.1 holds to decompress a zstd page of at most `page` bytes:
+/// - its ring of history: the window [`within`] leaves, then a block's output. A block
+///   is refused once it passes 128 KiB, after the sequence that passes it: that one adds
+///   its literals (128 KiB at most, [`frame_end`] checks) and a match of up to 131,074
+///   bytes. The ring takes one byte more, grows to a power of two and 256 KiB more, and
+///   keeps its old ring beside the new one while it grows;
+/// - a compressed block and its literals, 128 KiB each, in lists that double;
+/// - its sequences, 12 bytes each and at most a third of 128 KiB a block ([`frame_end`]
+///   checks), in a list that doubles, its old list beside the new one;
+/// - its tables: four FSE tables of 512 entries of 8 bytes and 2 KiB of counts at most,
+///   and a Huffman table of 2^11 entries of 2 bytes, under 30 KB.
+pub(super) fn zstd_decoder(page: usize) -> u64 {
+    const TABLES: u64 = 32 << 10;
+    let held = window_bytes(window(page)) + 3 * MAX_BLOCK + 3;
+    let ring = (held - 2 * MAX_BLOCK).next_power_of_two() + 2 * MAX_BLOCK + 1;
+    let sequences = 3 * (MAX_BLOCK / 3) * 12;
+    ring + held + 2 * (2 * MAX_BLOCK) + sequences + TABLES
 }
 
 /// Reads all of `reader` into `out`, which it must fill exactly.
@@ -903,5 +959,21 @@ mod tests {
         assert_eq!(most_from(Codec::Snappy, 3), 64);
         assert_eq!(most_from(Codec::Gzip, 2), 2064);
         assert_eq!(most_from(Codec::Zstd, 4), 128 << 10);
+    }
+
+    /// A page's window is the smallest a frame header states that holds the page, and
+    /// 1 KiB, the least a header states (RFC 8878 § 3.1.1.1.2).
+    #[test]
+    fn a_page_has_the_least_window_that_holds_it() {
+        assert_eq!(window(0), 0);
+        assert_eq!(window(1 << 10), 0);
+        assert_eq!(window_bytes(window(1025)), 1152);
+        assert_eq!(window(256 << 10), 0x40);
+        assert_eq!(window_bytes(0x88), 128 << 20);
+        for bytes in (1..30).flat_map(|k| [(1 << k) / 7 * 9, (1 << k) + 1, 3 << k]) {
+            let w = window(bytes);
+            assert!(window_bytes(w) >= widen(bytes), "{bytes}");
+            assert!(w == 0 || window_bytes(w - 1) < widen(bytes), "{bytes}");
+        }
     }
 }

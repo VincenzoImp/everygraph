@@ -91,14 +91,14 @@ const STEP: usize = 1 << 15;
 /// decoders, their run-length state (a table of 1024 indices each) and bit readers.
 const DECODER: u64 = 32 << 10;
 
-/// Bytes a decompressor holds beside its output: zlib-rs's state and window and the
-/// buffer of `flate2`'s reader for gzip; for zstd, the decoder's tables and a block of
-/// literals, its history being at most the page itself.
-const fn codec_bytes(codec: Codec, page: usize) -> u64 {
+/// Bytes a decompressor holds beside its output, for pages (the dictionary's too) of at
+/// most `page` bytes: zlib-rs's state and window and the buffer of `flate2`'s reader for
+/// gzip; [`pages::zstd_decoder`] for zstd.
+fn codec_bytes(codec: Codec, page: usize) -> u64 {
     match codec {
         Codec::Uncompressed | Codec::Snappy => 0,
         Codec::Gzip => 256 << 10,
-        Codec::Zstd => (1 << 20) + widen(page),
+        Codec::Zstd => pages::zstd_decoder(page),
     }
 }
 
@@ -303,7 +303,7 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
                 8 * (widen(p.values[LENGTH_BYTE_ARRAY]) + 2 * widen(p.values[BYTE_ARRAY]));
             total([
                 widen(p.compressed),
-                codec_bytes(chunk.codec, p.page()),
+                codec_bytes(chunk.codec, p.page().max(p.dictionary)),
                 widen(p.dictionary),
                 widen(p.dictionary_values).saturating_mul(widen(value_bytes(leaf.physical))),
                 retained,
@@ -383,7 +383,7 @@ impl<S: ByteSource + Send + Sync + 'static> ParquetReader<S> {
             let buffers = total([
                 widen(p.compressed),
                 widen(p.page().max(p.dictionary)),
-                codec_bytes(chunk.codec, p.page()),
+                codec_bytes(chunk.codec, p.page().max(p.dictionary)),
                 widen(p.header),
             ]);
             let _held = memory.reserve("parquet page", MemoryKind::Anonymous, buffers)?;
