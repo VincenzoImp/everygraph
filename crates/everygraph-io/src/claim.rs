@@ -19,7 +19,8 @@
 //!   reach one.
 //! - A map reads the file's length and registers its range in one step, under the
 //!   claim list's lock ([`Claim::map`]), and waits for a write in flight over that
-//!   range to end. So no length change can fall between the two.
+//!   range to end. So no length change can fall between the two. An empty map maps no
+//!   byte and takes no claim.
 //!
 //! The list's lock is held for bookkeeping only, never during a write: a write in
 //! flight is recorded in its file's entry, so sinks on different files never wait for
@@ -215,6 +216,13 @@ impl Claim {
                     return Err(e);
                 }
             };
+            if range.is_empty() {
+                // No byte to guard, and no map to keep the inode of a file without a
+                // name: a claim could outlive the inode and hold the next file's.
+                release_if_unused(&mut claims, key);
+                let used_for = Use::Map(range.clone());
+                return Ok((Self { id: None, used_for }, range, len));
+            }
             if entry.in_flight.iter().any(|w| overlaps(&range, w)) {
                 claims = WRITE_ENDED
                     .wait(claims)
@@ -260,6 +268,8 @@ impl Claim {
 impl Drop for Claim {
     fn drop(&mut self) {
         let Some(key) = self.id else { return };
+        #[cfg(all(test, target_os = "linux"))]
+        tests::releasing(key);
         let mut claims = claims();
         if let Some(entry) = claims.iter_mut().find(|e| e.id == key) {
             match &self.used_for {
@@ -283,6 +293,75 @@ impl Drop for Claim {
 mod tests {
     use super::*;
 
+    /// The inode a test watches, and whether a map of it was listed in
+    /// `/proc/self/maps` when its claim was released.
+    #[cfg(target_os = "linux")]
+    static WATCHED: Mutex<Option<(u64, Option<bool>)>> = Mutex::new(None);
+
+    /// Called by `Claim`'s drop before it releases the claim of `key`.
+    #[cfg(target_os = "linux")]
+    pub(super) fn releasing(key: (u64, u64)) {
+        let mut watched = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((ino, seen @ None)) = watched.as_mut()
+            && *ino == key.1
+        {
+            let ino = ino.to_string();
+            let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+            *seen = Some(
+                maps.lines()
+                    .any(|l| l.split_whitespace().nth(4) == Some(&ino) && l.contains("unlinked-")),
+            );
+        }
+    }
+
+    /// A map of a file without a name, whole or sealed, releases its claim while the map
+    /// still holds the file's inode: once the map is gone, the system may give the inode
+    /// to a new file, whose sinks a claim still held would refuse. An empty map holds no
+    /// inode and takes no claim. The source of truth is `/proc/self/maps`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_map_releases_its_claim_while_it_still_holds_the_inode() {
+        use std::io::Write as _;
+        let exe = std::env::current_exe().unwrap();
+        let path = exe.with_file_name(format!("unlinked-{}", std::process::id()));
+        let unlinked = |bytes: &[u8]| {
+            let mut file = File::options()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap();
+            file.write_all(bytes).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let key = file_id(&file).unwrap().unwrap();
+            (file, key)
+        };
+        let released_while_mapped = |source: crate::MmapSource, key: (u64, u64)| {
+            *WATCHED.lock().unwrap() = Some((key.1, None));
+            drop(source);
+            WATCHED.lock().unwrap().take().and_then(|(_, seen)| seen)
+        };
+
+        let (file, key) = unlinked(&[1; 4096]);
+        let whole = crate::MmapSource::from_file(&file).unwrap();
+        drop(file);
+        assert_eq!(released_while_mapped(whole, key), Some(true), "whole");
+
+        let (file, key) = unlinked(&[]);
+        let mut spill = crate::ScratchFile::new(file);
+        spill.write_all(&[2; 4096]).unwrap();
+        let sealed = spill.seal().unwrap();
+        assert_eq!(released_while_mapped(sealed, key), Some(true), "sealed");
+
+        let (file, key) = unlinked(&[]);
+        let empty = crate::MmapSource::from_file(&file).unwrap();
+        assert!(
+            !claims().iter().any(|e| e.id == key),
+            "an empty map's claim"
+        );
+        drop((empty, file));
+    }
+
     /// A file's entry leaves the list once nothing holds it, whatever held it: a
     /// long-lived process keeps no entry for each file it ever wrote or mapped.
     #[test]
@@ -290,6 +369,7 @@ mod tests {
         let exe = std::env::current_exe().unwrap();
         let path = exe.with_file_name(format!("claim-{}", std::process::id()));
         let file = File::create(&path).unwrap();
+        std::io::Write::write_all(&mut &file, b"x").unwrap();
         let key = file_id(&file).unwrap().unwrap();
         let listed = || claims().iter().any(|e| e.id == key);
         for used_for in [Use::Write, Use::WriteAlone] {

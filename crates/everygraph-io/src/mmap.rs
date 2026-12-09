@@ -78,16 +78,17 @@ use crate::{backend_error, check_bounds, sys};
 /// to truncate a mapped file but not to write it.
 #[derive(Debug)]
 pub struct MmapSource {
-    // `None` for an empty range, which cannot be mapped on every platform. Declared
-    // before the claim, so that the map is gone before the claim is released.
+    // Declared first: the map and the handles of a file without a name keep the inode
+    // that the claim names, and once the last of them goes, the system gives the inode
+    // to the next file, which a claim still held would refuse to a sink. Nothing reads
+    // the map while it is dropped, so no byte read can change after the release.
+    _claim: Claim,
+    // `None` for an empty range, which cannot be mapped on every platform.
     map: Option<Mmap>,
     /// Where the map starts in the file.
     start: u64,
     /// The length of the file when it was mapped.
     len: u64,
-    // Declared before the handles: a file without a name keeps its inode, which the
-    // claim names, until its last handle closes.
-    _claim: Claim,
     /// For reads outside the map; `None` for a whole-file map.
     file: Option<File>,
     /// A sealed spill file's count of bytes not yet on the drive, with its handle
