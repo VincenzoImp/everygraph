@@ -32,8 +32,10 @@ use crate::render::{Style, WIDTH, count};
 const BATCH: usize = 1 << 14;
 /// Bytes reserved per row of a batch, beside the text of its identifiers. A batch holds
 /// for each row its number (4 bytes) and a holder of each of its identifiers (16 or 24
-/// bytes), not its values, which are read from the result in place; the rest is room
-/// for the cells of the one row being written, its values as text.
+/// bytes); written to a file (`write_result`), also a copy of each integer column (an
+/// `Option` of 16 bytes) and of each column's validity (1 byte); the other values are
+/// read from the result in place. The rest is room for the cells of the one row being
+/// printed, its values as text.
 const ROW_BYTES: u64 = 256;
 /// Rows shown on a terminal without `--top` (§ 5.3).
 pub(crate) const SHOWN: usize = 10;
