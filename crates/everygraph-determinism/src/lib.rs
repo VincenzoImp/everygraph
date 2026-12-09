@@ -33,7 +33,7 @@
 use std::fmt::Debug;
 use std::num::NonZeroUsize;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use everygraph_community::{Communities, EdgeWeights, Options, leiden, leiden_weighted};
 use everygraph_core::{Memory, ReadMode, par};
@@ -165,18 +165,22 @@ pub fn on<R: Send>(threads: usize, f: impl FnOnce() -> R + Send) -> R {
     par::with_threads(NonZeroUsize::new(threads).expect("threads"), f).expect("a pool")
 }
 
-/// Runs `f` at every configuration of `grid`, each on its own pool, and returns the
-/// first result.
+/// Runs `f` at every configuration of `grid`, each on its own pool, as many at once as
+/// the process has cores, and returns the first result.
 ///
 /// # Panics
 ///
-/// With the name and configuration of every result that differs from the first.
+/// With the name and configuration of every result that differs from the first, or with
+/// the panic of a run.
 pub fn same<T: PartialEq + Debug + Send>(
     what: &str,
     grid: &[Config],
     f: impl Fn(Config) -> T + Sync,
 ) -> T {
-    let mut results = grid.iter().map(|&c| (c, on(c.threads, || f(c))));
+    let mut results = grid
+        .iter()
+        .copied()
+        .zip(at_once(grid, |c| on(c.threads, || f(c))));
     let (first_config, first) = results.next().expect("a configuration");
     let differ: Vec<String> = results
         .filter(|(_, r)| *r != first)
@@ -188,6 +192,36 @@ pub fn same<T: PartialEq + Debug + Send>(
         differ.join("\n")
     );
     first
+}
+
+/// `f` of each configuration in order, run on as many threads as the process has cores.
+fn at_once<T: Send>(grid: &[Config], f: impl Fn(Config) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let mut out: Vec<Option<T>> = grid.iter().map(|_| None).collect();
+    std::thread::scope(|s| {
+        let runs: Vec<_> = (0..workers.min(grid.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&c) = grid.get(i) else { break done };
+                        done.push((i, f(c)));
+                    }
+                })
+            })
+            .collect();
+        for run in runs {
+            let done = run.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+            for (i, r) in done {
+                out[i] = Some(r);
+            }
+        }
+    });
+    out.into_iter()
+        .map(|r| r.expect("every configuration ran"))
+        .collect()
 }
 
 /// A weight log-uniform over 2^-20 to 2^21 from `rng`: a random exponent and mantissa.
