@@ -4,13 +4,16 @@
 //! bytes go where, as a function of the column's [`Shape`] and its batches' null counts.
 //! The writer emits it; the reader recomputes it and compares.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
-use super::flatbuf::{Field, FlatTable, encode};
+use super::flatbuf::{Field, FlatTable, encode, encode_into};
 use super::{ColumnType, MAX_BATCH_ROWS, MAX_BODY_BYTES, MAX_NAME_BYTES};
+use crate::container::layout::small;
 
 /// Buffers start at multiples of this, counted from the start of the section (which is
-/// itself a multiple of 4096 in the file).
+/// itself a multiple of 4096 in the file). As [`BLOCK`](crate::container::BLOCK), a
+/// constant of the format, not the system's page size.
 pub(super) const PAGE: u64 = 4096;
 /// The first 8 bytes of an Arrow IPC file: `ARROW1` and two zero bytes.
 const FILE_MAGIC: &[u8; 8] = b"ARROW1\0\0";
@@ -21,6 +24,8 @@ const V5: i16 = 4;
 const SCHEMA: u8 = 1;
 const DICTIONARY_BATCH: u8 = 2;
 const RECORD_BATCH: u8 = 3;
+/// An Arrow footer `Block`: offset, metadata length, 4 bytes of padding, body length.
+const BLOCK_BYTES: usize = 24;
 
 /// What fixes a column section's bytes, besides its values and null counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,11 +119,12 @@ impl Framing {
         ));
         head.extend_from_slice(&fb);
         head.resize(head.len().next_multiple_of(8), 0);
+        let blocks = |n: u64| Vec::with_capacity(small(n) * BLOCK_BYTES);
         let plan = Self {
-            shape,
             at: head.len() as u64,
-            dictionaries: Vec::new(),
-            batches: Vec::new(),
+            dictionaries: blocks(u64::from(shape.dictionary.is_some())),
+            batches: blocks(shape.batches()),
+            shape,
         };
         (plan, head)
     }
@@ -173,19 +179,38 @@ impl Framing {
     /// The bytes after the last batch: the end-of-stream marker, the footer and its
     /// length, the file magic. The section ends with them.
     pub(super) fn tail(&self) -> Vec<u8> {
-        let blocks = |bytes: &[u8]| Field::Structs(bytes.len() / 24, bytes.to_vec());
-        let footer = encode(&FlatTable(vec![
-            (0, Field::I16(V5)),
-            (1, Field::Table(schema(&self.shape))),
-            (2, blocks(&self.dictionaries)),
-            (3, blocks(&self.batches)),
-        ]));
-        let mut tail = CONTINUATION.to_vec();
-        tail.extend_from_slice(&[0; 4]);
-        tail.extend_from_slice(&footer);
-        tail.extend_from_slice(&i32_of(footer.len() as u64).to_le_bytes());
-        tail.extend_from_slice(b"ARROW1");
+        let mut tail = Vec::with_capacity(small(self.tail_len()));
+        self.tail_into(&mut tail, &self.dictionaries, &self.batches);
         tail
+    }
+
+    /// The length of [`tail`](Self::tail), without making it: a block adds its bytes
+    /// and, as a multiple of 8, moves no padding.
+    pub(super) fn tail_len(&self) -> u64 {
+        let mut empty = Vec::new();
+        self.tail_into(&mut empty, &[], &[]);
+        (empty.len() + self.dictionaries.len() + self.batches.len()) as u64
+    }
+
+    fn tail_into(&self, tail: &mut Vec<u8>, dictionaries: &[u8], batches: &[u8]) {
+        fn blocks(bytes: &[u8]) -> Field<'_> {
+            Field::Structs(bytes.len() / BLOCK_BYTES, Cow::Borrowed(bytes))
+        }
+        tail.extend_from_slice(&CONTINUATION);
+        tail.extend_from_slice(&[0; 4]);
+        let start = tail.len();
+        encode_into(
+            tail,
+            &FlatTable(vec![
+                (0, Field::I16(V5)),
+                (1, Field::Table(schema(&self.shape))),
+                (2, blocks(dictionaries)),
+                (3, blocks(batches)),
+            ]),
+        );
+        let footer = tail.len() - start;
+        tail.extend_from_slice(&i32_of(footer as u64).to_le_bytes());
+        tail.extend_from_slice(b"ARROW1");
     }
 
     /// Where the next message starts.
@@ -246,8 +271,8 @@ fn record_batch(rows: u64, nulls: u64, lens: &[u64]) -> (FlatTable<'static>, Vec
     }
     let table = FlatTable(vec![
         (0, Field::I64(i64_of(rows))),
-        (1, Field::Structs(1, node)),
-        (2, Field::Structs(rel.len(), buffers)),
+        (1, Field::Structs(1, node.into())),
+        (2, Field::Structs(rel.len(), buffers.into())),
     ]);
     (table, rel, body_len)
 }

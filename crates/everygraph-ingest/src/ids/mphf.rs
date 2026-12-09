@@ -461,15 +461,15 @@ impl Mphf {
         self.parts.push(part);
     }
 
-    /// The rows of the `ids.parts` section.
-    pub(crate) fn rows(&self) -> Vec<PartRow> {
+    /// The rows of the `ids.parts` section, one at a time.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = PartRow> + '_ {
         let mut bucket_base = 0_u32;
         let mut remap_base = 0_u32;
         let as_u32 = |len: usize| u32::try_from(len).expect("fewer than 2^32 entries");
         self.parts
             .iter()
             .zip(&self.slot_base)
-            .map(|(p, &slot_base)| {
+            .map(move |(p, &slot_base)| {
                 let row = PartRow {
                     slot_base,
                     n: p.n,
@@ -483,7 +483,6 @@ impl Mphf {
                 remap_base += as_u32(p.remap.len());
                 row
             })
-            .collect()
     }
 
     /// Bytes this function occupies in memory.
@@ -642,7 +641,7 @@ mod tests {
             assert!(!seen[s]);
             seen[s] = true;
         }
-        let rows = f.rows();
+        let rows: Vec<PartRow> = f.rows().collect();
         let mut encoded = Vec::new();
         rows[5].encode(&mut encoded);
         assert_eq!(PartRow::decode(&encoded), rows[5]);

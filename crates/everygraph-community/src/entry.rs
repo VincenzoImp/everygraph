@@ -142,11 +142,11 @@ fn cpm(args: &Args) -> bool {
 ///   active flag (1), and in the deterministic mode a size (4);
 /// - the schedule (4), and the deterministic mode's sub-round: its frontier (4) and its
 ///   moves, 96 bytes a node of the round (`level::local_move`), a round being at most
-///   every node. The fast mode's frontier is reserved at 16 bytes a node while it is cut
-///   (`level::take`);
+///   every node. The fast mode's frontier is reserved at 8 bytes a node and 24 per
+///   1,024 nodes while it is cut (`level::take`), 9 a node here;
 /// - refinement (`level::Refining`): a refined community and its mass (12), and in the
 ///   deterministic mode a proposal (8); beside the schedule and a frontier as it is cut
-///   (16);
+///   (9);
 /// - the quotient graph's build (`aggregate`): the communities, at most one a node, and
 ///   their first members (16), the members and their starts (12), the strengths, the
 ///   positive entries and the starts of the rows (28 at most), and the next level's
@@ -155,8 +155,8 @@ fn cpm(args: &Args) -> bool {
 /// - the last level: its communities and their table (`quality::tally`, 36).
 fn node_state(deterministic: bool, cpm: bool) -> u64 {
     let moving = if deterministic { 21 } else { 17 };
-    let local = 4 + moving + if deterministic { 100 } else { 16 };
-    let refine = 4 + moving + if deterministic { 20 } else { 12 } + 16;
+    let local = 4 + moving + if deterministic { 100 } else { 9 };
+    let refine = 4 + moving + if deterministic { 20 } else { 12 } + 9;
     let merge = moving + if cpm { 52 } else { 48 };
     local.max(refine).max(merge).max(40)
 }

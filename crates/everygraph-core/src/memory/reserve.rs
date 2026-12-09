@@ -46,7 +46,7 @@ const PAGE_INDEX_SHARE: u64 = 435;
 
 /// The bytes of files that a call holds through the system, as the terms of the
 /// [`reserve`] count them. A part of a file that the call reads direct is in neither.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FileBytes {
     /// Bytes that the call maps: the page tables' term.
     pub mapped: u64,
@@ -65,6 +65,32 @@ impl FileBytes {
         Self {
             mapped: bytes,
             cached: bytes,
+        }
+    }
+
+    /// What a call holds when the process still holds `left` of the same files from
+    /// earlier calls: each term counts the larger of the two.
+    ///
+    /// ```
+    /// use everygraph_core::FileBytes;
+    ///
+    /// let left = FileBytes { mapped: 10, cached: 80 };
+    /// let held = FileBytes::mapped(40).at_least(left);
+    /// assert_eq!(held, FileBytes { mapped: 40, cached: 80 });
+    /// ```
+    #[must_use]
+    pub const fn at_least(self, left: Self) -> Self {
+        Self {
+            mapped: if self.mapped > left.mapped {
+                self.mapped
+            } else {
+                left.mapped
+            },
+            cached: if self.cached > left.cached {
+                self.cached
+            } else {
+                left.cached
+            },
         }
     }
 }

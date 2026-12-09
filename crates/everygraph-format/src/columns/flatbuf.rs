@@ -8,6 +8,8 @@
 //! points forward, no vtable is shared and no field is left out for equalling its
 //! default, so equal trees give equal bytes.
 
+use std::borrow::Cow;
+
 /// A field of a table.
 pub(super) enum Field<'a> {
     U8(u8),
@@ -19,7 +21,7 @@ pub(super) enum Field<'a> {
     Table(FlatTable<'a>),
     Tables(Vec<FlatTable<'a>>),
     /// A vector of structs aligned to 8 bytes: their count and their bytes.
-    Structs(usize, Vec<u8>),
+    Structs(usize, Cow<'a, [u8]>),
 }
 
 /// A table: `(slot, field)` pairs, slots in increasing order.
@@ -27,10 +29,19 @@ pub(super) struct FlatTable<'a>(pub(super) Vec<(u16, Field<'a>)>);
 
 /// The bytes of a FlatBuffer whose root is `root`.
 pub(super) fn encode(root: &FlatTable<'_>) -> Vec<u8> {
-    let mut buf = vec![0; 4];
-    let at = table(&mut buf, root);
-    patch(&mut buf, 0, at);
+    let mut buf = Vec::new();
+    encode_into(&mut buf, root);
     buf
+}
+
+/// [`encode`] at the end of `buf`, whose length is a multiple of 8: the alignments
+/// of the buffer are those of the FlatBuffer.
+pub(super) fn encode_into(buf: &mut Vec<u8>, root: &FlatTable<'_>) {
+    let base = buf.len();
+    debug_assert!(base.is_multiple_of(8), "a FlatBuffer at {base}");
+    buf.extend_from_slice(&[0; 4]);
+    let at = table(buf, root);
+    patch(buf, base, at);
 }
 
 fn pad(buf: &mut Vec<u8>, align: usize) {

@@ -30,9 +30,13 @@ fn block_nodes_follow_the_node_count_only() {
 /// it past the entries of four times that many nodes of average degree, and not before; there are
 /// at most `blocks(n)`. Tasks are whole blocks, in order, covering every node, whatever
 /// the chunk size; a task of more than one block ends at the first block past its
-/// chunk. On lists of every length, hubs in a row among them, and without entries.
+/// chunk, or past the share of the entries that keeps the tasks within `MAX_TASKS`, and
+/// there are at most `MAX_TASKS + 1`. On lists of every length, hubs in a row among them,
+/// without entries, and in more blocks than `MAX_TASKS`, hubs ending some early (not
+/// under Miri).
 #[test]
 fn tasks_are_whole_blocks_cut_by_entries() {
+    let many = if cfg!(miri) { 0 } else { 1 << 18 };
     for (n, hubs) in [
         (0, 0),
         (1, 0),
@@ -40,6 +44,7 @@ fn tasks_are_whole_blocks_cut_by_entries() {
         (1000, 40),
         (5000, 300),
         (70_000, 3),
+        (many, 3),
     ] {
         let offsets: Vec<u64> = (0..=u64::from(n))
             .scan(0, |sum, v| {
@@ -85,8 +90,14 @@ fn tasks_are_whole_blocks_cut_by_entries() {
                 chunk_entries: chunk,
                 ..Settings::default()
             };
+            let chunk = chunk.max(entries(n).div_ceil(MAX_TASKS.into()));
             EdgeMap::with(&csr, &Memory::unlimited(), settings, |plan| {
                 let count = u32::try_from(expected.len() - 1).unwrap();
+                if n == many {
+                    assert!(count > MAX_TASKS || cfg!(miri), "{count} blocks");
+                }
+                let tasks = plan.tasks.len() - 1;
+                assert!(tasks <= ix(MAX_TASKS.into()) + 1, "n {n}: {tasks} tasks");
                 assert_eq!(plan.tasks.first().map(|t| t.1), Some(0));
                 assert_eq!(plan.tasks.last(), Some(&(n, count)));
                 for t in plan.tasks.windows(2) {

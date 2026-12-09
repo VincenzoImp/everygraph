@@ -31,8 +31,8 @@ use std::sync::OnceLock;
 
 use everygraph_core::par::{self, ThreadsError};
 use everygraph_core::{
-    AccessHint, ByteSource, Clock, InsufficientBudget, Memory, MemoryError, NodeArray, ReadMode,
-    ReadModes,
+    AccessHint, ByteSource, Clock, FileBytes, InsufficientBudget, Memory, MemoryError, NodeArray,
+    ReadMode, ReadModes,
 };
 use everygraph_format::adjacency::{Adjacency, AdjacencyEvents, AdjacencyIndex};
 use everygraph_format::container::{Container, ContainerError, GraphIdentity};
@@ -138,9 +138,17 @@ pub struct FileAdjacency<'a, S: ByteSource> {
 /// What a sequence of operations on one graph keeps from one to the next: the
 /// representations its plans built (`crate::represent`), each in the budget it was built
 /// in. They belong to one graph, by its identity: on another graph they are dropped.
+///
+/// It also keeps what its runs left held of the graph file through the system, which no
+/// run gives back while the file stays open: the page tables of the bytes a run read
+/// through the map (Linux frees them when the file is unmapped), and the page cache's
+/// index of the bytes it read through it, which stays charged to the process's control
+/// group. Every later plan counts them in its reserve (`docs/ux-contract.md` P-21). A
+/// caller keeps one session for as long as it keeps the graph file open.
 #[derive(Debug, Default)]
 pub struct Session {
     graph: Option<GraphIdentity>,
+    left: FileBytes,
     raw: Option<Raw<'static>>,
     inn: Option<Encoded>,
     projection: Option<Encoded>,
@@ -155,7 +163,7 @@ impl Session {
 
     /// `request`, with what the planner must know of this session on the graph of
     /// `lists`: the bytes each representation it keeps holds, of this graph or of
-    /// another.
+    /// another, and what its runs left held of this graph's file.
     #[must_use]
     pub fn request<S: ByteSource>(
         &self,
@@ -170,6 +178,7 @@ impl Session {
         });
         Request {
             held: held.collect(),
+            left: if same { self.left } else { FileBytes::NONE },
             ..request
         }
     }
@@ -356,6 +365,8 @@ pub fn execute_then<S: ByteSource + Sync, T>(
         // A run that did not fit with what it counted is refused at its checkpoint, and
         // its session drops what it kept beside the run: the budget the refusal names
         // counts none of it.
+        // Whatever its end, the run leaves what it holds of the file through the system.
+        session.left = session.left.at_least(plan.files());
         let ran = match compute(plan, lists, memory, session, &mut began, clock, &gate) {
             Ok(ran) => ran,
             Err(e) => {

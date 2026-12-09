@@ -104,7 +104,21 @@ pub fn default_zero(memory: &SystemMemory, threads: usize) -> Option<String> {
 /// document's `smallest_budget_bytes` is `null`, and the way forward says "at least".
 #[must_use]
 pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
-    let at_least = s.budget.saturating_sub(s.available).saturating_add(s.needs);
+    refused_step(surface, s, call, at_least(s))
+}
+
+/// The least budget that holds the step refused in `s`: what was spent before it, its
+/// need, and the page tables of the larger ledger, which the reserve counts
+/// (`everygraph_core::reserve`). At most a byte above the least, so that the step it
+/// names is never refused again.
+fn at_least(s: &Shortfall<'_>) -> u64 {
+    let more = s.needs.saturating_sub(s.available);
+    let tables = reserve(0, FileBytes::NONE, more) - reserve(0, FileBytes::NONE, 0);
+    s.budget.saturating_add(more).saturating_add(tables)
+}
+
+/// [`budget`], its way forward `at_least`.
+fn refused_step(surface: Surface, s: &Shortfall<'_>, call: &Call, at_least: u64) -> Message {
     let mut ways = Vec::new();
     if s.scratch_in_memory {
         let note = "scratch on a disk, not in memory";
@@ -204,7 +218,7 @@ pub fn overrun(
 ) -> Message {
     let held = s.budget.saturating_sub(s.available).saturating_add(s.needs);
     let mut needs = format!("{} needs at least {}", s.subject, size(held));
-    let mut ways = vec![at_least_way(held, s.machine, call)];
+    let mut ways = vec![at_least_way(at_least(s), s.machine, call)];
     if let Some(counted) = counted {
         needs.push_str(&format!(
             ", more than its plan counted ({}): the graph's statistics do not match its data",
@@ -315,13 +329,14 @@ pub(super) fn held_elsewhere(held: Option<(u64, u64)>) -> Option<String> {
 #[must_use]
 pub fn process(surface: Surface, s: &Shortfall<'_>) -> Message {
     let smallest = s.budget.saturating_sub(s.available).saturating_add(s.needs);
-    let mut message = budget(
+    let mut message = refused_step(
         surface,
         &Shortfall {
             subject: "Everygraph",
             ..*s
         },
         &Call::default(),
+        smallest,
     );
     for way in &mut message.ways {
         if let Some(typed) = way.command.strip_prefix("--memory ") {

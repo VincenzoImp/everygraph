@@ -135,16 +135,19 @@ fn check_frame<S: ByteSource>(source: &S, frame: &Frame) -> Result<(), ColumnErr
     zeros(source, at, frame.end)
 }
 
-fn expect<S: ByteSource>(source: &S, at: u64, bytes: &[u8]) -> Result<(), ColumnError> {
-    let mut got = vec![0; bytes.len()];
-    source.read_at(at, &mut got)?;
-    if got == bytes {
-        Ok(())
-    } else {
-        Err(ColumnError::Invalid(
-            "the Arrow framing is not the one the layout implies",
-        ))
+fn expect<S: ByteSource>(source: &S, mut at: u64, bytes: &[u8]) -> Result<(), ColumnError> {
+    let mut got = vec![0; CHUNK.min(bytes.len())];
+    for piece in bytes.chunks(CHUNK) {
+        let got = &mut got[..piece.len()];
+        source.read_at(at, got)?;
+        if got != piece {
+            return Err(ColumnError::Invalid(
+                "the Arrow framing is not the one the layout implies",
+            ));
+        }
+        at += piece.len() as u64;
     }
+    Ok(())
 }
 
 fn zeros<S: ByteSource>(source: &S, mut at: u64, end: u64) -> Result<(), ColumnError> {

@@ -3,7 +3,10 @@
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D30, and the wording of promise 2 in DESIGN § 2 (where the guarantee is verified). Amends ADR 0031 (what the reserve's terms count, the guarantee per platform) and ADR 0011 (a thrashing run)
 - **Date:** 2026-12-08
-- **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget"). The same day, by its slice of the index's term: where no plan fits on the fewest threads, a stream reads direct when its budget does not hold the stream that reads through the page cache, and what differs where direct reads are not possible or are served through the page cache (decision 7; Evidence, "A direct stream at its smallest budget"). The same day, by its slice of the build: a build maps only the kept copy of its identifier dictionary, and reads its other files by positional reads (decisions 3 and 4; Evidence, "A build's page tables")
+- **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget"). The same day, by its slice of the index's term: where no plan fits on the fewest threads, a stream reads direct when its budget does not hold the stream that reads through the page cache, and what differs where direct reads are not possible or are served through the page cache (decision 7; Evidence, "A direct stream at its smallest budget"). The same day, by its slice of the build: a build maps only the kept copy of its identifier dictionary, and reads its other files by positional reads (decisions 3 and 4; Evidence, "A build's page tables"). The same day, by its slice of a
+process that keeps a graph open: a plan counts what the earlier runs of its session left
+held of the graph file, and a stream that reads direct for its budget runs on one thread
+(decisions 3 and 7)
 
 ## Context
 
@@ -85,10 +88,17 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    worst case, and a system that charges less stays within the bound.
 3. **`m` is what the plan holds.** For the page tables, `m` is the bytes of files that
    the plan maps. For the index, `m` is the bytes of files that the plan reads through
-   the page cache, mapped or buffered. A part read direct counts in neither. A build
-   uses the same function with its own figures (the kept identifier dictionary it maps;
-   its input, its scratch and its output through the page cache): there is no second
-   formula.
+   the page cache, mapped or buffered. A part read direct counts in neither. What a run
+   holds of a file it does not give back while the process keeps the file open: Linux
+   frees the page tables of a map when the file is unmapped, and the index stays charged
+   to the control group that read the pages. So a session, the calls of a process on one
+   open graph, keeps the most that its runs held in each term, and every later plan of
+   the session counts at least that: a stream after a run on the map counts the whole
+   file in both terms, and a direct stream after a stream through the page cache counts
+   the whole file in the index. A refused plan and a kept result read no edges and leave
+   nothing. A build uses the same function with its own figures (the kept identifier
+   dictionary it maps; its input, its scratch and its output through the page cache):
+   there is no second formula.
 4. **Avoid before count.** A new charge of the kernel is first removed by the way the
    engine reads or writes (a direct read, a positional read in place of a map), where
    that costs no time on a measurement. It becomes a term only when it cannot be
@@ -127,16 +137,23 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    call takes and its budget does not hold there the stream that reads through the
    page cache. Above that budget the threads fall first, as for any plan that does not
    fit: a direct read costs time where the page cache would serve the passes
-   (decision 4). What differs is what the file allows, not what is free: where direct
+   (decision 4). Below that budget the direct stream runs on one thread, also where it
+   fits on more (on a data part of 20 GB the index is 46 MB, more than a thread costs:
+   arithmetic). At that budget the plan is the stream through the page cache on one
+   thread, so a direct stream on more threads would lose them to a larger budget, and a
+   budget that a refusal names, rounded up to a value that can be typed, could run on
+   fewer threads than the budget named. Threads never fall as the budget grows. What
+   differs is what the file allows, not what is free: where direct
    reads are not possible (macOS, Windows, a file system held in memory such as tmpfs,
    one that refuses them), a stream reads through the page cache at every budget, and
    its smallest budget is larger by the index of the data part, its bytes / 435. On
    macOS and Windows that term is a bound that the system does not charge to the
    process (Context). A file system that takes a direct open and serves it through the
    page cache (ext4 with `data=journal`, fs-verity, inline data, or fscrypt without
-   inline encryption; btrfs for compressed extents) is not covered: a stream there is
-   planned direct, and the system holds the index that its reserve does not count
-   (P-21), until the probe of direct reads checks the page cache.
+   inline encryption; btrfs for compressed extents; f2fs for compressed, verity or
+   inline-data files and fscrypt without inline encryption) is not covered: a stream
+   there is planned direct, and the system holds the index that its reserve does not
+   count (P-21), until the probe of direct reads checks the page cache.
 8. **Verified on named systems.** Promise 2 is two statements (P-21):
    - *everywhere*, the engine's own memory stays within the budget less the reserve,
      and a refusal names the smallest budget;
@@ -258,6 +275,11 @@ Not measured:
   Linux, a file above 10.7 GB.
 - What a streamed plan still maps (its indexes), and the index that a buffered window
   leaves (about 1 MB of a file of 4 GiB in one run, PR 846).
+- What a session's earlier runs left, against the kernel's figures: the page tables
+  after a run on the map are about 20.2 MB on com-friendster and the index 23.7 MB
+  (arithmetic); one buffered read of com-orkut left about 452 kB more slab than a cold
+  direct stream (the review of PR 908, one run). The page tables that readers outside
+  a session leave on the map (a point query, an export) are not counted.
 - The page cache's index of the files a build reads and writes, and the page tables
   of the dictionary it maps: neither has a term yet. Under a hard limit the kernel
   dropped most of the index: the build of com-friendster held at most 3.75 MB of
@@ -312,6 +334,10 @@ Not measured:
 - The matrix records runs that the thrash refusal stops and that a change to a direct
   stream would have finished: the change of regime at a pass boundary enters
   (`plan/LATER.md`).
+- An interleaved A/B shows that a direct stream on the most threads it fits on is no
+  slower than the stream through the page cache on the threads that fit, with the
+  edges in the page cache and on a slow drive: a stream then reads direct before its
+  threads fall, at every budget, and threads still never fall as the budget grows.
 - A scan on the map reads the pages of its lists more than once a pass at a budget
   that its plan names, on a system of P-21's table: the plan of a scan beside that
   little room is the stream, whose reads the engine sizes.

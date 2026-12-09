@@ -9,15 +9,18 @@
 //!   and the sources of the edge-map framework in each read mode ([`Kind`]).
 //! - [`same`] runs one operation at every configuration and fails with every
 //!   configuration whose result differs from the first.
-//! - [`kernels`] and [`communities`] hash the output columns of every call of every
-//!   entry of the registry (`everygraph_engine::operations`, `Entry::variants`), of the
-//!   kernels the registry does not list yet, and of Leiden with its options (BLAKE3 over
-//!   the little-endian bytes, floats by their bits).
+//! - [`kernels`], [`directed_kernels`] and [`communities`] hash the whole output (columns,
+//!   validity and facts) of every call of every deterministic entry of the registry
+//!   (`everygraph_engine::operations`, `Entry::variants`) on undirected lists and on the
+//!   out- and in-lists of directed graphs, of the kernels the registry does not list yet,
+//!   and of Leiden with its options (BLAKE3 over the little-endian bytes, floats by their
+//!   bits).
 //!
 //! Below the release tier of the tests (`everygraph_oracle::tier`) the grid is a sample in
 //! which every thread count, chunking and source appears; at `EVERYGRAPH_TIER=release`
 //! (the nightly job of `.github/workflows/determinism.yml`) it is every combination for
-//! the sources in memory, and each stream once per graph ([`grid`] says why). Either way the first
+//! the raw lists and the mapped codec, and each other source once per graph ([`grid`]
+//! says why). Either way the first
 //! configuration runs again at the end.
 
 #![forbid(unsafe_code)]
@@ -37,10 +40,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use everygraph_community::{Communities, EdgeWeights, Options, leiden, leiden_weighted};
 use everygraph_core::{Memory, ReadMode, par};
-use everygraph_engine::run::{self, Call, Column, KernelInput, RunError};
+use everygraph_engine::run::{self, Call, Column, KernelInput, Output, RunError};
 use everygraph_kernels::edge_map::{Compressed, EdgeMap, Raw, Settings, Source};
 use everygraph_kernels::operation::{KernelSource as Dispatched, Value};
 use everygraph_kernels::pagerank::{self, Eigenvector, PageRank};
+use everygraph_kernels::result::Fact;
 use everygraph_kernels::sssp::{Sssp, sssp};
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::projection::Projection;
@@ -75,14 +79,6 @@ pub enum Kind {
     Direct,
 }
 
-impl Kind {
-    /// Whether it reads a file in windows.
-    #[must_use]
-    pub fn streams(self) -> bool {
-        matches!(self, Self::Buffered | Self::Direct)
-    }
-}
-
 /// Every kind.
 pub const KINDS: [Kind; 5] = [
     Kind::Raw,
@@ -115,23 +111,25 @@ impl Config {
     }
 }
 
-/// The configurations: when [`full`], every thread count and chunking for the sources in
-/// memory, and each stream once, at a thread count and chunking turned by `turn`; else
-/// each thread count once, with the chunkings and kinds turned by `turn` so that a test
-/// over many graphs meets every pair. Then the first configuration again: a repeated run.
+/// The configurations: when [`full`], every thread count and chunking for the raw lists
+/// and the mapped codec, and each other kind once, at a thread count and chunking turned
+/// by `turn`; else each thread count once, with the chunkings and kinds turned by `turn`
+/// so that a test over many graphs meets every pair. Then the first configuration again:
+/// a repeated run.
 ///
-/// A stream reads the bytes the map holds, and the bits never depend on how they were
-/// read (`tests/read_modes.rs` runs every operation in every read mode). What depends on
-/// the thread count and the chunking is the framework's, which the sources in memory
-/// cover at every pair. A stream at every pair, direct reads included, took the full
-/// grid past its time on the runners, whose drive serves each direct read.
+/// The codec decodes the bytes it is given, wherever they are: the heap and the map hold
+/// the same bytes, and a stream reads them (`tests/read_modes.rs` runs every operation in
+/// every read mode). What depends on the thread count and the chunking is the framework's,
+/// which the raw lists and the mapped codec cover at every pair. A stream at every pair,
+/// direct reads included, took the full grid past its time on the runners, whose drive
+/// serves each direct read.
 #[must_use]
 pub fn grid(turn: usize) -> Vec<Config> {
     let mut out = Vec::new();
     for (i, threads) in THREADS.into_iter().enumerate() {
         if full() {
             for chunk in CHUNKS {
-                for kind in KINDS.into_iter().filter(|k| !k.streams()) {
+                for kind in [Kind::Raw, Kind::Mapped] {
                     out.push(Config {
                         threads,
                         chunk,
@@ -148,7 +146,7 @@ pub fn grid(turn: usize) -> Vec<Config> {
         }
     }
     if full() {
-        for kind in KINDS.into_iter().filter(|k| k.streams()) {
+        for kind in [Kind::Heap, Kind::Buffered, Kind::Direct] {
             out.push(Config {
                 threads: THREADS[turn % THREADS.len()],
                 chunk: CHUNKS[turn / THREADS.len() % CHUNKS.len()],
@@ -237,8 +235,8 @@ pub fn wide_weight(rng: &mut SplitMix64) -> f64 {
     f64::from_bits(exponent << 52 | rng.next_u64() >> 12)
 }
 
-/// Lists of an undirected graph: each pair in both lists, a kept loop once, and one
-/// weight per entry.
+/// Lists with one weight per entry: of an undirected graph, each pair in both lists and a
+/// kept loop once ([`Lists::undirected`]), or the out- or in-lists of a directed graph.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lists {
     /// `n + 1` offsets.
@@ -356,6 +354,28 @@ pub fn corpus(step: usize) -> Vec<(String, Lists)> {
         .collect()
 }
 
+/// The directed graphs of the oracle's CI corpus, every `step`-th graph of it: the out-
+/// and in-lists, kept loops in both; unit weights.
+#[must_use]
+pub fn directed_corpus(step: usize) -> Vec<(String, Lists, Lists)> {
+    let lists = |(offsets, targets): (Vec<u64>, Vec<u32>)| Lists {
+        weights: vec![1.0; targets.len()],
+        offsets,
+        targets,
+    };
+    entries(Tier::Ci)
+        .into_iter()
+        .step_by(step)
+        .filter(|e| e.graph.directed)
+        .map(|e| {
+            let p = Projection::new(&e.graph);
+            let out = lists(p.lists_with_loops(&p.out));
+            let inn = lists(p.lists_with_loops(&p.inn));
+            (e.graph.name.clone(), out, inn)
+        })
+        .collect()
+}
+
 /// One graph in every storage the sources read (`everygraph_fixtures::Stored`), with its
 /// lists.
 pub struct Stored {
@@ -461,6 +481,35 @@ fn column_hash(c: &Column) -> String {
     h.hex()
 }
 
+/// The hashes of the output of `operation` ([`operation`]), each labelled
+/// `operation: part`: of each
+/// column, of the rows where each nullable column has a value (`column valid`), and of
+/// each fact.
+fn output_hashes(operation: &str, output: &Output) -> Vec<(String, String)> {
+    let columns = output
+        .columns
+        .iter()
+        .map(|(name, c)| ((*name).to_owned(), column_hash(c)));
+    let valid = output.valid.iter().map(|(name, v)| {
+        let rows = (0..v.len()).map(|i| u32::from(v.get(i)));
+        (format!("{name} valid"), Hash::default().u32s(rows).hex())
+    });
+    let facts = output.facts.iter().map(|(name, fact)| {
+        let mut h = Hash::default();
+        match *fact {
+            Fact::Count(x) => h.u64s([x]),
+            Fact::Real(x) => h.f64s([x]),
+            Fact::Bool(x) => h.u32s([u32::from(x)]),
+        };
+        ((*name).to_owned(), h.hex())
+    });
+    columns
+        .chain(valid)
+        .chain(facts)
+        .map(|(part, hash)| (format!("{operation}: {part}"), hash))
+        .collect()
+}
+
 /// Every call of every deterministic entry of the registry, the iterations of a convergence kernel
 /// fixed (`tol` 0, `max_iter` 30) so that a difference has room to grow, a search from
 /// node 0; none that gives up the same bits for speed (`Call::deterministic`).
@@ -486,40 +535,57 @@ pub fn calls() -> Vec<Call> {
         .collect()
 }
 
-/// The hash of each output column of every call of [`calls`] on the undirected lists
-/// `source` (a call that cannot run on them, as strong components, is left out), then of
-/// weighted `PageRank`, eigenvector centrality and SSSP from node 0 with the per-entry
-/// `weights`, which the registry does not list yet.
+/// The operation of `call` as the hashes name it: its name, and the flag that selects its
+/// entry when one does.
+#[must_use]
+pub fn operation(call: &Call) -> String {
+    let entry = call.entry();
+    match entry.flag {
+        Some(flag) => format!("{} {flag}", entry.name),
+        None => entry.name.to_owned(),
+    }
+}
+
+/// The hashes of the output of every call of [`calls`] that runs on `lanes`.
+fn registry<S: Dispatched>(
+    lanes: &KernelInput<'_, '_, '_, S>,
+    memory: &Memory,
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for call in calls() {
+        match run::run(&call, lanes, memory) {
+            Ok(output) => out.extend(output_hashes(&operation(&call), &output)),
+            Err(RunError::Unsupported(_)) => {}
+            Err(e) => panic!("{}: {e}", call.name()),
+        }
+    }
+    out
+}
+
+/// The hashes of the output of every call of [`calls`] on the undirected lists `source`
+/// (a call that cannot run on them, as strong components, is left out), then of weighted
+/// `PageRank`, eigenvector centrality and SSSP from node 0 with the per-entry `weights`,
+/// which the registry does not list yet.
 #[must_use]
 pub fn kernels<S: Dispatched>(
     source: &S,
     settings: Settings,
     weights: &[f64],
-) -> Vec<(&'static str, String)> {
+) -> Vec<(String, String)> {
     let memory = Memory::unlimited();
     let fixed = PageRank {
         tol: 0.0,
         max_iter: 30,
         ..PageRank::default()
     };
-    let calls = calls();
     EdgeMap::with(source, &memory, settings, |plan| {
-        let mut out = Vec::new();
         if plan.nodes() == 0 {
-            return out;
+            return Vec::new();
         }
-        for call in &calls {
-            let lanes = KernelInput::out(&plan, false).with_settings(settings);
-            match run::run(call, &lanes, &memory) {
-                Ok(output) => {
-                    for (name, column) in &output.columns {
-                        out.push((*name, column_hash(column)));
-                    }
-                }
-                Err(RunError::Unsupported(_)) => {}
-                Err(e) => panic!("{}: {e}", call.name()),
-            }
-        }
+        let mut out = registry(
+            &KernelInput::out(&plan, false).with_settings(settings),
+            &memory,
+        );
         let s = pagerank::strength(&plan, Some(weights), false, &memory).unwrap();
         let g = pagerank::PullLists {
             lists: &plan,
@@ -536,19 +602,79 @@ pub fn kernels<S: Dispatched>(
         let bits = d.bits.iter().map(|b| b.load(Ordering::Relaxed));
         out.extend([
             (
-                "weighted pagerank",
+                "weighted pagerank".to_owned(),
                 Hash::default()
                     .f64s(ranks.unwrap().values.iter().copied())
                     .hex(),
             ),
             (
-                "weighted eigenvector",
+                "weighted eigenvector".to_owned(),
                 Hash::default().f64s(eigen.values.iter().copied()).hex(),
             ),
-            ("sssp", Hash::default().u64s(bits).hex()),
+            ("sssp".to_owned(), Hash::default().u64s(bits).hex()),
         ]);
         out
     })
+}
+
+/// The hashes of the output of every call of [`calls`] on a directed graph, from its
+/// out-lists `out` and its in-lists `inn`: a call that reads the undirected projection,
+/// which the engine merges from both, is left out.
+#[must_use]
+pub fn directed_kernels<S: Dispatched>(
+    out: &S,
+    inn: &S,
+    settings: Settings,
+) -> Vec<(String, String)> {
+    let memory = Memory::unlimited();
+    EdgeMap::with_pair(out, inn, &memory, settings, |out, inn| {
+        if out.nodes() == 0 {
+            return Vec::new();
+        }
+        let lanes = KernelInput {
+            inn: Some(&inn),
+            ..KernelInput::out(&out, true).with_settings(settings)
+        };
+        registry(&lanes, &memory)
+    })
+    .unwrap()
+}
+
+/// A directed graph in every storage the sources read: its out-lists and its in-lists.
+pub struct Directed {
+    /// The out-lists.
+    pub out: Stored,
+    /// The in-lists.
+    pub inn: Stored,
+}
+
+impl Directed {
+    /// [`directed_kernels`] on the sources of `config`.
+    #[must_use]
+    pub fn kernels(&self, config: Config) -> Vec<(String, String)> {
+        let sources = (self.out.source(config.kind), self.inn.source(config.kind));
+        Self::on(sources, config.settings())
+    }
+
+    /// [`directed_kernels`] on the streams of both files in `mode`, at `settings`, and the
+    /// read mode they read in.
+    #[must_use]
+    pub fn streamed(
+        &self,
+        mode: ReadMode,
+        settings: Settings,
+    ) -> (Vec<(String, String)>, ReadMode) {
+        let ((out, got), (inn, _)) = (self.out.stream(mode), self.inn.stream(mode));
+        (Self::on((out, inn), settings), got)
+    }
+
+    fn on(sources: (Any<'_>, Any<'_>), settings: Settings) -> Vec<(String, String)> {
+        match sources {
+            (Any::Raw(out), Any::Raw(inn)) => directed_kernels(&out, &inn, settings),
+            (Any::Compressed(out), Any::Compressed(inn)) => directed_kernels(&out, &inn, settings),
+            _ => unreachable!("both lists of one kind"),
+        }
+    }
 }
 
 /// The hash of what two deterministic runs of Leiden must share: the membership, every
