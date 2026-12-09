@@ -40,7 +40,7 @@ labels: type:infra, area:foundations, P0, risk:low, size:L
 - [ ] The matrix result files under `bench/results/matrix/`, cited by the report for each exit criterion
 - [ ] The dogfood issues filed, linked from the report
 - [x] `cargo machete` and the unused-public-item check report nothing for product crates — PR #820: both report nothing; `unused_pub.py` keeps three items, each with its reason
-- [ ] The `missed.txt` of each audited crate, each mutant killed or explained
+- [x] The `missed.txt` of each audited crate, each mutant killed or explained: core (PR #848), io (PR #850), format (PR #859), engine (PR #865). Ingest's whole-crate run needs about 120 host-hours at its suite's 63 s per mutant; stopped at 429, it moved with its audit to {{#f2-59-test-suite-time}}
 - [ ] Every issue of F1 closed with its evidence, or its leftover in a named open issue
 - [ ] `docs/reports/F1.md` merged
 - [x] A full mutant run of `everygraph-format` completes (`gh workflow run mutants.yml -f package=everygraph-format`), its `missed.txt` in the pull request: each survivor that lowers a reservation killed by a test, each other killed or explained; the run's time recorded against the mutants job's limit (left by #610 and #611: every full run so far was cancelled) (PR #773, on this host: 3,568 mutants, 126 survivors explained)

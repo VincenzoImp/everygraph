@@ -1,0 +1,14 @@
+---
+title: Each crate's test suite is fast enough for a whole-crate mutant run, with the same coverage
+milestone: F2 · Engine on every machine
+labels: type:infra, area:foundations, P1, risk:low, size:M
+---
+**Goal.** A whole-crate mutant run (`CLAUDE.md` § 10, step 8) ends in a few hours per crate, because each crate's test suite runs in seconds at the tier `pr`, with the same mutants caught.
+
+**Context.** At the F1 close, `everygraph-ingest` had 6,881 mutants and its suite took 63 s per mutant on the long-run half of this host (the unmutated baseline: 23 s build, 63 s test), so a whole-crate run needs about 120 host-hours. The run was stopped after 429 mutants (244 caught, 62 missed, 4 timed out, 119 unviable; outcomes kept under the scratch area's `audit/ingest-partial/`), so that the queue's daily checks could run. Core, io, format and engine took 1 to 7 hours each. The two boxes of {{#m3-34-test-compile-weight}} that F1 left open move here.
+
+**Acceptance criteria**
+- [ ] Where ingest's 63 s go, per test (`cargo nextest run -p everygraph-ingest` with its slowest tests listed), and the slow ones cut to the tier `pr` size or merged into a table, with the same mutants of their files caught (`tools/mutants.sh file`)
+- [ ] Duplicate tests removed: the same-bits property is tested at five levels; a duplicate goes only when a mutant or seeded bug that it kills is also killed by the test that stays (from {{#m3-34-test-compile-weight}})
+- [ ] The time of `tools/gate.sh full` and the CI job times on `dev` before and after each change are in its pull request (from {{#m3-34-test-compile-weight}})
+- [ ] The whole-crate mutants of ingest in the long-run queue, in shards that each end within its timeout, then the audit of its survivors by the F1 close's brief (each killed or explained); the 62 missed and 4 timed out of the F1 close's partial run first
