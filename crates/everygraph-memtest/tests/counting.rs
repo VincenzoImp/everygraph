@@ -177,7 +177,11 @@ fn a_scope_of_its_pool_counts_no_thread_it_does_not_name() {
         // Starting the thread allocates on this one (its handle, its closure); its 1 MiB
         // does not count.
         let started = std::thread::scope(|s| s.spawn(|| vec![3_u8; STARTED]).join().unwrap());
-        assert!(counting::peak() - base < (64 << 10), "{}", counting::peak() - base);
+        assert!(
+            counting::peak() - base < (64 << 10),
+            "{}",
+            counting::peak() - base
+        );
         drop((slots, started));
     });
 }
