@@ -165,8 +165,8 @@ pub fn on<R: Send>(threads: usize, f: impl FnOnce() -> R + Send) -> R {
     par::with_threads(NonZeroUsize::new(threads).expect("threads"), f).expect("a pool")
 }
 
-/// Runs `f` at every configuration of `grid`, each on its own pool, as many at once as
-/// the process has cores, and returns the first result.
+/// Runs `f` at every configuration of `grid`, each on its own pool, up to eight at once,
+/// and returns the first result.
 ///
 /// # Panics
 ///
@@ -194,10 +194,15 @@ pub fn same<T: PartialEq + Debug + Send>(
     first
 }
 
-/// `f` of each configuration in order, run on as many threads as the process has cores.
+/// Configurations run at once by [`same`]: each holds its own copy of the working data,
+/// so the cap bounds the memory of a release-tier test.
+const AT_ONCE: usize = 8;
+
+/// `f` of each configuration in order, at most [`AT_ONCE`] and the process's cores at
+/// once.
 fn at_once<T: Send>(grid: &[Config], f: impl Fn(Config) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(AT_ONCE));
     let mut out: Vec<Option<T>> = grid.iter().map(|_| None).collect();
     std::thread::scope(|s| {
         let runs: Vec<_> = (0..workers.min(grid.len()))
