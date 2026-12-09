@@ -51,9 +51,16 @@ slow-timeout = { period = "120s", terminate-after = 15 }
 [test-groups]
 long = { max-threads = "num-cpus" }
 
+# The determinism grid's tests run eight configurations at once
+# (`everygraph_determinism::same`): each takes eight test threads, so that on a runner of
+# 4 cores it runs alone and has every core.
+[[profile.default.overrides]]
+filter = "test(/^suite::(kernels_give|leiden_gives)_the_same_bits_everywhere/)"
+threads-required = 8
+
 [[profile.default.overrides]]
 filter = """
-test(=suite::kernels_give_the_same_bits_everywhere) | test(=suite::leiden_gives_the_same_bits_everywhere)
+test(/^suite::(kernels_give|leiden_gives)_the_same_bits_everywhere/)
 | test(=views::every_kernel_gives_the_same_bits_on_a_view_as_a_mask_and_materialized)
 | test(=untracked_heap_does_not_grow_with_the_graph) | test(=every_read_mode_gives_the_hashes_of_linux)
 """

@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use everygraph_oracle::graph::Graph;
 use everygraph_oracle::ldbc::read::merge_directions;
@@ -18,13 +18,14 @@ use everygraph_oracle::ldbc::validate::check;
 use everygraph_oracle::ldbc::{Algorithm, Dataset, Ids, UNREACHABLE, Values, spec};
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::reference;
+use everygraph_oracle::scratch::Dir;
 use everygraph_oracle::strategies::arb_graph;
 use everygraph_oracle::tier::tier;
 use proptest::prelude::*;
 
 /// A data set in a fresh directory: `<name>.properties`, `.v`, `.e` and reference files.
 struct Fixture {
-    dir: PathBuf,
+    dir: Dir,
 }
 
 impl Fixture {
@@ -36,10 +37,7 @@ impl Fixture {
         edges: &str,
         props: &str,
     ) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("everygraph-ldbc-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
+        let dir = Dir::new(env!("CARGO_TARGET_TMPDIR"), &format!("ldbc-{tag}"));
         let mut p = format!(
             "graph.{name}.vertex-file = {name}.v\ngraph.{name}.edge-file = {name}.e\n\
              graph.{name}.meta.vertices = {}\ngraph.{name}.meta.edges = {}\n\
@@ -50,25 +48,20 @@ impl Fixture {
         for line in props.lines() {
             let _ = writeln!(p, "graph.{name}.{line}");
         }
-        std::fs::write(dir.join(format!("{name}.properties")), p).expect("write");
+        std::fs::write(dir.path().join(format!("{name}.properties")), p).expect("write");
         let v: String = vertices.iter().map(|x| format!("{x}\n")).collect();
-        std::fs::write(dir.join(format!("{name}.v")), v).expect("write");
-        std::fs::write(dir.join(format!("{name}.e")), edges).expect("write");
+        std::fs::write(dir.path().join(format!("{name}.v")), v).expect("write");
+        std::fs::write(dir.path().join(format!("{name}.e")), edges).expect("write");
         Self { dir }
     }
 
     fn reference(&self, name: &str, a: Algorithm, text: &str) {
-        std::fs::write(self.dir.join(format!("{name}-{}", a.suffix())), text).expect("write");
+        std::fs::write(self.dir.path().join(format!("{name}-{}", a.suffix())), text)
+            .expect("write");
     }
 
     fn path(&self) -> &Path {
-        &self.dir
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        self.dir.path()
     }
 }
 

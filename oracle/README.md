@@ -145,8 +145,8 @@ target/release/everygraph-oracle golden --dir oracle/golden --data-root ROOT   #
   references. The oracle's other Rust tests (unit tests, 5 properties at 96 cases each,
   the karate golden file) run in the `test` job with the rest of the workspace; run
   locally, `run-ci.sh` runs them too.
-- **Nightly**, `run-nightly.sh` (not scheduled yet; run by hand or by the benchmark
-  machine):
+- **Nightly**, `run-nightly.sh`, in `.github/workflows/oracle.yml` (a failed night opens
+  an issue), or by hand:
   - the nightly corpus: 1,598 graphs, up to 100,000 rows, hubs with 2^16 neighbours, and
     sparse ids up to n = 2^24. It gets the same checks as CI;
   - 2,000 cases per property;

@@ -1,240 +1,1035 @@
-0024-tree-u-s112	community	0	fe93c9cde02b50ce
-0024-tree-u-s112	community	1	fe93c9cde02b50ce
-0024-tree-u-s112	community	2	956a99fb0c70a1fe
-0024-tree-u-s112	community	3	956a99fb0c70a1fe
-0024-tree-u-s112	component	0	35b9cc951747cc05
-0024-tree-u-s112	core	0	d8bc1599914ee6bb
-0024-tree-u-s112	degree	0	b1ffeed89c44dc56
-0024-tree-u-s112	distance	0	647ef948ba241ce4
-0024-tree-u-s112	distance	1	647ef948ba241ce4
-0024-tree-u-s112	distance	2	647ef948ba241ce4
-0024-tree-u-s112	pagerank	0	3417bcdfc237eca6
-0024-tree-u-s112	pagerank	1	3417bcdfc237eca6
-0024-tree-u-s112	pagerank	2	4ed9f885898f7254
-0024-tree-u-s112	pagerank	3	4ed9f885898f7254
-0024-tree-u-s112	parent	0	0265db11075d94ca
-0024-tree-u-s112	parent	1	0265db11075d94ca
-0024-tree-u-s112	parent	2	0265db11075d94ca
+0024-tree-u-s112	bfs: distance	0	647ef948ba241ce4
+0024-tree-u-s112	bfs: distance	1	647ef948ba241ce4
+0024-tree-u-s112	bfs: distance	2	647ef948ba241ce4
+0024-tree-u-s112	bfs: distance valid	0	d8bc1599914ee6bb
+0024-tree-u-s112	bfs: distance valid	1	d8bc1599914ee6bb
+0024-tree-u-s112	bfs: distance valid	2	d8bc1599914ee6bb
+0024-tree-u-s112	bfs: hops	0	659594faeee82e1d
+0024-tree-u-s112	bfs: hops	1	659594faeee82e1d
+0024-tree-u-s112	bfs: hops	2	659594faeee82e1d
+0024-tree-u-s112	bfs: parent	0	0265db11075d94ca
+0024-tree-u-s112	bfs: parent	1	0265db11075d94ca
+0024-tree-u-s112	bfs: parent	2	0265db11075d94ca
+0024-tree-u-s112	bfs: parent valid	0	f08bdce1ab1e59ce
+0024-tree-u-s112	bfs: parent valid	1	f08bdce1ab1e59ce
+0024-tree-u-s112	bfs: parent valid	2	f08bdce1ab1e59ce
+0024-tree-u-s112	bfs: reached	0	6207b5854e2da9f0
+0024-tree-u-s112	bfs: reached	1	6207b5854e2da9f0
+0024-tree-u-s112	bfs: reached	2	6207b5854e2da9f0
+0024-tree-u-s112	communities: communities	0	202eae6faa0abe43
+0024-tree-u-s112	communities: communities	1	202eae6faa0abe43
+0024-tree-u-s112	communities: communities	2	6207b5854e2da9f0
+0024-tree-u-s112	communities: communities	3	6207b5854e2da9f0
+0024-tree-u-s112	communities: community	0	fe93c9cde02b50ce
+0024-tree-u-s112	communities: community	1	fe93c9cde02b50ce
+0024-tree-u-s112	communities: community	2	956a99fb0c70a1fe
+0024-tree-u-s112	communities: community	3	956a99fb0c70a1fe
+0024-tree-u-s112	communities: iterations	0	1a0d12016999e476
+0024-tree-u-s112	communities: iterations	1	1a0d12016999e476
+0024-tree-u-s112	communities: iterations	2	1a0d12016999e476
+0024-tree-u-s112	communities: iterations	3	1a0d12016999e476
+0024-tree-u-s112	communities: levels	0	7670a5a683b51199
+0024-tree-u-s112	communities: levels	1	7670a5a683b51199
+0024-tree-u-s112	communities: levels	2	1a0d12016999e476
+0024-tree-u-s112	communities: levels	3	1a0d12016999e476
+0024-tree-u-s112	communities: modularity	0	dc69772af21b2b11
+0024-tree-u-s112	communities: modularity	1	dc69772af21b2b11
+0024-tree-u-s112	communities: modularity	2	1798b8c9b2928e6a
+0024-tree-u-s112	communities: modularity	3	1798b8c9b2928e6a
+0024-tree-u-s112	communities: sweeps	0	ea21c7b3c885cf2f
+0024-tree-u-s112	communities: sweeps	1	ea21c7b3c885cf2f
+0024-tree-u-s112	communities: sweeps	2	1a0d12016999e476
+0024-tree-u-s112	communities: sweeps	3	1a0d12016999e476
+0024-tree-u-s112	components: component	0	35b9cc951747cc05
+0024-tree-u-s112	components: components	0	1a0d12016999e476
+0024-tree-u-s112	components: largest	0	6207b5854e2da9f0
+0024-tree-u-s112	degrees: degree	0	b1ffeed89c44dc56
+0024-tree-u-s112	kcore: core	0	d8bc1599914ee6bb
+0024-tree-u-s112	kcore: largest_core	0	1a0d12016999e476
+0024-tree-u-s112	pagerank: converged	0	ec2bd03bf86b935f
+0024-tree-u-s112	pagerank: converged	1	ec2bd03bf86b935f
+0024-tree-u-s112	pagerank: converged	2	ec2bd03bf86b935f
+0024-tree-u-s112	pagerank: converged	3	ec2bd03bf86b935f
+0024-tree-u-s112	pagerank: iterations	0	f33d0a14016144c8
+0024-tree-u-s112	pagerank: iterations	1	f33d0a14016144c8
+0024-tree-u-s112	pagerank: iterations	2	f33d0a14016144c8
+0024-tree-u-s112	pagerank: iterations	3	f33d0a14016144c8
+0024-tree-u-s112	pagerank: pagerank	0	3417bcdfc237eca6
+0024-tree-u-s112	pagerank: pagerank	1	3417bcdfc237eca6
+0024-tree-u-s112	pagerank: pagerank	2	4ed9f885898f7254
+0024-tree-u-s112	pagerank: pagerank	3	4ed9f885898f7254
 0024-tree-u-s112	sssp	0	5da404b08c71aec4
+0024-tree-u-s112	triangles: clustering	0	fbb14d59c2e2c4ba
+0024-tree-u-s112	triangles: transitivity	0	71e0a99173564931
+0024-tree-u-s112	triangles: triangles	0	fbb14d59c2e2c4ba
+0024-tree-u-s112	triangles: triangles_total	0	71e0a99173564931
 0024-tree-u-s112	weighted eigenvector	0	753055876cdcf3b4
 0024-tree-u-s112	weighted pagerank	0	3417bcdfc237eca6
-0048-cycle-d-s102	community	0	1d3022b4cd8651cb
-0048-cycle-d-s102	community	1	1d3022b4cd8651cb
-0048-cycle-d-s102	community	2	a54680d61eb5a5f0
-0048-cycle-d-s102	community	3	a54680d61eb5a5f0
-0048-cycle-d-s102	component	0	e572dff82304700b
-0048-cycle-d-s102	core	0	fbbf155c7b6263ae
-0048-cycle-d-s102	degree	0	fbbf155c7b6263ae
-0048-cycle-d-s102	distance	0	bbe8bb38b0ca3eaf
-0048-cycle-d-s102	distance	1	bbe8bb38b0ca3eaf
-0048-cycle-d-s102	distance	2	bbe8bb38b0ca3eaf
-0048-cycle-d-s102	pagerank	0	b51d48c1d4f3d7d3
-0048-cycle-d-s102	pagerank	1	b51d48c1d4f3d7d3
-0048-cycle-d-s102	pagerank	2	084ff04f1b07bc6d
-0048-cycle-d-s102	pagerank	3	084ff04f1b07bc6d
-0048-cycle-d-s102	parent	0	724473b153b06e37
-0048-cycle-d-s102	parent	1	724473b153b06e37
-0048-cycle-d-s102	parent	2	724473b153b06e37
+0048-cycle-d-s102	bfs: distance	0	bbe8bb38b0ca3eaf
+0048-cycle-d-s102	bfs: distance	1	bbe8bb38b0ca3eaf
+0048-cycle-d-s102	bfs: distance	2	bbe8bb38b0ca3eaf
+0048-cycle-d-s102	bfs: distance valid	0	107273f28cd36003
+0048-cycle-d-s102	bfs: distance valid	1	107273f28cd36003
+0048-cycle-d-s102	bfs: distance valid	2	107273f28cd36003
+0048-cycle-d-s102	bfs: hops	0	ea21c7b3c885cf2f
+0048-cycle-d-s102	bfs: hops	1	ea21c7b3c885cf2f
+0048-cycle-d-s102	bfs: hops	2	ea21c7b3c885cf2f
+0048-cycle-d-s102	bfs: parent	0	724473b153b06e37
+0048-cycle-d-s102	bfs: parent	1	724473b153b06e37
+0048-cycle-d-s102	bfs: parent	2	724473b153b06e37
+0048-cycle-d-s102	bfs: parent valid	0	dbdf6d2c7ff76cd2
+0048-cycle-d-s102	bfs: parent valid	1	dbdf6d2c7ff76cd2
+0048-cycle-d-s102	bfs: parent valid	2	dbdf6d2c7ff76cd2
+0048-cycle-d-s102	bfs: reached	0	846333980f613b6b
+0048-cycle-d-s102	bfs: reached	1	846333980f613b6b
+0048-cycle-d-s102	bfs: reached	2	846333980f613b6b
+0048-cycle-d-s102	communities: communities	0	ea21c7b3c885cf2f
+0048-cycle-d-s102	communities: communities	1	ea21c7b3c885cf2f
+0048-cycle-d-s102	communities: communities	2	846333980f613b6b
+0048-cycle-d-s102	communities: communities	3	846333980f613b6b
+0048-cycle-d-s102	communities: community	0	1d3022b4cd8651cb
+0048-cycle-d-s102	communities: community	1	1d3022b4cd8651cb
+0048-cycle-d-s102	communities: community	2	a54680d61eb5a5f0
+0048-cycle-d-s102	communities: community	3	a54680d61eb5a5f0
+0048-cycle-d-s102	communities: iterations	0	1a0d12016999e476
+0048-cycle-d-s102	communities: iterations	1	1a0d12016999e476
+0048-cycle-d-s102	communities: iterations	2	1a0d12016999e476
+0048-cycle-d-s102	communities: iterations	3	1a0d12016999e476
+0048-cycle-d-s102	communities: levels	0	ea21c7b3c885cf2f
+0048-cycle-d-s102	communities: levels	1	ea21c7b3c885cf2f
+0048-cycle-d-s102	communities: levels	2	1a0d12016999e476
+0048-cycle-d-s102	communities: levels	3	1a0d12016999e476
+0048-cycle-d-s102	communities: modularity	0	71e0a99173564931
+0048-cycle-d-s102	communities: modularity	1	71e0a99173564931
+0048-cycle-d-s102	communities: modularity	2	83bbbaf2c8ff04b3
+0048-cycle-d-s102	communities: modularity	3	83bbbaf2c8ff04b3
+0048-cycle-d-s102	communities: sweeps	0	ea21c7b3c885cf2f
+0048-cycle-d-s102	communities: sweeps	1	ea21c7b3c885cf2f
+0048-cycle-d-s102	communities: sweeps	2	1a0d12016999e476
+0048-cycle-d-s102	communities: sweeps	3	1a0d12016999e476
+0048-cycle-d-s102	components: component	0	e572dff82304700b
+0048-cycle-d-s102	components: components	0	1a0d12016999e476
+0048-cycle-d-s102	components: largest	0	846333980f613b6b
+0048-cycle-d-s102	degrees: degree	0	fbbf155c7b6263ae
+0048-cycle-d-s102	kcore: core	0	fbbf155c7b6263ae
+0048-cycle-d-s102	kcore: largest_core	0	ea21c7b3c885cf2f
+0048-cycle-d-s102	pagerank: converged	0	ec2bd03bf86b935f
+0048-cycle-d-s102	pagerank: converged	1	ec2bd03bf86b935f
+0048-cycle-d-s102	pagerank: converged	2	ec2bd03bf86b935f
+0048-cycle-d-s102	pagerank: converged	3	ec2bd03bf86b935f
+0048-cycle-d-s102	pagerank: iterations	0	f33d0a14016144c8
+0048-cycle-d-s102	pagerank: iterations	1	f33d0a14016144c8
+0048-cycle-d-s102	pagerank: iterations	2	f33d0a14016144c8
+0048-cycle-d-s102	pagerank: iterations	3	f33d0a14016144c8
+0048-cycle-d-s102	pagerank: pagerank	0	b51d48c1d4f3d7d3
+0048-cycle-d-s102	pagerank: pagerank	1	b51d48c1d4f3d7d3
+0048-cycle-d-s102	pagerank: pagerank	2	084ff04f1b07bc6d
+0048-cycle-d-s102	pagerank: pagerank	3	084ff04f1b07bc6d
 0048-cycle-d-s102	sssp	0	139601510ee8bc34
+0048-cycle-d-s102	triangles: clustering	0	2ada83c1819a5372
+0048-cycle-d-s102	triangles: transitivity	0	71e0a99173564931
+0048-cycle-d-s102	triangles: triangles	0	2ada83c1819a5372
+0048-cycle-d-s102	triangles: triangles_total	0	71e0a99173564931
 0048-cycle-d-s102	weighted eigenvector	0	b9a22cdf4dd4fc63
 0048-cycle-d-s102	weighted pagerank	0	b51d48c1d4f3d7d3
-0072-grid-d-s1004	community	0	4f4e97ead55ac93a
-0072-grid-d-s1004	community	1	4f4e97ead55ac93a
-0072-grid-d-s1004	community	2	7db094227640a4d9
-0072-grid-d-s1004	community	3	7db094227640a4d9
-0072-grid-d-s1004	component	0	c763868c628068a9
-0072-grid-d-s1004	core	0	71c36517d85e283a
-0072-grid-d-s1004	degree	0	86011440771f28a7
-0072-grid-d-s1004	distance	0	bc7847b9bf269950
-0072-grid-d-s1004	distance	1	bc7847b9bf269950
-0072-grid-d-s1004	distance	2	bc7847b9bf269950
-0072-grid-d-s1004	pagerank	0	c2eddd1136d17a66
-0072-grid-d-s1004	pagerank	1	c2eddd1136d17a66
-0072-grid-d-s1004	pagerank	2	fee2ee254f932251
-0072-grid-d-s1004	pagerank	3	fee2ee254f932251
-0072-grid-d-s1004	parent	0	323af3b582a61465
-0072-grid-d-s1004	parent	1	323af3b582a61465
-0072-grid-d-s1004	parent	2	323af3b582a61465
+0048-cycle-d-s102 directed	bfs: distance	0	bbe8bb38b0ca3eaf
+0048-cycle-d-s102 directed	bfs: distance	1	1faf48f86ab3c47f
+0048-cycle-d-s102 directed	bfs: distance valid	0	107273f28cd36003
+0048-cycle-d-s102 directed	bfs: distance valid	1	74500697761748e7
+0048-cycle-d-s102 directed	bfs: hops	0	ea21c7b3c885cf2f
+0048-cycle-d-s102 directed	bfs: hops	1	71e0a99173564931
+0048-cycle-d-s102 directed	bfs: parent	0	724473b153b06e37
+0048-cycle-d-s102 directed	bfs: parent	1	c3870565bcf29b07
+0048-cycle-d-s102 directed	bfs: parent valid	0	dbdf6d2c7ff76cd2
+0048-cycle-d-s102 directed	bfs: parent valid	1	e572dff82304700b
+0048-cycle-d-s102 directed	bfs: reached	0	846333980f613b6b
+0048-cycle-d-s102 directed	bfs: reached	1	1a0d12016999e476
+0048-cycle-d-s102 directed	components strong: component	0	a54680d61eb5a5f0
+0048-cycle-d-s102 directed	components strong: components	0	846333980f613b6b
+0048-cycle-d-s102 directed	components strong: largest	0	1a0d12016999e476
+0048-cycle-d-s102 directed	components: component	0	e572dff82304700b
+0048-cycle-d-s102 directed	components: components	0	1a0d12016999e476
+0048-cycle-d-s102 directed	components: largest	0	846333980f613b6b
+0048-cycle-d-s102 directed	degrees: in_degree	0	41a50bc67b103b04
+0048-cycle-d-s102 directed	degrees: out_degree	0	d6f2b133539f5a2c
+0048-cycle-d-s102 directed	pagerank: converged	0	ec2bd03bf86b935f
+0048-cycle-d-s102 directed	pagerank: converged	1	ec2bd03bf86b935f
+0048-cycle-d-s102 directed	pagerank: converged	2	ec2bd03bf86b935f
+0048-cycle-d-s102 directed	pagerank: converged	3	ec2bd03bf86b935f
+0048-cycle-d-s102 directed	pagerank: iterations	0	f33d0a14016144c8
+0048-cycle-d-s102 directed	pagerank: iterations	1	f33d0a14016144c8
+0048-cycle-d-s102 directed	pagerank: iterations	2	f33d0a14016144c8
+0048-cycle-d-s102 directed	pagerank: iterations	3	f33d0a14016144c8
+0048-cycle-d-s102 directed	pagerank: pagerank	0	8ab3121f1f74aa17
+0048-cycle-d-s102 directed	pagerank: pagerank	1	8ab3121f1f74aa17
+0048-cycle-d-s102 directed	pagerank: pagerank	2	a9513d53134e6d97
+0048-cycle-d-s102 directed	pagerank: pagerank	3	a9513d53134e6d97
+0048-cycle-d-s102 directed	triangles use_direction: clustering	0	2ada83c1819a5372
+0072-grid-d-s1004	bfs: distance	0	bc7847b9bf269950
+0072-grid-d-s1004	bfs: distance	1	bc7847b9bf269950
+0072-grid-d-s1004	bfs: distance	2	bc7847b9bf269950
+0072-grid-d-s1004	bfs: distance valid	0	9e47f644bc214a5e
+0072-grid-d-s1004	bfs: distance valid	1	9e47f644bc214a5e
+0072-grid-d-s1004	bfs: distance valid	2	9e47f644bc214a5e
+0072-grid-d-s1004	bfs: hops	0	71e0a99173564931
+0072-grid-d-s1004	bfs: hops	1	71e0a99173564931
+0072-grid-d-s1004	bfs: hops	2	71e0a99173564931
+0072-grid-d-s1004	bfs: parent	0	323af3b582a61465
+0072-grid-d-s1004	bfs: parent	1	323af3b582a61465
+0072-grid-d-s1004	bfs: parent	2	323af3b582a61465
+0072-grid-d-s1004	bfs: parent valid	0	155e0c74d6aa3699
+0072-grid-d-s1004	bfs: parent valid	1	155e0c74d6aa3699
+0072-grid-d-s1004	bfs: parent valid	2	155e0c74d6aa3699
+0072-grid-d-s1004	bfs: reached	0	1a0d12016999e476
+0072-grid-d-s1004	bfs: reached	1	1a0d12016999e476
+0072-grid-d-s1004	bfs: reached	2	1a0d12016999e476
+0072-grid-d-s1004	communities: communities	0	783b517cbdee46b7
+0072-grid-d-s1004	communities: communities	1	783b517cbdee46b7
+0072-grid-d-s1004	communities: communities	2	740d761252119f86
+0072-grid-d-s1004	communities: communities	3	740d761252119f86
+0072-grid-d-s1004	communities: community	0	4f4e97ead55ac93a
+0072-grid-d-s1004	communities: community	1	4f4e97ead55ac93a
+0072-grid-d-s1004	communities: community	2	7db094227640a4d9
+0072-grid-d-s1004	communities: community	3	7db094227640a4d9
+0072-grid-d-s1004	communities: iterations	0	1a0d12016999e476
+0072-grid-d-s1004	communities: iterations	1	1a0d12016999e476
+0072-grid-d-s1004	communities: iterations	2	1a0d12016999e476
+0072-grid-d-s1004	communities: iterations	3	1a0d12016999e476
+0072-grid-d-s1004	communities: levels	0	ea21c7b3c885cf2f
+0072-grid-d-s1004	communities: levels	1	ea21c7b3c885cf2f
+0072-grid-d-s1004	communities: levels	2	1a0d12016999e476
+0072-grid-d-s1004	communities: levels	3	1a0d12016999e476
+0072-grid-d-s1004	communities: modularity	0	875eaaa3295b04a8
+0072-grid-d-s1004	communities: modularity	1	875eaaa3295b04a8
+0072-grid-d-s1004	communities: modularity	2	20105a871727140f
+0072-grid-d-s1004	communities: modularity	3	20105a871727140f
+0072-grid-d-s1004	communities: sweeps	0	e3d5003ead1a9363
+0072-grid-d-s1004	communities: sweeps	1	e3d5003ead1a9363
+0072-grid-d-s1004	communities: sweeps	2	1a0d12016999e476
+0072-grid-d-s1004	communities: sweeps	3	1a0d12016999e476
+0072-grid-d-s1004	components: component	0	c763868c628068a9
+0072-grid-d-s1004	components: components	0	b7890e7019b8e244
+0072-grid-d-s1004	components: largest	0	cb0a92dc13101659
+0072-grid-d-s1004	degrees: degree	0	86011440771f28a7
+0072-grid-d-s1004	kcore: core	0	71c36517d85e283a
+0072-grid-d-s1004	kcore: largest_core	0	ea21c7b3c885cf2f
+0072-grid-d-s1004	pagerank: converged	0	ec2bd03bf86b935f
+0072-grid-d-s1004	pagerank: converged	1	ec2bd03bf86b935f
+0072-grid-d-s1004	pagerank: converged	2	ec2bd03bf86b935f
+0072-grid-d-s1004	pagerank: converged	3	ec2bd03bf86b935f
+0072-grid-d-s1004	pagerank: iterations	0	f33d0a14016144c8
+0072-grid-d-s1004	pagerank: iterations	1	f33d0a14016144c8
+0072-grid-d-s1004	pagerank: iterations	2	f33d0a14016144c8
+0072-grid-d-s1004	pagerank: iterations	3	f33d0a14016144c8
+0072-grid-d-s1004	pagerank: pagerank	0	c2eddd1136d17a66
+0072-grid-d-s1004	pagerank: pagerank	1	c2eddd1136d17a66
+0072-grid-d-s1004	pagerank: pagerank	2	fee2ee254f932251
+0072-grid-d-s1004	pagerank: pagerank	3	fee2ee254f932251
 0072-grid-d-s1004	sssp	0	f74be081cd73c1ad
+0072-grid-d-s1004	triangles: clustering	0	628b73b1c26e2c17
+0072-grid-d-s1004	triangles: transitivity	0	71e0a99173564931
+0072-grid-d-s1004	triangles: triangles	0	628b73b1c26e2c17
+0072-grid-d-s1004	triangles: triangles_total	0	71e0a99173564931
 0072-grid-d-s1004	weighted eigenvector	0	6ce26d11900beca9
 0072-grid-d-s1004	weighted pagerank	0	c2eddd1136d17a66
-0096-star-d-s1028	community	0	3b1cf0c362fced3d
-0096-star-d-s1028	community	1	3b1cf0c362fced3d
-0096-star-d-s1028	community	2	1668a1723c08cb3e
-0096-star-d-s1028	community	3	1668a1723c08cb3e
-0096-star-d-s1028	component	0	3b1cf0c362fced3d
-0096-star-d-s1028	core	0	2091ef104b6e850d
-0096-star-d-s1028	degree	0	7d5e2d1fb7a6d5db
-0096-star-d-s1028	distance	0	7265b93c83e8290f
-0096-star-d-s1028	distance	1	7265b93c83e8290f
-0096-star-d-s1028	distance	2	7265b93c83e8290f
-0096-star-d-s1028	pagerank	0	78a789f2eb3900e2
-0096-star-d-s1028	pagerank	1	78a789f2eb3900e2
-0096-star-d-s1028	pagerank	2	0becd703e0919f4d
-0096-star-d-s1028	pagerank	3	0becd703e0919f4d
-0096-star-d-s1028	parent	0	4a8eba04ea7be185
-0096-star-d-s1028	parent	1	4a8eba04ea7be185
-0096-star-d-s1028	parent	2	4a8eba04ea7be185
+0072-grid-d-s1004 directed	bfs: distance	0	bc7847b9bf269950
+0072-grid-d-s1004 directed	bfs: distance	1	bc7847b9bf269950
+0072-grid-d-s1004 directed	bfs: distance valid	0	9e47f644bc214a5e
+0072-grid-d-s1004 directed	bfs: distance valid	1	9e47f644bc214a5e
+0072-grid-d-s1004 directed	bfs: hops	0	71e0a99173564931
+0072-grid-d-s1004 directed	bfs: hops	1	71e0a99173564931
+0072-grid-d-s1004 directed	bfs: parent	0	323af3b582a61465
+0072-grid-d-s1004 directed	bfs: parent	1	323af3b582a61465
+0072-grid-d-s1004 directed	bfs: parent valid	0	155e0c74d6aa3699
+0072-grid-d-s1004 directed	bfs: parent valid	1	155e0c74d6aa3699
+0072-grid-d-s1004 directed	bfs: reached	0	1a0d12016999e476
+0072-grid-d-s1004 directed	bfs: reached	1	1a0d12016999e476
+0072-grid-d-s1004 directed	components strong: component	0	4748ca21c766adac
+0072-grid-d-s1004 directed	components strong: components	0	659594faeee82e1d
+0072-grid-d-s1004 directed	components strong: largest	0	783b517cbdee46b7
+0072-grid-d-s1004 directed	components: component	0	c763868c628068a9
+0072-grid-d-s1004 directed	components: components	0	b7890e7019b8e244
+0072-grid-d-s1004 directed	components: largest	0	cb0a92dc13101659
+0072-grid-d-s1004 directed	degrees: in_degree	0	82de81646ca08638
+0072-grid-d-s1004 directed	degrees: out_degree	0	d63ccb44fa5a4c88
+0072-grid-d-s1004 directed	pagerank: converged	0	ec2bd03bf86b935f
+0072-grid-d-s1004 directed	pagerank: converged	1	ec2bd03bf86b935f
+0072-grid-d-s1004 directed	pagerank: converged	2	ec2bd03bf86b935f
+0072-grid-d-s1004 directed	pagerank: converged	3	ec2bd03bf86b935f
+0072-grid-d-s1004 directed	pagerank: iterations	0	f33d0a14016144c8
+0072-grid-d-s1004 directed	pagerank: iterations	1	f33d0a14016144c8
+0072-grid-d-s1004 directed	pagerank: iterations	2	f33d0a14016144c8
+0072-grid-d-s1004 directed	pagerank: iterations	3	f33d0a14016144c8
+0072-grid-d-s1004 directed	pagerank: pagerank	0	58eb3d2f6eb2dfc5
+0072-grid-d-s1004 directed	pagerank: pagerank	1	58eb3d2f6eb2dfc5
+0072-grid-d-s1004 directed	pagerank: pagerank	2	39bcb9cc900efca2
+0072-grid-d-s1004 directed	pagerank: pagerank	3	39bcb9cc900efca2
+0072-grid-d-s1004 directed	triangles use_direction: clustering	0	628b73b1c26e2c17
+0096-star-d-s1028	bfs: distance	0	7265b93c83e8290f
+0096-star-d-s1028	bfs: distance	1	7265b93c83e8290f
+0096-star-d-s1028	bfs: distance	2	7265b93c83e8290f
+0096-star-d-s1028	bfs: distance valid	0	2091ef104b6e850d
+0096-star-d-s1028	bfs: distance valid	1	2091ef104b6e850d
+0096-star-d-s1028	bfs: distance valid	2	2091ef104b6e850d
+0096-star-d-s1028	bfs: hops	0	ea21c7b3c885cf2f
+0096-star-d-s1028	bfs: hops	1	ea21c7b3c885cf2f
+0096-star-d-s1028	bfs: hops	2	ea21c7b3c885cf2f
+0096-star-d-s1028	bfs: parent	0	4a8eba04ea7be185
+0096-star-d-s1028	bfs: parent	1	4a8eba04ea7be185
+0096-star-d-s1028	bfs: parent	2	4a8eba04ea7be185
+0096-star-d-s1028	bfs: parent valid	0	f82681ced65f5a9d
+0096-star-d-s1028	bfs: parent valid	1	f82681ced65f5a9d
+0096-star-d-s1028	bfs: parent valid	2	f82681ced65f5a9d
+0096-star-d-s1028	bfs: reached	0	e3d5003ead1a9363
+0096-star-d-s1028	bfs: reached	1	e3d5003ead1a9363
+0096-star-d-s1028	bfs: reached	2	e3d5003ead1a9363
+0096-star-d-s1028	communities: communities	0	7670a5a683b51199
+0096-star-d-s1028	communities: communities	1	7670a5a683b51199
+0096-star-d-s1028	communities: communities	2	6f3287cd13d7e1d7
+0096-star-d-s1028	communities: communities	3	6f3287cd13d7e1d7
+0096-star-d-s1028	communities: community	0	3b1cf0c362fced3d
+0096-star-d-s1028	communities: community	1	3b1cf0c362fced3d
+0096-star-d-s1028	communities: community	2	1668a1723c08cb3e
+0096-star-d-s1028	communities: community	3	1668a1723c08cb3e
+0096-star-d-s1028	communities: iterations	0	1a0d12016999e476
+0096-star-d-s1028	communities: iterations	1	1a0d12016999e476
+0096-star-d-s1028	communities: iterations	2	1a0d12016999e476
+0096-star-d-s1028	communities: iterations	3	1a0d12016999e476
+0096-star-d-s1028	communities: levels	0	1a0d12016999e476
+0096-star-d-s1028	communities: levels	1	1a0d12016999e476
+0096-star-d-s1028	communities: levels	2	1a0d12016999e476
+0096-star-d-s1028	communities: levels	3	1a0d12016999e476
+0096-star-d-s1028	communities: modularity	0	71e0a99173564931
+0096-star-d-s1028	communities: modularity	1	71e0a99173564931
+0096-star-d-s1028	communities: modularity	2	6da9fc48b66fd6e8
+0096-star-d-s1028	communities: modularity	3	6da9fc48b66fd6e8
+0096-star-d-s1028	communities: sweeps	0	e3d5003ead1a9363
+0096-star-d-s1028	communities: sweeps	1	e3d5003ead1a9363
+0096-star-d-s1028	communities: sweeps	2	1a0d12016999e476
+0096-star-d-s1028	communities: sweeps	3	1a0d12016999e476
+0096-star-d-s1028	components: component	0	3b1cf0c362fced3d
+0096-star-d-s1028	components: components	0	7670a5a683b51199
+0096-star-d-s1028	components: largest	0	e3d5003ead1a9363
+0096-star-d-s1028	degrees: degree	0	7d5e2d1fb7a6d5db
+0096-star-d-s1028	kcore: core	0	2091ef104b6e850d
+0096-star-d-s1028	kcore: largest_core	0	1a0d12016999e476
+0096-star-d-s1028	pagerank: converged	0	ec2bd03bf86b935f
+0096-star-d-s1028	pagerank: converged	1	ec2bd03bf86b935f
+0096-star-d-s1028	pagerank: converged	2	ec2bd03bf86b935f
+0096-star-d-s1028	pagerank: converged	3	ec2bd03bf86b935f
+0096-star-d-s1028	pagerank: iterations	0	f33d0a14016144c8
+0096-star-d-s1028	pagerank: iterations	1	f33d0a14016144c8
+0096-star-d-s1028	pagerank: iterations	2	f33d0a14016144c8
+0096-star-d-s1028	pagerank: iterations	3	f33d0a14016144c8
+0096-star-d-s1028	pagerank: pagerank	0	78a789f2eb3900e2
+0096-star-d-s1028	pagerank: pagerank	1	78a789f2eb3900e2
+0096-star-d-s1028	pagerank: pagerank	2	0becd703e0919f4d
+0096-star-d-s1028	pagerank: pagerank	3	0becd703e0919f4d
 0096-star-d-s1028	sssp	0	4e07587c49bd6924
+0096-star-d-s1028	triangles: clustering	0	16f7d7f185c19702
+0096-star-d-s1028	triangles: transitivity	0	71e0a99173564931
+0096-star-d-s1028	triangles: triangles	0	16f7d7f185c19702
+0096-star-d-s1028	triangles: triangles_total	0	71e0a99173564931
 0096-star-d-s1028	weighted eigenvector	0	f8d336abb7f37fe8
 0096-star-d-s1028	weighted pagerank	0	78a789f2eb3900e2
-0120-gnp-d-s1052	community	0	49f895465100ae0f
-0120-gnp-d-s1052	community	1	49f895465100ae0f
-0120-gnp-d-s1052	community	2	f075eeed4d0c7528
-0120-gnp-d-s1052	community	3	f075eeed4d0c7528
-0120-gnp-d-s1052	component	0	3de3066b89c248c1
-0120-gnp-d-s1052	core	0	073200c8c5206095
-0120-gnp-d-s1052	degree	0	5124b0d6cb8eeb41
-0120-gnp-d-s1052	distance	0	de2c8f729d31fa56
-0120-gnp-d-s1052	distance	1	de2c8f729d31fa56
-0120-gnp-d-s1052	distance	2	de2c8f729d31fa56
-0120-gnp-d-s1052	pagerank	0	82b11049516e5df5
-0120-gnp-d-s1052	pagerank	1	82b11049516e5df5
-0120-gnp-d-s1052	pagerank	2	ec4d62fd2fe90675
-0120-gnp-d-s1052	pagerank	3	ec4d62fd2fe90675
-0120-gnp-d-s1052	parent	0	a4f5a3ebd6ceaf03
-0120-gnp-d-s1052	parent	1	a4f5a3ebd6ceaf03
-0120-gnp-d-s1052	parent	2	a4f5a3ebd6ceaf03
+0096-star-d-s1028 directed	bfs: distance	0	1f024a613b2e17c6
+0096-star-d-s1028 directed	bfs: distance	1	c0abff58f15f6fd4
+0096-star-d-s1028 directed	bfs: distance valid	0	66cf508d8e95d687
+0096-star-d-s1028 directed	bfs: distance valid	1	486c9da13dc7cb58
+0096-star-d-s1028 directed	bfs: hops	0	71e0a99173564931
+0096-star-d-s1028 directed	bfs: hops	1	1a0d12016999e476
+0096-star-d-s1028 directed	bfs: parent	0	5ad2dcd7b04b832c
+0096-star-d-s1028 directed	bfs: parent	1	fb11889cc54c2685
+0096-star-d-s1028 directed	bfs: parent valid	0	d1a671ca8e59e06f
+0096-star-d-s1028 directed	bfs: parent valid	1	c9e59e398670abae
+0096-star-d-s1028 directed	bfs: reached	0	1a0d12016999e476
+0096-star-d-s1028 directed	bfs: reached	1	ea21c7b3c885cf2f
+0096-star-d-s1028 directed	components strong: component	0	1668a1723c08cb3e
+0096-star-d-s1028 directed	components strong: components	0	6f3287cd13d7e1d7
+0096-star-d-s1028 directed	components strong: largest	0	1a0d12016999e476
+0096-star-d-s1028 directed	components: component	0	3b1cf0c362fced3d
+0096-star-d-s1028 directed	components: components	0	7670a5a683b51199
+0096-star-d-s1028 directed	components: largest	0	e3d5003ead1a9363
+0096-star-d-s1028 directed	degrees: in_degree	0	e697f7f83be925a6
+0096-star-d-s1028 directed	degrees: out_degree	0	c27e239f5eb4d36f
+0096-star-d-s1028 directed	pagerank: converged	0	ec2bd03bf86b935f
+0096-star-d-s1028 directed	pagerank: converged	1	ec2bd03bf86b935f
+0096-star-d-s1028 directed	pagerank: converged	2	ec2bd03bf86b935f
+0096-star-d-s1028 directed	pagerank: converged	3	ec2bd03bf86b935f
+0096-star-d-s1028 directed	pagerank: iterations	0	f33d0a14016144c8
+0096-star-d-s1028 directed	pagerank: iterations	1	f33d0a14016144c8
+0096-star-d-s1028 directed	pagerank: iterations	2	f33d0a14016144c8
+0096-star-d-s1028 directed	pagerank: iterations	3	f33d0a14016144c8
+0096-star-d-s1028 directed	pagerank: pagerank	0	0f5f5a72e6d61170
+0096-star-d-s1028 directed	pagerank: pagerank	1	0f5f5a72e6d61170
+0096-star-d-s1028 directed	pagerank: pagerank	2	be1b9ef7dcfdb090
+0096-star-d-s1028 directed	pagerank: pagerank	3	be1b9ef7dcfdb090
+0096-star-d-s1028 directed	triangles use_direction: clustering	0	16f7d7f185c19702
+0120-gnp-d-s1052	bfs: distance	0	de2c8f729d31fa56
+0120-gnp-d-s1052	bfs: distance	1	de2c8f729d31fa56
+0120-gnp-d-s1052	bfs: distance	2	de2c8f729d31fa56
+0120-gnp-d-s1052	bfs: distance valid	0	0912d4670e45aa5e
+0120-gnp-d-s1052	bfs: distance valid	1	0912d4670e45aa5e
+0120-gnp-d-s1052	bfs: distance valid	2	0912d4670e45aa5e
+0120-gnp-d-s1052	bfs: hops	0	ea21c7b3c885cf2f
+0120-gnp-d-s1052	bfs: hops	1	ea21c7b3c885cf2f
+0120-gnp-d-s1052	bfs: hops	2	ea21c7b3c885cf2f
+0120-gnp-d-s1052	bfs: parent	0	a4f5a3ebd6ceaf03
+0120-gnp-d-s1052	bfs: parent	1	a4f5a3ebd6ceaf03
+0120-gnp-d-s1052	bfs: parent	2	a4f5a3ebd6ceaf03
+0120-gnp-d-s1052	bfs: parent valid	0	6257c40e214faaf9
+0120-gnp-d-s1052	bfs: parent valid	1	6257c40e214faaf9
+0120-gnp-d-s1052	bfs: parent valid	2	6257c40e214faaf9
+0120-gnp-d-s1052	bfs: reached	0	833e85254d72ee34
+0120-gnp-d-s1052	bfs: reached	1	833e85254d72ee34
+0120-gnp-d-s1052	bfs: reached	2	833e85254d72ee34
+0120-gnp-d-s1052	communities: communities	0	ea21c7b3c885cf2f
+0120-gnp-d-s1052	communities: communities	1	ea21c7b3c885cf2f
+0120-gnp-d-s1052	communities: communities	2	833e85254d72ee34
+0120-gnp-d-s1052	communities: communities	3	833e85254d72ee34
+0120-gnp-d-s1052	communities: community	0	49f895465100ae0f
+0120-gnp-d-s1052	communities: community	1	49f895465100ae0f
+0120-gnp-d-s1052	communities: community	2	f075eeed4d0c7528
+0120-gnp-d-s1052	communities: community	3	f075eeed4d0c7528
+0120-gnp-d-s1052	communities: iterations	0	1a0d12016999e476
+0120-gnp-d-s1052	communities: iterations	1	1a0d12016999e476
+0120-gnp-d-s1052	communities: iterations	2	1a0d12016999e476
+0120-gnp-d-s1052	communities: iterations	3	1a0d12016999e476
+0120-gnp-d-s1052	communities: levels	0	ea21c7b3c885cf2f
+0120-gnp-d-s1052	communities: levels	1	ea21c7b3c885cf2f
+0120-gnp-d-s1052	communities: levels	2	1a0d12016999e476
+0120-gnp-d-s1052	communities: levels	3	1a0d12016999e476
+0120-gnp-d-s1052	communities: modularity	0	1c219da9502ab017
+0120-gnp-d-s1052	communities: modularity	1	1c219da9502ab017
+0120-gnp-d-s1052	communities: modularity	2	c5916e092e587cf0
+0120-gnp-d-s1052	communities: modularity	3	c5916e092e587cf0
+0120-gnp-d-s1052	communities: sweeps	0	e3d5003ead1a9363
+0120-gnp-d-s1052	communities: sweeps	1	e3d5003ead1a9363
+0120-gnp-d-s1052	communities: sweeps	2	1a0d12016999e476
+0120-gnp-d-s1052	communities: sweeps	3	1a0d12016999e476
+0120-gnp-d-s1052	components: component	0	3de3066b89c248c1
+0120-gnp-d-s1052	components: components	0	1a0d12016999e476
+0120-gnp-d-s1052	components: largest	0	833e85254d72ee34
+0120-gnp-d-s1052	degrees: degree	0	5124b0d6cb8eeb41
+0120-gnp-d-s1052	kcore: core	0	073200c8c5206095
+0120-gnp-d-s1052	kcore: largest_core	0	600e8b92b2eb4d84
+0120-gnp-d-s1052	pagerank: converged	0	ec2bd03bf86b935f
+0120-gnp-d-s1052	pagerank: converged	1	ec2bd03bf86b935f
+0120-gnp-d-s1052	pagerank: converged	2	ec2bd03bf86b935f
+0120-gnp-d-s1052	pagerank: converged	3	ec2bd03bf86b935f
+0120-gnp-d-s1052	pagerank: iterations	0	f33d0a14016144c8
+0120-gnp-d-s1052	pagerank: iterations	1	f33d0a14016144c8
+0120-gnp-d-s1052	pagerank: iterations	2	f33d0a14016144c8
+0120-gnp-d-s1052	pagerank: iterations	3	f33d0a14016144c8
+0120-gnp-d-s1052	pagerank: pagerank	0	82b11049516e5df5
+0120-gnp-d-s1052	pagerank: pagerank	1	82b11049516e5df5
+0120-gnp-d-s1052	pagerank: pagerank	2	ec4d62fd2fe90675
+0120-gnp-d-s1052	pagerank: pagerank	3	ec4d62fd2fe90675
 0120-gnp-d-s1052	sssp	0	3a87a439c39ded95
+0120-gnp-d-s1052	triangles: clustering	0	491e1415657cf054
+0120-gnp-d-s1052	triangles: transitivity	0	fe49f12d847f8ea0
+0120-gnp-d-s1052	triangles: triangles	0	db1b564c704dd663
+0120-gnp-d-s1052	triangles: triangles_total	0	a54c4925ccfb6338
 0120-gnp-d-s1052	weighted eigenvector	0	5d95d5aa42414a16
 0120-gnp-d-s1052	weighted pagerank	0	82b11049516e5df5
-0144-union-d-s1076	community	0	8b2082990b52983b
-0144-union-d-s1076	community	1	8b2082990b52983b
-0144-union-d-s1076	community	2	e36ebe69761584d1
-0144-union-d-s1076	community	3	e36ebe69761584d1
-0144-union-d-s1076	component	0	f007ad3f896cc1d0
-0144-union-d-s1076	core	0	4269e5e3c90d7d85
-0144-union-d-s1076	degree	0	4269e5e3c90d7d85
-0144-union-d-s1076	distance	0	07afe0b7a0a0fb65
-0144-union-d-s1076	distance	1	07afe0b7a0a0fb65
-0144-union-d-s1076	distance	2	07afe0b7a0a0fb65
-0144-union-d-s1076	pagerank	0	9a328b7a3dbeed38
-0144-union-d-s1076	pagerank	1	9a328b7a3dbeed38
-0144-union-d-s1076	pagerank	2	1a7cf614be7844c4
-0144-union-d-s1076	pagerank	3	1a7cf614be7844c4
-0144-union-d-s1076	parent	0	18c37ed011ffefa0
-0144-union-d-s1076	parent	1	18c37ed011ffefa0
-0144-union-d-s1076	parent	2	18c37ed011ffefa0
+0120-gnp-d-s1052 directed	bfs: distance	0	098685276bd34fb9
+0120-gnp-d-s1052 directed	bfs: distance	1	25413d628fb4e823
+0120-gnp-d-s1052 directed	bfs: distance valid	0	0912d4670e45aa5e
+0120-gnp-d-s1052 directed	bfs: distance valid	1	0912d4670e45aa5e
+0120-gnp-d-s1052 directed	bfs: hops	0	e3d5003ead1a9363
+0120-gnp-d-s1052 directed	bfs: hops	1	ea21c7b3c885cf2f
+0120-gnp-d-s1052 directed	bfs: parent	0	a4d14dcf700da2cc
+0120-gnp-d-s1052 directed	bfs: parent	1	4a7dba58334c946d
+0120-gnp-d-s1052 directed	bfs: parent valid	0	6257c40e214faaf9
+0120-gnp-d-s1052 directed	bfs: parent valid	1	6257c40e214faaf9
+0120-gnp-d-s1052 directed	bfs: reached	0	833e85254d72ee34
+0120-gnp-d-s1052 directed	bfs: reached	1	833e85254d72ee34
+0120-gnp-d-s1052 directed	components strong: component	0	3de3066b89c248c1
+0120-gnp-d-s1052 directed	components strong: components	0	1a0d12016999e476
+0120-gnp-d-s1052 directed	components strong: largest	0	833e85254d72ee34
+0120-gnp-d-s1052 directed	components: component	0	3de3066b89c248c1
+0120-gnp-d-s1052 directed	components: components	0	1a0d12016999e476
+0120-gnp-d-s1052 directed	components: largest	0	833e85254d72ee34
+0120-gnp-d-s1052 directed	degrees: in_degree	0	df2fb6f91df2c257
+0120-gnp-d-s1052 directed	degrees: out_degree	0	dc072c9fdf7466e9
+0120-gnp-d-s1052 directed	pagerank: converged	0	ec2bd03bf86b935f
+0120-gnp-d-s1052 directed	pagerank: converged	1	ec2bd03bf86b935f
+0120-gnp-d-s1052 directed	pagerank: converged	2	ec2bd03bf86b935f
+0120-gnp-d-s1052 directed	pagerank: converged	3	ec2bd03bf86b935f
+0120-gnp-d-s1052 directed	pagerank: iterations	0	f33d0a14016144c8
+0120-gnp-d-s1052 directed	pagerank: iterations	1	f33d0a14016144c8
+0120-gnp-d-s1052 directed	pagerank: iterations	2	f33d0a14016144c8
+0120-gnp-d-s1052 directed	pagerank: iterations	3	f33d0a14016144c8
+0120-gnp-d-s1052 directed	pagerank: pagerank	0	f79525359f8b4cd2
+0120-gnp-d-s1052 directed	pagerank: pagerank	1	f79525359f8b4cd2
+0120-gnp-d-s1052 directed	pagerank: pagerank	2	15ec38bdb3ad91f9
+0120-gnp-d-s1052 directed	pagerank: pagerank	3	15ec38bdb3ad91f9
+0120-gnp-d-s1052 directed	triangles use_direction: clustering	0	077627b17ded1f88
+0144-union-d-s1076	bfs: distance	0	07afe0b7a0a0fb65
+0144-union-d-s1076	bfs: distance	1	07afe0b7a0a0fb65
+0144-union-d-s1076	bfs: distance	2	07afe0b7a0a0fb65
+0144-union-d-s1076	bfs: distance valid	0	9848f4c12b7992b9
+0144-union-d-s1076	bfs: distance valid	1	9848f4c12b7992b9
+0144-union-d-s1076	bfs: distance valid	2	9848f4c12b7992b9
+0144-union-d-s1076	bfs: hops	0	846333980f613b6b
+0144-union-d-s1076	bfs: hops	1	846333980f613b6b
+0144-union-d-s1076	bfs: hops	2	846333980f613b6b
+0144-union-d-s1076	bfs: parent	0	18c37ed011ffefa0
+0144-union-d-s1076	bfs: parent	1	18c37ed011ffefa0
+0144-union-d-s1076	bfs: parent	2	18c37ed011ffefa0
+0144-union-d-s1076	bfs: parent valid	0	4e1d8c2c7b9713de
+0144-union-d-s1076	bfs: parent valid	1	4e1d8c2c7b9713de
+0144-union-d-s1076	bfs: parent valid	2	4e1d8c2c7b9713de
+0144-union-d-s1076	bfs: reached	0	b8955078e2c8ea36
+0144-union-d-s1076	bfs: reached	1	b8955078e2c8ea36
+0144-union-d-s1076	bfs: reached	2	b8955078e2c8ea36
+0144-union-d-s1076	communities: communities	0	e3d5003ead1a9363
+0144-union-d-s1076	communities: communities	1	e3d5003ead1a9363
+0144-union-d-s1076	communities: communities	2	202eae6faa0abe43
+0144-union-d-s1076	communities: communities	3	202eae6faa0abe43
+0144-union-d-s1076	communities: community	0	8b2082990b52983b
+0144-union-d-s1076	communities: community	1	8b2082990b52983b
+0144-union-d-s1076	communities: community	2	e36ebe69761584d1
+0144-union-d-s1076	communities: community	3	e36ebe69761584d1
+0144-union-d-s1076	communities: iterations	0	1a0d12016999e476
+0144-union-d-s1076	communities: iterations	1	1a0d12016999e476
+0144-union-d-s1076	communities: iterations	2	1a0d12016999e476
+0144-union-d-s1076	communities: iterations	3	1a0d12016999e476
+0144-union-d-s1076	communities: levels	0	846333980f613b6b
+0144-union-d-s1076	communities: levels	1	846333980f613b6b
+0144-union-d-s1076	communities: levels	2	1a0d12016999e476
+0144-union-d-s1076	communities: levels	3	1a0d12016999e476
+0144-union-d-s1076	communities: modularity	0	2c508b367c6ceb9f
+0144-union-d-s1076	communities: modularity	1	2c508b367c6ceb9f
+0144-union-d-s1076	communities: modularity	2	b1763fbbbbecf49f
+0144-union-d-s1076	communities: modularity	3	b1763fbbbbecf49f
+0144-union-d-s1076	communities: sweeps	0	ea21c7b3c885cf2f
+0144-union-d-s1076	communities: sweeps	1	ea21c7b3c885cf2f
+0144-union-d-s1076	communities: sweeps	2	1a0d12016999e476
+0144-union-d-s1076	communities: sweeps	3	1a0d12016999e476
+0144-union-d-s1076	components: component	0	f007ad3f896cc1d0
+0144-union-d-s1076	components: components	0	e3d5003ead1a9363
+0144-union-d-s1076	components: largest	0	b8955078e2c8ea36
+0144-union-d-s1076	degrees: degree	0	4269e5e3c90d7d85
+0144-union-d-s1076	kcore: core	0	4269e5e3c90d7d85
+0144-union-d-s1076	kcore: largest_core	0	e3d5003ead1a9363
+0144-union-d-s1076	pagerank: converged	0	ec2bd03bf86b935f
+0144-union-d-s1076	pagerank: converged	1	ec2bd03bf86b935f
+0144-union-d-s1076	pagerank: converged	2	ec2bd03bf86b935f
+0144-union-d-s1076	pagerank: converged	3	ec2bd03bf86b935f
+0144-union-d-s1076	pagerank: iterations	0	f33d0a14016144c8
+0144-union-d-s1076	pagerank: iterations	1	f33d0a14016144c8
+0144-union-d-s1076	pagerank: iterations	2	f33d0a14016144c8
+0144-union-d-s1076	pagerank: iterations	3	f33d0a14016144c8
+0144-union-d-s1076	pagerank: pagerank	0	9a328b7a3dbeed38
+0144-union-d-s1076	pagerank: pagerank	1	9a328b7a3dbeed38
+0144-union-d-s1076	pagerank: pagerank	2	1a7cf614be7844c4
+0144-union-d-s1076	pagerank: pagerank	3	1a7cf614be7844c4
 0144-union-d-s1076	sssp	0	75cc241af5b3c519
+0144-union-d-s1076	triangles: clustering	0	4d68d1a95a845c20
+0144-union-d-s1076	triangles: transitivity	0	627deec1924021ac
+0144-union-d-s1076	triangles: triangles	0	86ab4924870782f2
+0144-union-d-s1076	triangles: triangles_total	0	7670a5a683b51199
 0144-union-d-s1076	weighted eigenvector	0	a911d37a69c17f7e
 0144-union-d-s1076	weighted pagerank	0	9a328b7a3dbeed38
-0168-power_law-u-s1100	community	0	5b9360028ae7ae6d
-0168-power_law-u-s1100	community	1	5b9360028ae7ae6d
-0168-power_law-u-s1100	community	2	5408f3254c23f36e
-0168-power_law-u-s1100	community	3	5408f3254c23f36e
-0168-power_law-u-s1100	component	0	9527b73ea0e81645
-0168-power_law-u-s1100	core	0	4452d6b0ae38eb1d
-0168-power_law-u-s1100	degree	0	416c33d16d9ea1a6
-0168-power_law-u-s1100	distance	0	198955c905500cc1
-0168-power_law-u-s1100	distance	1	198955c905500cc1
-0168-power_law-u-s1100	distance	2	198955c905500cc1
-0168-power_law-u-s1100	pagerank	0	e9942d155ac8305f
-0168-power_law-u-s1100	pagerank	1	e9942d155ac8305f
-0168-power_law-u-s1100	pagerank	2	cd76269bd6125bd9
-0168-power_law-u-s1100	pagerank	3	cd76269bd6125bd9
-0168-power_law-u-s1100	parent	0	07fef7a1629edd83
-0168-power_law-u-s1100	parent	1	07fef7a1629edd83
-0168-power_law-u-s1100	parent	2	07fef7a1629edd83
+0144-union-d-s1076 directed	bfs: distance	0	dfc99ab9dc6eb4f9
+0144-union-d-s1076 directed	bfs: distance	1	7ef7f035879d1a6d
+0144-union-d-s1076 directed	bfs: distance valid	0	10f785c031000006
+0144-union-d-s1076 directed	bfs: distance valid	1	0e1d13c62d2e8bc3
+0144-union-d-s1076 directed	bfs: hops	0	846333980f613b6b
+0144-union-d-s1076 directed	bfs: hops	1	71e0a99173564931
+0144-union-d-s1076 directed	bfs: parent	0	93fb4fb09f0848e9
+0144-union-d-s1076 directed	bfs: parent	1	a90f27f0a6cad08c
+0144-union-d-s1076 directed	bfs: parent valid	0	ecfc96ce1470bf77
+0144-union-d-s1076 directed	bfs: parent valid	1	4d006976636a8696
+0144-union-d-s1076 directed	bfs: reached	0	6f3287cd13d7e1d7
+0144-union-d-s1076 directed	bfs: reached	1	1a0d12016999e476
+0144-union-d-s1076 directed	components strong: component	0	0b5d65349ee99995
+0144-union-d-s1076 directed	components strong: components	0	b7890e7019b8e244
+0144-union-d-s1076 directed	components strong: largest	0	846333980f613b6b
+0144-union-d-s1076 directed	components: component	0	f007ad3f896cc1d0
+0144-union-d-s1076 directed	components: components	0	e3d5003ead1a9363
+0144-union-d-s1076 directed	components: largest	0	b8955078e2c8ea36
+0144-union-d-s1076 directed	degrees: in_degree	0	e6fe659e2b5cfbc0
+0144-union-d-s1076 directed	degrees: out_degree	0	9ba0662e00621d2d
+0144-union-d-s1076 directed	pagerank: converged	0	ec2bd03bf86b935f
+0144-union-d-s1076 directed	pagerank: converged	1	ec2bd03bf86b935f
+0144-union-d-s1076 directed	pagerank: converged	2	ec2bd03bf86b935f
+0144-union-d-s1076 directed	pagerank: converged	3	ec2bd03bf86b935f
+0144-union-d-s1076 directed	pagerank: iterations	0	f33d0a14016144c8
+0144-union-d-s1076 directed	pagerank: iterations	1	f33d0a14016144c8
+0144-union-d-s1076 directed	pagerank: iterations	2	f33d0a14016144c8
+0144-union-d-s1076 directed	pagerank: iterations	3	f33d0a14016144c8
+0144-union-d-s1076 directed	pagerank: pagerank	0	405317036a0ee966
+0144-union-d-s1076 directed	pagerank: pagerank	1	405317036a0ee966
+0144-union-d-s1076 directed	pagerank: pagerank	2	10ff9498edf3b683
+0144-union-d-s1076 directed	pagerank: pagerank	3	10ff9498edf3b683
+0144-union-d-s1076 directed	triangles use_direction: clustering	0	1367e820211c902a
+0168-power_law-u-s1100	bfs: distance	0	198955c905500cc1
+0168-power_law-u-s1100	bfs: distance	1	198955c905500cc1
+0168-power_law-u-s1100	bfs: distance	2	198955c905500cc1
+0168-power_law-u-s1100	bfs: distance valid	0	688b8454c74367a5
+0168-power_law-u-s1100	bfs: distance valid	1	688b8454c74367a5
+0168-power_law-u-s1100	bfs: distance valid	2	688b8454c74367a5
+0168-power_law-u-s1100	bfs: hops	0	6f3287cd13d7e1d7
+0168-power_law-u-s1100	bfs: hops	1	6f3287cd13d7e1d7
+0168-power_law-u-s1100	bfs: hops	2	6f3287cd13d7e1d7
+0168-power_law-u-s1100	bfs: parent	0	07fef7a1629edd83
+0168-power_law-u-s1100	bfs: parent	1	07fef7a1629edd83
+0168-power_law-u-s1100	bfs: parent	2	07fef7a1629edd83
+0168-power_law-u-s1100	bfs: parent valid	0	f33a9ab3983578a1
+0168-power_law-u-s1100	bfs: parent valid	1	f33a9ab3983578a1
+0168-power_law-u-s1100	bfs: parent valid	2	f33a9ab3983578a1
+0168-power_law-u-s1100	bfs: reached	0	0b39ff9b68945be2
+0168-power_law-u-s1100	bfs: reached	1	0b39ff9b68945be2
+0168-power_law-u-s1100	bfs: reached	2	0b39ff9b68945be2
+0168-power_law-u-s1100	communities: communities	0	d1ac88954433030f
+0168-power_law-u-s1100	communities: communities	1	d1ac88954433030f
+0168-power_law-u-s1100	communities: communities	2	5b0ba1ccb6470f0f
+0168-power_law-u-s1100	communities: communities	3	5b0ba1ccb6470f0f
+0168-power_law-u-s1100	communities: community	0	5b9360028ae7ae6d
+0168-power_law-u-s1100	communities: community	1	5b9360028ae7ae6d
+0168-power_law-u-s1100	communities: community	2	5408f3254c23f36e
+0168-power_law-u-s1100	communities: community	3	5408f3254c23f36e
+0168-power_law-u-s1100	communities: iterations	0	1a0d12016999e476
+0168-power_law-u-s1100	communities: iterations	1	1a0d12016999e476
+0168-power_law-u-s1100	communities: iterations	2	1a0d12016999e476
+0168-power_law-u-s1100	communities: iterations	3	1a0d12016999e476
+0168-power_law-u-s1100	communities: levels	0	e3d5003ead1a9363
+0168-power_law-u-s1100	communities: levels	1	e3d5003ead1a9363
+0168-power_law-u-s1100	communities: levels	2	1a0d12016999e476
+0168-power_law-u-s1100	communities: levels	3	1a0d12016999e476
+0168-power_law-u-s1100	communities: modularity	0	72de18570f42a9b5
+0168-power_law-u-s1100	communities: modularity	1	72de18570f42a9b5
+0168-power_law-u-s1100	communities: modularity	2	5af0adbb24d4c5fb
+0168-power_law-u-s1100	communities: modularity	3	5af0adbb24d4c5fb
+0168-power_law-u-s1100	communities: sweeps	0	e3d5003ead1a9363
+0168-power_law-u-s1100	communities: sweeps	1	e3d5003ead1a9363
+0168-power_law-u-s1100	communities: sweeps	2	1a0d12016999e476
+0168-power_law-u-s1100	communities: sweeps	3	1a0d12016999e476
+0168-power_law-u-s1100	components: component	0	9527b73ea0e81645
+0168-power_law-u-s1100	components: components	0	44b8c8a3889b1eba
+0168-power_law-u-s1100	components: largest	0	0b39ff9b68945be2
+0168-power_law-u-s1100	degrees: degree	0	416c33d16d9ea1a6
+0168-power_law-u-s1100	kcore: core	0	4452d6b0ae38eb1d
+0168-power_law-u-s1100	kcore: largest_core	0	ea21c7b3c885cf2f
+0168-power_law-u-s1100	pagerank: converged	0	ec2bd03bf86b935f
+0168-power_law-u-s1100	pagerank: converged	1	ec2bd03bf86b935f
+0168-power_law-u-s1100	pagerank: converged	2	ec2bd03bf86b935f
+0168-power_law-u-s1100	pagerank: converged	3	ec2bd03bf86b935f
+0168-power_law-u-s1100	pagerank: iterations	0	f33d0a14016144c8
+0168-power_law-u-s1100	pagerank: iterations	1	f33d0a14016144c8
+0168-power_law-u-s1100	pagerank: iterations	2	f33d0a14016144c8
+0168-power_law-u-s1100	pagerank: iterations	3	f33d0a14016144c8
+0168-power_law-u-s1100	pagerank: pagerank	0	e9942d155ac8305f
+0168-power_law-u-s1100	pagerank: pagerank	1	e9942d155ac8305f
+0168-power_law-u-s1100	pagerank: pagerank	2	cd76269bd6125bd9
+0168-power_law-u-s1100	pagerank: pagerank	3	cd76269bd6125bd9
 0168-power_law-u-s1100	sssp	0	ed0965b8e73ae3b1
+0168-power_law-u-s1100	triangles: clustering	0	38d2ab03dda96506
+0168-power_law-u-s1100	triangles: transitivity	0	b2407502b9784581
+0168-power_law-u-s1100	triangles: triangles	0	765c487309e170f9
+0168-power_law-u-s1100	triangles: triangles_total	0	b7890e7019b8e244
 0168-power_law-u-s1100	weighted eigenvector	0	ec593cac87be5f38
 0168-power_law-u-s1100	weighted pagerank	0	e9942d155ac8305f
-0192-star-u-s1124	community	0	eebd50ede49ff864
-0192-star-u-s1124	community	1	eebd50ede49ff864
-0192-star-u-s1124	community	2	fc1ad1df34fb3a16
-0192-star-u-s1124	community	3	fc1ad1df34fb3a16
-0192-star-u-s1124	component	0	eebd50ede49ff864
-0192-star-u-s1124	core	0	8210a574a43a1833
-0192-star-u-s1124	degree	0	b9a22c3f8d1f8b71
-0192-star-u-s1124	distance	0	5eb2b268d570a6ae
-0192-star-u-s1124	distance	1	5eb2b268d570a6ae
-0192-star-u-s1124	distance	2	5eb2b268d570a6ae
-0192-star-u-s1124	pagerank	0	2b62afb6947c5e3b
-0192-star-u-s1124	pagerank	1	2b62afb6947c5e3b
-0192-star-u-s1124	pagerank	2	16c706a1873df1f9
-0192-star-u-s1124	pagerank	3	16c706a1873df1f9
-0192-star-u-s1124	parent	0	94501c3ce8618ff0
-0192-star-u-s1124	parent	1	94501c3ce8618ff0
-0192-star-u-s1124	parent	2	94501c3ce8618ff0
+0192-star-u-s1124	bfs: distance	0	5eb2b268d570a6ae
+0192-star-u-s1124	bfs: distance	1	5eb2b268d570a6ae
+0192-star-u-s1124	bfs: distance	2	5eb2b268d570a6ae
+0192-star-u-s1124	bfs: distance valid	0	8210a574a43a1833
+0192-star-u-s1124	bfs: distance valid	1	8210a574a43a1833
+0192-star-u-s1124	bfs: distance valid	2	8210a574a43a1833
+0192-star-u-s1124	bfs: hops	0	ea21c7b3c885cf2f
+0192-star-u-s1124	bfs: hops	1	ea21c7b3c885cf2f
+0192-star-u-s1124	bfs: hops	2	ea21c7b3c885cf2f
+0192-star-u-s1124	bfs: parent	0	94501c3ce8618ff0
+0192-star-u-s1124	bfs: parent	1	94501c3ce8618ff0
+0192-star-u-s1124	bfs: parent	2	94501c3ce8618ff0
+0192-star-u-s1124	bfs: parent valid	0	d1dfb58c535a1c99
+0192-star-u-s1124	bfs: parent valid	1	d1dfb58c535a1c99
+0192-star-u-s1124	bfs: parent valid	2	d1dfb58c535a1c99
+0192-star-u-s1124	bfs: reached	0	545e812826fcc661
+0192-star-u-s1124	bfs: reached	1	545e812826fcc661
+0192-star-u-s1124	bfs: reached	2	545e812826fcc661
+0192-star-u-s1124	communities: communities	0	1a0d12016999e476
+0192-star-u-s1124	communities: communities	1	1a0d12016999e476
+0192-star-u-s1124	communities: communities	2	545e812826fcc661
+0192-star-u-s1124	communities: communities	3	545e812826fcc661
+0192-star-u-s1124	communities: community	0	eebd50ede49ff864
+0192-star-u-s1124	communities: community	1	eebd50ede49ff864
+0192-star-u-s1124	communities: community	2	fc1ad1df34fb3a16
+0192-star-u-s1124	communities: community	3	fc1ad1df34fb3a16
+0192-star-u-s1124	communities: iterations	0	1a0d12016999e476
+0192-star-u-s1124	communities: iterations	1	1a0d12016999e476
+0192-star-u-s1124	communities: iterations	2	1a0d12016999e476
+0192-star-u-s1124	communities: iterations	3	1a0d12016999e476
+0192-star-u-s1124	communities: levels	0	ea21c7b3c885cf2f
+0192-star-u-s1124	communities: levels	1	ea21c7b3c885cf2f
+0192-star-u-s1124	communities: levels	2	1a0d12016999e476
+0192-star-u-s1124	communities: levels	3	1a0d12016999e476
+0192-star-u-s1124	communities: modularity	0	71e0a99173564931
+0192-star-u-s1124	communities: modularity	1	71e0a99173564931
+0192-star-u-s1124	communities: modularity	2	ac25464ff84fb0dc
+0192-star-u-s1124	communities: modularity	3	ac25464ff84fb0dc
+0192-star-u-s1124	communities: sweeps	0	ea21c7b3c885cf2f
+0192-star-u-s1124	communities: sweeps	1	ea21c7b3c885cf2f
+0192-star-u-s1124	communities: sweeps	2	1a0d12016999e476
+0192-star-u-s1124	communities: sweeps	3	1a0d12016999e476
+0192-star-u-s1124	components: component	0	eebd50ede49ff864
+0192-star-u-s1124	components: components	0	1a0d12016999e476
+0192-star-u-s1124	components: largest	0	545e812826fcc661
+0192-star-u-s1124	degrees: degree	0	b9a22c3f8d1f8b71
+0192-star-u-s1124	kcore: core	0	8210a574a43a1833
+0192-star-u-s1124	kcore: largest_core	0	1a0d12016999e476
+0192-star-u-s1124	pagerank: converged	0	ec2bd03bf86b935f
+0192-star-u-s1124	pagerank: converged	1	ec2bd03bf86b935f
+0192-star-u-s1124	pagerank: converged	2	ec2bd03bf86b935f
+0192-star-u-s1124	pagerank: converged	3	ec2bd03bf86b935f
+0192-star-u-s1124	pagerank: iterations	0	f33d0a14016144c8
+0192-star-u-s1124	pagerank: iterations	1	f33d0a14016144c8
+0192-star-u-s1124	pagerank: iterations	2	f33d0a14016144c8
+0192-star-u-s1124	pagerank: iterations	3	f33d0a14016144c8
+0192-star-u-s1124	pagerank: pagerank	0	2b62afb6947c5e3b
+0192-star-u-s1124	pagerank: pagerank	1	2b62afb6947c5e3b
+0192-star-u-s1124	pagerank: pagerank	2	16c706a1873df1f9
+0192-star-u-s1124	pagerank: pagerank	3	16c706a1873df1f9
 0192-star-u-s1124	sssp	0	a71c251f52f9316d
+0192-star-u-s1124	triangles: clustering	0	60225d54e5f177bf
+0192-star-u-s1124	triangles: transitivity	0	71e0a99173564931
+0192-star-u-s1124	triangles: triangles	0	60225d54e5f177bf
+0192-star-u-s1124	triangles: triangles_total	0	71e0a99173564931
 0192-star-u-s1124	weighted eigenvector	0	69be11c7551912b8
 0192-star-u-s1124	weighted pagerank	0	2b62afb6947c5e3b
-0216-grid-u-s1148	community	0	1d0f618410b32029
-0216-grid-u-s1148	community	1	1d0f618410b32029
-0216-grid-u-s1148	community	2	b19e0b04a3041395
-0216-grid-u-s1148	community	3	b19e0b04a3041395
-0216-grid-u-s1148	component	0	16f7d7f185c19702
-0216-grid-u-s1148	core	0	4f031965720cf6a2
-0216-grid-u-s1148	degree	0	2e87b9fb29aa5769
-0216-grid-u-s1148	distance	0	5e208b03270c20f1
-0216-grid-u-s1148	distance	1	5e208b03270c20f1
-0216-grid-u-s1148	distance	2	5e208b03270c20f1
-0216-grid-u-s1148	pagerank	0	38df04369bad3d61
-0216-grid-u-s1148	pagerank	1	38df04369bad3d61
-0216-grid-u-s1148	pagerank	2	cd925335e32aa23b
-0216-grid-u-s1148	pagerank	3	cd925335e32aa23b
-0216-grid-u-s1148	parent	0	4c07ebae64be86d4
-0216-grid-u-s1148	parent	1	4c07ebae64be86d4
-0216-grid-u-s1148	parent	2	4c07ebae64be86d4
+0216-grid-u-s1148	bfs: distance	0	5e208b03270c20f1
+0216-grid-u-s1148	bfs: distance	1	5e208b03270c20f1
+0216-grid-u-s1148	bfs: distance	2	5e208b03270c20f1
+0216-grid-u-s1148	bfs: distance valid	0	c3fa81ae39f0bc86
+0216-grid-u-s1148	bfs: distance valid	1	c3fa81ae39f0bc86
+0216-grid-u-s1148	bfs: distance valid	2	c3fa81ae39f0bc86
+0216-grid-u-s1148	bfs: hops	0	6f3287cd13d7e1d7
+0216-grid-u-s1148	bfs: hops	1	6f3287cd13d7e1d7
+0216-grid-u-s1148	bfs: hops	2	6f3287cd13d7e1d7
+0216-grid-u-s1148	bfs: parent	0	4c07ebae64be86d4
+0216-grid-u-s1148	bfs: parent	1	4c07ebae64be86d4
+0216-grid-u-s1148	bfs: parent	2	4c07ebae64be86d4
+0216-grid-u-s1148	bfs: parent valid	0	40cee825a0c06774
+0216-grid-u-s1148	bfs: parent valid	1	40cee825a0c06774
+0216-grid-u-s1148	bfs: parent valid	2	40cee825a0c06774
+0216-grid-u-s1148	bfs: reached	0	780c6cb710cf3032
+0216-grid-u-s1148	bfs: reached	1	780c6cb710cf3032
+0216-grid-u-s1148	bfs: reached	2	780c6cb710cf3032
+0216-grid-u-s1148	communities: communities	0	e3d5003ead1a9363
+0216-grid-u-s1148	communities: communities	1	e3d5003ead1a9363
+0216-grid-u-s1148	communities: communities	2	780c6cb710cf3032
+0216-grid-u-s1148	communities: communities	3	780c6cb710cf3032
+0216-grid-u-s1148	communities: community	0	1d0f618410b32029
+0216-grid-u-s1148	communities: community	1	1d0f618410b32029
+0216-grid-u-s1148	communities: community	2	b19e0b04a3041395
+0216-grid-u-s1148	communities: community	3	b19e0b04a3041395
+0216-grid-u-s1148	communities: iterations	0	1a0d12016999e476
+0216-grid-u-s1148	communities: iterations	1	1a0d12016999e476
+0216-grid-u-s1148	communities: iterations	2	1a0d12016999e476
+0216-grid-u-s1148	communities: iterations	3	1a0d12016999e476
+0216-grid-u-s1148	communities: levels	0	e3d5003ead1a9363
+0216-grid-u-s1148	communities: levels	1	e3d5003ead1a9363
+0216-grid-u-s1148	communities: levels	2	1a0d12016999e476
+0216-grid-u-s1148	communities: levels	3	1a0d12016999e476
+0216-grid-u-s1148	communities: modularity	0	3119fe1462dd0e4d
+0216-grid-u-s1148	communities: modularity	1	3119fe1462dd0e4d
+0216-grid-u-s1148	communities: modularity	2	1152a246fef4dcc8
+0216-grid-u-s1148	communities: modularity	3	1152a246fef4dcc8
+0216-grid-u-s1148	communities: sweeps	0	e3d5003ead1a9363
+0216-grid-u-s1148	communities: sweeps	1	e3d5003ead1a9363
+0216-grid-u-s1148	communities: sweeps	2	1a0d12016999e476
+0216-grid-u-s1148	communities: sweeps	3	1a0d12016999e476
+0216-grid-u-s1148	components: component	0	16f7d7f185c19702
+0216-grid-u-s1148	components: components	0	1a0d12016999e476
+0216-grid-u-s1148	components: largest	0	780c6cb710cf3032
+0216-grid-u-s1148	degrees: degree	0	2e87b9fb29aa5769
+0216-grid-u-s1148	kcore: core	0	4f031965720cf6a2
+0216-grid-u-s1148	kcore: largest_core	0	ea21c7b3c885cf2f
+0216-grid-u-s1148	pagerank: converged	0	ec2bd03bf86b935f
+0216-grid-u-s1148	pagerank: converged	1	ec2bd03bf86b935f
+0216-grid-u-s1148	pagerank: converged	2	ec2bd03bf86b935f
+0216-grid-u-s1148	pagerank: converged	3	ec2bd03bf86b935f
+0216-grid-u-s1148	pagerank: iterations	0	f33d0a14016144c8
+0216-grid-u-s1148	pagerank: iterations	1	f33d0a14016144c8
+0216-grid-u-s1148	pagerank: iterations	2	f33d0a14016144c8
+0216-grid-u-s1148	pagerank: iterations	3	f33d0a14016144c8
+0216-grid-u-s1148	pagerank: pagerank	0	38df04369bad3d61
+0216-grid-u-s1148	pagerank: pagerank	1	38df04369bad3d61
+0216-grid-u-s1148	pagerank: pagerank	2	cd925335e32aa23b
+0216-grid-u-s1148	pagerank: pagerank	3	cd925335e32aa23b
 0216-grid-u-s1148	sssp	0	7e90859293b0ab6b
+0216-grid-u-s1148	triangles: clustering	0	09da4dc6a3e1b9e7
+0216-grid-u-s1148	triangles: transitivity	0	71e0a99173564931
+0216-grid-u-s1148	triangles: triangles	0	09da4dc6a3e1b9e7
+0216-grid-u-s1148	triangles: triangles_total	0	71e0a99173564931
 0216-grid-u-s1148	weighted eigenvector	0	01bb25c0af351b8f
 0216-grid-u-s1148	weighted pagerank	0	38df04369bad3d61
-0240-tree-d-s1172	community	0	60ec097c6f8ef17c
-0240-tree-d-s1172	community	1	60ec097c6f8ef17c
-0240-tree-d-s1172	community	2	ccad7090089ebe98
-0240-tree-d-s1172	community	3	ccad7090089ebe98
-0240-tree-d-s1172	component	0	ede72a4f5fe7d39d
-0240-tree-d-s1172	core	0	852381bce0ea5257
-0240-tree-d-s1172	degree	0	3c69d5669daad366
-0240-tree-d-s1172	distance	0	84c1652e4f8f222b
-0240-tree-d-s1172	distance	1	84c1652e4f8f222b
-0240-tree-d-s1172	distance	2	84c1652e4f8f222b
-0240-tree-d-s1172	pagerank	0	e84a3fc0e2bb9449
-0240-tree-d-s1172	pagerank	1	e84a3fc0e2bb9449
-0240-tree-d-s1172	pagerank	2	6afc84458e48961d
-0240-tree-d-s1172	pagerank	3	6afc84458e48961d
-0240-tree-d-s1172	parent	0	e5272005cb8bd327
-0240-tree-d-s1172	parent	1	e5272005cb8bd327
-0240-tree-d-s1172	parent	2	e5272005cb8bd327
+0240-tree-d-s1172	bfs: distance	0	84c1652e4f8f222b
+0240-tree-d-s1172	bfs: distance	1	84c1652e4f8f222b
+0240-tree-d-s1172	bfs: distance	2	84c1652e4f8f222b
+0240-tree-d-s1172	bfs: distance valid	0	852381bce0ea5257
+0240-tree-d-s1172	bfs: distance valid	1	852381bce0ea5257
+0240-tree-d-s1172	bfs: distance valid	2	852381bce0ea5257
+0240-tree-d-s1172	bfs: hops	0	6f3287cd13d7e1d7
+0240-tree-d-s1172	bfs: hops	1	6f3287cd13d7e1d7
+0240-tree-d-s1172	bfs: hops	2	6f3287cd13d7e1d7
+0240-tree-d-s1172	bfs: parent	0	e5272005cb8bd327
+0240-tree-d-s1172	bfs: parent	1	e5272005cb8bd327
+0240-tree-d-s1172	bfs: parent	2	e5272005cb8bd327
+0240-tree-d-s1172	bfs: parent valid	0	4987df8e085de85f
+0240-tree-d-s1172	bfs: parent valid	1	4987df8e085de85f
+0240-tree-d-s1172	bfs: parent valid	2	4987df8e085de85f
+0240-tree-d-s1172	bfs: reached	0	bf2997cccf897f1c
+0240-tree-d-s1172	bfs: reached	1	bf2997cccf897f1c
+0240-tree-d-s1172	bfs: reached	2	bf2997cccf897f1c
+0240-tree-d-s1172	communities: communities	0	b7890e7019b8e244
+0240-tree-d-s1172	communities: communities	1	b7890e7019b8e244
+0240-tree-d-s1172	communities: communities	2	bf2997cccf897f1c
+0240-tree-d-s1172	communities: communities	3	bf2997cccf897f1c
+0240-tree-d-s1172	communities: community	0	60ec097c6f8ef17c
+0240-tree-d-s1172	communities: community	1	60ec097c6f8ef17c
+0240-tree-d-s1172	communities: community	2	ccad7090089ebe98
+0240-tree-d-s1172	communities: community	3	ccad7090089ebe98
+0240-tree-d-s1172	communities: iterations	0	1a0d12016999e476
+0240-tree-d-s1172	communities: iterations	1	1a0d12016999e476
+0240-tree-d-s1172	communities: iterations	2	1a0d12016999e476
+0240-tree-d-s1172	communities: iterations	3	1a0d12016999e476
+0240-tree-d-s1172	communities: levels	0	e3d5003ead1a9363
+0240-tree-d-s1172	communities: levels	1	e3d5003ead1a9363
+0240-tree-d-s1172	communities: levels	2	1a0d12016999e476
+0240-tree-d-s1172	communities: levels	3	1a0d12016999e476
+0240-tree-d-s1172	communities: modularity	0	21b2c96515b13c9f
+0240-tree-d-s1172	communities: modularity	1	21b2c96515b13c9f
+0240-tree-d-s1172	communities: modularity	2	b933048abc2bee94
+0240-tree-d-s1172	communities: modularity	3	b933048abc2bee94
+0240-tree-d-s1172	communities: sweeps	0	e3d5003ead1a9363
+0240-tree-d-s1172	communities: sweeps	1	e3d5003ead1a9363
+0240-tree-d-s1172	communities: sweeps	2	1a0d12016999e476
+0240-tree-d-s1172	communities: sweeps	3	1a0d12016999e476
+0240-tree-d-s1172	components: component	0	ede72a4f5fe7d39d
+0240-tree-d-s1172	components: components	0	1a0d12016999e476
+0240-tree-d-s1172	components: largest	0	bf2997cccf897f1c
+0240-tree-d-s1172	degrees: degree	0	3c69d5669daad366
+0240-tree-d-s1172	kcore: core	0	852381bce0ea5257
+0240-tree-d-s1172	kcore: largest_core	0	1a0d12016999e476
+0240-tree-d-s1172	pagerank: converged	0	ec2bd03bf86b935f
+0240-tree-d-s1172	pagerank: converged	1	ec2bd03bf86b935f
+0240-tree-d-s1172	pagerank: converged	2	ec2bd03bf86b935f
+0240-tree-d-s1172	pagerank: converged	3	ec2bd03bf86b935f
+0240-tree-d-s1172	pagerank: iterations	0	f33d0a14016144c8
+0240-tree-d-s1172	pagerank: iterations	1	f33d0a14016144c8
+0240-tree-d-s1172	pagerank: iterations	2	f33d0a14016144c8
+0240-tree-d-s1172	pagerank: iterations	3	f33d0a14016144c8
+0240-tree-d-s1172	pagerank: pagerank	0	e84a3fc0e2bb9449
+0240-tree-d-s1172	pagerank: pagerank	1	e84a3fc0e2bb9449
+0240-tree-d-s1172	pagerank: pagerank	2	6afc84458e48961d
+0240-tree-d-s1172	pagerank: pagerank	3	6afc84458e48961d
 0240-tree-d-s1172	sssp	0	0d84714ca4c26e35
+0240-tree-d-s1172	triangles: clustering	0	b342a2ce83ba2350
+0240-tree-d-s1172	triangles: transitivity	0	71e0a99173564931
+0240-tree-d-s1172	triangles: triangles	0	b342a2ce83ba2350
+0240-tree-d-s1172	triangles: triangles_total	0	71e0a99173564931
 0240-tree-d-s1172	weighted eigenvector	0	7f626ba02feb7cf1
 0240-tree-d-s1172	weighted pagerank	0	e84a3fc0e2bb9449
-0264-star-d-s1196	community	0	245097bfbd7049db
-0264-star-d-s1196	community	1	245097bfbd7049db
-0264-star-d-s1196	community	2	7f8afca60ae9d41a
-0264-star-d-s1196	community	3	7f8afca60ae9d41a
-0264-star-d-s1196	component	0	245097bfbd7049db
-0264-star-d-s1196	core	0	6db9f0c10328c295
-0264-star-d-s1196	degree	0	68b39d3ecf21a6fd
-0264-star-d-s1196	distance	0	3b6d40c918cbe045
-0264-star-d-s1196	distance	1	3b6d40c918cbe045
-0264-star-d-s1196	distance	2	3b6d40c918cbe045
-0264-star-d-s1196	pagerank	0	bf84919fc0213b98
-0264-star-d-s1196	pagerank	1	bf84919fc0213b98
-0264-star-d-s1196	pagerank	2	1fe80840f5d80877
-0264-star-d-s1196	pagerank	3	1fe80840f5d80877
-0264-star-d-s1196	parent	0	600358287856bbbc
-0264-star-d-s1196	parent	1	600358287856bbbc
-0264-star-d-s1196	parent	2	600358287856bbbc
+0240-tree-d-s1172 directed	bfs: distance	0	8164e7ff74b3cef1
+0240-tree-d-s1172 directed	bfs: distance	1	f227efdc64a0fdef
+0240-tree-d-s1172 directed	bfs: distance valid	0	9a87293eeb259581
+0240-tree-d-s1172 directed	bfs: distance valid	1	d9694b420975727d
+0240-tree-d-s1172 directed	bfs: hops	0	1a0d12016999e476
+0240-tree-d-s1172 directed	bfs: hops	1	6f3287cd13d7e1d7
+0240-tree-d-s1172 directed	bfs: parent	0	712da81dc862dd9e
+0240-tree-d-s1172 directed	bfs: parent	1	107eac7eb17e5972
+0240-tree-d-s1172 directed	bfs: parent valid	0	d163cba3f957a6bc
+0240-tree-d-s1172 directed	bfs: parent valid	1	1dc393e3680ab4de
+0240-tree-d-s1172 directed	bfs: reached	0	ea21c7b3c885cf2f
+0240-tree-d-s1172 directed	bfs: reached	1	9c019e3e0c8e8422
+0240-tree-d-s1172 directed	components strong: component	0	fd0cff2e43cecef1
+0240-tree-d-s1172 directed	components strong: components	0	202eae6faa0abe43
+0240-tree-d-s1172 directed	components strong: largest	0	cb0a92dc13101659
+0240-tree-d-s1172 directed	components: component	0	ede72a4f5fe7d39d
+0240-tree-d-s1172 directed	components: components	0	1a0d12016999e476
+0240-tree-d-s1172 directed	components: largest	0	bf2997cccf897f1c
+0240-tree-d-s1172 directed	degrees: in_degree	0	c10bc233fdb0bb62
+0240-tree-d-s1172 directed	degrees: out_degree	0	d30a1789a8188b72
+0240-tree-d-s1172 directed	pagerank: converged	0	ec2bd03bf86b935f
+0240-tree-d-s1172 directed	pagerank: converged	1	ec2bd03bf86b935f
+0240-tree-d-s1172 directed	pagerank: converged	2	ec2bd03bf86b935f
+0240-tree-d-s1172 directed	pagerank: converged	3	ec2bd03bf86b935f
+0240-tree-d-s1172 directed	pagerank: iterations	0	f33d0a14016144c8
+0240-tree-d-s1172 directed	pagerank: iterations	1	f33d0a14016144c8
+0240-tree-d-s1172 directed	pagerank: iterations	2	f33d0a14016144c8
+0240-tree-d-s1172 directed	pagerank: iterations	3	f33d0a14016144c8
+0240-tree-d-s1172 directed	pagerank: pagerank	0	9ade621db88efe3a
+0240-tree-d-s1172 directed	pagerank: pagerank	1	9ade621db88efe3a
+0240-tree-d-s1172 directed	pagerank: pagerank	2	3c00b2fa66305f0c
+0240-tree-d-s1172 directed	pagerank: pagerank	3	3c00b2fa66305f0c
+0240-tree-d-s1172 directed	triangles use_direction: clustering	0	b342a2ce83ba2350
+0264-star-d-s1196	bfs: distance	0	3b6d40c918cbe045
+0264-star-d-s1196	bfs: distance	1	3b6d40c918cbe045
+0264-star-d-s1196	bfs: distance	2	3b6d40c918cbe045
+0264-star-d-s1196	bfs: distance valid	0	6db9f0c10328c295
+0264-star-d-s1196	bfs: distance valid	1	6db9f0c10328c295
+0264-star-d-s1196	bfs: distance valid	2	6db9f0c10328c295
+0264-star-d-s1196	bfs: hops	0	ea21c7b3c885cf2f
+0264-star-d-s1196	bfs: hops	1	ea21c7b3c885cf2f
+0264-star-d-s1196	bfs: hops	2	ea21c7b3c885cf2f
+0264-star-d-s1196	bfs: parent	0	600358287856bbbc
+0264-star-d-s1196	bfs: parent	1	600358287856bbbc
+0264-star-d-s1196	bfs: parent	2	600358287856bbbc
+0264-star-d-s1196	bfs: parent valid	0	554e60951bc8bc3a
+0264-star-d-s1196	bfs: parent valid	1	554e60951bc8bc3a
+0264-star-d-s1196	bfs: parent valid	2	554e60951bc8bc3a
+0264-star-d-s1196	bfs: reached	0	b8955078e2c8ea36
+0264-star-d-s1196	bfs: reached	1	b8955078e2c8ea36
+0264-star-d-s1196	bfs: reached	2	b8955078e2c8ea36
+0264-star-d-s1196	communities: communities	0	1a0d12016999e476
+0264-star-d-s1196	communities: communities	1	1a0d12016999e476
+0264-star-d-s1196	communities: communities	2	b8955078e2c8ea36
+0264-star-d-s1196	communities: communities	3	b8955078e2c8ea36
+0264-star-d-s1196	communities: community	0	245097bfbd7049db
+0264-star-d-s1196	communities: community	1	245097bfbd7049db
+0264-star-d-s1196	communities: community	2	7f8afca60ae9d41a
+0264-star-d-s1196	communities: community	3	7f8afca60ae9d41a
+0264-star-d-s1196	communities: iterations	0	1a0d12016999e476
+0264-star-d-s1196	communities: iterations	1	1a0d12016999e476
+0264-star-d-s1196	communities: iterations	2	1a0d12016999e476
+0264-star-d-s1196	communities: iterations	3	1a0d12016999e476
+0264-star-d-s1196	communities: levels	0	ea21c7b3c885cf2f
+0264-star-d-s1196	communities: levels	1	ea21c7b3c885cf2f
+0264-star-d-s1196	communities: levels	2	1a0d12016999e476
+0264-star-d-s1196	communities: levels	3	1a0d12016999e476
+0264-star-d-s1196	communities: modularity	0	71e0a99173564931
+0264-star-d-s1196	communities: modularity	1	71e0a99173564931
+0264-star-d-s1196	communities: modularity	2	dbb3a4b39bdf2213
+0264-star-d-s1196	communities: modularity	3	dbb3a4b39bdf2213
+0264-star-d-s1196	communities: sweeps	0	ea21c7b3c885cf2f
+0264-star-d-s1196	communities: sweeps	1	ea21c7b3c885cf2f
+0264-star-d-s1196	communities: sweeps	2	1a0d12016999e476
+0264-star-d-s1196	communities: sweeps	3	1a0d12016999e476
+0264-star-d-s1196	components: component	0	245097bfbd7049db
+0264-star-d-s1196	components: components	0	1a0d12016999e476
+0264-star-d-s1196	components: largest	0	b8955078e2c8ea36
+0264-star-d-s1196	degrees: degree	0	68b39d3ecf21a6fd
+0264-star-d-s1196	kcore: core	0	6db9f0c10328c295
+0264-star-d-s1196	kcore: largest_core	0	1a0d12016999e476
+0264-star-d-s1196	pagerank: converged	0	ec2bd03bf86b935f
+0264-star-d-s1196	pagerank: converged	1	ec2bd03bf86b935f
+0264-star-d-s1196	pagerank: converged	2	ec2bd03bf86b935f
+0264-star-d-s1196	pagerank: converged	3	ec2bd03bf86b935f
+0264-star-d-s1196	pagerank: iterations	0	f33d0a14016144c8
+0264-star-d-s1196	pagerank: iterations	1	f33d0a14016144c8
+0264-star-d-s1196	pagerank: iterations	2	f33d0a14016144c8
+0264-star-d-s1196	pagerank: iterations	3	f33d0a14016144c8
+0264-star-d-s1196	pagerank: pagerank	0	bf84919fc0213b98
+0264-star-d-s1196	pagerank: pagerank	1	bf84919fc0213b98
+0264-star-d-s1196	pagerank: pagerank	2	1fe80840f5d80877
+0264-star-d-s1196	pagerank: pagerank	3	1fe80840f5d80877
 0264-star-d-s1196	sssp	0	c3a572a54b4962e0
+0264-star-d-s1196	triangles: clustering	0	6b5ebda810f46d5d
+0264-star-d-s1196	triangles: transitivity	0	71e0a99173564931
+0264-star-d-s1196	triangles: triangles	0	6b5ebda810f46d5d
+0264-star-d-s1196	triangles: triangles_total	0	71e0a99173564931
 0264-star-d-s1196	weighted eigenvector	0	084d1c8fdec25e3d
 0264-star-d-s1196	weighted pagerank	0	bf84919fc0213b98
-0288-sparse_ids-u-s400	community	0	150431805b413ffa
-0288-sparse_ids-u-s400	community	1	150431805b413ffa
-0288-sparse_ids-u-s400	community	2	e97cb3e93fe6934c
-0288-sparse_ids-u-s400	community	3	e97cb3e93fe6934c
-0288-sparse_ids-u-s400	component	0	23ce3f0567949131
-0288-sparse_ids-u-s400	core	0	fcd672f6f9b1c0e0
-0288-sparse_ids-u-s400	degree	0	03a565227877e6a4
-0288-sparse_ids-u-s400	distance	0	45960e9004e1d533
-0288-sparse_ids-u-s400	distance	1	45960e9004e1d533
-0288-sparse_ids-u-s400	distance	2	45960e9004e1d533
-0288-sparse_ids-u-s400	pagerank	0	3bad7b419d1d7edd
-0288-sparse_ids-u-s400	pagerank	1	3bad7b419d1d7edd
-0288-sparse_ids-u-s400	pagerank	2	72d8fc6a63d137ee
-0288-sparse_ids-u-s400	pagerank	3	72d8fc6a63d137ee
-0288-sparse_ids-u-s400	parent	0	b2fb7b3666c51447
-0288-sparse_ids-u-s400	parent	1	b2fb7b3666c51447
-0288-sparse_ids-u-s400	parent	2	b2fb7b3666c51447
+0264-star-d-s1196 directed	bfs: distance	0	078c5c2187c37c38
+0264-star-d-s1196 directed	bfs: distance	1	bd0950f932b18f12
+0264-star-d-s1196 directed	bfs: distance valid	0	b20bf62bb7da2e9b
+0264-star-d-s1196 directed	bfs: distance valid	1	468c414cb44cc47c
+0264-star-d-s1196 directed	bfs: hops	0	71e0a99173564931
+0264-star-d-s1196 directed	bfs: hops	1	ea21c7b3c885cf2f
+0264-star-d-s1196 directed	bfs: parent	0	5805a2d7458c3b54
+0264-star-d-s1196 directed	bfs: parent	1	e9ae6406daae8ed4
+0264-star-d-s1196 directed	bfs: parent valid	0	245097bfbd7049db
+0264-star-d-s1196 directed	bfs: parent valid	1	8c0231d734acd7d0
+0264-star-d-s1196 directed	bfs: reached	0	1a0d12016999e476
+0264-star-d-s1196 directed	bfs: reached	1	e3d5003ead1a9363
+0264-star-d-s1196 directed	components strong: component	0	dbbbe502cc9e0738
+0264-star-d-s1196 directed	components strong: components	0	783b517cbdee46b7
+0264-star-d-s1196 directed	components strong: largest	0	ea21c7b3c885cf2f
+0264-star-d-s1196 directed	components: component	0	245097bfbd7049db
+0264-star-d-s1196 directed	components: components	0	1a0d12016999e476
+0264-star-d-s1196 directed	components: largest	0	b8955078e2c8ea36
+0264-star-d-s1196 directed	degrees: in_degree	0	6db9f0c10328c295
+0264-star-d-s1196 directed	degrees: out_degree	0	c514f56cdd2becfe
+0264-star-d-s1196 directed	pagerank: converged	0	ec2bd03bf86b935f
+0264-star-d-s1196 directed	pagerank: converged	1	ec2bd03bf86b935f
+0264-star-d-s1196 directed	pagerank: converged	2	ec2bd03bf86b935f
+0264-star-d-s1196 directed	pagerank: converged	3	ec2bd03bf86b935f
+0264-star-d-s1196 directed	pagerank: iterations	0	f33d0a14016144c8
+0264-star-d-s1196 directed	pagerank: iterations	1	f33d0a14016144c8
+0264-star-d-s1196 directed	pagerank: iterations	2	f33d0a14016144c8
+0264-star-d-s1196 directed	pagerank: iterations	3	f33d0a14016144c8
+0264-star-d-s1196 directed	pagerank: pagerank	0	f3769a579c602d5a
+0264-star-d-s1196 directed	pagerank: pagerank	1	f3769a579c602d5a
+0264-star-d-s1196 directed	pagerank: pagerank	2	299e1dd9d9c584a9
+0264-star-d-s1196 directed	pagerank: pagerank	3	299e1dd9d9c584a9
+0264-star-d-s1196 directed	triangles use_direction: clustering	0	6b5ebda810f46d5d
+0288-sparse_ids-u-s400	bfs: distance	0	45960e9004e1d533
+0288-sparse_ids-u-s400	bfs: distance	1	45960e9004e1d533
+0288-sparse_ids-u-s400	bfs: distance	2	45960e9004e1d533
+0288-sparse_ids-u-s400	bfs: distance valid	0	e8c26136ac83a95e
+0288-sparse_ids-u-s400	bfs: distance valid	1	e8c26136ac83a95e
+0288-sparse_ids-u-s400	bfs: distance valid	2	e8c26136ac83a95e
+0288-sparse_ids-u-s400	bfs: hops	0	71e0a99173564931
+0288-sparse_ids-u-s400	bfs: hops	1	71e0a99173564931
+0288-sparse_ids-u-s400	bfs: hops	2	71e0a99173564931
+0288-sparse_ids-u-s400	bfs: parent	0	b2fb7b3666c51447
+0288-sparse_ids-u-s400	bfs: parent	1	b2fb7b3666c51447
+0288-sparse_ids-u-s400	bfs: parent	2	b2fb7b3666c51447
+0288-sparse_ids-u-s400	bfs: parent valid	0	175764078d301721
+0288-sparse_ids-u-s400	bfs: parent valid	1	175764078d301721
+0288-sparse_ids-u-s400	bfs: parent valid	2	175764078d301721
+0288-sparse_ids-u-s400	bfs: reached	0	1a0d12016999e476
+0288-sparse_ids-u-s400	bfs: reached	1	1a0d12016999e476
+0288-sparse_ids-u-s400	bfs: reached	2	1a0d12016999e476
+0288-sparse_ids-u-s400	communities: communities	0	46a097e9252f55e6
+0288-sparse_ids-u-s400	communities: communities	1	46a097e9252f55e6
+0288-sparse_ids-u-s400	communities: communities	2	cc8f4c65a7458ee4
+0288-sparse_ids-u-s400	communities: communities	3	cc8f4c65a7458ee4
+0288-sparse_ids-u-s400	communities: community	0	150431805b413ffa
+0288-sparse_ids-u-s400	communities: community	1	150431805b413ffa
+0288-sparse_ids-u-s400	communities: community	2	e97cb3e93fe6934c
+0288-sparse_ids-u-s400	communities: community	3	e97cb3e93fe6934c
+0288-sparse_ids-u-s400	communities: iterations	0	1a0d12016999e476
+0288-sparse_ids-u-s400	communities: iterations	1	1a0d12016999e476
+0288-sparse_ids-u-s400	communities: iterations	2	1a0d12016999e476
+0288-sparse_ids-u-s400	communities: iterations	3	1a0d12016999e476
+0288-sparse_ids-u-s400	communities: levels	0	846333980f613b6b
+0288-sparse_ids-u-s400	communities: levels	1	846333980f613b6b
+0288-sparse_ids-u-s400	communities: levels	2	1a0d12016999e476
+0288-sparse_ids-u-s400	communities: levels	3	1a0d12016999e476
+0288-sparse_ids-u-s400	communities: modularity	0	49649be8649bbc12
+0288-sparse_ids-u-s400	communities: modularity	1	49649be8649bbc12
+0288-sparse_ids-u-s400	communities: modularity	2	d8510c6fca499904
+0288-sparse_ids-u-s400	communities: modularity	3	d8510c6fca499904
+0288-sparse_ids-u-s400	communities: sweeps	0	ea21c7b3c885cf2f
+0288-sparse_ids-u-s400	communities: sweeps	1	ea21c7b3c885cf2f
+0288-sparse_ids-u-s400	communities: sweeps	2	1a0d12016999e476
+0288-sparse_ids-u-s400	communities: sweeps	3	1a0d12016999e476
+0288-sparse_ids-u-s400	components: component	0	23ce3f0567949131
+0288-sparse_ids-u-s400	components: components	0	46a097e9252f55e6
+0288-sparse_ids-u-s400	components: largest	0	a7a7dd57a069c938
+0288-sparse_ids-u-s400	degrees: degree	0	03a565227877e6a4
+0288-sparse_ids-u-s400	kcore: core	0	fcd672f6f9b1c0e0
+0288-sparse_ids-u-s400	kcore: largest_core	0	1a0d12016999e476
+0288-sparse_ids-u-s400	pagerank: converged	0	ec2bd03bf86b935f
+0288-sparse_ids-u-s400	pagerank: converged	1	ec2bd03bf86b935f
+0288-sparse_ids-u-s400	pagerank: converged	2	ec2bd03bf86b935f
+0288-sparse_ids-u-s400	pagerank: converged	3	ec2bd03bf86b935f
+0288-sparse_ids-u-s400	pagerank: iterations	0	f33d0a14016144c8
+0288-sparse_ids-u-s400	pagerank: iterations	1	f33d0a14016144c8
+0288-sparse_ids-u-s400	pagerank: iterations	2	f33d0a14016144c8
+0288-sparse_ids-u-s400	pagerank: iterations	3	f33d0a14016144c8
+0288-sparse_ids-u-s400	pagerank: pagerank	0	3bad7b419d1d7edd
+0288-sparse_ids-u-s400	pagerank: pagerank	1	3bad7b419d1d7edd
+0288-sparse_ids-u-s400	pagerank: pagerank	2	72d8fc6a63d137ee
+0288-sparse_ids-u-s400	pagerank: pagerank	3	72d8fc6a63d137ee
 0288-sparse_ids-u-s400	sssp	0	3f0ee9529f3f2e38
+0288-sparse_ids-u-s400	triangles: clustering	0	ce8819511fa1dcfc
+0288-sparse_ids-u-s400	triangles: transitivity	0	71e0a99173564931
+0288-sparse_ids-u-s400	triangles: triangles	0	ce8819511fa1dcfc
+0288-sparse_ids-u-s400	triangles: triangles_total	0	71e0a99173564931
 0288-sparse_ids-u-s400	weighted eigenvector	0	906fcbe538a52707
 0288-sparse_ids-u-s400	weighted pagerank	0	3bad7b419d1d7edd

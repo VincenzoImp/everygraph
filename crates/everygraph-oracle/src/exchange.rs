@@ -237,24 +237,3 @@ pub fn list_corpus(corpus: &Path) -> io::Result<Vec<std::path::PathBuf>> {
     dirs.sort();
     Ok(dirs)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{read_entry, write_entry};
-    use crate::corpus::{Tier, entries};
-
-    #[test]
-    fn round_trip_of_every_ci_graph_with_weights() {
-        let dir = std::env::temp_dir().join(format!("everygraph-oracle-rt-{}", std::process::id()));
-        for e in entries(Tier::Ci)
-            .into_iter()
-            .filter(|e| e.graph.weight.is_some())
-            .take(25)
-        {
-            let d = dir.join(&e.graph.name);
-            write_entry(&d, &e).expect("write");
-            assert_eq!(read_entry(&d).expect("read"), e, "{}", e.graph.name);
-        }
-        std::fs::remove_dir_all(&dir).expect("clean up");
-    }
-}

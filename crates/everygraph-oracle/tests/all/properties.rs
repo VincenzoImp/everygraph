@@ -6,8 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use everygraph_oracle::corpus::Entry;
-use everygraph_oracle::corpus::kernels_for;
+use everygraph_oracle::corpus::{Entry, Tier, entries, kernels_for};
 use everygraph_oracle::exchange::{read_entry, write_entry};
 use everygraph_oracle::generators::generate;
 use everygraph_oracle::graph::{Duplicates, Graph, SelfLoops};
@@ -15,6 +14,7 @@ use everygraph_oracle::invariants;
 use everygraph_oracle::plugin::{Options, Prepared, RustReference, run};
 use everygraph_oracle::projection::Projection;
 use everygraph_oracle::reference;
+use everygraph_oracle::scratch::Dir;
 use everygraph_oracle::strategies::{arb_graph, arb_spec, arb_undirected_graph};
 use everygraph_oracle::tier::tier;
 use everygraph_oracle::toy::Toy;
@@ -41,14 +41,12 @@ proptest! {
     fn exchange_form_round_trips(g in arb_graph(30)) {
         let p = Projection::new(&g);
         let e = Entry { kernels: kernels_for(&g, &p), graph: g };
-        let dir = std::env::temp_dir().join(format!(
-            "everygraph-oracle-prop-{}-{}",
-            std::process::id(),
-            e.graph.provenance["spec"]["seed"]
-        ));
-        write_entry(&dir, &e).expect("write");
-        let back = read_entry(&dir).expect("read");
-        std::fs::remove_dir_all(&dir).expect("clean up");
+        let dir = Dir::new(
+            env!("CARGO_TARGET_TMPDIR"),
+            &format!("oracle-prop-{}", e.graph.provenance["spec"]["seed"]),
+        );
+        write_entry(dir.path(), &e).expect("write");
+        let back = read_entry(dir.path()).expect("read");
         prop_assert_eq!(back, e);
     }
 
@@ -119,4 +117,20 @@ fn invariants_reject_obviously_wrong_answers() {
     assert!(!invariants::check(&pr, &p, None, &wrong_pr).is_empty());
     let split = Output::Labels((0..u32::try_from(n).expect("small")).collect());
     assert!(!invariants::check(&Kernel::Wcc, &p, None, &split).is_empty());
+}
+
+/// Every weighted graph of the CI corpus, of the first 25, reads back as it was written
+/// in the exchange form.
+#[test]
+fn round_trip_of_every_ci_graph_with_weights() {
+    let dir = Dir::new(env!("CARGO_TARGET_TMPDIR"), "oracle-round-trip");
+    for e in entries(Tier::Ci)
+        .into_iter()
+        .filter(|e| e.graph.weight.is_some())
+        .take(25)
+    {
+        let d = dir.path().join(&e.graph.name);
+        write_entry(&d, &e).expect("write");
+        assert_eq!(read_entry(&d).expect("read"), e, "{}", e.graph.name);
+    }
 }
