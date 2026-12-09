@@ -314,9 +314,12 @@ Linux) does not hold them all. Or no plan fits on the fewest threads the operati
 takes, and the budget does not hold that stream there: its reserve counts the page
 cache's index of the edges (the edge bytes / 435, P-21) and a direct stream's does not,
 so the smallest budget of a stream is the direct one's, the same whatever memory is free
-(ADR 0035, decision 7). Above it, the threads fall before a stream reads direct; below
-it, the direct stream runs on one thread, so that threads never fall as the budget
-grows. A few cached pages, such as the read-ahead of opening the file's index, do not
+(ADR 0035, decision 7). From the smallest budget of the stream that reads through the
+page cache on the fewest threads the operation takes, the threads fall before a stream
+reads direct; below that budget, the direct stream runs on the fewest threads the
+operation takes, so that threads never fall as the budget grows. Where the earlier calls
+on the graph left the index of the edges charged (P-21), a direct stream counts it too
+and needs no less: the stream stays `buffered`. A few cached pages, such as the read-ahead of opening the file's index, do not
 decide. It reads `buffered` otherwise, because the page cache then serves the repeated
 passes and the repeated calls; the number of passes does not decide. Direct reads are
 used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
@@ -594,9 +597,13 @@ Rules for the lines:
     index, the bytes of files that the plan reads through the page cache, mapped or
     buffered. A part that the plan reads direct counts in neither, and a build counts
     its own files with the same function (ADR 0035). A plan that reads the edges
-    through the graph file's map counts the file in both terms. A streamed plan does
-    not read the data part through the map: it reads it by positional reads, and its
-    page tables' term counts the rest of the file alone. Its index's term counts the
+    through the graph file's map counts the file in both terms. A plan that serves a
+    kept result reads no edges: it counts the file less the data part in both terms,
+    and the result's bytes in the index too, since a file read again for the results
+    committed since it was opened serves them through the page cache. A graph that was
+    never written is memory of the process: it counts in the page tables alone. A
+    streamed plan does not read the data part through the map: it reads it by
+    positional reads, and its page tables' term counts the rest of the file alone. Its index's term counts the
     whole file when those reads go through the page cache, and the rest of the file
     alone when they are direct (§ 3.2). Where direct reads are not possible, a stream
     counts the index of the data part at every budget. In a process that keeps a
@@ -606,7 +613,10 @@ Rules for the lines:
     charged. So after a call on the map a stream counts the whole file in both terms,
     and after a stream through the page cache a direct stream counts the whole file
     in the index: its smallest budget is larger than in a new process by those terms.
-    What a point query or an export reads through the map is not counted yet
+    The index stays charged after the graph is closed, and a graph opened again starts
+    with nothing left: a direct stream on a file that the same process read through the
+    page cache under an earlier open can hold the index that its reserve does not count.
+    What a point query or an export reads through the map is not counted yet either
     (`f2-57-reserve-counts-what-the-plan-holds`). A file system that serves a
     direct open through the page cache (ext4 with `data=journal`, fs-verity, inline
     data, or fscrypt without inline encryption; btrfs for compressed extents; f2fs for
@@ -662,7 +672,7 @@ Rules for the lines:
 
   | System | What holds for the process | Kind | Evidence (exploratory; rows under `bench/results/matrix/exploratory/`) |
   |---|---|---|---|
-  | Linux on x86-64, kernel 6.12, cgroup v2, pages of 4 KiB, ext4; the process alone in a control group whose hard limit is the budget | No OOM kill at a budget that a plan names | enforced | This host: the no-OOM suite (`crates/everygraph-memtest/tests/cgroup.rs`); `20261201T095800Z-runner-reserve-host-linux-x86_64` (10 graphs, 1 to 16 threads); com-friendster, a file of 10.7 GB read cold, at its smallest budget (PR #846) |
+  | Linux on x86-64, kernel 6.12, cgroup v2, pages of 4 KiB, ext4; the process alone in a control group whose hard limit is the budget | No OOM kill at a budget that a plan names | enforced | This host: the no-OOM suite (`crates/everygraph-memtest/tests/cgroup.rs`); `20261201T095800Z-runner-reserve-host-linux-x86_64` (10 graphs, 1 to 16 threads); com-friendster, a file of 10.7 GB read cold, at its smallest budget on the map (PR #846); its stream read direct at 2,313,211,225 bytes, the smallest budget that the planner of PR #895 (600ac6366) named, which counted the whole file's index (`20261209T124652Z-stream-smallest-linux-x86_64`). The planner now names 2,289,484,998 bytes, not yet run (`f2-57-reserve-counts-what-the-plan-holds`) |
   | Linux on the GitHub runners `ubuntu-24.04` (x86-64) and `ubuntu-24.04-arm`, kernel 7.0, cgroup v2, pages of 4 KiB; the same limit | The same | enforced | `20261201T103000Z-runner-reserve-ubuntu-24.04` and `-ubuntu-24.04-arm`: 10 small graphs, 1 to 4 threads, no file read cold; the file system is not recorded |
   | Windows Server 2025 (`windows-latest`); a job object whose memory limit is the budget | The peak commit charge within the budget, and no commit refused | enforced, in the matrix | `20261201T103000Z-runner-reserve-windows-latest` (10 small graphs, 1 to 4 threads, before the job object); matrix run 47655792111 (with it) |
   | macOS on arm64, Darwin 25.6, pages of 16 KiB (`macos-latest`) | The peak footprint within the budget; nothing enforces it | measured | `20261206T152248Z-runner-footprint-macos-latest`: 3 small graphs, 1 and 3 threads. The footprint beyond the ledger, 2 to 22 MiB, has no cause yet (`f2-21-cgroup-monitor`) |

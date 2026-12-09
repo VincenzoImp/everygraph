@@ -105,6 +105,7 @@ fn file(
         inn: None,
         in_size: None,
         hints: Hints::default(),
+        in_memory: false,
         stored: Some(planner::Stored {
             cached: Some(0),
             direct: Ok(()),
@@ -1085,6 +1086,7 @@ fn the_text_of_a_plan_and_of_a_refusal_whole() {
         inn: None,
         in_size: None,
         hints: Hints::default(),
+        in_memory: false,
         stored: Some(planner::Stored {
             cached: Some(0),
             direct: Ok(()),
@@ -1179,6 +1181,7 @@ fn a_plan_decided_after_counting_says_what_it_counts() {
         inn: None,
         in_size: None,
         hints: Hints::default(),
+        in_memory: true,
         stored: None,
     };
     let m = unknown_memory();

@@ -176,12 +176,7 @@ pub(super) fn choose(
         .into_iter()
         .map(|(name, holders)| Stage::new(name, holders, threads.get(), files))
         .collect();
-    let stored = call
-        .result(Shape {
-            directed: graph.directed,
-            in_lists: graph.has_in(),
-        })
-        .stored;
+    let stored = call.result(shape(graph)).stored;
     Plan {
         call: call.clone(),
         needs: c.needs,
@@ -225,7 +220,7 @@ struct Choice<'a> {
     short: bool,
     /// The budget asked for.
     whole: u64,
-    /// What a plan that reads the edges through the file's map holds of the file.
+    /// What a plan that reads the edges in place holds of the file ([`holds`]).
     files: FileBytes,
     /// What is left of the budget once that plan's reserve is out: every choice but a
     /// stream's is made in this.
@@ -247,7 +242,7 @@ impl<'a> Choice<'a> {
     ) -> Self {
         // The process holds memory no ledger counts: the reserve comes out of the budget
         // first, and every choice is made in what is left (P-21).
-        let files = files(graph, ReadMode::Mapped);
+        let files = holds(call, graph, request, ReadMode::Mapped);
         let (whole, budget) = (
             budget,
             everygraph_core::ledger_within(budget, threads.get(), files),
@@ -386,6 +381,7 @@ impl<'a> Choice<'a> {
             ];
             if !self.graph.kept {
                 after.extend(cost.held.iter().map(|&(_, h)| h));
+                after.push(PlanHolder::upper(cost::PAGE_ROUNDING, cost.copy_pages));
             }
             stages.push((RESULT, after));
         }
@@ -487,27 +483,29 @@ impl<'a> Choice<'a> {
     /// A stream of the edges, when the run could read one, in its read mode
     /// ([`read_mode`]), and why it reads so: its readers' windows are in the budget, which
     /// leaves it more than a plan on the map, whose page tables its reserve does not
-    /// count, and more again when it reads direct. A graph that was never written is
-    /// read in place ([`in_place`]).
+    /// count, and more again when it reads direct. A graph that was never written, and a
+    /// file whose caller offers no stream, are read in place ([`in_place`]).
     fn stream(&self, tier: Tier, cost: &cost::Cost) -> Option<(Stream, ReadWhy)> {
         let scans =
             self.supplies.is_empty() && self.call.entry().sheet.regimes.contains(&Regime::Streamed);
         (tier == Tier::Compressed && scans).then(|| {
-            let Some(stored) = self.graph.stored else {
+            let (false, Some(stored)) = (self.graph.in_memory, self.graph.stored) else {
                 let (mode, why) = in_place(self.graph);
                 return (self.stream_reading(tier, cost, mode), why);
             };
             // The stream that reads through the page cache: what the page cache could
             // use beside it, and what the budget lacks of it where no plan fits on the
-            // fewest threads, decide.
+            // fewest threads, decide. A direct stream needs less only where it counts
+            // less of the index: not where the session's earlier runs left it charged.
             let through_cache = self.stream_reading(tier, cost, ReadMode::Buffered);
             let peak = self.peak(&through_cache.stages, through_cache.files);
+            let direct = holds(self.call, self.graph, self.request, ReadMode::Direct);
             let (mode, why) = read_mode(
                 stored,
                 self.graph.data_bytes,
                 self.request.force.read_mode,
                 page_cache(self.machine.memory, self.request.elsewhere, peak),
-                if self.short {
+                if self.short && direct.cached < through_cache.files.cached {
                     peak.saturating_sub(self.whole)
                 } else {
                     0
@@ -523,7 +521,7 @@ impl<'a> Choice<'a> {
 
     /// The plan on a stream that reads the data part in `mode`.
     fn stream_reading(&self, tier: Tier, cost: &cost::Cost, mode: ReadMode) -> Stream {
-        let files = files(self.graph, mode).at_least(self.request.left);
+        let files = holds(self.call, self.graph, self.request, mode);
         let budget = everygraph_core::ledger_within(self.whole, self.threads.get(), files);
         let reads = self.counted().map(|c| c.window);
         let (cost, window) = cost::streamed(cost.clone(), self.graph, budget, reads);
@@ -552,9 +550,8 @@ impl<'a> Choice<'a> {
         stages: &Stages,
         stream: Option<&Stream>,
     ) -> Regime {
-        let in_memory = tier == Tier::Raw
-            || self.graph.stored.is_none()
-            || cost.data <= self.page_cache_room(stages);
+        let in_memory =
+            tier == Tier::Raw || self.graph.in_memory || cost.data <= self.page_cache_room(stages);
         self.request.force.regime.unwrap_or_else(|| {
             let fits = ledger(stages) <= self.budget;
             let less = |s: &Stream| self.peak(&s.stages, s.files) < self.peak(stages, self.files);
@@ -588,7 +585,7 @@ impl<'a> Choice<'a> {
         let cached = self.graph.stored.and_then(|s| s.cached).unwrap_or(0);
         if regime != Regime::InMemory
             || tier == Tier::Raw
-            || self.graph.stored.is_none()
+            || self.graph.in_memory
             || self.machine.memory.is_none()
             || cost.data <= self.room(stages)
         {
@@ -624,6 +621,23 @@ impl<'a> Choice<'a> {
             advice,
         });
         phases
+    }
+}
+
+/// What a plan of `call` that reads the data part in `mode` holds of the graph file
+/// through the system ([`files`]), and at least what the earlier runs of its session left
+/// held ([`Request::left`]): Linux frees the page tables of a map when the file is
+/// unmapped, and the page cache's index stays charged.
+fn holds(call: &Call, graph: &GraphFacts, request: &Request, mode: ReadMode) -> FileBytes {
+    let result = call.result(shape(graph)).bytes(graph.nodes);
+    files(graph, mode, result).at_least(request.left)
+}
+
+/// The shape of `graph`, by which a call's result is declared.
+fn shape(graph: &GraphFacts) -> Shape {
+    Shape {
+        directed: graph.directed,
+        in_lists: graph.has_in(),
     }
 }
 

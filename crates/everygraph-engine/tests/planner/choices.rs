@@ -206,6 +206,7 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
                 ..machine()
             };
             let graph = GraphFacts {
+                in_memory: cached.is_none(),
                 stored: cached.map(|cached| planner::Stored {
                     cached: Some(cached),
                     direct: Ok(()),
@@ -353,6 +354,7 @@ fn without_a_memory_figure_the_default_budget_is_the_smallest_that_fits() {
         }
         // The same graph, never written: in memory within the same kind of budget.
         let unwritten = GraphFacts {
+            in_memory: true,
             stored: None,
             ..s.graph()
         };
@@ -458,13 +460,55 @@ fn a_stream_counts_no_page_tables_for_the_data_part_it_reads_apart() {
         let within = everygraph_core::ledger_within(PLENTY, 1, files);
         assert_eq!(plan.ledger(), within, "{what}");
     }
-    // A graph that was never written has no part to read apart.
+    // A graph that was never written has no part to read apart, and is memory of the
+    // process: page tables, and no index.
     let unwritten = GraphFacts {
+        in_memory: true,
         stored: None,
         ..g.clone()
     };
+    let memory = FileBytes { cached: 0, ..whole };
     let stream = forced(Some(Regime::Streamed), None);
-    assert_eq!(at(&unwritten, PLENTY, stream).files(), whole);
+    for force in [stream, forced(None, None)] {
+        assert_eq!(at(&unwritten, PLENTY, force).files(), memory);
+    }
+    // A file whose caller offers no stream is read through its map, in both terms.
+    let unstreamed = GraphFacts {
+        stored: None,
+        ..g.clone()
+    };
+    for force in [stream, forced(None, None)] {
+        assert_eq!(at(&unstreamed, PLENTY, force).files(), whole);
+    }
+    // A kept result is served without the edges: the rest of the file, and the index of
+    // the result's bytes (a rank of 8 bytes a node), which a file read again serves
+    // through the page cache; in any regime and read mode. After a run of its session on
+    // the map it counts what that run left.
+    let kept = GraphFacts {
+        kept: true,
+        ..g.clone()
+    };
+    let served = FileBytes {
+        cached: rest.cached + 8 * u64::from(g.nodes),
+        ..rest
+    };
+    for force in [
+        forced(None, None),
+        forced(Some(Regime::Mapped), None),
+        forced(Some(Regime::Streamed), Some(ReadMode::Buffered)),
+    ] {
+        let plan = at(&kept, PLENTY, force);
+        assert!(plan.kept() && plan.fits());
+        assert_eq!(plan.files(), served, "{force:?}");
+        let ledger = plan.peak_bytes() - plan.reserve();
+        assert_eq!(plan.reserve(), reserve(1, served, ledger), "{force:?}");
+        let after = Request {
+            left: whole,
+            ..request(PLENTY, force)
+        };
+        let plan = planner::plan(&op, &kept, &machine(), &after).unwrap();
+        assert_eq!(plan.files(), whole, "{force:?}");
+    }
 
     let smallest = |g: &GraphFacts, force| {
         let refused = at(g, 1, force);
@@ -723,10 +767,15 @@ fn smallest_budgets_are_rounded_up_to_a_value_that_can_be_typed() {
 /// The plan counts the pages the ledger rounds each array to (`Pages::rounding`): with
 /// pages of a forced size, every operation runs at the budget its own plan names, and
 /// the ledger's peak stays within it, on small graphs and the oracle's CI corpus
-/// ([`corpus`]; the graph of 2^21 sparse identifiers from `nightly` on). Without the
-/// rounding in the plan, a plan that fits is refused during its run.
+/// ([`corpus`]; the graph of 2^21 sparse identifiers from `nightly` on); on the lists,
+/// and on a raw copy that the run decodes first, whose two arrays are rounded while it is
+/// decoded, under the kernel and beside the result. Once the run is done, what the
+/// ledger holds is within the plan's last stage less the caller's rows. Without the
+/// rounding in the plan, a plan that fits is refused during its run, or the caller's
+/// rows after it.
 #[test]
 fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
+    const ROWS: u64 = 8 << 20;
     fn forced() -> Rounding {
         Rounding {
             from: 1 << 10,
@@ -754,19 +803,28 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
         let p = Projection::new(&graph);
         graphs.push((graph.name.clone(), Stored::of(&p)));
     }
-    let mut checked = 0;
+    let (mut checked, mut on_a_copy) = (0, 0);
     for (name, s) in &graphs {
         let g = s.graph();
-        for op in operations(s.nodes()) {
-            let ask =
-                |budget| planner::plan(&op, &g, &m, &request(budget, Force::default())).unwrap();
-            let plenty = ask(PLENTY);
+        for (op, force) in operations(s.nodes())
+            .into_iter()
+            .flat_map(|op| [(op.clone(), Force::default()), (op, raw_tier())])
+        {
+            let ask = |budget, after| {
+                let request = Request {
+                    after,
+                    ..request(budget, force)
+                };
+                planner::plan(&op, &g, &m, &request).unwrap()
+            };
+            let plenty = ask(PLENTY, 0);
             if plenty.refusal().is_some() || plenty.unbounded().is_some() {
                 continue;
             }
             let named = plenty.peak_bytes();
-            let plan = ask(named);
-            assert!(plan.fits(), "{name} {}: {plan:?}", op.name());
+            let plan = ask(named, 0);
+            let what = format!("{name} {} {:?}", op.name(), plan.tier());
+            assert!(plan.fits(), "{what}: {plan:?}");
             // As Python does: the ledger gets the budget less the reserve and the open
             // graph.
             let ledger = plan.ledger() - g.held;
@@ -774,16 +832,24 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
             let memory = Memory::from(Arc::clone(&accountant));
             let lists = s.lists(plan.regime() == Regime::Mapped);
             let begin = |p: &planner::Phase| accountant.begin(p.name);
-            let got = execute(&plan, &lists, &memory, &mut Session::new(), &begin, None);
-            got.unwrap_or_else(|e| panic!("{name} {}: {e}\n{plan:?}", op.name()));
+            let mut session = Session::new();
+            let got = execute(&plan, &lists, &memory, &mut session, &begin, None);
+            let table = got.unwrap_or_else(|e| panic!("{what}: {e}\n{plan:?}"));
             let counted = plan.peak_bytes() - plan.reserve() - g.held;
-            let what = format!("{name} {}", op.name());
             assert!(accountant.budget.peak() <= counted, "{what}");
             check_stages(&plan, &accountant, g.held, &what);
+            // The result and what the session keeps, beside the rows of a caller.
+            let after = ask(PLENTY, ROWS);
+            let (_, last) = after.stages().last().unwrap().holders.split_last().unwrap();
+            let last: u64 = last.iter().map(planner::PlanHolder::planned).sum();
+            let held = accountant.budget.used() + g.held;
+            assert!(held + ROWS <= last, "{what}: {held} held, {last} planned");
+            drop((table, session));
             checked += 1;
+            on_a_copy += usize::from(plan.tier() == Tier::Raw);
         }
     }
-    assert!(checked > 20, "{checked}");
+    assert!(checked > 20 && on_a_copy > 10, "{checked}, {on_a_copy}");
 }
 
 /// The default budget of a plan (P-11) with stubbed figures of the operating system, on
@@ -793,12 +859,16 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
 /// (the least of the machine's available memory, what the limit leaves and on Windows
 /// the commit charge left); 0 when less than the reserve is free. The reserve follows
 /// the threads the call may take. Where the system reports no figure, the default is the
-/// smallest budget that fits the plan on its threads.
+/// smallest budget that fits the plan on its threads: for a graph in memory, the peak of
+/// its plan with no limit.
 #[test]
 fn the_default_budget_of_a_plan_follows_the_figures_of_the_system() {
     const MIB: u64 = 1 << 20;
     const GIB: u64 = 1 << 30;
-    let g = counted_graph(1 << 20, 1 << 40, 1 << 10, false, false);
+    let g = GraphFacts {
+        in_memory: true,
+        ..counted_graph(1 << 20, 1 << 40, 1 << 10, false, false)
+    };
     let op = wcc();
     let default = |memory: Option<SystemMemory>, request: Request| {
         let m = Machine {

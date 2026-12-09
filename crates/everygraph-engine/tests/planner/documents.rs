@@ -185,13 +185,35 @@ fn a_refusal_states_its_arithmetic() {
 /// The plan document, whole, of a plan that fits and of one refused, as data: the words
 /// and the text of `explain` are `everygraph-host`'s (its `tests/explain.rs`). It
 /// predicts no time (P-19), names no storage kind, and is valid against the closed plan
-/// schema.
+/// schema. Its figures are the same on a 32-bit target, but for the holders made of
+/// `usize` words: the index's two select samples, and the ends of the 256 lists of each
+/// of a reader's two batches, three words a list.
 #[test]
-#[cfg_attr(
-    target_pointer_width = "32",
-    ignore = "its figures are a 64-bit target's: the index's select samples and a reader's list ends are `usize` words"
-)]
 fn the_plan_document_matches_the_contract_without_a_predicted_time() {
+    let word = size_of::<usize>() as u64;
+    let (indexes, buffers) = (120 + 2 * word, 136 + 2 * 256 * 3 * word);
+    let least = indexes + 56 + 168;
+    let most = least + 16 + buffers;
+    let outside = |ledger| reserve(1, FileBytes::mapped(20), ledger);
+    let figures = [
+        ("INDEXES", indexes),
+        ("BUFFERS", buffers),
+        ("OUTSIDE_LEAST", outside(least)),
+        ("OUTSIDE_MOST", outside(most)),
+        ("PEAK_LEAST", least + outside(least)),
+        ("PEAK", most + outside(most)),
+    ];
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(
+        figures.map(|(_, bytes)| bytes),
+        [136, 12_424, 18_874_370, 18_874_395, 18_874_730, 18_887_195]
+    );
+    let golden = |text: &str| {
+        let filled = figures.iter().fold(text.to_owned(), |text, (name, bytes)| {
+            text.replace(name, &bytes.to_string())
+        });
+        json(&filled)
+    };
     let s = small();
     let mut m = machine();
     m.memory = Some(SystemMemory::new(
@@ -212,7 +234,7 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
     let doc = json(&fits.to_json());
     assert_eq!(
         doc,
-        json(
+        golden(
             r#"{"schema":1,"operation":"ranking",
             "parameters":{"damping":0.85,"max_iter":100},
             "given":[],"forced":["threads"],
@@ -229,7 +251,7 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
                 "read_mode_because":{"code":"map"},
                 "resident_share":0,"resident":"budget","window_bytes":0},
             "holders":[
-                {"name":"graph indexes","stage":"ranking","least_bytes":136,"most_bytes":136,
+                {"name":"graph indexes","stage":"ranking","least_bytes":INDEXES,"most_bytes":INDEXES,
                     "elastic":false,"reclaimable":false,"counted":false},
                 {"name":"strengths","stage":"ranking","least_bytes":56,"most_bytes":56,
                     "elastic":false,"reclaimable":false,"counted":false,"count":7,"each_bytes":8},
@@ -238,22 +260,22 @@ fn the_plan_document_matches_the_contract_without_a_predicted_time() {
                     "each_bytes":24},
                 {"name":"partial values","stage":"ranking","least_bytes":0,"most_bytes":16,
                     "elastic":false,"reclaimable":false,"counted":false},
-                {"name":"read buffers","stage":"ranking","least_bytes":0,"most_bytes":12424,
+                {"name":"read buffers","stage":"ranking","least_bytes":0,"most_bytes":BUFFERS,
                     "elastic":false,"reclaimable":false,"counted":false,"count":1,
-                    "each_bytes":12424},
-                {"name":"memory outside the ledger","stage":"ranking","least_bytes":18874370,
-                    "most_bytes":18874395,"elastic":false,"reclaimable":false,"counted":false}],
-            "stages":[{"name":"ranking","bytes":18887195,"counting_bytes":18887195}],
+                    "each_bytes":BUFFERS},
+                {"name":"memory outside the ledger","stage":"ranking",
+                    "least_bytes":OUTSIDE_LEAST,"most_bytes":OUTSIDE_MOST,"elastic":false,"reclaimable":false,"counted":false}],
+            "stages":[{"name":"ranking","bytes":PEAK,"counting_bytes":PEAK}],
             "state":{"bytes":240,"per_node":true,"upper_bounds":false},
             "steps":[
                 {"step":"keep per-node state","where":"memory","memory_bytes":240,"how":null},
-                {"step":"compute ranks","where":"memory","memory_bytes":12424,
+                {"step":"compute ranks","where":"memory","memory_bytes":BUFFERS,
                     "how":{"code":"passes","low":1,"high":101}},
                 {"step":"write the result","where":"disk","memory_bytes":null,"how":null}],
             "phases":[{"name":"ranking","kept":false,"regime":"in_memory","advice":"will_need",
                 "bytes_read":{"value":2020,"low":20,"high":2020,"basis":"model"}}],
             "estimate":{
-                "peak_memory_bytes":{"value":18887195,"low":18874730,"high":18887195,"basis":"model"},
+                "peak_memory_bytes":{"value":PEAK,"low":PEAK_LEAST,"high":PEAK,"basis":"model"},
                 "scratch_bytes":{"value":0,"low":0,"high":0,"basis":"exact"},
                 "output_bytes":{"value":56,"low":56,"high":56,"basis":"model"}},
             "scratch":{"path":"graphs","from":"default","memory_backed":false,

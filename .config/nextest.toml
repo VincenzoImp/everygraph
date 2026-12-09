@@ -58,6 +58,16 @@ long = { max-threads = "num-cpus" }
 filter = "test(/^suite::(kernels_give|leiden_gives)_the_same_bits_everywhere/)"
 threads-required = 8
 
+# The planner's corpus check runs four calls at once, and its build property four runs of
+# cases at once, so that they end within their timeout at tier `release`: each takes four
+# test threads.
+[[profile.default.overrides]]
+filter = """
+test(=bits::every_choice_gives_the_bits_of_the_in_memory_run_on_the_corpus)
+| test(=builds::a_build_is_decided_at_its_cut_with_the_exact_smallest_budget)
+"""
+threads-required = 4
+
 [[profile.default.overrides]]
 filter = """
 test(/^suite::(kernels_give|leiden_gives)_the_same_bits_everywhere/)

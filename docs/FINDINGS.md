@@ -2334,6 +2334,15 @@ cites this section where a choice rests on one of them.
 - **Freed blocks kept for reuse.** Unmapping every freed block made `wcc` called 9 times
   on orkut 1.10× slower than glibc's reuse, and Leiden on roadNet-CA 1.08× slower, with
   116,155 minor page faults against 18,225 (PR #527 and its review in PR #536).
+- **Kept blocks show in the anonymous peak, not in a plan's estimate** (exploratory, a
+  loaded host). PageRank on
+  com-orkut, 2 iterations, forced streamed on 16 threads at 658,882,561 bytes, cold, alone
+  in a control group whose limit is the budget: the anonymous peak was 60.0–68.1 MB above
+  the ledger's peak and 5.4–13.4 MB above the plan's estimate of 295.9 MB; with no block
+  kept (`KEPT_BLOCKS = 0`) it was 5.2–5.3 MB above the ledger (4 interleaved pairs,
+  PR #948). A stream's reader frees its buffer each time its window doubles, and the
+  freed blocks stay kept while the root's limit has room for them. The anonymous peak of
+  a run can so pass its plan's estimate, and not its budget.
 - **The parallel fill of a per-node array.** Safe code writes a `Vec` in parallel only
   after its elements exist; that second pass costs 1.70× the parallel fill at 2^24
   four-byte elements and 2.12× at 2^27, at 16 threads; at 3 M elements the two are within

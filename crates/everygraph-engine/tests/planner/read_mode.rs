@@ -33,8 +33,9 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
             .unwrap()
             .peak_bytes()
     };
-    let read_beside = |free: Option<u64>, stored, force, elsewhere| {
+    let read_beside = |free: Option<u64>, stored: Option<planner::Stored>, force, elsewhere| {
         let graph = GraphFacts {
+            in_memory: stored.is_none(),
             stored,
             ..s.graph()
         };
@@ -514,6 +515,41 @@ fn a_stream_that_reads_direct_for_its_budget_runs_on_one_thread() {
         );
     }
 
+    // In a session whose stream through the page cache left the index of the whole file
+    // charged, a direct stream counts it too and needs no less: on one thread, the plan
+    // that no budget fits stays the stream through the page cache, and names its
+    // smallest budget.
+    let after = |budget, left| {
+        let one_thread = Force {
+            threads: Some(threads(1)),
+            ..Force::default()
+        };
+        let request = Request {
+            left,
+            ..request(budget, one_thread)
+        };
+        planner::plan(&op, &g, &m, &request).unwrap()
+    };
+    let left = FileBytes {
+        mapped: g.bytes - g.data_bytes,
+        cached: g.bytes,
+    };
+    for (left, mode) in [
+        (FileBytes::NONE, ReadMode::Direct),
+        (left, ReadMode::Buffered),
+    ] {
+        let refused = after(direct[0] - 1, left);
+        assert!(!refused.fits());
+        assert_eq!(
+            (refused.regime(), read_mode_of(&refused).0),
+            (Regime::Streamed, mode)
+        );
+    }
+    let refused = after(one - 1, left);
+    let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+    assert_eq!(shortfall.smallest_budget_bytes, Some(one));
+    assert!(after(one, left).fits());
+
     let low = pagerank("low");
     let direct = smallest(&low, 1, ReadMode::Direct);
     assert!(direct < smallest(&op, 1, ReadMode::Direct));
@@ -645,6 +681,7 @@ fn a_run_records_the_regime_threads_and_passes_of_its_plan() {
     }
     let s = path(3_000);
     let in_memory = GraphFacts {
+        in_memory: true,
         stored: None,
         ..s.graph()
     };

@@ -96,7 +96,12 @@ pub struct GraphFacts {
     /// What the file's kept results say of the graph ([`Hints::of`]); unknown when the
     /// caller does not read them.
     pub hints: Hints,
-    /// What the data part of the file offers a stream; `None` for a graph in memory.
+    /// Whether the graph was never written: the process holds its bytes, which have page
+    /// tables and no index of the page cache, and no stream reads them. `of` says a
+    /// file, the side that counts more: the caller of a graph in memory says so.
+    pub in_memory: bool,
+    /// What the data part of the file offers a stream; `None` where the caller offers
+    /// none, and for a graph in memory.
     pub stored: Option<Stored>,
 }
 
@@ -153,6 +158,7 @@ impl GraphFacts {
             inn: None,
             in_size: None,
             hints: Hints::default(),
+            in_memory: false,
             stored: None,
         }
     }

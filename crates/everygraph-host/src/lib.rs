@@ -202,6 +202,7 @@ impl<S: ByteSource + Sync> GraphFile<S> {
         let mut facts = planner::GraphFacts {
             directed: graph.directed(),
             in_size: stats.in_lists,
+            in_memory: disk.is_none(),
             ..planner::GraphFacts::of(graph.index(), &stats.profile, shown, bytes, graph.edges())
         };
         if let (Some(inn), Some(in_stats)) = (graph.in_index(), &in_stats) {

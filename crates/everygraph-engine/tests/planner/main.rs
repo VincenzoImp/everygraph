@@ -938,128 +938,150 @@ fn check(name: &str, s: &Stored) -> usize {
 
 /// As [`check`], with the bits of the same graph held as `full`, a file with its in-lists
 /// where `s` lacks them; a call that gives more with in-lists is checked against `s`.
+/// Four calls are checked at once: on the graph of 2^21 sparse identifiers they take
+/// minutes one after the other, and each holds its own runs' memory.
 fn check_against(name: &str, s: &Stored, full: &Stored) -> usize {
-    let mut checked = 0;
-    for op in operations(s.nodes()) {
-        let gives_more = op
-            .needs(s.directed)
-            .is_ok_and(|n| n.get(Representation::InLists) == Usage::Reads);
-        let reference = if gives_more {
-            s.in_memory(&op)
-        } else {
-            full.in_memory(&op)
-        };
-        if let Err(RunError::Unsupported(_)) = reference {
-            let plan = planner::plan(
-                &op,
-                &s.graph(),
-                &machine(),
-                &request(PLENTY, Force::default()),
-            )
-            .unwrap();
-            assert_eq!(
-                plan.refusal().map(|r| r.error),
-                Some("Unsupported"),
-                "{name}"
-            );
-            continue;
-        }
-        let reference = bits(&reference.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name())));
-        let needs = op.needs(s.directed).unwrap();
-        // In-lists the file lacks are built, in memory: neither a raw copy nor a stream
-        // can read them.
-        let builds = s.directed && s.inn.is_none() && needs.requires_in();
-        let no_raw = (s.inn.is_some() && needs.reads_in()) || builds;
-        let no_stream = (s.inn.is_some()
-            && (needs.reads(Representation::Projection) || needs.reads(Representation::InLists)))
-            || builds;
-        for tier in [Tier::Compressed, Tier::Raw] {
-            for regime in [Regime::InMemory, Regime::Mapped, Regime::Streamed] {
-                // A stream reads buffered on one thread and direct on three.
-                for (t, read_mode) in [(1, ReadMode::Buffered), (3, ReadMode::Direct)] {
-                    let force = Force {
-                        tier: Some(tier),
-                        regime: Some(regime),
-                        threads: Some(threads(t)),
-                        read_mode: Some(read_mode),
-                        ..Force::default()
-                    };
-                    let (plan, got, accountant) =
-                        planned_budget(s, &op, PLENTY, force, &mut Session::new());
-                    let peak = accountant.budget.peak();
-                    let refused = (tier, regime) == (Tier::Raw, Regime::Streamed)
-                        || (tier == Tier::Raw && no_raw)
-                        || (regime == Regime::Streamed && no_stream);
-                    if refused {
-                        let r = plan.refusal().map(|r| r.error);
-                        assert_eq!(r, Some("Unsupported"), "{name} {}", op.name());
-                        assert!(matches!(got, Err(RunError::Refused(_))) && peak == 0);
-                        continue;
+    const AT_ONCE: usize = 4;
+    let calls = operations(s.nodes());
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let checks: Vec<_> = (0..AT_ONCE)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut checked = 0;
+                    while let Some(op) = calls.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        checked += check_call(name, s, full, op);
                     }
-                    let got = got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
-                    assert!(
-                        got == reference || !op.deterministic(),
-                        "{name} {} {tier:?} {regime:?} {t}",
-                        op.name()
-                    );
-                    // The run stays within the plan's ledger, stage by stage, and its
-                    // elastic holders (strong components' pairs) within their most.
-                    let what = format!("{name} {} {tier:?} {regime:?} {t} threads", op.name());
-                    let ledger = most_ledger(&plan);
-                    assert!(
-                        peak + s.graph().held <= ledger,
-                        "{what}: reserved {peak}, planned {ledger}"
-                    );
-                    check_stages(&plan, &accountant, s.graph().held, &what);
-                    // The same choice on one thread, at the smallest budget it names.
-                    if plan.bounded() && t == 1 {
-                        named_budget_runs(&what, s, &op, force, &reference);
-                    }
+                    checked
+                })
+            })
+            .collect();
+        let checked = checks.into_iter().map(|check| match check.join() {
+            Ok(checked) => checked,
+            Err(panic) => std::panic::resume_unwind(panic),
+        });
+        checked.sum()
+    })
+}
+
+/// [`check_against`] for one call; 0 for a call that the graph does not support.
+fn check_call(name: &str, s: &Stored, full: &Stored, op: &Call) -> usize {
+    let gives_more = op
+        .needs(s.directed)
+        .is_ok_and(|n| n.get(Representation::InLists) == Usage::Reads);
+    let reference = if gives_more {
+        s.in_memory(op)
+    } else {
+        full.in_memory(op)
+    };
+    if let Err(RunError::Unsupported(_)) = reference {
+        let plan = planner::plan(
+            op,
+            &s.graph(),
+            &machine(),
+            &request(PLENTY, Force::default()),
+        )
+        .unwrap();
+        assert_eq!(
+            plan.refusal().map(|r| r.error),
+            Some("Unsupported"),
+            "{name}"
+        );
+        return 0;
+    }
+    let reference = bits(&reference.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name())));
+    let needs = op.needs(s.directed).unwrap();
+    // In-lists the file lacks are built, in memory: neither a raw copy nor a stream
+    // can read them.
+    let builds = s.directed && s.inn.is_none() && needs.requires_in();
+    let no_raw = (s.inn.is_some() && needs.reads_in()) || builds;
+    let no_stream = (s.inn.is_some()
+        && (needs.reads(Representation::Projection) || needs.reads(Representation::InLists)))
+        || builds;
+    for tier in [Tier::Compressed, Tier::Raw] {
+        for regime in [Regime::InMemory, Regime::Mapped, Regime::Streamed] {
+            // A stream reads buffered on one thread and direct on three.
+            for (t, read_mode) in [(1, ReadMode::Buffered), (3, ReadMode::Direct)] {
+                let force = Force {
+                    tier: Some(tier),
+                    regime: Some(regime),
+                    threads: Some(threads(t)),
+                    read_mode: Some(read_mode),
+                    ..Force::default()
+                };
+                let (plan, got, accountant) =
+                    planned_budget(s, op, PLENTY, force, &mut Session::new());
+                let peak = accountant.budget.peak();
+                let refused = (tier, regime) == (Tier::Raw, Regime::Streamed)
+                    || (tier == Tier::Raw && no_raw)
+                    || (regime == Regime::Streamed && no_stream);
+                if refused {
+                    let r = plan.refusal().map(|r| r.error);
+                    assert_eq!(r, Some("Unsupported"), "{name} {}", op.name());
+                    assert!(matches!(got, Err(RunError::Refused(_))) && peak == 0);
+                    continue;
+                }
+                let got = got.unwrap_or_else(|e| panic!("{name} {}: {e}", op.name()));
+                assert!(
+                    got == reference || !op.deterministic(),
+                    "{name} {} {tier:?} {regime:?} {t}",
+                    op.name()
+                );
+                // The run stays within the plan's ledger, stage by stage, and its
+                // elastic holders (strong components' pairs) within their most.
+                let what = format!("{name} {} {tier:?} {regime:?} {t} threads", op.name());
+                let ledger = most_ledger(&plan);
+                assert!(
+                    peak + s.graph().held <= ledger,
+                    "{what}: reserved {peak}, planned {ledger}"
+                );
+                check_stages(&plan, &accountant, s.graph().held, &what);
+                // The same choice on one thread, at the smallest budget it names.
+                if plan.bounded() && t == 1 {
+                    named_budget_runs(&what, s, op, force, &reference);
                 }
             }
         }
-        // The smallest budget is the one of a single thread, on the map or, where a
-        // scan's stream needs less (it does not read the data part through the map), on
-        // that stream: it runs; a byte less is refused before any reservation, naming it.
-        let one = Force {
-            threads: Some(threads(1)),
-            ..Force::default()
-        };
-        let peak = |budget, force| {
-            let (plan, _, _) = planned(s, &op, budget, force, &mut Session::new());
-            (plan.peak_bytes(), plan.regime())
-        };
-        let (on_map, _) = peak(PLENTY, one);
-        let smallest = if peak(1, Force::default()).1 == Regime::Streamed {
-            let stream = Force {
-                regime: Some(Regime::Streamed),
-                ..one
-            };
-            let (on_stream, _) = peak(1, stream);
-            assert!(on_stream < on_map, "{name} {}", op.name());
-            on_stream
-        } else {
-            on_map
-        };
-        let (plan, _, _) = planned(s, &op, smallest, Force::default(), &mut Session::new());
-        assert!(plan.fits(), "{name} {}", op.name());
-        if plan.bounded() {
-            let what = format!("{name} {}", op.name());
-            let named = named_budget_runs(&what, s, &op, Force::default(), &reference);
-            assert_eq!(named, smallest, "{what}");
-        }
-        let (plan, got, peak) =
-            planned(s, &op, smallest - 1, Force::default(), &mut Session::new());
-        let r = plan.refusal().expect("refused");
-        let named = plan.bounded().then_some(smallest);
-        assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, named);
-        assert!(
-            matches!(got, Err(RunError::Refused(_))) && peak == 0,
-            "{name}"
-        );
-        checked += 1;
     }
-    checked
+    // The smallest budget is the one of a single thread, on the map or, where a
+    // scan's stream needs less (it does not read the data part through the map), on
+    // that stream: it runs; a byte less is refused before any reservation, naming it.
+    let one = Force {
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let peak = |budget, force| {
+        let (plan, _, _) = planned(s, op, budget, force, &mut Session::new());
+        (plan.peak_bytes(), plan.regime())
+    };
+    let (on_map, _) = peak(PLENTY, one);
+    let smallest = if peak(1, Force::default()).1 == Regime::Streamed {
+        let stream = Force {
+            regime: Some(Regime::Streamed),
+            ..one
+        };
+        let (on_stream, _) = peak(1, stream);
+        assert!(on_stream < on_map, "{name} {}", op.name());
+        on_stream
+    } else {
+        on_map
+    };
+    let (plan, _, _) = planned(s, op, smallest, Force::default(), &mut Session::new());
+    assert!(plan.fits(), "{name} {}", op.name());
+    if plan.bounded() {
+        let what = format!("{name} {}", op.name());
+        let named = named_budget_runs(&what, s, op, Force::default(), &reference);
+        assert_eq!(named, smallest, "{what}");
+    }
+    let (plan, got, peak) = planned(s, op, smallest - 1, Force::default(), &mut Session::new());
+    let r = plan.refusal().expect("refused");
+    let named = plan.bounded().then_some(smallest);
+    assert_eq!(r.shortfall.as_ref().unwrap().smallest_budget_bytes, named);
+    assert!(
+        matches!(got, Err(RunError::Refused(_))) && peak == 0,
+        "{name}"
+    );
+    1
 }
 
 /// The refusal of `op` on `s` with `force` names a smallest budget, and so does the
@@ -1325,6 +1347,7 @@ fn counted_graph(
         inn: in_lists,
         in_size: None,
         hints: everygraph_engine::hints::Hints::default(),
+        in_memory: false,
         stored: None,
     }
 }

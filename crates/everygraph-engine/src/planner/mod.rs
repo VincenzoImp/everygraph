@@ -77,10 +77,11 @@
 //! works in less than its most. The peak is the largest stage. A plan counts each
 //! holder's most, its least when it is elastic or has no bound ([`PlanHolder::planned`]):
 //! an elastic holder takes more only when the budget has room, and writes the rest to
-//! scratch ([`Plan::scratch_bytes`]). A call whose entry has a holder of no bound
-//! (strong components' pairs) needs more than its plan counts when the graph's structure
-//! asks for it: its plan is not [`bounded`](Plan::bounded), and its refusal names no
-//! smallest budget. A stable entry has no such holder: its plan is refused.
+//! scratch ([`Plan::scratch_bytes`]), or shrinks its work to what it has (strong
+//! components' pairs). A call whose entry has a holder of no bound needs more than its
+//! plan counts when the graph's structure asks for it: its plan is not
+//! [`bounded`](Plan::bounded), and its refusal names no smallest budget. No entry of the
+//! registry has such a holder, and the plan of a stable entry that had one is refused.
 //!
 //! **Admission** (ADR 0031, step 1; `docs/ux-contract.md` P-22) is in three bands
 //! ([`Band`]). A plan whose peak is within the budget runs. One that cannot reach a
@@ -385,8 +386,9 @@ impl Plan {
 
     /// The bytes of the graph file that the run holds through the system, as the terms
     /// of its reserve count them: what it reads through the map, and what it reads
-    /// through the page cache. They follow the regime and the read mode, and are at least
-    /// what the earlier runs of its session left held ([`Request::left`]).
+    /// through the page cache. They follow the regime and the read mode: a kept result is
+    /// served without the edges, and a graph that was never written has no index. They are
+    /// at least what the earlier runs of its session left held ([`Request::left`]).
     #[must_use]
     pub fn files(&self) -> FileBytes {
         self.files

@@ -443,7 +443,8 @@ fn the_estimate_of_a_run_counts_what_the_peak_of_its_budget_measures() {
 /// charged. So a direct stream counts the data part in neither term after a direct
 /// stream, in the index after a stream through the page cache, and in both after a run
 /// on the map, and its smallest budget grows by those terms. A plan that is refused
-/// leaves nothing, and neither does a session on another graph.
+/// leaves nothing; a run refused at its checkpoint and a call planned again at its
+/// admission keep what was left; a session on another graph counts only that graph.
 #[test]
 fn a_later_plan_counts_what_the_runs_of_its_session_left_of_the_graph_file() {
     let s = path(20_001);
@@ -520,15 +521,65 @@ fn a_later_plan_counts_what_the_runs_of_its_session_left_of_the_graph_file() {
     let none = Memory::from(Arc::new(Budget::new(0)));
     assert!(execute(&tight, &s.lists(true), &none, &mut failed, &|_| {}, None).is_err());
     assert_eq!(smallest(&failed).0, whole);
+    // A run refused at its checkpoint leaves the session what its earlier runs left.
+    let counting = counting::COUNTING.call([]).unwrap();
+    let ask = |budget| session.request(&s.lists(false), request(budget, on_map));
+    let least = planner::plan(&counting, &g, &machine(), &ask(PLENTY)).unwrap();
+    let decided = planner::plan(&counting, &g, &machine(), &ask(least.counting_bytes())).unwrap();
+    assert_eq!(decided.band(), planner::Band::Checkpoint);
+    let memory = Memory::from(Arc::new(Budget::new(PLENTY)));
+    let refused = execute(
+        &decided,
+        &s.lists(true),
+        &memory,
+        &mut session,
+        &|_| {},
+        None,
+    );
+    let Err(RunError::Refused(refusal)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(refusal.when, planner::RefusedAt::Checkpoint);
+    assert_eq!(smallest(&session), after_map);
 
-    // The session is of one graph: on another it counts nothing of this one's file.
+    // A call planned again in what the ledger has left counts what its session's runs
+    // left too: another call took all but the smallest budget of the direct stream.
+    let budget = after_map.1 + (1 << 20);
+    let root = process(budget, g.held);
+    let ask = session.request(&s.lists(false), request(budget, direct));
+    let first = planner::plan(&op, &g, &machine(), &ask.within(&root, g.held)).unwrap();
+    assert!(first.fits() && first.peak_bytes() > after_map.1);
+    root.try_reserve("another call", MemoryKind::Anonymous, budget - after_map.1)
+        .unwrap();
+    let grant = first.admit(&root, &mut session).unwrap();
+    assert_eq!(
+        (grant.plan().budget(), grant.plan().files()),
+        (after_map.1, whole)
+    );
+    drop(grant);
+
+    // The session is of one graph: on another it counts nothing of this one's file,
+    // before its first run there and after it.
     let other = path(20_002);
-    let request = session.request(&other.lists(false), request(1, direct));
     let elsewhere = GraphFacts {
         stored: g.stored,
         ..other.graph()
     };
-    let p = planner::plan(&op, &elsewhere, &machine(), &request).unwrap();
-    let apart = elsewhere.bytes - elsewhere.data_bytes;
-    assert_eq!(p.files(), FileBytes::mapped(apart));
+    let apart = FileBytes::mapped(elsewhere.bytes - elsewhere.data_bytes);
+    let there = |session: &Session, budget| {
+        let request = session.request(&other.lists(false), request(budget, direct));
+        planner::plan(&op, &elsewhere, &machine(), &request).unwrap()
+    };
+    assert_eq!(there(&session, 1).files(), apart);
+    let p = there(&session, PLENTY);
+    execute(
+        &p,
+        &other.lists(false),
+        &memory,
+        &mut session,
+        &|_| {},
+        None,
+    )
+    .unwrap();
+    assert_eq!(there(&session, 1).files(), apart);
 }

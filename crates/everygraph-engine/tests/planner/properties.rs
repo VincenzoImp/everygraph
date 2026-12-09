@@ -135,6 +135,7 @@ impl Site {
     /// this says, when a unit is `unit` bytes and the memory outside the ledger `outside`.
     fn of(&self, g: &GraphFacts, unit: u64, outside: u64) -> (GraphFacts, Machine, Request) {
         let graph = GraphFacts {
+            in_memory: self.stored.is_none(),
             stored: self.stored.map(|(cached, direct)| planner::Stored {
                 cached: cached.map(|c| g.data_bytes / 1024 * c),
                 direct: if direct {
@@ -185,6 +186,15 @@ impl Site {
         };
         (graph, machine, request)
     }
+}
+
+/// The bytes of the columns of the result of `op` on `g`, as its schema declares them.
+fn result_bytes(op: &Call, g: &GraphFacts) -> u64 {
+    let shape = Shape {
+        directed: g.directed,
+        in_lists: g.directed && g.inn.is_some(),
+    };
+    op.result(shape).bytes(g.nodes)
 }
 
 /// Sweeps the budget of `op` on `g` and `m`, asked as `ask` says, from 1 byte to well
@@ -285,9 +295,19 @@ fn sweep(
         }
         // The reserve counts the file as the run holds it: read through its map, but
         // for the data part that a stream reads by positional reads, through the page
-        // cache or direct.
+        // cache or direct. A graph that was never written is memory, with no index, and
+        // a kept result is served without the data part: the rest of the file, and the
+        // index of the result's bytes.
         let rest = FileBytes::mapped(g.bytes - g.data_bytes);
         let files = match p.read_mode() {
+            _ if g.in_memory => FileBytes {
+                cached: 0,
+                ..FileBytes::mapped(g.bytes)
+            },
+            _ if g.kept => FileBytes {
+                cached: rest.cached + result_bytes(op, g),
+                ..rest
+            },
             ReadMode::Mapped => FileBytes::mapped(g.bytes),
             ReadMode::Buffered => FileBytes {
                 cached: g.bytes,
@@ -545,6 +565,7 @@ proptest! {
         let unit = scale.saturating_add(g.data_bytes) / 2048;
         let cached = g.data_bytes / 1024 * share;
         let g = GraphFacts {
+            in_memory: !written,
             stored: written.then_some(planner::Stored { cached: Some(cached), direct: Ok(()) }),
             ..g
         };
@@ -625,6 +646,7 @@ proptest! {
         let ops = operations(g.nodes);
         let op = &ops[pick.index(ops.len())];
         let g = GraphFacts {
+            in_memory: !written,
             stored: written.then_some(planner::Stored { cached: Some(0), direct: Ok(()) }),
             ..g
         };
