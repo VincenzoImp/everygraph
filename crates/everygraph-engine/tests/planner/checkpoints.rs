@@ -85,7 +85,7 @@ fn a_refusal_at_the_checkpoint_offers_the_budget_for_all_threads() {
     };
     assert_eq!(
         ways,
-        [(300_000_000, smallest), (600_000_000, WayNote::ForAll(16))]
+        [(250_000_000, smallest), (540_000_000, WayNote::ForAll(16))]
     );
 }
 

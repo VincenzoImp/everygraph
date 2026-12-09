@@ -15,12 +15,6 @@ use everygraph_io::SystemMemoryProbe;
 use crate::args::{Common, Given};
 use crate::failure::{self, Failure};
 
-/// The budget when the system reports no memory figure, for the commands that do not plan
-/// through the engine, `info`, `export` and `verify`, and for `ingest`, whose least before
-/// its cut is not a budget it is known to work in.
-/// `run` plans, and its default is then the smallest budget that fits.
-pub(crate) const UNKNOWN_FREE_BUDGET: u64 = 8_000_000_000;
-
 /// The accountant of an operation under a budget of `bytes` on `threads` threads, with
 /// files of `mapped` bytes mapped: the budget less the reserve (`docs/ux-contract.md`
 /// P-21), so that the process stays within the budget, not only the ledger.
@@ -71,7 +65,8 @@ impl Machine {
 
     /// The budget of `common`: `--memory` or `EVERYGRAPH_MEMORY`, else the default on
     /// `threads`, the threads the command runs on (P-11,
-    /// `SystemMemory::default_budget`).
+    /// `SystemMemory::default_budget`), or no limit where the system reports no memory
+    /// figure: these commands do not plan, so there is no smallest budget to take.
     ///
     /// # Errors
     ///
@@ -82,7 +77,7 @@ impl Machine {
         let given = common.memory.as_ref().map(|g| g.bytes);
         Ok(
             budget::given_or_default(given, self.memory.as_ref(), threads)
-                .unwrap_or(UNKNOWN_FREE_BUDGET),
+                .unwrap_or(budget::NO_LIMIT),
         )
     }
 
@@ -216,6 +211,23 @@ mod tests {
         let typed = above.memory.unwrap().typed();
         let expected = message::budget_above_machine(&typed, 65 << 30, 64 << 30, 20 << 30, default);
         assert_eq!(refused.document(), expected.document());
+    }
+
+    /// Where the system reports no memory figure, `info`, `export` and `verify` take no
+    /// limit at their default: they do not plan, so there is no smallest budget to take.
+    /// A budget given is taken as given.
+    #[test]
+    fn with_no_memory_figure_the_default_is_no_limit() {
+        let machine = Machine {
+            cores: 4,
+            memory: None,
+        };
+        let four = NonZeroUsize::new(4).unwrap();
+        assert_eq!(
+            machine.budget(&Common::default(), four).unwrap(),
+            everygraph_host::budget::NO_LIMIT
+        );
+        assert_eq!(machine.budget(&given(1 << 30), four).unwrap(), 1 << 30);
     }
 
     /// A machine of 16 cores, in a control group of `limit` bytes with all of it free.

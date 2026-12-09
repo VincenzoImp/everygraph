@@ -92,7 +92,8 @@ impl Args {
 
 /// Runs the command; returns the exit status.
 pub(crate) fn main(args: &Args) -> u8 {
-    run(args).unwrap_or_else(|failure| failure.report(args.common.json))
+    run(args, &everygraph_host::machine(None))
+        .unwrap_or_else(|failure| failure.report(args.common.json))
 }
 
 const HELP: &str = "\
@@ -125,7 +126,7 @@ Options
 Short forms: -o for --out, -m for --memory, -t for --threads.
 ";
 
-fn run(args: &Args) -> Result<u8, Failure> {
+fn run(args: &Args, machine: &planner::Machine) -> Result<u8, Failure> {
     let started = Instant::now();
     let started_at = everygraph_io::now_ns();
     let options = TextOptions {
@@ -167,9 +168,8 @@ fn run(args: &Args) -> Result<u8, Failure> {
         }
     }
     let root = build::scratch_root(args.temp_dir.as_deref(), &output);
-    let machine = everygraph_host::machine(None);
     let directed = (prepared.graph.directed, prepared.from);
-    let plan = IngestPlan::new(args, reader, &machine, directed, (&output, &root))?;
+    let plan = IngestPlan::new(args, reader, machine, directed, (&output, &root))?;
     if args.dry_run {
         return Ok(dry_run(args, reader, &plan, &output));
     }
@@ -786,6 +786,46 @@ fn file_document(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// Where the system reports no memory figure and no budget is given, an ingest
+    /// completes on an input whose per-node state is above what its sample shows: its
+    /// first lines repeat one edge, the rest name a new node each. The least before the
+    /// cut, planned on that sample, is refused at the cut.
+    #[test]
+    fn with_no_memory_figure_an_ingest_completes_past_its_sample() {
+        use std::ffi::OsString;
+        use std::io::Write as _;
+
+        use crate::args::{Command, parse};
+
+        let dir = std::env::temp_dir().join(format!("everygraph-ingest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("e.txt");
+        let mut text = Vec::new();
+        // More than the first block of 4 MiB, which is the sample.
+        for _ in 0..1_200_000 {
+            text.extend_from_slice(b"0 1\n");
+        }
+        for i in 0..2_000_000_u64 {
+            writeln!(text, "{i} {}", i + 10_000_000).unwrap();
+        }
+        std::fs::write(&input, text).unwrap();
+        let words: Vec<OsString> = ["ingest".as_ref(), input.as_os_str(), "--json".as_ref()]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        let Ok(Ok(Command::Ingest(args))) = parse(&words) else {
+            panic!("ingest parses");
+        };
+        let mut machine = everygraph_host::machine(None);
+        machine.memory = None;
+        let status = run(&args, &machine);
+        let _ = std::fs::remove_dir_all(&dir);
+        match status {
+            Ok(status) => assert_eq!(status, 0),
+            Err(refused) => panic!("{}", refused.document()),
+        }
+    }
 
     /// The worked example of § 6.2, and the count past three.
     #[test]

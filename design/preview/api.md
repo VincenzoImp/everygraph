@@ -195,7 +195,7 @@ g.communities(memory="4GB")
 
 ```text
 InsufficientBudget: communities() needs 5.6 GB: 5.1 GB for per-node state
-(212,418,907 nodes × 24 bytes), and 0.5 GB for buffers and the graph's indexes;
+(212,418,907 nodes × 24 bytes), and 500 MB for buffers and the graph's indexes;
 the budget is 4.0 GB.
 The edges stay on disk either way.
 

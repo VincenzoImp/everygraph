@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::render::Surface;
-use crate::text::{self, WIDTH, count, duration, figure, size, wrap, wrap_clauses};
+use crate::text::{self, WIDTH, count, duration, figure, size, way_note, wrap, wrap_clauses};
 
 /// The columns of the stages block: a holder's count starts at the first, every figure
 /// ends at the second.
@@ -323,10 +323,16 @@ impl Doc<'_> {
         out.push_str("\n\n  Ways forward:");
         for w in ways {
             let note = w["note"].as_str().unwrap_or_default();
-            let way = format!("    {:<29} ", w["python"].as_str().unwrap_or_default());
-            let indent = way.chars().count();
-            let line = wrap_clauses(&way, indent, note, WIDTH);
-            let _ = write!(out, "\n{}", line.trim_end());
+            let call = w["python"].as_str().unwrap_or_default();
+            let len = call.chars().count();
+            let start = 4 + len.max(29) + 1;
+            let note = way_note(start, 34, note, WIDTH);
+            let gap = if note.starts_with('\n') {
+                0
+            } else {
+                start - 4 - len
+            };
+            let _ = write!(out, "\n    {call}{}{note}", " ".repeat(gap));
         }
     }
 

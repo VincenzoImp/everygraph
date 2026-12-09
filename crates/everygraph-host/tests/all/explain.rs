@@ -603,8 +603,8 @@ Plan for pagerank() on twitter-2010.eg
 
 /// § 4: a refusal before any work. Its sentence says what the plan needs on the threads
 /// it would take, so that a smaller smallest budget does not read as a contradiction. A
-/// refused plan shows no regime. When the one-thread budget and the budget for all the
-/// threads round to the same, it offers one. `PageRank`'s refusal reads alike.
+/// refused plan shows no regime. It offers the smallest budget on one thread and the
+/// budget for all the threads, which round apart. `PageRank`'s refusal reads alike.
 #[test]
 fn a_refusal_says_the_threads_of_what_it_needs() {
     let p = plan_of(&ranking(), &orkut(), Some(400 * MB), Some(100 * MB));
@@ -624,7 +624,8 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
     );
     assert!(
         python.ends_with(
-            "  Ways forward:\n    g.ranking(memory=\"#\")  the smallest budget that works"
+            "  Ways forward:\n    g.ranking(memory=\"#\")  the smallest budget that works (1 \
+             thread)\n    g.ranking(memory=\"#\")  the budget for all 16 threads"
         ),
         "{python}"
     );
@@ -650,12 +651,13 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
         .into_iter()
         .map(|(command, note)| (shape(&command), note))
         .collect();
+    let way = |note: &str| ("--memory #MB".to_owned(), note.to_owned());
     assert_eq!(
         ways,
-        [(
-            "--memory #MB".to_owned(),
-            "the smallest budget that works".to_owned()
-        )]
+        [
+            way("the smallest budget that works (1 thread)"),
+            way("the budget for all 16 threads")
+        ]
     );
 }
 
@@ -777,6 +779,33 @@ fn a_way_forward_in_python_is_a_call_that_runs() {
             text(&p, Surface::Command)
         );
     }
+}
+
+/// A refused plan's Python ways after a long call that leaves the note's first clause no
+/// room: the note starts the next line at its column, 34, and goes on under itself, not
+/// one word a line (E18; the call of a read with `out=` is the long one).
+#[test]
+fn a_way_after_a_long_call_wraps_its_note_in_words() {
+    let p = plan_of(&ranking(), &orkut(), Some(400 * MB), Some(100 * MB));
+    let mut doc = everygraph_host::document::plan(&p);
+    let calls = [
+        "eg.read(\"transfers.csv\", out=\"t.eg\", memory=\"250MB\", threads=1)",
+        "eg.read(\"transfers-2024-full.csv\", out=\"transfers-full.eg\", memory=\"9GB\")",
+    ];
+    let ways = doc["refusal"]["ways_forward"].as_array_mut().unwrap();
+    assert_eq!(ways.len(), calls.len());
+    for (way, call) in ways.iter_mut().zip(calls) {
+        way["python"] = call.into();
+    }
+    let shown = explain(&doc, Surface::Python, true, None);
+    let (_, ways) = shown.split_once("  Ways forward:\n").unwrap();
+    assert_eq!(
+        ways,
+        "    eg.read(\"transfers.csv\", out=\"t.eg\", memory=\"250MB\", threads=1)
+                                  the smallest budget that works (1 thread)
+    eg.read(\"transfers-2024-full.csv\", out=\"transfers-full.eg\", memory=\"9GB\")
+                                  the budget for all 16 threads"
+    );
 }
 
 /// The note on the figures of an experimental operation is there only where they are
