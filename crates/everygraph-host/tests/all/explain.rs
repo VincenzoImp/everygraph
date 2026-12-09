@@ -472,7 +472,7 @@ Plan for ranking() on com-orkut.eg
   3  write the result     disk                   —
 
   stages
-    opening                                                     123 MB
+    opening                                                     122 MB
     ranking, at its peak                                             #
       graph indexes                                            18.4 MB
       strengths                  3,072,441 × 8 bytes           24.6 MB
@@ -698,8 +698,9 @@ fn a_refusal_offers_the_smallest_budget_and_the_one_for_all_threads() {
             threads: Some(NonZeroUsize::MIN),
             ..Force::default()
         };
+        // The plan that no budget fits on one thread is the one that needs least.
         let request = Request {
-            memory: Some((40 * GB, Origin::Argument)),
+            memory: Some((1, Origin::Argument)),
             force: one,
             ..Request::default()
         };

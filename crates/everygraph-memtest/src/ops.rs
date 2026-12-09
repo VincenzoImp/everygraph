@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use everygraph_community::Mode;
-use everygraph_core::{ByteSource, Memory, MemoryError};
+use everygraph_core::{ByteSource, FileBytes, Memory, MemoryError};
 use everygraph_engine::planner;
 use everygraph_engine::run::Call;
 use everygraph_format::container::{Container, Provenance, compact};
@@ -143,7 +143,7 @@ impl Input {
     pub fn budget_for(&self, ledger: u64, threads: NonZeroUsize) -> u64 {
         ledger.saturating_add(everygraph_core::reserve(
             threads.get(),
-            self.graph.len(),
+            self.files(),
             ledger,
         ))
     }
@@ -151,7 +151,7 @@ impl Input {
     /// The ledger of an operation on this input on `threads` threads within `budget`.
     #[must_use]
     pub fn ledger_within(&self, budget: u64, threads: NonZeroUsize) -> u64 {
-        everygraph_core::ledger_within(budget, threads.get(), self.graph.len())
+        everygraph_core::ledger_within(budget, threads.get(), self.files())
     }
 
     /// The reserve of a run on `threads` threads (`docs/ux-contract.md` P-21): what
@@ -160,15 +160,15 @@ impl Input {
     #[must_use]
     pub fn reserve(&self, budget: Option<u64>, ledger: u64, threads: NonZeroUsize) -> u64 {
         budget.map_or_else(
-            || everygraph_core::reserve(threads.get(), self.mapped_bytes(), ledger),
+            || everygraph_core::reserve(threads.get(), self.files(), ledger),
             |b| b - self.ledger_within(b, threads),
         )
     }
 
-    /// Bytes of the graph file, which a run maps.
+    /// The graph file, which a run reads through its map.
     #[must_use]
-    pub fn mapped_bytes(&self) -> u64 {
-        self.graph.len()
+    pub fn files(&self) -> FileBytes {
+        FileBytes::mapped(self.graph.len())
     }
 
     /// Heap bytes the input holds: what a child process holds before the operation.
@@ -225,7 +225,11 @@ fn ingest_into<S: ByteSource + Sync>(
     // Decided at its cut as the command line decides it: planned in the budget whose
     // ledger `memory` is.
     let ledger = memory.available();
-    let budget = ledger.saturating_add(everygraph_core::reserve(threads.get(), 0, ledger));
+    let budget = ledger.saturating_add(everygraph_core::reserve(
+        threads.get(),
+        FileBytes::NONE,
+        ledger,
+    ));
     let sample = match Sample::within(&reader, memory) {
         Ok(sample) => sample,
         Err(SampleError::Budget(e)) => return Err(Failure::Budget(format!("{e:?}"))),
@@ -551,7 +555,11 @@ impl Op {
                 let sample = Sample::of(&reader).expect("a sample")?;
                 // The least of the plan, in the ledger: its budget less the reserve.
                 let least = ingest_plan(sample, (threads, directed), None)?.peak_bytes();
-                Some(everygraph_core::ledger_within(least, threads.get(), 0))
+                Some(everygraph_core::ledger_within(
+                    least,
+                    threads.get(),
+                    FileBytes::NONE,
+                ))
             }
             Self::Kernel(kernel, Regime::Mapped) => kernel.planned_minimum(input),
             _ => None,

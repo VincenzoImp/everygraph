@@ -4,12 +4,12 @@
 
 use std::num::NonZeroUsize;
 
-use everygraph_core::AccessHint;
+use everygraph_core::{AccessHint, FileBytes};
 use everygraph_kernels::edge_map::{Compressed, Settings};
 use everygraph_kernels::operation::{Access, Call, Needs, Regime, Representation, Shape, Times};
 
 use super::cost::{self, Supplies};
-use super::read_mode::{Resident, page_cache, read_mode};
+use super::read_mode::{Resident, files, page_cache, read_mode};
 use super::{
     Estimate, GraphFacts, Machine, OPENING, Origin, Phase, Plan, PlanHolder, RESULT, Request,
     RunCounts, Stage, Tier, advice, total,
@@ -89,6 +89,10 @@ struct Stream {
     stages: Stages,
     /// What the session keeps that the run drops first.
     drops: Vec<Representation>,
+    /// What it holds of the graph file through the system.
+    files: FileBytes,
+    /// What is left of the budget once its reserve is out.
+    budget: u64,
 }
 
 /// The plan of `call` on `threads` threads within `budget`, before the refusal. Its steps
@@ -111,16 +115,16 @@ pub(super) fn choose(
     let tier = c.tier(&raw, &compressed);
     let cost = if tier == Tier::Raw { raw } else { compressed };
     let build_raw = c.builds_raw(tier);
-    let (stages, drops) = c.stages(tier, &cost);
+    let (stages, drops) = c.stages(tier, &cost, c.budget);
     let stream = c.stream(tier, &cost);
     let regime = c.regime(tier, &cost, &stages, stream.as_ref());
-    let (cost, window, stages, drops) = match stream {
-        Some(s) if regime == Regime::Streamed => (s.cost, s.window, s.stages, s.drops),
-        _ => (cost, 0, stages, drops),
+    let (cost, window, stages, drops, files) = match stream {
+        Some(s) if regime == Regime::Streamed => (s.cost, s.window, s.stages, s.drops, s.files),
+        _ => (cost, 0, stages, drops, c.files),
     };
     let settings = c.settings(regime, window, &cost);
     let resident = c.resident(regime, tier, &cost, &stages);
-    let free = page_cache(machine.memory, request.elsewhere, c.peak(&stages));
+    let free = page_cache(machine.memory, request.elsewhere, c.peak(&stages, files));
     let (read_mode, read_why) = read_mode(regime, graph, free, request.force.read_mode);
     let advice = request.force.advice.unwrap_or(match tier {
         Tier::Raw => AccessHint::Normal,
@@ -129,11 +133,11 @@ pub(super) fn choose(
     let phases = c.phases(tier, &cost, advice);
     // The process holds memory no ledger counts (P-21): each stage holds a reserve of its
     // own, so that a plan's peak is what the process holds.
-    let reserve = everygraph_core::reserve(threads.get(), graph.bytes, ledger(&stages));
+    let reserve = everygraph_core::reserve(threads.get(), files, ledger(&stages));
     let run = run_bytes(&stages);
     let stages = stages
         .into_iter()
-        .map(|(name, holders)| Stage::new(name, holders, threads.get(), graph.bytes))
+        .map(|(name, holders)| Stage::new(name, holders, threads.get(), files))
         .collect();
     let stored = call
         .result(Shape {
@@ -149,6 +153,7 @@ pub(super) fn choose(
         machine: *machine,
         request: request.clone(),
         budget: c.whole,
+        files,
         reserve,
         budget_from: Origin::Default,
         threads,
@@ -182,7 +187,10 @@ struct Choice<'a> {
     threads: NonZeroUsize,
     /// The budget asked for.
     whole: u64,
-    /// What is left of it once the reserve is out: every choice is made in this.
+    /// What a plan that reads the edges through the file's map holds of the file.
+    files: FileBytes,
+    /// What is left of the budget once that plan's reserve is out: every choice but a
+    /// stream's is made in this.
     budget: u64,
     needs: Needs,
     supplies: Supplies,
@@ -200,9 +208,10 @@ impl<'a> Choice<'a> {
     ) -> Self {
         // The process holds memory no ledger counts: the reserve comes out of the budget
         // first, and every choice is made in what is left (P-21).
+        let files = files(graph, false, request.force.read_mode);
         let (whole, budget) = (
             budget,
-            everygraph_core::ledger_within(budget, threads.get(), graph.bytes),
+            everygraph_core::ledger_within(budget, threads.get(), files),
         );
         let needs = call.needs(graph.directed).unwrap_or(Needs::OUT);
         let supplies = supplies(&needs, graph, &|rep| usable(request, rep));
@@ -213,6 +222,7 @@ impl<'a> Choice<'a> {
             request,
             threads,
             whole,
+            files,
             budget,
             needs,
             supplies,
@@ -302,7 +312,7 @@ impl<'a> Choice<'a> {
                 && self.supplies.projection.is_none()
                 && cost::raw_fits(self.graph);
             let on_copy = reads && {
-                let on = |tier, cost| ledger(&self.stages(tier, cost).0);
+                let on = |tier, cost| ledger(&self.stages(tier, cost, self.budget).0);
                 let (copy, lists) = (on(Tier::Raw, raw), on(Tier::Compressed, compressed));
                 copy <= self.budget || (lists > self.budget && copy < lists)
             };
@@ -310,11 +320,11 @@ impl<'a> Choice<'a> {
         })
     }
 
-    /// The stages of a run of `cost` on `tier`, in the ledger, and what the session keeps
-    /// that the run drops first.
-    fn stages(&self, tier: Tier, cost: &cost::Cost) -> (Stages, Vec<Representation>) {
+    /// The stages of a run of `cost` on `tier`, in the ledger, which has `budget`, and
+    /// what the session keeps that the run drops first.
+    fn stages(&self, tier: Tier, cost: &cost::Cost, budget: u64) -> (Stages, Vec<Representation>) {
         let mut stages = self.run_stages(tier, cost);
-        let (beside, drops) = self.keep_beside(tier, cost, &stages);
+        let (beside, drops) = self.keep_beside(tier, cost, &stages, budget);
         self.mark_read_before(tier, &mut stages);
         self.hold_in_every_stage(&mut stages, &beside);
         if self.graph.opened > 0 {
@@ -354,8 +364,9 @@ impl<'a> Choice<'a> {
         stages
     }
 
-    /// What the session keeps that counts beside the run of `stages`, and what it drops
-    /// first: what does not fit, and what is of another graph. A run under way drops
+    /// What the session keeps that counts beside the run of `stages` in a ledger of
+    /// `budget`, and what it drops first: what does not fit, and what is of another
+    /// graph. A run under way drops
     /// nothing: the plan of what it counted counts all that its session keeps. So nothing
     /// is kept beside a run that has no bound until its checkpoint, where what it needs is
     /// not known. (A bounded run that goes to its checkpoint has its peak above the
@@ -365,6 +376,7 @@ impl<'a> Choice<'a> {
         tier: Tier,
         cost: &cost::Cost,
         stages: &Stages,
+        budget: u64,
     ) -> (Vec<PlanHolder>, Vec<Representation>) {
         let under_way = self.counted().is_some();
         let undecided = !self.graph.kept
@@ -383,7 +395,7 @@ impl<'a> Choice<'a> {
                 .max()
                 .unwrap_or(0)
                 .saturating_add(self.graph.held);
-            let fits = under_way || (!undecided && peak.saturating_add(h.bytes) <= self.budget);
+            let fits = under_way || (!undecided && peak.saturating_add(h.bytes) <= budget);
             if h.usable && fits {
                 beside.push(PlanHolder {
                     reclaimable: true,
@@ -424,14 +436,11 @@ impl<'a> Choice<'a> {
         }
     }
 
-    /// The plan's peak, as `Stage::new` counts it, for the stages `stages` of a run.
-    fn peak(&self, stages: &Stages) -> u64 {
+    /// The plan's peak, as `Stage::new` counts it, for the stages `stages` of a run that
+    /// holds `files`.
+    fn peak(&self, stages: &Stages, files: FileBytes) -> u64 {
         let ledger = ledger(stages);
-        ledger.saturating_add(everygraph_core::reserve(
-            self.threads.get(),
-            self.graph.bytes,
-            ledger,
-        ))
+        ledger.saturating_add(everygraph_core::reserve(self.threads.get(), files, ledger))
     }
 
     /// What the budget leaves beside the plan of `stages`.
@@ -442,32 +451,33 @@ impl<'a> Choice<'a> {
     /// M of the in-memory plan, or where the system reports no memory figure, what the
     /// budget leaves beside it and what the ledger holds elsewhere.
     fn page_cache_room(&self, stages: &Stages) -> u64 {
-        page_cache(
-            self.machine.memory,
-            self.request.elsewhere,
-            self.peak(stages),
-        )
-        .unwrap_or_else(|| {
+        let peak = self.peak(stages, self.files);
+        page_cache(self.machine.memory, self.request.elsewhere, peak).unwrap_or_else(|| {
             self.whole
-                .saturating_sub(self.request.elsewhere.saturating_add(self.peak(stages)))
+                .saturating_sub(self.request.elsewhere.saturating_add(peak))
         })
     }
 
     /// A stream of the edges, when the run could read one: its readers' windows are in
-    /// the budget.
+    /// the budget, which leaves it more than a plan on the map, whose page tables its
+    /// reserve does not count.
     fn stream(&self, tier: Tier, cost: &cost::Cost) -> Option<Stream> {
         let scans = self.supplies.inn.is_none()
             && self.supplies.projection.is_none()
             && self.call.entry().sheet.regimes.contains(&Regime::Streamed);
         (tier == Tier::Compressed && scans).then(|| {
+            let files = files(self.graph, true, self.request.force.read_mode);
+            let budget = everygraph_core::ledger_within(self.whole, self.threads.get(), files);
             let reads = self.counted().map(|c| c.window);
-            let (cost, window) = cost::streamed(cost.clone(), self.graph, self.budget, reads);
-            let (stages, drops) = self.stages(tier, &cost);
+            let (cost, window) = cost::streamed(cost.clone(), self.graph, budget, reads);
+            let (stages, drops) = self.stages(tier, &cost, budget);
             Stream {
                 cost,
                 window,
                 stages,
                 drops,
+                files,
+                budget,
             }
         })
     }
@@ -476,7 +486,8 @@ impl<'a> Choice<'a> {
     /// memory: a graph that was never written, or a data part that the page cache can
     /// keep beside the run. M counts what the page cache holds of it once: a data part it
     /// holds but cannot keep beside the run's peak is evicted by the run. A raw copy is in
-    /// memory.
+    /// memory. When neither the plan on the map nor the stream of a scan fits, the plan is
+    /// the one that needs less: its refusal names the smallest budget.
     fn regime(
         &self,
         tier: Tier,
@@ -488,11 +499,13 @@ impl<'a> Choice<'a> {
             || self.graph.stored.is_none()
             || cost.data <= self.page_cache_room(stages);
         self.request.force.regime.unwrap_or_else(|| {
-            if in_memory && ledger(stages) <= self.budget {
+            let fits = ledger(stages) <= self.budget;
+            let less = |s: &Stream| self.peak(&s.stages, s.files) < self.peak(stages, self.files);
+            let streams = cost.access == Access::Scan
+                && stream.is_some_and(|s| ledger(&s.stages) <= s.budget || (!fits && less(s)));
+            if in_memory && fits {
                 Regime::InMemory
-            } else if cost.access == Access::Scan
-                && stream.is_some_and(|s| ledger(&s.stages) <= self.budget)
-            {
+            } else if streams {
                 Regime::Streamed
             } else {
                 Regime::Mapped

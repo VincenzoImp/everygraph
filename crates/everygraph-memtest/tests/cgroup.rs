@@ -23,7 +23,7 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use everygraph_core::{ByteSource as _, ReadModes as _, reserve};
+use everygraph_core::{ByteSource as _, FileBytes, ReadModes as _, reserve};
 use everygraph_io::{FileRange, MmapSource};
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
@@ -108,9 +108,9 @@ fn kernel_beyond_reserve(op: Op, input: &Input, budget: Option<u64>, r: &Record)
     let writes = matches!(op, Op::Ingest { .. } | Op::Dictionary | Op::Compact);
     let threads = op.threads();
     let whole = input.reserve(budget, r.ledger_peak, threads);
-    let mapped = input.mapped_bytes();
-    let index = reserve(0, mapped, 0) - reserve(0, 0, mapped);
-    let tables = whole - reserve(threads.get(), 0, 0) - index;
+    let cached = input.files().cached;
+    let index = reserve(0, FileBytes { mapped: 0, cached }, 0) - reserve(0, FileBytes::NONE, 0);
+    let tables = whole - reserve(threads.get(), FileBytes::NONE, 0) - index;
     [
         (
             "page tables",
@@ -206,7 +206,7 @@ fn matrix(
         // own bound, with its issue
         // ([`Known::untracked`](everygraph_memtest::ops::Known::untracked)).
         let untracked = r.untracked.saturating_sub(input.heap_bytes())
-            > everygraph_core::reserve(op.threads().get(), 0, 0)
+            > reserve(op.threads().get(), FileBytes::NONE, 0)
                 + known(op).map_or(0, |k| k.untracked);
         // The written pages not yet on the drive are counted, under a limit. With no
         // limit the room is unbounded, and a file that ends leaves the count without a
@@ -429,10 +429,18 @@ fn read_cold(path: &Path) {
     let after = held();
     let len = maps[0].len();
     let mapped = len * COLD_MAPS as u64;
-    // A byte of a ledger holds its page tables alone; a mapped byte its part of the
-    // index too.
-    let tables = reserve(1, 0, mapped) - reserve(1, 0, 0);
-    let index = reserve(1, len, 0) - reserve(1, 0, len);
+    // Each map holds its page tables; the file has one index, whatever number of maps
+    // read it.
+    let none = reserve(1, FileBytes::NONE, 0);
+    let tables = reserve(1, FileBytes { mapped, cached: 0 }, 0) - none;
+    let index = reserve(
+        1,
+        FileBytes {
+            mapped: 0,
+            cached: len,
+        },
+        0,
+    ) - none;
     let [held_tables, held_index] = [0, 1].map(|i| after[i].saturating_sub(before[i]));
     eprintln!(
         "cold: {COLD_MAPS} maps of {len} bytes read under MemoryMax={COLD_SCOPE}: page \

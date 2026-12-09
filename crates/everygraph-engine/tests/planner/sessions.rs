@@ -79,7 +79,7 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     let with_raw = ledger(planned(&s, &bfs, PLENTY, raw, &mut Session::new()).0);
     let alone = ledger(planned(&s, &core, PLENTY, one, &mut Session::new()).0);
     let room = (with_raw * 10 / 9 + 1).max(alone);
-    let budget = room + everygraph_core::reserve(1, s.graph().bytes, room);
+    let budget = room + reserve(1, FileBytes::mapped(s.graph().bytes), room);
     let accountant = Arc::new(Budget::new(budget));
     let memory = Memory::from(Arc::clone(&accountant));
     let mut session = Session::new();
@@ -425,7 +425,7 @@ fn the_estimate_of_a_run_counts_what_the_peak_of_its_budget_measures() {
             exact += usize::from(room * 10 < estimate);
             assert_eq!(kept > 0, primer.is_some(), "{what}");
             let ledger = estimate + graph.held + kept;
-            let outside = reserve(plan.threads().get(), graph.bytes, ledger);
+            let outside = reserve(plan.threads().get(), plan.files(), ledger);
             assert_eq!(plan.peak_bytes(), ledger + outside, "{what}");
         }
     }

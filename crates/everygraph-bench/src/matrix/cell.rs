@@ -388,7 +388,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
     record["regime"] = json!(regime_name(plan.regime()));
     record["threads"] = json!(plan.threads());
     record["estimated_peak_bytes"] = json!(plan.peak_bytes());
-    record["reserve"] = system::terms(plan.threads().get(), g.facts.bytes, plan.reserve());
+    record["reserve"] = system::terms(plan.threads().get(), plan.files(), plan.reserve());
     record["bounded"] = json!(plan.bounded());
     if let Some(r) = plan.refusal() {
         record["status"] = json!(if r.error == "Unsupported" {

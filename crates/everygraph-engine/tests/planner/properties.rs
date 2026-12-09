@@ -258,7 +258,7 @@ fn sweep(
             prop_assert!(stage.counting <= stage.bytes);
             let (outside, ledger) = stage.holders.split_last().unwrap();
             let planned: u64 = ledger.iter().map(planner::PlanHolder::planned).sum();
-            let beside = reserve(p.threads().get(), g.bytes, planned);
+            let beside = reserve(p.threads().get(), p.files(), planned);
             prop_assert_eq!(
                 (outside.name, stage.bytes),
                 ("memory outside the ledger", planned + beside)
@@ -283,6 +283,12 @@ fn sweep(
         if unsupported {
             continue;
         }
+        // The reserve counts the file as the run holds it: read through the page cache,
+        // and mapped but for the data part that a stream reads by positional reads.
+        let apart = p.regime() == Regime::Streamed && p.read_mode() != ReadMode::Mapped;
+        let mapped = g.bytes - if apart { g.data_bytes } else { 0 };
+        let cached = g.bytes;
+        prop_assert_eq!(p.files(), FileBytes { mapped, cached }, "{}", what(b));
         prop_assert!(
             order(p.band()) >= order(band),
             "{}: {band:?}, then {:?}",
@@ -588,7 +594,8 @@ proptest! {
     /// with no limit. With none it is the smallest budget that fits on those threads: the
     /// plan fits wherever the plan with no limit does and keeps its threads, a byte less
     /// does not fit on them, a written graph with edges is never planned in memory, and
-    /// a graph never written is.
+    /// a graph never written is. It is the peak of the plan with no limit, or less where
+    /// a scan's stream, which does not map the data part, needs less.
     #[test]
     fn the_default_budget_follows_the_figures_or_is_the_smallest_that_fits(
         g in counts(),
@@ -626,11 +633,14 @@ proptest! {
         prop_assert!(p.threads() <= first);
 
         let p = plan(&machine(), None, Force::default());
-        prop_assert_eq!(p.budget(), unlimited.peak_bytes());
+        prop_assert!(p.budget() <= unlimited.peak_bytes(), "{:?}", p);
         prop_assert_eq!(p.threads(), first, "{:?}", p);
         prop_assert_eq!(p.fits(), unlimited.fits(), "{:?}", p);
         if p.fits() {
-            prop_assert!(p.peak_bytes() <= p.budget(), "{:?}", p);
+            prop_assert_eq!(p.peak_bytes(), p.budget(), "{:?}", p);
+            if p.regime() != Regime::Streamed {
+                prop_assert_eq!(p.budget(), unlimited.peak_bytes(), "{:?}", p);
+            }
             let fixed = Force { threads: Some(first), ..Force::default() };
             let below = plan(&machine(), Some(p.budget() - 1), fixed);
             prop_assert!(!below.fits(), "{} fits a byte below its default: {:?}", op.name(), below);

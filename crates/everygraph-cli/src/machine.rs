@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
-use everygraph_core::{Budget, Memory, MemoryProbe, SystemMemory};
+use everygraph_core::{Budget, FileBytes, Memory, MemoryProbe, SystemMemory};
 use everygraph_host::budget;
 use everygraph_host::message::{self, Reserve, default_zero};
 use everygraph_io::SystemMemoryProbe;
@@ -15,11 +15,11 @@ use everygraph_io::SystemMemoryProbe;
 use crate::args::{Common, Given};
 use crate::failure::{self, Failure};
 
-/// The accountant of an operation under a budget of `bytes` on `threads` threads, with
-/// files of `mapped` bytes mapped: the budget less the reserve (`docs/ux-contract.md`
+/// The accountant of an operation under a budget of `bytes` on `threads` threads that
+/// holds `files` through the system: the budget less the reserve (`docs/ux-contract.md`
 /// P-21), so that the process stays within the budget, not only the ledger.
-fn memory(bytes: u64, threads: NonZeroUsize, mapped: u64) -> Memory {
-    let ledger = everygraph_core::ledger_within(bytes, threads.get(), mapped);
+fn memory(bytes: u64, threads: NonZeroUsize, files: FileBytes) -> Memory {
+    let ledger = everygraph_core::ledger_within(bytes, threads.get(), files);
     Memory::from(Arc::new(
         Budget::new(ledger).with_pages(everygraph_io::PAGES),
     ))
@@ -97,8 +97,8 @@ impl Machine {
         path: &Path,
     ) -> Result<(u64, Memory), Failure> {
         let budget = self.budget(common, threads)?;
-        let mapped = file_bytes(path);
-        let reserve = |threads| everygraph_core::reserve(threads, mapped, 0);
+        let file = FileBytes::mapped(file_bytes(path));
+        let reserve = |threads| everygraph_core::reserve(threads, file, 0);
         let needs = reserve(threads.get());
         if budget < needs {
             let default = (common.memory.is_none())
@@ -115,7 +115,7 @@ impl Machine {
             });
             return Err(Failure::of(refused, failure::NO_MEMORY).on_existing_file());
         }
-        Ok((budget, memory(budget, threads, mapped)))
+        Ok((budget, memory(budget, threads, file)))
     }
 
     /// The threads of `common`: `--threads`, or one per physical core (A5 of
@@ -159,7 +159,7 @@ mod tests {
 
     use everygraph_core::SystemMemory;
 
-    use super::{Machine, Reserve, message};
+    use super::{FileBytes, Machine, Reserve, message};
     use crate::args::Common;
 
     #[test]
@@ -201,7 +201,10 @@ mod tests {
         let (four, one) = (NonZeroUsize::new(4).unwrap(), NonZeroUsize::MIN);
         let default = machine.budget(&Common::default(), four).unwrap();
         assert_eq!(default, memory.default_budget(4));
-        assert_eq!(default, (20 << 30) - everygraph_core::reserve(4, 0, 0));
+        assert_eq!(
+            default,
+            (20 << 30) - everygraph_core::reserve(4, FileBytes::NONE, 0)
+        );
         let on_one = machine.budget(&Common::default(), one).unwrap();
         assert_eq!(on_one, memory.default_budget(1));
         assert_eq!(machine.budget(&given(30 << 30), four).unwrap(), 30 << 30);
@@ -254,7 +257,7 @@ mod tests {
     fn a_budget_below_the_reserve_is_refused_with_the_figures_of_the_command() {
         let mib = 1_u64 << 20;
         let file = std::path::Path::new("no such file");
-        let one = everygraph_core::reserve(1, 0, 0);
+        let one = everygraph_core::reserve(1, FileBytes::NONE, 0);
         let roomy = container(45 * mib);
         assert_eq!(roomy.memory.unwrap().default_budget(16), 0);
         let budgeted = roomy.accountant(&Common::default(), NonZeroUsize::MIN, file);
@@ -283,7 +286,7 @@ mod tests {
                 .then(|| message::default_zero(&memory, threads))
                 .flatten();
             let expected = message::below_reserve(&Reserve {
-                needs: everygraph_core::reserve(threads, 0, 0),
+                needs: everygraph_core::reserve(threads, FileBytes::NONE, 0),
                 on_one: one,
                 threads,
                 budget: budget.unwrap_or_else(|| memory.default_budget(threads)),
@@ -300,7 +303,7 @@ mod tests {
 
     #[test]
     fn the_accountant_of_the_command_allocates_from_its_own_pages() {
-        let pages = super::memory(1 << 30, NonZeroUsize::MIN, 0).pages();
+        let pages = super::memory(1 << 30, NonZeroUsize::MIN, FileBytes::NONE).pages();
         assert_eq!(pages.name(), everygraph_io::PAGES.name());
         assert!(std::ptr::addr_eq(
             pages.allocator(),

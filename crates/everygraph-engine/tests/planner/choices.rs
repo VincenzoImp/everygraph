@@ -293,7 +293,8 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
     // The edges fit the budget beside the holders exactly when the ledger leaves their
     // bytes; one byte less and only the page cache keeps them.
     let ledger = p - held(&rank).reserve();
-    let edges_fit = ledger + data + reserve(threads.get(), s.graph().bytes, ledger + data);
+    let file = FileBytes::mapped(s.graph().bytes);
+    let edges_fit = ledger + data + reserve(threads.get(), file, ledger + data);
     let at = |b| plan_in(&rank, b, plenty, None, Some(0), 0);
     assert_eq!(at(edges_fit).ledger(), ledger + data);
     expect(at(edges_fit), Regime::InMemory, fits);
@@ -409,6 +410,90 @@ fn edges_that_do_not_fit_are_streamed_within_the_planned_peak() {
     assert_eq!(free.1.unwrap(), reference);
 }
 
+/// The reserve of a plan counts what the plan holds of its graph file (P-21, ADR 0035):
+/// the index of the file, which it reads through the page cache, and the page tables of
+/// what it maps: the file on the map, the file less the data part on a stream that reads
+/// that part by positional reads. So where the data part's page tables are more than a
+/// stream's readers, the smallest budget of a scan is its stream's, and a budget
+/// between that and the smallest on the map, where no plan on the map runs, runs.
+#[test]
+fn a_stream_counts_no_page_tables_for_the_data_part_it_reads_apart() {
+    let op = pagerank("full");
+    let written = |nodes, entries| GraphFacts {
+        stored: Some(planner::Stored {
+            cached: Some(0),
+            direct: Ok(()),
+        }),
+        ..counted_graph(nodes, entries, 1000, false, false)
+    };
+    let g = written(1 << 20, 1 << 30);
+    let forced = |regime, read_mode| Force {
+        regime,
+        read_mode,
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let at = |g: &GraphFacts, budget, force| {
+        planner::plan(&op, g, &machine(), &request(budget, force)).unwrap()
+    };
+    let whole = FileBytes::mapped(g.bytes);
+    let rest = FileBytes {
+        mapped: g.bytes - g.data_bytes,
+        ..whole
+    };
+    for (regime, read_mode, files) in [
+        (Regime::InMemory, None, whole),
+        (Regime::Mapped, None, whole),
+        (Regime::Streamed, Some(ReadMode::Mapped), whole),
+        (Regime::Streamed, Some(ReadMode::Buffered), rest),
+        (Regime::Streamed, Some(ReadMode::Direct), rest),
+    ] {
+        let plan = at(&g, PLENTY, forced(Some(regime), read_mode));
+        let what = format!("{regime:?} {read_mode:?}");
+        assert_eq!((plan.regime(), plan.files()), (regime, files), "{what}");
+        let ledger = plan.peak_bytes() - plan.reserve();
+        assert_eq!(plan.reserve(), reserve(1, files, ledger), "{what}");
+        let within = everygraph_core::ledger_within(PLENTY, 1, files);
+        assert_eq!(plan.ledger(), within, "{what}");
+    }
+    // A graph that was never written has no part to read apart.
+    let unwritten = GraphFacts {
+        stored: None,
+        ..g.clone()
+    };
+    let stream = forced(Some(Regime::Streamed), None);
+    assert_eq!(at(&unwritten, PLENTY, stream).files(), whole);
+
+    let smallest = |g: &GraphFacts, force| {
+        let refused = at(g, 1, force);
+        let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+        shortfall.smallest_budget_bytes.unwrap()
+    };
+    let on_map = smallest(&g, forced(Some(Regime::Mapped), None));
+    let on_stream = smallest(&g, stream);
+    let tables = g.data_bytes / 511;
+    assert!(
+        on_stream < on_map && on_map - on_stream <= tables + 1,
+        "{on_stream} on a stream, {on_map} on the map, {tables} of page tables"
+    );
+    assert_eq!(smallest(&g, forced(None, None)), on_stream);
+    let plan = at(&g, on_stream, forced(None, None));
+    assert!(plan.fits() && plan.regime() == Regime::Streamed, "{plan:?}");
+    assert_eq!(plan.peak_bytes(), on_stream);
+    assert!(!at(&g, on_stream - 1, forced(None, None)).fits());
+    let between = on_stream + (on_map - on_stream) / 2;
+    let plan = at(&g, between, forced(None, None));
+    assert!(plan.fits() && plan.regime() == Regime::Streamed, "{plan:?}");
+    assert!(!at(&g, between, forced(Some(Regime::Mapped), None)).fits());
+    // The readers of a stream of a small data part are more than its page tables: the
+    // smallest budget is the one on the map.
+    let small = written(1000, 50_000);
+    let on_map = smallest(&small, forced(Some(Regime::Mapped), None));
+    assert!(on_map < smallest(&small, stream));
+    assert_eq!(smallest(&small, forced(None, None)), on_map);
+    assert_eq!(at(&small, 1, forced(None, None)).regime(), Regime::Mapped);
+}
+
 #[test]
 fn a_budget_above_the_machine_is_a_usage_error_and_above_free_memory_is_honoured() {
     let s = small();
@@ -450,7 +535,7 @@ fn a_budget_above_the_machine_is_a_usage_error_and_above_free_memory_is_honoured
     assert_eq!(default.threads(), plan.threads());
     assert_eq!(
         default.budget(),
-        16_300_000_000 - reserve(plan.threads().get(), 0, 0)
+        16_300_000_000 - reserve(plan.threads().get(), FileBytes::NONE, 0)
     );
     assert_eq!(
         json(&default.to_json())["budget"]["memory_from"],
@@ -478,7 +563,7 @@ fn a_budget_above_the_machine_is_a_usage_error_and_above_free_memory_is_honoured
     let committed = planner::plan(&op, &s.graph(), &m, &Request::default()).unwrap();
     assert_eq!(
         committed.budget(),
-        4_000_000_000 - reserve(plan.threads().get(), 0, 0)
+        4_000_000_000 - reserve(plan.threads().get(), FileBytes::NONE, 0)
     );
 }
 
@@ -773,13 +858,17 @@ fn at_the_default_budget_a_cold_graph_the_page_cache_can_hold_is_in_memory() {
             ..g.clone()
         };
         let plan = planner::plan(&op, &graph, &m, &Request::default()).unwrap();
-        assert_eq!(plan.budget(), available - reserve(16, 0, 0), "{plan:?}");
+        assert_eq!(
+            plan.budget(),
+            available - reserve(16, FileBytes::NONE, 0),
+            "{plan:?}"
+        );
         assert!(plan.fits() && plan.threads() == threads(16), "{plan:?}");
         plan
     };
     let peak = default(1 << 39, 0).peak_bytes();
     let held = default(peak + data, 0);
-    assert!(data > held.budget() - peak && data > reserve(16, 0, 0));
+    assert!(data > held.budget() - peak && data > reserve(16, FileBytes::NONE, 0));
     assert_eq!(
         (held.regime(), held.read_mode()),
         (Regime::InMemory, ReadMode::Mapped)
@@ -837,7 +926,7 @@ fn what_a_caller_takes_after_the_run_is_a_stage_of_its_own() {
     assert_eq!(within.peak_bytes(), alone.peak_bytes());
     let last = within.stages().last().unwrap();
     let holders: Vec<(&str, Option<u64>)> = last.holders.iter().map(|h| (h.name, h.most)).collect();
-    let outside = reserve(1, s.graph().bytes, held + result + working);
+    let outside = reserve(1, within.files(), held + result + working);
     assert_eq!(last.name, "result");
     assert_eq!(
         holders,

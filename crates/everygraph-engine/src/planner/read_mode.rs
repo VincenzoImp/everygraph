@@ -3,7 +3,7 @@
 //! Where a run finds its graph's data part, and how it reads it: the page cache beside the
 //! run (M of ADR 0031, step 2) and the read mode.
 
-use everygraph_core::{NoDirect, ReadMode, SystemMemory};
+use everygraph_core::{FileBytes, NoDirect, ReadMode, SystemMemory};
 use everygraph_kernels::operation::Regime;
 
 use super::GraphFacts;
@@ -74,6 +74,22 @@ pub(super) fn read_mode(
     match (chosen, stored.direct) {
         ((ReadMode::Direct, _), Err(no)) => (ReadMode::Buffered, ReadWhy::NoDirect(no)),
         _ => chosen,
+    }
+}
+
+/// The bytes of `graph`'s file that a plan holds through the system, as the reserve counts
+/// them (P-21). A plan reads the file through its map; a stream (`streamed`) reads the
+/// data part by positional reads and maps the rest alone, unless it is forced to read
+/// the map or the graph was never written. A stream's data part counts as read through
+/// the page cache in either read mode: the mode follows the memory free now, and the
+/// smallest budget of a plan does not.
+pub(super) fn files(graph: &GraphFacts, streamed: bool, forced: Option<ReadMode>) -> FileBytes {
+    let apart = streamed && graph.stored.is_some() && forced != Some(ReadMode::Mapped);
+    FileBytes {
+        mapped: graph
+            .bytes
+            .saturating_sub(if apart { graph.data_bytes } else { 0 }),
+        cached: graph.bytes,
     }
 }
 

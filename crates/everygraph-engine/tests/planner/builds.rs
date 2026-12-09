@@ -562,7 +562,7 @@ proptest! {
         let peak = |declared: &everygraph_ingest::build::BuildNeeds, t| {
             declared.stages.iter().map(|s| {
                 let held: u64 = s.needs.iter().map(|n| n.least).sum();
-                held + reserve(t, 0, held)
+                held + reserve(t, FileBytes::NONE, held)
             }).max().unwrap()
         };
         let fits_on = |t| {
@@ -573,7 +573,8 @@ proptest! {
         let t = (1..=cores).rev().find(|&t| fits_on(t)).unwrap_or(cores);
         prop_assert_eq!(plan.threads().get(), t);
         let peak = |declared: &everygraph_ingest::build::BuildNeeds| peak(declared, t);
-        let kept = needs(&input.sample, plan.options(), everygraph_core::ledger_within(budget, t, 0));
+        let ledger = everygraph_core::ledger_within(budget, t, FileBytes::NONE);
+        let kept = needs(&input.sample, plan.options(), ledger);
         let given_back = needs(&input.sample, plan.options(), 0);
         prop_assert_eq!(plan.fits(), peak(&given_back) <= budget);
         let declared = if peak(&kept) <= budget { kept } else { given_back };
@@ -588,7 +589,7 @@ proptest! {
                 prop_assert_eq!((h.name, h.least, h.most, h.elastic), (n.name, n.least, n.most, n.elastic));
             }
             let planned: u64 = ledger.iter().map(planner::PlanHolder::planned).sum();
-            prop_assert_eq!(stage.bytes, planned + reserve(t, 0, planned));
+            prop_assert_eq!(stage.bytes, planned + reserve(t, FileBytes::NONE, planned));
         }
         prop_assert!(!plan.bounded());
         let least = plan.peak_bytes();
@@ -695,7 +696,7 @@ fn a_build_below_its_least_is_refused_before_its_first_read() {
                 };
                 let plan = planner::build(&input, &m, &request(budget, forced(&m))).unwrap();
                 assert!(!plan.fits(), "{cores} threads at {budget}");
-                let ledger = everygraph_core::ledger_within(budget, cores, 0);
+                let ledger = everygraph_core::ledger_within(budget, cores, FileBytes::NONE);
                 let claim = Arc::new(Budget::new(ledger));
                 let memory = Memory::from(Arc::clone(&claim));
                 let begun = Begun::default();
@@ -1561,7 +1562,7 @@ fn a_single_block_build_completes_at_its_least_and_no_lower() {
                     matches!(below, Built::AtCut(n) if n.needs == least && n.exact),
                     "{cores} threads: {below:?}"
                 );
-                let ledger = everygraph_core::ledger_within(least - 1, cores, 0);
+                let ledger = everygraph_core::ledger_within(least - 1, cores, FileBytes::NONE);
                 let memory = Memory::from(Arc::new(Budget::new(ledger)));
                 let sink = MemorySource::new(Vec::new());
                 let options = *admits(least).options();
@@ -2169,7 +2170,7 @@ fn the_estimate_of_a_build_is_what_it_builds_not_its_budget() {
         let (peak, estimate) = at(small);
         assert!(peak <= estimate, "{what}: {peak} above {estimate}");
         assert_eq!(at(large), (peak, estimate), "{what}");
-        let ledger = everygraph_core::ledger_within(small, cores, 0);
+        let ledger = everygraph_core::ledger_within(small, cores, FileBytes::NONE);
         assert!(estimate < ledger, "{what}: {estimate} of {ledger}");
     }
 }
@@ -2504,7 +2505,7 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
         assert!(working > 0);
         // The items the ledger holds, by the build's rule, beside the other holders of
         // the stages that hold items.
-        let ledger = everygraph_core::ledger_within(budget, 2, 0);
+        let ledger = everygraph_core::ledger_within(budget, 2, FileBytes::NONE);
         let others = plan
             .stages()
             .iter()
@@ -2579,7 +2580,8 @@ fn the_document_of_a_build_says_its_sample_its_regime_and_its_kept_phases() {
             })
             .max()
             .unwrap();
-        let room = everygraph_core::ledger_within(budget, 2, 0).saturating_sub(others);
+        let room =
+            everygraph_core::ledger_within(budget, 2, FileBytes::NONE).saturating_sub(others);
         let resident = resident_bytes(room);
         let on_disk = regime["name"] == "on_disk";
         let left = (on_disk && working < budget && resident > 0).then_some(resident);

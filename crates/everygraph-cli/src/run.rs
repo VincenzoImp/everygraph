@@ -1052,7 +1052,7 @@ mod tests {
     use std::ffi::OsString;
     use std::num::NonZeroUsize;
 
-    use everygraph_core::{PROCESS_RESERVE, SystemMemory, reserve};
+    use everygraph_core::{FileBytes, PROCESS_RESERVE, SystemMemory, reserve};
     use everygraph_engine::planner::Machine;
     use serde_json::Value;
 
@@ -1174,12 +1174,12 @@ mod tests {
         // The smallest budget of the call, as the refusal of a typed budget names it.
         let typed = call(&["--memory", "20MB"], &idle).unwrap_err();
         let smallest = typed["smallest_budget_bytes"].as_u64().unwrap();
-        assert!(smallest > reserve(1, 0, 0), "{typed}");
+        assert!(smallest > reserve(1, FileBytes::NONE, 0), "{typed}");
         assert_eq!(call(&["--memory", &smallest.to_string()], &idle), Ok(0));
         let below = call(&["--memory", &(smallest - 1).to_string()], &idle).unwrap_err();
         assert_eq!(below["smallest_budget_bytes"], smallest, "{below}");
 
-        let all = reserve(16, 0, 0);
+        let all = reserve(16, FileBytes::NONE, 0);
         let (mut least, mut named, mut ran, mut before) = (0, 0, 0, 0);
         let mut opens = None;
         let mut frees: Vec<u64> = (0..=4 * all).step_by(1 << 19).collect();

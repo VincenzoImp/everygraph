@@ -200,7 +200,7 @@ fn admitted(
 /// the process's part.
 fn claim_of(plan: &Plan, s: &Stored, estimate: u64) -> u64 {
     let graph = s.graph();
-    let outside = reserve(plan.threads().get(), graph.bytes, estimate + graph.held);
+    let outside = reserve(plan.threads().get(), plan.files(), estimate + graph.held);
     estimate + outside - PROCESS_RESERVE
 }
 
@@ -494,7 +494,7 @@ fn the_plan_of_a_run_that_counted_keeps_its_threads_regime_tier_and_window() {
             threads: Some(threads(1)),
             ..Force::default()
         };
-        let high = planner::plan(&op, &g, &machine(), &request(PLENTY, one)).unwrap();
+        let high = planner::plan(&op, &g, &machine(), &request(1, one)).unwrap();
         let below = request(high.peak_bytes() - 1, Force::default());
         let p = planner::plan(&op, &g, &machine(), &below).unwrap();
         assert_eq!(
