@@ -21,7 +21,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, Rounding};
+use everygraph_core::{AccessHint, MAX_SEGMENT_BYTES, Rounding, widen};
 use everygraph_format::adjacency::{Batch, SLACK};
 use everygraph_kernels::edge_map::{
     Compressed, Error, FRONTIER_GRAIN, PART_ENTRIES, RUN_ENTRIES, Raw, Settings, Traversed as Done,
@@ -427,12 +427,13 @@ pub(super) fn streamed(
 /// it grows for a long list, the new buffer beside the old, each with the ends of up to
 /// a block's lists.
 fn reader_bytes(graph: &GraphFacts, max_degree: u32) -> u64 {
-    // A batch holds no more entries than the graph has.
-    let entries = usize::try_from(graph.entries).unwrap_or(usize::MAX);
-    let usual = Settings::default().batch_entries.min(entries) + SLACK;
-    let longest = usual.max((max_degree as usize).min(entries) + SLACK);
+    // A batch holds no more entries than the graph has. Its entries are counted here, as
+    // `Batch::bytes_for` counts them, so that a batch a 32-bit target cannot address
+    // has a size too.
+    let usual = widen(Settings::default().batch_entries).min(graph.entries) + widen(SLACK);
+    let longest = usual.max(u64::from(max_degree).min(graph.entries) + widen(SLACK));
     let lists = (block_nodes(graph.nodes) as usize).max(FRONTIER_GRAIN);
-    (Batch::bytes_for(usual, lists) + Batch::bytes_for(longest, lists)) as u64
+    2 * widen(Batch::bytes_for(0, lists)) + (usual + longest) * widen(size_of::<u32>())
 }
 
 /// Whether the state a call that `needs` what it says holds on `graph` is in one

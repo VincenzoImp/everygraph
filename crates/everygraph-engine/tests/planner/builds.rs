@@ -2696,7 +2696,7 @@ fn the_way_on_one_thread_at_a_cut_passes_the_checkpoints_before_it() {
         ),
         // The dictionary's working set; the budget given at the transposition's cut.
         (
-            (140_000, 260_000),
+            (140_000, 280_000),
             true,
             4_096,
             8,

@@ -675,8 +675,9 @@ fn plans_do_not_saturate_at_the_largest_counts() {
 }
 
 /// A plan counts sizes, the same on every target: no figure saturates where the index
-/// of the in-lists to build has a sequence part of 2^32 bits, more than a 32-bit target
-/// addresses (2^29 − 1 nodes and 2^35 entries, their records 2^8 bytes a node).
+/// of the in-lists to build has a part whose bit positions a 32-bit `usize` cannot
+/// count. With 2^29 − 1 nodes and 2^35 entries their records take about 272 bytes a node
+/// (`in_lists_bound`), so each byte offset keeps 8 low bits: a low part of 2^32 bits.
 #[test]
 fn plans_count_an_index_too_long_for_a_32_bit_target() {
     for directed in [false, true] {
@@ -684,4 +685,36 @@ fn plans_count_an_index_too_long_for_a_32_bit_target() {
         let half = counted_graph((1 << 28) - 1, 1 << 34, 1 << 19, directed, false);
         no_figure_saturates(&large, &half);
     }
+}
+
+/// A plan that fits on no thread count is shown on the threads the call takes, whatever
+/// refuses it: its figures are those of the plan forced on them, for a call the graph
+/// cannot run as for one its budget refuses. So a target that cannot run a call (a
+/// 32-bit one, past one segment of per-node state) shows the figures of one that can.
+#[test]
+fn a_refused_plan_is_shown_on_the_threads_the_call_takes() {
+    let mut cannot = 0;
+    for directed in [false, true] {
+        let g = counted_graph(1 << 20, 1 << 26, 1 << 12, directed, false);
+        for op in operations(g.nodes) {
+            let plan = |budget, force| planner::plan(&op, &g, &machine(), &request(budget, force));
+            let unlimited = plan(u64::MAX, Force::default()).unwrap();
+            let on = Force {
+                threads: Some(unlimited.threads()),
+                ..Force::default()
+            };
+            let (p, forced) = (plan(1, Force::default()).unwrap(), plan(1, on).unwrap());
+            let what = format!("{} {:?} directed {directed}", op.name(), op.parameters());
+            assert!(unlimited.threads().get() > 1, "{what}");
+            assert_eq!(
+                p.refusal().map(|r| r.error),
+                forced.refusal().map(|r| r.error),
+                "{what}"
+            );
+            assert_eq!(p.threads(), forced.threads(), "{what}");
+            assert_eq!(p.peak_bytes(), forced.peak_bytes(), "{what}");
+            cannot += usize::from(p.refusal().is_some_and(|r| r.error == "Unsupported"));
+        }
+    }
+    assert!(cannot > 0);
 }
