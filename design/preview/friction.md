@@ -1,9 +1,10 @@
 # Preview — two frictions of the command line
 
-**For the owner's eye** (#837, `plan/issues/f2-53-dogfood-friction.md`). The dogfood
-pass of the F1 close met two places where a user trips and where no approved page says
+**Approved by the owner on 2026-12-09:** A of F1 and A of F2, the ★ forms
+(`design/DECISIONS.md`; #837, `plan/issues/f2-53-dogfood-friction.md`). The dogfood
+pass of the F1 close met two places where a user trips and where no approved page said
 what the command should do. Each choice draws two or three forms; the recommended one is
-first, marked ★, with its reason. Nothing here is built until the owner approves it.
+first, marked ★, with its reason.
 
 **The figures are invented** to show the shape, on a machine of 16 cores and 61 GB. A
 block marked **Today** is what `dev` prints now, with the same invented figures. Every
