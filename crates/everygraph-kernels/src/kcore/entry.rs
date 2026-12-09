@@ -68,10 +68,11 @@ fn work(_: &Args, c: &Counts) -> Work {
         step: "peel cores",
         holders,
         readers: 2,
-        // The degrees, then every list once as its node is peeled.
+        // The degrees, then the lists of each subround's nodes, and of those its local
+        // queues take one at a time.
         passes: vec![
             Pass::scan("degrees", Times::exactly(1)),
-            Pass::mixed("peeling", Times::exactly(1)),
+            Pass::mixed("peeling", Times::Open("a peel round at a time")),
         ],
     }
 }

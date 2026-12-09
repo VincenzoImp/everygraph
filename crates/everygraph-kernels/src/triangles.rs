@@ -192,8 +192,15 @@ fn orient<'s, 'g, S: Source>(
     let before = |a: u32, b: u32| rank[ix(a.into())] < rank[ix(b.into())];
     let mut neighbours = NodeArray::try_from_fn(memory, "triangle neighbours", n, |_| 0_u32)?;
     let mut offsets = NodeArray::try_from_fn(memory, "forward offsets", n + 1, |_| 0_u64)?;
-    // The chunks are the reduction blocks: their first nodes and the end.
-    let cuts = out.block_starts()?;
+    // The chunks are the scans' tasks, so that a stream reads each window once: their
+    // first nodes and the end.
+    let tasks = out.task_starts();
+    let _cuts = memory.reserve(
+        "triangle chunk starts",
+        MemoryKind::Anonymous,
+        4 * tasks.len() as u64,
+    )?;
+    let cuts: &[u32] = &tasks.collect::<Vec<_>>();
     let read = Read {
         out,
         inn,

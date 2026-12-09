@@ -5,6 +5,7 @@
 //! records, at 1 and 4 threads and at the smallest and a larger window. The kernels on
 //! it give the in-memory bits (`tests/oracle.rs`, `tests/all/kernels.rs`); here the
 //! components of a graph with many of them do too, while the finish reads few records.
+//! Every operation reads what its entry counts: its passes times the data bytes.
 
 #![forbid(unsafe_code)]
 // Test graphs are small buffers outside the budget; casts cannot truncate.
@@ -22,7 +23,16 @@ use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, Encoded, encode};
 use everygraph_io::FileRange;
 use everygraph_kernels::components::{WccOptions, wcc};
 use everygraph_kernels::edge_map::{Compressed, EdgeMap, FRONTIER_GRAIN, Node, Settings, Source};
+use everygraph_kernels::operation::{
+    Call, Counts, Fact, KernelInput, Output, Representation, Times, Usage,
+};
+use everygraph_oracle::generators::{Decorations, Family, GraphSpec, generate};
+use everygraph_oracle::graph::{Duplicates, SelfLoops, Semantics};
+use everygraph_oracle::projection::Projection;
 use everygraph_oracle::rng::SplitMix64;
+use everygraph_oracle::tier::tier;
+
+use crate::support::{Lists, with_loops};
 
 /// A data part in memory that counts the bytes read from it. It is read as a file is:
 /// a stream reads it in windows, unless it is made [`in_memory`](Self::in_memory).
@@ -440,5 +450,217 @@ fn prefetch_advises_every_record_of_a_frontier_in_any_order() {
         let r = index.record_range(everygraph_core::NodeId::new(v));
         let covered = r.is_empty() || ranges.iter().any(|a| a.start <= r.start && r.end <= a.end);
         assert!(covered, "the record of {v}, {r:?}, is not advised");
+    }
+}
+
+/// A graph of `family`, its pairs collapsed and its loops kept.
+fn graph(name: &str, family: Family, directed: bool) -> (String, Projection) {
+    let spec = GraphSpec {
+        name: name.into(),
+        family,
+        directed,
+        decorations: Decorations::default(),
+        semantics: Semantics {
+            self_loops: SelfLoops::Keep,
+            duplicates: Duplicates::Collapse,
+        },
+        seed: 7,
+    };
+    (spec.name.clone(), Projection::new(&generate(&spec)))
+}
+
+/// The bytes that one pass over a data part of `data` bytes reads at the most: the part,
+/// and the pages around the records of each task, 8 KiB a task of 128 KiB of records or
+/// more (`Compressed::settings` makes them of about 256 KiB).
+fn pass_bytes(data: u64) -> u64 {
+    data + (data / (128 << 10) + 1) * (8 << 10)
+}
+
+/// Every call of every operation whose counted passes are a number, on lists streamed in
+/// 4 KiB windows at 4 threads, on graphs with a giant component (random, a road-like
+/// grid, hubs; undirected, and directed with its in-lists) and without one (trees, small
+/// cliques): it reads at most its most passes over the data parts it reads, and on one
+/// part at least its fewest. A convergence pass reads as many times as the run's
+/// `iterations`. A count that the structure sets (a search's levels, a peel's rounds)
+/// states no bound to check here.
+#[test]
+fn every_operation_reads_its_counted_passes() {
+    let tier = tier();
+    let n = tier.pick(30_000, 120_000, 120_000);
+    let side = tier.pick(300, 600, 600);
+    let graphs = [
+        graph("random", Family::Gnm { n, m: 5 * n }, false),
+        graph("random directed", Family::Gnm { n, m: 5 * n }, true),
+        graph(
+            "grid",
+            Family::Grid {
+                rows: side,
+                cols: side,
+            },
+            false,
+        ),
+        graph(
+            "hubs",
+            Family::PowerLaw {
+                n,
+                m: 7 * n,
+                exponent_tenths: 21,
+            },
+            false,
+        ),
+        graph(
+            "trees",
+            Family::Union {
+                parts: vec![Family::Tree { n: 20 }; n as usize / 5],
+            },
+            false,
+        ),
+        graph(
+            "cliques",
+            Family::Union {
+                parts: vec![Family::Clique { n: 6 }; n as usize / 4],
+            },
+            false,
+        ),
+    ];
+    let memory = Memory::unlimited();
+    let mut checked = 0;
+    for (name, p) in &graphs {
+        let projection = Streamed::new(&with_loops(&p.undirected, p));
+        let (out, inn) = (
+            Streamed::new(&with_loops(&p.out, p)),
+            Streamed::new(&with_loops(&p.inn, p)),
+        );
+        for entry in everygraph_kernels::operations() {
+            for call in entry.variants(1) {
+                let Ok(needs) = call.needs(p.directed) else {
+                    continue;
+                };
+                let directed = p.directed && !needs.reads(Representation::Projection);
+                let (out, inn) = if !directed {
+                    (if p.directed { &projection } else { &out }, None)
+                } else if needs.get(Representation::InLists) == Usage::Never {
+                    (&out, None)
+                } else {
+                    (&out, Some(&inn))
+                };
+                let counts = Counts {
+                    nodes: p.n,
+                    entries: out.entries,
+                    max_degree: out.max_degree,
+                    directed,
+                    in_lists: inn.is_some(),
+                    repeats: false,
+                    workers: 4,
+                };
+                let work = call.work(&counts);
+                let Times::Between(low, high) = work.times() else {
+                    continue;
+                };
+                let weighted = needs.reads(Representation::Events);
+                let output = out.run(&call, inn, directed, weighted, &memory);
+                let read = out.counted.take() + inn.map_or(0, |i| i.counted.take());
+                let data = out.counted.len() + inn.map_or(0, |i| i.counted.len());
+                let fixed: u64 = work
+                    .passes
+                    .iter()
+                    .filter_map(|pass| match pass.times {
+                        Times::Between(a, b) if a == b => Some(a),
+                        _ => None,
+                    })
+                    .sum();
+                let made = match output.facts.iter().find(|(f, _)| *f == "iterations") {
+                    Some((_, Fact::Count(iterations))) => Some(fixed + iterations),
+                    _ => (low == high).then_some(low),
+                };
+                let at = format!(
+                    "{name}, {} {:?}: {read} B read of {data} B, made {made:?}",
+                    call.name(),
+                    call.parameters()
+                );
+                let (fewest, most) = made.map_or((low, high), |m| (m, m));
+                assert!(
+                    low <= fewest && most <= high,
+                    "{at}, declared {low} to {high}"
+                );
+                assert!(read <= most * pass_bytes(data), "{at}");
+                if inn.is_none() {
+                    assert!(read >= fewest * data, "{at}");
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 6 * 5, "{checked} calls checked");
+}
+
+/// Lists encoded, with the weight of each entry, and a source that counts the bytes read
+/// from them.
+struct Streamed {
+    index: AdjacencyIndex,
+    counted: Counted,
+    weight: Vec<f64>,
+    entries: u64,
+    max_degree: u32,
+}
+
+impl Streamed {
+    fn new(l: &Lists) -> Self {
+        let e = encode(&l.offsets, &l.targets).unwrap();
+        let degrees = l.offsets.windows(2).map(|w| (w[1] - w[0]) as u32);
+        Self {
+            index: AdjacencyIndex::parse(&e.index).unwrap(),
+            counted: Counted::new(&e.data),
+            weight: l.weight.clone(),
+            entries: l.targets.len() as u64,
+            max_degree: degrees.max().unwrap_or(0),
+        }
+    }
+
+    fn stream(&self) -> Compressed<'_> {
+        Compressed::streamed(&self.index, &self.counted, 4096).unwrap()
+    }
+
+    fn weights(&self, memory: &Memory) -> NodeArray<f64> {
+        NodeArray::try_from_fn(memory, "test", self.weight.len(), |e| self.weight[e]).unwrap()
+    }
+
+    /// `call` on these lists, and on `inn` as their in-lists, streamed in 4 KiB windows
+    /// at 4 threads, with the weight of each entry when it is `weighted`.
+    fn run(
+        &self,
+        call: &Call,
+        inn: Option<&Self>,
+        directed: bool,
+        weighted: bool,
+        memory: &Memory,
+    ) -> Output {
+        let w = weighted.then(|| (self.weights(memory), inn.map(|i| i.weights(memory))));
+        let weights = w
+            .as_ref()
+            .map_or([None, None], |(o, i)| [Some(o), i.as_ref()]);
+        let out = self.stream();
+        let settings = out.settings();
+        let threads = NonZeroUsize::new(4).unwrap();
+        par::with_threads(threads, || match inn.map(Self::stream) {
+            Some(inn) => EdgeMap::with_pair(&out, &inn, memory, settings, |o, i| {
+                let lanes = KernelInput {
+                    inn: Some(&i),
+                    ..KernelInput::out(&o, directed)
+                        .with_settings(settings)
+                        .weighted(weights)
+                };
+                call.run(&lanes, memory)
+            })
+            .unwrap(),
+            None => EdgeMap::with(&out, memory, settings, |o| {
+                let lanes = KernelInput::out(&o, directed)
+                    .with_settings(settings)
+                    .weighted(weights);
+                call.run(&lanes, memory)
+            }),
+        })
+        .unwrap()
+        .unwrap()
     }
 }
