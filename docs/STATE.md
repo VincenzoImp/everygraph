@@ -51,20 +51,25 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## Next
 
-**The owner's decision of 2026-12-10: simplify the memory promise** (choice B of the
-evaluation in progress): the engine's own memory stays exact (the ledger), the ways that
-avoid kernel memory stay, and the per-kind terms of the system's memory (ADR 0035
-decisions 2, 3, 7), the session's `left` bookkeeping and the matrix's checks term by term
-give way to one simple bound; only what the user feels is checked (the process within
-its budget, no OOM), and the matrix runs warm with a cold sample. Promise 2 stays; the
-smallest budget named becomes safe, not exact.
+**The memory model is closed (decided 2026-12-10, from the principles of `CONTRIBUTING.md`
+and Fable's evaluation of the matrix of 2026-12-09).** The exact ledger, the reads that
+avoid kernel memory, and the two kernel terms already built (the page tables, and the page
+cache's index by read mode with the session's `left`) stay as merged. Rule: a kind of
+kernel memory gets a term only when it grows with the data and has caused a measured kill;
+everything else is the fixed margin, verified by a tight-limit run. No new per-kind term
+(builds, readers outside a session); the matrix's and memtest's per-term checks go;
+red or green is no OOM, the process within its budget, and the tight-limit second run of
+each cold chosen cell; refused, forced in-memory and above-threshold cells run warm on a
+shared copy. The index's cap by the group's memory is a `plan/LATER.md` line, not a
+pending change.
 
 1. **No new lane starts** (the owner, 2026-12-10). The running ones finish: #930, #938
    and #948 (fix rounds and checks), #947 (Ingest, f2-57's build slice left for last),
    and Fable's evaluation of the two choices; they merge in batches.
-2. Then **one Fable lane** does the change end to end: the ADR 0035 amendment (and ADR
-   0031, P-21, DESIGN § 2 where they say it), the code, tests, matrix and CI it touches,
-   the open issues and boxes it makes moot or simpler; it may use Opus subagents.
+2. Then **one Fable lane** does it end to end, after #930 and #938 merge: the ADR 0035
+   amendment (and ADR 0031, P-21 where they say it), the report and memtest checks, the
+   tight-limit run and the warm cells of `tools/matrix.py`, and the open boxes it closes
+   (about ten of f2-57), each with its reason; it may use Opus subagents.
 3. Then the code is made safe: the merge gate, `sizes`, the matrix's build and run cells
    green on the new bound.
 4. Then a **fresh session** re-plans F2 and what follows from the new state.
