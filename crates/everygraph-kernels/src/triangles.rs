@@ -398,27 +398,33 @@ impl<S: Source> Read<'_, '_, '_, '_, S> {
             None => None,
         };
         let mut failed = None;
-        source.scan(
-            &mut reader,
-            nodes.clone(),
-            |_| true,
-            |v, _, a| {
-                if failed.is_some() {
-                    return;
-                }
-                let b = match &mut back {
-                    Some((s, r)) => match s.list(r, v) {
-                        Ok((_, b)) => b,
-                        Err(e) => {
-                            failed = Some(e);
-                            return;
-                        }
-                    },
-                    None => &[],
-                };
-                body(nodes.start, rows, v, Neighbours { v, a, b });
-            },
-        )?;
+        // A block at a time, as a scan reads its task: a decode batch holds one block's
+        // lists at the most.
+        let starts = self.out.block_starts()?;
+        let first = starts.partition_point(|&s| s < nodes.start);
+        for block in starts[first..].windows(2).take_while(|b| b[0] < nodes.end) {
+            source.scan(
+                &mut reader,
+                block[0]..block[1],
+                |_| true,
+                |v, _, a| {
+                    if failed.is_some() {
+                        return;
+                    }
+                    let b = match &mut back {
+                        Some((s, r)) => match s.list(r, v) {
+                            Ok((_, b)) => b,
+                            Err(e) => {
+                                failed = Some(e);
+                                return;
+                            }
+                        },
+                        None => &[],
+                    };
+                    body(nodes.start, rows, v, Neighbours { v, a, b });
+                },
+            )?;
+        }
         failed.map_or(Ok(()), Err)
     }
 }
