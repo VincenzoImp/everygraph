@@ -49,9 +49,10 @@ pub(super) enum ReadWhy {
 /// How a plan that does not stream a graph file reads its edges: in place, through the
 /// file's map, or from memory when the graph was never written.
 pub(super) fn in_place(graph: &GraphFacts) -> (ReadMode, ReadWhy) {
-    match graph.stored {
-        Some(_) => (ReadMode::Mapped, ReadWhy::Map),
-        None => (ReadMode::Mapped, ReadWhy::Memory),
+    if graph.in_memory {
+        (ReadMode::Mapped, ReadWhy::Memory)
+    } else {
+        (ReadMode::Mapped, ReadWhy::Map)
     }
 }
 
@@ -104,7 +105,7 @@ pub(super) fn read_mode(
 /// written is memory of the process, not a file: it has page tables and no index.
 pub(super) fn files(graph: &GraphFacts, mode: ReadMode, result: u64) -> FileBytes {
     let rest = graph.bytes.saturating_sub(graph.data_bytes);
-    if graph.stored.is_none() {
+    if graph.in_memory {
         return FileBytes {
             mapped: graph.bytes,
             cached: 0,

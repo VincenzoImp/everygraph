@@ -483,13 +483,13 @@ impl<'a> Choice<'a> {
     /// A stream of the edges, when the run could read one, in its read mode
     /// ([`read_mode`]), and why it reads so: its readers' windows are in the budget, which
     /// leaves it more than a plan on the map, whose page tables its reserve does not
-    /// count, and more again when it reads direct. A graph that was never written is
-    /// read in place ([`in_place`]).
+    /// count, and more again when it reads direct. A graph that was never written, and a
+    /// file whose caller offers no stream, are read in place ([`in_place`]).
     fn stream(&self, tier: Tier, cost: &cost::Cost) -> Option<(Stream, ReadWhy)> {
         let scans =
             self.supplies.is_empty() && self.call.entry().sheet.regimes.contains(&Regime::Streamed);
         (tier == Tier::Compressed && scans).then(|| {
-            let Some(stored) = self.graph.stored else {
+            let (false, Some(stored)) = (self.graph.in_memory, self.graph.stored) else {
                 let (mode, why) = in_place(self.graph);
                 return (self.stream_reading(tier, cost, mode), why);
             };
@@ -551,7 +551,7 @@ impl<'a> Choice<'a> {
         stream: Option<&Stream>,
     ) -> Regime {
         let in_memory = tier == Tier::Raw
-            || self.graph.stored.is_none()
+            || self.graph.in_memory
             || cost.data <= self.page_cache_room(stages);
         self.request.force.regime.unwrap_or_else(|| {
             let fits = ledger(stages) <= self.budget;
@@ -586,7 +586,7 @@ impl<'a> Choice<'a> {
         let cached = self.graph.stored.and_then(|s| s.cached).unwrap_or(0);
         if regime != Regime::InMemory
             || tier == Tier::Raw
-            || self.graph.stored.is_none()
+            || self.graph.in_memory
             || self.machine.memory.is_none()
             || cost.data <= self.room(stages)
         {

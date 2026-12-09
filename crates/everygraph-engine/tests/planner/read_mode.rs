@@ -33,8 +33,9 @@ fn a_stream_reads_direct_only_when_the_page_cache_can_neither_keep_nor_hold_the_
             .unwrap()
             .peak_bytes()
     };
-    let read_beside = |free: Option<u64>, stored, force, elsewhere| {
+    let read_beside = |free: Option<u64>, stored: Option<planner::Stored>, force, elsewhere| {
         let graph = GraphFacts {
+            in_memory: stored.is_none(),
             stored,
             ..s.graph()
         };
@@ -680,6 +681,7 @@ fn a_run_records_the_regime_threads_and_passes_of_its_plan() {
     }
     let s = path(3_000);
     let in_memory = GraphFacts {
+        in_memory: true,
         stored: None,
         ..s.graph()
     };

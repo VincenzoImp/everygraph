@@ -1347,6 +1347,7 @@ fn counted_graph(
         inn: in_lists,
         in_size: None,
         hints: everygraph_engine::hints::Hints::default(),
+        in_memory: false,
         stored: None,
     }
 }

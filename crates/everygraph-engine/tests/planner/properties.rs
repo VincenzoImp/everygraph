@@ -135,6 +135,7 @@ impl Site {
     /// this says, when a unit is `unit` bytes and the memory outside the ledger `outside`.
     fn of(&self, g: &GraphFacts, unit: u64, outside: u64) -> (GraphFacts, Machine, Request) {
         let graph = GraphFacts {
+            in_memory: self.stored.is_none(),
             stored: self.stored.map(|(cached, direct)| planner::Stored {
                 cached: cached.map(|c| g.data_bytes / 1024 * c),
                 direct: if direct {
@@ -299,7 +300,7 @@ fn sweep(
         // index of the result's bytes.
         let rest = FileBytes::mapped(g.bytes - g.data_bytes);
         let files = match p.read_mode() {
-            _ if g.stored.is_none() => FileBytes {
+            _ if g.in_memory => FileBytes {
                 cached: 0,
                 ..FileBytes::mapped(g.bytes)
             },
@@ -564,6 +565,7 @@ proptest! {
         let unit = scale.saturating_add(g.data_bytes) / 2048;
         let cached = g.data_bytes / 1024 * share;
         let g = GraphFacts {
+            in_memory: !written,
             stored: written.then_some(planner::Stored { cached: Some(cached), direct: Ok(()) }),
             ..g
         };
@@ -644,6 +646,7 @@ proptest! {
         let ops = operations(g.nodes);
         let op = &ops[pick.index(ops.len())];
         let g = GraphFacts {
+            in_memory: !written,
             stored: written.then_some(planner::Stored { cached: Some(0), direct: Ok(()) }),
             ..g
         };

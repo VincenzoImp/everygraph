@@ -206,6 +206,7 @@ fn the_regime_follows_the_page_cache_beside_the_run() {
                 ..machine()
             };
             let graph = GraphFacts {
+                in_memory: cached.is_none(),
                 stored: cached.map(|cached| planner::Stored {
                     cached: Some(cached),
                     direct: Ok(()),
@@ -353,6 +354,7 @@ fn without_a_memory_figure_the_default_budget_is_the_smallest_that_fits() {
         }
         // The same graph, never written: in memory within the same kind of budget.
         let unwritten = GraphFacts {
+            in_memory: true,
             stored: None,
             ..s.graph()
         };
@@ -461,6 +463,7 @@ fn a_stream_counts_no_page_tables_for_the_data_part_it_reads_apart() {
     // A graph that was never written has no part to read apart, and is memory of the
     // process: page tables, and no index.
     let unwritten = GraphFacts {
+        in_memory: true,
         stored: None,
         ..g.clone()
     };
@@ -468,6 +471,14 @@ fn a_stream_counts_no_page_tables_for_the_data_part_it_reads_apart() {
     let stream = forced(Some(Regime::Streamed), None);
     for force in [stream, forced(None, None)] {
         assert_eq!(at(&unwritten, PLENTY, force).files(), memory);
+    }
+    // A file whose caller offers no stream is read through its map, in both terms.
+    let unstreamed = GraphFacts {
+        stored: None,
+        ..g.clone()
+    };
+    for force in [stream, forced(None, None)] {
+        assert_eq!(at(&unstreamed, PLENTY, force).files(), whole);
     }
     // A kept result is served without the edges: the rest of the file, and the index of
     // the result's bytes (a rank of 8 bytes a node), which a file read again serves
@@ -848,12 +859,16 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
 /// (the least of the machine's available memory, what the limit leaves and on Windows
 /// the commit charge left); 0 when less than the reserve is free. The reserve follows
 /// the threads the call may take. Where the system reports no figure, the default is the
-/// smallest budget that fits the plan on its threads.
+/// smallest budget that fits the plan on its threads: for a graph in memory, the peak of
+/// its plan with no limit.
 #[test]
 fn the_default_budget_of_a_plan_follows_the_figures_of_the_system() {
     const MIB: u64 = 1 << 20;
     const GIB: u64 = 1 << 30;
-    let g = counted_graph(1 << 20, 1 << 40, 1 << 10, false, false);
+    let g = GraphFacts {
+        in_memory: true,
+        ..counted_graph(1 << 20, 1 << 40, 1 << 10, false, false)
+    };
     let op = wcc();
     let default = |memory: Option<SystemMemory>, request: Request| {
         let m = Machine {
