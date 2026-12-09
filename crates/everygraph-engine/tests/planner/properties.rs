@@ -650,9 +650,6 @@ fn no_figure_saturates(large: &GraphFacts, half: &GraphFacts) {
             planner::plan(&op, g, &machine(), &request(1, Force::default())).unwrap()
         };
         let (p, q) = (plan(large), plan(half));
-        if p.refusal().is_some_and(|r| r.error == "Unsupported") {
-            continue;
-        }
         let directed = large.directed;
         let what = format!("{} {:?} directed {directed}", op.name(), op.parameters());
         assert_eq!(p.bounded(), q.bounded(), "{what}");
