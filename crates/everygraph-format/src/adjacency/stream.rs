@@ -168,8 +168,10 @@ impl IndexBuilder {
     ///
     /// # Errors
     ///
-    /// [`EncodeError::Offsets`] when fewer lists than nodes were pushed, and
-    /// [`EncodeError::Budget`] when the index does not fit the budget.
+    /// [`EncodeError::Offsets`] when fewer lists than nodes were pushed,
+    /// [`EncodeError::OutOfMemory`] when this target cannot hold the index (on a 32-bit
+    /// target, a part whose bits a `usize` cannot count), and [`EncodeError::Budget`]
+    /// when it does not fit the budget.
     pub fn finish(self, events: bool) -> Result<Held<Vec<u8>>, EncodeError> {
         let n = self.degrees.len();
         if n != usize_of(self.nodes) {
@@ -211,7 +213,7 @@ impl IndexBuilder {
 /// entries and `data_bytes` of records: both Elias–Fano sequences twice (built, then
 /// written), their select samples (a `usize` each) and the block directory; `None` past
 /// `u64`. A size: a target too small for the index gets it too, and `finish` refuses
-/// there when it builds the sequences.
+/// there before it reserves.
 ///
 /// The greedy block rule closes a block before a list that would take it past 2^16
 /// entries, or at 2^16 nodes, so a block and the list after it hold more than 2^16
@@ -322,8 +324,10 @@ mod tests {
 
     /// An index with a part whose bits a `usize` cannot count is refused, with its size,
     /// before anything is reserved: a high part of 2^32 + 64 bits, of the byte offsets
-    /// and of the entry offsets, and a low part of 2^32 bits. Each fits a 64-bit target,
-    /// and a small index fits both. Nothing is allocated.
+    /// and of the entry offsets, and a low part of 2^32 bits. At the boundary, a high part
+    /// of 2^32 - 64 bits (`nodes + 1` values and `data_bytes`) is accepted and one more
+    /// bit is refused. Each fits a 64-bit target, and a small index fits both. Nothing is
+    /// allocated.
     #[test]
     fn an_index_this_target_cannot_count_is_refused() {
         let past = cfg!(target_pointer_width = "32");
@@ -331,6 +335,8 @@ mod tests {
             ((1_u64 << 31) - 1, 0, (1_u64 << 31) + 64, past),
             ((1 << 31) - 1, (1 << 31) + 64, 0, past),
             ((1 << 27) - 1, 0, 1 << 59, past),
+            ((1 << 31) - 1, 0, (1 << 31) - 64, false),
+            ((1 << 31) - 1, 0, (1 << 31) - 63, past),
             (1 << 20, 1 << 24, 1 << 26, false),
         ];
         for (nodes, entries, data_bytes, refused) in shapes {
