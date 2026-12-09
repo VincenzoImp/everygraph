@@ -85,6 +85,7 @@ fn every_block_is_counted_and_each_phase_keeps_its_untracked_bytes() {
     assert_eq!(counting::untracked_by_phase(), [("early", 2000)]);
 
     only_the_threads_of_a_scope_count();
+    a_scope_of_its_pool_counts_no_thread_it_does_not_name();
 }
 
 /// In a scope, the threads of its pool count, and so do the threads they start; a
@@ -157,4 +158,26 @@ fn only_the_threads_of_a_scope_count() {
     assert!(counting::peak() - base >= (OUTSIDE - (64 << 10)).cast_signed());
     step.wait();
     outsider.join().unwrap();
+}
+
+/// In a scope of its pool, the threads of the pool count; a thread that first allocates
+/// while it is open does not, as another test's thread under `cargo test`.
+fn a_scope_of_its_pool_counts_no_thread_it_does_not_name() {
+    const STARTED: usize = 1 << 20;
+    let two = NonZeroUsize::new(2).unwrap();
+    counting::scope_of_pool(two, || {
+        let slots: Vec<Mutex<Vec<u8>>> = (0..2).map(|_| Mutex::new(Vec::new())).collect();
+        let next = AtomicUsize::new(0);
+        let base = counting::start();
+        par::sum_over_threads(|| {
+            *slots[next.fetch_add(1, Relaxed)].lock().unwrap() = vec![2_u8; 1000];
+            Some(0)
+        });
+        assert_eq!(counting::live() - base, 2000);
+        // Starting the thread allocates on this one (its handle, its closure); its 1 MiB
+        // does not count.
+        let started = std::thread::scope(|s| s.spawn(|| vec![3_u8; STARTED]).join().unwrap());
+        assert!(counting::peak() - base < (64 << 10), "{}", counting::peak() - base);
+        drop((slots, started));
+    });
 }

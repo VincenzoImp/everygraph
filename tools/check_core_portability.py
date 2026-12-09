@@ -170,7 +170,8 @@ def check_cfg():
 
 
 FORBID = re.compile(r"#!\[forbid\(([^\]]*)\)\]")
-PATH = re.compile(r'\bpath\s*=\s*"([^"]*)"')
+# A plain or a raw string literal: `"…"`, `r"…"`, `r#"…"#`.
+PATH = re.compile(r'\bpath\s*=\s*r?(#*)"(.*?)"\1', re.DOTALL)
 INCLUDE = re.compile(r"\binclude(_str|_bytes)?\s*!")
 DENY_UNSAFE = re.compile(r"^#!\[deny\(unsafe_code\)\]", re.MULTILINE)
 
@@ -195,7 +196,7 @@ def check_forbid():
                 problems.append(f"{path.relative_to(ROOT)}: crate root lacks `#![deny(unsafe_code)]`")
         for lint in sorted(required - forbidden):
             problems.append(f"{path.relative_to(ROOT)}: crate root lacks `#![forbid({lint})]`")
-        if path == HEAP_TEST and (set(PATH.findall(text)) != HEAP_TEST_MODULES or INCLUDE.search(text)):
+        if path == HEAP_TEST and ({m.group(2) for m in PATH.finditer(text)} != HEAP_TEST_MODULES or INCLUDE.search(text)):
             problems.append(
                 f"{path.relative_to(ROOT)}: pulls in other code than its `#[path]` modules "
                 f"{' and '.join(sorted(HEAP_TEST_MODULES))}"

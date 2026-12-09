@@ -5,8 +5,10 @@
 //! refuse the k-th one (DESIGN D2: every allocation is fallible, so every refusal must
 //! end in a typed error).
 //!
-//! The heap tests of other crates include this file and [`counting`] by `#[path]`: the
-//! two may use only `std`, `everygraph_core` and each other.
+//! The heap tests of other crates include this file and [`counting`] by `#[path]`
+//! (`everygraph-core`'s `tests/heap.rs` among them): the two may use only `std`,
+//! `everygraph_core` and each other; in the core's test they compile under the core's
+//! lint lists (its `clippy.toml`, `tools/check_core_portability.py`).
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
