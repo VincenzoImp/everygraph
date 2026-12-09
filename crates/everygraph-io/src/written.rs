@@ -512,7 +512,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn a_failed_writeback_in_another_thread_fails_into_file_sync_and_settle() {
         let dir = crate::test_dir::TestDir::new("written-held");
-        let ends: [(&str, fn(Written) -> io::Result<()>); 3] = [
+        type End = fn(Written) -> io::Result<()>;
+        let ends: [(&str, End); 3] = [
             ("into_file", |w| w.into_file().map(drop)),
             ("sync", |w| w.sync()),
             ("settle", |w| w.settle()),
