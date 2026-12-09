@@ -546,15 +546,18 @@ impl<D> fmt::Debug for Sink<'_, D> {
 /// [`MAX_ALLOCATION_BYTES`]: choose blocks and buckets
 /// with `blocks × buckets × size_of::<D>()` at most 1 GiB. For example, 3.6 G edges in
 /// blocks of 2^20 edges and 2,048 buckets make 7.0 M cells: 112 MB of parts on a 64-bit
-/// target. The returned offsets, and the rare extra parts of a cell that crosses the end
-/// of a piece, are allocated outside the budget.
+/// target. A cell that crosses the end of a piece of `out` holds a further part in its
+/// block's list, `size_of::<(usize, D)>()` bytes: at most one for each piece end. It is
+/// reserved between the two passes, when the list grows, with the list's old buffer
+/// beside the new one. The returned offsets are the caller's, as the vector of
+/// [`collect`] is: one allocation of `(buckets + 1) × size_of::<usize>()` bytes.
 ///
 /// # Errors
 ///
 /// [`MemoryError::AllocationFailed`] if an array of the table would be larger than
 /// `MAX_ALLOCATION_BYTES` or the allocator refused it, and [`MemoryError::Budget`] if
 /// the table does not fit in the budget, in both cases before `emit` is called; the
-/// first error of `emit`.
+/// same two errors for a further part, after the first pass; the first error of `emit`.
 ///
 /// # Panics
 ///
@@ -590,7 +593,7 @@ where
         }
         bytes += array;
     }
-    let _reservation = memory
+    let mut reservation = memory
         .reserve(purpose, MemoryKind::Anonymous, bytes)
         .map_err(MemoryError::from)?;
     let mut counts = filled(cells, || 0, failed)?;
@@ -638,6 +641,11 @@ where
                 if parts[cell].rows() == 0 {
                     parts[cell] = part;
                 } else {
+                    let held = widen(more.len()) * widen(size_of::<(usize, D)>());
+                    let grown = held + widen(size_of::<(usize, D)>());
+                    reservation.try_grow(grown).map_err(MemoryError::from)?;
+                    more.try_reserve_exact(1).map_err(|_| failed(grown))?;
+                    reservation.shrink(held);
                     more.push((bucket, part));
                 }
             }
