@@ -5,18 +5,21 @@
 //!
 //! Why safe code is not enough: replacing the global allocator is an `unsafe impl
 //! GlobalAlloc`. Blocks of 128 KiB or more are mapped and unmapped through
-//! `src/pages.rs`; smaller blocks go to `System`, and their bytes are counted per
+//! `src/pages.rs`; blocks from a page up to that are slots of the slabs of
+//! `src/heap/slabs.rs`; smaller blocks go to `System`, and their bytes are counted per
 //! thread. The `unsafe` blocks: `System.alloc`, `alloc_zeroed`, `dealloc` and `realloc`
 //! with the caller's arguments; the `mmap`, `munmap` and `mremap` of `src/pages.rs` for
-//! mapped blocks; the copy of a resize between the two kinds; the layout of a
-//! `realloc`; and the `unsafe impl` itself.
+//! mapped blocks; the free of a slot; the copy of a resize between two kinds; the
+//! layout of a `realloc`; and the `unsafe impl` itself.
 //!
-//! Miri test: `cargo +nightly miri test -p everygraph-io --lib heap::` (the resizes
-//! across the threshold, called directly). `mremap` is left out under Miri and reached
-//! by `tests/heap.rs`, which installs `Heap` as the global allocator and checks its
-//! count against the blocks held on 8 threads.
+//! Miri test: `cargo +nightly miri test -p everygraph-io --lib heap::` (blocks of each
+//! kind resized across the sizes where the kind changes, called directly). `mremap` is
+//! left out under Miri and reached by `tests/heap.rs`, which installs `Heap` as the
+//! global allocator and checks its count against the blocks held on 8 threads.
 
 #![allow(unsafe_code)]
+
+mod slabs;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -28,7 +31,8 @@ use crate::pages::{self, REMAP, mapped, sys};
 
 /// A global allocator for a program or an extension module built on Everygraph. A block
 /// of [`LARGE_BLOCK`] bytes or more is an anonymous map of its own, as the blocks of
-/// [`PAGES`](crate::PAGES) are, and it is unmapped when it is freed. A smaller block
+/// [`PAGES`](crate::PAGES) are, and it is unmapped when it is freed. A block from a page
+/// up to that size is a slot of a slab of 2 MiB that the allocator maps. A smaller block
 /// comes from the system allocator. Where blocks are not mapped (see `PAGES`) every
 /// block comes from the system allocator.
 ///
@@ -47,16 +51,26 @@ use crate::pages::{self, REMAP, mapped, sys};
 /// block of the Rust code it serves. In the command line, which has no other code, no
 /// threshold then moves. In a Python process the host's own code (the interpreter and its
 /// libraries) still frees large glibc blocks and raises the thresholds for the whole
-/// process; glibc may then keep the small blocks of this allocator too, outside every
-/// count, and the reserve covers that (`docs/ux-contract.md` P-21). It sets nothing for
-/// the process (no `mallopt`), so an extension module can use it.
+/// process; glibc may then keep the blocks below a page of this allocator too, outside
+/// every count, and the reserve covers that (`docs/ux-contract.md` P-21). It sets nothing
+/// for the process (no `mallopt`), so an extension module can use it.
+///
+/// **Why blocks from a page up are slots.** glibc keeps a freed block below its mmap
+/// threshold in the heap of the thread that made it, and a heap shrinks only from its
+/// top: the buffers of 16 to 64 KiB that the threads of a build free stayed resident
+/// below the small blocks made after them, outside every ledger, and builds were killed
+/// at budgets they fit (`docs/FINDINGS.md`, "Memory and native I/O"). A freed slot is
+/// free for every thread, and the pages of freed slots go back to the system once they
+/// pass 2 MiB, on every Unix. The blocks left to the system allocator are below a page.
 ///
 /// **What it counts.** The bytes of the blocks in use, mapped or not, less what the
-/// ledger holds, is a fact of each run (`everygraph_core::untracked`). Mapped blocks are
-/// counted exactly. Smaller blocks are counted by each thread and added to the total
-/// when the thread's count has moved by more than [`LARGE_BLOCK`] bytes, as Polars and
-/// `ClickHouse` count theirs: the total is within `LARGE_BLOCK` bytes a live thread of
-/// the truth, and an allocation costs one add to a thread-local count. A thread adds
+/// ledger holds, is a fact of each run (`everygraph_core::untracked`). Mapped blocks and
+/// slots are counted exactly, a slot as its whole pages and a slab with its first page,
+/// which holds its header. Blocks of the system allocator are counted by each thread
+/// and added to the total when the thread's count has moved by more than
+/// [`LARGE_BLOCK`] bytes, as Polars and `ClickHouse` count theirs: the total is within
+/// `LARGE_BLOCK` bytes a live thread of the truth, and an allocation costs one add to a
+/// thread-local count. A thread adds
 /// what is left when its thread-locals are destroyed. What it frees after that stays in
 /// its count, so each ended thread can leave up to `LARGE_BLOCK` bytes uncounted.
 ///
@@ -66,7 +80,7 @@ use crate::pages::{self, REMAP, mapped, sys};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Heap;
 
-/// Bytes of the blocks below [`LARGE_BLOCK`] in use, as the threads have added them.
+/// Bytes of the blocks of the system allocator in use, as the threads have added them.
 static SMALL: AtomicI64 = AtomicI64::new(0);
 
 /// Whether [`Heap`] serves this process: it has added a count.
@@ -92,12 +106,15 @@ impl Drop for AtExit {
     }
 }
 
-/// Bytes of the blocks below [`LARGE_BLOCK`] in use; `None` when [`Heap`] does not serve
-/// this process.
+/// Bytes of the blocks below [`LARGE_BLOCK`] in use: those of the system allocator as
+/// the threads have added them, and the slabs' exactly. `None` when [`Heap`] does not
+/// serve this process.
 pub(crate) fn small() -> Option<u64> {
-    SERVES
-        .load(Ordering::Relaxed)
-        .then(|| u64::try_from(SMALL.load(Ordering::Relaxed)).unwrap_or(0))
+    SERVES.load(Ordering::Relaxed).then(|| {
+        u64::try_from(SMALL.load(Ordering::Relaxed))
+            .unwrap_or(0)
+            .saturating_add(slabs::held())
+    })
 }
 
 /// Counts `bytes` allocated by this thread (freed, below zero).
@@ -148,14 +165,65 @@ fn signed(size: usize) -> i64 {
     i64::try_from(size).unwrap_or(i64::MAX)
 }
 
-// SAFETY: a block is mapped exactly when `mapped(layout)`, a function of the layout
+/// Where a block comes from, by its layout alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A map of its own.
+    Map,
+    /// A slot of a slab.
+    Slab,
+    /// The system allocator.
+    System,
+}
+
+impl Kind {
+    fn of(layout: Layout) -> Self {
+        if mapped(layout) {
+            Self::Map
+        } else if slabs::slabbed(layout.size(), layout.align()) {
+            Self::Slab
+        } else {
+            Self::System
+        }
+    }
+}
+
+impl Heap {
+    fn allocate(layout: Layout, zeroed: bool) -> *mut u8 {
+        let block = match Kind::of(layout) {
+            // Fresh anonymous pages are zero.
+            Kind::Map => sys::map(layout.size()),
+            Kind::Slab => slabs::alloc(layout.size(), zeroed),
+            Kind::System => {
+                let block = if zeroed {
+                    // SAFETY: the layout has a size above zero: the caller's guarantee
+                    // for `alloc_zeroed`.
+                    unsafe { System.alloc_zeroed(layout) }
+                } else {
+                    // SAFETY: the same guarantee, for `alloc`.
+                    unsafe { System.alloc(layout) }
+                };
+                let block = NonNull::new(block);
+                if block.is_some() {
+                    count(signed(layout.size()));
+                }
+                block
+            }
+        };
+        block.map_or(ptr::null_mut(), NonNull::as_ptr)
+    }
+}
+
+// SAFETY: where a block comes from is `Kind::of(layout)`, a function of the layout
 // alone, and `dealloc` and `realloc` get the layout the block was made with, so each
 // block is freed or resized the way it was made. A mapped block is `layout.size()` bytes
-// of fresh, zeroed pages, page-aligned, owned by no one else until it is unmapped.
-// `realloc` passes a block that is small before and after to `System`, moves a mapped
-// block to a mapped size with `mremap`, which keeps its bytes, and makes any other
-// change by allocate, copy, free. Counting touches no block and allocates nothing. No
-// method unwinds.
+// of fresh, zeroed pages, page-aligned, owned by no one else until it is unmapped. A
+// slot of a slab is `layout.size()` bytes or more, page-aligned, owned by no one else
+// until it is freed, and zeroed when asked. `realloc` passes a block of the system
+// allocator before and after to `System`, moves a mapped block to a mapped size with
+// `mremap`, which keeps its bytes, leaves a block in its slot when the new size has the
+// same slot, and makes any other change by allocate, copy, free. Counting touches no
+// block and allocates nothing. No method unwinds.
 //
 // Not inlined: they are called from every allocation site, and inlined they made the
 // Python extension grow ten times as much as called (`docs/FINDINGS.md`, "Memory and
@@ -163,42 +231,28 @@ fn signed(size: usize) -> i64 {
 unsafe impl GlobalAlloc for Heap {
     #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if mapped(layout) {
-            return sys::map(layout.size()).map_or(ptr::null_mut(), NonNull::as_ptr);
-        }
-        // SAFETY: the caller's guarantee for `alloc`, passed on unchanged.
-        let block = unsafe { System.alloc(layout) };
-        if !block.is_null() {
-            count(signed(layout.size()));
-        }
-        block
+        Self::allocate(layout, false)
     }
 
     #[inline(never)]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if mapped(layout) {
-            // Fresh anonymous pages are zero.
-            return sys::map(layout.size()).map_or(ptr::null_mut(), NonNull::as_ptr);
-        }
-        // SAFETY: the caller's guarantee for `alloc_zeroed`, passed on unchanged.
-        let block = unsafe { System.alloc_zeroed(layout) };
-        if !block.is_null() {
-            count(signed(layout.size()));
-        }
-        block
+        Self::allocate(layout, true)
     }
 
     #[inline(never)]
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        match NonNull::new(block) {
+        match (Kind::of(layout), NonNull::new(block)) {
             // SAFETY: the block is mapped, so `alloc` or `realloc` made it with
             // `sys::map` or `sys::remap` at this size; the caller guarantees it is live
             // and not used again.
-            Some(start) if mapped(layout) => unsafe { sys::unmap_block(start, layout.size()) },
+            (Kind::Map, Some(start)) => unsafe { sys::unmap_block(start, layout.size()) },
+            // SAFETY: the block is a slot, so `slabs::alloc` made it at a size of this
+            // slot; the caller guarantees it is live and not used again.
+            (Kind::Slab, Some(start)) => unsafe { slabs::free(start, layout.size()) },
             _ => {
                 count(-signed(layout.size()));
-                // SAFETY: the block is not mapped, so it came from `System` with this
-                // layout; the caller's guarantee for `dealloc`.
+                // SAFETY: the block came from `System` with this layout; the caller's
+                // guarantee for `dealloc`.
                 unsafe { System.dealloc(block, layout) };
             }
         }
@@ -209,8 +263,8 @@ unsafe impl GlobalAlloc for Heap {
         // SAFETY: the caller guarantees that `new_size`, rounded up to the alignment,
         // fits an `isize`; the alignment is that of a valid layout.
         let new = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
-        match (mapped(layout), mapped(new), NonNull::new(block)) {
-            (false, false, _) => {
+        match (Kind::of(layout), Kind::of(new), NonNull::new(block)) {
+            (Kind::System, Kind::System, _) => {
                 // SAFETY: the block came from `System` with `layout`; the caller's
                 // guarantee for `realloc`.
                 let moved = unsafe { System.realloc(block, layout, new_size) };
@@ -219,15 +273,18 @@ unsafe impl GlobalAlloc for Heap {
                 }
                 moved
             }
-            (true, true, Some(start)) if REMAP => {
+            (Kind::Map, Kind::Map, Some(start)) if REMAP => {
                 // SAFETY: `start` is a mapped block of `layout.size()` bytes, which the
                 // caller gives up on success.
                 let moved = unsafe { sys::remap(start, layout.size(), new_size) };
                 moved.map_or(ptr::null_mut(), NonNull::as_ptr)
             }
+            (Kind::Slab, Kind::Slab, _) if slabs::slot(layout.size()) == slabs::slot(new_size) => {
+                block
+            }
             _ => {
-                // SAFETY: `new` is a valid layout of a size above zero (one of the two
-                // is mapped, and the caller gives no size of zero).
+                // SAFETY: `new` is a valid layout of a size above zero (the caller
+                // gives no size of zero).
                 let moved = unsafe { self.alloc(new) };
                 if !moved.is_null() {
                     let kept = layout.size().min(new_size);
@@ -239,6 +296,78 @@ unsafe impl GlobalAlloc for Heap {
                 }
                 moved
             }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// Held by each test that takes slots, so that the slabs' counts move only with its
+    /// own.
+    pub(crate) fn alone() -> MutexGuard<'static, ()> {
+        static ALONE: Mutex<()> = Mutex::new(());
+        ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A block keeps its bytes through every resize, also where its kind changes (the
+    /// system allocator below a page, a slot up to [`LARGE_BLOCK`], a map from there),
+    /// and a block asked zeroed is zero where a freed block left its bytes. The source
+    /// of truth is the bytes written.
+    #[test]
+    fn a_block_keeps_its_bytes_across_the_kinds_and_a_zeroed_one_is_zero() {
+        let _alone = alone();
+        let page = sys::page();
+        let sizes = [
+            64,
+            page - 1,
+            page,
+            3 * page + 1,
+            4 * page,
+            LARGE_BLOCK - 1,
+            LARGE_BLOCK,
+            LARGE_BLOCK + page,
+            2 * page,
+            page - 1,
+            17,
+        ];
+        let layout = |size| Layout::from_size_align(size, 8).unwrap();
+        // SAFETY: a layout of a size above zero.
+        let mut block = unsafe { Heap.alloc(layout(sizes[0])) };
+        let mut len = sizes[0];
+        // SAFETY: the block is `len` bytes, allocated above.
+        unsafe { block.write_bytes(0xA5, len) };
+        for &size in &sizes[1..] {
+            // SAFETY: the block is live with this layout, and `size` is above zero.
+            block = unsafe { Heap.realloc(block, layout(len), size) };
+            assert!(!block.is_null());
+            let kept = len.min(size);
+            // SAFETY: the first `kept` bytes of the block were written.
+            let bytes = unsafe { std::slice::from_raw_parts(block, kept) };
+            assert!(bytes.iter().all(|&b| b == 0xA5), "{len} to {size} bytes");
+            // SAFETY: the block is `size` bytes.
+            unsafe { block.write_bytes(0xA5, size) };
+            len = size;
+        }
+        // SAFETY: the block is live with this layout, and not used again.
+        unsafe { Heap.dealloc(block, layout(len)) };
+
+        for size in [page, 5 * page + 3] {
+            // SAFETY: a layout of a size above zero.
+            let dirty = unsafe { Heap.alloc(layout(size)) };
+            // SAFETY: the block is `size` bytes.
+            unsafe { dirty.write_bytes(0xFF, size) };
+            // SAFETY: allocated above with this layout, and not used again.
+            unsafe { Heap.dealloc(dirty, layout(size)) };
+            // SAFETY: a layout of a size above zero.
+            let zeroed = unsafe { Heap.alloc_zeroed(layout(size)) };
+            // SAFETY: the block is `size` bytes, initialized by `alloc_zeroed`.
+            let bytes = unsafe { std::slice::from_raw_parts(zeroed, size) };
+            assert!(bytes.iter().all(|&b| b == 0), "{size} bytes");
+            // SAFETY: allocated above with this layout, and not used again.
+            unsafe { Heap.dealloc(zeroed, layout(size)) };
         }
     }
 }

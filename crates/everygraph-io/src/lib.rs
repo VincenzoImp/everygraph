@@ -48,7 +48,8 @@
 //! on Windows the commit charge left. [`PAGES`], the page backend of `everygraph_core::Budget`: buffers of
 //! [`LARGE_BLOCK`] bytes or more are mapped on their own and unmapped when freed, so
 //! the process gives them back to the system. [`Heap`], the global allocator of the
-//! command line and of the Python module: it maps large blocks as `PAGES` does, and
+//! command line and of the Python module: it maps large blocks as `PAGES` does, serves
+//! the blocks from a page up from slabs whose freed pages go back to the system, and
 //! counts what the process holds beyond its ledger (`everygraph_core::untracked`).
 //! [`memory_backed`]: whether a directory is on a file system held in memory, where
 //! scratch counts as memory. [`Monitor`]: on Linux, the process's anonymous memory
@@ -61,12 +62,12 @@
 //! with (`everygraph_core::Clock`). [`System`]: what a run ran on, for its record, and
 //! [`KernelHeld`]: what the kernel holds for the process's control group.
 //!
-//! The `unsafe` blocks of the crate are in three private modules. `sys`: the memory map
+//! The `unsafe` blocks of the crate are in four private modules. `sys`: the memory map
 //! of a file and calls into the C library; the map is safe to offer under the
 //! invariant stated on [`MmapSource`], which the sinks enforce within the process, and
 //! a graph file is mapped by range, which commits by any process leave alone. `pages`:
 //! the allocator behind [`PAGES`], anonymous maps and their unmaps. `heap`: the global
-//! allocator [`Heap`].
+//! allocator [`Heap`], and `heap::slabs`: its slabs.
 
 // The allocation list of `clippy.toml` holds for the crate's own code; tests size their
 // buffers directly.

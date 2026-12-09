@@ -295,7 +295,7 @@ s full fuzz-release fuzz-compare-engine tools/fuzz.sh compare stats
 s full fuzz-release fuzz-readers python3 tools/check_fuzz_readers.py
 
 s miri sanitizers miri-io-allocation cargo "+$nightly" miri test -p everygraph-io --test allocation_failure --locked
-s miri sanitizers miri-io-pages-lib cargo "+$nightly" miri test -p everygraph-io --lib --locked pages::
+s miri sanitizers miri-io-pages-lib cargo "+$nightly" miri test -p everygraph-io --lib --locked -- pages:: heap::
 s miri sanitizers miri-io-pages cargo "+$nightly" miri test -p everygraph-io --test pages --locked
 s miri sanitizers miri-io-page-blocks cargo "+$nightly" miri test -p everygraph-io --test page_blocks --locked
 s miri sanitizers miri-codec-scalar env NEXTEST_PROFILE=$miri_profile cargo "+$nightly" miri nextest run -p everygraph-format --locked --lib --test adjacency --test adjacency_index -E 'binary(adjacency) | binary(adjacency_index) | test(/^adjacency::/)'

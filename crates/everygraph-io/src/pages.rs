@@ -426,10 +426,10 @@ pub(crate) mod sys {
 
     /// Maps of this size or more start at a multiple of it, so that the kernel can back
     /// them with transparent huge pages where it is allowed to.
-    pub(super) const HUGE_PAGE: usize = 2 << 20;
+    pub(crate) const HUGE_PAGE: usize = 2 << 20;
 
     /// The size of a page, read once.
-    pub(super) fn page() -> usize {
+    pub(crate) fn page() -> usize {
         static PAGE: AtomicUsize = AtomicUsize::new(0);
         let mut page = PAGE.load(Ordering::Relaxed);
         if page == 0 {
@@ -450,16 +450,21 @@ pub(crate) mod sys {
     /// which [`unmap_block`] frees.
     pub(crate) fn map(len: usize) -> Option<NonNull<u8>> {
         let rounded = len.checked_next_multiple_of(page())?;
+        fresh(rounded).inspect(|_| super::remapped(rounded, 0))
+    }
+
+    /// Maps `len` bytes, whole pages, as [`map`] does, outside the count of the maps.
+    pub(crate) fn fresh(len: usize) -> Option<NonNull<u8>> {
         // Miri unmaps only whole regions, so under Miri maps are page-aligned only.
-        if rounded < HUGE_PAGE || cfg!(miri) {
-            return raw_map(rounded).inspect(|_| super::remapped(rounded, 0));
+        if len < HUGE_PAGE || cfg!(miri) {
+            return raw_map(len);
         }
-        let padded = rounded.checked_add(HUGE_PAGE)?;
+        let padded = len.checked_add(HUGE_PAGE)?;
         let base = raw_map(padded)?.as_ptr();
         let head = base.addr().wrapping_neg() % HUGE_PAGE;
         let start = base.wrapping_add(head);
-        let tail = padded - head - rounded;
-        // Head and tail are whole pages, because `base`, `HUGE_PAGE` and `rounded` are.
+        let tail = padded - head - len;
+        // Head and tail are whole pages, because `base`, `HUGE_PAGE` and `len` are.
         if head > 0 {
             // SAFETY: `base .. start` is the start of the map made above, outside the
             // block that is returned. A refusal leaves pages outside the count.
@@ -467,9 +472,8 @@ pub(crate) mod sys {
         }
         if tail > 0 {
             // SAFETY: the `tail` bytes after the block are the end of the same map.
-            let _ = unsafe { unmap(start.wrapping_add(rounded), tail) };
+            let _ = unsafe { unmap(start.wrapping_add(len), tail) };
         }
-        super::remapped(rounded, 0);
         NonNull::new(start)
     }
 
@@ -561,7 +565,7 @@ pub(crate) mod sys {
     /// `false` when the kernel refused: `ENOMEM` when the unmap would split a mapping
     /// and the process is at `vm.max_map_count`. The pages then stay mapped, and are
     /// lost to the process. No panic: this runs inside the global allocator.
-    unsafe fn unmap(start: *mut u8, len: usize) -> bool {
+    pub(crate) unsafe fn unmap(start: *mut u8, len: usize) -> bool {
         #[cfg(test)]
         super::tests::unmapping();
         // SAFETY: the caller's guarantee.
@@ -575,11 +579,19 @@ pub(crate) mod sys {
 
     pub(super) const HUGE_PAGE: usize = 2 << 20;
 
-    pub(super) fn page() -> usize {
+    pub(crate) fn page() -> usize {
         unreachable!("only Unix maps blocks")
     }
 
     pub(crate) fn map(_: usize) -> Option<NonNull<u8>> {
+        unreachable!("only Unix maps blocks")
+    }
+
+    pub(crate) fn fresh(_: usize) -> Option<NonNull<u8>> {
+        unreachable!("only Unix maps blocks")
+    }
+
+    pub(crate) unsafe fn unmap(_: *mut u8, _: usize) -> bool {
         unreachable!("only Unix maps blocks")
     }
 
