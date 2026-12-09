@@ -9,5 +9,6 @@ labels: type:feature, area:ingest, P1, risk:low, size:M
 
 **Acceptance criteria**
 - [ ] `crates/everygraph-ingest/tests/heap_peak.rs` (2,267 lines) is split into one module per reader or phase, so that two lanes on ingest touch different test files (the process review of 2026-12-09)
+- [ ] The 34 missed mutants of everygraph-ingest in the queue's `mutants diff` at 4b2d094a1 (2026-12-09), each killed or explained: `ids/dict.rs` `open_sections` (573), `verify` (1090, 1105) and `renumber_into` (1222, 1368–1369); `ids/scratch.rs` `in_rounds` (294–341) and `Scatter::finish` (479); `ids/mod.rs` `DictionaryError::source`; `ids/table.rs` `KeyTable::find` → `None`; `parquet/pages.rs` `decompress` (801); `text/decompress.rs` `zstd_decoder` (55–57, the bound of f2-52's heap-test box)
 
 **Depends on** nothing.

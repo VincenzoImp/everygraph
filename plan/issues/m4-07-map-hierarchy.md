@@ -22,6 +22,7 @@ labels: type:feature, area:community, P0, risk:high, size:M, lab-evidence, later
 - [ ] The lj layout comparison is recorded in FINDINGS with its cause, or an issue names the open cause.
 - [ ] The hierarchy hash is identical at 1, 4 and 16 threads.
 - [ ] Friendster: {{#m4-17-friendster-hierarchy}}.
+- [ ] The missed mutants of `everygraph-community/src/table.rs` in the queue's `mutants diff` at 4b2d094a1 (2026-12-09), each killed or explained: `slots` `*`→`+` (25), `SumTable::begin` `>`→`>=` (68) and `-`→`+` (69)
 
 **Depends on** {{#m4-10-per-region-jobs}}, {{#m4-11-labelled-binning}}
 
