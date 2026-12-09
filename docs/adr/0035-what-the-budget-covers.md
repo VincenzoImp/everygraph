@@ -151,8 +151,9 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    them to a larger budget, and a budget that a refusal names, rounded up to a value
    that can be typed, could run on fewer threads than the budget named. Threads never
    fall as the budget grows. Where the session's earlier runs left the index of the
-   data part charged (decision 3), a direct stream counts it too and needs no less: the
-   stream then reads through the page cache below S too. What
+   data part charged (decision 3), a direct stream counts it too and needs no less: no
+   budget below S runs then, and the plan refused there is the stream through the page
+   cache. What
    differs is what the file allows, not what is free: where direct
    reads are not possible (macOS, Windows, a file system held in memory such as tmpfs,
    one that refuses them), a stream reads through the page cache at every budget, and
