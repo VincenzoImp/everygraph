@@ -312,7 +312,8 @@ unsafe impl GlobalAlloc for Heap {
 #[cfg(all(unix, not(miri)))]
 pub(crate) mod fork {
     use std::cell::RefCell;
-    use std::sync::{MutexGuard, Once};
+    use std::sync::MutexGuard;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::slabs;
     use crate::pages;
@@ -327,17 +328,17 @@ pub(crate) mod fork {
     }
 
     /// Registers the handlers, once: when the program or the module is loaded, before
-    /// any thread can lock, and again (in vain) before each lock. Registered at a
-    /// thread's first lock instead, a fork while it registered left the child with the
-    /// registration marked as running, and the child's first lock waited for it
-    /// forever: 12 times in 1,000 runs of the fork test.
+    /// any thread can lock, and before each lock where the loader did not. It never
+    /// waits for a registration of another thread: a fork during one would leave the
+    /// child waiting for a thread it does not have.
     pub(crate) extern "C" fn register() {
-        static ONCE: Once = Once::new();
-        ONCE.call_once(|| {
-            // SAFETY: the handlers take and release locks of this crate and allocate
-            // nothing through it. A refusal (no memory) leaves a fork as it was.
-            unsafe { libc::pthread_atfork(Some(hold), Some(release), Some(release)) };
-        });
+        static REGISTERED: AtomicBool = AtomicBool::new(false);
+        if REGISTERED.load(Ordering::Acquire) || REGISTERED.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // SAFETY: the handlers take and release locks of this crate and allocate
+        // nothing through it. A refusal (no memory) leaves a fork as it was.
+        unsafe { libc::pthread_atfork(Some(hold), Some(release), Some(release)) };
     }
 
     /// [`register`] among the functions the loader runs at load time.
