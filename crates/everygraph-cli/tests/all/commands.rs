@@ -993,6 +993,22 @@ fn info_export_and_verify_check_their_reserve_first() {
             assert!(steps < 64, "{args:?}: no budget completes below {budget}");
         };
         assert!(steps > 0, "{args:?}: completes at its reserve");
+        // `verify` checks on the one thread its reserve counts: the size of the global
+        // pool changes nothing.
+        if args[0] == "verify" {
+            for pool in ["1", "64"] {
+                let at = |budget: u64| {
+                    let budget = budget.to_string();
+                    let env = [("EVERYGRAPH_MEMORY", &*budget), ("RAYON_NUM_THREADS", pool)];
+                    run_with(&dir, args, &env).status.code()
+                };
+                assert_eq!(
+                    (at(completes - 1), at(completes)),
+                    (Some(4), Some(0)),
+                    "{pool}"
+                );
+            }
+        }
         for budget in [completes + 1, completes + 4096, 2 * completes, 1 << 30] {
             let out = at(budget);
             assert_eq!(
