@@ -23,5 +23,6 @@ labels: type:feature, area:engine, P0, risk:high, size:L, correctness
 - [ ] The baseline (`tools/baseline.sh`): the plan and `explain` lines change, no result changes, and no budget that ran before is refused
 - [ ] `docs/ux-contract.md` P-21 and ADR 0031 say what is built: their sentences on what the planner counts "today" go
 - [ ] Tier-2 review of each slice (memory accounting)
+- [ ] The index's term follows the read mode: a stream reads direct when its budget does not hold a buffered stream's index, so the smallest budget is the same on every machine (ADR 0035, decision 7); `files()` takes the read mode; the read mode is kept at the checkpoint (`Plan::counted_beside`); memtest's cold test covers a buffered and a direct read; ADR 0035 says what differs where direct reads are impossible (macOS, Windows, tmpfs: data bytes / 435). The new reason on `explain`'s `reads` line needs a preview first (PR #895's lane: a direct stream on com-friendster counts 24.7 MB of index and holds 0.34 MB)
 
 **Depends on** {{#f2-48-reports-say-what-ran}}
