@@ -11,6 +11,7 @@ use everygraph_core::{Budget, FileBytes, Memory, MemoryProbe, SystemMemory};
 use everygraph_host::budget;
 use everygraph_host::message::{self, Reserve, default_zero};
 use everygraph_io::SystemMemoryProbe;
+use serde_json::Value;
 
 use crate::args::{Common, Given};
 use crate::failure::{self, Failure};
@@ -150,6 +151,31 @@ pub(crate) fn within(
             Err(Failure::of(message, failure::USAGE))
         }
         _ => Ok(()),
+    }
+}
+
+/// Where a run ran, as its run facts name it (ADR 0035, decision 8): the system, and what
+/// the kernel held for the process's control group as the run started, so that a
+/// figure of the kernel's at its end is read as growth over its start.
+pub(crate) struct RanOn {
+    system: Value,
+    kernel_start: Value,
+}
+
+impl RanOn {
+    /// Taken at the start of a run that reads `data`, with its scratch in `scratch`, on
+    /// pages of `page_bytes`.
+    pub(crate) fn now(data: &Path, scratch: Option<&Path>, page_bytes: u64) -> Self {
+        Self {
+            kernel_start: everygraph_host::kernel_json(),
+            system: everygraph_host::system_json(data, scratch, page_bytes),
+        }
+    }
+
+    /// Adds `system` and `kernel_start` to the run facts `run`.
+    pub(crate) fn put(&self, run: &mut Value) {
+        run["system"] = self.system.clone();
+        run["kernel_start"] = self.kernel_start.clone();
     }
 }
 

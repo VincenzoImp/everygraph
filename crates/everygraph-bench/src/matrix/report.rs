@@ -340,9 +340,9 @@ const SLAB_SLACK: u64 = 32 << 10;
 ///
 /// A figure is the larger of its parent's samples and the cell's own reading at the end
 /// of its run. The page tables and the slab are what the run added to the reading at its
-/// start, where the process made one (a build's command line makes none yet: its
-/// figures are whole), each against its term and the slack the fixed part of the
-/// reserve holds; the kernel's memory whole is against the whole reserve.
+/// start (a build's, from its command line's run facts), each against its term and the
+/// slack the fixed part of the reserve holds; the kernel's memory whole is against the
+/// whole reserve.
 fn kernel_terms(r: &Value) -> Option<[(&'static str, u64, u64); 3]> {
     let (process, reserve, kernel) = (&r["process"], &r["cell"]["reserve"], &r["cell"]["kernel"]);
     if r["matrix"]["budget_bound"] != true {

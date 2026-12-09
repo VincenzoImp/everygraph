@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use everygraph_format::container::{Container, Kind};
 use everygraph_io::MmapSource;
 
-use crate::support::{dir, run, schema, stderr};
+use crate::support::{self, dir, run, schema, stderr};
 
 /// Rows with loops, repeats in both directions and a few hubs.
 fn edges(rows: u64) -> String {
@@ -127,6 +127,8 @@ fn ingest_writes_a_graph_and_says_so() {
     assert!(reserved <= peak, "{facts}");
     assert!(facts["untracked_peak_bytes"].is_u64(), "{facts}");
     assert!(facts["threads"].as_u64().unwrap() >= 1, "{facts}");
+    support::ran_on(facts);
+    assert!(facts["system"]["scratch_fs"].is_string() || !cfg!(target_os = "linux"));
     let written = &document["written"];
     let bytes = written["bytes"].as_u64().unwrap();
     let edges = counts["edges"].as_u64().unwrap();

@@ -123,12 +123,17 @@ impl Reading {
 /// or outside cgroup v2.
 #[must_use]
 pub fn own_group() -> Option<PathBuf> {
+    group_in(Path::new("/proc"), Path::new("/sys/fs/cgroup"))
+}
+
+/// [`own_group`] read from `proc` for `/proc` and `cgroup` for `/sys/fs/cgroup`.
+pub(crate) fn group_in(proc: &Path, cgroup: &Path) -> Option<PathBuf> {
     if !cfg!(any(target_os = "linux", target_os = "android")) {
         return None;
     }
-    let membership = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let membership = std::fs::read_to_string(proc.join("self/cgroup")).ok()?;
     let path = membership.lines().find_map(|l| l.strip_prefix("0::"))?;
-    Some(Path::new("/sys/fs/cgroup").join(path.trim_start_matches('/')))
+    Some(cgroup.join(path.trim_start_matches('/')))
 }
 
 /// The process's own anonymous memory (`RssAnon` of `/proc/self/status`), in bytes;

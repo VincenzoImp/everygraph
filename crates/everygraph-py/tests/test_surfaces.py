@@ -100,7 +100,7 @@ def big(directed: bool) -> str:
 # what only the command holds.
 MEASURED = {"reserved_bytes", "estimate_bytes", "peak_memory_bytes", "untracked_peak_bytes",
             "estimate_error", "fixed_ns", "wall_ns", "cpu_ns", "process_peak_bytes",
-            "process_peak_kind"}
+            "process_peak_kind", "system", "kernel_start"}
 # What `meta` holds on both surfaces: each also has keys of its own (§ 5.3, § 2.6).
 SHARED = {"operation", "parameters", "deterministic", "weight", "direction", "cached", "run"}
 

@@ -264,6 +264,11 @@ def test_wrong_arguments_are_type_and_value_errors(tmp_path, monkeypatch):
     text = str(above.value)
     assert "EVERYGRAPH_MEMORY=1000TB asks for" in text and "leave out EVERYGRAPH_MEMORY" in text, text
     assert "memory=" not in text.replace("EVERYGRAPH_MEMORY=", ""), text
+    # A variable that is not a size, in the words of the command line (`docs/ux-contract.md`, `UsageError`).
+    monkeypatch.setenv("EVERYGRAPH_MEMORY", "lots")
+    with pytest.raises(ValueError) as wrong:
+        eg.read(path, progress=False)
+    assert str(wrong.value) == "EVERYGRAPH_MEMORY=lots is not a size, such as 8GB.", wrong.value
     monkeypatch.delenv("EVERYGRAPH_MEMORY")
     with pytest.raises(ValueError, match="threads"):
         eg.read(path, threads=0, progress=False)

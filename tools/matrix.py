@@ -880,9 +880,12 @@ class Runner:
         out = p.pop("output") or {}
         status = "ok" if "made" in out else "refused" if out.get("error") == "InsufficientBudget" else (
             "error" if out else None)
-        threads = (out.get("run") or out.get("cause") or {}).get("threads")
+        run = out.get("run") or {}
+        threads = (run or out.get("cause") or {}).get("threads")
         cell = {"op": "build", "status": status, "budget_bytes": budget, "threads": threads,
-                "ledger_peak_bytes": (out.get("run") or {}).get("peak_memory_bytes"), "cache": cache,
+                "ledger_peak_bytes": run.get("peak_memory_bytes"), "cache": cache,
+                # What the build ran on, and the kernel's figures at its start: its run facts.
+                "system": run.get("system"), "kernel": {"start": run.get("kernel_start"), "end": None},
                 # A build's reserve counts none of its files (ADR 0035; #851 changes that).
                 "reserve": build_reserve(budget, threads) if threads else None}
         if status == "refused":

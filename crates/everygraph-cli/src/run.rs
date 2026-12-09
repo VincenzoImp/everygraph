@@ -42,7 +42,7 @@ use crate::facts::{fact_json, facts_text, summary_json};
 use crate::failure::{self, Failure};
 use crate::graph;
 use crate::ingest::is_graph;
-use crate::machine::Limits;
+use crate::machine::{Limits, RanOn};
 use crate::operations::{self, ParsedCall, Verb, Weight};
 use crate::progress::{self, Lines};
 use crate::render::{count, counted, size};
@@ -165,6 +165,7 @@ fn execute(args: &Args, machine: &Machine) -> Result<u8, Failure> {
 /// The call of `args` on `machine`, its stage told to `at`.
 fn call_of(args: &Args, machine: &Machine, at: &Watched) -> Result<u8, Failure> {
     let started = (Instant::now(), everygraph_io::now_ns());
+    let ran_on = RanOn::now(&args.graph, None, machine.pages.page);
     let common = &args.common;
     if let (Some(out), false) = (&common.out, args.dry_run) {
         table::format_of(out)?;
@@ -190,7 +191,7 @@ fn call_of(args: &Args, machine: &Machine, at: &Watched) -> Result<u8, Failure> 
         Ok(root) => {
             let done = planned(args, machine, (&root, limits), given, |call| {
                 opened = true;
-                carry_out(call, args, (limits, at), started)
+                carry_out(call, args, (limits, at), (started, &ran_on))
             });
             match done {
                 Err(failure) if !opened && failure.status() == failure::NO_MEMORY => failure,
@@ -328,7 +329,7 @@ fn carry_out(
     call: Opened<'_, '_>,
     args: &Args,
     (limits, at): (Limits, &Watched),
-    (started, started_at): (Instant, Option<i64>),
+    ((started, started_at), ran_on): ((Instant, Option<i64>), &RanOn),
 ) -> Result<u8, Failure> {
     let Opened {
         root,
@@ -449,6 +450,7 @@ fn carry_out(
             stored_in,
             cached,
             directed: file.graph().directed(),
+            ran_on,
         };
         let mut out = io::BufWriter::new(io::stdout().lock());
         done.write(args, nodes, memory, &mut out, &corrupt)?;
@@ -950,6 +952,7 @@ struct Done<'a> {
     stored_in: Option<String>,
     cached: bool,
     directed: bool,
+    ran_on: &'a RanOn,
 }
 
 impl Done<'_> {
@@ -1025,6 +1028,7 @@ impl Done<'_> {
         }
         meta["run"] = run::run_json(&self.output.run);
         if !self.cached {
+            self.ran_on.put(&mut meta["run"]);
             // The process's peak as its system counts it, beside the ledger's
             // (`peak_memory_bytes`): what the validation matrix compares with the budget.
             if let Some(peak) = everygraph_io::process_peak() {

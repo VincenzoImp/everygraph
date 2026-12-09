@@ -53,3 +53,22 @@ pub fn document(out: &Output) -> serde_json::Value {
     serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|e| panic!("{e}: {}{}", stdout(out), stderr(out)))
 }
+
+/// The run facts `facts` name where the run ran (ADR 0035, decision 8): on Linux the
+/// kernel's release as `/proc` gives it and the file system of the data, and where the
+/// process is in a group of cgroup v2, what the kernel held for it at the run's start.
+pub fn ran_on(facts: &serde_json::Value) {
+    let system = &facts["system"];
+    assert!(system["page_bytes"].as_u64().unwrap() > 0, "{facts}");
+    if cfg!(target_os = "linux") {
+        let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+        assert_eq!(system["kernel"], release.trim(), "{facts}");
+        assert!(system["data_fs"].is_string(), "{facts}");
+    }
+    let start = &facts["kernel_start"];
+    if system["cgroup"] == 2 {
+        assert!(start["pagetables"].is_u64(), "{facts}");
+    } else {
+        assert!(start.is_null(), "{facts}");
+    }
+}

@@ -2296,7 +2296,7 @@ the next ingest measures again. `run`, for an `ingest` that built the graph, hol
 was measured of this run with the keys of a result's `meta.run` (`docs/api-sketch.md`
 § 5.3): `threads`, `peak_memory_bytes` (the most the build's budget held),
 `untracked_peak_bytes`, `reserved_bytes` and `wall_ns`, each absent when it was not
-measured.
+measured, and where it ran: `system` and `kernel_start`, as a result's.
 
 ---
 

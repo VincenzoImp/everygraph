@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use everygraph_core::{Budget, ByteSource, FileBytes, Memory, MemoryKind};
 use everygraph_engine::planner::{self, Origin, RefusedAt, Request};
 use everygraph_format::container::Provenance;
+use everygraph_host::budget::NO_LIMIT;
 use everygraph_host::build::{self, MODEL_COMPRESSION_RATIO, PrepareError, Prepared};
 use everygraph_host::message::{self, PlainCopy, PythonCall};
 use everygraph_host::render;
@@ -171,7 +172,8 @@ fn open_input(ask: &Ask) -> Result<Opened, Fail> {
     let input =
         build::prepare(path, &ask.text, directed, self_loops, duplicates).map_err(|e| match e {
             PrepareError::Open(e) => Fail::Os(e, path.display().to_string()),
-            PrepareError::Text(e) => error::text(path, e),
+            // The input is opened within no budget.
+            PrepareError::Text(e) => error::text(path, NO_LIMIT, e),
             PrepareError::Parquet => error::parquet(path),
         })?;
     let bytes = input.identity.bytes;
@@ -491,7 +493,7 @@ fn make(
     // limit: `Run::budget` holds what stays beside the build, and its peak is the figure
     // of a read that its graph file serves (P-9).
     let sampling = Memory::from(graph::budget(run.budget.limit()));
-    let sampled = take_sample(reader, &sampling).map_err(|e| error::text(input, e))?;
+    let sampled = take_sample(reader, &sampling).map_err(|e| error::text(input, limit, e))?;
     let compressed = sampled.is_none();
     let (sample, exact) = build::rows(reader, sampled);
     if run.summary {
@@ -615,7 +617,7 @@ fn make(
         let plain = TextReader::open_within(copy, &ask.text, &memory)
             .map_err(|e| build.end(&job, WriteError::Build(e.into())))?;
         let sample = take_sample(&plain, &sampling)
-            .map_err(|e| error::text(input, e))?
+            .map_err(|e| error::text(input, limit, e))?
             .unwrap_or_else(|| Sample::new(&plain, 0, 0));
         let admitted = build.admit(&sample, Admission::Copied(plain_bytes))?;
         build.write(&job, &plain, admitted, target)?

@@ -89,6 +89,38 @@ pub fn map(path: &Path) -> Result<(File, MmapSource), MapError> {
 /// plans they print are the same on every platform. Not for users.
 pub const TEST_PAGE_VARIABLE: &str = "EVERYGRAPH_TEST_PAGE";
 
+/// The system a run ran on, as its record names it (ADR 0035, decision 8): the facts of
+/// [`everygraph_io::System`] for a run that reads `data` and writes its scratch in
+/// `scratch`, and the page of `page_bytes` that its plan rounds to. A fact the system
+/// does not give is null.
+#[must_use]
+pub fn system_json(data: &Path, scratch: Option<&Path>, page_bytes: u64) -> serde_json::Value {
+    let s = everygraph_io::System::probe(data, scratch);
+    serde_json::json!({
+        "kernel": s.kernel,
+        "page_bytes": page_bytes,
+        "data_fs": s.data_fs,
+        "scratch_fs": s.scratch_fs,
+        "cgroup": s.cgroup,
+        "limit_bytes": s.limit_bytes,
+        "alone": s.alone,
+    })
+}
+
+/// What the kernel holds for the process's control group now
+/// ([`everygraph_io::KernelHeld`]): `pagetables`, `slab_reclaimable` and `kernel`; null
+/// outside cgroup v2.
+#[must_use]
+pub fn kernel_json() -> serde_json::Value {
+    everygraph_io::KernelHeld::now().map_or(serde_json::Value::Null, |k| {
+        serde_json::json!({
+            "pagetables": k.pagetables,
+            "slab_reclaimable": k.slab_reclaimable,
+            "kernel": k.kernel,
+        })
+    })
+}
+
 /// What the machine has (P-2): the cores and the memory this process may use, and the
 /// storage of `dir`. The page rounding is [`TEST_PAGE_VARIABLE`]'s where it is set.
 #[must_use]

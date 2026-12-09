@@ -58,7 +58,8 @@
 //! **The rest of the machine:** [`physical_cores`], and [`storage`]: whether a directory
 //! is memory-backed and the bytes free there, as the planner reads them. [`CallClock`]:
 //! the wall time of a call and a thread's processor time, which a run measures its rates
-//! with (`everygraph_core::Clock`).
+//! with (`everygraph_core::Clock`). [`System`]: what a run ran on, for its record, and
+//! [`KernelHeld`]: what the kernel holds for the process's control group.
 //!
 //! The `unsafe` blocks of the crate are in three private modules. `sys`: the memory map
 //! of a file and calls into the C library; the map is safe to offer under the
@@ -98,6 +99,7 @@ mod mmap;
 mod monitor;
 mod pages;
 mod sys;
+mod system;
 // Used by the Unix tests only.
 #[cfg(all(test, unix))]
 mod test_dir;
@@ -118,6 +120,7 @@ pub use mmap::MmapSource;
 pub use monitor::{Monitor, Reading, Seen, own_anon, own_group};
 pub use pages::{KEPT_BLOCKS, LARGE_BLOCK, PAGES};
 pub use sink::{AppendSink, BlockWriter, FileSink, ScratchFile, SpillLogs, persist};
+pub use system::{KernelHeld, System};
 pub use written::{WRITE_PIECE, unsynced};
 
 /// The error for a read of `len` bytes at `offset` outside a source of `source_len`.

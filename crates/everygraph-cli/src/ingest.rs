@@ -19,6 +19,7 @@ use everygraph_core::{Budget, ByteSource, Memory, par, untracked};
 use everygraph_engine::planner;
 use everygraph_engine::run::run_json;
 use everygraph_format::container::{Container, Provenance};
+use everygraph_host::budget;
 use everygraph_host::build::{self, PrepareError, Prepared};
 use everygraph_host::message::{self, PythonCall};
 use everygraph_host::render::{Event, MadeReport, Surface, render};
@@ -38,7 +39,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 
 use crate::args::Common;
 use crate::failure::{self, Failure};
-use crate::machine::{self, Machine};
+use crate::machine::{self, Machine, RanOn};
 use crate::plan::IngestPlan;
 use crate::progress::Lines;
 use crate::render::{Style, WIDTH, age, counted, size, wrap};
@@ -137,6 +138,8 @@ fn run(args: &Args, machine: &planner::Machine) -> Result<u8, Failure> {
         ids: args.ids,
         ..TextOptions::default()
     };
+    // The input is opened within no budget.
+    let opening = (budget::NO_LIMIT, machine.memory.map(|m| m.total()));
     let prepared = build::prepare(
         &args.input,
         &options,
@@ -146,7 +149,7 @@ fn run(args: &Args, machine: &planner::Machine) -> Result<u8, Failure> {
     )
     .map_err(|e| match e {
         PrepareError::Open(e) => failure::io("read", &args.input, &e),
-        PrepareError::Text(e) => failure::text(&args.input, e),
+        PrepareError::Text(e) => failure::text(&args.input, opening, e),
         PrepareError::Parquet => Failure::of(
             message::parquet(Surface::Command, &args.input.display().to_string()),
             failure::USAGE,
@@ -168,6 +171,7 @@ fn run(args: &Args, machine: &planner::Machine) -> Result<u8, Failure> {
         }
     }
     let root = build::scratch_root(args.temp_dir.as_deref(), &output);
+    let ran_on = RanOn::now(&args.input, Some(&root), machine.pages.page);
     let directed = (prepared.graph.directed, prepared.from);
     let plan = IngestPlan::new(args, reader, machine, directed, (&output, &root))?;
     if args.dry_run {
@@ -261,6 +265,7 @@ fn run(args: &Args, machine: &planner::Machine) -> Result<u8, Failure> {
         output: &output,
         started,
         started_at,
+        ran_on,
         style: err,
         graph: prepared.graph,
         job: &job,
@@ -269,7 +274,10 @@ fn run(args: &Args, machine: &planner::Machine) -> Result<u8, Failure> {
     for phase in &found.kept {
         run.lines.kept(phase.name(), &kept_detail(&job, *phase));
     }
-    let blocks = reader.blocks().map_err(|e| failure::text(&args.input, e))?;
+    let limits = (plan.budget(), plan.machine_memory());
+    let blocks = reader
+        .blocks()
+        .map_err(|e| failure::text(&args.input, limits, e))?;
     let written = if blocks.is_some() {
         in_pool(threads, || run.write(reader))
     } else {
@@ -561,6 +569,7 @@ struct Run<'a> {
     output: &'a Path,
     started: Instant,
     started_at: Option<i64>,
+    ran_on: RanOn,
     style: Style,
     graph: GraphOptions,
     job: &'a Job,
@@ -623,7 +632,9 @@ impl Run<'_> {
             ..RunFacts::default()
         };
         facts.measured(&budget.report(), untracked);
-        run_json(&facts)
+        let mut run = run_json(&facts);
+        self.ran_on.put(&mut run);
+        run
     }
 
     /// Builds the graph from `reader` into `NAME.eg.partial`, checks it, and renames it.

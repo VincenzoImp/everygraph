@@ -254,23 +254,27 @@ fn a_result_is_kept_in_the_graph_file_and_served_from_it() {
     };
     assert_eq!(measured["process_peak_kind"], kind, "{measured}");
     assert!(measured["process_peak_bytes"].as_u64().unwrap() > 0);
+    support::ran_on(measured);
     let out = run(&dir, &["run", "pagerank", "g.eg", "--json"]);
     let served = document(&out);
     schema::check("result", &served).unwrap();
     assert_eq!(served["cached"], true);
     assert_eq!(served["meta"]["cached"], true);
     assert_eq!(served["rows"], computed["rows"]);
-    // Read back from the file, the meta is the same but for `cached` and the peak
-    // of the process that computed it, which the file does not keep.
+    // Read back from the file, the meta is the same but for `cached`, and the peak of
+    // the process that computed it and where it ran, which the file does not keep.
     let without_cached = |d: &Value| {
         let mut meta = d["meta"].clone();
         meta.as_object_mut().unwrap().remove("cached");
         let run = meta["run"].as_object_mut().unwrap();
         run.remove("process_peak_bytes");
         run.remove("process_peak_kind");
+        run.remove("system");
+        run.remove("kernel_start");
         meta
     };
     assert!(served["meta"]["run"]["process_peak_bytes"].is_null());
+    assert!(served["meta"]["run"]["system"].is_null());
     assert_eq!(without_cached(&served), without_cached(&computed));
     let verified = run(&dir, &["verify", "g.eg", "--deep"]);
     assert_eq!(verified.status.code(), Some(0), "{}", stdout(&verified));
