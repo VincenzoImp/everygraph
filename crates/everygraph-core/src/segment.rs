@@ -31,11 +31,12 @@ const ALIGN: u64 = SEGMENT_ALIGN as u64;
 
 /// A zero-filled heap buffer whose first byte is at a multiple of [`SEGMENT_ALIGN`].
 ///
-/// It is built from a `Vec<u8>` a little longer than asked, without `unsafe`, using
-/// `align_offset`, which is allowed to report that alignment is impossible (no real
-/// allocator does). The buffer is then unaligned. For a buffer a caller reads into,
-/// that costs speed only: a direct-I/O backend copies through its own bounce buffer,
-/// which is aligned by its type.
+/// It is built from a `Vec<u8>` of `SEGMENT_ALIGN - 1` bytes more than asked, without
+/// `unsafe`, using `align_offset`, which is allowed to report that alignment is
+/// impossible (no real allocator does). The buffer is then unaligned. For a buffer a
+/// caller reads into, that costs speed only: a direct-I/O backend copies through its own
+/// bounce buffer, which is aligned by its type. A caller that reserves for the buffer
+/// reserves its length and those bytes.
 #[derive(Debug)]
 pub struct AlignedBuf {
     raw: Vec<u8, &'static (dyn Allocator + Sync)>,
