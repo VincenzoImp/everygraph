@@ -22,3 +22,6 @@ wave, and moves each line it takes into an issue.
 - The determinism suite's polish (the review of PR #924): the large tests take another turn of `grid` so their streams meet 8 or 32 threads and the large chunking; `oracle.yml`'s cache saves on `dev` only; `threads-required` covers `directed_kernels_give_the_same_bits_everywhere`; the coverage test checks calls, not operations; a `same` failure names only the labels that differ
 - The slab heap's speed (PR #930): a paired A/B of build time against glibc on an idle host, `KEPT` at 1, 2 and 8 MiB, 16 and 32 threads
 - `plan/publish.py` validates each label description against GitHub's 100 characters before it sends (a 122-character one failed the publish of 2026-12-09)
+- `components::WccOptions::sample` is used by no product path and by no memory test since PR #938, only by kernel tests: delete it, or give it a caller
+- The read-mode determinism corpus has unit weights, so `weight=edges` hashes equal `pairs` on all 12 graphs; wide weights only in the large-graph suite (the review of PR #938)
+- `tools/gate.sh merge` runs the whole workspace's tests on a batch that changes only documents and the plan (PR #939, 2026-12-09: 1,421 tests for 42 plan and preview files); the plan and document checks alone would decide it
