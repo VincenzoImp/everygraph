@@ -79,11 +79,15 @@ fn churn(seed: u64, threads: usize, held: &Barrier, freed: &Barrier) -> u64 {
                         assert!(block.iter().all(|&b| b == value), "{len} bytes");
                         blocks.push(block);
                     }
-                    // A mapped block holds whole pages, as `PAGES` rounds its blocks.
+                    // A mapped block holds whole pages, as `PAGES` rounds its blocks, and
+                    // so does a slot of a slab, from a page on.
                     let rounding = PAGES.rounding();
                     let bytes: u64 = blocks
                         .iter()
-                        .map(|b| rounding.block(b.capacity() as u64))
+                        .map(|b| match b.capacity() as u64 {
+                            small if small < rounding.page => small,
+                            whole => whole.next_multiple_of(rounding.page),
+                        })
                         .sum();
                     held.wait();
                     freed.wait();
@@ -218,7 +222,73 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
         let kept = rss_anon().saturating_sub(before);
         drop(later);
         assert!(kept < 8 << 20, "{kept} bytes kept of 32 MiB freed");
+
+        for threads in [1, 2, 4, 8, 16] {
+            freed_buffers_go_back(threads);
+        }
     }
+}
+
+/// What a build does on `threads` threads: each fills buffers of 16 to 64 KiB that the
+/// ledger holds, with a small block after each that lives on, and frees the buffers;
+/// then the next stage holds as many bytes in one block. The process's anonymous memory
+/// never passes what it was before by more than the ledger's peak and the fixed part of
+/// the reserve: what the ledger gave back, the system has back. The sources of truth
+/// are the kernel's count (`RssAnon`) and the ledger. glibc alone keeps every freed
+/// buffer below the small block after it.
+#[cfg(target_os = "linux")]
+fn freed_buffers_go_back(threads: usize) {
+    const BUFFERS: usize = 800;
+    let root = Arc::new(Budget::new(1 << 40));
+    let memory = Memory::from(Arc::clone(&root));
+    let before = rss_anon();
+    let held = Barrier::new(threads + 1);
+    let freed = Barrier::new(threads + 1);
+    let (filled, pins) = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut pins = Vec::with_capacity(BUFFERS);
+                    let buffers: Vec<_> = (0..BUFFERS)
+                        .map(|k| {
+                            let len = [16, 24, 40, 64][k % 4] << 10;
+                            let reserved = memory
+                                .reserve("buffers", MemoryKind::Anonymous, len as u64)
+                                .unwrap();
+                            let buffer = std::hint::black_box(vec![1_u8; len]);
+                            pins.push(std::hint::black_box(Box::new([1_u8; 64])));
+                            (buffer, reserved)
+                        })
+                        .collect();
+                    held.wait();
+                    freed.wait();
+                    drop(buffers);
+                    pins
+                })
+            })
+            .collect();
+        held.wait();
+        let filled = rss_anon();
+        freed.wait();
+        let pins: Vec<_> = workers.into_iter().map(|w| w.join().unwrap()).collect();
+        (filled, pins)
+    });
+    let bytes = root.peak();
+    let reserved = memory
+        .reserve("next stage", MemoryKind::Anonymous, bytes)
+        .unwrap();
+    let next = std::hint::black_box(vec![1_u8; usize::try_from(bytes).unwrap()]);
+    let peak = filled.max(rss_anon()).saturating_sub(before);
+    drop((next, reserved, pins));
+    let allowed =
+        root.peak() + everygraph_core::reserve(threads, everygraph_core::FileBytes::NONE, 0);
+    assert!(
+        peak <= allowed,
+        "{threads} threads: {peak} bytes of anonymous memory above the start, {} beyond \
+         the ledger's peak of {} and the reserve",
+        peak - allowed,
+        root.peak()
+    );
 }
 
 /// Writes `batches` batches of `rows` rows of every type of column, nullable or not,
