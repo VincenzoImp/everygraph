@@ -7,12 +7,12 @@
 //! never prints smaller. Estimated counts keep three significant digits the same way.
 //! The source of truth is the printed text read back as an exact number, compared with
 //! the input in integers. The line of a finished phase fits 80 columns for every
-//! operation. The examples of the contract, dates, budgets as typed and the wrapping of
+//! operation, and says every fact of a summary. The examples of the contract, dates, budgets as typed and the wrapping of
 //! text are tables of the contract's own cases.
 
 use everygraph_host::text::{
-    age, count, counted, date, duration, figure, parse_size, phase_detail, printable, rough_count,
-    rough_size, size, timestamp, typed, wrap,
+    age, count, counted, date, duration, figure, parse_size, phase_detail, phrase, printable,
+    rough_count, rough_size, size, timestamp, typed, wrap,
 };
 use everygraph_kernels::result::{Fact, FactType};
 
@@ -280,6 +280,31 @@ fn the_phase_line_of_every_operation_fits_80_columns() {
             );
         }
     }
+}
+
+/// A fact of a result's summary is said even without words of its own, as its name and
+/// value: the summary of communities reads as `docs/ux-contract.md` § 4.1 draws it, and a
+/// fact outside the summary with no words is not said.
+#[test]
+fn the_summary_of_communities_says_its_modularity() {
+    let listing = everygraph_engine::listing();
+    let listed = listing
+        .iter()
+        .find(|l| l.entry.name == "communities")
+        .unwrap();
+    let said: Vec<String> = listed
+        .facts
+        .iter()
+        .filter_map(|f| {
+            let value = match f.ty {
+                FactType::Count => Fact::Count(31_960),
+                FactType::Real => Fact::Real(0.6033),
+                FactType::Bool => Fact::Bool(true),
+            };
+            phrase(f, value).filter(|_| f.summary || f.phrase.is_none())
+        })
+        .collect();
+    assert_eq!(said, ["31,960 communities", "modularity 0.603"]);
 }
 
 /// The examples of `docs/ux-contract.md` § 2.6 and § 2.7, as printed.
