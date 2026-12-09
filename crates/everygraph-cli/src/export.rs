@@ -13,9 +13,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use everygraph_core::{Memory, MemoryKind, Reservation};
+use everygraph_core::{InsufficientBudget, Memory, MemoryKind, Reservation};
 use everygraph_format::adjacency::{Adjacency, Batch};
-use everygraph_io::table::TableWriter;
+use everygraph_io::table::{TableError, TableWriter};
 use serde_json::json;
 
 use crate::args::Common;
@@ -112,14 +112,15 @@ fn run(path: &Path, common: &Common, topology: bool) -> Result<u8, Failure> {
         ("source", nodes.file_type(false)),
         ("target", nodes.file_type(false)),
     ];
-    let written = table::write(out, &schema, |writer| {
+    let refused = |e: &InsufficientBudget| failure::memory("The export", limits, e);
+    let written = table::write(out, (&memory, &refused), &schema, |writer, failed| {
         rows = pairs(
             &adjacency,
             graph.directed(),
             &nodes,
             (&memory, limits),
-            writer,
-            (path, out),
+            (writer, failed),
+            path,
         )?;
         Ok(())
     })?;
@@ -164,8 +165,8 @@ fn pairs<S: everygraph_core::ByteSource>(
     directed: bool,
     nodes: &Nodes<'_, S>,
     (memory, limits): (&Memory, Limits),
-    writer: &mut TableWriter,
-    (graph, out): (&Path, &Path),
+    (writer, failed): (&mut TableWriter, &dyn Fn(TableError) -> Failure),
+    graph: &Path,
 ) -> Result<u64, Failure> {
     let n = adjacency.index().nodes();
     let mut batch = Batch::default();
@@ -176,9 +177,7 @@ fn pairs<S: everygraph_core::ByteSource>(
         let corrupt = |e| failure::corrupt(graph, &e);
         let s = nodes.ids(sources.iter().copied()).map_err(corrupt)?;
         let t = nodes.ids(targets.iter().copied()).map_err(corrupt)?;
-        writer
-            .write(&[s.values(), t.values()])
-            .map_err(|e| failure::io("write", out, &e))?;
+        writer.write(&[s.values(), t.values()]).map_err(failed)?;
         rows += sources.len() as u64;
         sources.clear();
         targets.clear();

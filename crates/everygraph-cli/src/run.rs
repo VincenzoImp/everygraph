@@ -276,7 +276,14 @@ fn planned<T>(
     } else {
         shown_rows(args, rows)
     };
-    let printing = table::printing_bytes(batch, rows, args.top.is_some());
+    let printing = table::rows_bytes(
+        &nodes,
+        &op,
+        (rows, file.graph().directed()),
+        (batch, args.top.is_some()),
+        args.common.out.as_deref(),
+    )
+    .map_err(|e| failure::corrupt(&args.graph, &e))?;
     let session = run::Session::new();
     let clock = CallClock::start();
     let parts = DataParts::of(&file, None, &op, &memory)
@@ -1232,14 +1239,17 @@ mod tests {
                 opens = opens.or(Some(free));
                 named += 1;
             }
-            // `explain` is refused with the same ways: before its plan, or with the
-            // plan it prints.
-            match execute(&["explain", "components", &graph], &here) {
-                Err(explained) => {
+            // `explain` has no file to write: it is refused with the ways of the call
+            // without `--out`, before its plan or with the plan it prints.
+            let line = ["components", &graph];
+            let printed = execute(&[&["run"][..], &line].concat(), &here);
+            match (execute(&[&["explain"][..], &line].concat(), &here), printed) {
+                (Err(explained), Err(refused)) => {
                     assert_eq!(explained["ways_forward"], refused["ways_forward"]);
                     before += 1;
                 }
-                Ok(status) => assert_eq!(status, failure::NO_MEMORY, "{free} free"),
+                (Ok(status), Err(_)) => assert_eq!(status, failure::NO_MEMORY, "{free} free"),
+                (explained, printed) => assert_eq!(explained, printed, "{free} free"),
             }
         }
         assert!(

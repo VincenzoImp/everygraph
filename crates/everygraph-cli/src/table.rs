@@ -8,18 +8,21 @@
 //! Rows are turned into text a batch at a time, under a reservation of the budget, so
 //! a table of any length is printed or written in the memory of one batch.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use everygraph_core::{ByteSource, Memory, MemoryKind, NodeArray, NodeId, Reservation};
+use everygraph_core::{
+    ByteSource, InsufficientBudget, Memory, MemoryKind, NodeArray, NodeId, Reservation,
+};
 use everygraph_engine::run::{Column, Table, Validity};
 use everygraph_ingest::ids::{Dictionary, DictionaryError, IdColumnType, KeyKind};
-use everygraph_io::table::{Format, TableWriter, Type, Values};
-use everygraph_kernels::result::Ranked;
-use everygraph_kernels::result::is_valid;
+use everygraph_io::table::{Format, TableError, TableWriter, Type, Values};
+use everygraph_kernels::operation::{Call, Shape};
+use everygraph_kernels::result::{ColumnSpec, Ranked, ResultColumnType, is_valid};
 use serde_json::Value;
 
 use crate::failure::{self, Failure};
@@ -28,7 +31,8 @@ use crate::render::{Style, WIDTH, count};
 
 /// Rows per batch.
 const BATCH: usize = 1 << 14;
-/// Bytes reserved per row of a batch: its identifiers and its text.
+/// Bytes reserved per row of a batch, beside the text of its identifiers: its values,
+/// and its text.
 const ROW_BYTES: u64 = 256;
 /// Rows shown on a terminal without `--top` (§ 5.3).
 pub(crate) const SHOWN: usize = 10;
@@ -82,6 +86,7 @@ impl Ids {
 pub(crate) struct Nodes<'a, S> {
     dictionary: Dictionary<'a, S>,
     kind: Kind,
+    longest: OnceCell<usize>,
 }
 
 impl<'a, S: ByteSource> Nodes<'a, S> {
@@ -91,7 +96,11 @@ impl<'a, S: ByteSource> Nodes<'a, S> {
             (KeyKind::Integers, _) => Kind::Unsigned,
             _ => Kind::Text,
         };
-        Self { dictionary, kind }
+        Self {
+            dictionary,
+            kind,
+            longest: OnceCell::new(),
+        }
     }
 
     pub(crate) fn dictionary(&self) -> &Dictionary<'a, S> {
@@ -105,6 +114,27 @@ impl<'a, S: ByteSource> Nodes<'a, S> {
             Kind::Signed => Type::I64(nullable),
             Kind::Text => Type::Text(nullable),
         }
+    }
+
+    /// The bytes the longest identifier takes as text, as [`ids`](Self::ids) holds it;
+    /// 0 for integers, held as numbers. Every key is read, once.
+    pub(crate) fn longest(&self) -> Result<usize, DictionaryError> {
+        if self.kind != Kind::Text {
+            return Ok(0);
+        }
+        if let Some(&longest) = self.longest.get() {
+            return Ok(longest);
+        }
+        let mut longest = 0;
+        for id in 0..self.dictionary.len() {
+            longest = longest.max(self.text(id)?.capacity());
+        }
+        Ok(*self.longest.get_or_init(|| longest))
+    }
+
+    /// The identifier of `id`, as text.
+    fn text(&self, id: u32) -> Result<String, DictionaryError> {
+        Ok(self.dictionary.key(NodeId::new(id))?.to_string())
     }
 
     /// The identifiers of `ids`.
@@ -135,11 +165,8 @@ impl<'a, S: ByteSource> Nodes<'a, S> {
                 .collect::<Result<_, DictionaryError>>()?,
             ),
             Kind::Text => Ids::Text(
-                ids.map(|id| {
-                    id.map(|id| Ok(self.dictionary.key(NodeId::new(id))?.to_string()))
-                        .transpose()
-                })
-                .collect::<Result<_, DictionaryError>>()?,
+                ids.map(|id| id.map(|id| self.text(id)).transpose())
+                    .collect::<Result<_, _>>()?,
             ),
         })
     }
@@ -229,6 +256,28 @@ impl Shown<'_> {
         names
     }
 
+    /// The budget of one batch of rows.
+    fn reserve<S: ByteSource>(
+        &self,
+        nodes: &Nodes<'_, S>,
+        memory: &Memory,
+        corrupt: &dyn Fn(DictionaryError) -> Failure,
+    ) -> Result<Reservation, Failure> {
+        let ids = 1 + self
+            .table
+            .columns()
+            .filter(|(_, c, _)| matches!(c, Column::Node(_)))
+            .count();
+        let text = ids * nodes.longest().map_err(corrupt)?;
+        memory
+            .reserve(
+                "a batch of rows",
+                MemoryKind::Anonymous,
+                batch_bytes(self.rows.len(), text),
+            )
+            .map_err(|e| failure::memory("Printing the rows", self.limits, &e).on_existing_file())
+    }
+
     /// Calls `f` on the rows, a batch at a time, under a reservation of `memory`.
     fn batches<S: ByteSource>(
         &self,
@@ -237,7 +286,7 @@ impl Shown<'_> {
         f: impl FnMut(&Batch) -> Result<(), Failure>,
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = reserve(memory, self.rows.len(), self.limits)?;
+        let _held = self.reserve(nodes, memory, corrupt)?;
         self.each_batch(nodes, f, corrupt)
     }
 
@@ -326,7 +375,7 @@ impl Shown<'_> {
         (head, out): (&str, &mut impl Write),
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = reserve(memory, self.rows.len(), self.limits)?;
+        let _held = self.reserve(nodes, memory, corrupt)?;
         let mut closed = false;
         let mut send = |out: &mut dyn Write, write: &dyn Fn(&mut dyn Write) -> io::Result<()>| {
             if closed {
@@ -488,24 +537,64 @@ impl Shown<'_> {
     }
 }
 
-/// The budget of one batch of rows.
-fn reserve(memory: &Memory, rows: usize, limits: Limits) -> Result<Reservation, Failure> {
-    memory
-        .reserve("a batch of rows", MemoryKind::Anonymous, batch_bytes(rows))
-        .map_err(|e| failure::memory("Printing the rows", limits, &e).on_existing_file())
+/// Bytes a batch of `rows` rows at most holds, whose identifiers take `text` bytes of
+/// text a row: [`ROW_BYTES`] a row, and the identifiers' text twice, as identifiers and
+/// as the text printed.
+fn batch_bytes(rows: usize, text: usize) -> u64 {
+    rows.min(BATCH) as u64 * (ROW_BYTES + 2 * text as u64)
 }
 
-/// Bytes a batch of `rows` rows at most holds.
-fn batch_bytes(rows: usize) -> u64 {
-    rows.min(BATCH) as u64 * ROW_BYTES
+/// The file type of a result column `spec`; `None` for one a file cannot take yet.
+fn file_type<S: ByteSource>(spec: &ColumnSpec, nodes: &Nodes<'_, S>) -> Option<Type> {
+    match (spec.ty, spec.nullable) {
+        (ResultColumnType::Node, nullable) => Some(nodes.file_type(nullable)),
+        (ResultColumnType::U32, nullable) => Some(Type::U32(nullable)),
+        (ResultColumnType::U64, nullable) => Some(Type::U64(nullable)),
+        (ResultColumnType::I64, nullable) => Some(Type::I64(nullable)),
+        (ResultColumnType::F64, false) => Some(Type::F64),
+        (ResultColumnType::F32, false) => Some(Type::F32),
+        _ => None,
+    }
 }
 
-/// Bytes the rows of a result of `rows` rows hold while `shown` of them are printed or
-/// written: a batch of those, and with `ranked` the order of every row that
-/// `Table::top` sorts.
-pub(crate) fn printing_bytes(shown: usize, rows: usize, ranked: bool) -> u64 {
+/// Bytes the rows of the result of `call` on a graph of `rows` nodes, `directed` or not,
+/// hold while `shown` of them are printed or written to `out`: a batch of those, with
+/// its identifiers' text; for `out`, a bound of its file's writer (`write_result`), as
+/// the call declares its columns; and with `ranked` the order of every row that
+/// `Table::top` sorts. A name of no format is refused before the plan.
+///
+/// # Errors
+///
+/// The keys of the identifiers could not be read.
+pub(crate) fn rows_bytes<S: ByteSource>(
+    nodes: &Nodes<'_, S>,
+    call: &Call,
+    (rows, directed): (usize, bool),
+    (shown, ranked): (usize, bool),
+    out: Option<&Path>,
+) -> Result<u64, DictionaryError> {
+    let longest = nodes.longest()?;
+    let batch = [false, true]
+        .into_iter()
+        .map(|in_lists| {
+            let schema = call.result(Shape { directed, in_lists });
+            let columns: Vec<Type> = std::iter::once(nodes.file_type(false))
+                .chain(schema.columns.iter().filter_map(|c| file_type(c, nodes)))
+                .collect();
+            let ids = 1 + schema
+                .columns
+                .iter()
+                .filter(|c| c.ty == ResultColumnType::Node)
+                .count();
+            let writer = out.and_then(Format::of).map_or(0, |format| {
+                format.bound(&columns, rows as u64, BATCH, longest)
+            });
+            batch_bytes(shown, ids * longest) + writer
+        })
+        .max()
+        .unwrap_or(0);
     let order = if ranked { rows as u64 * 8 } else { 0 };
-    batch_bytes(shown) + order
+    Ok(batch + order)
 }
 
 /// The decimals of a floating-point column among `ids`: three significant digits of
@@ -561,26 +650,31 @@ fn shorten(text: &str, room: usize, style: Style) -> String {
 
 /// Writes a table of columns `schema` to `path`, in the format of its extension, as
 /// `PATH.partial` renamed into place once durable (ux-contract C-1): `fill` writes its
-/// batches. Returns the bytes written.
+/// batches, and gets how to report the writer's errors. The writer is held in `memory`;
+/// `refused` reports a refusal of it. Returns the bytes written.
 ///
 /// # Errors
 ///
-/// `UsageError` for an extension that names no format; `IoError`; what `fill` returns.
+/// `UsageError` for an extension that names no format; `IoError`; `InsufficientBudget`;
+/// what `fill` returns.
 pub(crate) fn write(
     path: &Path,
+    (memory, refused): (&Memory, &dyn Fn(&InsufficientBudget) -> Failure),
     schema: &[(&str, Type)],
-    fill: impl FnOnce(&mut TableWriter) -> Result<(), Failure>,
+    fill: impl FnOnce(&mut TableWriter, &dyn Fn(TableError) -> Failure) -> Result<(), Failure>,
 ) -> Result<u64, Failure> {
     let format = format_of(path)?;
     let partial = PathBuf::from(format!("{}.partial", path.display()));
     let io = |e: &io::Error| failure::io("write", path, e);
+    let failed = |e| match e {
+        TableError::Memory(e) => refused(&e),
+        TableError::Io(e) => io(&e),
+    };
     let file = File::create(&partial).map_err(|e| io(&e))?;
     let mut guard = Partial(Some(partial.clone()));
-    let mut writer = TableWriter::create(file, format, schema).map_err(|e| io(&e))?;
-    fill(&mut writer)?;
-    let file = writer.finish().map_err(|e| io(&e))?;
-    let bytes = file.metadata().map_or(0, |m| m.len());
-    drop(file);
+    let mut writer = TableWriter::create(file, format, schema, memory).map_err(failed)?;
+    fill(&mut writer, &failed)?;
+    let bytes = writer.finish().map_err(|e| io(&e))?;
     everygraph_io::persist(&partial, path).map_err(|e| io(&e))?;
     guard.0 = None;
     Ok(bytes)
@@ -601,21 +695,13 @@ pub(crate) fn write_result<S: ByteSource>(
     corrupt: &dyn Fn(DictionaryError) -> Failure,
 ) -> Result<u64, Failure> {
     let mut schema = vec![("node", nodes.file_type(false))];
-    for (s, c, _) in table.columns() {
-        let ty = match c {
-            Column::Node(_) => nodes.file_type(s.nullable),
-            Column::U32(_) => Type::U32(s.nullable),
-            Column::U64(_) => Type::U64(s.nullable),
-            Column::I64(_) => Type::I64(s.nullable),
-            Column::F64(_) if !s.nullable => Type::F64,
-            Column::F32(_) if !s.nullable => Type::F32,
-            _ => {
-                return Err(failure::internal(
-                    "A bool column, or a nullable column of reals, cannot be written to a \
-                     file yet.",
-                ));
-            }
-        };
+    for (s, _, _) in table.columns() {
+        let ty = file_type(s, nodes).ok_or_else(|| {
+            failure::internal(
+                "A bool column, or a nullable column of reals, cannot be written to a file \
+                 yet.",
+            )
+        })?;
         schema.push((s.name, ty));
     }
     let shown = Shown {
@@ -624,7 +710,9 @@ pub(crate) fn write_result<S: ByteSource>(
         ranked: false,
         limits,
     };
-    write(path, &schema, |writer| {
+    let refused =
+        |e: &InsufficientBudget| failure::memory("Printing the rows", limits, e).on_existing_file();
+    write(path, (memory, &refused), &schema, |writer, failed| {
         shown.batches(
             nodes,
             memory,
@@ -662,9 +750,7 @@ pub(crate) fn write_result<S: ByteSource>(
                         _ => unreachable!("every type the schema above takes"),
                     });
                 }
-                writer
-                    .write(&values)
-                    .map_err(|e| failure::io("write", path, &e))
+                writer.write(&values).map_err(failed)
             },
             corrupt,
         )

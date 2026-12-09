@@ -32,7 +32,7 @@ use crate::{Bounce, FileSource, MmapSource, backend_error, check_bounds, sys};
 const HEADER_BLOCKS: u64 = 8192;
 
 /// Buffer of an [`AppendSink`]: 1 MiB.
-const APPEND_BUFFER: usize = 1 << 20;
+pub(crate) const APPEND_BUFFER: usize = 1 << 20;
 
 /// A file written front to back through a 1 MiB buffer. It counts what was written, so
 /// that a format writer can record offsets as it goes.
@@ -132,6 +132,17 @@ impl AppendSink {
     #[must_use]
     pub const fn position(&self) -> u64 {
         self.position
+    }
+
+    /// Flushes the buffer and syncs the file, which then leaves the count of written
+    /// pages; returns the bytes written. For a writer that keeps the sink to the end.
+    #[cfg(feature = "tables")]
+    pub(crate) fn sync(&mut self) -> io::Result<u64> {
+        self.out.flush()?;
+        let written = &self.out.get_ref().0;
+        written.file().sync_all()?;
+        written.forget();
+        Ok(self.position)
     }
 
     /// Flushes the buffer and returns the file, for the caller to `sync_all` if the

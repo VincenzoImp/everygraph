@@ -1178,9 +1178,12 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
         let _dictionary = file.graph().dictionary(&memory).unwrap();
         (indexes, budget.used())
     };
-    // What the rows hold while they are printed (`table::printing_bytes`): a batch of
-    // 16,384 rows of 256 bytes, and the order of every row that `--top` ranks.
+    // What the rows hold while they are printed (`table::rows_bytes`): a batch of
+    // 16,384 rows of 256 bytes, and the order of every row that `--top` ranks; written
+    // to a file, also what its writer holds: a CSV file's buffer, and for Parquet more
+    // (`Format::bound`).
     let batch = n.min(1 << 14) * 256;
+    let buffer = everygraph_io::table::Format::Csv.bound(&[], 0, 0, 0);
     let all = n.to_string();
     let mut after_the_run = 0;
     for call in [
@@ -1189,11 +1192,13 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
         &["components"],
     ] {
         // The rows ranked, the 10 rows of a document, and every row written to a file:
-        // a batch holds the rows the call shows, not every row of the result.
+        // a batch holds the rows the call shows, not every row of the result. A Parquet
+        // file runs at the smallest budget its plan names.
         for (rows, printed) in [
-            (&["--top", &all][..], batch + 8 * n),
-            (&[], 10 * 256),
-            (&["--out", "rows.csv", "--overwrite"], batch),
+            (&["--top", &all][..], Some(batch + 8 * n)),
+            (&[], Some(10 * 256)),
+            (&["--out", "rows.csv", "--overwrite"], Some(batch + buffer)),
+            (&["--out", "rows.parquet", "--overwrite"], None),
         ] {
             let what = format!("{call:?} {rows:?}");
             // A graph file that keeps no result yet.
@@ -1244,11 +1249,12 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
                     let rows = stage.iter().find(|(h, _)| h == "rows");
                     rows.map(|(_, bytes)| *bytes)
                 };
-                assert_eq!(
-                    (rows_of(graph), rows_of(result)),
-                    (None, Some(printed)),
-                    "{what}: {plan}"
-                );
+                assert_eq!(rows_of(graph), None, "{what}: {plan}");
+                let counted = rows_of(result).unwrap_or(0);
+                match printed {
+                    Some(printed) => assert_eq!(counted, printed, "{what}: {plan}"),
+                    None => assert!(counted > batch + buffer, "{what}: {plan}"),
+                }
                 // The smallest budget is the larger stage, each with the memory outside
                 // the ledger that the plan counts beside it.
                 let total = |stage: &[(String, u64)]| stage.iter().map(|(_, b)| b).sum::<u64>();
@@ -1334,6 +1340,57 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
         after_the_run >= 3,
         "{after_the_run} calls whose peak is after the run"
     );
+
+    // Identifiers of 4,000 bytes, far past the 256 bytes of a row: the plan counts the
+    // longest identifier's text in each row of a batch and in the file's writer, so
+    // their rows, written to a Parquet file, fit the smallest budget the plan names, and
+    // the process allocates no more beside its ledger, computed and served.
+    let n = 1000;
+    let text: String = (0..n)
+        .map(|i| format!("n{i:0>3999} n{:0>3999}\n", (i * 7 + 1) % n))
+        .collect();
+    std::fs::write(dir.join("long.txt"), text).unwrap();
+    let out = run(&dir, &["ingest", "long.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    for computed in [true, false] {
+        let at = |budget: &str| {
+            let call = [
+                "run",
+                "pagerank",
+                "long.eg",
+                "--no-weight",
+                "--memory",
+                budget,
+            ];
+            run(
+                &dir,
+                &[
+                    &call[..],
+                    &["--out", "long.parquet", "--overwrite", "--json"],
+                ]
+                .concat(),
+            )
+        };
+        let refused = document(&at("17MB"));
+        let smallest = refused["smallest_budget_bytes"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("computed: {computed}: {refused}"));
+        let out = at(&smallest.to_string());
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "computed: {computed}: {}",
+            stderr(&out)
+        );
+        let done = document(&out);
+        assert_eq!(done["cached"], !computed, "{done}");
+        if computed {
+            let run = &done["meta"]["run"];
+            let untracked = run["untracked_peak_bytes"].as_u64().unwrap();
+            let slack = slack(run["threads"].as_u64().unwrap());
+            assert!(untracked <= slack, "{untracked} bytes beyond the ledger");
+        }
+    }
 }
 
 /// A second writer on a graph file is refused, and nothing waits (`design/DECISIONS.md`,

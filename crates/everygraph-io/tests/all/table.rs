@@ -2,7 +2,9 @@
 
 //! Result tables in every format: every column type, nulls, values that are not
 //! finite, text to escape, and rows spread over batches. Parquet and Arrow files are
-//! read back with arrow-rs; a failed write reaches the caller as the file's own error.
+//! read back with arrow-rs; a failed write reaches the caller as the file's own error;
+//! a batch the budget has no room for is refused before any of it is written; what a
+//! table reserves stays within the bound a plan counts.
 
 #![forbid(unsafe_code)]
 
@@ -18,7 +20,8 @@ use arrow_array::{
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 use crate::scratch::scratch;
-use everygraph_io::table::{Format, TableWriter, Type, Values};
+use everygraph_core::{Budget, Memory};
+use everygraph_io::table::{Format, TableError, TableWriter, Type, Values};
 
 const COLUMNS: [(&str, Type); 6] = [
     ("name", Type::Text(true)),
@@ -37,7 +40,13 @@ fn written(format: Format) -> String {
 /// The table, written in two batches; the file's path.
 fn write(format: Format) -> PathBuf {
     let path = scratch(&format!("{format:?}")).join("t");
-    let mut table = TableWriter::create(File::create(&path).unwrap(), format, &COLUMNS).unwrap();
+    let mut table = TableWriter::create(
+        File::create(&path).unwrap(),
+        format,
+        &COLUMNS,
+        &Memory::unlimited(),
+    )
+    .unwrap();
     table
         .write(&[
             Values::Text(&[Some("a,b".to_owned()), None]),
@@ -58,8 +67,9 @@ fn write(format: Format) -> PathBuf {
             Values::F32(&[-0.5]),
         ])
         .unwrap();
+    let invalid = |e| matches!(e, TableError::Io(e) if e.kind() == io::ErrorKind::InvalidInput);
     let error = table.write(&[Values::U64(&[Some(1)])]).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "too few columns");
+    assert!(invalid(error), "too few columns");
     let ragged = [
         Values::Text(&[None]),
         Values::I64(&[None]),
@@ -68,10 +78,8 @@ fn write(format: Format) -> PathBuf {
         Values::F64(&[1.0]),
         Values::F32(&[1.0]),
     ];
-    let error = table.write(&ragged).unwrap_err();
-    assert_eq!(
-        error.kind(),
-        io::ErrorKind::InvalidInput,
+    assert!(
+        invalid(table.write(&ragged).unwrap_err()),
         "columns of different lengths"
     );
     table.finish().unwrap();
@@ -158,16 +166,23 @@ fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
         File::create(&path).unwrap();
         let read_only = File::open(&path).unwrap();
         let system = (&read_only).write_all(b"x").unwrap_err();
-        let error = TableWriter::create(read_only, format, &COLUMNS)
+        let io = |e| match e {
+            TableError::Io(e) => e,
+            TableError::Memory(e) => panic!("{format:?}: {e}"),
+        };
+        let error = TableWriter::create(read_only, format, &COLUMNS, &Memory::unlimited())
+            .map_err(io)
             .and_then(|mut table| {
-                table.write(&[
-                    Values::Text(&[None]),
-                    Values::I64(&[None]),
-                    Values::U64(&[Some(1)]),
-                    Values::U32(&[1], None),
-                    Values::F64(&[1.0]),
-                    Values::F32(&[1.0]),
-                ])?;
+                table
+                    .write(&[
+                        Values::Text(&[None]),
+                        Values::I64(&[None]),
+                        Values::U64(&[Some(1)]),
+                        Values::U32(&[1], None),
+                        Values::F64(&[1.0]),
+                        Values::F32(&[1.0]),
+                    ])
+                    .map_err(io)?;
                 table.finish()
             })
             .unwrap_err();
@@ -176,5 +191,110 @@ fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
             os.is_some() && error.raw_os_error() == os,
             "{format:?}: {error:?}"
         );
+    }
+}
+
+/// A table whose file's buffer does not fit in the budget is refused. A batch whose
+/// Arrow columns and their encoding do not fit is refused with the budget's error, and
+/// nothing of it is reserved or written: the table stays whole with the batches before
+/// it. Text formats copy no column, and take any batch.
+#[test]
+fn a_batch_the_budget_cannot_hold_is_refused_before_it_is_written() {
+    let values: Vec<f64> = (0..1 << 16).map(f64::from).collect();
+    for format in [Format::Parquet, Format::Arrow, Format::Csv] {
+        let path = scratch(&format!("refused-{format:?}")).join("t");
+        let small = Memory::from(Arc::new(Budget::new(1 << 19)));
+        let file = File::create(&path).unwrap();
+        match TableWriter::create(file, format, &[("x", Type::F64)], &small) {
+            Err(TableError::Memory(refused)) => assert_eq!(refused.purpose, "a table's file"),
+            other => panic!("{format:?}: {other:?}"),
+        }
+        let budget = Arc::new(Budget::new(2 << 20));
+        let memory = Memory::from(Arc::clone(&budget));
+        let mut table = TableWriter::create(
+            File::create(&path).unwrap(),
+            format,
+            &[("x", Type::F64)],
+            &memory,
+        )
+        .unwrap();
+        table.write(&[Values::F64(&values[..4])]).unwrap();
+        let used = budget.used();
+        let refused = table.write(&[Values::F64(&values)]);
+        assert_eq!(budget.used(), used, "{format:?}");
+        match (format, refused) {
+            (Format::Csv, Ok(())) => {}
+            (_, Err(TableError::Memory(refused))) => {
+                assert_eq!(refused.purpose, "a batch of the table", "{format:?}");
+                assert!(refused.needed > 1 << 20, "{format:?}: {refused}");
+            }
+            (_, other) => panic!("{format:?}: {other:?}"),
+        }
+        table.finish().unwrap();
+        let rows = match format {
+            Format::Parquet => ParquetRecordBatchReaderBuilder::try_new(File::open(&path).unwrap())
+                .unwrap()
+                .build()
+                .unwrap()
+                .map(|b| b.unwrap().num_rows())
+                .sum(),
+            Format::Arrow => {
+                arrow_ipc::reader::FileReader::try_new(File::open(&path).unwrap(), None)
+                    .unwrap()
+                    .map(|b| b.unwrap().num_rows())
+                    .sum()
+            }
+            _ => fs::read_to_string(&path).unwrap().lines().count() - 1,
+        };
+        let expected = if format == Format::Csv {
+            4 + (1 << 16)
+        } else {
+            4
+        };
+        assert_eq!(rows, expected, "{format:?}");
+    }
+}
+
+/// What the ledger holds at its peak while a table is written, its file's buffer, a
+/// batch and what is kept of each batch until the end, is within [`Format::bound`],
+/// which a plan counts: 70 batches of 1,000 rows and one of 17, of every type of column,
+/// text of 300 bytes, in every format.
+#[test]
+fn a_table_holds_no_more_than_its_bound() {
+    let (batch, longest) = (1000_u32, 300);
+    let rows = 70 * batch + 17;
+    let types: Vec<Type> = COLUMNS.iter().map(|&(_, ty)| ty).collect();
+    for format in [Format::Parquet, Format::Arrow, Format::Csv, Format::Json] {
+        let path = scratch(&format!("bound-{format:?}")).join("t");
+        let budget = Arc::new(Budget::new(u64::MAX));
+        let memory = Memory::from(Arc::clone(&budget));
+        let file = File::create(&path).unwrap();
+        let mut table = TableWriter::create(file, format, &COLUMNS, &memory).unwrap();
+        for start in (0..rows).step_by(batch as usize) {
+            let range = start..rows.min(start + batch);
+            let text: Vec<Option<String>> = range
+                .clone()
+                .map(|i| Some(format!("{i:0>longest$}")))
+                .collect();
+            let signed: Vec<Option<i64>> = range.clone().map(|i| Some(i64::from(i))).collect();
+            let unsigned: Vec<Option<u64>> = range.clone().map(|i| Some(u64::from(i))).collect();
+            let ids: Vec<u32> = range.clone().collect();
+            let reals: Vec<f64> = range.clone().map(f64::from).collect();
+            let small: Vec<f32> = range.map(|i| i as f32).collect();
+            table
+                .write(&[
+                    Values::Text(&text),
+                    Values::I64(&signed),
+                    Values::U64(&unsigned),
+                    Values::U32(&ids, None),
+                    Values::F64(&reals),
+                    Values::F32(&small),
+                ])
+                .unwrap();
+        }
+        table.finish().unwrap();
+        let bound = format.bound(&types, u64::from(rows), batch as usize, longest);
+        let peak = budget.peak();
+        assert!(peak <= bound, "{format:?}: {peak} held, bound {bound}");
     }
 }
