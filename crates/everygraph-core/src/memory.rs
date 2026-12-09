@@ -127,8 +127,14 @@ pub struct Pages {
 /// blocks an allocator keeps after they are freed, to give them out again without fresh
 /// page faults, and the bytes written to files and not yet on the drive, which the
 /// kernel can drop once they are. A root [`Budget`] counts them as held: it gives some
-/// back before a reservation would take the ledger and them together above its limit,
-/// and it tells them the room its limit leaves beside the ledger ([`room`](Self::room)).
+/// back before a reservation would take the ledger and them together above its limit.
+///
+/// Between reservations, what is kept must not grow above the room the root's limit
+/// leaves beside what its ledger holds (a claim not used yet is not held). The root tells
+/// its limit and each change of what it holds, never a room: the pages keep the sum of
+/// the changes, which is the same in whatever order threads make them, and read the room
+/// when they need it. A change that holds more is told before its reservation returns;
+/// one that holds less, after the release that makes it.
 pub trait Kept: Sync {
     /// Bytes kept now.
     fn bytes(&self) -> u64;
@@ -136,10 +142,24 @@ pub trait Kept: Sync {
     /// Gives back to the system at least `bytes` of what is kept, or all of it.
     fn give_back(&self, bytes: u64);
 
-    /// The root's limit leaves `bytes` beside what its ledger holds: what is kept must
-    /// not grow above it. `u64::MAX` when the root has no limit. Called after each change
-    /// of the root's ledger.
-    fn room(&self, bytes: u64) {
+    /// A root of these pages is made, with a limit of `limit` bytes (`u64::MAX`: none),
+    /// before anything is reserved in it. Its limit replaces any root's before.
+    fn rooted(&self, limit: u64) {
+        let _ = limit;
+    }
+
+    /// The root's limit rose to `limit` (it never falls).
+    fn raised(&self, limit: u64) {
+        let _ = limit;
+    }
+
+    /// The root holds `bytes` more.
+    fn held(&self, bytes: u64) {
+        let _ = bytes;
+    }
+
+    /// The root holds `bytes` fewer.
+    fn freed(&self, bytes: u64) {
         let _ = bytes;
     }
 }
@@ -188,13 +208,6 @@ impl Pages {
     pub fn give_back(&self, bytes: u64) {
         if let Some(kept) = self.kept {
             kept.give_back(bytes);
-        }
-    }
-
-    /// Tells what is kept that the limit leaves `bytes` beside the ledger ([`Kept::room`]).
-    pub fn room(&self, bytes: u64) {
-        if let Some(kept) = self.kept {
-            kept.room(bytes);
         }
     }
 

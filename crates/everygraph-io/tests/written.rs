@@ -138,6 +138,18 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     reader.read_to_end(&mut read).expect("the bytes");
     assert_eq!(read.len(), 4096);
 
+    // A block that the pages keep takes its part of the room: with 4 MiB kept beside the
+    // 56 MiB held, a write of 6 MiB is written back to stay within the 4 MiB left. A
+    // reservation that would take the room has the block given back.
+    drop(NodeArray::try_from_fn(&memory, "block", 1 << 20, |_| 0_u32).expect("room"));
+    let mut beside = unlinked(&dir, "beside");
+    beside.write_all(&vec![b'b'; 6 << 20]).expect("a write");
+    within(4 * MIB);
+    let more = memory
+        .reserve("more", MemoryKind::Anonymous, 8 * MIB)
+        .expect("room");
+    drop((more, beside));
+
     // Spill files of every write size, from a byte to several rooms; even threads read
     // theirs back, odd ones drop them.
     let sizes = [1, 4096, 65_536, WRITE_PIECE + 1, 3 << 20, 9 << 20];

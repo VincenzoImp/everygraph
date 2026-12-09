@@ -264,27 +264,69 @@ fn file_backed_memory_is_recorded_in_the_root() {
     assert_eq!(root.report().file_backed, 0);
 }
 
-/// Kept bytes, and the last room the root told them. Asked to give back only when the
-/// root is over its limit: giving back may wait for the drive.
-struct Shelf(AtomicU64, AtomicU64);
+/// Kept bytes, and the root's limit and ledger as it tells them. Asked to give back only
+/// when the root is over its limit, since giving back may wait for the drive; it gives
+/// back a little late, on whatever thread reserves.
+struct Shelf {
+    kept: AtomicU64,
+    limit: AtomicU64,
+    held: AtomicU64,
+}
+
+impl Shelf {
+    const fn new() -> Self {
+        Self {
+            kept: AtomicU64::new(0),
+            limit: AtomicU64::new(u64::MAX),
+            held: AtomicU64::new(0),
+        }
+    }
+
+    /// The room the limit leaves beside the ledger, read as the pages of `everygraph_io`
+    /// read it: the limit first.
+    fn room(&self) -> u64 {
+        match self.limit.load(Ordering::Relaxed) {
+            u64::MAX => u64::MAX,
+            limit => limit.saturating_sub(self.held.load(Ordering::Relaxed)),
+        }
+    }
+}
 
 impl Kept for Shelf {
     fn bytes(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
+        self.kept.load(Ordering::Relaxed)
     }
 
     fn give_back(&self, bytes: u64) {
         assert!(bytes > 0, "asked to give back nothing");
-        let kept = self.0.load(Ordering::Relaxed);
-        self.0.store(kept.saturating_sub(bytes), Ordering::Relaxed);
+        for _ in 0..64 {
+            std::hint::spin_loop();
+        }
+        let _ = self
+            .kept
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |kept| {
+                Some(kept.saturating_sub(bytes))
+            });
     }
 
-    fn room(&self, bytes: u64) {
-        self.1.store(bytes, Ordering::Relaxed);
+    fn rooted(&self, limit: u64) {
+        self.limit.store(limit, Ordering::Relaxed);
+    }
+
+    fn raised(&self, limit: u64) {
+        self.limit.fetch_max(limit, Ordering::Relaxed);
+    }
+
+    fn held(&self, bytes: u64) {
+        self.held.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    fn freed(&self, bytes: u64) {
+        self.held.fetch_sub(bytes, Ordering::Relaxed);
     }
 }
 
-static SHELF: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(u64::MAX));
+static SHELF: Shelf = Shelf::new();
 
 /// A root counts what its pages keep: a reservation that would take the ledger and what
 /// is kept above the limit has some given back first, and the reservation is never
@@ -293,11 +335,11 @@ static SHELF: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(u64::MAX));
 /// uses it.
 #[test]
 fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
-    let room = || SHELF.1.load(Ordering::Relaxed);
+    let room = || SHELF.room();
     let pages = Pages::new("kept", &Global).keeping(&SHELF);
     let root = Arc::new(Budget::new(1_000).with_pages(pages));
     let memory = Memory::from(Arc::clone(&root));
-    SHELF.0.store(600, Ordering::Relaxed);
+    SHELF.kept.store(600, Ordering::Relaxed);
     let a = memory.reserve("a", ANON, 300).unwrap();
     assert_eq!(SHELF.bytes(), 600, "within the limit, the blocks stay");
     assert_eq!(room(), 700);
@@ -329,7 +371,7 @@ fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
     // A claim not used yet leaves its room to what is kept; what is reserved inside it
     // takes the room back.
     let call = Arc::new(Budget::within(&root, 1_000, 500).unwrap());
-    SHELF.0.store(600, Ordering::Relaxed);
+    SHELF.kept.store(600, Ordering::Relaxed);
     let inside = Memory::from(Arc::clone(&call));
     let d = inside.reserve("d", ANON, 100).unwrap();
     assert_eq!(SHELF.bytes(), 600, "100 held leave room for 600 kept");
@@ -348,16 +390,16 @@ fn a_root_has_kept_blocks_given_back_before_it_passes_its_limit() {
     assert_eq!(root.used(), 0);
 }
 
-static OPEN: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(0));
+static OPEN: Shelf = Shelf::new();
 
 /// A root without a limit tells its pages that their room is unbounded, whatever its
 /// ledger and the calls inside it hold, and has nothing given back.
 #[test]
 fn a_root_without_a_limit_leaves_its_pages_unbounded_room() {
-    let room = || OPEN.1.load(Ordering::Relaxed);
+    let room = || OPEN.room();
     let pages = Pages::new("open", &Global).keeping(&OPEN);
     let root = Arc::new(Budget::unlimited().with_pages(pages));
-    OPEN.0.store(1 << 40, Ordering::Relaxed);
+    OPEN.kept.store(1 << 40, Ordering::Relaxed);
     let a = Memory::from(Arc::clone(&root))
         .reserve("a", ANON, 1 << 30)
         .unwrap();
@@ -376,7 +418,7 @@ fn a_root_without_a_limit_leaves_its_pages_unbounded_room() {
     assert_eq!(OPEN.bytes(), 1 << 40, "nothing was given back");
 }
 
-static CLAIMED: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(0));
+static CLAIMED: Shelf = Shelf::new();
 
 /// A claim not used yet is room for what is kept from the moment it is made: making it
 /// gives nothing back while what is kept fits beside what is held.
@@ -384,21 +426,21 @@ static CLAIMED: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(0));
 fn a_new_claim_has_nothing_given_back() {
     let pages = Pages::new("claimed", &Global).keeping(&CLAIMED);
     let root = Arc::new(Budget::new(1_000).with_pages(pages));
-    CLAIMED.0.store(600, Ordering::Relaxed);
+    CLAIMED.kept.store(600, Ordering::Relaxed);
     let call = Budget::within(&root, 1_000, 500).unwrap();
     assert_eq!(CLAIMED.bytes(), 600, "nothing holds the claim yet");
-    assert_eq!(CLAIMED.1.load(Ordering::Relaxed), 1_000);
+    assert_eq!(CLAIMED.room(), 1_000);
     drop(call);
     assert_eq!(root.used(), 0);
 }
 
-static TOLD: Shelf = Shelf(AtomicU64::new(0), AtomicU64::new(0));
+static TOLD: Shelf = Shelf::new();
 
 /// A root tells its pages its room when it is made, so a bounded root made after an
 /// unbounded one holds what is kept to its own room before its first reservation.
 #[test]
 fn a_root_tells_its_room_when_it_is_made() {
-    let room = || TOLD.1.load(Ordering::Relaxed);
+    let room = || TOLD.room();
     let pages = Pages::new("told", &Global).keeping(&TOLD);
     drop(Budget::unlimited().with_pages(pages));
     assert_eq!(room(), u64::MAX);
@@ -412,34 +454,19 @@ fn a_root_tells_its_room_when_it_is_made() {
     drop(call);
 }
 
-/// The largest room told.
-struct Highest(AtomicU64);
+static CLAIMS: Shelf = Shelf::new();
 
-impl Kept for Highest {
-    fn bytes(&self) -> u64 {
-        0
-    }
-
-    fn give_back(&self, _: u64) {}
-
-    fn room(&self, bytes: u64) {
-        self.0.fetch_max(bytes, Ordering::Relaxed);
-    }
-}
-
-static HIGHEST: Highest = Highest(AtomicU64::new(0));
-
-/// Claims made and dropped on many threads beside threads that tell the room
-/// (`raise_to`): a claim not used holds nothing, so every room told is the limit less
-/// what the root holds, never more (the review of PR #898 saw 430 told for 400).
+/// Claims made and dropped on many threads beside threads that raise the limit and read
+/// the room: a claim not used holds nothing, so every room read is the limit less what
+/// the root holds, never more.
 #[test]
-fn a_room_told_beside_claims_is_never_more_than_the_limit_leaves() {
-    let pages = Pages::new("highest", &Global).keeping(&HIGHEST);
+fn a_room_read_beside_claims_is_never_more_than_the_limit_leaves() {
+    let pages = Pages::new("claims", &Global).keeping(&CLAIMS);
     let root = Arc::new(Budget::new(1_000).with_pages(pages));
     let held = Memory::from(Arc::clone(&root))
         .reserve("held", ANON, 600)
         .unwrap();
-    HIGHEST.0.store(0, Ordering::Relaxed);
+    let highest = AtomicU64::new(0);
     let rounds = support::sized(20_000, 20);
     par::with_threads(NonZeroUsize::new(24).unwrap(), || {
         par::for_each_range(24, NonZeroUsize::MIN, |range| {
@@ -448,21 +475,31 @@ fn a_room_told_beside_claims_is_never_more_than_the_limit_leaves() {
                     drop(Budget::within(&root, 1_000, 30).unwrap());
                 } else {
                     root.raise_to(1_000);
+                    highest.fetch_max(CLAIMS.room(), Ordering::Relaxed);
                 }
             }
         });
     })
     .unwrap();
-    assert_eq!(HIGHEST.0.load(Ordering::Relaxed), 400);
+    assert_eq!(highest.load(Ordering::Relaxed), 400);
     drop(held);
 }
 
-/// The room told last; the first tell after `then` is set reserves 400 in that root
-/// between reading the ledger and storing its room, as a thread preempted there would
-/// see another do.
+/// A shelf whose first raise after `then` is set reserves 400 in that root before the
+/// raise reaches the shelf, as another thread could between the two; and the most room
+/// read beyond what the limit leaves beside the root's ledger.
 struct Late {
-    told: AtomicU64,
+    shelf: Shelf,
     then: Mutex<Option<Arc<Budget>>>,
+    excess: AtomicU64,
+}
+
+impl Late {
+    fn excess(&self, root: &Budget) {
+        let room = root.limit() - root.used();
+        self.excess
+            .fetch_max(self.shelf.room().saturating_sub(room), Ordering::Relaxed);
+    }
 }
 
 impl Kept for Late {
@@ -472,62 +509,52 @@ impl Kept for Late {
 
     fn give_back(&self, _: u64) {}
 
-    fn room(&self, bytes: u64) {
+    fn rooted(&self, limit: u64) {
+        self.shelf.rooted(limit);
+    }
+
+    fn raised(&self, limit: u64) {
         let root = self.then.lock().unwrap().take();
         if let Some(root) = root {
             root.try_reserve("held", ANON, 400).unwrap();
-            assert_eq!(self.told.load(Ordering::Relaxed), 600);
+            self.excess(&root);
         }
-        self.told.store(bytes, Ordering::Relaxed);
+        self.shelf.raised(limit);
+    }
+
+    fn held(&self, bytes: u64) {
+        self.shelf.held(bytes);
+    }
+
+    fn freed(&self, bytes: u64) {
+        self.shelf.freed(bytes);
     }
 }
 
 static LATE: Late = Late {
-    told: AtomicU64::new(0),
+    shelf: Shelf::new(),
     then: Mutex::new(None),
+    excess: AtomicU64::new(0),
 };
 
-/// A tell computed before a reservation and stored after the reservation's own tell
-/// does not leave the older, larger room: the room told last is what the limit leaves
-/// beside the ledger as it is then.
+/// A reservation made while a raise of the limit is on its way to the pages: the room
+/// the pages read is never more than the limit leaves beside the ledger, and afterwards
+/// it is that of the latest ledger.
 #[test]
-fn a_late_tell_of_the_room_leaves_the_room_of_the_latest_ledger() {
+fn a_reservation_during_a_raise_leaves_no_room_beyond_the_ledger() {
     let pages = Pages::new("late", &Global).keeping(&LATE);
     let root = Arc::new(Budget::new(1_000).with_pages(pages));
     *LATE.then.lock().unwrap() = Some(Arc::clone(&root));
-    // Reads the ledger with nothing held, a room of 1,000, and stores it last.
     root.raise_to(1_000);
-    assert_eq!(LATE.told.load(Ordering::Relaxed), 600);
+    LATE.excess(&root);
+    assert_eq!(LATE.shelf.room(), 600);
     root.release("held", ANON, 400);
-    assert_eq!(LATE.told.load(Ordering::Relaxed), 1_000);
+    LATE.excess(&root);
+    assert_eq!(LATE.shelf.room(), 1_000);
+    assert_eq!(LATE.excess.load(Ordering::Relaxed), 0);
 }
 
-/// Kept bytes given back a little later than asked, on whatever thread reserves; and the
-/// last room the root told them.
-struct Yielding(AtomicU64, AtomicU64);
-
-impl Kept for Yielding {
-    fn bytes(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
-    }
-
-    fn give_back(&self, bytes: u64) {
-        for _ in 0..64 {
-            std::hint::spin_loop();
-        }
-        let _ = self
-            .0
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |kept| {
-                Some(kept.saturating_sub(bytes))
-            });
-    }
-
-    fn room(&self, bytes: u64) {
-        self.1.store(bytes, Ordering::Relaxed);
-    }
-}
-
-static YIELDING: Yielding = Yielding(AtomicU64::new(0), AtomicU64::new(0));
+static YIELDING: Shelf = Shelf::new();
 
 /// Calls inside a root whose pages keep memory, on many threads at once, reserving,
 /// releasing and being refused at random, while the root gives back and tells the room:
@@ -545,7 +572,7 @@ fn calls_balance_while_their_root_gives_back_kept_memory() {
     par::for_each_range(1_500, std::num::NonZeroUsize::new(1).unwrap(), |range| {
         for i in range {
             if i % 50 == 0 {
-                YIELDING.0.fetch_add(400, Ordering::Relaxed);
+                YIELDING.kept.fetch_add(400, Ordering::Relaxed);
             }
             let memory = &memories[i % 3];
             let bytes = 1 + (i as u64 * 7919) % 1_400;
@@ -567,7 +594,7 @@ fn calls_balance_while_their_root_gives_back_kept_memory() {
     drop(memories);
     drop(calls);
     assert_eq!(root.used(), 0);
-    assert_eq!(YIELDING.1.load(Ordering::Relaxed), 6_000);
+    assert_eq!(YIELDING.room(), 6_000);
 }
 
 /// The root reports what the budgets inside it hold under one purpose, whatever they

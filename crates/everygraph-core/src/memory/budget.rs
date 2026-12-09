@@ -2,7 +2,7 @@
 
 //! [`Budget`], the accountant of the engine.
 
-use std::sync::atomic::{AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::{InsufficientBudget, MemoryAccountant, MemoryKind, PROCESS_ITSELF, Pages};
@@ -52,7 +52,7 @@ pub struct Budget {
     root: Option<Link>,
     /// In a root: what it and the budgets inside it have reserved. A claim not used yet is
     /// reserved, but nothing holds it, so it is not held: it is room for what the pages
-    /// keep. One counter, so that the room is never read from half a change.
+    /// keep.
     held: AtomicU64,
 }
 
@@ -265,13 +265,15 @@ impl Budget {
     }
 
     /// The same budget, with its buffers allocated from `pages` instead of the heap. A
-    /// root tells the pages its room at once, before anything is reserved: the room told
-    /// last may be another root's.
+    /// root tells the pages its limit at once ([`Kept::rooted`](super::Kept::rooted)),
+    /// so it is given its pages before anything is reserved in it.
     #[must_use]
     pub fn with_pages(mut self, pages: Pages) -> Self {
         self.pages = pages;
-        if self.root.is_none() {
-            self.tell_room();
+        if self.root.is_none()
+            && let Some(kept) = pages.kept
+        {
+            kept.rooted(self.limit());
         }
         self
     }
@@ -292,8 +294,10 @@ impl Budget {
     /// call is honoured inside the process's root (P-17).
     pub fn raise_to(&self, bytes: u64) {
         self.limit.fetch_max(bytes, Ordering::Relaxed);
-        if self.root.is_none() {
-            self.tell_room();
+        if self.root.is_none()
+            && let Some(kept) = self.pages.kept
+        {
+            kept.raised(bytes);
         }
     }
 
@@ -392,7 +396,7 @@ impl Link {
             claim.left -= from_claim;
             claim.extra += beyond;
         }
-        self.root.held.fetch_add(bytes, Ordering::Relaxed);
+        self.root.hold(bytes);
         // What is reserved will be allocated: what the pages keep must leave room for it,
         // as for a reservation of the root itself. Outside the lock, because giving back
         // may wait for the drive, and the call's other reservations and releases must
@@ -420,8 +424,7 @@ impl Link {
                 self.root.unbook(INSIDE, MemoryKind::Anonymous, to_root);
             }
         }
-        self.root.held.fetch_sub(bytes, Ordering::Relaxed);
-        self.root.tell_room();
+        self.root.free(bytes);
     }
 
     /// What a budget inside the root can still take from it.
@@ -434,10 +437,11 @@ impl Link {
 impl Drop for Link {
     fn drop(&mut self) {
         // Every guard holds the budget, so none is left when it is dropped: what the root
-        // holds for it is the claim, unused.
+        // holds for it is the claim, unused. A reservation never released goes too.
         let claim = self.lock();
         self.root
             .unbook(INSIDE, MemoryKind::Anonymous, claim.claimed + claim.extra);
+        self.root.free(claim.claimed - claim.left + claim.extra);
     }
 }
 
@@ -450,7 +454,7 @@ impl MemoryAccountant for Budget {
     ) -> Result<(), InsufficientBudget> {
         self.book(purpose, kind, bytes)?;
         if kind == MemoryKind::Anonymous && self.root.is_none() {
-            self.held.fetch_add(bytes, Ordering::Relaxed);
+            self.hold(bytes);
             self.give_back_kept();
         }
         Ok(())
@@ -462,10 +466,7 @@ impl MemoryAccountant for Budget {
             (Some(link), MemoryKind::FileBacked) => link.root.unbook(INSIDE, kind, bytes),
             (Some(link), MemoryKind::Anonymous) => link.give(bytes),
             (None, MemoryKind::FileBacked) => {}
-            (None, MemoryKind::Anonymous) => {
-                self.held.fetch_sub(bytes, Ordering::Relaxed);
-                self.tell_room();
-            }
+            (None, MemoryKind::Anonymous) => self.free(bytes),
         }
     }
 
@@ -546,12 +547,27 @@ impl Budget {
         self.slot(purpose, kind).sub(bytes);
     }
 
+    /// In a root: holds `bytes` more, and tells the pages.
+    fn hold(&self, bytes: u64) {
+        self.held.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(kept) = self.pages.kept {
+            kept.held(bytes);
+        }
+    }
+
+    /// In a root: holds `bytes` fewer, and tells the pages. Nothing is given back: a
+    /// release only makes room, and must not wait, since the memory it released may not
+    /// be freed yet.
+    fn free(&self, bytes: u64) {
+        self.held.fetch_sub(bytes, Ordering::Relaxed);
+        if let Some(kept) = self.pages.kept {
+            kept.freed(bytes);
+        }
+    }
+
     /// Has the pages give back what they keep ([`Kept`](super::Kept)) beyond what the
     /// limit leaves beside the ledger: in a root, the ledger and what is kept together
     /// stay within the limit.
-    ///
-    /// Then tells the pages the room left beside the ledger, so that what they keep stays
-    /// within it between reservations too.
     fn give_back_kept(&self) {
         let over = self
             .held
@@ -560,41 +576,6 @@ impl Budget {
             .saturating_sub(self.limit());
         if over > 0 {
             self.pages.give_back(over);
-        }
-        self.tell_room();
-    }
-
-    /// Tells the pages the room the limit leaves beside the ledger. A release only makes
-    /// room, so it gives nothing back: a release must not wait, since the memory it
-    /// released may not be freed yet.
-    ///
-    /// Each change of what is held or of the limit is followed by a tell, but a tell may
-    /// be stored after a later one. So a thread tells again until the room it reads after
-    /// its store is the room it told: the last store, whoever makes it, is the room of the
-    /// ledger as it is then. The fence before each read keeps this true between two
-    /// threads: either the other thread's store comes after this one's, or this thread
-    /// reads the other's change.
-    fn tell_room(&self) {
-        let mut told = None;
-        loop {
-            fence(Ordering::SeqCst);
-            let room = self.room();
-            if told == Some(room) {
-                return;
-            }
-            self.pages.room(room);
-            told = Some(room);
-        }
-    }
-
-    /// The room the limit leaves beside the ledger: `u64::MAX` with no limit, whatever
-    /// the ledger holds.
-    fn room(&self) -> u64 {
-        let limit = self.limit();
-        if limit == u64::MAX {
-            u64::MAX
-        } else {
-            limit.saturating_sub(self.held.load(Ordering::Relaxed))
         }
     }
 
