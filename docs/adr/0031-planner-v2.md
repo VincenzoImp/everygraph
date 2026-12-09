@@ -41,8 +41,8 @@
   that keeps a graph open: a plan counts at least what the earlier runs of its session
   left held of the graph file (Decision, "The reserve"). The same day, by
   `f2-66-freed-small-blocks-held`: the allocator serves the blocks from a page up to
-  128 KiB from slabs of its own, in shards, whose freed pages go back to the system,
-  and a fork holds the allocator's locks (Decision, "Allocators"; Evidence); a failed
+  128 KiB from slabs of its own, whose freed pages go back to the system, and a fork
+  holds the allocator's locks (Decision, "Allocators"; Evidence); a failed
   writeback is kept for its file, and the sealed map is gone (Decision, "Written
   pages").
 
@@ -268,20 +268,18 @@ documents, nothing run):
   in each artifact; it sets no process-wide option (no `mallopt`), so the Python module
   changes nothing in its host. A block of 128 KiB or more is mapped on its own, as the
   page backend's blocks are, and unmapped when it is freed. On Unix a block from a page
-  up to that size is a slot of a slab of 2 MiB that the allocator maps. The slabs are
-  in 64 shards, as jemalloc's arenas are, each with its lock: a thread takes its blocks
-  from the shard given to it at its first block, and a freed slot goes back to its
-  slab's shard. The pages of a shard's freed slots go back to the system once they pass
-  1 MiB, the oldest first, and all of them when the shard's thread ends (jemalloc and
-  mimalloc give freed pages back by time; here by bytes, so that the bound needs no
-  clock): at most 1 MiB for each live thread that made such a block, in the reserve's
-  term for a thread. One lock and one bound of 2 MiB for the process cost 10 to 25
-  times glibc's time on blocks of 16 to 64 KiB at 8 to 32 threads, in waits for the
-  lock and in pages faulted in again (exploratory, Evidence). A fork holds every lock
-  of the allocator: handlers registered with `pthread_atfork` take them before it and
-  release them in both processes after it, as glibc does for its arenas, so that the
-  child of a process whose other threads allocate can allocate. A smaller block comes
-  from the system allocator. The allocator counts the bytes it holds: mapped blocks and slots
+  up to that size is a slot of a slab of 2 MiB that the allocator maps: a freed slot is
+  free for every thread, and the pages of freed slots go back to the system once they
+  pass 2 MiB, the oldest first (jemalloc and mimalloc give freed pages back by time;
+  here by bytes, so that the bound needs no clock). One lock guards the slabs. It costs
+  10 to 25 times glibc's time where threads do nothing but make and free such blocks;
+  shards of the slabs with a lock and a bound each removed the waits, but each shard
+  maps slabs of its own, a header page and a page of page tables for each, which no
+  term of the reserve holds, and product runs were no faster (exploratory, Evidence).
+  A fork holds the allocator's locks: handlers registered with `pthread_atfork` take
+  them before it and release them in both processes after it, as glibc does for its
+  arenas, so that the child of a process whose other threads allocate can allocate. A
+  smaller block comes from the system allocator. The allocator counts the bytes it holds: mapped blocks and slots
   exactly, the system allocator's per thread, added to the total when a thread's count
   moves by 128 KiB (as Polars and ClickHouse count theirs). The most bytes it held beyond the ledger is a
   fact of each run (`untracked_peak_bytes`), net of bytes reserved and not allocated,
@@ -525,10 +523,12 @@ removes that loss.
   and 0.05 s, with 7 to 8 times glibc's page faults and most of the time in the system;
   with the bound at 32 MiB the faults fell to glibc's and 32 threads still took 0.84 s,
   waiting for the lock. In 64 shards with 2 MiB each: 0.04 and 0.22 s; with 1 MiB each,
-  as taken, 0.19 and 1.1 s, the faults of pages given back and taken again across slot
-  sizes. Leiden on com-livejournal and the build of dblp-author-paper at 16 and 32
-  threads showed no change of time between one lock and the shards at 1 or 2 MiB, and
-  6 to 10 MB more anonymous peak in Leiden.
+  0.19 and 1.1 s, the faults of pages given back and taken again across slot sizes.
+  Leiden on com-livejournal and the build of dblp-author-paper at 16 and 32 threads
+  showed no change of time between one lock and the shards at 1 or 2 MiB; the shards
+  held 6 to 10 MB more anonymous peak in Leiden and 11 MB more in the build at 16
+  threads, and Leiden's page tables in the no-OOM suite passed their allowance (147 to
+  156 KB against 139 to 147 KB). The slabs keep one lock.
 
 - The default budget in production systems (their documentation, read 2026-12-05,
   nothing run): DuckDB's `memory_limit` is 80% of the physical memory, or of the cgroup

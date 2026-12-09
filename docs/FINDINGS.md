@@ -2374,8 +2374,8 @@ cites this section where a choice rests on one of them.
   0.09 at 16; 2.4, 1.1, 0.22 and 0.15 at 32, with peaks of 40, 53, 79 and 109 MB
   against glibc's 31 at 32 threads. The faults are pages given back and faulted in
   again: a shard's freed slots serve only blocks of their own slot size, and twelve
-  sizes in turn need about 2 MiB of them. The product takes 1 MiB a shard, half of the
-  reserve's term for a thread. In product runs the shards changed nothing measurable:
+  sizes in turn need about 2 MiB of them. In product runs the shards changed nothing
+  measurable:
   Leiden on com-livejournal (`run communities`, 4 GB, 16 and 32 threads, 3 rounds
   each, interleaved) took 4.4 to 6.0 s with one lock and 4.3 to 7.0 s with shards of
   1 MiB, with 6 to 10 MB more anonymous peak; the build of dblp-author-paper (2 GB, 16
@@ -2386,7 +2386,10 @@ cites this section where a choice rests on one of them.
   at 1, 2, 8, 16, 16 and 16 threads (4 threads was refused at its checkpoint, which
   named 410 MB); with one lock, 0.1 at 8 threads and 23.5 and 23.7 MB at 16. The
   reserve at 16 threads is 50.3 MB: the shards' freed slots took about 11 MB of its
-  room there.
+  room there. And each shard maps slabs of its own, a header page and a page of page
+  tables for each slab of each slot size a thread used: in the no-OOM suite (`cgroup`,
+  `the_process_stays_within_its_budget`) Leiden on 16,384 nodes held 147 to 156 KB of
+  page tables against 139 to 147 KB allowed. The slabs keep one lock (PR #930).
 - **`Heap` is not inlined.** Inlined at every allocation site, it made the Python
   extension 2.0 MB larger than the system allocator; called, 0.2 MB (stripped, PR #582).
 - **The reserve.** The terms of `everygraph_core::reserve` and the validation matrix runs

@@ -8,34 +8,30 @@
 //! block in use above the freed ones holds them all, on every thread, outside every
 //! ledger (`docs/FINDINGS.md`, "Memory and native I/O"). Here a slab is [`SLAB`] bytes
 //! of address space cut into slots of one size, a whole number of pages. A freed slot is
-//! free for every thread of its shard (below), and the pages of a shard's freed slots
-//! go back to the system once they pass [`KEPT`] bytes: the oldest first, down to half
-//! of it, so that blocks made and freed in turn reuse pages that are still resident. A
-//! slab with no slot in use is unmapped then. When a thread ends, its shard gives back
-//! the pages of all its freed slots. What the process holds of freed blocks of these
-//! sizes is therefore at most `KEPT` bytes for each live thread that has made one (and
-//! for each of the [`SHARDS`] shards at most), whatever the order of the frees, beside
-//! the count of the blocks in use: within the part of the reserve each thread has
-//! (`docs/ux-contract.md` P-21). jemalloc and mimalloc give freed pages back the same
-//! way, by time; here by bytes, so that the bound does not depend on a clock. Blocks
-//! below a page stay with the system allocator.
+//! free for every thread, and the pages of freed slots go back to the system once they
+//! pass [`KEPT`] bytes: the oldest first, down to half of it, so that blocks made and
+//! freed in turn reuse pages that are still resident. A slab with no slot in use is
+//! unmapped then. What the process holds of freed blocks of these sizes is therefore at
+//! most `KEPT` bytes, whatever the threads and the order of the frees, beside the count
+//! of the blocks in use (jemalloc and
+//! mimalloc give freed pages back the same way, by time; here by bytes, so that the
+//! bound does not depend on a clock). Blocks below a page stay with the system
+//! allocator.
 //!
-//! The slabs are split into shards, as jemalloc splits its arenas: each has its lock,
-//! its lists and its freed slots; a thread takes its blocks from one shard, given to it
-//! in turn at its first block, and a block goes back to the shard of its slab. Threads
-//! wait for each other only when they share a shard or one frees a block of another's.
-//! With one lock and one bound for the process, threads waited for the lock and for
-//! pages given back and faulted in again: 10 to 25 times glibc's time on blocks of 16
-//! to 64 KiB at 8 to 32 threads (`docs/FINDINGS.md`, "Memory and native I/O"). The
-//! system calls of a new slab and of the pages given back run under the lock of one
-//! shard. A fork holds every lock (`heap::fork`).
+//! One lock guards every slab: a block of these sizes is made or freed in the time it
+//! takes to fill a small part of it. The system calls of a new slab and of the pages
+//! given back run under it. A fork holds the lock (`heap::fork`). Shards of the slabs,
+//! each with its lock and its freed slots, removed the lock's waits, but each shard
+//! maps slabs of its own: a header page and a page of page tables for each slab of each
+//! slot size each thread used, which no term of the reserve holds, and Leiden's page
+//! tables passed their allowance in the no-OOM suite; product runs were no faster
+//! (`docs/FINDINGS.md`, "Memory and native I/O").
 //!
 //! Why safe code is not enough: the slabs are anonymous maps, their headers live at
 //! their start and are reached from a block's address, and pages go back to the system
 //! with `madvise` (Linux) or a fresh map over them (elsewhere). Each `unsafe` block is
-//! one of: a header read or written through its pointer under its shard's lock, the
-//! shard of a header read, a system call on a region this module mapped, or zeroing a
-//! slot before its caller gets it.
+//! one of: a header read or written through its pointer under the lock, a system call
+//! on a region this module mapped, or zeroing a slot before its caller gets it.
 //!
 //! Miri test: `cargo +nightly miri test -p everygraph-io --lib slabs::` and `heap::`.
 //! Miri has no map at a chosen alignment and no `madvise`: there a slab comes from the
@@ -43,9 +39,8 @@
 
 #![allow(unsafe_code)]
 
-use std::cell::Cell;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::LARGE_BLOCK;
@@ -58,13 +53,8 @@ pub(crate) const SLAB: usize = HUGE_PAGE;
 /// Slots of a slab, at most: the bits of its header.
 const SLOTS: usize = 512;
 
-/// Bytes of freed slots whose pages stay resident in a shard, at most.
-pub(crate) const KEPT: usize = 1 << 20;
-
-/// Shards of the slabs. More than the threads of most hosts, so that each thread of a
-/// pool has its own; a shard costs its lists and, for each slot size it serves, a slab
-/// whose untouched slots hold no memory.
-pub(super) const SHARDS: usize = 64;
+/// Bytes of freed slots whose pages stay resident, at most: one slab's.
+pub(crate) const KEPT: usize = SLAB;
 
 /// Bytes of the slabs in use: the headers and the slots of live blocks.
 static HELD: AtomicU64 = AtomicU64::new(0);
@@ -87,8 +77,7 @@ pub(crate) fn slot(size: usize) -> usize {
 /// A block of `size` bytes, zeroed if `zeroed`; `None` when the system has no memory
 /// for a new slab.
 pub(crate) fn alloc(size: usize, zeroed: bool) -> Option<NonNull<u8>> {
-    let shard = mine();
-    let (block, dirty) = lock(shard).take(shard, slot(size))?;
+    let (block, dirty) = lock().take(slot(size))?;
     if zeroed && dirty {
         // SAFETY: the slot is `size` bytes or more, taken above, and the caller gets it
         // only after this.
@@ -106,7 +95,7 @@ pub(crate) fn alloc(size: usize, zeroed: bool) -> Option<NonNull<u8>> {
 /// uses it any more.
 pub(crate) unsafe fn free(block: NonNull<u8>, size: usize) {
     let start = block.as_ptr().map_addr(|a| a & !(SLAB - 1));
-    let Some(header) = NonNull::new(start.cast::<Header>()) else {
+    let Some(header) = NonNull::new(start.cast::<Slab>()) else {
         return;
     };
     // SAFETY: the block is a slot of a live slab, which starts at a multiple of `SLAB`
@@ -114,41 +103,8 @@ pub(crate) unsafe fn free(block: NonNull<u8>, size: usize) {
     let slab = unsafe { SlabRef::new(header) };
     let slot = slot(size);
     let at = (block.addr().get() - start.addr() - page()) / slot;
-    let mut shard = lock(slab.shard());
-    if shard.give(slab, at, slot) > KEPT {
-        shard.give_back(KEPT / 2);
-    }
-    drop(shard);
+    lock().give(slab, at, slot);
     crate::pages::allocated();
-}
-
-/// The shard of a thread; [`SHARDS`] before its first block.
-struct Mine(Cell<usize>);
-
-/// A thread's shard gives back the pages of its freed slots when the thread ends.
-impl Drop for Mine {
-    fn drop(&mut self) {
-        let shard = self.0.get();
-        if shard < SHARDS {
-            lock(shard).give_back(0);
-        }
-    }
-}
-
-/// The shard of this thread, given in turn at its first block; the first shard once
-/// the thread's locals are gone.
-fn mine() -> usize {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    thread_local! {
-        static MINE: Mine = const { Mine(Cell::new(SHARDS)) };
-    }
-    MINE.try_with(|mine| {
-        if mine.0.get() == SHARDS {
-            mine.0.set(NEXT.fetch_add(1, Ordering::Relaxed) % SHARDS);
-        }
-        mine.0.get()
-    })
-    .unwrap_or(0)
 }
 
 /// A set of slots of one slab.
@@ -201,15 +157,7 @@ impl Bits {
     }
 }
 
-/// The start of a slab's first page: the shard whose lock guards the slab, written when
-/// the slab is mapped and never after, and the rest of its header. The slots follow.
-#[repr(C)]
-struct Header {
-    shard: usize,
-    slab: Slab,
-}
-
-/// The header of a slab, but its shard: what its shard's lock guards.
+/// The header of a slab, in its first page. The slots follow it.
 struct Slab {
     /// Bytes of a slot.
     slot: usize,
@@ -232,21 +180,14 @@ struct Link {
 
 /// The header of a live slab, dropped from every list before the slab is unmapped.
 #[derive(Clone, Copy)]
-struct SlabRef(NonNull<Header>);
+struct SlabRef(NonNull<Slab>);
 
 impl SlabRef {
     /// # Safety
     ///
     /// `header` is the header of a live slab, written when [`sys::map`] mapped it.
-    unsafe fn new(header: NonNull<Header>) -> Self {
+    unsafe fn new(header: NonNull<Slab>) -> Self {
         Self(header)
-    }
-
-    fn shard(self) -> usize {
-        // SAFETY: the header is live and starts with its shard (`repr(C)`), which was
-        // written before the slab was given to any other thread and is never written
-        // again; the read makes no reference to the part that a lock guards.
-        unsafe { self.0.cast::<usize>().read() }
     }
 
     /// The slot `at` of a slab whose slots are `slot` bytes.
@@ -273,7 +214,6 @@ struct Ends {
 /// others, so that a block takes pages that are resident while its size has any.
 const DIRTY: usize = 0;
 
-/// The lists of a shard.
 pub(super) struct State {
     lists: [Ends; LARGE_BLOCK / (SLAB / SLOTS) + 1],
     /// Bytes of the dirty slots.
@@ -284,32 +224,23 @@ pub(super) struct State {
 // only through it, under its lock.
 unsafe impl Send for State {}
 
-/// A shard, alone on its cache lines.
-#[repr(align(128))]
-struct Shard(Mutex<State>);
+static STATE: Mutex<State> = Mutex::new(State {
+    lists: [Ends {
+        first: None,
+        last: None,
+    }; LARGE_BLOCK / (SLAB / SLOTS) + 1],
+    dirty: 0,
+});
 
-static SLABS: [Shard; SHARDS] = [const {
-    Shard(Mutex::new(State {
-        lists: [Ends {
-            first: None,
-            last: None,
-        }; LARGE_BLOCK / (SLAB / SLOTS) + 1],
-        dirty: 0,
-    }))
-}; SHARDS];
-
-fn lock(shard: usize) -> MutexGuard<'static, State> {
+fn lock() -> MutexGuard<'static, State> {
     super::fork::register();
-    SLABS[shard]
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Every shard locked, in order: what a fork holds.
+/// The slabs locked: what a fork holds.
 #[cfg(all(unix, not(miri)))]
-pub(super) fn lock_all() -> [MutexGuard<'static, State>; SHARDS] {
-    std::array::from_fn(lock)
+pub(super) fn lock_all() -> MutexGuard<'static, State> {
+    lock()
 }
 
 fn count(bytes: usize) -> u64 {
@@ -317,19 +248,11 @@ fn count(bytes: usize) -> u64 {
 }
 
 impl State {
-    /// The header of a slab of this shard.
     fn header(&mut self, slab: SlabRef) -> &mut Slab {
-        // SAFETY: a `SlabRef` is the header of a live slab, written when it was mapped,
-        // and a shard is given only its own slabs. Their headers are reached only here,
-        // with the lock that `&mut self` proves, and the borrow of `self` keeps a second
-        // one from living beside this one.
-        unsafe {
-            &mut *slab
-                .0
-                .as_ptr()
-                .wrapping_byte_add(std::mem::offset_of!(Header, slab))
-                .cast::<Slab>()
-        }
+        // SAFETY: a `SlabRef` is the header of a live slab, written when it was mapped.
+        // Headers are reached only here, with the lock that `&mut self` proves, and the
+        // borrow of `self` keeps a second one from living beside this one.
+        unsafe { &mut *slab.0.as_ptr() }
     }
 
     fn link(&mut self, list: usize, slab: SlabRef) -> &mut Link {
@@ -374,12 +297,12 @@ impl State {
 
     /// A free slot of `slot` bytes, and whether it may hold the bytes of a freed block:
     /// a dirty one first, whose pages are resident.
-    fn take(&mut self, shard: usize, slot: usize) -> Option<(NonNull<u8>, bool)> {
+    fn take(&mut self, slot: usize) -> Option<(NonNull<u8>, bool)> {
         let list = slot / page();
         let slab = match self.lists[list].first {
             Some(slab) => slab,
             None => {
-                let slab = sys::map(shard, slot)?;
+                let slab = sys::map(slot)?;
                 HELD.fetch_add(count(page()), Ordering::Relaxed);
                 self.push(list, slab, true);
                 slab
@@ -410,8 +333,8 @@ impl State {
         Some((slab.slot(at, slot)?, dirty))
     }
 
-    /// Frees the slot `at` of `slab`, of `slot` bytes; the bytes of dirty slots then.
-    fn give(&mut self, slab: SlabRef, at: usize, slot: usize) -> usize {
+    /// Frees the slot `at` of `slab`, of `slot` bytes.
+    fn give(&mut self, slab: SlabRef, at: usize, slot: usize) {
         let list = slot / page();
         let header = self.header(slab);
         let (full, clean) = (header.free.is_empty(), header.dirty.is_empty());
@@ -427,7 +350,9 @@ impl State {
         }
         HELD.fetch_sub(count(slot), Ordering::Relaxed);
         self.dirty += slot;
-        self.dirty
+        if self.dirty > KEPT {
+            self.give_back(KEPT / 2);
+        }
     }
 
     /// Gives the pages of dirty slots back to the system, the slabs dirty for longest
@@ -476,24 +401,21 @@ impl State {
 mod sys {
     use std::ptr::NonNull;
 
-    use super::{Bits, Header, Link, SLAB, Slab, SlabRef, page};
+    use super::{Bits, Link, SLAB, Slab, SlabRef, page};
 
-    /// A new slab of `shard` with slots of `slot` bytes, all free, of zeroed pages.
-    pub(super) fn map(shard: usize, slot: usize) -> Option<SlabRef> {
-        let slab = pages()?.cast::<Header>();
+    /// A new slab of slots of `slot` bytes, all free, of zeroed pages.
+    pub(super) fn map(slot: usize) -> Option<SlabRef> {
+        let slab = pages()?.cast::<Slab>();
         let link = Link {
             before: None,
             after: None,
         };
-        let header = Header {
-            shard,
-            slab: Slab {
-                slot,
-                used: 0,
-                free: Bits::first((SLAB - page()) / slot),
-                dirty: Bits::NONE,
-                links: [link; 2],
-            },
+        let header = Slab {
+            slot,
+            used: 0,
+            free: Bits::first((SLAB - page()) / slot),
+            dirty: Bits::NONE,
+            links: [link; 2],
         };
         // SAFETY: the slab is `SLAB` bytes of fresh pages at a multiple of `SLAB`, which
         // hold a header and align it, and nothing else refers to them yet.
@@ -590,14 +512,9 @@ mod sys {
 mod tests {
     use super::*;
 
-    /// Bytes of the slabs in use and bytes of the dirty slots of this thread's shard.
+    /// Bytes of the slabs in use and bytes of the dirty slots.
     fn state() -> (u64, usize) {
-        (held(), lock(mine()).dirty)
-    }
-
-    /// Gives back every dirty slot of every shard.
-    fn give_back_all() {
-        (0..SHARDS).for_each(|shard| lock(shard).give_back(0));
+        (held(), lock().dirty)
     }
 
     /// Blocks of every slot size are page-aligned and whole, and counted with a page
@@ -609,7 +526,7 @@ mod tests {
     #[test]
     fn freed_slots_are_reused_and_given_back_beyond_the_kept_bytes() {
         let _alone = crate::pages::tests::alone();
-        give_back_all();
+        lock().give_back(0);
         assert_eq!(state(), (0, 0));
         let page = page();
         let sizes: Vec<usize> = (1..LARGE_BLOCK / page)
@@ -693,7 +610,7 @@ mod tests {
             unsafe { free(block, size) };
         }
         assert!(state().1 <= KEPT);
-        give_back_all();
+        lock().give_back(0);
         assert_eq!(state(), (0, 0), "a slab with no slot in use is unmapped");
 
         // One slab of a size filled, and a second begun. A slot freed in the first is
@@ -721,7 +638,7 @@ mod tests {
         full.extend(fill(per_slab - 1));
         // SAFETY: as above.
         unsafe { free(again, size) };
-        give_back_all();
+        lock().give_back(0);
         let zeroed = alloc(size, true).unwrap();
         assert_eq!(zeroed, first);
         // SAFETY: the block is `size` bytes, initialized as zero.
@@ -735,7 +652,7 @@ mod tests {
             // SAFETY: allocated above with this size, and not used again.
             unsafe { free(block, size) };
         }
-        give_back_all();
+        lock().give_back(0);
         assert_eq!(state(), (0, 0));
     }
 

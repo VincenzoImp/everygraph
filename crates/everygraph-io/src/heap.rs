@@ -60,10 +60,9 @@ use crate::pages::{self, REMAP, mapped, sys};
 /// threshold in the heap of the thread that made it, and a heap shrinks only from its
 /// top: the buffers of 16 to 32 KiB that the threads of a build free stayed resident
 /// below the small blocks made after them, outside every ledger, and builds were killed
-/// at budgets they fit (`docs/FINDINGS.md`, "Memory and native I/O"). The pages of freed
-/// slots go back to the system once a shard of the slabs holds 1 MiB of them, and all
-/// of a thread's shard's when the thread ends, on every Unix. The blocks left to the
-/// system allocator are below a page.
+/// at budgets they fit (`docs/FINDINGS.md`, "Memory and native I/O"). A freed slot is
+/// free for every thread, and the pages of freed slots go back to the system once they
+/// pass 2 MiB, on every Unix. The blocks left to the system allocator are below a page.
 ///
 /// **What it counts.** The bytes of the blocks in use, mapped or not, less what the
 /// ledger holds, is a fact of each run (`everygraph_core::untracked`). Mapped blocks and
@@ -306,7 +305,7 @@ unsafe impl GlobalAlloc for Heap {
 /// the thread that forked, and a lock that another thread held at the fork stays held
 /// there: the child's first block of that kind would wait forever, as in a Python
 /// process that forks while another thread allocates. As glibc does for its arenas, the
-/// thread that forks takes every lock of the slabs and of the kept blocks of
+/// thread that forks takes the lock of the slabs and that of the kept blocks of
 /// [`PAGES`](crate::PAGES) before the fork, in the order the allocator takes them (the
 /// kept blocks, whose list can grow by a slot, first), and both processes release them
 /// after it.
@@ -320,7 +319,7 @@ pub(crate) mod fork {
 
     type Held = (
         MutexGuard<'static, Vec<pages::Block>>,
-        [MutexGuard<'static, slabs::State>; slabs::SHARDS],
+        MutexGuard<'static, slabs::State>,
     );
 
     thread_local! {
