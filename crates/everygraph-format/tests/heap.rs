@@ -55,9 +55,9 @@ use counting::peak_of;
 static HEAP: counting::Counting = counting::Counting;
 
 /// Runs `test` in a scope of the counting allocator on a pool of one thread: only that
-/// thread, and the threads it starts, count. Returns what `test` returns.
+/// thread counts, not another test's. Returns what `test` returns.
 fn counted<R: Send>(test: impl FnOnce() -> R + Send) -> R {
-    counting::scope(NonZeroUsize::MIN, test)
+    counting::scope_of_pool(NonZeroUsize::MIN, test)
 }
 
 /// What an operation may allocate without a reservation: small vectors of its control

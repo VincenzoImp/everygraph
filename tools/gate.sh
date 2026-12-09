@@ -277,7 +277,7 @@ s full i686 i686-core-nodefault if:i686_libc cargo test -p everygraph-core --tar
 # One test thread: under `cargo test` the tests of a binary share a process, and the
 # heap tests' counting allocator counts a thread that another test starts while it
 # measures (crates/everygraph-memtest/src/counting.rs).
-s full i686 i686-format if:i686_libc cargo test -p everygraph-format --target i686-unknown-linux-gnu --locked -- --test-threads=1
+s full i686 i686-format if:i686_libc cargo test -p everygraph-format --target i686-unknown-linux-gnu --locked
 s full release release cargo build --workspace --release --locked
 # While 1.100 is the current stable, the nextest and doctest steps already ran on it.
 s full msrv msrv if:msrv_differs locked cargo +1.100 nextest run --workspace --locked
