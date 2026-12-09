@@ -119,7 +119,7 @@ struct Shelf {
     bytes: AtomicU64,
 }
 
-struct Block {
+pub(crate) struct Block {
     start: NonNull<u8>,
     len: usize,
 }
@@ -130,6 +130,7 @@ unsafe impl Send for Block {}
 
 impl Shelf {
     fn lock(&self) -> MutexGuard<'_, Vec<Block>> {
+        crate::heap::fork::register();
         self.blocks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -235,6 +236,11 @@ impl Kept for Shelf {
     fn freed(&self, bytes: u64) {
         written::freed(bytes);
     }
+}
+
+/// The kept blocks locked: what a fork holds.
+pub(crate) fn lock_shelf() -> MutexGuard<'static, Vec<Block>> {
+    SHELF.lock()
 }
 
 /// Bytes of the kept blocks alone: anonymous memory, unlike the written bytes that

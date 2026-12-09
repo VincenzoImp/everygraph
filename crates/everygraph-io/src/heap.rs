@@ -10,7 +10,8 @@
 //! thread. The `unsafe` blocks: `System.alloc`, `alloc_zeroed`, `dealloc` and `realloc`
 //! with the caller's arguments; the `mmap`, `munmap` and `mremap` of `src/pages.rs` for
 //! mapped blocks; the free of a slot; the copy of a resize between two kinds; the
-//! layout of a `realloc`; and the `unsafe impl` itself.
+//! layout of a `realloc`; the registration of the handlers of a fork; and the `unsafe
+//! impl` itself.
 //!
 //! Miri test: `cargo +nightly miri test -p everygraph-io --lib heap::` (blocks of each
 //! kind resized across the sizes where the kind changes, called directly). `mremap` is
@@ -300,6 +301,59 @@ unsafe impl GlobalAlloc for Heap {
     }
 }
 
+/// The allocator's locks across a `fork`. The child of a process with threads has only
+/// the thread that forked, and a lock that another thread held at the fork stays held
+/// there: the child's first block of that kind would wait forever, as in a Python
+/// process that forks while another thread allocates. As glibc does for its arenas, the
+/// thread that forks takes every lock of the slabs and of the kept blocks of
+/// [`PAGES`](crate::PAGES) before the fork, in the order the allocator takes them (the
+/// kept blocks, whose list can grow by a slot, first), and both processes release them
+/// after it.
+#[cfg(all(unix, not(miri)))]
+pub(crate) mod fork {
+    use std::cell::RefCell;
+    use std::sync::{MutexGuard, Once};
+
+    use super::slabs;
+    use crate::pages;
+
+    type Held = (
+        MutexGuard<'static, Vec<pages::Block>>,
+        [MutexGuard<'static, slabs::State>; slabs::SHARDS],
+    );
+
+    thread_local! {
+        static HELD: RefCell<Option<Held>> = const { RefCell::new(None) };
+    }
+
+    /// Registers the handlers, once: before the first lock is taken.
+    pub(crate) fn register() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            // SAFETY: the handlers take and release locks of this crate and allocate
+            // nothing through it. A refusal (no memory) leaves a fork as it was.
+            unsafe { libc::pthread_atfork(Some(hold), Some(release), Some(release)) };
+        });
+    }
+
+    extern "C" fn hold() {
+        let _ = HELD.try_with(|held| {
+            let locks = (pages::lock_shelf(), slabs::lock_all());
+            *held.borrow_mut() = Some(locks);
+        });
+    }
+
+    extern "C" fn release() {
+        let _ = HELD.try_with(|held| held.borrow_mut().take());
+    }
+}
+
+/// Nothing forks here; Miri has no `pthread_atfork`.
+#[cfg(not(all(unix, not(miri))))]
+pub(crate) mod fork {
+    pub(crate) fn register() {}
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -376,5 +430,58 @@ mod tests {
             // SAFETY: allocated above with this layout, and not used again.
             unsafe { Heap.dealloc(block, wide) };
         }
+    }
+
+    /// A child forked while other threads take and free slots and kept blocks takes
+    /// every lock of the allocator: the fork held them all ([`fork`]). Without that, a
+    /// lock another thread held at a fork stays held in the child, which waits for it
+    /// forever, until an alarm ends it. The source of truth is how each child ends.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no fork")]
+    fn a_child_of_a_fork_takes_every_lock_of_the_allocator() {
+        use std::sync::atomic::AtomicBool;
+
+        let _alone = alone();
+        let slot = Layout::from_size_align(2 * sys::page(), 8).unwrap();
+        let large = Layout::from_size_align(LARGE_BLOCK, 8).unwrap();
+        let stop = AtomicBool::new(false);
+        let failed = std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    let pages = crate::PAGES.allocator();
+                    while !stop.load(Ordering::Relaxed) {
+                        // SAFETY: a layout of a size above zero.
+                        let block = unsafe { Heap.alloc(slot) };
+                        // SAFETY: allocated above with this layout, and not used again.
+                        unsafe { Heap.dealloc(block, slot) };
+                        let kept = pages.allocate(large).unwrap();
+                        // SAFETY: allocated above with this layout, and not used again.
+                        unsafe { pages.deallocate(kept.cast(), large) };
+                    }
+                });
+            }
+            let failed = (0..200).find_map(|k| {
+                // SAFETY: the child takes the allocator's locks and exits, nothing more.
+                match unsafe { libc::fork() } {
+                    0 => {
+                        // SAFETY: an alarm of the child alone.
+                        unsafe { libc::alarm(10) };
+                        drop((crate::pages::lock_shelf(), slabs::lock_all()));
+                        // SAFETY: the child ends without running the parent's exit code.
+                        unsafe { libc::_exit(0) }
+                    }
+                    child => {
+                        let mut status = 0;
+                        // SAFETY: `status` is a live integer the call writes.
+                        unsafe { libc::waitpid(child, &raw mut status, 0) };
+                        let ended = libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0;
+                        (!ended).then_some((k, status))
+                    }
+                }
+            });
+            stop.store(true, Ordering::Relaxed);
+            failed
+        });
+        assert_eq!(failed, None, "a child (fork, status) did not end");
     }
 }
