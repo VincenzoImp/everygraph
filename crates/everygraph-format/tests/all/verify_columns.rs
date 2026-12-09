@@ -601,9 +601,9 @@ fn first_and_last_are_checked_only_when_summed_and_both_stored() {
 
 /// `first` and `last` are read only when both layouts and the buffers of their times
 /// fit the budget, all held at once: the smallest budget at which nothing is left
-/// unchecked for want of memory is twice their two layouts plus the times of the rows
-/// read at a time, and just below it only they are left unchecked. A column of a few
-/// rows needs buffers of a few rows, not of a full read.
+/// unchecked for want of memory is four times their two layouts plus the times of the
+/// rows read at a time, and just below it only they are left unchecked. A column of a
+/// few rows needs buffers of a few rows, not of a full read.
 #[test]
 fn first_and_last_need_room_for_both_layouts() {
     let file = graph_file(
@@ -643,7 +643,7 @@ fn first_and_last_need_room_for_both_layouts() {
     // Both layouts, each read and parsed, then the times (8 bytes) of every row of
     // the two columns: 3 rows, fewer than a check reads at a time.
     let rows = 3;
-    assert_eq!(lo, 2 * (layout("first") + layout("last")) + 2 * rows * 8);
+    assert_eq!(lo, 4 * (layout("first") + layout("last")) + 2 * rows * 8);
     assert_eq!(
         left(lo - 1),
         [format!(
@@ -652,8 +652,8 @@ fn first_and_last_need_room_for_both_layouts() {
     );
 }
 
-/// A column is checked when its layout, read and parsed, and the buffers of the rows a
-/// check reads at a time fit the budget: the values and the validity bits, each at least
+/// A column is checked when its layout, read and parsed with its column's footer (four
+/// times the layout), and the buffers of the rows a check reads at a time fit the budget: the values and the validity bits, each at least
 /// a smallest block of 8 bytes. The rows are those of the column, 3 of 8 bytes here;
 /// 2,616 of 3,000 rows of 100 bytes, the most rows, a multiple of 8, whose values fit
 /// in 256 KiB; or 8 of the 17 rows of values of 2^20 bytes, the widest. Just below that it
@@ -669,7 +669,7 @@ fn a_column_needs_room_for_its_layout_and_the_buffers_of_its_rows() {
 }
 
 /// The budget below which column `w` of `scope`, holding `values`, is the one left
-/// unchecked: twice its layout and `buffers`.
+/// unchecked: four times its layout and `buffers`.
 fn budget_of_the_check(scope: &str, values: Values, buffers: u64) {
     let file = graph_file(&[], &[(scope, "w", values)], &[]);
     let left = |budget: u64| -> Vec<String> {
@@ -695,7 +695,7 @@ fn budget_of_the_check(scope: &str, values: Values, buffers: u64) {
         .get(&SectionNames::new(scope, "w").layout)
         .unwrap()
         .len;
-    assert_eq!(lo, 2 * layout + buffers);
+    assert_eq!(lo, 4 * layout + buffers);
     let short = left(lo - 1);
     assert_eq!(short.len(), 1, "{short:?}");
     assert!(

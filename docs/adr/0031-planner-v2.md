@@ -37,7 +37,9 @@
   (Decision, "The reserve"; step 2). The same day, by its slice of the index's term: a
   direct stream counts no index of the data part, and where no plan fits on the fewest
   threads a stream reads direct when its budget does not hold the stream that reads
-  through the page cache (the same places). The same day, by
+  through the page cache (the same places). The same day, by its slice of a process
+  that keeps a graph open: a plan counts at least what the earlier runs of its session
+  left held of the graph file (Decision, "The reserve"). The same day, by
   `f2-66-freed-small-blocks-held`: the allocator serves the blocks from a page up to
   128 KiB from slabs of its own, whose freed pages go back to the system (Decision,
   "Allocators"; Evidence).
@@ -251,7 +253,10 @@ documents, nothing run):
   page cache, and a part read direct neither; a build uses the same function
   (ADR 0035). A plan on the graph file's map counts the file in both terms; a stream
   does not read the data part through the map, and counts page tables for the rest
-  alone, and the index of the rest alone when it reads the data part direct. Today a
+  alone, and the index of the rest alone when it reads the data part direct. A plan
+  counts at least what the earlier runs of its session left held in each term: the
+  page tables of a map stay until the file is unmapped, and the index stays charged
+  (ADR 0035, decision 3). Today a
   build counts none of its files (`f2-57-reserve-counts-what-the-plan-holds`). The page
   tables' term counts every level of
   them, `(m + l) / 511`: with the last level alone it was a page short for each GiB

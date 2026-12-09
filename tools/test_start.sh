@@ -3,7 +3,7 @@
 #
 # Tests of tools/start.sh and its release by tools/merge.sh, in a scratch repository with
 # a local origin and a stub `gh`: no network, no GitHub. The stub's open pull requests are
-# the lines `N BRANCH` of $STUB/prs; the diff of N is $STUB/names-N and $STUB/patch-N.
+# the lines `N BRANCH DRAFT` of $STUB/prs; the diff of N is $STUB/names-N and $STUB/patch-N.
 #
 #   tools/test_start.sh
 set -euo pipefail
@@ -24,7 +24,7 @@ cd "$tmp/repo"
 git config user.name test; git config user.email test@example.org
 mkdir -p tools plan crates/a crates/b crates/c
 cp "$src/tools/start.sh" "$src/tools/locks.txt" "$src/tools/merge.sh" "$src/tools/promote.sh" tools/
-echo '{"i-one": 101, "i-two": 102, "i-three": 103}' >plan/published.json
+echo '{"i-one": 101, "i-two": 102, "i-three": 103, "i-four": 104, "i-five": 105}' >plan/published.json
 for c in a b c; do echo "$c" >"crates/$c/lib.rs"; done
 git add -A; git commit -q -m base; git push -q origin dev
 
@@ -57,22 +57,49 @@ expect "the same issue is not started twice" "start: refused: i-one is already s
 
 # An open pull request not started with start.sh: its locks come from the paths of its diff.
 pr=7 issue=101  # in variables: docs/tools/check_drift.py reads a literal number sign as an issue
-echo "7 other" >"$STUB/prs"
+echo "7 other false" >"$STUB/prs"
 printf 'crates/b/lib.rs\nCargo.lock\nCargo.toml\n' >"$STUB/names-7"
 printf 'diff --git a/Cargo.toml b/Cargo.toml\n--- a/Cargo.toml\n+++ b/Cargo.toml\n-rust-version = "1.99"\n+rust-version = "1.100"\n' >"$STUB/patch-7"
 expect "a lock held by an open pull request is refused" "held: lock cargo-lock by PR #$pr other" \
   "$(tools/start.sh 102 --crates c --locks cargo-lock 2>&1 >/dev/null || true)"
 expect "--list names each holder" \
-  "PR #$pr other: crates b; locks cargo-lock toolchain|#$issue i-one (started): crates a; locks planner" \
+  "PR #$pr other [in review]: crates b; locks cargo-lock toolchain|#$issue i-one (started) [building]: crates a; locks planner" \
   "$(tools/start.sh --list | tr '\n' '|' | sed 's/|$//')"
 printf 'diff --git a/Cargo.toml b/Cargo.toml\n--- a/Cargo.toml\n+++ b/Cargo.toml\n-version = "1"\n+version = "2"\n' >"$STUB/patch-7"
-expect "Cargo.toml without a rust-version line holds no toolchain lock" "PR #$pr other: crates b; locks cargo-lock" \
+expect "Cargo.toml without a rust-version line holds no toolchain lock" "PR #$pr other [in review]: crates b; locks cargo-lock" \
   "$(tools/start.sh --list | head -n 1)"
+
+# A crate in review takes one more lane whose paths meet no file of the diff in review.
+refused() { tools/start.sh "$@" 2>&1 >/dev/null | head -n 1 || true; }
+expect "--paths that meet the diff in review are refused" "held: crate b by PR #$pr other: crates/b/ meets crates/b/lib.rs" \
+  "$(refused 104 --crates b --paths crates/b/ --worktree "$tmp/w4")"
+expect "a glob meets a file in a directory under it" "held: crate b by PR #$pr other: crates/*.rs meets crates/b/lib.rs" \
+  "$(refused 104 --crates b --paths 'crates/*.rs' --worktree "$tmp/w4")"
+expect "without --paths a crate in review is refused" "held: crate b by PR #$pr other" \
+  "$(refused 104 --crates b --worktree "$tmp/w4")"
+expect "a lock stays exclusive with --paths" "held: lock cargo-lock by PR #$pr other" \
+  "$(refused 104 --crates c --locks cargo-lock --paths crates/c/x/ --worktree "$tmp/w4")"
+echo "7 other true" >"$STUB/prs"
+expect "a draft pull request is building: no lane shares its crate" "held: crate b by PR #$pr other, building" \
+  "$(refused 104 --crates b --paths crates/b/run/ --worktree "$tmp/w4")"
+echo "7 other false" >"$STUB/prs"
+expect "--paths that meet no file of the diff in review share the crate" "start: i-four at $tmp/w4" \
+  "$(tools/start.sh 104 --crates b --paths crates/b/run/,crates/b/x.rs --worktree "$tmp/w4")"
+expect "the record keeps the paths" "crates/b/run/ crates/b/x.rs" \
+  "$(sed -n 's/^paths //p' "$(git rev-parse --git-common-dir)/everygraph-starts/i-four")"
+expect "a lane that shares a crate is building: no third lane" "held: crate b by #104 i-four (started), building" \
+  "$(refused 105 --crates b --paths crates/b/y/ --worktree "$tmp/w5")"
+tools/start.sh --release i-four >/dev/null
+printf '7 other false\n8 more false\n' >"$STUB/prs"
+printf 'crates/b/run/a.rs\n' >"$STUB/names-8"
+expect "at most two holders of a crate" "held: crate b by 2 pull requests in review" \
+  "$(tools/start.sh 105 --crates b --paths crates/b/y/ --worktree "$tmp/w5" 2>&1 >/dev/null | grep -v meets | head -n 1 || true)"
+git worktree remove "$tmp/w4"; git branch -q -D i-four
 
 # The worker's pull request is merged: merge.sh releases its record.
 echo change >"$tmp/w1/crates/a/lib.rs"; git -C "$tmp/w1" commit -q -am "change a"
 git -C "$tmp/w1" push -q origin "HEAD:refs/pull/9/head"
-echo "9 i-one" >"$STUB/prs"
+echo "9 i-one false" >"$STUB/prs"
 : >"$STUB/names-9"
 export EVERYGRAPH_MERGE_WT=$tmp/mwt EVERYGRAPH_MERGE_GATE=true
 expect "merge.sh merges" "merge: merged 9" "$(tools/merge.sh 9 2>/dev/null | tail -n 1)"

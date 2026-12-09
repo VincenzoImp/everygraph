@@ -99,6 +99,12 @@ pub(crate) static DIRECTED: Entry = Entry::new(
 /// the block starts of the forward lists' plan, and 16 per [`GRAIN`] nodes for the
 /// partial sums. The count phase needs at least the forward
 /// offsets, the node of each rank and the counters.
+///
+/// On a directed graph the pairs are between half the out-entries, when every arc has
+/// its reverse, and all of them. No count known before the run tells them apart, so the
+/// bound takes all of them: on a graph whose arcs all have their reverse, the forward
+/// lists hold half of what it counts for them. So does the projection, whose entries the
+/// planner counts as the out-entries and the in-entries.
 fn work(c: &Counts, per_entry: u64) -> Work {
     let longest = if c.directed {
         (2 * c.entries).isqrt()

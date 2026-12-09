@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Derived representations (ADR 0032): what the engine builds from a graph file for a
-//! call that needs it, as `LAGraph` builds the cached properties of a matrix. Each
-//! representation the engine keeps ([`Representation`], declared beside the operations) has a
-//! [`Builder`] entry, with its counted work and whether it is exact, beside the code
-//! that builds it. The planner adds a builder to a plan when the call's needs ask for its
-//! representation and the file and the session do not have it; a session keeps what was
+//! call that needs it, as `LAGraph` builds the cached properties of a matrix. Each one is
+//! a declaration ([`Derived`], in [`DERIVED`]) beside the code that builds it: what it is
+//! built from, its counted work, how a kernel reads it, and whether a session keeps it.
+//! The planner and the session iterate over the declarations: the planner supplies a
+//! representation from the graph file, from what the session kept of an earlier call, or
+//! by a build of its own ([`Supply`](crate::planner::Supply)); a session keeps what was
 //! built for later calls while it fits (`run::Session`).
 //!
 //! - [`Representation::Raw`]: the raw copy of the out-lists, decoded into the budget (ADR 0004).
@@ -13,14 +14,17 @@
 //!   transposed from its out-lists and encoded in memory as a graph file stores them.
 //! - [`Representation::Projection`]: the undirected projection of a directed graph, merged from its
 //!   out- and in-lists (`adjacency::merge`).
+//! - [`Representation::Degrees`]: each node's degree in the projection, counted from both lists
+//!   without building the projection (`adjacency::union_degrees`), a column of the call; it is
+//!   not kept.
 //!
-//! The others are not kept, and have no builder: [`Representation::Degrees`], each node's degree in
-//! the projection, which `projection_degrees` counts from both lists without building
-//! the projection (`adjacency::union_degrees`), a column of the call; and the weights of
-//! [`Representation::Events`] and [`Representation::Property`], read beside the lists.
+//! The weights of [`Representation::Events`] and [`Representation::Property`] are read beside the
+//! lists, and are not declared here.
+
+use std::any::Any;
 
 use everygraph_core::{
-    MAX_SEGMENT_BYTES, Memory, MemoryError, MemoryKind, NodeArray, NodeId, Reservation,
+    AccessHint, MAX_SEGMENT_BYTES, Memory, MemoryError, MemoryKind, NodeArray, NodeId, Reservation,
 };
 use everygraph_format::adjacency::{
     Adjacency, AdjacencyIndex, EncodeError, encode, index_bytes_bound, merge, record_bytes,
@@ -46,53 +50,153 @@ pub struct Built {
 
 /// A derived representation, declared once (ADR 0032).
 #[derive(Clone, Copy, Debug)]
-pub struct Builder {
-    /// What it builds.
+pub struct Derived {
+    /// Which.
     pub rep: Representation,
+    /// Its name in a plan's document.
+    pub name: &'static str,
+    /// The representations its build reads besides the out-lists, declared before it.
+    pub from: &'static [Representation],
+    /// Its counted work on a graph, on `threads` threads, with the in-lists `inn`.
+    pub work: fn(&GraphFacts, usize, InLists) -> Built,
+    /// The arrays its build holds, each rounded to whole pages.
+    pub arrays: u64,
+    /// The bytes of its data part in the graph file, when the file holds it.
+    pub in_file: fn(&GraphFacts) -> Option<u64>,
+    /// How a kernel reads it.
+    pub read: Read,
+    /// How a session keeps it; `None`: the run builds it in the kernel's phase, for its
+    /// call alone.
+    pub kept: Option<Kept>,
+}
+
+/// How a kernel reads a derived representation.
+#[derive(Clone, Copy, Debug)]
+pub enum Read {
+    /// In place of the graph file's out-lists, as the lists of a graph of these facts,
+    /// from the graph's and its in-lists'; `None`: the graph's own.
+    Lists(Option<fn(&GraphFacts, InLists) -> GraphFacts>),
+    /// Beside the out-lists.
+    Beside,
+    /// As a column of the result.
+    Column,
+}
+
+/// A derived representation that a session keeps, built in a stage of its own.
+#[derive(Clone, Copy, Debug)]
+pub struct Kept {
     /// Its phase, as progress shows it.
     pub phase: &'static str,
     /// What it does, as `explain` writes it.
     pub step: &'static str,
     /// What it holds once built, as a holder of a plan names it.
     pub holds: &'static str,
-    /// Its counted work on a graph, on `threads` threads, with the in-lists `inn`.
-    pub work: fn(&GraphFacts, usize, InLists) -> Built,
+    /// The calls a session keeps it for, as `explain` writes them.
+    pub reused_by: &'static str,
+    /// The advice of its build's reads; `None`: the plan's.
+    pub advice: Option<AccessHint>,
+    /// Builds it from the out-lists and the lists of each representation it is built
+    /// from, in their order.
+    pub build: fn(&Adjacency<'_>, &[Adjacency<'_>], &Memory) -> Result<Value, Error>,
 }
 
-/// Every builder, one per representation the engine keeps.
-const BUILDERS: [Builder; 3] = [
-    Builder {
+/// A built representation, as a session keeps it: its value and the bytes it holds of
+/// its budget.
+pub type Value = (Box<dyn Any + Send + Sync>, u64);
+
+/// Every derived representation, each after those it is built from.
+pub const DERIVED: [Derived; 4] = [
+    Derived {
         rep: Representation::Raw,
-        phase: "decoding",
-        step: "decode the edges into memory",
-        holds: "raw copy of the edges",
+        name: "raw",
+        from: &[],
         work: raw_work,
+        arrays: 0,
+        in_file: |_| None,
+        read: Read::Lists(None),
+        kept: Some(Kept {
+            phase: "decoding",
+            step: "decode the edges into memory",
+            holds: "raw copy of the edges",
+            reused_by: "searches",
+            advice: Some(AccessHint::Sequential),
+            build: |out, _, memory| {
+                let raw = Raw::decode(out, memory)?;
+                let held = raw.held();
+                Ok((Box::new(raw), held))
+            },
+        }),
     },
-    Builder {
+    Derived {
         rep: Representation::InLists,
-        phase: "transposing",
-        step: "transpose the edges into memory",
-        holds: "edges turned around",
+        name: "in_lists",
+        from: &[],
         work: in_lists_work,
+        // Offsets, targets and a block's lists (`transpose`).
+        arrays: 3,
+        in_file: |g| g.inn.map(|i| i.data_bytes),
+        read: Read::Beside,
+        kept: Some(Kept {
+            phase: "transposing",
+            step: "transpose the edges into memory",
+            holds: "edges turned around",
+            reused_by: "calls",
+            advice: None,
+            build: |out, _, memory| Ok(encoded(transpose(out, memory)?)),
+        }),
     },
-    Builder {
+    Derived {
         rep: Representation::Projection,
-        phase: "merging",
-        step: "merge both directions into memory",
-        holds: "edges of both directions merged",
+        name: "projection",
+        from: &[Representation::InLists],
         work: projection_work,
+        arrays: 0,
+        in_file: |_| None,
+        read: Read::Lists(Some(projection_graph)),
+        kept: Some(Kept {
+            phase: "merging",
+            step: "merge both directions into memory",
+            holds: "edges of both directions merged",
+            reused_by: "calls",
+            advice: None,
+            build: |out, from, memory| {
+                let inn = from
+                    .first()
+                    .ok_or(Error::Invalid("a projection without in-lists"))?;
+                Ok(encoded(project(out, inn, memory)?))
+            },
+        }),
+    },
+    Derived {
+        rep: Representation::Degrees,
+        name: "degrees",
+        from: &[Representation::InLists],
+        work: degrees_work,
+        // The column.
+        arrays: 1,
+        in_file: |_| None,
+        read: Read::Column,
+        kept: None,
     },
 ];
 
-/// The builder of `rep`, if the engine builds and keeps it.
+/// The declaration of `rep`, if it is a derived representation.
 #[must_use]
-pub fn builder(rep: Representation) -> Option<&'static Builder> {
-    BUILDERS.iter().find(|b| b.rep == rep)
+pub fn derived(rep: Representation) -> Option<&'static Derived> {
+    DERIVED.iter().find(|d| d.rep == rep)
 }
 
-/// The builder of a representation that has one.
-pub(crate) fn built(rep: Representation) -> &'static Builder {
-    builder(rep).expect("the raw copy, the in-lists and the projection have builders")
+/// How a session keeps `rep`, a derived representation it keeps.
+pub(crate) fn kept(rep: Representation) -> &'static Kept {
+    derived(rep)
+        .and_then(|d| d.kept.as_ref())
+        .expect("a representation a plan holds is kept")
+}
+
+/// An encoded adjacency, as a session keeps it.
+fn encoded(e: Encoded) -> Value {
+    let held = e.held();
+    (Box::new(e), held)
 }
 
 /// Nodes per task of a merge and of the union degrees (`adjacency/merge.rs`, `GRAIN`).
@@ -150,7 +254,7 @@ fn in_lists_work(g: &GraphFacts, _: usize, inn: InLists) -> Built {
 /// from an entry of the other list, at most 4 bytes where it took at least 1. So the
 /// projection's data is at most both data parts and 3 bytes a node.
 #[must_use]
-pub(crate) fn projection_graph(g: &GraphFacts, inn: InLists) -> GraphFacts {
+fn projection_graph(g: &GraphFacts, inn: InLists) -> GraphFacts {
     let n = u64::from(g.nodes);
     GraphFacts {
         entries: 2 * g.entries,
@@ -168,7 +272,7 @@ pub(crate) fn projection_graph(g: &GraphFacts, inn: InLists) -> GraphFacts {
 
 /// The entry and byte offsets (16 per node), the data, the index while it is built, and
 /// a task's three lists on each thread; then the data, the index, and its parse beside
-/// it (`run::project`), which holds more than the merge where the index is most of it.
+/// it ([`project`]), which holds more than the merge where the index is most of it.
 fn projection_work(g: &GraphFacts, threads: usize, inn: InLists) -> Built {
     let n = u64::from(g.nodes);
     let both = projection_graph(g, inn);
@@ -185,11 +289,15 @@ fn projection_work(g: &GraphFacts, threads: usize, inn: InLists) -> Built {
     }
 }
 
-/// The buffers [`projection_degrees`] holds: a task's lists on each thread. The
-/// column is the call's.
-#[must_use]
-pub(crate) fn projection_degrees_buffers(g: &GraphFacts, threads: usize, inn: InLists) -> u64 {
-    union_buffers(g, threads, inn)
+/// A task's lists on each thread, while [`projection_degrees`] counts; its column is
+/// the call's. It reads both lists once.
+fn degrees_work(g: &GraphFacts, threads: usize, inn: InLists) -> Built {
+    Built {
+        held: 0,
+        peak: union_buffers(g, threads, inn),
+        exact: false,
+        bytes_read: g.data_bytes + inn.data_bytes,
+    }
 }
 
 /// The most the tasks of a merge hold at once: per thread, both lists of a node and their
@@ -267,7 +375,7 @@ fn parsed(index: &[u8], data: Vec<u8>, mut held: Reservation) -> Result<Encoded,
 ///
 /// [`Error::Memory`] when they do not fit; [`Error::Decode`] for damaged out-lists;
 /// [`Error::Invalid`] for more entries than one segment holds.
-pub(crate) fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error> {
+fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error> {
     let index = out.index();
     let n = index.nodes();
     let nodes = everygraph_core::usize_of(n);
@@ -362,11 +470,7 @@ pub(crate) fn transpose(out: &Adjacency<'_>, memory: &Memory) -> Result<Encoded,
 /// # Errors
 ///
 /// [`Error::Memory`] when it does not fit; the errors of a damaged adjacency.
-pub(crate) fn project(
-    out: &Adjacency<'_>,
-    inn: &Adjacency<'_>,
-    memory: &Memory,
-) -> Result<Encoded, Error> {
+fn project(out: &Adjacency<'_>, inn: &Adjacency<'_>, memory: &Memory) -> Result<Encoded, Error> {
     let (merged, held) = merge(out, inn, memory).map_err(encode_error)?;
     parsed(&merged.index, merged.data, held)
 }
@@ -386,13 +490,4 @@ pub(crate) fn projection_degrees(
     let mut values = NodeArray::try_from_fn(memory, "degrees", n, |_| 0_u32)?;
     union_degrees(out, inn, memory, one_segment_mut(&mut values)?).map_err(encode_error)?;
     Ok(values)
-}
-
-/// The raw copy of `out` (`raw_work`).
-///
-/// # Errors
-///
-/// As `Raw::decode`.
-pub(crate) fn decode(out: &Adjacency<'_>, memory: &Memory) -> Result<Raw<'static>, Error> {
-    Raw::decode(out, memory)
 }

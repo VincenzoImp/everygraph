@@ -16,9 +16,9 @@
 //!   its provenance declares `self_loops` = `drop` and `directed` = `false` (spec § 6);
 //!   the `.events` section whole when the index announces one; the `.stats` section,
 //!   when there is one, whose every count is counted again from the lists (adjacency
-//!   spec § 3.3); and an in-adjacency
-//!   (`<base>.in`) that is the transpose of its out-adjacency, events included, with a
-//!   `.events` section exactly when the out-adjacency has one (adjacency spec § 5);
+//!   spec § 3.3); and an in-adjacency (`<base>.in`) that is the transpose of its
+//!   out-adjacency, events included, with a `.events` section exactly when the
+//!   out-adjacency has one (adjacency spec § 5);
 //!   the graph identity its provenance gives, computed again from its lists (spec § 6);
 //!   and every property column (`docs/spec/eg-columns.md` § 7): its layout and
 //!   statistics under the names of § 6, its framing, every value, statistics that are
@@ -32,8 +32,9 @@
 //! source that is not mapped, each piece's bytes are read into a buffer reserved against
 //! the caller's [`Memory`], so the memory used is that of the largest pieces, not of the
 //! file; but a `.stats` record of version 2 has its in-lists counted again on one thread,
-//! with 8 bytes a node (adjacency spec § 5). Symmetry and transposition are compared through a sum of pair hashes, each
-//! times the pair's stored events, in constant memory per group. Each provenance record is decoded once.
+//! with 8 bytes a node (adjacency spec § 5). Symmetry and transposition are compared
+//! through a sum of pair hashes, each times the pair's stored events, in constant memory
+//! per group. Each provenance record is decoded once.
 //!
 //! The identifier dictionary (`ids.*`) is checked by `everygraph_ingest::ids`, which this
 //! crate does not depend on.

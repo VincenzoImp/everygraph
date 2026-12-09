@@ -10,7 +10,7 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   `main` is the verified branch (`CLAUDE.md` § 2).
 - **F1 is closed** (#429, #417): the report is `docs/reports/F1.md`. F2 is next: its lane
   map is `docs/ROADMAP.md`, "F2's lanes"; `python3 plan/next.py` lists the ready issues,
-  correctness first (f2-48, f2-49, f2-52, f2-36, then the engine lane's critical path).
+  correctness first (f2-48, f2-49, f2-52, f2-36, then the Exposure lane's critical path).
 - **Plan** in waves: issues labelled `later` are frozen until their milestone's close;
   ideas go to `plan/LATER.md`.
 - **Rules:** `CLAUDE.md` (coordinator, and § 1 says where every other rule lives),
@@ -22,24 +22,38 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## In flight
 
-- F2, correctness first. Merged on 2026-12-09: PRs #869–#900 (about 25), among them the
-  table writer (#881), the ingest's reservations (#877, #884, #886, #889, #896, #897),
-  the reserve's page tables (#895, first slice of f2-57), 32-bit planner and format
-  (#888, #891, #893, #894), the approved refusal forms R1 and R3 (#900).
-- Running: f2-36's room races (PR #901, in review); f2-57's third slice and the preview
-  of `explain`'s `reads` reason (for the owner); f2-52's damaged zstd frames; f2-13's
-  command-line holders (piped escaped ids, `export`'s pairs, `--top`).
-- Waiting on a preview for the owner: the `reads` reason (f2-57) and R2's common gzip
-  case (f2-49).
-- Long-run queue: the `validation` matrix since 10:22 (com-friendster's slow cold cells),
-  then the build cells and `sizes`; f2-48 closes on the build cells.
-- Rules applied since 2026-12-09, to be written into CLAUDE.md § 4 and § 6 at the end of
-  the session: a fix of a must-fix merges on the coordinator's read of its diff (a fix
-  that changes a mechanism gets a check first) and one review later covers the fixes
-  merged since; only a must-fix blocks a merge, a should-fix becomes a box; Fable only
-  for risk:high design in the planner, memory accounting or formats, Opus medium for
-  low-risk work and its reviews; one merge call per tick with every ready PR.
-- Open defects found after a merge: the tier `release` timeouts (f2-59).
+- F2, correctness first. On 2026-12-09 about 60 pull requests merged (#865–#932): the
+  memory promise on builds (page tables of mapped scratch read by positional reads,
+  #915; reserve by read mode, #895, #906, #908, #921), export and printing within their
+  budget (#904, #911, #917), damaged zstd and dictionary reservations (#884, #905, #923),
+  written pages (#898, #901, #910, #912), refusals in the approved words (#900, #928),
+  32-bit figures (#888, #893, #894), kernels' and strong components' bounds (#918, #931),
+  the determinism grid in time (#913, #924), representations by declaration (#929, the
+  first box of the critical path f2-30), and the rules of block pull requests (#932).
+- Open pull requests, each with its review as a comment (start there):
+  - #927 (f2-53, cli/host/py/bench): one must-fix left, the F2 memory note can say
+    something false in Python; the smallest correct rule is in the review.
+  - #930 (f2-66, io, the slab heap that ends glibc's kept blocks): a criterion ticked
+    without a build, a lib test that fails 3 in 1000, `fork` can deadlock a child, one
+    global lock slow at 8 and 32 threads, tests of give-back and alignment.
+- Long-run queue: the build cells of the matrix on dev (since 21:32), then `sizes`;
+  they show whether #915 and the reserve slices ended the build kills and the red
+  nightly sizes (f2-57, f2-66).
+- Red now: `tier release` (two planner tests at 300 s, f2-59), `sizes` and the build
+  cells until their reruns, reporter issues #892, #899, #914, #926 (check them against
+  #924, #928 and the reruns).
+
+## Next
+
+1. Red first: #927's and #930's fix rounds (fresh fixers: their authors' contexts are
+   gone), the red items above with owners (`plan/status.py`, "red now").
+2. The critical path, always running: f2-39 with f2-30's boxes 2 and 3 (engine-run,
+   kernels; ROADMAP "F2's lanes", Exposure).
+3. Planner memory (Fable): the planner boxes of f2-57, f2-13, f2-65, m3-32 and f2-59's
+   two timeout tests.
+4. Ingest: f2-52's rest, f2-57's build slice, f2-41.
+5. F4's planning lane (Fable, plan and previews only), beside F2; then Map. F3's after.
+6. At the session's end: queue the whole matrix and `tier release`.
 
 ## Announced, to be done in a later session
 

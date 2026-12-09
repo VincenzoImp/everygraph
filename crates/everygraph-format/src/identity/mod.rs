@@ -294,7 +294,7 @@ fn compute_within<'a, S: ByteSource + Sync>(
             return Err(ColumnError::Invalid("a layout section exceeds 16 MiB").into());
         }
         let mut held = Reservation::empty(memory, PURPOSE, MemoryKind::Anonymous);
-        held.try_grow(layout_entry.len.saturating_mul(2))
+        held.try_grow(ColumnLayout::read_bytes(layout_entry.len))
             .map_err(DigestError::Budget)?;
         let bytes = read_part(source, layout_entry, 0, small(layout_entry.len), limit)?;
         let layout = ColumnLayout::parse(&bytes)?;

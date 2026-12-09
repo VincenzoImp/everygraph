@@ -63,17 +63,17 @@ principles at its top, "Clean code and honest numbers", and the rules of the are
 touches. Tools (the harness, `lab/`, scripts, the oracle's plumbing) may be rough; they
 are tidied when they get in the way.
 
-**Periodic sweep.** The coordinator starts a `sweeper` once a day, when anything merged
-since the last sweep (`plan/status.py` marks it due). It looks for what no check sees:
-drift and contradictions between files, a rule said in two places, old material, dead
-files and code, stale issues and boxes, narrating comments in product code, and checks or
-workflows that are slow, flaky or no longer cover the code. It measures the process since
-the last sweep from the record: CI health (each job's duration, failures, flaky reruns,
-cache hits, the reporter issues), review rounds, merges that broke `dev`, conflicts and
-reruns between parallel pull requests, and waits. It deletes what has no reader, fixes or
-files what is behind, and opens one pull request. Its report says what kind of drift
-recurs and why, and each inefficiency it measured with the process change that would
-remove it.
+**Periodic sweep.** The coordinator starts a `sweeper` once a week, when anything merged
+since the last sweep (`plan/status.py` marks it due), and at a milestone close. It looks
+for what no check sees: drift and contradictions between files, a rule said in two places,
+old material, dead files and code, stale issues and boxes, narrating comments in product
+code, and checks or workflows that are slow, flaky or no longer cover the code. It
+measures the process since the last sweep from the record: CI health (each job's duration,
+failures, flaky reruns, cache hits, the reporter issues), review rounds, merges that broke
+`dev`, conflicts and reruns between parallel pull requests, and waits. It deletes what has
+no reader, fixes or files what is behind, and opens one pull request. Its report says what
+kind of drift recurs and why, and each inefficiency it measured with the process change
+that would remove it.
 
 A milestone close: `CLAUDE.md` § 10.
 
@@ -148,39 +148,49 @@ A milestone close: `CLAUDE.md` § 10.
   starts a line (`tools/merge.sh` reads no other) and names only the pull request's own
   issue: a quoted example closes that issue too.
 - Copy the issue's acceptance criteria as a checklist. Tick a box only with its evidence
-  beside it: a test name, a result file, or a command and its output. A criterion that
-  cannot be met is not quietly relaxed: record the measured value and the reason; a gap
-  is a finding (§ 1).
-- Do not edit a plan file, `design/DECISIONS.md` or `docs/DESIGN.md` § 4: evidence and
-  new rows go in the pull request body; a leftover goes there as a proposed new issue
-  named `<prefix>-xx-<slug>.md`, which the coordinator numbers. Update each
-  forward-looking reference to your issue (`rg '#N|<file>'`).
+  beside it, after ` — `: a test name, a result file, or a command and its output. A
+  criterion that cannot be met is not quietly relaxed: record the measured value and the
+  reason; a gap is a finding (§ 1).
+- Do not edit a plan file, `design/DECISIONS.md` or `docs/DESIGN.md` § 4: evidence and new
+  rows go in the pull request body, and so does each finding, classed as `CLAUDE.md` § 2
+  says, on a line of its own that `plan/record.py` reads: `BOX <slug>: <text>`, a box of
+  an open issue, or `ISSUE <prefix>-xx-<slug>: <title>`, a proposed new issue, which the
+  coordinator numbers. Update each forward-looking reference to your issue
+  (`rg '#N|<file>'`).
 - A milestone that must not change results commits its baseline (the hashes it compares
   against) in its first pull request.
 - Anything a user sees or types is built to the approved design: the issue's "Design
   reference" paragraph, `design/DECISIONS.md` and the page it points to under
   `design/preview/`. A change to what the user sees needs a preview first (`CLAUDE.md`
   § 8); without one, stop that part and say so.
-- Run the checks of the phases "every push" and "before a pull request" of
-  `docs/checks.md`, "When each check runs", and only the runs your brief names. The merge
-  gate runs at the merge, on a batch; a red merge comes back to you with its log. Use the
-  shared compiler cache (`sccache` as `RUSTC_WRAPPER`). After a push, check `git status`:
-  `git push -q` hides a rejected push.
-- You stop when the pull request is open; a red gate or a must-fix review comes back to
-  you, with the findings and the log.
+- Run the checks of the phases "every push" and "beside the review" of `docs/checks.md`,
+  "When each check runs", and only the runs your brief names. The merge gate runs at the
+  merge, on a batch; a red merge comes back to you with its log. Use the shared compiler
+  cache (`sccache` as `RUSTC_WRAPPER`). After a push, check `git status`: `git push -q`
+  hides a rejected push.
+- You stop when the pull request leaves draft and your `changed` run is green or its
+  failures are in your report (§ 7); a red gate or a must-fix review comes back to you,
+  with the findings and the log.
 - You cannot write `.md` report files: your report is your final message, as text.
 
 ## 7. Lanes
 
-- **One pull request per lane:** every open box of the lane's crates that is ready, from
-  one or more issues, in one pull request with a commit per mechanism. Each extra pull
-  request costs a full round of review, fixes, gate and merge, and those rounds are what
-  makes a milestone slow. Split only where a box would hold the rest back: it needs a
-  crate or lock the lane lacks, or a preview the owner has not approved. `risk:high`
-  memory, format and `unsafe` work goes in pull requests of about 800 changed Rust lines
-  at most, so that one review still reads every line.
-- **Checks per pull request, not per box:** `tools/gate.sh fast` while working, `changed`
-  once before the pull request, and once more after the whole fix round.
+- **A lane is a crate set with a queue of blocks.** A block is every ready box on those
+  crates, bugs first, from one or more issues (several whole issues included), in one
+  pull request with a commit per mechanism. Each extra pull request costs a full round of
+  review, fixes, gate and merge, and those rounds are what makes a milestone slow. Split
+  only where a box would hold the rest back: it needs a crate or lock the lane lacks, or
+  a preview the owner has not approved. The block sets the size, not a line count (1,000
+  to 2,000 changed lines is normal): the reviewer reads it commit by commit. A size cap
+  returns only if a large pull request's review is shown to miss a defect that a later
+  check finds.
+- **The pull request belongs to the lane, not to the agent:** it opens as a draft at the
+  first push, a successor after a handover pushes to the same branch, and it leaves draft
+  when the block's code is pushed with `fast` green.
+- **Checks per pull request, not per box:** `tools/gate.sh fast` before every push. When
+  the pull request leaves draft its review starts at once, and `changed` runs beside it; a
+  red `changed` is fixed in the fix round. After the fix round, `fast` only: the merge
+  gate, on the merge result, decides.
 - **Scope caps.** The brief names the lane's boxes, crates and locks. Hand over when the
   work leaves that scope (a box needs another crate or lock, a design of the issue does
   not hold, or a box turns out to be a lane of its own): push the branch and report what

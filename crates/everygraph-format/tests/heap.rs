@@ -231,12 +231,13 @@ fn sized_structures(index_bytes: &[u8], data: &[u8]) {
     }
 }
 
-/// A graph file of `lists` with two columns of edges (a float and a dictionary of
-/// strings), sealed as a build seals it. The digests are computed first under a ledger.
+/// A graph file of `lists` with two columns of edges (a float, in batches of
+/// `weight_rows` rows, and a dictionary of strings), sealed as a build seals it. The
+/// digests are computed first under a ledger.
 /// The dictionary's first rows name long strings: two of 16,000 bytes, which fill the
 /// digest's buffer, then strings of 100,000 and 100,001 bytes, each longer than the one
 /// before, which a buffer grown string by string would hold twice.
-fn file(lists: &Lists, directed: bool) -> Mem {
+fn file(lists: &Lists, directed: bool, weight_rows: u64) -> Mem {
     let (index, data, events) = encode(lists);
     let mut w = Writer::create(Mem::default()).unwrap();
     w.add_section("adjacency.out.index", Kind::ADJACENCY_INDEX, &index, None)
@@ -249,7 +250,10 @@ fn file(lists: &Lists, directed: bool) -> Mem {
     }
     let rows = lists.iter().map(Vec::len).sum::<usize>();
     let weights: Vec<f64> = (0..rows).map(|i| (i % 1000) as f64 / 8.0).collect();
-    let spec = ColumnSpec::new("weight", ColumnType::Float64, widen(rows));
+    let spec = ColumnSpec {
+        batch_rows: weight_rows,
+        ..ColumnSpec::new("weight", ColumnType::Float64, widen(rows))
+    };
     write_column(&mut w, "edges", &spec, &weights[..], None).unwrap();
     // Values wider than a number: the value check reads fewer rows at a time.
     #[allow(clippy::cast_possible_truncation)]
@@ -307,7 +311,7 @@ fn file(lists: &Lists, directed: bool) -> Mem {
 /// file held in memory and of one read into buffers, a merge of two adjacencies, and
 /// every list read through a reservation.
 fn operations(lists: &Lists, other: &Lists) {
-    let bytes = file(lists, true);
+    let bytes = file(lists, true, ColumnType::Float64.default_batch_rows());
     // From a source that lends no slice, the sections are hashed before any reservation,
     // in a buffer of 1 MiB per thread that no reservation counts.
     let deep = |source: &(dyn ByteSource + Sync), before: u64| {
@@ -387,6 +391,18 @@ fn every_sizing_rule_covers_the_heap_it_sizes() {
             sized_structures(&index, &data);
             operations(&lists, &graph(seed + 100, n, degree / 2 + 1, 1));
         }
+    });
+}
+
+/// A column of one-row batches, the most layout and footer a column can have for its
+/// rows (40 and 24 bytes a batch), is digested and checked within its reservations.
+#[test]
+fn a_column_of_one_row_batches_is_read_within_its_reservations() {
+    counted(|| {
+        let bytes = file(&graph(5, 600, 2, 1), true, 1);
+        let (report, phases) = beyond_ledger(|memory| verify(&bytes, Depth::Deep, memory).unwrap());
+        assert!(report.problems.is_empty(), "{report:?}");
+        within("verify --deep", &phases, UNRESERVED);
     });
 }
 

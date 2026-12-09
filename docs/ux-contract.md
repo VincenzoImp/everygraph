@@ -313,20 +313,22 @@ Linux) does not hold them all. Or no plan fits on the fewest threads the operati
 takes, and the budget does not hold that stream there: its reserve counts the page
 cache's index of the edges (the edge bytes / 435, P-21) and a direct stream's does not,
 so the smallest budget of a stream is the direct one's, the same whatever memory is free
-(ADR 0035, decision 7). Above it, the threads fall before a stream reads direct. A few
-cached pages, such as the read-ahead of opening the file's index, do not decide. It
-reads `buffered` otherwise, because the page cache then serves the repeated passes and
-the repeated calls; the number of passes does not decide. Direct reads are
+(ADR 0035, decision 7). Above it, the threads fall before a stream reads direct; below
+it, the direct stream runs on one thread, so that threads never fall as the budget
+grows. A few cached pages, such as the read-ahead of opening the file's index, do not
+decide. It reads `buffered` otherwise, because the page cache then serves the repeated
+passes and the repeated calls; the number of passes does not decide. Direct reads are
 used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
 ramfs), a file system that refuses a direct open or a direct read of one block, and a
 system where the file cannot be opened again for direct reads read buffered, and the
 reason says so; the smallest budget of a stream is larger there by the index. Some file
-systems take a direct open and serve it through the page cache: ext4 with `data=journal`,
-fs-verity, inline data, or fscrypt without inline encryption, and btrfs for compressed
-extents. A stream there is planned `direct` and its reserve counts no index of the edges,
-which the system holds: these file systems are not covered (P-21). Where the page
-cache's figure is unknown (other platforms, a file of
-another user), it counts as none. `regime.read_mode_reason` says why, in the words the `reads` line prints, and `regime.read_mode_because` by its code:
+systems take a direct open and serve it through the page cache: ext4 with
+`data=journal`, fs-verity, inline data, or fscrypt without inline encryption, btrfs for
+compressed extents, and f2fs for compressed, verity or inline-data files and fscrypt
+without inline encryption. A stream there is planned `direct` and its reserve counts no
+index of the edges, which the system holds: these file systems are not covered (P-21).
+Where the page cache's figure is unknown (other platforms, a file of another user), it
+counts as none. `regime.read_mode_reason` says why, in the words the `reads` line prints, and `regime.read_mode_because` by its code:
 
 | Reason | Code | When |
 |---|---|---|
@@ -603,9 +605,18 @@ Rules for the lines:
     page tables' term counts the rest of the file alone. Its index's term counts the
     whole file when those reads go through the page cache, and the rest of the file
     alone when they are direct (§ 3.2). Where direct reads are not possible, a stream
-    counts the index of the data part at every budget. A file system that serves a
+    counts the index of the data part at every budget. In a process that keeps a
+    graph open, a plan counts at least what the earlier calls on that graph left held
+    in each term: the page tables of what a call read through the map stay until the
+    graph is closed, and the index of what it read through the page cache stays
+    charged. So after a call on the map a stream counts the whole file in both terms,
+    and after a stream through the page cache a direct stream counts the whole file
+    in the index: its smallest budget is larger than in a new process by those terms.
+    What a point query or an export reads through the map is not counted yet
+    (`f2-57-reserve-counts-what-the-plan-holds`). A file system that serves a
     direct open through the page cache (ext4 with `data=journal`, fs-verity, inline
-    data, or fscrypt without inline encryption; btrfs for compressed extents) is not
+    data, or fscrypt without inline encryption; btrfs for compressed extents; f2fs for
+    compressed, verity or inline-data files and fscrypt without inline encryption) is not
     covered: a direct stream there holds the index that its reserve does not count
     (`f2-57-reserve-counts-what-the-plan-holds`). Today a build counts none of
     its files (`f2-57-reserve-counts-what-the-plan-holds`).

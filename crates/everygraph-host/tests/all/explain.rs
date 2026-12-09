@@ -1485,24 +1485,66 @@ fn the_forms_of_section_10() {
     assert!(!text(&p, Surface::Python).contains("known"));
 }
 
+/// An operation whose state has no bound, as an experimental entry may declare; it is
+/// only planned here.
+mod loose {
+    use everygraph_core::Memory;
+    use everygraph_kernels::edge_map::{Error, Source};
+    use everygraph_kernels::operation::{
+        Args, Bytes, Category, ColumnSpec, Entry, Holder, Kernel, KernelInput, Output, Pass,
+        ResultColumnType, Returns, Schema, Times, Work,
+    };
+
+    pub(super) static LOOSE: Entry = Entry::new(
+        "loose",
+        Category::Structure,
+        "state of no bound",
+        Returns::Fixed(Schema::nodes(&[ColumnSpec::new(
+            "loose",
+            ResultColumnType::U32,
+            "a toy",
+        )])),
+        |_, _| Work {
+            step: "search",
+            holders: vec![
+                Holder::exact("per-node state", Bytes::nodes(24), &[]),
+                Holder::unknown("anything", &[]),
+            ],
+            readers: 1,
+            passes: vec![Pass::mixed("rounds", Times::Open("rounds that double"))],
+        },
+        &Loose,
+    );
+
+    struct Loose;
+
+    impl Kernel for Loose {
+        fn run<S: Source>(
+            &self,
+            _: &Args,
+            _: &KernelInput<'_, '_, '_, S>,
+            _: &Memory,
+        ) -> Result<Output, Error> {
+            Err(Error::Invalid("only planned"))
+        }
+    }
+}
+
 /// § 10.2: a plan without a bound shows its stages: its holder says `no bound` and its
 /// stage `at least`, and the `fits` line names the budget's origin.
 #[test]
 fn a_plan_without_a_bound_shows_its_stages() {
-    let strong = everygraph_engine::call("components", vec![("strong", Arg::Bool(true))]).unwrap();
+    let call = loose::LOOSE.call([]).unwrap();
     let epinions = file(
         "soc-epinions1.eg",
         (75_879, 508_837, 3_044),
         1_800_000,
         true,
     );
-    let p = planner::plan(&strong, &epinions, &machine(None), &Request::default()).unwrap();
+    let p = planner::plan(&call, &epinions, &machine(None), &Request::default()).unwrap();
     let text = text(&p, Surface::Python);
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(
-        lines[0], "Plan for components() on soc-epinions1.eg — strong",
-        "{text}"
-    );
+    assert_eq!(lines[0], "Plan for loose() on soc-epinions1.eg", "{text}");
     assert_eq!(
         hidden(lines[1]),
         "  fits     peak at least # of # budget (default): no bound"

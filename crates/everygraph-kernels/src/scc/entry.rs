@@ -5,18 +5,17 @@
 
 use everygraph_core::Memory;
 
-use super::{PAIRS, scc};
+use super::{PAIRS, most_slots, scc};
 use crate::components::entry::{FACTS, numbered, numbering};
 use crate::components::number;
-use crate::edge_map::{Error, Source, set_tasks_bytes};
+use crate::edge_map::{Error, NodeSet, Source, set_tasks_bytes, traversal_tasks};
 use crate::operation::{
     Args, Bytes, Capabilities, Category, ColumnSpec, Counts, Entry, Holder, Kernel, KernelInput,
     Literal, Needs, Output, Pass, Representation, ResultColumnType, Returns, Schema, Times,
     Unsupported, Usage, Work,
 };
 
-/// Strongly connected components, numbered by decreasing size. Experimental: the pairs
-/// its searches find have no bound.
+/// Strongly connected components, numbered by decreasing size.
 pub(crate) static ENTRY: Entry = Entry::new(
     "components",
     Category::Structure,
@@ -52,14 +51,16 @@ pub(crate) static ENTRY: Entry = Entry::new(
 /// the nodes done, at the least. The two searches of the first round, one after the
 /// other: the distances of both (8), and the two node sets of one (`traversal::bfs`).
 /// Later rounds hold less per node: the sources of a batch, with room for every node
-/// (4), and three node sets, the batch's and the frontier's two. Then the numbering
-/// ([`numbering`]): the rounds' state is freed by then but the parent cells, which are
-/// its labels, so its 12 bytes a node fit in the rounds' 21 and only its fixed bytes are
-/// added. The set of pairs the searches find grows with the graph's structure. A step's
-/// tasks over the batch's and the frontier's node sets hold a few bytes each
-/// (`set_tasks_bytes`).
+/// (4), and five node sets: the batch's, the frontier's two, and the two of a round of
+/// one source. Then the numbering ([`numbering`]): the rounds' state is freed by then
+/// but the parent cells, which are its labels, so its 12 bytes a node fit in the
+/// rounds' 21 and only its fixed bytes are added. A pass over a node set holds a few
+/// bytes a task (`set_tasks_bytes`, `traversal_tasks`).
+///
+/// The pairs of a round of many sources take what the budget leaves, and none at the
+/// least: a round they do not fit is cut ([`super`], "Pairs").
 fn work(_: &Args, c: &Counts) -> Work {
-    let rounds = Bytes::nodes(21).and(4 * c.node_set());
+    let rounds = Bytes::nodes(21).and(6 * c.node_set());
     let most = Bytes {
         fixed: rounds.fixed + numbering(c).fixed,
         ..rounds
@@ -68,15 +69,30 @@ fn work(_: &Args, c: &Counts) -> Work {
         step: "search both ways from sources",
         holders: vec![
             Holder::upper("per-node state", most).at_least(Bytes::nodes(13).and(c.node_set())),
-            Holder::unknown("pairs found", &[PAIRS]),
+            Holder::elastic(
+                "pairs found",
+                Bytes::ZERO,
+                Bytes::fixed(pairs_most(c)),
+                Bytes::ZERO,
+                &[PAIRS],
+            ),
             Holder::upper(
                 "node set tasks",
-                Bytes::fixed(set_tasks_bytes::<u64>(c.nodes, 3)),
+                Bytes::fixed(set_tasks_bytes::<u64>(c.nodes, 5).max(traversal_tasks(c.nodes))),
             ),
         ],
         readers: 1,
         passes: vec![Pass::mixed("rounds", Times::Open("rounds that double"))],
     }
+}
+
+/// The most a round of many sources holds under [`PAIRS`]: two sets of pairs of at most
+/// [`most_slots`] slots of 9 bytes, the second of which grows beside its old slots, half
+/// as many; and a step's bound and value per task.
+fn pairs_most(c: &Counts) -> u64 {
+    let slots = most_slots(c.nodes.into(), c.entries);
+    let tasks = NodeSet::task_bytes(c.nodes, 2 * size_of::<Result<u64, Error>>());
+    (slots.saturating_mul(45) / 2).saturating_add(tasks)
 }
 
 struct Strong;

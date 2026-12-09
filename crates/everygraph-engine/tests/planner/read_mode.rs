@@ -449,6 +449,90 @@ fn threads_fall_before_a_stream_reads_direct_for_its_budget() {
     assert!(above > 10 && direct_below > 0, "{one}");
 }
 
+/// Below the smallest budget of one thread through the page cache, a stream that reads
+/// direct for its budget runs on one thread, also where it fits on more: on a data part
+/// of 20 GB the index of the edges, 46 MB, is more than a thread costs. From that
+/// smallest on the plan is the stream through the page cache, on one thread first
+/// (threads fall before a stream reads direct), so a direct stream on more threads would
+/// lose them to a larger budget. Threads never fall as the budget grows (ADR 0035,
+/// decision 7). A refusal offers the lighter value of a parameter whose stream fits only
+/// direct.
+#[test]
+fn a_stream_that_reads_direct_for_its_budget_runs_on_one_thread() {
+    let g = GraphFacts {
+        stored: Some(planner::Stored {
+            cached: Some(0),
+            direct: Ok(()),
+        }),
+        ..counted_graph(1 << 24, 10_000_000_000, 1000, false, false)
+    };
+    let m = Machine {
+        memory: Some(SystemMemory::new(1 << 44, 1 << 43, None, None)),
+        ..machine()
+    };
+    let plan =
+        |op: &Call, budget| planner::plan(op, &g, &m, &request(budget, Force::default())).unwrap();
+    let smallest = |op: &Call, t, mode| {
+        let force = Force {
+            regime: Some(Regime::Streamed),
+            threads: Some(threads(t)),
+            read_mode: Some(mode),
+            ..Force::default()
+        };
+        let refused = planner::plan(op, &g, &m, &request(1, force)).unwrap();
+        let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+        shortfall.smallest_budget_bytes.unwrap()
+    };
+    let op = pagerank("full");
+    let through_cache: Vec<u64> = (1..=16)
+        .map(|t| smallest(&op, t, ReadMode::Buffered))
+        .collect();
+    let direct: Vec<u64> = (1..=16)
+        .map(|t| smallest(&op, t, ReadMode::Direct))
+        .collect();
+    let one = through_cache[0];
+    let fit = direct.iter().filter(|&&d| d < one).count();
+    assert!(fit > 1, "the index is no more than a thread costs");
+    assert!(!plan(&op, direct[0] - 1).fits());
+    for &budget in direct[..fit].iter().chain([&(one - 1)]) {
+        let p = plan(&op, budget);
+        assert!(p.fits() && p.threads() == threads(1), "{budget}: {p:?}");
+        assert_eq!(
+            read_mode_of(&p),
+            (
+                ReadMode::Direct,
+                json!({"code": "budget", "bytes": one - budget})
+            )
+        );
+    }
+    for (t, &budget) in (1..).zip(&through_cache) {
+        let p = plan(&op, budget);
+        assert_eq!(
+            (p.fits(), p.threads(), p.read_mode()),
+            (true, threads(t), ReadMode::Buffered),
+            "{budget}"
+        );
+    }
+
+    let low = pagerank("low");
+    let direct = smallest(&low, 1, ReadMode::Direct);
+    assert!(direct < smallest(&op, 1, ReadMode::Direct));
+    let lighter = |budget| {
+        let refused = plan(&op, budget);
+        let ways = &refused.refusal().unwrap().ways_forward;
+        let way = ways.iter().find(|w| {
+            w.change
+                == Change::Lighter(
+                    "precision",
+                    everygraph_kernels::operation::Literal::Choice("low"),
+                )
+        });
+        way.map(|w| w.needs_bytes)
+    };
+    assert_eq!(lighter(direct), Some(Some(direct)));
+    assert_eq!(lighter(direct - 1), None);
+}
+
 /// A streamed run opens the read mode its plan gives, through the graph's file range:
 /// direct on a Linux disk, and buffered from a file held in memory (tmpfs takes
 /// `O_DIRECT`, but every byte there is cached), which the plan says. The bits and the
@@ -549,7 +633,10 @@ fn a_run_records_the_regime_threads_and_passes_of_its_plan() {
             ..Force::default()
         };
         let (plan, facts) = run(&s, &s.graph(), force);
-        assert_eq!(plan.in_lists(), Some(planner::Supply::File));
+        assert_eq!(
+            plan.supply(Representation::InLists),
+            Some(planner::Supply::File)
+        );
         assert_eq!(facts.regime, Some(Regime::InMemory));
         assert_eq!(facts.threads, Some(t as u32));
         let (low, high) = passes(&plan);

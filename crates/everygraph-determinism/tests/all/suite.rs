@@ -13,6 +13,7 @@
     clippy::print_stderr
 )]
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -22,8 +23,9 @@ use std::sync::Arc;
 use everygraph_community::{Arms, Objective, Options, Refinement};
 use everygraph_core::{Budget, ByteSource, Memory, MemorySource, par};
 use everygraph_determinism::{
-    Config, Lists, Stored, THREADS, communities, communities_hash, corpus, full, grid, kernels, on,
-    planted, same, weighted_communities, with_source,
+    Config, Directed, Lists, Stored, THREADS, calls, communities, communities_hash, corpus,
+    directed_corpus, full, grid, kernels, on, operation, planted, same, weighted_communities,
+    with_source,
 };
 use everygraph_format::container::Provenance;
 use everygraph_ingest::build::{BuildOptions, Duplicates, GraphOptions, Regime, SelfLoops, Silent};
@@ -40,32 +42,35 @@ fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("determinism")
 }
 
-/// The graphs of the kernel and Leiden checks: every 12th graph of the CI corpus
-/// (every third with [`full`]; none of more than 2^16 nodes at the pull-request tier,
-/// where the one of sparse identifiers, 2^21 nodes, took 75 s of the 86), and planted
-/// partitions with wide weights. 10,000 nodes give four sub-rounds of about 2,500 nodes
-/// on Leiden's level 0, which run on every thread; 400,000 nodes ([`full`]) give eight,
-/// and reduction blocks of 128 nodes.
-fn graphs() -> Vec<(String, Stored)> {
+/// The graphs of the kernel and Leiden checks: every 12th graph of the CI corpus (every
+/// third with [`full`]) and planted partitions with wide weights. 10,000 nodes give four
+/// sub-rounds of about 2,500 nodes on Leiden's level 0, which run on every thread;
+/// 400,000 nodes ([`full`]) give eight, and reduction blocks of 128 nodes.
+///
+/// The graphs of more than 2^16 nodes (`large`) are checked by tests of their own, which
+/// take a runner's cores one at a time (`.config/nextest.toml`): the corpus's graph of
+/// sparse identifiers, 2^21 nodes, and the planted partition of 400,000. At the
+/// pull-request tier there are none: the graph of sparse identifiers took 75 s of the
+/// kernels' 86 there.
+fn graphs(large: bool) -> Vec<(String, Stored)> {
     let step = if full() { 3 } else { 12 };
     let mut out: Vec<(String, Lists)> = corpus(step);
-    if tier() == TestTier::Pr {
-        out.retain(|(_, lists)| lists.offsets.len() <= 1 << 16);
-    }
     out.push(("planted 3,000".into(), planted(30, 100, 6, 2, 1)));
     out.push(("planted 10,000".into(), planted(40, 250, 8, 2, 5)));
     if full() {
         out.push(("planted 400,000".into(), planted(400, 1000, 8, 2, 9)));
     }
     out.into_iter()
+        .filter(|(_, lists)| (lists.offsets.len() > 1 << 16) == large)
+        .filter(|_| !large || tier() != TestTier::Pr)
         .map(|(name, lists)| (name, Stored::new(lists, &dir())))
         .collect()
 }
 
-#[test]
-fn kernels_give_the_same_bits_everywhere() {
+/// Every kernel on each graph of `graphs(large)` at the configurations of the grid.
+fn kernels_on(large: bool) {
     let mut runs = 0;
-    for (i, (name, g)) in graphs().iter().enumerate() {
+    for (i, (name, g)) in graphs(large).iter().enumerate() {
         let configs = grid(i);
         same(name, &configs, |c: Config| {
             with_source!(g.source(c.kind), |s| kernels(
@@ -80,7 +85,70 @@ fn kernels_give_the_same_bits_everywhere() {
 }
 
 #[test]
-fn leiden_gives_the_same_bits_everywhere() {
+fn kernels_give_the_same_bits_everywhere() {
+    kernels_on(false);
+}
+
+#[test]
+fn kernels_give_the_same_bits_everywhere_on_large_graphs() {
+    kernels_on(true);
+}
+
+/// Every call that runs on a directed graph's out- and in-lists, strong components and
+/// the directed clustering coefficient among them, on each directed graph of every 12th
+/// graph of the CI corpus (every third with [`full`]), at the configurations of the grid.
+#[test]
+fn directed_kernels_give_the_same_bits_everywhere() {
+    let step = if full() { 3 } else { 12 };
+    let mut runs = 0;
+    for (i, (name, out, inn)) in directed_corpus(step).into_iter().enumerate() {
+        let g = Directed {
+            out: Stored::new(out, &dir()),
+            inn: Stored::new(inn, &dir()),
+        };
+        let configs = grid(i);
+        same(&name, &configs, |c: Config| g.kernels(c));
+        runs += configs.len();
+    }
+    eprintln!("{runs} runs of the directed kernels, each identical to the first of its graph");
+}
+
+/// The grid runs every deterministic operation of the registry: each gives an output on
+/// the undirected lists of a planted partition or on the out- and in-lists of a directed
+/// graph of the corpus, as the tests above run them.
+#[test]
+fn the_grid_runs_every_deterministic_operation() {
+    let operations = |hashes: Vec<(String, String)>| -> BTreeSet<String> {
+        hashes
+            .into_iter()
+            .filter_map(|(label, _)| Some(label.split_once(": ")?.0.to_owned()))
+            .collect()
+    };
+    let one = grid(0)[0];
+    let g = Stored::new(planted(30, 100, 6, 2, 1), &dir());
+    let mut ran = operations(on(1, || {
+        with_source!(g.source(one.kind), |s| kernels(
+            &s,
+            one.settings(),
+            &g.lists.weights
+        ))
+    }));
+    let (_, out, inn) = directed_corpus(1)
+        .into_iter()
+        .find(|(_, out, _)| out.targets.len() > 100)
+        .expect("a directed graph with edges");
+    let d = Directed {
+        out: Stored::new(out, &dir()),
+        inn: Stored::new(inn, &dir()),
+    };
+    ran.extend(operations(on(1, || d.kernels(one))));
+    let registry: BTreeSet<String> = calls().iter().map(operation).collect();
+    assert_eq!(ran, registry);
+}
+
+/// Leiden with each of its variants on each graph of `graphs(large)` at the
+/// configurations of the grid; below [`full`], a third of the pairs of graph and variant.
+fn leiden_on(large: bool) {
     let randomized = Options {
         arms: Arms {
             refinement: Refinement::Randomized { theta: 0.01 },
@@ -104,7 +172,7 @@ fn leiden_gives_the_same_bits_everywhere() {
         ("weighted, CPM", cpm),
     ];
     let mut runs = 0;
-    for (i, (name, g)) in graphs().iter().enumerate() {
+    for (i, (name, g)) in graphs(large).iter().enumerate() {
         for (k, (variant, o)) in variants.iter().enumerate() {
             if !full() && (i + k) % 3 != 0 {
                 continue;
@@ -121,6 +189,16 @@ fn leiden_gives_the_same_bits_everywhere() {
         }
     }
     eprintln!("{runs} runs of Leiden, each identical to the first of its graph and options");
+}
+
+#[test]
+fn leiden_gives_the_same_bits_everywhere() {
+    leiden_on(false);
+}
+
+#[test]
+fn leiden_gives_the_same_bits_everywhere_on_large_graphs() {
+    leiden_on(true);
 }
 
 /// How the build reads its input.

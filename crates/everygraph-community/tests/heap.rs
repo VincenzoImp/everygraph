@@ -47,19 +47,21 @@ mod ledger;
 static HEAP: counting::Counting = counting::Counting;
 
 /// What a run may allocate without a reservation: small vectors of its control flow. A
-/// frontier rule 4 B per id short is 256 KiB at 2^16 nodes.
-const UNRESERVED: u64 = 64 << 10;
+/// frontier rule 4 B per id short is up to 256 KiB at 2^16 nodes.
+const UNRESERVED: u64 = 8 << 10;
 
 /// Leiden, in each mode, holds no heap beyond its reservations at any phase, on a graph
 /// of 2^16 nodes. The frontiers it filters (`level/schedule.rs`, `take`) are the largest buffers
 /// sized by a rule of their own. In a scope of the counting allocator on a pool of one
-/// thread: only the threads of the run count.
+/// thread, which counts only that pool's thread: Leiden starts no thread of its own,
+/// and a thread outside the run that first allocates while a joining scope is open
+/// would count in it.
 #[test]
 fn leiden_holds_no_heap_beyond_its_reservations() {
     let (n, pairs) = sparse_planted(256, 256, 8, 2, 7);
     let lists = Plain::from_pairs(n, &pairs);
     let csr = lists.csr();
-    counting::scope(NonZeroUsize::MIN, || {
+    counting::scope_of_pool(NonZeroUsize::MIN, || {
         for mode in [Mode::Deterministic, Mode::Fast] {
             let options = Options {
                 mode,

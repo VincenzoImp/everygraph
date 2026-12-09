@@ -45,15 +45,21 @@ impl<'s, 'g, S: Source> EdgeMap<'s, 'g, S> {
             (blocks as u64).saturating_mul(size_of::<A>() as u64),
         )?;
         let mut partials: Vec<A> = (0..blocks).map(|_| A::ZERO).collect();
-        let mut pieces = Vec::new();
-        let (mut out, mut rest) = (out, partials.as_mut_slice());
-        for t in self.tasks.windows(2) {
-            let (mine, others) = out.split_at(ix((t[1].0 - t[0].0).into()));
-            let (sums, more) = rest.split_at_mut(ix((t[1].1 - t[0].1).into()));
-            let task = &starts[ix(t[0].1.into())..=ix(t[1].1.into())];
-            pieces.push((task, Some(mine), sums, Ok(())));
-            (out, rest) = (others, more);
-        }
+        let (mut out, mut rest) = (Some(out), partials.as_mut_slice());
+        // Collected from an iterator of known length: no more room than the tasks.
+        let mut pieces: Vec<_> = self
+            .tasks
+            .windows(2)
+            .map(|t| {
+                let whole = out.take().expect("the rest of the outputs");
+                let (mine, others) = whole.split_at(ix((t[1].0 - t[0].0).into()));
+                let (sums, more) =
+                    std::mem::take(&mut rest).split_at_mut(ix((t[1].1 - t[0].1).into()));
+                (out, rest) = (Some(others), more);
+                let task = &starts[ix(t[0].1.into())..=ix(t[1].1.into())];
+                (task, Some(mine), sums, Ok(()))
+            })
+            .collect();
         if backward {
             pieces.reverse();
         }
@@ -103,6 +109,20 @@ impl<'s, 'g, S: Source> EdgeMap<'s, 'g, S> {
     ///
     /// The lists could not be read or are corrupt, or a reader does not fit in the
     /// budget, or a body broke with an error. The outputs are then partly written.
+    ///
+    /// A scratch value is at most 16 KiB (module documentation, "Memory"): one that
+    /// needs more holds it in a buffer of its own, reserved, as a `SegVec` does. This
+    /// does not compile:
+    ///
+    /// ```compile_fail,E0080
+    /// # use everygraph_core::Memory;
+    /// # use everygraph_kernels::edge_map::{EdgeMap, Raw, Settings, all};
+    /// # let (offsets, targets) = ([0_u64, 0], [0_u32; 0]);
+    /// # let csr = Raw::new(&offsets, &targets).unwrap();
+    /// EdgeMap::with(&csr, &Memory::unlimited(), Settings::default(), |plan| {
+    ///     plan.scan_with((), all, || [0_u8; 32 << 10], |_: &mut u64, (), _, _, _| ())
+    /// });
+    /// ```
     ///
     /// [`Raw`]: super::Raw
     pub fn scan_with<O, A, W, F>(

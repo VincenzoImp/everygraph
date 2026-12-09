@@ -10,8 +10,9 @@ labels: type:feature, area:engine, P0, risk:medium, size:M
 **Design.** Representations declare their holders per stage (with {{#f1-07-planner-v2}}'s staged holders), what they are built from and whether a session keeps them; the planner iterates over the declarations.
 
 **Acceptance criteria**
-- [ ] The four representations of today are declarations; `Cost` has no field per representation.
+- [x] The four representations of today are declarations; `Cost` has no field per representation. — done: PR #929 (`represent::DERIVED`; `Cost::held`; `tools/baseline.sh` byte-identical before and after)
 - [ ] A test adds a toy representation with no planner edit.
 - [ ] An entry can declare a derived representation that the session keeps and a second call reuses (moved from {{#f2-39-one-declaration-per-operation}}, which keeps its use by triangles' forward lists).
+- [ ] With boxes 2 and 3: the raw tier's exclusion is one rule (`run::compute`'s build loop filters as `Cost::of` does, or a toy test covers a raw-tier plan); `run::compute`'s in-file source and `Read::Beside`'s counts take the representation's own, not the in-lists'; `execute`'s doc says a plan of another session fails with `no raw copy`; `cost.rs`' and `run/mod.rs`' two comments say what the code does (the review of PR #929)
 
 **Depends on** {{#f1-07-planner-v2}}

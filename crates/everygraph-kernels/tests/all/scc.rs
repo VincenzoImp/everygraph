@@ -324,3 +324,62 @@ fn a_hub_reached_by_many_sources_reserves_only_the_pairs_it_finds() {
         budget.peak()
     );
 }
+
+/// The labels of `g` within a budget of `bytes`, with its peak; on `threads` threads.
+fn within(g: &Digraph, bytes: u64, threads: usize) -> Result<(Vec<u32>, u64), Error> {
+    let ((oo, ot), (io, it)) = (g.lists(false), g.lists(true));
+    let (out, inn) = (Raw::new(&oo, &ot).unwrap(), Raw::new(&io, &it).unwrap());
+    let budget = Arc::new(Budget::new(bytes));
+    let memory = Memory::from(budget.clone());
+    let threads = NonZeroUsize::new(threads).unwrap();
+    let labels = par::with_threads(threads, || {
+        EdgeMap::with_pair(&out, &inn, &memory, Settings::default(), |po, pi| {
+            let l = scc(&po, &pi, &memory)?;
+            Ok::<_, Error>(l.iter().map(|a| a.load(Relaxed)).collect())
+        })
+    })
+    .unwrap()??;
+    Ok((labels, budget.peak()))
+}
+
+/// A round whose pairs do not fit what the budget leaves is cut, down to rounds of one
+/// source that keep none. So from the smallest budget that runs up to the peak of a run
+/// with room for every pair, each run gives Tarjan's components, on 1 and 4 threads; and
+/// the smallest is the per-node state that `scc/entry.rs` counts, 21 bytes a node and
+/// node sets, with the plans' blocks: no pairs.
+#[test]
+fn rounds_cut_to_the_budget_give_tarjans_components() {
+    let mut rng = SplitMix64::new(9);
+    let n = 2000;
+    let random = Digraph {
+        n,
+        arcs: (0..3 * n)
+            .map(|_| (rng.below_u32(n), rng.below_u32(n)))
+            .collect(),
+    };
+    for g in [layered(6000), layered(300), random] {
+        let want = g.tarjan();
+        let (_, full) = within(&g, u64::MAX, 1).unwrap();
+        let (mut low, mut high) = (0, full);
+        while low + 1 < high {
+            let mid = low + (high - low) / 2;
+            if within(&g, mid, 1).is_ok() {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        let state = 22 * u64::from(g.n) + 4096;
+        assert!(high <= state, "n {}: runs from {high}, state {state}", g.n);
+        assert!(high < full, "n {}: {high} of {full}: no pairs to cut", g.n);
+        let mut budget = high;
+        while budget <= full {
+            for threads in [1, 4] {
+                let (labels, peak) = within(&g, budget, threads).unwrap();
+                assert_eq!(labels, want, "n {} at {budget} on {threads}", g.n);
+                assert!(peak <= budget);
+            }
+            budget = budget * 5 / 4 + 1;
+        }
+    }
+}

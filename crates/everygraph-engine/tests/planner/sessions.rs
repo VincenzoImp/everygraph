@@ -20,26 +20,28 @@ fn the_raw_copy_is_built_only_on_request_and_read_while_it_fits() {
     for _ in 0..8 {
         let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
         assert_eq!(got.unwrap(), reference);
-        assert!(plan.tier() == Tier::Compressed && !plan.builds_raw());
+        assert!(plan.tier() == Tier::Compressed && !plan.builds(Representation::Raw));
     }
     let (plan, got, _) = planned(&s, &bfs, PLENTY, raw, &mut session);
     assert_eq!(got.unwrap(), reference);
-    assert!(plan.builds_raw());
+    assert!(plan.builds(Representation::Raw));
     let names: Vec<&str> = plan.phases().iter().map(|p| p.name).collect();
     assert_eq!(names, ["decoding", "bfs"]);
     let (plan, got, _) = planned(&s, &bfs, PLENTY, force, &mut session);
     assert_eq!(got.unwrap(), reference);
-    assert!(plan.tier() == Tier::Raw && !plan.builds_raw());
+    assert!(plan.tier() == Tier::Raw && !plan.builds(Representation::Raw));
     let near = search(0, Some(1), "out");
     for op in [wcc(), near] {
         let (plan, got, _) = planned(&s, &op, PLENTY, force, &mut session);
-        assert!(got.is_ok() && plan.tier() == Tier::Compressed && !plan.builds_raw());
+        assert!(
+            got.is_ok() && plan.tier() == Tier::Compressed && !plan.builds(Representation::Raw)
+        );
     }
     // A held copy is read while the plan on it fits. A byte less fits neither the copy
     // nor the lists: the plan refused is the one that needs less, here the one on the
     // copy, and it names the smallest budget.
     let on_copy = planned(&s, &bfs, PLENTY, raw, &mut session).0;
-    assert!(!on_copy.builds_raw());
+    assert!(!on_copy.builds(Representation::Raw));
     let tight = on_copy.peak_bytes();
     let at = |budget, session: &mut Session| planned(&s, &bfs, budget, force, session).0;
     assert_eq!(at(tight, &mut session).tier(), Tier::Raw);
@@ -54,7 +56,10 @@ fn the_raw_copy_is_built_only_on_request_and_read_while_it_fits() {
     planned(&s, &bfs, PLENTY, raw, &mut session).1.unwrap();
     let tight = planned(&s, &bfs, PLENTY, raw, &mut session).0.peak_bytes();
     let (plan, got, accountant) = planned_budget(&s, &bfs, tight, force, &mut session);
-    assert!(plan.tier() == Tier::Raw && !plan.builds_raw(), "{plan:?}");
+    assert!(
+        plan.tier() == Tier::Raw && !plan.builds(Representation::Raw),
+        "{plan:?}"
+    );
     assert_eq!(got.unwrap(), bits(&s.in_memory(&bfs).unwrap()));
     check_stages(&plan, &accountant, s.graph().held, "bfs on a held copy");
 }
@@ -84,7 +89,7 @@ fn a_held_copy_counts_in_every_plan_and_is_dropped_when_it_does_not_fit() {
     let memory = Memory::from(Arc::clone(&accountant));
     let mut session = Session::new();
     let (plan, got) = planned_in(&s, &bfs, budget, raw, &mut session, &memory);
-    assert!(got.is_ok() && plan.builds_raw(), "{plan:?}");
+    assert!(got.is_ok() && plan.builds(Representation::Raw), "{plan:?}");
     let held = raw_bytes(&session).expect("the copy is built");
     assert!(
         alone + held > room,
@@ -430,4 +435,100 @@ fn the_estimate_of_a_run_counts_what_the_peak_of_its_budget_measures() {
         }
     }
     assert!(exact > 0, "no plan is exact within a tenth of its estimate");
+}
+
+/// A session counts what its earlier runs left held of the graph file through the system
+/// (P-21): the page tables of what a run read through the map, which stay until the file
+/// is unmapped, and the page cache's index of what it read through it, which stays
+/// charged. So a direct stream counts the data part in neither term after a direct
+/// stream, in the index after a stream through the page cache, and in both after a run
+/// on the map, and its smallest budget grows by those terms. A plan that is refused
+/// leaves nothing, and neither does a session on another graph.
+#[test]
+fn a_later_plan_counts_what_the_runs_of_its_session_left_of_the_graph_file() {
+    let s = path(20_001);
+    let op = pagerank("full");
+    let g = GraphFacts {
+        stored: Some(planner::Stored {
+            cached: Some(0),
+            direct: Ok(()),
+        }),
+        ..s.graph()
+    };
+    let force = |regime, read_mode| Force {
+        regime: Some(regime),
+        read_mode,
+        threads: Some(threads(1)),
+        ..Force::default()
+    };
+    let direct = force(Regime::Streamed, Some(ReadMode::Direct));
+    let plan = |session: &Session, budget, force| {
+        let request = session.request(&s.lists(false), request(budget, force));
+        planner::plan(&op, &g, &machine(), &request).unwrap()
+    };
+    let run = |session: &mut Session, budget, force| {
+        let plan = plan(session, budget, force);
+        let lists = s.lists(plan.regime() == Regime::Mapped);
+        let memory = Memory::from(Arc::new(Budget::new(PLENTY)));
+        execute(&plan, &lists, &memory, session, &|_| {}, None).map(|o| bits(&o))
+    };
+    let smallest = |session: &Session| {
+        let refused = plan(session, 1, direct);
+        let shortfall = refused.refusal().unwrap().shortfall.as_ref().unwrap();
+        (refused.files(), shortfall.smallest_budget_bytes.unwrap())
+    };
+    let whole = FileBytes::mapped(g.bytes);
+    let rest = FileBytes::mapped(g.bytes - g.data_bytes);
+    let through_cache = FileBytes {
+        cached: g.bytes,
+        ..rest
+    };
+    let fresh = |force| {
+        let p = plan(&Session::new(), 1, force);
+        let shortfall = p.refusal().unwrap().shortfall.as_ref().unwrap();
+        shortfall.smallest_budget_bytes.unwrap()
+    };
+    let mut session = Session::new();
+    let alone = smallest(&session);
+    assert_eq!(alone, (rest, fresh(direct)));
+    // A refused plan did no work.
+    assert!(run(&mut session, 1, force(Regime::Mapped, None)).is_err());
+    assert_eq!(smallest(&session), alone);
+    let reference = run(&mut session, PLENTY, direct).unwrap();
+    assert_eq!(smallest(&session), alone);
+
+    let buffered = force(Regime::Streamed, Some(ReadMode::Buffered));
+    assert_eq!(run(&mut session, PLENTY, buffered).unwrap(), reference);
+    assert_eq!(smallest(&session), (through_cache, fresh(buffered)));
+    // What was left stays: a direct stream gives none of it back.
+    assert_eq!(run(&mut session, PLENTY, direct).unwrap(), reference);
+    assert_eq!(smallest(&session).0, through_cache);
+
+    let on_map = force(Regime::Mapped, None);
+    assert_eq!(run(&mut session, PLENTY, on_map).unwrap(), reference);
+    let after_map = smallest(&session);
+    let terms = reserve(1, whole, 0) - reserve(1, rest, 0);
+    assert_eq!(after_map.0, whole);
+    assert!(
+        (after_map.1 - alone.1).abs_diff(terms) <= 1,
+        "{after_map:?}"
+    );
+    assert!(terms > 0);
+    // A run that fails after it began has read the file all the same.
+    let mut failed = Session::new();
+    let tight = plan(&failed, PLENTY, on_map);
+    let none = Memory::from(Arc::new(Budget::new(0)));
+    assert!(execute(&tight, &s.lists(true), &none, &mut failed, &|_| {}, None).is_err());
+    assert_eq!(smallest(&failed).0, whole);
+
+    // The session is of one graph: on another it counts nothing of this one's file.
+    let other = path(20_002);
+    let request = session.request(&other.lists(false), request(1, direct));
+    let elsewhere = GraphFacts {
+        stored: g.stored,
+        ..other.graph()
+    };
+    let p = planner::plan(&op, &elsewhere, &machine(), &request).unwrap();
+    let apart = elsewhere.bytes - elsewhere.data_bytes;
+    assert_eq!(p.files(), FileBytes::mapped(apart));
 }

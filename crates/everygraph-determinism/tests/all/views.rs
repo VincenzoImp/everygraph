@@ -36,14 +36,14 @@ fn hashes<S: Source>(
     view: &View<'_, S>,
     settings: Settings,
     weights: &[f64],
-) -> Vec<(&'static str, String)>
+) -> Vec<(String, String)>
 where
     for<'v> View<'v, S>: Dispatched,
 {
     let mut out = kernels(view, settings, weights);
     if view.nodes() > 0 {
         let c = weighted_communities(view, weights, settings, &Options::default());
-        out.push(("leiden", communities_hash(&c)));
+        out.push(("leiden".to_owned(), communities_hash(&c)));
     }
     out
 }
@@ -53,7 +53,7 @@ fn both<S: Source>(
     f: &mut Filtered<'_, '_, S>,
     settings: Settings,
     weights: impl Fn(&Filtered<'_, '_, S>) -> Vec<f64>,
-) -> Vec<(&'static str, String)>
+) -> Vec<(String, String)>
 where
     for<'v> View<'v, S>: Dispatched,
 {

@@ -16,11 +16,11 @@ page says how.
 | When | What | Where |
 |---|---|---|
 | Every push | `gate.sh fast` | Worktree |
-| Before a pull request | `gate.sh changed`, with the oracle's seeded half when the change reaches it; the oracle's corpus half when a result can change | Worktree |
+| Beside the review | `gate.sh changed`, with the oracle's seeded half when the change reaches it; the oracle's corpus half when a result can change | Worktree |
 | Each tick, one batch | `gate.sh merge`, with each half of the oracle that the batch reaches | Host |
-| Daily, queue | `mutants diff last`; the oracle's seeded half; the nightly sizes after a memory, planner or ingest merge | Host |
+| Daily, queue | The oracle's seeded half; the nightly sizes after a memory, planner or ingest merge | Host |
 | Each push to `dev` | Lint, tests, the three platforms; Miri and TSan when an `unsafe` module changes | GitHub |
-| Nightly | Fuzz 1 h a target; the determinism grid; the no-OOM sizes; the performance gate | GitHub |
+| Nightly | Fuzz 1 h a target; the determinism grid; the oracle's nightly suite; the no-OOM sizes; the performance gate | GitHub |
 | Weekly | Matrix `validation` on `host`; the tests at tier `release`; the matrix's runner subset; every CI job, Miri and TSan included; the fuzz canary and the Miri corpus | Host, then GitHub |
 | Milestone close | The steps of `CLAUDE.md` § 10 | Host |
 | Release | Everything on the tag; the double build; the wheels | GitHub |
@@ -29,7 +29,9 @@ page says how.
   nested crates, the host-path check. The `pre-push` hook of `tools/hooks` runs it; the
   `pre-commit` hook runs the plan and document checks of the tree on a commit that
   changes `plan/` or `docs/`.
-- **Before a pull request.** `tools/gate.sh changed`: at tier `pr`, the tests of the
+- **Beside the review.** A pull request leaves draft when its block's code is pushed with
+  `fast` green, and its review starts at once; the author runs `tools/gate.sh changed`
+  beside it, once (`docs/WORKER.md` § 7): at tier `pr`, the tests of the
   packages the branch changes and of those that depend on them, and the oracle's seeded
   half when the change reaches it (next row). The oracle's corpus half (`tools/gate.sh
   merge --only oracle-corpus`) when the change reaches it. For a test change,
@@ -55,7 +57,8 @@ page says how.
   code its SAFETY comments rely on, what the Miri and TSan steps run, or what they run
   with (`UNSAFE_PATHS`, "CI" below). `docs.yml` on each push to `dev` and each pull request.
 - **Nightly.** `fuzz.yml`: an hour a target, the new inputs that add coverage kept;
-  `determinism.yml`: the full grid and Miri over many schedules; `ci.yml`: the no-OOM
+  `determinism.yml`: the full grid and Miri over many schedules; `oracle.yml`: the
+  oracle's nightly suite (`oracle/run-nightly.sh`); `ci.yml`: the no-OOM
   nightly sizes, the performance gate (`gate.yml`: paired rounds of `dev` against the
   last commit it passed, so that no batch goes ungated), and every job when `dev`'s commit has no passing push run (else lint only).
 - **Weekly.** On this host, in the queue: `matrix validation --shapes host --limit 32G
@@ -82,11 +85,16 @@ a job, and the line each job writes to `results.txt`. A job that finds nothing t
 run counts as not run.
 
 The queue keeps what only this host can do, so that a defect is seen within a day or a
-week of its merge, not at the milestone close. The coordinator queues at each tick what
-`plan/status.py` shows as due:
+week of its merge, not at the milestone close. The whole matrix, `tier release` and the
+close's jobs are queued at the end of a session; during one, only `sizes`, the oracle's
+seeded half and `matrix … --ops` for a merge, so that the agents keep the host's memory
+and cores. The coordinator queues what `plan/status.py` shows as due (it shows a job of
+the end of a session as "due at the session's end"):
 
-- `mutants diff last`, daily when product code merged since the last one: the mutants of
-  what merged since then. With no earlier run on `dev`, queue `mutants diff COMMIT` once.
+- Mutants run only at a milestone close (`CLAUDE.md` § 10, step 8), on the baseline and
+  the closing commit. During the milestone each tier 2 review seeds the bugs that matter in
+  its pull request: a daily run of the diff's mutants cost 6 to 7 hours of a loaded host
+  for about 10% missed (2026-12-09). With no earlier run on `dev`, queue `mutants diff COMMIT` once.
 - `gate merge --only oracle-seeded`, the oracle's seeded half (about 200 s), daily when
   product code or `oracle/` changed since the last one.
 - `sizes`, the no-OOM nightly sizes, after a merge that changes memory accounting, the
@@ -258,7 +266,8 @@ What is mutated:
   `tests/heap.rs`, ingest's `tests/heap_peak.rs` and community's `tests/heap.rs` (the
   counting allocator of `everygraph-memtest`, included by `#[path]`) hold such tests for
   every sizing rule of these crates, since a mutant of a crate does not run the no-OOM suite of
-  `everygraph-memtest`. The core's `tests/heap.rs` holds them for `par::scatter` and
+  `everygraph-memtest`. The kernels' `tests/heap.rs` holds them for the hop counts of
+  `multi_bfs` and the bound of a scan's tasks. The core's `tests/heap.rs` holds them for `par::scatter` and
   `AlignedBuf`; its other small holders are a box of `f2-13-small-untracked-slopes`. A
   survivor that only makes a reservation larger, or a plan more careful, is explained as
   such in the audit (`CONTRIBUTING.md`, "Mutation testing").
@@ -275,7 +284,8 @@ Each workflow says in its header comment when it runs and what its jobs do; each
 `name:` says its concern. `tools/gate.sh list` names the CI job of each local step.
 
 **A failed run on `dev` opens an issue.** Every workflow that runs on `dev` (`ci.yml`,
-which calls `gate.yml`, `docs.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`) ends
+which calls `gate.yml`, `docs.yml`, `fuzz.yml`, `matrix.yml`, `determinism.yml`,
+`oracle.yml`) ends
 with a job `issue`, which runs only when another job of the run failed and the run was scheduled, started by hand on `dev`, or (`ci.yml`, `docs.yml`) a
 push (never on a pull request or a branch). `ci.yml` reports its lint and Linux jobs
 (`issue-linux`) and its sanitizer jobs (`issue-sanitizers`) as soon as each group ends,
