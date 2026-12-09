@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::message::{LastLine, Way};
 use crate::text::{
-    Style, count, counted, duration, note_indent, rough_count, rough_size, size, wrap, wrap_clauses,
+    Style, count, counted, duration, rough_count, rough_size, size, way_note, wrap, wrap_clauses,
 };
 
 /// Where the text is shown: what a way forward and a next step are written as.
@@ -554,8 +554,8 @@ fn error_text(
 
 /// `Ways forward:` and the ways (M-2): on the command line the note starts at column
 /// 29; in Python, after a call of up to 32 columns (M-3). A note too long for its line
-/// is broken at a clause and goes on under itself (E18 of `design/preview/explain.md`),
-/// or from the middle of the line when a long call starts it past there ([`note_indent`]).
+/// is broken at a clause and goes on under itself (E18 of `design/preview/explain.md`);
+/// after a long call it may start the next line ([`way_note`]).
 fn ways_text(ways: &[(&str, &str)], surface: Surface, style: Style, width: usize) -> String {
     let mut text = String::new();
     if ways.is_empty() {
@@ -572,15 +572,10 @@ fn ways_text(ways: &[(&str, &str)], surface: Surface, style: Style, width: usize
             Surface::Python => 34,
         };
         let pad = column.saturating_sub(way.chars().count()).max(2);
-        // Wrapped after the columns the way takes; the way is styled after.
-        let lead = 4 + way.chars().count();
-        let indent = note_indent(lead + pad, 4 + column, width);
-        let note = wrap_clauses(&" ".repeat(lead + pad), indent, note, width);
-        // A call too long for any of its note ends its line with its padding.
-        let line = format!("    {}{}", style.bold(way), &note[lead..]);
-        for line in line.lines() {
-            let _ = writeln!(text, "{}", line.trim_end());
-        }
+        let start = 4 + way.chars().count() + pad;
+        let note = way_note(start, 4 + column, note, width);
+        let gap = if note.starts_with('\n') { 0 } else { pad };
+        let _ = writeln!(text, "    {}{}{note}", style.bold(way), " ".repeat(gap));
     }
     text
 }

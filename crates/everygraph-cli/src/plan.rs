@@ -22,6 +22,12 @@ use crate::ingest::Args;
 use crate::machine::Machine;
 use crate::render::{Style, WIDTH};
 
+/// The budget of a build where the system reports no memory figure and none is given.
+/// The engine's default there is the least the build needs before its cut, which is not
+/// a budget it is known to work in: the cut can refuse it. The build keeps this budget
+/// until its cut can take the exact smallest budget it counts.
+const NO_FIGURE_BUDGET: u64 = 8_000_000_000;
+
 /// The plan of one ingest.
 pub(crate) struct IngestPlan {
     pub(crate) build: BuildPlan,
@@ -55,8 +61,13 @@ impl IngestPlan {
         let asked = args.common.memory.as_ref();
         let threads = args.common.threads.unwrap_or(machine.cores).get();
         crate::machine::within(asked, machine.memory.as_ref(), threads)?;
+        let memory = match (asked, machine.memory) {
+            (Some(given), _) => Some((given.bytes, given.origin)),
+            (None, None) => Some((NO_FIGURE_BUDGET, Origin::Default)),
+            (None, Some(_)) => None,
+        };
         let request = Request {
-            memory: asked.map(|given| (given.bytes, given.origin)),
+            memory,
             threads: args.common.threads.map(|t| (t, Origin::Argument)),
             ..Request::default()
         };
@@ -177,11 +188,11 @@ pub(crate) fn dry_run_end(fits: bool, run_it: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// `ingest` takes the engine's default (P-11): where the system reports no memory
-    /// figure, the least the build needs on its threads, which its cut then decides; with
-    /// a figure, the machine's default.
+    /// Where the system reports no memory figure, `ingest` takes its own budget, not the
+    /// least before its cut, which the cut can refuse; with a figure, the machine's
+    /// default (P-11).
     #[test]
-    fn ingest_takes_the_engines_default_budget() {
+    fn with_no_memory_figure_ingest_takes_its_own_budget() {
         use std::ffi::OsString;
         use std::path::Path;
 
@@ -208,7 +219,7 @@ mod tests {
         machine.memory = None;
         let unknown = plan(&machine);
         assert!(unknown.fits());
-        assert_eq!(unknown.budget(), unknown.build.peak_bytes());
+        assert_eq!(unknown.budget(), super::NO_FIGURE_BUDGET);
         let memory = SystemMemory::new(64 << 30, 32 << 30, None, None);
         machine.memory = Some(memory);
         let known = plan(&machine);

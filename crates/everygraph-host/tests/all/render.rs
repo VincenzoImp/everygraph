@@ -378,8 +378,9 @@ fn a_long_way_forward_breaks_at_a_clause_under_its_note() {
                                       by the input
 "
     );
-    // A long call: its note goes on from the middle of the line, not one word a line,
-    // and starts the next line when the call leaves it no room.
+    // A long call that leaves the note's first clause no room: the note starts the next
+    // line at its column and goes on under itself, not one word a line. A call past the
+    // column that leaves the clause room keeps the note beside it.
     let read = message::Message::new("InsufficientBudget", "Not enough memory for this step.")
         .ways(vec![
             Way::new(
@@ -392,15 +393,21 @@ fn a_long_way_forward_breaks_at_a_clause_under_its_note() {
                 "eg.read(\"transfers-2024-full.csv\", out=\"transfers-2024-full.eg\", threads=1)",
                 "the least it needs on 1 thread is 1.2 GB",
             ),
+            Way::new(
+                "--memory 2GB",
+                "eg.read(\"transfers-2024.csv\", memory=\"2GB\")",
+                "what is free now",
+            ),
         ]);
     assert_eq!(
         ways(&plain(&read, Surface::Python, 80)),
         "  Ways forward:
-    eg.read(\"transfers.csv\", out=\"t.eg\", memory=\"2.5GB\", threads=1)  the
-                                        smallest budget that works for this
-                                        graph (1 thread)
+    eg.read(\"transfers.csv\", out=\"t.eg\", memory=\"2.5GB\", threads=1)
+                                      the smallest budget that works for this
+                                      graph (1 thread)
     eg.read(\"transfers-2024-full.csv\", out=\"transfers-2024-full.eg\", threads=1)
-                                        the least it needs on 1 thread is 1.2 GB
+                                      the least it needs on 1 thread is 1.2 GB
+    eg.read(\"transfers-2024.csv\", memory=\"2GB\")  what is free now
 "
     );
     assert_eq!(
@@ -542,7 +549,7 @@ Nothing was changed.
   budget is 0 B: the 17 MB free now is less than the process's reserve.
 
   Ways forward:
-    a machine with at least 19 MB of memory
+    a machine with at least 100 MB of memory
 
 Nothing was changed.
 "
@@ -567,7 +574,7 @@ Nothing was changed.
         Surface::Command,
         80,
     );
-    assert!(text.contains("--memory 19MB "), "{text}");
+    assert!(text.contains("--memory 100MB "), "{text}");
 }
 
 /// A command that does not plan (`info`, `export`, `verify`) and whose budget cannot hold
@@ -614,7 +621,7 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
             None,
             "Everygraph needs 18.9 MB for the process's reserve on 1 thread. The default \
              budget is 0 B: the 17 MB free now is less than the process's reserve.",
-            &[("a machine with at least 19 MB of memory", "", None)],
+            &[("a machine with at least 100 MB of memory", "", None)],
         ),
         (
             1,
@@ -654,7 +661,7 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
                     "the least it needs on 1 thread is 18.9 MB",
                     Some(one),
                 ),
-                ("--memory 51MB", at_least, Some(all)),
+                ("--memory 100MB", at_least, Some(all)),
             ],
         ),
         (
@@ -663,7 +670,7 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
             None,
             "Everygraph needs 50.3 MB for the process's reserve on 16 threads. The default \
              budget is 0 B: the 18 MB free now is less than the process's reserve.",
-            &[("a machine with at least 19 MB of memory", "", None)],
+            &[("a machine with at least 100 MB of memory", "", None)],
         ),
     ];
     for (threads, limit, given, why, ways) in cases {
@@ -709,10 +716,10 @@ Nothing was changed.
 
 /// No way forward offers a budget above the machine, which would be a usage error
 /// (P-16): on machines from 1 MB to 1 GB, a step that the budget cannot hold and a budget
-/// above the machine each offer `--memory` only within the machine. A machine is offered
-/// the bound rounded up to two significant digits (P-14), at least the reserve of the
-/// process and one thread, and is told the machine the budget needs only when it has less
-/// than that. A container of 19 MiB is offered `--memory 19MB`.
+/// above the machine each offer `--memory` only within the machine. A machine with less
+/// than 100 MB is offered a budget it has, at least the reserve of the process and one
+/// thread, and is told the machine the budget needs only when it has less than that. A
+/// container of 19 MiB is offered `--memory 19MB`, not `--memory 100MB`.
 ///
 /// And the way `what is free now` is never false: its budget is what is free, rounded
 /// down to the nearest budget that can be typed, never more than is free; with less free
@@ -752,7 +759,7 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
             match offered(&text) {
                 Some((budget, note)) => {
                     assert!(
-                        budget <= machine && budget == small_here,
+                        budget <= machine && budget >= small_here,
                         "{machine}: {text}"
                     );
                     assert_eq!(note, "at least this; the whole run may need more");
@@ -797,11 +804,29 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
         }
     }
     assert!(ways[0] > 0 && ways[1] > 0, "{ways:?}");
+    // Two bounds as typed: below 100 MB the least offered, above it the bound rounded up
+    // to two significant digits (P-14).
+    for (spent, typed) in [(50_000_000, "100MB"), (150_000_000, "160MB")] {
+        let refused = Shortfall {
+            subject: "info",
+            step: "adjacency index",
+            needs: 20_800,
+            available: 0,
+            budget: spent,
+            machine: Some(1_000_000_000),
+            scratch_in_memory: false,
+            held_elsewhere: None,
+            when: None,
+            default: None,
+        };
+        let message = message::budget(Surface::Command, &refused, &Call::default());
+        assert_eq!(message.ways[0].command, format!("--memory {typed}"));
+    }
     assert!(free_now[0] > 0 && free_now[1] > 0, "{free_now:?}");
-    // A container of 8 GiB with 8.1 GB free: what is free, rounded down, never up to
-    // 8.6 GB, more than the container has.
+    // A container of 8 GiB with 8.15 GB free: what is free, rounded down, never up to
+    // 8.2 GB, more than is free.
     let gib = 1_u64 << 30;
-    let above = message::budget_above_machine("--memory 80GB", 80 * gib, 8 * gib, 8_100_000_000, 0);
+    let above = message::budget_above_machine("--memory 80GB", 80 * gib, 8 * gib, 8_150_000_000, 0);
     let text = plain(&above, Surface::Command, 80);
     assert!(
         text.contains("\n    --memory 8.1GB          what is free now\n"),

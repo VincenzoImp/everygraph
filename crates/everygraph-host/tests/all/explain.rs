@@ -781,6 +781,33 @@ fn a_way_forward_in_python_is_a_call_that_runs() {
     }
 }
 
+/// A refused plan's Python ways after a long call that leaves the note's first clause no
+/// room: the note starts the next line at its column, 34, and goes on under itself, not
+/// one word a line (E18; the call of a read with `out=` is the long one).
+#[test]
+fn a_way_after_a_long_call_wraps_its_note_in_words() {
+    let p = plan_of(&ranking(), &orkut(), Some(400 * MB), Some(100 * MB));
+    let mut doc = everygraph_host::document::plan(&p);
+    let calls = [
+        "eg.read(\"transfers.csv\", out=\"t.eg\", memory=\"250MB\", threads=1)",
+        "eg.read(\"transfers-2024-full.csv\", out=\"transfers-full.eg\", memory=\"9GB\")",
+    ];
+    let ways = doc["refusal"]["ways_forward"].as_array_mut().unwrap();
+    assert_eq!(ways.len(), calls.len());
+    for (way, call) in ways.iter_mut().zip(calls) {
+        way["python"] = call.into();
+    }
+    let shown = explain(&doc, Surface::Python, true, None);
+    let (_, ways) = shown.split_once("  Ways forward:\n").unwrap();
+    assert_eq!(
+        ways,
+        "    eg.read(\"transfers.csv\", out=\"t.eg\", memory=\"250MB\", threads=1)
+                                  the smallest budget that works (1 thread)
+    eg.read(\"transfers-2024-full.csv\", out=\"transfers-full.eg\", memory=\"9GB\")
+                                  the budget for all 16 threads"
+    );
+}
+
 /// The note on the figures of an experimental operation is there only where they are
 /// upper bounds, as on Leiden (§ 7): not on triangles, whose figures hold an exact count
 /// and a range (§ 5), nor on strong components, which hold pairs of no bound.

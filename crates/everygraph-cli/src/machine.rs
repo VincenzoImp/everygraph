@@ -213,6 +213,23 @@ mod tests {
         assert_eq!(refused.document(), expected.document());
     }
 
+    /// Where the system reports no memory figure, `info`, `export` and `verify` take no
+    /// limit at their default: they do not plan, so there is no smallest budget to take.
+    /// A budget given is taken as given.
+    #[test]
+    fn with_no_memory_figure_the_default_is_no_limit() {
+        let machine = Machine {
+            cores: 4,
+            memory: None,
+        };
+        let four = NonZeroUsize::new(4).unwrap();
+        assert_eq!(
+            machine.budget(&Common::default(), four).unwrap(),
+            everygraph_host::budget::NO_LIMIT
+        );
+        assert_eq!(machine.budget(&given(1 << 30), four).unwrap(), 1 << 30);
+    }
+
     /// A machine of 16 cores, in a control group of `limit` bytes with all of it free.
     fn container(limit: u64) -> Machine {
         Machine {

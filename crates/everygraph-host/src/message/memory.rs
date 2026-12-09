@@ -11,25 +11,27 @@ use super::{Call, MEMORY_VARIABLE, Message, Way};
 use crate::render::Surface;
 use crate::text::{counted, parse_size, rough_size, size, typed};
 
+/// The least budget a way forward offers when it is not a smallest that the planner
+/// counted: what a refused reservation, or the machine, says is only a bound.
+const LEAST_OFFERED: u64 = 100_000_000;
+
 /// The note of a budget that is only a bound.
 const AT_LEAST: &str = "at least this; the whole run may need more";
 
-/// A budget of `bytes` as a way forward types it (P-14: `37MB`), when it is not a
-/// smallest that the planner counted, on a machine of `machine` bytes of memory in all.
-/// It is never below the reserve of the process and one thread (P-21), which every
-/// budget that works holds. A budget above the machine is a usage error (P-16), so it is
-/// never offered: the error is then the phrase that names the machine the budget needs.
+/// A budget of `bytes` or [`LEAST_OFFERED`] as a way forward types it (`100MB`), on a
+/// machine of `machine` bytes of memory in all. A budget above the machine is a usage
+/// error (P-16), so it is never offered. On a machine with less than [`LEAST_OFFERED`],
+/// the least offered is the reserve of the process and one thread (P-21), which every
+/// budget that works holds. On a machine with less than that, the error is the phrase
+/// that names the machine the budget needs.
 fn offered(bytes: u64, machine: Option<u64>) -> Result<String, String> {
-    let budget = typed(bytes.max(reserve(1, 0, 0)));
-    let bytes = parse_size(&budget).unwrap_or(bytes);
-    if machine.is_none_or(|m| bytes <= m) {
-        Ok(budget)
-    } else {
-        Err(format!(
-            "a machine with at least {} of memory",
-            rough_size(bytes)
-        ))
-    }
+    let size_of = |budget: &str| parse_size(budget).unwrap_or(bytes);
+    let [least, small] = [LEAST_OFFERED, reserve(1, 0, 0)].map(|floor| typed(bytes.max(floor)));
+    let machine_bytes = rough_size(size_of(&least));
+    [least, small]
+        .into_iter()
+        .find(|budget| machine.is_none_or(|m| size_of(budget) <= m))
+        .ok_or_else(|| format!("a machine with at least {machine_bytes} of memory"))
 }
 
 /// A step that the budget could not hold: a reservation the ledger refused.

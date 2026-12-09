@@ -488,9 +488,10 @@ Rules for the lines:
     process's own memory says it in its sentence: `Everygraph needs 50.3 MB for the
     process's reserve on 16 threads. The default budget is 0 B: the 19 MB free now is
     less than the process's reserve.` (E11 of `design/preview/explain.md`). No way
-    forward offers a budget above the machine (P-16): the least a way offers is the
-    reserve of the process and one thread (`--memory 19MB`), and on a machine with less
-    than that the way is `a machine with at least 19 MB of memory`. A command that takes no `--memory` (`info`, `verify`) is offered the
+    forward offers a budget above the machine (P-16): on a machine with less than
+    100 MB, the least a way offers is the reserve of the process and one thread
+    (`--memory 19MB`), and below that the way is `a machine with at least 100 MB of
+    memory`. A command that takes no `--memory` (`info`, `verify`) is offered the
     variable: `EVERYGRAPH_MEMORY=19MB`. The refusal of `run` and `explain` at a default
     that does not hold the process, or the open graph beside it, names the smallest
     budget of the call in one step: the call is planned, not run, in a ledger of what is
@@ -826,11 +827,11 @@ its last line says that nothing happened to the user's files.
 - **P-14** The smallest budget is the per-node state plus the fixed buffers of the plan,
   rounded **up** to a value that can be typed: two significant digits at every size
   (`2.9MB`, `110MB`, `6.6GB`, `84GB`), so it is at most a tenth above what the plan
-  needs. Every budget a way forward types follows this rule, also one that is only a
-  lower bound (`at least this; the whole run may need more`). The exact figure is in the machine-readable form. The smallest budget is the one of
-  a single thread; when the budget for all the threads the call would take rounds to
-  another value, and the machine has it, the refusal names both (`design/preview/cli.md`
-  § 2):
+  needs. A budget that is only a lower bound (`at least this; the whole run may need
+  more`) follows the same rule from 100 MB, the least it offers (P-11). The exact figure
+  is in the machine-readable form. The smallest budget is the one of a single thread;
+  when the budget for all the threads the call would take rounds to another value, and
+  the machine has it, the refusal names both (`design/preview/cli.md` § 2):
 
 ```console
   Ways forward:
