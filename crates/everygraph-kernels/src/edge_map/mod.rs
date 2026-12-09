@@ -122,7 +122,8 @@
 //! each worker that runs a task, of at most 16 KiB (`MAX_POOLED`, checked when a driver
 //! is compiled), and at most three such values a worker while a pool grows: within the
 //! thread's part of the reserve (`docs/ux-contract.md` P-21). A value's own buffers are
-//! reserved, as a reader's are.
+//! reserved, as a reader's are. This holds while no body starts parallel work: a worker
+//! that waits for it could take a task of the same driver, and a second value.
 //!
 //! # `unsafe`
 //!

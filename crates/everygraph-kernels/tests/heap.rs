@@ -22,7 +22,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use everygraph_core::{Memory, Pages};
-use everygraph_kernels::edge_map::{EdgeMap, Error, Raw, Settings, all, blocks};
+use everygraph_kernels::edge_map::{EdgeMap, Error, Raw, Settings, all};
 use everygraph_kernels::traversal::multi_bfs;
 
 // The no-OOM suite's counting allocator and ledger, shared, as in `everygraph-format`'s
@@ -49,7 +49,7 @@ static HEAP: counting::Counting = counting::Counting;
 const FIXED: u64 = 1 << 20;
 
 /// What a call may allocate without a reservation besides: small values of its control
-/// flow. The hop counts of the path below, unreserved, are about 2.2 MB.
+/// flow.
 const UNRESERVED: u64 = 64 << 10;
 
 /// The lists of a path of `n` nodes, each node listing its neighbours.
@@ -63,11 +63,26 @@ fn path(n: u32) -> (Vec<u64>, Vec<u32>) {
     (offsets, targets)
 }
 
-/// The most bytes beyond the ledger in any phase of `f`, run on `threads` threads with
-/// a ledger of its own.
+/// The lists of a graph of `n` nodes whose node `v` has `v % 7` entries, but 600 more
+/// for three nodes in a row of every 997: runs of hubs, which end reduction blocks early.
+fn hubbed(n: u32) -> (Vec<u64>, Vec<u32>) {
+    let mut offsets = vec![0];
+    for v in 0..u64::from(n) {
+        let degree = if v % 997 < 3 { 600 + v % 7 } else { v % 7 };
+        offsets.push(offsets[offsets.len() - 1] + degree);
+    }
+    let targets = (0..offsets[offsets.len() - 1])
+        .map(|e| (e % u64::from(n)) as u32)
+        .collect();
+    (offsets, targets)
+}
+
+/// The most bytes beyond the ledger in any phase of `f`, run on a pool of `threads`
+/// threads with a ledger of its own. Only the pool's threads count: the drivers start
+/// no thread of their own.
 fn beyond(threads: usize, f: impl FnOnce(&Memory) + Send) -> u64 {
     let threads = NonZeroUsize::new(threads).unwrap();
-    counting::scope(threads, || {
+    counting::scope_of_pool(threads, || {
         let ledger = Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
         let memory = Memory::from(Arc::clone(&ledger));
         counting::start();
@@ -103,13 +118,13 @@ fn hop_counts_are_reserved() {
     }
 }
 
-/// A scan with three outputs cut into the most tasks, 4,096: a path of 2^18 nodes has
-/// more reduction blocks than that, and a task of one entry would hold one block. Beside
-/// its reservations a scan holds, per task, its piece (the task's block starts, its
-/// outputs, its partial values and its result, `edge_map/scan.rs`) and its entry in the
-/// task list, room for two while the list grows: within [`FIXED`], at one thread and at
-/// eight; and so does a bit-parallel search of two levels. The 5,119 tasks of one block
-/// each, in pieces that grow by doubling, held 803 KB.
+/// A scan with three outputs cut into the most tasks, 4,096: the hubs of [`hubbed`] end
+/// blocks early, so that its 2^18 nodes have more reduction blocks than that (the unit
+/// test of the task cut checks the count), and a task of one entry would hold one block.
+/// Beside its reservations a scan holds, per task, its piece (the task's block starts,
+/// its outputs, its partial values and its result, `edge_map/scan.rs`) and its entry in
+/// the task list, room for two while the list grows: within [`FIXED`], at one thread and
+/// at eight; and so does a bit-parallel search of two levels.
 #[test]
 fn the_most_tasks_stay_within_a_fixed_bound() {
     type Out<'a> = ((&'a mut [u32], &'a mut [u32]), &'a mut [usize]);
@@ -117,9 +132,8 @@ fn the_most_tasks_stay_within_a_fixed_bound() {
     let bound = (4097 * (piece + 2 * size_of::<(u32, u32)>())) as u64 + UNRESERVED;
     assert!(bound <= FIXED, "{bound}");
     let n = 1 << 18;
-    let (offsets, targets) = path(n);
+    let (offsets, targets) = hubbed(n);
     let csr = Raw::new(&offsets, &targets).unwrap();
-    assert!(blocks(n) > 4096, "{} blocks", blocks(n));
     let settings = Settings {
         chunk_entries: 1,
         ..Settings::default()
@@ -138,9 +152,10 @@ fn the_most_tasks_stay_within_a_fixed_bound() {
                 );
                 let sum = plan
                     .scan(out, all, |s: &mut u64, ((f, l), d), i, row, _| {
+                        let ends = (row.list.first(), row.list.last());
                         (f[i], l[i], d[i]) = (
-                            row.list[0].get(),
-                            row.list[row.list.len() - 1].get(),
+                            ends.0.map_or(0, |v| v.get()),
+                            ends.1.map_or(0, |v| v.get()),
                             row.list.len(),
                         );
                         *s += row.list.len() as u64;
@@ -148,7 +163,7 @@ fn the_most_tasks_stay_within_a_fixed_bound() {
                     .unwrap();
                 assert_eq!(sum, targets.len() as u64);
                 let hops = multi_bfs(&plan, &[0, n / 2], Some(2), memory).unwrap();
-                assert_eq!(hops.count(2, 1), Some(2));
+                assert_eq!(hops.count(0, 1), Some(1));
             });
         });
         assert!(
