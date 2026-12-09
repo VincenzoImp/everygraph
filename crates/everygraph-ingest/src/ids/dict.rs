@@ -1056,24 +1056,30 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
     /// Checks that ids and keys are a bijection: the key of every id is looked up and
     /// must give that id back, which also proves no two ids share a key
     /// (`everygraph verify --deep`). Reads every key once, in parallel, each range of ids
-    /// through a buffer of the longest key that it reserves while it checks.
+    /// through a buffer of the longest key, one for each thread, reserved before any key
+    /// is read.
     ///
     /// # Errors
     ///
-    /// [`DictionaryError::Corrupt`] for the first id, in id order, whose key does not;
-    /// read errors; [`DictionaryError::Budget`] when the budget does not hold the buffer
-    /// of a range of ids. The error is that of the first range that fails: a refusal for
-    /// memory can come in place of the error of an id of a later range.
+    /// [`DictionaryError::Budget`] when the budget does not hold the buffers;
+    /// [`DictionaryError::Corrupt`] for the first id, in id order, whose key does not
+    /// look up to it; read errors.
     pub fn verify(&self) -> Result<(), DictionaryError>
     where
         S: Sync,
     {
         const GRAIN: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1 << 14).expect("> 0");
         let longest = self.header.kind.width().unwrap_or(MAX_KEY_BYTES);
+        // The ranges that run at once: one a thread of the pool that runs them. A buffer
+        // grown as keys come would double past what is reserved for it.
+        let ranges = index(self.header.n).div_ceil(GRAIN.get());
+        let threads = everygraph_core::par::sum_over_threads(|| Some(1)).unwrap_or(1);
+        let _held = Reservation::new(
+            self.accountant,
+            "id dictionary check",
+            widen(longest) * threads.min(widen(ranges)),
+        )?;
         let chunks = everygraph_core::par::map_ranges(index(self.header.n), GRAIN, |ids| {
-            // A buffer for each thread that checks, with room for the longest key: grown
-            // as keys come, it would double past what is reserved for it.
-            let _held = Reservation::new(self.accountant, "id dictionary check", widen(longest))?;
             let mut key = Vec::with_capacity(longest);
             for id in ids {
                 // `n` is below 2^32 (checked when the header was decoded).

@@ -455,6 +455,48 @@ fn the_distinct_key_pass_holds_the_same_heap_however_many_runs_it_spills() {
     assert_eq!(held_many, held_few, "{few} and {many} runs");
 }
 
+/// `Dictionary::verify` reserves a buffer of the longest key for each thread before it
+/// reads a key: in a budget that holds one buffer and not four, a check on four threads
+/// is refused before any buffer is allocated.
+#[test]
+fn a_check_of_a_dictionary_reserves_its_buffers_before_it_reads_a_key() {
+    let _alone = alone();
+    use everygraph_core::{MemoryAccountant, MemoryKind};
+
+    if cfg!(miri) {
+        return;
+    }
+    let scratch = Files::new(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("heap-{}-check", std::process::id())),
+    );
+    // Four ranges of ids at least, keys of up to 64 KiB.
+    let source = Synthetic {
+        column: IdColumnType::Utf8,
+        n: 100_000,
+        stream: 100_000,
+        make: short,
+    };
+    let ledger = ledger::Ledger::new(Some(64 << 20), everygraph_core::Pages::HEAP, None);
+    let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch).unwrap();
+    let room = widen(MAX_KEY_BYTES) * 3 / 2;
+    ledger
+        .try_reserve(
+            "all but one buffer",
+            MemoryKind::Anonymous,
+            ledger.available() - room,
+        )
+        .unwrap();
+    let (checked, held) = counting::scope(NonZeroUsize::new(4).unwrap(), || {
+        peak_of(|| built.dictionary.verify())
+    });
+    assert!(
+        matches!(checked, Err(DictionaryError::Budget(_))),
+        "{checked:?}"
+    );
+    assert!(held < 4 << 10, "the check took {held} bytes");
+}
+
 /// Opens the sections of `built` again with a fresh ledger, then builds the prefix
 /// index alone: returns (the heap it allocated at its peak, what it reserved at its
 /// peak). The keys are read from the scratch files, not from the heap.
