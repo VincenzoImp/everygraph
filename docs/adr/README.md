@@ -84,7 +84,7 @@ A measurable condition.
 | [0008](0008-id-dictionary.md) | ID dictionary: typed keys and minimal perfect hash | accepted, partly validated | #33 |
 | [0009](0009-property-columns.md) | Properties as Arrow-compatible columns | accepted, partly validated | #713 |
 | [0010](0010-views-mask-or-materialize.md) | Views: mask or materialize | open — needs experiment | #713 |
-| [0011](0011-execution-regimes.md) | Execution regimes, read modes and the resident share (result of #16 added; amended by 0029 and by the review of 2026-12) | accepted, partly validated | #60, #296, #429 |
+| [0011](0011-execution-regimes.md) | Execution regimes, read modes and the resident share (result of #16 added; amended by 0029 and by the review of 2026-12) | accepted, partly validated | #60, #296 |
 | [0012](0012-edge-map-framework.md) | One edge-map framework: a sealed Source, shared primitives | accepted | — |
 | [0013](0013-threads-per-kernel.md) | Threads: the physical cores the process may use | accepted, partly validated | #22, #259, #316 |
 | [0014](0014-deterministic-by-default.md) | Deterministic by default, across threads, platforms, budgets and regimes | accepted, partly validated | #54, #60 |
@@ -103,7 +103,7 @@ A measurable condition.
 | [0027](0027-single-file-builds.md) | A graph is one file in every state; builds in progress use the job's scratch | accepted | — |
 | [0028](0028-pairs-and-events.md) | Pairs in the adjacency, events beside it (amends 0009; rules for appends; identity chain and stable edge ids) | accepted, partly validated | #439, #94, #111 |
 | [0029](0029-random-access-under-a-budget.md) | Random access under a budget: per-phase advice, not plain mmap (amends 0011, regime 2) | accepted, partly validated | #60 |
-| [0030](0030-validation-matrix.md) | Every graph, every machine: the validation matrix | accepted, partly validated | #417, #702, #566, #447, #451 |
+| [0030](0030-validation-matrix.md) | Every graph, every machine: the validation matrix | accepted, partly validated | #702, #566, #447, #451 |
 | [0031](0031-planner-v2.md) | The planner: exact memory, the obvious choice, adaptation from measured rates; what promise 2 bounds | accepted, partly validated | #53, `f2-33-written-pages-bounded`, #296 |
 | [0032](0032-operation-registry.md) | The operation registry and the engine crate | accepted, partly validated | #54 |
 | [0033](0033-result-model.md) | The result model | accepted, partly validated | #273 |
