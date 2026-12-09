@@ -548,8 +548,8 @@ fn check_column<S: ByteSource>(
     if len > MAX_LAYOUT_BYTES {
         return Err(ColumnError::Invalid("a layout section over 16 MiB"));
     }
-    let Ok(mut held) = memory.reserve("verify", MemoryKind::Anonymous, ColumnLayout::read_bytes(len))
-    else {
+    let bytes = ColumnLayout::read_bytes(len);
+    let Ok(mut held) = memory.reserve("verify", MemoryKind::Anonymous, bytes) else {
         return Ok(None);
     };
     let layout = ColumnLayout::parse(&read(&names.layout)?)?;

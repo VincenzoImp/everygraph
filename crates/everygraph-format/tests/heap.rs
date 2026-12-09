@@ -400,8 +400,7 @@ fn every_sizing_rule_covers_the_heap_it_sizes() {
 fn a_column_of_one_row_batches_is_read_within_its_reservations() {
     counted(|| {
         let bytes = file(&graph(5, 600, 2, 1), true, 1);
-        let (report, phases) =
-            beyond_ledger(|memory| verify(&bytes, Depth::Deep, memory).unwrap());
+        let (report, phases) = beyond_ledger(|memory| verify(&bytes, Depth::Deep, memory).unwrap());
         assert!(report.problems.is_empty(), "{report:?}");
         within("verify --deep", &phases, UNRESERVED);
     });
@@ -580,4 +579,3 @@ fn the_statistics_add_at_most_their_reservation() {
         }
     });
 }
-

@@ -207,7 +207,9 @@ impl ColumnLayout {
         put(&[code, u8::from(s.nullable), 0, 0]);
         put(&p1.to_le_bytes());
         put(&p2.to_le_bytes());
-        put(&u32::try_from(s.name.len()).unwrap_or(u32::MAX).to_le_bytes());
+        put(&u32::try_from(s.name.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes());
         put(&values.to_le_bytes());
         put(&bytes.to_le_bytes());
         put(s.name.as_bytes());

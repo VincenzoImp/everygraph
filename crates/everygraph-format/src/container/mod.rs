@@ -78,7 +78,9 @@ pub(crate) use stored::verify_results;
 pub use stored::{Descriptor, Domain, FACTS, ResultColumn, ResultColumns, Role};
 pub use write::{SectionWriter, Writer, compact};
 
-/// Sections, the TOC and the header blocks start at multiples of this.
+/// Sections, the TOC and the header blocks start at multiples of this. A constant of the
+/// format, not the system's page size (16 KiB on macOS arm64): a file is the same on
+/// every host.
 pub const BLOCK: u64 = 4096;
 /// The two header blocks: sections start at or after this offset.
 pub const HEADER_BYTES: u64 = 2 * BLOCK;
