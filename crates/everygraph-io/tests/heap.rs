@@ -184,21 +184,24 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
     drop(call);
 
     // A table's batch reserves a bound of its copy as Arrow columns and of their
-    // encoding before it makes them, and a Parquet writer's row groups and their
-    // metadata stay reserved between batches: in every format, a write holds no heap
-    // beyond the ledger, at row counts on both sides of a power of two, with short and
-    // URL-like text; and over thousands of batches the heap beyond the ledger is flat.
+    // encoding before it makes them, and a Parquet writer's row groups' metadata stays
+    // reserved: in every format, a write holds no heap beyond the ledger, at row counts
+    // on both sides of a power of two, with short, URL-long and 4,000-byte text, values
+    // repeated and then new; and over thousands of row groups the heap beyond the
+    // ledger is flat.
     let memory = Memory::from(Arc::clone(&root));
-    for (rows, url) in [
-        (16_385, false),
-        (20_001, false),
-        (38_884, true),
-        (40_000, false),
+    for (rows, long) in [
+        (16_385, 8),
+        (20_001, 8),
+        (38_884, 40),
+        (40_000, 8),
+        (1 << 17, 8),
     ] {
-        table_batches_are_reserved(&memory, rows, 2, url);
+        table_batches_are_reserved(&memory, rows, 2, long, 0);
     }
-    table_batches_are_reserved(&memory, 1 << 17, 2, false);
-    table_batches_are_reserved(&memory, 997, 3000, true);
+    table_batches_are_reserved(&memory, 2000, 3, 4000, 0);
+    table_batches_are_reserved(&memory, 1 << 14, 32, 8, 16);
+    table_batches_are_reserved(&memory, 997, 3000, 40, 0);
     export_batches_are_reserved(&memory);
 
     // Freed large blocks go back to the system, also once a large block was freed:
@@ -218,11 +221,18 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
     }
 }
 
-/// Writes `batches` batches of `rows` rows of every type of column, each batch of
-/// values not seen before, with 8-character or URL-like text, in every format (in
-/// Parquet alone past two batches); checks that no write holds heap beyond the ledger,
-/// and that between batches what is beyond it does not grow, within [`slack`].
-fn table_batches_are_reserved(memory: &Memory, rows: u32, batches: u32, url: bool) {
+/// Writes `batches` batches of `rows` rows of every type of column, nullable or not,
+/// with text of `long` bytes: in the first `repeated` batches two values alternate, in
+/// the others each value is new. In every format up to 4 batches, in Parquet alone past
+/// that. Checks that no write holds heap beyond the ledger, and that between batches what
+/// is beyond it does not grow, within [`slack`].
+fn table_batches_are_reserved(
+    memory: &Memory,
+    rows: u32,
+    batches: u32,
+    long: usize,
+    repeated: u32,
+) {
     let columns = [
         ("t", Type::Text(true)),
         ("i", Type::I64(true)),
@@ -233,7 +243,7 @@ fn table_batches_are_reserved(memory: &Memory, rows: u32, batches: u32, url: boo
         ("y", Type::F32),
     ];
     let formats: &[Format] = match batches {
-        ..=2 => &[Format::Parquet, Format::Arrow, Format::Csv],
+        ..=4 => &[Format::Parquet, Format::Arrow, Format::Csv],
         _ => &[Format::Parquet],
     };
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
@@ -243,14 +253,9 @@ fn table_batches_are_reserved(memory: &Memory, rows: u32, batches: u32, url: boo
         let mut table = TableWriter::create(file, format, &columns, memory).unwrap();
         let mut first = None;
         for b in 0..batches {
-            let value = |i: u32| b * rows + i;
+            let value = |i: u32| if b < repeated { i % 2 } else { b * rows + i };
             let text: Vec<Option<String>> = (0..rows)
-                .map(|i| {
-                    (i % 7 != 0).then(|| match url {
-                        true => format!("https://example.org/users/{}", value(i)),
-                        false => format!("{:08}", value(i)),
-                    })
-                })
+                .map(|i| (i % 7 != 0).then(|| format!("{:0>long$}", value(i))))
                 .collect();
             let signed: Vec<Option<i64>> = (0..rows)
                 .map(|i| (i % 3 != 0).then_some(-i64::from(value(i))))
@@ -282,7 +287,8 @@ fn table_batches_are_reserved(memory: &Memory, rows: u32, batches: u32, url: boo
             drop(measure);
             assert!(
                 peak <= before + slack(1),
-                "{format:?}, batch {b} of {rows} rows: {peak} beyond the ledger, {before} before"
+                "{format:?}, batch {b} of {rows} rows of {long} bytes: {peak} beyond the \
+                 ledger, {before} before"
             );
         }
         table.finish().unwrap();

@@ -1178,7 +1178,7 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
         let _dictionary = file.graph().dictionary(&memory).unwrap();
         (indexes, budget.used())
     };
-    // What the rows hold while they are printed (`table::printing_bytes`): a batch of
+    // What the rows hold while they are printed (`table::rows_bytes`): a batch of
     // 16,384 rows of 256 bytes, and the order of every row that `--top` ranks; written
     // to a file, also what its writer holds: a CSV file's buffer, and for Parquet more
     // (`Format::bound`).
@@ -1340,6 +1340,57 @@ fn the_smallest_budget_holds_the_open_graph_and_the_printed_rows() {
         after_the_run >= 3,
         "{after_the_run} calls whose peak is after the run"
     );
+
+    // Identifiers of 4,000 bytes, far past the 256 bytes of a row: the plan counts the
+    // longest identifier's text in each row of a batch and in the file's writer, so
+    // their rows, written to a Parquet file, fit the smallest budget the plan names, and
+    // the process allocates no more beside its ledger, computed and served.
+    let n = 1000;
+    let text: String = (0..n)
+        .map(|i| format!("n{i:0>3999} n{:0>3999}\n", (i * 7 + 1) % n))
+        .collect();
+    std::fs::write(dir.join("long.txt"), text).unwrap();
+    let out = run(&dir, &["ingest", "long.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    for computed in [true, false] {
+        let at = |budget: &str| {
+            let call = [
+                "run",
+                "pagerank",
+                "long.eg",
+                "--no-weight",
+                "--memory",
+                budget,
+            ];
+            run(
+                &dir,
+                &[
+                    &call[..],
+                    &["--out", "long.parquet", "--overwrite", "--json"],
+                ]
+                .concat(),
+            )
+        };
+        let refused = document(&at("17MB"));
+        let smallest = refused["smallest_budget_bytes"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("computed: {computed}: {refused}"));
+        let out = at(&smallest.to_string());
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "computed: {computed}: {}",
+            stderr(&out)
+        );
+        let done = document(&out);
+        assert_eq!(done["cached"], !computed, "{done}");
+        if computed {
+            let run = &done["meta"]["run"];
+            let untracked = run["untracked_peak_bytes"].as_u64().unwrap();
+            let slack = slack(run["threads"].as_u64().unwrap());
+            assert!(untracked <= slack, "{untracked} bytes beyond the ledger");
+        }
+    }
 }
 
 /// A second writer on a graph file is refused, and nothing waits (`design/DECISIONS.md`,

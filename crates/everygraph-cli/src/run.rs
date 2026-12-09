@@ -276,10 +276,14 @@ fn planned<T>(
     } else {
         shown_rows(args, rows)
     };
-    let writing = args.common.out.as_deref().map_or(0, |out| {
-        table::writing_bytes(out, &nodes, &op, (rows, file.graph().directed()))
-    });
-    let printing = table::printing_bytes(batch, rows, args.top.is_some()) + writing;
+    let printing = table::rows_bytes(
+        &nodes,
+        &op,
+        (rows, file.graph().directed()),
+        (batch, args.top.is_some()),
+        args.common.out.as_deref(),
+    )
+    .map_err(|e| failure::corrupt(&args.graph, &e))?;
     let session = run::Session::new();
     let clock = CallClock::start();
     let parts = DataParts::of(&file, None, &op, &memory)

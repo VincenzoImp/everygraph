@@ -305,8 +305,7 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     assert_eq!(unclean(&dir.join("graph")), 0, "and holds no dirty page");
 
     // A table counts its bytes as it writes them, in every format, and is synced when it
-    // ends: the count rises past the sink's buffer and falls to nothing. A Parquet row
-    // group is held in memory until it is written out, here at the end. The table's
+    // ends: the count rises past the sink's buffer and falls to nothing. The table's
     // reservations take room: the test gives it 24 MiB more.
     held.shrink(24 * MIB);
     let values: Vec<Option<u64>> = (0..1 << 16).map(|i| Some(i << 20)).collect();
@@ -319,10 +318,7 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
             table.write(&[Values::U64(&values)]).expect("a batch");
             within(4 * room);
         }
-        assert!(
-            format == Format::Parquet || unsynced() > 0,
-            "{format:?}: the table's bytes are counted"
-        );
+        assert!(unsynced() > 0, "{format:?}: the table's bytes are counted");
         table.finish().expect("the table");
         assert_eq!(
             unsynced(),

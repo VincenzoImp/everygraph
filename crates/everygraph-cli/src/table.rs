@@ -8,6 +8,7 @@
 //! Rows are turned into text a batch at a time, under a reservation of the budget, so
 //! a table of any length is printed or written in the memory of one batch.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -30,10 +31,9 @@ use crate::render::{Style, WIDTH, count};
 
 /// Rows per batch.
 const BATCH: usize = 1 << 14;
-/// Bytes reserved per row of a batch: its identifiers and its text.
+/// Bytes reserved per row of a batch, beside the text of its identifiers: its values,
+/// and its text.
 const ROW_BYTES: u64 = 256;
-/// The same, as the bytes of a text identifier that a file's writer counts.
-const TEXT_BYTES: usize = 256;
 /// Rows shown on a terminal without `--top` (§ 5.3).
 pub(crate) const SHOWN: usize = 10;
 /// The sign bit, which the dictionary flips in a signed key (`KeyKind::Integers`).
@@ -86,6 +86,7 @@ impl Ids {
 pub(crate) struct Nodes<'a, S> {
     dictionary: Dictionary<'a, S>,
     kind: Kind,
+    longest: OnceCell<usize>,
 }
 
 impl<'a, S: ByteSource> Nodes<'a, S> {
@@ -95,7 +96,11 @@ impl<'a, S: ByteSource> Nodes<'a, S> {
             (KeyKind::Integers, _) => Kind::Unsigned,
             _ => Kind::Text,
         };
-        Self { dictionary, kind }
+        Self {
+            dictionary,
+            kind,
+            longest: OnceCell::new(),
+        }
     }
 
     pub(crate) fn dictionary(&self) -> &Dictionary<'a, S> {
@@ -109,6 +114,27 @@ impl<'a, S: ByteSource> Nodes<'a, S> {
             Kind::Signed => Type::I64(nullable),
             Kind::Text => Type::Text(nullable),
         }
+    }
+
+    /// The bytes the longest identifier takes as text, as [`ids`](Self::ids) holds it;
+    /// 0 for integers, held as numbers. Every key is read, once.
+    pub(crate) fn longest(&self) -> Result<usize, DictionaryError> {
+        if self.kind != Kind::Text {
+            return Ok(0);
+        }
+        if let Some(&longest) = self.longest.get() {
+            return Ok(longest);
+        }
+        let mut longest = 0;
+        for id in 0..self.dictionary.len() {
+            longest = longest.max(self.text(id)?.capacity());
+        }
+        Ok(*self.longest.get_or_init(|| longest))
+    }
+
+    /// The identifier of `id`, as text.
+    fn text(&self, id: u32) -> Result<String, DictionaryError> {
+        Ok(self.dictionary.key(NodeId::new(id))?.to_string())
     }
 
     /// The identifiers of `ids`.
@@ -139,11 +165,8 @@ impl<'a, S: ByteSource> Nodes<'a, S> {
                 .collect::<Result<_, DictionaryError>>()?,
             ),
             Kind::Text => Ids::Text(
-                ids.map(|id| {
-                    id.map(|id| Ok(self.dictionary.key(NodeId::new(id))?.to_string()))
-                        .transpose()
-                })
-                .collect::<Result<_, DictionaryError>>()?,
+                ids.map(|id| id.map(|id| self.text(id)).transpose())
+                    .collect::<Result<_, _>>()?,
             ),
         })
     }
@@ -233,6 +256,28 @@ impl Shown<'_> {
         names
     }
 
+    /// The budget of one batch of rows.
+    fn reserve<S: ByteSource>(
+        &self,
+        nodes: &Nodes<'_, S>,
+        memory: &Memory,
+        corrupt: &dyn Fn(DictionaryError) -> Failure,
+    ) -> Result<Reservation, Failure> {
+        let ids = 1 + self
+            .table
+            .columns()
+            .filter(|(_, c, _)| matches!(c, Column::Node(_)))
+            .count();
+        let text = ids * nodes.longest().map_err(corrupt)?;
+        memory
+            .reserve(
+                "a batch of rows",
+                MemoryKind::Anonymous,
+                batch_bytes(self.rows.len(), text),
+            )
+            .map_err(|e| failure::memory("Printing the rows", self.limits, &e).on_existing_file())
+    }
+
     /// Calls `f` on the rows, a batch at a time, under a reservation of `memory`.
     fn batches<S: ByteSource>(
         &self,
@@ -241,7 +286,7 @@ impl Shown<'_> {
         f: impl FnMut(&Batch) -> Result<(), Failure>,
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = reserve(memory, self.rows.len(), self.limits)?;
+        let _held = self.reserve(nodes, memory, corrupt)?;
         self.each_batch(nodes, f, corrupt)
     }
 
@@ -330,7 +375,7 @@ impl Shown<'_> {
         (head, out): (&str, &mut impl Write),
         corrupt: &dyn Fn(DictionaryError) -> Failure,
     ) -> Result<(), Failure> {
-        let _held = reserve(memory, self.rows.len(), self.limits)?;
+        let _held = self.reserve(nodes, memory, corrupt)?;
         let mut closed = false;
         let mut send = |out: &mut dyn Write, write: &dyn Fn(&mut dyn Write) -> io::Result<()>| {
             if closed {
@@ -492,16 +537,11 @@ impl Shown<'_> {
     }
 }
 
-/// The budget of one batch of rows.
-fn reserve(memory: &Memory, rows: usize, limits: Limits) -> Result<Reservation, Failure> {
-    memory
-        .reserve("a batch of rows", MemoryKind::Anonymous, batch_bytes(rows))
-        .map_err(|e| failure::memory("Printing the rows", limits, &e).on_existing_file())
-}
-
-/// Bytes a batch of `rows` rows at most holds.
-fn batch_bytes(rows: usize) -> u64 {
-    rows.min(BATCH) as u64 * ROW_BYTES
+/// Bytes a batch of `rows` rows at most holds, whose identifiers take `text` bytes of
+/// text a row: [`ROW_BYTES`] a row, and the identifiers' text twice, as identifiers and
+/// as the text printed.
+fn batch_bytes(rows: usize, text: usize) -> u64 {
+    rows.min(BATCH) as u64 * (ROW_BYTES + 2 * text as u64)
 }
 
 /// The file type of a result column `spec`; `None` for one a file cannot take yet.
@@ -517,39 +557,44 @@ fn file_type<S: ByteSource>(spec: &ColumnSpec, nodes: &Nodes<'_, S>) -> Option<T
     }
 }
 
-/// A bound of what the writer of `path` holds while it writes the result of `call` on
-/// a graph of `rows` nodes, `directed` or not (`write_result`): its columns as the call
-/// declares them, a batch of [`BATCH`] rows, and a text identifier of at most
-/// [`TEXT_BYTES`], as a batch of printed rows counts it. 0 for a name of no format,
-/// which is refused before the plan.
-pub(crate) fn writing_bytes<S: ByteSource>(
-    path: &Path,
+/// Bytes the rows of the result of `call` on a graph of `rows` nodes, `directed` or not,
+/// hold while `shown` of them are printed or written to `out`: a batch of those, with
+/// its identifiers' text; for `out`, a bound of its file's writer (`write_result`), as
+/// the call declares its columns; and with `ranked` the order of every row that
+/// `Table::top` sorts. A name of no format is refused before the plan.
+///
+/// # Errors
+///
+/// The keys of the identifiers could not be read.
+pub(crate) fn rows_bytes<S: ByteSource>(
     nodes: &Nodes<'_, S>,
     call: &Call,
     (rows, directed): (usize, bool),
-) -> u64 {
-    let Some(format) = Format::of(path) else {
-        return 0;
-    };
-    [false, true]
+    (shown, ranked): (usize, bool),
+    out: Option<&Path>,
+) -> Result<u64, DictionaryError> {
+    let longest = nodes.longest()?;
+    let batch = [false, true]
         .into_iter()
         .map(|in_lists| {
             let schema = call.result(Shape { directed, in_lists });
             let columns: Vec<Type> = std::iter::once(nodes.file_type(false))
                 .chain(schema.columns.iter().filter_map(|c| file_type(c, nodes)))
                 .collect();
-            format.bound(&columns, rows as u64, BATCH, TEXT_BYTES)
+            let ids = 1 + schema
+                .columns
+                .iter()
+                .filter(|c| c.ty == ResultColumnType::Node)
+                .count();
+            let writer = out.and_then(Format::of).map_or(0, |format| {
+                format.bound(&columns, rows as u64, BATCH, longest)
+            });
+            batch_bytes(shown, ids * longest) + writer
         })
         .max()
-        .unwrap_or(0)
-}
-
-/// Bytes the rows of a result of `rows` rows hold while `shown` of them are printed or
-/// written: a batch of those, and with `ranked` the order of every row that
-/// `Table::top` sorts.
-pub(crate) fn printing_bytes(shown: usize, rows: usize, ranked: bool) -> u64 {
+        .unwrap_or(0);
     let order = if ranked { rows as u64 * 8 } else { 0 };
-    batch_bytes(shown) + order
+    Ok(batch + order)
 }
 
 /// The decimals of a floating-point column among `ids`: three significant digits of

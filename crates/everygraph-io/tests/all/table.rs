@@ -3,7 +3,8 @@
 //! Result tables in every format: every column type, nulls, values that are not
 //! finite, text to escape, and rows spread over batches. Parquet and Arrow files are
 //! read back with arrow-rs; a failed write reaches the caller as the file's own error;
-//! a batch the budget has no room for is refused before any of it is written.
+//! a batch the budget has no room for is refused before any of it is written; what a
+//! table reserves stays within the bound a plan counts.
 
 #![forbid(unsafe_code)]
 
@@ -251,5 +252,49 @@ fn a_batch_the_budget_cannot_hold_is_refused_before_it_is_written() {
             4
         };
         assert_eq!(rows, expected, "{format:?}");
+    }
+}
+
+/// What the ledger holds at its peak while a table is written, its file's buffer, a
+/// batch and what is kept of each batch until the end, is within [`Format::bound`],
+/// which a plan counts: 70 batches of 1,000 rows and one of 17, of every type of column,
+/// text of 300 bytes, in every format.
+#[test]
+fn a_table_holds_no_more_than_its_bound() {
+    let (batch, longest) = (1000_u32, 300);
+    let rows = 70 * batch + 17;
+    let types: Vec<Type> = COLUMNS.iter().map(|&(_, ty)| ty).collect();
+    for format in [Format::Parquet, Format::Arrow, Format::Csv, Format::Json] {
+        let path = scratch(&format!("bound-{format:?}")).join("t");
+        let budget = Arc::new(Budget::new(u64::MAX));
+        let memory = Memory::from(Arc::clone(&budget));
+        let file = File::create(&path).unwrap();
+        let mut table = TableWriter::create(file, format, &COLUMNS, &memory).unwrap();
+        for start in (0..rows).step_by(batch as usize) {
+            let range = start..rows.min(start + batch);
+            let text: Vec<Option<String>> = range
+                .clone()
+                .map(|i| Some(format!("{i:0>longest$}")))
+                .collect();
+            let signed: Vec<Option<i64>> = range.clone().map(|i| Some(i64::from(i))).collect();
+            let unsigned: Vec<Option<u64>> = range.clone().map(|i| Some(u64::from(i))).collect();
+            let ids: Vec<u32> = range.clone().collect();
+            let reals: Vec<f64> = range.clone().map(f64::from).collect();
+            let small: Vec<f32> = range.map(|i| i as f32).collect();
+            table
+                .write(&[
+                    Values::Text(&text),
+                    Values::I64(&signed),
+                    Values::U64(&unsigned),
+                    Values::U32(&ids, None),
+                    Values::F64(&reals),
+                    Values::F32(&small),
+                ])
+                .unwrap();
+        }
+        table.finish().unwrap();
+        let bound = format.bound(&types, u64::from(rows), batch as usize, longest);
+        let peak = budget.peak();
+        assert!(peak <= bound, "{format:?}: {peak} held, bound {bound}");
     }
 }
