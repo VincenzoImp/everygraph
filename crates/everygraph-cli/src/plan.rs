@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::failure::{self, Failure};
 use crate::ingest::Args;
-use crate::machine::{Machine, UNKNOWN_FREE_BUDGET};
+use crate::machine::Machine;
 use crate::render::{Style, WIDTH};
 
 /// The plan of one ingest.
@@ -55,16 +55,8 @@ impl IngestPlan {
         let asked = args.common.memory.as_ref();
         let threads = args.common.threads.unwrap_or(machine.cores).get();
         crate::machine::within(asked, machine.memory.as_ref(), threads)?;
-        let memory = match (asked, machine.memory) {
-            (Some(given), _) => Some((given.bytes, given.origin)),
-            // Where the system reports no memory figure, the least of a build is not a
-            // budget it is known to work in before its cut: the command line keeps its
-            // own default there.
-            (None, None) => Some((UNKNOWN_FREE_BUDGET, Origin::Default)),
-            (None, Some(_)) => None,
-        };
         let request = Request {
-            memory,
+            memory: asked.map(|given| (given.bytes, given.origin)),
             threads: args.common.threads.map(|t| (t, Origin::Argument)),
             ..Request::default()
         };
@@ -185,11 +177,11 @@ pub(crate) fn dry_run_end(fits: bool, run_it: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// Where the system reports no memory figure, `ingest` takes the command line's own
-    /// default, as `info`, `export` and `verify` do: the least of its plan is not a budget
-    /// it is known to work in. With a figure, the default is the machine's.
+    /// `ingest` takes the engine's default (P-11): where the system reports no memory
+    /// figure, the least the build needs on its threads, which its cut then decides; with
+    /// a figure, the machine's default.
     #[test]
-    fn with_no_memory_figure_ingest_takes_the_command_lines_default() {
+    fn ingest_takes_the_engines_default_budget() {
         use std::ffi::OsString;
         use std::path::Path;
 
@@ -199,7 +191,6 @@ mod tests {
 
         use super::IngestPlan;
         use crate::args::{Command, parse};
-        use crate::machine::UNKNOWN_FREE_BUDGET;
 
         let text: Vec<u8> = (0..3_000_u64)
             .flat_map(|i| format!("{i} {}\n", i + 1).into_bytes())
@@ -216,8 +207,8 @@ mod tests {
         };
         machine.memory = None;
         let unknown = plan(&machine);
-        assert_eq!(unknown.budget(), UNKNOWN_FREE_BUDGET);
         assert!(unknown.fits());
+        assert_eq!(unknown.budget(), unknown.build.peak_bytes());
         let memory = SystemMemory::new(64 << 30, 32 << 30, None, None);
         machine.memory = Some(memory);
         let known = plan(&machine);

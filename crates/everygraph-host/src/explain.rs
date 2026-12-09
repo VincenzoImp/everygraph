@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::render::Surface;
-use crate::text::{self, WIDTH, count, duration, figure, size, wrap, wrap_clauses};
+use crate::text::{self, WIDTH, count, duration, figure, note_indent, size, wrap, wrap_clauses};
 
 /// The columns of the stages block: a holder's count starts at the first, every figure
 /// ends at the second.
@@ -324,9 +324,10 @@ impl Doc<'_> {
         for w in ways {
             let note = w["note"].as_str().unwrap_or_default();
             let way = format!("    {:<29} ", w["python"].as_str().unwrap_or_default());
-            let indent = way.chars().count();
+            let indent = note_indent(way.chars().count(), 34, WIDTH);
             let line = wrap_clauses(&way, indent, note, WIDTH);
-            let _ = write!(out, "\n{}", line.trim_end());
+            let line: Vec<&str> = line.lines().map(str::trim_end).collect();
+            let _ = write!(out, "\n{}", line.join("\n"));
         }
     }
 

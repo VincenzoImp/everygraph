@@ -378,6 +378,31 @@ fn a_long_way_forward_breaks_at_a_clause_under_its_note() {
                                       by the input
 "
     );
+    // A long call: its note goes on from the middle of the line, not one word a line,
+    // and starts the next line when the call leaves it no room.
+    let read = message::Message::new("InsufficientBudget", "Not enough memory for this step.")
+        .ways(vec![
+            Way::new(
+                "--memory 2.5GB --threads 1",
+                "eg.read(\"transfers.csv\", out=\"t.eg\", memory=\"2.5GB\", threads=1)",
+                "the smallest budget that works for this graph (1 thread)",
+            ),
+            Way::new(
+                "--threads 1",
+                "eg.read(\"transfers-2024-full.csv\", out=\"transfers-2024-full.eg\", threads=1)",
+                "the least it needs on 1 thread is 1.2 GB",
+            ),
+        ]);
+    assert_eq!(
+        ways(&plain(&read, Surface::Python, 80)),
+        "  Ways forward:
+    eg.read(\"transfers.csv\", out=\"t.eg\", memory=\"2.5GB\", threads=1)  the
+                                        smallest budget that works for this
+                                        graph (1 thread)
+    eg.read(\"transfers-2024-full.csv\", out=\"transfers-2024-full.eg\", threads=1)
+                                        the least it needs on 1 thread is 1.2 GB
+"
+    );
     assert_eq!(
         ways(&plain(&message, Surface::Command, 60)),
         "  Ways forward:
@@ -517,7 +542,7 @@ Nothing was changed.
   budget is 0 B: the 17 MB free now is less than the process's reserve.
 
   Ways forward:
-    a machine with at least 100 MB of memory
+    a machine with at least 19 MB of memory
 
 Nothing was changed.
 "
@@ -542,7 +567,7 @@ Nothing was changed.
         Surface::Command,
         80,
     );
-    assert!(text.contains("--memory 100MB "), "{text}");
+    assert!(text.contains("--memory 19MB "), "{text}");
 }
 
 /// A command that does not plan (`info`, `export`, `verify`) and whose budget cannot hold
@@ -589,7 +614,7 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
             None,
             "Everygraph needs 18.9 MB for the process's reserve on 1 thread. The default \
              budget is 0 B: the 17 MB free now is less than the process's reserve.",
-            &[("a machine with at least 100 MB of memory", "", None)],
+            &[("a machine with at least 19 MB of memory", "", None)],
         ),
         (
             1,
@@ -629,7 +654,7 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
                     "the least it needs on 1 thread is 18.9 MB",
                     Some(one),
                 ),
-                ("--memory 100MB", at_least, Some(all)),
+                ("--memory 51MB", at_least, Some(all)),
             ],
         ),
         (
@@ -638,7 +663,7 @@ fn a_command_below_its_reserve_says_the_reserve_of_its_threads() {
             None,
             "Everygraph needs 50.3 MB for the process's reserve on 16 threads. The default \
              budget is 0 B: the 18 MB free now is less than the process's reserve.",
-            &[("a machine with at least 100 MB of memory", "", None)],
+            &[("a machine with at least 19 MB of memory", "", None)],
         ),
     ];
     for (threads, limit, given, why, ways) in cases {
@@ -684,10 +709,10 @@ Nothing was changed.
 
 /// No way forward offers a budget above the machine, which would be a usage error
 /// (P-16): on machines from 1 MB to 1 GB, a step that the budget cannot hold and a budget
-/// above the machine each offer `--memory` only within the machine. A machine with less
-/// than 100 MB is offered a budget it has, at least the reserve of the process and one
-/// thread, and is told the machine the budget needs only when it has less than that. A
-/// container of 19 MiB is offered `--memory 19MB`, not `--memory 100MB`.
+/// above the machine each offer `--memory` only within the machine. A machine is offered
+/// the bound rounded up to two significant digits (P-14), at least the reserve of the
+/// process and one thread, and is told the machine the budget needs only when it has less
+/// than that. A container of 19 MiB is offered `--memory 19MB`.
 ///
 /// And the way `what is free now` is never false: its budget is what is free, rounded
 /// down to the nearest budget that can be typed, never more than is free; with less free
@@ -727,7 +752,7 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
             match offered(&text) {
                 Some((budget, note)) => {
                     assert!(
-                        budget <= machine && budget >= small_here,
+                        budget <= machine && budget == small_here,
                         "{machine}: {text}"
                     );
                     assert_eq!(note, "at least this; the whole run may need more");
@@ -773,13 +798,13 @@ fn no_way_forward_offers_a_budget_above_the_machine() {
     }
     assert!(ways[0] > 0 && ways[1] > 0, "{ways:?}");
     assert!(free_now[0] > 0 && free_now[1] > 0, "{free_now:?}");
-    // A container of 8 GiB with 8.1 GB free: 9 GB, the figure rounded up, is more than
-    // the container has.
+    // A container of 8 GiB with 8.1 GB free: what is free, rounded down, never up to
+    // 8.6 GB, more than the container has.
     let gib = 1_u64 << 30;
     let above = message::budget_above_machine("--memory 80GB", 80 * gib, 8 * gib, 8_100_000_000, 0);
     let text = plain(&above, Surface::Command, 80);
     assert!(
-        text.contains("\n    --memory 8GB            what is free now\n"),
+        text.contains("\n    --memory 8.1GB          what is free now\n"),
         "{text}"
     );
     // A container of 19 MiB with 18 MiB free: 19 MB is not free.
@@ -1020,18 +1045,18 @@ fn the_words_of_a_refusal_come_from_its_cause() {
                 "the budget for all 16 threads",
             ],
             [
-                "--memory 1.5GB",
-                "eg.read(\"e.txt\", memory=\"1.5GB\")",
+                "--memory 1.3GB",
+                "eg.read(\"e.txt\", memory=\"1.3GB\")",
                 "the least it needs; the rest need more, by the graph",
             ],
             [
-                "--memory 6GB",
-                "eg.read(\"e.txt\", memory=\"6GB\")",
+                "--memory 5.6GB",
+                "eg.read(\"e.txt\", memory=\"5.6GB\")",
                 "the least it needs (16 threads); the per-node state needs more, by the input",
             ],
             [
-                "--memory 200MB",
-                "eg.read(\"e.txt\", memory=\"200MB\")",
+                "--memory 110MB",
+                "eg.read(\"e.txt\", memory=\"110MB\")",
                 "what is free now"
             ],
         ]
@@ -1095,13 +1120,14 @@ fn the_words_of_a_refusal_come_from_its_cause() {
         (&json!("leave out --strong"), &json!("g.components()"))
     );
     // P-15: when no budget on this machine is enough, the sentence says so, as the
-    // contract's refusal of 2.6 B nodes (§ 3.5) on a machine of 8.0 GB.
+    // contract's refusal of 2.6 B nodes (§ 3.5), naming the machine's memory as the
+    // machine reports it, with two significant digits (§ 2.6): 61 GB, not 61.0 GB.
     let beyond = json!({
         "schema": 1, "error": "InsufficientBudget", "step": "pagerank",
-        "needs_bytes": 83_700_000_000_u64, "budget_bytes": 4_000_000_000_u64,
+        "needs_bytes": 83_700_000_000_u64, "budget_bytes": 8_000_000_000_u64,
         "smallest_budget_bytes": 83_700_000_000_u64,
         "arithmetic": {"count": 2_600_000_000_u64, "unit": "nodes", "bytes_each": 32},
-        "machine_memory_bytes": 8_000_000_000_u64,
+        "machine_memory_bytes": 61_000_000_000_u64,
         "cause": {"code": "budget", "threads": 16,
                   "parts": {"state_bytes": 83_200_000_000_u64, "with": null},
                   "on_disk": true, "beyond_machine": true, "ways": []},
@@ -1112,8 +1138,33 @@ fn the_words_of_a_refusal_come_from_its_cause() {
         doc["why"],
         "pagerank needs 83.7 GB on 16 threads: 83.2 GB for per-node state (2,600,000,000 \
          nodes × 32 bytes), and 500 MB for buffers and the graph's indexes. The budget is \
-         4.0 GB, and this machine has 8.0 GB of memory in all, so no budget on it is \
+         8.0 GB, and this machine has 61 GB of memory in all, so no budget on it is \
          enough. The edges stay on disk either way."
+    );
+    let refused = message::Refused {
+        document: &doc,
+        held_elsewhere: None,
+        operation: "pagerank",
+        graph: "web.eg",
+    };
+    let python = message::refused(Surface::Python, &refused);
+    assert_eq!(
+        python.why,
+        [
+            "This machine has 61 GB of memory in all, so no budget on it is enough. The edges \
+          stay on disk either way."
+        ]
+    );
+    let above = json!({
+        "schema": 1, "error": "UsageError", "step": "pagerank",
+        "machine_memory_bytes": 61_000_000_000_u64,
+        "cause": {"code": "above_machine", "asked_bytes": 80_000_000_000_u64, "ways": []},
+        "changed": false,
+    });
+    let doc = message::refusal(&above, message::PythonCall::Call(&pagerank));
+    assert_eq!(
+        doc["why"],
+        "The budget asks for 80.0 GB; this machine has 61 GB of memory in all."
     );
     // P-13 names the parts of what it needs and the rest; parts that are all of it leave
     // no rest, and one part alone is not joined: a build's stage of two holders and its

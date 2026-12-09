@@ -1216,7 +1216,10 @@ mod tests {
             if note.starts_with("at least this") {
                 // What is free does not hold the open graph: the least any budget holds.
                 assert!(opens.is_none(), "{free} free after {opens:?}: {refused}");
-                assert_eq!(typed, "--memory 100MB", "{free} free: {refused}");
+                let bound = refused["ways_forward"][0]["needs_bytes"].as_u64().unwrap();
+                let floor = bound.max(everygraph_core::reserve(1, 0, 0));
+                let near = format!("--memory {}", everygraph_host::text::typed(floor));
+                assert_eq!(typed, near, "{free} free: {refused}");
                 least += 1;
             } else {
                 assert!(default < smallest, "{free} free: {refused}");
@@ -1254,8 +1257,8 @@ mod tests {
             "{opens}"
         );
 
-        // A budget that is typed and does not open the graph: its way forward is a
-        // budget this machine has, not the 100 MB of a larger one.
+        // A budget that is typed and does not open the graph: its way forward is the
+        // least that opens it, near its figure, on every machine that has it.
         let tight = machine(40 << 20, 38 << 20);
         let unopened = call(&["--memory", "16800000"], &tight).unwrap_err();
         assert_eq!(
@@ -1266,7 +1269,7 @@ mod tests {
             )
         );
         let unopened = call(&["--memory", "16800000"], &idle).unwrap_err();
-        assert_eq!(way(&unopened).0, "--memory 100MB", "{unopened}");
+        assert_eq!(way(&unopened).0, "--memory 19MB", "{unopened}");
         // A container that has less than the smallest budget: the machine it needs.
         let small = machine(PROCESS_RESERVE + (2 << 20), PROCESS_RESERVE + (1 << 20));
         let refused = call(&[], &small).unwrap_err();

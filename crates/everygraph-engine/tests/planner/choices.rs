@@ -415,7 +415,7 @@ fn a_budget_above_the_machine_is_a_usage_error_and_above_free_memory_is_honoured
     let mut m = machine();
     m.memory = Some(SystemMemory::new(
         64_000_000_000,
-        16_000_000_000,
+        16_300_000_000,
         None,
         None,
     ));
@@ -428,6 +428,9 @@ fn a_budget_above_the_machine_is_a_usage_error_and_above_free_memory_is_honoured
     )
     .unwrap_err();
     assert_eq!(refused.error, "UsageError");
+    // What is free now, as a budget that can be typed and is never more than is free.
+    assert_eq!(refused.ways_forward[0].note, WayNote::Free);
+    assert_eq!(refused.ways_forward[0].needs_bytes, Some(16_000_000_000));
     check_schema("error:1", &json(&refused.to_json()));
     let plan = planner::plan(
         &op,
@@ -447,7 +450,7 @@ fn a_budget_above_the_machine_is_a_usage_error_and_above_free_memory_is_honoured
     assert_eq!(default.threads(), plan.threads());
     assert_eq!(
         default.budget(),
-        16_000_000_000 - reserve(plan.threads().get(), 0, 0)
+        16_300_000_000 - reserve(plan.threads().get(), 0, 0)
     );
     assert_eq!(
         json(&default.to_json())["budget"]["memory_from"],
@@ -559,24 +562,38 @@ fn a_refusal_offers_only_what_works() {
 
 #[test]
 fn smallest_budgets_are_rounded_up_to_a_value_that_can_be_typed() {
-    assert_eq!(planner::rounded(5_598_053_768), 6_000_000_000);
-    assert_eq!(planner::rounded(1_200_000_001), 1_500_000_000);
-    assert_eq!(planner::rounded(100_000_001), 200_000_000);
-    // Below 100 MB, two significant digits.
+    // Two significant digits at every size: at most a tenth above the bytes.
+    assert_eq!(planner::rounded(5_598_053_768), 5_600_000_000);
+    assert_eq!(planner::rounded(1_200_000_001), 1_300_000_000);
+    assert_eq!(planner::rounded(100_700_000), 110_000_000);
     assert_eq!(planner::rounded(2_860_001), 2_900_000);
     assert_eq!(planner::rounded(64), 64);
     assert_eq!(planner::rounded(1_501), 1_600);
     assert_eq!(planner::rounded(99_000_001), 100_000_000);
-    // From 4 GB, whole gigabytes.
-    assert_eq!(planner::rounded(4_200_000_001), 5_000_000_000);
-    assert_eq!(planner::rounded(3_999_999_999), 4_000_000_000);
+    assert_eq!(planner::rounded(4_200_000_001), 4_300_000_000);
+    assert_eq!(planner::rounded(10_080_079_760), 11_000_000_000);
+    assert_eq!(planner::rounded(83_700_000_000), 84_000_000_000);
+    for bytes in [
+        1,
+        9,
+        10,
+        99,
+        101,
+        1_501,
+        99_999_999,
+        100_000_001,
+        4_000_000_001,
+    ] {
+        let up = planner::rounded(bytes);
+        assert!(up >= bytes && (up - bytes) * 10 <= bytes, "{bytes} to {up}");
+    }
     // What is there is rounded down to the same values, and never up.
     for (bytes, down) in [
-        (8_100_000_000, 8_000_000_000),
-        (3_999_999_999, 3_500_000_000),
-        (1_200_000_001, 1_000_000_000),
-        (999_999_999, 900_000_000),
-        (115_713_561, 100_000_000),
+        (8_100_000_000, 8_100_000_000),
+        (3_999_999_999, 3_900_000_000),
+        (1_200_000_001, 1_200_000_000),
+        (999_999_999, 990_000_000),
+        (115_713_561, 110_000_000),
         (99_999_999, 99_000_000),
         (18_874_368, 18_000_000),
         (1_501, 1_500),

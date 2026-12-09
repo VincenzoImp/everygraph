@@ -464,6 +464,14 @@ pub(crate) fn wrap_clauses(first: &str, indent: usize, text: &str, width: usize)
     }
 }
 
+/// Where the lines of a way's note that starts at column `start` go on: under itself,
+/// unless a long call starts it past both the note column of its surface, `column`, and
+/// the middle of the line; then from the further of the two, so that the note has room
+/// for words, not one word a line.
+pub(crate) fn note_indent(start: usize, column: usize, width: usize) -> usize {
+    start.min(column.max(width / 2))
+}
+
 /// The words of `text`, a figure with its unit as one word.
 fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
@@ -480,14 +488,16 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// `parts` joined by spaces in lines of at most `width` columns, as [`wrap`] says; a
-/// part longer than a line has a line of its own.
+/// part longer than a line has a line of its own. Where `first` is longer than `indent`
+/// and leaves no room for the first part, that part starts the next line.
 fn pack(first: &str, indent: usize, parts: &[String], width: usize) -> String {
     let mut out = first.to_owned();
     let mut column = first.chars().count();
     let mut on_line = false;
     for part in parts {
         let len = part.chars().count();
-        if on_line && column + 1 + len > width {
+        let after = column + usize::from(on_line) + len;
+        if (on_line || column > indent) && after > width {
             out.push('\n');
             out.push_str(&" ".repeat(indent));
             column = indent;

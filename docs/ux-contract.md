@@ -488,10 +488,9 @@ Rules for the lines:
     process's own memory says it in its sentence: `Everygraph needs 50.3 MB for the
     process's reserve on 16 threads. The default budget is 0 B: the 19 MB free now is
     less than the process's reserve.` (E11 of `design/preview/explain.md`). No way
-    forward offers a budget above the machine (P-16): on a machine with less than
-    100 MB, the least a way offers is the reserve of the process and one thread
-    (`--memory 19MB`), and below that the way is `a machine with at least 100 MB of
-    memory`. A command that takes no `--memory` (`info`, `verify`) is offered the
+    forward offers a budget above the machine (P-16): the least a way offers is the
+    reserve of the process and one thread (`--memory 19MB`), and on a machine with less
+    than that the way is `a machine with at least 19 MB of memory`. A command that takes no `--memory` (`info`, `verify`) is offered the
     variable: `EVERYGRAPH_MEMORY=19MB`. The refusal of `run` and `explain` at a default
     that does not hold the process, or the open graph beside it, names the smallest
     budget of the call in one step: the call is planned, not run, in a ledger of what is
@@ -825,17 +824,18 @@ its last line says that nothing happened to the user's files.
   its two largest holders with their counts; the budget; what stays on disk regardless;
   the smallest budget that would work; and every other way forward the engine knows.
 - **P-14** The smallest budget is the per-node state plus the fixed buffers of the plan,
-  rounded **up** to a value that can be typed: a multiple of 1 GB from 4 GB, of 0.5 GB
-  from 1 GB, of 100 MB from 100 MB, and below 100 MB two significant digits (`2.9MB`).
-  The exact figure is in the machine-readable form. The smallest budget is the one of
+  rounded **up** to a value that can be typed: two significant digits at every size
+  (`2.9MB`, `110MB`, `6.6GB`, `84GB`), so it is at most a tenth above what the plan
+  needs. Every budget a way forward types follows this rule, also one that is only a
+  lower bound (`at least this; the whole run may need more`). The exact figure is in the machine-readable form. The smallest budget is the one of
   a single thread; when the budget for all the threads the call would take rounds to
   another value, and the machine has it, the refusal names both (`design/preview/cli.md`
   § 2):
 
 ```console
   Ways forward:
-    --memory 200MB           the smallest budget that works (1 thread)
-    --memory 300MB           the budget for all 16 threads
+    --memory 150MB           the smallest budget that works (1 thread)
+    --memory 240MB           the budget for all 16 threads
 ```
 - **P-15** A way forward is listed only if it would work: an option the operation does
   not have, or a lower-memory variant that does not exist for it, is not offered.
@@ -854,7 +854,7 @@ $ everygraph run communities com-orkut.eg --memory 6GB
   is 6.0 GB. The edges stay on disk either way.
 
   Ways forward:
-    --memory 7GB             the smallest budget that works (1 thread)
+    --memory 6.6GB           the smallest budget that works (1 thread)
     --memory 11GB            the budget for all 16 threads
 
 Nothing was changed.
@@ -863,18 +863,18 @@ Nothing was changed.
 The arithmetic, on com-orkut (3,072,441 nodes, 117,185,083 edges) and a machine of 16
 cores: the state grows with the edges (the quotient graphs) and the threads (one
 community table each), so the sentence names those two holders. On one thread the plan
-needs 6,559,385,449 bytes, rounded up to `7GB`; on 16 threads it needs 10,080,079,760
+needs 6,559,385,449 bytes, rounded up to `6.6GB`; on 16 threads it needs 10,080,079,760
 bytes, rounded up to `11GB` (P-14).
 
 When no budget on this machine is enough (an invented graph of 2.6 B nodes: 2.6 × 10⁹ ×
-32 bytes = 83.2 GB, plus 0.5 GB of buffers, rounds up to 84 GB, more than 61 GB):
+32 bytes = 83.2 GB, plus 500 MB of buffers, rounds up to 84 GB, more than 61 GB):
 
 ```console
 $ everygraph run pagerank web.eg
 ✗ Not enough memory for this step.
 
   pagerank needs 83.7 GB on 16 threads: 83.2 GB for per-node state
-  (2,600,000,000 nodes × 32 bytes), and 0.5 GB for buffers and the graph's
+  (2,600,000,000 nodes × 32 bytes), and 500 MB for buffers and the graph's
   indexes. The budget is 8.0 GB, and this machine has 61 GB of memory in all, so
   no budget on it is enough. The edges stay on disk either way.
 

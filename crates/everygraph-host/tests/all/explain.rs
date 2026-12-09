@@ -603,8 +603,8 @@ Plan for pagerank() on twitter-2010.eg
 
 /// § 4: a refusal before any work. Its sentence says what the plan needs on the threads
 /// it would take, so that a smaller smallest budget does not read as a contradiction. A
-/// refused plan shows no regime. When the one-thread budget and the budget for all the
-/// threads round to the same, it offers one. `PageRank`'s refusal reads alike.
+/// refused plan shows no regime. It offers the smallest budget on one thread and the
+/// budget for all the threads, which round apart. `PageRank`'s refusal reads alike.
 #[test]
 fn a_refusal_says_the_threads_of_what_it_needs() {
     let p = plan_of(&ranking(), &orkut(), Some(400 * MB), Some(100 * MB));
@@ -624,7 +624,8 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
     );
     assert!(
         python.ends_with(
-            "  Ways forward:\n    g.ranking(memory=\"#\")  the smallest budget that works"
+            "  Ways forward:\n    g.ranking(memory=\"#\")  the smallest budget that works (1 \
+             thread)\n    g.ranking(memory=\"#\")  the budget for all 16 threads"
         ),
         "{python}"
     );
@@ -650,12 +651,13 @@ fn a_refusal_says_the_threads_of_what_it_needs() {
         .into_iter()
         .map(|(command, note)| (shape(&command), note))
         .collect();
+    let way = |note: &str| ("--memory #MB".to_owned(), note.to_owned());
     assert_eq!(
         ways,
-        [(
-            "--memory #MB".to_owned(),
-            "the smallest budget that works".to_owned()
-        )]
+        [
+            way("the smallest budget that works (1 thread)"),
+            way("the budget for all 16 threads")
+        ]
     );
 }
 

@@ -222,8 +222,8 @@ smaller budget the planner takes fewer threads by itself.
    is 100 MB. The edges stay on disk either way.
  
    Ways forward:
-     --memory 200MB           the smallest budget that works (1 thread)
-     --memory 300MB           the budget for all 16 threads
+     --memory 150MB           the smallest budget that works (1 thread)
+     --memory 240MB           the budget for all 16 threads
  
  Nothing was changed.
 ```
@@ -240,8 +240,8 @@ The same in Python (`docs/ux-contract.md` § 6.1):
  The edges stay on disk either way.
  
    Ways forward:
-     g.pagerank(memory="200MB")    the smallest budget that works (1 thread)
-     g.pagerank(memory="300MB")    the budget for all 16 threads
+     g.pagerank(memory="150MB")    the smallest budget that works (1 thread)
+     g.pagerank(memory="240MB")    the budget for all 16 threads
  
  Nothing was changed.
 ```
@@ -256,14 +256,14 @@ calls in Python:
    …  the same steps, stages, why, reads and threads as above
  
    Ways forward:
-+    g.pagerank(memory="200MB")    the smallest budget that works (1 thread)
-+    g.pagerank(memory="300MB")    the budget for all 16 threads
++    g.pagerank(memory="150MB")    the smallest budget that works (1 thread)
++    g.pagerank(memory="240MB")    the budget for all 16 threads
 ```
 
 - The two lines are word for word `cli.md` § 2. Only one line is printed when both round
-  to the same budget (P-14): here 141 MB rounds to `200MB` and 238 MB to `300MB`.
+  to the same budget (P-14): here 141 MB rounds to `150MB` and 238 MB to `240MB`.
 - **NEW:** `needs 238 MB on 16 threads`. Without `on 16 threads`, `needs 238 MB` above
-  `the smallest budget that works` of 200 MB reads as a contradiction.
+  `the smallest budget that works` of 150 MB reads as a contradiction.
 - The error document keeps its keys: `smallest_budget_bytes` is the one-thread figure,
   and each way has its `needs_bytes`.
 
@@ -554,9 +554,8 @@ and its long lines are measured in the text. Every other line fits 80 columns. O
 
 ### 10.1 A budget from `EVERYGRAPH_MEMORY` or `eg.open(memory=)`
 
-Today these two origins (`environment` and `graph` in the document) print no label:
-`fits     peak 95.9 MB of 4.0 GB budget`. Only Python has them: the command line does
-not read `EVERYGRAPH_MEMORY`.
+These two origins are `environment` and `graph` in the plan document. Both surfaces
+read `EVERYGRAPH_MEMORY`; only Python has `graph`.
 
 > **E8 — the label of these two origins.**
 > ★ **A.** The place where the budget was set, as `(memory=)` and `(--memory)` already
@@ -604,9 +603,7 @@ Plan for pagerank() on com-youtube.eg
   budget   set when the graph was opened: eg.open(..., memory="4GB")
 ```
 
-- `docs/ux-contract.md` § 3.4 lists only the engine's origins. `(eg.config)`, the
-  process-wide default, comes back with `eg.config` (`f5-01-python-core`; row of
-  2026-12-06, PR 743).
+- `docs/ux-contract.md` § 3.4 lists the origins the engine's plan document has.
 
 ### 10.2 A plan without a bound
 

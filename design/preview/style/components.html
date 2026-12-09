@@ -748,7 +748,7 @@ table.t td.num { white-space: nowrap; }
           <div class="callout"><span class="ico"><i data-i="info"></i></span><div><b>This step reads the edges from disk.</b> About one pass over the file for each round; nothing but the per-address state is kept in memory.</div></div>
           <div class="callout ok"><span class="ico"><i data-i="success"></i></span><div><b>transfers.eg is ready.</b> <span class="num">212,418,907</span> addresses and <span class="num">1,830,397,917</span> transfers in <span class="num">3&#8239;min 30&#8239;s</span>.</div></div>
           <div class="callout warn"><span class="ico"><i data-i="warning"></i></span><div><b><span class="num">4,201</span> self-loops were dropped.</b> A transfer from an address to itself does not connect anything. Keep them with <code>--keep-loops</code>.</div></div>
-          <div class="callout err"><span class="ico"><i data-i="error"></i></span><div><p><b>Not enough memory for this step.</b> Nothing was run.</p><p>Finding communities needs <span class="num">24&#8239;bytes</span> for each of <span class="num">212,418,907</span> addresses, <span class="num">5.1&#8239;GB</span>, plus <span class="num">0.5&#8239;GB</span> of buffers. The budget is <span class="num">4.0&#8239;GB</span>.</p><pre><code><span class="tok-c"># raise the budget</span>
+          <div class="callout err"><span class="ico"><i data-i="error"></i></span><div><p><b>Not enough memory for this step.</b> Nothing was run.</p><p>Finding communities needs <span class="num">24&#8239;bytes</span> for each of <span class="num">212,418,907</span> addresses, <span class="num">5.1&#8239;GB</span>, plus <span class="num">500&#8239;MB</span> of buffers. The budget is <span class="num">4.0&#8239;GB</span>.</p><pre><code><span class="tok-c"># raise the budget</span>
 eg.config(memory=<span class="tok-s">"6GB"</span>)
 <span class="tok-c"># or work on part of the graph</span>
 g.since(<span class="tok-s">"2023-01-01"</span>).communities()</code></pre></div></div>
@@ -1013,7 +1013,7 @@ comm.top(<span class="tok-n">20</span>)</code></pre></div>
             <div class="ln del"><span>−</span><span>budget</span><span><b>4.0&#8239;GB</b></span></div>
             <div class="ln add"><span>+</span><span>budget</span><span><b>6.0&#8239;GB</b></span></div>
             <div class="ln"><span> </span><span>state</span><span>5.1&#8239;GB · 24&#8239;bytes × 212,418,907 addresses</span></div>
-            <div class="ln"><span> </span><span>buffers</span><span>0.5&#8239;GB</span></div>
+            <div class="ln"><span> </span><span>buffers</span><span>500&#8239;MB</span></div>
             <div class="ln del"><span>−</span><span>result</span><span><b>does not fit</b> · short by 1.6&#8239;GB</span></div>
             <div class="ln add"><span>+</span><span>result</span><span><b>fits</b> · 0.4&#8239;GB spare</span></div>
             <div class="ln"><span> </span><span>edges</span><span>streamed from disk, 1 pass per round</span></div>
