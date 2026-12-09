@@ -3,7 +3,7 @@
 //! What a build needs of the budget: the sizes of its passes, and what the read of an
 //! input found of its distinct keys ([`Collected`]).
 
-use everygraph_core::{MemoryAccountant, widen};
+use everygraph_core::{MemoryAccountant, Rounding, widen};
 
 use super::phases::{BUCKET_LISTS, BUF, Located, PART_LISTS, UNIT_ENTRY, located_header};
 use super::runs::sample_bytes;
@@ -16,7 +16,7 @@ use crate::ids::hash::FINE_BITS;
 use crate::ids::kind::MAX_KEY_BYTES;
 use crate::ids::lengths::KeyLengths;
 use crate::ids::mphf::{Part, part_bits_for};
-use crate::ids::scratch::WRITE_BUFFER;
+use crate::ids::scratch::{WRITE_BUFFER, placing};
 use crate::ids::table::KeyTable;
 use crate::ids::{DictionaryError, IdOrder, Layout};
 
@@ -281,12 +281,16 @@ impl<'a> Passes<'a> {
             + widen(MAX_KEY_BYTES)
             + (1 << 12);
         // Phase D: each range of records loaded and placed. Its records hold the keys
-        // in the slot-ordered layout alone.
-        let range_bytes = match self.layout {
-            Layout::Split => range_keys * 8,
-            Layout::SlotOrdered => range_keys * 12 + lengths.longest(range_keys),
-        };
-        let range = range_bytes * 3 + (1 << 16);
+        // in the slot-ordered layout alone; the rounding of its blocks to pages beside.
+        let range = match self.layout {
+            Layout::Split => placing(Some(4), range_keys * 8, range_keys, Rounding::NONE),
+            Layout::SlotOrdered => placing(
+                None,
+                range_keys * 12 + lengths.longest(range_keys),
+                range_keys,
+                Rounding::NONE,
+            ),
+        } + (1 << 16);
         finish
             .max(held + unit)
             .max(held + writers + bucket.max(range))

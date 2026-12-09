@@ -10,7 +10,9 @@ use std::num::NonZeroUsize;
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::le::u32_at;
-use everygraph_core::{ByteSource, MemoryAccountant, MemoryKind, MemorySource, Pages, par, widen};
+use everygraph_core::{
+    ByteSource, MemoryAccountant, MemoryKind, MemorySource, Pages, Rounding, par, widen,
+};
 
 use super::DictionaryError;
 use super::hash::index;
@@ -474,11 +476,15 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
         if let Some(o) = offsets.as_deref_mut() {
             o.write(&0_u64.to_le_bytes())?;
         }
+        let rounding = accountant.pages().rounding();
         in_rounds(
             accountant,
             "id dictionary scatter",
             sources.len(),
-            |r| sources[r].len().saturating_mul(3).saturating_add(1 << 16),
+            |r| {
+                let targets = range_len.min(n - widen(r) * range_len);
+                placing(width, sources[r].len(), targets, rounding)
+            },
             |r, grant| {
                 let base = widen(r) * range_len;
                 let len = range_len.min(n - base);
@@ -500,6 +506,22 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
             },
         )
     }
+}
+
+/// What [`Scatter::finish`] holds to place one range of `targets` targets from its
+/// `records` bytes of records, whose payloads are `width` bytes or of any length: the
+/// records read, and what [`place`] makes of them, each block as `rounding` counts it.
+pub(crate) fn placing(width: Option<usize>, records: u64, targets: u64, rounding: Rounding) -> u64 {
+    let placed = match width {
+        Some(w) => [targets * widen(w), targets, 0],
+        // A record has a head of 8 bytes before its payload.
+        None => [
+            targets * widen(size_of::<(usize, &[u8])>()),
+            records.saturating_sub(8 * targets),
+            4 * targets,
+        ],
+    };
+    rounding.block(records) + placed.iter().map(|&b| rounding.block(b)).sum::<u64>()
 }
 
 /// Orders the records of one range `base..base + len`: payloads concatenated in target

@@ -267,7 +267,7 @@ fn untracked_in_dictionary(
 
 /// Every reservation of a dictionary build covers its heap: the heap held beyond the
 /// ledger stays within a few KiB at every allocation, in every phase, on short keys
-/// (more than 2^20 of them, spilled), on keys up to one byte above the longest allowed
+/// (more than 2^20 of them, spilled, and 2^17 of them, renumbered in one range), on keys up to one byte above the longest allowed
 /// and on fixed-width keys; on integers the bitmap holds, as bitmaps (from 0, kept),
 /// as tables (1,000 apart) and as one table and one group a key (2^25 apart), both
 /// hashed from it; and so do the prefix index, the look-ups, the check of every key and
@@ -302,6 +302,8 @@ fn every_reservation_of_a_dictionary_covers_its_heap() {
             split,
             48 << 20,
         ),
+        // Few enough to renumber in one range, whose records are mostly heads.
+        ("few short", source(utf8, 1 << 17, short), split, 256 << 20),
         ("long", Box::new(Long::new(600)), slot, 64 << 20),
         ("url", source(utf8, 200_000, url), slot, 48 << 20),
         ("hex", source(utf8, 200_000, hex), split, 16 << 20),
