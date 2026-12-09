@@ -11,7 +11,7 @@ use std::fmt;
 use std::ops::ControlFlow;
 use std::sync::{Mutex, PoisonError};
 
-use everygraph_core::{InsufficientBudget, Memory, MemoryKind, Reservation};
+use everygraph_core::{InsufficientBudget, Memory, MemoryKind, Reservation, index, widen};
 use everygraph_kernels::edge_map::Error;
 
 const EMPTY: u32 = u32::MAX;
@@ -21,15 +21,13 @@ const SLOT_BYTES: u64 = 16 + 10;
 
 /// The slots of a table with room for `keys` distinct keys: at most 2^32, since their
 /// positions are `u32`.
-fn slots(keys: usize) -> usize {
-    let most = usize::try_from(1_u64 << 32).unwrap_or(1 << (usize::BITS - 1));
-    (keys.max(4) * 2).next_power_of_two().min(most)
+fn slots(keys: u64) -> u64 {
+    (keys.clamp(4, 1 << 31) * 2).next_power_of_two()
 }
 
 /// The most a table reserves once it has made room for `keys` keys at most.
 pub(crate) fn bytes_for(keys: u64) -> u64 {
-    let keys = usize::try_from(keys).unwrap_or(usize::MAX / 4);
-    slots(keys) as u64 * SLOT_BYTES
+    slots(keys) * SLOT_BYTES
 }
 
 /// Sums of `u64` weights by `u32` key.
@@ -63,9 +61,11 @@ impl SumTable {
             self.slots[s as usize].0 = EMPTY;
         }
         self.used.clear();
-        let slots = slots(keys);
+        // The keys come from lists in memory, 4 bytes a key: on a 32-bit target fewer
+        // than 2^30, so that their slots count in a `usize`.
+        let slots = index(slots(widen(keys)));
         if slots > self.slots.len() {
-            let more = (slots - self.slots.len()) as u64 * SLOT_BYTES;
+            let more = widen(slots - self.slots.len()) * SLOT_BYTES;
             self.reservation.try_grow(more)?;
             self.slots = (0..slots).map(|_| (EMPTY, 0)).collect();
         }

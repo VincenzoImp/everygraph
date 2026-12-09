@@ -187,6 +187,10 @@ fn a_refusal_states_its_arithmetic() {
 /// predicts no time (P-19), names no storage kind, and is valid against the closed plan
 /// schema.
 #[test]
+#[cfg_attr(
+    target_pointer_width = "32",
+    ignore = "its figures are a 64-bit target's: the index's select samples and a reader's list ends are `usize` words"
+)]
 fn the_plan_document_matches_the_contract_without_a_predicted_time() {
     let s = small();
     let mut m = machine();
