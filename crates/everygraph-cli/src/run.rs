@@ -1156,9 +1156,7 @@ mod tests {
     /// machine with less than that budget the way is the machine it needs.
     #[test]
     fn a_default_that_holds_no_call_names_the_smallest_budget_of_the_call() {
-        let dir = std::env::temp_dir().join(format!("everygraph-run-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::table::tests::Scratch::new("run");
         let path = |name: &str| dir.join(name).display().to_string();
         // 40,000 nodes named by integers 63 apart: an open graph of some hundred kB.
         let n = 40_000_u64;
@@ -1296,6 +1294,42 @@ mod tests {
             typed.replace("MB", " MB")
         );
         assert_eq!(way(&refused), (needs.as_str(), ""), "{refused}");
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A call that writes its rows to a file, at the smallest budget its plan names,
+    /// allocates no more beyond its ledger than the counted allocator's resolution while
+    /// it runs and while it writes them, which its run fact `untracked_peak_bytes` leaves
+    /// out: identifiers of 4,000 bytes, in every format, computed and then served from
+    /// the graph file.
+    #[test]
+    fn a_call_writes_its_rows_within_its_smallest_budget() {
+        use everygraph_core::untracked;
+
+        use crate::table::tests::{RESOLUTION, Scratch, cycle, long};
+
+        let dir = Scratch::new("run-written");
+        let graph = cycle(&dir, "long", (1_000, false), long);
+        let graph = graph.display().to_string();
+        let idle = machine(64 << 30, 60 << 30);
+        for format in ["parquet", "arrow", "csv", "json"] {
+            let out = dir.join(format!("rows.{format}")).display().to_string();
+            let call = |budget: &str| {
+                let line = ["run", "pagerank", &graph, "--no-weight", "--threads", "1"];
+                let more = ["--out", &out, "--overwrite", "--memory", budget];
+                execute(&[&line[..], &more].concat(), &idle)
+            };
+            // A budget that opens the graph on one thread, and holds no call.
+            let refused = call("20MB").unwrap_err();
+            let smallest = refused["smallest_budget_bytes"]
+                .as_u64()
+                .unwrap_or_else(|| panic!("{format}: {refused}"));
+            let measure = untracked::Measure::start();
+            assert_eq!(call(&smallest.to_string()), Ok(0), "{format}");
+            let beyond = measure.peak().unwrap();
+            assert!(
+                beyond <= RESOLUTION,
+                "{format}: {beyond} bytes beyond the ledger"
+            );
+        }
     }
 }

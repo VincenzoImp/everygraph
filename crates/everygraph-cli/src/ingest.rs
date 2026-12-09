@@ -798,8 +798,7 @@ mod tests {
 
         use crate::args::{Command, parse};
 
-        let dir = std::env::temp_dir().join(format!("everygraph-ingest-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::table::tests::Scratch::new("ingest");
         let input = dir.join("e.txt");
         let mut text = Vec::new();
         // More than the first block of 4 MiB, which is the sample.
@@ -819,9 +818,7 @@ mod tests {
         };
         let mut machine = everygraph_host::machine(None);
         machine.memory = None;
-        let status = run(&args, &machine);
-        let _ = std::fs::remove_dir_all(&dir);
-        match status {
+        match run(&args, &machine) {
             Ok(status) => assert_eq!(status, 0),
             Err(refused) => panic!("{}", refused.document()),
         }

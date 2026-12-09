@@ -1832,6 +1832,40 @@ fn in_terminal(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Option<String
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// On a terminal the rows are aligned, their decimals chosen from the values of every
+/// row shown, 8 bytes a row (`table::printing_bytes`): with `--top` past 2^19 rows those
+/// take more than a batch of rows, and the plan counts them; piped, a batch.
+#[test]
+fn a_plan_on_a_terminal_counts_the_values_of_every_row_shown() {
+    let dir = dir("commands", "aligned");
+    let n = 1_u64 << 20;
+    let text: String = (0..n).map(|i| format!("{i} {}\n", (i + 1) % n)).collect();
+    std::fs::write(dir.join("g.txt"), text).unwrap();
+    let out = run(&dir, &["ingest", "g.txt", "--undirected"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let call = [
+        "run",
+        "degrees",
+        "g.eg",
+        "--top",
+        &n.to_string(),
+        "--dry-run",
+    ];
+    let rows = |plan: &str| {
+        let line = plan.lines().find(|l| l.trim_start().starts_with("rows "));
+        line.map(|l| l.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
+    };
+    // A batch of 2^14 rows of 256 bytes and the order of every row: 4 MiB and 8 MiB.
+    let piped = stdout(&run(&dir, &call));
+    assert_eq!(rows(&piped).as_deref(), Some("12.6 MB"), "{piped}");
+    let Some(shown) = in_terminal(&dir, &call, &[("TERM", "dumb")]) else {
+        eprintln!("no `script` here: the terminal plan was not checked");
+        return;
+    };
+    // The values of every row, 8 MiB, in place of the batch.
+    assert_eq!(rows(&shown).as_deref(), Some("16.8 MB"), "{shown}");
+}
+
 #[test]
 fn progress_is_plain_in_a_terminal_under_term_dumb_and_with_progress_plain() {
     let dir = dir("commands", "terminal");
