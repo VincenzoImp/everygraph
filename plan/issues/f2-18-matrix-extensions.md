@@ -10,7 +10,7 @@ labels: type:infra, area:bench, P1, risk:low, size:M
 The two thread rules of the planner moved to {{#f2-42-planner-evidence}} (2026-12-06), and the default-budget cells to {{#f2-58-default-budget-holds}} (2026-12-08). The bench's sampler and the thresholds design came from {{#f2-48-reports-say-what-ran}} (2026-12-08): they make a row true, so this issue is P1, not P2.
 
 **Acceptance criteria**
-- [ ] The `scale` subset (path-29, uniform-29, rmat-29; PR #551) is re-run after PR #546: PageRank at exactly its smallest budget was OOM-killed on uniform-29 and rmat-29 before the process-wide ledger; the cells pass or each failure has an issue.
+- [ ] The `scale` subset (path-29, uniform-29, rmat-29; PR #551) is re-run after PR #546: PageRank at exactly its smallest budget was OOM-killed on uniform-29 and rmat-29 before the process-wide ledger; the cells pass or each failure has an issue. Then `scale` runs in the long-run queue at each milestone close and after a merge that changes memory accounting on large graphs, so the 2^27 criterion of F1 is checked again, not once (the F1 report).
 - [ ] The matrix report pairs regret by round (the paired-round statistics of #529), not an unpaired bootstrap.
 - [ ] A matrix cell plans and runs a view and checks its memory against its parent's.
 - [ ] A sweep varies each fixed constant through a bench-only override and reports whether the result is flat across the validation subset.
