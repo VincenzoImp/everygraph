@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The kernels of the crate through the correctness oracle: `PageRank` (weighted,
-//! directed, personalized, with kept loops) and eigenvector centrality, BFS with
-//! its parents and SSSP, weak components, strong components, core
-//! numbers and degrees, triangles, clustering and transitivity.
+//! The operations of the crate's registry through the correctness oracle, each run by the
+//! call of its entry as the engine runs it: `PageRank` (weighted, directed, personalized,
+//! with kept loops), BFS with its parents, weak components, strong components, core
+//! numbers and degrees, triangles, clustering and transitivity; and by their kernels
+//! eigenvector centrality and SSSP, which have no entry yet. A test fails when an entry
+//! of the registry meets no reference ([`every_entry_meets_a_reference`]).
 //! Each runs on the CI corpus under every configuration that must not change a result —
 //! 1, 3 and 8 threads,
 //! chunks of 64 and 65,536 entries, and four sources: raw arrays, the compressed format
@@ -37,23 +39,20 @@
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use everygraph_core::{Budget, Memory, NodeArray, par};
 use everygraph_format::adjacency::{Adjacency, AdjacencyIndex, encode, merge};
-use everygraph_kernels::components::{WccOptions, wcc};
-use everygraph_kernels::degrees::{Loop, degrees};
 use everygraph_kernels::edge_map::{
     Buckets, Compressed, EdgeMap, Raw, Settings, Source, View, set_tasks_bytes,
 };
-use everygraph_kernels::kcore::kcore;
-use everygraph_kernels::operation::Counts;
-use everygraph_kernels::pagerank::{self, Eigenvector, PageRank, PullLists};
-use everygraph_kernels::scc::scc;
+use everygraph_kernels::operation::{
+    Call, Counts, Entry, KernelInput, KernelSource, Representation, Value,
+};
+use everygraph_kernels::pagerank::{self, Eigenvector, PullLists};
+use everygraph_kernels::result::{Column, Fact, Output as RunOutput, is_valid};
 use everygraph_kernels::sssp::{FUSE, Sssp, sssp};
-use everygraph_kernels::traversal::{Bfs, UNREACHED, bfs};
-use everygraph_kernels::triangles::triangles;
+use everygraph_kernels::traversal::UNREACHED;
 use everygraph_oracle::corpus::{Tier, entries};
 use everygraph_oracle::plugin::{
     Case, Config, KernelUnderTest, Options, Prepared, Regime, Storage, run,
@@ -66,12 +65,9 @@ mod support;
 
 /// Iterated to well inside the oracle's 1e-9: the error after stopping is at most
 /// `tol · α / (1 − α)`.
-const PAGERANK: PageRank<'static> = PageRank {
-    damping: 0.85,
-    tol: 1e-14,
-    max_iter: 1000,
-    personalize: None,
-};
+const PAGERANK_TOL: f64 = 1e-14;
+/// Iterations at most, far more than `PAGERANK_TOL` takes on the corpus.
+const PAGERANK_ITERATIONS: u32 = 1000;
 
 /// The error after stopping is about `tol / (1 − r)`, `r` the ratio of the two largest
 /// eigenvalues of `I + Aᵀ`: about 0.999 on the corpus's paths and grids.
@@ -135,7 +131,8 @@ enum Which {
     Undirected,
 }
 
-/// The out- and in-adjacency that `k` reads on the graph of `p`.
+/// The out- and in-adjacency that `k` reads on the graph of `p`: a call of the registry
+/// reads a directed graph's undirected projection as the lists of an undirected graph.
 fn adjacencies(k: &Kernel, p: &Projection) -> (Which, Which) {
     match k {
         Kernel::CoreNumber
@@ -145,9 +142,105 @@ fn adjacencies(k: &Kernel, p: &Projection) -> (Which, Which) {
         | Kernel::Clustering
         | Kernel::Transitivity => (Which::Undirected, Which::Undirected),
         Kernel::Wcc if !p.directed => (Which::Undirected, Which::Undirected),
-        Kernel::DegreeIn => (Which::In, Which::In),
         _ if !p.directed => (Which::Out, Which::Out),
         _ => (Which::Out, Which::In),
+    }
+}
+
+/// Where the registry's answer to an oracle kernel is: a column or a fact of a call's
+/// output.
+#[derive(Clone, Copy, Debug)]
+enum Part {
+    Column(&'static str),
+    Fact(&'static str),
+}
+
+/// The entry of the registry named `name`, selected by `flag`.
+fn entry(name: &str, flag: Option<&str>) -> &'static Entry {
+    everygraph_kernels::operations()
+        .into_iter()
+        .find(|e| e.name == name && e.flag == flag)
+        .unwrap_or_else(|| panic!("no entry {name} {flag:?}"))
+}
+
+/// The call of the registry that answers `k`, and the part of its output that holds the
+/// answer; `None` for a kernel with no entry yet (eigenvector centrality, SSSP). Each
+/// reference of the oracle is independent of the registry, so this correspondence is
+/// written here; [`every_entry_meets_a_reference`] fails for an entry that none reaches.
+fn registered(k: &Kernel) -> Option<(Call, Part)> {
+    let at = |name, flag, given: Vec<(&'static str, Value)>, part| {
+        let call = entry(name, flag)
+            .call(given)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        Some((call, part))
+    };
+    match k {
+        Kernel::PageRank {
+            damping,
+            weighted,
+            personalize,
+        } => {
+            let mut given = vec![
+                ("damping", Value::Real(*damping)),
+                ("tol", Value::Real(PAGERANK_TOL)),
+                ("max_iter", Value::Count(PAGERANK_ITERATIONS)),
+            ];
+            if !personalize.is_empty() {
+                given.push(("personalize", Value::Nodes(personalize.clone())));
+            }
+            if *weighted {
+                given.push(("weight", Value::Choice("edges")));
+            }
+            at("pagerank", None, given, Part::Column("pagerank"))
+        }
+        Kernel::Wcc => at("components", None, vec![], Part::Column("component")),
+        Kernel::Scc => at(
+            "components",
+            Some("strong"),
+            vec![],
+            Part::Column("component"),
+        ),
+        Kernel::CoreNumber => at("kcore", None, vec![], Part::Column("core")),
+        Kernel::Triangles => at("triangles", None, vec![], Part::Column("triangles")),
+        Kernel::TriangleTotal => at("triangles", None, vec![], Part::Fact("triangles_total")),
+        Kernel::Clustering => at("triangles", None, vec![], Part::Column("clustering")),
+        Kernel::Transitivity => at("triangles", None, vec![], Part::Fact("transitivity")),
+        Kernel::Degree => at("degrees", None, vec![], Part::Column("degree")),
+        Kernel::DegreeOut => at("degrees", None, vec![], Part::Column("out_degree")),
+        Kernel::DegreeIn => at("degrees", None, vec![], Part::Column("in_degree")),
+        Kernel::Bfs { source } => at(
+            "bfs",
+            None,
+            vec![("source", Value::Node(*source))],
+            Part::Column("distance"),
+        ),
+        _ => None,
+    }
+}
+
+/// Every entry of the crate's registry answers a reference that the oracle checks on the
+/// CI corpus, so that the oracle's runs reach it, but the clustering coefficient of a
+/// directed graph: the oracle has no reference for it, and the LDBC test checks it
+/// against Graphalytics' reference outputs (`tests/ldbc.rs`).
+#[test]
+fn every_entry_meets_a_reference() {
+    let reached: Vec<&'static Entry> = entries(Tier::Ci)
+        .iter()
+        .flat_map(|e| &e.kernels)
+        .filter_map(registered)
+        .map(|(call, _)| call.entry())
+        .collect();
+    let elsewhere = [entry("triangles", Some("use_direction"))];
+    for e in everygraph_kernels::operations() {
+        let met = reached
+            .iter()
+            .chain(&elsewhere)
+            .any(|r| std::ptr::eq(*r, e));
+        assert!(
+            met,
+            "no reference of the oracle reaches {} {:?}",
+            e.name, e.flag
+        );
     }
 }
 
@@ -203,7 +296,10 @@ fn check_parents(p: &Projection, depth: &[u32], parent: &[u32]) -> Result<(), St
     Ok(())
 }
 
-fn run_kernel<S: Source>(
+/// `k` on the lists `out` and `inn`, the out- and in-adjacency of [`adjacencies`]: through
+/// the call of its entry ([`registered`]) and the part of the output that holds the
+/// answer, or by its kernel where it has no entry yet.
+fn run_kernel<S: KernelSource>(
     out: &S,
     inn: &S,
     stored: (&Stored, &Stored),
@@ -220,132 +316,170 @@ fn run_kernel<S: Source>(
         alternate: config.regime == Regime::Stream,
     };
     let e = |e: everygraph_kernels::edge_map::Error| e.to_string();
-    let load = |cells: NodeArray<AtomicU32>| -> Vec<u32> {
-        cells.iter().map(|a| a.load(Relaxed)).collect()
+    let weights = |s: &Stored| {
+        let w = &s.lists.weight;
+        NodeArray::try_from_fn(&memory, "weights", w.len(), |i| w[i]).map_err(|m| m.to_string())
     };
-    let reals = |v: &[f64]| Output::Reals(v.iter().map(|&x| Some(x)).collect());
-    let directed = p.directed;
+    let (w_out, w_in) = (weights(stored.0)?, weights(stored.1)?);
+    // The lists of a directed graph, or of its projection read as an undirected graph.
+    let directed = p.directed && adjacencies(kernel, p).0 != Which::Undirected;
     let result = EdgeMap::with_pair(out, inn, &memory, settings, |po, pi| {
-        par::with_threads(threads, || match kernel {
-            Kernel::PageRank {
-                damping,
-                weighted,
-                personalize,
-            } => {
-                let w_out = weighted.then_some(&stored.0.lists.weight[..]);
-                let s = pagerank::strength(&po, w_out, directed, &memory).map_err(e)?;
-                let g = PullLists {
-                    lists: &pi,
-                    weights: weighted.then_some(&stored.1.lists.weight[..]),
-                    directed,
+        par::with_threads(threads, || match registered(kernel) {
+            Some((call, part)) => {
+                // A call gets the pairs' weights when it reads them, as the engine gives
+                // it their events.
+                let weighted = call
+                    .needs(directed)
+                    .is_ok_and(|n| n.reads(Representation::Events));
+                let lanes = KernelInput {
+                    inn: directed.then_some(&pi),
+                    ..KernelInput::out(&po, directed)
+                        .with_settings(settings)
+                        .weighted([Some(&w_out), Some(&w_in)].map(|w| w.filter(|_| weighted)))
                 };
-                let params = PageRank {
-                    damping: *damping,
-                    personalize: (!personalize.is_empty()).then_some(&personalize[..]),
-                    ..PAGERANK
-                };
-                let r = pagerank::pagerank::<_, f64>(&g, s.as_slice().unwrap(), &params, &memory)
-                    .map_err(e)?;
-                Ok(reals(r.values.as_slice().unwrap()))
-            }
-            Kernel::Eigenvector { weighted } => {
-                let g = PullLists {
-                    lists: &pi,
-                    weights: weighted.then_some(&stored.1.lists.weight[..]),
-                    directed,
-                };
-                let r = pagerank::eigenvector(&g, &EIGENVECTOR, &memory).map_err(e)?;
-                Ok(reals(r.values.as_slice().unwrap()))
-            }
-            Kernel::Wcc => {
-                // A directed graph's out-lists: not symmetric, so the finish reads them all.
-                let options = WccOptions {
-                    symmetric: !directed,
-                    sample: true,
-                };
-                wcc(&po, &memory, options)
-                    .map_err(e)
-                    .map(|l| Output::Labels(load(l)))
-            }
-            Kernel::Scc => scc(&po, &pi, &memory)
-                .map_err(e)
-                .map(|l| Output::Labels(load(l))),
-            Kernel::CoreNumber => kcore(&po, &memory)
-                .map_err(e)
-                .map(|c| Output::Ints(c.iter().map(|&c| Some(c.into())).collect())),
-            Kernel::Triangles
-            | Kernel::TriangleTotal
-            | Kernel::Clustering
-            | Kernel::Transitivity => {
-                let t = triangles(&po, &memory, settings).map_err(e)?;
-                Ok(match kernel {
-                    Kernel::Triangles => {
-                        Output::Ints(t.triangles.iter().map(|&x| Some(x)).collect())
-                    }
-                    Kernel::TriangleTotal => Output::Count(t.total),
-                    Kernel::Clustering => reals(t.clustering.as_slice().unwrap()),
-                    _ => Output::Real(t.transitivity),
-                })
-            }
-            Kernel::Degree | Kernel::DegreeOut | Kernel::DegreeIn => {
-                let own = if *kernel == Kernel::Degree {
-                    Loop::Twice
-                } else {
-                    Loop::Once
-                };
-                degrees(&po, &memory, own)
-                    .map_err(e)
-                    .map(|d| Output::Ints(d.iter().map(|&d| Some(d.into())).collect()))
-            }
-            Kernel::Bfs { source } => {
-                let params = Bfs {
-                    parents: true,
-                    ..Bfs::default()
-                };
-                let hops = bfs(&po, Some(&pi), *source, &params, &memory).map_err(e)?;
-                let depth: Vec<u32> = hops.distance.iter().copied().collect();
-                let parent: Vec<u32> = hops.parent.unwrap().iter().copied().collect();
-                check_parents(p, &depth, &parent)?;
-                let d = depth.iter().map(|&d| (d != UNREACHED).then_some(d.into()));
-                Ok(Output::Ints(d.collect()))
-            }
-            Kernel::Sssp { source } => {
-                let costs = &stored.0.lists.cost;
-                // What SSSP reserves stays within what it declares (`sssp::sssp`): 8
-                // bytes a node, the frontier's two node sets, the buckets, a fusion queue
-                // per worker, the tasks of the 36 node sets, and a round's long lists.
-                let budget = Arc::new(Budget::unlimited());
-                let held = Memory::from(Arc::clone(&budget));
-                let d = sssp(&po, costs, *source, &Sssp::default(), &held).map_err(e)?;
-                let counts = Counts {
-                    nodes: p.n,
-                    entries: po.source().entries(),
-                    max_degree: (0..p.n).map(|v| po.source().degree(v)).max().unwrap_or(0),
-                    directed,
-                    in_lists: false,
-                    repeats: false,
-                    workers: config.threads as u64,
-                };
-                let queues = counts.workers * (FUSE.next_power_of_two() * 4) as u64;
-                let sets = Buckets::NODE_SETS + 2;
-                let declared = 8 * u64::from(p.n)
-                    + sets * counts.node_set()
-                    + queues
-                    + set_tasks_bytes::<()>(p.n, sets)
-                    + counts.long_lists();
-                if budget.peak() > declared {
-                    return Err(format!(
-                        "sssp reserved {} B, declared {declared} B",
-                        budget.peak()
-                    ));
+                let output = call.run(&lanes, &memory).map_err(e)?;
+                if let Kernel::Bfs { .. } = kernel {
+                    let depth = ints(&output, "distance")?;
+                    check_parents(p, &depth, &ints(&output, "parent")?)?;
                 }
-                Ok(Output::Reals((0..p.n).map(|v| d.get(v)).collect()))
+                answer(kernel, part, &output)
             }
-            _ => Err("unsupported".into()),
+            None => unregistered(&po, &pi, stored, p, kernel, config),
         })
         .map_err(|t| t.to_string())?
     });
     result.map_err(|e| e.to_string())?
+}
+
+/// The values of the column `name` of `output`, [`UNREACHED`] where it is null.
+fn ints(output: &RunOutput, name: &str) -> Result<Vec<u32>, String> {
+    let (_, column) = output
+        .columns
+        .iter()
+        .find(|(n, _)| *n == name)
+        .ok_or_else(|| format!("no column {name}"))?;
+    let valid = output
+        .valid
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v);
+    let values = match column {
+        Column::U32(x) | Column::Node(x) => x,
+        other => return Err(format!("{name}: {other:?}")),
+    };
+    Ok((0..values.len())
+        .map(|i| {
+            if is_valid(valid, i) {
+                values[i]
+            } else {
+                UNREACHED
+            }
+        })
+        .collect())
+}
+
+/// The oracle's form of the answer to `k` in `part` of `output`. A numbering of components
+/// is written with the smallest node of each as its label, the oracle's form.
+fn answer(k: &Kernel, part: Part, output: &RunOutput) -> Result<Output, String> {
+    let column = |name: &str| {
+        let found = output.columns.iter().find(|(n, _)| *n == name);
+        found
+            .map(|(_, c)| c)
+            .ok_or_else(|| format!("no column {name}"))
+    };
+    let fact = |name: &str| {
+        let found = output.facts.iter().find(|(n, _)| *n == name);
+        found
+            .map(|(_, f)| *f)
+            .ok_or_else(|| format!("no fact {name}"))
+    };
+    Ok(match (part, k) {
+        (Part::Column(name), Kernel::Bfs { .. }) => Output::Ints(
+            ints(output, name)?
+                .into_iter()
+                .map(|d| (d != UNREACHED).then_some(d.into()))
+                .collect(),
+        ),
+        (Part::Column(name), Kernel::Wcc | Kernel::Scc) => {
+            let Column::U32(number) = column(name)? else {
+                return Err(format!("{name} is not a numbering"));
+            };
+            let mut smallest: Vec<Option<u32>> = vec![None; number.len()];
+            let labels = (0..number.len() as u32).map(|v| {
+                let first = &mut smallest[number[v as usize] as usize];
+                *first.get_or_insert(v)
+            });
+            Output::Labels(labels.collect())
+        }
+        (Part::Column(name), _) => match column(name)? {
+            Column::U32(x) => Output::Ints(x.iter().map(|&x| Some(x.into())).collect()),
+            Column::U64(x) => Output::Ints(x.iter().map(|&x| Some(x)).collect()),
+            Column::F64(x) => Output::Reals(x.iter().map(|&x| Some(x)).collect()),
+            other => return Err(format!("{name}: {other:?}")),
+        },
+        (Part::Fact(name), _) => match fact(name)? {
+            Fact::Count(x) => Output::Count(x),
+            Fact::Real(x) => Output::Real(x),
+            Fact::Bool(x) => return Err(format!("{name}: {x}")),
+        },
+    })
+}
+
+/// `k`, which has no entry yet, by its kernel on the plans `po` and `pi`.
+fn unregistered<S: Source>(
+    po: &EdgeMap<'_, '_, S>,
+    pi: &EdgeMap<'_, '_, S>,
+    stored: (&Stored, &Stored),
+    p: &Projection,
+    k: &Kernel,
+    config: &Config,
+) -> Result<Output, String> {
+    let memory = Memory::unlimited();
+    let e = |e: everygraph_kernels::edge_map::Error| e.to_string();
+    match k {
+        Kernel::Eigenvector { weighted } => {
+            let g = PullLists {
+                lists: pi,
+                weights: weighted.then_some(&stored.1.lists.weight[..]),
+                directed: p.directed,
+            };
+            let r = pagerank::eigenvector(&g, &EIGENVECTOR, &memory).map_err(e)?;
+            Ok(Output::Reals(r.values.iter().map(|&x| Some(x)).collect()))
+        }
+        Kernel::Sssp { source } => {
+            let costs = &stored.0.lists.cost;
+            // What SSSP reserves stays within what it declares (`sssp::sssp`): 8
+            // bytes a node, the frontier's two node sets, the buckets, a fusion queue
+            // per worker, the tasks of the 36 node sets, and a round's long lists.
+            let budget = Arc::new(Budget::unlimited());
+            let held = Memory::from(Arc::clone(&budget));
+            let d = sssp(po, costs, *source, &Sssp::default(), &held).map_err(e)?;
+            let counts = Counts {
+                nodes: p.n,
+                entries: po.source().entries(),
+                max_degree: (0..p.n).map(|v| po.source().degree(v)).max().unwrap_or(0),
+                directed: p.directed,
+                in_lists: false,
+                repeats: false,
+                workers: config.threads as u64,
+            };
+            let queues = counts.workers * (FUSE.next_power_of_two() * 4) as u64;
+            let sets = Buckets::NODE_SETS + 2;
+            let declared = 8 * u64::from(p.n)
+                + sets * counts.node_set()
+                + queues
+                + set_tasks_bytes::<()>(p.n, sets)
+                + counts.long_lists();
+            if budget.peak() > declared {
+                return Err(format!(
+                    "sssp reserved {} B, declared {declared} B",
+                    budget.peak()
+                ));
+            }
+            Ok(Output::Reals((0..p.n).map(|v| d.get(v)).collect()))
+        }
+        _ => Err("unsupported".into()),
+    }
 }
 
 impl KernelUnderTest for Kernels {
@@ -561,7 +695,10 @@ fn on_views<S: Source>(
     p: &Projection,
     k: &Kernel,
     config: &Config,
-) -> Result<Output, String> {
+) -> Result<Output, String>
+where
+    for<'v> View<'v, S>: KernelSource,
+{
     let memory = Memory::unlimited();
     let e = |e: everygraph_kernels::edge_map::Error| e.to_string();
     let view = |s, pad: &Padded| {
