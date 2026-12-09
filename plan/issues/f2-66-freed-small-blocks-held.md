@@ -14,5 +14,6 @@ labels: type:feature, area:foundations, P0, risk:high, size:M, correctness
 - [ ] The cause is removed, not counted: small blocks of the bulk holders come from large blocks, or `Heap` pools or trims small blocks, so freed memory is not kept per thread (production practice: jemalloc's and mimalloc's decay, glibc's `M_ARENA_MAX`/`malloc_trim`; choose by measurement)
 - [ ] A test checks a build's anonymous peak against its ledger peak plus the reserve's fixed part at 1, 2, 4, 8 and 16 threads, and fails on today's code
 - [ ] dblp-author-paper and osm-italy-2026-01 build as cells at their smallest budgets without a kill, and one byte below is refused (a queue run)
+- [ ] Blocks below a page and the process heap on Windows are not kept beyond the ledger either: measure the Leiden fast-mode probe and the build cells at PR #930's head, then bulk holders in ingest and community or sub-page size classes in `Heap`; `ci.yml`'s `UNSAFE_PATHS` names `crates/everygraph-io/src/heap/`; `tools/matrix.py` rounds a cell's `MemoryMax` up to a page (PR #930's lane)
 
 **Depends on** nothing.
