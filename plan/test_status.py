@@ -136,7 +136,7 @@ class Cadence(unittest.TestCase):
         self.assertEqual(last["matrix"][1], "ddd4")
         now = dt.datetime(2026, 12, 10, 12, 0)
         self.assertEqual(status.cadence(last, now, lambda c, paths: True), [
-            "  mutants diff: 26h ago at aaa1, ok - due",
+            "  mutants diff: 26h ago at aaa1, ok",
             "  oracle seeded: 25h ago at eee5, ok - due",
             "  tier release: 2d ago at iii9, ok",
             "  matrix validation (whole): 9d ago at ccc3, ok - due",
