@@ -28,9 +28,11 @@ pub const TARGET: Target = Target {
     // to, up to 16 × the compressed size and 64 KiB per frame of 9 bytes or more
     // (`expansion_cap` in `text/decompress.rs`). A frame whose blocks declare more
     // literals than a block holds gets no decoder (corpus entry 89775e72…, three such
-    // frames). The bound has no term for what the decoder of a frame holds while it runs,
-    // one decoder per thread: up to 1.2 MB for the sequences that a block of a few bytes
-    // declares, whatever the frame decodes to. An input of many such frames stays under
+    // frames), nor one that declares more sequences (corpus entry 9dbf6a76…). The bound
+    // has no term for what the decoder of a frame holds while it runs, one decoder per
+    // thread: about 1.05 MB for the 43,690 sequences that a block of a few bytes may
+    // declare (3 bytes or more each in 128 KiB; `ruzstd`'s list of them grows by
+    // doubling), whatever the frame decodes to. An input of many such frames stays under
     // it only while the threads are few.
     work: Linear {
         per_byte: 1 << 16,
