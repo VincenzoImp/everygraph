@@ -381,6 +381,7 @@ impl<'a> Choice<'a> {
             ];
             if !self.graph.kept {
                 after.extend(cost.held.iter().map(|&(_, h)| h));
+                after.push(PlanHolder::upper(cost::PAGE_ROUNDING, cost.copy_pages));
             }
             stages.push((RESULT, after));
         }

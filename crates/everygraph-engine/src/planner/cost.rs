@@ -65,6 +65,9 @@ pub(super) struct Cost {
     /// The most the page backend adds to the arrays above by rounding their blocks to
     /// whole pages (`Rounding::most`), as the ledger counts them.
     pub pages: u64,
+    /// The part of `pages` that the raw copy's arrays take, which every stage that holds
+    /// the copy counts; 0 on the compressed lists.
+    pub copy_pages: u64,
     /// Bytes of the compressed data parts the run reads from the file.
     pub data: u64,
     /// The kernel's passes over the lists.
@@ -123,6 +126,11 @@ impl Cost {
         let mut lists = None;
         let mut beside = false;
         let mut columns = Vec::new();
+        // The raw copy's offsets and the parts of its targets (`Raw::decode`).
+        let copy_pages = match tier {
+            Tier::Raw => pages.most(1 + graph.entries.div_ceil(Raw::PART_ENTRIES)),
+            Tier::Compressed => 0,
+        };
         let read = supplies
             .iter()
             .filter(|(d, _)| (d.rep == Representation::Raw) == (tier == Tier::Raw));
@@ -145,6 +153,7 @@ impl Cost {
                         .collect();
                     let peak = work.peak + pages.most(d.arrays);
                     holds.push(PlanHolder::built(d.rep, peak, &work));
+                    holds.push(PlanHolder::upper(PAGE_ROUNDING, copy_pages));
                     builds.push(Build {
                         rep: d.rep,
                         work,
@@ -170,6 +179,8 @@ impl Cost {
             held,
             builds,
             data,
+            pages: cost.pages + copy_pages,
+            copy_pages,
             ..cost
         }
     }
@@ -215,12 +226,6 @@ impl Cost {
                     + inn.map_or(0, |i| reader_bytes(graph, i.max_degree))
             }
             Tier::Raw => 0,
-        };
-        // The raw copy's offsets and parts (`Raw::decode`).
-        let raw_blocks = if tier == Tier::Raw {
-            1 + graph.entries.div_ceil(Raw::PART_ENTRIES)
-        } else {
-            0
         };
         // Each driver call holds one partial value per reduction block; the planner counts
         // 8 bytes per block, a count or a float sum. SCC's accumulator is 16 bytes, so its
@@ -286,7 +291,8 @@ impl Cost {
             held: Vec::new(),
             // A kept column, and the validity of a nullable one, is read into an array.
             output: output.bytes(graph.nodes) + pages.most(2 * output.columns.len() as u64),
-            pages: pages.most(work.blocks(&counts, pages.from) + raw_blocks),
+            pages: pages.most(work.blocks(&counts, pages.from)),
+            copy_pages: 0,
             data: graph.data_bytes,
             passes: work.times(),
             unknown: work
@@ -339,10 +345,13 @@ impl Cost {
                 .times(self.buffers / self.per_reader.max(1), self.per_reader),
         );
         phase.extend(self.held.iter().map(|&(_, h)| h));
-        phase.push(PlanHolder::upper("page rounding", self.pages));
+        phase.push(PlanHolder::upper(PAGE_ROUNDING, self.pages));
         phase
     }
 }
+
+/// The holder of the pages that a stage's arrays are rounded to.
+pub(super) const PAGE_ROUNDING: &str = "page rounding";
 
 /// `cost` with the readers of a stream (`Compressed::streamed`, the streamed regime) in place
 /// of decode readers, and their window: half of what `budget` leaves beside the open

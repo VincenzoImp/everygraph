@@ -756,10 +756,15 @@ fn smallest_budgets_are_rounded_up_to_a_value_that_can_be_typed() {
 /// The plan counts the pages the ledger rounds each array to (`Pages::rounding`): with
 /// pages of a forced size, every operation runs at the budget its own plan names, and
 /// the ledger's peak stays within it, on small graphs and the oracle's CI corpus
-/// ([`corpus`]; the graph of 2^21 sparse identifiers from `nightly` on). Without the
-/// rounding in the plan, a plan that fits is refused during its run.
+/// ([`corpus`]; the graph of 2^21 sparse identifiers from `nightly` on); on the lists,
+/// and on a raw copy that the run decodes first, whose two arrays are rounded while it is
+/// decoded, under the kernel and beside the result. Once the run is done, what the
+/// ledger holds is within the plan's last stage less the caller's rows. Without the
+/// rounding in the plan, a plan that fits is refused during its run, or the caller's
+/// rows after it.
 #[test]
 fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
+    const ROWS: u64 = 8 << 20;
     fn forced() -> Rounding {
         Rounding {
             from: 1 << 10,
@@ -787,19 +792,28 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
         let p = Projection::new(&graph);
         graphs.push((graph.name.clone(), Stored::of(&p)));
     }
-    let mut checked = 0;
+    let (mut checked, mut on_a_copy) = (0, 0);
     for (name, s) in &graphs {
         let g = s.graph();
-        for op in operations(s.nodes()) {
-            let ask =
-                |budget| planner::plan(&op, &g, &m, &request(budget, Force::default())).unwrap();
-            let plenty = ask(PLENTY);
+        for (op, force) in operations(s.nodes())
+            .into_iter()
+            .flat_map(|op| [(op.clone(), Force::default()), (op, raw_tier())])
+        {
+            let ask = |budget, after| {
+                let request = Request {
+                    after,
+                    ..request(budget, force)
+                };
+                planner::plan(&op, &g, &m, &request).unwrap()
+            };
+            let plenty = ask(PLENTY, 0);
             if plenty.refusal().is_some() || plenty.unbounded().is_some() {
                 continue;
             }
             let named = plenty.peak_bytes();
-            let plan = ask(named);
-            assert!(plan.fits(), "{name} {}: {plan:?}", op.name());
+            let plan = ask(named, 0);
+            let what = format!("{name} {} {:?}", op.name(), plan.tier());
+            assert!(plan.fits(), "{what}: {plan:?}");
             // As Python does: the ledger gets the budget less the reserve and the open
             // graph.
             let ledger = plan.ledger() - g.held;
@@ -807,16 +821,24 @@ fn a_plan_counts_the_pages_its_arrays_are_rounded_to() {
             let memory = Memory::from(Arc::clone(&accountant));
             let lists = s.lists(plan.regime() == Regime::Mapped);
             let begin = |p: &planner::Phase| accountant.begin(p.name);
-            let got = execute(&plan, &lists, &memory, &mut Session::new(), &begin, None);
-            got.unwrap_or_else(|e| panic!("{name} {}: {e}\n{plan:?}", op.name()));
+            let mut session = Session::new();
+            let got = execute(&plan, &lists, &memory, &mut session, &begin, None);
+            let table = got.unwrap_or_else(|e| panic!("{what}: {e}\n{plan:?}"));
             let counted = plan.peak_bytes() - plan.reserve() - g.held;
-            let what = format!("{name} {}", op.name());
             assert!(accountant.budget.peak() <= counted, "{what}");
             check_stages(&plan, &accountant, g.held, &what);
+            // The result and what the session keeps, beside the rows of a caller.
+            let after = ask(PLENTY, ROWS);
+            let (_, last) = after.stages().last().unwrap().holders.split_last().unwrap();
+            let last: u64 = last.iter().map(planner::PlanHolder::planned).sum();
+            let held = accountant.budget.used() + g.held;
+            assert!(held + ROWS <= last, "{what}: {held} held, {last} planned");
+            drop((table, session));
             checked += 1;
+            on_a_copy += usize::from(plan.tier() == Tier::Raw);
         }
     }
-    assert!(checked > 20, "{checked}");
+    assert!(checked > 20 && on_a_copy > 10, "{checked}, {on_a_copy}");
 }
 
 /// The default budget of a plan (P-11) with stubbed figures of the operating system, on
