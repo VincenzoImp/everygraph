@@ -247,11 +247,11 @@ exactly what is needed and why, and carry on with other work.
 cheaper:
 
 - **A preview before a visible change** (viewer, map, notebook output, command-line look):
-  update the page under `design/preview/`, show it to the owner with what changes and
-  why, record the choice in `design/DECISIONS.md`; other work goes on. At the start of a
+  update the page under `design/preview/`, show it to the owner with what changes and why,
+  record the choice in `design/DECISIONS.md`; other work goes on. At the start of a
   session the coordinator prepares in one preview pull request every preview that a ready
-  issue names. Non-visual choices
-  are Claude's: record them and their reason there and mention them in the next report.
+  issue names. Non-visual choices are Claude's: record them and their reason there and
+  mention them in the next report.
 - **Announce before the irreversible.** A visibility change of the repository,
   the first registry release and any public announcement go into the session report and
   `docs/STATE.md` first and are done in a later session.
@@ -284,8 +284,8 @@ long-run queue, one job at a time, beside the lanes, queued at the end of a sess
 (`docs/checks.md`, "The long-run queue"): the mutants of the baseline commit once it
 exists (step 2); on the closing commit, the matrix first, then the crates' mutants. A
 second slot outside the queue only when the close plan writes it down with its memory
-limit, within § 6's sum. Prefer the queue. The times are those of the F1 close (2026-12-08: 30 pull requests in one day), as
-a guide, not a target.
+limit, within § 6's sum. Prefer the queue. The times are those of the F1 close
+(2026-12-08: 30 pull requests in one day), as a guide, not a target.
 
 1. **Retrospective** (Fable, high effort; 1 to 2 hours; no files). It judges the
    milestone's design, code, tests, checks and process anew. Its findings become a plan of

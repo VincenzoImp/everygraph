@@ -64,16 +64,16 @@ touches. Tools (the harness, `lab/`, scripts, the oracle's plumbing) may be roug
 are tidied when they get in the way.
 
 **Periodic sweep.** The coordinator starts a `sweeper` once a week, when anything merged
-since the last sweep (`plan/status.py` marks it due), and at a milestone close. It looks for what no check sees:
-drift and contradictions between files, a rule said in two places, old material, dead
-files and code, stale issues and boxes, narrating comments in product code, and checks or
-workflows that are slow, flaky or no longer cover the code. It measures the process since
-the last sweep from the record: CI health (each job's duration, failures, flaky reruns,
-cache hits, the reporter issues), review rounds, merges that broke `dev`, conflicts and
-reruns between parallel pull requests, and waits. It deletes what has no reader, fixes or
-files what is behind, and opens one pull request. Its report says what kind of drift
-recurs and why, and each inefficiency it measured with the process change that would
-remove it.
+since the last sweep (`plan/status.py` marks it due), and at a milestone close. It looks
+for what no check sees: drift and contradictions between files, a rule said in two places,
+old material, dead files and code, stale issues and boxes, narrating comments in product
+code, and checks or workflows that are slow, flaky or no longer cover the code. It
+measures the process since the last sweep from the record: CI health (each job's duration,
+failures, flaky reruns, cache hits, the reporter issues), review rounds, merges that broke
+`dev`, conflicts and reruns between parallel pull requests, and waits. It deletes what has
+no reader, fixes or files what is behind, and opens one pull request. Its report says what
+kind of drift recurs and why, and each inefficiency it measured with the process change
+that would remove it.
 
 A milestone close: `CLAUDE.md` § 10.
 
@@ -148,15 +148,15 @@ A milestone close: `CLAUDE.md` § 10.
   starts a line (`tools/merge.sh` reads no other) and names only the pull request's own
   issue: a quoted example closes that issue too.
 - Copy the issue's acceptance criteria as a checklist. Tick a box only with its evidence
-  beside it, after ` — `: a test name, a result file, or a command and its output. A criterion that
-  cannot be met is not quietly relaxed: record the measured value and the reason; a gap
-  is a finding (§ 1).
-- Do not edit a plan file, `design/DECISIONS.md` or `docs/DESIGN.md` § 4: evidence and
-  new rows go in the pull request body, and so does each finding, classed as `CLAUDE.md`
-  § 2 says, on a line of its own that `plan/record.py` reads: `BOX <slug>: <text>`, a box
-  of an open issue, or `ISSUE <prefix>-xx-<slug>: <title>`, a proposed new issue, which
-  the coordinator numbers. Update each
-  forward-looking reference to your issue (`rg '#N|<file>'`).
+  beside it, after ` — `: a test name, a result file, or a command and its output. A
+  criterion that cannot be met is not quietly relaxed: record the measured value and the
+  reason; a gap is a finding (§ 1).
+- Do not edit a plan file, `design/DECISIONS.md` or `docs/DESIGN.md` § 4: evidence and new
+  rows go in the pull request body, and so does each finding, classed as `CLAUDE.md` § 2
+  says, on a line of its own that `plan/record.py` reads: `BOX <slug>: <text>`, a box of
+  an open issue, or `ISSUE <prefix>-xx-<slug>: <title>`, a proposed new issue, which the
+  coordinator numbers. Update each forward-looking reference to your issue
+  (`rg '#N|<file>'`).
 - A milestone that must not change results commits its baseline (the hashes it compares
   against) in its first pull request.
 - Anything a user sees or types is built to the approved design: the issue's "Design
@@ -164,10 +164,10 @@ A milestone close: `CLAUDE.md` § 10.
   `design/preview/`. A change to what the user sees needs a preview first (`CLAUDE.md`
   § 8); without one, stop that part and say so.
 - Run the checks of the phases "every push" and "beside the review" of `docs/checks.md`,
-  "When each check runs", and only the runs your brief names. The merge
-  gate runs at the merge, on a batch; a red merge comes back to you with its log. Use the
-  shared compiler cache (`sccache` as `RUSTC_WRAPPER`). After a push, check `git status`:
-  `git push -q` hides a rejected push.
+  "When each check runs", and only the runs your brief names. The merge gate runs at the
+  merge, on a batch; a red merge comes back to you with its log. Use the shared compiler
+  cache (`sccache` as `RUSTC_WRAPPER`). After a push, check `git status`: `git push -q`
+  hides a rejected push.
 - You stop when the pull request leaves draft and your `changed` run is green or its
   failures are in your report (§ 7); a red gate or a must-fix review comes back to you,
   with the findings and the log.
