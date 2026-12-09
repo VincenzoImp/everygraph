@@ -33,7 +33,7 @@ use everygraph_format::adjacency::{
 use everygraph_kernels::edge_map::{Error, Raw, one_segment, one_segment_mut};
 use everygraph_kernels::operation::Representation;
 
-use crate::planner::{GraphFacts, InLists};
+use crate::planner::{GraphFacts, InLists, Tier};
 
 /// The counted work of a build on a graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +68,15 @@ pub struct Derived {
     /// How a session keeps it; `None`: the run builds it in the kernel's phase, for its
     /// call alone.
     pub kept: Option<Kept>,
+}
+
+impl Derived {
+    /// Whether a run on `tier` reads it: a run on the raw copy reads the copy alone, a run
+    /// on the compressed lists every other representation.
+    #[must_use]
+    pub fn read_on(&self, tier: Tier) -> bool {
+        (self.rep == Representation::Raw) == (tier == Tier::Raw)
+    }
 }
 
 /// How a kernel reads a derived representation.

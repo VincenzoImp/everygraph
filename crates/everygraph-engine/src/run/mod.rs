@@ -136,6 +136,17 @@ pub struct FileAdjacency<'a, S: ByteSource> {
     pub directed: bool,
 }
 
+impl<S: ByteSource> FileAdjacency<'_, S> {
+    /// The data part of `rep` in the graph file, its index and its bytes in memory, when
+    /// the file holds it ([`represent::Derived::in_file`]).
+    fn part(&self, rep: Representation) -> Option<(&AdjacencyIndex, &(dyn ByteSource + Sync))> {
+        match rep {
+            Representation::InLists => self.inn,
+            _ => None,
+        }
+    }
+}
+
 /// What a sequence of operations on one graph keeps from one to the next: the
 /// representations its plans built (`crate::represent`), each in the budget it was built
 /// in. They belong to one graph, by its identity: on another graph they are dropped.
@@ -279,6 +290,9 @@ impl Session {
 /// planned again with it ([`planner::Plan::counted`]). When that plan fits, the run
 /// continues with that plan's figure as the estimate, and the claim of `memory` on the
 /// process's ledger is lowered to its peak. When it does not, the run is refused there.
+///
+/// A plan made for another session reads what that session keeps, which this one may
+/// not: its run fails ([`Error::Invalid`], `no raw copy` for a run on the raw tier).
 ///
 /// A run that fails, at its checkpoint or at any reservation that is refused, or that
 /// panics, leaves no trace: the session drops what the run built, so the ledger holds
@@ -546,9 +560,12 @@ fn compute<S: ByteSource + Sync>(
 ) -> Result<Ran, RunError> {
     let (call, directed, settings) = (plan.call(), lists.directed, plan.settings());
     let counted = plan.needs().reads(Representation::Events);
-    let file_inn = lists
-        .inn
-        .filter(|_| plan.supply(Representation::InLists) == Some(Supply::File));
+    let in_file = |rep| {
+        lists
+            .part(rep)
+            .filter(|_| plan.supply(rep) == Some(Supply::File))
+    };
+    let file_inn = in_file(Representation::InLists);
     let advise = |hint| {
         lists.data.advise(0..lists.data.len(), hint);
         if let Some((_, data)) = file_inn {
@@ -566,26 +583,25 @@ fn compute<S: ByteSource + Sync>(
         }
         phase
     };
-    // What the plan builds first, in the order of the declarations, each from the
-    // out-lists and the lists it is built from; the session keeps it.
-    for d in DERIVED.iter().filter(|d| plan.builds(d.rep)) {
-        let Some(kept) = d.kept else {
-            continue;
-        };
+    // What the plan builds before the kernel's phase, in the order of the declarations,
+    // each from the out-lists and the lists it is built from, for the session to keep. A
+    // representation the session does not keep is built in the kernel's phase.
+    let builds = DERIVED
+        .iter()
+        .filter(|d| plan.builds(d.rep) && d.read_on(plan.tier()));
+    for (d, kept) in builds.filter_map(|d| Some((d, d.kept?))) {
         next(true);
         session.kept.retain(|k| k.rep != d.rep);
         let built = {
             let out = adjacency(lists.index, lists.data)?;
             let from = (d.from.iter())
-                .map(
-                    |&rep| match file_inn.filter(|_| plan.supply(rep) == Some(Supply::File)) {
-                        Some((index, data)) => adjacency(index, data),
-                        None => session
-                            .get::<Encoded>(rep)
-                            .ok_or(Error::Invalid("a representation not built"))?
-                            .adjacency(),
-                    },
-                )
+                .map(|&rep| match in_file(rep) {
+                    Some((index, data)) => adjacency(index, data),
+                    None => session
+                        .get::<Encoded>(rep)
+                        .ok_or(Error::Invalid("a representation not built"))?
+                        .adjacency(),
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             (kept.build)(&out, &from, memory)
         };
