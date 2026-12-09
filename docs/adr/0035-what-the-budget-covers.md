@@ -223,19 +223,22 @@ terms and a margin, watched while a run goes, and verified on named systems.**
   4,936,745 in the term (the cold test of `everygraph-memtest`, `tests/cgroup.rs`).
 - **A build's page tables** (exploratory, the pull request of the build's slice of
   `f2-57-reserve-counts-what-the-plan-holds`; a loaded host, 8 threads, one process
-  alone in a control group, its input out of the page cache). The validation matrix
-  killed the builds of com-friendster and wdc-host-2012 at 86.8 MB with 42.0 and
-  39.9 MB of page tables: the tables of the mapped plain copy of their compressed input
-  (`20261209T160814-validation` of the long-run queue). With the files that are read
-  front to back read by positional reads, the build of com-orkut at 304,260,403 bytes
-  held 0.59 to 0.61 MB of page tables against 6.52 MB (5 pairs), and rmat-20-a450 at
-  104,726,079 held 323,584 bytes against 675,840; the time did not change beyond the
-  noise of the host (com-orkut: processor time 0.90 to 1.14 of the mapped build's in 3
-  pairs, wall time 0.93 to 0.96 at a budget of 2 GB in 3 pairs). With the dictionary of
-  text identifiers read by positional reads too, the build of dblp-author-paper took
-  35 to 63 s in its `building` phase against 8.6 to 10.5 s (3 pairs); with the
-  dictionary mapped it took what the mapped build takes (processor time 0.91 and
-  1.09), and held 1.5 MB of page tables against 2.8 MB.
+  alone in a control group whose limit is the budget, its input out of the page cache).
+  The validation matrix killed the builds of com-friendster and wdc-host-2012 at
+  86.8 MB with 42.0 and 39.9 MB of page tables, those of the mapped plain copy of their
+  compressed input (`20261209T160814-validation` of the long-run queue). With the files
+  that are read front to back read by positional reads, the build of com-friendster at
+  86,826,558 bytes held 262,144 bytes of page tables and went on to its first
+  checkpoint, which refused it (one run). The build of com-orkut at 304,260,403 held
+  0.60 MB against 6.5 MB (2 pairs), kron-25 at 684,265,136 held 1.34 to 1.37 MB against
+  13.9 MB (3 pairs), and rmat-20-a450 at 104,726,079 held 323,584 bytes against 675,840
+  (one pair). The processor time was 0.90 to 1.14 of the mapped build's on com-orkut and
+  0.88 to 1.01 on kron-25 (3 pairs each); the wall time of a pair moves more than that
+  on this host (0.72 to 1.53 on kron-25). With the
+  dictionary of text identifiers read by positional reads too, the build of
+  dblp-author-paper took 35 to 63 s in its `building` phase against 8.6 to 10.5 s (3
+  pairs); with the dictionary mapped its processor time was 0.91 and 1.09 of the
+  mapped build's, and it held 1.5 MB of page tables against 2.8 MB.
 - **The monitor's readings come early.** On the tracer's Leiden case under 16 GiB the
   file refaults passed the file's size at 65.6 s and the kill came at 559.8 s
   (`f2-21-cgroup-monitor`, the replay of 2026-12-06; one run).
@@ -253,9 +256,10 @@ Not measured:
   leaves (about 1 MB of a file of 4 GiB in one run, PR 846).
 - The page cache's index of the files a build reads and writes, and the page tables
   of the dictionary it maps: neither has a term yet. Under a hard limit the kernel
-  dropped most of the index: the build of com-friendster held 3.7 MB of reclaimable
-  slab at 86.8 MB once it had written a plain copy of 31 GB (one run, the long-run
-  queue's `20261209T160814-validation`).
+  dropped most of the index: the build of com-friendster held 3.75 MB of reclaimable
+  slab at 86.8 MB once it had written the plain copy of its input (the same run of
+  the pull request; 3.74 MB at the kill in the long-run queue's
+  `20261209T160814-validation`).
 - A scan on the map where the device's read-ahead is above 128 KiB, or on more than 16
   threads; a kernel that reads lists at random other than k-core.
 - The stop rule. That a reading every 100 ms comes before the kernel is an estimate:
