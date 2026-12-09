@@ -165,12 +165,18 @@ pub(super) fn take<'g, S: Source>(
     ids: &[u32],
     keep: impl Fn(Node<'g>) -> bool + Send + Sync,
 ) -> Result<Held<Vec<Node<'g>>>, Error> {
-    // The parts grow by doubling, each with its old block beside the new one while it
-    // moves (3×), then are joined into one copy (1×), which alone stays held.
+    // A part's room doubles from 4 nodes up to the power of two at or above the nodes it
+    // keeps, so up to its ids: a part has `ROUND_GRAIN` of them, a power of two, and the
+    // last part may have fewer than 4. The parts are then joined into one copy beside
+    // them, which alone stays held. A part's old room beside its new one while it grows
+    // is its worker's, at most half a part.
+    const { assert!(ROUND_GRAIN.is_power_of_two()) };
+    let (ids_len, node) = (ids.len() as u64, size_of::<Node<'g>>() as u64);
+    let parts = ids_len.div_ceil(ROUND_GRAIN.get() as u64);
     let mut held = tables.memory().reserve(
         "frontier",
         MemoryKind::Anonymous,
-        (ids.len() as u64).saturating_mul(4 * size_of::<Node<'g>>() as u64),
+        (2 * ids_len + 3) * node + parts * size_of::<Vec<Node<'g>>>() as u64,
     )?;
     let parts = par::map_ranges(ids.len(), ROUND_GRAIN, |r| {
         ids[r]
