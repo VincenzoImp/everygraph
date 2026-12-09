@@ -44,9 +44,12 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 ## Announced, to be done in a later session
 
 - New repositories of `everygraph-org` (ADR 0036): `everygraph-bench` and the private
-  `everygraph-research` at the F2 close, `everygraph-site` at F5.
+  `everygraph-research` at the F2 close. `everygraph-site` exists (private, 2026-12-09).
 
 ## Waiting on the owner's hands
+
+- The site at everygraph.org (repository `everygraph-site`): import it in Vercel, add the
+  domain and its DNS records, then answer PyPI's request for the organization's URL.
 
 - Accounts with 2FA on PyPI, crates.io and npm, and trusted publishers, at the first
   release (the names are reserved as 0.0.0 placeholders).
