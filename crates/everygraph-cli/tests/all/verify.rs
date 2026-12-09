@@ -313,7 +313,8 @@ fn usage_errors_exit_with_status_2_and_help_is_a_result() {
 
 /// `EVERYGRAPH_MEMORY` above the machine's memory is refused as `info` refuses it, by
 /// every command (P-16): a usage error, status 2, before the file is read, that names
-/// the variable. The probe is on Linux.
+/// the variable, and whose ways change it (R3 of `design/preview/refusals.md`). The
+/// probe is on Linux.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_budget_above_the_machine_is_a_usage_error() {
@@ -343,7 +344,8 @@ fn a_budget_above_the_machine_is_a_usage_error() {
         let text = stderr(&o);
         assert!(
             text.contains("EVERYGRAPH_MEMORY=900TB asks for 900 TB")
-                && text.contains("\n    leave out --memory      the default: "),
+                && text.contains("\n    leave out EVERYGRAPH_MEMORY  the default: ")
+                && !text.contains("--memory"),
             "{command:?}: {text}"
         );
     }

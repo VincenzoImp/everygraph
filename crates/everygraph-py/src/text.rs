@@ -189,6 +189,16 @@ pub(crate) fn message(
             catalogue::refused(Surface::Python, &refused)
         }
         ("InsufficientBudget", Some("process")) => catalogue::process(Surface::Python, &shortfall),
+        ("InsufficientBudget", Some("overrun")) => catalogue::overrun(
+            Surface::Python,
+            &Shortfall {
+                step: operation,
+                ..shortfall
+            },
+            f["counted_bytes"].as_u64(),
+            f["path"].as_str(),
+            &call,
+        ),
         ("InsufficientBudget", _) => catalogue::budget(Surface::Python, &shortfall, &call),
         ("CorruptFile", _) => {
             let path = f["path"].as_str().unwrap_or("the graph");

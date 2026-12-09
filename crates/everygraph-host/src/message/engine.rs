@@ -7,7 +7,7 @@ use everygraph_engine::CallError;
 use everygraph_engine::planner::{CannotRun, Refusal};
 use everygraph_engine::run::Call as Operation;
 use everygraph_kernels::operation::{Literal, Param, Type, Value as Arg};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::memory::held_elsewhere;
 use super::{Call, Message, Way, class};
@@ -144,6 +144,37 @@ pub fn refused_document(r: &Refusal, asked: PythonCall<'_>) -> Value {
     refusal(&document, asked)
 }
 
+/// The plain copy of a compressed input, once written: its bytes, more than the
+/// `guessed` bytes the read's first plan was made on.
+#[derive(Clone, Copy, Debug)]
+pub struct PlainCopy<'a> {
+    /// The compressed input, as the call named it.
+    pub input: &'a str,
+    /// Bytes of the plain copy.
+    pub bytes: u64,
+    /// Bytes of plain text the first plan guessed.
+    pub guessed: u64,
+}
+
+/// The error document of the refusal `r` of a read planned again once `copy` is
+/// written, for a read asked as `asked`: its `cause` says what the copy showed (R2 of
+/// `design/preview/refusals.md`).
+///
+/// # Panics
+///
+/// Never: the engine's error document is JSON.
+#[must_use]
+pub fn refused_after_copy(r: &Refusal, asked: PythonCall<'_>, copy: PlainCopy<'_>) -> Value {
+    let mut document: Value =
+        serde_json::from_str(&r.to_json()).expect("a refusal document is JSON");
+    document["cause"]["copy"] = json!({
+        "input": copy.input,
+        "bytes": copy.bytes,
+        "guessed_bytes": copy.guessed,
+    });
+    refusal(&document, asked)
+}
+
 /// The error document of a refusal, from the engine's (`Refusal::to_json`), for a call
 /// asked as `asked`: its `message`, its `why`, its `ways_forward`, and the `reason` of
 /// an operation that cannot run, written from its `cause` and its figures.
@@ -197,15 +228,17 @@ fn words(d: &Value) -> (String, String) {
     match cause["code"].as_str().unwrap_or_default() {
         "budget" => {
             let counted = at_count(d);
-            let headline = if counted {
+            let copy = copy(d);
+            let headline = if counted || copy.is_some() {
                 "Not enough memory to go on."
             } else {
                 "Not enough memory for this step."
             };
             let (needs, budget) = needs(d);
-            let mut why = match lists(d) {
-                Some(lists) => format!("{}:\n{operation} {needs}.", capital(&lists)),
-                None => format!("{operation} {needs}."),
+            let mut why = match (lists(d), copy) {
+                (Some(lists), _) => format!("{}:\n{operation} {needs}.", capital(&lists)),
+                (None, Some(copy)) => format!("{}. {operation} {needs}.", capital(&copy)),
+                (None, None) => format!("{operation} {needs}."),
             };
             match cause["named"].as_str() {
                 Some("out_adjacency") => {
@@ -257,6 +290,19 @@ fn words(d: &Value) -> (String, String) {
 /// its `when` says where it came.
 fn at_count(d: &Value) -> bool {
     d["when"] == "checkpoint" && d["cause"]["parts"].is_null()
+}
+
+/// What the plain copy of the read refused as `d` showed, in words (R2 of
+/// `design/preview/refusals.md`): `the plain copy of edges.csv.gz holds 1.2 GB, more
+/// than the 400 MB its plan guessed`.
+fn copy(d: &Value) -> Option<String> {
+    let copy = d["cause"]["copy"].as_object()?;
+    Some(format!(
+        "the plain copy of {} holds {}, more than the {} its plan guessed",
+        copy["input"].as_str().unwrap_or_default(),
+        size(figure(&copy["bytes"])),
+        size(figure(&copy["guessed_bytes"]))
+    ))
 }
 
 /// What the run of the refusal `d` counted at its checkpoint, in words (E10 of
@@ -668,8 +714,8 @@ pub fn refused(surface: Surface, r: &Refused<'_>) -> Message {
             let cause = &d["cause"];
             let machine = d["machine_memory_bytes"].as_u64();
             let counted = at_count(d);
-            let lead = if let Some(lists) = lists(d) {
-                format!("{}() cannot go on: {lists}, so it", r.operation)
+            let lead = if let Some(seen) = lists(d).or_else(|| copy(d)) {
+                format!("{}() cannot go on: {seen}, so it", r.operation)
             } else if counted {
                 format!("{}() cannot go on: it", r.operation)
             } else {

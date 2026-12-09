@@ -96,13 +96,7 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
             note,
         ));
     }
-    ways.push(match offered(at_least, s.machine) {
-        Ok(budget) => {
-            let python = call.with(&format!("memory=\"{budget}\""));
-            Way::new(&format!("--memory {budget}"), &python, AT_LEAST).needs(at_least)
-        }
-        Err(machine) => Way::phrase(&machine, ""),
-    });
+    ways.push(at_least_way(at_least, s.machine, call));
     let held = held_elsewhere(s.held_elsewhere);
     let (headline, why) = match surface {
         Surface::Command => (
@@ -164,9 +158,71 @@ pub fn budget(surface: Surface, s: &Shortfall<'_>, call: &Call) -> Message {
     message
 }
 
+/// The way of a budget of at least `bytes`, on a machine of `machine` bytes, which
+/// `call` takes in Python.
+fn at_least_way(bytes: u64, machine: Option<u64>, call: &Call) -> Way {
+    match offered(bytes, machine) {
+        Ok(budget) => {
+            let python = call.with(&format!("memory=\"{budget}\""));
+            Way::new(&format!("--memory {budget}"), &python, AT_LEAST).needs(bytes)
+        }
+        Err(machine) => Way::phrase(&machine, ""),
+    }
+}
+
+/// A run that needs more than its plan counted, on `surface`: a reservation past its
+/// plan `s` that the ledger refused during the run (P-22, R1 of
+/// `design/preview/refusals.md`). `s.step` names the operation. The run needs at least
+/// what it held and asked for; `counted` is what its plan counted, when the plan has a
+/// bound: then the graph's statistics are wrong, and `verify --deep` on `graph` checks
+/// them. The least that works is not known, so `smallest_budget_bytes` is null.
+#[must_use]
+pub fn overrun(
+    surface: Surface,
+    s: &Shortfall<'_>,
+    counted: Option<u64>,
+    graph: Option<&str>,
+    call: &Call,
+) -> Message {
+    let held = s.budget.saturating_sub(s.available).saturating_add(s.needs);
+    let mut needs = format!("{} needs at least {}", s.subject, size(held));
+    let mut ways = vec![at_least_way(held, s.machine, call)];
+    if let Some(counted) = counted {
+        needs.push_str(&format!(
+            ", more than its plan counted ({}): the graph's statistics do not match its data",
+            size(counted)
+        ));
+        if let Some(graph) = graph {
+            let verify = format!("everygraph verify {graph} --deep");
+            ways.push(Way::new(
+                &verify,
+                &verify,
+                "checks the statistics against the data",
+            ));
+        }
+    }
+    let budget = size(s.budget);
+    let (headline, why) = match surface {
+        Surface::Command => (
+            "Not enough memory to go on.".to_owned(),
+            vec![format!("{needs}. The budget is {budget}.")],
+        ),
+        Surface::Python => (format!("{needs}; the budget is {budget}."), Vec::new()),
+    };
+    Message::new("InsufficientBudget", headline)
+        .why(why)
+        .ways(ways)
+        .key("step", s.step)
+        .key("needs_bytes", held)
+        .key("budget_bytes", s.budget)
+        .key("smallest_budget_bytes", Value::Null)
+        .key("when", "checkpoint")
+}
+
 /// A budget larger than the machine's memory in all (P-16), given as `given`
 /// (`--memory 80GB`, `memory='80GB'`, `EVERYGRAPH_MEMORY=80GB`): a usage error before
-/// any plan.
+/// any plan. Its ways change the setting that gave the budget: the option, or the
+/// variable on both surfaces (R3 of `design/preview/refusals.md`).
 #[must_use]
 pub fn budget_above_machine(
     given: &str,
@@ -175,6 +231,16 @@ pub fn budget_above_machine(
     free: u64,
     default: u64,
 ) -> Message {
+    let variable = given
+        .strip_prefix(MEMORY_VARIABLE)
+        .is_some_and(|rest| rest.starts_with('='));
+    let default = format!("the default: {} now", size(default));
+    let leave_out = if variable {
+        let words = format!("leave out {MEMORY_VARIABLE}");
+        Way::new(&words, &words, &default)
+    } else {
+        Way::new("leave out --memory", "leave out memory=", &default)
+    };
     Message::new(
         "UsageError",
         "The memory budget is more than this machine has.",
@@ -184,23 +250,21 @@ pub fn budget_above_machine(
         size(bytes),
         rough_size(total)
     )])
-    .ways(vec![
-        free_now(free, total),
-        Way::new(
-            "leave out --memory",
-            "leave out memory=",
-            &format!("the default: {} now", size(default)),
-        ),
-    ])
+    .ways(vec![free_now(free, total, variable), leave_out])
 }
 
 /// The way of P-16 that types what is free now, on a machine of `total` bytes with
-/// `free` of them free: `free` rounded down, so that it is never more than is free.
-/// With less free than the reserve of the process and one thread (P-21), which every
-/// budget that works holds, the way is the least budget offered ([`offered`]), and says
-/// that it is a lower bound.
-fn free_now(free: u64, total: u64) -> Way {
+/// `free` of them free, as the option or, when the budget came from it, as the
+/// `variable`: `free` rounded down, so that it is never more than is free. With less
+/// free than the reserve of the process and one thread (P-21), which every budget that
+/// works holds, the way is the least budget offered ([`offered`]), and says that it is a
+/// lower bound.
+fn free_now(free: u64, total: u64, variable: bool) -> Way {
     let memory = |budget: &str, note: &str| {
+        if variable {
+            let set = format!("{MEMORY_VARIABLE}={budget}");
+            return Way::new(&set, &set, note);
+        }
         let python = format!("memory=\"{budget}\"");
         Way::new(&format!("--memory {budget}"), &python, note)
     };

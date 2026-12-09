@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use everygraph_core::InsufficientBudget;
-use everygraph_engine::planner::Refusal;
+use everygraph_engine::planner::{Plan, Refusal};
 use everygraph_host::message::{
     self, Call, LastLine, Message, Problem, PythonCall, Shortfall, Way,
 };
@@ -313,6 +313,31 @@ pub(crate) fn memory(
         message::budget(Surface::Command, &shortfall, &Call::default()),
         NO_MEMORY,
     )
+}
+
+/// A reservation past `plan` that the ledger refused during the run of `operation` on
+/// `graph`, within the budget of `limits` (P-22).
+pub(crate) fn overrun(
+    operation: &str,
+    (budget, machine): Limits,
+    refused: &InsufficientBudget,
+    plan: &Plan,
+    graph: &Path,
+) -> Failure {
+    let shortfall = Shortfall {
+        step: operation,
+        ..shortfall(operation, budget, machine, refused, None)
+    };
+    let counted = plan.bounded().then(|| plan.peak_bytes());
+    let graph = graph.display().to_string();
+    let message = message::overrun(
+        Surface::Command,
+        &shortfall,
+        counted,
+        Some(&graph),
+        &Call::default(),
+    );
+    Failure::of(message, NO_MEMORY)
 }
 
 /// The process's own reserve that `budget` cannot hold (P-21); `default` says why the
