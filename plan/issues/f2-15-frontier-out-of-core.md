@@ -28,5 +28,6 @@ labels: type:feature, area:engine, P0, risk:high, size:M, lab-evidence
 - [ ] A recorded comparison with GAP's BFS and SSSP in RAM on the same graphs and threads, labelled as out of core against in RAM
 - [ ] Tier-2 review (kernels, direct I/O)
 - [ ] A streamed k-core peels level-synchronously, without local queues, so its subrounds are the synchronous peel rounds and the run reports them: today streamed k-core reads 110 data parts against 37 rounds on a random graph and 153 against 199 on a grid (PR #890's lane, exploratory)
+- [ ] An operation whose passes are open (k-core's peel since PR #890) still counts its known floor (the degrees pass) in `bytes_read`, so the host's `long` check prints the plan block of a 0.5–1 GB streamed k-core; the comments of `choose.rs` and `stage.rs` that read None as "a search" are exact (the review of PR #890)
 
 **Depends on** {{#f0-05-frontier-primitive}}, {{#f1-04-source-seal}}, {{#f1-07-planner-v2}}, {{#f2-04-bfs-parents}}

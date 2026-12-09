@@ -261,7 +261,7 @@ fn run_kernel<S: Source>(
                 // A directed graph's out-lists: not symmetric, so the finish reads them all.
                 let options = WccOptions {
                     symmetric: !directed,
-                    ..WccOptions::default()
+                    sample: true,
                 };
                 wcc(&po, &memory, options)
                     .map_err(e)

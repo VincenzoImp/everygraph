@@ -431,6 +431,15 @@ pub(crate) struct Mphf {
 }
 
 impl Mphf {
+    /// A function of `2^part_bits` parts, with room for `parts` of them pushed.
+    pub(crate) fn with_parts(part_bits: u32, parts: usize) -> Self {
+        Self {
+            part_bits,
+            parts: Vec::with_capacity(parts),
+            slot_base: Vec::with_capacity(parts),
+        }
+    }
+
     /// Global slot of `h`, in `0..n` for every key the function was built on; some slot
     /// in `0..n` for any other hash (callers verify).
     pub(crate) fn eval(&self, h: KeyHash) -> u32 {
