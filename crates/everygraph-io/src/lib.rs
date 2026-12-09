@@ -98,6 +98,8 @@ mod mmap;
 mod monitor;
 mod pages;
 mod sys;
+#[cfg(test)]
+mod test_dir;
 mod written;
 
 use std::io;

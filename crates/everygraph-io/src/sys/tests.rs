@@ -20,8 +20,8 @@ use super::process::job_limit;
 fn cached_bytes_follow_the_page_cache() {
     use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
-    let exe = std::env::current_exe().unwrap();
-    let path = exe.with_file_name(format!("cached-bytes-{}", std::process::id()));
+    let dir = crate::test_dir::TestDir::new("cached-bytes");
+    let path = dir.join("file");
     let len: u64 = (19 << 20) + 4095;
     let bytes: Vec<u8> = (0..len).map(|i| (i % 251).to_le_bytes()[0]).collect();
     File::create(&path).unwrap().write_all(&bytes).unwrap();
@@ -74,8 +74,6 @@ fn cached_bytes_follow_the_page_cache() {
         }
     }
     // Before Linux 6.5 only mincore is checked.
-    drop(file);
-    std::fs::remove_file(path).unwrap();
 }
 
 /// Linux keeps the page cache of a file this process neither owns nor may write to
@@ -107,12 +105,10 @@ fn a_cachestat_refused_by_seccomp_is_unknown_and_a_missing_one_asks_mincore() {
     if let Some(errno) = std::env::var_os(SECCOMP_ERRNO) {
         let errno: u16 = errno.to_str().unwrap().parse().unwrap();
         refuse_cachestat(errno);
-        let path = std::env::current_exe()
-            .unwrap()
-            .with_file_name(format!("seccomp-{}", std::process::id()));
+        let dir = crate::test_dir::TestDir::new("seccomp");
+        let path = dir.join("file");
         std::fs::write(&path, [1_u8; 4096]).unwrap();
         let file = File::open(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
         assert_eq!(
             cachestat(&file, 0..4096).unwrap_err().raw_os_error(),
             Some(i32::from(errno))
@@ -126,16 +122,22 @@ fn a_cachestat_refused_by_seccomp_is_unknown_and_a_missing_one_asks_mincore() {
         return;
     }
     for errno in [libc::EPERM, libc::ENOSYS] {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "sys::tests::a_cachestat_refused_by_seccomp_is_unknown_and_a_missing_one_asks_mincore",
-                "--nocapture",
             ])
             .env(SECCOMP_ERRNO, errno.to_string())
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success(), "errno {errno}: {status}");
+        let out = String::from_utf8_lossy(&child.stdout);
+        // A name that matches no test passes too, having run nothing.
+        assert!(
+            child.status.success() && out.contains("test result: ok. 1 passed"),
+            "errno {errno}: {}\n{out}{}",
+            child.status,
+            String::from_utf8_lossy(&child.stderr)
+        );
     }
 }
 

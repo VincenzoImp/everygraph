@@ -404,23 +404,20 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+    use crate::test_dir::TestDir;
 
     const GIB: u64 = 1 << 30;
 
-    /// A fake `/proc` and `/sys/fs/cgroup` under a fresh directory beside the test binary,
-    /// removed on drop.
-    struct Root(PathBuf);
+    /// A fake `/proc` and `/sys/fs/cgroup` under a fresh directory.
+    struct Root(TestDir);
 
     impl Root {
         fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let dir = std::env::current_exe().unwrap().with_file_name(format!(
-                "probe-{}-{}",
-                std::process::id(),
+            let root = Self(TestDir::new(&format!(
+                "probe-{}",
                 NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = fs::remove_dir_all(&dir);
-            let root = Self(dir);
+            )));
             root.write(
                 "proc/meminfo",
                 "MemTotal:       65536000 kB\nMemFree:  1 kB\nMemAvailable:   40960000 kB\n",
@@ -436,12 +433,6 @@ mod tests {
 
         fn probe(&self) -> io::Result<SystemMemory> {
             SystemMemoryProbe::with_roots(self.0.join("proc"), self.0.join("cgroup")).probe()
-        }
-    }
-
-    impl Drop for Root {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
