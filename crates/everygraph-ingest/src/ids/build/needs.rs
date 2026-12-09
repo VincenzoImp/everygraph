@@ -269,7 +269,8 @@ impl<'a> Passes<'a> {
         // Phase C: each bucket sorted, its ids given, its records sent to phase D's ranges;
         // its keys are read, and written once more. A bucket holds the keys between two
         // keys of the sample, 1,024 times the most the mean of that count is.
-        let writers = (ranges + 4) * widen(WRITE_BUFFER);
+        // A range's entries in the scatter's lists are fewer than a bucket's.
+        let writers = (ranges + 4) * widen(WRITE_BUFFER + BUCKET_SMALL);
         let bucket_keys = if self.anywhere {
             keys
         } else {

@@ -387,10 +387,13 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
         let count = n.div_ceil(per_range).max(1);
         let range_len = n.div_ceil(count).max(1);
         let count = n.div_ceil(range_len).max(1);
+        // Each range's write buffer, and its entries in the lists of ranges and of the
+        // sources they are sealed into.
+        let each = WRITE_BUFFER + size_of::<Spill<Sc::Writer>>() + size_of::<Sc::Source>();
         let buffers = Reservation::new(
             accountant,
             "id dictionary write buffers",
-            count * widen(WRITE_BUFFER),
+            count * widen(each),
         )?;
         let ranges = (0..count)
             .map(|_| Spill::new(scratch, "id dictionary scatter"))
