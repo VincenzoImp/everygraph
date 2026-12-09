@@ -451,6 +451,10 @@ fn representations_a_file_lacks_are_built_shown_and_kept() {
             Some(json!({"code": "held", "for": "calls"})),
             "{plan:?}"
         );
+        if rep == Representation::Projection {
+            // The kept projection is all the call reads: no in-lists are supplied.
+            assert_eq!(plan.supply(Representation::InLists), None, "{plan:?}");
+        }
         let request = session.request(&s.lists(false), request(PLENTY, one));
         assert!(request.held.iter().any(|h| h.rep == rep && h.usable));
     }
