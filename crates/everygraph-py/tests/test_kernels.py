@@ -950,12 +950,12 @@ def test_a_process_budget_below_the_process_s_own_memory_is_refused(tmp_path):
     assert "EVERYGRAPH_MEMORY=" in text, text
 
 
-def test_a_process_above_its_budget_says_what_the_rest_is_and_prints_nothing(tmp_path):
-    """After a call whose process peaked above its budget, as the system counts it,
-    `meta["memory_note"]` says the peak, what the ledger held within the budget, and that
-    the rest are pages of the graph file; nothing is printed (`design/preview/friction.md`
-    F2). A process within its budget has no note. The interpreter alone holds more than a
-    budget of 24 MB."""
+def test_a_process_above_its_budget_for_other_memory_has_no_note(tmp_path):
+    """`meta["memory_note"]` says that the rest of the process's peak beyond its budget
+    is pages of the graph file (`design/preview/friction.md` F2), so it is said only when
+    those pages cover it all, and of a peak the call made. A process within its budget
+    has no note; nor has a call whose interpreter alone holds more than a budget of
+    24 MB, nor one after a freed buffer of 200 MB made the peak. Nothing is printed."""
     import os
     import subprocess
 
@@ -964,17 +964,17 @@ def test_a_process_above_its_budget_says_what_the_rest_is_and_prints_nothing(tmp
     assert "memory_note" not in g.components(progress=False).meta
     script = (
         "import sys, everygraph as eg\n"
-        "t = eg.open(sys.argv[1]).components(threads=1)\n"
-        "print(t.meta['memory_note'])\n"
+        "g = eg.open(sys.argv[1])\n"
+        "print('memory_note' in g.components(threads=1).meta)\n"
+        "freed = b'x' * 200_000_000\n"
+        "del freed\n"
+        "print('memory_note' in g.pagerank(threads=1).meta)\n"
     )
     env = {**os.environ, "EVERYGRAPH_MEMORY": "24MB"}
     done = subprocess.run([sys.executable, "-c", script, str(g.file)], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+    assert done.stdout == "False\nFalse\n", done.stdout
     assert "peaked" not in done.stderr, done.stderr
-    words = r"the process peaked at ([\d.]+) MB resident: the run held ([\d.]+) MB, within its 24\.0 MB budget; " \
-            r"the rest are pages of e\.eg that the system can drop\n"
-    note = re.fullmatch(words, done.stdout)
-    assert note and float(note[1]) > 24.0 >= float(note[2]), done.stdout
 
 
 def test_the_result_event_compares_the_peak_with_what_the_plan_counted_for_it(tmp_path, small):

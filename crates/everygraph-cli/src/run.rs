@@ -514,21 +514,24 @@ fn carry_out(
         }
     }
     if !common.json {
-        memory_note(&args.graph, root);
+        memory_note(file, root);
     }
     Ok(0)
 }
 
 /// The dim line under the result of a process that peaked above the budget of `root`,
-/// its ledger, as its system counts it: the rest are pages of `graph`
-/// (`design/preview/friction.md`, F2).
-fn memory_note(graph: &Path, root: &Budget) {
-    let file = graph
-        .file_name()
+/// as its system counts it, the rest being pages of `file`
+/// (`design/preview/friction.md`, F2). The run is the process: what it held is the peak
+/// of `root`, with the reserve that the budget holds (P-21).
+fn memory_note(file: &GraphFile<MmapSource>, root: &Budget) {
+    let name = file
+        .path()
+        .and_then(Path::file_name)
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let held = (root.peak(), root.limit());
-    let note =
-        everygraph_io::process_peak().and_then(|peak| message::memory_note(peak, held, &file));
+    let note = everygraph_io::process_peak().and_then(|peak| {
+        let held = (root.peak(), root.limit());
+        message::memory_note(peak, || file.resident(), held, &name)
+    });
     if let Some(note) = note {
         let style = crate::render::stderr();
         let text = crate::render::wrap("", 0, &note, crate::render::WIDTH);

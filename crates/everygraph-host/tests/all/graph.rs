@@ -131,7 +131,7 @@ fn what_is_not_a_committed_container_is_not_mapped() {
 }
 
 #[test]
-fn a_graph_file_knows_its_path_its_data_part_and_reads_later_commits() {
+fn a_graph_file_knows_its_path_its_data_part_its_resident_pages_and_reads_later_commits() {
     let path = ring_file("graph-file", 100);
     let file = open(&path);
     assert_eq!(file.path(), Some(path.as_path()));
@@ -150,6 +150,16 @@ fn a_graph_file_knows_its_path_its_data_part_and_reads_later_commits() {
         bytes(&data),
         "the stream reads the data part"
     );
+    // The pages of the file that the process holds through its map, which opening the
+    // graph read, are counted where the system counts them, and no more than the file.
+    if cfg!(target_os = "linux") {
+        let resident = file.resident().unwrap();
+        let most = std::fs::metadata(&path)
+            .unwrap()
+            .len()
+            .next_multiple_of(1 << 16);
+        assert!(resident > 0 && resident <= most, "{resident} of {most}");
+    }
     commit_section(&path, "test/later", &[1; 16]);
     let reread = Container::open(file.reread().unwrap()).unwrap();
     assert!(reread.entries().iter().any(|e| &*e.name == "test/later"));
@@ -158,6 +168,7 @@ fn a_graph_file_knows_its_path_its_data_part_and_reads_later_commits() {
     let memory = GraphFile::open(bytes, None, &Memory::unlimited()).unwrap();
     assert_eq!(memory.path(), None);
     assert!(memory.stream().is_none() && memory.reread().is_none());
+    assert_eq!(memory.resident(), None);
     assert_eq!(memory.facts().nodes, 100);
 }
 
