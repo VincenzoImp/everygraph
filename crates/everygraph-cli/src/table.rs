@@ -14,7 +14,9 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use everygraph_core::{ByteSource, Memory, MemoryKind, NodeArray, NodeId, Reservation};
+use everygraph_core::{
+    ByteSource, InsufficientBudget, Memory, MemoryKind, NodeArray, NodeId, Reservation,
+};
 use everygraph_engine::run::{Column, Table, Validity};
 use everygraph_ingest::ids::{Dictionary, DictionaryError, IdColumnType, KeyKind};
 use everygraph_io::table::{Format, TableError, TableWriter, Type, Values};
@@ -561,27 +563,31 @@ fn shorten(text: &str, room: usize, style: Style) -> String {
 
 /// Writes a table of columns `schema` to `path`, in the format of its extension, as
 /// `PATH.partial` renamed into place once durable (ux-contract C-1): `fill` writes its
-/// batches, each held in `memory`. Returns the bytes written.
+/// batches, and gets how to report the writer's errors. The writer is held in `memory`;
+/// `refused` reports a refusal of it. Returns the bytes written.
 ///
 /// # Errors
 ///
-/// `UsageError` for an extension that names no format; `IoError`; what `fill` returns.
+/// `UsageError` for an extension that names no format; `IoError`; `InsufficientBudget`;
+/// what `fill` returns.
 pub(crate) fn write(
     path: &Path,
-    memory: &Memory,
+    (memory, refused): (&Memory, &dyn Fn(&InsufficientBudget) -> Failure),
     schema: &[(&str, Type)],
-    fill: impl FnOnce(&mut TableWriter) -> Result<(), Failure>,
+    fill: impl FnOnce(&mut TableWriter, &dyn Fn(TableError) -> Failure) -> Result<(), Failure>,
 ) -> Result<u64, Failure> {
     let format = format_of(path)?;
     let partial = PathBuf::from(format!("{}.partial", path.display()));
     let io = |e: &io::Error| failure::io("write", path, e);
+    let failed = |e| match e {
+        TableError::Memory(e) => refused(&e),
+        TableError::Io(e) => io(&e),
+    };
     let file = File::create(&partial).map_err(|e| io(&e))?;
     let mut guard = Partial(Some(partial.clone()));
-    let mut writer = TableWriter::create(file, format, schema, memory).map_err(|e| io(&e))?;
-    fill(&mut writer)?;
-    let file = writer.finish().map_err(|e| io(&e))?;
-    let bytes = file.metadata().map_or(0, |m| m.len());
-    drop(file);
+    let mut writer = TableWriter::create(file, format, schema, memory).map_err(failed)?;
+    fill(&mut writer, &failed)?;
+    let bytes = writer.finish().map_err(|e| io(&e))?;
     everygraph_io::persist(&partial, path).map_err(|e| io(&e))?;
     guard.0 = None;
     Ok(bytes)
@@ -625,7 +631,9 @@ pub(crate) fn write_result<S: ByteSource>(
         ranked: false,
         limits,
     };
-    write(path, memory, &schema, |writer| {
+    let refused =
+        |e: &InsufficientBudget| failure::memory("Printing the rows", limits, e).on_existing_file();
+    write(path, (memory, &refused), &schema, |writer, failed| {
         shown.batches(
             nodes,
             memory,
@@ -663,12 +671,7 @@ pub(crate) fn write_result<S: ByteSource>(
                         _ => unreachable!("every type the schema above takes"),
                     });
                 }
-                writer.write(&values).map_err(|e| match e {
-                    TableError::Memory(refused) => {
-                        failure::memory("Printing the rows", limits, &refused).on_existing_file()
-                    }
-                    TableError::Io(e) => failure::io("write", path, &e),
-                })
+                writer.write(&values).map_err(failed)
             },
             corrupt,
         )

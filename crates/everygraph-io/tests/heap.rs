@@ -40,13 +40,13 @@ fn probe() -> Vec<u8> {
 /// allocated now beyond the ledger, plus `MIB`. Only while no other measure lives:
 /// measures that overlap share one window, and this would read its peak. Without
 /// `mremap` (macOS) a resized block and its copy are both held for a moment, so that
-/// peak passes the bytes held at the end.
+/// peak passes the bytes held at the end. 0 when the ledger holds more than the heap.
 fn now() -> u64 {
     let measure = untracked::Measure::start();
     let block = probe();
     let seen = measure.peak().expect("Heap counts");
     drop(block);
-    seen - u64::try_from(MIB).unwrap()
+    seen.saturating_sub(u64::try_from(MIB).unwrap())
 }
 
 /// Blocks of random sizes on both sides of [`LARGE_BLOCK`], each filled with its own
@@ -183,14 +183,22 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
     call.release("part", MemoryKind::Anonymous, 8 << 20);
     drop(call);
 
-    // A table's batch reserves its copy as Arrow columns and their encoding before it
-    // makes them: in every format, a write holds no heap beyond the ledger. The columns
-    // hold nulls, distinct and repeated values; a Parquet column of 2^14 distinct values
-    // stays in its dictionary, the costliest encoding, and one of 2^17 goes past it.
+    // A table's batch reserves a bound of its copy as Arrow columns and of their
+    // encoding before it makes them, and a Parquet writer's row groups and their
+    // metadata stay reserved between batches: in every format, a write holds no heap
+    // beyond the ledger, at row counts on both sides of a power of two, with short and
+    // URL-like text; and over thousands of batches the heap beyond the ledger is flat.
     let memory = Memory::from(Arc::clone(&root));
-    for rows in [1 << 14, 1 << 17] {
-        table_batches_are_reserved(&memory, rows);
+    for (rows, url) in [
+        (16_385, false),
+        (20_001, false),
+        (38_884, true),
+        (40_000, false),
+    ] {
+        table_batches_are_reserved(&memory, rows, 2, url);
     }
+    table_batches_are_reserved(&memory, 1 << 17, 2, false);
+    table_batches_are_reserved(&memory, 997, 3000, true);
 
     // Freed large blocks go back to the system, also once a large block was freed:
     // glibc alone raises its mmap threshold to that block's size, and its heap then
@@ -209,27 +217,11 @@ fn the_heap_counts_its_blocks_and_gives_large_ones_back() {
     }
 }
 
-/// Writes two batches of `rows` rows of every type of column in each format, and checks
-/// that no write holds heap beyond the ledger, within [`slack`].
-fn table_batches_are_reserved(memory: &Memory, rows: i64) {
-    let text: Vec<Option<String>> = (0..rows)
-        .map(|i| (i % 7 != 0).then(|| format!("{i:08}")))
-        .collect();
-    let signed: Vec<Option<i64>> = (0..rows).map(|i| (i % 3 != 0).then_some(-i)).collect();
-    let unsigned: Vec<Option<u64>> = (0..rows).map(|i| Some(i.unsigned_abs() / 64)).collect();
-    let ids: Vec<u32> = (0..rows).map(|i| u32::try_from(i).unwrap()).collect();
-    let valid: Vec<bool> = (0..rows).map(|i| i % 5 != 0).collect();
-    let reals: Vec<f64> = (0..rows).map(|i| i as f64 * 0.37).collect();
-    let small: Vec<f32> = (0..rows).map(|i| (i % 100) as f32).collect();
-    let batch = [
-        Values::Text(&text),
-        Values::I64(&signed),
-        Values::U64(&unsigned),
-        Values::U32(&ids, Some(&valid)),
-        Values::U32(&ids, None),
-        Values::F64(&reals),
-        Values::F32(&small),
-    ];
+/// Writes `batches` batches of `rows` rows of every type of column, each batch of
+/// values not seen before, with 8-character or URL-like text, in every format (in
+/// Parquet alone past two batches); checks that no write holds heap beyond the ledger,
+/// and that between batches what is beyond it does not grow, within [`slack`].
+fn table_batches_are_reserved(memory: &Memory, rows: u32, batches: u32, url: bool) {
     let columns = [
         ("t", Type::Text(true)),
         ("i", Type::I64(true)),
@@ -239,22 +231,59 @@ fn table_batches_are_reserved(memory: &Memory, rows: i64) {
         ("x", Type::F64),
         ("y", Type::F32),
     ];
+    let formats: &[Format] = match batches {
+        ..=2 => &[Format::Parquet, Format::Arrow, Format::Csv],
+        _ => &[Format::Parquet],
+    };
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    for format in [Format::Parquet, Format::Arrow, Format::Csv] {
+    for &format in formats {
         let path = dir.join(format!("heap-table-{}-{format:?}", std::process::id()));
         let file = std::fs::File::create(&path).unwrap();
         let mut table = TableWriter::create(file, format, &columns, memory).unwrap();
-        let before = now();
-        let measure = untracked::Measure::start();
-        for _ in 0..2 {
+        let mut first = None;
+        for b in 0..batches {
+            let value = |i: u32| b * rows + i;
+            let text: Vec<Option<String>> = (0..rows)
+                .map(|i| {
+                    (i % 7 != 0).then(|| match url {
+                        true => format!("https://example.org/users/{}", value(i)),
+                        false => format!("{:08}", value(i)),
+                    })
+                })
+                .collect();
+            let signed: Vec<Option<i64>> = (0..rows)
+                .map(|i| (i % 3 != 0).then_some(-i64::from(value(i))))
+                .collect();
+            let unsigned: Vec<Option<u64>> =
+                (0..rows).map(|i| Some(u64::from(value(i) / 64))).collect();
+            let ids: Vec<u32> = (0..rows).map(value).collect();
+            let valid: Vec<bool> = (0..rows).map(|i| i % 5 != 0).collect();
+            let reals: Vec<f64> = (0..rows).map(|i| f64::from(value(i)) * 0.37).collect();
+            let small: Vec<f32> = (0..rows).map(|i| (value(i) % 100) as f32).collect();
+            let batch = [
+                Values::Text(&text),
+                Values::I64(&signed),
+                Values::U64(&unsigned),
+                Values::U32(&ids, Some(&valid)),
+                Values::U32(&ids, None),
+                Values::F64(&reals),
+                Values::F32(&small),
+            ];
+            let before = now();
+            let first = *first.get_or_insert(before);
+            assert!(
+                before <= first + slack(1),
+                "{format:?}, batch {b}: {before} beyond the ledger, {first} at the first"
+            );
+            let measure = untracked::Measure::start();
             table.write(&batch).unwrap();
+            let peak = measure.peak().unwrap();
+            drop(measure);
+            assert!(
+                peak <= before + slack(1),
+                "{format:?}, batch {b} of {rows} rows: {peak} beyond the ledger, {before} before"
+            );
         }
-        let peak = measure.peak().unwrap();
-        drop(measure);
-        assert!(
-            peak <= before + slack(1),
-            "{format:?}, {rows} rows: {peak} beyond the ledger, {before} before"
-        );
         table.finish().unwrap();
         std::fs::remove_file(path).unwrap();
     }

@@ -165,7 +165,12 @@ fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
         File::create(&path).unwrap();
         let read_only = File::open(&path).unwrap();
         let system = (&read_only).write_all(b"x").unwrap_err();
+        let io = |e| match e {
+            TableError::Io(e) => e,
+            TableError::Memory(e) => panic!("{format:?}: {e}"),
+        };
         let error = TableWriter::create(read_only, format, &COLUMNS, &Memory::unlimited())
+            .map_err(io)
             .and_then(|mut table| {
                 table
                     .write(&[
@@ -176,10 +181,7 @@ fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
                         Values::F64(&[1.0]),
                         Values::F32(&[1.0]),
                     ])
-                    .map_err(|e| match e {
-                        TableError::Io(e) => e,
-                        TableError::Memory(e) => panic!("{format:?}: {e}"),
-                    })?;
+                    .map_err(io)?;
                 table.finish()
             })
             .unwrap_err();
@@ -191,16 +193,23 @@ fn a_failed_write_reaches_the_caller_with_the_system_s_error() {
     }
 }
 
-/// A batch whose Arrow columns and their encoding do not fit in the budget is refused
-/// with the budget's error, and nothing of it is reserved or written: the table stays
-/// whole with the batches before it. Text formats copy no column, and take any batch.
+/// A table whose file's buffer does not fit in the budget is refused. A batch whose
+/// Arrow columns and their encoding do not fit is refused with the budget's error, and
+/// nothing of it is reserved or written: the table stays whole with the batches before
+/// it. Text formats copy no column, and take any batch.
 #[test]
 fn a_batch_the_budget_cannot_hold_is_refused_before_it_is_written() {
     let values: Vec<f64> = (0..1 << 16).map(f64::from).collect();
     for format in [Format::Parquet, Format::Arrow, Format::Csv] {
-        let budget = Arc::new(Budget::new(1 << 20));
-        let memory = Memory::from(Arc::clone(&budget));
         let path = scratch(&format!("refused-{format:?}")).join("t");
+        let small = Memory::from(Arc::new(Budget::new(1 << 19)));
+        let file = File::create(&path).unwrap();
+        match TableWriter::create(file, format, &[("x", Type::F64)], &small) {
+            Err(TableError::Memory(refused)) => assert_eq!(refused.purpose, "a table's file"),
+            other => panic!("{format:?}: {other:?}"),
+        }
+        let budget = Arc::new(Budget::new(2 << 20));
+        let memory = Memory::from(Arc::clone(&budget));
         let mut table = TableWriter::create(
             File::create(&path).unwrap(),
             format,
@@ -209,8 +218,9 @@ fn a_batch_the_budget_cannot_hold_is_refused_before_it_is_written() {
         )
         .unwrap();
         table.write(&[Values::F64(&values[..4])]).unwrap();
+        let used = budget.used();
         let refused = table.write(&[Values::F64(&values)]);
-        assert_eq!(budget.used(), 0, "{format:?}");
+        assert_eq!(budget.used(), used, "{format:?}");
         match (format, refused) {
             (Format::Csv, Ok(())) => {}
             (_, Err(TableError::Memory(refused))) => {

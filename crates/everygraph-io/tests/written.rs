@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Bytes written and not yet on the drive stay within the room that a root budget of
-//! `PAGES` leaves beside its ledger, beside one `WRITE_PIECE` per thread that writes: on
-//! spill files written by several threads at once, on large writes in place, on tables
-//! in every format, when a reservation takes the room, and on every way a file ends (into
-//! its handle, a seal, a sync, a drop). A sealed spill file keeps its count with its map
-//! instead of waiting for the drive, and with no limit nothing is written back. A file that leaves the count
-//! under its name holds no dirty page, as the kernel's `cachestat` says. Sealed files keep
-//! their handles for at most a quarter of the process's limit of open files. One test in
-//! its own binary, so that no other test writes meanwhile.
+//! `PAGES` leaves beside its ledger, beside one `WRITE_PIECE` per thread that writes:
+//! on spill files written by several threads at once, on large writes in place, on
+//! tables in every format, when a reservation takes the room, and on every way a file
+//! ends (into its handle, a seal, a sync, a drop). A sealed spill file keeps its count
+//! with its map instead of waiting for the drive, and with no limit nothing is written
+//! back. A file that leaves the count under its name holds no dirty page, as the
+//! kernel's `cachestat` says. Sealed files keep their handles for at most a quarter of
+//! the process's limit of open files. One test in its own binary, so that no other test
+//! writes meanwhile.
 //!
 //! Why safe code is not enough: `cachestat` is a system call that the libc crate does not
 //! name, made with `libc::syscall`.
@@ -115,7 +116,7 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
 
     let root = Arc::new(Budget::new(64 * MIB).with_pages(PAGES));
     let memory = Memory::from(Arc::clone(&root));
-    let held = memory
+    let mut held = memory
         .reserve("held", MemoryKind::Anonymous, 56 * MIB)
         .expect("room");
     let room = 8 * MIB;
@@ -230,8 +231,11 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     assert_eq!(unsynced(), 0, "a dropped file is written back");
     assert_eq!(unclean(&dir.join("graph")), 0, "and holds no dirty page");
 
-    // A table counts its bytes as it writes them, in every format, and is written back
-    // when it ends: the count rises past the sink's buffer and falls to nothing.
+    // A table counts its bytes as it writes them, in every format, and is synced when it
+    // ends: the count rises past the sink's buffer and falls to nothing. A Parquet row
+    // group is held in memory until it is written out, here at the end. The table's
+    // reservations take room: the test gives it 24 MiB more.
+    held.shrink(24 * MIB);
     let values: Vec<Option<u64>> = (0..1 << 16).map(|i| Some(i << 20)).collect();
     for format in [Format::Parquet, Format::Arrow, Format::Csv] {
         let path = dir.join(format!("table-{format:?}"));
@@ -240,9 +244,12 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
             .expect("a table");
         for _ in 0..8 {
             table.write(&[Values::U64(&values)]).expect("a batch");
-            within(room);
+            within(4 * room);
         }
-        assert!(unsynced() > 0, "{format:?}: the table's bytes are counted");
+        assert!(
+            format == Format::Parquet || unsynced() > 0,
+            "{format:?}: the table's bytes are counted"
+        );
         table.finish().expect("the table");
         assert_eq!(
             unsynced(),
@@ -251,6 +258,7 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         );
         assert_eq!(unclean(&path), 0, "{format:?}: and holds no dirty page");
     }
+    held.try_grow(24 * MIB).expect("room");
 
     // Sealed files keep their handles for at most a quarter of the limit of open files,
     // here 16 of 64: past that, a seal writes its file back. An empty file keeps none.
