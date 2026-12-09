@@ -273,6 +273,8 @@ impl Written {
         // before it signals under it, so no signal is lost between check and wait.
         let mut files = lock();
         while Arc::strong_count(pending) > 1 {
+            #[cfg(all(test, unix))]
+            tests::waiting(pending.file());
             files = LET_GO.wait(files).unwrap_or_else(PoisonError::into_inner);
         }
         drop(files);
@@ -450,6 +452,14 @@ mod tests {
     /// The handle whose writebacks fail, or -1.
     static FAILING: AtomicI32 = AtomicI32::new(-1);
 
+    /// The handle of the last file whose `checked` waited for a give-back, or -1.
+    static WAITING: AtomicI32 = AtomicI32::new(-1);
+
+    /// Called by `Written::checked` before it waits for a give-back.
+    pub(super) fn waiting(file: &File) {
+        WAITING.store(file.as_raw_fd(), Release);
+    }
+
     /// `EIO` for a writeback of the file that a test makes fail.
     pub(super) fn injected(file: &File) -> io::Result<()> {
         if FAILING.load(Acquire) == file.as_raw_fd() {
@@ -528,15 +538,14 @@ mod tests {
             let file = File::create(dir.join(format!("file-{k}"))).expect("a file");
             let written = Written::new(file, None);
             let held = Arc::clone(written.pending.as_ref().expect("the count"));
+            let fd = held.file().as_raw_fd();
+            WAITING.store(-1, Release);
             std::thread::scope(|s| {
                 let ender = s.spawn(|| end(written));
-                for _ in 0..10_000 {
-                    if ender.is_finished() {
-                        break;
-                    }
+                while WAITING.load(Acquire) != fd && !ender.is_finished() {
                     std::thread::yield_now();
                 }
-                assert!(!ender.is_finished(), "{call} waits for the give-back");
+                assert_eq!(WAITING.load(Acquire), fd, "{call} waits for the give-back");
                 held.keep(Err(io::Error::from_raw_os_error(libc::EIO)));
                 let_go(held);
                 let code = ender.join().expect("no panic").err();
